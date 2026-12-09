@@ -8,6 +8,7 @@
 
 #include "../scene/geometry.h"
 #include "../scene/morph-weights.h"
+#include "morph-influences.h"
 
 #include <glm/vec4.hpp>
 
@@ -17,6 +18,41 @@ namespace XOS::Nerion::Detail {
  * @brief Largest influence count, including the optional tinted base RGB record.
  */
 inline constexpr auto morphRecordCapacity = 2 * MorphWeights::capacity_ + 1;
+
+/**
+ * @brief Resolve immutable attribute offsets once for each mesh collection.
+ * @details Use one layout to pack the inherited pose and every independent instance pose.
+ * The layout owns the offsets and never retains mutable scene state.
+ */
+class MorphLayout final {
+public:
+
+    /**
+     * @brief Compute the packed stream addresses for the geometry's targets.
+     * @param geometry Geometry contributing fixed attribute streams in target order.
+     * @throws std::length_error When the packed vertex streams exceed the native address range.
+     */
+    explicit MorphLayout(const Geometry& geometry);
+
+    /**
+     * @brief Capture nonzero coefficients in shader order.
+     * @param values One resolved coefficient for each target in this layout.
+     * @return Owned sparse influences with native attribute offsets and weight bits.
+     */
+    [[nodiscard]] MorphInfluences Capture(std::span<const float> values) const;
+
+private:
+
+    /**
+     * @brief Position, normal, tangent and RGBA offsets for each target.
+     */
+    XOS::Common::SmallVector<glm::uvec4, 4> streams_;
+
+    /**
+     * @brief Points carry RGBA in the normal lane and have no separate color records.
+     */
+    bool points_{};
+};
 
 /**
  * @brief Check for an active mesh RGBA morph in a packed snapshot.
@@ -32,8 +68,10 @@ inline constexpr auto morphRecordCapacity = 2 * MorphWeights::capacity_ + 1;
  * @param tint Instance RGB before blending the target colors.
  */
 void PrependMorphColorTint(
-    std::vector<glm::uvec4>& records, const Geometry& geometry, std::span<const float> weights,
-    Vec3 tint);
+    MorphInfluences&       records,
+    const Geometry&        geometry,
+    std::span<const float> weights,
+    Vec3                   tint);
 
 /**
  * @brief Return the number of RGBA32F elements needed by the supplied attribute streams.
@@ -57,9 +95,7 @@ void PackMorphDeltas(const Geometry& geometry, std::span<glm::vec4> destination)
 /**
  * @brief Snapshot nonzero targets and their vertex attribute offsets for the backend shaders.
  */
-[[nodiscard]] std::vector<glm::uvec4> ActiveMorphs(
-    const Geometry&        geometry,
-    std::span<const float> values);
+[[nodiscard]] MorphInfluences ActiveMorphs(const Geometry& geometry, std::span<const float> values);
 
 /**
  * @brief Pack a weight object's resolved coefficients after interpolating its key shapes.
@@ -67,7 +103,7 @@ void PackMorphDeltas(const Geometry& geometry, std::span<glm::vec4> destination)
  * @param weights Node or instance weight object.
  * @return Only the active backend influence records.
  */
-[[nodiscard]] inline std::vector<glm::uvec4> ActiveMorphs(
+[[nodiscard]] inline MorphInfluences ActiveMorphs(
     const Geometry&     geometry,
     const MorphWeights& weights) {
     return ActiveMorphs(geometry, weights.ResolvedValues());

@@ -6,15 +6,15 @@
 #ifndef NXR_UI_VIEW_BASE_ELEMENT_H
 #define NXR_UI_VIEW_BASE_ELEMENT_H
 
-#include "../../animation/animation-options.h"
-#include "../../attr/element-state-style.h"
+#include "animation/animation-options.h"
+#include "attr/element-state-style.h"
 #include "element-state.h"
 #include "event.h"
-#include "../../i18n/localization-manager.h"
-#include "../../platform/pointer-event.h"
-#include "../../platform/text-input-event.h"
-#include "../../platform/text-input-state.h"
-#include "../../platform/window.h"
+#include "i18n/localization-manager.h"
+#include "platform/pointer-event.h"
+#include "platform/text-input-event.h"
+#include "platform/text-input-state.h"
+#include "platform/window.h"
 
 #include "include/core/SkColor.h"
 #include "include/core/SkMatrix.h"
@@ -625,6 +625,12 @@ protected:
     [[nodiscard]] bool ContainsLocalPoint(SkPoint point) const noexcept;
 
     /**
+     * @brief Resolve this view's content box after Yoga padding and borders.
+     * @return Rectangle in element-local logical pixels after layout.
+     */
+    [[nodiscard]] SkRect GetContentBounds() const noexcept;
+
+    /**
      * @brief Check whether a configured gradient paints the base surface.
      * @return True if the gradient is enabled.
      */
@@ -681,6 +687,12 @@ protected:
      * @return True when this element was focused and consumed the command.
      */
     bool DispatchFocusedTextCommand(TextCommand command);
+
+    /**
+     * @brief Supply a read-only selection for clipboard copy without opening an IME session.
+     * @return Selected UTF-16 text, empty text for no selection, or no value for other elements.
+     */
+    [[nodiscard]] virtual std::optional<std::u16string> ReadOnlyClipboardSelection() const;
 
     /**
      * @brief Notify a component after hover moves to another pointer path.

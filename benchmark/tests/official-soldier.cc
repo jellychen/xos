@@ -15,6 +15,7 @@
 #include "../../components/nerion/scene/mesh.h"
 #include "../../components/nerion/scene/scene.h"
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -26,6 +27,11 @@
 
 namespace XOS::Nerion::test {
 namespace {
+
+/**
+ * @brief Idle, idle-to-walk blend, established walk and the loop-triggered walk-to-run blend.
+ */
+constexpr std::array kSoldierCaptureFrames{1u, 44u, 98u, 130u};
 
 /**
  * @brief Convert an authored grayscale sRGB byte to the native linear scene color.
@@ -87,8 +93,10 @@ public:
      */
     explicit SoldierScene(const std::filesystem::path& asset)
         : model_(ModelLoader{}.Load(asset)),
+          walk_clip_(RequireClip(model_, "Walk")),
           idle_(mixer_.ClipAction(RequireClip(model_, "Idle"))),
-          walk_(mixer_.ClipAction(RequireClip(model_, "Walk"))) {
+          walk_(mixer_.ClipAction(walk_clip_)),
+          run_(mixer_.ClipAction(RequireClip(model_, "Run"))) {
         scene_.background_ = Gray(0xa0);
         scene_.fog_        = Fog{*scene_.background_, 10, 50};
         scene_.SetMsaaSamples(4);
@@ -134,21 +142,36 @@ public:
     }
 
     /**
-     * @brief Advance at 60 Hz and apply the original half-second warped fade on frame 30.
+     * @brief Step at 60 Hz, fading to walk on frame 30 and to run after the next walk loop.
      * @param frame One-based destination tick, restarting when the sequence loops.
      */
     void AdvanceTo(unsigned frame) {
         // A benchmark starts its timed sequence at frame 1 again after warmup.
         if (frame_ == 0 || frame <= frame_) {
+            mixer_.SetEventCallback({});
             idle_.Play();
-            frame_ = 0;
+            frame_       = 0;
+            run_started_ = false;
         }
         // Captures request sparse ticks. Evaluate intervening poses without allocating render work.
         while (frame_ < frame) {
             if (++frame_ == 30) {
                 idle_.CrossFadeTo(walk_, 0.5, true);
             }
+            // The stock UI requests walk-to-run only once the initial fade has settled.
+            if (frame_ == 65) {
+                mixer_.SetEventCallback([this](const AnimationEvent& event) {
+                    if (event.type_ == AnimationEventType::LOOP && event.clip_ == walk_clip_) {
+                        walk_.CrossFadeTo(run_, 2.5, true);
+                        run_started_ = true;
+                        mixer_.SetEventCallback({});
+                    }
+                });
+            }
             mixer_.Update(1.0 / 60);
+        }
+        if (frame >= kSoldierCaptureFrames.back() && !run_started_) {
+            throw std::runtime_error("Soldier walk did not reach the loop to start running");
         }
     }
 
@@ -167,11 +190,22 @@ private:
     AnimationMixer mixer_;
 
     /**
-     * @brief Source and destination clips and the last evaluated one-based tick.
+     * @brief Identity of the walk action used to recognize its next loop event.
+     */
+    std::shared_ptr<const AnimationClip> walk_clip_;
+
+    /**
+     * @brief Idle, walk and run controls and the last evaluated one-based tick.
      */
     AnimationAction idle_;
     AnimationAction walk_;
+    AnimationAction run_;
     unsigned        frame_{};
+
+    /**
+     * @brief Whether the requested walk-to-run transition has started in this replay.
+     */
+    bool run_started_{};
 };
 
 }  // namespace
@@ -180,12 +214,15 @@ private:
  * @brief Capture the deterministic frames of the Soldier stock scene port.
  * @param renderer Hardware device selected by the caller.
  * @param asset Path to the pinned GLB.
- * @return Comparison sheet of idle, transition and walk samples.
+ * @return Comparison sheet of idle, walk and both transition samples.
  */
 Image CaptureOfficialSoldier(Isolated& renderer, const std::filesystem::path& asset) {
     SoldierScene soldier{asset};
     return CaptureOfficialFrames(
-        renderer, soldier.View(), [&](unsigned frame) { soldier.AdvanceTo(frame); });
+        renderer,
+        soldier.View(),
+        [&](unsigned frame) { soldier.AdvanceTo(frame); },
+        kSoldierCaptureFrames);
 }
 
 /**
@@ -202,7 +239,7 @@ void BenchmarkOfficialSoldier(const IsolatedOptions& options, const std::filesys
 /**
  * @brief Record the effective draw palettes and skinned vertices without opening a GPU device.
  * @param asset Path to the original Soldier GLB.
- * @param directory Existing output directory for all three snapshots.
+ * @param directory Existing output directory for all four snapshots.
  */
 void WriteOfficialSoldierSkinStates(
     const std::filesystem::path& asset,
@@ -210,7 +247,7 @@ void WriteOfficialSoldierSkinStates(
     SoldierScene soldier{asset};
     const auto   view = soldier.View();
     // Use the image sequence's own camera and update routine so both checks sample the same pose.
-    for (const auto frame : kOfficialCaptureFrames) {
+    for (const auto frame : kSoldierCaptureFrames) {
         soldier.AdvanceTo(frame);
         WriteSkinState(
             view.GetScene(),

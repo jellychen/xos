@@ -8,7 +8,7 @@
 
 #if defined(NXR_UI_VULKAN)
 
-#include "../vulkan-swapchain.h"
+#include "platform/backend/vulkan-swapchain.h"
 
 #include <xcb/xcb.h>
 

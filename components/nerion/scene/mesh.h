@@ -12,6 +12,7 @@
 #include "object-3d.h"
 #include "skin.h"
 
+#include <concepts>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -37,10 +38,71 @@ public:
     Mesh(std::shared_ptr<const Geometry> geometry, MeshMaterial&& material);
 
     /**
-     * @brief Access the shared geometry for the lifetime of this mesh.
+     * @brief Create a mesh whose material edits are shared with other owners of the handle.
+     * @param geometry Shared triangles.
+     * @param material Nonempty material handle. Edit it between submissions.
+     */
+    template <std::same_as<std::shared_ptr<MeshMaterial>> Material>
+    Mesh(std::shared_ptr<const Geometry> geometry, const Material& material)
+        : Mesh(std::move(geometry)) {
+        SetMaterial(material);
+    }
+
+    /**
+     * @brief Borrow the current geometry handle. Copy it to retain an older vertex snapshot.
      */
     [[nodiscard]] const std::shared_ptr<const Geometry>& GetGeometry() const noexcept {
         return geometry_;
+    }
+
+    /**
+     * @brief Replace the mesh geometry before the next scene submission.
+     * @param geometry Valid shared triangles with any new indices and vertex streams.
+     * @details A new geometry starts with neutral Morph weights. Existing materials and object
+     * settings stay attached. A compatible skin binding is retained for skinned triangles.
+     * @throws std::invalid_argument For missing triangles or incompatible geometry and skin.
+     */
+    void SetGeometry(std::shared_ptr<const Geometry> geometry);
+
+    /**
+     * @brief Replace consecutive vertex attributes without changing connectivity.
+     * @param vertices Finite replacement attributes, copied before the call returns.
+     * @param first Zero-based index of the first vertex to replace.
+     * @details For example, copy GetGeometry()->Vertices()[i], edit its position or normal, then
+     * call SetVertices(std::span{&vertex, 1}, i). Other meshes keep their original geometry.
+     * @throws std::out_of_range If the replacement exceeds the current vertex array.
+     * @throws std::invalid_argument If the vertex data or the resulting geometry is invalid.
+     */
+    void SetVertices(std::span<const Vertex> vertices, std::size_t first = 0);
+
+    /**
+     * @brief Use one material over the entire mesh draw range.
+     * @param material New surface settings copied before the existing material is released.
+     * @details Clears per-group materials. Edit GetMaterial() between submissions.
+     */
+    void SetMaterial(const MeshMaterial& material);
+
+    /**
+     * @brief Use a shared material so callers can edit it for every mesh referencing the handle.
+     * @param material Nonempty shared surface to use over the mesh's draw range.
+     * @throws std::invalid_argument For an empty material handle.
+     */
+    void SetMaterial(const std::shared_ptr<MeshMaterial>& material);
+
+    /**
+     * @brief Borrow the active single material for editing before the next submission.
+     * @return Shared material when assigned, otherwise the mesh's local material.
+     */
+    [[nodiscard]] MeshMaterial& GetMaterial() noexcept {
+        return shared_material_ ? *shared_material_ : material_;
+    }
+
+    /**
+     * @brief Borrow the active single material without changing it.
+     * @return Shared material when assigned, otherwise the mesh's local material.
+     */
+    [[nodiscard]] const MeshMaterial& GetMaterial() const noexcept {
+        return shared_material_ ? *shared_material_ : material_;
     }
 
     /**
@@ -67,7 +129,7 @@ public:
     void SetMorphWeights(const std::shared_ptr<MorphWeights>& weights);
 
     /**
-     * @brief Assign a material or edit its color, texture and shading parameters between frames.
+     * @brief Mesh-owned material used when no shared material has been assigned.
      */
     MeshMaterial material_;
 
@@ -83,12 +145,31 @@ public:
      */
     std::shared_ptr<const Skin> skin_;
 
+protected:
+
+    /**
+     * @brief Check additional geometry requirements before publishing an edit or replacement.
+     * @param geometry Candidate immutable snapshot, including any newly computed bounds.
+     * @throws std::invalid_argument If the geometry cannot be rendered by this type of mesh.
+     */
+    virtual void ValidateGeometry(const Geometry& geometry) const;
+
 private:
+
+    /**
+     * @brief Release subclass state tied to the previous geometry's target order.
+     */
+    virtual void OnGeometryReplaced() noexcept;
 
     /**
      * @brief Immutable triangles shared with other instances.
      */
     std::shared_ptr<const Geometry> geometry_;
+
+    /**
+     * @brief Optional shared single material, read into immutable draw snapshots at submission.
+     */
+    std::shared_ptr<MeshMaterial> shared_material_;
 
     /**
      * @brief Instance-local influences, absent for ordinary geometry.

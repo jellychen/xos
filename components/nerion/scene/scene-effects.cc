@@ -4,12 +4,36 @@
  */
 
 #include "scene.h"
+#include "material/surface.h"
 #include "../core/msaa-samples.h"
 #include "../postprocess/pass/supersampling.h"
 #include "../postprocess/pass/render-pixelated.h"
 #include "../postprocess/screen-space-validation.h"
 
 namespace XOS::Nerion {
+
+/**
+ * @brief Publish a copied material for future camera draws.
+ * @param material Surface to copy into the Scene's override.
+ */
+void Scene::SetOverrideMaterial(const MeshMaterial& material) {
+    override_material_ = std::make_shared<const MeshMaterial>(material);
+}
+
+/**
+ * @brief Share the authored override handle with other scenes or the application.
+ * @param material Shared material, or empty to clear the override.
+ */
+void Scene::SetOverrideMaterial(const std::shared_ptr<const MeshMaterial>& material) noexcept {
+    override_material_ = material;
+}
+
+/**
+ * @brief Restore each object's authored camera shading.
+ */
+void Scene::ClearOverrideMaterial() noexcept {
+    override_material_.reset();
+}
 
 /**
  * @brief Validate and copy clipping equations without changing the current state on failure.

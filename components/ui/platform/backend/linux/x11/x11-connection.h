@@ -6,8 +6,10 @@
 #ifndef NXR_UI_PLATFORM_BACKEND_LINUX_X11_CONNECTION_H
 #define NXR_UI_PLATFORM_BACKEND_LINUX_X11_CONNECTION_H
 
-#include "../../desktop-backend.h"
-#include "../desktop-egl-displays.h"
+#include "x11-display-scale.h"
+
+#include "platform/backend/desktop-backend.h"
+#include "platform/backend/linux/desktop-egl-displays.h"
 
 #include <EGL/egl.h>
 #include <xcb/xcb.h>
@@ -123,9 +125,12 @@ public:
     xcb_screen_t* screen_ = nullptr;
 
     /**
-     * @brief Desktop-wide logical-pixel scale from Xft.dpi.
+     * @brief Read the current desktop-wide logical-pixel scale.
+     * @return Physical pixels per logical pixel.
      */
-    float scale_ = 1;
+    [[nodiscard]] float GetScale() const noexcept {
+        return display_scale_.Get();
+    }
 
     /**
      * @brief True when X11 Present completion events can be subscribed.
@@ -178,6 +183,11 @@ private:
      * @param event Borrowed XCB event.
      */
     void Dispatch(XEvent& event);
+
+    /**
+     * @brief Root resource subscription and cached desktop pixel ratio.
+     */
+    X11DisplayScale display_scale_;
 
     /**
      * @brief One clipboard selection owner and transfer adapter for the X11 session.

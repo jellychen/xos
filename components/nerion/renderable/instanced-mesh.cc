@@ -6,6 +6,7 @@
 #include "instanced-mesh.h"
 #include "instance-bounds-index.h"
 
+#include <cmath>
 #include <stdexcept>
 
 namespace XOS::Nerion {
@@ -21,6 +22,13 @@ InstancedMesh::InstancedMesh(
     const MeshMaterial&                    material,
     std::size_t                            count)
     : InstancedMesh(geometry, material, std::make_shared<InstanceData>(count)) {
+}
+
+/**
+ * @brief Make every placement inherit the replacement geometry's neutral Morph state.
+ */
+void InstancedMesh::OnGeometryReplaced() noexcept {
+    morph_overrides_.clear();
 }
 
 /**
@@ -79,6 +87,72 @@ void InstancedMesh::SetMatrixAt(std::size_t index, const std::array<float, 16>& 
     auto candidate    = data_->instances_.at(index);
     candidate.matrix_ = matrix;
     SetInstance(index, candidate);
+}
+
+/**
+ * @brief Validate and publish a contiguous transform edit with one bounds invalidation per leaf.
+ * @param matrices Source matrices borrowed until the call returns.
+ * @param first First allocated slot to edit, including inactive slots.
+ */
+void InstancedMesh::SetMatrices(
+    std::span<const std::array<float, 16>> matrices,
+    std::size_t                            first) {
+    const auto capacity = Capacity();
+    if (first > capacity || matrices.size() > capacity - first) {
+        throw std::out_of_range("Instance matrix range exceeds the allocated slots");
+    }
+    if (matrices.empty()) {
+        return;
+    }
+    // Validate every input before detaching or changing the shared scene data.
+    for (const auto& matrix : matrices) {
+        InstanceData::ValidateMatrix(matrix);
+    }
+    if (data_.use_count() != 1) {
+        data_ = std::make_shared<InstanceData>(*data_);
+    }
+    for (std::size_t index = 0; index < matrices.size(); ++index) {
+        data_->instances_[first + index].matrix_ = matrices[index];
+    }
+    if (data_->bounds_) {
+        data_->bounds_->Invalidate(first, matrices.size());
+    }
+}
+
+/**
+ * @brief Publish local positions and retain the original affine bases.
+ * @param translations Contiguous XYZ positions in mesh-local space.
+ * @param first Starting capacity slot, including inactive slots.
+ */
+void InstancedMesh::SetTranslations(std::span<const Vec3> translations, std::size_t first) {
+    const auto capacity = Capacity();
+    if (first > capacity || translations.size() > capacity - first) {
+        throw std::out_of_range("Instance translation range exceeds the allocated slots");
+    }
+    if (translations.empty()) {
+        return;
+    }
+    // Check the whole edit before detaching or touching the original transforms.
+    for (const auto& position : translations) {
+        if (!std::isfinite(position.x_) || !std::isfinite(position.y_) ||
+            !std::isfinite(position.z_)) {
+            throw std::invalid_argument("Mesh instance requires a finite translation");
+        }
+    }
+    if (data_.use_count() != 1) {
+        data_ = std::make_shared<InstanceData>(*data_);
+    }
+    for (std::size_t index = 0; index < translations.size(); ++index) {
+        const auto& position = translations[index];
+        auto&       matrix   = data_->instances_[first + index].matrix_;
+        // The fourth column contains the local origin. Keep its homogeneous lane intact.
+        matrix[12] = position.x_;
+        matrix[13] = position.y_;
+        matrix[14] = position.z_;
+    }
+    if (data_->bounds_) {
+        data_->bounds_->InvalidateTranslations(first, translations.size());
+    }
 }
 
 /**

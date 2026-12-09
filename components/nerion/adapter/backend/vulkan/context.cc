@@ -11,6 +11,7 @@
 #endif
 
 #include "context.h"
+#include "scene-target.h"
 
 #include <algorithm>
 #include <array>
@@ -156,6 +157,7 @@ void VulkanContext::OpenDevice(VkSurfaceKHR surface) {
         "Enumerating Vulkan physical devices");
     int                      bestRank = 0;
     std::vector<const char*> enabledExtensions;
+    bool                     advertisedSampleLocations = false;
     for (const auto candidate : devices) {
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(candidate, &properties);
@@ -208,6 +210,8 @@ void VulkanContext::OpenDevice(VkSurfaceKHR surface) {
             if (swapchain) {
                 enabledExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
             }
+            advertisedSampleLocations =
+                HasExtension(extensions, VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME);
             physical_          = candidate;
             driver_name_       = properties.deviceName;
             graphics_family_   = family;
@@ -218,6 +222,31 @@ void VulkanContext::OpenDevice(VkSurfaceKHR surface) {
     }
     if (!physical_) {
         throw std::runtime_error("No Vulkan 1.1 graphics device supports the requested surface");
+    }
+
+    if (advertisedSampleLocations) {
+        // The desired offsets need three fractional bits and a one-pixel grid. Also verify
+        // that the chosen depth format can be used with a programmable sample pattern.
+        VkPhysicalDeviceSampleLocationsPropertiesEXT locations{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLE_LOCATIONS_PROPERTIES_EXT};
+        VkPhysicalDeviceProperties2 properties{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &locations};
+        vkGetPhysicalDeviceProperties2(physical_, &properties);
+        VkImageFormatProperties depth{};
+        const auto depthStatus = vkGetPhysicalDeviceImageFormatProperties(
+            physical_, VulkanSceneTarget::depth_format_, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+            VK_IMAGE_CREATE_SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_BIT_EXT, &depth);
+        webgl_msaa_ = (locations.sampleLocationSampleCounts & VK_SAMPLE_COUNT_4_BIT) &&
+                      locations.sampleLocationSubPixelBits >= 3 &&
+                      locations.maxSampleLocationGridSize.width >= 1 &&
+                      locations.maxSampleLocationGridSize.height >= 1 &&
+                      locations.sampleLocationCoordinateRange[0] <= 0.125f &&
+                      locations.sampleLocationCoordinateRange[1] >= 0.875f &&
+                      depthStatus == VK_SUCCESS && (depth.sampleCounts & VK_SAMPLE_COUNT_4_BIT);
+        if (webgl_msaa_) {
+            enabledExtensions.push_back(VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME);
+        }
     }
 
     // Wider native points are optional. Keep the original unit and quad shaders available

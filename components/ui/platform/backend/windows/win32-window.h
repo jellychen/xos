@@ -6,7 +6,7 @@
 #ifndef NXR_UI_PLATFORM_WINDOWS_WIN32_WINDOW_H
 #define NXR_UI_PLATFORM_WINDOWS_WIN32_WINDOW_H
 
-#include "../../window.h"
+#include "platform/window.h"
 #include "win32-character-input.h"
 #include "win32-ime-session.h"
 #include "win32-wheel-settings.h"
@@ -62,6 +62,7 @@ private:
      */
     void OnAccessibilityTreeChanged() noexcept override;
 
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
     /**
      * @brief Create a WebView2 controller for a native browser child.
      * @param ready Initialization status callback.
@@ -69,6 +70,7 @@ private:
      */
     [[nodiscard]] std::shared_ptr<NativeWebView> CreateNativeWebView(
         NativeWebView::ReadyCallback ready) override;
+#endif
 
     /**
      * @brief Update the native style used by WM_SETCURSOR in the client area.

@@ -30,7 +30,8 @@ AnimationAction AnimationMixer::ClipAction(const std::shared_ptr<const Animation
  * @param callback New callback, or empty to stop publishing events.
  */
 void AnimationMixer::SetEventCallback(EventCallback callback) {
-    event_callback_ = callback ? std::make_shared<const EventCallback>(std::move(callback)) : nullptr;
+    event_callback_ =
+        callback ? std::make_shared<const EventCallback>(std::move(callback)) : nullptr;
 }
 
 /**

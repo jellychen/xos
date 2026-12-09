@@ -6,7 +6,7 @@
 #ifndef NXR_UI_PLATFORM_MACOS_APPKIT_SHARED_RASTER_H
 #define NXR_UI_PLATFORM_MACOS_APPKIT_SHARED_RASTER_H
 
-#include "../../window-metrics.h"
+#include "platform/window-metrics.h"
 
 #include "include/core/SkSize.h"
 #include "include/core/SkSurface.h"

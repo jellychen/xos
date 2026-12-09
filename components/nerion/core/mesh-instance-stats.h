@@ -26,7 +26,8 @@ struct MeshInstanceStats {
 
     /**
      * @brief Bytes uploaded or rewritten in native placement streams during this submission.
-     * @details Geometry, materials and separate Morph influence buffers have their own transfers.
+     * @details Includes shared bases stored in the placement stream. Per-command constants,
+     * geometry, materials and separate Morph influence buffers have their own transfers.
      */
     std::size_t uploaded_bytes_{};
 

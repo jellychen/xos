@@ -22,6 +22,7 @@
 #endif
 
 #include <algorithm>
+#include <new>
 #include <array>
 #include <bit>
 #include <cstring>
@@ -39,9 +40,32 @@ namespace {
 constexpr auto rgbaFormat = VK_FORMAT_R8G8B8A8_UNORM;
 
 /**
+ * @brief Separate the retained mask, replacement color and directly blended Sobel pipelines.
+ */
+constexpr std::array kOutlineModes{
+    VulkanCompositePipeline::Mode::OUTLINE,
+    VulkanCompositePipeline::Mode::OUTLINE_MASK,
+    VulkanCompositePipeline::Mode::OUTLINE_SOBEL};
+
+/**
+ * @brief Select the descriptor pool and raster pipeline for the current outline stage.
+ * @param stage Workload requested by the outline pass.
+ * @return Index into kOutlineModes and the corresponding fenced storage.
+ */
+[[nodiscard]] constexpr unsigned OutlinePipelineIndex(OutlinePass::Stage stage) noexcept {
+    if (stage == OutlinePass::Stage::MASK) {
+        return 1;
+    }
+    return stage == OutlinePass::Stage::SOBEL ? 2u : 0u;
+}
+
+/**
  * @brief Subresource range for transfer operations on a single color image.
  */
 constexpr VkImageSubresourceRange colorRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+/** @brief Stage shared by the swapchain acquire wait and the first image transition. */
+constexpr VkPipelineStageFlags swapImageStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
 
 /**
  * @brief Vulkan uses premultiplied clear color consistently with the frame compositor.
@@ -52,6 +76,17 @@ VkClearColorValue Premultiply(Color color) {
     return {
         {color.r_ * color.a_, color.g_ * color.a_, color.b_ * color.a_, color.a_}
     };
+}
+
+/**
+ * @brief Check whether a transmission backdrop is available before drawing the View.
+ * @param pass Scene draw whose glass can sample a clear color or a separate attachment.
+ * @return True when the View can clear, draw opaque surfaces and draw glass in one raster pass.
+ */
+[[nodiscard]] bool CanPrepareTransmissionBeforeRaster(const DrawPass& pass) noexcept {
+    return pass.transmission_start_ && !pass.screen_lighting_ &&
+           (pass.HasUniformTransmissionBackdrop() ||
+            (pass.transmission_source_ && *pass.transmission_source_ != pass.target_));
 }
 
 /**
@@ -138,12 +173,20 @@ void TransitionDepth(VkCommandBuffer commands, VkImage image, bool sample) {
  */
 const ClearPass* ClearOnly(const Frame& frame) {
     ValidateFrame(frame);
+    if (frame.HasRetainedOutput()) {
+        if (frame.passes_.empty() && !frame.targets_[frame.output_target_].initialized_) {
+            throw std::logic_error("Vulkan retained output has no completed paint");
+        }
+        // A retained clear must still update the View's attachment. Compose-only may
+        // instead contain no passes because the attachment already holds the output.
+        return nullptr;
+    }
     if (frame.passes_.empty()) {
         throw std::logic_error("Vulkan output requires a nonempty frame plan");
     }
     const auto* clear =
         frame.passes_.size() == 1 ? std::get_if<ClearPass>(&frame.passes_.front()) : nullptr;
-    if (clear && clear->target_ != 0) {
+    if (clear && clear->target_ != frame.output_target_) {
         throw std::logic_error("Invalid Vulkan clear frame");
     }
     return clear;
@@ -155,12 +198,14 @@ const ClearPass* ClearOnly(const Frame& frame) {
  * @param image Image resource accessed by the operation.
  * @param previous Previous value used as an input for comparison or reuse.
  * @param next Next value or state after the transition.
+ * @param externalStage Additional source stage for an acquired image's semaphore wait.
  */
 void ColorLayout(
-    VkCommandBuffer commands,
-    VkImage         image,
-    VkImageLayout   previous,
-    VkImageLayout   next) {
+    VkCommandBuffer      commands,
+    VkImage              image,
+    VkImageLayout        previous,
+    VkImageLayout        next,
+    VkPipelineStageFlags externalStage = 0) {
     const bool           drawn      = previous == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     const bool           copied     = previous == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     const bool           copiedFrom = previous == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -200,22 +245,33 @@ void ColorLayout(
         .image               = image,
         .subresourceRange    = colorRange,
     };
-    vkCmdPipelineBarrier(commands, start, finish, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    vkCmdPipelineBarrier(
+        commands, start | externalStage, finish, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
 /**
- * @brief Initialize a previously unused color attachment with the view's premultiplied clear.
- * @param commands Native command recording context for the current frame.
- * @param image Image resource accessed by the operation.
- * @param color Color value or attachment used by the operation.
- * @param previous Previous value used as an input for comparison or reuse.
+ * @brief Return the output to its persistent sampling layout after a host transfer.
+ * @param commands Recording command buffer that copied the image.
+ * @param frame Submission that owns the selected output attachment.
+ * @param image Output image, currently in transfer-source layout.
  */
-void ClearTarget(
-    VkCommandBuffer commands,
-    VkImage         image,
-    Color           color,
-    VkImageLayout   previous = VK_IMAGE_LAYOUT_UNDEFINED) {
-    ColorLayout(commands, image, previous, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+void FinishOutputTransfer(VkCommandBuffer commands, const Frame& frame, VkImage image) {
+    if (frame.HasRetainedOutput()) {
+        ColorLayout(
+            commands,
+            image,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
+}
+
+/**
+ * @brief Clear a transfer destination with the View's premultiplied color.
+ * @param commands Native command recording context for the current frame.
+ * @param image Color image in transfer-destination layout.
+ * @param color Premultiplication input in the target's color space.
+ */
+void ClearTarget(VkCommandBuffer commands, VkImage image, Color color) {
     const auto value = Premultiply(color);
     vkCmdClearColorImage(
         commands, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &colorRange);
@@ -232,7 +288,8 @@ public:
      * @param options Options controlling the requested operation.
      */
     explicit VulkanDevice(const IsolatedOptions& options)
-        : measure_gpu_(options.enable_gpu_timing_) {
+        : measure_gpu_(options.enable_gpu_timing_),
+          forward_pipeline_capacity_(options.forward_pipeline_cache_capacity_) {
     }
 
     /**
@@ -246,6 +303,20 @@ public:
      */
     [[nodiscard]] Backend GetBackend() const noexcept override {
         return Backend::VULKAN;
+    }
+
+    /**
+     * @brief Count native forward pipelines already prepared on this device.
+     */
+    [[nodiscard]] std::uint64_t ForwardPipelineBuildCount() const noexcept override {
+        return scene_pipeline_ ? scene_pipeline_->ForwardPipelineBuildCount() : 0;
+    }
+
+    /**
+     * @brief Count reusable pipelines held by the scene cache, excluding pending eviction batches.
+     */
+    [[nodiscard]] std::size_t ForwardPipelineCacheSize() const noexcept override {
+        return scene_pipeline_ ? scene_pipeline_->ForwardPipelineCacheSize() : 0;
     }
 
     /**
@@ -323,17 +394,38 @@ public:
     /**
      * @brief Complete the full offscreen frame on the Vulkan graphics queue.
      * @param frame Recorded passes including the final color output.
+     * @param profile Optional timing of resource preparation, recording, submission and wait.
      */
-    void RenderOffscreenAndWait(const Frame& frame) override;
+    void RenderOffscreenAndWait(
+        const Frame& frame, OffscreenCompletionProfile* profile) override;
 
 private:
 
     /**
-     * @brief Submit offscreen passes on the reusable offscreen slot.
+     * @brief Submit offscreen passes on the selected reusable slot.
      * @param frame Recorded passes and attachment references.
+     * @param slot Resources that stay reserved until this submission's fence completes.
      * @param finalOutput Whether to allocate and write the final color attachment.
+     * @param profile Optional host timings for a completion benchmark.
      */
-    void SubmitOffscreen(const Frame& frame, bool finalOutput);
+    void SubmitOffscreen(
+        const Frame&                frame,
+        VulkanFrameSlot&            slot,
+        bool                        finalOutput,
+        OffscreenCompletionProfile* profile = nullptr);
+
+    /**
+     * @brief Iterate all slots in query allocation order. Only the readback slot owns extra pairs.
+     * @return Borrowed presentation, View update and readback slots, with readback last.
+     */
+    [[nodiscard]] auto FrameSlots() noexcept {
+        return std::array{
+            &window_slots_[0],
+            &window_slots_[1],
+            &update_slots_[0],
+            &update_slots_[1],
+            &readback_slot_};
+    }
 
     /**
      * @brief Ensure command buffers and fences exist after choosing a graphics queue.
@@ -385,7 +477,7 @@ private:
      * @param wait Dependency or semaphore to wait on before submission.
      * @return True when the frame slot can safely record a new submission.
      */
-    [[nodiscard]] bool CanBegin(const VulkanFrameSlot& slot, bool wait) const;
+    [[nodiscard]] bool CanBegin(VulkanFrameSlot& slot, bool wait) const;
 
     /**
      * @brief Reset an idle command buffer and put it into one-time recording mode.
@@ -398,7 +490,12 @@ private:
      * @param slot Per-frame resource slot used for command recording.
      * @param signal Completion dependency or semaphore to signal after submission.
      */
-    void Submit(const VulkanFrameSlot& slot, VkSemaphore signal = VK_NULL_HANDLE) const;
+    void Submit(VulkanFrameSlot& slot, VkSemaphore signal = VK_NULL_HANDLE);
+
+    /**
+     * @brief Reclaim completed eviction batches and retire least recently used surplus handles.
+     */
+    void TrimForwardPipelines() noexcept;
 
     /**
      * @brief Create a FIFO swapchain for the latest nonempty host framebuffer extent.
@@ -438,12 +535,14 @@ private:
      * @brief Encode clears, scene views and ordered blends into the slot's targets.
      * @param frame Recorded frame and the resources referenced by its passes.
      * @param slot Per-frame resource slot used for command recording.
-     * @param finalOutput Output image that leaves the pass sequence.
+     * @param transferOutput Whether a caller immediately copies the final color attachment.
      * @param profile Optional readback requests for individual pass timings.
      * @return Bit mask of the timestamp intervals recorded for this submission.
      */
     unsigned EncodeScene(
-        const Frame& frame, VulkanFrameSlot& slot, bool finalOutput,
+        const Frame&           frame,
+        VulkanFrameSlot&       slot,
+        bool                   transferOutput,
         const ReadbackProfile* profile = nullptr);
 
 #if defined(NXR_HAS_SKIA)
@@ -507,6 +606,11 @@ private:
     GpuFrameTimes timing_frames_;
 
     /**
+     * @brief Maximum number of compiled forward pipeline states cached between submissions.
+     */
+    const std::size_t forward_pipeline_capacity_;
+
+    /**
      * @brief Basic graphics pipeline initialized on first use.
      */
     std::unique_ptr<VulkanScenePipeline> scene_pipeline_;
@@ -566,7 +670,7 @@ private:
     /**
      * @brief Lazy pipelines for linear outline colors and nearest native depth comparisons.
      */
-    std::array<std::unique_ptr<VulkanCompositePipeline>, 2> outline_;
+    std::array<std::unique_ptr<VulkanCompositePipeline>, kOutlineModes.size()> outline_;
 
     /**
      * @brief Lazily prepared fullscreen crossfade and texture wipe pipeline.
@@ -647,10 +751,20 @@ private:
 #endif
 
     /**
-     * @brief Small rotating presentation queue with one separate synchronous readback slot.
+     * @brief Small rotating presentation queue and a dedicated synchronous readback slot.
      */
     std::array<VulkanFrameSlot, 2> window_slots_{};
     VulkanFrameSlot                readback_slot_;
+
+    /**
+     * @brief Two independent sets of retained bindings for queued offscreen View updates.
+     */
+    std::array<VulkanFrameSlot, 2> update_slots_{};
+
+    /**
+     * @brief Next reusable offscreen update slot in graphics submission order.
+     */
+    std::size_t next_update_{};
 
     /**
      * @brief Persistent images shared by update, readback and presentation command buffers.
@@ -743,16 +857,17 @@ void VulkanDevice::SetupCommands(VkSurfaceKHR surface) {
         .commandBufferCount = 1,
     };
     // Allocate all frame resources together so a partial failure can be retried safely.
-    const std::array slots{&window_slots_[0], &window_slots_[1], &readback_slot_};
+    const auto slots = FrameSlots();
     try {
-        for (auto* slot : slots) {
+        for (std::size_t i = 0; i < slots.size(); ++i) {
+            auto* slot = slots[i];
             CheckVulkan(
                 vkAllocateCommandBuffers(context_.device_, &allocation, &slot->commands_),
                 "Allocating Vulkan frame commands");
             CheckVulkan(
                 vkCreateFence(context_.device_, &fenceInfo, nullptr, &slot->complete_),
                 "Creating Vulkan frame fence");
-            if (slot != &readback_slot_) {
+            if (i < window_slots_.size()) {
                 CheckVulkan(
                     vkCreateSemaphore(context_.device_, &semaphoreInfo, nullptr, &slot->acquired_),
                     "Creating Vulkan image acquire semaphore");
@@ -769,8 +884,7 @@ void VulkanDevice::SetupCommands(VkSurfaceKHR surface) {
  * @brief Destroy command-pool children and synchronization names after GPU completion.
  */
 void VulkanDevice::DestroyCommands() noexcept {
-    const std::array slots{&window_slots_[0], &window_slots_[1], &readback_slot_};
-    for (auto* slot : slots) {
+    for (auto* slot : FrameSlots()) {
         vkDestroyFence(context_.device_, slot->complete_, nullptr);
         vkDestroySemaphore(context_.device_, slot->acquired_, nullptr);
         vkDestroyDescriptorPool(context_.device_, slot->composite_pool_, nullptr);
@@ -827,7 +941,7 @@ void VulkanDevice::SetupGpuTiming() {
     vkGetPhysicalDeviceProperties(context_.physical_, &device);
     timing_scale_ = double(device.limits.timestampPeriod) / 1'000'000.0;
     timing_mask_  = bits >= 64 ? UINT64_MAX : (std::uint64_t{1} << bits) - 1;
-    const std::array            slots{&window_slots_[0], &window_slots_[1], &readback_slot_};
+    const auto                  slots = FrameSlots();
     const VkQueryPoolCreateInfo info{
         .sType      = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
         .queryType  = VK_QUERY_TYPE_TIMESTAMP,
@@ -848,7 +962,7 @@ void VulkanDevice::CollectGpuTiming() {
     if (!timing_pool_) {
         return;
     }
-    const std::array slots{&window_slots_[0], &window_slots_[1], &readback_slot_};
+    const auto slots = FrameSlots();
     // A slot's fence distinguishes its completed query pair from stale results left by a
     // previous use of that pair, including when a reset command is still in flight.
     for (;;) {
@@ -859,7 +973,7 @@ void VulkanDevice::CollectGpuTiming() {
                 earliest = slot;
             }
         }
-        if (!earliest || vkGetFenceStatus(context_.device_, earliest->complete_) != VK_SUCCESS) {
+        if (!earliest || !CanBegin(*earliest, false)) {
             break;
         }
         const auto duration = ReadGpuTiming(*earliest);
@@ -1047,19 +1161,25 @@ void VulkanDevice::PrepareShaders(const Frame& frame, VulkanFrameSlot& slot) {
  * @brief Reuse or prepare the target and its retained resources before recording a scene.
  * @param frame Recorded frame and the resources referenced by its passes.
  * @param slot Per-frame resource slot used for command recording.
- * @param finalOutput Whether the frame writes the host or readback attachment at slot zero.
+ * @param finalOutput Whether the frame writes a host or readback attachment.
  */
 void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool finalOutput) {
     std::erase_if(retained_targets_, [](const auto& entry) { return entry.first.expired(); });
     slot.targets_.resize(frame.targets_.size());
     slot.transient_targets_.resize(frame.targets_.size());
     slot.layouts_.resize(frame.targets_.size());
-    // Offscreen updates reserve slot zero to keep attachment indices stable. Leave its previous
-    // output allocated so alternating capture and readback never resize it to the placeholder.
-    for (std::size_t index = finalOutput ? 0 : 1; index < frame.targets_.size(); ++index) {
+    // Slot zero stays a placeholder on update-only and direct-raster frames. Its transient
+    // cache can still serve a subsequent composed frame.
+    const bool usesSlotZero = finalOutput && frame.output_target_ == 0;
+    if (!usesSlotZero) {
+        slot.targets_.front().reset();
+    }
+    for (std::size_t index = usesSlotZero ? 0 : 1; index < frame.targets_.size(); ++index) {
         const auto& attachment = frame.targets_[index];
         const auto  size       = attachment.size_;
         const auto  samples    = SceneSamples(attachment.hdr_, attachment.samples_);
+        const bool  webGlSamples = attachment.UsesWebGlSampleLocations() &&
+                                   samples == VK_SAMPLE_COUNT_4_BIT && context_.SupportsWebGlMsaa();
         if (attachment.hdr_ && !hdr_validated_) {
             ValidateFormat(
                 context_.physical_,
@@ -1087,10 +1207,11 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
         // a fresh image.
         const bool reusable = target && target->color_.size_ == size &&
                               target->hdr_ == attachment.hdr_ && target->samples_ == samples &&
+                              target->webgl_samples_ == webGlSamples &&
                               (!attachment.sample_depth_ || target->sample_depth_);
         if (!reusable) {
             target = std::make_shared<VulkanSceneTarget>(
-                context_, size, attachment.hdr_, attachment.sample_depth_, samples);
+                context_, size, attachment.hdr_, attachment.sample_depth_, samples, webGlSamples);
         }
         slot.targets_[index] = target;
         // Only previously published retained images are known to start in shader-read layout.
@@ -1159,12 +1280,15 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
             const bool fullResponse  = diffuse || reflection;
             const unsigned guideMode = fullResponse ? 3u : ambient ? 2u : 0u;
             const auto opaque = guideMode ? draw->screen_lighting_->opaque_end_ - draw->first_ : 0;
+            // Prepare a resume pass only when capture or screen lighting interrupts the View.
+            const bool split = guideMode != 0 || (draw->transmission_start_ &&
+                                                  !CanPrepareTransmissionBeforeRaster(*draw));
             target.PrepareScene(
                 context_,
                 scene_pipeline_->PrepareRaster(
                     frame,
                     *draw,
-                    draw->transmission_start_.has_value() || guideMode != 0,
+                    split,
                     draws.subspan(opaque),
                     target.samples_,
                     slot.deformation_.get()));
@@ -1186,20 +1310,26 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
                     fullResponse);
             }
             if (draw->shadows_ && draw->shadows_ != preparedShadow) {
-                shadowPass     = scene_pipeline_->PrepareShadowRaster(frame, *draw->shadows_);
+                shadowPass     = scene_pipeline_->PrepareShadowRaster(
+                    frame, *draw->shadows_, slot.deformation_.get());
                 preparedShadow = draw->shadows_;
             }
             if (reflection || draw->transmission_start_) {
-                const auto extent = draw->clip_.Size();
-                const auto format = VulkanSceneTarget::ColorFormat(target.hdr_);
-                if (!transmission_validated_[target.hdr_]) {
+                // Refraction through an empty opaque prefix only sees the scene clear. A single
+                // texel of that same native format is enough for every roughness and UV.
+                const auto extent =
+                    draw->HasUniformTransmissionBackdrop() ? PixelSize{1, 1} : draw->clip_.Size();
+                const auto source = draw->transmission_source_.value_or(draw->target_);
+                const bool hdr    = frame.targets_[source].hdr_;
+                const auto format = VulkanSceneTarget::ColorFormat(hdr);
+                if (!transmission_validated_[hdr]) {
                     ValidateFormat(
                         context_.physical_,
                         format,
                         VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
                             VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT,
                         "Vulkan color format cannot filter an opaque backdrop");
-                    transmission_validated_[target.hdr_] = true;
+                    transmission_validated_[hdr] = true;
                 }
                 auto&      cache = slot.transmission_cache_;
                 const auto found = std::ranges::find_if(
@@ -1272,7 +1402,7 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
                                     slot.deformation_.get());
         }
         if (!texture_cache_ && (lighting || std::ranges::any_of(frame.draws_, [](const Draw& draw) {
-                                    return draw.Material().map_ || draw.points_.alpha_map_;
+                                    return draw.Material().map_ || draw.PointSettings().alpha_map_;
                                 }))) {
             texture_cache_ = std::make_unique<VulkanTextureCache>(context_);
         }
@@ -1322,8 +1452,7 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
                     return nullptr;
                 }
             } else if constexpr (std::is_same_v<Pass, OutlinePass>) {
-                if (pass && (pass->stage_ == OutlinePass::Stage::MASK) !=
-                                (mode == VulkanCompositePipeline::Mode::OUTLINE_MASK)) {
+                if (pass && kOutlineModes[OutlinePipelineIndex(pass->stage_)] != mode) {
                     return nullptr;
                 }
             }
@@ -1492,13 +1621,13 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
         occlusion_, slot.occlusion_pool_, slot.occlusion_capacity_, slot.occlusion_, Mode::OCCLUSION);
     prepare.operator()<RenderPixelatedPass>(
         pixelated_, slot.pixelated_pool_, slot.pixelated_capacity_, slot.pixelated_, Mode::PIXELATED);
-    for (unsigned mask = 0; mask < outline_.size(); ++mask) {
+    for (unsigned index = 0; index < outline_.size(); ++index) {
         prepare.operator()<OutlinePass>(
-            outline_[mask],
-            slot.outline_pools_[mask],
-            slot.outline_capacities_[mask],
-            slot.outlines_[mask],
-            mask ? Mode::OUTLINE_MASK : Mode::OUTLINE);
+            outline_[index],
+            slot.outline_pools_[index],
+            slot.outline_capacities_[index],
+            slot.outlines_[index],
+            kOutlineModes[index]);
     }
     prepare.operator()<UnrealBloomCompositePass>(
         unreal_bloom_,
@@ -1533,12 +1662,15 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
  * @brief Encode clears, scene views and ordered blends into the slot's targets.
  * @param frame Recorded frame and the resources referenced by its passes.
  * @param slot Per-frame resource slot used for command recording.
- * @param finalOutput Output image that leaves the pass sequence.
+ * @param transferOutput Whether a caller immediately copies the final color attachment.
  * @param profile Optional readback requests for individual pass timings.
  * @return Bit mask of the timestamp intervals recorded for this submission.
  */
 unsigned VulkanDevice::EncodeScene(
-    const Frame& frame, VulkanFrameSlot& slot, bool finalOutput, const ReadbackProfile* profile) {
+    const Frame&           frame,
+    VulkanFrameSlot&       slot,
+    bool                   transferOutput,
+    const ReadbackProfile* profile) {
     if (slot.textures_) {
         texture_cache_->EncodeUploads(slot.commands_, *slot.textures_);
     }
@@ -1578,7 +1710,7 @@ unsigned VulkanDevice::EncodeScene(
     std::size_t bokehIndex        = 0;
     std::size_t occlusionIndex         = 0;
     std::size_t pixelatedIndex    = 0;
-    std::array<std::size_t, 2> outlineIndices{};
+    std::array<std::size_t, kOutlineModes.size()> outlineIndices{};
     std::size_t unrealBloomIndex  = 0;
     std::size_t smaaIndex         = 0;
     std::size_t lutIndex          = 0;
@@ -1597,12 +1729,12 @@ unsigned VulkanDevice::EncodeScene(
     for (const auto& pass : frame.passes_) {
         if (const auto* clear = std::get_if<ClearPass>(&pass)) {
             const bool measure = startInterval(6);
-            ClearTarget(
-                slot.commands_,
-                slot.targets_[clear->target_]->color_.image_,
-                clear->color_,
-                slot.layouts_[clear->target_]);
-            slot.layouts_[clear->target_] = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            const auto image  = slot.targets_[clear->target_]->color_.image_;
+            auto&      layout = slot.layouts_[clear->target_];
+            // A second clear must wait for the preceding transfer even in the same layout.
+            ColorLayout(slot.commands_, image, layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            ClearTarget(slot.commands_, image, clear->color_);
             if (measure) {
                 endInterval(6);
             }
@@ -1658,10 +1790,13 @@ unsigned VulkanDevice::EncodeScene(
                 shadows = slot.shadows_->At(shadowIndex++);
             }
             if (draw->transmission_start_ || draw->screen_lighting_) {
-                // The opaque range clears even an empty backdrop, and stores color and depth
-                // samples so glass and subsequent blending can continue at the same coverage.
-                transition(draw->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-                scene_pipeline_->Draw(frame, *draw, slot, Phase::OPAQUE_DRAW, shadows);
+                const bool singleRaster = CanPrepareTransmissionBeforeRaster(*draw);
+                if (!singleRaster) {
+                    // Keep opaque color and depth samples live across capture or screen lighting
+                    // so the resumed range uses the same visibility and sample coverage.
+                    transition(draw->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                    scene_pipeline_->Draw(frame, *draw, slot, Phase::OPAQUE_DRAW, shadows);
+                }
                 if (const auto& effects = draw->screen_lighting_) {
                     const auto& target = *slot.targets_[draw->target_];
                     const auto depth = target.Depth().image_;
@@ -1671,7 +1806,7 @@ unsigned VulkanDevice::EncodeScene(
                         // GI shares this pre-reflection snapshot when both effects are enabled.
                         transition(draw->target_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
                         slot.reflection_inputs_[reflectionIndex]->Capture(
-                            slot.commands_, target.color_.image_, draw->clip_);
+                            slot.commands_, target.color_, draw->clip_);
                         transition(draw->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                         if (const auto& history = effects->reflection_history_) {
                             transition(history->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -1709,21 +1844,40 @@ unsigned VulkanDevice::EncodeScene(
                 }
                 auto sceneInputs = shadows;
                 const bool measureCapture =
-                    draw->transmission_start_ && timeGlass && !(timed & (1u << 2));
+                    draw->transmission_start_ && timeGlass &&
+                    transmissionIndex == profile->transmission_capture_index_;
                 if (draw->transmission_start_) {
                     if (measureCapture) {
-                        // Finish the preceding opaque draw before timing its copy and mip chain.
+                        // Keep preceding work outside the backdrop copy and mip-chain interval.
                         vkCmdResetQueryPool(slot.commands_, timing_pool_, slot.timing_query_ + 2, 4);
                         vkCmdWriteTimestamp(slot.commands_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                                             timing_pool_, slot.timing_query_ + 2);
                     }
-                    const auto source = draw->transmission_source_.value_or(draw->target_);
-                    transition(source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
                     const auto& capture = *slot.transmissions_[transmissionIndex++];
-                    capture.Capture(
-                        slot.commands_, slot.targets_[source]->color_.image_, draw->clip_,
-                        measureCapture ? timing_pool_ : VK_NULL_HANDLE, slot.timing_query_ + 3);
-                    transition(draw->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                    if (draw->HasUniformTransmissionBackdrop()) {
+                        // This independent texel can be published before beginning the View.
+                        capture.Fill(slot.commands_, Premultiply(draw->clear_color_));
+                        if (measureCapture) {
+                            vkCmdWriteTimestamp(
+                                slot.commands_,
+                                VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                                timing_pool_,
+                                slot.timing_query_ + 3);
+                        }
+                    } else {
+                        const auto source = draw->transmission_source_.value_or(draw->target_);
+                        transition(source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                        capture.Capture(
+                            slot.commands_,
+                            slot.targets_[source]->color_,
+                            draw->clip_,
+                            measureCapture ? timing_pool_ : VK_NULL_HANDLE,
+                            slot.timing_query_ + 3);
+                        if (!singleRaster) {
+                            // Resume with the original depth and color after the copied backdrop.
+                            transition(draw->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                        }
+                    }
                     if (measureCapture) {
                         vkCmdWriteTimestamp(slot.commands_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                                             timing_pool_, slot.timing_query_ + 4);
@@ -1734,8 +1888,16 @@ unsigned VulkanDevice::EncodeScene(
                 }
                 if (!draw->screen_lighting_ ||
                     draw->screen_lighting_->opaque_end_ < draw->first_ + draw->count_) {
-                    const auto phase = measureCapture && profile->transmission_single_pixel_
-                        ? Phase::TRANSMISSION_SINGLE_PIXEL : Phase::TRANSMISSION;
+                    const bool restricted = measureCapture && profile->transmission_single_pixel_;
+                    if (singleRaster) {
+                        // Clear and rasterize together. Unresolved color and depth can stay in
+                        // this render pass instead of being stored and reloaded for glass.
+                        transition(draw->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                    }
+                    const auto phase =
+                        singleRaster
+                            ? (restricted ? Phase::ALL_SINGLE_PIXEL : Phase::ALL)
+                            : (restricted ? Phase::TRANSMISSION_SINGLE_PIXEL : Phase::TRANSMISSION);
                     scene_pipeline_->Draw(frame, *draw, slot, phase, sceneInputs);
                 }
                 if (measureCapture) {
@@ -1784,7 +1946,11 @@ unsigned VulkanDevice::EncodeScene(
             TransitionDepth(slot.commands_, depth, false);
         } else if (const auto* outline = std::get_if<OutlinePass>(&pass)) {
             const bool mask = outline->stage_ == OutlinePass::Stage::MASK;
-            for (unsigned binding = 0; binding < outline->inputs_.size(); ++binding) {
+            const auto pipeline = OutlinePipelineIndex(outline->stage_);
+            // The Sobel shader reads only the mask. Its other bindings alias that image.
+            const auto inputs = outline->stage_ == OutlinePass::Stage::SOBEL
+                                    ? 1u : outline->inputs_.size();
+            for (unsigned binding = 0; binding < inputs; ++binding) {
                 const auto index = outline->inputs_[binding];
                 if (mask && binding < 2) {
                     TransitionDepth(slot.commands_, slot.targets_[index]->Depth().image_, true);
@@ -1793,9 +1959,9 @@ unsigned VulkanDevice::EncodeScene(
                 }
             }
             transition(outline->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            outline_[mask]->DrawWithControls(
+            outline_[pipeline]->DrawWithControls(
                 slot.commands_, *slot.targets_[outline->target_], outline->controls_,
-                slot.outlines_[mask][outlineIndices[mask]++]);
+                slot.outlines_[pipeline][outlineIndices[pipeline]++]);
             if (mask) {
                 // Restore both attachments for the next scene that reuses these scratch slots.
                 for (unsigned binding = 0; binding < 2; ++binding) {
@@ -1919,14 +2085,14 @@ unsigned VulkanDevice::EncodeScene(
         }
     }
     // Return every retained color image to its documented layout for a later compose-only
-    // submission.
+    // submission. The transfer caller returns the final image after its last read.
     for (unsigned target = 1; target < frame.targets_.size(); ++target) {
-        if (frame.targets_[target].image_) {
+        if (frame.targets_[target].image_ && (!transferOutput || target != frame.output_target_)) {
             transition(target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
     }
-    if (finalOutput) {
-        transition(0, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    if (transferOutput) {
+        transition(frame.output_target_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     }
     return timed;
 }
@@ -1966,11 +2132,17 @@ void VulkanDevice::DrawSkiaLayers(const Frame& frame, const VulkanFrameSlot& slo
  * @param wait Dependency or semaphore to wait on before submission.
  * @return True when the frame slot can safely record a new submission.
  */
-bool VulkanDevice::CanBegin(const VulkanFrameSlot& slot, bool wait) const {
+bool VulkanDevice::CanBegin(VulkanFrameSlot& slot, bool wait) const {
+    // A wait or poll may already have retired the last submission, including during timing.
+    if (!slot.pending_) {
+        return true;
+    }
     if (wait) {
         CheckVulkan(
             vkWaitForFences(context_.device_, 1, &slot.complete_, VK_TRUE, UINT64_MAX),
             "Waiting for Vulkan frame");
+        slot.pending_ = false;
+        slot.retired_forward_pipelines_.clear();
         return true;
     }
     const auto status = vkGetFenceStatus(context_.device_, slot.complete_);
@@ -1978,6 +2150,8 @@ bool VulkanDevice::CanBegin(const VulkanFrameSlot& slot, bool wait) const {
         return false;
     }
     CheckVulkan(status, "Checking Vulkan frame fence");
+    slot.pending_ = false;
+    slot.retired_forward_pipelines_.clear();
     return true;
 }
 
@@ -2004,26 +2178,78 @@ void VulkanDevice::Begin(const VulkanFrameSlot& slot) const {
  * @param slot Per-frame resource slot used for command recording.
  * @param signal Completion dependency or semaphore to signal after submission.
  */
-void VulkanDevice::Submit(const VulkanFrameSlot& slot, VkSemaphore signal) const {
+void VulkanDevice::Submit(VulkanFrameSlot& slot, VkSemaphore signal) {
     CheckVulkan(vkEndCommandBuffer(slot.commands_), "Ending Vulkan frame");
     CheckVulkan(
         vkResetFences(context_.device_, 1, &slot.complete_), "Resetting Vulkan frame fence");
-    constexpr VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-    const VkSubmitInfo             submission{
-                    .sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-                    .waitSemaphoreCount   = signal ? 1u : 0u,
-                    .pWaitSemaphores      = &slot.acquired_,
-                    .pWaitDstStageMask    = &waitStage,
-                    .commandBufferCount   = 1,
-                    .pCommandBuffers      = &slot.commands_,
-                    .signalSemaphoreCount = signal ? 1u : 0u,
-                    .pSignalSemaphores    = &signal,
+    const VkSubmitInfo submission{
+        .sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .waitSemaphoreCount   = signal ? 1u : 0u,
+        .pWaitSemaphores      = &slot.acquired_,
+        .pWaitDstStageMask    = &swapImageStage,
+        .commandBufferCount   = 1,
+        .pCommandBuffers      = &slot.commands_,
+        .signalSemaphoreCount = signal ? 1u : 0u,
+        .pSignalSemaphores    = &signal,
     };
     CheckVulkan(
         vkQueueSubmit(context_.graphics_queue_, 1, &submission, slot.complete_),
         "Submitting Vulkan frame");
+    // A rejected submit leaves no fence waiter, even if it already reset the native fence.
+    slot.pending_ = true;
     if (slot.shadows_) {
         slot.shadows_->CommitDepth();
+    }
+    TrimForwardPipelines();
+}
+
+/**
+ * @brief Drop reusable entries after submission while retaining their native GPU references.
+ */
+void VulkanDevice::TrimForwardPipelines() noexcept {
+    const auto                     resident   = ForwardPipelineCacheSize();
+    const bool                     overBudget = resident > forward_pipeline_capacity_;
+    const auto                     slots      = FrameSlots();
+    std::array<bool, slots.size()> pending{};
+
+    // Avoid checking fences on the warm path where no eviction batch needs collection.
+    for (std::size_t index = 0; index < slots.size(); ++index) {
+        auto& slot = *slots[index];
+        if (overBudget || !slot.retired_forward_pipelines_.empty()) {
+            pending[index] =
+                slot.pending_ && vkGetFenceStatus(context_.device_, slot.complete_) != VK_SUCCESS;
+            if (!pending[index]) {
+                slot.retired_forward_pipelines_.clear();
+            }
+        }
+    }
+    if (!overBudget) {
+        return;
+    }
+
+    try {
+        auto retired = std::make_shared<VulkanRetiredForwardPipelines>(context_.device_);
+        retired->handles_.reserve(resident - forward_pipeline_capacity_);
+        // Reserve all owners before moving a handle. A host allocation failure can safely defer
+        // trimming to the next submission, with every handle still in its original cache.
+        for (std::size_t index = 0; index < slots.size(); ++index) {
+            if (pending[index]) {
+                auto& batches = slots[index]->retired_forward_pipelines_;
+                batches.reserve(batches.size() + 1);
+            }
+        }
+        scene_pipeline_->TrimForwardPipelines(forward_pipeline_capacity_, retired->handles_);
+        if (retired->handles_.empty()) {
+            return;
+        }
+        // Share one batch across active fences. The final completed reader destroys its handles.
+        for (std::size_t index = 0; index < slots.size(); ++index) {
+            if (pending[index]) {
+                slots[index]->retired_forward_pipelines_.push_back(retired);
+            }
+        }
+    } catch (const std::bad_alloc&) {
+        // Queue submission already succeeded. Keep the cache intact and retry eviction later.
     }
 }
 
@@ -2167,7 +2393,7 @@ PresentResult VulkanDevice::Present(const Frame& frame) {
     if (swapchain_dirty_ && !RecreateSwapchain()) {
         return {FrameStatus::SKIPPED};
     }
-    if (frame.targets_.front().size_ != presented_) {
+    if (frame.OutputSize() != presented_) {
         swapchain_dirty_ = true;
         return {FrameStatus::SKIPPED};
     }
@@ -2205,8 +2431,17 @@ PresentResult VulkanDevice::Present(const Frame& frame) {
     const auto image = swap_images_[index];
     if (draws) {
         EncodeScene(frame, slot, true);
-        ColorLayout(
-            slot.commands_, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    }
+    // Even with discarded contents, the first layout transition writes the swapchain image.
+    // Chain it to the acquire wait while allowing the earlier offscreen raster work to run.
+    ColorLayout(
+        slot.commands_,
+        image,
+        VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        swapImageStage);
+    if (draws) {
+        const auto source = slot.targets_[frame.output_target_]->color_.image_;
         const VkOffset3D  end{presented_.width_, presented_.height_, 1};
         const VkImageBlit region{
             .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
@@ -2216,13 +2451,14 @@ PresentResult VulkanDevice::Present(const Frame& frame) {
         };
         vkCmdBlitImage(
             slot.commands_,
-            slot.targets_[0]->color_.image_,
+            source,
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             image,
             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             1,
             &region,
             VK_FILTER_NEAREST);
+        FinishOutputTransfer(slot.commands_, frame, source);
     } else {
         ClearTarget(slot.commands_, image, clear->color_);
     }
@@ -2268,47 +2504,76 @@ PresentResult VulkanDevice::Present(const Frame& frame) {
  * @param frame Recorded frame and the resources referenced by its passes.
  */
 void VulkanDevice::Update(const Frame& frame) {
-    SubmitOffscreen(frame, false);
+    // Consecutive View updates share the graphics queue, but each keeps independent resources.
+    // Paints on retained targets remain ordered with later updates, readback and presentation.
+    SubmitOffscreen(frame, update_slots_[next_update_], false);
+    next_update_ = (next_update_ + 1) % update_slots_.size();
 }
 
 /**
  * @brief Submit and wait on the offscreen slot's own fence.
  * @param frame Recorded passes including the final color output.
+ * @param profile Optional host timings for the completed submission.
  */
-void VulkanDevice::RenderOffscreenAndWait(const Frame& frame) {
-    SubmitOffscreen(frame, true);
+void VulkanDevice::RenderOffscreenAndWait(
+    const Frame& frame, OffscreenCompletionProfile* profile) {
+    SubmitOffscreen(frame, readback_slot_, true, profile);
+    const auto wait = profile ? ReadbackProfile::Clock::now() : ReadbackProfile::Clock::time_point{};
     static_cast<void>(CanBegin(readback_slot_, true));
+    if (profile) {
+        profile->wait_ms_ = ReadbackProfile::Elapsed(wait);
+        profile->gpu_render_ms_ = ReadGpuTiming(readback_slot_);
+    }
 }
 
 /**
  * @brief Encode offscreen work using the same attachments and queue as readback.
  * @param frame Recorded passes and attachment references.
+ * @param slot Resources whose previous readers must retire before recording the new submission.
  * @param finalOutput Whether the frame writes the final color attachment.
+ * @param profile Optional host timings for a completion benchmark.
  */
-void VulkanDevice::SubmitOffscreen(const Frame& frame, bool finalOutput) {
+void VulkanDevice::SubmitOffscreen(
+    const Frame&                frame,
+    VulkanFrameSlot&            slot,
+    bool                        finalOutput,
+    OffscreenCompletionProfile* profile) {
+    auto phase = profile ? ReadbackProfile::Clock::now() : ReadbackProfile::Clock::time_point{};
     ValidateFrame(frame);
     SetupCommands();
-    static_cast<void>(CanBegin(readback_slot_, true));
+    static_cast<void>(CanBegin(slot, true));
     CollectGpuTiming();
-    PrepareScene(frame, readback_slot_, finalOutput);
+    PrepareScene(frame, slot, finalOutput);
 #if defined(NXR_HAS_SKIA)
-    DrawSkiaLayers(frame, readback_slot_);
+    DrawSkiaLayers(frame, slot);
 #endif
-    Begin(readback_slot_);
-    // Completion measurements use wall time. Keep query commands out of that submission.
-    if (!finalOutput) {
-        BeginGpuTiming(readback_slot_);
+    if (profile) {
+        profile->prepare_ms_ = OffscreenCompletionProfile::Lap(phase);
     }
-    EncodeScene(frame, readback_slot_, finalOutput);
-    if (!finalOutput) {
-        EndGpuTiming(readback_slot_);
+    Begin(slot);
+    // Leave ordinary completion measurements uninstrumented. An explicit profile can request
+    // the same query pair without scheduling a transfer or publishing a presentation timing.
+    const bool measure = !finalOutput || profile;
+    if (measure) {
+        BeginGpuTiming(slot);
     }
-    Submit(readback_slot_);
-    if (!finalOutput) {
-        PublishGpuTiming(readback_slot_, false);
+    // The finished color has no transfer consumer on either offscreen submission path.
+    EncodeScene(frame, slot, false);
+    if (measure) {
+        EndGpuTiming(slot);
     }
-    if (readback_slot_.textures_) {
-        texture_cache_->CommitUploads(*readback_slot_.textures_);
+    if (profile) {
+        profile->encode_ms_ = OffscreenCompletionProfile::Lap(phase);
+    }
+    Submit(slot);
+    if (profile) {
+        profile->submit_ms_ = ReadbackProfile::Elapsed(phase);
+    }
+    if (!finalOutput) {
+        PublishGpuTiming(slot, false);
+    }
+    if (slot.textures_) {
+        texture_cache_->CommitUploads(*slot.textures_);
     }
 }
 
@@ -2324,7 +2589,7 @@ Image VulkanDevice::Readback(const Frame& frame, ReadbackProfile* profile) {
     SetupCommands();
     static_cast<void>(CanBegin(readback_slot_, true));
     CollectGpuTiming();
-    const auto size      = frame.targets_.front().size_;
+    const auto size      = frame.OutputSize();
     const auto byteCount = static_cast<std::size_t>(size.width_) * size.height_ * 4;
     const bool draws     = !clear;
     if (draws) {
@@ -2348,11 +2613,14 @@ Image VulkanDevice::Readback(const Frame& frame, ReadbackProfile* profile) {
         BeginGpuTiming(readback_slot_);
     }
     const auto commands = readback_slot_.commands_;
-    const auto image = draws ? readback_slot_.targets_[0]->color_.image_ : readback_image_->image_;
+    const auto image = draws ? readback_slot_.targets_[frame.output_target_]->color_.image_
+                             : readback_image_->image_;
     unsigned timedPasses = 0;
     if (draws) {
         timedPasses = EncodeScene(frame, readback_slot_, true, profile);
     } else {
+        ColorLayout(
+            commands, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         ClearTarget(commands, image, clear->color_);
         ColorLayout(
             commands,
@@ -2369,6 +2637,7 @@ Image VulkanDevice::Readback(const Frame& frame, ReadbackProfile* profile) {
     };
     vkCmdCopyImageToBuffer(
         commands, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback_bytes_->buffer_, 1, &copy);
+    FinishOutputTransfer(commands, frame, image);
     const VkMemoryBarrier visible{
         .sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,

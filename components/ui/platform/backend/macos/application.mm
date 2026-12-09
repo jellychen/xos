@@ -3,7 +3,7 @@
  * @brief Implements the AppKit event pump and display enumeration.
  */
 
-#include "../desktop-backend.h"
+#include "platform/backend/desktop-backend.h"
 
 #include "appkit-window.h"
 

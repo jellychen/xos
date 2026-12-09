@@ -5,14 +5,14 @@
 
 #include "element.h"
 
-#include "../../animation/animation-tracks.h"
-#include "../../animation/state-transition.h"
+#include "animation/animation-tracks.h"
+#include "animation/state-transition.h"
 #include "element-children.h"
 #include "element-spatial-index.h"
 #include "element-transform.h"
 
 #include "element-host.h"
-#include "../../renderer/view-decoration.h"
+#include "renderer/view-decoration.h"
 
 #include <algorithm>
 #include <cmath>
@@ -149,6 +149,21 @@ void Element::Layout(SkSize available, YGDirection direction) {
  */
 SkRect Element::GetBounds() const noexcept {
     return bounds_;
+}
+
+/**
+ * @brief Convert Yoga's resolved insets to the local content rectangle.
+ * @return Logical content bounds excluding padding and Yoga borders.
+ */
+SkRect Element::GetContentBounds() const noexcept {
+    const auto inset = [this](YGEdge edge) {
+        return YGNodeLayoutGetPadding(node_, edge) + YGNodeLayoutGetBorder(node_, edge);
+    };
+    return SkRect::MakeLTRB(
+        inset(YGEdgeLeft),
+        inset(YGEdgeTop),
+        bounds_.width() - inset(YGEdgeRight),
+        bounds_.height() - inset(YGEdgeBottom));
 }
 
 /**
@@ -600,6 +615,14 @@ bool Element::DispatchFocusedTextCommand(TextCommand command) {
     const auto host = root->host_ ? root->host_->weak_from_this().lock() : nullptr;
     return host && host->focused_.lock().get() == this &&
            host->OnTextInput(MakeTextCommand(command));
+}
+
+/**
+ * @brief Leave copy handling with the regular text input path by default.
+ * @return No read-only selection provider.
+ */
+std::optional<std::u16string> Element::ReadOnlyClipboardSelection() const {
+    return std::nullopt;
 }
 
 /**

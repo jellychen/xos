@@ -82,6 +82,8 @@ run "X11 native windows" xvfb-run -a -s "$display_options" timeout 30s sh -eu -c
 
 run "X11 resize bursts" xvfb-run -a -s "$display_options" timeout 20s \
     "$tests" --native-x11-resize-burst
+run "X11 live DPI changes" xvfb-run -a -s "$display_options" timeout 20s \
+    "$tests" --native-x11-dpi
 run "X11 Present rejection and remap recovery" xvfb-run -a -s "$display_options" timeout 20s \
     "$tests" --native-x11-present-rejection
 run "X11 transparent CPU and GPU" xvfb-run -a -s "$display_options" timeout 20s \
@@ -99,6 +101,10 @@ run "Wayland text-input-v3" sh "$sources/wayland-ime.sh" "$tests" "$xdg_shell" "
 run "Wayland configure CPU" sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" cpu
 run "Wayland transparent CPU" sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" cpu --layered
 run "Wayland GPU request with CPU fallback" sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" gpu
+run "Wayland native fractional scaling" \
+    sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" cpu --fractional
+run "Wayland transparent fractional scaling with GPU fallback" \
+    sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" gpu --fractional --layered
 run "Wayland 2x native EGL and GPU tiles" sh "$sources/wayland-native-tiles.sh" "$tests"
 if [ -n "$x11_display" ]; then
     run "X11 chat performance" env DISPLAY="$x11_display" python3 "$sources/chat-native-keys.py" \

@@ -5,7 +5,7 @@
 
 #include "element.h"
 
-#include "../../animation/state-transition.h"
+#include "animation/state-transition.h"
 
 #include <algorithm>
 #include <cmath>

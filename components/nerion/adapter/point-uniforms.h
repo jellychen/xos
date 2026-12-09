@@ -51,7 +51,7 @@ static_assert(sizeof(PointUniforms) == 128);
  * @return True when at least one active map uses a per-point UV.
  */
 [[nodiscard]] inline bool HasPointMapCoordinates(const Draw& item) noexcept {
-    return (item.Material().map_ || item.points_.alpha_map_) && !item.geometry_->PointUvs().empty();
+    return (item.Material().map_ || item.PointSettings().alpha_map_) && !item.geometry_->PointUvs().empty();
 }
 
 /**
@@ -71,7 +71,7 @@ static_assert(sizeof(PointUniforms) == 128);
     bool                  multisampled,
     bool                  orthographic,
     PointRasterLimits     limits) noexcept {
-    const auto& style = item.points_;
+    const auto& style = item.PointSettings();
     if (style.force_quads_ || (style.attenuate_ && !orthographic)) {
         return 0;
     }
@@ -133,7 +133,7 @@ static_assert(sizeof(PointUniforms) == 128);
     PixelSize            size,
     const SceneLighting& lighting,
     float                hardwareDiameter) noexcept {
-    const auto& style = item.points_;
+    const auto& style = item.PointSettings();
     const auto& tint  = item.MaterialColor();
     auto        uv    = PackTextureUv(item.Material().map_, false);
     uv[0].w           = style.alpha_test_;

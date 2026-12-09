@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTAINER_MENU_STYLE_H
 #define NXR_UI_VIEW_CONTAINER_MENU_STYLE_H
 
-#include "../../platform/render-mode.h"
+#include "platform/render-mode.h"
 
 #include "include/core/SkColor.h"
 

@@ -18,6 +18,7 @@
 namespace XOS::Nerion {
 
 class CubeRenderTarget;
+class Environment;
 namespace Detail {
 class Compositor;
 }
@@ -67,6 +68,7 @@ public:
 private:
 
     friend class CubeRenderTarget;
+    friend class Environment;
     friend class Detail::Compositor;
 
     /**

@@ -5,7 +5,7 @@
 
 #include "tile-cache.h"
 
-#include "../../../../common/container/inlined-vector.h"
+#include "common/container/inlined-vector.h"
 
 #include "include/core/SkBBHFactory.h"
 #include "include/core/SkCanvas.h"

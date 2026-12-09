@@ -58,7 +58,7 @@ public:
     /**
      * @brief Resolve the world-space eye, forward and up, including authored camera roll.
      * @return Pose after applying the mount and its ancestors, if any remain alive.
-     * @throws std::invalid_argument If the mount cannot provide a finite rotation.
+     * @throws std::invalid_argument If the up vector is invalid or the mount has no finite rotation.
      */
     [[nodiscard]] CameraPose Pose() const;
 
@@ -152,6 +152,13 @@ public:
      * @brief Masks the meshes and lights visible to this camera.
      */
     Layers layers_;
+
+    /**
+     * @brief Preferred up direction in the same input space as the eye and target.
+     * @details Set a finite nonzero vector to control roll when using LookAt(). A parallel
+     * view selects an alternate up axis so the camera still has a usable basis.
+     */
+    Vec3 up_{0, 1, 0};
 
 protected:
 

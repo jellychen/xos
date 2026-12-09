@@ -12,14 +12,44 @@ import { join } from "node:path";
  */
 export const officialCaptureFrames = Object.freeze([1, 44, 98]);
 
+/**
+ * @brief The Soldier sequence also captures the walk-to-run fade triggered by a loop event.
+ */
+export const officialSoldierCaptureFrames = Object.freeze([...officialCaptureFrames, 130]);
+
+// Reuse the same pinned HDR radiance for the original glass and anisotropic metal samples.
+const royalEsplanade = {
+    relative: "textures/equirectangular/royal_esplanade_2k.hdr.jpg", mime: "image/jpeg",
+    sha256: "b05a664c5fb022ddc6104f253a6684570e99876d30b41a220c8dea4482df6d64",
+};
+
+/**
+ * @brief Move the stock camera around the stock OrbitControls target at prescribed input ticks.
+ * @param {number[]} eye Authored camera position before the initial controls update.
+ * @param {string} azimuth Expression in terms of the one-based frame, in radians.
+ * @return {string} Hook evaluated inside the original page module.
+ */
+function LampOrbit(eye, azimuth) {
+    return `
+        controls.autoRotate = false;
+        const target = controls.target;
+        const angle = ${azimuth};
+        const x = ${eye[0]} - target.x, z = ${eye[2]} - target.z;
+        camera.position.set(target.x + x * Math.cos(angle) + z * Math.sin(angle), ${eye[1]},
+                            target.z + z * Math.cos(angle) - x * Math.sin(angle));
+        controls.update();
+        renderer.render(scene, camera);
+    `;
+}
+
 const examples = {
     cube: {
         name: "webgl_geometry_cube",
         sha256: "022a3727ba58f70020ab9a48ac27d510e4881426f75db6d5838f044e1ed18430",
-        asset: {
+        assets: [{
             relative: "textures/crate.gif", mime: "image/gif",
             sha256: "a890f0a89eadc083cb39bfbe597c1395d7acf47a19f673b5643d4a9c174ea52f",
-        },
+        }],
         ready: "Boolean(mesh.material.map.image?.complete)",
         prepare: "",
         render: `
@@ -42,33 +72,151 @@ const examples = {
             animation();
         `,
     },
+    transmission: {
+        name: "webgl_materials_physical_transmission",
+        sha256: "53574f462a5578c31e7add5506415f78ddd0deaa68a71cad4bc993319b198060",
+        assets: [royalEsplanade],
+        addons: ["controls/OrbitControls.js", "libs/lil-gui.module.min.js",
+            "loaders/UltraHDRLoader.js"],
+        ready: "Boolean(renderer && mesh)",
+        prepare: "",
+        // Start at the original pose and move only the existing roughness and thickness controls.
+        render: `
+            mesh.material.roughness = (frame - 1) * 0.005;
+            mesh.material.thickness = (frame - 1) * 0.02;
+            render();
+        `,
+    },
+    "gltf-anisotropy": {
+        name: "webgl_loader_gltf_anisotropy",
+        sha256: "aeabd8b5985d438afc60f72f83f6495e47b744ce32f8160ac7724ce38b6361b8",
+        assets: [royalEsplanade, {
+            relative: "models/gltf/AnisotropyBarnLamp.glb", mime: "model/gltf-binary",
+            sha256: "3068f5b617a63816aefb76a0154f22fde7a664ecd4bb29e7a530bd2dc77a0099",
+        }],
+        addons: ["controls/OrbitControls.js", "loaders/GLTFLoader.js", "loaders/UltraHDRLoader.js",
+            "utils/BufferGeometryUtils.js", "utils/SkeletonUtils.js"],
+        ready: "Boolean(scene?.environment && scene.children.length)",
+        // The pose hook renders explicitly. Remove the input listener to submit one frame.
+        prepare: "controls.removeEventListener('change', render);",
+        render: LampOrbit([-0.35, -0.2, 0.35], "(frame - 1) * 0.0025"),
+    },
+    "gltf-iridescence": {
+        name: "webgl_loader_gltf_iridescence",
+        sha256: "6f0d8183c62d8746870bd3d65532c75acc2e20c84930b7ac9d5ff67b5b7d72d6",
+        assets: [{
+            relative: "textures/equirectangular/venice_sunset_1k.hdr", mime: "application/octet-stream",
+            sha256: "0e72ed46b5316cb5fb67fc81ff85b024a09146fd89ef3811a8d2299647ada118",
+        }, {
+            relative: "models/gltf/IridescenceLamp.glb", mime: "model/gltf-binary",
+            sha256: "60e991ad33985c7b2b3af1d8a0d0f62e1e2d1f3c05f5d8f0aabfb8db6b70be30",
+        }],
+        addons: ["controls/OrbitControls.js", "loaders/GLTFLoader.js", "loaders/HDRLoader.js",
+            "utils/BufferGeometryUtils.js", "utils/SkeletonUtils.js"],
+        ready: "Boolean(scene?.environment && scene.children.length)",
+        prepare: "",
+        // The initial controls.update() already rotates the authored eye by one stock tick.
+        render: LampOrbit([0.35, 0.05, 0.35], "frame * Math.PI / 3600"),
+    },
+    "instancing-dynamic": {
+        name: "webgl_instancing_dynamic",
+        sha256: "1bb7cdf50e4d63065ec00435aa3f912fbc6329ffdfa104118ca557cf91593d92",
+        assets: [{
+            relative: "textures/edge3.jpg", mime: "image/jpeg",
+            sha256: "ca3f16b403df2dfcf9e6e5e1f302b2f8f563d0ce73fa588d9a598d9477cb8b2c",
+        }],
+        addons: ["environments/RoomEnvironment.js", "libs/tween.module.js"],
+        ready: "Boolean(mesh.material.map.image?.naturalWidth)",
+        // Replace the example's three direct random inputs and its wall-clock transition timer.
+        // The captured ticks finish before the first scheduled transition at three seconds.
+        deterministicSource: source => source.replace(
+            "const amount = 100;",
+            `let nxrRandomState = 0x4e585231;
+            const nxrRandom = () => {
+                nxrRandomState = (Math.imul(nxrRandomState, 1664525) + 1013904223) >>> 0;
+                return nxrRandomState / 4294967296;
+            };
+            const amount = 100;`
+        ).replaceAll("Math.random()", "nxrRandom()")
+            .replace("setInterval( startTween, 3000 );", ""),
+        prepare: "let nxrTime = 0; timer.getElapsed = () => nxrTime;",
+        render: `
+            nxrTime = frame / 60;
+            // The page sets this axis after lookAt(), so restore the previous tick.
+            camera.up.x = Math.sin(((frame - 1) / 60) / 400);
+            animate();
+        `,
+    },
+    "instancing-morph": {
+        name: "webgl_instancing_morph",
+        sha256: "d0dc5d19cbfcf0e85dc98f831cf0c14613bdb2f1a03b11fd3df84750a734ca7b",
+        assets: [{
+            relative: "models/gltf/Horse.glb", mime: "model/gltf-binary",
+            sha256: "bebaa4a60ba373317e25bf20f049f26ad0f5c86d4731ab67d46eb8c93c920947",
+        }],
+        addons: ["lights/SunLight.js", "lights/SunLightShadow.js", "libs/stats.module.js",
+            "loaders/GLTFLoader.js", "utils/BufferGeometryUtils.js", "utils/SkeletonUtils.js"],
+        ready: "Boolean(mesh && mixer && dummy)",
+        // Seed only the original placements, colors and Float32 animation phase offsets.
+        deterministicSource: source => source.replace(
+            "const offset = 5000;",
+            `let nxrRandomState = 0x4e585231;
+            const nxrRandom = () => {
+                nxrRandomState = (Math.imul(nxrRandomState, 1664525) + 1013904223) >>> 0;
+                return nxrRandomState / 4294967296;
+            };
+            const offset = 5000;`
+        ).replaceAll("Math.random()", "nxrRandom()"),
+        prepare: `let nxrTime = 0; timer.getElapsed = () => nxrTime;
+            ${process.env.NXR_REFERENCE_MORPH_NO_SHADOWS === "1" ?
+                "renderer.shadowMap.enabled = false;" : ""}`,
+        render: "nxrTime = frame / 60; render();",
+    },
     soldier: {
         name: "webgl_animation_skinning_blending",
         sha256: "f258936939ce2940dad1f8f21e6a9fba70edea5dd4a7327a51e93c77b113d8f8",
-        asset: {
+        assets: [{
             relative: "models/gltf/Soldier.glb", mime: "model/gltf-binary",
             sha256: "dfb230fc1f942f259dd00281a1186953ad602fc5d69067ce63e24b2aa439736b",
-        },
+        }],
         addons: ["libs/stats.module.js", "libs/lil-gui.module.min.js", "loaders/GLTFLoader.js",
             "utils/BufferGeometryUtils.js", "utils/SkeletonUtils.js"],
+        frames: officialSoldierCaptureFrames,
         ready: "Boolean(model && actions && mixer)",
-        prepare: "let nxrTick = 0;",
+        prepare: `
+            let nxrTick = 0, nxrRunDue = false;
+            const nxrWalkLoop = event => {
+                if (event.action === walkAction) {
+                    mixer.removeEventListener('loop', nxrWalkLoop);
+                    nxrRunDue = true;
+                }
+            };
+        `,
         render: `
             if (nxrTick === 0 || frame <= nxrTick) {
                 // The original GLTFLoader callback enables its loop after the page script loads.
                 renderer.setAnimationLoop(null);
+                mixer.removeEventListener('loop', nxrWalkLoop);
                 deactivateAllActions();
                 mixer.setTime(0);
                 setWeight(idleAction, 1);
                 idleAction.play();
                 nxrTick = 0;
+                nxrRunDue = false;
             }
             while (nxrTick < frame) {
                 if (++nxrTick === 30) {
                     walkAction.play();
                     settings['from idle to walk']();
                 }
+                if (nxrTick === 65) mixer.addEventListener('loop', nxrWalkLoop);
                 mixer.update(1 / 60);
+                if (nxrRunDue) {
+                    nxrRunDue = false;
+                    // Start after the boundary pose has committed, matching the native callback.
+                    runAction.play();
+                    executeCrossFade(walkAction, runAction, 2.5);
+                }
             }
             // Time the actual scene and animation. GUI and Stats only update the HTML overlay.
             renderer.render(scene, camera);
@@ -80,27 +228,30 @@ const examples = {
  * @brief Register the original page, modules and assets with its deterministic capture hook.
  * @param {Map<string, object>} assets Path-to-response table used by the loopback reference server.
  * @param {string} root Three.js r187 source checkout.
- * @param {"cube" | "rect-area" | "soldier"} kind Example selected by the caller.
+ * @param {string} kind Key of the example selected by the caller.
  */
 export async function AddOfficialExampleAssets(assets, root, kind) {
-    const { name, sha256, prepare, ready, render, asset, addons = [] } = examples[kind];
+    const { name, sha256, prepare, ready, render, assets: fixtureAssets = [],
+        deterministicSource, addons = [] } = examples[kind];
     const path = `/examples/${name}.html`;
     const bytes = await readFile(join(root, "examples", name + ".html"));
     const hash = data => createHash("sha256").update(data).digest("hex");
     if (hash(bytes) !== sha256) throw new Error(`Expected the stock r187 page ${name}`);
-    const source = bytes.toString("utf8");
+    const original = bytes.toString("utf8");
+    const source = deterministicSource ? deterministicSource(original) : original;
     const moduleEnd = source.lastIndexOf("</script>");
     if (moduleEnd < 0) throw new Error("The official example has no module script");
     // Keep the original renderer and animation code. Freeze its event loop and select
     // the previous pose explicitly so navigation speed cannot change the measured tick.
     const hook = `
-        renderer.setAnimationLoop(null);
+        renderer?.setAnimationLoop(null);
         ${prepare}
         window.nxrOfficialExample = {
             revision: THREE.REVISION,
             ready: () => ${ready},
             render: frame => { ${render} },
-            gl: renderer.getContext(),
+            get gl() { return renderer.getContext(); },
+            get renderer() { return renderer; },
         };
     `;
     assets.set(path, {
@@ -112,7 +263,7 @@ export async function AddOfficialExampleAssets(assets, root, kind) {
     for (const module of ["three.module.js", "three.core.js"]) {
         assets.set("/build/" + module, assets.get("/three/" + module));
     }
-    if (asset) {
+    for (const asset of fixtureAssets) {
         const body = await readFile(join(root, "examples", asset.relative));
         if (hash(body) !== asset.sha256) {
             throw new Error(`Expected the original r187 asset ${asset.relative}`);
@@ -127,14 +278,50 @@ export async function AddOfficialExampleAssets(assets, root, kind) {
 }
 
 /**
+ * @brief Move the reference's tone mapping after a linear HDR multisample resolve.
+ * @param {import("playwright").Page} page Stock lamp page with its capture hook installed.
+ * @return {Promise<void>} The original scene will be rendered and presented in two stages.
+ * @details This diagnostic retains the scene and camera and changes the output order only.
+ */
+async function EnableLinearResolveDiagnostic(page) {
+    await page.evaluate(async () => {
+        const THREE = await import("/build/three.module.js");
+        const example = window.nxrOfficialExample;
+        const { renderer, render } = example;
+        const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+        const target = new THREE.WebGLRenderTarget(size.x, size.y, {
+            type: THREE.HalfFloatType,
+            samples: 4,
+            minFilter: THREE.NearestFilter,
+            magFilter: THREE.NearestFilter,
+        });
+        const presentation = new THREE.Scene();
+        const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 10);
+        camera.position.z = 1;
+        const material = new THREE.MeshBasicMaterial({
+            map: target.texture, depthTest: false, depthWrite: false,
+        });
+        presentation.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material));
+        // Three.js uses the render target's working color space, then tone maps the
+        // resolved texture when the presentation mesh writes to the WebGL canvas.
+        example.render = frame => {
+            renderer.setRenderTarget(target);
+            render(frame);
+            renderer.setRenderTarget(null);
+            renderer.render(presentation, camera);
+        };
+    });
+}
+
+/**
  * @brief Capture the stock 4× MSAA canvas or measure GPU completion for 100 frames.
  * @param {import("playwright").Page} page Playwright page sharing the reference server.
- * @param {"cube" | "rect-area" | "soldier"} kind Example selected by the caller.
+ * @param {string} kind Key of the example selected by the caller.
  * @param {boolean} benchmark Whether to time the frame sequence instead of copying the canvas.
- * @return {Promise<object[]>} Zero captures for timing, or one RGB sheet of the three poses.
+ * @return {Promise<object[]>} Zero captures for timing, or one RGB sheet of the requested poses.
  */
 export async function ReferenceOfficialFrames(page, kind, benchmark) {
-    const { name } = examples[kind];
+    const { name, frames = officialCaptureFrames } = examples[kind];
     await page.setViewportSize({ width: 640, height: 432 });
     await page.goto(new URL(`/examples/${name}.html`, page.url()).href);
     await page.waitForFunction(() => window.nxrOfficialExample?.ready());
@@ -145,6 +332,13 @@ export async function ReferenceOfficialFrames(page, kind, benchmark) {
             throw new Error("Official comparison requires r187 and a 640×432 4× MSAA buffer");
         }
     });
+    if (kind === "instancing-morph" && process.env.NXR_REFERENCE_MORPH_NO_SHADOWS === "1") {
+        console.log("Diagnostic comparison with shadow maps disabled");
+    }
+    if (!benchmark && kind.startsWith("gltf-") && process.env.NXR_REFERENCE_LINEAR_RESOLVE === "1") {
+        await EnableLinearResolveDiagnostic(page);
+        console.log("Diagnostic comparison with tone mapping after linear HDR MSAA resolve");
+    }
     if (benchmark) {
         const { frameP50, frameP95 } = await page.evaluate(async () => {
             const { ProfileCompletedFrames } = await import("/frame-completion.mjs");
@@ -181,6 +375,6 @@ export async function ReferenceOfficialFrames(page, kind, benchmark) {
             chunks.push(String.fromCharCode(...rgb.subarray(i, i + 16384)));
         }
         return { revision, width, height: height * frameNumbers.length, pixels: btoa(chunks.join("")) };
-    }, officialCaptureFrames);
+    }, frames);
     return [{ ...capture, pixels: Buffer.from(capture.pixels, "base64") }];
 }

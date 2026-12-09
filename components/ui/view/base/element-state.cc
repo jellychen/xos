@@ -6,8 +6,8 @@
 #include "element.h"
 
 #include "element-host.h"
-#include "../../attr/attributes.h"
-#include "../../attr/transform-attributes.h"
+#include "attr/attributes.h"
+#include "attr/transform-attributes.h"
 
 #include <cmath>
 

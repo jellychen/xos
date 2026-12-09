@@ -8,7 +8,7 @@
 
 #include "chat-views.h"
 #include "conversation.h"
-#include "ui/view/controller/image-view.h"
+#include "ui/view/controller/basic/image.h"
 
 namespace XOS::UI::Sample {
 

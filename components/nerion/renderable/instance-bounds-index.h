@@ -40,6 +40,20 @@ public:
     void Invalidate(std::size_t index) noexcept;
 
     /**
+     * @brief Mark each leaf touched by a contiguous edit, including a partial last leaf.
+     * @param first First affected capacity slot.
+     * @param count Number of affected slots within the source array.
+     */
+    void Invalidate(std::size_t first, std::size_t count) noexcept;
+
+    /**
+     * @brief Refresh only translation extrema for an edit that left the affine bases intact.
+     * @param first First affected capacity slot.
+     * @param count Number of affected slots within the source array.
+     */
+    void InvalidateTranslations(std::size_t first, std::size_t count) noexcept;
+
+    /**
      * @brief Get the total span in slots represented by the root, including padding.
      * @return Root interval width. Children each cover half their parent's width.
      */
@@ -60,6 +74,22 @@ public:
         std::size_t                   activeCount) const;
 
 private:
+
+    /**
+     * @brief Mark the affected leaves and raise the dirty state of their parents.
+     * @param first First affected capacity slot.
+     * @param count Number of affected slots within the source array.
+     * @param dirty Strength of the pending edit.
+     */
+    void InvalidateRange(
+        std::size_t first, std::size_t count, InstanceTransformBounds::Dirty dirty) noexcept;
+
+    /**
+     * @brief Propagate a change upward until an equal or stronger edit is already pending.
+     * @param leaf Zero-based leaf in source order.
+     * @param dirty Strength of the pending edit.
+     */
+    void InvalidateLeaf(std::size_t leaf, InstanceTransformBounds::Dirty dirty) noexcept;
 
     /**
      * @brief Refresh the complete subtrees that cover the requested active prefix.

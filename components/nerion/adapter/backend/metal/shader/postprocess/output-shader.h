@@ -12,21 +12,6 @@ namespace XOS::Nerion::Detail {
  * @brief Encode final output while keeping alpha coverage linear.
  */
 inline constexpr auto metalOutputFragment = R"msl(
-float3 NxrAces(float3 sceneColor, float exposure) {
-    // Convert linear sRGB into ACES AP1 for the Stephen Hill RRT/ODT fit.
-    float3x3 inputMatrix = float3x3(
-        float3(0.59719, 0.07600, 0.02840),
-        float3(0.35458, 0.90834, 0.13383),
-        float3(0.04823, 0.01566, 0.83777));
-    float3x3 outputMatrix = float3x3(
-        float3(1.60475, -0.10208, -0.00327),
-        float3(-0.53108, 1.10813, -0.07276),
-        float3(-0.07367, -0.00605, 1.07602));
-    float3 color = inputMatrix * (sceneColor * (exposure / 0.6));
-    float3 p = color * (color + 0.0245786) - 0.000090537;
-    float3 q = color * (0.983729 * color + 0.4329510) + 0.238081;
-    return outputMatrix * (p / q);
-}
 
 float3 NxrCineon(float3 exposed) {
     // Remove the film's black offset before evaluating the toe and shoulder.
@@ -65,24 +50,6 @@ float3 NxrAgx(float3 exposed) {
         + x2 * (0.4298 - 6.868 * x) + 0.1191 * x - 0.00232;
     float3 rec2020 = pow(max(outset * sigmoid, float3(0.0)), float3(2.2));
     return toLinearSrgb * rec2020;
-}
-
-float3 NxrNeutral(float3 exposed) {
-    // Subtract the black offset equally so diffuse surface color is preserved.
-    const float shoulder = 0.76;
-    float darkest = min(exposed.r, min(exposed.g, exposed.b));
-    float offset = darkest < 0.08 ? darkest * (1.0 - 6.25 * darkest) : 0.04;
-    float3 color = exposed - offset;
-    float peak = max(color.r, max(color.g, color.b));
-    if (peak < shoulder) {
-        return color;
-    }
-
-    // Compress the peak at constant hue, then desaturate the strongest highlights.
-    const float range = 1.0 - shoulder;
-    float compressed = 1.0 - range * range / (peak - shoulder + range);
-    float chroma = 1.0 / (1.0 + 0.15 * (peak - compressed));
-    return mix(float3(compressed), color * (compressed / peak), chroma);
 }
 
 float4 NxrOutputColor(float4 premultiplied, float4 parameters) {

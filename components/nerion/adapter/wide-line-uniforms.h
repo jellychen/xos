@@ -61,7 +61,7 @@ static_assert(sizeof(WideLineUniforms) == 128);
  * @return True when a two-triangle quad preserves the strip's fragment inputs.
  */
 [[nodiscard]] inline bool WideLineCanUseQuad(const Draw& draw) noexcept {
-    const auto& style = draw.wide_line_;
+    const auto& style = draw.WideLineSettings();
     // Each straight independent dash has one affine phase across the projected endpoints.
     if (!style.antialias_ || style.world_units_ || style.vertex_colors_ ||
         (style.dashed_ && draw.geometry_->WideLineHasJoins())) {
@@ -83,7 +83,7 @@ static_assert(sizeof(WideLineUniforms) == 128);
  * @return True when the quad shader preserves all coverage and depth inputs of this stroke.
  */
 [[nodiscard]] inline bool WideLineUsesIndependentQuad(const Draw& draw) noexcept {
-    return !draw.wide_line_.dashed_ && !draw.geometry_->WideLineHasJoins() &&
+    return !draw.WideLineSettings().dashed_ && !draw.geometry_->WideLineHasJoins() &&
            WideLineCanUseQuad(draw);
 }
 
@@ -102,7 +102,7 @@ static_assert(sizeof(WideLineUniforms) == 128);
     PixelSize            size,
     const SceneLighting& lighting,
     bool                 singleSample) noexcept {
-    const auto&    style = draw.wide_line_;
+    const auto&    style = draw.WideLineSettings();
     const auto&    tint  = style.color_;
     // Analytic coverage needs blending even on an opaque stroke. Keep authored alpha policy separate.
     const bool     authoredAlpha = style.transparent_ || draw.Material().Opacity() < 1;

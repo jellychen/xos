@@ -29,10 +29,16 @@ exec xvfb-run -a -s '-noreset -screen 0 2300x1500x24 -nolisten tcp' sh -eu -c '
         sleep 0.05
     done
     test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-    if ! WAYLAND_DEBUG=client timeout 20s "$1" --native-wayland \
-         > "$XDG_RUNTIME_DIR/protocol.log" 2>&1 ||
-       ! grep -q "set_buffer_scale(2)" "$XDG_RUNTIME_DIR/protocol.log"; then
-        tail -40 "$XDG_RUNTIME_DIR/protocol.log" >&2
+    protocol="$XDG_RUNTIME_DIR/protocol.log"
+    if ! WAYLAND_DEBUG=client timeout 20s "$1" --native-wayland > "$protocol" 2>&1; then
+        tail -40 "$protocol" >&2
+        exit 1
+    fi
+    if ! grep -q "set_buffer_scale(2)" "$protocol" &&
+       ! { grep -Eq "wp_fractional_scale_v1.*[.]preferred_scale\(240\)" "$protocol" &&
+           grep -Eq "wp_viewport.*[.]set_destination\(" "$protocol" &&
+           grep -q "set_buffer_scale(1)" "$protocol"; }; then
+        tail -40 "$protocol" >&2
         exit 1
     fi
     timeout 10s "$1" --native-frame-coalescing wayland

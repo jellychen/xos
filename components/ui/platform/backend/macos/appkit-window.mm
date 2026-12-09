@@ -12,10 +12,11 @@
 #include "metal-renderer.h"
 #include "tool-panel.h"
 
-#include "../../pointer-event.h"
-#include "../../text-input-event.h"
-#include "../../text-input-state.h"
-#include "../../window-options.h"
+#include "platform/key-event.h"
+#include "platform/pointer-event.h"
+#include "platform/text-input-event.h"
+#include "platform/text-input-state.h"
+#include "platform/window-options.h"
 
 #include "common/functional/scope-exit.h"
 
@@ -354,6 +355,16 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     const bool shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
     if (event.modifierFlags & NSEventModifierFlagCommand) {
         NSString* letters = event.charactersIgnoringModifiers.lowercaseString;
+        if (letters.length == 1 && owner_->ForwardKeyInput({
+                .code_ = event.keyCode,
+                .symbol_ = [letters characterAtIndex:0],
+                .pressed_ = true,
+                .shift_ = shift,
+                .control_ = (event.modifierFlags & NSEventModifierFlagControl) != 0,
+                .alt_ = (event.modifierFlags & NSEventModifierFlagOption) != 0,
+                .super_ = true})) {
+            return;
+        }
         if ([letters isEqualToString:@"c"] &&
             owner_->ForwardTextInput(MakeTextCommand(TextCommand::COPY))) {
             return;
@@ -901,6 +912,8 @@ AppKitWindow::AppKitWindow(const WindowOptions& options) : Window(options) {
     if (!window_) {
         return;
     }
+    // Keep an ordered drawable for Metal and AppKit without showing an empty backing.
+    window_.alphaValue = 0;
     if (borderless) {
         // Adding NSWindowStyleMaskResizable can enable AppKit's system outline and shadow.
         window_.hasShadow = NO;
@@ -968,6 +981,8 @@ AppKitWindow::AppKitWindow(const WindowOptions& options) : Window(options) {
         [window_ makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
     }
+    // The first frame is an initial geometry update and can paint without waiting for VSync.
+    RequestGeometryFrame();
 }
 
 /**
@@ -1074,6 +1089,15 @@ bool AppKitWindow::ForwardTextInput(const TextInputEvent& event) {
         return true;
     }
     return DispatchTextInput(event);
+}
+
+/**
+ * @brief Route an AppKit key to the active desktop client.
+ * @param event Untranslated key with its native modifiers.
+ * @return True if a focused view consumed the key.
+ */
+bool AppKitWindow::ForwardKeyInput(const KeyEvent& event) {
+    return window_.keyWindow && !discarding_composition_ && DispatchKeyInput(event);
 }
 
 /**
@@ -1194,11 +1218,11 @@ void AppKitWindow::OnPositionChanged() noexcept {
  * @brief Render from AppKit and defer any C++ exception to the application pump.
  */
 void AppKitWindow::OnPaint() noexcept {
-    if (updating_layer_) {
+    if (updating_layer_ || !initial_paint_requested_) {
         return;
     }
     const auto retained = weak_from_this().lock();
-    updating_layer_ = true;
+    updating_layer_     = true;
     PaintFromNativeCallback();
     updating_layer_ = false;
     if (pending_frame_action_) {
@@ -1221,7 +1245,9 @@ void AppKitWindow::OnPaint() noexcept {
  * @brief Ask AppKit to update the backing layer in the current run-loop mode.
  */
 void AppKitWindow::ScheduleNativePaint() {
-    auto* view = window_.contentView;
+    // AppKit can call updateLayer while the NSWindow is still being constructed.
+    initial_paint_requested_ = true;
+    auto* view               = window_.contentView;
     [view setNeedsDisplay:YES];
     [view displayIfNeeded];
 }
@@ -1447,7 +1473,8 @@ bool AppKitWindow::PresentFrameSurface(SkSurface& surface) {
     if (!metal_) {
         return Window::PresentFrameSurface(surface);
     }
-    if (metal_->Present(surface, weak_from_this())) {
+    const auto initial = first_frame_revealed_ ? std::nullopt : std::optional(GetNativeMetrics());
+    if (metal_->Present(surface, weak_from_this(), initial)) {
         return true;
     }
     // The current paint still has a Skia surface wrapping the native drawable.
@@ -1478,6 +1505,25 @@ void AppKitWindow::OnMetalSubmissionFailed() noexcept {
 }
 
 /**
+ * @brief Restore window opacity once its backing contains the scene at the current size.
+ * @param metrics Geometry of the completed drawable or committed raster.
+ */
+void AppKitWindow::RevealFirstFrame(WindowMetrics metrics) noexcept {
+    if (!window_ || IsClosed() || first_frame_revealed_) {
+        return;
+    }
+    const auto current = GetNativeMetrics();
+    if (current.pixel_width_ != metrics.pixel_width_ ||
+        current.pixel_height_ != metrics.pixel_height_ || current.scale_ != metrics.scale_) {
+        // A resize or display change may finish between submission and native presentation.
+        RetryGeometryFrame();
+        return;
+    }
+    first_frame_revealed_ = true;
+    window_.alphaValue    = 1;
+}
+
+/**
  * @brief Publish an immutable Skia frame to the render server.
  * @param pixels Borrowed top-down BGRA pixels.
  * @return True when the native layer received new contents.
@@ -1501,6 +1547,15 @@ bool AppKitWindow::Present(const SkPixmap& pixels) {
         [CATransaction setDisableActions:YES];
         layer.contentsScale = window_.backingScaleFactor;
         layer.contents      = contents;
+        if (!first_frame_revealed_) {
+            const auto owner   = weak_from_this();
+            const auto metrics = GetNativeMetrics();
+            [CATransaction setCompletionBlock:^{
+              if (const auto window = std::static_pointer_cast<AppKitWindow>(owner.lock())) {
+                  window->RevealFirstFrame(metrics);
+              }
+            }];
+        }
         [CATransaction commit];
         if (shared) {
             shared_raster_.ObservePresentation();

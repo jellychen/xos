@@ -11,13 +11,17 @@
 #include "../physics/physics-body-properties.h"
 #include "layers.h"
 
+#include "object-outline.h"
+
 #include <array>
+#include <concepts>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace XOS::Nerion {
@@ -57,6 +61,94 @@ public:
     void Add(std::shared_ptr<Object3D> child);
 
     /**
+     * @brief Append a node to the end of this parent's child list, reparenting it if needed.
+     * @param child Owned node to append. Its local transform is preserved.
+     * @return The inserted child, retained independently of its membership.
+     * @throws std::invalid_argument If the node is empty or its adoption would create a cycle.
+     */
+    std::shared_ptr<Object3D> AppendChild(std::shared_ptr<Object3D> child);
+
+    /**
+     * @brief Insert or move an owned node before a direct child.
+     * @param child Owned node to insert or move.
+     * @param before Direct sibling before which to insert, or null to append.
+     * @return The inserted child.
+     * @throws std::invalid_argument If the child is empty, the sibling is foreign or a cycle forms.
+     */
+    std::shared_ptr<Object3D> InsertBefore(std::shared_ptr<Object3D> child, const Object3D* before);
+
+    /**
+     * @brief Replace a direct child in its current position.
+     * @param replacement Owned node inserted in the old position.
+     * @param child Direct child to replace.
+     * @return The former child. Passing the same object keeps it attached.
+     * @throws std::invalid_argument If either node cannot take part in the replacement.
+     */
+    std::shared_ptr<Object3D> ReplaceChild(
+        std::shared_ptr<Object3D> replacement,
+        const Object3D&           child);
+
+    /**
+     * @brief Detach a direct child and keep it alive in the returned owner.
+     * @param child Direct child to remove.
+     * @return Removed subtree, ready to reattach elsewhere or release.
+     * @throws std::invalid_argument If the node is not a direct child.
+     */
+    std::shared_ptr<Object3D> RemoveChild(const Object3D& child);
+
+    /**
+     * @brief Detach this node from its parent. A detached node needs no action.
+     * @details Hold a shared handle across the call when continuing to use the node.
+     */
+    void Remove() noexcept;
+
+    /**
+     * @brief Test whether this node contains another node, including itself.
+     * @param node Candidate node in the potentially shared tree.
+     * @return True when the candidate reaches this node through its parent chain.
+     */
+    [[nodiscard]] bool Contains(const Object3D& node) const noexcept;
+
+    /**
+     * @brief Borrow the first direct child in tree order, or null when empty.
+     */
+    [[nodiscard]] Object3D* FirstChild() const noexcept {
+        return children_.empty() ? nullptr : children_.front().get();
+    }
+
+    /**
+     * @brief Borrow the last direct child in tree order, or null when empty.
+     */
+    [[nodiscard]] Object3D* LastChild() const noexcept {
+        return children_.empty() ? nullptr : children_.back().get();
+    }
+
+    /**
+     * @brief Borrow the adjacent child before this node, or null when absent.
+     */
+    [[nodiscard]] Object3D* PreviousSibling() const noexcept;
+
+    /**
+     * @brief Borrow the adjacent child after this node, or null when absent.
+     */
+    [[nodiscard]] Object3D* NextSibling() const noexcept;
+
+    /**
+     * @brief Construct and attach a node, for example scene.CreateChild<Mesh>(Geometry::Box()).
+     * @tparam T Concrete scene node type.
+     * @param args Constructor arguments forwarded to the new node.
+     * @return Typed owner that also keeps the node alive if it is later removed from the scene.
+     */
+    template <std::derived_from<Object3D> T, class... Args>
+        requires std::constructible_from<T, Args...>
+    std::shared_ptr<T> CreateChild(Args&&... args) {
+        // Construct first so a failing node constructor leaves the tree unchanged.
+        auto child = std::make_shared<T>(std::forward<Args>(args)...);
+        Add(child);
+        return child;
+    }
+
+    /**
      * @brief Detach an immediate child and return whether it was present.
      * @param child Immediate child to detach.
      * @return Whether the child was present.
@@ -68,6 +160,14 @@ public:
      */
     [[nodiscard]] Object3D* Parent() const noexcept {
         return parent_;
+    }
+
+    /**
+     * @brief Borrow the current scene parent using the DOM-style View terminology.
+     * @return Parent node, or null if detached.
+     */
+    [[nodiscard]] Object3D* ParentNode() const noexcept {
+        return Parent();
     }
 
     /**
@@ -90,6 +190,27 @@ public:
      * @return First matching const node, or nullptr.
      */
     [[nodiscard]] const Object3D* GetObjectByName(std::string_view wanted) const noexcept;
+
+    /**
+     * @brief Report the node's origin in world space after all ancestor transforms.
+     * @return World-space origin.
+     */
+    [[nodiscard]] Vec3 WorldPosition() const;
+
+    /**
+     * @brief Apply the current node-to-world transform to a point.
+     * @param point Position in this node's local coordinates.
+     * @return World-space position.
+     */
+    [[nodiscard]] Vec3 LocalToWorld(Vec3 point) const;
+
+    /**
+     * @brief Apply the inverse of the current node-to-world transform.
+     * @param point Position in world coordinates.
+     * @return Position in this node's local coordinates.
+     * @throws std::invalid_argument If the transform is singular.
+     */
+    [[nodiscard]] Vec3 WorldToLocal(Vec3 point) const;
 
     /**
      * @brief Set opacity for this node's mesh and all meshes below it.
@@ -141,6 +262,18 @@ public:
      * @brief Optional, nonunique name for lookup.
      */
     std::string name_;
+
+    /**
+     * @brief Optional Sobel outline for this node's own rendered geometry.
+     * @details Children keep independent settings. Only rendered nodes enter the silhouette.
+     * Other objects remain outside the mask, so they do not occlude this overlay. A sprite
+     * uses its solid quad, while Gaussian splats have no solid silhouette.
+     * @code
+     * mesh->outline_ = ObjectOutline{.width_ = 2, .color_ = {0.1f, 0.6f, 1, 1}};
+     * mesh->outline_.reset();
+     * @endcode
+     */
+    std::optional<ObjectOutline> outline_;
 
     /**
      * @brief Translation in parent coordinates.
@@ -205,6 +338,22 @@ public:
 private:
 
     friend class Scene;
+
+    /**
+     * @brief Locate one child without changing the parent's ownership.
+     * @param child Node whose address identifies the entry.
+     * @return Iterator in the parent's child list, or its end.
+     */
+    [[nodiscard]] std::vector<std::shared_ptr<Object3D>>::const_iterator ChildEntry(
+        const Object3D* child) const noexcept;
+
+    /**
+     * @brief Detach the existing child at a validated iterator.
+     * @param entry Direct child's entry in children_.
+     * @return Owning handle that stays valid after the erase.
+     */
+    std::shared_ptr<Object3D> DetachChild(
+        std::vector<std::shared_ptr<Object3D>>::const_iterator entry) noexcept;
 
     /**
      * @brief Stable creation identity used as the final painter-order tie breaker.

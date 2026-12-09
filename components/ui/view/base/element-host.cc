@@ -5,9 +5,17 @@
 
 #include "element-host.h"
 
+#if defined(XOS_UI_RICH_CLIPBOARD)
+#include "clipboard/clipboard.h"
+#include "platform/unicode.h"
+#include "view/controller/advanced/rich-editor.h"
+#endif
+
 #include "anchored-popup-state.h"
 #include "element-children.h"
-#include "../controller/web-view.h"
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
+#include "view/controller/advanced/web.h"
+#endif
 #include "common/functional/scope-exit.h"
 
 #include <algorithm>
@@ -95,6 +103,7 @@ ElementHost::~ElementHost() {
     Invalidate();
 }
 
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
 /**
  * @brief Track this element so hidden or detached browsers can be retired as well.
  * @param browser Attached browser element.
@@ -145,17 +154,20 @@ void ElementHost::SynchronizeWebViews(SkCanvas& canvas, float scale) {
         return !view || view->registered_host_ != this;
     });
 }
+#endif
 
 /**
  * @brief Retire scroll motion and native browser children before the native parent is destroyed.
  */
 void ElementHost::OnWindowClosing() noexcept {
     CancelScroll();
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
     for (const auto& entry : std::exchange(web_views_, {})) {
         if (const auto view = entry.lock()) {
             view->Detach(*this);
         }
     }
+#endif
 }
 
 /**
@@ -234,9 +246,8 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
             (*timing).*stage += now - std::exchange(checkpoint, now);
         }
     };
-    auto       root = root_;
-    const auto viewport =
-        SkSize::Make(metrics.pixel_width_ / metrics.scale_, metrics.pixel_height_ / metrics.scale_);
+    auto       root     = root_;
+    const auto viewport = SkSize::Make(metrics.GetLogicalWidth(), metrics.GetLogicalHeight());
     viewport_ = viewport;
     Window::Clock::time_point timestamp;
     bool                      animate = false;
@@ -270,7 +281,9 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
         prepared = true;
     }
     record(&ElementDrawTiming::layout_);
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
     SynchronizeWebViews(canvas, metrics.scale_);
+#endif
     record(&ElementDrawTiming::native_children_);
     if (root != root_ || window_->IsClosed()) {
         return;
@@ -855,6 +868,50 @@ void ElementHost::CancelTextComposition() noexcept {
  * @return True if the editor consumed the command.
  */
 bool ElementHost::HandleClipboard(TextCommand command, const std::shared_ptr<Element>& view) {
+#if defined(XOS_UI_RICH_CLIPBOARD)
+    if (auto* editor = dynamic_cast<RichEditor*>(view.get())) {
+        const auto [first, last] = editor->GetSelection();
+        if (command != TextCommand::COPY && editor->IsReadOnly()) {
+            return true;
+        }
+        // Clipboard component owns the native MIME representations on real desktops.
+        if (window_->application_ && command == TextCommand::PASTE) {
+            auto result = Clipboard::Read(RichStrings::kClipboardDelta);
+            if (result) {
+                if (const auto bytes = result.GetValue().Get(RichStrings::kClipboardDelta)) {
+                    const auto delta = std::string_view(
+                        reinterpret_cast<const char*>(bytes->data()), bytes->size());
+                    if (editor->ReplaceWithDelta(first, last - first, delta)) {
+                        ++paste_request_;
+                        window_->UpdateTextInput();
+                        return true;
+                    }
+                }
+            }
+        } else if (window_->application_ && first < last) {
+            const auto delta = editor->GetDelta(first, last - first);
+            const auto selection = view->ReadAccessibilityText(first, last - first);
+            Clipboard::Data data;
+            if (selection && !delta.empty() && !data.SetText(Detail::ToUtf8(*selection)) &&
+                !data.Set(RichStrings::kClipboardDelta, std::as_bytes(std::span(delta))) &&
+                !Clipboard::Write(data)) {
+                if (command == TextCommand::CUT &&
+                    editor->ReplaceWithDelta(first, last - first, "[]")) {
+                    window_->UpdateTextInput();
+                }
+                return true;
+            }
+        }
+    }
+#endif
+    if (command == TextCommand::COPY) {
+        if (const auto selection = view->ReadOnlyClipboardSelection()) {
+            if (!selection->empty()) {
+                static_cast<void>(window_->SetClipboardText(*selection));
+            }
+            return true;
+        }
+    }
     const auto query =
         command == TextCommand::PASTE ? TextInputQuery::SUMMARY : TextInputQuery::TEXT;
     const auto state = view->QueryTextInputState(query);

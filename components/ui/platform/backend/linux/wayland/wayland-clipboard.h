@@ -6,7 +6,7 @@
 #ifndef NXR_UI_PLATFORM_BACKEND_LINUX_WAYLAND_WAYLAND_CLIPBOARD_H
 #define NXR_UI_PLATFORM_BACKEND_LINUX_WAYLAND_WAYLAND_CLIPBOARD_H
 
-#include "../../../clipboard.h"
+#include "platform/clipboard.h"
 
 #include <wayland-client.h>
 

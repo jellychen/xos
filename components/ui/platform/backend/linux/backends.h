@@ -6,7 +6,7 @@
 #ifndef NXR_UI_PLATFORM_BACKEND_LINUX_BACKENDS_H
 #define NXR_UI_PLATFORM_BACKEND_LINUX_BACKENDS_H
 
-#include "../desktop-backend.h"
+#include "platform/backend/desktop-backend.h"
 
 namespace XOS::UI::Detail {
 

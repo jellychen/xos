@@ -9,7 +9,6 @@
 #include "lit-draw.h"
 #include "material-data-cache.h"
 
-#include <cstring>
 #include <memory>
 #include <optional>
 
@@ -32,11 +31,12 @@ public:
         if (previous_ && settings_ && previous_->material_.Shares(draw.material_) &&
             previous_->geometry_ == draw.geometry_ &&
             previous_->cube_target_ == draw.cube_target_ &&
+            previous_->environment_background_ == draw.environment_background_ &&
+            previous_->background_blurriness_ == draw.background_blurriness_ &&
             previous_->world_emitter_ == draw.world_emitter_) {
             // Matching geometry preserves UV layers, topology, edge treatment and face policy.
-            // Comparing the exact matrix bits lets unchanged models retain their normal matrix.
-            const bool changed = std::memcmp(&previous_->model_, &draw.model_, sizeof(Matrix)) != 0;
-            settings_->UpdatePlacement(draw, changed);
+            // Translating a placement leaves its normal and local glass thickness intact.
+            settings_->UpdatePlacement(draw, !SameMatrixBasis(previous_->model_, draw.model_));
         } else {
             settings_.emplace(draw);
             data_texture_.reset();

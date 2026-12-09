@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTAINER_LIST_VIEW_H
 #define NXR_UI_VIEW_CONTAINER_LIST_VIEW_H
 
-#include "../base/element-group.h"
+#include "view/base/element-group.h"
 #include "list-row-heights.h"
 #include "scroll-motion.h"
 

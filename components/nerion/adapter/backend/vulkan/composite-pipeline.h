@@ -88,6 +88,11 @@ public:
         OUTLINE,
 
         /**
+         * @brief Blend a Sobel contour over an existing color attachment.
+         */
+        OUTLINE_SOBEL,
+
+        /**
          * @brief Blend two View images using a progress value or sampled wipe mask.
          */
         TRANSITION,

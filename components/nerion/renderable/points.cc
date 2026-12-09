@@ -133,9 +133,12 @@ Geometry::Geometry(
     std::vector<Vec2>&&        pointUvs,
     std::vector<MorphTarget>&& morphTargets)
     : topology_(PrimitiveTopology::POINTS),
-      morph_targets_(std::move(morphTargets)),
       points_(std::move(points)),
       point_uvs_(std::move(pointUvs)) {
+    if (!morphTargets.empty()) {
+        attributes_                 = std::make_shared<Detail::GeometryAttributes>();
+        attributes_->morph_targets_ = std::move(morphTargets);
+    }
     if (points_.empty()) {
         throw std::invalid_argument("Point geometry must contain at least one point");
     }
@@ -149,11 +152,12 @@ Geometry::Geometry(
          }))) {
         throw std::invalid_argument("Point geometry requires one finite UV per point");
     }
-    if (morph_targets_.size() > MorphWeights::capacity_) {
+    if (MorphTargets().size() > MorphWeights::capacity_) {
         throw std::length_error("Point geometry has too many morph targets");
     }
     // Every nonempty target stream addresses the same vertex order as the base draw.
-    for (auto& target : morph_targets_) {
+    for (auto& target :
+         attributes_ ? std::span{attributes_->morph_targets_} : std::span<MorphTarget>{}) {
         if ((!target.positions_.empty() && target.positions_.size() != points_.size()) ||
             (!target.colors_.empty() && target.colors_.size() != points_.size()) ||
             !target.normals_.empty() || !target.tangents_.empty()) {

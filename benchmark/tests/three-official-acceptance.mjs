@@ -16,6 +16,7 @@ const { values: args } = parseArgs({
     options: {
         site: { type: "string" },
         "render-tests": { type: "string" },
+        "baseline-render-tests": { type: "string" },
         "browser-report": { type: "string" },
         "angle-dir": { type: "string" },
         output: { type: "string" },
@@ -23,11 +24,12 @@ const { values: args } = parseArgs({
 });
 if (!args.site || !args["render-tests"] || !args["browser-report"] || !args.output) {
     throw new Error("Use --site THREE_R187 --render-tests BINARY --browser-report JSON " +
-        "--output JSON [--angle-dir DIRECTORY]");
+        "--output JSON [--angle-dir DIRECTORY] [--baseline-render-tests BINARY]");
 }
 
 const site = resolve(args.site);
 const binary = resolve(args["render-tests"]);
+const baselineBinary = args["baseline-render-tests"] ? resolve(args["baseline-render-tests"]) : null;
 const comparator = fileURLToPath(new URL("./three-reference.mjs", import.meta.url));
 const poseComparator = fileURLToPath(new URL("./three-official-soldier-pose.mjs", import.meta.url));
 const audit = JSON.parse(await readFile(args["browser-report"], "utf8"));
@@ -51,10 +53,26 @@ for (const entry of official) {
 }
 
 const fixtures = new Map([
+    ["webgl_instancing_morph", {
+        reference: "--official-instancing-morph",
+        native: "--official-instancing-morph=" + join(site, "examples/models/gltf/Horse.glb") }],
+    ["webgl_instancing_dynamic", {
+        reference: "--official-instancing-dynamic",
+        native: "--official-instancing-dynamic=" + join(site, "examples/textures/edge3.jpg") }],
     ["webgl_geometry_cube", { reference: "--official-cube",
         native: "--official-cube=" + join(site, "examples/textures/crate.gif") }],
     ["webgl_lights_rectarealight", {
         reference: "--official-rect-area", native: "--official-rect-area" }],
+    ["webgl_materials_physical_transmission", {
+        reference: "--official-transmission",
+        native: "--official-transmission=" +
+            join(site, "examples/textures/equirectangular/royal_esplanade_2k.hdr.jpg") }],
+    ["webgl_loader_gltf_anisotropy", {
+        reference: "--official-gltf-anisotropy",
+        native: "--official-gltf-anisotropy=" + join(site, "examples") }],
+    ["webgl_loader_gltf_iridescence", {
+        reference: "--official-gltf-iridescence",
+        native: "--official-gltf-iridescence=" + join(site, "examples") }],
     ["webgl_animation_skinning_blending", {
         reference: "--official-soldier",
         skin: true,
@@ -67,8 +85,10 @@ const orders = [
     ["gles", "chrome", "metal", "vulkan"],
 ];
 const threshold = 100;
+const softwareDriver = /SwiftShader|llvmpipe|lavapipe|software rasterizer/i;
 const env = { ...process.env, NXR_REFERENCE_ANGLE: process.env.NXR_REFERENCE_ANGLE ??
     (process.platform === "darwin" ? "metal" : "swiftshader") };
+delete env.NXR_REFERENCE_MORPH_NO_SHADOWS;
 // Screenshot/export variables must stay outside the measured browser invocation.
 delete env.NXR_REFERENCE_PPM;
 
@@ -121,13 +141,40 @@ function Speedup(web, native) {
 }
 
 /**
+ * @brief Compare paired native runs on matching hardware, retaining both frame percentiles.
+ * @param {object[]} baseline Previous binary's results in alternating execution order.
+ * @param {object[]} candidate Current binary's results in matching round order.
+ * @param {string} backend Native API used for both runs.
+ * @return {?object} Ratios and paired directions, or null when the evidence cannot be compared.
+ */
+function CompareNativeRuns(baseline, candidate, backend) {
+    const speedup = Speedup(baseline, candidate);
+    if (!speedup || candidate.some((run, index) =>
+        run.driver !== baseline[index].driver || softwareDriver.test(run.driver) ||
+        (backend !== "metal" && !run.driver))) {
+        return null;
+    }
+    const direction = (metric) => {
+        const deltas = candidate.map((run, i) => baseline[i][metric] - run[metric]);
+        if (deltas.every(delta => delta > 0)) return "improved";
+        if (deltas.every(delta => delta < 0)) return "regressed";
+        if (deltas.every(delta => delta === 0)) return "unchanged";
+        return "mixed";
+    };
+    return {
+        p50: { speedup: speedup.p50, direction: direction("p50Ms") },
+        p95: { speedup: speedup.p95, direction: direction("p95Ms") },
+    };
+}
+
+/**
  * @brief Verify all three native paths against an original page and measure complete frames.
  * @param {{reference: string, native: string, skin?: boolean}} fixture Scene and pose checks.
  * @return {Promise<object>} Capture logs, timing rounds and explicit gate results.
  */
 async function VerifyFixture(fixture) {
     const driverArgs = args["angle-dir"] ? ["--angle-dir=" + resolve(args["angle-dir"])] : [];
-    const native = (backend, ...extra) => Run(binary,
+    const native = (executable, backend, ...extra) => Run(executable,
         ["--backend=" + backend, ...driverArgs, fixture.native, ...extra]);
     const browser = (flag, ...extra) => Run(process.execPath, [comparator, site, flag, ...extra]);
     let skin = null;
@@ -138,19 +185,50 @@ async function VerifyFixture(fixture) {
         skin = exported.passed ? Run(process.execPath, [poseComparator, site, directory]) : exported;
     }
     const captures = backends.map(backend => join(scratch, backend + ".ppm"));
-    const captureRuns = backends.map((backend, i) => native(backend, "--output=" + captures[i]));
+    const captureRuns = backends.map((backend, i) => native(binary, backend, "--output=" + captures[i]));
     const pixels = captureRuns.every(run => run.passed)
         ? browser(fixture.reference, ...captures) : { passed: false, log: "Native capture failed" };
+    const baselineCaptures = baselineBinary ? backends.map(backend =>
+        join(scratch, "baseline-" + backend + ".ppm")) : null;
+    const baselineCaptureRuns = baselineCaptures ? backends.map((backend, i) =>
+        native(baselineBinary, backend, "--output=" + baselineCaptures[i])) : null;
+    const baselinePixels = baselineCaptureRuns ? (baselineCaptureRuns.every(run => run.passed)
+        ? browser(fixture.reference, ...baselineCaptures)
+        : { passed: false, log: "Baseline native capture failed" }) : null;
 
     const runs = { chrome: [], metal: [], gles: [], vulkan: [] };
-    for (const order of orders) {
+    const baselineRuns = baselineBinary ? Object.fromEntries(backends.map(backend => [backend, []])) : null;
+    for (const [round, order] of orders.entries()) {
         for (const backend of order) {
-            runs[backend].push(backend === "chrome" ? browser(fixture.reference + "-bench") : native(backend));
+            if (backend === "chrome") {
+                runs.chrome.push(browser(fixture.reference + "-bench"));
+                continue;
+            }
+            // Pair the native runs, reversing their order between rounds to expose timing drift.
+            const beforeFirst = baselineRuns && (round + backends.indexOf(backend)) % 2 === 0;
+            if (beforeFirst) baselineRuns[backend].push(native(baselineBinary, backend));
+            runs[backend].push(native(binary, backend));
+            if (baselineRuns && !beforeFirst) baselineRuns[backend].push(native(baselineBinary, backend));
         }
     }
     const timings = Object.fromEntries(Object.entries(runs).map(([name, rounds]) => [name, rounds.map(ParseTiming)]));
     const speedup = Object.fromEntries(backends.map(backend => [backend, Speedup(timings.chrome, timings[backend])]));
-    const softwareDriver = /SwiftShader|llvmpipe|lavapipe|software rasterizer/i;
+    const baselineTimings = baselineRuns ? Object.fromEntries(backends.map(backend =>
+        [backend, baselineRuns[backend].map(ParseTiming)])) : null;
+    let baseline = null;
+    if (baselineTimings) {
+        const comparison = Object.fromEntries(backends.map(backend =>
+            [backend, pixels.passed && baselinePixels.passed
+                ? CompareNativeRuns(baselineTimings[backend], timings[backend], backend) : null]));
+        const passedByBackend = Object.fromEntries(backends.map(backend => [backend,
+            !!comparison[backend] && Object.values(comparison[backend]).every(metric =>
+                metric.direction === "improved" || metric.direction === "unchanged")]));
+        baseline = {
+            captures: baselineCaptureRuns, pixels: baselinePixels, runs: baselineRuns,
+            timings: baselineTimings, comparison, passedByBackend,
+            passed: Object.values(passedByBackend).every(Boolean),
+        };
+    }
     const hardwareReference = timings.chrome.every(round => round?.driver && !softwareDriver.test(round.driver));
     const hardwareByBackend = Object.fromEntries(backends.map(backend => [backend,
         timings[backend].every(round => round && (backend === "metal" || round.driver) &&
@@ -165,7 +243,7 @@ async function VerifyFixture(fixture) {
     const performancePassed = backends.every(backend => performanceByBackend[backend] === "passed");
     return {
         captures: captureRuns, pixels, skin, runs, timings, speedup, hardwareReference, hardwareNative,
-        performanceByBackend, performancePassed,
+        performanceByBackend, performancePassed, baseline,
     };
 }
 
@@ -183,7 +261,7 @@ try {
         const fixture = fixtures.get(id);
         const native = fixture ? await VerifyFixture(fixture) : null;
         const passed = referencePassed && !!native?.pixels.passed && !!native?.performancePassed &&
-            (native.skin?.passed ?? true);
+            (native.skin?.passed ?? true) && (native.baseline?.passed ?? true);
         results.push({ id, referencePassed, native, passed });
         if (native) {
             console.log(`${id} pixels ${native.pixels.passed ? "passed" : "failed"}`);
@@ -193,6 +271,14 @@ try {
                 console.log(`  ${backend} p50/p95 ${speedup
                     ? `${speedup.p50.toFixed(2)}×/${speedup.p95.toFixed(2)}×` : "unverified"} ` +
                     `(${native.performanceByBackend[backend]})`);
+                if (native.baseline) {
+                    const comparison = native.baseline.comparison[backend];
+                    const row = comparison ? ["p50", "p95"].map(metric => {
+                        const value = comparison[metric];
+                        return `${metric} ${value.speedup.toFixed(3)}× (${value.direction})`;
+                    }).join(", ") : "unverified";
+                    console.log(`  ${backend} vs native baseline ${row}`);
+                }
             }
         }
     }
@@ -205,6 +291,7 @@ try {
     const passedByBackend = Object.fromEntries(backends.map(backend => [backend,
         scoped.filter(result => result.referencePassed && result.native?.pixels.passed &&
             (result.native.skin?.passed ?? true) &&
+            (result.native.baseline?.passedByBackend[backend] ?? true) &&
             result.native.performanceByBackend[backend] === "passed").length]));
     const summary = {
         inScope: scoped.length, referencePassed, nativeImplemented, nativePixelsPassed, passed,
@@ -212,11 +299,24 @@ try {
         exclusions: Object.fromEntries(["xr", "video", "canvas2d"].map(reason =>
             [reason, results.filter(result => result.exclusion === reason).length])),
     };
+    if (baselineBinary) {
+        // Leave missing fixtures visible in both the coverage and the regression report.
+        summary.baselineByBackend = Object.fromEntries(backends.map(backend => [backend,
+            Object.fromEntries(["p50", "p95"].map(metric => {
+                const counts = { improved: 0, regressed: 0, unchanged: 0, mixed: 0, unverified: 0 };
+                for (const result of scoped) {
+                    const state = result.native?.baseline?.comparison[backend]?.[metric]?.direction ?? "unverified";
+                    counts[state]++;
+                }
+                return [metric, counts];
+            }))]));
+    }
     await mkdir(dirname(resolve(args.output)), { recursive: true });
     await writeFile(args.output, JSON.stringify({
         revision: "187", manifestSha256, minimumSpeedupExclusive: threshold, summary, results,
     }, null, 2) + "\n");
-    console.log(`Passed ${passed}/${scoped.length} in-scope examples including the >${threshold}× performance gate`);
+    const baselineGate = baselineBinary ? " and the native baseline gate" : "";
+    console.log(`Passed ${passed}/${scoped.length} in-scope examples including the >${threshold}× performance gate${baselineGate}`);
     if (passed !== scoped.length) process.exitCode = 1;
 } finally {
     await rm(scratch, { recursive: true, force: true });

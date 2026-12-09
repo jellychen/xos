@@ -87,6 +87,13 @@ private:
     static void Validate(const MeshInstance& instance);
 
     /**
+     * @brief Reject a nonfinite or projective placement before updating the instance array.
+     * @param matrix Candidate local-to-mesh matrix in column-major order.
+     * @throws std::invalid_argument If the matrix is unsuitable for affine instance culling.
+     */
+    static void ValidateMatrix(const std::array<float, 16>& matrix);
+
+    /**
      * @brief Fixed-capacity contiguous array shared until a mesh edits one instance.
      */
     std::vector<MeshInstance> instances_;

@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTAINER_SCROLL_VIEW_H
 #define NXR_UI_VIEW_CONTAINER_SCROLL_VIEW_H
 
-#include "../base/element-group.h"
+#include "view/base/element-group.h"
 #include "scroll-motion.h"
 
 namespace XOS::UI {

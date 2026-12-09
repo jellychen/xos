@@ -49,6 +49,19 @@ public:
     [[nodiscard]] bool Present(bool paintScene);
 
     /**
+     * @brief Present the same scene directly without consuming its retained View or HUD.
+     * @return True when the backend accepted a standalone presentation.
+     */
+    [[nodiscard]] bool PresentStandalone();
+
+    /**
+     * @brief Present the full-size scene from its retained display-resolved attachment.
+     * @param paintScene Whether to render now or present its completed image again.
+     * @return True when the backend accepted the presentation.
+     */
+    [[nodiscard]] bool PresentRetainedScene(bool paintScene);
+
+    /**
      * @brief Change the center mesh on the CPU without refreshing its retained image.
      */
     void ChangeSceneColor();

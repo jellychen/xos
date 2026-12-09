@@ -3,7 +3,7 @@
  * @brief Implements the Win32 message pump and monitor enumeration.
  */
 
-#include "../desktop-backend.h"
+#include "platform/backend/desktop-backend.h"
 
 #include "win32-window.h"
 

@@ -15,6 +15,7 @@
 #include "view.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 
 namespace XOS::Nerion {
@@ -28,6 +29,8 @@ class Compositor;
 
 /**
  * @brief Paints a 3D scene with a particular camera and a viewport-derived aspect ratio.
+ * @details Pass shared handles for a View retained in the tree. The reference overload is
+ *          available when the caller manages both lifetimes. Reassign or destroy a moved-from View.
  */
 class SceneView final : public View {
 public:
@@ -37,9 +40,17 @@ public:
      * @param scene Borrowed object tree.
      * @param camera Borrowed camera used to render the scene.
      */
-    SceneView(const Scene& scene, const XOS::Nerion::Camera& camera) noexcept
-        : scene_(&scene), camera_(&camera) {
-    }
+    SceneView(const Scene& scene, const XOS::Nerion::Camera& camera) noexcept;
+
+    /**
+     * @brief Keep a scene and camera alive for as long as this View uses them.
+     * @param scene Shared scene, which can be used by other Views.
+     * @param camera Shared camera used to render the scene.
+     * @throws std::invalid_argument If either handle is empty.
+     */
+    SceneView(
+        const std::shared_ptr<const Scene>&               scene,
+        const std::shared_ptr<const XOS::Nerion::Camera>& camera);
 
     /**
      * @brief Reject a temporary scene because the view retains a reference.
@@ -52,14 +63,14 @@ public:
     SceneView(const Scene&, const XOS::Nerion::Camera&&) = delete;
 
     /**
-     * @brief Access the scene borrowed by this view.
+     * @brief Access the scene painted by this view.
      */
     [[nodiscard]] const Scene& GetScene() const noexcept {
         return *scene_;
     }
 
     /**
-     * @brief Access the camera borrowed by this view.
+     * @brief Access the camera used by this view.
      */
     [[nodiscard]] const XOS::Nerion::Camera& Camera() const noexcept {
         return *camera_;
@@ -194,7 +205,8 @@ public:
     ScreenSpaceAmbientOcclusion() const noexcept;
 
     /**
-     * @brief Use the scene's effect stack unless this View has its own.
+     * @brief Borrow the active local stack, or the scene default when no override is set.
+     * @return An empty span when the Scene or this View disables the stack.
      */
     [[nodiscard]] std::span<const PostEffect> PostEffects() const noexcept override;
 
@@ -205,21 +217,25 @@ private:
 
     /**
      * @brief Refresh the borrowed inputs of the renderer's reusable single-scene View.
+     * @param scene Scene borrowed for the current frame.
+     * @param camera Camera borrowed for the current frame.
      */
     void Bind(const Scene& scene, const XOS::Nerion::Camera& camera) noexcept {
-        scene_  = &scene;
-        camera_ = &camera;
+        // Aliases of empty owners carry the input pointers without a deleter or reference count.
+        scene_  = std::shared_ptr<const Scene>{std::shared_ptr<const Scene>{}, &scene};
+        camera_ = std::shared_ptr<const XOS::Nerion::Camera>{
+            std::shared_ptr<const XOS::Nerion::Camera>{}, &camera};
     }
 
     /**
-     * @brief Host-owned scene.
+     * @brief Scene input. The reference overload uses an alias with no ownership.
      */
-    const Scene* scene_;
+    std::shared_ptr<const Scene> scene_;
 
     /**
-     * @brief Host-owned camera.
+     * @brief Camera input. The reference overload uses an alias with no ownership.
      */
-    const XOS::Nerion::Camera* camera_;
+    std::shared_ptr<const XOS::Nerion::Camera> camera_;
 
     /**
      * @brief Whether to sample the GPU depth attachment into this View's color image.

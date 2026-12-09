@@ -9,6 +9,7 @@
 #include "../../frame.h"
 #include "../../depth-function-index.h"
 #include "../../material-blend-state.h"
+#include "../../pipeline-lru.h"
 #include "buffer.h"
 #include "deformation-frame.h"
 #include "lit-frame.h"
@@ -55,6 +56,27 @@ public:
      * @brief Release the graphics pipeline, render pass and geometry cache.
      */
     ~VulkanScenePipeline();
+
+    /**
+     * @brief Count successful builds of forward mesh raster pipelines.
+     */
+    [[nodiscard]] std::uint64_t ForwardPipelineBuildCount() const noexcept {
+        return forward_pipeline_builds_;
+    }
+
+    /**
+     * @brief Count forward pipeline cache entries available to record new frames.
+     */
+    [[nodiscard]] std::size_t ForwardPipelineCacheSize() const noexcept {
+        return forward_pipelines_.Size();
+    }
+
+    /**
+     * @brief Transfer surplus forward pipelines out of the cache for fenced retirement.
+     * @param limit Maximum number of reusable pipelines to keep.
+     * @param retired Destination reserved for at least the number of evictions.
+     */
+    void TrimForwardPipelines(std::size_t limit, std::vector<VkPipeline>& retired) noexcept;
 
     /**
      * @brief Disallows duplicating ownership of the owned Vulkan resources.
@@ -108,8 +130,13 @@ public:
 
     /**
      * @brief Prepare the depth pipelines used by this view's casters and return their pass.
+     * @param frame Native frame owning the caster geometry and material snapshots.
+     * @param plan Light-space atlas to be rasterized in this View.
+     * @param deformation Fenced slot with prepared depth batches, or null for individual draws.
+     * @return Render pass compatible with the prepared depth pipelines.
      */
-    [[nodiscard]] VkRenderPass PrepareShadowRaster(const Frame& frame, const ShadowPlan& plan);
+    [[nodiscard]] VkRenderPass PrepareShadowRaster(
+        const Frame& frame, const ShadowPlan& plan, const VulkanDeformationFrame* deformation);
 
     /**
      * @brief Rasterize all active shadow faces before either scene draw phase samples the atlas.
@@ -155,6 +182,11 @@ public:
 private:
 
     /**
+     * @brief Native forward pipelines created during preparation of queued draws.
+     */
+    std::uint64_t forward_pipeline_builds_{};
+
+    /**
      * @brief Compile one layout, color format and shader combination on first use.
      * @param renderPass Compatible scene pass for this color format and sample count.
      * @param samples Native raster sample count of the render pass.
@@ -180,6 +212,7 @@ private:
      * @param alphaCoverage Whether fragment alpha controls multisample coverage.
      * @param normalOutput Whether the shader only evaluates the untextured normal material.
      * @param materialVariant Cache offset identifying the fragment shader's material family.
+     * @param webGlSamples Whether to create the opaque canvas-coverage pipeline.
      */
     void CreateRaster(
         VkRenderPass               renderPass,
@@ -205,7 +238,8 @@ private:
         const MaterialCustomBlend* custom          = nullptr,
         bool                       alphaCoverage   = false,
         bool                       normalOutput    = false,
-        unsigned                   materialVariant = 0);
+        unsigned                   materialVariant = 0,
+        bool                       webGlSamples    = false);
 
     /**
      * @brief Select a cache slot for common mesh state or an alternate depth and face policy.
@@ -254,6 +288,21 @@ private:
         const std::shared_ptr<const Geometry>& geometry);
 
     /**
+     * @brief Borrow an optional alternate stream for the whole opaque caster geometry.
+     * @param geometry Immutable source owning the cache entry.
+     * @return Cached buffer to retain through the fence, or an empty owner for the original stream.
+     */
+    [[nodiscard]] const std::shared_ptr<VulkanBuffer>& ShadowIndexBuffer(
+        const std::shared_ptr<const Geometry>& geometry);
+
+    /**
+     * @brief Retain the alternate element buffers for prepared shadow instances.
+     * @param frame Final scene draws and shadow plans.
+     * @param slot Slot with completed deformation preparation, fenced through submission.
+     */
+    void PrepareShadowIndices(const Frame& frame, VulkanFrameSlot& slot);
+
+    /**
      * @brief Borrow immutable morph and skin attributes from the geometry cache.
      */
     [[nodiscard]] const std::shared_ptr<VulkanBuffer>& DeformationBuffer(
@@ -270,8 +319,15 @@ private:
      */
     const VulkanContext& context_;
 
-    /** @brief Eight sample/format variants and four single-sample guide variants. */
-    static constexpr unsigned raster_count_ = 12;
+    /**
+     * @brief First cache slot for the four-sample WebGL pattern in RGBA8 and RGBA16F.
+     */
+    static constexpr unsigned webgl_raster_ = 12;
+
+    /**
+     * @brief Regular scene, guide and optional WebGL coverage variants.
+     */
+    static constexpr unsigned raster_count_ = webgl_raster_ + 2;
 
     /** @brief Scene render passes indexed by sample count, format and ambient guide output. */
     std::array<VkRenderPass, raster_count_> render_passes_{};
@@ -292,7 +348,12 @@ private:
     VkPipelineLayout layout_{VK_NULL_HANDLE};
 
     /**
-     * @brief Cache common general and standard PBR forward pipelines per raster format.
+     * @brief Bounded lit mesh pipelines indexed by shader, attachments, and fixed raster state.
+     */
+    PipelineLru<std::uint64_t, VkPipeline> forward_pipelines_;
+
+    /**
+     * @brief Cache common unlit mesh pipelines per raster format.
      */
     std::array<std::array<std::array<VkPipeline, 496>, 2>, raster_count_> pipelines_{};
 
@@ -343,6 +404,11 @@ private:
      */
     VkRenderPass                shadow_pass_{VK_NULL_HANDLE};
     std::array<VkPipeline, 600> shadow_pipelines_{};
+
+    /**
+     * @brief Depth-only instance variants for each side and winding policy.
+     */
+    std::array<VkPipeline, 6> shadow_instance_pipelines_{};
 
     /**
      * @brief Descriptor layout for immutable geometry and mapped frame pose storage.
@@ -415,6 +481,12 @@ private:
      */
     std::map<std::weak_ptr<const Geometry>, std::shared_ptr<VulkanBuffer>, std::owner_less<void>>
         wireframes_;
+
+    /**
+     * @brief Keep optimized shadow elements separate from both surface and wireframe indices.
+     */
+    std::map<std::weak_ptr<const Geometry>, std::shared_ptr<VulkanBuffer>, std::owner_less<void>>
+        shadow_indices_;
 
     /**
      * @brief Keep shared GPU deltas and skin attributes independent of animated weight updates.

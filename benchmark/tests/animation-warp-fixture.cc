@@ -9,7 +9,9 @@
 #include "../../components/nerion/scene/morph-weights.h"
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
+#include <vector>
 
 namespace XOS::Nerion::test {
 namespace {
@@ -180,6 +182,113 @@ void VerifyAnimationLoops() {
     ExpectPhases(*weights, 1.5f, 0);
     mixer.Update(0.5);
     ExpectPhases(*weights, 0.125f, 0);
+}
+
+/**
+ * @brief Observe boundary counts and verify a callback can switch clips after pose evaluation.
+ */
+void VerifyAnimationEvents() {
+    const auto     weights   = std::make_shared<MorphWeights>(2);
+    const auto     shortClip = MakePhaseClip(weights, 0, 2);
+    const auto     longClip  = MakePhaseClip(weights, 1, 4);
+    AnimationMixer mixer;
+    const auto     first  = mixer.ClipAction(shortClip);
+    const auto     second = mixer.ClipAction(longClip);
+
+    // The listener sees the completed pose and can retain each event beyond the update.
+    std::vector<AnimationEvent> events;
+    float                       observedPose = -1;
+    mixer.SetEventCallback([&](const AnimationEvent& event) {
+        observedPose = weights->Values()[0];
+        events.push_back(event);
+    });
+    const auto expect =
+        [&](std::size_t count, AnimationEventType type, std::int64_t loopDelta, int direction) {
+            if (events.size() != count || events.back().clip_ != shortClip ||
+                events.back().type_ != type || events.back().loop_delta_ != loopDelta ||
+                events.back().direction_ != direction) {
+                throw std::runtime_error("Animation mixer emitted an incorrect playback event");
+            }
+        };
+    const auto expectObservedPose = [&](float expected) {
+        if (observedPose != expected) {
+            throw std::runtime_error("Animation callback observed an uncommitted pose");
+        }
+    };
+
+    first.Play();
+    mixer.Update(1.25);
+    mixer.Update(0.75);
+    expect(1, AnimationEventType::LOOP, 1, 1);
+    expectObservedPose(0);
+    mixer.Update(5.5);
+    expect(2, AnimationEventType::LOOP, 2, 1);
+    mixer.Update(-4.5);
+    expect(3, AnimationEventType::LOOP, -2, -1);
+
+    // Absolute seeks, paused frames and zero steps simply sample the existing pose.
+    mixer.SetTime(7.5);
+    first.SetPaused();
+    mixer.Update(2);
+    mixer.Update(0);
+    expect(3, AnimationEventType::LOOP, -2, -1);
+    first.SetPaused(false);
+    mixer.Update(0.5);
+    expect(4, AnimationEventType::LOOP, 1, 1);
+
+    first.SetLoop(AnimationLoop::ONCE).SetClampWhenFinished().Play();
+    mixer.Update(3);
+    expect(5, AnimationEventType::FINISHED, 0, 1);
+    expectObservedPose(2);
+    mixer.Update(1);
+    expect(5, AnimationEventType::FINISHED, 0, 1);
+    mixer.SetTime(1.5);
+    mixer.Update(-2);
+    expect(6, AnimationEventType::FINISHED, 0, -1);
+
+    // A large step that finishes several traversals emits a single completion event.
+    first.SetLoop(AnimationLoop::PING_PONG, 2).Play();
+    mixer.Update(10);
+    expect(7, AnimationEventType::FINISHED, 0, 1);
+    expectObservedPose(0);
+
+    first.SetLoop(AnimationLoop::REPEAT).Play();
+    mixer.Update(1e100);
+    expect(8, AnimationEventType::LOOP, std::numeric_limits<std::int64_t>::max(), 1);
+    mixer.Update(-1e100);
+    expect(9, AnimationEventType::LOOP, std::numeric_limits<std::int64_t>::min(), -1);
+
+    // The handler can start an incoming action and remove itself at the boundary.
+    first.Play();
+    mixer.SetEventCallback([&](const AnimationEvent& event) {
+        if (event.clip_ == shortClip && event.type_ == AnimationEventType::LOOP) {
+            first.CrossFadeTo(second, 0);
+            mixer.SetEventCallback({});
+        }
+    });
+    mixer.Update(1.75);
+    ExpectPhases(*weights, 1.75f, 0);
+    mixer.Update(0.25);
+    mixer.Update(0.5);
+    ExpectPhases(*weights, 0, 0.5f);
+
+    // Already collected events use the original callback for the remainder of the batch.
+    first.Play();
+    second.PlayTogether();
+    std::vector<std::shared_ptr<const AnimationClip>> previousRecipients;
+    unsigned                                          nextRecipients = 0;
+    mixer.SetEventCallback([&](const AnimationEvent& event) {
+        previousRecipients.push_back(event.clip_);
+        if (event.clip_ == shortClip) {
+            second.Stop();
+            mixer.SetEventCallback([&](const AnimationEvent&) { ++nextRecipients; });
+        }
+    });
+    mixer.Update(4);
+    mixer.Update(2);
+    if (previousRecipients != std::vector{shortClip, longClip} || nextRecipients != 1) {
+        throw std::runtime_error("Replacing an animation listener disrupted event dispatch");
+    }
 }
 
 }  // namespace XOS::Nerion::test

@@ -205,6 +205,13 @@ struct MeshStandardParameters : MeshLitParameters {
     std::shared_ptr<const Texture> metallic_roughness_map_;
 
     /**
+     * @brief Green-channel opacity map with independent UVs and sampling.
+     * @details Multiplies base color alpha before alpha testing, hashing, and blending. Assign
+     * a linear texture and set transparent_ when it supplies fractional coverage.
+     */
+    std::shared_ptr<const Texture> alpha_map_;
+
+    /**
      * @brief Optional linear ambient occlusion texture, sampled from the red channel.
      */
     std::shared_ptr<const Texture> ao_map_;

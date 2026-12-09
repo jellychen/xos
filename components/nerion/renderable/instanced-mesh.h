@@ -92,6 +92,28 @@ public:
     void SetMatrixAt(std::size_t index, const std::array<float, 16>& matrix);
 
     /**
+     * @brief Replace consecutive matrices in one edit, preserving colors and Morph weights.
+     * @param matrices Borrowed column-major affine matrices in mesh-local space.
+     * @param first First capacity index to replace, zero by default.
+     * @details Build the next matrices in an application-owned array and call SetMatrices()
+     * before rendering. A failed validation leaves every slot unchanged.
+     * @throws std::out_of_range If the range exceeds the allocated capacity.
+     * @throws std::invalid_argument If any matrix is nonfinite or non-affine.
+     */
+    void SetMatrices(std::span<const std::array<float, 16>> matrices, std::size_t first = 0);
+
+    /**
+     * @brief Move consecutive instances without changing their orientation, scale or tint.
+     * @param translations Local-space XYZ positions, borrowed until this call returns.
+     * @param first First capacity index to move, zero by default.
+     * @details Call SetTranslations(positions) before submitting the next frame when only
+     * the local origins change. Morph weights remain associated with their original slots.
+     * @throws std::out_of_range If the range exceeds the allocated capacity.
+     * @throws std::invalid_argument If any component is nonfinite. No positions are changed.
+     */
+    void SetTranslations(std::span<const Vec3> translations, std::size_t first = 0);
+
+    /**
      * @brief Read the local transform of one allocated slot.
      * @param index Zero-based capacity index.
      * @return Independent copy of the column-major matrix.
@@ -153,6 +175,11 @@ private:
      * @param instance Candidate slot to validate and publish.
      */
     void SetInstance(std::size_t index, const MeshInstance& instance);
+
+    /**
+     * @brief Forget overrides tied to the replaced geometry's Morph target order.
+     */
+    void OnGeometryReplaced() noexcept override;
 
     /**
      * @brief Validated placement data retained until this node changes its own copy.

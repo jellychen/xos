@@ -9,7 +9,7 @@
 #include "ui/renderer/tile/tile-cache.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
-#include "ui/view/controller/canvas-view.h"
+#include "ui/view/controller/basic/canvas.h"
 
 #include "../../../common/functional/scope-exit.h"
 

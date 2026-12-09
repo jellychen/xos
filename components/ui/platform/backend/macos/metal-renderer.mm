@@ -142,14 +142,31 @@ sk_sp<SkSurface> MetalRenderer::Acquire(WindowMetrics metrics, CGRect bounds) {
  * @brief Present a GPU frame after all of its Skia work on the same command queue.
  * @param surface Fully painted Skia GPU surface wrapping the acquired texture.
  * @param owner Weak window for main-thread recovery if the command fails.
+ * @param initial Metrics of a drawable that can reveal the native window.
  * @return True when a command buffer was committed for the drawable.
  */
-bool MetalRenderer::Present(SkSurface& surface, std::weak_ptr<Window> owner) {
+bool MetalRenderer::Present(
+    SkSurface&                   surface,
+    std::weak_ptr<Window>        owner,
+    std::optional<WindowMetrics> initial) {
     context_->flushAndSubmit(&surface);
     id<MTLCommandBuffer> commands = context_->abandoned() ? nil : [queue_ commandBuffer];
     if (!commands) {
         Invalidate();
         return false;
+    }
+    if (@available(macOS 10.15.4, *)) {
+        if (initial) {
+            const auto metrics = *initial;
+            [drawable_ addPresentedHandler:^(id<MTLDrawable>) {
+              dispatch_async(dispatch_get_main_queue(), ^{
+                if (const auto window = std::static_pointer_cast<AppKitWindow>(owner.lock())) {
+                    window->RevealFirstFrame(metrics);
+                }
+              });
+            }];
+            initial.reset();
+        }
     }
     [commands presentDrawable:drawable_];
     [commands addCompletedHandler:^(id<MTLCommandBuffer> submitted) {
@@ -157,6 +174,12 @@ bool MetalRenderer::Present(SkSurface& surface, std::weak_ptr<Window> owner) {
           dispatch_async(dispatch_get_main_queue(), ^{
             if (auto window = std::static_pointer_cast<AppKitWindow>(owner.lock())) {
                 window->OnMetalSubmissionFailed();
+            }
+          });
+      } else if (initial && submitted.status == MTLCommandBufferStatusCompleted) {
+          dispatch_async(dispatch_get_main_queue(), ^{
+            if (const auto window = std::static_pointer_cast<AppKitWindow>(owner.lock())) {
+                window->RevealFirstFrame(*initial);
             }
           });
       }

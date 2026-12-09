@@ -44,17 +44,24 @@ public:
     /**
      * @brief Record the clipped copy and mip chain. The source must be transfer-readable.
      * @param commands Command buffer for the backdrop transfer.
-     * @param source Opaque image already in transfer-source layout.
+     * @param source Resolved opaque image in transfer-source layout with the capture's format.
      * @param clip Rectangle captured for the glass shader.
      * @param timingPool Optional timestamp pool for recording the copy/mip boundary.
      * @param copyEnd Reset query index at the end of the copy when timingPool is present.
      */
     void Capture(
         VkCommandBuffer commands,
-        VkImage         source,
+        const VulkanImage& source,
         PixelRect       clip,
         VkQueryPool     timingPool = VK_NULL_HANDLE,
         std::uint32_t   copyEnd = 0) const;
+
+    /**
+     * @brief Fill a one-pixel backdrop with the View's premultiplied clear color.
+     * @param commands Command buffer for the backdrop transfer.
+     * @param color Premultiplied color in the target's linear encoding.
+     */
+    void Fill(VkCommandBuffer commands, const VkClearColorValue& color) const;
 
     /**
      * @brief Compare the View's capture footprint and color format against the cached image.
@@ -78,6 +85,12 @@ public:
     }
 
 private:
+
+    /**
+     * @brief Discard a previous capture after earlier shaders finish using it.
+     * @param commands Command buffer for the backdrop transfer.
+     */
+    void BeginCapture(VkCommandBuffer commands) const;
 
     /**
      * @brief Borrow the owning device while retaining the captured scene-linear color.

@@ -9,20 +9,31 @@
 #include "nerion/isolated.h"
 #include "nerion/renderable/instanced-mesh.h"
 #include "nerion/scene/camera/orthographic.h"
+#include "nerion/scene/camera/perspective.h"
 #include "nerion/scene/group.h"
 #include "nerion/scene/light/directional.h"
 #include "nerion/scene/material/normal.h"
+#include "nerion/scene/material/phong.h"
 #include "nerion/scene/scene.h"
+#include "../../components/nerion/adapter/backend/gles/shader/mesh-instances.h"
+#include "../../components/nerion/adapter/compact-raster-instance.h"
 #include "../../components/nerion/adapter/device.h"
 #include "../../components/nerion/adapter/morph-deltas.h"
+#include "../../components/nerion/adapter/raster-instance.h"
 #include "../../components/nerion/scene/instance-culling.h"
+#include "../../components/nerion/scene/instance-range-frustum.h"
+#include "../../components/nerion/scene/object-transform.h"
+
+#include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <tuple>
 
 namespace XOS::Nerion::test {
 namespace {
@@ -43,12 +54,75 @@ void ConfigureCapture(Isolated& renderer) {
 }
 
 /**
+ * @brief Render a public Mesh before and after editing its submitted geometry and material.
+ * @param renderer Device used to check buffer replacement through the ordinary Scene entry point.
+ */
+void VerifyMeshEditCapture(Isolated& renderer) {
+    constexpr PixelSize kSize{64, 64};
+    Scene               scene;
+    const auto          geometry = Geometry::Plane();
+    const auto          material = std::make_shared<MeshMaterial>(MeshBasicMaterial{
+                 {1, 0, 0, 1}
+    });
+    const auto          mesh     = std::make_shared<Mesh>(geometry, material);
+    mesh->cast_shadow_           = true;
+    mesh->receive_shadow_        = true;
+    scene.Add(mesh);
+    OrthographicCamera camera{-2, 2, 2, -2, 0.1f, 20};
+    camera.position_.z_ = 4;
+    ConfigureCapture(renderer);
+    const auto original = renderer.RenderToImage(scene, camera, kSize);
+    auto vertices = std::vector<Vertex>{geometry->Vertices().begin(), geometry->Vertices().end()};
+    for (auto& vertex : vertices) {
+        vertex.position_.x_ += 1;
+    }
+    mesh->SetVertices(vertices);
+    material->color_ = {0, 0, 1, 1};
+    mesh->SetOpacity(0.5f);
+    const std::weak_ptr<const Geometry> editedLifetime = mesh->GetGeometry();
+    const auto                          edited = renderer.RenderToImage(scene, camera, kSize);
+    const auto                          pixel  = [](const Image& image, unsigned x, unsigned y) {
+        const auto  first = 4 * (y * image.size_.width_ + x);
+        const auto& bytes = image.pixels_;
+        return std::array{bytes[first], bytes[first + 1], bytes[first + 2]};
+    };
+    const auto before = pixel(original, 32, 32);
+    const auto after  = pixel(edited, 48, 32);
+    if (before[0] < 250 || after[2] < 150 || after[2] > 170 ||
+        pixel(edited, 32, 32) != pixel(original, 48, 32)) {
+        throw std::runtime_error("The renderer did not use the edited mesh vertices and opacity");
+    }
+    mesh->SetGeometry(geometry);
+    const auto restored = renderer.RenderToImage(scene, camera, kSize);
+    if (pixel(restored, 32, 32) != after || !editedLifetime.expired()) {
+        throw std::runtime_error("Replacing geometry lost material edits or retained old geometry");
+    }
+    scene.SetOverrideMaterial(
+        MeshBasicMaterial{
+            {0, 1, 0, 1}
+    });
+    const auto overridden     = renderer.RenderToImage(scene, camera, kSize);
+    material->allow_override_ = false;
+    const auto optedOut       = renderer.RenderToImage(scene, camera, kSize);
+    material->allow_override_ = true;
+    scene.ClearOverrideMaterial();
+    const auto authored = renderer.RenderToImage(scene, camera, kSize);
+    mesh->visible_      = false;
+    const auto hidden   = renderer.RenderToImage(scene, camera, kSize);
+    if (pixel(overridden, 32, 32)[1] <= after[1] || optedOut.pixels_ != restored.pixels_ ||
+        authored.pixels_ != restored.pixels_ || pixel(hidden, 32, 32) != pixel(hidden, 0, 0)) {
+        throw std::runtime_error(
+            "Scene material override or Mesh visibility changed the authored state");
+    }
+}
+
+/**
  * @brief Generate the same indexed 16 by 16 panel used by Three.js PlaneGeometry.
  * @return Tessellated panel with one relative translation target.
  */
 std::shared_ptr<const Geometry> BuildBenchmarkPanel() {
-    constexpr unsigned kSegments = 16;
-    constexpr unsigned kRow      = kSegments + 1;
+    constexpr unsigned         kSegments = 16;
+    constexpr unsigned         kRow      = kSegments + 1;
     std::vector<Vertex>        vertices;
     std::vector<std::uint32_t> indices;
     vertices.reserve(kRow * kRow);
@@ -166,7 +240,77 @@ void VerifyInstanceRanges(Isolated& renderer) {
     mesh->SetCount(kCapacity);
     check(130);
 
-    // Detach the shared source, then move a second slot in the previously excluded warm leaf.
+    // A bulk edit touches both sides of the 384-slot leaf boundary. A failure in its
+    // final matrix must leave the first slot, shared storage and cached bounds intact.
+    constexpr std::size_t kBoundary = 383;
+    const std::array original{
+        mesh->GetMatrixAt(kBoundary), mesh->GetMatrixAt(kBoundary + 1)};
+    auto replacement = original;
+    replacement[0][12] = -0.7f;
+    replacement[1][12] = std::numeric_limits<float>::infinity();
+    bool rejected = false;
+    try {
+        mesh->SetMatrices(replacement, kBoundary);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    if (!rejected || mesh->GetMatrixAt(kBoundary) != original[0]) {
+        throw std::runtime_error("A rejected bulk update left a partially edited instance range");
+    }
+    replacement[1][12] = 0.7f;
+    rejected = false;
+    const auto last = mesh->GetMatrixAt(kCapacity - 1);
+    try {
+        mesh->SetMatrices(replacement, kCapacity - 1);
+    } catch (const std::out_of_range&) {
+        rejected = true;
+    }
+    if (!rejected || mesh->GetMatrixAt(kCapacity - 1) != last) {
+        throw std::runtime_error("An overflowing bulk update changed the last instance");
+    }
+    mesh->SetMatrices(replacement, kBoundary);
+    check(132);
+    if (data->Instances()[kBoundary].matrix_ != original[0] ||
+        data->Instances()[kBoundary + 1].matrix_ != original[1]) {
+        throw std::runtime_error("A bulk update mutated shared instance data");
+    }
+    mesh->SetMatrices(original, kBoundary);
+    check(130);
+
+    // Warm both leaves before moving their origins. A rejected edit cannot mutate either leaf.
+    const std::array oldOrigins{
+        Vec3{original[0][12], original[0][13], original[0][14]},
+        Vec3{original[1][12], original[1][13], original[1][14]}};
+    auto newOrigins = oldOrigins;
+    newOrigins[0].x_ = -0.7f;
+    newOrigins[1].x_ = std::numeric_limits<float>::quiet_NaN();
+    rejected = false;
+    try {
+        mesh->SetTranslations(newOrigins, kBoundary);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    if (!rejected || mesh->GetMatrixAt(kBoundary) != original[0]) {
+        throw std::runtime_error("A rejected translation changed a previously published slot");
+    }
+    newOrigins[1].x_ = 0.7f;
+    mesh->SetTranslations(newOrigins, kBoundary);
+    check(132);
+    if (mesh->GetMatrixAt(kBoundary) != replacement[0] ||
+        mesh->GetMatrixAt(kBoundary + 1) != replacement[1]) {
+        throw std::runtime_error("Translation updates changed an instance's authored basis");
+    }
+
+    // A translation cannot downgrade a pending basis edit in the same leaf before culling.
+    auto stretched = replacement[1];
+    stretched[0] = -24;
+    mesh->SetMatrixAt(kBoundary + 1, stretched);
+    mesh->SetTranslations(oldOrigins, kBoundary);
+    check(131);
+    mesh->SetMatrices(original, kBoundary);
+    check(130);
+
+    // Move two more slots in the previously excluded warm leaf.
     auto moved = mesh->GetMatrixAt(kEdited);
     moved[12]  = -0.35f;
     mesh->SetMatrixAt(kEdited, moved);
@@ -184,6 +328,184 @@ void VerifyInstanceRanges(Isolated& renderer) {
     // Clear the explicit pose and let the visibility merge return to inherited weights.
     mesh->ClearMorphAt(kRestore);
     check(129);
+}
+
+/**
+ * @brief Compare patched instance records with a clean pack after origin and basis edits.
+ */
+void VerifyInstanceOriginPatch() {
+    using namespace Detail;
+    Draw draw;
+    draw.model_     = Matrix{1};
+    draw.transform_ = Matrix{1};
+    std::array<std::byte, sizeof(RasterInstance)> kept{};
+    std::array<std::byte, sizeof(RasterInstance)> rebuilt{};
+    static_cast<void>(StoreRasterInstance(draw, 0, kept.data(), false));
+
+    // Only the clip transform and model origin change when the placement moves.
+    draw.model_[3].x     = 2;
+    draw.transform_[3].x = 0.25f;
+    std::size_t attributes{};
+    const auto moved = StoreRasterInstance(draw, 0, kept.data(), true, &attributes);
+    static_cast<void>(StoreRasterInstance(draw, 0, rebuilt.data(), false));
+    if (kept != rebuilt || attributes != sizeof(glm::vec4) ||
+        moved != sizeof(Matrix) + sizeof(glm::vec4)) {
+        throw std::runtime_error("A translated placement repacked its unchanged normal basis");
+    }
+
+    // A mirrored basis changes both the inverse transpose and the orientation lane.
+    draw.model_[0].x = -2;
+    const auto mirrored = StoreRasterInstance(draw, 0, kept.data(), true);
+    static_cast<void>(StoreRasterInstance(draw, 0, rebuilt.data(), false));
+    if (kept != rebuilt || mirrored != sizeof(RasterInstance)) {
+        throw std::runtime_error("A basis change left stale native normal or facing data");
+    }
+}
+
+/**
+ * @brief Compare translated boxes on either side of all six padded clip planes.
+ */
+void VerifySharedFrustumEdges() {
+    constexpr PixelSize      kSize{96, 96};
+    constexpr float          kLateral = 1.5f + 2.0f / kSize.width_;
+    constexpr std::array     kFaces{-kLateral, kLateral, -kLateral, kLateral, -0.5f, 1.5f};
+    constexpr float          kUlp = std::numeric_limits<float>::epsilon();
+    constexpr std::array     kOffsets{-0.001f, -4 * kUlp, 0.0f, 4 * kUlp, 0.001f};
+    constexpr GeometryBounds kBounds{
+        {-0.5f, -0.5f, -0.5f},
+        {0.5f, 0.5f, 0.5f},
+        {}
+    };
+    const Detail::Matrix               identity{1};
+    const Detail::CameraFrustum        frustum{identity, kSize};
+    const MeshInstance                 reference;
+    const Detail::InstanceRangeFrustum range{identity, reference, kBounds, frustum};
+
+    // The small offsets straddle the roundoff guard. The wider offsets prove that both sides
+    // are tested without turning the comparison into an all-visible fixture.
+    for (std::size_t face = 0; face < kFaces.size(); ++face) {
+        std::size_t visible = 0;
+        for (float offset : kOffsets) {
+            auto instance                   = reference;
+            instance.matrix_[14]            = 0.5f;
+            instance.matrix_[12 + face / 2] = kFaces[face] + offset;
+            const auto     full             = identity * glm::make_mat4(instance.matrix_.data());
+            const bool     expected         = !frustum.Excludes(kBounds, full);
+            Detail::Matrix model;
+            if (range.Resolve(instance, model) != expected ||
+                (expected && std::memcmp(&model, &full, sizeof(model)) != 0)) {
+                throw std::runtime_error("Shared culling changed coverage at a clip plane");
+            }
+            visible += expected;
+        }
+        if (visible == 0 || visible == kOffsets.size()) {
+            throw std::runtime_error("Shared clip-plane fixture did not straddle its boundary");
+        }
+    }
+}
+
+/**
+ * @brief Check world and clip transforms against full GLM products in authored slot order.
+ */
+void VerifyInstanceProjectionBases() {
+    constexpr std::size_t kCount = 4608;
+    constexpr PixelSize   kSize{96, 96};
+    const auto            plane = Geometry::Plane(0.1f, 0.1f);
+    Scene                 scene;
+    const auto            parent = scene.CreateChild<Group>();
+    parent->position_.Set(-0.31f, 0.19f, -0.4f);
+    parent->rotation_.Set(0.13f, -0.34f, 0.29f);
+    parent->scale_.Set(1.7f, 0.56f, 1.18f);
+    const auto mesh = parent->CreateChild<InstancedMesh>(plane, MeshBasicMaterial{}, kCount);
+    const auto outside = [](std::size_t slot) {
+        return slot % Detail::InstanceBoundsIndex::leaf_capacity_ == 0;
+    };
+    for (std::size_t slot = 0; slot < kCount; ++slot) {
+        auto matrix = mesh->GetMatrixAt(slot);
+        // Many placements share this sheared basis. Some require the complete transform.
+        matrix[0] = slot % 47 == 13 ? -0.75f : 0.75f;
+        matrix[4] = 0.2f;
+        matrix[9] = slot % 23 == 7 ? -0.0f : 0.0f;
+        matrix[5] = 1.15f;
+        matrix[12] = outside(slot) ? 160.0f : 0.01f * (float(slot % 83) - 41.0f);
+        matrix[13] = 0.016f * (float(slot % 37) - 18.0f);
+        matrix[14] = 0.008f * (float(slot % 53) - 26.0f);
+        mesh->SetMatrixAt(slot, matrix);
+    }
+
+    PerspectiveCamera camera{55, 0.1f, 80};
+    camera.position_.Set(2.7f, 3.1f, 8.7f);
+    camera.LookAt(0.25f, -0.11f, -0.2f);
+    const SceneView view{scene, camera};
+    const auto         world  = Detail::WorldTransform(*mesh);
+    const auto         bounds = *plane->LocalBounds();
+    Detail::Compositor planner;
+    for (const bool cull : {false, true}) {
+        // The distant placement in every leaf also exercises compacted slot order.
+        mesh->frustum_culled_                  = cull;
+        const auto&                 frame      = planner.Build(view, kSize, 1, {});
+        const auto&                 projection = frame.lighting_.front().world_to_clip_;
+        const Detail::CameraFrustum frustum{projection, kSize};
+        std::size_t                 next = 0;
+        for (std::size_t slot = 0; slot < kCount; ++slot) {
+            const auto source        = mesh->GetMatrixAt(slot);
+            const auto expectedModel = world * glm::make_mat4(source.data());
+            // Check both culling paths against the full model test, including mixed bases.
+            if (cull && frustum.Excludes(bounds, expectedModel)) {
+                continue;
+            }
+            const auto  expectedClip = projection * expectedModel;
+            const auto& draw         = frame.draws_.at(next++);
+            if (std::memcmp(&draw.model_, &expectedModel, sizeof(expectedModel)) != 0 ||
+                std::memcmp(&draw.transform_, &expectedClip, sizeof(expectedClip)) != 0) {
+                throw std::runtime_error(
+                    "Shared instance basis changed world or clip matrix at slot " +
+                    std::to_string(slot));
+            }
+        }
+        if (next != frame.draws_.size()) {
+            throw std::runtime_error("Shared instance projection changed the visible slots");
+        }
+        planner.Finish(false);
+    }
+
+    // Restore a common basis and ensure backend caps still split the verified run correctly.
+    mesh->frustum_culled_ = false;
+    auto basis = mesh->GetMatrixAt(0);
+    std::vector<std::array<float, 16>> uniform;
+    uniform.reserve(kCount);
+    for (std::size_t slot = 0; slot < kCount; ++slot) {
+        auto matrix = mesh->GetMatrixAt(slot);
+        std::ranges::copy_n(basis.begin(), 12, matrix.begin());
+        uniform.push_back(matrix);
+    }
+    mesh->SetMatrices(uniform);
+    const auto& rigid = planner.Build(view, kSize, 1, {}).draws_;
+    constexpr std::size_t kCap = 997;
+    if (rigid.size() != kCount || rigid.front().rigid_instance_run_ < 2) {
+        throw std::runtime_error("Shared projection did not certify a rigid instance range");
+    }
+    for (std::size_t index = 0; index < rigid.size(); index += kCap) {
+        const auto remaining = std::span{rigid}.subspan(index);
+        if (Detail::RasterInstanceCount(remaining, kCap) != std::min(kCap, remaining.size())) {
+            throw std::runtime_error("A verified run crossed a native batch limit");
+        }
+    }
+    planner.Finish(false);
+
+    // Changing only one basis must invalidate the proof before the next frame is encoded.
+    constexpr std::size_t kReflection = kCount / 2;
+    auto reflected = uniform[kReflection];
+    reflected[0] = -reflected[0];
+    mesh->SetMatrixAt(kReflection, reflected);
+    const auto& mixed = planner.Build(view, kSize, 1, {}).draws_;
+    const auto draws = std::span{mixed};
+    const bool split = Detail::RasterInstanceCount(draws, kCount) == kReflection &&
+                       Detail::RasterInstanceCount(draws.subspan(kReflection), kCount) == 1;
+    planner.Finish(false);
+    if (!split) {
+        throw std::runtime_error("A mirrored placement was merged with the previous winding");
+    }
 }
 
 /**
@@ -241,8 +563,9 @@ void VerifySharedMorphBake(Isolated& renderer) {
         throw std::runtime_error("Instance packets lost their shared material identity");
     }
     const auto cached = first.draws_.front().geometry_;
-    if (cached == source ||
-        first.draws_[kOverride].geometry_ != source || first.draws_[kCount].geometry_ != cached ||
+    const auto bindPose = Geometry::Snapshot(source);
+    if (cached == bindPose ||
+        first.draws_[kOverride].geometry_ != bindPose || first.draws_[kCount].geometry_ != cached ||
         !first.draws_.front().Morph().empty() || first.draws_[kOverride].Morph().empty() ||
         first.draws_.front().range_.first_ != 3 ||
         first.draws_.front().range_.count_ != half - 3 ||
@@ -288,7 +611,7 @@ void VerifySharedMorphBake(Isolated& renderer) {
     }
     mesh->materials_[0].alpha_hash_ = true;
     const auto& hashed = planner.Build(view, kSize, 1, {});
-    if (hashed.draws_.front().geometry_ != source || hashed.draws_.front().Morph().empty()) {
+    if (hashed.draws_.front().geometry_ != bindPose || hashed.draws_.front().Morph().empty()) {
         throw std::runtime_error("Alpha hash lost its original bind-pose positions");
     }
     planner.Finish(false);
@@ -309,28 +632,32 @@ void VerifySharedMorphBake(Isolated& renderer) {
 /**
  * @brief Exercise retained instance records when only a pose, placement, count or camera changes.
  * @param renderer Device used to compare updated and restored raster output.
+ * @param count Active slots. The larger fixture exceeds the GLES uniform-block limit.
+ * @param columns Number of distinct placements per grid row.
  */
-void VerifyRetainedInstanceRecords(Isolated& renderer) {
-    constexpr PixelSize   kSize{128, 96};
-    constexpr std::size_t kCount = 48;
-    const auto mesh = std::make_shared<InstancedMesh>(
-        BuildBenchmarkPanel(), MeshBasicMaterial{{1, 0.75f, 0.5f, 1}}, kCount);
-    for (std::size_t slot = 0; slot < kCount; ++slot) {
+void VerifyRetainedInstanceRecords(Isolated& renderer, std::size_t count, std::size_t columns) {
+    constexpr PixelSize kSize{128, 96};
+    const auto          rows = (count + columns - 1) / columns;
+    const MeshBasicMaterial material{{1, 0.75f, 0.5f, 1}};
+    const auto mesh = std::make_shared<InstancedMesh>(BuildBenchmarkPanel(), material, count);
+    for (std::size_t slot = 0; slot < count; ++slot) {
         auto matrix = mesh->GetMatrixAt(slot);
-        matrix[12] = float(slot % 8) - 3.5f;
-        matrix[13] = float(slot / 8) - 2.5f;
+        matrix[12]  = float(slot % columns) - 0.5f * float(columns - 1);
+        matrix[13]  = float(slot / columns) - 0.5f * float(rows - 1);
         mesh->SetMatrixAt(slot, matrix);
     }
     Scene scene;
     scene.Add(mesh);
-    OrthographicCamera camera{-4, 4, 3, -3, 0.1f, 20};
+    const auto         halfWidth  = 0.5f * float(columns) + 1;
+    const auto         halfHeight = 0.5f * float(rows) + 1;
+    OrthographicCamera camera{-halfWidth, halfWidth, halfHeight, -halfHeight, 0.1f, 20};
     camera.position_.z_ = 4;
     const SceneView view{scene, camera};
     ConfigureCapture(renderer);
     mesh->SetMorphWeight(0, 0.5f);
-    const auto draw = [&] { return renderer.RenderToImage(view, kSize); };
-    const auto image = draw();
-    const auto steady = draw();
+    const auto draw      = [&] { return renderer.RenderToImage(view, kSize); };
+    const auto image     = draw();
+    const auto steady    = draw();
     const auto unchanged = renderer.LastMeshInstanceStats();
     if (steady.pixels_ != image.pixels_ || unchanged.uploaded_bytes_ || !unchanged.reused_bytes_) {
         throw std::runtime_error("An unchanged mesh rewrote its native instance stream");
@@ -338,17 +665,43 @@ void VerifyRetainedInstanceRecords(Isolated& renderer) {
 
     // The packed offset and count are unchanged even though the separate influence data differs.
     mesh->SetMorphWeight(0, -0.5f);
-    const auto morphed = draw();
+    const auto morphed  = draw();
     const auto poseOnly = renderer.LastMeshInstanceStats();
     if (morphed.pixels_ == image.pixels_ || poseOnly.uploaded_bytes_ ||
         poseOnly.reused_bytes_ != unchanged.reused_bytes_) {
-        throw std::runtime_error("A coefficient edit reuploaded instances or left stale Morph pixels");
+        throw std::runtime_error(
+            "A coefficient edit reuploaded instances or left stale Morph pixels");
     }
     mesh->SetMorphWeight(0, 0.5f);
+    if (draw().pixels_ != image.pixels_) {
+        throw std::runtime_error("Restoring the pose changed the retained mesh");
+    }
+
+    // Change RGB in the last texture row without moving the camera or any instance.
+    mesh->SetColorAt(count - 1, {0.25f, 1, 1});
+    const auto tinted   = draw();
+    const auto tintOnly = renderer.LastMeshInstanceStats();
+    if (tinted.pixels_ == image.pixels_ || tinted.pixels_ == morphed.pixels_ ||
+        !tintOnly.uploaded_bytes_) {
+        throw std::runtime_error("A tint-only edit lost the color change in its last instance");
+    }
+    if (renderer.GetBackend() == Backend::GLES && count > 512 && tintOnly.reused_bytes_) {
+        // When the fence permits a patch, earlier rows and clip matrices must stay resident.
+        const auto tail    = 1 + (count - 1) % Detail::kGlesInstanceRow;
+        const bool compact = tintOnly.uploaded_bytes_ + tintOnly.reused_bytes_ ==
+                             count * sizeof(Detail::CompactRasterInstance);
+        const auto attributeBytes = compact
+                                        ? 2 * sizeof(glm::vec4)
+                                        : sizeof(Detail::RasterInstance) - sizeof(Detail::Matrix);
+        if (tintOnly.uploaded_bytes_ != tail * attributeBytes) {
+            throw std::runtime_error("A tint edit reuploaded GLES clip matrices or earlier rows");
+        }
+    }
+    mesh->SetColorAt(count - 1, {1, 1, 1});
 
     // Edit the first slot's own matrix and RGB, then shorten and restore the active interval.
     const auto original = mesh->GetMatrixAt(0);
-    auto moved = original;
+    auto       moved    = original;
     moved[12] += 0.25f;
     mesh->SetMatrixAt(0, moved);
     mesh->SetColorAt(0, {0.25f, 1, 1});
@@ -357,20 +710,107 @@ void VerifyRetainedInstanceRecords(Isolated& renderer) {
     }
     mesh->SetMatrixAt(0, original);
     mesh->SetColorAt(0, {1, 1, 1});
-    mesh->SetCount(kCount - 8);
+    // The last row of the large fixture is partial. Leave a different number of live texels.
+    mesh->SetCount(count - 3);
     if (draw().pixels_ == image.pixels_) {
         throw std::runtime_error("A shorter instance prefix still rendered its old tail");
     }
-    mesh->SetCount(kCount);
+    mesh->SetCount(count);
+    if (draw().pixels_ != image.pixels_) {
+        throw std::runtime_error("Restoring the full retained prefix changed its pixels");
+    }
     camera.position_.x_ = 0.25f;
     camera.LookAt(0.25f, 0, 0);
-    if (draw().pixels_ == image.pixels_ || !renderer.LastMeshInstanceStats().uploaded_bytes_) {
+    const auto movedImage = draw();
+    const auto movedStats = renderer.LastMeshInstanceStats();
+    if (movedImage.pixels_ == image.pixels_ || !movedStats.uploaded_bytes_) {
         throw std::runtime_error("A moved camera reused instance records with outdated transforms");
+    }
+    if (renderer.GetBackend() == Backend::GLES && count > 512 && movedStats.reused_bytes_) {
+        const bool compact = movedStats.uploaded_bytes_ + movedStats.reused_bytes_ ==
+                             count * sizeof(Detail::CompactRasterInstance);
+        const auto clipBytes = compact ? sizeof(glm::vec4) : sizeof(Detail::Matrix);
+        if (movedStats.uploaded_bytes_ != count * clipBytes) {
+            throw std::runtime_error("A camera pan reuploaded nonprojected GLES instance data");
+        }
     }
     camera.position_.x_ = 0;
     camera.LookAt(0, 0, 0);
     if (draw().pixels_ != image.pixels_) {
         throw std::runtime_error("Restoring the camera and instance prefix changed the frame");
+    }
+    const bool vulkan = renderer.GetBackend() == Backend::VULKAN;
+    const bool gles   = renderer.GetBackend() == Backend::GLES && count > 512;
+    if (!vulkan && !gles && renderer.GetBackend() != Backend::METAL) {
+        return;
+    }
+
+    // A shader that needs bind-pose positions keeps the Morph records in the full native stream.
+    // This prevents the larger fixture's shared geometry bake from masking the layout transition.
+    mesh->material_.alpha_hash_ = true;
+    mesh->material_.fog_        = false;
+    const auto posed            = draw();
+
+    // Disabling Morph switches the same placements to a shorter layout in the reused frame slot.
+    mesh->SetMorphWeight(0, 0);
+    const auto rigid      = draw();
+    const auto rigidStats = renderer.LastMeshInstanceStats();
+    const auto bytes      = count * sizeof(Detail::CompactRasterInstance) +
+                       (vulkan ? sizeof(Detail::RasterInstanceBasis) : 0);
+    if (rigidStats.uploaded_bytes_ != bytes) {
+        throw std::runtime_error(
+            "The shared-basis transition wrote " + std::to_string(rigidStats.uploaded_bytes_) +
+            " bytes, expected " + std::to_string(bytes));
+    }
+    if (rigid.pixels_ == posed.pixels_ || draw().pixels_ != rigid.pixels_) {
+        throw std::runtime_error("Switching to the shared basis produced stale instance data");
+    }
+    const auto reused = renderer.LastMeshInstanceStats();
+    if (reused.uploaded_bytes_ || reused.reused_bytes_ != bytes) {
+        throw std::runtime_error("An unchanged shared-basis stream was rewritten");
+    }
+
+    // A single tint edit touches only its slot. Metal retains the two unchanged origin vectors.
+    mesh->SetColorAt(count - 1, {0.25f, 1, 1});
+    const auto rigidTint = draw();
+    const auto tintStats = renderer.LastMeshInstanceStats();
+    const auto tail      = 1 + (count - 1) % Detail::kGlesInstanceRow;
+    const auto tintBytes = gles ? (tintStats.reused_bytes_ ? tail * 2 * sizeof(glm::vec4) : bytes)
+                           : vulkan ? sizeof(Detail::CompactRasterInstance)
+                                    : sizeof(glm::vec4);
+    if (rigidTint.pixels_ == rigid.pixels_ || tintStats.uploaded_bytes_ != tintBytes) {
+        throw std::runtime_error("A compact placement edit changed unrelated bytes or was lost");
+    }
+    mesh->SetColorAt(count - 1, {1, 1, 1});
+    mesh->SetMorphWeight(0, 0.5f);
+    if (draw().pixels_ != posed.pixels_) {
+        throw std::runtime_error("Switching back to full Morph records changed the frame");
+    }
+    if (gles) {
+        // A complete Morph batch and a compact textured batch share the unlit program.
+        // The next SSAA sample must bind both published layouts with their own clip offset.
+        const auto sibling =
+            std::make_shared<InstancedMesh>(mesh->GetGeometry(), mesh->material_, count);
+        sibling->position_.z_ = 0.5f;
+        for (std::size_t slot = 0; slot < count; ++slot) {
+            sibling->SetMatrixAt(slot, mesh->GetMatrixAt(slot));
+        }
+        scene.Add(sibling);
+        scene.SetSsaa({.samples_ = 4});
+        const auto mixed      = draw();
+        const auto mixedStats = renderer.LastMeshInstanceStats();
+
+        // A change in Z scale keeps this flat panel's authored vertices identical and forces
+        // its batch to use full records, which gives an exact uncompressed reference.
+        auto basis = sibling->GetMatrixAt(0);
+        basis[10]  = 0.75f;
+        sibling->SetMatrixAt(0, basis);
+        if (draw().pixels_ != mixed.pixels_ || mixedStats.placements_ != 8 * count ||
+            mixedStats.uploaded_bytes_ + mixedStats.reused_bytes_ !=
+                4 * count *
+                    (sizeof(Detail::RasterInstance) + sizeof(Detail::CompactRasterInstance))) {
+            throw std::runtime_error("Mixing GLES texture layouts changed a repeated sample");
+        }
     }
 }
 
@@ -451,7 +891,24 @@ void VerifyMorphCulling(Isolated& renderer) {
     key->position_.Set(2, 3, 4);
     scene.Add(key);
     instances->cast_shadow_ = true;
-    if (count() != 12) {
+    if (count() != 6) {
+        throw std::runtime_error("Shadow casters must stay culled when the camera has no receiver");
+    }
+
+    // A visible receiver makes the light pass necessary. Verify its own draw count separately
+    // so temporarily retaining offscreen casters cannot reintroduce camera overdraw.
+    const auto receiver = std::make_shared<Mesh>(Geometry::Plane(4, 4), MeshPhongMaterial{});
+    receiver->position_.z_  = -0.5f;
+    receiver->receive_shadow_ = true;
+    scene.Add(receiver);
+    const auto& planned = planner.Build(view, kSize, 1, {});
+    const bool keptCasters = std::ranges::any_of(planned.passes_, [](const auto& pass) {
+        const auto* draw = std::get_if<Detail::DrawPass>(&pass);
+        return draw && draw->count_ == 7 && draw->shadows_ &&
+               draw->shadows_->casters_.size() == 12 && draw->shadows_->standalone_count_ == 6;
+    });
+    planner.Finish(false);
+    if (!keptCasters) {
         throw std::runtime_error("Camera culling dropped potential offscreen shadow casters");
     }
 
@@ -465,8 +922,13 @@ void VerifyMorphCulling(Isolated& renderer) {
         throw std::runtime_error("Active unbounded morph deltas must keep camera coverage");
     }
     VerifyInstanceRanges(renderer);
+    VerifyMeshEditCapture(renderer);
+    VerifyInstanceOriginPatch();
+    VerifySharedFrustumEdges();
+    VerifyInstanceProjectionBases();
     VerifySharedMorphBake(renderer);
-    VerifyRetainedInstanceRecords(renderer);
+    VerifyRetainedInstanceRecords(renderer, 48, 8);
+    VerifyRetainedInstanceRecords(renderer, 517, 32);
 }
 
 /**
@@ -666,8 +1128,8 @@ Image BenchmarkDenseMorphs(Isolated& renderer) {
     using Clock = std::chrono::steady_clock;
     std::array<double, kSamples> elapsed{};
     std::array<double, kSamples> refreshed{};
-    // Normal debug output ignores instance RGB, so changing it forces an equally sized upload
-    // without altering the camera, animation, vertex workload or rendered pixels.
+    // Normal debug output ignores instance RGB, so change each tint without altering the
+    // camera, animation, vertex workload or rendered pixels.
     for (std::size_t sample = 0; sample < refreshed.size(); ++sample) {
         for (unsigned order = 0; order < 2; ++order) {
             // Alternate ordering to avoid charging CPU or GPU warm-up to just one mode.
@@ -680,11 +1142,14 @@ Image BenchmarkDenseMorphs(Isolated& renderer) {
             }
             const auto start = Clock::now();
             const auto image = renderer.RenderToImage(view, kSize);
-            auto& timings = refresh ? refreshed : elapsed;
-            timings[sample] = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-            if (image.pixels_ != reference.pixels_ ||
-                renderer.LastMeshInstanceStats().uploaded_bytes_ != (refresh ? stats.reused_bytes_ : 0)) {
-                throw std::runtime_error("Changing instance uploads changed the dense Morph workload");
+            auto&      timings = refresh ? refreshed : elapsed;
+            timings[sample] =
+                std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            const auto packed = renderer.LastMeshInstanceStats();
+            if (image.pixels_ != reference.pixels_ || (packed.uploaded_bytes_ != 0) != refresh ||
+                packed.uploaded_bytes_ + packed.reused_bytes_ != stats.reused_bytes_) {
+                throw std::runtime_error(
+                    "Changing instance uploads changed the dense Morph workload");
             }
         }
     }
@@ -738,6 +1203,7 @@ Image ProfileDenseMorphs(const IsolatedOptions& options) {
     constexpr Color kClear{0.0625f, 0.125f, 0.25f, 1};
     constexpr unsigned kWarm = 4;
     constexpr unsigned kSamples = 24;
+    std::cout << "Recorded draw packet " << sizeof(Detail::Draw) << " bytes\n";
     auto profileOptions = options;
     profileOptions.enable_gpu_timing_ = true;
     const auto device = Detail::MakeDevice(profileOptions);
@@ -806,6 +1272,95 @@ Image ProfileDenseMorphs(const IsolatedOptions& options) {
                 std::ranges::sort(times);
                 std::cout << times[times.size() / 2] << " ms from " << times.size() << " samples\n";
             }
+        }
+    }
+
+    // Replay a moving camera without pixel transfer, using the same sequence as r187.
+    constexpr unsigned kFrameWarmup  = 7;
+    constexpr unsigned kFrameSamples = 100;
+    const auto         complete      = [&](unsigned index, std::size_t* uploaded = nullptr,
+                                   Detail::OffscreenCompletionProfile* profile = nullptr,
+                                   double* planning = nullptr) {
+        const auto start    = Clock::now();
+        camera.position_.x_ = (static_cast<float>(index % 16) - 8.0f) / 1024.0f;
+        camera.LookAt(camera.position_.x_, 0, 0);
+        const auto& frame = planner.Build(view, kDenseSize, 1, kClear, {});
+        if (planning) {
+            *planning = ReadbackProfile::Elapsed(start);
+        }
+        device->RenderOffscreenAndWait(frame, profile);
+        planner.Finish(true);
+        const auto elapsed = ReadbackProfile::Elapsed(start);
+        // Check the submitted workload and collect upload counters outside the timed interval.
+        if (frame.mesh_instance_stats_.placements_ != kDenseCount) {
+            throw std::runtime_error("The moving camera did not submit the full dense grid");
+        }
+        if (uploaded) {
+            *uploaded = frame.mesh_instance_stats_.uploaded_bytes_;
+        }
+        return elapsed;
+    };
+    for (unsigned index = 0; index < kFrameWarmup; ++index) {
+        static_cast<void>(complete(index));
+    }
+    std::array<double, kFrameSamples>      frameTimes{};
+    std::array<std::size_t, kFrameSamples> instanceUploads{};
+    for (unsigned index = 0; index < frameTimes.size(); ++index) {
+        frameTimes[index] = complete(index, &instanceUploads[index]);
+    }
+    std::ranges::sort(frameTimes);
+    std::cout << "Update to GPU completion p50 " << frameTimes[kFrameSamples / 2 - 1] << " ms, p95 "
+              << frameTimes[kFrameSamples * 95 / 100 - 1] << " ms (" << frameTimes.size()
+              << " frames)\n";
+    std::ranges::sort(instanceUploads);
+    const auto medianUpload = instanceUploads[kFrameSamples / 2 - 1];
+    std::cout << "Camera motion instance upload p50 " << medianUpload << " bytes\n";
+    // Every frame in this benchmark completes before refreshing the same visible slots.
+    if (device->GetBackend() == Backend::GLES && medianUpload != kDenseCount * sizeof(glm::vec4)) {
+        throw std::runtime_error(
+            "A completed GLES camera pan reuploaded resident instance attributes");
+    }
+
+    // Collect matched host and GPU stages separately so the comparison above pays no query cost.
+    using Phases = std::tuple<double, double, Detail::OffscreenCompletionProfile>;
+    std::array<Phases, kFrameSamples> diagnostic{};
+    for (unsigned index = 0; index < diagnostic.size(); ++index) {
+        auto& [duration, planning, profile] = diagnostic[index];
+        duration = complete(index, nullptr, &profile, &planning);
+    }
+    std::ranges::sort(diagnostic, {}, [](const auto& sample) { return std::get<0>(sample); });
+    for (const unsigned percentile : {50u, 95u}) {
+        // Attribute the long frame using its own stage measurements.
+        const auto& [duration, planning, profile] =
+            diagnostic[diagnostic.size() * percentile / 100 - 1];
+        std::cout << "Moving Morph instrumented p" << percentile << " total " << duration
+                  << " ms, plan " << planning << " ms, prepare " << profile.prepare_ms_
+                  << " ms, encode " << profile.encode_ms_ << " ms, submit " << profile.submit_ms_
+                  << " ms, wait " << profile.wait_ms_ << " ms, GPU ";
+        if (profile.gpu_render_ms_) {
+            std::cout << *profile.gpu_render_ms_ << " ms\n";
+        } else {
+            std::cout << "unavailable\n";
+        }
+    }
+
+    // Move the camera by four exact physical pixels after the measured sequence. A stale clip
+    // stream or an overwrite in another column would break the translated image.
+    constexpr std::size_t kCameraShiftPx = 4;
+    constexpr std::size_t kPixelBytes    = 4;
+    camera.position_.x_                  = 0.125f;
+    camera.LookAt(camera.position_.x_, 0, 0);
+    ReadbackProfile shiftedProfile;
+    const auto      shifted = capture(true, shiftedProfile, ignored);
+    const auto      stride  = std::size_t(kDenseSize.width_) * kPixelBytes;
+    const auto      offset  = kCameraShiftPx * kPixelBytes;
+    for (std::size_t row = 0; row < std::size_t(kDenseSize.height_); ++row) {
+        const auto first = row * stride;
+        if (!std::equal(
+                shifted.pixels_.data() + first,
+                shifted.pixels_.data() + first + stride - offset,
+                reference.pixels_.data() + first + offset)) {
+            throw std::runtime_error("A moving camera changed dense instance coverage or shading");
         }
     }
     return reference;

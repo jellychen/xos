@@ -58,6 +58,8 @@ def main():
     stages = parser.add_mutually_exclusive_group()
     stages.add_argument("--canvas-only", action="store_true")
     stages.add_argument("--output-only", action="store_true")
+    stages.add_argument("--display-output-only", action="store_true",
+                        help="regenerate scene fragments and the fullscreen tone mapper")
     stages.add_argument("--color-effects-only", action="store_true")
     stages.add_argument("--planar-only", action="store_true")
     stages.add_argument("--points-only", action="store_true")
@@ -70,6 +72,10 @@ def main():
     stages.add_argument("--reflection-only", action="store_true")
     stages.add_argument("--lit-fragments-only", action="store_true",
                         help="regenerate forward fragments, ambient guide variants and lit masks")
+    stages.add_argument("--shadowed-fragments-only", action="store_true",
+                        help="regenerate fragment variants that sample the scene shadow atlas")
+    stages.add_argument("--shadow-instances-only", action="store_true",
+                        help="regenerate the vertex shader for opaque depth batches")
     stages.add_argument("--ambient-only", action="store_true")
     stages.add_argument("--instances-only", action="store_true")
     stages.add_argument("--normal-only", action="store_true",
@@ -105,6 +111,8 @@ def main():
         (backend.parents[2] / "punctual-light-shading.h").read_text(), "punctualLightShading")
     area_light = (backend.parents[2] / "rect-area-shading.h").read_text()
     fog = literal((backend.parents[2] / "fog-shading.h").read_text(), "fogShading")
+    neutral = literal((backend.parents[2] / "neutral-shading.h").read_text(), "neutralShading")
+    aces = literal((backend.parents[2] / "aces-shading.h").read_text(), "acesShading")
     scene_raster = literal(
         (backend.parents[2] / "scene-raster-uniforms.h").read_text(), "sceneRasterShading")
     matcap = literal((backend.parents[2] / "matcap-shading.h").read_text(), "matcapShading")
@@ -136,9 +144,18 @@ def main():
          "#define float4x4 mat4\n" + clipping_prefix + literal(lighting, "litLightingType") + material +
          literal(normal, "vulkanNormalFragment"), "normal-fragment-spirv.h"),
     )
+    material_data_defines = literal(vulkan, "vulkanMaterialDataDefines")
+    material_data_sampling = literal(pbr, "kMaterialDataSampling")
+    shadow_material_data = (
+        "#define float2 vec2\n#define float3 vec3\n#define int2 ivec2\n"
+        "#define NXR_SAMPLE(map,coord) texture(map,coord)\n"
+        "layout(set=1,binding=5) uniform sampler2D dfgMap;\n"
+        + material_data_defines + material_data_sampling
+    )
     fragment = (
         f"#define NXR_MAX_LIGHTS {capacity}\n"
         + literal(vulkan, "vulkanLitFragmentDefines")
+        + material_data_defines
         + fog
         + scene_raster
         + local_clipping
@@ -147,6 +164,7 @@ def main():
         + literal(vulkan, "vulkanLitFragmentInputs")
         + uv
         + literal(shading, "litNormalFunctions")
+        + material_data_sampling
         + literal(pbr, "kPbrShadingFunctions")
         + literal(shading, "litDfgSampling")
         + literal(pbr, "kPbrEnvironmentAlbedo")
@@ -183,6 +201,15 @@ def main():
         ("canvasFragment", "frag", prefix + literal(canvas, "vulkanCanvasFragment"),
          "canvas-fragment-spirv.h"),
     )
+    # Compile the sky without the forward shader's discard or material light loops.
+    sky = (vertex_lighting + "#define float2 vec2\n" + material
+           + literal(vulkan, "vulkanLitFragmentInputs") + environment
+           + literal(vulkan, "vulkanSkyFragment"))
+    sky_variants = (
+        ("skyFragment", "frag", prefix + sky, "sky-fragment-spirv.h"),
+        ("ambientSkyFragment", "frag", prefix + "#define NXR_AMBIENT_GUIDES\n" + sky,
+         "ambient-sky-fragment-spirv.h"),
+    )
     lit_variants = (
         ("litVertex", "vert", prefix + vertex, "lit-vertex-spirv.h"),
         ("litDeformedVertex", "vert", prefix + "#define NXR_DEFORMED\n" + vertex,
@@ -196,7 +223,8 @@ def main():
          prefix + "#define NXR_SHADOWS\n#define NXR_TRANSMISSION\n" + fragment,
          "shadowed-transmission-fragment-spirv.h"),
         ("shadowMaskFragment", "frag",
-         prefix + clipping_prefix + material + uv + literal(shadow, "shadowMaskFragment"),
+         prefix + clipping_prefix + material + uv + shadow_material_data +
+         literal(shadow, "shadowMaskFragment"),
          "shadow-mask-fragment-spirv.h"),
     )
     instance_variants = tuple(
@@ -255,7 +283,9 @@ def main():
         for name, stage, source, output in mesh_variants
     )
     output_shader = (backend / "postprocess/output-shader.h").read_text()
-    output_variants = (("outputFragment", "frag", literal(output_shader, "outputFragment"),
+    output_source = literal(output_shader, "outputFragment").replace(
+        prefix, prefix + "#define float3 vec3\n#define float3x3 mat3\n" + neutral + aces, 1)
+    output_variants = (("outputFragment", "frag", output_source,
                         "postprocess/output-fragment-spirv.h"),)
     effect_shader = (backend / "postprocess/color-effects.h").read_text()
     bloom_shader = (backend / "postprocess/unreal-bloom-composite.h").read_text()
@@ -435,10 +465,25 @@ void main() {
          literal(mirror_shader, "depthMirrorFragment").removeprefix(prefix),
          "depth-mirror-fragment-spirv.h"),
     )
+    # The final camera shaders may resolve display samples. During a linear backdrop paint
+    # the same shader receives a disabled display transform in the View uniforms.
+    display_fragments = {
+        "basicFragment", "coloredBasicFragment", "texturedFragment", "coloredTexturedFragment",
+        "litFragment", "coloredLitFragment", "shadowedFragment", "coloredShadowedFragment",
+        "transmissionFragment", "coloredTransmissionFragment", "shadowedTransmissionFragment",
+        "coloredShadowedTransmissionFragment", "skyFragment",
+    }
+    shadow_instance_variants = (("shadowInstancesVertex", "vert",
+        literal((backend / "shadow-instances.h").read_text(), "vulkanShadowInstancesVertex"),
+        "shadow-instances-vertex-spirv.h"),)
     if options.canvas_only:
         variants = canvas_variants
     elif options.output_only:
         variants = output_variants
+    elif options.display_output_only:
+        variants = output_variants + tuple(
+            variant for variant in mesh_variants + color_variants + sky_variants
+            if variant[0] in display_fragments)
     elif options.color_effects_only:
         variants = effect_variants + occlusion_variants
     elif options.planar_only:
@@ -465,7 +510,8 @@ void main() {
     elif options.ambient_only:
         variants = ambient_mesh_variants + ambient_pass_variants
     elif options.instances_only:
-        variants = instance_variants
+        variants = instance_variants + tuple(variant for variant in normal_variants
+                                             if variant[0] == "instancedNormalVertex")
     elif options.normal_only:
         variants = normal_variants
     elif options.deformed_mesh_only:
@@ -475,21 +521,21 @@ void main() {
     elif options.lit_fragments_only:
         variants = tuple(variant for variant in lit_variants + color_variants + ambient_mesh_variants
                          if variant[1] == "frag" and (variant[2].endswith(fragment) or
-                             variant[0] in ("shadowMaskFragment", "coloredShadowMaskFragment")))
+                             variant[0] in ("shadowMaskFragment", "coloredShadowMaskFragment"))) + sky_variants
+    elif options.shadowed_fragments_only:
+        variants = tuple(variant for variant in lit_variants + color_variants + ambient_mesh_variants
+                         if variant[1] == "frag" and "#define NXR_SHADOWS\n" in variant[2])
+    elif options.shadow_instances_only:
+        variants = shadow_instance_variants
     else:
         variants = (mesh_variants + color_variants + shadow_clip + instance_variants + normal_variants + canvas_variants + output_variants
                     + effect_variants + bokeh_variants + occlusion_variants + pixelated_variants + outline_variants
                     + point_variants + wide_variants + gaussian_variants
                     + ambient_mesh_variants + ambient_pass_variants + indirect_variants
-                    + reflection_variants + mirror_variants)
-    # Only standalone forward raster can resolve encoded samples. Keep the display transfer
-    # out of the guide, transmission, point and auxiliary stages.
-    display_fragments = {
-        "basicFragment", "coloredBasicFragment", "texturedFragment", "coloredTexturedFragment",
-        "litFragment", "coloredLitFragment", "shadowedFragment", "coloredShadowedFragment",
-    }
+                    + reflection_variants + mirror_variants + sky_variants + shadow_instance_variants)
     variants = tuple(
-        (name, stage, source.replace("\n", "\n#define NXR_MULTISAMPLE_SRGB\n", 1), output)
+        (name, stage, source.replace("\n", "\n#define NXR_MULTISAMPLE_SRGB\n"
+                                     "#define float3 vec3\n#define float3x3 mat3\n" + neutral + aces, 1), output)
         if name in display_fragments else (name, stage, source, output)
         for name, stage, source, output in variants
     )

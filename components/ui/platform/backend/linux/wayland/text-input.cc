@@ -6,8 +6,8 @@
 #include "text-input.h"
 
 #include "wayland-window.h"
-#include "../../../key-event.h"
-#include "../../../unicode.h"
+#include "platform/key-event.h"
+#include "platform/unicode.h"
 #include "common/functional/scope-exit.h"
 
 #include <algorithm>

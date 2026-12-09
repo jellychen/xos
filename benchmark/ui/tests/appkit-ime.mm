@@ -3,8 +3,8 @@
  * @brief Tests text composition through the real AppKit NSTextInputClient.
  */
 
-#include "ui/view/controller/text-field.h"
-#include "ui/view/controller/spin-box.h"
+#include "ui/view/controller/basic/text-field.h"
+#include "ui/view/controller/basic/spin-box.h"
 #include "ui/platform/backend/macos/appkit-clipboard.h"
 #include "ui/platform/application.h"
 #include "ui/platform/window-options.h"

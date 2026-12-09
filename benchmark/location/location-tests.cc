@@ -15,6 +15,7 @@
 #include <limits>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 
 namespace {
 
@@ -118,6 +119,9 @@ void CheckNmea() {
  * @brief Verify status and position operations share outcomes across delivery modes.
  */
 void CheckRequests() {
+    // Empty options must still select the future overload.
+    static_assert(std::is_same_v<decltype(GetCurrentPositionAsync({})), PositionFuture>);
+
     const auto support = IsCurrentSystemSupported();
     Require(GetLocationStatus().support_ == support, "Synchronous support status differs");
 
@@ -125,7 +129,7 @@ void CheckRequests() {
     Require(status && status.GetValue().support_ == support, "Future support status differs");
     std::promise<LocationStatusResult> statusPromise;
     Require(
-        GetLocationStatusWithCallback(
+        GetLocationStatusAsync(
             [&](LocationStatusResult result) { statusPromise.set_value(std::move(result)); }),
         "Status callback was not accepted");
     const auto callbackStatus = statusPromise.get_future().get();
@@ -142,6 +146,7 @@ void CheckRequests() {
     };
     auto result = GetCurrentPosition(options);
     Require(result && result.GetValue().latitude_ == 30.5, "Synchronous read failed");
+    Require(DescribeError(result).empty(), "Successful position reported an error");
     const auto async    = GetCurrentPositionAsync(options);
     const auto resolved = async.Get();
     Require(
@@ -151,7 +156,7 @@ void CheckRequests() {
     std::promise<PositionResult> promise;
     std::atomic_int              calls{0};
     Require(
-        GetCurrentPositionWithCallback(
+        GetCurrentPositionAsync(
             [&](PositionResult position) {
                 if (calls.fetch_add(1) == 0) {
                     promise.set_value(std::move(position));
@@ -165,6 +170,12 @@ void CheckRequests() {
     options.timeout_   = 0ms;
     const auto invalid = GetCurrentPositionAsync(options).Get();
     Require(!invalid && invalid.GetError() == Error::INVALID_ARGUMENT, "Invalid timeout accepted");
+    Require(
+        DescribeError(invalid) == DescribeError(Error::INVALID_ARGUMENT),
+        "Result error message differs from the error code");
+    Require(
+        !GetCurrentPositionAsync(PositionCallback{}, options), "Empty position callback accepted");
+    Require(!GetLocationStatusAsync({}), "Empty status callback accepted");
     Require(!GetCurrentPositionWithCallback({}, options), "Empty position callback accepted");
     Require(!GetLocationStatusWithCallback({}), "Empty status callback accepted");
 

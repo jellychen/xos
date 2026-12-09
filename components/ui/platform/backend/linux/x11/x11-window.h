@@ -6,7 +6,7 @@
 #ifndef NXR_UI_PLATFORM_BACKEND_LINUX_X11_WINDOW_H
 #define NXR_UI_PLATFORM_BACKEND_LINUX_X11_WINDOW_H
 
-#include "../../../window.h"
+#include "platform/window.h"
 
 #include "include/core/SkRect.h"
 
@@ -38,6 +38,7 @@ public:
      */
     ~X11Window() override;
 
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
     /**
      * @brief Open a WPE browser composited in the X11 window's Skia scene.
      * @param ready Browser initialization callback.
@@ -45,6 +46,7 @@ public:
      */
     [[nodiscard]] std::shared_ptr<NativeWebView> CreateNativeWebView(
         NativeWebView::ReadyCallback ready) override;
+#endif
 
     /**
      * @brief Dispatch one native X11 event.
@@ -96,6 +98,12 @@ public:
      * @param topologyChanged True when RandR reported a changed display configuration.
      */
     void UpdateRefresh(bool topologyChanged = false) noexcept;
+
+    /**
+     * @brief Apply a changed desktop DPI without altering the native window bounds.
+     * @param scale Current physical pixels per logical pixel.
+     */
+    void UpdateScale(float scale) noexcept;
 
     /**
      * @brief Native XID, or zero if construction failed.
@@ -167,6 +175,11 @@ private:
      * @return Session metadata and candidate geometry when using positioned preedit.
      */
     [[nodiscard]] TextInputQuery GetTextInputUpdateQuery() const noexcept override;
+
+    /**
+     * @brief Send ICCCM size constraints for the current display scale.
+     */
+    void UpdateSizeHints() noexcept;
 
     /**
      * @brief Hand the active primary pointer press to the native window manager.
@@ -288,6 +301,21 @@ private:
      * @brief Borrowed runtime, copy GC and optional Present event queue.
      */
     X11Connection& backend_;
+
+    /**
+     * @brief Whether the window manager can resize this window.
+     */
+    bool resizable_;
+
+    /**
+     * @brief Minimum logical client dimensions, zero for an unspecified axis.
+     */
+    SkISize min_size_;
+
+    /**
+     * @brief Maximum logical client dimensions, zero for an unspecified axis.
+     */
+    SkISize max_size_;
 
     /**
      * @brief Last translated client origin, invalidated by a native configure event.

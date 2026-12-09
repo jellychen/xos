@@ -12,6 +12,7 @@
 #include "deformation-frame.h"
 #include "lit-frame.h"
 #include "planar-frame.h"
+#include "retired-forward-pipelines.h"
 #include "scene-target.h"
 #include "shadow-frame.h"
 #include "texture-frame.h"
@@ -37,6 +38,16 @@ struct VulkanFrameSlot {
      * @brief Signals that GPU work for this slot no longer references its resources.
      */
     VkFence complete_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Whether the fence is associated with accepted work whose completion is still unknown.
+     */
+    bool pending_{};
+
+    /**
+     * @brief Evicted pipelines still protected by this slot's last submitted work.
+     */
+    std::vector<std::shared_ptr<VulkanRetiredForwardPipelines>> retired_forward_pipelines_;
 
     /**
      * @brief Signals that the next presentation image can be written by the queue.
@@ -193,9 +204,9 @@ struct VulkanFrameSlot {
     /**
      * @brief Reusable outline storage for linear color stages and nearest native depth stages.
      */
-    std::array<VkDescriptorPool, 2> outline_pools_{};
-    std::array<unsigned, 2> outline_capacities_{};
-    std::array<std::vector<VkDescriptorSet>, 2> outlines_;
+    std::array<VkDescriptorPool, 3> outline_pools_{};
+    std::array<unsigned, 3> outline_capacities_{};
+    std::array<std::vector<VkDescriptorSet>, 3> outlines_;
 
     /**
      * @brief Reusable descriptor pool, capacity and sets for View transitions in this slot.
@@ -291,6 +302,12 @@ struct VulkanFrameSlot {
      * @details Empty when the submission contains no wireframes.
      */
     std::vector<const VulkanBuffer*> wireframes_;
+
+    /**
+     * @brief Optional shadow element buffers keyed by a batch's first draw index.
+     * @details Borrowed from geometry_owners_ until the frame slot fence signals.
+     */
+    std::vector<const VulkanBuffer*> shadow_indices_;
 
     /**
      * @brief Descriptor and pose memory retained through the slot's fence.

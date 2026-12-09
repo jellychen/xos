@@ -6,6 +6,7 @@
 #ifndef NXR_SCENE_MATERIAL_SURFACE_H
 #define NXR_SCENE_MATERIAL_SURFACE_H
 
+#include "publication.h"
 #include "depth.h"
 #include "lambert.h"
 #include "matcap.h"
@@ -32,6 +33,37 @@ public:
      * @brief Construct the default white unlit surface.
      */
     MeshMaterial() = default;
+
+    /**
+     * @brief Commit authored field edits to a new immutable render version.
+     * @details Call after editing a batch of values. Following the first call, drawing uses the
+     * latest committed state until this method is called again. Edit between scene recordings.
+     */
+    void MarkNeedsUpdate();
+
+    /**
+     * @brief Read the current publication revision.
+     * @return Zero before the first explicit publication, otherwise the last committed version.
+     */
+    [[nodiscard]] std::uint64_t Version() const noexcept {
+        return publication_.version_;
+    }
+
+    /**
+     * @brief Read the material's effective state for rendering.
+     * @return The committed state, or the authored material when it has never been published.
+     */
+    [[nodiscard]] const MeshMaterial& Published() const noexcept {
+        return publication_.snapshot_ ? *publication_.snapshot_ : *this;
+    }
+
+    /**
+     * @brief Borrow the optional owner of the immutable published material.
+     * @return Empty handle for ordinary unversioned materials.
+     */
+    [[nodiscard]] const std::shared_ptr<const MeshMaterial>& PublishedSnapshot() const noexcept {
+        return publication_.snapshot_;
+    }
 
     /**
      * @brief Select unlit shading and retain the supplied base color and texture.
@@ -277,6 +309,9 @@ public:
      */
     [[nodiscard]] const std::shared_ptr<const Texture>& AlphaMap() const noexcept {
         static const std::shared_ptr<const Texture> empty;
+        if (const auto* standard = Standard()) {
+            return standard->alpha_map_;
+        }
         if (const auto* diffuse = Diffuse()) {
             return diffuse->alpha_map_;
         }
@@ -598,6 +633,11 @@ public:
     }
 
 private:
+
+    /**
+     * @brief Separate editable fields from their last version accepted by the renderer.
+     */
+    Detail::MaterialPublication publication_;
 
     /**
      * @brief Model-specific parameters. The empty choice uses basic shading.

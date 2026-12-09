@@ -7,7 +7,7 @@
 #define NXR_BENCHMARK_UI_SAMPLES_CHAT_CHAT_KEYBOARD_PROBE_H
 
 #include "ui/platform/window.h"
-#include "ui/view/controller/text-field.h"
+#include "ui/view/controller/basic/text-field.h"
 
 #include <array>
 #include <optional>

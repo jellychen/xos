@@ -6,7 +6,7 @@
 #include "x11-clipboard.h"
 
 #include "x11-connection.h"
-#include "../../../unicode.h"
+#include "platform/unicode.h"
 
 #include <algorithm>
 #include <cstdlib>

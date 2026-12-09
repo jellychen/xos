@@ -5,20 +5,22 @@
 
 #include "x11-window.h"
 
-#include "../wpe-web-view.h"
-#include "../../../key-event.h"
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
+#include "platform/backend/linux/wpe-web-view.h"
+#endif
+#include "platform/key-event.h"
 
 #include "x11-clipboard.h"
 
 #include "x11-connection.h"
 #include "x11-visual.h"
-#include "../egl-renderer.h"
-#include "../vulkan-surfaces.h"
-#include "../../../pointer-event.h"
-#include "../../../text-input-event.h"
-#include "../../../text-input-state.h"
-#include "../../../unicode.h"
-#include "../../../window-options.h"
+#include "platform/backend/linux/egl-renderer.h"
+#include "platform/backend/linux/vulkan-surfaces.h"
+#include "platform/pointer-event.h"
+#include "platform/text-input-event.h"
+#include "platform/text-input-state.h"
+#include "platform/unicode.h"
+#include "platform/window-options.h"
 
 #include "include/core/SkPixmap.h"
 
@@ -84,6 +86,7 @@ bool MatchAtomList(
 
 }
 
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
 /**
  * @brief Create a WPE browser in this window's client scene.
  * @param ready Callback on the UI thread once creation completes.
@@ -93,6 +96,7 @@ std::shared_ptr<NativeWebView> X11Window::CreateNativeWebView(NativeWebView::Rea
     return IsClosed() ? nullptr : CreateWpeWebView(
         std::move(ready), egl_ ? egl_->GetActiveDisplay() : EGL_NO_DISPLAY);
 }
+#endif
 
 /**
  * @brief Create a true-color native drawable, register it with Present and map it.
@@ -100,7 +104,11 @@ std::shared_ptr<NativeWebView> X11Window::CreateNativeWebView(NativeWebView::Rea
  * @param options Initial size, title and resize behavior.
  */
 X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
-    : Window(options), backend_(connection) {
+    : Window(options),
+      backend_(connection),
+      resizable_(options.resizable_),
+      min_size_(SkISize::Make(options.min_width_, options.min_height_)),
+      max_size_(SkISize::Make(options.max_width_, options.max_height_)) {
     SetNativeKeyboardFocus(false);
     const bool useGpu = GetRequestedRenderMode() == RenderMode::GPU;
 #if defined(NXR_UI_VULKAN)
@@ -130,7 +138,7 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
         }
         colormap_ = colormap;
     }
-    metrics_.scale_    = backend_.scale_;
+    metrics_.scale_    = backend_.GetScale();
     metrics_.pixel_width_ =
         std::clamp(static_cast<int>(std::lround(options.width_ * metrics_.scale_)), 1, 32767);
     metrics_.pixel_height_ =
@@ -188,37 +196,7 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
     xcb_change_property(
         native, XCB_PROP_MODE_REPLACE, xid_, protocols_, XCB_ATOM_ATOM, 32, 1, &delete_window_);
     SetNativeTitle(options.title_);
-    if (!options.resizable_ || options.min_width_ || options.min_height_ || options.max_width_ ||
-        options.max_height_) {
-        // ICCCM WM_SIZE_HINTS stores min and max width/height at words 5 through 8.
-        const auto toPixels = [&](int size) {
-            return std::clamp(static_cast<int>(std::lround(size * metrics_.scale_)), 1, 32767);
-        };
-        std::array<std::uint32_t, 18> hints{};
-        if (!options.resizable_ || options.min_width_ || options.min_height_) {
-            hints[0] |= 1u << 4;
-            hints[5] = options.resizable_ ? toPixels(options.min_width_) : metrics_.pixel_width_;
-            hints[6] = options.resizable_ ? toPixels(options.min_height_) : metrics_.pixel_height_;
-        }
-        if (!options.resizable_ || options.max_width_ || options.max_height_) {
-            hints[0] |= 1u << 5;
-            hints[7] = options.resizable_
-                           ? (options.max_width_ ? toPixels(options.max_width_) : 32767)
-                           : metrics_.pixel_width_;
-            hints[8] = options.resizable_
-                           ? (options.max_height_ ? toPixels(options.max_height_) : 32767)
-                           : metrics_.pixel_height_;
-        }
-        xcb_change_property(
-            native,
-            XCB_PROP_MODE_REPLACE,
-            xid_,
-            XCB_ATOM_WM_NORMAL_HINTS,
-            XCB_ATOM_WM_SIZE_HINTS,
-            32,
-            hints.size(),
-            hints.data());
-    }
+    UpdateSizeHints();
     if (borderless || !options.draggable_ || !options.closable_ || !options.resizable_) {
         // When MWM_FUNC_ALL is present, additional flags indicate disabled WM functions.
         constexpr std::uint32_t kFunctions   = 1u;
@@ -1028,6 +1006,55 @@ void X11Window::UpdateRefresh(bool topologyChanged) noexcept {
         ResetPresentClock();
         output_id_           = id;
         metrics_.refresh_hz_ = refresh;
+    }
+}
+
+/**
+ * @brief Reflow the client at the new scale while retaining the WM-owned physical rectangle.
+ * @param scale Current physical pixels per logical pixel.
+ */
+void X11Window::UpdateScale(float scale) noexcept {
+    if (IsClosed() || metrics_.scale_ == scale) {
+        return;
+    }
+    metrics_.scale_ = scale;
+    if (resizable_) {
+        UpdateSizeHints();
+    }
+    RequestGeometryFrame();
+}
+
+/**
+ * @brief Set WM_SIZE_HINTS from the same scale used by drawing and input.
+ */
+void X11Window::UpdateSizeHints() noexcept {
+    // ICCCM WM_SIZE_HINTS stores min and max width and height at words 5 through 8.
+    std::array<std::uint32_t, 18> hints{};
+    const auto toPixels = [&](int size) {
+        return std::clamp(static_cast<int>(std::lround(size * metrics_.scale_)), 1, 32767);
+    };
+    if (!resizable_ || min_size_.width() || min_size_.height()) {
+        hints[0] |= 1u << 4;
+        hints[5] = resizable_ ? toPixels(min_size_.width()) : metrics_.pixel_width_;
+        hints[6] = resizable_ ? toPixels(min_size_.height()) : metrics_.pixel_height_;
+    }
+    if (!resizable_ || max_size_.width() || max_size_.height()) {
+        hints[0] |= 1u << 5;
+        hints[7] = resizable_ ? (max_size_.width() ? toPixels(max_size_.width()) : 32767)
+                              : metrics_.pixel_width_;
+        hints[8] = resizable_ ? (max_size_.height() ? toPixels(max_size_.height()) : 32767)
+                              : metrics_.pixel_height_;
+    }
+    if (hints[0]) {
+        xcb_change_property(
+            backend_.connection_,
+            XCB_PROP_MODE_REPLACE,
+            xid_,
+            XCB_ATOM_WM_NORMAL_HINTS,
+            XCB_ATOM_WM_SIZE_HINTS,
+            32,
+            hints.size(),
+            hints.data());
     }
 }
 

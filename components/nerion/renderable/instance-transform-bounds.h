@@ -15,6 +15,26 @@ namespace XOS::Nerion::Detail {
  */
 struct InstanceTransformBounds {
     /**
+     * @brief Strongest outstanding edit anywhere in this interval.
+     */
+    enum class Dirty {
+        /**
+         * @brief Every coefficient is current.
+         */
+        CLEAN,
+
+        /**
+         * @brief Only the extrema of the translation column must be rebuilt.
+         */
+        TRANSLATION,
+
+        /**
+         * @brief The complete affine interval must be rebuilt.
+         */
+        MATRIX
+    };
+
+    /**
      * @brief Lowest authored coefficient for each column and row in the span.
      */
     Matrix minimum_;
@@ -25,9 +45,9 @@ struct InstanceTransformBounds {
     Matrix maximum_;
 
     /**
-     * @brief Whether an edit has invalidated this node or one of its descendants.
+     * @brief Strongest pending edit in this node or a descendant.
      */
-    bool dirty_ = true;
+    Dirty dirty_{Dirty::MATRIX};
 };
 
 }  // namespace XOS::Nerion::Detail

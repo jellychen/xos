@@ -26,7 +26,7 @@ struct alignas(16) ShadowUniforms {
     glm::vec4 atlas_{};
 
     /**
-     * @brief Color target height in X for consistently seeding the filter in screen space.
+     * @brief Color target height in X, bounded face mask in Y and atlas edge guard flag in Z.
      */
     glm::vec4 raster_{};
 
@@ -49,11 +49,28 @@ struct alignas(16) ShadowUniforms {
      * @brief Zero-to-one clip-space shadow transforms arranged in atlas tile order.
      */
     std::array<Matrix, capacity_> transforms_{};
+
+    /**
+     * @brief Cascaded receiver start, end and fade depths, followed by the tile's inset in texels.
+     * @details A zero inset identifies the established single-face and point light paths.
+     */
+    std::array<glm::vec4, capacity_> cascades_{};
+
+    /**
+     * @brief Row mapping an unbiased world position to positive forward camera depth.
+     */
+    glm::vec4 view_depth_{};
+
+    /**
+     * @brief Receiver NDC limits expanded to include the largest shadow filter footprint.
+     * @details A face can skip sampling outside its XYXY extent only when its mask bit is set.
+     */
+    std::array<glm::vec4, capacity_> sample_bounds_{};
 };
 
 static_assert(
     sizeof(ShadowUniforms) ==
-    (2 + SceneLighting::capacity_ + ShadowUniforms::capacity_ / 2 + ShadowUniforms::capacity_ * 4) *
+    (3 + SceneLighting::capacity_ + ShadowUniforms::capacity_ / 2 + ShadowUniforms::capacity_ * 6) *
         16);
 
 }  // namespace XOS::Nerion::Detail

@@ -1189,7 +1189,12 @@ void Window::PaintFrame(bool exposed) {
     canvas.clear(transparent_ ? SK_ColorTRANSPARENT : SK_ColorWHITE);
     {
         SkAutoCanvasRestore restore(&canvas, true);
-        canvas.scale(metrics.scale_, metrics.scale_);
+        // An explicit logical viewport must fill the full buffer even after pixel rounding.
+        canvas.scale(
+            metrics.logical_width_ > 0 ? metrics.pixel_width_ / metrics.logical_width_
+                                       : metrics.scale_,
+            metrics.logical_height_ > 0 ? metrics.pixel_height_ / metrics.logical_height_
+                                        : metrics.scale_);
         if (auto client = client_.lock()) {
             client->Draw(canvas, metrics);
         }

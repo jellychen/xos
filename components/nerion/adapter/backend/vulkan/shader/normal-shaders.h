@@ -27,13 +27,14 @@ void main() {
     vec3 p = position;
     vec3 n = normal;
 #ifdef NXR_MESH_INSTANCES
-    const uint start = drawParameters.offsets.x + uint(gl_InstanceIndex) * 13u;
+    const uint start = NxrInstanceStart(drawParameters.offsets, uint(gl_InstanceIndex));
     vec3 ignoredTangent = vec3(0.0);
     vec4 ignoredColor = vec4(1.0);
-    NxrInstanceMorph(start, uint(gl_VertexIndex), p, n, ignoredTangent, ignoredColor);
-    const mat4 transform = NxrInstanceClip(start, uintBitsToFloat(drawParameters.offsets.yz));
-    const mat4 model = NxrInstanceMatrix(start + 4u);
-    const mat4 normalMatrix = NxrInstanceMatrix(start + 8u);
+    NxrInstanceMorph(start, uint(gl_VertexIndex), (drawParameters.offsets.w & 1u) != 0u,
+                     p, n, ignoredTangent, ignoredColor);
+    const mat4 transform = NxrInstanceClip(start, drawParameters.offsets);
+    const mat4 model = NxrInstanceModel(start, drawParameters.offsets.w);
+    const mat4 normalMatrix = NxrInstanceNormal(start, drawParameters.offsets.w);
     gl_Position = transform * vec4(p, 1.0);
 #else
     gl_Position = drawParameters.transform * vec4(p, 1.0);

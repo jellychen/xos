@@ -7,10 +7,13 @@
 #define NXR_ADAPTER_DRAW_POSE_H
 
 #include "../core/matrix.h"
+#include "../scene/geometry-bounds.h"
+#include "morph-influences.h"
 
 #include <glm/vec4.hpp>
 
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -29,7 +32,7 @@ struct DrawPose {
     /**
      * @brief Active morph influences addressed by original vertex indices.
      */
-    std::vector<glm::uvec4> morph_;
+    MorphInfluences morph_;
 
     /**
      * @brief Whether the leading morph record applies this placement's RGB at the vertex.
@@ -41,6 +44,12 @@ struct DrawPose {
      * @details The owner holds the matrices directly so borrowing never follows a chain.
      */
     std::shared_ptr<const DrawPose> palette_owner_{};
+
+    /**
+     * @brief Conservative local positional bounds captured with independent triangle Morphs.
+     * @details Light-space culling still checks for skinning and material displacement.
+     */
+    std::optional<GeometryBounds> morph_bounds_{};
 
     /**
      * @brief Borrow local joint matrices and their stable identity for this submission.
@@ -55,14 +64,19 @@ struct DrawPose {
      * @param palette Joint matrices, empty for a mesh with no skin.
      * @param morph Active morphs, empty when no target contributes.
      * @param vertexTint Whether morph begins with the instance RGB adjustment.
+     * @param morphBounds Local bound for the packed positional weights, when available.
      * @return Pose identity shared by all packets using this geometry and snapshot.
      */
-    [[nodiscard]] static std::shared_ptr<const DrawPose>
-    Make(std::vector<Matrix>&& palette, std::vector<glm::uvec4>&& morph, bool vertexTint = false) {
+    [[nodiscard]] static std::shared_ptr<const DrawPose> Make(
+        std::vector<Matrix>&&                palette,
+        MorphInfluences&&                    morph,
+        bool                                 vertexTint  = false,
+        const std::optional<GeometryBounds>& morphBounds = {}) {
         if (palette.empty() && morph.empty()) {
             return {};
         }
-        return std::make_shared<const DrawPose>(std::move(palette), std::move(morph), vertexTint);
+        return std::make_shared<const DrawPose>(
+            std::move(palette), std::move(morph), vertexTint, nullptr, morphBounds);
     }
 
     /**
@@ -70,20 +84,23 @@ struct DrawPose {
      * @param base Original mesh pose, or an empty pointer when the mesh has no deformation.
      * @param morph Influences selected for this placement, including an empty override.
      * @param vertexTint Whether the first influence adjusts instance RGB.
+     * @param morphBounds Local bound for the new positional weights, when available.
      * @return Snapshot with the shared palette and the new influences, or no rigid snapshot.
      */
     [[nodiscard]] static std::shared_ptr<const DrawPose> WithMorph(
         const std::shared_ptr<const DrawPose>& base,
-        std::vector<glm::uvec4>&&              morph,
-        bool                                   vertexTint) {
+        MorphInfluences&&                      morph,
+        bool                                   vertexTint,
+        const std::optional<GeometryBounds>&   morphBounds = {}) {
         if (!base || base->Palette().empty()) {
-            return Make({}, std::move(morph), vertexTint);
+            return Make({}, std::move(morph), vertexTint, morphBounds);
         }
         return std::make_shared<const DrawPose>(
             std::vector<Matrix>{},
             std::move(morph),
             vertexTint,
-            base->palette_owner_ ? base->palette_owner_ : base);
+            base->palette_owner_ ? base->palette_owner_ : base,
+            morphBounds);
     }
 };
 

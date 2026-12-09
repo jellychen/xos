@@ -46,12 +46,34 @@ namespace XOS::Nerion::Detail {
  */
 struct Frame {
     /**
-     * @brief Physical attachments in planning order. Slot zero is the host or readback target.
+     * @brief Physical attachments in planning order. Slot zero is reserved for composed output.
      */
     std::vector<FrameTarget> targets_;
 
     /**
-     * @brief Transient color attachments available to sequential View and frame effects.
+     * @brief Index consumed by presentation or readback after all passes complete.
+     * @details A full-size scene can supply the output from a retained or transient attachment.
+     * Slot zero remains a placeholder when this index selects another attachment.
+     */
+    unsigned output_target_{};
+
+    /**
+     * @brief Read the physical extent that the host or readback operation will consume.
+     */
+    [[nodiscard]] PixelSize OutputSize() const noexcept {
+        return targets_[output_target_].size_;
+    }
+
+    /**
+     * @brief Select whether presentation or readback consumes the View's own backing image.
+     * @return True when the backend must preserve ownership and sampling state after output.
+     */
+    [[nodiscard]] bool HasRetainedOutput() const noexcept {
+        return output_target_ != 0 && static_cast<bool>(targets_[output_target_].image_);
+    }
+
+    /**
+     * @brief Transient color attachments shared by isolated groups, transitions and image effects.
      */
     std::vector<unsigned> post_process_scratch_;
 

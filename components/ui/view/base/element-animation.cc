@@ -5,9 +5,9 @@
 
 #include "element.h"
 
-#include "../../animation/animate.h"
-#include "../../animation/animation-tracks.h"
-#include "../../animation/direct-animation.h"
+#include "animation/animate.h"
+#include "animation/animation-tracks.h"
+#include "animation/direct-animation.h"
 #include "element-children.h"
 #include "element-host.h"
 

@@ -6,7 +6,7 @@
 #include "appkit-accessibility.h"
 #include "appkit-accessibility-rows.h"
 
-#include "../../window.h"
+#include "platform/window.h"
 
 using XOS::UI::AccessibilityAction;
 using XOS::UI::AccessibilityNode;

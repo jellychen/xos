@@ -72,6 +72,13 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
     until("first presentation", [&] { return smoke.Present(true); });
     window->VerifyLayout(initial, initialScale);
     smoke.VerifyRetained(false);
+    until("standalone MSAA presentation", [&] { return smoke.PresentStandalone(); });
+    until("retained MSAA presentation", [&] { return smoke.PresentRetainedScene(true); });
+    until("retained MSAA presentation without repaint", [&] {
+        return smoke.PresentRetainedScene(false);
+    });
+    // Republish the linear image before testing the independently retained HUD.
+    smoke.UpdateScene();
 
     smoke.ChangeSceneColor();
     smoke.VerifyRetained(false);
@@ -88,6 +95,7 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
     const auto [resized, resizedScale] = window->Layout();
     smoke.Resize(resized, resizedScale);
     until("resized presentation", [&] { return smoke.Present(true); });
+    until("resized standalone MSAA presentation", [&] { return smoke.PresentStandalone(); });
     window->VerifyLayout(resized, resizedScale);
     smoke.VerifyRetained(true);
 

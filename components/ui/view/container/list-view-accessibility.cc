@@ -5,7 +5,7 @@
 
 #include "list-view.h"
 
-#include "../controller/scroll-bar.h"
+#include "view/controller/basic/scroll-bar.h"
 
 #include <algorithm>
 #include <cmath>

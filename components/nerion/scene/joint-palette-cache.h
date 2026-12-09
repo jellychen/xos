@@ -9,7 +9,6 @@
 #include "../adapter/draw-pose.h"
 
 #include <memory>
-#include <vector>
 
 namespace XOS::Nerion {
 
@@ -35,7 +34,7 @@ public:
      * @throws std::invalid_argument When the skin palette is invalid or a joint has expired.
      */
     [[nodiscard]] std::shared_ptr<const DrawPose>
-    Capture(const Skin* skin, const Matrix& model, std::vector<glm::uvec4>&& morph);
+    Capture(const Skin* skin, const Matrix& model, MorphInfluences&& morph);
 
 private:
 

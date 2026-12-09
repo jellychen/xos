@@ -36,6 +36,10 @@ public:
          * @brief Linear red-channel multiplier for the rough diffuse lobe.
          */
         DIFFUSE_ROUGHNESS,
+        /**
+         * @brief Green-channel coverage, independent of the PBR occlusion sampler.
+         */
+        ALPHA,
         COUNT,
     };
 

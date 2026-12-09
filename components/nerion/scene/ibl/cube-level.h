@@ -9,6 +9,7 @@
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
+#include <algorithm>
 #include <vector>
 
 namespace XOS::Nerion::Detail {
@@ -106,6 +107,51 @@ private:
  * @return Direction with a unit component along the face's major axis.
  */
 [[nodiscard]] glm::vec3 CubeDirection(int face, const glm::vec2& uv) noexcept;
+
+/**
+ * @brief Populate a cubemap's bilinear padding without requiring its storage to be RGB32F.
+ * @param size Interior width of a face, in texels.
+ * @param read Read linear RGB from a previously populated texel.
+ * @param write Store a radiance value in one gutter texel.
+ */
+template <class Read, class Write>
+void FillCubeGutters(int size, const Read& read, const Write& write) {
+    // Reproject each border center onto its neighbor to preserve orientation across edges.
+    const auto copyNeighbor = [&](int face, int x, int y) {
+        const auto       uv       = (glm::vec2{x, y} + 0.5f) / static_cast<float>(size);
+        const auto       neighbor = ProjectCube(CubeDirection(face, uv));
+        const glm::ivec2 pixel{neighbor.uv_ * static_cast<float>(size)};
+        write(
+            face,
+            x,
+            y,
+            read(
+                neighbor.face_,
+                std::clamp(pixel.x, 0, size - 1),
+                std::clamp(pixel.y, 0, size - 1)));
+    };
+    for (int face = 0; face < 6; ++face) {
+        for (int i = 0; i < size; ++i) {
+            copyNeighbor(face, i, -1);
+            copyNeighbor(face, i, size);
+            copyNeighbor(face, -1, i);
+            copyNeighbor(face, size, i);
+        }
+        // Each corner substitutes the average of the three incident face texels.
+        for (int y : {-1, size}) {
+            for (int x : {-1, size}) {
+                const int innerX = std::clamp(x, 0, size - 1);
+                const int innerY = std::clamp(y, 0, size - 1);
+                write(
+                    face,
+                    x,
+                    y,
+                    (read(face, x, innerY) + read(face, innerX, y) + read(face, innerX, innerY)) /
+                        3.0f);
+            }
+        }
+    }
+}
 
 }  // namespace XOS::Nerion::Detail
 

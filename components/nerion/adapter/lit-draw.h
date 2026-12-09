@@ -46,14 +46,21 @@ struct LitDraw {
     static constexpr unsigned sheen_offset_ = iridescence_offset_ + 1;
 
     /**
-     * @brief Rough diffuse factor, map presence, and first metadata row of the data atlas.
+     * @brief Rough diffuse controls and alpha-map presence, before data atlas metadata.
      */
     static constexpr unsigned diffuse_roughness_offset_ = sheen_offset_ + 1;
     static constexpr unsigned material_data_offset_     = diffuse_roughness_offset_ + 1;
 
+    /**
+     * @brief Start of the independent PBR alpha map's two UV rows.
+     */
+    static constexpr unsigned alpha_uv_offset_ =
+        material_data_offset_ + MaterialDataLayout::row_count_;
+
     // These vector indices match the lit fragment layouts in GLES, Metal, and Vulkan.
     static_assert(diffuse_roughness_offset_ == 52 && material_data_offset_ == 53 &&
-                  material_data_offset_ + MaterialDataLayout::COUNT == 59);
+                  material_data_offset_ + MaterialDataLayout::COUNT == 60 &&
+                  alpha_uv_offset_ == 62);
 
     /**
      * @brief Material bit selecting wavelength-dependent transmission in the lit shader.
@@ -104,9 +111,14 @@ struct LitDraw {
     static constexpr float basic_output_ = -6.0f;
 
     /**
+     * @brief Select the camera-centered radiance draw before any material lighting.
+     */
+    static constexpr float environment_background_output_ = -7.0f;
+
+    /**
      * @brief Material uniforms in shader order, including height controls and blend coverage.
      */
-    std::array<glm::vec4, material_data_offset_ + MaterialDataLayout::row_count_> parameters_{};
+    std::array<glm::vec4, alpha_uv_offset_ + 2> parameters_{};
 
     /**
      * @brief Borrowed extension sources and their optional packed sampler metadata.
@@ -346,22 +358,38 @@ struct LitDraw {
             parameters_[3].w = basic.ao_map_intensity_;
             parameters_[5]   = {
                 basic.alpha_mode_ == MeshBasicOptions::AlphaMode::OPAQUE_ALPHA ? 0.0f : 1.0f,
-                basic_output_, 0, basic.light_map_ ? 64.0f : 0.0f};
-            parameters_[9].x = basic.light_map_intensity_;
-            maps_[1] = basic.ao_map_intensity_ != 0.0f ? &basic.ao_map_ : nullptr;
-            maps_[4] = &draw.Material().AlphaMap();
+                basic_output_,
+                0,
+                basic.light_map_ ? 64.0f : 0.0f};
+            parameters_[9].x       = basic.light_map_intensity_;
+            maps_[1]               = basic.ao_map_intensity_ != 0.0f ? &basic.ao_map_ : nullptr;
+            maps_[4]               = &draw.Material().AlphaMap();
             specular_or_light_map_ = &basic.light_map_;
         }
-        if (const auto* environment = draw.Material().EnvironmentParameters();
-            environment && environment->env_map_ &&
-            (environment->env_map_->Atlas() || draw.cube_target_)) {
+        if (draw.environment_background_) {
+            // Sky has its own exposure and rotation, independent of scene irradiance.
+            const auto  rotation = draw.Material().unlit_.environment_.env_map_rotation_.y_;
+            const auto& atlas    = draw.Material().EnvironmentAtlas();
+            parameters_[5].y     = environment_background_output_;
+            // Use a material lane that native placement and screen lighting do not overwrite.
+            parameters_[9].y     = draw.background_blurriness_;
+            parameters_[10]      = {
+                draw.Material().color_.r_,
+                std::cos(rotation),
+                std::sin(rotation),
+                draw.cube_target_ || (atlas && atlas->IsRgba16f()) ? -1.0f : 1.0f};
+        } else if (const auto* environment = draw.Material().EnvironmentParameters();
+                   environment && environment->env_map_ &&
+                   (environment->env_map_->Atlas() || draw.cube_target_)) {
             // An explicit cube overrides scene irradiance even at zero reflectivity.
             parameters_[10] = {
                 environment->reflectivity_,
                 std::clamp(environment->refraction_ratio_, 0.0f, 1.0f),
                 static_cast<float>(environment->combine_),
                 (environment->env_map_mode_ == MeshEnvironmentParameters::Mapping::REFRACTION
-                     ? 1.0f : 0.0f) + (draw.cube_target_ ? 2.0f : 0.0f)};
+                     ? 1.0f
+                     : 0.0f) +
+                    (draw.cube_target_ ? 2.0f : 0.0f)};
             if (environment->reflectivity_ != 0.0f) {
                 // Classic materials reuse the transmission vectors for the inverse cube rotation.
                 // The columns of Rx Ry Rz are the rows of its inverse.
@@ -456,6 +484,13 @@ struct LitDraw {
             if (material_data_.Source(MaterialDataLayout::DIFFUSE_ROUGHNESS)) {
                 set(TextureUvSlot::DIFFUSE_ROUGHNESS, standard->diffuse_roughness_map_);
             }
+            if (standard->alpha_map_) {
+                // Give coverage and AO independent coordinates without consuming a new sampler.
+                const auto rows = PackTextureUv(standard->alpha_map_, secondaryUvs);
+                parameters_[alpha_uv_offset_] = rows[0];
+                parameters_[alpha_uv_offset_ + 1] = rows[1];
+                parameters_[diffuse_roughness_offset_].z = 1;
+            }
         }
         const auto& rows = material_data_.Rows();
         std::ranges::copy(rows, parameters_.begin() + material_data_offset_);
@@ -526,16 +561,16 @@ private:
     /**
      * @brief Refresh draw-local rows after validating material and geometry reuse.
      * @param draw Placement sharing the packed material and geometry variant.
-     * @param modelChanged True when the model differs from the previous placement.
+     * @param basisChanged True when the model's scale, orientation or shear changed.
      */
-    void UpdatePlacement(const Draw& draw, bool modelChanged) noexcept {
+    void UpdatePlacement(const Draw& draw, bool basisChanged) noexcept {
         const auto color = draw.MaterialColor();
         parameters_[0]   = {color.r_, color.g_, color.b_, color.a_};
         // Previous native commands may have supplied pass-local overrides in these lanes.
         parameters_[5].y              = output_mode_;
         parameters_[5].z              = 0.0f;
         parameters_[uv_offset_ + 1].w = base_uv_flags_;
-        if (modelChanged) {
+        if (basisChanged) {
             // Nonuniform scaling needs a new inverse transpose and the local thickness scale.
             normal_matrix_ = RasterNormalMatrix(draw.model_);
             if (scales_transmission_) {

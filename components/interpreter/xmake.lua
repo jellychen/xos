@@ -86,6 +86,7 @@ target("interpreter")
     end
 target_end()
 
-if has_config("interpreter_inspector") then
+if XOS_BUILD_INTERPRETER_INSPECTOR == true or
+   (XOS_BUILD_INTERPRETER_INSPECTOR == nil and has_config("interpreter_inspector")) then
     includes("inspector/xmake.lua")
 end

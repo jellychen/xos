@@ -6,29 +6,22 @@
 #ifndef NXR_ADAPTER_GLES_OUTPUT_SHADER_H
 #define NXR_ADAPTER_GLES_OUTPUT_SHADER_H
 
+#include "../../../../aces-shading.h"
+#include "../../../../neutral-shading.h"
+
+#include <string>
+
 namespace XOS::Nerion::Detail {
 
 /**
  * @brief Encode final output while keeping alpha coverage linear.
  */
-inline constexpr auto glesOutputFragment = R"glsl(#version 300 es
+inline const std::string glesOutputFragment = std::string{R"glsl(#version 300 es
 precision highp float;
+#define float3 vec3
+#define float3x3 mat3
+)glsl"} + acesShading + neutralShading + R"glsl(
 
-vec3 NxrAces(vec3 sceneColor, float exposure) {
-    // Convert linear sRGB into ACES AP1 for the Stephen Hill RRT/ODT fit.
-    mat3 inputMatrix = mat3(
-        vec3(0.59719, 0.07600, 0.02840),
-        vec3(0.35458, 0.90834, 0.13383),
-        vec3(0.04823, 0.01566, 0.83777));
-    mat3 outputMatrix = mat3(
-        vec3(1.60475, -0.10208, -0.00327),
-        vec3(-0.53108, 1.10813, -0.07276),
-        vec3(-0.07367, -0.00605, 1.07602));
-    vec3 color = inputMatrix * (sceneColor * (exposure / 0.6));
-    vec3 p = color * (color + 0.0245786) - 0.000090537;
-    vec3 q = color * (0.983729 * color + 0.4329510) + 0.238081;
-    return outputMatrix * (p / q);
-}
 
 vec3 NxrCineon(vec3 exposed) {
     // Remove the film's black offset before evaluating the toe and shoulder.
@@ -67,24 +60,6 @@ vec3 NxrAgx(vec3 exposed) {
         + x2 * (0.4298 - 6.868 * x) + 0.1191 * x - 0.00232;
     vec3 rec2020 = pow(max(outset * sigmoid, vec3(0.0)), vec3(2.2));
     return toLinearSrgb * rec2020;
-}
-
-vec3 NxrNeutral(vec3 exposed) {
-    // Subtract the black offset equally so diffuse surface color is preserved.
-    const float shoulder = 0.76;
-    float darkest = min(exposed.r, min(exposed.g, exposed.b));
-    float offset = darkest < 0.08 ? darkest * (1.0 - 6.25 * darkest) : 0.04;
-    vec3 color = exposed - offset;
-    float peak = max(color.r, max(color.g, color.b));
-    if (peak < shoulder) {
-        return color;
-    }
-
-    // Compress the peak at constant hue, then desaturate the strongest highlights.
-    const float range = 1.0 - shoulder;
-    float compressed = 1.0 - range * range / (peak - shoulder + range);
-    float chroma = 1.0 / (1.0 + 0.15 * (peak - compressed));
-    return mix(vec3(compressed), color * (compressed / peak), chroma);
 }
 
 vec4 NxrOutputColor(vec4 premultiplied, vec4 parameters) {

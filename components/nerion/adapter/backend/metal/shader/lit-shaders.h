@@ -60,9 +60,10 @@ inline std::string MetalLitShaderSource() {
 #if __METAL_VERSION__ >= 230
 #define NXR_DATA_LOD(uv,extent) dataMap.calculate_unclamped_lod(dataMapSampler, (uv) * float2(extent) / float2(dataMap.get_width(), dataMap.get_height()))
 #endif
-#define NXR_SAMPLE_DATA(slot,uv) NxrDataSample(NXR_DATA_ARGUMENTS uv, material[53+(slot)], int(material[59].x), int(material[59+((slot)+1)/4][((slot)+1)%4]))
+#define NXR_SAMPLE_DATA(slot,uv) NxrDataSample(NXR_DATA_ARGUMENTS uv, material[53+(slot)], int(material[60].x), int(material[60+((slot)+1)/4][((slot)+1)%4]))
 #define NXR_DFG(uv) NxrDfgLookup(dfgMap.sample(radianceSampler, uv, level(0)))
 #define NXR_MAP_UV(slot) NxrTextureUv(uv01, uv23, material[11+2*(slot)], material[12+2*(slot)])
+#define NXR_ALPHA_UV NxrTextureUv(uv01, uv23, material[62], material[63])
 // The normal and bump routines accept native raster gradients, with Y pointing down.
 #if __METAL_VERSION__ >= 230
 #define NXR_SAMPLE_VOLUME(map,coord,grad) (map.sample(map##Sampler,coord,gradient2d((grad).xy,(grad).zw)))
@@ -113,6 +114,7 @@ constexpr sampler nxrBlockerSampler(address::clamp_to_edge, filter::nearest);
         .append(litLightingType)
         .append(shadowLightingType)
         .append(litNormalFunctions)
+        .append(kMaterialDataSampling)
         .append(kPbrShadingFunctions)
         .append(litDfgSampling)
         .append(kPbrEnvironmentAlbedo)
@@ -245,12 +247,12 @@ vertex LitVarying InstancedLitVertex(uint index [[vertex_id]], uint instance [[i
                             device const packed_float2* secondary [[buffer(11)]],
                             device const packed_float4* colors [[buffer(12)]],
                             constant float4* uvRows [[buffer(13)]],
-                            device const NxrRasterInstance* instances [[buffer(14)]],
-                            constant float2& clipShift [[buffer(15)]],
+                            device const float4* instances [[buffer(14)]],
+                            constant float4* instanceStream [[buffer(15)]],
                             texture2d<float> displacementMap [[texture(0)]],
                             sampler displacementSampler [[sampler(0)]]) {
     const Vertex v = vertices[index];
-    device const NxrRasterInstance& placement = instances[instance];
+    const NxrRasterInstance placement = NxrLoadInstance(instances, instanceStream, instance);
     float3 position = float3(v.position);
     float3 normal = float3(v.normal);
     float3 tangent = float3(v.tangent.xyz);
@@ -263,8 +265,27 @@ vertex LitVarying InstancedLitVertex(uint index [[vertex_id]], uint instance [[i
     NxrVertexUvs(index, float2(v.uv), secondary, uvRows[1].w, uv01, uv23);
     return NxrLitVertexOutput(float3(v.position), position, normal, tangent, v.tangent.w,
         color * placement.tint, uv01, uv23,
-        NxrInstanceClip(placement.transform, clipShift), placement.model, placement.normal, controls,
+        NxrInstanceClip(placement.transform, instanceStream[0].xy), placement.model, placement.normal, controls,
         uvRows, displacementMap, displacementSampler);
+}
+
+struct NxrShadowInstance {
+    float4x4 transform;
+    uint4 morph;
+};
+
+vertex float4 ShadowInstancesVertex(uint index [[vertex_id]], uint slot [[instance_id]],
+                      device const Vertex* vertices [[buffer(0)]],
+                      constant NxrShadowInstance* placements [[buffer(14)]],
+                      constant uint4* influences [[buffer(9)]],
+                      device const float4* deltas [[buffer(10)]]) {
+    const NxrShadowInstance item = placements[slot];
+    float3 position = float3(vertices[index].position);
+    for (uint i = 0; i < item.morph.y; ++i) {
+        const uint4 record = influences[item.morph.x + i];
+        position += NxrMorphDelta(deltas, index, record.x) * as_type<float>(record.w);
+    }
+    return item.transform * float4(position, 1.0);
 }
 
 fragment void ShadowClip(LitVarying input [[stage_in]],
@@ -399,6 +420,37 @@ fragment void ShadowMask(LitVarying input [[stage_in]],
         for (const auto macro : macros) {
             source.append("#undef ").append(macro).append("\n");
         }
+    }
+
+    // Sky has no sampled coverage or surface response, regardless of the guide layout.
+    for (unsigned count = 0; count <= 3; ++count) {
+        source.append("fragment ")
+            .append(count ? "ScreenSurfaceOutput" + std::to_string(count) : "float4")
+            .append(" SkyFragment")
+            .append(std::to_string(count))
+            .append(R"msl(
+(LitFragmentVarying input [[stage_in]],
+ constant const float4* material [[buffer(0)]],
+ constant Lighting& lighting [[buffer(1)]],
+ texture2d<float> environmentMap [[texture(6)]]) {
+    constexpr sampler radianceSampler(address::clamp_to_edge, filter::linear, mip_filter::linear);
+#if __METAL_VERSION__ >= 230
+    const float3 ray = input.worldPosition.interpolate_at_center();
+#else
+    const float3 ray = input.worldPosition;
+#endif
+    const float3 sky = NxrEnvironmentRadiance(environmentMap, radianceSampler, ray, material[9].y, material[10]);
+    const float4 color = NxrFogged(float4(sky * material[10].x, 1.0), lighting.raster.fog, 1.0);
+)msl");
+        if (count == 0) {
+            source.append("    return color;\n}\n");
+            continue;
+        }
+        source.append("    return {color, float4(0.0, 0.0, 0.0, 1.0)");
+        for (unsigned guide = 0; guide < count; ++guide) {
+            source.append(", float4(0.0)");
+        }
+        source.append("};\n}\n");
     }
     return source;
 }

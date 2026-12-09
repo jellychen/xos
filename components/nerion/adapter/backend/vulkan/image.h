@@ -21,6 +21,7 @@ public:
 
     /**
      * @brief Allocate a 2D image or a 3D volume with the requested format and usage.
+     * @param flags Optional native creation requirements, such as programmable depth samples.
      */
     VulkanImage(
         const VulkanContext&  context,
@@ -29,7 +30,8 @@ public:
         VkImageUsageFlags     usage,
         std::uint32_t         mipLevels = 1,
         std::uint32_t         depth     = 1,
-        VkSampleCountFlagBits samples   = VK_SAMPLE_COUNT_1_BIT);
+        VkSampleCountFlagBits samples   = VK_SAMPLE_COUNT_1_BIT,
+        VkImageCreateFlags    flags     = 0);
 
     /**
      * @brief Destroy the image before releasing the backing device allocation.

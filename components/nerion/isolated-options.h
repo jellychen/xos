@@ -9,6 +9,7 @@
 #include "adapter/backend/backend.h"
 #include "adapter/backend/gles/gles-binding.h"
 
+#include <cstddef>
 #include <filesystem>
 
 namespace XOS::Nerion {
@@ -42,6 +43,14 @@ struct IsolatedOptions {
      * @brief Enable asynchronous GPU frame durations on backends that expose timestamps.
      */
     bool enable_gpu_timing_{};
+
+    /**
+     * @brief Maximum number of compiled forward material variants cached per device.
+     * @details A frame can use more variants while recording. The backend trims the cache after
+     * recording or submitting the frame. Zero disables reuse across frames. In-flight commands
+     * retain the pipelines they still need.
+     */
+    std::size_t forward_pipeline_cache_capacity_{128};
 };
 
 }  // namespace XOS::Nerion

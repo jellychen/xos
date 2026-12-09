@@ -22,12 +22,30 @@ class TransitionView final : public View {
 public:
 
     /**
-     * @brief Take exclusive ownership of the Views at progress zero and one.
+     * @brief Retain two detached Views at progress zero and one.
      * @param from Starting layer, such as a SceneView borrowing its scene and camera.
      * @param to Ending layer, sized independently inside the same transition bounds.
      * @throws std::invalid_argument If either View is empty.
      */
-    TransitionView(std::unique_ptr<View> from, std::unique_ptr<View> to);
+    TransitionView(std::shared_ptr<View> from, std::shared_ptr<View> to);
+
+    /**
+     * @brief Move a detached transition and update its endpoints' parent links.
+     * @param other Detached transition with an installed pair of endpoints.
+     */
+    TransitionView(TransitionView&& other);
+
+    /**
+     * @brief Replace a detached transition by moving another detached transition.
+     * @param other Source transition.
+     * @return This transition after transferring its endpoints and settings.
+     */
+    TransitionView& operator=(TransitionView&& other);
+
+    /**
+     * @brief Detach the endpoints before releasing their ownership.
+     */
+    ~TransitionView() override;
 
     /**
      * @brief Move two concrete layers into the transition.
@@ -40,8 +58,8 @@ public:
                  std::derived_from<std::remove_cvref_t<To>, View>
     TransitionView(From&& from, To&& to)
         : TransitionView(
-              std::make_unique<std::remove_cvref_t<From>>(std::forward<From>(from)),
-              std::make_unique<std::remove_cvref_t<To>>(std::forward<To>(to))) {
+              std::make_shared<std::remove_cvref_t<From>>(std::forward<From>(from)),
+              std::make_shared<std::remove_cvref_t<To>>(std::forward<To>(to))) {
     }
 
     /**
@@ -111,9 +129,15 @@ public:
 private:
 
     /**
+     * @brief Set both fixed endpoints' composition parent after attaching or detaching them.
+     * @param parent Current owning transition, or null when releasing its endpoint handles.
+     */
+    void LinkEndpoints(View* parent) noexcept;
+
+    /**
      * @brief Owned endpoints, drawn in independent color and depth attachments.
      */
-    std::unique_ptr<View> from_, to_;
+    std::shared_ptr<View> from_, to_;
 
     /**
      * @brief Optional immutable red-channel wipe texture.

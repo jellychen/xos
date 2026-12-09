@@ -86,6 +86,11 @@ struct ShadowPlan {
     FaceMask point_faces_{};
 
     /**
+     * @brief Bits identifying camera-fitted sun cascades with inset atlas viewports.
+     */
+    FaceMask cascade_faces_{};
+
+    /**
      * @brief Encode every active atlas face in one mask.
      * @return Bits corresponding to the populated transform prefix.
      */
@@ -124,11 +129,12 @@ struct ShadowPlan {
      */
     [[nodiscard]] PixelRect Tile(unsigned face) const noexcept {
         const auto columns = std::min(faces_, max_columns_);
+        const auto inset   = static_cast<int>(uniforms_.cascades_[face].w);
         return {
-            static_cast<int>(face % columns) * tile_size_,
-            static_cast<int>(face / columns) * tile_size_,
-            tile_size_,
-            tile_size_};
+            static_cast<int>(face % columns) * tile_size_ + inset,
+            static_cast<int>(face / columns) * tile_size_ + inset,
+            tile_size_ - 2 * inset,
+            tile_size_ - 2 * inset};
     }
 };
 

@@ -6,7 +6,11 @@
 #include "layout-builder.h"
 
 #include "view-factory.h"
-#include "../view/base/element-group.h"
+#include "view/base/element-group.h"
+#if !defined(XOS_UI_DISABLE_VIEW_RICH_TEXT)
+#include "rich-text-xml.h"
+#include "view/controller/advanced/rich-text.h"
+#endif
 #include "xml/xml-element.h"
 
 #include <algorithm>
@@ -75,6 +79,23 @@ std::optional<std::string> ReadDocument(const std::filesystem::path& file, std::
 }
 
 /**
+ * @brief Resolve either a localized string or a themed layout value.
+ * @param value Literal, localization key or theme reference.
+ * @param options Build options.
+ * @return Resolved value, or no value when the reference is invalid.
+ */
+std::optional<std::string> ResolveLayoutValue(
+    std::string_view value, const LayoutOptions& options) {
+    if (value.starts_with("@string/")) {
+        const auto id = value.substr(8);
+        const auto& localization = LocalizationManager::GetInstance();
+        return options.string_arguments_ ? localization.Format(id, *options.string_arguments_)
+                                         : localization.Format(id);
+    }
+    return options.theme_ ? options.theme_->Resolve(value) : Theme{}.Resolve(value);
+}
+
+/**
  * @brief Resolve and apply one effective attribute or named event binding.
  * @param view Component receiving the property.
  * @param name XML attribute name.
@@ -107,15 +128,7 @@ bool Apply(
         return !value.empty() && view.SetAttribute(name, value);
     }
 
-    const auto resolved = [&]() -> std::optional<std::string> {
-        if (value.starts_with("@string/")) {
-            const auto  id           = value.substr(8);
-            const auto& localization = LocalizationManager::GetInstance();
-            return options.string_arguments_ ? localization.Format(id, *options.string_arguments_)
-                                             : localization.Format(id);
-        }
-        return options.theme_ ? options.theme_->Resolve(value) : Theme{}.Resolve(value);
-    }();
+    const auto resolved = ResolveLayoutValue(value, options);
     if (!resolved) {
         return false;
     }
@@ -210,19 +223,35 @@ std::shared_ptr<Element> Build(
         return {};
     }
 
-    auto* group = dynamic_cast<ElementGroup*>(view.get());
-    if ((!group || !definition->accepts_children_) && !element.children_.empty()) {
-        error = Error(element, "this component cannot have child views");
-        return {};
-    }
-    for (const auto& child : element.children_) {
-        auto descendant = Build(child, options, factory, ids, error);
-        if (!descendant) {
-            return {};
+    if (!element.children_.empty()) {
+        bool inlineContent = false;
+#if !defined(XOS_UI_DISABLE_VIEW_RICH_TEXT)
+        if (auto* rich = dynamic_cast<RichText*>(view.get())) {
+            const auto resolve = [&](std::string_view value) {
+                return ResolveLayoutValue(value, options);
+            };
+            if (!Detail::ApplyRichTextXml(*rich, element, options.directory_, resolve, error)) {
+                return {};
+            }
+            inlineContent = true;
         }
-        if (!group->AddChild(std::move(descendant))) {
-            error = Error(child, "could not attach the child view");
-            return {};
+#endif
+        if (!inlineContent) {
+            auto* group = dynamic_cast<ElementGroup*>(view.get());
+            if (!group || !definition->accepts_children_) {
+                error = Error(element, "this component cannot have child views");
+                return {};
+            }
+            for (const auto& child : element.children_) {
+                auto descendant = Build(child, options, factory, ids, error);
+                if (!descendant) {
+                    return {};
+                }
+                if (!group->AddChild(std::move(descendant))) {
+                    error = Error(child, "could not attach the child view");
+                    return {};
+                }
+            }
         }
     }
     const auto applyStage = [&](const std::vector<std::string>& names) {

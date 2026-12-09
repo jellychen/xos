@@ -6,7 +6,7 @@
 #ifndef NXR_UI_PLATFORM_LINUX_EGL_RENDERER_H
 #define NXR_UI_PLATFORM_LINUX_EGL_RENDERER_H
 
-#include "../../window-metrics.h"
+#include "platform/window-metrics.h"
 
 #include "include/core/SkSurface.h"
 #include "include/gpu/ganesh/GrDirectContext.h"

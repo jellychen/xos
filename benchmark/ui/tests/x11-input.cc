@@ -9,9 +9,11 @@
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
 #include "ui/view/container/list-view.h"
-#include "ui/view/controller/canvas-view.h"
-#include "ui/view/controller/label.h"
-#include "ui/view/controller/text-field.h"
+#include "ui/view/controller/basic/canvas.h"
+#include "ui/view/controller/basic/label.h"
+#include "ui/view/controller/basic/text-field.h"
+
+#include "common/functional/scope-exit.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -1044,5 +1046,128 @@ bool CheckX11ResizeBurst() {
     std::cout << "X11 resize burst: " << kResizes << " geometry updates, " << frames
               << " frame submissions\n";
     return reached && allMatched && frames == 1;
+}
+
+/**
+ * @brief Verify live desktop DPI updates without resizing the X11 drawable.
+ * @return True when layout, input, screen metrics and size hints follow Xft.dpi.
+ */
+bool CheckX11DpiChange() {
+    const std::unique_ptr<Display, decltype(&XCloseDisplay)> connection(
+        XOpenDisplay(nullptr), XCloseDisplay);
+    if (!connection) {
+        return false;
+    }
+    auto*      display = connection.get();
+    const auto desktop = RootWindow(display, 0);
+    Atom           originalType   = None;
+    int            originalFormat = 0;
+    unsigned long  originalSize   = 0;
+    unsigned long  unread         = 0;
+    unsigned char* originalBytes = nullptr;
+    const auto     status = XGetWindowProperty(
+        display, desktop, XA_RESOURCE_MANAGER, 0, 32768, False, XA_STRING,
+        &originalType, &originalFormat, &originalSize, &unread, &originalBytes);
+    const std::unique_ptr<unsigned char, decltype(&XFree)> original(originalBytes, XFree);
+    if (status != Success || unread ||
+        (originalType != None && (originalType != XA_STRING || originalFormat != 8))) {
+        return false;
+    }
+    const auto setDpi  = [&](std::string_view resources) {
+        XChangeProperty(
+            display, desktop, XA_RESOURCE_MANAGER, XA_STRING, 8, PropModeReplace,
+            reinterpret_cast<const unsigned char*>(resources.data()), resources.size());
+        XSync(display, False);
+    };
+    const XOS::Common::ScopeExit reset([&]() noexcept {
+        if (originalType != None) {
+            XChangeProperty(
+                display, desktop, XA_RESOURCE_MANAGER, XA_STRING, 8, PropModeReplace,
+                original.get(), originalSize);
+        } else {
+            XDeleteProperty(display, desktop, XA_RESOURCE_MANAGER);
+        }
+        XSync(display, False);
+    });
+    setDpi("Xft.dpi: 96\n");
+
+    const auto app = Application::Create(BackendKind::X11);
+    if (!app) {
+        return false;
+    }
+    const auto window = app->OpenWindow({
+        .title_ = "NXR X11 DPI",
+        .width_ = 360,
+        .height_ = 270,
+        .min_width_ = 120,
+        .min_height_ = 100,
+        .render_mode_ = RenderMode::CPU,
+    });
+    if (!window) {
+        return false;
+    }
+    const auto root = std::make_shared<ElementGroup>();
+    const auto host = ElementHost::Attach(window, root);
+    WindowMetrics frame;
+    window->SetFrameSubmissionCallback([&](const FrameSubmission& submission) {
+        frame = submission.metrics_;
+    });
+    const XOS::Common::ScopeExit detach([&]() noexcept { window->SetFrameSubmissionCallback({}); });
+    const auto matches = [&](float scale) {
+        const auto screens = app->GetScreens();
+        return frame.scale_ == scale && frame.pixel_width_ == 360 && frame.pixel_height_ == 270 &&
+            root->GetBounds() == SkRect::MakeWH(360 / scale, 270 / scale) && !screens.empty() &&
+            std::ranges::all_of(screens, [scale](const Screen& screen) {
+                return screen.scale_ == scale;
+            });
+    };
+    if (!host || !PumpUntil(*app, [&] { return matches(1); })) {
+        return false;
+    }
+    const auto native = FindWindow(display, DefaultRootWindow(display), "NXR X11 DPI");
+    if (!native) {
+        return false;
+    }
+
+    setDpi("Xft.dpi: 120\n");
+    if (!PumpUntil(*app, [&] { return matches(1.25f); })) {
+        return false;
+    }
+    setDpi("! Xft.dpi: 192\nOtherXft.dpi: 192\nXft.dpi: 144\n");
+    XSizeHints hints{};
+    long       supplied = 0;
+    if (!PumpUntil(*app, [&] { return matches(1.5f); }) ||
+        !XGetWMNormalHints(display, native, &hints, &supplied) ||
+        !(hints.flags & PMinSize) || hints.min_width != 180 || hints.min_height != 150) {
+        return false;
+    }
+    bool moved = false;
+    root->SetPointerHandler([&](const PointerEvent& event) {
+        moved |= event.type_ == PointerEvent::Type::MOVE && event.x_ == 60 && event.y_ == 40;
+        return false;
+    });
+    XEvent motion{};
+    motion.xmotion.type        = MotionNotify;
+    motion.xmotion.display     = display;
+    motion.xmotion.window      = native;
+    motion.xmotion.root        = DefaultRootWindow(display);
+    motion.xmotion.x           = 90;
+    motion.xmotion.y           = 60;
+    motion.xmotion.same_screen = True;
+    if (!XSendEvent(display, native, False, PointerMotionMask, &motion)) {
+        return false;
+    }
+    XSync(display, False);
+    if (!PumpUntil(*app, [&] { return moved; })) {
+        return false;
+    }
+
+    setDpi("Xft.dpi: 192\n");
+    if (!PumpUntil(*app, [&] { return matches(2); })) {
+        return false;
+    }
+    XDeleteProperty(display, desktop, XA_RESOURCE_MANAGER);
+    XSync(display, False);
+    return PumpUntil(*app, [&] { return matches(1); });
 }
 }

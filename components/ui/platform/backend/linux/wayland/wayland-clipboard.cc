@@ -5,7 +5,7 @@
 
 #include "wayland-clipboard.h"
 
-#include "../../../unicode.h"
+#include "platform/unicode.h"
 
 #include <algorithm>
 #include <array>

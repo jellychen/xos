@@ -7,6 +7,7 @@
 #define NXR_ADAPTER_READBACK_PROFILE_H
 
 #include <chrono>
+#include <cstddef>
 #include <optional>
 
 namespace XOS::Nerion::Detail {
@@ -59,29 +60,34 @@ struct ReadbackProfile {
     std::optional<double> output_ms_;
 
     /**
-     * @brief Request separate GPU timestamps for the first glass backdrop capture, if supported.
+     * @brief Request separate GPU timestamps for a glass backdrop capture, if supported.
      */
     bool measure_transmission_capture_{};
 
     /**
-     * @brief Restrict the first timed glass range to one pixel for a fixed-cost comparison.
+     * @brief Zero-based index of the capture to time in submission order.
+     */
+    std::size_t transmission_capture_index_{};
+
+    /**
+     * @brief Restrict the timed glass range to one pixel for a fixed-cost comparison.
      * @details This Vulkan diagnostic intentionally changes the returned image. Use it on a
      *          separate benchmark frame whose output does not feed subsequent submissions.
      */
     bool transmission_single_pixel_{};
 
     /**
-     * @brief GPU interval for the first backdrop copy, including its transfer setup.
+     * @brief GPU interval for the selected backdrop copy, including its transfer setup.
      */
     std::optional<double> transmission_copy_ms_;
 
     /**
-     * @brief GPU interval for the first backdrop mip chain and its layout transitions.
+     * @brief GPU interval for the selected backdrop mip chain and its layout transitions.
      */
     std::optional<double> transmission_mips_ms_;
 
     /**
-     * @brief GPU interval for the first glass draw range after its backdrop is ready.
+     * @brief GPU interval for the selected glass draw range after its backdrop is ready.
      */
     std::optional<double> transmission_draw_ms_;
 

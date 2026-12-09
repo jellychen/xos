@@ -48,6 +48,7 @@ public:
      */
     explicit Impl(IsolatedOptions options)
         : device_(Detail::MakeDevice(options)),
+          compositor_(device_->MaxSampledTextureExtent()),
           transparent_background_(options.transparent_background_) {
     }
 
@@ -69,6 +70,24 @@ public:
         if (submitting_) {
             throw std::logic_error("Isolated cannot be called recursively from a view painter");
         }
+    }
+
+    /**
+     * @brief Replace the surface after validating the new layout, keeping the old handle retained
+     *        until the graphics device accepts the replacement.
+     * @param surface Host-supplied native presentation target.
+     * @param size Physical framebuffer extent of the replacement surface.
+     * @param ratio Physical pixels per logical unit.
+     */
+    void AttachPresentation(Surface&& surface, PixelSize size, float ratio) {
+        ValidateSize(size, ratio);
+        device_->Attach(surface);
+        surface_ = std::move(surface);
+
+        // Apply the new surface's layout directly, without briefly applying the old extent.
+        ResizePresentation(size, ratio);
+        size_        = size;
+        pixel_ratio_ = ratio;
     }
 
     /**
@@ -120,9 +139,10 @@ public:
      * @brief Share the surface entry point between automatic updates and compose-only frames.
      * @param root Root node or directory for the operation.
      * @param update Values or state provided by the current update.
+     * @param standalone Whether this is the private single-scene entry point.
      * @return Whether the frame was rendered or could not be submitted.
      */
-    [[nodiscard]] FrameStatus Present(const View& root, bool update) {
+    [[nodiscard]] FrameStatus Present(const View& root, bool update, bool standalone = false) {
         RequireRenderThread();
         if (!surface_ || size_.width_ == 0 || size_.height_ == 0) {
             return FrameStatus::SKIPPED;
@@ -130,7 +150,8 @@ public:
         const auto result = Submit(
             [&]() -> const Detail::Frame& {
                 return compositor_.Build(
-                    root, size_, pixel_ratio_, FrameClearColor(), output_, update, effects_);
+                    root, size_, pixel_ratio_, FrameClearColor(), output_, update, PostEffects(),
+                    false, false, standalone);
             },
             [&](const Detail::Frame& frame) { return device_->Present(frame); });
         if (result.status_ == FrameStatus::RENDERED) {
@@ -146,6 +167,7 @@ public:
      * @param ratio Scale or ratio applied to the current operation.
      * @param update Values or state provided by the current update.
      * @param previewEffects Whether the readback should leave temporal history unchanged.
+     * @param standalone Whether this is the private single-scene entry point.
      * @return Owning image containing the requested pixels.
      */
     [[nodiscard]] Image Readback(
@@ -153,7 +175,8 @@ public:
         PixelSize   extent,
         float       ratio,
         bool        update,
-        bool        previewEffects = false) {
+        bool        previewEffects = false,
+        bool        standalone     = false) {
         RequireRenderThread();
         ValidateSize(extent, ratio);
         if (extent.width_ == 0 || extent.height_ == 0) {
@@ -168,13 +191,23 @@ public:
                     FrameClearColor(),
                     output_,
                     update,
-                    effects_,
+                    PostEffects(),
                     false,
-                    previewEffects);
+                    previewEffects,
+                    standalone);
             },
             [&](const Detail::Frame& frame) { return device_->Readback(frame); });
         RememberLayout(extent, ratio);
         return image;
+    }
+
+    /**
+     * @brief Resolve the frame stack before the compositor selects any fullscreen targets.
+     * @return Borrowed effects in order, or an empty span while the stack is bypassed.
+     */
+    [[nodiscard]] std::span<const PostEffect> PostEffects() const noexcept {
+        return post_effects_enabled_ ? std::span<const PostEffect>{effects_}
+                                     : std::span<const PostEffect>{};
     }
 
     /**
@@ -306,9 +339,14 @@ public:
     OutputTransform output_;
 
     /**
-     * @brief Effects evaluated after presentation color conversion.
+     * @brief Authored final effects and their optional output conversion marker.
      */
     std::vector<PostEffect> effects_;
+
+    /**
+     * @brief Whether to submit the authored final effect stack.
+     */
+    bool post_effects_enabled_{true};
 
     /**
      * @brief Last single-scene View, retaining a GPU backing image between convenience calls.
@@ -338,6 +376,22 @@ Isolated::Isolated(Surface surface, IsolatedOptions options) : Isolated(std::mov
 }
 
 /**
+ * @brief Create an Isolated and install the host surface with a usable initial framebuffer size.
+ * @param surface Host window or layer retained according to its Surface ownership policy.
+ * @param framebufferSize Physical pixel size, or a zero dimension to pause presentation.
+ * @param pixelRatio Physical pixels per logical unit.
+ * @param options Backend and runtime settings used to create the device.
+ */
+Isolated::Isolated(
+    Surface         surface,
+    PixelSize       framebufferSize,
+    float           pixelRatio,
+    IsolatedOptions options)
+    : Isolated(std::move(options)) {
+    AttachSurface(std::move(surface), framebufferSize, pixelRatio);
+}
+
+/**
  * @brief Release the privately owned device and compositor in submission order.
  */
 Isolated::~Isolated() = default;
@@ -348,9 +402,19 @@ Isolated::~Isolated() = default;
  */
 void Isolated::AttachSurface(Surface surface) {
     impl_->RequireRenderThread();
-    impl_->device_->Attach(surface);
-    impl_->surface_ = std::move(surface);
-    impl_->ResizePresentation(impl_->size_, impl_->pixel_ratio_);
+    impl_->AttachPresentation(std::move(surface), impl_->size_, impl_->pixel_ratio_);
+}
+
+/**
+ * @brief Attach and configure a new drawable before accepting presentation work.
+ * @param surface Replacement native surface supplied by the host.
+ * @param framebufferSize Current physical extent of the replacement drawable.
+ * @param pixelRatio Physical pixels per logical unit.
+ */
+void Isolated::AttachSurface(Surface surface, PixelSize framebufferSize, float pixelRatio) {
+    impl_->RequireRenderThread();
+    impl_->AttachPresentation(std::move(surface), framebufferSize, pixelRatio);
+    impl_->RememberLayout(framebufferSize, pixelRatio);
 }
 
 /**
@@ -434,6 +498,15 @@ void Isolated::SetPostEffects(const std::vector<PostEffect>& effects) {
 }
 
 /**
+ * @brief Bypass the final stack without clearing the authored effect list.
+ * @param enabled Whether to run the stack on the next composition.
+ */
+void Isolated::SetPostEffectsEnabled(bool enabled) {
+    impl_->RequireRenderThread();
+    impl_->post_effects_enabled_ = enabled;
+}
+
+/**
  * @brief Drop temporal post-process images while keeping the configured effect stacks.
  */
 void Isolated::ResetPostProcessingHistory() {
@@ -499,6 +572,18 @@ View& Isolated::Add(std::unique_ptr<View> view) {
 }
 
 /**
+ * @brief Construct a retained scene layer through the same insertion path as custom Views.
+ * @param scene Shared object tree consumed by the layer.
+ * @param camera Shared camera used for this layer's projection.
+ * @return Layer owned by the root group.
+ */
+SceneView& Isolated::CreateSceneView(
+    const std::shared_ptr<const Scene>&               scene,
+    const std::shared_ptr<const XOS::Nerion::Camera>& camera) {
+    return CreateView<SceneView>(scene, camera);
+}
+
+/**
  * @brief Access the owned View Tree for ordering, grouping or removing layers.
  * @return Mutable reference to the root group, valid for the renderer's lifetime.
  */
@@ -533,7 +618,7 @@ FrameStatus Isolated::Render(const View& root) {
 FrameStatus Isolated::Render(const Scene& scene, const XOS::Nerion::Camera& camera) {
     impl_->RequireRenderThread();
     // Keep the simple scene entry point's backing image reusable across sequential frames.
-    return Render(impl_->ConvenienceScene(scene, camera));
+    return impl_->Present(impl_->ConvenienceScene(scene, camera), true, true);
 }
 
 /**
@@ -682,6 +767,23 @@ Image Isolated::RenderToImage(PixelSize size, float pixelRatio) {
  */
 Image Isolated::RenderToImage(const View& root, PixelSize size, float pixelRatio) {
     return impl_->Readback(root, size, pixelRatio, true);
+}
+
+/**
+ * @brief Render a standalone scene into a top-down premultiplied RGBA8 image.
+ * @param scene Scene containing the objects to render.
+ * @param camera Camera used with the image aspect ratio.
+ * @param size Physical dimensions of the result.
+ * @param pixelRatio Conversion from logical points to physical pixels.
+ * @return Image after rendering and readback complete.
+ */
+Image Isolated::RenderToImage(
+    const Scene&               scene,
+    const XOS::Nerion::Camera& camera,
+    PixelSize                  size,
+    float                      pixelRatio) {
+    impl_->RequireRenderThread();
+    return impl_->Readback(impl_->ConvenienceScene(scene, camera), size, pixelRatio, true, false, true);
 }
 
 /**

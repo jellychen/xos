@@ -5,7 +5,7 @@
 
 #include "text-layout.h"
 
-#include "../../platform/system-fonts.h"
+#include "platform/system-fonts.h"
 
 #include "include/core/SkFont.h"
 #include "include/core/SkFontMetrics.h"

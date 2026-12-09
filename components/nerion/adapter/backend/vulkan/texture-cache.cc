@@ -68,8 +68,10 @@ const std::shared_ptr<VulkanMaterialTexture>& VulkanTextureCache::Get(
     }
     const auto  size     = texture->GetImage().size_;
     const auto& settings = texture->Sampling();
-    const auto  format  = texture->ColorSpace() == TextureColorSpace::SRGB ? VK_FORMAT_R8G8B8A8_SRGB
-                                                                           : VK_FORMAT_R8G8B8A8_UNORM;
+    const auto           format   = texture->IsRgba16f() ? VK_FORMAT_R16G16B16A16_SFLOAT
+                                    : texture->ColorSpace() == TextureColorSpace::SRGB
+                                        ? VK_FORMAT_R8G8B8A8_SRGB
+                                        : VK_FORMAT_R8G8B8A8_UNORM;
     const auto  authored = static_cast<std::uint32_t>(texture->MipImages().size());
     const auto  longest  = static_cast<std::uint32_t>(std::max(size.width_, size.height_));
     const auto  levels   = authored ? authored : settings.mipmap_ == TextureSampling::Mipmap::NONE
@@ -333,7 +335,7 @@ VkImageView VulkanTextureCache::Prepare(
         // Keep all copies of one new image contiguous. The submission can publish them together.
         const auto mipImages = source->MipImages();
         if (mipImages.empty()) {
-            stage(image, std::as_bytes(std::span{source->GetImage().pixels_}));
+            stage(image, source->PixelBytes());
         } else {
             for (unsigned level = 0; level < mipImages.size(); ++level) {
                 stage(image, std::as_bytes(std::span{mipImages[level].pixels_}), level);
@@ -346,14 +348,16 @@ VkImageView VulkanTextureCache::Prepare(
     for (std::size_t i = 0; i < plan.draws_.size(); ++i) {
         const auto& draw = plan.draws_[i];
         const auto& material = draw.Material();
-        if (!draw.geometry_->PointVertices().empty() && (material.map_ || draw.points_.alpha_map_)) {
+        const auto* point =
+            draw.geometry_->PointVertices().empty() ? nullptr : &draw.PointSettings();
+        if (point && (material.map_ || point->alpha_map_)) {
             if (frame.point_alpha_.empty()) {
                 frame.point_alpha_.resize(plan.draws_.size());
             }
             frame.draws_[i] =
                 retain(material.map_ ? material.map_ : VulkanWhiteTexture()) + 1;
-            frame.point_alpha_[i] = retain(
-                draw.points_.alpha_map_ ? draw.points_.alpha_map_ : VulkanWhiteTexture()) + 1;
+            frame.point_alpha_[i] =
+                retain(point->alpha_map_ ? point->alpha_map_ : VulkanWhiteTexture()) + 1;
         } else if (!material.UsesSurfaceShader() && material.map_) {
             frame.draws_[i] = retain(material.map_) + 1;
         }

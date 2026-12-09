@@ -4,6 +4,7 @@
  */
 
 #include "captured-prefilter.h"
+#include "../cube-layout.h"
 #include "../../adapter/backend/gles/shader/capture-prefilter.h"
 #include "../../adapter/backend/metal/shader/capture-prefilter.h"
 #include "../../adapter/backend/vulkan/shader/capture-prefilter-spirv.h"
@@ -38,21 +39,6 @@ int SourceBase(int capturedFace) noexcept {
 }
 
 /**
- * @brief Determine the packed extent for vertically stacked padded cube bands.
- * @param base Size of the largest face.
- * @param levels Number of levels to include.
- * @param minimum Smallest face sampled by the filter or the runtime lighting shader.
- * @return Atlas width and height in pixels.
- */
-PixelSize AtlasExtent(int base, int levels, int minimum) noexcept {
-    int height = 0;
-    for (int level = 0; level < levels; ++level) {
-        height += 2 * (std::max(minimum, base >> level) + 2);
-    }
-    return {3 * (base + 2), height};
-}
-
-/**
  * @brief Reuse the specialized source pyramid or convolution program across updates.
  * @param convolution Whether to integrate roughness over the prepared source levels.
  * @return Shared programs compiled lazily by the active backend.
@@ -80,7 +66,8 @@ const std::shared_ptr<const FullscreenShader>& FilterProgram(bool convolution) {
  * @return Extent of the linear environment atlas.
  */
 PixelSize CapturedEnvironmentSize(int capturedFace) noexcept {
-    return AtlasExtent(std::max(minimumFilterBase, SourceBase(capturedFace)), filterLevels, 8);
+    return CompactCubeAtlasSize(
+        std::max(minimumFilterBase, SourceBase(capturedFace)), filterLevels - 1, 8);
 }
 
 /**
@@ -90,7 +77,7 @@ PixelSize CapturedEnvironmentSize(int capturedFace) noexcept {
  */
 PixelSize CapturedPyramidSize(int capturedFace) noexcept {
     const int base = SourceBase(capturedFace);
-    return AtlasExtent(base, std::countr_zero(static_cast<unsigned>(base)) - 3, 16);
+    return StackedCubeAtlasSize(base, std::countr_zero(static_cast<unsigned>(base)) - 3, 16);
 }
 
 /**

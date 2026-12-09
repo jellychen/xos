@@ -6,9 +6,10 @@
 #ifndef NXR_ADAPTER_GLES_MESH_INSTANCE_BLOCK_H
 #define NXR_ADAPTER_GLES_MESH_INSTANCE_BLOCK_H
 
-#include "../../raster-instance.h"
-
 #include <GLES3/gl3.h>
+
+#include <cstddef>
+#include <vector>
 
 namespace XOS::Nerion::Detail {
 
@@ -22,9 +23,9 @@ struct GlesMeshInstanceBlock {
     GLuint name_{};
 
     /**
-     * @brief CPU copy of the block, including the prefix last published to the device.
+     * @brief CPU bytes last published as full records or banded compact texture rows.
      */
-    std::vector<RasterInstance> records_;
+    std::vector<std::byte> records_;
 
     /**
      * @brief Number of complete records with matching bytes in both copies.
@@ -35,6 +36,11 @@ struct GlesMeshInstanceBlock {
      * @brief Allocated texture height, or zero for a uniform buffer or unallocated image.
      */
     std::size_t texture_rows_{};
+
+    /**
+     * @brief Whether the published data uses the banded compact texture layout.
+     */
+    bool compact_{};
 };
 
 }  // namespace XOS::Nerion::Detail

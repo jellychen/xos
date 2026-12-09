@@ -31,6 +31,32 @@ struct WindowMetrics {
      * @brief Refresh rate of the current output in hertz, or zero if unknown.
      */
     float refresh_hz_ = 0;
+
+    /**
+     * @brief Native logical width when the compositor supplies it independently of buffer size.
+     */
+    float logical_width_ = 0;
+
+    /**
+     * @brief Native logical height when the compositor supplies it independently of buffer size.
+     */
+    float logical_height_ = 0;
+
+    /**
+     * @brief Get the actual width used by layout and local input.
+     * @return Logical width before any buffer rounding.
+     */
+    [[nodiscard]] float GetLogicalWidth() const noexcept {
+        return logical_width_ > 0 ? logical_width_ : pixel_width_ / scale_;
+    }
+
+    /**
+     * @brief Get the actual height used by layout and local input.
+     * @return Logical height before any buffer rounding.
+     */
+    [[nodiscard]] float GetLogicalHeight() const noexcept {
+        return logical_height_ > 0 ? logical_height_ : pixel_height_ / scale_;
+    }
 };
 
 }

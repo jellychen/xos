@@ -4,6 +4,8 @@
  */
 
 #include "xdg-shell-server-protocol.h"
+#include "fractional-scale-v1-server-protocol.h"
+#include "viewporter-server-protocol.h"
 #include "wayland-configure-scenario.h"
 
 #include <wayland-server.h>
@@ -35,6 +37,11 @@ struct Scenario {
     bool layered_ = false;
 
     /**
+     * @brief Whether to negotiate a preferred scale and verify logical viewport commits.
+     */
+    bool fractional_ = false;
+
+    /**
      * @brief Stops the server when the single test client closes its connection.
      */
     wl_listener disconnected_{};
@@ -63,6 +70,21 @@ struct Scenario {
      * @brief Output which changes to scale two before the final buffer.
      */
     wl_resource* output_ = nullptr;
+
+    /**
+     * @brief Surface receiving the preferred scale while the fixture is in fractional mode.
+     */
+    wl_resource* fractional_scale_ = nullptr;
+
+    /**
+     * @brief Logical destination width submitted with the upcoming buffer.
+     */
+    int destination_width_ = 0;
+
+    /**
+     * @brief Logical destination height submitted with the upcoming buffer.
+     */
+    int destination_height_ = 0;
 
     /**
      * @brief Buffer assigned by the next surface commit.
@@ -149,7 +171,9 @@ void Configure(Scenario& scenario, ConfigureSize size) {
  */
 void ConfigureNext(Scenario& scenario, wl_resource* surface) {
     const auto size = GetConfigureSize(scenario.frames_);
-    Configure(scenario, {size.width_ - 8, size.height_ - 4, size.scale_});
+    if (scenario.frames_ < kConfigureFrames) {
+        Configure(scenario, {size.width_ - 8, size.height_ - 4, size.scale_});
+    }
     if (scenario.scale_ != size.scale_) {
         scenario.scale_ = size.scale_;
         wl_output_send_scale(scenario.output_, scenario.scale_);
@@ -158,7 +182,13 @@ void ConfigureNext(Scenario& scenario, wl_resource* surface) {
             wl_surface_send_enter(surface, scenario.output_);
         }
     }
-    Configure(scenario, size);
+    if (scenario.fractional_scale_) {
+        wp_fractional_scale_v1_send_preferred_scale(
+            scenario.fractional_scale_, GetConfigureScaleUnits(scenario.frames_, true));
+    }
+    if (scenario.frames_ < kConfigureFrames) {
+        Configure(scenario, size);
+    }
 }
 
 /**
@@ -313,11 +343,12 @@ void Commit(Scenario& scenario, wl_resource* surface) {
         }
         return;
     }
+    const auto frameCount = GetConfigureFrameCount(scenario.fractional_);
     if (!scenario.attached_) {
         if (!scenario.serial_) {
             // Deliver an entire burst before accepting the first client buffer.
             ConfigureNext(scenario, surface);
-        } else if (scenario.frames_ == kConfigureFrames && scenario.frame_) {
+        } else if (scenario.frames_ == frameCount && scenario.frame_) {
             wl_callback_send_done(scenario.frame_, 1);
             wl_resource_destroy(scenario.frame_);
             scenario.frame_   = nullptr;
@@ -325,17 +356,20 @@ void Commit(Scenario& scenario, wl_resource* surface) {
         }
         return;
     }
-    if (scenario.frames_ >= kConfigureFrames) {
+    if (scenario.frames_ >= frameCount) {
         std::fputs("Unexpected extra buffer submission\n", stderr);
         scenario.completed_ = false;
         wl_display_terminate(scenario.display_);
         return;
     }
     const auto size   = GetConfigureSize(scenario.frames_);
+    const auto units  = GetConfigureScaleUnits(scenario.frames_, scenario.fractional_);
     auto*      buffer = wl_shm_buffer_get(scenario.attached_);
-    if (!buffer || scenario.buffer_scale_ != size.scale_ ||
-        wl_shm_buffer_get_width(buffer) != size.width_ * size.scale_ ||
-        wl_shm_buffer_get_height(buffer) != size.height_ * size.scale_ ||
+    const bool viewportMatches = !scenario.fractional_ ||
+        (scenario.destination_width_ == size.width_ && scenario.destination_height_ == size.height_);
+    if (!buffer || scenario.buffer_scale_ != (scenario.fractional_ ? 1 : size.scale_) ||
+        !viewportMatches || wl_shm_buffer_get_width(buffer) != GetConfigurePixels(size.width_, units) ||
+        wl_shm_buffer_get_height(buffer) != GetConfigurePixels(size.height_, units) ||
         scenario.acknowledged_ != scenario.serial_ ||
         !HasMarker(scenario.attached_, scenario.frames_, scenario.layered_)) {
         std::fprintf(
@@ -362,7 +396,7 @@ void Commit(Scenario& scenario, wl_resource* surface) {
         wl_buffer_send_release(scenario.attached_);
     }
     scenario.attached_ = nullptr;
-    if (++scenario.frames_ < kConfigureFrames) {
+    if (++scenario.frames_ < frameCount) {
         ConfigureNext(scenario, surface);
     }
 }
@@ -411,6 +445,13 @@ int Dispatch(
         scenario.xdg_surface_ = create(xdg_surface_interface);
     } else if (name == "get_toplevel") {
         scenario.toplevel_ = create(xdg_toplevel_interface);
+    } else if (name == "get_fractional_scale") {
+        scenario.fractional_scale_ = create(wp_fractional_scale_v1_interface);
+    } else if (name == "get_viewport") {
+        create(wp_viewport_interface);
+    } else if (name == "set_destination") {
+        scenario.destination_width_  = arguments[0].i;
+        scenario.destination_height_ = arguments[1].i;
     } else if (name == "get_pointer") {
         scenario.pointer_ = wl_resource_create(client, &wl_pointer_interface, 5, arguments[0].n);
         if (!scenario.pointer_) {
@@ -444,14 +485,15 @@ int Dispatch(
 /**
  * @brief Start the private socket server used by the Wayland client regression.
  * @param layered True to expect per-pixel alpha on client buffers.
+ * @param fractional True to negotiate per-surface fractional scale.
  * @return Zero if all scripted steps completed and the client disconnected.
  */
-int RunServer(bool layered) {
+int RunServer(bool layered, bool fractional) {
     auto* display = wl_display_create();
     if (!display) {
         return 1;
     }
-    Scenario scenario{.display_ = display, .layered_ = layered};
+    Scenario scenario{.display_ = display, .layered_ = layered, .fractional_ = fractional};
     auto*    logger = wl_display_add_protocol_logger(
         display,
         [](void* data, wl_protocol_logger_type direction, const wl_protocol_logger_message* entry) {
@@ -504,12 +546,33 @@ int RunServer(bool layered) {
             wl_client_post_no_memory(client);
         }
     };
+    const auto scaleManager = [](wl_client* client, void* data, std::uint32_t version,
+                                 std::uint32_t id) {
+        if (auto* resource = wl_resource_create(
+                client, &wp_fractional_scale_manager_v1_interface, version, id)) {
+            wl_resource_set_dispatcher(resource, Dispatch, nullptr, data, nullptr);
+        } else {
+            wl_client_post_no_memory(client);
+        }
+    };
+    const auto viewporter = [](wl_client* client, void* data, std::uint32_t version,
+                               std::uint32_t id) {
+        if (auto* resource = wl_resource_create(client, &wp_viewporter_interface, version, id)) {
+            wl_resource_set_dispatcher(resource, Dispatch, nullptr, data, nullptr);
+        } else {
+            wl_client_post_no_memory(client);
+        }
+    };
     const bool opened =
         logger && wl_display_init_shm(display) == 0 &&
         wl_global_create(display, &wl_compositor_interface, 3, &scenario, compositor) &&
         wl_global_create(display, &xdg_wm_base_interface, 1, &scenario, shell) &&
         wl_global_create(display, &wl_output_interface, 2, &scenario, output) &&
         wl_global_create(display, &wl_seat_interface, 5, &scenario, seat) &&
+        (!fractional ||
+         (wl_global_create(
+              display, &wp_fractional_scale_manager_v1_interface, 1, &scenario, scaleManager) &&
+          wl_global_create(display, &wp_viewporter_interface, 1, &scenario, viewporter))) &&
         wl_display_add_socket(display, "nxr-configure") == 0;
     if (opened) {
         // The shell runner bounds the process wait if a client stops responding.
@@ -536,9 +599,21 @@ int RunServer(bool layered) {
 /**
  * @brief Run the isolated configure protocol server.
  * @param argc Command-line argument count.
- * @param argv Arguments that optionally select alpha inspection.
+ * @param argv Arguments selecting alpha inspection and fractional scale.
  * @return Process exit status.
  */
 int main(int argc, char** argv) {
-    return RunServer(argc == 2 && std::string_view(argv[1]) == "--layered");
+    bool layered    = false;
+    bool fractional = false;
+    for (int index = 1; index < argc; ++index) {
+        const std::string_view option(argv[index]);
+        if (option == "--layered") {
+            layered = true;
+        } else if (option == "--fractional") {
+            fractional = true;
+        } else {
+            return 2;
+        }
+    }
+    return RunServer(layered, fractional);
 }

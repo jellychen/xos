@@ -1,3 +1,5 @@
+local wpe_enabled = XOS_UI_ENABLED_VIEWS.web_view
+
 rule("xos.ui.linux-glib")
     on_load(function (target)
         local find_package = import("lib.detect.find_package")
@@ -15,7 +17,7 @@ rule("xos.ui.linux-glib")
             target:add("linkdirs", glib.linkdirs or {}, {public = true})
             target:add("links", glib.links or {}, {public = true})
         end
-        if glib and target:is_static() then
+        if wpe_enabled and glib and target:is_static() then
             local options = {system = true, external = true, require_version = ">=2.54.0"}
             local platform = find_package("pkgconfig::wpe-platform-2.0", options)
             local webkit = find_package("pkgconfig::wpe-webkit-2.0", options)

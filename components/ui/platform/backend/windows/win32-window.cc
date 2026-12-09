@@ -5,15 +5,17 @@
 
 #include "win32-window.h"
 
+#include "platform/key-event.h"
+
 #include "layered-surface.h"
 #include "vertical-blank.h"
 #include "win32-accessibility.h"
 #include "win32-gpu-renderer.h"
 
-#include "../../pointer-event.h"
-#include "../../text-input-event.h"
-#include "../../text-input-state.h"
-#include "../../window-options.h"
+#include "platform/pointer-event.h"
+#include "platform/text-input-event.h"
+#include "platform/text-input-state.h"
+#include "platform/window-options.h"
 
 #include "common/functional/scope-exit.h"
 
@@ -516,6 +518,16 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
             ime_session_.OnImeKey();
         }
         const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        const bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        if (control && wParam >= 'A' && wParam <= 'Z' && DispatchKeyInput({
+                .code_ = static_cast<std::uint32_t>((lParam >> 16) & 0xff),
+                .symbol_ = static_cast<std::uint32_t>(wParam),
+                .pressed_ = true,
+                .shift_ = shift,
+                .control_ = true,
+                .alt_ = (GetKeyState(VK_MENU) & 0x8000) != 0})) {
+            return 0;
+        }
         if (const auto command = GetCommand(wParam, editor_enabled_, shift)) {
             if (DispatchTextInput(MakeTextCommand(*command, shift))) {
                 return 0;

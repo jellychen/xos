@@ -51,6 +51,20 @@ constexpr std::size_t kConfigureResizeSteps = 80;
 constexpr std::size_t kConfigureFrames = kConfigureWarmup.size() + kConfigureResizeSteps;
 
 /**
+ * @brief Preferred scales sent without any xdg-shell configure after the last resize.
+ */
+constexpr std::array<int, 4> kScaleOnlyUnits{180, 240, 120, 150};
+
+/**
+ * @brief Count all buffers, including the fractional-only changes when negotiated.
+ * @param fractional True to exercise wp_fractional_scale_v1.
+ * @return Expected number of buffers before the final display tick.
+ */
+constexpr std::size_t GetConfigureFrameCount(bool fractional) noexcept {
+    return kConfigureFrames + (fractional ? kScaleOnlyUnits.size() : 0);
+}
+
+/**
  * @brief Logical row count reused by resize and native finger scrolling.
  */
 constexpr std::size_t kConfigureRows = 50000;
@@ -84,9 +98,35 @@ constexpr ConfigureSize GetConfigureSize(std::size_t index) noexcept {
     if (index < kConfigureWarmup.size()) {
         return kConfigureWarmup[index];
     }
-    const auto step     = index - kConfigureWarmup.size() + 1;
+    const auto step     = std::min(index, kConfigureFrames - 1) - kConfigureWarmup.size() + 1;
     const auto distance = static_cast<int>(std::min(step, kConfigureResizeSteps - step));
     return {980 - 2 * distance, 650 - distance, step < 40 ? 2 : 1};
+}
+
+/**
+ * @brief Get the scale numerator for the buffer expected in one fixture step.
+ * @param index Zero-based buffer submission index.
+ * @param fractional True when the fractional scale extension is advertised.
+ * @return Buffer scale in protocol units of 1/120.
+ */
+constexpr int GetConfigureScaleUnits(std::size_t index, bool fractional) noexcept {
+    if (!fractional) {
+        return GetConfigureSize(index).scale_ * 120;
+    }
+    if (index >= kConfigureFrames) {
+        return kScaleOnlyUnits[index - kConfigureFrames];
+    }
+    return GetConfigureSize(index).scale_ == 2 ? 180 : 150;
+}
+
+/**
+ * @brief Compute one expected physical extent from a logical size and protocol scale.
+ * @param logical Positive logical extent.
+ * @param units Physical pixels per logical pixel in units of 1/120.
+ * @return Rounded physical extent.
+ */
+constexpr int GetConfigurePixels(int logical, int units) noexcept {
+    return (logical * units + 60) / 120;
 }
 
 /**

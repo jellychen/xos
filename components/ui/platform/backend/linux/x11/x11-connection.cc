@@ -5,12 +5,12 @@
 
 #include "x11-connection.h"
 
-#include "../event-poll.h"
+#include "platform/backend/linux/event-poll.h"
 
 #include "x11-clipboard.h"
 #include "x11-pointer-input.h"
 #include "x11-window.h"
-#include "../backends.h"
+#include "platform/backend/linux/backends.h"
 // Xlib's Success macro collides with Common::Result::Success.
 #undef Success
 #include "common/thread/event-looper.h"
@@ -18,14 +18,13 @@
 #include <EGL/eglext.h>
 #include <xcb/present.h>
 #include <X11/Xlib-xcb.h>
-#include <X11/Xresource.h>
 #include <xcb/randr.h>
 
 #include <algorithm>
 #include <array>
+#include <clocale>
 #include <cstdlib>
 #include <cstring>
-#include <clocale>
 #include <memory>
 #include <poll.h>
 #include <string_view>
@@ -66,44 +65,6 @@ bool SupportsRaster(const xcb_setup_t* setup, const xcb_screen_t* screen) {
 }
 
 /**
- * @brief Read the desktop's Xft.dpi resource into a logical pixel scale.
- * @param connection Borrowed X11 runtime.
- * @return Positive scale, defaulting to one.
- */
-float ReadScale(const X11Connection& connection) {
-    const auto resource = xcb_get_property(
-        connection.connection_,
-        false,
-        RootWindow(connection.display_, 0),
-        XCB_ATOM_RESOURCE_MANAGER,
-        XCB_ATOM_STRING,
-        0,
-        32768);
-    const std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> reply(
-        xcb_get_property_reply(connection.connection_, resource, nullptr), std::free);
-    if (!reply || reply->type != XCB_ATOM_STRING || reply->format != 8) {
-        return 1;
-    }
-    const std::string values(
-        static_cast<const char*>(xcb_get_property_value(reply.get())),
-        xcb_get_property_value_length(reply.get()));
-    const std::unique_ptr<std::remove_pointer_t<XrmDatabase>, decltype(&XrmDestroyDatabase)>
-        database(XrmGetStringDatabase(values.c_str()), XrmDestroyDatabase);
-    XrmValue value{};
-    char*    type = nullptr;
-    if (!database || !XrmGetResource(database.get(), "Xft.dpi", "Xft.Dpi", &type, &value) ||
-        !value.addr) {
-        return 1;
-    }
-    char*      end = nullptr;
-    const auto dpi = std::strtof(value.addr, &end);
-    if (end) {
-        end += std::strspn(end, " \t\r\n");
-    }
-    return end && !*end && dpi >= 48 && dpi <= 768 ? dpi / 96.f : 1.f;
-}
-
-/**
  * @brief Compute one RandR mode's vertical refresh rate.
  * @param mode RandR timing information.
  * @return Refresh rate in hertz, or zero for incomplete timing information.
@@ -131,13 +92,10 @@ float GetModeRate(const xcb_randr_mode_info_t& mode) {
  * @param screen Borrowed setup screen.
  */
 X11Connection::X11Connection(Display* display, xcb_connection_t* connection, xcb_screen_t* screen)
-    : display_(display), connection_(connection), screen_(screen) {
-    // RESOURCE_MANAGER is shared on screen zero and can change after all windows are mapped.
-    constexpr std::uint32_t kResourceEvents = XCB_EVENT_MASK_PROPERTY_CHANGE;
-    xcb_change_window_attributes(
-        connection_, RootWindow(display_, 0), XCB_CW_EVENT_MASK, &kResourceEvents);
-    XrmInitialize();
-    scale_ = ReadScale(*this);
+    : display_(display),
+      connection_(connection),
+      screen_(screen),
+      display_scale_(connection, RootWindow(display, 0)) {
     XSetLocaleModifiers("");
     input_method_ = XOpenIM(display_, nullptr, nullptr, nullptr);
     if (input_method_) {
@@ -414,7 +372,7 @@ void X11Connection::RefreshScreens() {
                 screen.y_      = crtc->y;
                 screen.width_  = crtc->width;
                 screen.height_ = crtc->height;
-                screen.scale_  = scale_;
+                screen.scale_  = display_scale_.Get();
                 for (int modeIndex = 0; modeIndex < modeCount; ++modeIndex) {
                     if (modes[modeIndex].id == crtc->mode) {
                         screen.refresh_hz_ = GetModeRate(modes[modeIndex]);
@@ -433,7 +391,7 @@ void X11Connection::RefreshScreens() {
              0,
              screen_->width_in_pixels,
              screen_->height_in_pixels,
-             scale_,
+             display_scale_.Get(),
              0});
     }
     for (const auto& [xid, entry] : windows_) {
@@ -459,8 +417,8 @@ void X11Connection::Dispatch(XEvent& event) {
         RefreshScreens();
         return;
     }
-    if (event.type == PropertyNotify && event.xproperty.window == RootWindow(display_, 0) &&
-        event.xproperty.atom == XCB_ATOM_RESOURCE_MANAGER) {
+    if (event.type == PropertyNotify &&
+        display_scale_.Update(event.xproperty.window, event.xproperty.atom)) {
         UpdateScale();
         return;
     }
@@ -480,11 +438,7 @@ void X11Connection::Dispatch(XEvent& event) {
  * @brief Apply a desktop DPI change to screen snapshots and every live X11 window.
  */
 void X11Connection::UpdateScale() {
-    const auto scale = ReadScale(*this);
-    if (scale == scale_) {
-        return;
-    }
-    scale_ = scale;
+    const auto scale = display_scale_.Get();
     for (auto& screen : screens_) {
         screen.scale_ = scale;
     }

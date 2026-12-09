@@ -5,7 +5,7 @@
 
 #include "animation-handle.h"
 
-#include "../view/base/element.h"
+#include "view/base/element.h"
 
 #include <algorithm>
 #include <cmath>

@@ -17,7 +17,7 @@ python3 benchmark/run-clean.py -m release --vulkan=y --angle_headers="$ANGLE_HEA
     '
 ```
 
-AppKit 宿主在实际窗口中检查 `CAMetalLayer` 的 drawable 尺寸和像素比例。Apple M4 上，Metal、GLES／ANGLE 和 Vulkan／MoltenVK 均通过 Canvas2D 与 GPU Skia 两种模式，2× framebuffer 从 824×552 调整到 642×918。内部像素断言检查的是同一份保留内容的 RGBA8 离屏合成。 [Apple 的 CAMetalLayer 接入说明](https://developer.apple.com/documentation/QuartzCore/CAMetalLayer)
+AppKit 宿主在实际窗口中检查 `CAMetalLayer` 的 drawable 尺寸和像素比例。Apple M4 上，Metal、GLES／ANGLE 和 Vulkan／MoltenVK 均通过 Canvas2D 与 GPU Skia 两种模式，2× framebuffer 从 824×552 调整到 642×918。内部像素断言检查的是同一份保留内容的 RGBA8 离屏合成。桌面夹具还会在缩放前后提交独立的 Neutral MSAA 场景，随后检查原有 View 与 HUD 的保留图像。 [Apple 的 CAMetalLayer 接入说明](https://developer.apple.com/documentation/QuartzCore/CAMetalLayer)
 
 ## Windows
 
@@ -51,3 +51,17 @@ python3 benchmark/run-clean.py -p iphoneos -a arm64 --appledev=simulator --targe
 使用 iOS 26.0 SDK 已构建 ARM64 UIKit 样例，部署下限为 iOS 15.0。默认构建和链接 Ganesh Metal 的构建均已检查应用包。UIKit 呈现、调整尺寸和替换图层仍需在 iOS 模拟器或设备上运行验收。
 
 Android 使用 NativeActivity 样例，另外验证 HOME 返回后的同进程挂接与旋转。 [Android 验收命令](../android/README.md)
+
+## 多 View 离屏验收
+
+`nerion_composition_tests` 使用固定随机种子构建 64 组交错的 3D 和 Skia 图层。CPU 检查验证两级嵌套只用两个分组临时目标，并验证移除图层后其保留目标会从下一帧计划退出。传入后端名可追加 GPU 像素验收，覆盖重合成、删除部分图层、反复重建整棵树和切换像素比例。
+
+沿用上面的 SDK 配置，把构建和执行命令换成以下内容。ANGLE 对应的 Skia SDK 需启用 Ganesh GLES，macOS 构建参数为 `skia_gl_standard="gles"`。
+
+```sh
+xmake build nerion_composition_tests
+xmake run nerion_composition_tests
+xmake run nerion_composition_tests metal
+xmake run nerion_composition_tests gles "$ANGLE_LIBRARY_DIR"
+xmake run nerion_composition_tests vulkan
+```

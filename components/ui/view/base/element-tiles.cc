@@ -7,7 +7,7 @@
 
 #include "element-host.h"
 #include "element-spatial-index.h"
-#include "../../renderer/tile/tile-cache.h"
+#include "renderer/tile/tile-cache.h"
 
 #include "include/core/SkCanvas.h"
 

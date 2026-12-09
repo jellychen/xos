@@ -8,7 +8,7 @@
 
 #if defined(NXR_UI_VULKAN)
 
-#include "../window-metrics.h"
+#include "platform/window-metrics.h"
 
 #include "include/core/SkSurface.h"
 #include "include/private/gpu/vk/SkiaVulkan.h"

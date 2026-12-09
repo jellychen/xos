@@ -6,44 +6,121 @@
 #ifndef NXR_UI_VIEW_VIEWS_H
 #define NXR_UI_VIEW_VIEWS_H
 
-#include "../animation/animate.h"
-#include "../animation/timeline.h"
-#include "../system-support.h"
+#include "animation/animate.h"
+#include "animation/timeline.h"
+#include "system-support.h"
+#if !defined(XOS_UI_DISABLE_VIEW_DIALOG)
 #include "container/dialog.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_MENU_WINDOW)
 #include "container/menu-window.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_POPUP)
 #include "container/popup.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SCROLL_VIEW)
 #include "container/scroll-view.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SPLIT_PANE)
 #include "container/split-pane.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SPLIT_VIEW)
 #include "container/split-view.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_STACKED_VIEW)
 #include "container/stacked-view.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TAB_PAGE)
 #include "container/tab-page.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TAB_VIEW)
 #include "container/tab-view.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_LIST_VIEW)
 #include "container/list-view.h"
-#include "controller/button.h"
-#include "controller/calendar-view.h"
-#include "controller/check-box.h"
-#include "controller/combo-box.h"
-#include "controller/console-view.h"
-#include "controller/date-picker.h"
-#include "controller/double-spin-box.h"
-#include "controller/message-box.h"
-#include "controller/progress-bar.h"
-#include "controller/radio-button.h"
-#include "controller/slider.h"
-#include "controller/scroll-bar.h"
-#include "controller/spin-box.h"
-#include "controller/switch.h"
-#include "controller/sublime-editor.h"
-#include "controller/text-field.h"
-#include "controller/web-view.h"
-#include "controller/activity-indicator.h"
-#include "controller/canvas-view.h"
-#include "controller/divider.h"
-#include "controller/image-view.h"
-#include "controller/label.h"
-#include "controller/lottie-view.h"
-#include "controller/svg-view.h"
-#include "../attr/theme.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_ACTIVITY_INDICATOR)
+#include "controller/basic/activity-indicator.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_BUTTON)
+#include "controller/basic/button.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_CANVAS)
+#include "controller/basic/canvas.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_CHECK_BOX)
+#include "controller/basic/check-box.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_COMBO_BOX)
+#include "controller/basic/combo-box.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_DIVIDER)
+#include "controller/basic/divider.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_DOUBLE_SPIN_BOX)
+#include "controller/basic/double-spin-box.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_IMAGE)
+#include "controller/basic/image.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_LABEL)
+#include "controller/basic/label.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_PROGRESS_BAR)
+#include "controller/basic/progress-bar.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_RADIO_BUTTON)
+#include "controller/basic/radio-button.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SCROLL_BAR)
+#include "controller/basic/scroll-bar.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SLIDER)
+#include "controller/basic/slider.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SPIN_BOX)
+#include "controller/basic/spin-box.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SVG)
+#include "controller/basic/svg.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SWITCH)
+#include "controller/basic/switch.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TEXT_FIELD)
+#include "controller/basic/text-field.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_CALENDAR)
+#include "controller/advanced/calendar.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_CONSOLE)
+#include "controller/advanced/console.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_DATE_PICKER)
+#include "controller/advanced/date-picker.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_LOTTIE)
+#include "controller/advanced/lottie.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_MESSAGE_BOX)
+#include "controller/advanced/message-box.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_COLOR_PICKER)
+#include "controller/advanced/color-picker-window.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_RICH_EDITOR)
+#include "controller/advanced/rich-editor.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_RICH_TEXT)
+#include "controller/advanced/rich-text.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SUBLIME_EDITOR)
+#include "controller/advanced/sublime-editor.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
+#include "controller/advanced/web.h"
+#endif
+#include "attr/theme.h"
 #include "base/element-group.h"
 #include "base/event.h"
 #include "base/element-host.h"

@@ -5,7 +5,7 @@
 
 #include "split-pane.h"
 
-#include "../../attr/attributes.h"
+#include "attr/attributes.h"
 
 #include <cmath>
 

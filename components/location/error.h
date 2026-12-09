@@ -6,6 +6,8 @@
 #ifndef XOS_LOCATION_ERROR_H
 #define XOS_LOCATION_ERROR_H
 
+#include "common/types/result.h"
+
 #include <string_view>
 
 namespace XOS::Location {
@@ -66,6 +68,17 @@ enum class Error {
  * @return A static message suitable for logs and diagnostics.
  */
 [[nodiscard]] std::string_view DescribeError(Error error) noexcept;
+
+/**
+ * @brief Describe a failed request without accessing the error on success.
+ * @tparam Value Successful request payload.
+ * @param result Completed request result.
+ * @return Error message or an empty view on success.
+ */
+template <class Value>
+[[nodiscard]] std::string_view DescribeError(const Common::Result<Value, Error>& result) noexcept {
+    return result ? std::string_view{} : DescribeError(result.GetError());
+}
 
 }  // namespace XOS::Location
 

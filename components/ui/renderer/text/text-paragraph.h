@@ -6,7 +6,7 @@
 #ifndef NXR_UI_RENDERER_TEXT_TEXT_PARAGRAPH_H
 #define NXR_UI_RENDERER_TEXT_TEXT_PARAGRAPH_H
 
-#include "../../platform/accessibility-text-line.h"
+#include "platform/accessibility-text-line.h"
 
 #include "include/core/SkRefCnt.h"
 

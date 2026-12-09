@@ -8,8 +8,8 @@
 #if defined(NXR_UI_WEBVIEW2)
 #include "webview2-callback.h"
 #include "win32-composition.h"
-#include "../../pointer-event.h"
-#include "../../unicode.h"
+#include "platform/pointer-event.h"
+#include "platform/unicode.h"
 
 #include <WebView2.h>
 #include <wrl/client.h>

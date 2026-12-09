@@ -6,7 +6,7 @@
 #ifndef NXR_UI_PLATFORM_MACOS_APPKIT_RASTER_RENDERER_H
 #define NXR_UI_PLATFORM_MACOS_APPKIT_RASTER_RENDERER_H
 
-#include "../../window-metrics.h"
+#include "platform/window-metrics.h"
 
 #include "include/core/SkData.h"
 #include "include/core/SkSurface.h"

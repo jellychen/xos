@@ -6,8 +6,8 @@
 #ifndef NXR_UI_VIEW_BASE_ELEMENT_HOST_H
 #define NXR_UI_VIEW_BASE_ELEMENT_HOST_H
 
-#include "../../platform/tool-popup-placement.h"
-#include "../../platform/window-client.h"
+#include "platform/tool-popup-placement.h"
+#include "platform/window-client.h"
 #include "element-draw-timing.h"
 #include "element.h"
 

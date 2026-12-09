@@ -74,6 +74,11 @@ struct ViewImage {
     std::vector<OutlineMask> outline_masks_;
 
     /**
+     * @brief Premultiplied object contours composited after this View's scene effects.
+     */
+    std::optional<FrameTarget> object_outline_;
+
+    /**
      * @brief Centered mesh and receiver guides for the View's occlusion and reflection passes.
      */
     std::optional<OcclusionGuide> occlusion_guide_;

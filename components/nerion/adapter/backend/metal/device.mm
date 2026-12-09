@@ -4,6 +4,7 @@
  */
 
 #include "../../device.h"
+#include "../../pipeline-lru.h"
 #include "../../screen-reflection-uniforms.h"
 #include "../../indirect-history-uniforms.h"
 #include "../../clip-shift.h"
@@ -17,10 +18,13 @@
 #include "../../wireframe-indices.h"
 #include "../../shadow-atlas-cache.h"
 #include "../../shadow-draw.h"
+#include "../../shadow-indices.h"
+#include "../../shadow-instance.h"
 #include "shader/postprocess/screen-space-indirect-light-uniforms.h"
 #include "../../../postprocess/pass/emissive-lighting.h"
 #include "../../point-uniforms.h"
 #include "../../vertex-bytes.h"
+#include "../../webgl-msaa.h"
 #include "../../wide-line-endpoints.h"
 #include "../../wide-line-uniforms.h"
 #include "../../../postprocess/pass/color-controls.h"
@@ -28,7 +32,8 @@
 #include "../../../postprocess/pass/smaa-lookup.h"
 #include "shader-pipeline.h"
 #include "shader/shaders.h"
-#include "mesh-instance-stream.h"
+#include "mesh-stream.h"
+#include "../../compact-raster-instance.h"
 #include "target-images.h"
 #include "../../../scene/ibl/specular-integration.h"
 #include "../../rect-area-tables.h"
@@ -86,12 +91,6 @@ constexpr std::array screenResponseFormats{
  * @brief Material outputs selected independently for each SceneView.
  */
 constexpr unsigned reflectionOutput = 1, indirectOutput = 2, occlusionOutput = 4;
-
-/**
- * @brief Fragment slots for six pass bits and five reachable material combinations.
- * @details General materials use one slot group. PBR covers the four coat and substrate states.
- */
-constexpr unsigned kLitFragmentCount = 64 * 5;
 
 /**
  * @brief Convert the retained face into the native face to discard.
@@ -161,8 +160,9 @@ public:
 
     /**
      * @brief Create the device and optionally retain completed GPU durations.
+     * @param options Device timing and forward cache settings.
      */
-    explicit MetalDevice(bool enableGpuTiming);
+    explicit MetalDevice(const IsolatedOptions& options);
 
     /**
      * @brief Identifies Metal as the device backend.
@@ -170,6 +170,20 @@ public:
      */
     [[nodiscard]] Backend GetBackend() const noexcept override {
         return Backend::METAL;
+    }
+
+    /**
+     * @brief Count native forward pipelines created before the current submission.
+     */
+    [[nodiscard]] std::uint64_t ForwardPipelineBuildCount() const noexcept override {
+        return forward_pipeline_builds_;
+    }
+
+    /**
+     * @brief Count resident Metal forward pipelines available for reuse.
+     */
+    [[nodiscard]] std::size_t ForwardPipelineCacheSize() const noexcept override {
+        return lit_pipelines_.Size();
     }
 
     /**
@@ -225,7 +239,8 @@ public:
      * @brief Complete the full offscreen frame on the Metal command queue.
      * @param frame Recorded passes including the final color output.
      */
-    void RenderOffscreenAndWait(const Frame& frame) override;
+    void RenderOffscreenAndWait(
+        const Frame& frame, OffscreenCompletionProfile* profile) override;
 
     /**
      * @brief Drain completed presentation durations from Metal's completion handlers.
@@ -332,6 +347,21 @@ private:
         bool                       alphaCoverage);
 
     /**
+     * @brief Drop unused forward pipeline and fragment references after encoding.
+     */
+    void TrimLitPipelines() noexcept;
+
+    /**
+     * @brief Resolve the radiance-only pipeline for a sky draw.
+     * @param hdr Whether the view stores linear HDR pixels.
+     * @param screenOutputs Mask of the allocated screen-space lighting attachments.
+     * @param samples Raster sample count of the destination.
+     * @return Device-owned pipeline using the existing scene radiance binding.
+     */
+    [[nodiscard]] id<MTLRenderPipelineState> SkyPipeline(
+        bool hdr, unsigned screenOutputs, unsigned samples);
+
+    /**
      * @brief Resolve the native pipeline for untextured MeshNormalMaterial color.
      * @param hdr Whether the target stores extended linear values.
      * @param blend Fixed-function blending selected by the draw.
@@ -351,20 +381,26 @@ private:
      * @param frame Recorded frame and the resources referenced by its passes.
      * @param plan Compiled pass plan to execute.
      * @param commands Native command recording context for the current frame.
+     * @param meshes Submission pages shared with the camera raster passes.
      * @return The resolved Metal texture, or nil when unavailable.
      */
-    [[nodiscard]] id<MTLTexture>
-    DrawShadows(const Frame& frame, const ShadowPlan& plan, id<MTLCommandBuffer> commands);
+    [[nodiscard]] id<MTLTexture> DrawShadows(
+        const Frame&         frame,
+        const ShadowPlan&    plan,
+        id<MTLCommandBuffer> commands,
+        MetalMeshStream&     meshes);
     /**
      * @brief Use the same palette input layout for the color and shadow vertex stages.
      * @param encoder Native command encoder used to record this operation.
      * @param item Recorded item processed by this operation.
      * @param buffer Buffer that stores input or output data for the operation.
+     * @param meshes Submission pages available for the joint matrices.
      */
     void BindSkin(
-        id<MTLRenderCommandEncoder> encoder,
-        const XOS::Nerion::Detail::Draw&    item,
-        id<MTLBuffer>               buffer);
+        id<MTLRenderCommandEncoder>      encoder,
+        const XOS::Nerion::Detail::Draw& item,
+        id<MTLBuffer>                    buffer,
+        MetalMeshStream&                 meshes);
     /**
      * @brief Bind the optional UV and color ranges of a geometry buffer.
      * @param encoder Active geometry encoder.
@@ -382,11 +418,13 @@ private:
      * @param encoder Native command encoder used to record this operation.
      * @param item Recorded item processed by this operation.
      * @param fallback Default resource used when the preferred one is unavailable.
+     * @param meshes Submission pages available for large influence tables.
      */
     void BindMorph(
-        id<MTLRenderCommandEncoder> encoder,
-        const XOS::Nerion::Detail::Draw&    item,
-        id<MTLBuffer>               fallback);
+        id<MTLRenderCommandEncoder>      encoder,
+        const XOS::Nerion::Detail::Draw& item,
+        id<MTLBuffer>                    fallback,
+        MetalMeshStream&                 meshes);
     /**
      * @brief Upload a geometry's relative attribute streams when first used.
      * @param geometry Geometry and draw data referenced by the command.
@@ -402,17 +440,26 @@ private:
     [[nodiscard]] id<MTLBuffer> WireframeBuffer(const std::shared_ptr<const Geometry>& geometry);
 
     /**
+     * @brief Borrow optional shadow indices while keeping the original vertex allocation.
+     * @param geometry Immutable source that owns the cache entry.
+     * @return Alternate index buffer, or nil to draw the original stream.
+     */
+    [[nodiscard]] id<MTLBuffer> ShadowIndexBuffer(const std::shared_ptr<const Geometry>& geometry);
+
+    /**
      * @brief Submit geometry using its indices when present.
      * @param encoder Native command encoder used to record this operation.
      * @param draw Packet selecting the source geometry and raster topology.
      * @param buffer Buffer that stores input or output data for the operation.
      * @param instances Number of consecutive placements with the same raster state.
+     * @param shadowElements Optional indices for a complete opaque caster.
      */
     void DrawGeometry(
-        id<MTLRenderCommandEncoder> encoder,
+        id<MTLRenderCommandEncoder>      encoder,
         const XOS::Nerion::Detail::Draw& draw,
-        id<MTLBuffer>               buffer,
-        NSUInteger                  instances = 1);
+        id<MTLBuffer>                    buffer,
+        NSUInteger                       instances      = 1,
+        id<MTLBuffer>                    shadowElements = nil);
 
     /**
      * @brief Allocate a 2D image with the requested storage and usage.
@@ -505,16 +552,18 @@ private:
     /**
      * @brief Open a color-only replacement encoder and bind its pipeline and controls.
      * @param commands Current Metal command buffer.
-     * @param target Destination texture fully overwritten by the subsequent fullscreen draw.
+     * @param target Destination texture supplied to the subsequent fullscreen draw.
      * @param pipeline Cached pipeline compatible with the destination format.
      * @param parameters Packed fragment constants.
+     * @param loadColor True if the draw blends with existing destination color.
      * @return Open encoder. Bind inputs and finish encoding after recording the draw.
      */
     [[nodiscard]] id<MTLRenderCommandEncoder> BeginFullscreen(
         id<MTLCommandBuffer>       commands,
         id<MTLTexture>             target,
         id<MTLRenderPipelineState> pipeline,
-        std::span<const float>     parameters);
+        std::span<const float>     parameters,
+        bool                       loadColor = false);
 
     /**
      * @brief Copy the opaque rectangle and build its mip chain for reflections or transmission.
@@ -525,6 +574,16 @@ private:
      */
     [[nodiscard]] id<MTLTexture>
     CaptureBackdrop(id<MTLCommandBuffer> commands, id<MTLTexture> source, PixelRect clip);
+
+    /**
+     * @brief Provide a single texel for an empty opaque prefix.
+     * @param commands Command buffer used to initialize a nontransparent texel.
+     * @param format The scene's color attachment format.
+     * @param color Straight-alpha scene clear color.
+     * @return Sampleable premultiplied backdrop.
+     */
+    [[nodiscard]] id<MTLTexture>
+    UniformBackdrop(id<MTLCommandBuffer> commands, MTLPixelFormat format, Color color);
 
     /**
      * @brief Replace the opaque environment specular with successful screen-space hits.
@@ -599,14 +658,14 @@ private:
      * @param output Host or readback texture for the root pass, or nil for View updates.
      * @param commands Command buffer receiving the frame's passes.
      * @param canvas Canvas instance buffer prepared for this submission.
-     * @param instances Placement pages retained by the current submission slot.
+     * @param meshes Mesh uploads retained by the current submission slot.
      */
     void Encode(
         const Frame&         frame,
         id<MTLTexture>       output,
         id<MTLCommandBuffer> commands,
         id<MTLBuffer>        canvas,
-        MetalMeshInstanceStream& instances);
+        MetalMeshStream&     meshes);
 
     /**
      * @brief Encode a scene pass with fresh color and depth.
@@ -615,7 +674,7 @@ private:
      * @param output Destination resource or buffer receiving the result.
      * @param pass Recorded pass configuration and resource references.
      * @param residentShadow Light-space plan whose atlas is still valid in the command stream.
-     * @param instances Writable placement stream owned by this submission.
+     * @param meshes Writable placement and deformation pages owned by this submission.
      */
     void Draw(
         const Frame&         frame,
@@ -623,7 +682,7 @@ private:
         id<MTLTexture>       output,
         const DrawPass&      pass,
         const ShadowPlan*&   residentShadow,
-        MetalMeshInstanceStream& instances);
+        MetalMeshStream&     meshes);
 
     /**
      * @brief Encode the scene's opaque prefix or its remaining glass and blended draws.
@@ -637,20 +696,20 @@ private:
      * @param boundary Boundary mode or limit used by the pass.
      * @param firstRange Beginning range of entries associated with the operation.
      * @param emission Emissive contribution used by the pass.
-     * @param instances Writable placement stream owned by this submission.
+     * @param meshes Writable placement and deformation pages owned by this submission.
      */
     void DrawSceneRange(
-        const Frame&                 frame,
-        id<MTLCommandBuffer>         commands,
-        id<MTLTexture>               output,
-        const DrawPass&              pass,
-        unsigned                     samples,
-        id<MTLTexture>               backdrop,
-        id<MTLTexture>               shadows,
-        std::size_t                  boundary,
-        bool                         firstRange,
+        const Frame&            frame,
+        id<MTLCommandBuffer>    commands,
+        id<MTLTexture>          output,
+        const DrawPass&         pass,
+        unsigned                samples,
+        id<MTLTexture>          backdrop,
+        id<MTLTexture>          shadows,
+        std::size_t             boundary,
+        bool                    firstRange,
         const EmissiveLighting* emission,
-        MetalMeshInstanceStream& instances);
+        MetalMeshStream&        meshes);
 
     /**
      * @brief Blend a batch of packed rectangles with one instanced draw.
@@ -711,16 +770,6 @@ private:
     std::unordered_map<const void*, id<MTLRenderPipelineState>> masked_color_pipelines_;
 
     /**
-     * @brief Shared-storage palettes keyed by immutable joint matrices in this command buffer.
-     */
-    std::unordered_map<const Matrix*, id<MTLBuffer>> frame_palettes_;
-
-    /**
-     * @brief Pose records that exceed the inline constant limit, retained for this command.
-     */
-    std::unordered_map<const DrawPose*, id<MTLBuffer>> frame_morph_influences_;
-
-    /**
      * @brief Lazily retain multisample alpha-to-coverage variants without doubling the main caches.
      */
     std::unordered_map<const void*, id<MTLRenderPipelineState>> alpha_coverage_pipelines_;
@@ -754,15 +803,22 @@ private:
     /**
      * @brief Lit shaders keyed by coverage, optical layers, shadows and outputs.
      */
-    std::array<id<MTLFunction>, kLitFragmentCount> lit_fragments_{};
+    PipelineLru<unsigned, id<MTLFunction>> lit_fragments_;
 
     /**
      * @brief Lit shader variants specialized further by blending and render target format.
      */
-    std::array<
-        std::array<id<MTLRenderPipelineState>, 4 * kLitFragmentCount * kMaterialBlendModes>,
-        4>
-        lit_pipelines_{};
+    PipelineLru<std::uint64_t, id<MTLRenderPipelineState>> lit_pipelines_;
+
+    /**
+     * @brief Number of forward states and fragment variants reusable across frames per cache.
+     */
+    const std::size_t forward_pipeline_capacity_;
+
+    /**
+     * @brief Sky pipelines by sample count, active guide mask and destination format.
+     */
+    std::array<std::array<id<MTLRenderPipelineState>, 16>, 4> sky_pipelines_{};
 
     /**
      * @brief Normal-material pipelines by sample count, destination format, instances and blend.
@@ -784,6 +840,12 @@ private:
      * @brief Mipmapped scene copy reused between view passes on the device's command queue.
      */
     id<MTLTexture> backdrop_;
+
+    /**
+     * @brief One queue-written clear texel per scene format and a permanently transparent texel.
+     */
+    std::array<id<MTLTexture>, 2> uniform_backdrops_{};
+    id<MTLTexture>                transparent_backdrop_;
 
     /**
      * @brief Opaque normals and material responses, allocated only for enabled effects.
@@ -844,9 +906,19 @@ private:
     std::array<id<MTLRenderPipelineState>, 3> shadow_pipelines_{};
 
     /**
+     * @brief Depth-only pipeline taking opaque placements and their positional Morph influences.
+     */
+    id<MTLRenderPipelineState> shadow_instances_pipeline_{};
+
+    /**
      * @brief Inputs of the last atlas write and command buffer that must finish it.
      */
     ShadowAtlasCache     shadow_depth_cache_;
+
+    /**
+     * @brief Successful builds of native lit mesh pipeline states.
+     */
+    std::uint64_t forward_pipeline_builds_{};
     id<MTLCommandBuffer> shadow_writer_;
 
     // RGBA texture sampled by untextured meshes.
@@ -868,7 +940,7 @@ private:
     /**
      * @brief Mesh upload pages rotated alongside their completed window submissions.
      */
-    std::array<MetalMeshInstanceStream, 3> window_instances_;
+    std::array<MetalMeshStream, 3> window_meshes_;
 
     /**
      * @brief Dedicated slot for synchronous offscreen work.
@@ -887,9 +959,9 @@ private:
     id<MTLBuffer> area_tables_;
 
     /**
-     * @brief Reusable placement pages for the synchronous offscreen slot.
+     * @brief Reusable vertex upload pages for the synchronous offscreen slot.
      */
-    MetalMeshInstanceStream readback_instances_;
+    MetalMeshStream readback_meshes_;
 
     /**
      * @brief Next queued canvas buffer.
@@ -919,6 +991,11 @@ private:
      * @brief Element-only Metal buffers retained for geometry drawn as a wireframe.
      */
     std::map<std::weak_ptr<const Geometry>, id<MTLBuffer>, std::owner_less<void>> wireframes_;
+
+    /**
+     * @brief Alternate element buffers retained with the original geometry's lifetime.
+     */
+    std::map<std::weak_ptr<const Geometry>, id<MTLBuffer>, std::owner_less<void>> shadow_indices_;
     /**
      * @brief One displacement buffer shared among all poses of a geometry.
      */
@@ -994,6 +1071,8 @@ private:
      * @brief Outline color pipelines by destination format and byte selection-mask pipeline.
      */
     std::array<id<MTLRenderPipelineState>, 2> outline_{};
+    // Object contours use the same fragment function with premultiplied blending enabled.
+    std::array<id<MTLRenderPipelineState>, 2> sobel_outline_{};
     id<MTLRenderPipelineState> outline_mask_{};
 
     /**
@@ -1024,10 +1103,11 @@ private:
 
 /**
  * @brief Create the native device, shader pipelines, and fallback white texture.
- * @param enableGpuTiming Whether to collect timing results from the GPU.
+ * @param options Device timing and forward cache settings.
  */
-MetalDevice::MetalDevice(bool enableGpuTiming)
-    : gpu_frame_times_(enableGpuTiming ? std::make_shared<GpuFrameTimes>() : nullptr) {
+MetalDevice::MetalDevice(const IsolatedOptions& options)
+    : forward_pipeline_capacity_(options.forward_pipeline_cache_capacity_),
+      gpu_frame_times_(options.enable_gpu_timing_ ? std::make_shared<GpuFrameTimes>() : nullptr) {
     @autoreleasepool {
         device_ = MTLCreateSystemDefaultDevice();
         queue_  = [device_ newCommandQueue];
@@ -1268,19 +1348,24 @@ id<MTLRenderPipelineState> MetalDevice::LitPipeline(
     bool                       colorWrite,
     const MaterialCustomBlend* custom,
     bool                       alphaCoverage) {
-    // A feature only creates a shader after a draw requests that combination. HDR and blend
-    // variants reuse the same specialized function.
+    // Only shader features and raster state select a pipeline. Material values and textures
+    // are bound at draw time so independent PBR objects can use the same pipeline.
     const unsigned materialFeatures =
         pbrMaterial ? 1 + unsigned(clearcoat) + 2 * unsigned(substrateEffects) : 0;
     const unsigned features = unsigned(alphaTest) | (unsigned(transmission) << 1) |
                               (unsigned(receivingShadows) << 2) | (screenOutputs << 3) |
                               (materialFeatures << 6);
-    const unsigned key = features + kLitFragmentCount * (unsigned(hdr) + 2 * unsigned(instanced) +
-                                                         4 * unsigned(blend));
-    auto& pipeline = ColorPipeline(
-        lit_pipelines_[std::countr_zero(samples)][key], colorWrite, custom, alphaCoverage);
+    // Each material blend key occupies 22 bits. The higher bits encode the fixed raster fields,
+    // then the shader features. Dynamic blend constants remain part of draw state.
+    const auto blendKey = custom ? MaterialBlendFactors(blend, custom).Key() : 0;
+    const auto raster   = unsigned(hdr) | (unsigned(instanced) << 1) | (unsigned(colorWrite) << 2) |
+                        (unsigned(alphaCoverage) << 3) | (unsigned(std::countr_zero(samples)) << 4);
+    const auto key =
+        ((std::uint64_t(features * kMaterialBlendModes + unsigned(blend)) * 64 + raster) << 22) |
+        blendKey;
+    auto& pipeline = lit_pipelines_.Use(key);
     if (!pipeline) {
-        auto& fragment = lit_fragments_[features];
+        auto& fragment = lit_fragments_.Use(features);
         if (!fragment) {
             auto* constants = [MTLFunctionConstantValues new];
             [constants setConstantValue:&alphaTest type:MTLDataTypeBool atIndex:0];
@@ -1293,6 +1378,8 @@ id<MTLRenderPipelineState> MetalDevice::LitPipeline(
             const auto name  = [NSString stringWithFormat:@"LitScreenFragment%u", screenOutputs];
             fragment = [library_ newFunctionWithName:name constantValues:constants error:&error];
             if (!fragment) {
+                lit_fragments_.Erase(features);
+                lit_pipelines_.Erase(key);
                 throw MetalError("Specializing Metal fragment function failed", error);
             }
         }
@@ -1311,6 +1398,42 @@ id<MTLRenderPipelineState> MetalDevice::LitPipeline(
             colorWrite,
             custom,
             alphaCoverage);
+        ++forward_pipeline_builds_;
+    }
+    return pipeline;
+}
+
+/**
+ * @brief Trim native forward caches without waiting for GPU work to finish.
+ */
+void MetalDevice::TrimLitPipelines() noexcept {
+    // Retained-reference command buffers keep every encoded PSO alive until GPU completion.
+    lit_pipelines_.Trim(forward_pipeline_capacity_, [](const auto&) {});
+    lit_fragments_.Trim(forward_pipeline_capacity_, [](const auto&) {});
+}
+
+/**
+ * @brief Cache the sky pipeline independently of material shading and blending.
+ * @param hdr Whether the view stores linear HDR pixels.
+ * @param screenOutputs Mask of the allocated screen-space lighting attachments.
+ * @param samples Raster sample count of the destination.
+ * @return The cached Metal sky pipeline.
+ */
+id<MTLRenderPipelineState>
+MetalDevice::SkyPipeline(bool hdr, unsigned screenOutputs, unsigned samples) {
+    auto& pipeline = sky_pipelines_[std::countr_zero(samples)][2 * screenOutputs + unsigned(hdr)];
+    if (!pipeline) {
+        // A single fragment function serves every attachment mask with the same output count.
+        NSString* name = [NSString stringWithFormat:@"SkyFragment%d", std::popcount(screenOutputs)];
+        pipeline       = Pipeline(
+            Function(@"LitVertex"),
+            Function(name),
+            true,
+            false,
+            hdr ? MTLPixelFormatRGBA16Float : colorFormat,
+            screenOutputs,
+            std::nullopt,
+            samples);
     }
     return pipeline;
 }
@@ -1449,14 +1572,14 @@ TargetImages& MetalDevice::Images(unsigned target, const Frame& frame) {
 
 /**
  * @brief Resolves the render target’s color texture, including the supplied output surface.
- * @param target Frame target index. Zero selects the supplied output texture.
+ * @param target Frame target index. The planned output selects the supplied texture.
  * @param frame Frame data for the current submission.
- * @param output Caller-supplied color texture used for the root target.
+ * @param output Caller-supplied color texture used for a transient final target.
  * @return Borrowed target color texture, or nil if the target has no color texture.
  */
 id<MTLTexture>
 MetalDevice::ColorTexture(unsigned target, const Frame& frame, id<MTLTexture> output) {
-    if (target == 0) {
+    if (target == frame.output_target_ && !frame.HasRetainedOutput()) {
         return output;
     }
     // Cached color attachment for this intermediate slot.
@@ -1605,9 +1728,9 @@ id<MTLTexture> MetalDevice::MaterialTexture(
     // Original CPU image and extent used for a fresh upload.
     const auto& image = source->GetImage();
     // Pick a format that applies the source transfer function during texture sampling.
-    const auto format = source->ColorSpace() == TextureColorSpace::SRGB
-                            ? MTLPixelFormatRGBA8Unorm_sRGB
-                            : MTLPixelFormatRGBA8Unorm;
+    const auto format = source->IsRgba16f() ? MTLPixelFormatRGBA16Float :
+        source->ColorSpace() == TextureColorSpace::SRGB ? MTLPixelFormatRGBA8Unorm_sRGB :
+                                                           MTLPixelFormatRGBA8Unorm;
     // Authored levels do not require a separate GPU blit encoder or automatic generation.
     const auto mipImages = source->MipImages();
     const bool generate  = mipImages.empty() &&
@@ -1621,10 +1744,12 @@ id<MTLTexture> MetalDevice::MaterialTexture(
     const auto sourceImages = mipImages.empty() ? std::span{&image, 1} : mipImages;
     for (NSUInteger level = 0; level < sourceImages.size(); ++level) {
         const auto& mip = sourceImages[level];
+        // Floating-point sources have one level with eight bytes per texel.
+        const auto pixels = level == 0 ? source->PixelBytes() : std::as_bytes(std::span{mip.pixels_});
         [result replaceRegion:MTLRegionMake2D(0, 0, mip.size_.width_, mip.size_.height_)
                   mipmapLevel:level
-                    withBytes:mip.pixels_.data()
-                  bytesPerRow:static_cast<NSUInteger>(mip.size_.width_) * 4];
+                    withBytes:pixels.data()
+                  bytesPerRow:pixels.size() / static_cast<NSUInteger>(mip.size_.height_)];
     }
     if (generate && result.mipmapLevelCount > 1) {
         [blit generateMipmapsForTexture:result];
@@ -1797,7 +1922,7 @@ void MetalDevice::PrepareTextureMipmaps(const Frame& frame) {
  * @param output Destination resource or buffer receiving the result.
  * @param pass Recorded pass configuration and resource references.
  * @param residentShadow Light-space plan whose atlas is still available.
- * @param instances Writable placement stream owned by this submission.
+ * @param meshes Writable placement and deformation pages owned by this submission.
  */
 void MetalDevice::Draw(
     const Frame&         frame,
@@ -1805,12 +1930,12 @@ void MetalDevice::Draw(
     id<MTLTexture>       output,
     const DrawPass&      pass,
     const ShadowPlan*&   residentShadow,
-    MetalMeshInstanceStream& instances) {
+    MetalMeshStream&     meshes) {
     id<MTLTexture> shadows = nil;
     if (pass.shadows_) {
         // Use the same light-space depth for every sample until another View updates the atlas.
         if (pass.shadows_ != residentShadow) {
-            shadows = DrawShadows(frame, *pass.shadows_, commands);
+            shadows        = DrawShadows(frame, *pass.shadows_, commands, meshes);
             residentShadow = pass.shadows_;
         } else {
             shadows = shadow_atlas_;
@@ -1824,17 +1949,36 @@ void MetalDevice::Draw(
     while (samples > 1 && ![device_ supportsTextureSampleCount:samples]) {
         samples >>= 1;
     }
+    if (pass.HasUniformTransmissionBackdrop()) {
+        // An empty opaque prefix contributes only the clear. Keep one depth-tested render pass
+        // so multisampling can resolve directly from tile memory.
+        const auto format   = ColorTexture(pass.target_, frame, output).pixelFormat;
+        const auto backdrop = UniformBackdrop(commands, format, pass.clear_color_);
+        DrawSceneRange(
+            frame,
+            commands,
+            output,
+            pass,
+            samples,
+            backdrop,
+            shadows,
+            end,
+            true,
+            nullptr,
+            meshes);
+        return;
+    }
     if (pass.transmission_source_ && !screenLighting) {
         // An existing backdrop lets the complete camera draw share one render encoder.
         const auto source = ColorTexture(*pass.transmission_source_, frame, output);
         const auto backdrop = CaptureBackdrop(commands, source, pass.clip_);
         DrawSceneRange(
-            frame, commands, output, pass, samples, backdrop, shadows, end, true, nullptr, instances);
+            frame, commands, output, pass, samples, backdrop, shadows, end, true, nullptr, meshes);
         return;
     }
     const auto* emitters = screenLighting ? screenLighting->emitters_.get() : nullptr;
     DrawSceneRange(
-        frame, commands, output, pass, samples, nil, shadows, boundary, true, emitters, instances);
+        frame, commands, output, pass, samples, nil, shadows, boundary, true, emitters, meshes);
     if (screenLighting) {
         const auto opaque = ColorTexture(pass.target_, frame, output);
         // GI gathers into a separate image, so it can read opaque color directly without SSR.
@@ -1860,7 +2004,7 @@ void MetalDevice::Draw(
                 : nil;
         DrawSceneRange(
             frame, commands, output, pass, samples, backdrop, shadows, boundary, false, nullptr,
-            instances);
+            meshes);
     }
 }
 
@@ -1895,6 +2039,53 @@ MetalDevice::CaptureBackdrop(id<MTLCommandBuffer> commands, id<MTLTexture> sourc
     [blit generateMipmapsForTexture:backdrop_];
     [blit endEncoding];
     return backdrop_;
+}
+
+/**
+ * @brief Prepare a clear-only backdrop without copying the View or generating a mip chain.
+ * @param commands Command buffer that orders writes and reads for the one-texel texture.
+ * @param format Native format of the scene's color attachment.
+ * @param color Straight-linear color, premultiplied before the texel is initialized.
+ * @return An owned device texture sampled by the scene encoder.
+ */
+id<MTLTexture>
+MetalDevice::UniformBackdrop(id<MTLCommandBuffer> commands, MTLPixelFormat format, Color color) {
+    const auto premultiplied = AsMetal(color);
+    if (premultiplied.red == 0 && premultiplied.green == 0 && premultiplied.blue == 0 &&
+        premultiplied.alpha == 0) {
+        // Zero is represented exactly in either format and never needs a command-buffer write.
+        if (!transparent_backdrop_) {
+            auto texture = GetTexture(
+                {1, 1}, MTLPixelFormatRGBA8Unorm, MTLTextureUsageShaderRead, MTLStorageModeShared);
+            constexpr std::array<std::uint8_t, 4> kTransparent{};
+            [texture replaceRegion:MTLRegionMake2D(0, 0, 1, 1)
+                       mipmapLevel:0
+                         withBytes:kTransparent.data()
+                       bytesPerRow:kTransparent.size()];
+            transparent_backdrop_ = texture;
+        }
+        return transparent_backdrop_;
+    }
+
+    auto& texture = uniform_backdrops_[format == MTLPixelFormatRGBA16Float];
+    if (!texture || texture.pixelFormat != format) {
+        texture =
+            GetTexture({1, 1}, format, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    }
+    // Use the same native clear conversion as the main attachment. Later passes on this queue
+    // may reuse the texture only after earlier passes have sampled it.
+    auto* descriptor       = [MTLRenderPassDescriptor renderPassDescriptor];
+    auto* attachment       = descriptor.colorAttachments[0];
+    attachment.texture     = texture;
+    attachment.loadAction  = MTLLoadActionClear;
+    attachment.storeAction = MTLStoreActionStore;
+    attachment.clearColor  = premultiplied;
+    auto encoder           = [commands renderCommandEncoderWithDescriptor:descriptor];
+    if (!encoder) {
+        throw MetalError("Creating Metal uniform transmission backdrop encoder failed");
+    }
+    [encoder endEncoding];
+    return texture;
 }
 
 /**
@@ -2141,28 +2332,21 @@ void MetalDevice::ResolveScreenDiffuse(
  * @param encoder Native command encoder used to record this operation.
  * @param item Recorded item processed by this operation.
  * @param buffer Buffer that stores input or output data for the operation.
+ * @param meshes Submission stream keeping the palette live across raster passes.
  */
 void MetalDevice::BindSkin(
-    id<MTLRenderCommandEncoder> encoder,
-    const XOS::Nerion::Detail::Draw&    item,
-    id<MTLBuffer>               buffer) {
-    const auto paletteData      = item.Palette();
-    const std::uint32_t skinned = !paletteData.empty();
+    id<MTLRenderCommandEncoder>      encoder,
+    const XOS::Nerion::Detail::Draw& item,
+    id<MTLBuffer>                    buffer,
+    MetalMeshStream&                 meshes) {
+    const auto          paletteData = item.Palette();
+    const std::uint32_t skinned     = !paletteData.empty();
     [encoder setVertexBytes:&skinned length:sizeof(skinned) atIndex:7];
     if (skinned) {
         const auto offset =
             item.geometry_->Vertices().size_bytes() + item.geometry_->Indices().size_bytes();
         [encoder setVertexBuffer:buffer offset:offset atIndex:5];
-        const auto [palette, first] = frame_palettes_.try_emplace(paletteData.data(), nil);
-        if (first) {
-            palette->second = [device_ newBufferWithBytes:paletteData.data()
-                                                  length:paletteData.size_bytes()
-                                                 options:MTLResourceStorageModeShared];
-            if (!palette->second) {
-                throw MetalError("Allocating joint palette failed");
-            }
-        }
-        [encoder setVertexBuffer:palette->second offset:0 atIndex:6];
+        meshes.BindPose(device_, encoder, std::as_bytes(paletteData), 6);
     } else {
         [encoder setVertexBuffer:buffer offset:0 atIndex:5];
         constexpr Matrix identity{1};
@@ -2222,11 +2406,13 @@ float MetalDevice::BindAuxiliaryStreams(
  * @param encoder Native command encoder used to record this operation.
  * @param item Recorded item processed by this operation.
  * @param fallback Default resource used when the preferred one is unavailable.
+ * @param meshes Submission stream for influence tables that exceed the inline limit.
  */
 void MetalDevice::BindMorph(
-    id<MTLRenderCommandEncoder> encoder,
-    const XOS::Nerion::Detail::Draw&    item,
-    id<MTLBuffer>               fallback) {
+    id<MTLRenderCommandEncoder>      encoder,
+    const XOS::Nerion::Detail::Draw& item,
+    id<MTLBuffer>                    fallback,
+    MetalMeshStream&                 meshes) {
     const auto morph = item.Morph();
     const auto count = static_cast<std::uint32_t>(morph.size());
     [encoder setVertexBytes:&count length:sizeof(count) atIndex:8];
@@ -2235,16 +2421,7 @@ void MetalDevice::BindMorph(
             [encoder setVertexBytes:morph.data() length:morph.size_bytes() atIndex:9];
         } else {
             // A full position and color pose plus its tint exceeds the inline binding size.
-            const auto [allocation, first] = frame_morph_influences_.try_emplace(item.pose_.get(), nil);
-            if (first) {
-                allocation->second = [device_ newBufferWithBytes:morph.data()
-                                                         length:morph.size_bytes()
-                                                        options:MTLResourceStorageModeShared];
-                if (!allocation->second) {
-                    throw MetalError("Allocating morph influences failed");
-                }
-            }
-            [encoder setVertexBuffer:allocation->second offset:0 atIndex:9];
+            meshes.BindPose(device_, encoder, std::as_bytes(morph), 9);
         }
         [encoder setVertexBuffer:MorphBuffer(item.geometry_) offset:0 atIndex:10];
     } else {
@@ -2274,24 +2451,46 @@ id<MTLBuffer> MetalDevice::WireframeBuffer(const std::shared_ptr<const Geometry>
 }
 
 /**
+ * @brief Upload the position-only shadow index stream when it is first needed.
+ * @param geometry Immutable mesh supplying the original position and Morph attributes.
+ * @return Shared native index buffer, or nil when the original stream remains preferable.
+ */
+id<MTLBuffer> MetalDevice::ShadowIndexBuffer(const std::shared_ptr<const Geometry>& geometry) {
+    const auto [entry, inserted] = shadow_indices_.try_emplace(geometry, nil);
+    if (inserted) {
+        const auto indices = MakeShadowIndices(*geometry);
+        if (!indices.empty()) {
+            entry->second = [device_ newBufferWithBytes:indices.data()
+                                                 length:indices.size() * sizeof(std::uint32_t)
+                                                options:MTLResourceStorageModeShared];
+        }
+    }
+    return entry->second;
+}
+
+/**
  * @brief Submit geometry using its indices when present.
  * @param encoder Native command encoder used to record this operation.
  * @param draw Packet selecting the source geometry and raster topology.
  * @param buffer Buffer that stores input or output data for the operation.
  * @param instances Number of consecutive placements with the same raster state.
+ * @param shadowElements Optional elements preserving the original vertex IDs.
  */
 void MetalDevice::DrawGeometry(
-    id<MTLRenderCommandEncoder> encoder,
+    id<MTLRenderCommandEncoder>      encoder,
     const XOS::Nerion::Detail::Draw& draw,
-    id<MTLBuffer>               buffer,
-    NSUInteger                  instances) {
+    id<MTLBuffer>                    buffer,
+    NSUInteger                       instances,
+    id<MTLBuffer>                    shadowElements) {
     const auto& geometry  = *draw.geometry_;
-    const bool wireframe = draw.Wireframe();
-    const auto range     = draw.NativeRange(wireframe);
-    const auto base      = wireframe ? 0u : geometry.Vertices().size_bytes();
+    const bool  wireframe = draw.Wireframe();
+    const auto  range     = draw.NativeRange(wireframe);
+    const auto  base      = (wireframe || shadowElements) ? 0u : geometry.Vertices().size_bytes();
     if (wireframe) {
         // Leave the encoder's vertex streams untouched and use the alternate element buffer.
         buffer = WireframeBuffer(draw.geometry_);
+    } else if (shadowElements) {
+        buffer = shadowElements;
     }
     // Line loops have their closing index stored in the same immutable index span.
     const auto topology = geometry.UsesLineStrip() ? MTLPrimitiveTypeLineStrip
@@ -2333,12 +2532,14 @@ void MetalDevice::DrawGeometry(
  * @param frame Recorded frame and the resources referenced by its passes.
  * @param plan Compiled pass plan to execute.
  * @param commands Native command recording context for the current frame.
+ * @param meshes Submission pages shared with the camera raster passes.
  * @return The resolved Metal texture, or nil when unavailable.
  */
 id<MTLTexture> MetalDevice::DrawShadows(
     const Frame&         frame,
     const ShadowPlan&    plan,
-    id<MTLCommandBuffer> commands) {
+    id<MTLCommandBuffer> commands,
+    MetalMeshStream&     meshes) {
     // A preceding pass in this command buffer or a completed earlier writer can supply depth.
     if (shadow_depth_cache_.MatchOrRemember(frame, plan)) {
         return shadow_atlas_;
@@ -2390,6 +2591,20 @@ id<MTLTexture> MetalDevice::DrawShadows(
             [encoder setScissorRect:AsScissor(tile)];
             boundTile = face;
         };
+        const auto SetFaces = [&](const ShadowDraw& shadow) {
+            const auto nextWinding =
+                shadow.mirrored_ ? MTLWindingClockwise : MTLWindingCounterClockwise;
+            const auto nextCull = MetalCullMode(shadow.side_);
+            // Mirrored placements and shadow-sided materials can change independently.
+            if (winding != nextWinding) {
+                [encoder setFrontFacingWinding:nextWinding];
+                winding = nextWinding;
+            }
+            if (cull != nextCull) {
+                [encoder setCullMode:nextCull];
+                cull = nextCull;
+            }
+        };
 
         // Reuse the same geometry and deformation layout as the color draw so animated and masked
         // silhouettes stay aligned.
@@ -2397,6 +2612,50 @@ id<MTLTexture> MetalDevice::DrawShadows(
         for (std::size_t caster = 0; caster < plan.casters_.size(); ++caster) {
             const auto&      item = frame.draws_[plan.casters_[caster]];
             const ShadowDraw shadow{item};
+            const auto end = ShadowInstanceRunEnd(frame, plan, caster, shadow);
+            if (end > caster + 1) {
+                if (!shadow_instances_pipeline_) {
+                    shadow_instances_pipeline_ = Pipeline(
+                        Function(@"ShadowInstancesVertex"), nil, true, false, MTLPixelFormatInvalid);
+                }
+                if (current != shadow_instances_pipeline_) {
+                    [encoder setRenderPipelineState:shadow_instances_pipeline_];
+                    current = shadow_instances_pipeline_;
+                }
+                buffer = GetGeometry(item.geometry_);
+                [encoder setVertexBuffer:buffer offset:0 atIndex:0];
+                SetFaces(shadow);
+                // The vertex and Morph shaders keep addressing the same original geometry.
+                const auto indices =
+                    CanUseShadowIndices(item) ? ShadowIndexBuffer(item.geometry_) : nil;
+                id<MTLBuffer> deltas = nil;
+                VisitShadowInstanceBatches(
+                    frame,
+                    plan,
+                    caster,
+                    end,
+                    [&](unsigned                        face,
+                        std::span<const ShadowInstance> instances,
+                        std::span<const glm::uvec4>     morph) {
+                        SetTile(face);
+                        [encoder setVertexBytes:instances.data()
+                                         length:instances.size_bytes()
+                                        atIndex:14];
+                        constexpr glm::uvec4 empty{};
+                        if (!morph.empty() && !deltas) {
+                            deltas = MorphBuffer(item.geometry_);
+                        }
+                        [encoder setVertexBytes:morph.empty() ? &empty : morph.data()
+                                         length:morph.empty() ? sizeof(empty) : morph.size_bytes()
+                                        atIndex:9];
+                        [encoder setVertexBuffer:deltas ? deltas : buffer offset:0 atIndex:10];
+                        DrawGeometry(encoder, item, buffer, instances.size(), indices);
+                    });
+                // The compact path does not bind any of the complete surface vertex inputs.
+                previousCaster = nullptr;
+                caster = end - 1;
+                continue;
+            }
             const bool       clipped = plan.Clipping(caster) != 0;
             const bool sameGeometry = previousCaster && previousCaster->geometry_ == item.geometry_;
             auto& pipeline = shadow_pipelines_[shadow.alpha_mask_ ? 1u : 2u * unsigned(clipped)];
@@ -2422,8 +2681,8 @@ id<MTLTexture> MetalDevice::DrawShadows(
 
             // Native skin and Morph bindings depend on both the pose and vertex allocation.
             if (!sameGeometry || previousCaster->pose_ != item.pose_) {
-                BindSkin(encoder, item, buffer);
-                BindMorph(encoder, item, buffer);
+                BindSkin(encoder, item, buffer, meshes);
+                BindMorph(encoder, item, buffer, meshes);
             }
             // Shadow variants share material binding slots. Rebuild them only when the
             // immutable material or geometry supplying the UV streams changes.
@@ -2458,18 +2717,7 @@ id<MTLTexture> MetalDevice::DrawShadows(
                 }
             }
             previousCaster = &item;
-            const auto nextWinding =
-                shadow.mirrored_ ? MTLWindingClockwise : MTLWindingCounterClockwise;
-            const auto nextCull = MetalCullMode(shadow.side_);
-            // Mirrored placements and shadow-sided materials can change independently.
-            if (winding != nextWinding) {
-                [encoder setFrontFacingWinding:nextWinding];
-                winding = nextWinding;
-            }
-            if (cull != nextCull) {
-                [encoder setCullMode:nextCull];
-                cull = nextCull;
-            }
+            SetFaces(shadow);
             // Submit the caster to each surviving light projection in atlas order.
             plan.ForEachCasterFace(caster, [&](unsigned face, bool) {
                 SetTile(face);
@@ -2506,20 +2754,20 @@ id<MTLTexture> MetalDevice::DrawShadows(
  * @param boundary Boundary mode or limit used by the pass.
  * @param firstRange Beginning range of entries associated with the operation.
  * @param emission Emissive contribution used by the pass.
- * @param instances Writable placement stream kept alive by the frame slot.
+ * @param meshes Mesh uploads kept alive by the frame slot.
  */
 void MetalDevice::DrawSceneRange(
-    const Frame&                 frame,
-    id<MTLCommandBuffer>         commands,
-    id<MTLTexture>               output,
-    const DrawPass&              pass,
-    unsigned                     samples,
-    id<MTLTexture>               backdrop,
-    id<MTLTexture>               shadows,
-    std::size_t                  boundary,
-    bool                         firstRange,
+    const Frame&            frame,
+    id<MTLCommandBuffer>    commands,
+    id<MTLTexture>          output,
+    const DrawPass&         pass,
+    unsigned                samples,
+    id<MTLTexture>          backdrop,
+    id<MTLTexture>          shadows,
+    std::size_t             boundary,
+    bool                    firstRange,
     const EmissiveLighting* emission,
-    MetalMeshInstanceStream& instances) {
+    MetalMeshStream&        meshes) {
     // Load/store and attachment settings for the ordered pass.
     auto* descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
     // Destination color attachment for the current pass.
@@ -2530,6 +2778,17 @@ void MetalDevice::DrawSceneRange(
     const auto sampleIndex = std::countr_zero(samples);
     color.loadAction       = firstRange ? MTLLoadActionClear : MTLLoadActionLoad;
     color.clearColor       = AsMetal(pass.clear_color_);
+    if (samples == kWebGlSamples.size() && frame.targets_[pass.target_].UsesWebGlSampleLocations() &&
+        device_.programmableSamplePositionsSupported) {
+        // Both halves of a transmission pass must use the sample positions of the saved depth.
+        constexpr std::array<MTLSamplePosition, 4> kPositions{{
+            {kWebGlSamples[0][0], kWebGlSamples[0][1]},
+            {kWebGlSamples[1][0], kWebGlSamples[1][1]},
+            {kWebGlSamples[2][0], kWebGlSamples[2][1]},
+            {kWebGlSamples[3][0], kWebGlSamples[3][1]},
+        }};
+        [descriptor setSamplePositions:kPositions.data() count:kPositions.size()];
+    }
     if (samples > 1) {
         auto&      images = Images(pass.target_, frame);
         const auto size   = frame.targets_[pass.target_].size_;
@@ -2632,11 +2891,12 @@ void MetalDevice::DrawSceneRange(
     id<MTLDepthStencilState>   currentDepth    = nil;
     RasterDepthBias            currentBias;
     std::optional<std::array<float, 4>> currentBlendConstant;
-    bool                                lightingBound       = false;
-    bool                                normalLightingBound = false;
-    bool                                instanceShiftBound  = false;
+    bool                                lightingBound             = false;
+    bool                                normalLightingBound       = false;
+    bool                                fullInstanceControlsBound = false;
     // Fragment buffer zero is shared by lit meshes and several other primitive families.
-    LitMaterialBinding         boundLitMaterial;
+    LitMaterialBinding                  boundLitMaterial;
+    LitMaterialBinding                  boundLitVertexUvs;
     LitDrawCache                        packedLit;
     const auto                          end             = pass.first_ + pass.count_;
     const auto                          first           = firstRange ? pass.first_ : boundary;
@@ -2850,10 +3110,10 @@ void MetalDevice::DrawSceneRange(
                 const auto uvOffset = HasPointMapCoordinates(item) ? points.size_bytes() : 0;
                 [encoder setVertexBuffer:buffer offset:uvOffset atIndex:2];
                 if (morphed) {
-                    BindMorph(encoder, item, buffer);
+                    BindMorph(encoder, item, buffer, meshes);
                 }
                 bindMap(0, item.Material().map_);
-                bindMap(1, item.points_.alpha_map_);
+                bindMap(1, item.PointSettings().alpha_map_);
                 item.ForEachVisibleInstanceRange([&](std::uint32_t first, std::uint32_t count) {
                     if (native) {
                         [encoder drawPrimitives:MTLPrimitiveTypePoint
@@ -2871,27 +3131,36 @@ void MetalDevice::DrawSceneRange(
             }
             const auto candidates = draws.subspan(index);
             const auto sampledCount =
-                pass.reuse_sample_instances_ ? instances.SampledCount(candidates) : 0;
+                pass.reuse_sample_instances_ ? meshes.SampledCount(candidates) : 0;
             const auto instanceCount = sampledCount ? sampledCount
                                                     : RasterInstanceCount(
                                                           candidates,
-                                                          MetalMeshInstanceStream::batch_capacity_,
-                                                          MetalMeshInstanceStream::morph_capacity_);
+                                                          MetalMeshStream::batch_capacity_,
+                                                          MetalMeshStream::morph_capacity_);
             const bool instanced     = instanceCount > 1;
             if (instanced) {
-                if (!instanceShiftBound) {
-                    // The native placement stream holds centered matrices for all samples.
-                    [encoder setVertexBytes:glm::value_ptr(pass.clip_shift_)
-                                     length:sizeof(pass.clip_shift_)
-                                    atIndex:15];
-                    instanceShiftBound = true;
-                }
-                const bool morphed = instances.Bind(
+                const auto layout = meshes.Bind(
                     device_,
                     encoder,
                     candidates.first(instanceCount),
                     pass.reuse_sample_instances_,
                     frame.mesh_instance_stats_);
+                const bool sharedBasis = layout == MetalMeshStream::Layout::SHARED_BASIS;
+                if (sharedBasis || !fullInstanceControlsBound) {
+                    // The first vector selects the layout and supplies this sample's clip shift.
+                    // A compact command appends its bases in uniform memory shared by all vertices.
+                    std::array<glm::vec4, 1 + std::tuple_size_v<RasterInstanceBasis>> controls;
+                    controls.front() = {
+                        pass.clip_shift_.x, pass.clip_shift_.y, float(sharedBasis), 0};
+                    if (sharedBasis) {
+                        const auto basis = MakeRasterInstanceBasis(item);
+                        std::ranges::copy(basis, controls.begin() + 1);
+                    }
+                    const auto bytes = sharedBasis ? sizeof(controls) : sizeof(controls.front());
+                    [encoder setVertexBytes:controls.data() length:bytes atIndex:15];
+                    fullInstanceControlsBound = !sharedBasis;
+                }
+                const bool morphed = layout == MetalMeshStream::Layout::MORPH;
                 [encoder setVertexBuffer:(morphed ? MorphBuffer(item.geometry_) : buffer)
                                   offset:0
                                  atIndex:10];
@@ -2925,24 +3194,27 @@ void MetalDevice::DrawSceneRange(
                 substrateEffects = settings.parameters_[LitDraw::anisotropy_offset_].z > 0 ||
                                    settings.material_data_.FilmEnabled() ||
                                    settings.material_data_.SheenEnabled() ||
-                                   settings.parameters_[LitDraw::diffuse_roughness_offset_].x > 0;
+                                   settings.parameters_[LitDraw::diffuse_roughness_offset_].x > 0 ||
+                                   settings.material_data_.Source(MaterialDataLayout::ALPHA);
                 const float cutoff    = settings.parameters_[3].z;
                 const bool  alphaTest = cutoff > std::min(0.0f, item.Material().color_.a_);
-                pipeline              = LitPipeline(
-                    hdr,
-                    blend,
-                    alphaTest,
-                    item.Material().Transmissive(),
-                    shadows && item.receive_shadow_ && item.Material().ReceivesShadows(),
-                    coated,
-                    substrateEffects,
-                    standard != nullptr,
-                    screenOutputs,
-                    samples,
-                    instanced,
-                    colorWrite,
-                    custom,
-                    alphaCoverage);
+                pipeline = item.environment_background_ ? SkyPipeline(hdr, screenOutputs, samples)
+                                                        : LitPipeline(
+                                                              hdr,
+                                                              blend,
+                                                              alphaTest,
+                                                              item.Material().Transmissive(),
+                                                              shadows && item.receive_shadow_ &&
+                                                                  item.Material().ReceivesShadows(),
+                                                              coated,
+                                                              substrateEffects,
+                                                              standard != nullptr,
+                                                              screenOutputs,
+                                                              samples,
+                                                              instanced,
+                                                              colorWrite,
+                                                              custom,
+                                                              alphaCoverage);
             } else if (instanced) {
                 const auto key = 2 * screenOutputs + unsigned(hdr);
                 auto&      cached = ColorPipeline(
@@ -3037,8 +3309,8 @@ void MetalDevice::DrawSceneRange(
                 currentPipeline = pipeline;
             }
             if (!instanced && !normalOutput && (lit || deformed)) {
-                BindSkin(encoder, item, buffer);
-                BindMorph(encoder, item, buffer);
+                BindSkin(encoder, item, buffer, meshes);
+                BindMorph(encoder, item, buffer, meshes);
             }
             const bool splitFaces = !captureBackface && item.SplitsTransparentFaces();
             const auto firstSide =
@@ -3122,9 +3394,13 @@ void MetalDevice::DrawSceneRange(
                                 atIndex:4];
                 // Only the base, displacement, and optical transforms are used in the vertex stage.
                 constexpr auto vertexRows = 2 * (unsigned(TextureUvSlot::THICKNESS) + 1);
-                [encoder setVertexBytes:settings.parameters_.data() + LitDraw::uv_offset_
-                                 length:vertexRows * sizeof(glm::vec4)
-                                atIndex:13];
+                const auto     vertexUvs =
+                    std::span{settings.parameters_}.subspan(LitDraw::uv_offset_, vertexRows);
+                if (boundLitVertexUvs.Update(vertexUvs)) {
+                    [encoder setVertexBytes:vertexUvs.data()
+                                     length:vertexUvs.size_bytes()
+                                    atIndex:13];
+                }
                 if (displacement != settings.displacement_map_.get()) {
                     [encoder setVertexTexture:MaterialTexture(settings.displacement_map_)
                                       atIndex:0];
@@ -3224,6 +3500,8 @@ void MetalDevice::DrawSceneRange(
                 auto uv =
                     PackTextureUv(item.Material().map_, !item.geometry_->SecondaryUvs().empty());
                 uv[1].w = attributes;
+                // Basic and lit shaders use this same encoder binding with different layouts.
+                boundLitVertexUvs.Reset();
                 [encoder setVertexBytes:uv.data() length:sizeof(uv) atIndex:13];
             }
             SetCull(firstCull);
@@ -3277,11 +3555,12 @@ id<MTLRenderCommandEncoder> MetalDevice::BeginFullscreen(
     id<MTLCommandBuffer>       commands,
     id<MTLTexture>             target,
     id<MTLRenderPipelineState> pipeline,
-    std::span<const float>     parameters) {
+    std::span<const float>     parameters,
+    bool                       loadColor) {
     auto* descriptor                    = [MTLRenderPassDescriptor renderPassDescriptor];
     auto* color                         = descriptor.colorAttachments[0];
     color.texture                       = target;
-    color.loadAction                    = MTLLoadActionDontCare;
+    color.loadAction                    = loadColor ? MTLLoadActionLoad : MTLLoadActionDontCare;
     color.storeAction                   = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:descriptor];
     [encoder setRenderPipelineState:pipeline];
@@ -3405,7 +3684,6 @@ void MetalDevice::UploadCanvas(const Frame& frame, id<MTLBuffer> __strong& stora
  * @param commands Native command recording context for the current frame.
  * @param output Destination resource or buffer receiving the result.
  * @param canvas Canvas containing recorded drawing operations.
- * @param instances Placement pages available after the slot's previous submission completed.
  * @param pass Recorded pass configuration and resource references.
  * @param clear Clear values or a recorded clear operation.
  */
@@ -3444,14 +3722,15 @@ void MetalDevice::DrawCanvas(
  * @param output Destination resource or buffer receiving the result.
  * @param commands Native command recording context for the current frame.
  * @param canvas Canvas containing recorded drawing operations.
+ * @param meshes Mesh uploads available after the slot's previous submission completed.
  */
 void MetalDevice::Encode(
     const Frame&         frame,
     id<MTLTexture>       output,
     id<MTLCommandBuffer> commands,
     id<MTLBuffer>        canvas,
-    MetalMeshInstanceStream& instances) {
-    instances.Reset();
+    MetalMeshStream&     meshes) try {
+    meshes.Reset();
     // A failed, abandoned or busy writer cannot prove the atlas contents. Reencode on miss
     // without waiting for the older command buffer to finish.
     if (shadow_writer_) {
@@ -3460,15 +3739,13 @@ void MetalDevice::Encode(
         }
         shadow_writer_ = nil;
     }
-    // Commands retain their own buffers. Never look up a borrowed pose from an earlier frame.
-    frame_palettes_.clear();
-    frame_morph_influences_.clear();
     // Never overwrite a page that a previously submitted command buffer can still read.
     loop_indices_ = nil;
     next_loop_index_ = kLoopIndexPage;
     std::erase_if(geometries_, [](const auto& entry) { return entry.first.expired(); });
     std::erase_if(line_endpoints_, [](const auto& entry) { return entry.first.expired(); });
     std::erase_if(wireframes_, [](const auto& entry) { return entry.first.expired(); });
+    std::erase_if(shadow_indices_, [](const auto& entry) { return entry.first.expired(); });
     std::erase_if(custom_pipelines_, [](const auto& entry) { return entry.second.owner_.expired(); });
     std::erase_if(morph_buffers_, [](const auto& entry) { return entry.first.expired(); });
     material_data_.Collect();
@@ -3520,7 +3797,7 @@ void MetalDevice::Encode(
             color.clearColor  = AsMetal(clear->color_);
             [[commands renderCommandEncoderWithDescriptor:descriptor] endEncoding];
         } else if (const auto* drawPass = std::get_if<DrawPass>(&pass)) {
-            Draw(frame, commands, output, *drawPass, residentShadow, instances);
+            Draw(frame, commands, output, *drawPass, residentShadow, meshes);
         } else if (const auto* canvasPass = std::get_if<CanvasPass>(&pass)) {
             DrawCanvas(frame, commands, output, canvas, *canvasPass, nullptr);
         } else if (const auto* depth = std::get_if<DepthPreviewPass>(&pass)) {
@@ -3598,19 +3875,21 @@ void MetalDevice::Encode(
             [encoder endEncoding];
         } else if (const auto* outline = std::get_if<OutlinePass>(&pass)) {
             const bool mask     = outline->stage_ == OutlinePass::Stage::MASK;
+            const bool sobel    = outline->stage_ == OutlinePass::Stage::SOBEL;
             const bool hdr      = frame.targets_[outline->target_].hdr_;
-            auto&      pipeline = mask ? outline_mask_ : outline_[hdr];
+            auto&      pipeline = mask ? outline_mask_ : sobel ? sobel_outline_[hdr] : outline_[hdr];
             if (!pipeline) {
                 pipeline = Pipeline(
                     Function(@"CompositeVertex"),
                     Function(mask ? @"OutlineMaskFragment" : @"OutlineFragment"),
                     false,
-                    false,
+                    sobel,
                     hdr ? MTLPixelFormatRGBA16Float : colorFormat);
             }
             const auto pattern = outline->pattern_ ? MaterialTexture(outline->pattern_) : nil;
             auto encoder = BeginFullscreen(
-                commands, ColorTexture(outline->target_, frame, output), pipeline, outline->controls_);
+                commands, ColorTexture(outline->target_, frame, output), pipeline,
+                outline->controls_, sobel);
             const unsigned count = mask ? 3u : outline->inputs_.size();
             for (unsigned binding = 0; binding < count; ++binding) {
                 const auto index = outline->inputs_[binding];
@@ -3821,6 +4100,11 @@ void MetalDevice::Encode(
             [encoder endEncoding];
         }
     }
+    TrimLitPipelines();
+} catch (...) {
+    // Repeated attempts after an encoding error must still respect the residency budget.
+    TrimLitPipelines();
+    throw;
 }
 
 /**
@@ -3836,8 +4120,8 @@ void MetalDevice::Update(const Frame& frame) {
         // The command buffer retains this upload until the independent update completes.
         id<MTLBuffer> canvas = nil;
         UploadCanvas(frame, canvas);
-        MetalMeshInstanceStream instances;
-        Encode(frame, nil, commands, canvas, instances);
+        MetalMeshStream meshes;
+        Encode(frame, nil, commands, canvas, meshes);
         [commands commit];
     }
 }
@@ -3845,13 +4129,19 @@ void MetalDevice::Update(const Frame& frame) {
 /**
  * @brief Submit and wait on the full offscreen color target without a staging blit.
  * @param frame Recorded passes including the final color output.
+ * @param profile Optional timing of resource preparation, encoding, commit and completion.
  */
-void MetalDevice::RenderOffscreenAndWait(const Frame& frame) {
+void MetalDevice::RenderOffscreenAndWait(const Frame& frame, OffscreenCompletionProfile* profile) {
     @autoreleasepool {
-        const auto size = frame.targets_.front().size_;
-        if (readback_output_.width != static_cast<NSUInteger>(size.width_) ||
-            readback_output_.height != static_cast<NSUInteger>(size.height_)) {
-            readback_output_ = GetTexture(size, colorFormat, MTLTextureUsageRenderTarget);
+        auto phase = profile ? ReadbackProfile::Clock::now() : ReadbackProfile::Clock::time_point{};
+        id<MTLTexture> output = nil;
+        if (!frame.HasRetainedOutput()) {
+            const auto size = frame.OutputSize();
+            if (readback_output_.width != static_cast<NSUInteger>(size.width_) ||
+                readback_output_.height != static_cast<NSUInteger>(size.height_)) {
+                readback_output_ = GetTexture(size, colorFormat, MTLTextureUsageRenderTarget);
+            }
+            output = readback_output_;
         }
         id<MTLCommandBuffer> commands = [queue_ commandBuffer];
         if (!commands) {
@@ -3859,11 +4149,29 @@ void MetalDevice::RenderOffscreenAndWait(const Frame& frame) {
         }
         // The previous offscreen submission is complete before reusing its upload buffers.
         UploadCanvas(frame, readback_canvas_);
-        Encode(frame, readback_output_, commands, readback_canvas_, readback_instances_);
+        if (profile) {
+            profile->prepare_ms_ = OffscreenCompletionProfile::Lap(phase);
+        }
+        Encode(frame, output, commands, readback_canvas_, readback_meshes_);
+        if (profile) {
+            profile->encode_ms_ = OffscreenCompletionProfile::Lap(phase);
+        }
         [commands commit];
+        if (profile) {
+            profile->submit_ms_ = OffscreenCompletionProfile::Lap(phase);
+        }
         [commands waitUntilCompleted];
+        if (profile) {
+            profile->wait_ms_ = ReadbackProfile::Elapsed(phase);
+        }
         if (commands.status != MTLCommandBufferStatusCompleted) {
             throw MetalError("Completing Metal offscreen frame failed", commands.error);
+        }
+        if (profile) {
+            const auto gpuStart = commands.GPUStartTime;
+            const auto gpuEnd = commands.GPUEndTime;
+            profile->gpu_render_ms_ = gpuStart > 0 && gpuEnd > gpuStart
+                ? std::optional{(gpuEnd - gpuStart) * 1000} : std::nullopt;
         }
     }
 }
@@ -3881,8 +4189,9 @@ PresentResult MetalDevice::Present(const Frame& frame) {
         try {
             // Drawable supplied by the currently attached layer.
             id<CAMetalDrawable> drawable = [layer_ nextDrawable];
-            if (!drawable || drawable.texture.width != unsigned(frame.targets_[0].size_.width_) ||
-                drawable.texture.height != unsigned(frame.targets_[0].size_.height_)) {
+            const auto size = frame.OutputSize();
+            if (!drawable || drawable.texture.width != unsigned(size.width_) ||
+                drawable.texture.height != unsigned(size.height_)) {
                 dispatch_semaphore_signal(in_flight_);
                 return {FrameStatus::SKIPPED};
             }
@@ -3894,7 +4203,17 @@ PresentResult MetalDevice::Present(const Frame& frame) {
             // Upload buffer whose previous submission is complete.
             auto& canvas = window_canvas_[canvas_slot_];
             UploadCanvas(frame, canvas);
-            Encode(frame, drawable.texture, commands, canvas, window_instances_[canvas_slot_]);
+            Encode(frame, drawable.texture, commands, canvas, window_meshes_[canvas_slot_]);
+            if (frame.HasRetainedOutput()) {
+                // Preserve the View's backing image and write the host drawable as a render target.
+                constexpr float kIdentity[]{1, 0, 0, 0};
+                DrawFullscreen(
+                    commands,
+                    ColorTexture(frame.output_target_, frame, nil),
+                    drawable.texture,
+                    output_,
+                    kIdentity);
+            }
             [commands presentDrawable:drawable];
             // Semaphore retained by the completion block independently of the device.
             auto       completed = in_flight_;
@@ -3929,7 +4248,7 @@ Image MetalDevice::Readback(const Frame& frame, ReadbackProfile* profile) {
     @autoreleasepool {
         const auto start = profile ? ReadbackProfile::Clock::now() : ReadbackProfile::Clock::time_point{};
         // Extent of the public readback image.
-        const auto size = frame.targets_[0].size_;
+        const auto size = frame.OutputSize();
         // Output row size without staging alignment padding.
         const auto rowBytes = static_cast<NSUInteger>(size.width_) * 4;
         // Aligned row pitch required by the texture-to-buffer blit.
@@ -3937,10 +4256,11 @@ Image MetalDevice::Readback(const Frame& frame, ReadbackProfile* profile) {
         const auto byteCount = stride * size.height_;
         // Common capture sizes reuse the last output. Large one-off exports release on return.
         constexpr NSUInteger kRetainedBytes = 32 * 1024 * 1024;
-        id<MTLTexture> output = readback_output_;
-        id<MTLBuffer>  buffer = readback_pixels_;
-        if (output.width != static_cast<NSUInteger>(size.width_) ||
-            output.height != static_cast<NSUInteger>(size.height_)) {
+        const bool           retained       = frame.HasRetainedOutput();
+        id<MTLTexture>       output         = retained ? nil : readback_output_;
+        id<MTLBuffer>        buffer         = readback_pixels_;
+        if (!retained && (output.width != static_cast<NSUInteger>(size.width_) ||
+                          output.height != static_cast<NSUInteger>(size.height_))) {
             output = GetTexture(size, colorFormat, MTLTextureUsageRenderTarget);
         }
         if (buffer.length < byteCount) {
@@ -3953,14 +4273,16 @@ Image MetalDevice::Readback(const Frame& frame, ReadbackProfile* profile) {
             throw MetalError("Allocating Metal readback resources failed");
         }
         if (byteCount <= kRetainedBytes) {
-            readback_output_ = output;
+            if (!retained) {
+                readback_output_ = output;
+            }
             readback_pixels_ = buffer;
         }
         UploadCanvas(frame, readback_canvas_);
-        Encode(frame, output, commands, readback_canvas_, readback_instances_);
+        Encode(frame, output, commands, readback_canvas_, readback_meshes_);
         // Copies the GPU result into shared staging memory.
         id<MTLBlitCommandEncoder> blit = [copy blitCommandEncoder];
-        [blit copyFromTexture:output
+        [blit copyFromTexture:ColorTexture(frame.output_target_, frame, output)
                          sourceSlice:0
                          sourceLevel:0
                         sourceOrigin:MTLOriginMake(0, 0, 0)
@@ -4018,7 +4340,7 @@ Image MetalDevice::Readback(const Frame& frame, ReadbackProfile* profile) {
  * @return The owned graphics backend device, or null if initialization failed.
  */
 std::unique_ptr<Device> MakeMetalDevice(const IsolatedOptions& options) {
-    return std::make_unique<MetalDevice>(options.enable_gpu_timing_);
+    return std::make_unique<MetalDevice>(options);
 }
 
 }  // namespace XOS::Nerion::Detail

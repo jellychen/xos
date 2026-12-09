@@ -24,8 +24,19 @@ bool ShadowAtlasCache::MatchOrRemember(const Frame& frame, const ShadowPlan& pla
     // changes at a far plane or silhouette edge still trigger a redraw.
     const auto projections = std::span{plan.uniforms_.transforms_}.first(plan.faces_);
     const auto casterCount = plan.casters_.size();
+    // A filter change can resize a cascade viewport even if its projection is unchanged.
+    bool sameInsets = cascade_faces_ == plan.cascade_faces_;
+    auto remaining  = plan.cascade_faces_;
+    while (remaining) {
+        const auto face  = std::countr_zero(remaining);
+        const auto inset = plan.uniforms_.cascades_[face].w;
+        sameInsets       = sameInsets && insets_[face] == inset;
+        insets_[face]    = inset;
+        remaining &= remaining - 1;
+    }
+    cascade_faces_ = plan.cascade_faces_;
     const bool sameLayout =
-        faces_ != 0 && faces_ == plan.faces_ && tile_size_ == plan.tile_size_ &&
+        sameInsets && faces_ != 0 && faces_ == plan.faces_ && tile_size_ == plan.tile_size_ &&
         casters_.size() == casterCount &&
         std::memcmp(transforms_.data(), projections.data(), projections.size_bytes()) == 0;
     bool matches = sameLayout;

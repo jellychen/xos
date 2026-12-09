@@ -36,7 +36,7 @@ struct alignas(16) MaterialBlock {
     decltype(LitDraw::parameters_) parameters_;
 };
 
-static_assert(offsetof(MaterialBlock, parameters_) == 128 && sizeof(MaterialBlock) == 1104);
+static_assert(offsetof(MaterialBlock, parameters_) == 128 && sizeof(MaterialBlock) == 1152);
 
 /**
  * @brief Uniform block usage for ordinary draws and commands with a separate instance stream.
@@ -89,6 +89,8 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout,
     const auto draws = std::span{frame.draws_};
     material_use_.assign(draws.size(), 0);
     const auto mark = [&](const DrawPass& pass, std::size_t first, std::size_t end) {
+        auto instanceRuns = deformation ? deformation->InstanceRuns(first)
+                                        : std::span<const VulkanRasterInstanceRun>{};
         for (auto index = first; index < end;) {
             const auto& draw = draws[index];
             // Backdrop-only glass capture omits opaque packets in the resumed range.
@@ -96,7 +98,8 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout,
                 ++index;
                 continue;
             }
-            const auto count = deformation ? deformation->InstanceCount(index, end) : 1;
+            const auto* run = FindRasterInstanceRun(instanceRuns, index);
+            const auto count = run ? std::min(run->end_, end) - index : 1;
             if (draw.Material().UsesSurfaceShader()) {
                 material_use_[index] |= count > 1 ? kInstanced : kOrdinary;
             }

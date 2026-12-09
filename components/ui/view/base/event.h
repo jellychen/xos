@@ -6,8 +6,8 @@
 #ifndef NXR_UI_VIEW_BASE_EVENT_H
 #define NXR_UI_VIEW_BASE_EVENT_H
 
-#include "../../platform/pointer-event.h"
-#include "../../platform/text-input-event.h"
+#include "platform/pointer-event.h"
+#include "platform/text-input-event.h"
 
 #include "include/core/SkPoint.h"
 

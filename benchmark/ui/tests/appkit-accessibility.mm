@@ -10,10 +10,10 @@
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
 #include "ui/view/container/list-view.h"
-#include "ui/view/controller/button.h"
-#include "ui/view/controller/check-box.h"
-#include "ui/view/controller/label.h"
-#include "ui/view/controller/text-field.h"
+#include "ui/view/controller/basic/button.h"
+#include "ui/view/controller/basic/check-box.h"
+#include "ui/view/controller/basic/label.h"
+#include "ui/view/controller/basic/text-field.h"
 
 #include <algorithm>
 #include <array>

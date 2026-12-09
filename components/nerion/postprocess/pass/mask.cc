@@ -21,9 +21,11 @@ namespace {
  * @param draw Projected draw whose color attachments store mask coverage.
  */
 void SetCoverageMaterial(Draw& draw) {
-    const auto&       material    = draw.Material();
-    const auto*       surface     = material.Surface();
-    MeshBasicMaterial coverage    = material;
+    const auto&                            material = draw.Material();
+    const auto*                            surface  = material.Surface();
+    MeshBasicMaterial                      coverage = material;
+    std::optional<PrimitiveDraw::Settings> primitive;
+
     coverage.transparent_         = false;
     coverage.opacity_             = 1;
     coverage.unlit_.double_sided_ = material.DoubleSided();
@@ -35,17 +37,19 @@ void SetCoverageMaterial(Draw& draw) {
         coverage.unlit_.alpha_cutoff_ = surface->alpha_test_;
     }
     if (!draw.geometry_->PointVertices().empty()) {
-        if (draw.points_.alpha_test_ > 0) {
+        auto points = draw.PointSettings();
+        if (points.alpha_test_ > 0) {
             // The point shader applies its cutout to effective opacity. Preserve that comparison.
-            draw.points_.alpha_test_ =
-                material.Opacity() > 0 ? draw.points_.alpha_test_ / material.Opacity() : 2;
+            points.alpha_test_ =
+                material.Opacity() > 0 ? points.alpha_test_ / material.Opacity() : 2;
         } else {
             coverage.color_.a_ = 1;
             coverage.map_.reset();
-            draw.points_.alpha_map_.reset();
-            draw.points_.vertex_colors_ = false;
+            points.alpha_map_.reset();
+            points.vertex_colors_ = false;
         }
-        draw.points_.depth_write_ = true;
+        points.depth_write_ = true;
+        primitive           = std::move(points);
     } else if (
         coverage.unlit_.alpha_mode_ != MeshBasicOptions::AlphaMode::MASK ||
         !(coverage.unlit_.alpha_cutoff_ > 0)) {
@@ -53,9 +57,25 @@ void SetCoverageMaterial(Draw& draw) {
         coverage.color_.a_          = 1;
         coverage.map_.reset();
     }
-    // Retain wide-line dash and cap geometry, including the analytic edge discard.
-    draw.wide_line_.color_.a_ = 1;
-    draw.line_depth_write_    = true;
+    if (!draw.geometry_->WideLineSegments().empty()) {
+        // Retain wide-line dash and cap geometry, including the analytic edge discard.
+        auto stroke      = draw.WideLineSettings();
+        stroke.color_.a_ = 1;
+        primitive        = std::move(stroke);
+    }
+    draw.line_depth_write_ = true;
+
+    const auto replace = [&](MeshMaterial&& snapshot) {
+        if (primitive) {
+            // A mask changes only its own immutable primitive snapshot. Keep its clipped range.
+            const auto visible = draw.VisibleInstanceRanges();
+            draw.material_     = DrawMaterial{
+                std::move(snapshot), std::move(*primitive), {visible.begin(), visible.end()}
+            };
+        } else {
+            draw.material_ = std::move(snapshot);
+        }
+    };
 
     if (surface && surface->displacement_map_) {
         // The basic vertex path has no displacement sampler. Use an unlit environment with
@@ -67,9 +87,9 @@ void SetCoverageMaterial(Draw& draw) {
         displaced.displacement_bias_               = surface->displacement_bias_;
         displaced.alpha_test_                      = surface->alpha_test_;
         displaced.double_sided_                    = surface->double_sided_;
-        draw.material_                             = std::move(displaced);
+        replace(std::move(displaced));
     } else {
-        draw.material_ = std::move(coverage);
+        replace(std::move(coverage));
     }
 }
 
@@ -119,11 +139,11 @@ void PostMask::Set(Frame& frame, unsigned source, const MaskGeometry& mask) {
         DrawMaterial authored;
         DrawMaterial coverage;
         for (auto& draw : std::span{frame.draws_}.subspan(first)) {
+            draw.rigid_instance_run_ = 0;
             if (previousGroup && draw.instance_group_ == previousGroup &&
                 draw.material_.Shares(authored)) {
                 // Triangle placements share cutout and displacement. The RGB tint stays local.
                 draw.material_ = coverage;
-                draw.wide_line_.color_.a_ = 1;
                 draw.line_depth_write_ = true;
             } else {
                 previousGroup = draw.instance_group_;

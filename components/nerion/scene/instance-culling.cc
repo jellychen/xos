@@ -4,14 +4,13 @@
  */
 
 #include "instance-culling.h"
+#include "instance-range-frustum.h"
 
 #include "../core/parallel-work.h"
 
 #include <glm/common.hpp>
 
 #if defined(NXR_NERION_PARALLEL)
-#include <glm/gtc/type_ptr.hpp>
-
 #include <bit>
 #include <cstdint>
 #include <new>
@@ -60,17 +59,17 @@ std::optional<InstanceCulling::Selection> InstanceCulling::SelectSlots(
         try {
             const auto                 maskCount = 1 + (placements.size() - 1) / kMaskWidth;
             std::vector<std::uint64_t> masks(maskCount);
+            const InstanceRangeFrustum range{world, placements.front(), inherited, frustum};
             ParallelForRanges(
                 std::size_t{0}, maskCount, kMasksPerTask, [&](std::size_t begin, std::size_t end) {
                     for (auto block = begin; block < end; ++block) {
                         const auto first = block * kMaskWidth;
                         const auto count = std::min(kMaskWidth, placements.size() - first);
                         auto       mask  = std::uint64_t{0};
-                        // Preserve the original per-slot composition and conservative plane test.
+                        // The reference range is immutable. Each worker produces independent masks.
                         for (std::size_t bit = 0; bit < count; ++bit) {
-                            const auto model =
-                                world * glm::make_mat4(placements[first + bit].matrix_.data());
-                            if (!frustum.Excludes(inherited, model)) {
+                            Matrix model;
+                            if (range.Resolve(placements[first + bit], model)) {
                                 mask |= std::uint64_t{1} << bit;
                             }
                         }

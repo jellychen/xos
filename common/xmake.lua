@@ -14,7 +14,7 @@ end
 local tbb_root = get_config("tbb_root") or ""
 -- A supplied SDK path selects the installation for enabled modules. Common remains optional
 -- so it does not pull oneTBB into a serial Nerion build through its dependency on Common.
-local common_onetbb = has_config("common_onetbb")
+local common_onetbb = has_config("common_onetbb") or has_config("ui_onetbb")
 
 if common_onetbb and tbb_root == "" then
     add_requires("tbb 2022.1.0")

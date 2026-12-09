@@ -200,6 +200,10 @@ inline constexpr auto litShadingBody = R"shader(
         base *= NXR_SAMPLE(baseMap, uv);
     }
     base *= interpolatedColor;
+    // Coverage is evaluated in the alpha map's own UV space, before hashing or testing.
+    if (NXR_SUBSTRATE_EFFECTS && material[52].z > 0.0) {
+        base.a *= NXR_SAMPLE_DATA(6, NXR_ALPHA_UV).g;
+    }
     bool alphaHash = rasterMaterial.coverage.z > 0.0;
     if (alphaHash) {
         float threshold = NxrAlphaHashThreshold(hashPosition);
@@ -331,7 +335,7 @@ inline constexpr auto litShadingBody = R"shader(
         }
         anisotropicView = float2(dot(anisotropicTangent, view), dot(anisotropicBitangent, view));
     }
-    bool standard = NXR_PBR_ONLY || material[2].w < 0.0;
+    bool standard = !NXR_CLASSIC_ONLY && (NXR_PBR_ONLY || material[2].w < 0.0);
     float transmission = 0.0;
     if (NXR_MAY_TRANSMIT && standard) {
         transmission = material[6].x;
@@ -377,9 +381,8 @@ inline constexpr auto litShadingBody = R"shader(
     float cubeBlend = standard ? 0.0 : material[10].z;
     if (!standard && !toon && cubeBlend == 0.0 && lighting.environment.x > 0.0) {
         // The final atlas band is the cosine integral divided by pi, matching Lambert response.
-        float3 location = NxrEnvironmentFace(normal, lighting.environment.yz);
-        indirect += base.rgb * lighting.environment.x * NxrEnvironmentSample(
-            environmentMap, location, nxrEnvironmentMaxLevel, lighting.environment.w < 0.0);
+        indirect += base.rgb * lighting.environment.x * NxrEnvironmentIrradiance(
+            environmentMap, normal, lighting.environment);
     }
     float classicOcclusion = 1.0;
     if (!standard) {
@@ -589,26 +592,34 @@ inline constexpr auto litShadingBody = R"shader(
             (coatTransmittance * diffuseEnergy * occlusion * diffuseWeight * sheenEnergy / nxrInvPi);
     #endif
         if (lighting.environment.x > 0.0) {
-            float2 rotation = lighting.environment.yz;
-            float3 normalFace = NxrEnvironmentFace(normal, rotation);
+            // A constant environment can bypass cube projection and every secondary tap.
+            NxrRadianceLayout atlas = NxrRadianceAtlas(environmentMap, lighting.environment.w < 0.0);
+            bool uniformEnvironment = atlas.base < 0.0;
+            float4 address = uniformEnvironment ? float4(0.0) :
+                NxrEnvironmentAddress(normal, lighting.environment.yz);
             float3 irradiance = NxrEnvironmentSample(
-                environmentMap, normalFace, nxrEnvironmentMaxLevel, lighting.environment.w < 0.0);
-            // Keep a broad lobe pointed into the receiver's visible hemisphere.
-            float squaredRoughness = roughness * roughness;
-            float3 reflectionNormal = normal;
-            if (anisotropy > 0.0) {
-                // The displaced normal steers one PMREM sample along the narrow lobe.
-                float3 bent = NxrUnit(cross(cross(anisotropicBitangent, view), anisotropicBitangent));
-                float blend = 1.0 - anisotropy * (1.0 - roughness);
-                blend *= blend;
-                reflectionNormal = NxrUnit(mix(bent, normal, blend * blend));
+                environmentMap, address, atlas.lastBand, atlas.base * exp2(-atlas.lastBand), atlas);
+            // With full roughness the distant reflection uses the same direction and band
+            // as the irradiance lookup. Box projection can still steer the specular ray.
+            float3 radiance = irradiance;
+            if (!uniformEnvironment && (roughness < 1.0 || lighting.environmentBoxOrigin.w != 0.0)) {
+                // Keep a broad lobe pointed into the receiver's visible hemisphere.
+                float squaredRoughness = roughness * roughness;
+                float3 reflectionNormal = normal;
+                if (anisotropy > 0.0) {
+                    // The displaced normal steers one PMREM sample along the narrow lobe.
+                    float3 bent = NxrUnit(cross(cross(anisotropicBitangent, view), anisotropicBitangent));
+                    float blend = 1.0 - anisotropy * (1.0 - roughness);
+                    blend *= blend;
+                    reflectionNormal = NxrUnit(mix(bent, normal, blend * blend));
+                }
+                float3 ray = NxrUnit(mix(reflect(-view, reflectionNormal), reflectionNormal,
+                                         squaredRoughness * squaredRoughness));
+                ray = NxrEnvironmentBoxDirection(ray, worldPosition, lighting.environmentBoxOrigin,
+                    lighting.environmentBoxMinimum.xyz, lighting.environmentBoxMaximum.xyz);
+                radiance = NxrEnvironmentRadiance(
+                    environmentMap, ray, roughness, lighting.environment, atlas);
             }
-            float3 ray = NxrUnit(mix(reflect(-view, reflectionNormal), reflectionNormal,
-                                     squaredRoughness * squaredRoughness));
-            ray = NxrEnvironmentBoxDirection(ray, worldPosition, lighting.environmentBoxOrigin,
-                lighting.environmentBoxMinimum.xyz, lighting.environmentBoxMaximum.xyz);
-            float3 radiance = NxrEnvironmentRadiance(
-                environmentMap, ray, roughness, lighting.environment);
             float3 singleScatter = filmCoverage > 0.0 ? filmSingle : f0 * dfg.x + f90 * dfg.y;
             float3 multiScatter = filmCoverage > 0.0 ? filmMultiple : NxrAlbedo(f0, f90, dfg, ess) - singleScatter;
             float3 reflectedDiffuse = diffuseEnergy * indirectDiffuse / nxrInvPi;
@@ -635,42 +646,16 @@ inline constexpr auto litShadingBody = R"shader(
             if ((materialMaps & 32) != 0) {
                 thickness *= NXR_SAMPLE(thicknessMap, NXR_MAP_UV(7)).g;
             }
-            float ior = material[6].z;
-            float3 modelScale = material[8].xyz;
-            float lodScale = log2(NXR_BACKDROP_SIZE(0).x) * roughness;
-            float3 attenuation = base.rgb * (1.0 - metal);
-            float4 incident = float4(0.0);
-            if ((materialMaps & 32768) != 0) {
-                // Spectral RGB uses the authored IOR at green and the half spread on either side.
-                float spread = -material[2].w;
-                float3 indices = float3(max(1.0, ior - spread), ior, ior + spread);
-                for (int channel = 0; channel < 3; ++channel) {
-                    float index = indices[channel];
-                    float3 ray = NxrVolumeRay(view, normal, index, thickness, modelScale);
-                    float mip = lodScale * NxrSaturate(2.0 * index - 2.0);
-                    float4 sampleColor = NxrVolumeBackdrop(NXR_BACKDROP_ARGUMENTS
-                        worldPosition, ray, lighting.worldToClip, lighting.backdropUV, mip);
-                    float depth = length(ray) * material[6].w;
-                    if (depth > 0.0) {
-                        // Only the wavelength that exits on this ray contributes to the pixel.
-                        attenuation[channel] *= pow(clamp(material[7][channel], 1e-6, 1.0), depth);
-                    }
-                    incident[channel] = sampleColor[channel];
-                    incident.a += sampleColor.a;
-                }
-                // One optical coverage value represents the three refracted background footprints.
-                incident.a *= 1.0 / 3.0;
-            } else {
-                // Ordinary glass still reads the backdrop once.
-                float3 ray = NxrVolumeRay(view, normal, ior, thickness, modelScale);
-                float mip = lodScale * NxrSaturate(2.0 * ior - 2.0);
-                incident = NxrVolumeBackdrop(NXR_BACKDROP_ARGUMENTS
-                    worldPosition, ray, lighting.worldToClip, lighting.backdropUV, mip);
-                attenuation *= NxrVolumeAbsorption(material[7].rgb, length(ray) * material[6].w);
-            }
-            float3 reflection = dielectric * dfg.x + dielectricF90 * dfg.y;
-            indirect += (1.0 - reflection) * attenuation * incident.rgb * transmission;
-            opticalAlpha -= (1.0 - incident.a) * dot(attenuation, float3(1.0 / 3.0)) * transmission;
+            float spread = (materialMaps & 32768) != 0 ? -material[2].w : 0.0;
+            NxrTransmittedLight volume = NxrTransmitBackdrop(NXR_BACKDROP_ARGUMENTS
+                worldPosition, view, normal, lighting.worldToClip, lighting.backdropUV,
+                material[8].xyz, thickness, material[6].z, roughness, spread, material[6].w,
+                material[7].rgb, base.rgb * (1.0 - metal));
+            // The dielectric and metallic lobes share the energy removed from transmission.
+            float3 reflection = f0 * dfg.x + f90 * dfg.y;
+            indirect += (1.0 - reflection) * volume.attenuation * volume.incident.rgb * transmission;
+            opticalAlpha -= (1.0 - volume.incident.a) *
+                dot(volume.attenuation, float3(1.0 / 3.0)) * transmission;
         }
     }
 

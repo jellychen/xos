@@ -15,12 +15,36 @@
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Bake seamless GGX reflection levels and cosine irradiance into a reusable RGBM atlas.
+ * @brief Highest radiance representable by the compact RGBM environment atlas.
+ */
+inline constexpr float kRgbmEnvironmentMaximum = 16.0f;
+
+/**
+ * @brief Maximum finite linear channel in the half-float environment atlas.
+ */
+inline constexpr float kHalfEnvironmentMaximum = 65504.0f;
+
+/**
+ * @brief Bake seamless GGX reflection levels and cosine irradiance into an environment atlas.
  * @param sample Thread-safe sampler of linear radiance in a unit world-space direction.
- * @return Atlas with six levels spanning mirror to diffuse reflection.
+ * @param linearAtlas Whether to retain radiance in RGBA16F.
+ * @param highResolution Whether the source can supply 512 texels per cubemap face.
+ * @return Atlas of filtered levels spanning mirror to diffuse reflection.
  */
 [[nodiscard]] std::shared_ptr<const Texture> BakeEnvironment(
-    const std::function<glm::vec3(const glm::vec3&)>& sample);
+    const std::function<glm::vec3(const glm::vec3&)>& sample,
+    bool                                              linearAtlas    = false,
+    bool                                              highResolution = false);
+
+/**
+ * @brief Resample linear radiance into the sharp sky's single padded cubemap band.
+ * @param sample Thread-safe sampler of linear radiance in a unit world-space direction.
+ * @param faceSize Interior width of each sky face, either 512 or 1024 texels.
+ * @return Shared RGBA16F atlas with seamless borders.
+ */
+[[nodiscard]] std::shared_ptr<const Texture> BakeDetailedSky(
+    const std::function<glm::vec3(const glm::vec3&)>& sample,
+    int                                              faceSize);
 
 /**
  * @brief Pack directional-invariant radiance into a single linearly sampled texel.

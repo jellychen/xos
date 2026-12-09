@@ -6,7 +6,7 @@
 #ifndef NXR_UI_PLATFORM_MACOS_APPKIT_WEB_NAVIGATION_H
 #define NXR_UI_PLATFORM_MACOS_APPKIT_WEB_NAVIGATION_H
 
-#include "../../native-web-view.h"
+#include "platform/native-web-view.h"
 
 #import <WebKit/WebKit.h>
 

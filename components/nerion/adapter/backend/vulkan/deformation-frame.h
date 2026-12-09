@@ -9,12 +9,19 @@
 #include "../../draw.h"
 #include "../../../core/mesh-instance-stats.h"
 #include "deformed-draw.h"
+#include "raster-instance-run.h"
+#include "shadow-instance-batch.h"
 
 #include <algorithm>
 #include <array>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace XOS::Nerion::Detail {
+
+struct Frame;
+struct ShadowPlan;
 
 /**
  * @brief Own the per-slot storage buffer and bindings for one or more deformed meshes.
@@ -44,11 +51,27 @@ public:
 
     /**
      * @brief Reset the batch and grow its mapped pose buffer or descriptor pool if needed.
-     * @param draws Packet list whose poses and native instance runs will be bound.
+     * @param frame Packet list and shadow plans whose poses and instance runs will be bound.
      * @param layout Descriptor set layout for the deformation bindings.
      * @param stats Native placement bytes written or reused in this frame slot.
      */
-    void Prepare(std::span<const Draw> draws, VkDescriptorSetLayout layout, MeshInstanceStats& stats);
+    void Prepare(const Frame& frame, VkDescriptorSetLayout layout, MeshInstanceStats& stats);
+
+    /**
+     * @brief Return the compact depth draws recorded for one light atlas, in caster-run order.
+     * @param plan Current frame's shadow plan.
+     * @return Borrowed draw list valid until the slot is prepared again, or empty on fallback.
+     */
+    [[nodiscard]] std::span<const VulkanShadowInstanceBatch>
+    ShadowBatches(const ShadowPlan& plan) const noexcept;
+
+    /**
+     * @brief Borrow a descriptor exposing the active delta stream and packed instance buffer.
+     * @param batch Command previously returned by ShadowBatches.
+     * @return The native descriptor for the depth-only vertex stage.
+     */
+    [[nodiscard]] VkDescriptorSet ShadowDescriptor(const VulkanShadowInstanceBatch& batch)
+        const noexcept;
 
     /**
      * @brief Populate a planned pose range and retain its immutable attribute streams.
@@ -87,35 +110,29 @@ public:
     }
 
     /**
-     * @brief Read how many instances were actually uploaded for the current command range.
-     * @param first First scene packet of the prospective command.
-     * @param end Exclusive packet boundary of the current raster phase.
-     * @return Native count, or one when the frame storage limit required individual draws.
+     * @brief Start a forward scan of uploaded instance runs at a raster pass's first packet.
+     * @param first Inclusive beginning of the draw pass in the frame's packet list.
+     * @return Borrowed suffix containing or following the first packet.
      */
-    [[nodiscard]] std::size_t InstanceCount(std::size_t first, std::size_t end) const noexcept {
-        return first >= instance_counts_.size() || !instance_counts_[first]
-                   ? 1
-                   : std::min<std::size_t>(instance_counts_[first], end - first);
-    }
+    [[nodiscard]] std::span<const VulkanRasterInstanceRun>
+    InstanceRuns(std::size_t first) const noexcept;
 
     /**
      * @brief Borrow the instance buffer's descriptor and the geometry's deltas when needed.
-     * @param index First placement of a submitted batch or a slice of that batch.
-     * @pre InstanceCount() returned more than one for this command.
+     * @param batch Uploaded run containing the placements submitted by the command.
+     * @return Storage binding and whether any placement in the prepared run has Morph influences.
      */
-    [[nodiscard]] VkDescriptorSet InstanceDescriptor(std::size_t index) const noexcept;
-
-    /**
-     * @brief Read the vector offset of a placement in the frame's storage buffer.
-     * @param index Draw index in a prepared compatible batch.
-     * @return Starting offset in sixteen-byte vectors.
-     * @pre InstanceCount() returned more than one for this command.
-     */
-    [[nodiscard]] std::uint32_t InstanceOffset(std::size_t index) const noexcept {
-        return instance_offsets_[index];
-    }
+    [[nodiscard]] std::pair<VkDescriptorSet, bool>
+    InstanceDescriptor(const VulkanRasterInstanceRun& batch) const noexcept;
 
 private:
+
+    /**
+     * @brief Stage all compact shadow placements after the forward and deformation records.
+     * @param frame Native frame with stable caster lists and morph records.
+     * @param offset Start of the additional records in the mapped buffer, aligned to a vector.
+     */
+    void PrepareShadowBatches(const Frame& frame, std::size_t offset);
 
     /**
      * @brief Keep previously allocated native handles until this fenced slot needs more sets.
@@ -193,19 +210,25 @@ private:
     VkDescriptorSet instances_{};
 
     /**
-     * @brief Record offsets indexed by packet up to the last accepted batch.
+     * @brief Uploaded runs in frame packet order, with one record per native batch.
      */
-    std::vector<std::uint32_t> instance_offsets_;
+    std::vector<VulkanRasterInstanceRun> instance_runs_;
 
     /**
-     * @brief Length from a prepared placement to the end of its compatible run, zero otherwise.
+     * @brief Previous packed layout, used to distinguish full records from compact ranges.
      */
-    std::vector<std::uint32_t> instance_counts_;
+    std::vector<VulkanRasterInstanceRun> previous_instance_runs_;
 
     /**
-     * @brief One draw supplying the shared delta buffer for each morphed instance batch.
+     * @brief Staged light-space data copied once to the same fenced pose buffer as forward draws.
      */
-    std::vector<std::size_t> instance_pose_sources_;
+    std::vector<std::byte> shadow_upload_;
+
+    /**
+     * @brief Native shadow command ranges, indexed by this frame's immutable atlas plans.
+     */
+    std::vector<VulkanShadowInstanceBatch> shadow_batches_;
+    std::unordered_map<const ShadowPlan*, std::pair<std::size_t, std::size_t>> shadow_views_;
 };
 
 }  // namespace XOS::Nerion::Detail

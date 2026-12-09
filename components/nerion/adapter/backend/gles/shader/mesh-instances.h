@@ -6,7 +6,7 @@
 #ifndef NXR_ADAPTER_BACKEND_GLES_SHADER_MESH_INSTANCES_H
 #define NXR_ADAPTER_BACKEND_GLES_SHADER_MESH_INSTANCES_H
 
-#include "../../../raster-instance.h"
+#include "../../../compact-raster-instance.h"
 
 #include <string>
 
@@ -24,9 +24,19 @@ static_assert(kGlesMinimumMeshInstances * sizeof(RasterInstance) <= 16 * 1024);
  */
 inline constexpr unsigned kGlesInstanceRow = 64;
 inline constexpr unsigned kGlesInstanceTexels = sizeof(RasterInstance) / 16;
-inline constexpr unsigned kGlesInstanceWidth = kGlesInstanceRow * kGlesInstanceTexels;
+inline constexpr unsigned kGlesInstanceClipTexels = sizeof(Matrix) / 16;
+inline constexpr unsigned kGlesInstanceAttributeTexels =
+    kGlesInstanceTexels - kGlesInstanceClipTexels;
+inline constexpr unsigned kGlesInstanceClipWidth  = kGlesInstanceRow * kGlesInstanceClipTexels;
+inline constexpr unsigned kGlesInstanceWidth      = kGlesInstanceRow * kGlesInstanceTexels;
 inline constexpr unsigned kGlesLargeMeshInstances = 16'384;
 static_assert(kGlesInstanceWidth <= 2048 && kGlesLargeMeshInstances / kGlesInstanceRow <= 2048);
+
+/**
+ * @brief Number of texels in one compact row. Clip origins occupy the first 64 texels.
+ */
+inline constexpr unsigned kGlesCompactInstanceWidth =
+    kGlesInstanceRow * (sizeof(CompactRasterInstance) / sizeof(glm::vec4));
 
 /**
  * @brief Declare the optional native instance stream for either mesh vertex program.
@@ -55,9 +65,13 @@ mat4 NxrInstanceClip(mat4 transform) {
     if (texture) {
         // The integer format preserves the packed Morph offsets and counts exactly.
         return source + "#define NXR_INSTANCE_ROW " + std::to_string(kGlesInstanceRow) +
-            "\n#define NXR_INSTANCE_TEXELS " + std::to_string(kGlesInstanceTexels) + R"glsl(
+            "\n#define NXR_INSTANCE_CLIP_TEXELS " + std::to_string(kGlesInstanceClipTexels) +
+            "\n#define NXR_INSTANCE_CLIP_WIDTH " + std::to_string(kGlesInstanceClipWidth) +
+            "\n#define NXR_INSTANCE_ATTRIBUTE_TEXELS " + std::to_string(kGlesInstanceAttributeTexels) +
+            R"glsl(
 
 uniform highp usampler2D instanceTexture;
+uniform vec4 instanceBasis[11];
 vec4 NxrInstanceColumn(ivec2 first, int column) {
     return uintBitsToFloat(texelFetch(instanceTexture, first + ivec2(column, 0), 0));
 }
@@ -66,12 +80,28 @@ mat4 NxrInstanceMatrix(ivec2 first, int column) {
                 NxrInstanceColumn(first, column + 2), NxrInstanceColumn(first, column + 3));
 }
 NxrRasterInstance NxrLoadInstance(int id, bool lit) {
-    ivec2 first = ivec2((id % NXR_INSTANCE_ROW) * NXR_INSTANCE_TEXELS, id / NXR_INSTANCE_ROW);
-    vec4 parameters = NxrInstanceColumn(first, 11);
-    return NxrRasterInstance(NxrInstanceMatrix(first, 0),
-        lit ? NxrInstanceMatrix(first, 4) : mat4(1.0),
-        lit ? NxrInstanceMatrix(first, 8) : mat4(vec4(0.0), vec4(0.0), vec4(0.0), parameters),
-        NxrInstanceColumn(first, 12));
+    int slot = id % NXR_INSTANCE_ROW;
+    int row = id / NXR_INSTANCE_ROW;
+    if (instanceBasis[0].x != 0.0) {
+        // Same texture unit and program as the full layout. The clip band can be updated alone.
+        ivec2 attributes = ivec2(NXR_INSTANCE_ROW + slot * 2, row);
+        return NxrRasterInstance(
+            mat4(instanceBasis[1], instanceBasis[2], instanceBasis[3],
+                 NxrInstanceColumn(ivec2(slot, row), 0)),
+            lit ? mat4(instanceBasis[4], instanceBasis[5], instanceBasis[6],
+                       NxrInstanceColumn(attributes, 0)) : mat4(1.0),
+            lit ? mat4(instanceBasis[7], instanceBasis[8], instanceBasis[9], instanceBasis[10])
+                : mat4(1.0),
+            NxrInstanceColumn(attributes, 1));
+    }
+    ivec2 clip = ivec2(slot * NXR_INSTANCE_CLIP_TEXELS, row);
+    // The remaining fields share another contiguous band, which can stay resident on a pan.
+    ivec2 attributes = ivec2(NXR_INSTANCE_CLIP_WIDTH + slot * NXR_INSTANCE_ATTRIBUTE_TEXELS, row);
+    vec4 parameters = NxrInstanceColumn(attributes, 7);
+    return NxrRasterInstance(NxrInstanceMatrix(clip, 0),
+        lit ? NxrInstanceMatrix(attributes, 0) : mat4(1.0),
+        lit ? NxrInstanceMatrix(attributes, 4) : mat4(vec4(0.0), vec4(0.0), vec4(0.0), parameters),
+        NxrInstanceColumn(attributes, 8));
 }
 )glsl";
     }

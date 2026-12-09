@@ -7,11 +7,9 @@
 #define NXR_ADAPTER_DRAW_H
 
 #include "../core/matrix.h"
-#include "../renderable/line-material.h"
 #include "../scene/geometry.h"
 #include "draw-material.h"
 #include "draw-pose.h"
-#include "point-draw.h"
 #include "raster-depth-bias.h"
 
 #include <glm/vec4.hpp>
@@ -68,24 +66,19 @@ struct Draw {
     bool receive_shadow_{};
 
     /**
-     * @brief Additional raster controls for geometry containing point instances.
+     * @brief Draw environment radiance at the View boundary without writing geometry depth.
      */
-    PointDraw points_{};
+    bool environment_background_{};
+
+    /**
+     * @brief Perceptual roughness used by the sky packet to sample prefiltered radiance.
+     */
+    float background_blurriness_{};
 
     /**
      * @brief Depth-write policy when geometry uses native line topology.
      */
     bool line_depth_write_{true};
-
-    /**
-     * @brief Width, dash pattern and endpoint color policy for wide-line geometry.
-     */
-    LineMaterial wide_line_{};
-
-    /**
-     * @brief Ordered visible instance ranges. Empty draws the entire authored interval.
-     */
-    std::vector<DrawRange> visible_instance_ranges_;
 
     /**
      * @brief Mesh identity borrowed during frame planning to match outline selections.
@@ -96,6 +89,13 @@ struct Draw {
      * @brief Nonzero recording-local identity of an InstancedMesh draw range.
      */
     std::size_t instance_group_{};
+
+    /**
+     * @brief Prefix of rigid placements with identical clip and model bases in this group.
+     * @details A value greater than one certifies contiguous packets beginning here. Clear it
+     * when a later pass can change raster state independently within that prefix.
+     */
+    unsigned rigid_instance_run_{};
 
     /**
      * @brief Per-placement linear RGB multiplier after vertex Morph tint has been resolved.
@@ -165,6 +165,43 @@ struct Draw {
      */
     [[nodiscard]] const MeshMaterial& Material() const noexcept {
         return material_.Get();
+    }
+
+    /**
+     * @brief Borrow size, texture coverage and depth controls for point instances.
+     * @return Recorded point settings or default controls for bare point geometry.
+     */
+    [[nodiscard]] const PointDraw& PointSettings() const noexcept {
+        if (const auto* primitive = material_.Primitive()) {
+            if (const auto* points = std::get_if<PointDraw>(&primitive->settings_)) {
+                return *points;
+            }
+        }
+        static const PointDraw kDefaults;
+        return kDefaults;
+    }
+
+    /**
+     * @brief Borrow the width, dash pattern and endpoint colors for a stroke.
+     * @return Recorded stroke settings or default controls for bare wide-line geometry.
+     */
+    [[nodiscard]] const LineMaterial& WideLineSettings() const noexcept {
+        if (const auto* primitive = material_.Primitive()) {
+            if (const auto* line = std::get_if<LineMaterial>(&primitive->settings_)) {
+                return *line;
+            }
+        }
+        static const LineMaterial kDefaults;
+        return kDefaults;
+    }
+
+    /**
+     * @brief Borrow clipped point or stroke instance ranges in authored order.
+     * @return Empty if the native draw covers its entire authored interval.
+     */
+    [[nodiscard]] std::span<const DrawRange> VisibleInstanceRanges() const noexcept {
+        const auto* primitive = material_.Primitive();
+        return primitive ? std::span{primitive->visible_} : std::span<const DrawRange>{};
     }
 
     /**
@@ -284,13 +321,14 @@ struct Draw {
      */
     template <typename Submit>
     void ForEachVisibleInstanceRange(const Submit& submit) const {
-        if (visible_instance_ranges_.empty()) {
+        const auto visible = VisibleInstanceRanges();
+        if (visible.empty()) {
             const auto selected = NativeRange();
             submit(selected.first_, selected.count_);
             return;
         }
         // The compositor has clipped these runs to the selected interval.
-        for (const auto& range : visible_instance_ranges_) {
+        for (const auto& range : visible) {
             submit(range.first_, range.count_);
         }
     }
@@ -309,9 +347,9 @@ struct Draw {
             return (reflection_depth_.has_value() && !Material().depth_write_override_) ||
                    Material().DepthWrite();
         case PrimitiveTopology::POINTS:
-            return points_.depth_write_;
+            return PointSettings().depth_write_;
         case PrimitiveTopology::WIDE_LINES:
-            return wide_line_.depth_write_;
+            return WideLineSettings().depth_write_;
         case PrimitiveTopology::GAUSSIAN_SPLATS:
             // A translucent ellipse tests opaque depth but never masks subsequent coverage.
             return false;

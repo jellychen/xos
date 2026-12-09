@@ -6,8 +6,8 @@
 #include "element-host.h"
 
 #include "anchored-popup-state.h"
-#include "../../platform/application.h"
-#include "../../platform/window-options.h"
+#include "platform/application.h"
+#include "platform/window-options.h"
 
 #include "include/core/SkCanvas.h"
 

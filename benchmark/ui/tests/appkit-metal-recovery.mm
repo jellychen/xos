@@ -6,7 +6,7 @@
 #include "ui/platform/application.h"
 #include "ui/platform/window-options.h"
 #include "ui/view/base/element-host.h"
-#include "ui/view/controller/canvas-view.h"
+#include "ui/view/controller/basic/canvas.h"
 
 #include "include/core/SkCanvas.h"
 

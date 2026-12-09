@@ -52,6 +52,16 @@ struct TaaInput {
     bool          orthographic_{};
 
     /**
+     * @brief Repaint a completed View when the scene's object-outline switch changes.
+     */
+    bool object_outlines_enabled_{};
+
+    /**
+     * @brief Geometry version published before these samples were recorded.
+     */
+    std::uint64_t geometry_generation_{};
+
+    /**
      * @brief Keep the sampled override's identity alive until this history is replaced.
      */
     std::shared_ptr<const MeshMaterial> override_material_;

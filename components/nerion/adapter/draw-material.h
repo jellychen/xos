@@ -7,6 +7,7 @@
 #define NXR_ADAPTER_DRAW_MATERIAL_H
 
 #include "../scene/material/surface.h"
+#include "primitive-draw.h"
 
 #include <concepts>
 #include <memory>
@@ -38,6 +39,22 @@ public:
     }
 
     /**
+     * @brief Freeze a stroke or point cloud with its covered source subsets.
+     * @param material Common material state moved into the new snapshot.
+     * @param settings The primitive-specific coverage and raster controls.
+     * @param visible Clipped instance ranges, or empty for the full authored interval.
+     */
+    DrawMaterial(
+        MeshMaterial&&            material,
+        PrimitiveDraw::Settings&& settings,
+        std::vector<DrawRange>&&  visible) {
+        auto owner = std::make_shared<const PrimitiveDraw>(
+            std::move(material), std::move(settings), std::move(visible));
+        primitive_ = owner.get();
+        material_  = {std::move(owner), &primitive_->material_};
+    }
+
+    /**
      * @brief Borrow the unchanged material payload for this packet.
      * @return Snapshot valid for the lifetime of its owning packet or copies.
      */
@@ -47,6 +64,15 @@ public:
         }
         static const MeshMaterial kDefault;
         return kDefault;
+    }
+
+    /**
+     * @brief Borrow optional stroke or point data from the same owning snapshot.
+     * @return Primitive state until this snapshot is released, or null for a regular material.
+     */
+    [[nodiscard]] const PrimitiveDraw* Primitive() const noexcept {
+        // A moved-from snapshot no longer owns the allocation behind its pointer.
+        return material_ ? primitive_ : nullptr;
     }
 
     /**
@@ -74,6 +100,11 @@ private:
      * @brief Immutable payload shared by draw, shadow and auxiliary pass records.
      */
     std::shared_ptr<const MeshMaterial> material_;
+
+    /**
+     * @brief Optional enclosing payload kept alive by the aliasing material owner.
+     */
+    const PrimitiveDraw* primitive_{};
 };
 
 }  // namespace XOS::Nerion::Detail

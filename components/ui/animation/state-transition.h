@@ -8,8 +8,8 @@
 
 #include "affine-interpolation.h"
 #include "easing.h"
-#include "../attr/element-state-style.h"
-#include "../platform/window.h"
+#include "attr/element-state-style.h"
+#include "platform/window.h"
 
 namespace XOS::UI::Detail {
 

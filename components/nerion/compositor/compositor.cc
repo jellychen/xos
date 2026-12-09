@@ -39,6 +39,64 @@ namespace XOS::Nerion::Detail {
 namespace {
 
 /**
+ * @brief Combine scene color and its separate contour layer before whole-View opacity.
+ * @param frame Submission owning both images and the shared scratch pool.
+ * @param source Scene color with every local effect applied.
+ * @param outline Premultiplied contour at the same physical extent.
+ * @return Scratch color ready for direct output or filtered View composition.
+ */
+[[nodiscard]] unsigned CompositeObjectOutline(Frame& frame, unsigned source, unsigned outline) {
+    const auto      size   = frame.targets_[source].size_;
+    const auto      hdr    = frame.targets_[source].hdr_;
+    const auto      target = AcquireScratch(frame, size, hdr, std::array{source, outline});
+    const PixelRect region{0, 0, size.width_, size.height_};
+    frame.passes_.emplace_back(CopyColorPass{source, target});
+    frame.passes_.emplace_back(CompositePass{outline, target, region, region, 0, 1});
+    return target;
+}
+
+/**
+ * @brief Keep color effects in order while moving screen-space antialiasing behind the contour.
+ * @param effects User-authored part of a View or final stack.
+ * @param colorEffects Storage used when non-AA stages follow a deferred AA stage.
+ * @param antialiasing Receives a single deferred AA effect, with FXAA preferred.
+ * @return Remaining color effects, borrowing the input when no effect needed to move.
+ */
+[[nodiscard]] std::span<const PostEffect> DeferAntialiasing(
+    std::span<const PostEffect> effects,
+    std::vector<PostEffect>&    colorEffects,
+    std::optional<PostEffect>&  antialiasing) {
+    const auto antialias = [](const PostEffect& effect) {
+        return effect.kind_ == PostEffect::FXAA || effect.kind_ == PostEffect::SMAA;
+    };
+    const auto firstAA = std::ranges::find_if(effects, antialias);
+    if (firstAA == effects.end()) {
+        return effects;
+    }
+    const auto prefix = effects.first(static_cast<std::size_t>(firstAA - effects.begin()));
+    // A terminal AA effect is common. Borrow the color prefix without copying shader settings.
+    for (const auto& effect : effects.subspan(prefix.size())) {
+        if (antialias(effect)) {
+            if (!antialiasing ||
+                (effect.kind_ == PostEffect::FXAA && antialiasing->kind_ == PostEffect::SMAA)) {
+                antialiasing = effect;
+            }
+            continue;
+        }
+        // Materialize the color stages only when the source span has a hole to remove.
+        if (colorEffects.empty()) {
+            colorEffects.reserve(effects.size() - 1);
+            colorEffects.assign(prefix.begin(), prefix.end());
+        }
+        colorEffects.push_back(effect);
+    }
+    if (colorEffects.empty()) {
+        return prefix;
+    }
+    return colorEffects;
+}
+
+/**
  * @brief Round logical edges once and intersect them with an inherited physical clip.
  * @param bounds Bounds of the affected object or rendering region.
  * @param clip Clip rectangle in the destination coordinate space.
@@ -148,6 +206,45 @@ bool NeedsSsrGuide(std::span<const PostEffect> effects, bool depthOnly = false) 
 }  // namespace
 
 /**
+ * @brief Apply the scene policy and default to one economical FXAA pass in automatic mode.
+ * @return Selected terminal effect, or empty for a disabled policy.
+ */
+std::optional<PostEffect> Compositor::OutlineComposition::Antialiasing() const noexcept {
+    switch (antialiasing_mode_) {
+    case OutlineAntialiasing::NONE: return std::nullopt;
+    case OutlineAntialiasing::FXAA: return PostEffect{PostEffect::FXAA};
+    case OutlineAntialiasing::SMAA: return PostEffect{PostEffect::SMAA};
+    case OutlineAntialiasing::AUTO: return antialiasing_.value_or(PostEffect{PostEffect::FXAA});
+    }
+    return std::nullopt;
+}
+
+/**
+ * @brief Report whether there is a painted or visible pending contour.
+ * @return True when scene composition must keep the contour separate through its effects.
+ */
+bool Compositor::OutlineComposition::HasContour() const noexcept {
+    return layer_.has_value() || (plan_ && plan_->HasSelection());
+}
+
+/**
+ * @brief Render a pending contour only after the preceding stack has read beauty.
+ * @param frame Submission where the mask and retained layer are recorded.
+ * @return Index of the contour to blend, or empty for an unoutlined scene.
+ */
+std::optional<unsigned> Compositor::OutlineComposition::Resolve(Frame& frame) {
+    if (plan_) {
+        layer_ = plan_->Render(frame, previous_);
+        plan_.reset();
+        if (layer_) {
+            staged_->object_outline_               = frame.targets_[*layer_];
+            staged_->object_outline_->initialized_ = true;
+        }
+    }
+    return layer_;
+}
+
+/**
  * @brief Reset the frame and drop records whose View no longer exists.
  * @param size Physical dimensions in pixels.
  * @param ratio Physical pixels per logical layout unit.
@@ -156,6 +253,7 @@ bool NeedsSsrGuide(std::span<const PostEffect> effects, bool depthOnly = false) 
  */
 void Compositor::Begin(PixelSize size, float ratio, bool hdr, bool preview) {
     frame_.targets_.clear();
+    frame_.output_target_ = 0;
     frame_.post_process_scratch_.clear();
     frame_.planar_scratch_.clear();
     frame_.transmission_scratch_.clear();
@@ -205,6 +303,7 @@ void Compositor::SetCustomToneMapping(std::shared_ptr<const ShaderOptions> optio
  * @param effects Ordered post-processing stack for the composed color image.
  * @param localOrigin Whether to normalize the exported view to its own origin.
  * @param previewEffects Whether this frame should leave temporal history unchanged.
+ * @param standalone Whether the single-scene View is private and cannot be composed later.
  * @return Plan borrowed until the next operation on this compositor.
  */
 const Frame& Compositor::Build(
@@ -216,7 +315,8 @@ const Frame& Compositor::Build(
     bool                        update,
     std::span<const PostEffect> effects,
     bool                        localOrigin,
-    bool                        previewEffects) {
+    bool                        previewEffects,
+    bool                        standalone) {
     Begin(size, pixelRatio, output.RequiresHdr(), previewEffects);
     update_                 = update;
     clear_color_            = clearColor;
@@ -224,17 +324,22 @@ const Frame& Compositor::Build(
     const auto marker       = std::ranges::find(effects, PostEffect::OUTPUT, &PostEffect::kind_);
     const bool hasMarker    = marker != effects.end();
     const auto beforeOutput = hasMarker ? static_cast<std::size_t>(marker - effects.begin()) : 0;
-    const auto afterOutput  = hasMarker ? effects.subspan(beforeOutput + 1) : effects;
+    auto       afterOutput  = hasMarker ? effects.subspan(beforeOutput + 1) : effects;
     if (hasMarker && std::ranges::find(afterOutput, PostEffect::OUTPUT, &PostEffect::kind_) !=
                          afterOutput.end()) {
         throw std::invalid_argument("NXR frame post-processing accepts only one output conversion");
     }
     const bool hasOutputTransform = hasMarker || frame_.Hdr() || output.srgb_;
-    const bool displayResolve     = output.srgb_before_resolve_ && output.srgb_ && !frame_.Hdr();
+    // An irreversible forward curve is usable only when nothing will sample the scene later.
+    const bool forwardCurve = standalone && update && !output.linear_hdr_ &&
+                              (output.tone_mapping_ == ToneMapping::NEUTRAL ||
+                               output.tone_mapping_ == ToneMapping::ACES_FILMIC);
+    const bool displayResolve =
+        output.srgb_before_resolve_ && output.srgb_ && (!frame_.Hdr() || forwardCurve);
     // A full-size scene can already hold the background and all coverage its output needs.
     const bool directScene = [&] {
-        if ((!frame_.Hdr() && !displayResolve) || !effects.empty() || !root.visible_ ||
-            root.Bounds() || !root.Filters().empty() || !root.PostEffects().empty()) {
+        if (!effects.empty() || !root.visible_ || root.Bounds() || !root.Filters().empty() ||
+            !root.PostEffects().empty()) {
             return false;
         }
         const auto* scene = dynamic_cast<const SceneView*>(&root);
@@ -242,6 +347,11 @@ const Frame& Compositor::Build(
             return false;
         }
         if (update) {
+            // A byte export cannot borrow the floating-point color of a supersampled paint.
+            if (!hasOutputTransform &&
+                (scene->Taa() || scene->Ssaa().samples_ > 1 || scene->RenderPixelated())) {
+                return false;
+            }
             const auto background = scene->GetScene().background_;
             return scene->ResolutionScale() == 1.0f && (!background || clearColor.a_ == 0.0f ||
                                                         (displayResolve && background->a_ == 1.0f));
@@ -250,7 +360,8 @@ const Frame& Compositor::Build(
         const auto* retained = Find(root, false);
         return retained && retained->target_.image_ && retained->target_.size_ == size &&
                ((displayResolve && retained->target_.srgb_resolved_) ||
-                (retained->target_.hdr_ &&
+                (!retained->target_.srgb_resolved_ &&
+                 (hasOutputTransform || !retained->target_.hdr_) &&
                  (retained->includes_backdrop_ || clearColor.a_ == 0.0f)));
     }();
     // Fullscreen stages sample their input, so the initial composite needs a sampleable target.
@@ -269,37 +380,83 @@ const Frame& Compositor::Build(
         screen.y_ = -bounds->y_;
     }
     std::optional<unsigned> directSource;
+    OutlineComposition      finalOutline;
+    // The final stack is also the scene stack when rendering one full-screen SceneView.
+    const bool deferOutline = !effects.empty() && dynamic_cast<const SceneView*>(&root) &&
+                              !root.Bounds() && root.Filters().empty();
     Visit(
         root,
         screen,
         region,
         CompositionTarget{target, region},
         true,
-        directScene ? &directSource : nullptr);
+        directScene ? &directSource : nullptr,
+        deferOutline ? &finalOutline : nullptr);
     if (directScene) {
         if (directSource) {
             target = *directSource;
             if (displayResolve && update) {
-                EncodeSceneSamples(target);
+                EncodeSceneSamples(target, output, standalone);
             }
             if (displayResolve && frame_.targets_[target].srgb_resolved_) {
-                // The native MSAA resolve has already produced the final display values.
-                frame_.passes_.emplace_back(OutputPass{target, 0, {}});
+                // The View already contains the requested display bytes. Only the backend
+                // needs to transfer them if the host surface has its own image.
+                // Accept the empty frame stacks so a previously active trail cannot reappear.
+                static_cast<void>(PrepareHistory(root, TemporalScope::FRAME_LINEAR, {}, false));
+                static_cast<void>(
+                    PrepareHistory(root, TemporalScope::FRAME_DISPLAY, {}, output.srgb_));
+                frame_.output_target_ = target;
                 shared_morph_.Prepare(frame_.draws_);
                 return frame_;
             }
+            if (!hasOutputTransform) {
+                frame_.output_target_ = target;
+            }
+        } else if (!hasOutputTransform) {
+            frame_.passes_.emplace_back(ClearPass{0, clearColor});
         } else {
             // Preserve the ordinary output of an empty paint, including the selected color curve.
             target = AddTarget({.size_ = size, .image_ = {}, .hdr_ = true});
             frame_.passes_.emplace_back(ClearPass{target, clearColor});
         }
     }
-    const auto  linear = effects.first(beforeOutput);
+    auto linear = effects.first(beforeOutput);
+    std::vector<PostEffect> linearColors;
+    std::vector<PostEffect> displayColors;
+    const bool              lateOutline = finalOutline.HasContour();
+    if (lateOutline) {
+        linear      = DeferAntialiasing(linear, linearColors, finalOutline.antialiasing_);
+        afterOutput = DeferAntialiasing(afterOutput, displayColors, finalOutline.antialiasing_);
+    }
     PostMask    mask{pixelRatio};
     auto* const linearHistory = PrepareHistory(root, TemporalScope::FRAME_LINEAR, linear, false);
     auto* const displayHistory =
         PrepareHistory(root, TemporalScope::FRAME_DISPLAY, afterOutput, output.srgb_);
-    bool encoded = output.srgb_;
+    bool       encoded      = output.srgb_;
+    const auto convertColor = [&](unsigned source, unsigned destination) {
+        auto       transform = output;
+        const bool custom    = transform.tone_mapping_ == ToneMapping::CUSTOM;
+        if (custom && custom_tone_mapping_) {
+            // Preserve fractional linear values until the transfer stage encodes them.
+            const auto extent = frame_.targets_[destination].size_;
+            const auto linearColor =
+                transform.srgb_
+                    ? AcquireScratch(frame_, extent, true, std::array{source, destination})
+                    : destination;
+            frame_.passes_.emplace_back(
+                ShaderPass{source, linearColor, custom_tone_mapping_, transform.exposure_});
+            if (transform.srgb_) {
+                frame_.passes_.emplace_back(
+                    OutputPass{linearColor, destination, OutputTransform{.srgb_ = true}});
+            }
+        } else {
+            if (custom) {
+                // r187 uses the identity curve until an application installs a custom function.
+                transform.tone_mapping_ = ToneMapping::NONE;
+            }
+            frame_.passes_.emplace_back(OutputPass{source, destination, transform});
+        }
+    };
     if (hasMarker) {
         // Effects before the marker use the working format. The output conversion then produces
         // display color for any remaining fullscreen stages.
@@ -311,42 +468,67 @@ const Frame& Compositor::Build(
         // transform still applies to the entire image before any display-space effects.
         const bool masked = hasMarker && mask.Active();
         // A selective output conversion can leave both encoded and working values in one image.
-        encoded = output.srgb_ && !masked;
-        const auto converted =
-            afterOutput.empty() && !masked ? 0 : AddTarget({.size_ = size, .image_ = {}});
-        const bool custom = output.tone_mapping_ == ToneMapping::CUSTOM;
-        if (custom && custom_tone_mapping_) {
-            // Linear output needs a single draw. For sRGB, preserve fractional linear values
-            // until the existing transfer pass encodes them, using the shared scratch pool.
-            const auto linearColor = output.srgb_
-                ? AcquireScratch(frame_, size, true, std::array{target, converted})
-                : converted;
-            frame_.passes_.emplace_back(
-                ShaderPass{target, linearColor, custom_tone_mapping_, output.exposure_});
-            if (output.srgb_) {
-                frame_.passes_.emplace_back(
-                    OutputPass{linearColor, converted, OutputTransform{.srgb_ = true}});
-            }
-        } else {
-            if (custom) {
-                // r187 uses the identity curve until an application installs its own function.
-                output.tone_mapping_ = ToneMapping::NONE;
-            }
-            frame_.passes_.emplace_back(OutputPass{target, converted, output});
-        }
-        target = masked ? mask.Apply(
-                              frame_,
-                              target,
-                              converted,
-                              afterOutput.empty() ? std::optional{0u} : std::nullopt)
-                        : converted;
+        encoded              = output.srgb_ && !masked;
+        const auto converted = afterOutput.empty() && !masked && !lateOutline
+                                   ? 0
+                                   : AddTarget({.size_ = size, .image_ = {}});
+        convertColor(target, converted);
+        target = masked
+                     ? mask.Apply(
+                           frame_,
+                           target,
+                           converted,
+                           afterOutput.empty() && !lateOutline ? std::optional{0u} : std::nullopt)
+                     : converted;
     }
     if (!afterOutput.empty()) {
-        static_cast<void>(AppendPostEffects(
-            frame_, target, afterOutput, mask, saved_, 0, displayHistory, preview_effects_,
-            std::nullopt, {}, nullptr, encoded));
+        target = AppendPostEffects(
+            frame_,
+            target,
+            afterOutput,
+            mask,
+            saved_,
+            lateOutline ? std::nullopt : std::optional{0u},
+            displayHistory,
+            preview_effects_,
+            std::nullopt,
+            {},
+            nullptr,
+            encoded);
     }
     mask.Reset(frame_);
+    if (const auto layer = finalOutline.Resolve(frame_)) {
+        auto contour = *layer;
+        if (hasOutputTransform) {
+            const auto extent = frame_.targets_[contour].size_;
+            const auto converted =
+                AcquireScratch(frame_, extent, false, std::array{contour, target, 0u});
+            convertColor(contour, converted);
+            contour = converted;
+        }
+        // Only the terminal antialiasing samples the outline. Bloom and histories see scene color.
+        if (const auto antialias = finalOutline.Antialiasing()) {
+            const auto outlined = CompositeObjectOutline(frame_, target, contour);
+            static_cast<void>(AppendPostEffects(
+                frame_,
+                outlined,
+                std::span{&*antialias, 1},
+                mask,
+                saved_,
+                0,
+                nullptr,
+                preview_effects_,
+                std::nullopt,
+                {},
+                nullptr,
+                encoded));
+        } else {
+            // A native presentation surface need only support color attachment writes.
+            frame_.passes_.emplace_back(ClearPass{0, transparent});
+            frame_.passes_.emplace_back(CompositePass{target, 0, region, region, 0, 1});
+            frame_.passes_.emplace_back(CompositePass{contour, 0, region, region, 0, 1});
+        }
+    }
     shared_morph_.Prepare(frame_.draws_);
     return frame_;
 }
@@ -575,26 +757,41 @@ unsigned Compositor::AddTarget(FrameTarget target) {
 }
 
 /**
- * @brief Use the native UNORM resolve to average already-encoded color for a standalone scene.
- * @param target Retained image that will be presented as a full-screen replacement.
+ * @brief Produce display color directly from a scene with opaque coverage.
+ * @param target Full-size image that will be presented as a replacement.
+ * @param output Tone mapping and exposure requested for the canvas.
+ * @param standalone Whether this private View may resolve directly into the final output.
  */
-void Compositor::EncodeSceneSamples(unsigned target) {
-    // Auxiliary color consumers, including planar reflections and temporal accumulation,
-    // require a linear image. Their extra passes exclude them from this presentation path.
-    if (frame_.passes_.size() != 1 || pending_.size() != 1 ||
-        frame_.targets_[target].samples_ <= 1) {
+void Compositor::EncodeSceneSamples(
+    unsigned               target,
+    const OutputTransform& output,
+    bool                   standalone) {
+    const bool aces       = output.tone_mapping_ == ToneMapping::ACES_FILMIC;
+    const bool toneMapped = output.tone_mapping_ != ToneMapping::NONE;
+    // Only the linear glass backdrop may precede the final camera raster. Other consumers,
+    // including planar reflections and temporal accumulation, keep the linear composition path.
+    if (frame_.passes_.empty() || frame_.passes_.size() > (aces ? 2 : 1) || pending_.size() != 1 ||
+        (!standalone && frame_.targets_[target].samples_ <= 1)) {
         return;
     }
-    auto* draw = std::get_if<DrawPass>(&frame_.passes_.front());
+    auto* draw = std::get_if<DrawPass>(&frame_.passes_.back());
     if (!draw || draw->target_ != target || draw->clear_color_.a_ != 1.0f ||
-        draw->screen_lighting_ || draw->transmission_start_) {
+        draw->screen_lighting_ ||
+        (draw->transmission_start_ && (!aces || *draw->transmission_start_ == draw->first_))) {
         return;
+    }
+    if (frame_.passes_.size() == 2) {
+        const auto* backdrop = std::get_if<DrawPass>(&frame_.passes_.front());
+        if (!backdrop || !backdrop->transmission_backfaces_only_ ||
+            draw->transmission_source_ != backdrop->target_) {
+            return;
+        }
     }
 
     // The supported forward shaders write either an opaque sample or no sample at all.
     // Coverage blending and specialized primitives continue to use the linear path.
     const auto entries   = std::span{frame_.draws_}.subspan(draw->first_, draw->count_);
-    const bool supported = std::ranges::all_of(entries, [](const Draw& item) {
+    const bool supported = std::ranges::all_of(entries, [&](const Draw& item) {
         const auto& material = item.Material();
         const auto  topology = item.Topology();
         // Basic's default mode samples texture and vertex alpha. The untextured white fallback
@@ -603,16 +800,53 @@ void Compositor::EncodeSceneSamples(unsigned target) {
                                  (material.UnlitAlphaThreshold() >= -1.0f ||
                                   (!material.map_ && material.color_.a_ == 1.0f &&
                                    item.geometry_->Colors().empty() && item.Morph().empty()));
-        return topology != PrimitiveTopology::POINTS && topology != PrimitiveTopology::WIDE_LINES &&
-               topology != PrimitiveTopology::GAUSSIAN_SPLATS && !item.reflector_ &&
-               !material.Transparent() && !item.AlphaToCoverage() && !material.alpha_hash_ &&
-               (material.Lit() || opaqueBasic);
+        // Native thin lines and wireframes share the sRGB canvas transfer with triangles.
+        // The tone-mapped private output currently uses only triangle shaders.
+        const bool canvasTopology = topology == PrimitiveTopology::TRIANGLES ||
+                                    (!toneMapped && (item.geometry_->IsLine() || item.Wireframe()));
+        return canvasTopology && !item.reflector_ &&
+               (aces || !toneMapped || !item.environment_background_) && !material.Transparent() &&
+               !item.AlphaToCoverage() && !material.alpha_hash_ &&
+               (material.Lit() || opaqueBasic || (aces && item.environment_background_));
     });
     if (!supported) {
         return;
     }
 
-    // A clear bypasses the fragment shader, so it needs the identical transfer before resolve.
+    if (toneMapped && frame_.lighting_[draw->lighting_].raster_.fog_.color_.w != 0) {
+        // Use the full linear path when the fog parameters are already occupied.
+        return;
+    }
+
+    std::optional<DrawPass> capture;
+    if (draw->transmission_start_) {
+        // The display raster can read glass only after an opaque linear capture. Reuse the
+        // existing rear-glass capture when present. Otherwise borrow the same opaque packets.
+        if (!draw->transmission_source_) {
+            const auto& beauty   = frame_.targets_[target];
+            const auto  backdrop = AddTarget(
+                {.size_       = beauty.size_,
+                  .image_      = {},
+                  .hdr_        = true,
+                  .samples_    = std::max(4u, beauty.samples_)});
+            capture          = *draw;
+            capture->target_ = backdrop;
+            capture->count_  = *draw->transmission_start_ - draw->first_;
+            capture->transmission_start_.reset();
+            draw->transmission_source_ = backdrop;
+        }
+        // The display preset covers the linear backdrop too, including a rear capture that
+        // the scene planner recorded before the display resolve was selected.
+        frame_.targets_[*draw->transmission_source_].webgl_msaa_ = true;
+        // The linear capture retains the original lighting block. Only the beauty raster
+        // sees the display curve, while both still use the same geometry and shadow map.
+        const auto displayLighting = frame_.lighting_.size();
+        frame_.lighting_.push_back(frame_.lighting_[draw->lighting_]);
+        draw->lighting_ = displayLighting;
+    }
+
+    // Solid WebGL canvas clears receive the transfer function before the raster resolve.
+    // The material curve applies only to fragments that the scene actually draws.
     const auto encode = [](float value) {
         const float linear = std::max(value, 0.0f);
         return linear < 0.0031308f ? 12.92f * linear
@@ -620,12 +854,27 @@ void Compositor::EncodeSceneSamples(unsigned target) {
     };
     auto& clear = draw->clear_color_;
     clear       = {encode(clear.r_), encode(clear.g_), encode(clear.b_), clear.a_};
-    auto& fog   = frame_.lighting_[draw->lighting_].raster_.fog_;
     // WebGL blends its fog color after converting the surface to the canvas color space.
+    auto& fog  = frame_.lighting_[draw->lighting_].raster_.fog_;
     fog.color_ = {encode(fog.color_.r), encode(fog.color_.g), encode(fog.color_.b), fog.color_.w};
-    fog.EncodeBeforeResolve();
-    frame_.targets_[target].srgb_resolved_        = true;
-    pending_.back().second.target_.srgb_resolved_ = true;
+    fog.EncodeBeforeResolve(output.tone_mapping_, output.exposure_);
+    if (capture) {
+        frame_.passes_.insert(frame_.passes_.begin(), std::move(*capture));
+    }
+
+    auto& attachment          = frame_.targets_[target];
+    attachment.srgb_resolved_ = true;
+    if (standalone) {
+        // No pass or subsequent Compose() can sample a private paint. A native resolve
+        // therefore produces the final image without storing a second full-size color target.
+        attachment.hdr_         = false;
+        attachment.initialized_ = false;
+        attachment.image_.reset();
+        pending_.back().second.target_ = {};
+        frame_.output_target_          = target;
+    } else {
+        pending_.back().second.target_.srgb_resolved_ = true;
+    }
 }
 
 /**
@@ -738,9 +987,13 @@ void Compositor::Finish(bool submitted, bool mayHaveFailedWrites) noexcept {
             image->lod_history_.Accept(std::move(painted.lod_history_));
             painted.lod_history_ = std::move(image->lod_history_);
             *image = std::move(painted);
-        } else if (mayHaveFailedWrites) {
+        } else if (mayHaveFailedWrites && painted.target_.image_) {
             // A partial write can invalidate a previously published sum or View attachment.
             image->outline_masks_.clear();
+            if (painted.object_outline_ && image->object_outline_ &&
+                painted.object_outline_->image_ == image->object_outline_->image_) {
+                image->object_outline_.reset();
+            }
             image->occlusion_guide_.reset();
             if (painted.taa_) {
                 image->taa_.reset();
@@ -822,6 +1075,7 @@ TemporalStack* Compositor::PrepareHistory(
  * @param parentTarget Frame target receiving the view composition.
  * @param screenRoot Whether this view forms the screen composition root.
  * @param directSource Receives the verified full-size root image when blending would be identity.
+ * @param finalOutline Defers the standalone scene contour until after the final effect stack.
  */
 void Compositor::Visit(
     const View&                      view,
@@ -829,7 +1083,8 @@ void Compositor::Visit(
     PixelRect                        parentClip,
     std::optional<CompositionTarget> parentTarget,
     bool                             screenRoot,
-    std::optional<unsigned>*         directSource) {
+    std::optional<unsigned>*         directSource,
+    OutlineComposition*              finalOutline) {
     // A hidden subtree emits no work; its retained images remain available when visibility returns.
     if (!view.visible_) {
         return;
@@ -871,9 +1126,7 @@ void Compositor::Visit(
     if (region.width_ == 0 || region.height_ == 0) {
         return;
     }
-    const auto  effects = view.PostEffects();
-    auto* const history =
-        parentTarget ? PrepareHistory(view, TemporalScope::VIEW, effects, false) : nullptr;
+    const auto effects = view.PostEffects();
     const bool directGroup =
         group && screenRoot && parentTarget && !local && view.Filters().empty() && effects.empty();
     if (transition || (group && (directGroup || !parentTarget))) {
@@ -883,27 +1136,47 @@ void Compositor::Visit(
         record->pixel_ratio_ = pixel_ratio_;
     }
     if (directGroup) {
+        static_cast<void>(PrepareHistory(view, TemporalScope::VIEW, effects, false));
         // An unfiltered full-screen root can composite straight into the frame destination.
         for (const auto& child : group->Children()) {
             Visit(*child, bounds, clip, parentTarget);
         }
         return;
     }
-    const auto*             skia   = dynamic_cast<const SkiaView*>(&view);
-    const auto*             scene  = dynamic_cast<const SceneView*>(&view);
-    const bool              paints = update_ && (scene || dynamic_cast<const CanvasView*>(&view) ||
+    const auto* skia        = dynamic_cast<const SkiaView*>(&view);
+    const auto* scene       = dynamic_cast<const SceneView*>(&view);
+    const bool  paints      = update_ && (scene || dynamic_cast<const CanvasView*>(&view) ||
                                     (skia && skia->GetPainter()));
-    const bool              screenScene = screenRoot && scene && !local && view.Filters().empty();
-    float rasterRatio = scene ? pixel_ratio_ * scene->ResolutionScale() : pixel_ratio_;
+    const bool  screenScene = screenRoot && scene && !local && view.Filters().empty();
+    float       rasterRatio = scene ? pixel_ratio_ * scene->ResolutionScale() : pixel_ratio_;
     std::optional<unsigned>        source;
     std::optional<DepthProjection> projection;
     std::span<const OutlineMask>   outlineMasks;
-    const OcclusionGuide*               occlusionGuide = nullptr;
-    bool                           hasBackdrop = false;
+    OutlineComposition             outline;
+    const OcclusionGuide*          occlusionGuide = nullptr;
+    bool                           hasBackdrop    = false;
+    // Parent and transition targets already reserved by callers must survive this visit.
+    const auto inheritedScratch = frame_.occupied_scratch_.size();
+    const bool contoursEnabled =
+        scene && !scene->VisualizesDepth() && scene->GetScene().object_outlines_enabled_;
+    if (contoursEnabled) {
+        outline.antialiasing_mode_ = scene->GetScene().object_outline_antialiasing_;
+    }
+    const auto borrowContour = [&](const ViewImage& image) {
+        if (contoursEnabled && image.object_outline_) {
+            outline.layer_ = AddTarget(*image.object_outline_);
+        }
+    };
     if (group) {
         if (parentTarget) {
-            source = BeginPaint(*Find(view, true), region.Size(), false);
+            // A group rebuilds its composite even during Compose(). Its children own the retained
+            // content, so only the active chain of isolated groups needs intermediate color.
+            source = AcquireScratch(frame_, region.Size(), frame_.Hdr(), {});
+            frame_.occupied_scratch_.push_back(*source);
             frame_.passes_.emplace_back(ClearPass{*source, transparent});
+            pending_.emplace_back(
+                Find(view, true),
+                ViewImage{.pixel_ratio_ = pixel_ratio_, .layout_size_ = region.Size()});
         }
         // Render children into the group's transparent image before applying the group's effects
         // and opacity.
@@ -960,20 +1233,21 @@ void Compositor::Visit(
             const auto& camera   = scene->Camera();
             const auto [eye, aim, up] = camera.Pose();
             const auto  viewport = AsClip(bounds, raster, rasterRatio);
-            taaInput             = TaaInput{
-                            .scene_    = &scene->GetScene(),
-                            .revision_ = scene->taa_revision_,
-                            .pose_     = {eye.x_, eye.y_, eye.z_, aim.x_, aim.y_, aim.z_,
-                                          up.x_, up.y_, up.z_},
-                            .bounds_   = camera.Bounds(bounds.width_ / bounds.height_),
-                            .viewport_ =
-                                {viewport.scale_x_, viewport.scale_y_, viewport.offset_x_, viewport.offset_y_},
-                            .clear_        = {clearColor.r_, clearColor.g_, clearColor.b_, clearColor.a_},
-                            .near_         = camera.NearPlane(),
-                            .far_          = camera.FarPlane(),
-                            .layers_       = camera.layers_.mask_,
-                            .orthographic_ = camera.IsOrthographic(),
-                            .override_material_ = scene->GetScene().override_material_
+            taaInput                  = TaaInput{
+                                 .scene_    = &scene->GetScene(),
+                                 .revision_ = scene->taa_revision_,
+                                 .pose_     = {eye.x_, eye.y_, eye.z_, aim.x_, aim.y_, aim.z_, up.x_, up.y_, up.z_},
+                                 .bounds_   = camera.Bounds(bounds.width_ / bounds.height_),
+                                 .viewport_ =
+                                     {viewport.scale_x_, viewport.scale_y_, viewport.offset_x_, viewport.offset_y_},
+                                 .clear_        = {clearColor.r_, clearColor.g_, clearColor.b_, clearColor.a_},
+                                 .near_         = camera.NearPlane(),
+                                 .far_          = camera.FarPlane(),
+                                 .layers_       = camera.layers_.mask_,
+                                 .orthographic_ = camera.IsOrthographic(),
+                                 .object_outlines_enabled_ = scene->GetScene().object_outlines_enabled_,
+                                 .geometry_generation_ = Geometry::EditGeneration(),
+                                 .override_material_       = scene->GetScene().override_material_
             };
         }
         const bool masksReady =
@@ -1012,6 +1286,7 @@ void Compositor::Visit(
                 source         = AddTarget(backing.target_);
                 outlineMasks   = backing.outline_masks_;
                 occlusionGuide = backing.occlusion_guide_ ? &*backing.occlusion_guide_ : nullptr;
+                borrowContour(backing);
             }
         } else {
             const bool linearColor =
@@ -1039,7 +1314,10 @@ void Compositor::Visit(
                     staged.taa_ = resume ? *backing.taa_ : TaaHistory{.input_ = *taaInput};
                 }
                 AppendContent(
-                    view, bounds, {*source, raster}, rasterRatio, clearColor, effects, backing, staged);
+                    view, bounds, {*source, raster}, rasterRatio, clearColor, effects, backing, staged,
+                    contoursEnabled ? &outline.plan_ : nullptr);
+                outline.previous_ = backing.object_outline_ ? &*backing.object_outline_ : nullptr;
+                outline.staged_   = &staged;
                 outlineMasks = staged.outline_masks_;
                 occlusionGuide = staged.occlusion_guide_ ? &*staged.occlusion_guide_ : nullptr;
             }
@@ -1054,14 +1332,32 @@ void Compositor::Visit(
             projection  = image->projection_;
             outlineMasks = image->outline_masks_;
             occlusionGuide = image->occlusion_guide_ ? &*image->occlusion_guide_ : nullptr;
+            borrowContour(*image);
         }
     }
 
+    std::vector<PostEffect> colorStorage;
+    const auto colorEffects = outline.HasContour()
+        ? DeferAntialiasing(effects, colorStorage, outline.antialiasing_) : effects;
+    auto* const history = parentTarget
+        ? PrepareHistory(view, TemporalScope::VIEW, colorEffects, false) : nullptr;
+    bool deferred = false;
     if (parentTarget && source) {
         if (directSource) {
             // A retained scene image can feed tone mapping directly. Its ownership and publication
             // still follow the normal BeginPaint and Finish path.
-            *directSource = source;
+            const auto contour = outline.Resolve(frame_);
+            auto result = contour ? CompositeObjectOutline(frame_, *source, *contour) : *source;
+            if (contour) {
+                if (const auto antialias = outline.Antialiasing()) {
+                    PostMask mask{rasterRatio};
+                    result = AppendPostEffects(
+                        frame_, result, std::span{&*antialias, 1}, mask, saved_, std::nullopt,
+                        nullptr, preview_effects_);
+                }
+            }
+            *directSource = result;
+            frame_.occupied_scratch_.resize(inheritedScratch);
             return;
         }
         if (screenScene && hasBackdrop) {
@@ -1069,10 +1365,10 @@ void Compositor::Visit(
             std::get<ClearPass>(frame_.passes_.front()).color_ = transparent;
         }
         PostMask mask{rasterRatio};
-        const auto filtered = AppendPostEffects(
+        auto     filtered = AppendPostEffects(
             frame_,
             LinearSource(*source),
-            effects,
+            colorEffects,
             mask,
             saved_,
             std::nullopt,
@@ -1082,14 +1378,94 @@ void Compositor::Visit(
             outlineMasks,
             occlusionGuide);
         mask.Reset(frame_);
-        frame_.passes_.emplace_back(CompositePass{
-            filtered,
-            parentTarget->index_,
-            RelativeTo(region, parentTarget->region_),
-            RelativeTo(clip, parentTarget->region_),
-            1 - saturation,
-            opacity});
+        const auto destination = RelativeTo(region, parentTarget->region_);
+        const auto visible     = RelativeTo(clip, parentTarget->region_);
+        deferred               = finalOutline && outline.HasContour();
+        std::optional<unsigned> contour;
+        if (deferred) {
+            // The final scene stack will run Sobel and AA. Keep its first mask reserved.
+            *finalOutline = std::move(outline);
+        } else {
+            contour = outline.Resolve(frame_);
+            if (contour) {
+                if (const auto antialias = outline.Antialiasing()) {
+                    filtered = CompositeObjectOutline(frame_, filtered, *contour);
+                    filtered = AppendPostEffects(
+                        frame_,
+                        filtered,
+                        std::span{&*antialias, 1},
+                        mask,
+                        saved_,
+                        std::nullopt,
+                        nullptr,
+                        preview_effects_);
+                    contour.reset();
+                }
+            }
+        }
+        // A filtered View applies opacity to scene color and contours as one image. Otherwise
+        // both layers can blend directly into its parent without another temporary attachment.
+        if (contour && (saturation != 1.0f || opacity != 1.0f)) {
+            filtered = CompositeObjectOutline(frame_, filtered, *contour);
+            contour.reset();
+        }
+        frame_.passes_.emplace_back(
+            CompositePass{
+                filtered, parentTarget->index_, destination, visible, 1 - saturation, opacity});
+        if (contour) {
+            frame_.passes_.emplace_back(
+                CompositePass{*contour, parentTarget->index_, destination, visible, 0, 1});
+        }
+    } else {
+        // Update-only calls retain the layer for later composition or View PNG export.
+        static_cast<void>(outline.Resolve(frame_));
     }
+    // The parent composite is the final reader. A later sibling can borrow the same attachment.
+    if (!deferred) {
+        frame_.occupied_scratch_.resize(inheritedScratch);
+    }
+}
+
+/**
+ * @brief Create a non-depth-writing draw bound to this View's visible environment.
+ * @param scene Scene whose clear color is the fallback for an unavailable sky.
+ * @return Sky packet ready for the camera projection, or empty when only a clear is needed.
+ */
+std::optional<Draw> Compositor::PrepareEnvironmentBackground(const Scene& scene) {
+    const auto& environment = scene.background_environment_;
+    if (!environment) {
+        return std::nullopt;
+    }
+    const auto capture = environment->capture_
+                             ? cube_captures_.Sample(frame_, *environment->capture_, false)
+                             : std::nullopt;
+    if (!capture && !environment->Atlas()) {
+        // A renderer-local cube can be assigned before it has successfully painted.
+        return std::nullopt;
+    }
+
+    // Blurred backgrounds can use the same prefiltered radiance atlas as PBR lighting. The
+    // higher-resolution sharp sky has one band and must never be sampled at nonzero roughness.
+    const float       blur = std::isfinite(scene.background_blurriness_)
+                                 ? std::clamp(scene.background_blurriness_, 0.0f, 1.0f)
+                                 : 0.0f;
+    static const auto cube = Geometry::Box();
+    MeshBasicMaterial material;
+    material.color_.r_   = std::max(0.0f, scene.background_intensity_);
+    material.side_       = MaterialSide::BACK;
+    material.depth_test_ = false;
+    material.fog_        = false;
+    material.unlit_.environment_.env_map_ =
+        environment->Background(maximum_texture_extent_, blur > 0.0f);
+    material.unlit_.environment_.env_map_rotation_.y_ = scene.background_rotation_;
+    return Draw{
+        .geometry_               = cube,
+        .material_               = std::move(material),
+        .transform_              = Matrix{1},
+        .model_                  = Matrix{1},
+        .environment_background_ = true,
+        .background_blurriness_  = blur,
+        .cube_target_            = capture};
 }
 
 /**
@@ -1102,6 +1478,7 @@ void Compositor::Visit(
  * @param effects Effective stack requesting additional scene inputs for this View.
  * @param previous Previous completed image for this View.
  * @param next Image staged for this paint and eventual publication.
+ * @param objectOutlines Optional contour plan to execute after the View's postprocessing.
  */
 void Compositor::AppendContent(
     const View&                 view,
@@ -1111,7 +1488,8 @@ void Compositor::AppendContent(
     Color                       clearColor,
     std::span<const PostEffect> effects,
     const ViewImage&            previous,
-    ViewImage&                  next) {
+    ViewImage&                  next,
+    std::optional<ObjectOutlines>* objectOutlines) {
     const PixelRect clip{0, 0, target.region_.width_, target.region_.height_};
     if (const auto* scene = dynamic_cast<const SceneView*>(&view)) {
         const auto                  first         = frame_.draws_.size();
@@ -1120,10 +1498,12 @@ void Compositor::AppendContent(
         std::unique_ptr<ShadowPlan> shadows;
         next.lod_history_.Begin(scene->GetScene(), scene->Camera());
         const bool inspectDepth = scene->VisualizesDepth();
+        const auto background =
+            inspectDepth ? std::nullopt : PrepareEnvironmentBackground(scene->GetScene());
         const auto pixelated = inspectDepth ? std::nullopt : scene->RenderPixelated();
         // A minimum-one-pixel point expands further in clip space in the reduced raster.
-        const auto cullingRaster = pixelated ? PixelatedRasterSize(clip.Size(), *pixelated)
-                                             : clip.Size();
+        const auto cullingRaster =
+            pixelated ? PixelatedRasterSize(clip.Size(), *pixelated) : clip.Size();
         const auto& indirectOptions = scene->ScreenSpaceIndirectLight();
         // World-space emitter integration also tests off-camera triangles as occluders.
         const bool preserveOffscreen = indirectOptions && indirectOptions->strength_ > 0 &&
@@ -1143,15 +1523,18 @@ void Compositor::AppendContent(
             lighting,
             shadows,
             previous.lod_history_,
-            next.lod_history_);
-        const auto count        = range.count_;
+            next.lod_history_,
+            false,
+            background ? &*background : nullptr);
+        const auto count             = range.count_;
         const auto transmissionStart = range.transmission_start_;
         // Resolve on the submission owner. Other renderers may have different captures
         // for the same material, and a recording cube must not sample its writable image.
         if (!cube_captures_.Empty()) {
             for (auto& draw : std::span{frame_.draws_}.subspan(first, count)) {
                 const auto* environment = draw.Material().EnvironmentParameters();
-                if (environment && environment->env_map_ && environment->env_map_->capture_) {
+                if (!draw.environment_background_ && environment && environment->env_map_ &&
+                    environment->env_map_->capture_) {
                     draw.cube_target_ =
                         cube_captures_.Sample(frame_, *environment->env_map_->capture_, false);
                 }
@@ -1239,7 +1622,10 @@ void Compositor::AppendContent(
                     auto emitters = std::make_shared<const EmissiveLighting>(opaque);
                     if (!emitters->Packed().empty()) {
                         for (std::size_t index = first; index < opaqueEnd; ++index) {
-                            frame_.draws_[index].world_emitter_ = emitters->Contains(index - first);
+                            auto& draw = frame_.draws_[index];
+                            draw.world_emitter_ = emitters->Contains(index - first);
+                            // Individual projections can enter the emitter integral independently.
+                            draw.rigid_instance_run_ = 0;
                         }
                         screenLighting->emitters_ = std::move(emitters);
                     }
@@ -1254,24 +1640,29 @@ void Compositor::AppendContent(
         const bool supersampled = !inspectDepth && !pixelated && (taa || ssaa.samples_ > 1);
         // The portable depth consumers sample a single-sample depth texture. Preserve their
         // geometry and transparency ordering by using that path for the entire View.
-        attachment.samples_   = attachment.sample_depth_ || supersampled || pixelated
-                                    ? 1
-                                    : scene->MsaaSamples();
+        attachment.samples_ =
+            attachment.sample_depth_ || supersampled || pixelated ? 1 : scene->MsaaSamples();
         next.target_.samples_ = attachment.samples_;
-        const auto&    environment = scene->GetScene().environment_;
-        const auto environmentTarget = environment && environment->capture_
-            ? cube_captures_.Sample(frame_, *environment->capture_, false) : std::nullopt;
+        // Store the raster policy alongside the retained color so a compose-only submission
+        // keeps the same backend attachment and does not discard its published pixels.
+        attachment.webgl_msaa_   = scene->GetScene().webgl_msaa_;
+        next.target_.webgl_msaa_ = attachment.webgl_msaa_;
+        const auto& environment  = scene->GetScene().environment_;
+        const auto  environmentTarget =
+            environment && environment->capture_
+                 ? cube_captures_.Sample(frame_, *environment->capture_, false)
+                 : std::nullopt;
+        const auto atlas = environment ? environment->Atlas() : nullptr;
         // A live environment can be bound before the first successful camera update.
         lighting.SetEnvironmentAtlas(
-            environmentTarget || (environment && environment->Atlas()),
-            environmentTarget.has_value());
+            environmentTarget || atlas, environmentTarget || (atlas && atlas->IsRgba16f()));
         DrawPass draw{
             target.index_,
             clip,
             first,
             count,
             lightingIndex,
-            environment ? environment->Atlas() : nullptr,
+            atlas,
             transmissionStart,
             screenLighting,
             shadowPlan,
@@ -1347,33 +1738,35 @@ void Compositor::AppendContent(
                     prior != previous.outline_masks_.end() ? &*prior : nullptr));
             }
         }
-        if (pixelated) {
-            AppendRenderPixelated(frame_, draw, *pixelated, centerDepth);
-            return;
-        }
-        if (next.taa_) {
-            AppendTemporalAa(frame_, draw, *taa, centerDepth, *next.taa_);
-            return;
-        }
-        if (supersampled && ssaa.samples_ > 1) {
-            AppendSupersampling(frame_, draw, ssaa, centerDepth);
-            return;
-        }
         if (inspectDepth) {
             // Depth visualization can skip secondary color captures.
             frame_.passes_.emplace_back(draw);
-            frame_.passes_.emplace_back(DepthPreviewPass{
-                target.index_,
-                scene->Camera().NearPlane(),
-                scene->Camera().DepthEffectFarPlane(),
-                scene->Camera().IsOrthographic()});
+            frame_.passes_.emplace_back(
+                DepthPreviewPass{
+                    target.index_,
+                    scene->Camera().NearPlane(),
+                    scene->Camera().DepthEffectFarPlane(),
+                    scene->Camera().IsOrthographic()});
+            return;
+        }
+        // Draw a centered silhouette first. Blend into resolved beauty so the effect stays out
+        // of transmission captures, supersampling history and native depth visualizations.
+        if (objectOutlines) {
+            objectOutlines->emplace(frame_, draw);
+        }
+        if (pixelated) {
+            AppendRenderPixelated(frame_, draw, *pixelated, centerDepth);
+        } else if (next.taa_) {
+            AppendTemporalAa(frame_, draw, *taa, centerDepth, *next.taa_);
+        } else if (supersampled && ssaa.samples_ > 1) {
+            AppendSupersampling(frame_, draw, ssaa, centerDepth);
         } else {
             if (preview_effects_) {
-                next.indirect_ = previous.indirect_;
+                next.indirect_   = previous.indirect_;
                 next.reflection_ = previous.reflection_;
-            } else if (!supersampled && draw.screen_lighting_ &&
-                       draw.screen_lighting_->indirect_ &&
-                       draw.screen_lighting_->indirect_->history_weight_ > 0) {
+            } else if (
+                !supersampled && draw.screen_lighting_ && draw.screen_lighting_->indirect_ &&
+                draw.screen_lighting_->indirect_->history_weight_ > 0) {
                 // The opaque raster and its optional glass backdrop sample the same immutable
                 // history. Publish the staging atlas once when the View update succeeds.
                 next.indirect_ = AppendIndirectHistory(frame_, draw, *scene, previous.indirect_);
@@ -1382,8 +1775,8 @@ void Compositor::AppendContent(
                 draw.screen_lighting_->reflections_) {
                 const auto& reflection = *draw.screen_lighting_->reflections_;
                 if (reflection.downsample_ > 1 || reflection.history_weight_ > 0) {
-                    next.reflection_ = AppendReflectionHistory(
-                        frame_, draw, *scene, previous.reflection_);
+                    next.reflection_ =
+                        AppendReflectionHistory(frame_, draw, *scene, previous.reflection_);
                 }
             }
             AppendSceneRaster(frame_, draw);

@@ -143,13 +143,15 @@ public:
      * @param frustum Camera allowed to cull this group, or null for conservative full submission.
      * @param visit Receives the slot, placement, explicit weights or empty span, and a fine-test
      * flag.
+     * @param keepOffscreen Whether rejected placements still need to enter the shadow queue.
      */
     static void Visit(
         const InstancedMesh&  mesh,
         const GeometryBounds* inherited,
         const Matrix&         world,
         const CameraFrustum*  frustum,
-        const auto&           visit) {
+        const auto&           visit,
+        bool                  keepOffscreen = false) {
         const auto placements = mesh.Instances();
         auto       override   = mesh.morph_overrides_.begin();
         const auto end        = mesh.morph_overrides_.end();
@@ -164,7 +166,8 @@ public:
                 }
                 return;
             }
-            const bool testInherited = frustum && cover != CameraFrustum::Coverage::INSIDE;
+            const bool testInherited =
+                frustum && (keepOffscreen || cover != CameraFrustum::Coverage::INSIDE);
             for (auto index = first; index < last; ++index) {
                 if (override != end && override->first == index) {
                     const auto weights = override++->second.ResolvedValues();
@@ -174,7 +177,9 @@ public:
                 }
             }
         };
-        VisitRanges(mesh, inherited, world, frustum, emit);
+        // A separate shadow queue requires every slot. Leave the camera test to the consumer
+        // so it can keep rejected slots without resolving the shared placement hierarchy.
+        VisitRanges(mesh, inherited, world, keepOffscreen ? nullptr : frustum, emit);
     }
 
 private:

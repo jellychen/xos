@@ -148,15 +148,34 @@ float4 NxrFilterCapture(NXR_SOURCE, int2 pixel, float4 inputInfo,
     int levels = int(outputInfo.w);
     int level = 0;
     int size = base;
-    // Visit only as many bands as this pass writes. Any unused right margin is transparent.
-    for (; level < levels; ++level) {
+    int endLevel = levels;
+    if (bake) {
+        // Write the finished radiance into the same folded layout as CPU-baked environments.
+        // Keep the source pyramid stacked so each integration lookup can use its row directly.
+        int lower = 2 * (base + 2);
+        if (pixel.y < lower) {
+            endLevel = 1;
+        } else {
+            pixel.y -= lower;
+            int split = 3 * (base / 2 + 2);
+            if (pixel.x < split) {
+                level = 1;
+                endLevel = 2;
+            } else {
+                pixel.x -= split;
+                level = 2;
+            }
+        }
+    }
+    // Stop at the end of the selected column and leave its unused area transparent.
+    for (; level < endLevel; ++level) {
         size = max(base >> level, bake ? 8 : 16);
         int height = 2 * (size + 2);
         if (pixel.y < height) break;
         pixel.y -= height;
     }
     int stride = size + 2;
-    if (level >= levels || pixel.x >= 3 * stride) return float4(0);
+    if (level >= endLevel || pixel.x >= 3 * stride) return float4(0);
     int face = 3 * (pixel.y / stride) + pixel.x / stride;
     float2 grid = (float2(pixel % stride) - 0.5) / float(size);
     float3 ray = NxrCaptureDirection(face, grid);

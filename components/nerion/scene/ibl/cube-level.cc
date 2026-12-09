@@ -7,7 +7,6 @@
 
 #include <glm/common.hpp>
 
-#include <algorithm>
 #include <cmath>
 
 namespace XOS::Nerion::Detail {
@@ -97,32 +96,10 @@ glm::vec3 CubeDirection(int face, const glm::vec2& uv) noexcept {
  * @brief Add one texel of real neighboring radiance along every face edge.
  */
 void CubeLevel::FillGutters() {
-    // Reproject the border texel center so the touching edge uses its neighbor's orientation.
-    const auto copyNeighbor = [&](int face, int x, int y) {
-        const auto       uv       = (glm::vec2{x, y} + 0.5f) / static_cast<float>(size_);
-        const auto       neighbor = ProjectCube(CubeDirection(face, uv));
-        const glm::ivec2 pixel{neighbor.uv_ * static_cast<float>(size_)};
-        At(face, x, y) = At(
-            neighbor.face_, std::clamp(pixel.x, 0, size_ - 1), std::clamp(pixel.y, 0, size_ - 1));
-    };
-
-    // Fill the four edges first. At each corner all three touching faces share one footprint.
-    for (int face = 0; face < 6; ++face) {
-        for (int i = 0; i < size_; ++i) {
-            copyNeighbor(face, i, -1);
-            copyNeighbor(face, i, size_);
-            copyNeighbor(face, -1, i);
-            copyNeighbor(face, size_, i);
-        }
-        for (int y : {-1, size_}) {
-            for (int x : {-1, size_}) {
-                const int innerX = std::clamp(x, 0, size_ - 1);
-                const int innerY = std::clamp(y, 0, size_ - 1);
-                At(face, x, y) =
-                    (At(face, x, innerY) + At(face, innerX, y) + At(face, innerX, innerY)) / 3.0f;
-            }
-        }
-    }
+    FillCubeGutters(
+        size_,
+        [this](int face, int x, int y) { return At(face, x, y); },
+        [this](int face, int x, int y, const glm::vec3& color) { At(face, x, y) = color; });
 }
 
 /**

@@ -1,8 +1,12 @@
 local ffmpeg_root = get_config("audio_ffmpeg_root") or ""
 local explicit_audio_sdk = is_plat("harmony", "appletvos", "applexros", "watchos")
 if ffmpeg_root == "" and not explicit_audio_sdk then
+    local capture_enabled = XOS_BUILD_CAPTURE
+    if capture_enabled == nil then
+        capture_enabled = get_config("capture") == true
+    end
     add_requires("ffmpeg >=6.1", {system = false, configs = {
-        shared = true, gpl = false, ffmpeg = false, zlib = has_config("capture")}})
+        shared = true, gpl = false, ffmpeg = false, zlib = capture_enabled}})
 end
 if is_plat("android") then
     add_requires("oboe 1.10.0", {system = false, configs = {runtimes = "c++_shared"}})

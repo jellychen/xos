@@ -19,6 +19,9 @@ struct ShadowData {
     float4 strengths[NXR_SHADOW_FACES / 4];
     float4 penumbra[NXR_SHADOW_FACES / 4];
     float4x4 transforms[NXR_SHADOW_FACES];
+    float4 cascades[NXR_SHADOW_FACES];
+    float4 viewDepth;
+    float4 sampleBounds[NXR_SHADOW_FACES];
 };
 )shader";
 
@@ -65,11 +68,13 @@ int NxrShadowFace(float3 ray) {
 
 // Use a pixel-centered tile clamp so a lookup cannot sample a neighboring light.
 float2 NxrShadowUV(NXR_SHADOW_PARAMETERS int face, float3 clip, float2 offset, bool sharp) {
-    float2 local = float2(clip.x * 0.5 + 0.5, NXR_SHADOW_UV_Y(clip.y)) * shadowData.atlas.w;
+    float inset = shadowData.cascades[face].w;
+    float width = shadowData.atlas.w - 2.0 * inset;
+    float2 local = float2(clip.x * 0.5 + 0.5, NXR_SHADOW_UV_Y(clip.y)) * width + inset;
     if (sharp) {
         // Snap in bottom-up coordinates with the same interpolation tolerance as GLES.
         float tolerance = shadowData.atlas.w * 4e-7;
-        float bottomUp = (clip.y * 0.5 + 0.5) * shadowData.atlas.w;
+        float bottomUp = (clip.y * 0.5 + 0.5) * width + inset;
         local = float2(floor(local.x + tolerance) + 0.5,
                        shadowData.atlas.w - (floor(bottomUp + tolerance) + 0.5));
     }
@@ -88,17 +93,9 @@ float NxrShadowTap(NXR_SHADOW_PARAMETERS int face, float3 clip, float2 offset, b
 }
 
 // Rotate a five-tap disk per pixel. Bilinear depth comparisons supply subtexel filtering.
-float NxrShadowVisibility(NXR_SHADOW_PARAMETERS int index, float3 position, float3 normal,
-                          float3 lightPosition, float2 pixel) {
-    float4 options = shadowData.lights[index];
-    if (options.x == 0.0) {
-        return 1.0;
-    }
-    position += normal * options.z;
-    int first = abs(int(options.x)) - 1;
-    bool point = options.x < 0.0;
+float NxrShadowMapVisibility(NXR_SHADOW_PARAMETERS int first, int face, float3 position,
+                             float3 lightPosition, float2 pixel, float4 options, bool point) {
     float3 ray = position - lightPosition;
-    int face = first + (point ? NxrShadowFace(ray) : 0);
     float4 projection = shadowData.transforms[face] * float4(position, 1.0);
     if (projection.w <= 0.0) {
         return 1.0;
@@ -108,6 +105,24 @@ float NxrShadowVisibility(NXR_SHADOW_PARAMETERS int index, float3 position, floa
         return 1.0;
     }
     clip.z += options.y;
+    // Outside the expanded caster extent every tap reads depth 1. A positive bias can
+    // place the receiver past that clear depth, so keep the original comparison there.
+    if (clip.z <= 1.0 && (uint(shadowData.raster.y) & (1u << uint(face))) != 0u) {
+        float4 bounds = shadowData.sampleBounds[face];
+        float2 outside = max(bounds.xy - clip.xy, clip.xy - bounds.zw);
+        if (max(outside.x, outside.y) > 0.0) {
+            if (shadowData.raster.z == 0.0) {
+                return 1.0;
+            }
+            // With a rounded atlas reciprocal, keep hardware comparisons near shared edges.
+            float inset = shadowData.cascades[face].w;
+            float tileEdge = (1.0 - max(abs(clip.x), abs(clip.y))) *
+                             (0.5 * shadowData.atlas.w - inset) + inset;
+            if (tileEdge > options.w + 2.0) {
+                return 1.0;
+            }
+        }
+    }
     float strength = shadowData.strengths[first / 4][first % 4];
     if (options.w == 0.0) {
         return mix(1.0, NxrShadowTap(NXR_SHADOW_ARGUMENTS face, clip, float2(0.0), true), strength);
@@ -173,6 +188,35 @@ float NxrShadowVisibility(NXR_SHADOW_PARAMETERS int index, float3 position, floa
     }
     return mix(1.0, visibility * 0.2, strength);
 }
+
+// Blend overlapping sun cascades back to front, including the fade to unshadowed far geometry.
+float NxrShadowVisibility(NXR_SHADOW_PARAMETERS int index, float3 position, float3 normal,
+                          float3 lightPosition, float2 pixel) {
+    float4 options = shadowData.lights[index];
+    if (options.x == 0.0) {
+        return 1.0;
+    }
+    int first = abs(int(options.x)) - 1;
+    float3 biased = position + normal * options.z;
+    if (shadowData.cascades[first].w > 0.0) {
+        float depth = dot(shadowData.viewDepth, float4(position, 1.0));
+        float visibility = 1.0;
+        for (int layer = 1; layer >= 0; --layer) {
+            int face = first + layer;
+            float3 interval = shadowData.cascades[face].xyz;
+            if (depth >= interval.x && depth < interval.y) {
+                float shadow = NxrShadowMapVisibility(NXR_SHADOW_ARGUMENTS first, face, biased,
+                                                      lightPosition, pixel, options, false);
+                visibility = mix(shadow, visibility, smoothstep(interval.z, interval.y, depth));
+            }
+        }
+        return visibility;
+    }
+    bool point = options.x < 0.0;
+    int face = first + (point ? NxrShadowFace(biased - lightPosition) : 0);
+    return NxrShadowMapVisibility(NXR_SHADOW_ARGUMENTS first, face, biased,
+                                  lightPosition, pixel, options, point);
+}
 )shader";
 
 /**
@@ -211,8 +255,10 @@ void main() {
 #ifdef NXR_VERTEX_COLORS
     alpha *= interpolatedColor.a;
 #endif
-    // PBR uses binding four for ambient occlusion. Lambert and Phong use it for opacity.
-    if (material[2].w >= 0.0 && (int(material[5].w) & 8) != 0) {
+    // PBR samples the independent coverage map from the same atlas used in the color pass.
+    if (material[52].z > 0.0) {
+        alpha *= NXR_SAMPLE_DATA(6, NXR_ALPHA_UV).g;
+    } else if (material[2].w >= 0.0 && (int(material[5].w) & 8) != 0) {
         alpha *= texture(alphaMap, NxrTextureUv(uv01, uv23, material[19], material[20])).g;
     }
     if (alpha * material[0].a < drawParameters.tint.a) {

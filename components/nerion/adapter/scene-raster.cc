@@ -36,22 +36,30 @@ void AppendSceneRaster(Frame& frame, const DrawPass& pass) {
     }
 
     // Match the beauty pass's viewport and color encoding, and retain depth for screen lighting.
-    const PixelSize extent = frame.targets_[pass.target_].size_;
-    const bool hdr         = frame.targets_[pass.target_].hdr_;
-    const bool guides      = pass.screen_lighting_.has_value();
-    const unsigned samples = guides ? 1u : std::max(4u, frame.targets_[pass.target_].samples_);
+    const auto&    beautyTarget = frame.targets_[pass.target_];
+    const auto     extent       = beautyTarget.size_;
+    const bool     hdr          = beautyTarget.hdr_;
+    const bool     guides       = pass.screen_lighting_.has_value();
+    const unsigned samples      = guides ? 1u : std::max(4u, beautyTarget.samples_);
+    const bool     webGlSamples = samples == 4 && beautyTarget.webgl_msaa_;
+    // A scratch attachment can also be reused by another View with a matching depth layout.
     const auto reusable = std::ranges::find_if(frame.transmission_scratch_, [&](unsigned slot) {
         const auto& target = frame.targets_[slot];
         return target.size_ == extent && target.hdr_ == hdr && target.samples_ == samples &&
-               target.sample_depth_ == guides;
+               target.sample_depth_ == guides && target.webgl_msaa_ == webGlSamples;
     });
-    unsigned target;
+    unsigned   target;
     if (reusable != frame.transmission_scratch_.end()) {
         target = *reusable;
     } else {
         target = static_cast<unsigned>(frame.targets_.size());
-        frame.targets_.push_back({
-            .size_ = extent, .image_ = {}, .hdr_ = hdr, .sample_depth_ = guides, .samples_ = samples});
+        frame.targets_.push_back(
+            {.size_         = extent,
+             .image_        = {},
+             .hdr_          = hdr,
+             .sample_depth_ = guides,
+             .samples_      = samples,
+             .webgl_msaa_   = webGlSamples});
         frame.transmission_scratch_.push_back(target);
     }
 

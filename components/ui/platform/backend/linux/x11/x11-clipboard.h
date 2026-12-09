@@ -6,7 +6,7 @@
 #ifndef NXR_UI_PLATFORM_BACKEND_LINUX_X11_X11_CLIPBOARD_H
 #define NXR_UI_PLATFORM_BACKEND_LINUX_X11_X11_CLIPBOARD_H
 
-#include "../../../clipboard.h"
+#include "platform/clipboard.h"
 
 #include <X11/Xlib.h>
 #include <xcb/xcb.h>

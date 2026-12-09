@@ -31,8 +31,8 @@ layout(location=9) out vec3 hashPosition;
 void main() {
     hashPosition = position;
 #ifdef NXR_MESH_INSTANCES
-    const uint start = drawParameters.offsets.x + uint(gl_InstanceIndex) * 13u;
-    const mat4 transform = NxrInstanceClip(start, uintBitsToFloat(drawParameters.offsets.yz));
+    const uint start = NxrInstanceStart(drawParameters.offsets, uint(gl_InstanceIndex));
+    const mat4 transform = NxrInstanceClip(start, drawParameters.offsets);
     vec3 displaced = position;
     vec3 normal = vec3(0.0), tangent = vec3(0.0);
 #ifdef NXR_VERTEX_COLORS
@@ -40,9 +40,10 @@ void main() {
 #else
     vec4 color = vec4(1.0);
 #endif
-    NxrInstanceMorph(start, uint(gl_VertexIndex), displaced, normal, tangent, color);
+    NxrInstanceMorph(start, uint(gl_VertexIndex), (drawParameters.offsets.w & 1u) != 0u,
+                     displaced, normal, tangent, color);
     gl_Position = transform * vec4(displaced, 1.0);
-    interpolatedColor = color * instanceWords[start + 12u];
+    interpolatedColor = color * NxrInstanceTint(start, drawParameters.offsets.w);
 #else
     gl_Position = drawParameters.transform * vec4(position, 1.0);
 #ifdef NXR_VERTEX_COLORS

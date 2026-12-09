@@ -5,7 +5,9 @@
 
 #include "wayland-connection.h"
 
-#include "../event-poll.h"
+#include "fractional-scale.h"
+
+#include "platform/backend/linux/event-poll.h"
 
 #include "wayland-clipboard.h"
 
@@ -14,8 +16,8 @@
 #include "shm-buffer.h"
 #include "xdg-activation.h"
 #include "xdg-shell.h"
-#include "../backends.h"
-#include "../../../pointer-event.h"
+#include "platform/backend/linux/backends.h"
+#include "platform/pointer-event.h"
 #include "common/thread/event-looper.h"
 
 #include "include/core/SkBitmap.h"
@@ -619,6 +621,8 @@ WaylandConnection::~WaylandConnection() {
     }
     XdgShell::Destroy(decoration_manager_);
     XdgShell::Destroy(activation_manager_);
+    WaylandScaling::Destroy(fractional_scale_manager_);
+    WaylandScaling::Destroy(viewporter_);
     XdgShell::Destroy(shell_);
     if (shm_) {
         wl_shm_destroy(shm_);
@@ -954,6 +958,14 @@ void WaylandConnection::OnGlobal(
     } else if (name == XdgShell::kDecorationManagerInterface.name && !self.decoration_manager_) {
         self.decoration_manager_ = static_cast<wl_proxy*>(
             wl_registry_bind(registry, id, &XdgShell::kDecorationManagerInterface, 1));
+    } else if (name == WaylandScaling::kScaleManager.name && !self.fractional_scale_manager_) {
+        self.fractional_scale_manager_ = static_cast<wl_proxy*>(
+            wl_registry_bind(registry, id, &WaylandScaling::kScaleManager, 1));
+        self.fractional_scale_manager_id_ = id;
+    } else if (name == WaylandScaling::kViewporter.name && !self.viewporter_) {
+        self.viewporter_ = static_cast<wl_proxy*>(
+            wl_registry_bind(registry, id, &WaylandScaling::kViewporter, 1));
+        self.viewporter_id_ = id;
     } else if (name == XdgActivation::kInterface.name && !self.activation_manager_) {
         self.activation_manager_ =
             static_cast<wl_proxy*>(wl_registry_bind(registry, id, &XdgActivation::kInterface, 1));
@@ -1047,6 +1059,15 @@ void WaylandConnection::OnRemove(void* data, wl_registry* registry, std::uint32_
     if (self.activation_manager_id_ == id) {
         XdgShell::Destroy(std::exchange(self.activation_manager_, nullptr));
         self.activation_manager_id_ = 0;
+    }
+    // Removing the managers leaves previously created per-surface objects active.
+    if (self.fractional_scale_manager_id_ == id) {
+        WaylandScaling::Destroy(std::exchange(self.fractional_scale_manager_, nullptr));
+        self.fractional_scale_manager_id_ = 0;
+    }
+    if (self.viewporter_id_ == id) {
+        WaylandScaling::Destroy(std::exchange(self.viewporter_, nullptr));
+        self.viewporter_id_ = 0;
     }
     if (self.pointer_ && self.pointer_->seat_id_ == id) {
         self.pointer_->Deliver(PointerEvent::Type::CANCEL);

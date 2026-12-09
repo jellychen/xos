@@ -56,7 +56,7 @@ layout(location=9) in vec4 vertexColor;
 uniform mat4 transform;
 uniform mat4 model;
 uniform mat4 normalMatrix;
-uniform vec4 material[61];
+uniform vec4 material[64];
 uniform highp sampler2D displacementMap;
 out vec2 texcoord;
 out vec4 uv01;
@@ -132,18 +132,22 @@ void main() {
 
 /**
  * @brief Assemble a GLES fragment shader with C++-matched uniform layout and samplers.
- * @param pbrOnly Whether to omit support for the other material models.
+ * @param pbrOnly Whether every draw using the program has a physical material.
+ * @param classicOnly Whether every draw using the program has a nonphysical material.
  * @param clearcoat Whether to compile the extra clearcoat lobe and its maps.
  * @param substrateEffects Whether optional lobes below clearcoat may contribute.
  * @param transmission Whether the material samples the opaque backdrop.
+ * @param shadowSampling Whether the program can sample the View's shadow atlas.
  * @param ambientGuides Whether to write the opaque normal and ambient radiance targets.
  * @return GLSL ES source with the selected sampler interface.
  */
 inline std::string GlesLitFragment(
     bool pbrOnly,
+    bool classicOnly,
     bool clearcoat,
     bool substrateEffects,
     bool transmission,
+    bool shadowSampling,
     bool ambientGuides) {
     // GLSL spellings of the shader operations shared with Metal.
     std::string source = "#version 300 es\n#extension GL_EXT_texture_query_lod : enable\n";
@@ -154,9 +158,13 @@ inline std::string GlesLitFragment(
         source += "#define NXR_AMBIENT_GUIDES\n";
     }
     source += pbrOnly ? "#define NXR_PBR_ONLY true\n" : "#define NXR_PBR_ONLY false\n";
+    source += classicOnly ? "#define NXR_CLASSIC_ONLY true\n" : "#define NXR_CLASSIC_ONLY false\n";
     source += substrateEffects ? "#define NXR_SUBSTRATE_EFFECTS true\n"
                                : "#define NXR_SUBSTRATE_EFFECTS false\n";
     source += transmission ? "#define NXR_MAY_TRANSMIT true\n" : "#define NXR_MAY_TRANSMIT false\n";
+    // The uniform keeps shadow-only materials and fallback programs on the same binding contract.
+    source += shadowSampling ? "#define NXR_RECEIVE_SHADOWS (material[5].y > 0.0)\n"
+                             : "#define NXR_RECEIVE_SHADOWS false\n";
     source += R"glsl(precision highp float;
 precision highp int;
 precision highp sampler2D;
@@ -185,9 +193,10 @@ precision highp sampler2DShadow;
 #ifdef GL_EXT_texture_query_lod
 #define NXR_DATA_LOD(uv,extent) textureQueryLOD(dfgMap, (uv) * vec2(extent) / vec2(textureSize(dfgMap, 0))).y
 #endif
-#define NXR_SAMPLE_DATA(slot,uv) NxrDataSample(NXR_DATA_ARGUMENTS uv, material[53+(slot)], int(material[59].x), int(material[59+((slot)+1)/4][((slot)+1)%4]))
-#define NXR_DFG(uv) NxrDfgLookup(uv, NXR_SUBSTRATE_EFFECTS && material[59].x >= 0.0)
+#define NXR_SAMPLE_DATA(slot,uv) NxrDataSample(NXR_DATA_ARGUMENTS uv, material[53+(slot)], int(material[60].x), int(material[60+((slot)+1)/4][((slot)+1)%4]))
+#define NXR_DFG(uv) NxrDfgLookup(uv, NXR_SUBSTRATE_EFFECTS && material[60].x >= 0.0)
 #define NXR_MAP_UV(slot) NxrTextureUv(uv01, uv23, material[11+2*(slot)], material[12+2*(slot)])
+#define NXR_ALPHA_UV NxrTextureUv(uv01, uv23, material[62], material[63])
 #define NXR_TRANSFORM_NORMAL(value) (mat3(normalMatrix) * (value))
 #define NXR_DISCARD() discard
 #ifdef NXR_AMBIENT_GUIDES
@@ -200,7 +209,6 @@ precision highp sampler2DShadow;
 #define NXR_BACKDROP_SAMPLE(uv,lod) textureLod(backdropMap,uv,lod)
 #define NXR_BACKDROP_PARAMETERS
 #define NXR_BACKDROP_ARGUMENTS
-#define NXR_RECEIVE_SHADOWS (material[5].y > 0.0)
 #define NXR_SHADOW_DISK(a,b,c,d,e) float2[5](a,b,c,d,e)
 #define NXR_SHADOW_PARAMETERS
 #define NXR_SHADOW_ARGUMENTS
@@ -218,6 +226,8 @@ precision highp sampler2DShadow;
     source += "#define NXR_SHADOW_FACES " + std::to_string(ShadowUniforms::capacity_) + '\n';
     source.append("#define NXR_FOG_BOTTOM_UP\n")
         .append("#define NXR_MULTISAMPLE_SRGB\n")
+        .append(neutralShading)
+        .append(acesShading)
         .append(fogShading)
         .append(sceneRasterShading)
         .append("layout(std140) uniform RasterMaterialBlock { NxrRasterMaterial rasterMaterial; };\n")
@@ -227,7 +237,7 @@ precision highp sampler2DShadow;
 layout(std140) uniform SceneLighting { Lighting lighting; };
 layout(std140) uniform DfgTable { uvec4 dfgTable[64]; };
 layout(std140) uniform ShadowBlock { ShadowData shadowData; };
-uniform vec4 material[61];
+uniform vec4 material[64];
 uniform mat4 normalMatrix;
 uniform sampler2D baseMap, propertyMap, surfaceMap, emissiveMap, aoMap, dfgMap, environmentMap;
 uniform sampler2D transmissionMap, thicknessMap, backdropMap;
@@ -274,6 +284,7 @@ layout(location=2) out uvec4 guideResponse;
 )glsl")
         .append(glslTextureUv)
         .append(litNormalFunctions)
+        .append(kMaterialDataSampling)
         .append(kPbrShadingFunctions)
         .append(litDfgSampling)
         .append(kPbrEnvironmentAlbedo)
@@ -340,6 +351,58 @@ void main() {
     }
 )glsl");
     return source.append(litShadingBody).append("}\n");
+}
+
+/**
+ * @brief Assemble the radiance-only fragment program for the scene background.
+ * @param ambientGuides Whether the framebuffer includes surface response attachments.
+ * @return GLSL ES source using the same material lanes and radiance sampler as forward shading.
+ */
+inline std::string GlesSkyFragment(bool ambientGuides) {
+    std::string source = "#version 300 es\n";
+    if (ambientGuides) {
+        source += "#define NXR_AMBIENT_GUIDES\n";
+    }
+    source += "#define NXR_MAX_LIGHTS " + std::to_string(SceneLighting::capacity_) + '\n';
+    return source.append(R"glsl(
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+#define float2 vec2
+#define float3 vec3
+#define float4 vec4
+#define float4x4 mat4
+#define float3x3 mat3
+#define NXR_RASTER_TYPES_ONLY
+#define NXR_MULTISAMPLE_SRGB
+)glsl")
+        .append(neutralShading)
+        .append(acesShading)
+        .append(fogShading)
+        .append(sceneRasterShading)
+        .append(litLightingType)
+        .append(glslEnvironmentRadiance)
+        .append(R"glsl(
+layout(std140) uniform SceneLighting { Lighting lighting; };
+uniform vec4 material[64];
+uniform sampler2D environmentMap;
+in vec3 worldPosition;
+layout(location=0) out vec4 outputColor;
+#ifdef NXR_AMBIENT_GUIDES
+layout(location=1) out vec4 guideNormal;
+layout(location=2) out uvec4 guideResponse;
+#endif
+
+void main() {
+    vec3 sky = NxrEnvironmentRadiance(environmentMap, worldPosition, material[9].y, material[10]);
+    outputColor = NxrFogged(vec4(sky * material[10].x, 1.0), lighting.raster.fog, 1.0);
+#ifdef NXR_AMBIENT_GUIDES
+    // A sky pixel has a color but no surface to light.
+    guideNormal = vec4(0.0, 0.0, 0.0, 1.0);
+    guideResponse = uvec4(0u);
+#endif
+}
+)glsl");
 }
 
 /**

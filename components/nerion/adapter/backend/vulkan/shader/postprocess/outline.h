@@ -25,6 +25,34 @@ void main() {
     vec4 info = controls[0];
     int stage = int(info.x);
     vec2 uv = texcoord;
+
+    if (stage == 5) {
+        float outside = 1.0 - textureLod(image0, uv, 0.0).a;
+        float edge = 0.0;
+        // Test the Sobel neighborhood at each radius so a wide outline still reaches
+        // thin silhouettes. Solid interiors need no further mask reads.
+        if (outside > 0.0) {
+            for (float ring = 1.0; ring <= ceil(info.w); ring += 1.0) {
+                vec2 step = min(ring, info.w) * info.yz;
+                vec2 dx = vec2(step.x, 0.0);
+                vec2 dy = vec2(0.0, step.y);
+                float nw = textureLod(image0, uv - dx - dy, 0.0).a;
+                float ne = textureLod(image0, uv + dx - dy, 0.0).a;
+                float sw = textureLod(image0, uv - dx + dy, 0.0).a;
+                float se = textureLod(image0, uv + dx + dy, 0.0).a;
+                vec2 gradient = vec2(
+                    ne + se - nw - sw + 2.0 * (textureLod(image0, uv + dx, 0.0).a - textureLod(image0, uv - dx, 0.0).a),
+                    sw + se - nw - ne + 2.0 * (textureLod(image0, uv + dy, 0.0).a - textureLod(image0, uv - dy, 0.0).a));
+                edge = max(edge, min(1.0, length(gradient) * 0.25));
+                if (edge >= 1.0) {
+                    break;
+                }
+            }
+        }
+        float alpha = edge * outside * controls[1].a;
+        outputColor = vec4(controls[1].rgb * alpha, alpha);
+        return;
+    }
     if (stage == 0) {
         // Both native depths use the same centered projection and increasing distance.
         ivec2 size = textureSize(image0, 0);

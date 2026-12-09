@@ -5,8 +5,8 @@
 
 #include "list-view.h"
 
-#include "../../attr/attributes.h"
-#include "../controller/scroll-bar.h"
+#include "attr/attributes.h"
+#include "view/controller/basic/scroll-bar.h"
 #include "common/functional/scope-exit.h"
 
 #include <algorithm>

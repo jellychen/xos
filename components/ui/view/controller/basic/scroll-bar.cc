@@ -1,0 +1,204 @@
+/**
+ * @file scroll-bar.cc
+ * @brief Implements proportional scrollbar geometry and captured dragging.
+ */
+
+#include "scroll-bar.h"
+
+#include "attr/attributes.h"
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkPaint.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace XOS::UI {
+
+/**
+ * @brief Apply a scrollbar-specific color or metric.
+ * @param name Declarative property.
+ * @param value Attribute token.
+ * @return True for a valid property.
+ */
+bool ScrollBar::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "thumb-color" || name == "track-color") {
+        if (const auto color = Detail::ParseColor(value)) {
+            (name == "thumb-color" ? thumb_color_ : track_color_) = *color;
+            Invalidate();
+            return true;
+        }
+        return false;
+    }
+    if (name == "content-size" || name == "viewport-size" || name == "offset") {
+        if (const auto number = Detail::ParseNumber(value); number && *number >= 0) {
+            SetMetrics(
+                name == "content-size" ? *number : content_,
+                name == "viewport-size" ? *number : viewport_,
+                name == "offset" ? *number : offset_);
+            return true;
+        }
+        return false;
+    }
+    return Element::SetAttribute(name, value);
+}
+
+/**
+ * @brief Set the ratio and current thumb position from the scroll owner.
+ * @param content Full content extent in logical pixels.
+ * @param viewport Visible logical extent.
+ * @param offset Scroll position within content.
+ */
+void ScrollBar::SetMetrics(double content, double viewport, double offset) noexcept {
+    if (!std::isfinite(content) || !std::isfinite(viewport) || !std::isfinite(offset)) {
+        return;
+    }
+    content  = std::max(0.0, content);
+    viewport = std::max(0.0, viewport);
+    offset   = std::clamp(offset, 0.0, std::max(0.0, content - viewport));
+    if (content_ != content || viewport_ != viewport || offset_ != offset) {
+        content_  = content;
+        viewport_ = viewport;
+        offset_   = offset;
+        if (content_ <= viewport_) {
+            dragging_ = false;
+        }
+        Invalidate();
+    }
+}
+
+/**
+ * @brief Replace the scrollbar's user event receiver.
+ * @param callback New receiver or empty.
+ */
+void ScrollBar::SetOnScroll(std::function<void(double)> callback) {
+    changed_ =
+        callback ? std::make_shared<std::function<void(double)>>(std::move(callback)) : nullptr;
+}
+
+/**
+ * @brief Give a standalone scrollbar a usable default size.
+ * @return Intrinsic logical size.
+ */
+SkSize ScrollBar::MeasureContent() const noexcept {
+    return SkSize::Make(12, 80);
+}
+
+namespace Detail {
+
+/**
+ * @brief Map large content to a small, draggable thumb on an element-local track.
+ * @param track Local scrollbar bounds.
+ * @param content Full content extent in logical pixels.
+ * @param viewport Visible logical extent.
+ * @param offset Current scroll position.
+ * @return Current thumb geometry, or empty when nothing overflows.
+ */
+SkRect
+GetScrollThumb(const SkRect& track, double content, double viewport, double offset) noexcept {
+    if (content <= viewport || viewport <= 0 || track.isEmpty()) {
+        return SkRect::MakeEmpty();
+    }
+    const auto height = std::clamp(
+        static_cast<float>(track.height() * viewport / content),
+        std::min(18.f, track.height()),
+        track.height());
+    const auto position = std::clamp(offset / (content - viewport), 0.0, 1.0);
+    const auto y        = static_cast<float>((track.height() - height) * position);
+    return SkRect::MakeXYWH(
+        track.left() + 1, track.top() + y, std::max(0.f, track.width() - 2), height);
+}
+
+/**
+ * @brief Resolve a normalized track position without rounding the document offset.
+ * @param track Local track bounds.
+ * @param thumb Local thumb bounds.
+ * @param y Pointer ordinate in local logical pixels.
+ * @param grab Fractional position within the thumb held by the pointer.
+ * @return Position in the scroll range, or no value if there is no travel.
+ */
+std::optional<double>
+GetScrollFraction(const SkRect& track, const SkRect& thumb, float y, float grab) noexcept {
+    const auto travel = track.height() - thumb.height();
+    if (thumb.isEmpty() || travel <= 0 || !std::isfinite(y)) {
+        return std::nullopt;
+    }
+    return std::clamp((y - track.top() - grab * thumb.height()) / double(travel), 0.0, 1.0);
+}
+
+/**
+ * @brief Draw the same rounded track and thumb for standalone and embedded scrollbars.
+ * @param canvas Borrowed local destination.
+ * @param track Local track bounds.
+ * @param thumb Local thumb bounds.
+ * @param trackColor Track background.
+ * @param thumbColor Thumb fill.
+ */
+void PaintScrollThumb(
+    SkCanvas&     canvas,
+    const SkRect& track,
+    const SkRect& thumb,
+    SkColor       trackColor,
+    SkColor       thumbColor) {
+    if (thumb.isEmpty()) {
+        return;
+    }
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setColor(trackColor);
+    canvas.drawRoundRect(track, 4, 4, paint);
+    paint.setColor(thumbColor);
+    canvas.drawRoundRect(thumb, 4, 4, paint);
+}
+
+}
+
+/**
+ * @brief Draw the thumb only when some content is outside the viewport.
+ * @param canvas Borrowed Skia canvas.
+ * @param bounds Local track bounds.
+ */
+void ScrollBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
+    const auto thumb = Detail::GetScrollThumb(bounds, content_, viewport_, offset_);
+    Detail::PaintScrollThumb(canvas, bounds, thumb, track_color_, thumb_color_);
+}
+
+/**
+ * @brief Convert the pointer drag into an offset in the original scroll range.
+ * @param event Element-local pointer event.
+ * @return True for a captured scrollbar gesture.
+ */
+bool ScrollBar::OnPointer(const PointerEvent& event) {
+    const auto bounds = SkRect::MakeWH(GetBounds().width(), GetBounds().height());
+    const auto thumb  = Detail::GetScrollThumb(bounds, content_, viewport_, offset_);
+    if (thumb.isEmpty() || event.type_ == PointerEvent::Type::SCROLL) {
+        return false;
+    }
+    if (event.type_ == PointerEvent::Type::DOWN) {
+        dragging_ = true;
+        grab_ = thumb.contains(event.x_, event.y_) ? (event.y_ - thumb.top()) / thumb.height() : 0.5f;
+    }
+    if (!dragging_) {
+        return false;
+    }
+    if (event.type_ == PointerEvent::Type::CANCEL || event.type_ == PointerEvent::Type::UP) {
+        dragging_ = false;
+        if (event.type_ == PointerEvent::Type::CANCEL) {
+            return true;
+        }
+    }
+    if (const auto fraction = Detail::GetScrollFraction(bounds, thumb, event.y_, grab_)) {
+        const auto offset = *fraction * (content_ - viewport_);
+        if (offset != offset_) {
+            SetMetrics(content_, viewport_, offset);
+            if (auto callback = changed_;
+                EmitEvent("scroll-changed", static_cast<float>(*fraction)) && callback) {
+                (*callback)(offset);
+            }
+        }
+    }
+    return true;
+}
+
+}

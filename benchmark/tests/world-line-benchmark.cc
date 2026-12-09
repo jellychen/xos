@@ -54,10 +54,11 @@ Image BenchmarkWorldLines(const IsolatedOptions& options, unsigned bands) {
                 *submitted = 0;
                 // The authored interval is submitted whole when there are no narrowed ranges.
                 for (const auto& item : plan.draws_) {
-                    if (item.visible_instance_ranges_.empty()) {
+                    const auto visible = item.VisibleInstanceRanges();
+                    if (visible.empty()) {
                         *submitted += item.range_.count_;
                     } else {
-                        for (const auto& range : item.visible_instance_ranges_) {
+                        for (const auto& range : visible) {
                             *submitted += range.count_;
                         }
                     }

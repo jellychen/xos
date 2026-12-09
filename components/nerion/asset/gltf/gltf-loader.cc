@@ -1471,12 +1471,9 @@ GltfAsset GLTFLoader::Load(const std::filesystem::path& path, TextureTransformCo
             bindMorphWeights(*mesh);
             if (source.skin && !geometry->second->SkinVertices().empty()) {
                 mesh->skin_ = skins[cgltf_skin_index(file.get(), source.skin)];
-                for (const auto& vertex : geometry->second->SkinVertices()) {
-                    if (std::ranges::any_of(vertex.joints_, [&](float joint) {
-                            return !(joint >= 0 && joint < mesh->skin_->joints_.size());
-                        })) {
-                        throw std::runtime_error("glTF joint index is outside its skin");
-                    }
+                // Geometry validated the indices once, even if several nodes reuse this accessor.
+                if (geometry->second->RequiredJointCount() > mesh->skin_->joints_.size()) {
+                    throw std::runtime_error("glTF joint index is outside its skin");
                 }
             }
             BindMaterialVariants(

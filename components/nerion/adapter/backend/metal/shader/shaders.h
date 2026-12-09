@@ -74,10 +74,10 @@ vertex Varying InstancedMeshVertex(uint index [[vertex_id]], uint instance [[ins
                          device const packed_float2* secondary [[buffer(11)]],
                          device const packed_float4* colors [[buffer(12)]],
                          constant float4* baseUv [[buffer(13)]],
-                         device const NxrRasterInstance* instances [[buffer(14)]],
-                         constant float2& clipShift [[buffer(15)]]) {
+                         device const float4* instances [[buffer(14)]],
+                         constant float4* instanceStream [[buffer(15)]]) {
     const Vertex v = vertices[index];
-    device const NxrRasterInstance& placement = instances[instance];
+    const NxrRasterInstance placement = NxrLoadInstance(instances, instanceStream, instance);
     float3 position = float3(v.position);
     float3 normal(0.0), tangent(0.0);
     float4 color = NxrVertexColor(index, colors, baseUv[1].w);
@@ -87,7 +87,7 @@ vertex Varying InstancedMeshVertex(uint index [[vertex_id]], uint instance [[ins
     }
     float4 uv01, uv23;
     NxrVertexUvs(index, float2(v.uv), secondary, baseUv[1].w, uv01, uv23);
-    return {NxrInstanceClip(placement.transform, clipShift) * float4(position, 1.0),
+    return {NxrInstanceClip(placement.transform, instanceStream[0].xy) * float4(position, 1.0),
             NxrTextureUv(uv01, uv23, baseUv[0], baseUv[1]),
             color * placement.tint, float3(v.position)};
 }
@@ -283,6 +283,8 @@ inline std::string MetalShaderSource() {
         .append(metalDeformation)
         .append(metalScreenLightingOutputs)
         .append("#define NXR_MULTISAMPLE_SRGB\n")
+        .append(neutralShading)
+        .append(acesShading)
         .append(fogShading)
         .append(sceneRasterShading)
         .append(metalShaderFunctions)

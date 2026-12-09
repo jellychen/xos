@@ -57,7 +57,7 @@ namespace {
  * @throws std::invalid_argument When the binding does not provide a valid palette.
  */
 std::shared_ptr<const DrawPose>
-JointPaletteCache::Capture(const Skin* skin, const Matrix& model, std::vector<glm::uvec4>&& morph) {
+JointPaletteCache::Capture(const Skin* skin, const Matrix& model, MorphInfluences&& morph) {
     if (!skin) {
         // Leave the last skin available across unskinned primitives in the same imported node.
         return DrawPose::Make({}, std::move(morph));

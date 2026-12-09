@@ -43,6 +43,60 @@ auto Attributes(const MorphTarget& target) {
 }
 
 /**
+ * @brief Compute target offsets in the same order as the immutable backend atlas.
+ * @param geometry Geometry contributing the target streams.
+ * @param visit Receives the target index and four native offsets.
+ * @throws std::length_error When a GPU offset would reach a reserved record tag.
+ */
+void VisitMorphOffsets(const Geometry& geometry, const auto& visit) {
+    // Empty streams consume no atlas space and have an explicit shader sentinel.
+    std::uint32_t offset    = 0;
+    const auto    addStream = [&](std::size_t size) {
+        if (!size) {
+            return absent;
+        }
+        if (size >= tintRecord - offset) {
+            throw std::length_error("Morph displacement offsets exceed the GPU layout range");
+        }
+        const auto first = offset;
+        offset += static_cast<std::uint32_t>(size);
+        return first;
+    };
+
+    // The original order determines both the stream address and FP32 accumulation order.
+    const auto targets = geometry.MorphTargets();
+    for (std::size_t index = 0; index < targets.size(); ++index) {
+        const auto& target = targets[index];
+        visit(
+            index,
+            glm::uvec4{
+                addStream(target.positions_.size()),
+                addStream(target.normals_.size()),
+                addStream(target.tangents_.size()),
+                addStream(target.colors_.size())});
+    }
+}
+
+/**
+ * @brief Emit the backend's vector and optional RGBA records for one active target.
+ * @param active Owned pose records being collected.
+ * @param target Attribute offsets in position, normal, tangent and RGBA order.
+ * @param value Nonzero resolved influence, in shader accumulation order.
+ * @param points Whether the normal lane carries RGBA for this primitive.
+ */
+void AppendMorph(MorphInfluences& active, const glm::uvec4& target, float value, bool points) {
+    // Meshes can morph normals and RGBA independently. Points use the normal lane for RGBA.
+    const auto normal = points ? target.w : target.y;
+    const auto weight = std::bit_cast<std::uint32_t>(value);
+    if (target.x != absent || normal != absent || target.z != absent) {
+        active.emplace_back(target.x, normal, target.z, weight);
+    }
+    if (!points && target.w != absent) {
+        active.emplace_back(absent, target.w, colorRecord, weight);
+    }
+}
+
+/**
  * @brief Check whether flushing the input or result in a native shader could change the pose.
  * @param value Component in the float32 vertex layout.
  * @return True for zero and finite normal values.
@@ -121,8 +175,10 @@ bool HasMorphColor(std::span<const glm::uvec4> records) noexcept {
  * @param tint Instance RGB used by the base vertex before morphing.
  */
 void PrependMorphColorTint(
-    std::vector<glm::uvec4>& records, const Geometry& geometry, std::span<const float> weights,
-    Vec3 tint) {
+    MorphInfluences&       records,
+    const Geometry&        geometry,
+    std::span<const float> weights,
+    Vec3                   tint) {
     // Deltas already subtract the untinted base for absolute targets. Correct its share so
     // B * (tint * (1 - sum) + sum) + sum((T - B) * w) matches the tinted absolute blend.
     const double sum = geometry.SumAbsoluteMorphColorWeights(weights);
@@ -266,51 +322,48 @@ std::shared_ptr<const Geometry> BakeMeshMorph(
 }
 
 /**
- * @brief Snapshot active targets as three attribute offsets and the bit pattern of their weight.
- * @details Point shaders use the mesh normal lane for RGBA. A mesh can animate both attributes,
- * so its color uses an additional tagged record only when needed.
- * @param geometry Geometry containing the vertices and attribute streams needed by the operation.
- * @param values Resolved morph coefficients in geometry target order.
- * @return Packed offsets and bit-encoded weights for the active morph targets.
+ * @brief Index the attribute streams in the same order as PackMorphDeltas().
+ * @param geometry Geometry contributing the immutable targets.
+ * @throws std::length_error When a native offset would reach the reserved record tags.
  */
-std::vector<glm::uvec4> ActiveMorphs(const Geometry& geometry, std::span<const float> values) {
-    const auto              targets = geometry.MorphTargets();
-    const bool              points  = geometry.Topology() == PrimitiveTopology::POINTS;
-    std::vector<glm::uvec4> active;
-    std::uint32_t           offset = 0;
-    for (std::size_t i = 0; i < targets.size(); ++i) {
-        glm::uvec4  entry{absent, absent, absent, std::bit_cast<std::uint32_t>(values[i])};
-        const auto& target = targets[i];
-        const auto addStream = [&](std::size_t size) {
-            auto first = absent;
-            if (size) {
-                if (size >= tintRecord - offset) {
-                    throw std::length_error(
-                        "Morph displacement offsets exceed the GPU layout range");
-                }
-                first = offset;
-                offset += static_cast<std::uint32_t>(size);
-            }
-            return first;
-        };
-        const auto streams = Attributes(target);
-        for (unsigned attribute = 0; attribute < streams.size(); ++attribute) {
-            entry[attribute] = addStream(streams[attribute].size());
-        }
-        const auto color = addStream(target.colors_.size());
-        if (values[i] == 0) {
-            continue;
-        }
-        if (points) {
-            entry.y = color;
-        }
-        if (entry.x != absent || entry.y != absent || entry.z != absent) {
-            active.push_back(entry);
-        }
-        if (!points && color != absent) {
-            active.emplace_back(absent, color, colorRecord, entry.w);
+MorphLayout::MorphLayout(const Geometry& geometry)
+    : points_(geometry.Topology() == PrimitiveTopology::POINTS) {
+    streams_.reserve(geometry.MorphTargets().size());
+    VisitMorphOffsets(
+        geometry, [&](std::size_t, const glm::uvec4& offsets) { streams_.push_back(offsets); });
+}
+
+/**
+ * @brief Apply a pose's coefficients without rescanning the target vertex descriptors.
+ * @param values Resolved coefficients in the same order as the prepared targets.
+ * @return Sparse records in the attribute and accumulation order used by the shaders.
+ */
+MorphInfluences MorphLayout::Capture(std::span<const float> values) const {
+    MorphInfluences active;
+    for (std::size_t i = 0; i < streams_.size(); ++i) {
+        // Most key-shape interpolation activates only two targets. Skip inactive fetches.
+        if (values[i] != 0) {
+            AppendMorph(active, streams_[i], values[i], points_);
         }
     }
+    return active;
+}
+
+/**
+ * @brief Pack a single pose for an independently collected primitive.
+ * @param geometry Geometry defining the native atlas layout.
+ * @param values Resolved weight per target in geometry order.
+ * @return Owned influences for the primitive's DrawPose.
+ */
+MorphInfluences ActiveMorphs(const Geometry& geometry, std::span<const float> values) {
+    MorphInfluences active;
+    const bool      points = geometry.Topology() == PrimitiveTopology::POINTS;
+    // A standalone pose can pack directly with no intermediate target layout.
+    VisitMorphOffsets(geometry, [&](std::size_t index, const glm::uvec4& offsets) {
+        if (values[index] != 0) {
+            AppendMorph(active, offsets, values[index], points);
+        }
+    });
     return active;
 }
 

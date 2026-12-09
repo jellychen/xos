@@ -17,6 +17,16 @@
 namespace XOS::Nerion::Detail {
 
 /**
+ * @brief True when ranges can use the oneTBB scheduler in this build.
+ */
+inline constexpr bool kParallelWorkEnabled =
+#if defined(NXR_NERION_PARALLEL)
+    true;
+#else
+    false;
+#endif
+
+/**
  * @brief Execute independent index operations and wait for their completion.
  * @details Keep rendering work independent of host task cancellation.
  * @param first Inclusive first index.

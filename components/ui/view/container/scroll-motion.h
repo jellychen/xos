@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_SCROLL_MOTION_H
 #define NXR_UI_VIEW_SCROLL_MOTION_H
 
-#include "../../platform/pointer-event.h"
+#include "platform/pointer-event.h"
 
 #include <chrono>
 #include <optional>

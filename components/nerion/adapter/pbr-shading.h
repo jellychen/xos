@@ -9,36 +9,10 @@
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Evaluate Fresnel, rough diffuse, thin film, sheen and GGX terms.
- * @details Append after the geometry helpers. The backend supplies the vector
- * spellings and NXR_DATA_* operations for its material textures.
+ * @brief Sample native or packed material data with the source map's own wrap and filter state.
+ * @details The backend supplies its texture operations and vector spellings.
  */
-inline constexpr auto kPbrShadingFunctions = R"shader(/**
- * @brief Fit the directional albedo of the Fujii Oren-Nayar single-scattering term.
- * @param cosine Cosine of the incident or outgoing angle to the normal.
- * @param roughness Diffuse lobe roughness.
- * @param normalization Material's rough-diffuse normalization factor.
- * @return Fraction of energy reflected into the hemisphere.
- */
-float NxrRoughDiffuseAlbedo(float cosine, float roughness, float normalization) {
-    float m = 1.0 - cosine;
-    float polynomial = m * (0.0571085289 + m * (0.491881867 + m * (-0.332181442 + m * 0.0714429953)));
-    return normalization * (1.0 + roughness * polynomial);
-}
-
-/**
- * @brief Approximate angular Fresnel reflectance for all color channels.
- * @param f0 Reflectance at normal incidence.
- * @param f90 Reflectance at grazing incidence.
- * @param cosine Cosine of the angle to the reflecting interface.
- * @return Angular reflectance in linear RGB.
- */
-float3 NxrSchlick(float3 f0, float f90, float cosine) {
-    // Exponential approximation used by the reference realtime material model.
-    float grazing = exp2((-5.55473 * cosine - 6.98316) * cosine);
-    return mix(f0, float3(f90), grazing);
-}
-
+inline constexpr auto kMaterialDataSampling = R"shader(
 /**
  * @brief Resolve one integer texel coordinate inside a packed data map.
  * @param index Source texel coordinate on one axis.
@@ -197,6 +171,38 @@ float4 NxrDataSample(NXR_DATA_PARAMETERS float2 uv, float4 region, int shift, in
     }
     float4 far = NxrDataLevel(NXR_DATA_ARGUMENTS uv, extent, offset, shift, flags, mip + 1, linear);
     return mix(near, far, lod - float(mip));
+}
+)shader";
+
+/**
+ * @brief Evaluate Fresnel, rough diffuse, thin film, sheen and GGX terms.
+ * @details Append after the geometry helpers. The backend supplies the vector
+ * spellings and samples any map inputs before evaluating these functions.
+ */
+inline constexpr auto kPbrShadingFunctions = R"shader(/**
+ * @brief Fit the directional albedo of the Fujii Oren-Nayar single-scattering term.
+ * @param cosine Cosine of the incident or outgoing angle to the normal.
+ * @param roughness Diffuse lobe roughness.
+ * @param normalization Material's rough-diffuse normalization factor.
+ * @return Fraction of energy reflected into the hemisphere.
+ */
+float NxrRoughDiffuseAlbedo(float cosine, float roughness, float normalization) {
+    float m = 1.0 - cosine;
+    float polynomial = m * (0.0571085289 + m * (0.491881867 + m * (-0.332181442 + m * 0.0714429953)));
+    return normalization * (1.0 + roughness * polynomial);
+}
+
+/**
+ * @brief Approximate angular Fresnel reflectance for all color channels.
+ * @param f0 Reflectance at normal incidence.
+ * @param f90 Reflectance at grazing incidence.
+ * @param cosine Cosine of the angle to the reflecting interface.
+ * @return Angular reflectance in linear RGB.
+ */
+float3 NxrSchlick(float3 f0, float f90, float cosine) {
+    // Exponential approximation used by the reference realtime material model.
+    float grazing = exp2((-5.55473 * cosine - 6.98316) * cosine);
+    return mix(f0, float3(f90), grazing);
 }
 
 /**

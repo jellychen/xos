@@ -6,7 +6,7 @@
 #include "tab-view.h"
 
 #include "tab-page.h"
-#include "../controller/button.h"
+#include "view/controller/basic/button.h"
 
 #include <algorithm>
 #include <charconv>

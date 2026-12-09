@@ -7,7 +7,7 @@
 
 #include "element-children.h"
 #include "element-group.h"
-#include "../../renderer/view-decoration.h"
+#include "renderer/view-decoration.h"
 
 #include <algorithm>
 #include <cmath>

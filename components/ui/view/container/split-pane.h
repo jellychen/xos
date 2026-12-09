@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTAINER_SPLIT_PANE_H
 #define NXR_UI_VIEW_CONTAINER_SPLIT_PANE_H
 
-#include "../base/element-group.h"
+#include "view/base/element-group.h"
 
 namespace XOS::UI {
 

@@ -20,5 +20,10 @@ void VerifyAnimationWarp();
  */
 void VerifyAnimationLoops();
 
+/**
+ * @brief Check loop and completion events, including transitions started by a callback.
+ */
+void VerifyAnimationEvents();
+
 }  // namespace XOS::Nerion::test
 #endif

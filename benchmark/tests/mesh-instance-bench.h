@@ -8,6 +8,7 @@
 
 namespace XOS::Nerion {
 class Isolated;
+struct IsolatedOptions;
 }
 
 namespace XOS::Nerion::test {
@@ -18,6 +19,18 @@ namespace XOS::Nerion::test {
  * @param measure Whether to log sampled rendering and synchronous readback times.
  */
 void VerifyMeshBatches(Isolated& renderer, bool measure);
+
+/**
+ * @brief Compare native program builds for distinct materials with equivalent PBR features.
+ * @param options Backend and local graphics driver used for the isolated device.
+ */
+void VerifyPbrPipelineReuse(const IsolatedOptions& options);
+
+/**
+ * @brief Exercise eviction order and pending submissions with a small forward cache.
+ * @param options Backend and context configuration for this standalone test.
+ */
+void VerifyForwardPipelineLru(const IsolatedOptions& options);
 
 }  // namespace XOS::Nerion::test
 #endif

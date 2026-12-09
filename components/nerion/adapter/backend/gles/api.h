@@ -78,6 +78,7 @@ namespace XOS::Nerion::Detail {
     F(glGenBuffers, gl_gen_buffers_)                               \
     F(glBindBuffer, gl_bind_buffer_)                               \
     F(glBindBufferBase, gl_bind_buffer_base_)                      \
+    F(glBindBufferRange, gl_bind_buffer_range_)                    \
     F(glBufferData, gl_buffer_data_)                               \
     F(glBufferSubData, gl_buffer_sub_data_)                        \
     F(glDeleteBuffers, gl_delete_buffers_)                         \

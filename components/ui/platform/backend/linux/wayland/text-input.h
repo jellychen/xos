@@ -7,9 +7,9 @@
 #define NXR_UI_PLATFORM_BACKEND_LINUX_WAYLAND_TEXT_INPUT_H
 
 #include "key-repeat.h"
-#include "../../../text-input-event.h"
-#include "../../../text-input-state.h"
-#include "../../../utf8-surrounding-text.h"
+#include "platform/text-input-event.h"
+#include "platform/text-input-state.h"
+#include "platform/utf8-surrounding-text.h"
 
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>

@@ -8,7 +8,7 @@
 #include "ui/platform/window-options.h"
 #include "ui/view/base/element-host.h"
 #include "ui/view/container/list-view.h"
-#include "ui/view/controller/label.h"
+#include "ui/view/controller/basic/label.h"
 
 #include "../../../common/functional/scope-exit.h"
 

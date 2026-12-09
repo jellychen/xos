@@ -5,8 +5,11 @@
 
 #include "wayland-window.h"
 
-#include "../wpe-web-view.h"
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
+#include "platform/backend/linux/wpe-web-view.h"
+#endif
 
+#include "fractional-scale.h"
 #include "frame-timestamp.h"
 #include "wayland-clipboard.h"
 
@@ -15,11 +18,11 @@
 #include "wayland-connection.h"
 #include "xdg-activation.h"
 #include "xdg-shell.h"
-#include "../egl-renderer.h"
-#include "../vulkan-surfaces.h"
-#include "../../../pointer-event.h"
+#include "platform/backend/linux/egl-renderer.h"
+#include "platform/backend/linux/vulkan-surfaces.h"
+#include "platform/pointer-event.h"
 #include "common/functional/scope-exit.h"
-#include "../../../window-options.h"
+#include "platform/window-options.h"
 
 #include "include/core/SkPixmap.h"
 
@@ -30,6 +33,7 @@
 
 namespace XOS::UI::Detail {
 
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
 /**
  * @brief Create a WPE browser in this window's client scene.
  * @param ready Callback on the UI thread once creation completes.
@@ -40,6 +44,7 @@ std::shared_ptr<NativeWebView> WaylandWindow::CreateNativeWebView(
     return IsClosed() ? nullptr : CreateWpeWebView(
         std::move(ready), egl_ ? egl_->GetActiveDisplay() : EGL_NO_DISPLAY);
 }
+#endif
 
 /**
  * @brief Create and commit an empty xdg-shell surface to request its initial configure.
@@ -70,6 +75,21 @@ WaylandWindow::WaylandWindow(WaylandConnection& backend, const WindowOptions& op
         return listener;
     }();
     wl_surface_add_listener(surface_, &kSurfaceListener, this);
+    const auto manager    = backend_.GetFractionalScaleManager();
+    const auto viewporter = backend_.GetViewporter();
+    if (manager && viewporter) {
+        viewport_ = WaylandScaling::CreateViewport(viewporter, surface_);
+        if (viewport_) {
+            static void (*kScaleListener[])(void) = {
+                reinterpret_cast<void (*)(void)>(OnPreferredScale),
+            };
+            fractional_scale_ = WaylandScaling::ObserveScale(
+                manager, surface_, kScaleListener, this);
+            if (!fractional_scale_) {
+                WaylandScaling::Destroy(std::exchange(viewport_, nullptr));
+            }
+        }
+    }
     shell_surface_ = XdgShell::CreateSurface(backend_.GetShell(), surface_);
     if (!shell_surface_) {
         return;
@@ -361,13 +381,12 @@ void WaylandWindow::UpdateOutputs(wl_output* removed) {
             scale = static_cast<int>(output.scale_);
         }
     }
-    if (scale != scale_) {
-        scale_                = scale;
-        refresh_hz_           = rate;
+    const bool scaleChanged = std::exchange(scale_, scale) != scale;
+    const bool rateChanged  = std::exchange(refresh_hz_, rate) != rate;
+    if (scaleChanged && !preferred_scale_) {
         needs_geometry_frame_ = true;
         RequestGeometryFrame();
-    } else if (rate != refresh_hz_) {
-        refresh_hz_ = rate;
+    } else if (rateChanged) {
         RequestFrame();
     }
 }
@@ -521,6 +540,23 @@ void WaylandWindow::OnLeave(void* data, wl_surface* surface, wl_output* output) 
 }
 
 /**
+ * @brief Invalidate the buffer geometry independently of xdg-shell configure events.
+ * @param data Borrowed window receiving the scale change.
+ * @param proxy Per-surface scale endpoint.
+ * @param scale Numerator in units of 1/120 logical-to-physical scale.
+ */
+void WaylandWindow::OnPreferredScale(void* data, wl_proxy* proxy, std::uint32_t scale) {
+    auto& self = *static_cast<WaylandWindow*>(data);
+    if (proxy != self.fractional_scale_ || !scale || self.IsClosed() ||
+        self.preferred_scale_ == scale) {
+        return;
+    }
+    self.preferred_scale_      = scale;
+    self.needs_geometry_frame_ = true;
+    self.RequestGeometryFrame();
+}
+
+/**
  * @brief Release the pending frame wait and consume its native callback.
  * @param data Borrowed window.
  * @param callback Native callback to destroy.
@@ -548,10 +584,28 @@ void WaylandWindow::SetNativeTitle(std::string_view title) {
  * @return Drawable metrics when buffers can be submitted.
  */
 WindowMetrics WaylandWindow::GetNativeMetrics() const noexcept {
-    if (!configured_ || frame_stalled_ || width_ > 32767 / scale_ || height_ > 32767 / scale_) {
+    if (!configured_ || frame_stalled_) {
         return {};
     }
-    return {width_ * scale_, height_ * scale_, static_cast<float>(scale_), refresh_hz_};
+    constexpr auto kUnit  = WaylandScaling::kScaleUnit;
+    const auto     units = preferred_scale_ ? preferred_scale_ : scale_ * kUnit;
+    // Round positive logical extents to the nearest buffer pixel, with ties rounded up.
+    const auto toPixels = [units](int size) {
+        return std::max<std::uint64_t>(
+            1, (static_cast<std::uint64_t>(size) * units + kUnit / 2) / kUnit);
+    };
+    const auto width  = toPixels(width_);
+    const auto height = toPixels(height_);
+    if (width > 32767 || height > 32767) {
+        return {};
+    }
+    return {
+        static_cast<int>(width),
+        static_cast<int>(height),
+        static_cast<float>(units) / kUnit,
+        refresh_hz_,
+        static_cast<float>(width_),
+        static_cast<float>(height_)};
 }
 
 /**
@@ -689,7 +743,7 @@ bool WaylandWindow::PresentFrameSurface(SkSurface& surface) {
     if (!surface.recordingContext()) {
         return Window::PresentFrameSurface(surface);
     }
-    wl_surface_set_buffer_scale(surface_, scale_);
+    ApplyBufferScale();
     if (IsVSyncEnabled() && !frame_) {
         QueueFrameCallback();
     }
@@ -758,7 +812,7 @@ bool WaylandWindow::CommitBuffer(wl_buffer* buffer) {
     if (!buffer) {
         return false;
     }
-    wl_surface_set_buffer_scale(surface_, scale_);
+    ApplyBufferScale();
     wl_surface_attach(surface_, buffer, 0, 0);
     wl_surface_damage(surface_, 0, 0, width_, height_);
     if (IsVSyncEnabled() && !frame_) {
@@ -768,6 +822,22 @@ bool WaylandWindow::CommitBuffer(wl_buffer* buffer) {
     wl_surface_commit(surface_);
     OnFrameCommitted();
     return true;
+}
+
+/**
+ * @brief Apply pending scale state in the same commit that attaches the resized buffer.
+ */
+void WaylandWindow::ApplyBufferScale() {
+    const auto bufferScale = preferred_scale_ ? 1 : scale_;
+    if (std::exchange(queued_buffer_scale_, bufferScale) != bufferScale) {
+        wl_surface_set_buffer_scale(surface_, bufferScale);
+    }
+    if (preferred_scale_) {
+        const auto destination = SkISize::Make(width_, height_);
+        if (std::exchange(queued_destination_, destination) != destination) {
+            WaylandScaling::SetDestination(viewport_, width_, height_);
+        }
+    }
 }
 
 /**
@@ -817,6 +887,8 @@ void WaylandWindow::DestroyNative() noexcept {
     DismissNativeToolPopup();
     XdgShell::Destroy(std::exchange(toplevel_, nullptr));
     XdgShell::Destroy(std::exchange(shell_surface_, nullptr));
+    WaylandScaling::Destroy(std::exchange(fractional_scale_, nullptr));
+    WaylandScaling::Destroy(std::exchange(viewport_, nullptr));
     wl_surface_destroy(std::exchange(surface_, nullptr));
 }
 

@@ -23,17 +23,24 @@ Reflector::Reflector(std::shared_ptr<const Geometry> geometry, const ReflectorOp
           MeshBasicMaterial{
               {0, 0, 0, 1}
 }) {
-    const auto& source = *GetGeometry();
-    const auto& bounds = source.LocalBounds();
-    if (!bounds || source.Topology() != PrimitiveTopology::TRIANGLES ||
-        std::ranges::any_of(source.Vertices(), [](const Vertex& vertex) {
+    ValidateGeometry(*GetGeometry());
+    SetOptions(options);
+    cast_shadow_    = false;
+    receive_shadow_ = false;
+}
+
+/**
+ * @brief Check that a proposed mirror retains valid triangles in the local plane.
+ * @param geometry Candidate vertex snapshot to inspect.
+ */
+void Reflector::ValidateGeometry(const Geometry& geometry) const {
+    Mesh::ValidateGeometry(geometry);
+    if (!geometry.LocalBounds() ||
+        std::ranges::any_of(geometry.Vertices(), [](const Vertex& vertex) {
             return std::abs(vertex.position_.z_) > 1e-5f;
         })) {
         throw std::invalid_argument("A reflector needs triangles in its local XY plane");
     }
-    SetOptions(options);
-    cast_shadow_    = false;
-    receive_shadow_ = false;
 }
 
 /**

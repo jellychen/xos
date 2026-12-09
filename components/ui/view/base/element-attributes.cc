@@ -5,10 +5,10 @@
 
 #include "element.h"
 
-#include "../../attr/attributes.h"
-#include "../../attr/layout-attributes.h"
-#include "../../attr/transform-attributes.h"
-#include "../../renderer/view-decoration.h"
+#include "attr/attributes.h"
+#include "attr/layout-attributes.h"
+#include "attr/transform-attributes.h"
+#include "renderer/view-decoration.h"
 
 #include <array>
 #include <charconv>

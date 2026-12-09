@@ -25,9 +25,10 @@ namespace XOS::Nerion::Detail {
 inline std::string GlesSceneFragment(std::string source) {
     constexpr std::string_view precision = "precision highp float;\n";
     const auto offset = source.find(precision) + precision.size();
-    source.insert(offset, std::string{"#define float4 vec4\n#define NXR_FOG_BOTTOM_UP\n"
+    source.insert(offset, std::string{"#define float3 vec3\n#define float4 vec4\n#define float3x3 mat3\n"
+                                     "#define NXR_FOG_BOTTOM_UP\n"
                                      "#define NXR_MULTISAMPLE_SRGB\n"} +
-        fogShading + sceneRasterShading +
+        neutralShading + acesShading + fogShading + sceneRasterShading +
         "layout(std140) uniform SceneRasterBlock { NxrSceneRaster sceneRaster; };\n"
         "layout(std140) uniform RasterMaterialBlock { NxrRasterMaterial rasterMaterial; };\n");
     return source;

@@ -94,8 +94,8 @@ public:
      * @param length Clip duration in seconds.
      * @return Loop count or a terminal boundary, with an empty result when nothing crossed.
      */
-    [[nodiscard]] PlaybackBoundary ObserveAdvance(
-        double previous, double time, double delta, double length) noexcept;
+    [[nodiscard]] PlaybackBoundary
+    ObserveAdvance(double previous, double time, double delta, double length) noexcept;
 
     /**
      * @brief Recompute the warped phase for an absolute timeline position.

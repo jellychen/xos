@@ -5,7 +5,8 @@
 
 #include "view-factory.h"
 
-#include "../view/views.h"
+#include "view/views.h"
+#include "view/controller/advanced/rich-strings.h"
 
 #include <algorithm>
 #include <utility>
@@ -33,9 +34,14 @@ bool HasValidPhases(const std::vector<std::string>& names) {
  * @brief Install the built-in tag vocabulary.
  */
 ViewFactory::ViewFactory() {
+#if !defined(XOS_UI_DISABLE_VIEW_ACTIVITY_INDICATOR)
     Register<ActivityIndicator>("ActivityIndicator");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_BUTTON)
     Register<Button>("Button");
     Register<Button>("ImageButton");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_CALENDAR)
     Register<CalendarView>(
         "CalendarView",
         {
@@ -43,15 +49,25 @@ ViewFactory::ViewFactory() {
             .after_configuration_ = {"on-date-changed", "on-date-selected"},
             .accepts_children_    = false
     });
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_CANVAS)
     Register<CanvasView>("CanvasView");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_CHECK_BOX)
     Register<CheckBox>("CheckBox");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_COMBO_BOX)
     Register<ComboBox>(
         "ComboBox",
         {.after_children_      = {"selected-index"},
          .after_configuration_ = {"on-selection-changed"},
          .accepts_children_    = false});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_CONSOLE)
     Register<ConsoleView>("ConsoleView", {.accepts_children_ = false});
     Register<ConsoleView>("Console", {.accepts_children_ = false});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_DATE_PICKER)
     Register<DatePicker>(
         "DatePicker",
         {
@@ -69,44 +85,97 @@ ViewFactory::ViewFactory() {
                 {"on-date-range-changed", "on-date-range-input-invalid", "on-clear"},
             .accepts_children_ = false
     });
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_DIVIDER)
     Register<Divider>("Divider");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_DOUBLE_SPIN_BOX)
     Register<DoubleSpinBox>("DoubleSpinBox", {.accepts_children_ = false});
+#endif
     Register<ElementGroup>("Flex");
+#if !defined(XOS_UI_DISABLE_VIEW_IMAGE)
     Register<ImageView>("ImageView");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_LABEL)
     Register<Label>("Label");
+#endif
     Register<ElementGroup>("LinearLayout");
+#if !defined(XOS_UI_DISABLE_VIEW_LIST_VIEW)
     Register<ListView>("ListView", {.accepts_children_ = false});
     Register<ListView>("RecyclerView", {.accepts_children_ = false});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_RICH_EDITOR)
+    Register<RichEditor>(RichStrings::kRichEditorTag, {.accepts_children_ = false});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_RICH_TEXT)
+    Register<RichText>(RichStrings::kRichTextTag, {.accepts_children_ = false});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_LOTTIE)
     Register<LottieView>("LottieView");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_PROGRESS_BAR)
     Register<ProgressBar>("ProgressBar");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_RADIO_BUTTON)
     Register<RadioButton>("RadioButton");
     Register<ElementGroup>("RadioGroup");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SCROLL_BAR)
     Register<ScrollBar>("ScrollBar");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SCROLL_VIEW)
     Register<ScrollView>("ScrollView");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SLIDER)
     Register<Slider>("SeekBar");
     Register<Slider>("Slider");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SPIN_BOX)
     Register<SpinBox>("SpinBox", {.accepts_children_ = false});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SPLIT_PANE)
     Register<SplitPane>("SplitPane");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SPLIT_VIEW)
     Register<SplitView>("SplitView");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_STACKED_VIEW)
     Register<StackedView>(
         "StackedView",
         {
             .after_children_      = {"current-index"},
             .after_configuration_ = {"on-current-changed"},
         });
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SVG)
     Register<SvgView>("SvgView");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SWITCH)
     Register<Switch>("Switch");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TAB_PAGE)
     Register<TabPage>("TabPage");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TAB_VIEW)
     Register<TabView>("TabView", {.after_children_ = {"selected-index"}});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TEXT_FIELD)
     Register<TextField>("TextField");
     Register<TextField>("EditText");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SUBLIME_EDITOR)
     Register<SublimeEditor>("sublime-editor");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_LABEL)
     Register<Label>("TextView");
+#endif
     Register<Element>("View");
     Register<ElementGroup>("ViewGroup");
     Register<Element>("Element");
     Register<ElementGroup>("ElementGroup");
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
     Register<WebView>("WebView", {.accepts_children_ = false, .src_is_file_ = false});
+#endif
 }
 
 /**

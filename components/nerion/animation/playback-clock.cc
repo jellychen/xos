@@ -136,13 +136,13 @@ void PlaybackClock::Warp(
  * @param length Clip duration in seconds.
  * @return At most one event. Completion takes priority over loop boundaries in the same step.
  */
-PlaybackBoundary PlaybackClock::ObserveAdvance(
-    double previous, double time, double delta, double length) noexcept {
+PlaybackBoundary
+PlaybackClock::ObserveAdvance(double previous, double time, double delta, double length) noexcept {
     const auto before = Elapsed(previous, length);
     Advance(time, delta, length);
     const auto after = Elapsed(time, length);
     const auto limit = Limit(length);
-    const bool once = mode_ == AnimationLoop::ONCE;
+    const bool once  = mode_ == AnimationLoop::ONCE;
     // Paused, stationary and already completed actions must not repeat a notification.
     if (before == after || IsComplete(before, length, limit, once)) {
         return {};

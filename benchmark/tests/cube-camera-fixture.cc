@@ -190,9 +190,10 @@ std::array<Image, 2> CaptureCubeCamera(Isolated& renderer) {
  * @brief Compare multiple material responses to a captured light panel at fixed roughnesses.
  * @param renderer Renderer executing the cube and PBR passes.
  * @param measure Whether to report warm-frame timings for the same reference scene.
+ * @param faceSize Size of each raw capture face in pixels.
  * @return Images after the original and repainted panel captures.
  */
-std::array<Image, 2> CaptureCubeEnvironment(Isolated& renderer, bool measure) {
+std::array<Image, 2> CaptureCubeEnvironment(Isolated& renderer, bool measure, int faceSize) {
     Scene radiance;
     radiance.background_ = Color{0.08f, 0.11f, 0.16f, 1};
     const auto panel = std::make_shared<Mesh>(
@@ -202,7 +203,7 @@ std::array<Image, 2> CaptureCubeEnvironment(Isolated& renderer, bool measure) {
 
     // The consumers share one logical atlas before the camera has published its first image.
     Scene display;
-    auto target = std::make_shared<CubeRenderTarget>(32, true);
+    auto target = std::make_shared<CubeRenderTarget>(faceSize, true);
     auto probe = std::make_shared<CubeCamera>(0.1f, 20, target);
     radiance.Add(probe);
     display.environment_ = target->GetEnvironment();
@@ -284,7 +285,7 @@ std::array<Image, 2> CaptureCubeEnvironment(Isolated& renderer, bool measure) {
         }
         // Readback in the benchmark makes the measured interval include GPU completion.
         std::ranges::sort(samples);
-        std::cout << "Cube PMREM 32px 384x128 capture + render + readback p50 "
+        std::cout << "Cube PMREM " << faceSize << "px 384x128 capture + render + readback p50 "
                   << 0.5 * (samples[11] + samples[12]) << " ms, p95 " << samples[22]
                   << " ms from " << samples.size() << " frames\n";
     }

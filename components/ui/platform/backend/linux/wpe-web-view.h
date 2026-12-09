@@ -6,7 +6,7 @@
 #ifndef NXR_UI_PLATFORM_BACKEND_LINUX_WPE_WEB_VIEW_H
 #define NXR_UI_PLATFORM_BACKEND_LINUX_WPE_WEB_VIEW_H
 
-#include "../../native-web-view.h"
+#include "platform/native-web-view.h"
 
 #include <EGL/egl.h>
 

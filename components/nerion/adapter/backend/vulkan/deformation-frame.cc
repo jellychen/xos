@@ -4,6 +4,7 @@
  */
 
 #include "deformation-frame.h"
+#include "../../shadow-instance.h"
 #include "../../raster-instance.h"
 
 #include <algorithm>
@@ -37,6 +38,17 @@ constexpr auto noPoseSource = std::numeric_limits<std::size_t>::max();
  */
 std::size_t PosePadding(std::size_t bytes, std::size_t alignment) noexcept {
     return (alignment - bytes % alignment) % alignment;
+}
+
+/**
+ * @brief Check that an entire instance value fits in the bounded comparison mirror.
+ * @param mirror Mapped-offset copy held in CPU memory.
+ * @param offset Byte offset relative to the first instance value.
+ * @param size Size of the requested basis or placement.
+ * @return True when every byte is available for comparison or storage.
+ */
+bool FitsInstanceMirror(std::size_t mirror, std::size_t offset, std::size_t size) noexcept {
+    return offset <= mirror && size <= mirror - offset;
 }
 
 }  // namespace
@@ -143,22 +155,118 @@ void VulkanDeformationFrame::CommitBindings() noexcept {
 }
 
 /**
+ * @brief Stage immutable depth batches without allocating another GPU buffer or descriptor pool.
+ * @param frame Native caster lists and vertex sources.
+ * @param offset Start of the compact records in the complete pose buffer.
+ */
+void VulkanDeformationFrame::PrepareShadowBatches(const Frame& frame, std::size_t offset) {
+    shadow_upload_.clear();
+    shadow_batches_.clear();
+    shadow_views_.clear();
+    constexpr std::size_t kShadowStagingBudget = 16 * 1024 * 1024;
+    const auto maximum = std::min(max_storage_ - offset, kShadowStagingBudget);
+
+    // If staging is too large, every caster can still use the ordinary deformation descriptor.
+    const auto abandon = [&] {
+        shadow_upload_.clear();
+        shadow_batches_.clear();
+        shadow_views_.clear();
+    };
+    const auto append = [&](std::span<const std::byte> bytes) {
+        const auto start = shadow_upload_.size();
+        if (!bytes.empty()) {
+            shadow_upload_.resize(start + bytes.size());
+            std::memcpy(shadow_upload_.data() + start, bytes.data(), bytes.size());
+        }
+        return static_cast<std::uint32_t>((offset + start) / recordSize);
+    };
+    try {
+        for (const auto& owned : frame.shadow_plans_) {
+            const auto& plan = *owned;
+            const auto firstBatch = shadow_batches_.size();
+            for (std::size_t caster = 0; caster < plan.casters_.size();) {
+                const auto& draw = frame.draws_[plan.casters_[caster]];
+                const auto end = ShadowInstanceRunEnd(frame, plan, caster, ShadowDraw{draw});
+                if (end > caster + 1) {
+                    // Each run uses the same immutable geometry. Any posed packet in it can
+                    // expose the deltas and the entire slot buffer through its existing set.
+                    auto source = noPoseSource;
+                    for (auto i = caster; i < end; ++i) {
+                        const auto index = plan.casters_[i];
+                        if (!frame.draws_[index].Morph().empty()) {
+                            source = index;
+                            break;
+                        }
+                    }
+                    bool full = false;
+                    VisitShadowInstanceBatches(frame, plan, caster, end,
+                        [&](unsigned face, std::span<const ShadowInstance> instances,
+                            std::span<const glm::uvec4> morph) {
+                            if (full || instances.size_bytes() + morph.size_bytes() >
+                                            maximum - shadow_upload_.size()) {
+                                full = true;
+                                return;
+                            }
+                            const auto records = append(std::as_bytes(instances));
+                            const auto weights = append(std::as_bytes(morph));
+                            shadow_batches_.push_back({caster, end, source, {records, weights},
+                                face, static_cast<std::uint32_t>(instances.size())});
+                        });
+                    if (full) {
+                        abandon();
+                        return;
+                    }
+                }
+                caster = end;
+            }
+            if (firstBatch != shadow_batches_.size()) {
+                shadow_views_.emplace(&plan, std::pair{firstBatch, shadow_batches_.size() - firstBatch});
+            }
+        }
+    } catch (const std::bad_alloc&) {
+        abandon();
+    }
+}
+
+/**
+ * @brief Read the depth command range for a prepared atlas.
+ * @param plan Shadow plan whose caster order was used during recording.
+ * @return Borrowed native command list, or empty if no optimized batch was prepared.
+ */
+std::span<const VulkanShadowInstanceBatch>
+VulkanDeformationFrame::ShadowBatches(const ShadowPlan& plan) const noexcept {
+    const auto range = shadow_views_.find(&plan);
+    return range == shadow_views_.end() ? std::span<const VulkanShadowInstanceBatch>{}
+        : std::span{shadow_batches_}.subspan(range->second.first, range->second.second);
+}
+
+/**
+ * @brief Borrow the depth shader's two storage bindings from the same fenced slot.
+ * @param batch Prepared command specifying its geometry delta source.
+ * @return Existing descriptor for posed or rigid instancing.
+ */
+VkDescriptorSet VulkanDeformationFrame::ShadowDescriptor(const VulkanShadowInstanceBatch& batch)
+    const noexcept {
+    return batch.pose_source_ == noPoseSource ? instances_ : At(batch.pose_source_)->descriptor_;
+}
+
+/**
  * @brief Reset the batch and grow its mapped pose buffer or descriptor pool if needed.
- * @param draws Draws in recorded submission order.
+ * @param frame Draws in recorded submission order and their light-space shadow plans.
  * @param layout Compatible layout that defines how the resources are bound.
  * @param stats Counters for placement storage refreshed or retained by this slot.
  */
 void VulkanDeformationFrame::Prepare(
-    std::span<const Draw> draws,
+    const Frame&          frame,
     VkDescriptorSetLayout layout,
     MeshInstanceStats&    stats) {
     // Invalidate until a full preparation publishes the new interval. Palette sizes may change.
-    auto previousEnd = std::exchange(retained_instance_end_, 0);
+    auto       previousEnd = std::exchange(retained_instance_end_, 0);
+    const auto draws       = std::span{frame.draws_};
     draws_.clear();
     instances_ = VK_NULL_HANDLE;
-    instance_offsets_.clear();
-    instance_counts_.clear();
-    instance_pose_sources_.clear();
+    previous_instance_runs_.swap(instance_runs_);
+    instance_runs_.clear();
     binding_buffers_.clear();
     binding_writes_.clear();
 
@@ -170,6 +278,7 @@ void VulkanDeformationFrame::Prepare(
     for (std::size_t index = 0; index < draws.size(); ++index) {
         const auto& draw = draws[index];
         if (!draw.pose_) {
+            index += RigidInstanceAdvance(draw, draws.size() - index) - 1;
             continue;
         }
         if (draws_.empty()) {
@@ -212,23 +321,45 @@ void VulkanDeformationFrame::Prepare(
     }
     // Pack a contiguous instance stream after the palettes and Morph records. Keep every batch
     // that fits, including a prefix of a run at the buffer limit. The rest draw individually.
-    std::vector<std::pair<std::size_t, std::size_t>> runs;
-    std::size_t                                      instanceBytes = 0;
+    std::size_t instanceBytes = 0;
     for (std::size_t index = 0; index < draws.size();) {
-        const auto available = (max_storage_ - bytes - instanceBytes) / sizeof(RasterInstance);
-        if (available < 2) {
+        const auto room         = max_storage_ - bytes - instanceBytes;
+        const auto fullCapacity = room / sizeof(RasterInstance);
+        const auto compactCapacity =
+            room >= sizeof(RasterInstanceBasis)
+                ? (room - sizeof(RasterInstanceBasis)) / sizeof(CompactRasterInstance)
+                : 0;
+        const auto limit = std::max(
+            fullCapacity, compactCapacity >= kCompactInstanceThreshold ? compactCapacity : 0);
+        if (limit < 2) {
             break;
         }
-        const auto count = RasterInstanceCount(draws.subspan(index), available);
+        // Keep a native command spanning compatible but different bases in the full layout.
+        const auto inspected = RasterInstanceCount(draws.subspan(index), limit);
+        const bool compact   = inspected >= kCompactInstanceThreshold &&
+                             inspected <= compactCapacity &&
+                             HasCompactInstanceBasis(draws.subspan(index, inspected));
+        const auto count = compact ? inspected : std::min(inspected, fullCapacity);
         if (count > 1) {
-            runs.emplace_back(index, count);
-            instanceBytes += count * sizeof(RasterInstance);
+            const auto basisBytes = compact ? sizeof(RasterInstanceBasis) : 0;
+            instance_runs_.push_back(
+                {.first_ = index,
+                 .end_   = index + count,
+                 .first_vector_ =
+                     static_cast<std::uint32_t>((bytes + instanceBytes + basisBytes) / recordSize),
+                 .compact_ = compact});
+            const auto stride = compact ? sizeof(CompactRasterInstance) : sizeof(RasterInstance);
+            instanceBytes += basisBytes + count * stride;
         }
-        index += count;
+        index += std::max(std::size_t{1}, count);
     }
     const auto instanceStart = bytes;
     bytes += instanceBytes;
-    const auto active = firstDraw.size() + unsigned(!runs.empty());
+    const auto shadowStart = bytes;
+    PrepareShadowBatches(frame, shadowStart);
+    bytes += shadow_upload_.size();
+    const bool needsInstanceBinding = !instance_runs_.empty() || !shadow_batches_.empty();
+    const auto active               = firstDraw.size() + unsigned(needsInstanceBinding);
     if (!active) {
         return;
     }
@@ -251,23 +382,25 @@ void VulkanDeformationFrame::Prepare(
     for (const auto& [pose, index] : firstDraw) {
         draws_[index].descriptor_ = descriptors_[next++];
     }
-    if (runs.empty()) {
+    if (needsInstanceBinding) {
+        instances_ = descriptors_[next];
+        const VkDescriptorBufferInfo info{pose_->buffer_, 0, pose_->Bytes().size()};
+        // Rigid instances do not read geometry deltas. Both bindings can borrow frame storage.
+        QueueBindings(instances_, {info, info});
+    }
+    if (!shadow_upload_.empty()) {
+        std::memcpy(pose_->Bytes().data() + shadowStart, shadow_upload_.data(), shadow_upload_.size());
+    }
+    if (instance_runs_.empty()) {
         return;
     }
-    instances_ = descriptors_[next];
-    // Pack lookup data through the last accepted run. An unbatched tail needs neither offsets
-    // nor counts, even when it is much larger than the storage range available for instancing.
-    const auto batchedEnd = runs.back().first + runs.back().second;
-    instance_offsets_.resize(batchedEnd);
-    instance_counts_.resize(batchedEnd);
     const auto mapped             = std::as_writable_bytes(pose_->Bytes());
     const bool hostCached         = pose_->HostCached();
     const auto previousMirrorSize = instance_mirror_.size();
     if (!hostCached) {
         // Avoid repeated CPU reads from write-optimized host-visible heaps on discrete GPUs.
         constexpr std::size_t kMirrorLimit = 8 * 1024 * 1024;
-        const auto desired = std::min(instanceBytes, kMirrorLimit / sizeof(RasterInstance) *
-                                                     sizeof(RasterInstance));
+        const auto            desired      = std::min(instanceBytes, kMirrorLimit);
         if (instance_mirror_.size() < desired) {
             try {
                 instance_mirror_.resize(desired);
@@ -276,11 +409,52 @@ void VulkanDeformationFrame::Prepare(
             }
         }
     }
-    auto position = instanceStart;
+    auto        position = instanceStart;
     std::size_t uploaded = 0;
-    const bool sameLayout = retained_instance_begin_ == instanceStart;
-    for (const auto& [first, count] : runs) {
+    auto        previous = retained_instance_begin_ == instanceStart && previousEnd > instanceStart
+                               ? std::span{previous_instance_runs_}
+                               : std::span<VulkanRasterInstanceRun>{};
+    // Compact values are complete shader vectors. Compare the cached region, or the ordinary CPU
+    // mirror on a write-optimized heap, without ever reading beyond a partial mirrored value.
+    const auto stageCompact = [&](const auto& value, bool initialized) {
+        const auto  relative = position - instanceStart;
+        auto* const gpu      = mapped.data() + position;
+        const bool  mirror =
+            !hostCached && FitsInstanceMirror(instance_mirror_.size(), relative, sizeof(value));
+        auto* const record = mirror ? instance_mirror_.data() + relative : gpu;
+        const bool  readable =
+            hostCached ||
+            (mirror && FitsInstanceMirror(previousMirrorSize, relative, sizeof(value)));
+        if (!initialized || !readable || std::memcmp(record, &value, sizeof(value)) != 0) {
+            std::memcpy(gpu, &value, sizeof(value));
+            if (mirror) {
+                std::memcpy(record, &value, sizeof(value));
+            }
+            uploaded += sizeof(value);
+        }
+        position += sizeof(value);
+    };
+    for (auto& run : instance_runs_) {
+        const auto first      = run.first_;
+        const auto count      = run.end_ - first;
         const auto placements = draws.subspan(first, count);
+        // A growing or shrinking batch may move subsequent ranges. Only complete records
+        // from a previous run with the same address and stride can be compared.
+        while (!previous.empty() && previous.front().first_vector_ < run.first_vector_) {
+            previous = previous.subspan(1);
+        }
+        const bool matching = !previous.empty() &&
+                              previous.front().first_vector_ == run.first_vector_ &&
+                              previous.front().compact_ == run.compact_;
+        const auto initialized =
+            matching ? std::min(count, previous.front().end_ - previous.front().first_) : 0;
+        if (run.compact_) {
+            stageCompact(MakeRasterInstanceBasis(placements.front()), matching);
+            for (std::size_t index = 0; index < count; ++index) {
+                stageCompact(PackCompactRasterInstance(placements[index]), index < initialized);
+            }
+            continue;
+        }
         // Entirely rigid frames have no pose table or Morph descriptors to scan.
         const auto morphed   = draws_.empty()
                                    ? placements.end()
@@ -289,29 +463,40 @@ void VulkanDeformationFrame::Prepare(
                                    });
         const bool hasMorphs = morphed != placements.end();
         if (hasMorphs) {
-            if (instance_pose_sources_.empty()) {
-                instance_pose_sources_.assign(batchedEnd, noPoseSource);
-            }
             // All placements in this run have the same geometry. A single descriptor exposes
             // its deltas and the full packed pose buffer, even when it starts with rigid slots.
-            const auto source = first + static_cast<std::size_t>(morphed - placements.begin());
-            std::ranges::fill(std::span{instance_pose_sources_}.subspan(first, count), source);
+            run.morph_source_ = first + static_cast<std::size_t>(morphed - placements.begin());
         }
+
+#if defined(NXR_NERION_PARALLEL)
+        constexpr std::size_t kParallelRigidRun = 4096;
+        if (hostCached && !hasMorphs && count >= kParallelRigidRun) {
+            // A rigid run has no influence offsets to serialize. Reuse the same parallel
+            // packer as Metal and GLES inside this frame slot's fenced mapped range.
+            const auto bytes  = count * sizeof(RasterInstance);
+            const auto upload = PackRasterInstanceBatch(
+                placements, mapped.subspan(position, bytes), {}, initialized);
+            uploaded += upload.written_bytes_;
+            position += bytes;
+            continue;
+        }
+#endif
         for (std::size_t index = first; index < first + count; ++index) {
-            instance_offsets_[index] = static_cast<std::uint32_t>(position / recordSize);
-            instance_counts_[index]  = static_cast<std::uint32_t>(first + count - index);
             // The slot fence makes the earlier mapped bytes safe to read or write here.
-            const auto  relative    = position - instanceStart;
-            auto* const gpu         = mapped.data() + position;
-            const bool  mirror      = !hostCached && relative < instance_mirror_.size();
-            auto* const record      = mirror ? instance_mirror_.data() + relative : gpu;
-            const bool  readable    = hostCached || (mirror && relative < previousMirrorSize);
-            const bool  initialized = readable && sameLayout && position < previousEnd;
+            const auto  relative = position - instanceStart;
+            auto* const gpu      = mapped.data() + position;
+            const bool  mirror =
+                !hostCached &&
+                FitsInstanceMirror(instance_mirror_.size(), relative, sizeof(RasterInstance));
+            auto* const record = mirror ? instance_mirror_.data() + relative : gpu;
+            const bool  readable =
+                hostCached || (mirror && FitsInstanceMirror(
+                                             previousMirrorSize, relative, sizeof(RasterInstance)));
             // Only runs with active Morph influences address the per-draw pose table.
             const auto morphOffset =
                 hasMorphs ? draws_[draws_[index].pose_source_.value_or(index)].offsets_[2] : 0u;
-            auto written =
-                StoreRasterInstance(draws[index], morphOffset, record, initialized);
+            auto written = StoreRasterInstance(
+                draws[index], morphOffset, record, readable && index - first < initialized);
             if (written && mirror) {
                 std::memcpy(gpu, record, sizeof(RasterInstance));
                 written = sizeof(RasterInstance);
@@ -320,9 +505,6 @@ void VulkanDeformationFrame::Prepare(
             position += sizeof(RasterInstance);
         }
     }
-    const VkDescriptorBufferInfo info{pose_->buffer_, 0, pose_->Bytes().size()};
-    // Rigid batches still bind both storage inputs. Their zero counts prevent delta reads.
-    QueueBindings(instances_, {info, info});
     retained_instance_begin_ = instanceStart;
     retained_instance_end_   = position;
     stats.uploaded_bytes_ += uploaded;
@@ -330,13 +512,28 @@ void VulkanDeformationFrame::Prepare(
 }
 
 /**
- * @brief Select the descriptor carrying the prepared delta and instance storage.
- * @param index First placement in this native command.
- * @return Rigid descriptor, or the descriptor of a morph pose using these geometry buffers.
+ * @brief Skip any uploaded runs preceding the first packet of this pass.
+ * @param first Inclusive draw index where rasterization starts.
+ * @return Borrowed ordered suffix for a monotonic command scan.
  */
-VkDescriptorSet VulkanDeformationFrame::InstanceDescriptor(std::size_t index) const noexcept {
-    const auto source = instance_pose_sources_.empty() ? noPoseSource : instance_pose_sources_[index];
-    return source == noPoseSource ? instances_ : At(source)->descriptor_;
+std::span<const VulkanRasterInstanceRun> VulkanDeformationFrame::InstanceRuns(
+    std::size_t first) const noexcept {
+    const auto start =
+        std::ranges::upper_bound(instance_runs_, first, {}, &VulkanRasterInstanceRun::end_);
+    return {start, instance_runs_.end()};
+}
+
+/**
+ * @brief Select the descriptor carrying the prepared delta and instance storage.
+ * @param batch Prepared instance run that supplies the command's deltas.
+ * @return Rigid descriptor and false, or the bound geometry's Morph descriptor and true.
+ */
+std::pair<VkDescriptorSet, bool> VulkanDeformationFrame::InstanceDescriptor(
+    const VulkanRasterInstanceRun& batch) const noexcept {
+    if (!batch.morph_source_) {
+        return {instances_, false};
+    }
+    return {At(*batch.morph_source_)->descriptor_, true};
 }
 
 /**

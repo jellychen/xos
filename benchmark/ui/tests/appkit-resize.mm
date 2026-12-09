@@ -9,7 +9,7 @@
 #include "ui/platform/window-options.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
-#include "ui/view/controller/canvas-view.h"
+#include "ui/view/controller/basic/canvas.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"

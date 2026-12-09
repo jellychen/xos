@@ -61,6 +61,19 @@ struct FrameTarget {
      * @brief Color stores resolved display sRGB and must be decoded before linear composition.
      */
     bool srgb_resolved_{};
+
+    /**
+     * @brief Request WebGL coverage independently of the target's color space.
+     */
+    bool webgl_msaa_{};
+
+    /**
+     * @brief Resolve the requested sample positions before pipeline and depth allocation.
+     * @return True when a backend that resolves to four samples should use the WebGL pattern.
+     */
+    [[nodiscard]] bool UsesWebGlSampleLocations() const noexcept {
+        return webgl_msaa_ || srgb_resolved_;
+    }
 };
 
 }  // namespace XOS::Nerion::Detail

@@ -10,6 +10,7 @@
 #include "system-support.h"
 
 #include <functional>
+#include <utility>
 
 namespace XOS::Location {
 
@@ -105,6 +106,16 @@ using LocationStatusFuture   = RequestFuture<LocationStatus>;
  * @return False when the caller supplies an empty callback.
  */
 bool GetLocationStatusWithCallback(LocationStatusCallback callback);
+
+/**
+ * @brief Query the system asynchronously and pass the status result to a callback.
+ * @param callback Completion receiving the snapshot or scheduling failure.
+ * @return True when a nonempty callback was submitted.
+ * @see GetLocationStatusWithCallback for the callback's execution context.
+ */
+inline bool GetLocationStatusAsync(LocationStatusCallback callback) {
+    return GetLocationStatusWithCallback(std::move(callback));
+}
 
 }  // namespace XOS::Location
 

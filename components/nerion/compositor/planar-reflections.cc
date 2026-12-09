@@ -56,6 +56,7 @@ struct PlanarCapture {
  * @param extent Requested resolved image dimensions.
  * @param samples Scene coverage sample count.
  * @param depth Whether the mirror shader needs the capture's depth attachment.
+ * @param webGlSamples Whether to match the WebGL four-sample grid.
  * @param live Targets reserved by earlier reflectors in the same SceneView.
  * @return Reusable attachment index, safe to overwrite at this point in the pass list.
  */
@@ -64,11 +65,12 @@ unsigned AcquirePlanarTarget(
     PixelSize                      extent,
     unsigned                       samples,
     bool                           depth,
+    bool                           webGlSamples,
     std::span<const PlanarCapture> live) {
     const auto found = std::ranges::find_if(frame.planar_scratch_, [&](unsigned index) {
         const auto& target = frame.targets_[index];
         return target.size_ == extent && target.samples_ == samples &&
-               target.sample_depth_ == depth &&
+               target.sample_depth_ == depth && target.webgl_msaa_ == webGlSamples &&
                std::ranges::find(live, index, &PlanarCapture::target_) == live.end();
     });
     if (found != frame.planar_scratch_.end()) {
@@ -76,7 +78,12 @@ unsigned AcquirePlanarTarget(
     }
     const auto index = static_cast<unsigned>(frame.targets_.size());
     frame.targets_.push_back(
-        {.size_ = extent, .image_ = {}, .hdr_ = true, .sample_depth_ = depth, .samples_ = samples});
+        {.size_         = extent,
+         .image_        = {},
+         .hdr_          = true,
+         .sample_depth_ = depth,
+         .samples_      = samples,
+         .webgl_msaa_   = webGlSamples});
     frame.planar_scratch_.push_back(index);
     return index;
 }
@@ -142,11 +149,18 @@ void AppendPlanarReflections(
     const glm::vec3            eye{sourceLights.camera_};
     std::vector<PlanarCapture> live;
     for (std::size_t index = draw.first_; index < draw.first_ + draw.count_; ++index) {
-        const auto* mirror = frame.draws_[index].reflector_;
+        const auto& receiver = frame.draws_[index];
+        const auto* mirror   = receiver.reflector_;
         if (!mirror) {
             continue;
         }
-        const auto      model = frame.draws_[index].model_;
+        const auto& bounds = receiver.geometry_->LocalBounds();
+        if (!bounds || bounds->minimum_.z_ < -1e-5f || bounds->maximum_.z_ > 1e-5f) {
+            // A shared position edit may make the source nonplanar. Keep its base material
+            // visible and skip the camera capture until the geometry is planar again.
+            continue;
+        }
+        const auto      model = receiver.model_;
         const glm::mat3 basis{model};
         const auto      determinant = glm::determinant(basis);
         if (!std::isfinite(determinant) || determinant == 0) {
@@ -181,7 +195,8 @@ void AppendPlanarReflections(
             continue;
         }
         const ReflectedCamera reflected(camera, aspect, up, point, normal, options.clip_bias_);
-        const auto            capture = AcquirePlanarTarget(frame, extent, samples, depth, live);
+        const auto            capture =
+            AcquirePlanarTarget(frame, extent, samples, depth, scene.webgl_msaa_, live);
         live.push_back({plane, options.clip_bias_, capture});
         const auto                  first    = frame.draws_.size();
         const auto                  lighting = frame.lighting_.size();
@@ -189,6 +204,11 @@ void AppendPlanarReflections(
         std::unique_ptr<ShadowPlan> shadows;
         LodHistory                  lods;
         lods.Begin(scene, reflected);
+        // Sample the same already resolved sky from the reflected camera.
+        const auto* background =
+            draw.count_ && frame.draws_[draw.first_].environment_background_
+                ? &frame.draws_[draw.first_]
+                : nullptr;
         const auto range = AppendSceneDraws(
             scene,
             reflected,
@@ -204,10 +224,13 @@ void AppendPlanarReflections(
             lights,
             shadows,
             LodHistory{},
-            lods);
+            lods,
+            false,
+            background);
         // This secondary perspective reads the same accepted environment as its parent.
         lights.SetEnvironmentAtlas(
-            draw.environment_target_ || draw.environment_, draw.environment_target_.has_value());
+            draw.environment_target_ || draw.environment_,
+            draw.environment_target_ || (draw.environment_ && draw.environment_->IsRgba16f()));
         if (range.transmission_start_) {
             lights.backdrop_uv_ = {1, 1, 0, 0};
         }

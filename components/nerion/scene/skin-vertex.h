@@ -15,6 +15,11 @@ namespace XOS::Nerion {
  */
 struct SkinVertex {
     /**
+     * @brief Largest weight-sum error for which the shadow planner can prove a convex bound.
+     */
+    static constexpr double weight_sum_tolerance_ = 1e-5;
+
+    /**
      * @brief Indices into the mesh's bound joint palette.
      */
     std::array<float, 4> joints_{};

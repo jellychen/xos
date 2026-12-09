@@ -1,0 +1,126 @@
+name: Mimalloc allocation override
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/mimalloc.yml
+      - benchmark/mimalloc/**
+      - benchmark/run-clean.py
+      - common/mimalloc/**
+      - xmake.config.lua
+      - xmake.lua
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.12"
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.0"
+      - name: Run allocation ownership and API checks
+        run: python benchmark/run-clean.py --mimalloc_only=y --mimalloc_override=required -m release -y -- xmake test
+
+  freebsd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Run FreeBSD allocation tests
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: '14.4'
+          prepare: pkg install -y devel/xmake-io cmake ninja git python3
+          run: |
+            export XMAKE_ROOT=y
+            python3 benchmark/run-clean.py --mimalloc_only=y --mimalloc_override=required -m release -y -- xmake test
+
+  apple-mobile:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: '3.1.0'
+      - name: Link for Apple device and simulator SDKs
+        run: |
+          build() {
+            python3 benchmark/run-clean.py --mimalloc_only=y -m release -y "$@" -- xmake build mimalloc_tests
+          }
+          build -p iphoneos -a arm64 --appledev=simulator --target_minver=16.0
+          build -p iphoneos -a arm64 --target_minver=16.0
+          build -p appletvos -a arm64 --target_minver=16.0
+          build -p watchos -a arm64_32 --target_minver=9.0
+          build -p applexros -a arm64 --target_minver=1.0
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: '3.1.0'
+      - name: Install Android NDK
+        run: sdkmanager "ndk;$NDK_VERSION"
+      - name: Link each Android ABI
+        run: |
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            python3 benchmark/run-clean.py --mimalloc_only=y -p android -a "$abi" \
+              "--ndk=$ANDROID_HOME/ndk/$NDK_VERSION" --ndk_sdkver=21 -m release -y \
+              -- xmake build mimalloc_tests
+          done
+
+  webassembly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: '3.1.0'
+      - name: Run Emscripten allocation tests
+        run: |
+          emsdk="$RUNNER_TEMP/emsdk"
+          git clone --depth 1 --branch 5.0.0 https://github.com/emscripten-core/emsdk.git "$emsdk"
+          "$emsdk/emsdk" install 5.0.0
+          "$emsdk/emsdk" activate 5.0.0
+          source "$emsdk/emsdk_env.sh"
+          python3 benchmark/run-clean.py --mimalloc_only=y --mimalloc_override=required \
+            -p wasm -a wasm32 "--emsdk=$emsdk" -m release -y -- xmake test
+      - name: Run WASI allocation tests
+        run: |
+          sdk=wasi-sdk-34.0-x86_64-linux
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$sdk.tar.gz" \
+            --output "$RUNNER_TEMP/$sdk.tar.gz"
+          sha256sum --check <<< "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  $RUNNER_TEMP/$sdk.tar.gz"
+          tar -xzf "$RUNNER_TEMP/$sdk.tar.gz" -C "$RUNNER_TEMP"
+          python3 benchmark/run-clean.py --mimalloc_only=y --mimalloc_override=required \
+            -p cross -a wasm32 --toolchain=wasi --target_os=wasi "--sdk=$RUNNER_TEMP/$sdk" \
+            -m release -y -- xmake test

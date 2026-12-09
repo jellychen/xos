@@ -43,8 +43,57 @@ InstanceBoundsIndex::InstanceBoundsIndex(std::size_t count)
  * @param index Updated source slot, always within the original capacity.
  */
 void InstanceBoundsIndex::Invalidate(std::size_t index) noexcept {
-    for (auto node = leaves_ + index / leaf_capacity_; node && !tree_[node].dirty_; node /= 2) {
-        tree_[node].dirty_ = true;
+    InvalidateLeaf(index / leaf_capacity_, InstanceTransformBounds::Dirty::MATRIX);
+}
+
+/**
+ * @brief Invalidate a range without traversing one ancestor chain per matrix.
+ * @param first First changed slot in the fixed array.
+ * @param count Number of consecutive changed slots.
+ */
+void InstanceBoundsIndex::Invalidate(std::size_t first, std::size_t count) noexcept {
+    InvalidateRange(first, count, InstanceTransformBounds::Dirty::MATRIX);
+}
+
+/**
+ * @brief Mark a translation edit without discarding valid affine basis extrema.
+ * @param first First changed slot in the fixed array.
+ * @param count Number of consecutive changed slots.
+ */
+void InstanceBoundsIndex::InvalidateTranslations(std::size_t first, std::size_t count) noexcept {
+    InvalidateRange(first, count, InstanceTransformBounds::Dirty::TRANSLATION);
+}
+
+/**
+ * @brief Visit each intersecting leaf once, including a partially affected leaf.
+ * @param first First changed slot in the fixed array.
+ * @param count Number of consecutive changed slots.
+ * @param dirty Strength of the invalidation for the changed interval.
+ */
+void InstanceBoundsIndex::InvalidateRange(
+    std::size_t                    first,
+    std::size_t                    count,
+    InstanceTransformBounds::Dirty dirty) noexcept {
+    if (count == 0) {
+        return;
+    }
+    // The last affected slot can sit in an incomplete final leaf.
+    const auto lastLeaf = (first + count - 1) / leaf_capacity_;
+    for (auto leaf = first / leaf_capacity_; leaf <= lastLeaf; ++leaf) {
+        InvalidateLeaf(leaf, dirty);
+    }
+}
+
+/**
+ * @brief Retain the strongest pending edit at each level of the tree.
+ * @param leaf Zero-based leaf corresponding to the edited slots.
+ * @param dirty Strength of the invalidation to propagate.
+ */
+void InstanceBoundsIndex::InvalidateLeaf(
+    std::size_t leaf, InstanceTransformBounds::Dirty dirty) noexcept {
+    // All ancestors of an already dirty node have been marked at least as strongly.
+    for (auto node = leaves_ + leaf; node && tree_[node].dirty_ < dirty; node /= 2) {
+        tree_[node].dirty_ = dirty;
     }
 }
 
@@ -76,7 +125,7 @@ void InstanceBoundsIndex::RefreshPrefix(
     std::size_t                   width,
     std::span<const MeshInstance> instances,
     std::size_t                   activeCount) const noexcept {
-    if (first >= activeCount || !tree_[index].dirty_) {
+    if (first >= activeCount || tree_[index].dirty_ == InstanceTransformBounds::Dirty::CLEAN) {
         return;
     }
     if (std::min(first + width, instances.size()) <= activeCount) {
@@ -102,16 +151,30 @@ void InstanceBoundsIndex::RefreshPrefix(
  */
 void InstanceBoundsIndex::Refresh(std::size_t index, std::size_t first, std::size_t width,
                                   std::span<const MeshInstance> instances) const noexcept {
+    using Dirty  = InstanceTransformBounds::Dirty;
     auto& result = tree_[index];
-    if (!result.dirty_) {
+    if (result.dirty_ == Dirty::CLEAN) {
         return;
     }
     if (width == leaf_capacity_) {
-        // Rebuild the affected leaf so shrinking a previous extreme tightens later culling.
-        result.minimum_ = result.maximum_ = glm::make_mat4(instances[first].matrix_.data());
-        for (auto slot = first + 1; slot < std::min(first + width, instances.size()); ++slot) {
-            const auto matrix = glm::make_mat4(instances[slot].matrix_.data());
-            Extend(result, matrix, matrix);
+        // Replace extrema starting from a real slot so a shrinking interval tightens culling.
+        const auto end = std::min(first + width, instances.size());
+        if (result.dirty_ == Dirty::TRANSLATION) {
+            auto minimum = glm::make_vec4(instances[first].matrix_.data() + 12);
+            auto maximum = minimum;
+            for (auto slot = first + 1; slot < end; ++slot) {
+                const auto translation = glm::make_vec4(instances[slot].matrix_.data() + 12);
+                minimum = glm::min(minimum, translation);
+                maximum = glm::max(maximum, translation);
+            }
+            result.minimum_[3] = minimum;
+            result.maximum_[3] = maximum;
+        } else {
+            result.minimum_ = result.maximum_ = glm::make_mat4(instances[first].matrix_.data());
+            for (auto slot = first + 1; slot < end; ++slot) {
+                const auto matrix = glm::make_mat4(instances[slot].matrix_.data());
+                Extend(result, matrix, matrix);
+            }
         }
     } else {
         const auto half = width / 2;
@@ -124,7 +187,7 @@ void InstanceBoundsIndex::Refresh(std::size_t index, std::size_t first, std::siz
             Extend(result, tree_[left + 1].minimum_, tree_[left + 1].maximum_);
         }
     }
-    result.dirty_ = false;
+    result.dirty_ = Dirty::CLEAN;
 }
 
 }  // namespace XOS::Nerion::Detail

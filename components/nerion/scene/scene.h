@@ -74,6 +74,25 @@ public:
     std::shared_ptr<const MeshMaterial> override_material_;
 
     /**
+     * @brief Override the camera material for meshes, native lines, and sprites in this Scene.
+     * @param material Surface snapshot copied for future camera submissions.
+     * @details Objects with allow_override_ disabled keep their own material. Shadow depth uses
+     * the caster's own surface.
+     */
+    void SetOverrideMaterial(const MeshMaterial& material);
+
+    /**
+     * @brief Retain a shared camera material, or restore authored shading with an empty handle.
+     * @param material Shared surface to read during scene recording.
+     */
+    void SetOverrideMaterial(const std::shared_ptr<const MeshMaterial>& material) noexcept;
+
+    /**
+     * @brief Restore the camera materials authored on the scene nodes.
+     */
+    void ClearOverrideMaterial() noexcept;
+
+    /**
      * @brief Start a fresh, scene-owned physics world and register the authored descendants.
      * @param options Initial gravity, fixed step, substep limit and enabled state.
      * @return World owned by this Scene until replaced or disabled.
@@ -130,6 +149,14 @@ public:
     }
 
     /**
+     * @brief Use the WebGL canvas coverage pattern for four-sample SceneViews.
+     * @details Set with SetMsaaSamples(4) when matching a Three.js WebGL capture. This applies
+     * to the scene geometry in both linear and display color. Devices without programmable
+     * sample positions use their native pattern. GLES already rasterizes in canvas order.
+     */
+    bool webgl_msaa_{};
+
+    /**
      * @brief Request camera-jitter supersampling for each SceneView.
      * @param options Sample count and weighting. Set samples_ to one to disable it.
      */
@@ -173,7 +200,8 @@ public:
     }
 
     /**
-     * @brief Replace the ordered post-processing stack. Pass an empty list to disable it.
+     * @brief Replace the ordered post-processing stack inherited by SceneViews.
+     * @param effects Effects in execution order. Pass an empty list to clear the stack.
      */
     void SetPostEffects(const std::vector<PostEffect>& effects) {
         effects_ = effects;
@@ -201,16 +229,47 @@ public:
     }
 
     /**
-     * @brief Borrow the ordered effects applied to each completed scene image before composition.
+     * @brief Borrow the effective default effects until the next stack edit.
+     * @return An empty span while scene post effects are disabled.
      */
     [[nodiscard]] std::span<const PostEffect> PostEffects() const noexcept {
-        return effects_;
+        return post_effects_enabled_ ? std::span<const PostEffect>{effects_}
+                                     : std::span<const PostEffect>{};
     }
 
     /**
      * @brief Optional linear clear color shared by Views of this scene, including refraction.
      */
     std::optional<Color> background_;
+
+    /**
+     * @brief Draw this HDR environment behind the Scene, independently of its lighting.
+     * @details Assign an Environment loaded by Environment::LoadHdr. Clear the pointer to
+     * show background_ again. The clear color is also used before a live capture is ready.
+     * Environment::Resolution::DETAILED_SKY keeps more panorama detail when supported.
+     * @code
+     * scene.environment_ = Environment::LoadHdr("studio.hdr");
+     * scene.background_environment_ = scene.environment_;
+     * @endcode
+     */
+    std::shared_ptr<const Environment> background_environment_;
+
+    /**
+     * @brief Scale the visible sky radiance before output tone mapping.
+     */
+    float background_intensity_{1};
+
+    /**
+     * @brief Sample the visible environment at this perceptual roughness in [0, 1].
+     * @details Zero uses the sharp sky. Positive values reuse the prefiltered lighting atlas
+     * without changing the light received by scene geometry.
+     */
+    float background_blurriness_{};
+
+    /**
+     * @brief Rotate the visible sky about world Y, in radians.
+     */
+    float background_rotation_{};
 
     /**
      * @brief Fog shared by Views of this scene. Assign Fog, FogExp2 or std::monostate{}.
@@ -253,6 +312,26 @@ public:
      * @brief Enable shadow passes for this scene. Each light and mesh opts in independently.
      */
     bool shadows_enabled_{};
+
+    /**
+     * @brief Run image effects for Views of this scene, including per-View stack overrides.
+     * @details Set false to bypass these stacks and retain their parameters. Screen-space
+     * lighting, automatic object contours and geometry sampling have separate controls.
+     */
+    bool post_effects_enabled_{true};
+
+    /**
+     * @brief Enable the automatic Object3D Sobel contours in this scene.
+     * @details Set false to skip selection, mask rendering and composition, even when objects
+     * have an outline configured. The next render uses this setting.
+     */
+    bool object_outlines_enabled_{true};
+
+    /**
+     * @brief Select the one screen-space AA effect that follows object contours.
+     * @details This setting takes effect only when a visible object produces an outline.
+     */
+    OutlineAntialiasing object_outline_antialiasing_{OutlineAntialiasing::AUTO};
 
     /**
      * @brief Include back faces of double-sided glass in the camera's transmission backdrop.

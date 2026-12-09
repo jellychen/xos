@@ -21,13 +21,136 @@
 #include <vector>
 
 namespace XOS::Nerion::test {
+namespace {
+
+/**
+ * @brief Compare the one-texel and full-size captures of the same uniform glass backdrop.
+ * @param device Active backend with optional timestamp queries already enabled.
+ * @param compositor Frame planner used by the benchmark.
+ * @param scene Glass scene with no opaque geometry.
+ * @param view Camera and view of that scene.
+ * @param extent Physical framebuffer size in pixels.
+ */
+void BenchmarkUniformBackdrop(
+    Detail::Device&     device,
+    Detail::Compositor& compositor,
+    Scene&              scene,
+    const SceneView&    view,
+    PixelSize           extent) {
+    constexpr unsigned   kSamples = 18;
+    constexpr std::array kColors{
+        Color{    0,     0,     0,     0},
+        Color{0.13f, 0.27f, 0.45f, 0.75f},
+        Color{0.41f, 0.15f, 0.05f, 0.36f}
+    };
+    std::array<std::vector<double>, 2> completed;
+    std::array<std::vector<double>, 2> captures;
+    // The first retained pane is a physical material. Change its optical settings only in the
+    // correctness probes so the main workload and the browser timing retain the same inputs.
+    auto&      glass      = *static_cast<Mesh&>(*scene.Children().front()).material_.Standard();
+    const auto dispersion = glass.dispersion_;
+    const auto distance   = glass.attenuation_distance_;
+    const auto color      = glass.attenuation_color_;
+    for (unsigned sample = 0; sample < kSamples; ++sample) {
+        // Warm the same HDR transmission mode measured below. The last probes change color and
+        // coverage and switch attachment formats and sample counts to exercise cached resources.
+        const bool stress = sample >= kSamples - 6;
+        scene.background_ = kColors[stress ? sample % kColors.size() : 0];
+        scene.SetMsaaSamples(stress && sample % 2 ? 4 : 1);
+        if (stress) {
+            // Alternate absorption so the one-texel shortcut must preserve each wavelength's
+            // path length as well as the coverage of a tint-free dispersive pane.
+            glass.dispersion_           = 1.2f;
+            glass.attenuation_distance_ = sample % 2 ? 1.25f : distance;
+            glass.attenuation_color_    = {0.55f, 0.8f, 0.9f, 1};
+        }
+        const auto& plan = compositor.Build(
+            view, extent, 1, {0, 0, 0, 0}, {.linear_hdr_ = !stress || sample % 2 != 0});
+        // This fixture has no shadows or auxiliary passes. Its material and draw arrays are
+        // identical in both plans. The reference fills a separate full-size backdrop explicitly.
+        Detail::Frame full{
+            .targets_          = plan.targets_,
+            .draws_            = plan.draws_,
+            .lighting_         = plan.lighting_,
+            .raster_materials_ = plan.raster_materials_,
+            .hdr_              = plan.hdr_,
+            .passes_           = plan.passes_};
+        const auto found = std::ranges::find_if(full.passes_, [](const auto& operation) {
+            const auto* draw = std::get_if<Detail::DrawPass>(&operation);
+            return draw && draw->HasUniformTransmissionBackdrop();
+        });
+        if (found == full.passes_.end()) {
+            throw std::runtime_error("Expected a uniform transmission draw in the benchmark");
+        }
+        auto& draw = std::get<Detail::DrawPass>(*found);
+        if (device.GetBackend() == Backend::VULKAN) {
+            // Vulkan has already cleared the main color attachment when it reads this source.
+            draw.transmission_source_ = draw.target_;
+        } else {
+            // These backends can read a prefilled source before opening their main color pass.
+            const auto                target     = static_cast<unsigned>(full.targets_.size());
+            const auto&               viewTarget = full.targets_[draw.target_];
+            const Detail::FrameTarget backdrop{
+                .size_ = viewTarget.size_, .image_ = {}, .hdr_ = viewTarget.hdr_};
+            full.targets_.push_back(backdrop);
+            draw.transmission_source_ = target;
+            full.passes_.insert(found, Detail::ClearPass{target, draw.clear_color_});
+        }
+
+        const std::array<const Detail::Frame*, 2> frames{&full, &plan};
+        std::array<Image, 2>                      images;
+        for (unsigned order = 0; order < frames.size(); ++order) {
+            const auto index = (sample + order) % frames.size();
+            // The complete GPU frame is timed without image transfer and with both plans built.
+            if (!stress) {
+                const auto start = Detail::ReadbackProfile::Clock::now();
+                device.RenderOffscreenAndWait(*frames[index]);
+                if (sample >= 3) {
+                    completed[index].push_back(Detail::ReadbackProfile::Elapsed(start));
+                }
+            }
+            Detail::ReadbackProfile profile{.measure_transmission_capture_ = true};
+            images[index] = device.Readback(*frames[index], &profile);
+            if (!stress && sample >= 3 && profile.transmission_copy_ms_ &&
+                profile.transmission_mips_ms_) {
+                captures[index].push_back(
+                    *profile.transmission_copy_ms_ + *profile.transmission_mips_ms_);
+            }
+        }
+        compositor.Finish(true);
+        if (images[0].pixels_ != images[1].pixels_) {
+            throw std::runtime_error("Uniform glass backdrop changed the rendered pixels");
+        }
+    }
+    glass.dispersion_           = dispersion;
+    glass.attenuation_distance_ = distance;
+    glass.attenuation_color_    = color;
+    std::cout << "Uniform glass backdrop passed byte-for-byte frame comparison\n";
+    std::ranges::sort(completed[0]);
+    std::ranges::sort(completed[1]);
+    std::cout << "  Uniform complete GPU frame p50 full -> one texel: "
+              << completed[0][completed[0].size() / 2] << " ms -> "
+              << completed[1][completed[1].size() / 2] << " ms\n";
+    if (!captures[0].empty() && !captures[1].empty()) {
+        // Publish the cost of replacing the capture only. The readback is outside this interval.
+        std::ranges::sort(captures[0]);
+        std::ranges::sort(captures[1]);
+        std::cout << "  Uniform backdrop GPU p50 full -> one texel: "
+                  << captures[0][captures[0].size() / 2] << " ms -> "
+                  << captures[1][captures[1].size() / 2] << " ms\n";
+    }
+}
+
+}  // namespace
 
 /**
  * @brief Time the same chart and pane geometry with four different material modes.
  * @param options Native backend configuration shared by all four modes.
  * @param lighting Whether to render the matched directly lit variant.
+ * @param capture Whether to return the centered image for comparison after timing.
+ * @return The uniform opaque scene image when requested, otherwise an empty image.
  */
-void BenchmarkGlass(const IsolatedOptions& options, bool lighting) {
+Image BenchmarkGlass(const IsolatedOptions& options, bool lighting, bool capture) {
     using Detail::ReadbackProfile;
     constexpr PixelSize  kExtent{1280, 960};
     constexpr unsigned   kWarmup       = 7;
@@ -96,6 +219,40 @@ void BenchmarkGlass(const IsolatedOptions& options, bool lighting) {
         compositor.Finish(true);
         return image;
     };
+    /**
+     * @brief Time the same moving camera sequence as the browser, through GPU completion.
+     * @return Ordered frame durations without a readback, in milliseconds.
+     */
+    const auto completeFrames = [&] {
+        const auto complete = [&](unsigned index) {
+            const auto start    = ReadbackProfile::Clock::now();
+            camera.position_.x_ = (static_cast<float>(index % 16) - 8.0f) / 128.0f;
+            const auto& frame =
+                compositor.Build(view, kExtent, 1, {0, 0, 0, 0}, {.linear_hdr_ = true});
+            device->RenderOffscreenAndWait(frame);
+            compositor.Finish(true);
+            return ReadbackProfile::Elapsed(start);
+        };
+        // Let the backend initialize the scene and output pipelines before recording durations.
+        for (unsigned i = 0; i < kWarmup; ++i) {
+            static_cast<void>(complete(i));
+        }
+        std::array<double, kFrameSamples> durations{};
+        for (unsigned i = 0; i < durations.size(); ++i) {
+            durations[i] = complete(i);
+        }
+        std::ranges::sort(durations);
+        return durations;
+    };
+    /**
+     * @brief Print the nearest-rank percentiles used by the browser's fence benchmark.
+     * @param durations Sorted completed-frame samples in milliseconds.
+     */
+    const auto printCompletion = [&](const std::array<double, kFrameSamples>& durations) {
+        std::cout << "  Update to GPU completion p50 " << durations[kFrameSamples / 2 - 1]
+                  << " ms, p95 " << durations[kFrameSamples * 95 / 100 - 1] << " ms ("
+                  << durations.size() << " frames)\n";
+    };
     std::cout << (lighting ? "Lit frosted glass fixture at " : "Frosted glass fixture at ")
               << kExtent.width_ << 'x' << kExtent.height_ << ", " << kSamples
               << " samples per mode and composition path\n";
@@ -161,23 +318,7 @@ void BenchmarkGlass(const IsolatedOptions& options, bool lighting) {
             }
         }
 
-        // Exercise frame updates with the same periodic camera motion as the WebGL benchmark.
-        const auto completeFrame = [&](unsigned index) {
-            const auto start    = ReadbackProfile::Clock::now();
-            camera.position_.x_ = (static_cast<float>(index % 16) - 8.0f) / 128.0f;
-            const auto& frame =
-                compositor.Build(view, kExtent, 1, {0, 0, 0, 0}, {.linear_hdr_ = true});
-            device->RenderOffscreenAndWait(frame);
-            compositor.Finish(true);
-            return ReadbackProfile::Elapsed(start);
-        };
-        for (unsigned i = 0; i < kWarmup; ++i) {
-            static_cast<void>(completeFrame(i));
-        }
-        std::array<double, kFrameSamples> completion{};
-        for (unsigned i = 0; i < completion.size(); ++i) {
-            completion[i] = completeFrame(i);
-        }
+        const auto completion = completeFrames();
         // Compose must consume the moving frame's completed View image without repainting it.
         const auto completed = render(view, nullptr, nullptr, nullptr, true, false);
         const auto repainted = render(view, nullptr, nullptr);
@@ -185,11 +326,7 @@ void BenchmarkGlass(const IsolatedOptions& options, bool lighting) {
             throw std::runtime_error("Offscreen completion did not preserve the animated view");
         }
         camera.position_.x_ = 0.0f;
-        std::ranges::sort(completion);
-        // Use nearest-rank percentiles on both renderers.
-        std::cout << "  Update to GPU completion p50 " << completion[kFrameSamples / 2 - 1]
-                  << " ms, p95 " << completion[kFrameSamples * 95 / 100 - 1] << " ms ("
-                  << completion.size() << " frames)\n";
+        printCompletion(completion);
 
         if (options.backend_ == Backend::VULKAN) {
             // Collect extra query markers separately so they cannot change the frame comparison.
@@ -239,6 +376,17 @@ void BenchmarkGlass(const IsolatedOptions& options, bool lighting) {
             }
         }
     }
+    // The first child is the patterned opaque chart. Keep all four glass panes and lights.
+    scene.Remove(*scene.Children().front());
+    BenchmarkUniformBackdrop(*device, compositor, scene, view, kExtent);
+    // Both engines use the same opaque clear with the original frosted panes and lights.
+    scene.SetMsaaSamples(1);
+    scene.background_ = Color{0.035f, 0.055f, 0.08f, 1};
+    std::cout << "Uniform opaque backdrop\n";
+    printCompletion(completeFrames());
+    // The browser exports the same centered view after benchmarking its last moving pose.
+    camera.position_.x_ = 0;
+    return capture ? render(view, nullptr, nullptr) : Image{};
 }
 
 }  // namespace XOS::Nerion::test

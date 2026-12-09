@@ -46,6 +46,12 @@ public:
 private:
 
     /**
+     * @brief Enforce the local XY plane required by a reflected camera.
+     * @param geometry Proposed triangles with their current vertex bounds.
+     */
+    void ValidateGeometry(const Geometry& geometry) const override;
+
+    /**
      * @brief Settings used when the compositor paints this node in a SceneView.
      */
     ReflectorOptions options_;

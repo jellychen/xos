@@ -6,7 +6,7 @@
 #ifndef NXR_UI_PLATFORM_BACKEND_LINUX_WAYLAND_XDG_SHELL_H
 #define NXR_UI_PLATFORM_BACKEND_LINUX_WAYLAND_XDG_SHELL_H
 
-#include "../../../tool-popup-placement.h"
+#include "platform/tool-popup-placement.h"
 
 #include <wayland-client.h>
 

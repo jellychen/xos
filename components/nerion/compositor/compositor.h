@@ -10,6 +10,7 @@
 #include "shared-morph-geometry.h"
 #include "view-image.h"
 #include "../adapter/frame.h"
+#include "../postprocess/pass/object-outlines.h"
 #include "../postprocess/pass/saved-targets.h"
 #include "../postprocess/pass/temporal-stack.h"
 #include "../view/skia-view.h"
@@ -19,6 +20,7 @@
 
 namespace XOS::Nerion {
 class CubeCamera;
+class Scene;
 class TransitionView;
 }
 
@@ -31,6 +33,14 @@ class Compositor final {
 public:
 
     /**
+     * @brief Select a sampled texture limit when planning asset bindings.
+     * @param maximumTextureExtent Maximum sampled width or height supported by the backend.
+     */
+    explicit Compositor(int maximumTextureExtent = 4096) noexcept
+        : maximum_texture_extent_(maximumTextureExtent) {
+    }
+
+    /**
      * @brief Retain the custom output curve for subsequent presentation and exports.
      * @param options Validated program settings, or null for the identity curve.
      */
@@ -38,6 +48,7 @@ public:
 
     /**
      * @brief Plan presentation or readback. With update disabled only completed images are sampled.
+     * @param standalone True for a private single-scene View that cannot be composed later.
      * @return Plan borrowed until the next operation on this compositor.
      */
     [[nodiscard]] const Frame& Build(
@@ -49,7 +60,8 @@ public:
         bool                        update         = true,
         std::span<const PostEffect> effects        = {},
         bool                        localOrigin    = false,
-        bool                        previewEffects = false);
+        bool                        previewEffects = false,
+        bool                        standalone     = false);
 
     /**
      * @brief Compose one retained View at its local origin against transparent black.
@@ -112,6 +124,52 @@ public:
 private:
 
     /**
+     * @brief Carries a retained or pending contour across the scene effects that precede it.
+     */
+    struct OutlineComposition {
+        /**
+         * @brief Last retained layer or the frame index populated during this update.
+         */
+        std::optional<unsigned> layer_;
+
+        /**
+         * @brief Transient mask and deferred Sobel commands for a freshly painted scene.
+         */
+        std::optional<ObjectOutlines> plan_;
+
+        /**
+         * @brief Previous layer and staged View image, alive until this compositor build ends.
+         */
+        const FrameTarget* previous_{};
+        ViewImage*         staged_{};
+
+        /**
+         * @brief Single authored AA effect held for the contour, plus the scene's override.
+         */
+        std::optional<PostEffect> antialiasing_;
+        OutlineAntialiasing       antialiasing_mode_{OutlineAntialiasing::AUTO};
+
+        /**
+         * @brief Resolve the one terminal antialiasing operation for an outlined scene.
+         * @return Selected operation, or empty for explicitly disabled screen-space AA.
+         */
+        [[nodiscard]] std::optional<PostEffect> Antialiasing() const noexcept;
+
+        /**
+         * @brief Check whether a contour is available now or pending in the current frame.
+         * @return True when scene composition will receive a contour layer.
+         */
+        [[nodiscard]] bool HasContour() const noexcept;
+
+        /**
+         * @brief Run a deferred Sobel pass and publish its staged layer.
+         * @param frame Submission that owns the mask and resulting layer.
+         * @return Layer index, or empty when none was selected.
+         */
+        [[nodiscard]] std::optional<unsigned> Resolve(Frame& frame);
+    };
+
+    /**
      * @brief Independent history scopes within a composition root or child View.
      */
     enum class TemporalScope : std::size_t {
@@ -152,14 +210,16 @@ private:
     /**
      * @brief Resolve layout, optionally paint content, and optionally blend into the parent.
      * @param directSource Receives the completed image of a verified full-size root SceneView.
+     * @param finalOutline Copies the standalone scene's contour layer past the final stack.
      */
     void Visit(
         const View&                      view,
         Rect                             parent,
         PixelRect                        parentClip,
         std::optional<CompositionTarget> parentTarget,
-        bool                             screenRoot = false,
-        std::optional<unsigned>*         directSource = nullptr);
+        bool                             screenRoot   = false,
+        std::optional<unsigned>*         directSource = nullptr,
+        OutlineComposition*              finalOutline = nullptr);
 
     /**
      * @brief Prepare this drawable View's 3D or canvas commands in local coordinates.
@@ -171,16 +231,25 @@ private:
      * @param effects Effective stack requesting additional scene inputs for this View.
      * @param previous Previous completed View image and its camera selections.
      * @param next Staged image receiving this paint's camera selections.
+     * @param objectOutlines Optional deferred contours. Omit for non-screen captures.
      */
     void AppendContent(
-        const View&                 view,
-        Rect                        bounds,
-        CompositionTarget           target,
-        float                       rasterRatio,
-        Color                       clearColor,
-        std::span<const PostEffect> effects,
-        const ViewImage&            previous,
-        ViewImage&                  next);
+        const View&                    view,
+        Rect                           bounds,
+        CompositionTarget              target,
+        float                          rasterRatio,
+        Color                          clearColor,
+        std::span<const PostEffect>    effects,
+        const ViewImage&               previous,
+        ViewImage&                     next,
+        std::optional<ObjectOutlines>* objectOutlines = nullptr);
+
+    /**
+     * @brief Bind the Scene's visible environment using this renderer's published resources.
+     * @param scene Scene whose sky is independent of its lighting environment.
+     * @return One unprojected draw, or empty when the clear color supplies the background.
+     */
+    [[nodiscard]] std::optional<Draw> PrepareEnvironmentBackground(const Scene& scene);
 
     /**
      * @brief Find an image slot, creating the View's stable identity on first paint.
@@ -193,10 +262,12 @@ private:
     [[nodiscard]] unsigned AddTarget(FrameTarget target);
 
     /**
-     * @brief Select display-space multisampling for an eligible standalone scene paint.
+     * @brief Select display-space output for an eligible scene paint.
      * @param target Verified full-size retained image to present.
+     * @param output Tone mapping and exposure requested for the canvas.
+     * @param standalone True when the scene's resolved image can become the final output.
      */
-    void EncodeSceneSamples(unsigned target);
+    void EncodeSceneSamples(unsigned target, const OutputTransform& output, bool standalone);
 
     /**
      * @brief Obtain a linear sampleable image before a View enters the compositor.
@@ -231,6 +302,11 @@ private:
      * @brief Pooled arrays for the current GPU submission.
      */
     Frame frame_;
+
+    /**
+     * @brief Sampled texture extent allowed when choosing a background quality.
+     */
+    const int maximum_texture_extent_;
 
     /**
      * @brief Retained raster geometry for heavily reused instance poses on this renderer.

@@ -6,8 +6,8 @@
 #include "win32-accessibility.h"
 
 #include "win32-accessibility-state.h"
-#include "../../unicode.h"
-#include "../../window.h"
+#include "platform/unicode.h"
+#include "platform/window.h"
 
 #include <uiautomation.h>
 

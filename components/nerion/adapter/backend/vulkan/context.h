@@ -84,6 +84,13 @@ public:
     }
 
     /**
+     * @brief Return whether four portable canvas sample locations are enabled on this device.
+     */
+    [[nodiscard]] bool SupportsWebGlMsaa() const noexcept {
+        return webgl_msaa_;
+    }
+
+    /**
      * @brief Instance from which this device and any presentation surfaces are created.
      */
     VkInstance instance_{VK_NULL_HANDLE};
@@ -134,6 +141,11 @@ private:
      * @brief Whether the chosen device enabled swapchain operations.
      */
     bool swapchain_enabled_{};
+
+    /**
+     * @brief Whether custom four-sample locations and compatible depth images are supported.
+     */
+    bool webgl_msaa_{};
 };
 
 /**

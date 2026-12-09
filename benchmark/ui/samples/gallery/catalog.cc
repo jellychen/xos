@@ -30,6 +30,22 @@ constexpr GallerySpecimen kCatalog[]{
         <TextField style="Input" height="100" multiline="true" placeholder="Multiline text"
                    max-length="160" on-text-changed="log" />
       </Flex>)xml"},
+    {"RichText", "Text inline image formatted selectable", R"xml(
+      <RichText id="sample" style="Inset" max-width="430" padding="20"
+                text-color="@color/ink" on-selection-changed="log">
+        <Run text="Coastal field notes" font-size="24" bold="true" />
+        <Break />
+        <Break />
+        <Run text="At low tide, " />
+        <Image src="../chat/assets/coast.jpg" width="92" alt="[coast at low tide]" />
+        <Run text=" the rock pools open up along the shore." />
+        <Break />
+        <Break />
+        <Run text="Updated route" color="@color/accent" bold="true" underline="true" />
+        <Run text=" · " />
+        <Run text="old trail" strikethrough="true" />
+        <Run text=" · Drag to select and copy." italic="true" />
+      </RichText>)xml"},
     {         "ComboBox",                               "Inputs select dropdown", R"xml(
       <ComboBox id="sample" width="206" height="36" style="Action" selected-index="1"
                 items="Automatic|CPU|GPU" popup-row-height="34" popup-max-height="176"

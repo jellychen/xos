@@ -6,7 +6,7 @@
 #ifndef NXR_UI_PLATFORM_MACOS_APPKIT_WINDOW_H
 #define NXR_UI_PLATFORM_MACOS_APPKIT_WINDOW_H
 
-#include "../../window.h"
+#include "platform/window.h"
 #include "appkit-shared-raster.h"
 
 #import <CoreVideo/CoreVideo.h>
@@ -68,6 +68,13 @@ public:
     bool ForwardTextInput(const TextInputEvent& event);
 
     /**
+     * @brief Offer a native key to the focused component before text interpretation.
+     * @param event Physical key and macOS modifier state.
+     * @return True if the client handled the key.
+     */
+    bool ForwardKeyInput(const KeyEvent& event);
+
+    /**
      * @brief Query the current AppKit input context.
      * @param query Requested text and candidate geometry.
      * @return Context for the active Cocoa editor session.
@@ -123,6 +130,7 @@ public:
 
 private:
 
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
     /**
      * @brief Install a WebKit view in the AppKit client area.
      * @param ready Initialization result callback.
@@ -130,6 +138,7 @@ private:
      */
     [[nodiscard]] std::shared_ptr<NativeWebView> CreateNativeWebView(
         NativeWebView::ReadyCallback ready) override;
+#endif
 
     /**
      * @brief Resolve a CSS cursor to an AppKit shape or custom image.
@@ -257,7 +266,13 @@ private:
     void OnMetalSubmissionFailed() noexcept;
 
     /**
-     * @brief Allow the GPU queue's main-thread completion handler to mark a failed frame.
+     * @brief Reveal the window after its first frame matches the current native geometry.
+     * @param metrics Geometry of the frame accepted by the compositor.
+     */
+    void RevealFirstFrame(WindowMetrics metrics) noexcept;
+
+    /**
+     * @brief Allow Metal presentation and error callbacks on the AppKit thread.
      */
     friend class MetalRenderer;
 
@@ -282,6 +297,16 @@ private:
      * @brief True while AppKit is updating the backing layer.
      */
     bool updating_layer_ = false;
+
+    /**
+     * @brief Work-loop paint started, allowing drawing after the caller attaches the content.
+     */
+    bool initial_paint_requested_ = false;
+
+    /**
+     * @brief First current-size frame is ready for the user to see.
+     */
+    bool first_frame_revealed_ = false;
 
     /**
      * @brief Latest window size or visibility action requested inside a layer update.

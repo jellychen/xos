@@ -60,16 +60,36 @@ void Camera::SetMount(const std::shared_ptr<const Object3D>& node) noexcept {
 /**
  * @brief Resolve authored camera offsets, roll and the live mount transform.
  * @return World-space pose used to build the current View matrix.
- * @throws std::invalid_argument If the supplied world transform has no usable camera basis.
+ * @throws std::invalid_argument If the up vector is invalid or the mount has no usable basis.
  */
 CameraPose Camera::Pose() const {
-    // Preserve the established automatic up axis for manually aimed cameras at the poles.
+    // Preserve the established automatic up axis at the poles and honor an authored roll.
     constexpr float kVerticalThresholdSquared = 0.999f * 0.999f;
     glm::vec3       forward{
         target_.x_ - position_.x_, target_.y_ - position_.y_, target_.z_ - position_.z_};
-    glm::vec3 up = forward.y * forward.y < kVerticalThresholdSquared * glm::dot(forward, forward)
-                       ? glm::vec3{0, 1, 0}
-                       : glm::vec3{0, 0, 1};
+    glm::vec3 up{up_.x_, up_.y_, up_.z_};
+    if (up == glm::vec3{0, 1, 0}) {
+        // Keep the original pole test for default cameras and cube faces.
+        if (!(forward.y * forward.y < kVerticalThresholdSquared * glm::dot(forward, forward))) {
+            up = {0, 0, 1};
+        }
+    } else {
+        const glm::dvec3 authored{up};
+        const glm::dvec3 aim{forward};
+        const auto upLengthSquared = glm::dot(authored, authored);
+        if (!(upLengthSquared > 0) || !std::isfinite(upLengthSquared)) {
+            throw std::invalid_argument("Camera up direction requires a finite nonzero vector");
+        }
+        const auto forwardLengthSquared = glm::dot(aim, aim);
+        const auto alongUp = glm::dot(aim, authored);
+        if (alongUp * alongUp < kVerticalThresholdSquared * forwardLengthSquared * upLengthSquared) {
+            up = glm::vec3{authored / std::sqrt(upLengthSquared)};
+        } else {
+            // Pick an axis away from the direction the lens is aiming.
+            up = aim.z * aim.z < 0.5 * forwardLengthSquared ? glm::vec3{0, 0, 1}
+                                                          : glm::vec3{0, 1, 0};
+        }
+    }
     glm::vec4 eye{position_.x_, position_.y_, position_.z_, 1};
     if (const auto mount = mount_.lock()) {
         // Scale affects translation of nested offsets, while the lens uses a rigid basis.

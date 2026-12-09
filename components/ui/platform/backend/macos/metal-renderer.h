@@ -6,12 +6,13 @@
 #ifndef NXR_UI_PLATFORM_MACOS_METAL_RENDERER_H
 #define NXR_UI_PLATFORM_MACOS_METAL_RENDERER_H
 
-#include "../../window-metrics.h"
+#include "platform/window-metrics.h"
 
 #include "include/core/SkSurface.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
 
 #include <memory>
+#include <optional>
 
 #import <QuartzCore/CAMetalLayer.h>
 
@@ -71,9 +72,11 @@ public:
      * @brief Flush Skia drawing and present the same texture on the shared queue.
      * @param surface Completed Skia frame.
      * @param owner Weak window used to report asynchronous submission errors on the main thread.
+     * @param initial Metrics when the drawable should reveal the native window.
      * @return True when submitted to Metal.
      */
-    [[nodiscard]] bool Present(SkSurface& surface, std::weak_ptr<Window> owner);
+    [[nodiscard]] bool
+    Present(SkSurface& surface, std::weak_ptr<Window> owner, std::optional<WindowMetrics> initial);
 
     /**
      * @brief Drop the drawable after any frame scope, including a superseded paint.

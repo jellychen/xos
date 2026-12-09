@@ -93,6 +93,7 @@ std::array<Image, 4> CaptureAnimationBlend(Isolated& renderer) {
     VerifySparseBlend();
     VerifyAnimationWarp();
     VerifyAnimationLoops();
+    VerifyAnimationEvents();
     const auto asset = ModelLoader{}.Load(
         std::filesystem::path{NXR_TEXTURE_FIXTURES} / "gltf-animation-blend.gltf");
     const auto meshes = asset.MorphMeshes();

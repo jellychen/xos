@@ -43,6 +43,16 @@ public:
         return DrawMaterial{std::shared_ptr<const MeshMaterial>{page_, &stored}};
     }
 
+    /**
+     * @brief Retain the published material without copying it into another frame page.
+     * @param snapshot Immutable material already owned by its publication.
+     * @return Draw material sharing the same identity across views and frames.
+     */
+    [[nodiscard]] DrawMaterial UsePublished(
+        const std::shared_ptr<const MeshMaterial>& snapshot) const noexcept {
+        return DrawMaterial{snapshot};
+    }
+
 private:
 
     /**

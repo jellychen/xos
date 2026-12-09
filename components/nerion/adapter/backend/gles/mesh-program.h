@@ -30,6 +30,11 @@ struct GlesMeshProgram {
     GLint instance_clip_shift_{-1};
 
     /**
+     * @brief Layout selector and common transforms for textured instance batches.
+     */
+    GLint instance_basis_{-1};
+
+    /**
      * @brief Straight linear material color and opacity.
      */
     GLint tint_{};

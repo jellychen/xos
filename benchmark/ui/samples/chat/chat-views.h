@@ -6,7 +6,7 @@
 #ifndef NXR_UI_SAMPLES_CHAT_CHAT_VIEWS_H
 #define NXR_UI_SAMPLES_CHAT_CHAT_VIEWS_H
 
-#include "ui/view/controller/label.h"
+#include "ui/view/controller/basic/label.h"
 #include "ui/view/base/element-group.h"
 
 #include <initializer_list>

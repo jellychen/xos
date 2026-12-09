@@ -72,6 +72,7 @@ MaterialDataLayout::MaterialDataLayout(const MeshStandardParameters* material) {
         sheen_enabled_ ? &material->sheen_color_map_ : nullptr,
         sheen_enabled_ ? &material->sheen_roughness_map_ : nullptr,
         material->diffuse_roughness_ > 0 ? &material->diffuse_roughness_map_ : nullptr,
+        &material->alpha_map_,
     };
     unsigned unique = 0;
     for (unsigned slot = 0; slot < COUNT; ++slot) {
@@ -112,6 +113,11 @@ MaterialDataLayout::MaterialDataLayout(const MeshStandardParameters* material) {
             // Several texture views can sample the same packed source at different UVs.
             offsets_[slot] = offsets_[previous];
             continue;
+        }
+        // The combined extension texture stores byte maps. A lone floating-point map can still
+        // use the device sampler directly, without going through this packed representation.
+        if ((*sources_[slot])->IsRgba16f()) {
+            throw std::invalid_argument("Combined PBR data maps require RGBA8 source images");
         }
         const auto size = TexelCount(**sources_[slot]);
         if (size > maximumTexels - total) {

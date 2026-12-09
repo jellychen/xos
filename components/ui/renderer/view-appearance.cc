@@ -3,7 +3,7 @@
  * @brief Implements common Skia backgrounds, rounded clips and inside borders.
  */
 
-#include "../view/base/element.h"
+#include "view/base/element.h"
 
 #include "view-decoration.h"
 #include "paint-border-style.h"

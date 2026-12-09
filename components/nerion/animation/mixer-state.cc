@@ -233,7 +233,7 @@ std::vector<AnimationEvent> MixerState::Advance(double delta, bool observe) {
         throw std::invalid_argument("Animation time must be finite");
     }
     std::vector<AnimationEvent> events;
-    const AnimationStep step{time_, delta, observe && delta != 0 ? &events : nullptr};
+    const AnimationStep         step{time_, delta, observe && delta != 0 ? &events : nullptr};
     time_ = time;
     Sample(&step);
     return events;
@@ -276,9 +276,11 @@ void MixerState::Sample(const AnimationStep* step) {
             const auto boundary =
                 action->clock_.ObserveAdvance(step->previous_, time_, step->delta_, length);
             if (boundary.finished_ || boundary.loop_delta_) {
-                step->events_->push_back({action->clip_,
-                    boundary.finished_ ? AnimationEventType::FINISHED : AnimationEventType::LOOP,
-                    boundary.loop_delta_, step->delta_ < 0 ? -1 : 1});
+                step->events_->push_back(
+                    {action->clip_,
+                     boundary.finished_ ? AnimationEventType::FINISHED : AnimationEventType::LOOP,
+                     boundary.loop_delta_,
+                     step->delta_ < 0 ? -1 : 1});
             }
         } else if (step) {
             action->clock_.Advance(time_, step->delta_, length);

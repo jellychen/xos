@@ -3,7 +3,7 @@
  * @brief Closed tube geometry for a torus knot with independent texture seams.
  */
 
-#include "geometry.h"
+#include "primitive/torus-knot.h"
 
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
@@ -45,7 +45,7 @@ glm::dvec3 KnotCenter(double angle, double radius, double windingRatio) {
  * @throws std::invalid_argument If dimensions, winding or segment counts are invalid.
  * @throws std::length_error If the tessellation exceeds the indexed draw range.
  */
-std::shared_ptr<const Geometry> Geometry::TorusKnot(
+static Geometry BuildTorusKnot(
     float    radius,
     float    tubeRadius,
     unsigned tubularSegments,
@@ -112,7 +112,51 @@ std::shared_ptr<const Geometry> Geometry::TorusKnot(
             indices.insert(indices.end(), {start, end, start + 1, end, end + 1, start + 1});
         }
     }
-    return std::make_shared<const Geometry>(std::move(vertices), std::move(indices));
+    return Geometry(std::move(vertices), std::move(indices));
+}
+
+/**
+ * @brief Sample a closed frame along the knot and stitch its circular sections into a mesh.
+ * @param radius Positive radius of the torus curve.
+ * @param tubeRadius Positive radius of the swept cross section.
+ * @param tubularSegments Number of closed segments along the curve.
+ * @param radialSegments Number of segments around a section.
+ * @param p Positive winding count around the torus axis.
+ * @param q Positive winding count around the torus cross section.
+ * @throws std::invalid_argument If dimensions, winding or segment counts are invalid.
+ * @throws std::length_error If the tessellation exceeds the indexed draw range.
+ */
+TorusKnotGeometry::TorusKnotGeometry(
+    float    radius,
+    float    tubeRadius,
+    unsigned tubularSegments,
+    unsigned radialSegments,
+    unsigned p,
+    unsigned q)
+    : Geometry(BuildTorusKnot(radius, tubeRadius, tubularSegments, radialSegments, p, q)) {
+}
+
+/**
+ * @brief Sample a closed frame along the knot and stitch its circular sections into a mesh.
+ * @param radius Positive radius of the torus curve.
+ * @param tubeRadius Positive radius of the swept cross section.
+ * @param tubularSegments Number of closed segments along the curve.
+ * @param radialSegments Number of segments around a section.
+ * @param p Positive winding count around the torus axis.
+ * @param q Positive winding count around the torus cross section.
+ * @return Indexed triangle mesh with continuous tube normals.
+ * @throws std::invalid_argument If dimensions, winding or segment counts are invalid.
+ * @throws std::length_error If the tessellation exceeds the indexed draw range.
+ */
+std::shared_ptr<const Geometry> Geometry::TorusKnot(
+    float    radius,
+    float    tubeRadius,
+    unsigned tubularSegments,
+    unsigned radialSegments,
+    unsigned p,
+    unsigned q) {
+    return std::make_shared<const TorusKnotGeometry>(
+        radius, tubeRadius, tubularSegments, radialSegments, p, q);
 }
 
 }  // namespace XOS::Nerion

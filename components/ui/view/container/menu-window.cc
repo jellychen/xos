@@ -7,10 +7,14 @@
 
 #include "popup.h"
 #include "scroll-view.h"
-#include "../base/element-group.h"
-#include "../controller/image-view.h"
-#include "../controller/label.h"
-#include "../controller/svg-view.h"
+#include "view/base/element-group.h"
+#if !defined(XOS_UI_DISABLE_VIEW_IMAGE)
+#include "view/controller/basic/image.h"
+#endif
+#include "view/controller/basic/label.h"
+#if !defined(XOS_UI_DISABLE_VIEW_SVG)
+#include "view/controller/basic/svg.h"
+#endif
 
 #include <cmath>
 #include <utility>
@@ -87,16 +91,22 @@ public:
         SetEnabled(item_.enabled_);
         SetStateStyle(ElementState::HOVER, {.background_ = branch_->style_.hover_});
         auto icon = std::shared_ptr<Element>{};
+#if !defined(XOS_UI_DISABLE_VIEW_SVG)
         if (!item_.svg_icon_.empty()) {
             auto svg = std::make_shared<SvgView>();
             if (svg->SetSvg(item_.svg_icon_)) {
                 icon = std::move(svg);
             }
         }
+#endif
         if (!icon) {
+#if !defined(XOS_UI_DISABLE_VIEW_IMAGE)
             auto image = std::make_shared<ImageView>();
             image->SetImage(item_.icon_);
             icon = std::move(image);
+#else
+            icon = std::make_shared<Element>();
+#endif
         }
         icon->SetAttribute("width", "16");
         icon->SetAttribute("height", "16");

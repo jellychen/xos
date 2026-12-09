@@ -77,7 +77,8 @@ const MeshLitParameters* Surface(const Draw& draw) noexcept {
 bool RigidOpaque(const Draw& draw, const MeshLitParameters* surface) noexcept {
     const auto& unlit = draw.Material().unlit_;
     // A wireframe has no triangle area for world-space radiance or occlusion.
-    return draw.Topology() == PrimitiveTopology::TRIANGLES && draw.geometry_->LocalBounds() &&
+    return !draw.environment_background_ && draw.Topology() == PrimitiveTopology::TRIANGLES &&
+           draw.geometry_->LocalBounds() &&
            draw.Palette().empty() && draw.Morph().empty() &&
            (surface ? !surface->displacement_map_ && surface->alpha_test_ <= 0
                     : unlit.alpha_mode_ != MeshBasicOptions::AlphaMode::MASK ||

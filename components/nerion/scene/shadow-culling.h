@@ -24,5 +24,12 @@ namespace XOS::Nerion::Detail {
     std::span<const Draw> draws,
     const ShadowPlan&     plan);
 
+/**
+ * @brief Encode receiver regions that can overlap the caster depth in orthographic light faces.
+ * @param draws Complete frame draw storage indexed by the final list of authored casters.
+ * @param plan Atlas transforms, face membership and filters populated before this call.
+ */
+void PackShadowSampleBounds(std::span<const Draw> draws, ShadowPlan& plan) noexcept;
+
 }  // namespace XOS::Nerion::Detail
 #endif

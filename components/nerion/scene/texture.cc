@@ -6,6 +6,8 @@
 #include "texture.h"
 #include "../asset/avif/decode.h"
 #include "../asset/image/decode-hdr.h"
+#include "../asset/image/decode-jpeg.h"
+#include "../asset/image/ultra-hdr.h"
 #include "../asset/ktx2/decode.h"
 #include "../asset/webp/decode.h"
 #include "../core/inflate-zlib.h"
@@ -108,6 +110,34 @@ Texture::Texture(Image&& image, TextureColorSpace colorSpace, const TextureSampl
  */
 Texture::Texture(const Image& image, TextureColorSpace colorSpace, const TextureSampling& sampling)
     : Texture(Image{image}, colorSpace, sampling) {
+}
+
+/**
+ * @brief Retain a validated, linear, single-level RGBA16F texture.
+ * @param size Width and height in pixels.
+ * @param pixels Interleaved top-down binary16 texels.
+ */
+Texture::Texture(PixelSize size, std::vector<std::uint16_t>&& pixels) noexcept
+    : image_{size, {}}, rgba16f_(std::move(pixels)), color_space_(TextureColorSpace::LINEAR) {
+}
+
+/**
+ * @brief Validate the half-float level before making it available to native upload paths.
+ * @param size Texture extent in pixels.
+ * @param pixels Interleaved binary16 samples in RGBA order.
+ * @return Shared immutable texture with edge-clamped linear sampling.
+ */
+std::shared_ptr<const Texture> Texture::FromRgba16f(
+    PixelSize                    size,
+    std::vector<std::uint16_t>&& pixels) {
+    const auto [width, height] = size;
+    // Check dimensions before computing the expected number of channel words.
+    if (width <= 0 || height <= 0 ||
+        std::size_t(width) > std::numeric_limits<std::size_t>::max() / 4 / std::size_t(height) ||
+        pixels.size() != std::size_t(width) * height * 4) {
+        throw std::invalid_argument("Texture requires a complete RGBA16F image");
+    }
+    return std::shared_ptr<const Texture>{new Texture(size, std::move(pixels))};
 }
 
 /**
@@ -279,15 +309,42 @@ std::shared_ptr<const Texture> Texture::Load(
 }
 
 /**
- * @brief Validates and decodes a Radiance RGBE file into top-down linear RGB.
+ * @brief Decode one JPEG span into RGB using the renderer's existing raster decoder.
+ * @param jpeg Complete compressed JPEG data from the primary or auxiliary image.
+ * @return Decoder-owned pixels and their dimensions.
+ */
+Detail::JpegPixels Detail::DecodeJpegRgb(std::span<const std::uint8_t> jpeg) {
+    // Accept only a JPEG and verify the signed byte count expected by stb_image.
+    if (jpeg.size() < 2 || jpeg[0] != 0xff || jpeg[1] != 0xd8 ||
+        jpeg.size() > std::size_t(std::numeric_limits<int>::max())) {
+        throw std::invalid_argument("Expected a complete JPEG image");
+    }
+    PixelSize                                                 size;
+    std::unique_ptr<std::uint8_t, decltype(&stbi_image_free)> pixels{
+        stbi_load_from_memory(
+            jpeg.data(), int(jpeg.size()), &size.width_, &size.height_, nullptr, STBI_rgb),
+        stbi_image_free};
+    if (!pixels || size.width_ <= 0 || size.height_ <= 0) {
+        throw std::runtime_error("Unable to decode an Ultra HDR JPEG image");
+    }
+    return {size, std::move(pixels)};
+}
+
+/**
+ * @brief Decode a Radiance RGBE or Ultra HDR JPEG file into top-down linear RGB.
  * @param path Local HDR panorama path.
+ * @param mode Source interpretation for RGBE and Ultra HDR JPEG files.
  * @return Decoded dimensions and owned float pixels.
  */
-Detail::HdrImage Detail::DecodeHdrImage(const std::filesystem::path& path) {
+Detail::HdrImage Detail::DecodeHdrImage(const std::filesystem::path& path, HdrDecodeMode mode) {
     const auto bytes = ReadImage(path);
+    // JPEG requires two separate decodes and its gain metadata. RGBE already stores radiance.
+    if (bytes.size() >= 2 && bytes[0] == 0xff && bytes[1] == 0xd8) {
+        return DecodeUltraHdr(bytes, mode);
+    }
     const auto count = static_cast<int>(bytes.size());
     if (!stbi_is_hdr_from_memory(bytes.data(), count)) {
-        throw std::invalid_argument("Expected a Radiance HDR panorama");
+        throw std::invalid_argument("Expected a Radiance HDR or an Ultra HDR JPEG panorama");
     }
     PixelSize                                          size;
     std::unique_ptr<float, decltype(&stbi_image_free)> pixels{
@@ -295,6 +352,14 @@ Detail::HdrImage Detail::DecodeHdrImage(const std::filesystem::path& path) {
         stbi_image_free};
     if (!pixels) {
         throw std::runtime_error("Unable to decode HDR panorama");
+    }
+    if (mode == HdrDecodeMode::THREE_JS_R187) {
+        // stb represents the RGBE mantissa over 256. The reference uses 255 and uploads FP16.
+        constexpr double kReferenceScale = 256.0 / 255.0;
+        const auto       channels        = std::size_t(size.width_) * size.height_ * 3;
+        for (auto& channel : std::span{pixels.get(), channels}) {
+            channel = QuantizeHdrReference(static_cast<float>(channel * kReferenceScale));
+        }
     }
     return {size, std::move(pixels)};
 }

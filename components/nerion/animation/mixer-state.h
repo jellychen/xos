@@ -12,7 +12,6 @@
 #include "transform-blend.h"
 
 #include <map>
-#include <optional>
 #include <vector>
 
 namespace XOS::Nerion::Detail {

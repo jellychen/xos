@@ -51,6 +51,7 @@ struct SceneDrawRange {
  * @param previousLods This View's last accepted automatic selections.
  * @param nextLods This paint's staged selections.
  * @param coverageOnly Collect raster coverage without evaluating lights or sorting for blending.
+ * @param background Optional sky packet whose projection is filled for this camera.
  * @return Camera draw count and optional transmission start. The output can also contain
  * standalone shadow caster packets beyond the camera range.
  */
@@ -70,7 +71,8 @@ struct SceneDrawRange {
     std::unique_ptr<ShadowPlan>& shadows,
     const LodHistory&            previousLods,
     LodHistory&                  nextLods,
-    bool                         coverageOnly = false);
+    bool                         coverageOnly = false,
+    const Draw*                  background   = nullptr);
 
 /**
  * @brief Builds a clip-space rectangle transform while preserving depth and the homogeneous

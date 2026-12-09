@@ -61,6 +61,32 @@ if is_plat("macosx", "windows", "linux") then
             add_tests("physics")
         target_end()
     end
+    target("nerion_api_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("tests/scene-api.cc")
+        add_tests("nerion-api")
+    target_end()
+    target("nerion_geometry_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("tests/built-in-geometries.cc")
+        add_tests("nerion-geometries")
+    target_end()
+    target("nerion_composition_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("tests/multi-view-composition.cc")
+        if glm_root and glm_root ~= "" then
+            add_includedirs(path.join(glm_root, "include"))
+        else
+            add_packages("glm")
+        end
+        add_tests("nerion-composition")
+    target_end()
     target("render_tests")
         set_kind("binary")
         set_default(false)
@@ -74,7 +100,10 @@ if is_plat("macosx", "windows", "linux") then
                   "tests/asset-lifetime-fixture.cc", "tests/skin-state-fixture.cc",
                   "tests/cube-camera-fixture.cc", "tests/indirect-history-fixture.cc",
                   "tests/reflection-history-fixture.cc", "tests/glass-benchmark.cc",
-                  "tests/official-cube.cc", "tests/official-rect-area.cc", "tests/official-soldier.cc")
+                  "tests/official-cube.cc", "tests/official-rect-area.cc", "tests/official-soldier.cc",
+                  "tests/official-instancing-dynamic.cc", "tests/official-instancing-morph.cc",
+                  "tests/official-transmission.cc", "tests/official-gltf-lamp.cc",
+                  "tests/object-outline-fixture.cc")
         if glm_root and glm_root ~= "" then
             add_includedirs(path.join(glm_root, "include"))
         else

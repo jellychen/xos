@@ -8,9 +8,9 @@
 #include "ui/view/base/element-host.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/container/list-view.h"
-#include "ui/view/controller/button.h"
-#include "ui/view/controller/label.h"
-#include "ui/view/controller/text-field.h"
+#include "ui/view/controller/basic/button.h"
+#include "ui/view/controller/basic/label.h"
+#include "ui/view/controller/basic/text-field.h"
 
 #include "../../../common/functional/scope-exit.h"
 

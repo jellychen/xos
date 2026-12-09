@@ -13,10 +13,10 @@
 namespace XOS::Nerion::test {
 
 /**
- * @brief Capture the stock character at idle, mid-fade and walking poses.
+ * @brief Capture the stock character at idle, walking and both crossfade poses.
  * @param renderer Device used to produce the captures.
  * @param asset Path to Soldier.glb from the pinned Three.js checkout.
- * @return Three top-down frames stacked vertically.
+ * @return Four top-down frames stacked vertically.
  */
 [[nodiscard]] Image CaptureOfficialSoldier(Isolated& renderer, const std::filesystem::path& asset);
 
@@ -28,7 +28,7 @@ namespace XOS::Nerion::test {
 void BenchmarkOfficialSoldier(const IsolatedOptions& options, const std::filesystem::path& asset);
 
 /**
- * @brief Export the scene planner's poses for the same idle, mid-fade and walking ticks.
+ * @brief Export the scene planner's poses for the same four idle, walk and blend ticks.
  * @param asset Path to the pinned Soldier GLB.
  * @param directory Existing output directory for the numbered skin snapshots.
  */

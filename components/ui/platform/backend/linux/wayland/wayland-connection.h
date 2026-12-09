@@ -6,10 +6,10 @@
 #ifndef NXR_UI_PLATFORM_BACKEND_LINUX_WAYLAND_CONNECTION_H
 #define NXR_UI_PLATFORM_BACKEND_LINUX_WAYLAND_CONNECTION_H
 
-#include "../../desktop-backend.h"
-#include "../desktop-egl-displays.h"
+#include "platform/backend/desktop-backend.h"
+#include "platform/backend/linux/desktop-egl-displays.h"
 
-#include "../../../cursor.h"
+#include "platform/cursor.h"
 
 #include <EGL/egl.h>
 #include <wayland-client.h>
@@ -131,6 +131,22 @@ public:
      * @return Borrowed proxy, or null on compositors without xdg-decoration.
      */
     [[nodiscard]] wl_proxy* GetDecorationManager() const noexcept;
+
+    /**
+     * @brief Obtain the optional per-surface scale manager.
+     * @return Borrowed manager, or null when fractional scale is unavailable.
+     */
+    [[nodiscard]] wl_proxy* GetFractionalScaleManager() const noexcept {
+        return fractional_scale_manager_;
+    }
+
+    /**
+     * @brief Obtain the optional logical viewport manager.
+     * @return Borrowed viewporter, or null when scaling is unavailable.
+     */
+    [[nodiscard]] wl_proxy* GetViewporter() const noexcept {
+        return viewporter_;
+    }
 
     /**
      * @brief Get the native keyboard and input protocol adapter.
@@ -268,6 +284,26 @@ private:
      * @brief Optional manager for compositor-owned window decorations.
      */
     wl_proxy* decoration_manager_ = nullptr;
+
+    /**
+     * @brief Owned optional fractional scale manager.
+     */
+    wl_proxy* fractional_scale_manager_ = nullptr;
+
+    /**
+     * @brief Registry identity of the current fractional scale manager.
+     */
+    std::uint32_t fractional_scale_manager_id_ = 0;
+
+    /**
+     * @brief Owned optional viewport manager.
+     */
+    wl_proxy* viewporter_ = nullptr;
+
+    /**
+     * @brief Registry identity of the current viewport manager.
+     */
+    std::uint32_t viewporter_id_ = 0;
 
     /**
      * @brief Optional xdg_activation_v1 proxy for compositor-managed activation.

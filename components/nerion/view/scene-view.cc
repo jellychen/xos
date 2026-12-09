@@ -15,6 +15,31 @@
 namespace XOS::Nerion {
 
 /**
+ * @brief Use caller-managed inputs without allocating an ownership block.
+ * @param scene Scene that outlives the View's use of it.
+ * @param camera Camera that outlives the View's use of it.
+ */
+SceneView::SceneView(const Scene& scene, const XOS::Nerion::Camera& camera) noexcept {
+    Bind(scene, camera);
+}
+
+/**
+ * @brief Retain the inputs so local handles may be released after adding the View.
+ * @param scene Shared scene to paint.
+ * @param camera Shared camera used to paint the scene.
+ * @throws std::invalid_argument If either input is empty.
+ */
+SceneView::SceneView(
+    const std::shared_ptr<const Scene>&               scene,
+    const std::shared_ptr<const XOS::Nerion::Camera>& camera)
+    : scene_(scene), camera_(camera) {
+    // Reject missing inputs before the View can be inserted into the composition tree.
+    if (!scene_ || !camera_) {
+        throw std::invalid_argument("SceneView requires a scene and a camera");
+    }
+}
+
+/**
  * @brief Validate and store the physical scale for the next paint.
  * @param scale Finite fraction in (0, 1], with one matching the arranged raster size.
  * @throws std::invalid_argument If the fraction is invalid.
@@ -167,11 +192,16 @@ const std::optional<ScreenSpaceAmbientOcclusionOptions>& SceneView::ScreenSpaceA
 }
 
 /**
- * @brief Use the scene's effect stack unless this View has its own.
+ * @brief Resolve inherited image effects after applying both bypass switches.
  * @return Borrowed span of the view's effective effect stack.
  */
 std::span<const PostEffect> SceneView::PostEffects() const noexcept {
-    return HasPostEffectsOverride() ? View::PostEffects() : GetScene().PostEffects();
+    const auto& scene = GetScene();
+    // The scene switch covers every camera, including cameras with a local stack.
+    if (!post_effects_enabled_ || !scene.post_effects_enabled_) {
+        return {};
+    }
+    return HasPostEffectsOverride() ? View::PostEffects() : scene.PostEffects();
 }
 
 }  // namespace XOS::Nerion

@@ -6,7 +6,7 @@
 #include "wpe-input-context.h"
 
 #if defined(NXR_UI_WPE)
-#include "../../unicode.h"
+#include "platform/unicode.h"
 
 #include <algorithm>
 #include <limits>

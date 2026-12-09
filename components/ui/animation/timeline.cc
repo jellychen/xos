@@ -7,7 +7,7 @@
 
 #include "animation-timeline.h"
 #include "animation-tween.h"
-#include "../view/base/element.h"
+#include "view/base/element.h"
 
 #include <algorithm>
 #include <charconv>

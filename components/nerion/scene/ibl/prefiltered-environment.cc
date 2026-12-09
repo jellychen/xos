@@ -5,10 +5,12 @@
 
 #include "prefiltered-environment.h"
 #include "cube-level.h"
+#include "../cube-layout.h"
 #include "../../core/parallel-work.h"
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/gtc/packing.hpp>
 #include <glm/vec4.hpp>
 
 #include <algorithm>
@@ -22,20 +24,19 @@ namespace XOS::Nerion::Detail {
 namespace {
 
 /**
- * @brief Number of levels in the source mip chain, including its 256- and 1-texel faces.
+ * @brief Face size used for procedural and smaller panoramas.
  */
-constexpr int kSourceLevels = 9;
+constexpr int kBaseSize = 256;
 
 /**
- * @brief The base source and three-band reference integration texture face sizes.
+ * @brief Largest baked face size compatible with the GLES 3.0 minimum 2D texture limit.
  */
-constexpr int kBaseSize        = 1 << (kSourceLevels - 1);
+constexpr int kHighResolutionBase = 512;
+
+/**
+ * @brief Extent of the small source faces used for direct solid-angle integration.
+ */
 constexpr int kIntegrationSize = 16;
-
-/**
- * @brief Number of output levels. The last level has cosine-weighted 8×8 faces.
- */
-constexpr int kEnvironmentLevels = 6;
 
 /**
  * @brief Number of importance samples for each sharp radiance output texel.
@@ -43,9 +44,9 @@ constexpr int kEnvironmentLevels = 6;
 constexpr int kSamples = 256;
 
 /**
- * @brief Two-column-band layout in pixels, shared with the lighting shaders.
+ * @brief Last level of the roughness pyramid, expressed as the exponent of its 8-texel face.
  */
-constexpr PixelSize kAtlasSize{3 * (kBaseSize + 2), 3 * kBaseSize + 8};
+constexpr int kDiffuseExponent = 3;
 
 /**
  * @brief Tangent-space light direction, normalized weight and source mip for a GGX sample.
@@ -73,10 +74,11 @@ struct EnvironmentTap {
  * @return Four encoded bytes in RGBA order.
  */
 std::array<std::uint8_t, 4> EncodeRadiance(glm::vec3 color) {
-    color = glm::clamp(color, glm::vec3{0}, glm::vec3{16});
-    const float multiplier =
-        std::max(1.0f, std::ceil(std::max({color.r, color.g, color.b}) * (255.0f / 16)));
-    const float scale = (255.0f * 255.0f / 16) / multiplier;
+    color                  = glm::clamp(color, glm::vec3{0}, glm::vec3{kRgbmEnvironmentMaximum});
+    const float multiplier = std::max(
+        1.0f,
+        std::ceil(std::max({color.r, color.g, color.b}) * (255.0f / kRgbmEnvironmentMaximum)));
+    const float scale = (255.0f * 255.0f / kRgbmEnvironmentMaximum) / multiplier;
     return {
         static_cast<std::uint8_t>(std::lround(color.r * scale)),
         static_cast<std::uint8_t>(std::lround(color.g * scale)),
@@ -85,26 +87,42 @@ std::array<std::uint8_t, 4> EncodeRadiance(glm::vec3 color) {
 }
 
 /**
+ * @brief Store a linear radiance value in the same GPU format as a captured environment.
+ * @param color Linear sample after convolution.
+ * @return Interleaved binary16 radiance with opaque alpha.
+ */
+std::array<std::uint16_t, 4> EncodeHalfRadiance(glm::vec3 color) {
+    color = glm::clamp(color, glm::vec3{0}, glm::vec3{kHalfEnvironmentMaximum});
+    return {
+        glm::packHalf1x16(color.r),
+        glm::packHalf1x16(color.g),
+        glm::packHalf1x16(color.b),
+        glm::packHalf1x16(1.0f)};
+}
+
+/**
  * @brief Invert the perceptual roughness-to-mip relation.
  * @param level Prefiltered mip index.
+ * @param lastLevel Index of the cosine-weighted diffuse mip.
  * @return Roughness in [0, 1] represented by the mip.
  */
-float LevelRoughness(int level) {
-    return 1.0f - std::sqrt(1.0f - static_cast<float>(level) / (kEnvironmentLevels - 1));
+float LevelRoughness(int level, int lastLevel) {
+    return 1.0f - std::sqrt(1.0f - static_cast<float>(level) / lastLevel);
 }
 
 /**
  * @brief Create GGX VNDF taps for the case where the view aligns with the surface normal.
  * @param roughness Perceptual roughness of this output mip.
+ * @param sourceExponent Log2 of the base face size and the index of its last mip.
  * @return Reusable tangent-space directions, weights and source mip levels.
  */
-std::array<EnvironmentTap, kSamples> ImportanceSamples(float roughness) {
+std::array<EnvironmentTap, kSamples> ImportanceSamples(float roughness, int sourceExponent) {
     // Solid angle follows the inverse PDF, so broad tail samples use lower-frequency source
     // mips. Include a half-mip bias to reduce undersampling at bright HDR texels.
     const float alpha   = roughness * roughness;
     const float alpha2  = alpha * alpha;
-    const float mipBias = std::log2(static_cast<float>(kBaseSize)) +
-                          0.5f * std::log2(6.0f / (kSamples * alpha2)) + 0.5f;
+    const float mipBias =
+        static_cast<float>(sourceExponent) + 0.5f * std::log2(6.0f / (kSamples * alpha2)) + 0.5f;
     std::array<EnvironmentTap, kSamples> kernel{};
     float                                totalWeight = 0;
 
@@ -120,7 +138,7 @@ std::array<EnvironmentTap, kSamples> ImportanceSamples(float roughness) {
         const float sine    = 2.0f * alpha * std::sqrt(xi * (1.0f - xi)) * inverse;
         const float weight  = std::max(cosine, 0.0f);
         const float mip     = std::clamp(
-            std::log2(alpha2 * inverse) + mipBias, 0.0f, static_cast<float>(kSourceLevels - 1));
+            std::log2(alpha2 * inverse) + mipBias, 0.0f, static_cast<float>(sourceExponent));
         kernel[i] = {
             {sine * std::cos(phi), sine * std::sin(phi), cosine},
             weight, mip
@@ -136,27 +154,33 @@ std::array<EnvironmentTap, kSamples> ImportanceSamples(float roughness) {
 /**
  * @brief Resample equirectangular radiance into an antialiased cubemap and its source mips.
  * @param sample Thread-safe directional sampler of the authored environment.
+ * @param baseSize Interior width of a base face.
+ * @param sourceExponent Log2 of the base face size and the index of its last mip.
  * @return Original cubemap and a box-filtered mip chain used by the prefilter.
  */
-std::vector<CubeLevel> BakeSource(const std::function<glm::vec3(const glm::vec3&)>& sample) {
+std::vector<CubeLevel> BakeSource(
+    const std::function<glm::vec3(const glm::vec3&)>& sample,
+    int                                               baseSize,
+    int                                               sourceExponent) {
     std::vector<CubeLevel> mips;
-    mips.reserve(kSourceLevels);
-    auto& base = mips.emplace_back(kBaseSize);
+    mips.reserve(sourceExponent + 1);
+    auto& base = mips.emplace_back(baseSize);
 
-    // Subpixel samples retain sharp sources during equirectangular-to-cube reprojection.
-    ParallelFor(0, 6 * kBaseSize, [&](int row) {
-        const int            face = row / kBaseSize;
-        const int            y    = row % kBaseSize;
+    // A cube texel subtends a different solid angle from a panorama texel. Four samples
+    // preserve the energy of small HDR highlights at both source face sizes.
+    ParallelFor(0, 6 * baseSize, [&](int row) {
+        const int face = row / baseSize;
+        const int y    = row % baseSize;
         constexpr std::array offsets{
             glm::vec2{0.25f, 0.25f},
             glm::vec2{0.75f, 0.25f},
             glm::vec2{0.25f, 0.75f},
             glm::vec2{0.75f, 0.75f},
         };
-        for (int x = 0; x < kBaseSize; ++x) {
+        for (int x = 0; x < baseSize; ++x) {
             glm::vec3 sum{};
             for (const auto& offset : offsets) {
-                const auto uv = (glm::vec2{x, y} + offset) / static_cast<float>(kBaseSize);
+                const auto uv = (glm::vec2{x, y} + offset) / static_cast<float>(baseSize);
                 sum += sample(glm::normalize(CubeDirection(face, uv)));
             }
             base.At(face, x, y) = 0.25f * sum;
@@ -165,7 +189,7 @@ std::vector<CubeLevel> BakeSource(const std::function<glm::vec3(const glm::vec3&
     base.FillGutters();
 
     // Each level reads its completed predecessor. All rows of one level can run in parallel.
-    for (int level = 1; level < kSourceLevels; ++level) {
+    for (int level = 1; level <= sourceExponent; ++level) {
         const auto& previous = mips[level - 1];
         const int   size     = previous.Size() / 2;
         auto&       mip      = mips.emplace_back(size);
@@ -247,27 +271,36 @@ glm::vec3 PrefilterRough(
 
 /**
  * @brief Pack an already prefiltered mip into tiles with sampling-safe cube borders.
- * @param atlas Preallocated RGBM texture image shared by all levels.
+ * @tparam Channel Native atlas channel storage type.
+ * @tparam Encode Radiance encoder returning four contiguous native channels.
+ * @param pixels Preallocated image storage shared by all levels.
+ * @param atlasSize Atlas extent in pixels.
+ * @param baseSize Interior width of a base face.
  * @param level Output level index.
  * @param cube Linear face texels and their populated gutters.
+ * @param encode Conversion from linear radiance to atlas channels.
  */
-void PackLevel(Image& atlas, int level, const CubeLevel& cube) {
-    // Level zero uses the top band. Level one occupies the left of the lower band, and
-    // levels two through five stack at its right to keep the texture compact.
-    const int size        = cube.Size();
-    const int tile        = size + 2;
-    const int left        = level < 2 ? 0 : 3 * (kBaseSize / 2 + 2);
-    const int lowerOffset = level < 2 ? 0 : 2 * (kBaseSize / 2 - 2 * size + 2 * (level - 2));
-    const int top         = level == 0 ? 0 : 2 * (kBaseSize + 2) + lowerOffset;
+template <class Channel, class Encode>
+void PackLevel(
+    std::span<Channel> pixels,
+    PixelSize          atlasSize,
+    int                baseSize,
+    int                level,
+    const CubeLevel&   cube,
+    const Encode&      encode) {
+    // Level zero fills the top band. Fold levels two and above beside level one.
+    const int tile = cube.Size() + 2;
+    const int left = level < 2 ? 0 : kCubeColumns * (baseSize / 2 + 2);
+    const int top  = CompactCubeBandTop(baseSize, level);
     ParallelFor(0, 6 * tile, [&](int row) {
         const int  face    = row / tile;
         const int  y       = row % tile;
-        const int  outputY = top + (face / 3) * tile + y;
-        const int  outputX = left + (face % 3) * tile;
-        const auto offset  = static_cast<std::size_t>(outputY * atlas.size_.width_ + outputX) * 4;
+        const int  outputY = top + (face / kCubeColumns) * tile + y;
+        const int  outputX = left + (face % kCubeColumns) * tile;
+        const auto offset  = static_cast<std::size_t>(outputY * atlasSize.width_ + outputX) * 4;
         for (int x = 0; x < tile; ++x) {
-            const auto packed = EncodeRadiance(cube.At(face, x - 1, y - 1));
-            std::ranges::copy(packed, atlas.pixels_.begin() + offset + x * 4);
+            const auto packed = encode(cube.At(face, x - 1, y - 1));
+            std::ranges::copy(packed, pixels.begin() + offset + x * 4);
         }
     });
 }
@@ -277,24 +310,40 @@ void PackLevel(Image& atlas, int level, const CubeLevel& cube) {
 /**
  * @brief Bake the mirror, GGX reflections and diffuse irradiance into one portable texture.
  * @param sample Thread-safe sampler of linear radiance in a unit world-space direction.
+ * @param linearAtlas Whether to keep radiance in half-float pixels instead of RGBM.
+ * @param highResolution Whether the source can supply 512 texels per cubemap face.
  * @return Immutable atlas for all native graphics backends.
  */
 std::shared_ptr<const Texture> BakeEnvironment(
-    const std::function<glm::vec3(const glm::vec3&)>& sample) {
-    const auto source = BakeSource(sample);
-    Image      atlas{
-        kAtlasSize,
-        std::vector<std::uint8_t>(kAtlasSize.width_ * kAtlasSize.height_ * 4),
+    const std::function<glm::vec3(const glm::vec3&)>& sample,
+    bool                                              linearAtlas,
+    bool                                              highResolution) {
+    // Use linear filtering for high detail, including across the gutters of bright reflections.
+    const int                 baseSize       = highResolution ? kHighResolutionBase : kBaseSize;
+    const int                 sourceExponent = std::countr_zero(static_cast<unsigned>(baseSize));
+    const int                 lastLevel      = sourceExponent - kDiffuseExponent;
+    const bool                half           = linearAtlas || highResolution;
+    const auto                source         = BakeSource(sample, baseSize, sourceExponent);
+    const auto atlasSize = CompactCubeAtlasSize(baseSize, lastLevel, 1 << kDiffuseExponent);
+    const auto                channels  = std::size_t(atlasSize.width_) * atlasSize.height_ * 4;
+    std::vector<std::uint8_t> compact(half ? 0 : channels);
+    std::vector<std::uint16_t> linear(half ? channels : 0);
+    const auto                 pack = [&](int level, const CubeLevel& cube) {
+        if (half) {
+            PackLevel(std::span{linear}, atlasSize, baseSize, level, cube, EncodeHalfRadiance);
+        } else {
+            PackLevel(std::span{compact}, atlasSize, baseSize, level, cube, EncodeRadiance);
+        }
     };
-    PackLevel(atlas, 0, source[0]);
+    pack(0, source[0]);
 
     // Reuse the solid angle and the two radiance values for every pair of opposite texels in
     // the small source mip. A cube texel's solid angle is proportional to 1 / length(ray)^3.
     constexpr int integrationCount = 3 * kIntegrationSize * kIntegrationSize;
     std::array<glm::vec4, integrationCount>                directions;
     std::array<std::array<glm::vec3, 2>, integrationCount> radiance;
-    constexpr int                                          integrationLevel =
-        kSourceLevels - 1 - std::countr_zero(static_cast<unsigned>(kIntegrationSize));
+    const int                                              integrationLevel =
+        sourceExponent - std::countr_zero(static_cast<unsigned>(kIntegrationSize));
     const auto& integrated = source[integrationLevel];
     for (int i = 0; i < integrationCount; ++i) {
         const int  face = 2 * (i / (kIntegrationSize * kIntegrationSize));
@@ -309,13 +358,13 @@ std::shared_ptr<const Texture> BakeEnvironment(
 
     // Importance sampling resolves the sharp lobes. Summing a small source mip avoids noise in
     // the broad tail, where every sample can cover many source texels.
-    for (int level = 1; level < kEnvironmentLevels; ++level) {
-        const bool  sharp     = level < kEnvironmentLevels - 3;
-        const float roughness = LevelRoughness(level);
+    for (int level = 1; level <= lastLevel; ++level) {
+        const bool  sharp     = level <= lastLevel - 3;
+        const float roughness = LevelRoughness(level, lastLevel);
         const float alpha2    = roughness * roughness * roughness * roughness;
-        const auto  kernel =
-            sharp ? ImportanceSamples(roughness) : std::array<EnvironmentTap, kSamples>{};
-        const int size = kBaseSize >> level;
+        const auto  kernel    = sharp ? ImportanceSamples(roughness, sourceExponent)
+                                      : std::array<EnvironmentTap, kSamples>{};
+        const int   size      = baseSize >> level;
         CubeLevel filtered{size};
         ParallelFor(0, 6 * size, [&](int row) {
             const int face = row / size;
@@ -329,9 +378,48 @@ std::shared_ptr<const Texture> BakeEnvironment(
             }
         });
         filtered.FillGutters();
-        PackLevel(atlas, level, filtered);
+        pack(level, filtered);
     }
-    return std::make_shared<const Texture>(std::move(atlas));
+    if (half) {
+        return Texture::FromRgba16f(atlasSize, std::move(linear));
+    }
+    return std::make_shared<const Texture>(Image{atlasSize, std::move(compact)});
+}
+
+/**
+ * @brief Write the sharp sky directly into GPU upload storage without a second float cubemap.
+ * @param sample Thread-safe sampler of linear radiance in a unit world-space direction.
+ * @param faceSize Interior width of each sky face, either 512 or 1024 texels.
+ * @return Linear atlas containing one 1024-texel cubemap band.
+ */
+std::shared_ptr<const Texture> BakeDetailedSky(
+    const std::function<glm::vec3(const glm::vec3&)>& sample,
+    int                                               faceSize) {
+    const int                  stride = faceSize + 2;
+    const PixelSize            atlasSize{kCubeColumns * stride, kCubeRows * stride};
+    std::vector<std::uint16_t> pixels(std::size_t(atlasSize.width_) * atlasSize.height_ * 4);
+    const auto                 write = [&](int face, int x, int y, const glm::vec3& color) {
+        const auto packed = EncodeHalfRadiance(color);
+        std::ranges::copy(packed, pixels.begin() + CubeAtlasOffset(stride, face, x, y));
+    };
+    const auto read = [&](int face, int x, int y) {
+        const auto offset = CubeAtlasOffset(stride, face, x, y);
+        return glm::vec3{
+            glm::unpackHalf1x16(pixels[offset]),
+            glm::unpackHalf1x16(pixels[offset + 1]),
+            glm::unpackHalf1x16(pixels[offset + 2])};
+    };
+    // Each worker writes a disjoint row. Gutter sampling starts after all interiors are ready.
+    ParallelFor(0, 6 * faceSize, [&](int row) {
+        const int face = row / faceSize;
+        const int y    = row % faceSize;
+        for (int x = 0; x < faceSize; ++x) {
+            const auto uv = (glm::vec2{x, y} + 0.5f) / static_cast<float>(faceSize);
+            write(face, x, y, sample(glm::normalize(CubeDirection(face, uv))));
+        }
+    });
+    FillCubeGutters(faceSize, read, write);
+    return Texture::FromRgba16f(atlasSize, std::move(pixels));
 }
 
 /**
@@ -340,6 +428,11 @@ std::shared_ptr<const Texture> BakeEnvironment(
  * @return Single-texel texture compatible with the regular lookup and roughness levels.
  */
 std::shared_ptr<const Texture> BakeUniformEnvironment(const glm::vec3& radiance) {
+    if (std::max({radiance.r, radiance.g, radiance.b}) > kRgbmEnvironmentMaximum) {
+        // A clamp-to-edge sampler reads the same texel for every face and band.
+        const auto pixel = EncodeHalfRadiance(radiance);
+        return Texture::FromRgba16f({1, 1}, {pixel.begin(), pixel.end()});
+    }
     const auto pixel = EncodeRadiance(radiance);
     return std::make_shared<const Texture>(Image{
         {            1,           1},

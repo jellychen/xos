@@ -48,6 +48,11 @@ struct OutlinePass {
          * @brief Add edge color, glow and optional pattern over the image stack input.
          */
         OVERLAY,
+
+        /**
+         * @brief Detect an outer Sobel contour and blend it into the already rendered scene.
+         */
+        SOBEL,
     };
 
     /**

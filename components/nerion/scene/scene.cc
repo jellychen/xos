@@ -1,6 +1,6 @@
 /**
  * @file scene.cc
- * @brief Implements scene hierarchy edits and the initial mesh and texture types.
+ * @brief Implements shared geometry and mesh state.
  */
 
 #include "mesh.h"
@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -44,6 +43,67 @@ std::optional<GeometryBounds> ComputeBounds(const auto& positions, auto project)
     return GeometryBounds{low, high, center};
 }
 
+/**
+ * @brief Bound the input positions of each joint for conservative shadow projection.
+ * @param vertices Immutable geometry ordered identically to its skin stream.
+ * @param skin Validated joint indices and authored blend weights.
+ * @param jointCount Smallest joint palette addressed by the geometry.
+ * @return Joint extents in palette order, empty if convex skinning cannot be proven.
+ */
+std::vector<std::optional<GeometryBounds>> BuildSkinJointBounds(
+    std::span<const Vertex>     vertices,
+    std::span<const SkinVertex> skin,
+    unsigned                    jointCount) {
+    std::vector<std::optional<GeometryBounds>> bounds(jointCount);
+    for (std::size_t vertex = 0; vertex < skin.size(); ++vertex) {
+        const auto& position  = vertices[vertex].position_;
+        const auto& influence = skin[vertex];
+        if (!std::isfinite(position.x_) || !std::isfinite(position.y_) ||
+            !std::isfinite(position.z_) ||
+            std::abs(
+                std::accumulate(influence.weights_.begin(), influence.weights_.end(), 0.0) - 1.0) >
+                SkinVertex::weight_sum_tolerance_) {
+            return {};
+        }
+        for (unsigned lane = 0; lane < influence.weights_.size(); ++lane) {
+            const float weight = influence.weights_[lane];
+            if (!(weight >= 0.0f && std::isfinite(weight))) {
+                // Negative or undefined weights can move a vertex outside the union of joints.
+                return {};
+            }
+            if (weight == 0.0f) {
+                continue;
+            }
+            auto& extent = bounds[static_cast<unsigned>(influence.joints_[lane])];
+            if (!extent) {
+                extent = GeometryBounds{position, position, position};
+                continue;
+            }
+            auto& lo = extent->minimum_;
+            auto& hi = extent->maximum_;
+            lo.Set(
+                std::min(lo.x_, position.x_),
+                std::min(lo.y_, position.y_),
+                std::min(lo.z_, position.z_));
+            hi.Set(
+                std::max(hi.x_, position.x_),
+                std::max(hi.y_, position.y_),
+                std::max(hi.z_, position.z_));
+        }
+    }
+    for (auto& extent : bounds) {
+        if (extent) {
+            const auto& lo = extent->minimum_;
+            const auto& hi = extent->maximum_;
+            extent->center_.Set(
+                std::midpoint(lo.x_, hi.x_),
+                std::midpoint(lo.y_, hi.y_),
+                std::midpoint(lo.z_, hi.z_));
+        }
+    }
+    return bounds;
+}
+
 }  // namespace
 
 /**
@@ -60,7 +120,7 @@ std::optional<GeometryBounds> Geometry::TriangleBoundsForMorph(
     if (weights.empty()) {
         return bounds_;
     }
-    if (weights.size() != morph_targets_.size()) {
+    if (weights.size() != attributes_->morph_targets_.size()) {
         return std::nullopt;
     }
 
@@ -75,10 +135,10 @@ std::optional<GeometryBounds> Geometry::TriangleBoundsForMorph(
         if (!std::isfinite(weight)) {
             return std::nullopt;
         }
-        if (weight == 0 || morph_targets_[index].positions_.empty()) {
+        if (weight == 0 || attributes_->morph_targets_[index].positions_.empty()) {
             continue;
         }
-        const auto& delta = morph_position_bounds_[index];
+        const auto& delta = attributes_->morph_position_bounds_[index];
         // Retain the draw when a driver may flush the coefficient itself before multiplication.
         if (!delta || std::abs(weight) < std::numeric_limits<float>::min()) {
             return std::nullopt;
@@ -120,7 +180,10 @@ std::optional<GeometryBounds> Geometry::TriangleBoundsForMorph(
 void Geometry::SetDrawRange(std::uint32_t first, std::uint32_t count) const noexcept {
     const auto total = DrawElementCount();
     first = std::min(first, total);
-    count = std::min(count, total - first);
+    // The open-ended range can follow a later replacement with more indices.
+    if (count != DrawRange::all_) {
+        count = std::min(count, total - first);
+    }
     draw_range_.Store({first, count});
 }
 
@@ -130,9 +193,10 @@ void Geometry::SetDrawRange(std::uint32_t first, std::uint32_t count) const noex
  */
 DrawRange Geometry::GetDrawRange() const noexcept {
     auto range = draw_range_.Load();
-    if (range.count_ == DrawRange::all_) {
-        range.count_ = DrawElementCount();
-    }
+    // Replacing an index stream can shorten the range stored by an earlier edit.
+    const auto total = DrawElementCount();
+    range.first_ = std::min(range.first_, total);
+    range.count_ = std::min(range.count_, total - range.first_);
     return range;
 }
 
@@ -152,9 +216,9 @@ void Geometry::AddGroup(
  * @return Source size in the common signed native draw-count domain.
  */
 std::uint32_t Geometry::DrawElementCount() const noexcept {
-    auto count = vertices_.size();
-    if (!indices_.empty()) {
-        count = indices_.size() - unsigned(topology_ == PrimitiveTopology::LINE_LOOP);
+    auto count = Vertices().size();
+    if (!Indices().empty()) {
+        count = attributes_->indices_.size() - unsigned(topology_ == PrimitiveTopology::LINE_LOOP);
     } else if (topology_ == PrimitiveTopology::POINTS) {
         count = points_.size();
     } else if (topology_ == PrimitiveTopology::WIDE_LINES) {
@@ -170,11 +234,14 @@ std::uint32_t Geometry::DrawElementCount() const noexcept {
  * @brief Validate that the transferred vertex list contains complete triangles.
  * @param triangles Triangle indices or triangle count used to construct the mesh.
  */
-Geometry::Geometry(std::vector<Vertex>&& triangles) : vertices_(std::move(triangles)) {
-    if (vertices_.empty() || vertices_.size() % 3 != 0) {
+Geometry::Geometry(std::vector<Vertex>&& triangles)
+    : attributes_(std::make_shared<Detail::GeometryAttributes>()) {
+    attributes_->vertices_ = std::move(triangles);
+    if (attributes_->vertices_.empty() || attributes_->vertices_.size() % 3 != 0) {
         throw std::invalid_argument("Geometry requires complete triangles");
     }
-    bounds_ = ComputeBounds(vertices_, &Vertex::position_);
+    bounds_ = ComputeBounds(attributes_->vertices_, &Vertex::position_);
+    PrepareRenderSnapshot();
 }
 
 /**
@@ -190,14 +257,17 @@ Geometry::Geometry(const std::vector<Vertex>& triangles) : Geometry(std::vector{
  * @param vertices Vertex data used to construct the mesh.
  */
 Geometry::Geometry(std::vector<Vertex>&& vertices, std::vector<std::uint32_t>&& indices)
-    : vertices_(std::move(vertices)), indices_(std::move(indices)) {
-    if (indices_.empty() || indices_.size() % 3 != 0) {
+    : attributes_(std::make_shared<Detail::GeometryAttributes>()) {
+    attributes_->vertices_ = std::move(vertices);
+    attributes_->indices_ = std::move(indices);
+    if (attributes_->indices_.empty() || attributes_->indices_.size() % 3 != 0) {
         throw std::invalid_argument("Indexed geometry requires complete triangles");
     }
-    if (std::ranges::any_of(indices_, [this](auto index) { return index >= vertices_.size(); })) {
+    if (std::ranges::any_of(attributes_->indices_, [this](auto index) { return index >= attributes_->vertices_.size(); })) {
         throw std::invalid_argument("Geometry index is outside its vertex array");
     }
-    bounds_ = ComputeBounds(vertices_, &Vertex::position_);
+    bounds_ = ComputeBounds(attributes_->vertices_, &Vertex::position_);
+    PrepareRenderSnapshot();
 }
 
 /**
@@ -220,7 +290,7 @@ Geometry::Geometry(
     std::vector<std::uint32_t>&& indices,
     std::vector<SkinVertex>&&    skin)
     : Geometry(std::move(vertices), std::move(indices), std::move(skin), {}) {
-    if (skin_.empty()) {
+    if (attributes_->skin_.empty()) {
         throw std::invalid_argument("Skinned geometry requires joint influences");
     }
 }
@@ -269,36 +339,56 @@ Geometry::Geometry(
     std::vector<MorphTarget>&&   morphTargets,
     std::vector<SecondaryUv>&&   secondaryUvs,
     std::vector<Color>&&         colors)
-    : topology_(topology),
-      vertices_(std::move(vertices)),
-      indices_(std::move(indices)),
-      skin_(std::move(skin)),
-      morph_targets_(std::move(morphTargets)),
-      secondary_uvs_(std::move(secondaryUvs)),
-      colors_(std::move(colors)) {
-    const auto count = indices_.empty() ? vertices_.size() : indices_.size();
-    const bool line  = IsLine();
+    : topology_(topology), attributes_(std::make_shared<Detail::GeometryAttributes>()) {
+    auto& streams          = *attributes_;
+    streams.vertices_      = std::move(vertices);
+    streams.indices_       = std::move(indices);
+    streams.skin_          = std::move(skin);
+    streams.morph_targets_ = std::move(morphTargets);
+    streams.secondary_uvs_ = std::move(secondaryUvs);
+    streams.colors_        = std::move(colors);
+    const auto count =
+        streams.indices_.empty() ? streams.vertices_.size() : streams.indices_.size();
+    const bool line = IsLine();
     // Native connected paths accept any length above one. Only independent groups use a divisor.
     const bool complete = line
                               ? count >= 2 && (UsesLineStrip() || count % 2 == 0)
                               : topology == PrimitiveTopology::TRIANGLES && count && count % 3 == 0;
-    if (!complete || (!skin_.empty() && (line || vertices_.size() != skin_.size())) ||
-        (!secondary_uvs_.empty() && secondary_uvs_.size() != vertices_.size()) ||
-        (!colors_.empty() && colors_.size() != vertices_.size()) ||
-        std::ranges::any_of(indices_, [this](auto index) { return index >= vertices_.size(); })) {
+    // An empty allocation is valid when an editable mesh or extracted line has no faces yet.
+    const bool empty = (line || topology == PrimitiveTopology::TRIANGLES) && count == 0;
+    if ((!complete && !empty) ||
+        (!streams.skin_.empty() && (line || streams.vertices_.size() != streams.skin_.size())) ||
+        (!streams.secondary_uvs_.empty() &&
+         streams.secondary_uvs_.size() != streams.vertices_.size()) ||
+        (!streams.colors_.empty() && streams.colors_.size() != streams.vertices_.size()) ||
+        std::ranges::any_of(streams.indices_, [&streams](auto index) {
+            return index >= streams.vertices_.size();
+        })) {
         throw std::invalid_argument("Invalid geometry connectivity or attribute stream");
     }
-    if (morph_targets_.size() > MorphWeights::capacity_) {
+    // Shader matrix loads address all four lanes, including joints with zero blend weight.
+    for (const auto& vertex : streams.skin_) {
+        for (const auto joint : vertex.joints_) {
+            if (!(joint >= 0 && joint < Skin::capacity_) || joint != static_cast<unsigned>(joint)) {
+                throw std::invalid_argument("Invalid geometry skin joint index");
+            }
+            streams.required_joint_count_ =
+                std::max(streams.required_joint_count_, 1 + static_cast<unsigned>(joint));
+        }
+    }
+    streams.skin_joint_bounds_ =
+        BuildSkinJointBounds(streams.vertices_, streams.skin_, streams.required_joint_count_);
+    if (streams.morph_targets_.size() > MorphWeights::capacity_) {
         throw std::length_error("Geometry has too many morph targets");
     }
     const auto matches = [&](const std::vector<Vec3>& deltas) {
-        return deltas.empty() || deltas.size() == vertices_.size();
+        return deltas.empty() || deltas.size() == streams.vertices_.size();
     };
     bool hasColorMorph = false;
-    for (auto& target : morph_targets_) {
+    for (auto& target : streams.morph_targets_) {
         if (!matches(target.positions_) || !matches(target.normals_) ||
             !matches(target.tangents_) ||
-            (!target.colors_.empty() && target.colors_.size() != vertices_.size())) {
+            (!target.colors_.empty() && target.colors_.size() != streams.vertices_.size())) {
             throw std::invalid_argument(
                 "Morph position, normal, tangent and color streams must match the vertex count");
         }
@@ -319,11 +409,11 @@ Geometry::Geometry(
                                     flushable(b.y_) ? std::max(b.y_, 0.0f) : b.y_,
                                     flushable(b.z_) ? std::max(b.z_, 0.0f) : b.z_);
             }
-            if (morph_position_bounds_.empty()) {
-                morph_position_bounds_.resize(morph_targets_.size());
+            if (streams.morph_position_bounds_.empty()) {
+                streams.morph_position_bounds_.resize(streams.morph_targets_.size());
             }
-            const auto index = static_cast<std::size_t>(&target - morph_targets_.data());
-            morph_position_bounds_[index] = delta;
+            const auto index = static_cast<std::size_t>(&target - streams.morph_targets_.data());
+            streams.morph_position_bounds_[index] = delta;
         }
         if (std::ranges::any_of(target.colors_, [](const Color& color) {
                 return !std::isfinite(color.r_) || !std::isfinite(color.g_) ||
@@ -333,17 +423,17 @@ Geometry::Geometry(
         }
         hasColorMorph |= !target.colors_.empty();
     }
-    if (hasColorMorph && colors_.empty()) {
+    if (hasColorMorph && streams.colors_.empty()) {
         // Bind the same vertex-color input for a color target with the implicit white base.
-        colors_.assign(vertices_.size(), Color{1, 1, 1, 1});
+        streams.colors_.assign(streams.vertices_.size(), Color{1, 1, 1, 1});
     }
     if (!line) {
-        bounds_ = ComputeBounds(vertices_, &Vertex::position_);
-    } else {
+        bounds_ = ComputeBounds(streams.vertices_, &Vertex::position_);
+    } else if (!empty) {
         // Use original accessor bounds for transparent sorting regardless of index order.
-        auto low  = vertices_.front().position_;
+        auto low  = streams.vertices_.front().position_;
         auto high = low;
-        for (const auto& vertex : vertices_) {
+        for (const auto& vertex : streams.vertices_) {
             const auto& p = vertex.position_;
             if (!std::isfinite(p.x_) || !std::isfinite(p.y_) || !std::isfinite(p.z_)) {
                 throw std::invalid_argument("Line positions must be finite");
@@ -361,16 +451,17 @@ Geometry::Geometry(
             throw std::length_error("Line geometry exceeds the native index count");
         }
         if (loop) {
-            if (indices_.empty()) {
-                indices_.resize(count + 1);
-                std::iota(indices_.begin(), indices_.end() - 1, std::uint32_t{0});
-                indices_.back() = 0;
+            if (streams.indices_.empty()) {
+                streams.indices_.resize(count + 1);
+                std::iota(streams.indices_.begin(), streams.indices_.end() - 1, std::uint32_t{0});
+                streams.indices_.back() = 0;
             } else {
-                const auto first = indices_.front();
-                indices_.push_back(first);
+                const auto first = streams.indices_.front();
+                streams.indices_.push_back(first);
             }
         }
     }
+    PrepareRenderSnapshot();
 }
 
 /**
@@ -380,9 +471,9 @@ Geometry::Geometry(
  */
 double Geometry::SumAbsoluteMorphColorWeights(std::span<const float> weights) const noexcept {
     double sum = 0;
-    if (absolute_morph_colors_.any()) {
+    if (attributes_ && attributes_->absolute_morph_colors_.any()) {
         for (std::size_t index = 0; index < weights.size(); ++index) {
-            if (absolute_morph_colors_[index]) {
+            if (attributes_->absolute_morph_colors_[index]) {
                 sum += weights[index];
             }
         }
@@ -399,32 +490,127 @@ void Geometry::NormalizeAbsoluteMorph(MorphTarget& target) {
     if (target.relative_) {
         return;
     }
-    absolute_morph_colors_[static_cast<std::size_t>(&target - morph_targets_.data())] =
-        !target.colors_.empty();
-    const bool pointCloud = !points_.empty();
+    const auto index = static_cast<std::size_t>(&target - attributes_->morph_targets_.data());
+    attributes_->absolute_morph_targets_.set(index);
+    attributes_->absolute_morph_colors_[index] = !target.colors_.empty();
+    const bool pointCloud                      = !points_.empty();
     // A linear blend of deltas retains the base weight 1 - sum(weights) for each attribute.
     const auto subtract = [](std::vector<Vec3>& values, const auto& baseAt) {
         for (std::size_t index = 0; index < values.size(); ++index) {
-            const Vec3 base   = baseAt(index);
-            auto&      value  = values[index];
-            value = {value.x_ - base.x_, value.y_ - base.y_, value.z_ - base.z_};
+            const Vec3 base  = baseAt(index);
+            auto&      value = values[index];
+            value            = {value.x_ - base.x_, value.y_ - base.y_, value.z_ - base.z_};
             if (!std::isfinite(value.x_) || !std::isfinite(value.y_) || !std::isfinite(value.z_)) {
                 throw std::invalid_argument("Absolute morph vectors must produce finite deltas");
             }
         }
     };
     subtract(target.positions_, [&](std::size_t index) {
-        return pointCloud ? points_[index].position_ : vertices_[index].position_;
+        return pointCloud ? points_[index].position_ : attributes_->vertices_[index].position_;
     });
-    subtract(target.normals_, [&](std::size_t index) { return vertices_[index].normal_; });
-    subtract(target.tangents_, [&](std::size_t index) { return vertices_[index].tangent_; });
+    subtract(
+        target.normals_, [&](std::size_t index) { return attributes_->vertices_[index].normal_; });
+    subtract(target.tangents_, [&](std::size_t index) {
+        return attributes_->vertices_[index].tangent_;
+    });
     for (std::size_t index = 0; index < target.colors_.size(); ++index) {
-        const Color base = pointCloud ? points_[index].color_
-                                     : (colors_.empty() ? Color{1, 1, 1, 1} : colors_[index]);
+        const Color base =
+            pointCloud
+                ? points_[index].color_
+                : (attributes_->colors_.empty() ? Color{1, 1, 1, 1} : attributes_->colors_[index]);
         auto& value = target.colors_[index];
         value = {value.r_ - base.r_, value.g_ - base.g_, value.b_ - base.b_, value.a_ - base.a_};
     }
     target.relative_ = true;
+}
+
+/**
+ * @brief Rebuild the immutable vertex snapshot and its culling data for a mesh edit.
+ * @param replacement Finite replacement attributes with validated indices in the vertex array.
+ * @param first First vertex to replace.
+ * @return New geometry retaining material groups, draw ranges and deformation data.
+ */
+std::shared_ptr<const Geometry> Geometry::WithVertices(
+    std::span<const Vertex> replacement,
+    std::size_t             first) const {
+    const auto count = Vertices().size();
+    if (first > count || replacement.size() > count - first) {
+        throw std::out_of_range("Vertex edit exceeds its geometry");
+    }
+    ValidateVertexAttributes(replacement);
+    auto vertices = attributes_->vertices_;
+    std::ranges::copy(replacement, vertices.begin() + first);
+    return BuildVertexRevision(
+        std::move(vertices),
+        CopyAuthoredIndices(),
+        std::vector{attributes_->secondary_uvs_},
+        first,
+        replacement.size());
+}
+
+/**
+ * @brief Validate replacement streams before publishing any shared geometry state.
+ * @param vertices Complete base attributes in the existing vertex order.
+ * @param indices Index stream without the generated closing index of a line loop.
+ * @param secondaryUvs Updated alternate texture coordinates or an empty stream.
+ * @param first Beginning of the changed base range.
+ * @param count Number of edited base vertices that can affect an absolute target.
+ * @return Complete geometry with preserved deformation and draw metadata.
+ */
+std::shared_ptr<const Geometry> Geometry::BuildVertexRevision(
+    std::vector<Vertex>&&        vertices,
+    std::vector<std::uint32_t>&& indices,
+    std::vector<SecondaryUv>&&   secondaryUvs,
+    std::size_t                  first,
+    std::size_t                  count) const {
+    auto targets = attributes_->morph_targets_;
+    if (count != 0 && attributes_->absolute_morph_targets_.any()) {
+        const auto rebase = [](float delta, float oldBase, float newBase) {
+            const double value = double(delta) + double(oldBase) - double(newBase);
+            if (!(std::abs(value) <= std::numeric_limits<float>::max())) {
+                throw std::invalid_argument(
+                    "A vertex edit produced an unbounded absolute Morph delta");
+            }
+            return static_cast<float>(value);
+        };
+        const auto rebaseStream = [&](std::vector<Vec3>& stream, Vec3 Vertex::* attribute) {
+            if (stream.empty()) {
+                return;
+            }
+            for (std::size_t offset = 0; offset < count; ++offset) {
+                const auto  index   = first + offset;
+                const Vec3& oldBase = attributes_->vertices_[index].*attribute;
+                const Vec3& newBase = vertices[index].*attribute;
+                auto&       delta   = stream[index];
+                delta.Set(
+                    rebase(delta.x_, oldBase.x_, newBase.x_),
+                    rebase(delta.y_, oldBase.y_, newBase.y_),
+                    rebase(delta.z_, oldBase.z_, newBase.z_));
+            }
+        };
+        for (std::size_t index = 0; index < targets.size(); ++index) {
+            // Relative targets follow the edited base. Absolute endpoints stay in local space.
+            if (attributes_->absolute_morph_targets_[index]) {
+                rebaseStream(targets[index].positions_, &Vertex::position_);
+                rebaseStream(targets[index].normals_, &Vertex::normal_);
+                rebaseStream(targets[index].tangents_, &Vertex::tangent_);
+            }
+        }
+    }
+    auto updated = std::make_shared<Geometry>(
+        topology_,
+        std::move(vertices),
+        std::move(indices),
+        std::vector{attributes_->skin_},
+        std::move(targets),
+        std::move(secondaryUvs),
+        std::vector{attributes_->colors_});
+    // The copied target streams are already canonical. Carry their original blend semantics.
+    updated->attributes_->absolute_morph_targets_ = attributes_->absolute_morph_targets_;
+    updated->attributes_->absolute_morph_colors_  = attributes_->absolute_morph_colors_;
+    updated->draw_range_                          = draw_range_;
+    updated->groups_                              = groups_;
+    return updated;
 }
 
 /**
@@ -438,259 +624,6 @@ Geometry::Geometry(
     const std::vector<std::uint32_t>& indices,
     const std::vector<SkinVertex>&    skin)
     : Geometry(std::vector{vertices}, std::vector{indices}, std::vector{skin}) {
-}
-
-/**
- * @brief Build an axis-aligned box with independent UVs for each face.
- * @param width Width of the affected image or rendering region.
- * @param depth Depth attachment or depth data consumed by the operation.
- * @param height Box height in local units.
- * @return Owned geometry for a box with the requested dimensions.
- */
-std::shared_ptr<const Geometry> Geometry::Box(float width, float height, float depth) {
-    if (!(width > 0 && height > 0 && depth > 0) || !std::isfinite(width) ||
-        !std::isfinite(height) || !std::isfinite(depth)) {
-        throw std::invalid_argument("Box dimensions must be finite and positive");
-    }
-
-    // Half width from the origin to the side faces.
-    const float x = width / 2;
-    // Half height from the origin to the top and bottom faces.
-    const float y = height / 2;
-    // Half depth from the origin to the front and back faces.
-    const float z = depth / 2;
-    // Positions reused by adjacent faces.
-    const std::array<Vec3, 8> corners{
-        {
-         {-x, -y, -z},
-         {x, -y, -z},
-         {x, y, -z},
-         {-x, y, -z},
-         {-x, -y, z},
-         {x, -y, z},
-         {x, y, z},
-         {-x, y, z},
-         }
-    };
-    // Four perimeter vertices per face in consistent winding order.
-    constexpr std::array<std::array<int, 4>, 6> faces{
-        {
-         {4, 5, 6, 7},
-         {1, 0, 3, 2},
-         {0, 4, 7, 3},
-         {5, 1, 2, 6},
-         {7, 6, 2, 3},
-         {0, 1, 5, 4},
-         }
-    };
-    // Top-to-bottom UV coordinates for one face.
-    constexpr std::array<Vec2, 4> uv{
-        {{0, 1}, {1, 1}, {1, 0}, {0, 0}}
-    };
-    // Two triangles covering each face.
-    constexpr std::array<int, 6> indices{0, 1, 2, 0, 2, 3};
-    // Outward unit normals in the same order as the six faces.
-    constexpr std::array<Vec3, 6> normals{
-        {{0, 0, 1}, {0, 0, -1}, {-1, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, -1, 0}}
-    };
-
-    // Expanded triangle list with independent face UVs.
-    std::vector<Vertex> vertices;
-    vertices.reserve(36);
-    for (std::size_t face = 0; face < faces.size(); ++face) {
-        for (int index : indices) {
-            vertices.push_back({corners[faces[face][index]], uv[index], normals[face], {}, 0});
-        }
-    }
-    // Keep the existing vertex order and expose Three.js slots in +X, -X, +Y, -Y, +Z, -Z order.
-    const auto box = std::make_shared<const Geometry>(std::move(vertices));
-    constexpr std::array<std::uint32_t, 6> faceBySlot{3, 2, 4, 5, 0, 1};
-    box->groups_.reserve(faceBySlot.size());
-    for (std::uint32_t slot = 0; slot < faceBySlot.size(); ++slot) {
-        box->AddGroup(faceBySlot[slot] * indices.size(), indices.size(), slot);
-    }
-    return box;
-}
-
-/**
- * @brief Create an indexed rectangle in the XY plane with +Z-facing winding.
- * @param width Full extent along X in local units.
- * @param height Full extent along Y in local units.
- * @return Two counterclockwise triangles with top-down UVs.
- */
-std::shared_ptr<const Geometry> Geometry::Plane(float width, float height) {
-    if (!(width > 0 && height > 0) || !std::isfinite(width) || !std::isfinite(height)) {
-        throw std::invalid_argument("Plane dimensions must be finite and positive");
-    }
-    const float x = width * 0.5f;
-    const float y = height * 0.5f;
-    constexpr Vec3 normal{0, 0, 1};
-    return std::make_shared<const Geometry>(
-        std::vector<Vertex>{
-            {{-x, -y, 0}, {0, 1}, normal},
-            {{ x, -y, 0}, {1, 1}, normal},
-            {{ x,  y, 0}, {1, 0}, normal},
-            {{-x,  y, 0}, {0, 0}, normal}},
-        std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3});
-}
-
-/**
- * @brief Create a scene node with a stable process-local creation order.
- */
-Object3D::Object3D() noexcept
-    : id_([] {
-          // Allocation threads need unique IDs. No other object state is published here.
-          static std::atomic<std::uint64_t> nextId{};
-          return nextId.fetch_add(1, std::memory_order_relaxed);
-      }()) {
-}
-
-/**
- * @brief Invalidate child parent links before shared references to child nodes are released.
- */
-Object3D::~Object3D() {
-    for (const auto& child : children_) {
-        child->parent_ = nullptr;
-    }
-}
-
-/**
- * @brief Store a node's local factor for the next scene traversal.
- * @param opacity Finite opacity in [0, 1].
- * @throws std::invalid_argument If the value is outside the supported range.
- */
-void Object3D::SetOpacity(float opacity) {
-    // A finite, normalized factor keeps the accumulated value valid at every tree depth.
-    if (!(opacity >= 0.0f && opacity <= 1.0f)) {
-        throw std::invalid_argument("Object3D opacity must be between zero and one");
-    }
-    opacity_ = opacity;
-}
-
-/**
- * @brief Author a centered collider and body settings for this node.
- * @details A Scene-owned world reconciles edits before stepping or querying. With a standalone
- * world, call PhysicsWorld::SyncScene after editing properties or scene membership.
- * @param collider Shape with dimensions in world units.
- * @param options Motion, material, and collision-filter settings.
- */
-void Object3D::SetPhysics(const Collider& collider, const RigidBodyOptions& options) {
-    options.Validate();
-    const PhysicsBodyProperties properties{collider, options};
-    if (physics_) {
-        if (*physics_ == properties) {
-            return;
-        }
-        *physics_ = properties;
-    } else {
-        physics_ = std::make_unique<PhysicsBodyProperties>(properties);
-    }
-    MarkPhysicsChanged();
-}
-
-/**
- * @brief Remove the authored body. The next SyncScene detaches it from Bullet.
- */
-void Object3D::ClearPhysics() noexcept {
-    if (physics_) {
-        physics_.reset();
-        MarkPhysicsChanged();
-    }
-}
-
-/**
- * @brief Invalidate the cached authored-body registration in each owning scene.
- */
-void Object3D::MarkPhysicsChanged() noexcept {
-    // Walk only the ancestors so unchanged rendered subtrees need no physics scan each tick.
-    for (auto* node = this; node; node = node->parent_) {
-        ++node->physics_revision_;
-    }
-}
-
-/**
- * @brief Check ancestry, then attach transactionally by reserving ownership before removing the old
- * link.
- * @param child Process ID of the owned subprocess.
- */
-void Object3D::Add(std::shared_ptr<Object3D> child) {
-    if (!child) {
-        throw std::invalid_argument("Cannot add an empty scene node");
-    }
-    // A node cannot adopt one of its ancestors because traversal and transform composition require
-    // an acyclic tree.
-    for (auto* ancestor = this; ancestor; ancestor = ancestor->parent_) {
-        if (ancestor == child.get()) {
-            throw std::invalid_argument("Adding this scene node would create a cycle");
-        }
-    }
-    if (child->parent_ == this) {
-        return;
-    }
-    // Acquire ownership in the new parent first. If allocation fails, the old parent still owns the
-    // unchanged node.
-    children_.push_back(child);
-    // Detach only after the new parent's insertion succeeds, then publish the new observer link.
-    if (child->parent_) {
-        child->parent_->Remove(*child);
-    }
-    child->parent_ = this;
-    if (child->physics_revision_ != 0) {
-        MarkPhysicsChanged();
-    }
-}
-
-/**
- * @brief Find a direct child, clear its observer link, and release the parent's ownership.
- * @param child Process ID of the owned subprocess.
- * @return True when the object was found and removed from its parent.
- */
-bool Object3D::Remove(const Object3D& child) noexcept {
-    // Direct child entry to erase, when present.
-    const auto found = std::ranges::find(children_, &child, &std::shared_ptr<Object3D>::get);
-    if (found == children_.end()) {
-        return false;
-    }
-    if (child.physics_revision_ != 0) {
-        MarkPhysicsChanged();
-    }
-    (*found)->parent_ = nullptr;
-    OnChildRemoved(child);
-    children_.erase(found);
-    return true;
-}
-
-/**
- * @brief Ordinary scene nodes keep no additional child-specific metadata.
- * @param child Detached object, unused for an ordinary scene node.
- */
-void Object3D::OnChildRemoved(const Object3D&) noexcept {
-}
-
-/**
- * @brief Reuse the const lookup because it does not mutate the scene.
- * @param wanted Requested value or state used for matching.
- * @return Borrowed matching object, or null if no object has that name.
- */
-Object3D* Object3D::GetObjectByName(std::string_view wanted) noexcept {
-    return const_cast<Object3D*>(std::as_const(*this).GetObjectByName(wanted));
-}
-
-/**
- * @brief Search depth first, respecting insertion order when names are repeated.
- * @param wanted Requested value or state used for matching.
- * @return Borrowed matching object, or null if no object has that name.
- */
-const Object3D* Object3D::GetObjectByName(std::string_view wanted) const noexcept {
-    if (name_ == wanted) {
-        return this;
-    }
-    for (const auto& child : children_) {
-        if (const auto* result = std::as_const(*child).GetObjectByName(wanted)) {
-            return result;
-        }
-    }
-    return nullptr;
 }
 
 /**
@@ -709,12 +642,99 @@ Mesh::Mesh(std::shared_ptr<const Geometry> geometry, const MeshMaterial& materia
  */
 Mesh::Mesh(std::shared_ptr<const Geometry> geometry, MeshMaterial&& materialValue)
     : material_(std::move(materialValue)), geometry_(std::move(geometry)) {
-    if (!geometry_ || geometry_->Topology() != PrimitiveTopology::TRIANGLES) {
+    if (!geometry_) {
         throw std::invalid_argument("Mesh requires triangle geometry");
     }
+    ValidateGeometry(*geometry_);
     if (!geometry_->MorphTargets().empty()) {
         morph_weights_ = std::make_shared<MorphWeights>(geometry_->MorphTargets().size());
     }
+}
+
+/**
+ * @brief Validate the triangle connectivity shared by all mesh subtypes.
+ * @param geometry Candidate shared geometry.
+ */
+void Mesh::ValidateGeometry(const Geometry& geometry) const {
+    if (geometry.Topology() != PrimitiveTopology::TRIANGLES) {
+        throw std::invalid_argument("Mesh requires triangle geometry");
+    }
+}
+
+/**
+ * @brief Handle replacement for a mesh without geometry-dependent subclass state.
+ */
+void Mesh::OnGeometryReplaced() noexcept {
+}
+
+/**
+ * @brief Publish replacement triangles while preserving the mesh's material and node settings.
+ * @param geometry New geometry owner, retained by future draw packets.
+ */
+void Mesh::SetGeometry(std::shared_ptr<const Geometry> geometry) {
+    if (!geometry) {
+        throw std::invalid_argument("Mesh requires triangle geometry");
+    }
+    if (geometry == geometry_) {
+        return;
+    }
+    ValidateGeometry(*geometry);
+    const auto joints = geometry->RequiredJointCount();
+    if (joints && skin_ && joints > skin_->joints_.size()) {
+        throw std::invalid_argument("Mesh skin does not cover the replacement geometry joints");
+    }
+    std::shared_ptr<MorphWeights> weights;
+    if (!geometry->MorphTargets().empty()) {
+        weights = std::make_shared<MorphWeights>(geometry->MorphTargets().size());
+    }
+    // Finish validation and allocations before changing any visible mesh state.
+    geometry_      = std::move(geometry);
+    morph_weights_ = std::move(weights);
+    if (!joints) {
+        skin_.reset();
+    }
+    OnGeometryReplaced();
+}
+
+/**
+ * @brief Patch base vertices while preserving their index order, skin and Morph weight bindings.
+ * @param vertices Replacement attributes in vertex order.
+ * @param first Index at the start of the replacement range.
+ */
+void Mesh::SetVertices(std::span<const Vertex> vertices, std::size_t first) {
+    if (first > geometry_->Vertices().size()) {
+        throw std::out_of_range("Mesh vertex edit exceeds its geometry");
+    }
+    if (vertices.empty()) {
+        return;
+    }
+    auto edited = geometry_->WithVertices(vertices, first);
+    ValidateGeometry(*edited);
+    // Submitted frames retain their current geometry and any native buffers tied to it.
+    geometry_ = std::move(edited);
+}
+
+/**
+ * @brief Replace group materials with one material over the current geometry draw range.
+ * @param material Surface to copy before releasing any material slots it may alias.
+ */
+void Mesh::SetMaterial(const MeshMaterial& material) {
+    MeshMaterial copy{material};
+    material_ = std::move(copy);
+    shared_material_.reset();
+    materials_.clear();
+}
+
+/**
+ * @brief Share one material over the geometry's current draw range.
+ * @param material Shared surface editable before the next scene recording.
+ */
+void Mesh::SetMaterial(const std::shared_ptr<MeshMaterial>& material) {
+    if (!material) {
+        throw std::invalid_argument("Mesh requires a valid material handle");
+    }
+    shared_material_ = material;
+    materials_.clear();
 }
 
 /**

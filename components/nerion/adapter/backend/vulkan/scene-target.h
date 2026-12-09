@@ -22,13 +22,15 @@ public:
 
     /**
      * @brief Allocate the retained or transient color image in the graph's requested format.
+     * @param webGlSamples Allocate a depth attachment compatible with the canvas pattern.
      */
     VulkanSceneTarget(
         const VulkanContext&  context,
         PixelSize             size,
         bool                  hdr,
         bool                  sampleDepth,
-        VkSampleCountFlagBits samples);
+        VkSampleCountFlagBits samples,
+        bool                  webGlSamples = false);
 
     /**
      * @brief Release the framebuffer before destroying its images.
@@ -124,6 +126,11 @@ public:
 
     /** @brief Native sample count shared by the scene's raster color and depth images. */
     const VkSampleCountFlagBits samples_;
+
+    /**
+     * @brief Whether the depth attachment accepts the top-down WebGL coverage pattern.
+     */
+    const bool webgl_samples_;
 
     /**
      * @brief Loaded when drawing meshes, then available for presentation or copy.

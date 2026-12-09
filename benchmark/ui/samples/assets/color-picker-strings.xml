@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Strings fallback="en">
+  <Locale id="zh-CN" direction="ltr">
+    <String id="ui.color_picker.title" value="选择颜色"/>
+    <String id="ui.color_picker.hue" value="色相"/>
+    <String id="ui.color_picker.opacity" value="不透明度"/>
+    <String id="ui.color_picker.opacity_value" value="{value}%"/>
+    <String id="ui.color_picker.presets" value="预设"/>
+    <String id="ui.color_picker.hex_short" value="HEX"/>
+    <String id="ui.color_picker.hex" value="十六进制颜色"/>
+    <String id="ui.color_picker.hex_hint" value="六位 RGB 或八位 RGBA"/>
+    <String id="ui.color_picker.hex_error" value="请输入有效的六位 RGB 或八位 RGBA"/>
+    <String id="ui.color_picker.apply" value="应用"/>
+    <String id="ui.color_picker.cancel" value="取消"/>
+    <String id="editor.ink" value="字色"/>
+    <String id="editor.highlight" value="高亮"/>
+    <String id="editor.color_picker_error" value="无法打开颜色选择器"/>
+  </Locale>
+  <Locale id="en" direction="ltr">
+    <String id="ui.color_picker.title" value="Choose color"/>
+    <String id="ui.color_picker.hue" value="Hue"/>
+    <String id="ui.color_picker.opacity" value="Opacity"/>
+    <String id="ui.color_picker.opacity_value" value="{value}%"/>
+    <String id="ui.color_picker.presets" value="Presets"/>
+    <String id="ui.color_picker.hex_short" value="HEX"/>
+    <String id="ui.color_picker.hex" value="Hexadecimal color"/>
+    <String id="ui.color_picker.hex_hint" value="Six RGB or eight RGBA hex digits"/>
+    <String id="ui.color_picker.hex_error" value="Enter a valid six-digit RGB or eight-digit RGBA color."/>
+    <String id="ui.color_picker.apply" value="Apply"/>
+    <String id="ui.color_picker.cancel" value="Cancel"/>
+    <String id="editor.ink" value="Text color"/>
+    <String id="editor.highlight" value="Highlight"/>
+    <String id="editor.color_picker_error" value="Could not open the color picker"/>
+  </Locale>
+  <Locale id="ar" direction="rtl">
+    <String id="ui.color_picker.title" value="اختيار اللون"/>
+    <String id="ui.color_picker.hue" value="درجة اللون"/>
+    <String id="ui.color_picker.opacity" value="التعتيم"/>
+    <String id="ui.color_picker.opacity_value" value="{value}٪"/>
+    <String id="ui.color_picker.presets" value="ألوان جاهزة"/>
+    <String id="ui.color_picker.hex_short" value="HEX"/>
+    <String id="ui.color_picker.hex" value="رمز اللون السداسي العشري"/>
+    <String id="ui.color_picker.hex_hint" value="ست خانات لـ RGB أو ثماني خانات لـ RGBA"/>
+    <String id="ui.color_picker.hex_error" value="أدخل رمز لون صالحًا من ست أو ثماني خانات."/>
+    <String id="ui.color_picker.apply" value="تطبيق"/>
+    <String id="ui.color_picker.cancel" value="إلغاء"/>
+    <String id="editor.ink" value="لون النص"/>
+    <String id="editor.highlight" value="تمييز"/>
+    <String id="editor.color_picker_error" value="تعذر فتح منتقي الألوان"/>
+  </Locale>
+</Strings>

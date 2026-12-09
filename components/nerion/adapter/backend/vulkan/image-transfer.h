@@ -26,14 +26,37 @@ void TransitionColorMips(
     VkAccessFlags        destinationAccess);
 
 /**
- * @brief Generate lower mips from copied level zero and expose the whole image to shader reads.
+ * @brief Downsample one full native color level with the hardware's linear filter.
+ * @param commands Recording command buffer for the transfer queue.
+ * @param source Image whose selected level is in transfer-source layout.
+ * @param sourceLevel Level within the source image.
+ * @param sourceSize Physical extent of the entire source level.
+ * @param destination Image whose selected level is in transfer-destination layout.
+ * @param destinationLevel Level within the destination image.
+ * @param destinationSize Physical extent of the entire destination level.
+ */
+void BlitColorMip(
+    VkCommandBuffer commands,
+    VkImage         source,
+    std::uint32_t   sourceLevel,
+    PixelSize       sourceSize,
+    VkImage         destination,
+    std::uint32_t   destinationLevel,
+    PixelSize       destinationSize);
+
+/**
+ * @brief Generate lower mips from an initialized prefix and expose the image to shader reads.
+ * @param commands Recording command buffer that receives the blits and transitions.
+ * @param texture Color allocation with every mip in transfer-destination layout.
  * @param sampled Shader stages that may sample the completed image.
+ * @param firstLevel Highest already initialized level, zero for ordinary level-zero uploads.
  * @note All levels must initially be in transfer-destination layout.
  */
 void GenerateColorMipmaps(
     VkCommandBuffer      commands,
     const VulkanImage&   texture,
-    VkPipelineStageFlags sampled);
+    VkPipelineStageFlags sampled,
+    std::uint32_t        firstLevel = 0);
 
 }  // namespace XOS::Nerion::Detail
 

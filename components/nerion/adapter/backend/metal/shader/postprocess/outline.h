@@ -32,6 +32,33 @@ fragment float4 OutlineFragment(Varying input [[stage_in]],
     float4 info = controls[0];
     int stage = int(info.x);
     float2 uv = input.uv;
+
+    if (stage == 5) {
+        float outside = 1.0 - image0.sample(linear, uv, level(0.0)).a;
+        float edge = 0.0;
+        // Test the Sobel neighborhood at each radius so a wide outline still reaches
+        // thin silhouettes. Solid interiors need no further mask reads.
+        if (outside > 0.0) {
+            for (float ring = 1.0; ring <= ceil(info.w); ring += 1.0) {
+                float2 step = min(ring, info.w) * info.yz;
+                float2 dx = float2(step.x, 0.0);
+                float2 dy = float2(0.0, step.y);
+                float nw = image0.sample(linear, uv - dx - dy, level(0.0)).a;
+                float ne = image0.sample(linear, uv + dx - dy, level(0.0)).a;
+                float sw = image0.sample(linear, uv - dx + dy, level(0.0)).a;
+                float se = image0.sample(linear, uv + dx + dy, level(0.0)).a;
+                float2 gradient = float2(
+                    ne + se - nw - sw + 2.0 * (image0.sample(linear, uv + dx, level(0.0)).a - image0.sample(linear, uv - dx, level(0.0)).a),
+                    sw + se - nw - ne + 2.0 * (image0.sample(linear, uv + dy, level(0.0)).a - image0.sample(linear, uv - dy, level(0.0)).a));
+                edge = max(edge, min(1.0, length(gradient) * 0.25));
+                if (edge >= 1.0) {
+                    break;
+                }
+            }
+        }
+        float alpha = edge * outside * controls[1].a;
+        return float4(controls[1].rgb * alpha, alpha);
+    }
     if (stage == 1) {
         return image0.sample(linear, uv);
     }

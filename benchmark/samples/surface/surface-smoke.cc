@@ -115,6 +115,32 @@ bool SurfaceSmoke::Present(bool paintScene) {
 }
 
 /**
+ * @brief Exercise the display-space MSAA resolve against a native drawable.
+ * @return True when the backend accepted the standalone frame.
+ */
+bool SurfaceSmoke::PresentStandalone() {
+    renderer_.SetOutputTransform({
+        .tone_mapping_ = ToneMapping::NEUTRAL, .srgb_ = true, .srgb_before_resolve_ = true});
+    const auto status = renderer_.Render(scene_, camera_);
+    // Return the independently retained scene and HUD to their linear presentation mode.
+    renderer_.SetOutputTransform({});
+    return status == FrameStatus::RENDERED;
+}
+
+/**
+ * @brief Exercise a retained MSAA output as the source of native presentation.
+ * @param paintScene Whether to paint the View before sending its image to the drawable.
+ * @return True when the target accepted the retained image.
+ */
+bool SurfaceSmoke::PresentRetainedScene(bool paintScene) {
+    renderer_.SetOutputTransform({.srgb_ = true, .srgb_before_resolve_ = true});
+    const auto status = paintScene ? renderer_.Render(*scene_view_) : renderer_.Compose(*scene_view_);
+    // Subsequent layered checks use the original linear configuration.
+    renderer_.SetOutputTransform({});
+    return status == FrameStatus::RENDERED;
+}
+
+/**
  * @brief Mutate the source scene to distinguish repaint from retained composition.
  */
 void SurfaceSmoke::ChangeSceneColor() {

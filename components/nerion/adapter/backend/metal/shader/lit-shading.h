@@ -185,63 +185,74 @@ float3 NxrMaterialCube(texture2d<float> map, sampler filterSampler, float3 ray, 
     return map.sample(filterSampler, uv, level(0.0)).rgb;
 }
 
-float2 NxrEnvironmentUV(float3 location, float level) {
-    // The atlas stores three padded faces across each row. Lower levels share the lower band.
-    float size = exp2(8.0 - level);
-    float row = floor(location.z / 3.0);
-    float2 face = float2(location.z - 3.0 * row, row);
-    float2 origin = level < 2.0 ? float2(0.0, 516.0 * level)
-        : float2(390.0, 516.0 + 2.0 * (128.0 - 2.0 * size + 2.0 * (level - 2.0)));
-    return (origin + face * (size + 2.0) + 1.0 + clamp(location.xy, 0.0, 1.0) * size) /
-        float2(774.0, 776.0);
+// Resolve texture metadata once and pass it to every tap of the lighting lobe.
+struct NxrRadianceLayout {
+    float2 extent;
+    float base;
+    float lastBand;
+    bool linear;
+};
+
+NxrRadianceLayout NxrRadianceAtlas(texture2d<float> map, bool linear) {
+    float2 extent = float2(map.get_width(), map.get_height());
+    float base = float(int(extent.x) / 3 - 2);
+    return NxrRadianceLayout{extent, base, base == 512.0 ? 6.0 : nxrEnvironmentMaxLevel, linear};
 }
 
-float3 NxrDecodeHDR(float4 rgbm) {
-    return rgbm.rgb * rgbm.a * 16.0;
-}
-
-
-// Live atlases store linear radiance in consecutive bands, with a gutter on every face.
-float2 NxrLinearEnvironmentUV(float3 location, int level, float2 extent) {
-    int base = int(extent.x) / 3 - 2;
-    int top = 0;
-    for (int i = 0; i < level; ++i) {
-        top += 2 * (max(base >> i, 8) + 2);
-    }
-    float size = float(max(base >> level, 8));
+float4 NxrEnvironmentAddress(float3 ray, float2 rotation) {
+    float3 location = NxrEnvironmentFace(ray, rotation);
     float row = floor(location.z / 3.0);
     float2 tile = float2(location.z - 3.0 * row, row);
-    return (float2(0.0, float(top)) + tile * (size + 2.0) +
-        1.0 + clamp(location.xy, 0.0, 1.0) * size) / extent;
+    // Share the in-face coordinates and gutter offset between the two roughness taps.
+    return float4(tile + clamp(location.xy, 0.0, 1.0), 2.0 * tile + 1.0);
 }
 
-// Each packed cube level lives in the base texture. Explicit sampling avoids implicit
-// derivatives across atlas tiles when neighboring fragments reflect different cube faces.
-float3 NxrEnvironmentSample(texture2d<float> environmentMap, sampler environmentMapSampler,
-                            float3 location, float mip, bool linearAtlas) {
-    if (linearAtlas) {
-        const float2 extent(environmentMap.get_width(), environmentMap.get_height());
-        return environmentMap.sample(
-            environmentMapSampler, NxrLinearEnvironmentUV(location, int(mip), extent),
-            level(0.0)).rgb;
+float2 NxrEnvironmentUV(float4 address, float band, float nominal, NxrRadianceLayout atlas) {
+    // A constant environment has no bands. A 128-texel capture can repeat its minimum face
+    // size at the last level, but its row starts after the preceding geometric sequence.
+    if (atlas.base < 0.0) {
+        return float2(0.5);
     }
-    float2 uv = NxrEnvironmentUV(location, mip);
-    return NxrDecodeHDR(environmentMap.sample(environmentMapSampler, uv, level(0.0)));
+    float lower = 2.0 * (atlas.base + 2.0);
+    float halfBase = atlas.base * 0.5;
+    float2 origin = band < 2.0 ? float2(0.0, lower * band)
+        : float2(3.0 * (halfBase + 2.0), lower + 2.0 * (halfBase - 2.0 * nominal + 2.0 * (band - 2.0)));
+    return (origin + max(8.0, nominal) * address.xy + address.zw) / atlas.extent;
 }
 
-// Filter spatially within both cube levels before blending their decoded linear radiance.
-float3 NxrEnvironmentRadiance(texture2d<float> environmentMap, sampler environmentMapSampler,
-                              float3 ray, float roughness, float4 environment) {
-    float level = roughness * (2.0 - roughness) * nxrEnvironmentMaxLevel;
-    float band = floor(level);
-    float3 location = NxrEnvironmentFace(ray, environment.yz);
-    bool linearAtlas = environment.w < 0.0;
-    float3 sharp = NxrEnvironmentSample(
-        environmentMap, environmentMapSampler, location, band, linearAtlas);
-    float3 soft = NxrEnvironmentSample(
-        environmentMap, environmentMapSampler, location,
-        min(band + 1.0, nxrEnvironmentMaxLevel), linearAtlas);
-    return mix(sharp, soft, level - band);
+float3 NxrEnvironmentSample(texture2d<float> map, sampler filterSampler, float4 address,
+                            float band, float nominal, NxrRadianceLayout atlas) {
+    // Explicit level zero avoids implicit derivatives across faces and packed bands.
+    float2 uv = NxrEnvironmentUV(address, band, nominal, atlas);
+    float4 color = map.sample(filterSampler, uv, level(0.0));
+    return atlas.linear ? color.rgb : color.rgb * color.a * 16.0;
+}
+
+float3 NxrEnvironmentIrradiance(texture2d<float> map, sampler filterSampler, float3 normal, float4 environment) {
+    NxrRadianceLayout atlas = NxrRadianceAtlas(map, environment.w < 0.0);
+    float4 address = NxrEnvironmentAddress(normal, environment.yz);
+    return NxrEnvironmentSample(map, filterSampler, address, atlas.lastBand,
+                                atlas.base * exp2(-atlas.lastBand), atlas);
+}
+
+float3 NxrEnvironmentRadiance(texture2d<float> map, sampler filterSampler, float3 ray, float roughness,
+                              float4 environment, NxrRadianceLayout atlas) {
+    float bandPosition = roughness * (2.0 - roughness) * atlas.lastBand;
+    float band = floor(bandPosition);
+    float nominal = atlas.base * exp2(-band);
+    float4 address = NxrEnvironmentAddress(ray, environment.yz);
+    float3 sharp = NxrEnvironmentSample(map, filterSampler, address, band, nominal, atlas);
+    // At an exact level or on a one-texel environment there is no second contributing tap.
+    if (band >= atlas.lastBand || band == bandPosition || atlas.base < 0.0) {
+        return sharp;
+    }
+    float3 soft = NxrEnvironmentSample(map, filterSampler, address, band + 1.0, nominal * 0.5, atlas);
+    return mix(sharp, soft, bandPosition - band);
+}
+
+float3 NxrEnvironmentRadiance(texture2d<float> map, sampler filterSampler, float3 ray, float roughness, float4 environment) {
+    return NxrEnvironmentRadiance(map, filterSampler, ray, roughness, environment,
+                                  NxrRadianceAtlas(map, environment.w < 0.0));
 }
 
 )shader";
@@ -362,6 +373,10 @@ inline constexpr auto litShadingBody = R"shader(
         }
     }
     base *= input.vertexColor;
+    // Coverage is evaluated in the alpha map's own UV space, before hashing or testing.
+    if (nxrHasSubstrateEffects && material[52].z > 0.0) {
+        base.a *= NXR_SAMPLE_DATA(6, NXR_ALPHA_UV).g;
+    }
     bool alphaHash = rasterMaterial.coverage.z > 0.0;
     if (alphaHash) {
         float threshold = NxrAlphaHashThreshold(input.hashPosition);
@@ -546,9 +561,8 @@ inline constexpr auto litShadingBody = R"shader(
     float cubeBlend = standard ? 0.0 : material[10].z;
     if (!standard && !toon && cubeBlend == 0.0 && lighting.environment.x > 0.0) {
         // The final atlas band is the cosine integral divided by pi, matching Lambert response.
-        float3 location = NxrEnvironmentFace(normal, lighting.environment.yz);
-        indirect += base.rgb * lighting.environment.x * NxrEnvironmentSample(
-            environmentMap, radianceSampler, location, nxrEnvironmentMaxLevel, lighting.environment.w < 0.0);
+        indirect += base.rgb * lighting.environment.x * NxrEnvironmentIrradiance(
+            environmentMap, radianceSampler, normal, lighting.environment);
     }
     float classicOcclusion = 1.0;
     if (!standard) {
@@ -761,26 +775,34 @@ inline constexpr auto litShadingBody = R"shader(
         }
         ambientDiffuse = indirect;
         if (lighting.environment.x > 0.0) {
-            float2 rotation = lighting.environment.yz;
-            float3 normalFace = NxrEnvironmentFace(normal, rotation);
+            // A constant environment can bypass cube projection and every secondary tap.
+            NxrRadianceLayout atlas = NxrRadianceAtlas(environmentMap, lighting.environment.w < 0.0);
+            bool uniformEnvironment = atlas.base < 0.0;
+            float4 address = uniformEnvironment ? float4(0.0) :
+                NxrEnvironmentAddress(normal, lighting.environment.yz);
             float3 irradiance = NxrEnvironmentSample(
-                environmentMap, radianceSampler, normalFace, nxrEnvironmentMaxLevel, lighting.environment.w < 0.0);
-            // Keep a broad lobe pointed into the receiver's visible hemisphere.
-            float squaredRoughness = roughness * roughness;
-            float3 reflectionNormal = normal;
-            if (anisotropy > 0.0) {
-                // The displaced normal steers one PMREM sample along the narrow lobe.
-                float3 bent = NxrUnit(cross(cross(anisotropicBitangent, view), anisotropicBitangent));
-                float blend = 1.0 - anisotropy * (1.0 - roughness);
-                blend *= blend;
-                reflectionNormal = NxrUnit(mix(bent, normal, blend * blend));
+                environmentMap, radianceSampler, address, atlas.lastBand, atlas.base * exp2(-atlas.lastBand), atlas);
+            // With full roughness the distant reflection uses the same direction and band
+            // as the irradiance lookup. Box projection can still steer the specular ray.
+            float3 radiance = irradiance;
+            if (!uniformEnvironment && (roughness < 1.0 || lighting.environmentBoxOrigin.w != 0.0)) {
+                // Keep a broad lobe pointed into the receiver's visible hemisphere.
+                float squaredRoughness = roughness * roughness;
+                float3 reflectionNormal = normal;
+                if (anisotropy > 0.0) {
+                    // The displaced normal steers one PMREM sample along the narrow lobe.
+                    float3 bent = NxrUnit(cross(cross(anisotropicBitangent, view), anisotropicBitangent));
+                    float blend = 1.0 - anisotropy * (1.0 - roughness);
+                    blend *= blend;
+                    reflectionNormal = NxrUnit(mix(bent, normal, blend * blend));
+                }
+                float3 ray = NxrUnit(mix(reflect(-view, reflectionNormal), reflectionNormal,
+                                         squaredRoughness * squaredRoughness));
+                ray = NxrEnvironmentBoxDirection(ray, worldPosition, lighting.environmentBoxOrigin,
+                    lighting.environmentBoxMinimum.xyz, lighting.environmentBoxMaximum.xyz);
+                radiance = NxrEnvironmentRadiance(
+                    environmentMap, radianceSampler, ray, roughness, lighting.environment, atlas);
             }
-            float3 ray = NxrUnit(mix(reflect(-view, reflectionNormal), reflectionNormal,
-                                     squaredRoughness * squaredRoughness));
-            ray = NxrEnvironmentBoxDirection(ray, worldPosition, lighting.environmentBoxOrigin,
-                lighting.environmentBoxMinimum.xyz, lighting.environmentBoxMaximum.xyz);
-            float3 radiance = NxrEnvironmentRadiance(
-                environmentMap, radianceSampler, ray, roughness, lighting.environment);
             float3 multiScatter = filmCoverage > 0.0 ? filmMultiple : NxrAlbedo(f0, f90, dfg, ess) - singleScatter;
             float3 reflectedDiffuse = diffuseEnergy * indirectDiffuse / nxrInvPi;
             float skyGain = lighting.environment.x;
@@ -807,42 +829,22 @@ inline constexpr auto litShadingBody = R"shader(
 #endif
                 thickness *= NXR_SAMPLE_VOLUME(thicknessMap, volumeUv.zw, gradient).g;
             }
-            float ior = material[6].z;
-            float3 modelScale = material[8].xyz;
-            float lodScale = log2(NXR_BACKDROP_SIZE(0).x) * roughness;
-            float3 attenuation = base.rgb * (1.0 - metal);
-            float4 incident = float4(0.0);
-            if ((materialMaps & 32768) != 0) {
-                // Spectral RGB uses the authored IOR at green and the half spread on either side.
-                float spread = -material[2].w;
-                float3 indices = float3(max(1.0, ior - spread), ior, ior + spread);
-                for (int channel = 0; channel < 3; ++channel) {
-                    float index = indices[channel];
-                    float3 ray = NxrVolumeRay(view, normal, index, thickness, modelScale);
-                    float mip = lodScale * NxrSaturate(2.0 * index - 2.0);
-                    float4 sampleColor = NxrVolumeBackdrop(NXR_BACKDROP_ARGUMENTS
-                        worldPosition, ray, lighting.worldToClip, lighting.backdropUV, mip);
-                    float depth = length(ray) * material[6].w;
-                    if (depth > 0.0) {
-                        // Only the wavelength that exits on this ray contributes to the pixel.
-                        attenuation[channel] *= pow(clamp(material[7][channel], 1e-6, 1.0), depth);
-                    }
-                    incident[channel] = sampleColor[channel];
-                    incident.a += sampleColor.a;
-                }
-                // One optical coverage value represents the three refracted background footprints.
-                incident.a *= 1.0 / 3.0;
-            } else {
-                // Ordinary glass still reads the backdrop once.
-                float3 ray = NxrVolumeRay(view, normal, ior, thickness, modelScale);
-                float mip = lodScale * NxrSaturate(2.0 * ior - 2.0);
-                incident = NxrVolumeBackdrop(NXR_BACKDROP_ARGUMENTS
-                    worldPosition, ray, lighting.worldToClip, lighting.backdropUV, mip);
-                attenuation *= NxrVolumeAbsorption(material[7].rgb, length(ray) * material[6].w);
+            // Ordinary zero opacity leaves no premultiplied color or alpha. Keep the
+            // thickness lookup above this divergent branch so its implicit LOD is valid.
+            bool invisible = !alphaHash && !alphaToCoverage &&
+                (material[7].w == 0.0 || (material[5].x > 0.0 && base.a <= 0.0));
+            if (!invisible) {
+                float spread = (materialMaps & 32768) != 0 ? -material[2].w : 0.0;
+                NxrTransmittedLight volume = NxrTransmitBackdrop(NXR_BACKDROP_ARGUMENTS
+                    worldPosition, view, normal, lighting.worldToClip, lighting.backdropUV,
+                    material[8].xyz, thickness, material[6].z, roughness, spread, material[6].w,
+                    material[7].rgb, base.rgb * (1.0 - metal));
+                // The dielectric and metallic lobes share the energy removed from transmission.
+                float3 reflection = f0 * dfg.x + f90 * dfg.y;
+                indirect += (1.0 - reflection) * volume.attenuation * volume.incident.rgb * transmission;
+                opticalAlpha -= (1.0 - volume.incident.a) *
+                    dot(volume.attenuation, float3(1.0 / 3.0)) * transmission;
             }
-            float3 reflection = dielectric * dfg.x + dielectricF90 * dfg.y;
-            indirect += (1.0 - reflection) * attenuation * incident.rgb * transmission;
-            opticalAlpha -= (1.0 - incident.a) * dot(attenuation, float3(1.0 / 3.0)) * transmission;
         }
     }
 

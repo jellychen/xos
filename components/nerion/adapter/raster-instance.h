@@ -81,6 +81,18 @@ static_assert(sizeof(RasterInstance) == 13 * 16);
 }
 
 /**
+ * @brief Extend one checked draw over its certified rigid continuation.
+ * @param draw First packet of a recorded run or an ordinary individual placement.
+ * @param available Number of packets remaining in the current backend pass or batch limit.
+ * @return Count to advance, at least one even when no rigid range was recorded.
+ */
+[[nodiscard]] inline std::size_t RigidInstanceAdvance(
+    const Draw& draw,
+    std::size_t available) noexcept {
+    return std::max(std::size_t{1}, std::min<std::size_t>(draw.rigid_instance_run_, available));
+}
+
+/**
  * @brief Count consecutive compatible placements in the current render range.
  * @param draws Contiguous suffix of this draw phase, beginning with the candidate.
  * @param limit Maximum number of records available for one native command.
@@ -94,23 +106,26 @@ static_assert(sizeof(RasterInstance) == 13 * 16);
     if (draws.size() < 2 || !CanBatchRasterInstance(draws.front())) {
         return 1;
     }
-    const auto& first    = draws.front();
-    const bool  mirrored = glm::determinant(glm::mat3(first.model_)) < 0;
-    const auto  bias     = first.DepthBias();
-    auto        morphCount = first.Morph().size();
+    const auto& first = draws.front();
+    const auto  end   = std::min(draws.size(), limit);
+    auto        count = RigidInstanceAdvance(first, end);
+    if (count >= end) {
+        return count;
+    }
+    const bool mirrored   = glm::determinant(glm::mat3(first.model_)) < 0;
+    const auto bias       = first.DepthBias();
+    auto       morphCount = first.Morph().size();
     if (morphCount > morphLimit) {
         return 1;
     }
     // A winding change requires a new raster command even for a double-sided lit material.
-    const auto  end   = std::min(draws.size(), limit);
-    std::size_t count = 1;
-    for (; count < end; ++count) {
+    while (count < end) {
         const auto& candidate = draws[count];
         if (candidate.instance_group_ != first.instance_group_ ||
             candidate.geometry_ != first.geometry_ || !candidate.Palette().empty() ||
-            candidate.reflection_ || candidate.world_emitter_ ||
-            candidate.range_ != first.range_ ||
-            (glm::determinant(glm::mat3(candidate.model_)) < 0) != mirrored) {
+            candidate.reflection_ || candidate.world_emitter_ || candidate.range_ != first.range_ ||
+            (!SameMatrixBasis(candidate.model_, first.model_) &&
+             (glm::determinant(glm::mat3(candidate.model_)) < 0) != mirrored)) {
             break;
         }
         // A shared immutable snapshot has already passed the first record's material checks.
@@ -129,6 +144,8 @@ static_assert(sizeof(RasterInstance) == 13 * 16);
             }
             morphCount += size;
         }
+        // A verified continuation has no pose and shares this candidate's entire raster state.
+        count += RigidInstanceAdvance(candidate, end - count);
     }
     return count;
 }
@@ -139,30 +156,35 @@ static_assert(sizeof(RasterInstance) == 13 * 16);
  * @param morphFirst First active influence in the backend's bound storage block.
  * @param destination Aligned or byte-addressable destination for a complete placement record.
  * @param initialized Whether the destination already contains a complete native record.
+ * @param attributeBytes Optional output for the number of bytes written outside the clip matrix.
  * @return Number of bytes written into the destination record.
  */
 [[nodiscard]] inline std::size_t StoreRasterInstance(
     const Draw&   draw,
     std::uint32_t morphFirst,
     std::byte*    destination,
-    bool          initialized) noexcept {
+    bool          initialized,
+    std::size_t*  attributeBytes = nullptr) noexcept {
     const auto&      rgb = draw.MaterialColor();
     const glm::vec4  tint{rgb.r_, rgb.g_, rgb.b_, 1};
     const auto       count = static_cast<std::uint32_t>(draw.Morph().size());
     const std::array offsets{morphFirst, count};
     const auto*      model = destination + offsetof(RasterInstance, model_);
-    if (!initialized || std::memcmp(model, &draw.model_, sizeof(draw.model_)) != 0) {
-        // A new or changed model needs a new inverse transpose. Write the complete record once.
+    if (!initialized || std::memcmp(model, &draw.model_, kMatrixBasisBytes) != 0) {
+        // Only an unwritten record or changed basis needs a new inverse transpose.
         auto normal = RasterNormalMatrix(draw.model_);
         normal[3].x = std::bit_cast<float>(morphFirst);
         normal[3].y = std::bit_cast<float>(count);
         const RasterInstance record{draw.transform_, draw.model_, normal, tint};
         std::memcpy(destination, &record, sizeof(record));
+        if (attributeBytes) {
+            *attributeBytes = sizeof(record) - sizeof(record.transform_);
+        }
         return sizeof(record);
     }
 
-    // A camera change affects only the centered clip matrix. Sample offsets and Morph
-    // coefficients live outside the retained placements.
+    // A translated placement keeps its normal basis and winding. Patch its local origin
+    // independently of the clip matrix, which can also change with the camera.
     const auto update =
         [&](std::size_t offset, const void* value, std::size_t size) -> std::size_t {
         auto* field = destination + offset;
@@ -174,10 +196,15 @@ static_assert(sizeof(RasterInstance) == 13 * 16);
     };
     const auto transformBytes =
         update(offsetof(RasterInstance, transform_), &draw.transform_, sizeof(draw.transform_));
+    const auto originBytes = update(
+        offsetof(RasterInstance, model_) + kMatrixBasisBytes, &draw.model_[3], sizeof(glm::vec4));
     const auto morphBytes = update(
         offsetof(RasterInstance, normal_) + 3 * sizeof(glm::vec4), offsets.data(), sizeof(offsets));
     const auto tintBytes = update(offsetof(RasterInstance, tint_), &tint, sizeof(tint));
-    return transformBytes + morphBytes + tintBytes;
+    if (attributeBytes) {
+        *attributeBytes = originBytes + morphBytes + tintBytes;
+    }
+    return transformBytes + originBytes + morphBytes + tintBytes;
 }
 
 /**

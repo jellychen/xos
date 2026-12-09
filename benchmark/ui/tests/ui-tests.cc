@@ -3,19 +3,22 @@
  * @brief Exercises declarative desktop UI and optional native display timing.
  */
 
+#include "../rich-editor-document.h"
+
 #include "ui/animation/affine-interpolation.h"
 #include "ui/animation/animation-timeline.h"
 #include "ui/builder/layout-builder.h"
 #include "ui/builder/view-factory.h"
 #include "ui/platform/application.h"
+#include "ui/platform/key-event.h"
 #include "ui/platform/backend/linux/wayland/frame-timestamp.h"
 #include "ui/platform/backend/linux/wayland/key-repeat.h"
 #include "ui/platform/utf8-surrounding-text.h"
 #include "ui/platform/window-options.h"
 #include "ui/renderer/text/text-layout.h"
 #include "ui/renderer/text/text-paragraph.h"
-#include "ui/view/controller/text-block-layout.h"
-#include "ui/view/controller/text-word-navigation.h"
+#include "ui/view/controller/basic/text-block-layout.h"
+#include "ui/view/controller/basic/text-word-navigation.h"
 #include "ui/renderer/tile/tile-cache.h"
 #include "ui/view/views.h"
 #include "builder-probe.h"
@@ -29,6 +32,7 @@
 #include "include/core/SkPixmap.h"
 #include "include/core/SkSurface.h"
 #include "modules/skparagraph/include/FontCollection.h"
+#include "modules/skparagraph/include/Paragraph.h"
 #include "modules/skparagraph/include/ParagraphBuilder.h"
 #include "modules/skunicode/include/SkUnicode.h"
 
@@ -410,6 +414,12 @@ bool CheckX11LayeredPixels();
 bool CheckX11ResizeBurst();
 
 /**
+ * @brief Change the desktop DPI on a private X11 server with an open window.
+ * @return True when layout, input and window metrics follow the desktop DPI.
+ */
+bool CheckX11DpiChange();
+
+/**
  * @brief Exercise the X11 keyboard and local Compose path.
  * @return True when input, focus navigation and undo work through native events.
  */
@@ -444,9 +454,10 @@ bool CheckWaylandIme();
  * @brief Verify Wayland configure coalescing and shared-buffer recovery on a private server.
  * @param renderer Requested Skia renderer for the resize fixture.
  * @param layered True to require an alpha-capable buffer with premultiplied pixels.
+ * @param fractional True to negotiate native per-surface fractional scale.
  * @return True after the expected surfaces were submitted and a native callback delivered.
  */
-bool CheckWaylandConfigure(RenderMode renderer, bool layered);
+bool CheckWaylandConfigure(RenderMode renderer, bool layered, bool fractional);
 
 /**
  * @brief Inject an EGL failure during native drawing and check raster recovery.
@@ -5091,11 +5102,12 @@ void CheckOversizedTextBlockPreedit() {
         [&](ParagraphBuilder&     builder,
             const std::u16string& value,
             const TextStyle&,
-            std::u16string_view) {
+            std::u16string_view,
+            std::size_t) {
             ++builds;
             builder.addText(value);
         },
-        [&](std::size_t) { return formatter; });
+        [&](std::size_t, std::size_t, std::size_t) { return formatter; });
     ParagraphStyle style;
     Require(layout.Prepare(text, 240, style), "index a single oversized paragraph");
     Require(
@@ -6448,7 +6460,8 @@ void CheckImmediateCandidateGeometry() {
     Require(field->SetText(std::string(80, 'W')), "put the caret past the horizontal viewport");
     const auto right = host->GetTextInputState();
     Require(
-        std::abs(right.x_ - 135.f) <= .01f && host->GetTextInputState().x_ == right.x_,
+        std::abs(right.x_ + field->GetCaretWidth() - 136.f) <= .01f &&
+            host->GetTextInputState().x_ == right.x_,
         "report the visible insertion point after pending horizontal scrolling");
     requirePaintAgreement(right);
     Require(host->OnTextInput(MakeTextCommand(TextCommand::HOME)), "return to the text start");
@@ -6592,6 +6605,23 @@ void CheckSingleLineCaretAlignment() {
     Require(
         top <= bottom && std::abs((top + bottom + 1) / 4.f - 18.f) <= .5f,
         "paint the caret symmetrically about the editor's visual center");
+    const auto barPixels = [&](const TextInputState& state) {
+        Require(surface->peekPixels(&pixels), "read the rendered insertion bar width");
+        const auto left = static_cast<int>(std::lround(2 * state.x_));
+        const auto center = static_cast<int>(2 * state.y_ + state.height_);
+        auto end = left;
+        while (end < pixels.width() && pixels.getColor(end, center) == SK_ColorBLACK) {
+            ++end;
+        }
+        return end - left;
+    };
+    Require(field->GetCaretWidth() == 2.f && barPixels(empty) == 4,
+            "paint the default two logical pixels as four physical pixels at 2x");
+    Require(field->SetAttribute("caret-width", "3") &&
+                !field->SetCaretWidth(0.f) && field->GetCaretWidth() == 3.f &&
+                barPixels(requireCentered(36, "configurable bar")) == 6,
+            "apply a three-pixel bar through XML and reject zero without changing it");
+    Require(field->SetCaretWidth(2.f), "restore the default test configuration");
     Require(field->SetText("CENTER"), "enter text between caret samples");
     Require(
         requireCentered(36, "committed text").x_ > empty.x_,
@@ -6892,6 +6922,607 @@ void CheckLargeSurroundingContext(std::ostream& output) {
     Require(
         !largeSelection.surrounding_ && largeSelection.text_.empty(),
         "withhold an oversized selection without copying the document");
+}
+
+/**
+ * @brief Compare virtualized hard paragraphs with a single Skia paragraph across block boundaries.
+ */
+void CheckRichTextBlockLayout() {
+    using namespace skia::textlayout;
+    std::string text;
+    for (int row = 0; row < 340; ++row) {
+        text += "שלום " + std::to_string(row) + " · العربية · 重点 👩‍💻 ";
+        if (row % 2 == 0) {
+            text += "This is a longer wrapped sentence with a soft line break.";
+        }
+        text += row % 3 == 0 ? "\r\n" : row % 3 == 1 ? "\n" : "\u2029";
+    }
+    auto rich = std::make_shared<RichText>();
+    ElementGroup root;
+    Require(rich->SetRuns({{.text_ = text}}) && root.AddChild(rich), "create mixed-direction blocks");
+    Require(rich->SetAttribute("text-align", "justify"), "configure justified rich text");
+    constexpr int width = 276;
+    constexpr int height = 145;
+    root.Layout(SkSize::Make(width, 100000), YGDirectionRTL);
+
+    TextStyle defaults;
+    defaults.setFontSize(15);
+    defaults.setColor(SkColorSetRGB(28, 31, 38));
+    ParagraphStyle style;
+    style.setTextStyle(defaults);
+    style.setTextAlign(TextAlign::kJustify);
+    style.setTextDirection(TextDirection::kRtl);
+    auto builder = ParagraphBuilder::make(style, Detail::GetTextFonts(), Detail::GetTextUnicode());
+    builder->addText(text.data(), text.size());
+    auto reference = builder->Build();
+    reference->layout(width);
+    Require(std::abs(rich->GetBounds().height() - reference->getHeight()) <= 1,
+            "block boundaries preserve exact wrapped height without extra blank lines");
+
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
+    auto expected = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
+    for (int top = 0; top < static_cast<int>(reference->getHeight()); top += height) {
+        {
+            auto& canvas = *surface->getCanvas();
+            canvas.clear(SK_ColorWHITE);
+            SkAutoCanvasRestore restore(&canvas, true);
+            canvas.translate(0, -top);
+            rich->Paint(canvas);
+        }
+        expected->getCanvas()->clear(SK_ColorWHITE);
+        reference->paint(expected->getCanvas(), 0, -top);
+        SkPixmap actual;
+        SkPixmap referencePixels;
+        Require(surface->peekPixels(&actual) && expected->peekPixels(&referencePixels),
+                "read matching paragraph viewports");
+        for (int y = 0; y < height; ++y) {
+            Require(std::equal(actual.addr32(0, y), actual.addr32(0, y) + width,
+                               referencePixels.addr32(0, y)),
+                    "hard-paragraph partitioning preserves bidi, wrapping and glyph placement");
+        }
+    }
+}
+
+/**
+ * @brief Compare retained rich-text blocks with a fresh layout after insertions and removals.
+ */
+void CheckRichTextBlockEdits() {
+    auto imageSurface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(17, 14));
+    imageSurface->getCanvas()->clear(SK_ColorRED);
+    const auto image = imageSurface->makeImageSnapshot();
+    std::vector<RichTextRun> model{{.text_ = std::string(767, 'x') + "\r"},
+                                  {.text_ = "Document begins\n"}};
+    for (int line = 0; line < 420; ++line) {
+        model.push_back({.text_ = "Row " + std::to_string(line) + " — 记录 ", .bold_ = true});
+        model.push_back({.text_ = "[red]", .image_ = image});
+        model.push_back({.text_ = " content\n"});
+    }
+    auto edited = std::make_shared<RichText>();
+    ElementGroup editedRoot;
+    Require(edited->SetRuns(model) && editedRoot.AddChild(edited), "prepare retained rich blocks");
+    constexpr int width = 280;
+    constexpr int height = 135;
+    const auto bounds = SkSize::Make(width, 100000);
+    editedRoot.Layout(bounds);
+
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
+    auto expected = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
+    const auto paint = [&](RichText& rich, SkSurface& target, int top) {
+        auto& canvas = *target.getCanvas();
+        canvas.clear(SK_ColorWHITE);
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.translate(0, -top);
+        rich.Paint(canvas);
+    };
+    const auto check = [&] {
+        auto fresh = std::make_shared<RichText>();
+        ElementGroup freshRoot;
+        Require(fresh->SetRuns(model) && freshRoot.AddChild(fresh), "prepare fresh comparison");
+        freshRoot.Layout(bounds);
+        editedRoot.Layout(bounds);
+        const auto documentHeight = fresh->GetBounds().height();
+        Require(edited->GetBounds().height() == documentHeight &&
+                    edited->GetText() == fresh->GetText(),
+                "incremental edits preserve measured height and document offsets");
+        edited->SetSelection(0, edited->GetText().size());
+        fresh->SetSelection(0, fresh->GetText().size());
+        Require(edited->GetSelectedText() == fresh->GetSelectedText(),
+                "preserve image alternate text after shifting the suffix");
+        for (int top = 0; top < static_cast<int>(documentHeight); top += height) {
+            paint(*edited, *surface, top);
+            paint(*fresh, *expected, top);
+            SkPixmap actual;
+            SkPixmap reference;
+            Require(surface->peekPixels(&actual) && expected->peekPixels(&reference),
+                    "read retained and freshly rebuilt viewports");
+            for (int y = 0; y < height; ++y) {
+                Require(std::equal(actual.addr32(0, y), actual.addr32(0, y) + width,
+                                   reference.addr32(0, y)),
+                        "reuse shaped paragraphs without shifting pixels or selection geometry");
+            }
+        }
+    };
+    model[1].text_.insert(0, "\n");
+    Require(edited->SetRuns(model), "turn a cached CR break into a CRLF across source runs");
+    model.insert(model.begin() + 250, RichTextRun{.text_ = "Inserted 👩‍💻\n", .font_size_ = 19});
+    Require(edited->ReplaceRuns(250, 0, {model[250]}), "insert a styled run before the next paint");
+    check();
+    model.erase(model.begin() + 249, model.begin() + 253);
+    Require(edited->ReplaceRuns(249, 4, {}), "remove text and inline images from a retained document");
+    check();
+}
+
+/**
+ * @brief Verify rich XML, inline image geometry and read-only native clipboard routing.
+ */
+void CheckRichText() {
+    Theme theme;
+    theme.SetResource("color/accent", "#1475BD");
+    std::string error;
+    const auto xml = BuildLayoutXml(
+        R"xml(<RichText text-align="start">
+          <Run text="粗体 &amp; " bold="true" font-size="23" color="@color/accent" />
+          <Run text="italic" italic="true" underline="true" strikethrough="true" />
+          <Break />
+          <Run text="👩‍💻" />
+        </RichText>)xml",
+        {.theme_ = &theme},
+        error);
+    auto rich = std::dynamic_pointer_cast<RichText>(xml);
+    Require(rich && rich->GetText() == u"粗体 & italic\n👩‍💻", "build styled XML runs in order");
+    rich->SetSelection(rich->GetText().size() - 2, rich->GetText().size() - 1);
+    Require(rich->GetSelectedText() == "👩‍💻", "select complete emoji graphemes");
+    Require(
+        !BuildLayoutXml("<RichText><Run text='x' bold='maybe'/></RichText>", {}, error) &&
+            error.find("<Run>") != std::string::npos,
+        "report the source element for invalid styles");
+    Require(
+        !BuildLayoutXml("<RichText><Image src=''/></RichText>", {}, error) &&
+            error.find("<Image>") != std::string::npos,
+        "reject an invalid local image source");
+
+    auto bitmap = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(24, 24));
+    bitmap->getCanvas()->clear(SK_ColorRED);
+    const auto image = bitmap->makeImageSnapshot();
+    Require(
+        rich->SetAttribute("padding", "10") &&
+            rich->SetRuns({
+                {.text_ = "Start ", .bold_ = true},
+                {.text_ = "[photo]", .image_ = image},
+                {.text_ = " and wrap to another line after the photo.\nFinished."}}),
+        "replace document with a raster placeholder and styled text");
+    rich->SetSelection(6, 7);
+    Require(rich->GetSelectedText() == "[photo]", "select an inline image as one document unit");
+    Require(
+        !rich->SetRuns({{.image_ = image, .image_size_ = SkSize::Make(-1, 10)}}) &&
+            rich->GetSelectedText() == "[photo]",
+        "invalid runs leave the original content and selection intact");
+
+    auto root = std::make_shared<ElementGroup>();
+    Require(root->AddChild(rich), "attach the rich text to a Yoga container");
+    root->Layout(SkSize::Make(300, 240));
+    const auto wide = rich->GetBounds().height();
+    root->Layout(SkSize::Make(100, 240));
+    Require(rich->GetBounds().height() > wide, "reflow mixed content when Yoga narrows its width");
+
+    rich->SetSelection(0, 0);
+    auto window = std::make_shared<TestWindow>();
+    auto host = ElementHost::Attach(window, root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(300, 240));
+    Require(host != nullptr, "attach the rich text clipboard test");
+    surface->getCanvas()->clear(SK_ColorWHITE);
+    host->Draw(*surface->getCanvas(), {300, 240, 1, 60});
+    SkPixmap pixels;
+    Require(surface->peekPixels(&pixels), "inspect mixed text and image rendering");
+    int imagePixels = 0;
+    for (int y = 0; y < 100; ++y) {
+        for (int x = 0; x < 125; ++x) {
+            imagePixels += pixels.getColor(x, y) == SK_ColorRED;
+        }
+    }
+    Require(imagePixels >= 22 * 22, "draw a full-sized image in the shaped line");
+
+    int changes = 0;
+    rich->AddEventListener("selection-changed", EventPhase::TARGET, [&](ViewEvent&) { ++changes; });
+    window->SendPointer({PointerEvent::Type::DOWN, 5, 5});
+    window->SendPointer({PointerEvent::Type::MOVE, 210, 200});
+    window->SendPointer({PointerEvent::Type::UP, 210, 200});
+    Require(
+        changes == 1 && host->OnTextInput(MakeTextCommand(TextCommand::COPY)) &&
+            window->GetClipboard() == u"Start [photo] and wrap to another line after the photo.\nFinished.",
+        "drag across mixed content and copy with image descriptions through the host");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::ESCAPE)) &&
+            rich->GetSelectedText().empty() &&
+            host->OnTextInput(MakeTextCommand(TextCommand::SELECT_ALL)) &&
+            !host->OnTextInput(MakeTextCommand(TextCommand::CUT)) &&
+            !host->OnTextInput(MakeTextCommand(TextCommand::PASTE)) &&
+            rich->GetText().find(u'\ufffc') != std::u16string_view::npos,
+        "support native selection commands without exposing editable input");
+    rich->SetSelection(6, 11);
+    Require(rich->CopySelection() && window->GetClipboard() == u"[photo] and",
+            "copy just the selected range and substitute an image's alternate text");
+    rich->SetSelectable(false);
+    rich->SetSelection(0, 5);
+    window->SendPointer({PointerEvent::Type::DOWN, 5, 5});
+    window->SendPointer({PointerEvent::Type::MOVE, 210, 200});
+    window->SendPointer({PointerEvent::Type::UP, 210, 200});
+    Require(!rich->IsSelectable() && rich->GetSelectedText().empty() && !rich->CopySelection() &&
+                window->GetClipboard() == u"[photo] and",
+            "disabling selection clears the range and prevents pointer and API copy");
+    Require(rich->SetAttribute(RichStrings::kSelectable, "true") && rich->IsSelectable(),
+            "re-enable range selection through the declarative property");
+}
+
+/**
+ * @brief Exercise precise RGBA entry, pointer capture, live preview and final color actions.
+ */
+void CheckColorPicker() {
+    std::vector<SkColor>                preview;
+    std::vector<std::optional<SkColor>> completed;
+    const auto                          root = ColorPickerWindow::CreateContent(
+        0x80204060,
+        [&](auto color) { completed.push_back(color); },
+        [&](auto color) { preview.push_back(color); });
+    Require(root != nullptr, "build the native color picker");
+    const auto size   = ColorPickerWindow::GetContentSize();
+    const auto window = std::make_shared<TestWindow>();
+    const auto host   = ElementHost::Attach(window, root);
+    root->Layout(SkSize::Make(size.width(), size.height()));
+    const auto entry = std::dynamic_pointer_cast<TextField>(root->FindViewById("hex"));
+    const auto apply = root->FindViewById("apply");
+    Require(
+        host && entry && apply && entry->RequestFocus() && entry->GetText() == "#20406080",
+        "focus CSS RGBA entry and retain the original alpha");
+    const auto enterHex = [&](std::u16string text) {
+        return host->OnTextInput(MakeTextCommand(TextCommand::SELECT_ALL)) &&
+               host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = std::move(text)});
+    };
+    Require(
+        enterHex(u"#bad-hex") && !apply->IsEnabled() &&
+            host->OnTextInput(MakeTextCommand(TextCommand::ENTER)) && completed.empty() &&
+            preview.empty(),
+        "reject an invalid value without committing the previous selection");
+    Require(
+        enterHex(u"#C0204080") && apply->IsEnabled() &&
+            preview == std::vector<SkColor>{0x80C02040} && completed.empty(),
+        "preview a valid exact color independently of completion");
+    Require(
+        enterHex(u"112233") && preview.back() == 0x80112233,
+        "six-digit entry preserves the separately selected opacity");
+
+    const auto channels = root->FindViewById("channels")->GetBounds();
+    const auto row      = root->FindViewById("opacity-row")->GetBounds();
+    const auto opacity  = root->FindViewById("opacity")->GetBounds().makeOffset(
+        channels.left() + row.left(), channels.top() + row.top());
+    window->SendPointer({PointerEvent::Type::DOWN, opacity.centerX(), opacity.centerY()});
+    window->SendPointer({PointerEvent::Type::MOVE, opacity.right() + 10, opacity.centerY()});
+    window->SendPointer({PointerEvent::Type::UP, opacity.right() + 10, opacity.centerY()});
+    Require(
+        entry->GetText() == "#112233" && preview.back() == 0xFF112233 && completed.empty(),
+        "drag the captured opacity thumb beyond the track and clamp it");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::LEFT)) && SkColorGetA(preview.back()) == 252,
+        "adjust opacity with the focused track's arrow keys");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::ENTER)) && completed.size() == 1 &&
+            completed.back() == 0xFC112233 &&
+            ColorPickerWindow::FormatHex(*completed.back()) == "#FC112233",
+        "confirm ARGB compatible with framework foreground and highlight attributes");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::ESCAPE)) && completed.size() == 2 &&
+            !completed.back(),
+        "cancel using the native keyboard route");
+
+    const auto presets = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById("presets"));
+    const auto last    = presets->GetChildren().back()->GetBounds();
+    Require(
+        SkRect::MakeWH(presets->GetBounds().width(), presets->GetBounds().height()).contains(last),
+        "fit the last preset within the painted row");
+    const auto lastInWindow =
+        last.makeOffset(presets->GetBounds().left(), presets->GetBounds().top());
+    window->SendPointer({PointerEvent::Type::DOWN, lastInWindow.centerX(), lastInWindow.centerY()});
+    window->SendPointer({PointerEvent::Type::UP, lastInWindow.centerX(), lastInWindow.centerY()});
+    Require(
+        entry->GetText() == "#A05C9F" && preview.back() == 0xFFA05C9F,
+        "choose a preset through the standard button route");
+}
+
+/**
+ * @brief Verify the picker localizes its captions and mirrors its action row in RTL.
+ */
+void CheckLocalizedColorPicker() {
+    std::string error;
+    const auto  strings = StringCatalog::Parse(
+        R"(
+        <Strings fallback="en">
+          <Locale id="en" direction="ltr">
+            <String id="ui.color_picker.cancel" value="Cancel"/>
+          </Locale>
+          <Locale id="ar" direction="rtl">
+            <String id="ui.color_picker.apply" value="تطبيق"/>
+            <String id="ui.color_picker.opacity_value" value="{value}٪"/>
+          </Locale>
+        </Strings>)",
+        error);
+    Require(strings.has_value(), "build translated color picker test resources");
+    auto& localization = LocalizationManager::GetInstance();
+    localization.Configure(*strings, "ar-EG");
+    const auto root = ColorPickerWindow::CreateContent(0x80204060);
+    Require(root != nullptr, "build the RTL color picker");
+    const auto size = ColorPickerWindow::GetContentSize();
+    root->Layout(SkSize::Make(size.width(), size.height()));
+    const auto apply   = std::dynamic_pointer_cast<Label>(root->FindViewById("apply"));
+    const auto cancel  = std::dynamic_pointer_cast<Label>(root->FindViewById("cancel"));
+    const auto opacity = std::dynamic_pointer_cast<Label>(root->FindViewById("opacity-value"));
+    const auto entry   = std::dynamic_pointer_cast<TextField>(root->FindViewById("hex"));
+    Require(
+        apply && cancel && opacity && entry && apply->GetText() == "تطبيق" &&
+            cancel->GetText() == "Cancel" && opacity->GetText() == "50٪" &&
+            entry->GetText() == "#20406080" &&
+            apply->GetBounds().left() < cancel->GetBounds().left(),
+        "localize opacity and actions with English fallback and preserve hex digit order");
+    localization.Configure({}, {});
+}
+
+/**
+ * @brief Verify formatting, attachment interchange and native editing without a browser.
+ */
+void CheckRichEditor() {
+    using Common::Value;
+    const auto root   = std::make_shared<ElementGroup>();
+    const auto editor = std::make_shared<RichEditor>();
+    const auto window = std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::SUMMARY);
+    const std::string_view original =
+        R"({"ops":[{"insert":"A😎","attributes":{"bold":true}},{"insert":"B\n"}]})";
+    Require(editor->SetDelta(original) && root->AddChild(editor), "install mixed native rich text");
+    const auto host    = ElementHost::Attach(window, root);
+    auto       surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(420, 160));
+    host->Draw(*surface->getCanvas(), {420, 160, 1, 60});
+    Require(editor->RequestFocus(), "focus the native rich editor");
+    const auto initial = editor->GetDelta();
+    editor->SetSelection(1, 3);
+    Require(editor->Format(RichFormat::ITALIC, Value(true)) &&
+                editor->GetDelta().find("italic") != std::string::npos,
+            "format a complete emoji and retain its existing style");
+    const auto formatted = editor->GetDelta();
+    Require(host->OnKeyInput({.symbol_ = 'u', .pressed_ = true, .super_ = true}) &&
+                editor->GetDelta().find(RichStrings::kUnderline) != std::string::npos &&
+                host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
+                editor->GetDelta() == formatted,
+            "route a formatting shortcut through the focused editor");
+    Require(host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) && editor->GetDelta() == initial &&
+                host->OnTextInput(MakeTextCommand(TextCommand::REDO)) && editor->GetDelta() == formatted,
+            "undo and redo formatting without changing committed text");
+    editor->SetSelection(3, 3);
+    const auto image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+    Require(editor->InsertImage(image), "insert a serialized raster through the typed API");
+    const auto withImage = editor->GetDelta();
+    RichText display;
+    Require(display.SetDelta(withImage) && display.GetText() == u"A😎\ufffcB\n",
+            "RichText consumes the editor's styles, image and Unicode text");
+    host->Draw(*surface->getCanvas(), {420, 160, 1, 60});
+    Require(host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) && editor->GetDelta() == formatted &&
+                host->OnTextInput(MakeTextCommand(TextCommand::REDO)) && editor->GetDelta() == withImage,
+            "undo and redo the attachment as one editor unit");
+    editor->SetSelection(0, 1);
+    Require(host->OnTextInput({.type_ = TextInputEvent::Type::MARK, .text_ = u"候補"}) &&
+                editor->GetDelta() == withImage,
+            "IME preedit leaves the exported committed Delta unchanged");
+    host->Draw(*surface->getCanvas(), {420, 160, 1, 60});
+    Require(host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u"中"}) &&
+                editor->GetText() == "中😎\ufffcB\n" &&
+                host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
+                editor->GetDelta() == withImage,
+            "commit native IME input and restore displaced formatting on undo");
+    editor->SetReadOnly(true);
+    Require(host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u"blocked"}) &&
+                editor->GetDelta() == withImage,
+            "read-only mode rejects native editing");
+    Require(!editor->SetDelta(R"({"ops":[{"retain":100}]})") && editor->GetDelta() == withImage,
+            "rejects a change Delta without altering the open document");
+    constexpr std::size_t kImageCount = 1024;
+    std::string album = R"({"ops":[)";
+    for (std::size_t index = 0; index < kImageCount; ++index) {
+        if (index > 0) {
+            album += ',';
+        }
+        album += std::string(R"({"insert":{"image":")") + image +
+                 R"("},"attributes":{"alt":"photo"}})";
+    }
+    album += R"(,{"insert":"\n"}]})";
+    Require(editor->SetDelta(album) && display.SetDelta(editor->GetDelta()) &&
+                display.GetText() == std::u16string(kImageCount, u'\ufffc') + u"\n",
+            "import a large raster batch in source order through both native components");
+    display.SetSelection(2, 4);
+    Require(display.GetSelectedText() == "photophoto",
+            "copy the alternate text of two attachments from a large batch");
+    editor->SetReadOnly(false);
+    Require(editor->SetDelta(original), "reset styled document for incremental editing");
+    const auto beforeChanges = editor->GetDelta();
+    Require(!editor->UpdateDelta(R"({"ops":[{"retain":2},{"delete":1}]})") &&
+                editor->GetDelta() == beforeChanges,
+            "reject edits that cut an emoji surrogate pair atomically");
+    Require(editor->UpdateDelta(
+                R"({"ops":[{"retain":1},{"retain":2,"attributes":{"strike":true}},
+                           {"delete":1},{"insert":"中","attributes":{"underline":true}}]})") &&
+                editor->GetText() == "A😎中\n" &&
+                editor->GetDelta(1, 2).find(RichStrings::kStrike) != std::string::npos &&
+                display.SetDelta(editor->GetDelta()),
+            "apply one format, deletion and styled insertion, then read it as RichText");
+    Require(host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
+                editor->GetDelta() == beforeChanges,
+            "undo the complete incremental Delta in one command");
+    editor->SetSelection(1, 3);
+    Require(editor->ToggleFormat(RichFormat::STRIKE),
+            "toggle deletion decoration using the same typed command as the toolbar");
+    const auto attributes = editor->GetFormats();
+    Require(attributes.FindScalar<bool>(RichStrings::kStrike) &&
+                *attributes.FindScalar<bool>(RichStrings::kStrike) &&
+                display.SetDelta(editor->GetDelta()),
+            "query selected deletion decoration and render the same Delta in RichText");
+    Require(editor->ToggleFormat(RichFormat::STRIKE) &&
+                editor->GetDelta(1, 2).find(RichStrings::kStrike) == std::string::npos,
+            "toggle the existing deletion decoration off");
+    std::string error;
+    Require(BuildLayoutXml("<RichEditor read-only='true' />", {}, error) != nullptr,
+            "register the native editor in the XML builder");
+}
+
+/**
+ * @brief Verify shared rich line geometry and compact editing events.
+ */
+void CheckRichParagraphFormats() {
+    using Common::Value;
+    const auto editor = std::make_shared<RichEditor>();
+    const auto window = std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::SUMMARY);
+    const auto host = ElementHost::Attach(window, editor);
+    auto image = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(520, 210));
+    Require(editor->SetDelta(
+        R"({"ops":[{"insert":"Heading","attributes":{"color":"#FF0010","link":"https://example.org/"}},{"insert":"\n"},{"insert":"First item\nSecond item\n"}]})"),
+        "install a styled document for paragraph editing");
+    host->Draw(*image->getCanvas(), {520, 210, 1, 60});
+    Require(editor->RequestFocus(), "focus the paragraph editor");
+    int selectionChanges = 0;
+    std::string change;
+    editor->AddEventListener(
+        RichStrings::kSelectionChanged, EventPhase::TARGET,
+        [&](ViewEvent&) { ++selectionChanges; });
+    editor->AddEventListener(
+        RichStrings::kDeltaChanged, EventPhase::TARGET,
+        [&](ViewEvent& event) { change = std::get<std::string>(event.GetValue()); });
+    editor->SetSelection(1, 5);
+    Require(selectionChanges == 1 && editor->Format(RichFormat::HEADER, Value(std::int64_t{2})) &&
+                editor->Format(RichFormat::ALIGN, Value("center")) &&
+                editor->GetDelta().find("\"header\":2") != std::string::npos &&
+                change.find("\"retain\":7") != std::string::npos,
+            "format the full line and publish a compact change addressed to its newline");
+    Require(editor->FormatLine(8, 21, RichFormat::LIST, Value("ordered")),
+            "apply ordered numbering to the selected hard lines");
+    editor->SetSelection(8, 10);
+    Require(editor->SetSelectionFontSize(27.5f) && !editor->SetSelectionFontSize(0.f),
+            "set a fractional selection font size and reject a zero-pixel font");
+    const auto attributes = editor->GetFormats();
+    const auto* size = attributes.FindScalar<double>(RichStrings::kSize);
+    Require(size && *size == 27.5 && editor->GetDelta(8, 2).find("27.5") != std::string::npos,
+            "retain the numeric font size in the shared Delta format");
+    const auto targetDelta = editor->GetDelta();
+    RichText display;
+    Require(display.SetDelta(targetDelta) && editor->GetLink(1) == display.GetLink(1) &&
+                display.GetLink(1) == "https://example.org/",
+            "resolve the same hyperlink and paragraph metadata in both rich controls");
+    auto viewer = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(520, 210));
+    display.Layout(SkSize::Make(520, 210));
+    display.Paint(*viewer->getCanvas());
+    editor->SetSelection(0, 0);
+    host->Draw(*image->getCanvas(), {520, 210, 1, 60});
+    const auto leftmostRed = [](SkSurface& rendered) {
+        SkPixmap pixels;
+        Require(rendered.peekPixels(&pixels), "read shared native raster output");
+        int left = pixels.width();
+        for (int y = 0; y < 56; ++y) {
+            for (int x = 0; x < left; ++x) {
+                const auto color = pixels.getColor(x, y);
+                if (SkColorGetR(color) > 190 && SkColorGetG(color) < 50) {
+                    left = x;
+                }
+            }
+        }
+        return left;
+    };
+    const auto editorLeft = leftmostRed(*image);
+    const auto viewerLeft = leftmostRed(*viewer);
+    Require(editorLeft > 160 && editorLeft < 280 && std::abs(editorLeft - viewerLeft) <= 8,
+            "render the same heading size and centered position in editor and viewer");
+}
+
+/**
+ * @brief Exercise mixed-language rich documents through native editing and paint.
+ * @param output Stream receiving measured release-build latencies.
+ * @param rows Number of distinct styled paragraphs.
+ */
+void BenchmarkRichEditor(std::ostream& output, std::size_t rows) {
+    constexpr std::size_t kSamples = 120;
+    const auto json = Benchmark::BuildRichStressDocument(rows);
+
+    const auto editor = std::make_shared<RichEditor>();
+    const auto window = std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::VISIBLE_SURROUNDING);
+    const auto host = ElementHost::Attach(window, editor);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(1200, 720));
+    const auto draw = [&] { host->Draw(*surface->getCanvas(), {1200, 720, 2, 60}); };
+    const auto elapsed = [](Window::Clock::time_point start) {
+        return std::chrono::duration<double, std::milli>(Window::Clock::now() - start).count();
+    };
+    const auto report = [&](std::string_view name, const auto& step) {
+        std::array<double, kSamples> samples;
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            const auto start = Window::Clock::now();
+            step(i);
+            samples[i] = elapsed(start);
+        }
+        std::ranges::sort(samples);
+        output << name << " p50 " << samples[kSamples / 2] << " p95 "
+               << samples[kSamples * 95 / 100 - 1] << " max " << samples.back() << " ms"
+               << std::endl;
+    };
+
+    output << rows * Benchmark::kRichStressSpansPerRow << " rich spans, " << rows << " paragraphs, "
+           << rows * Benchmark::kRichStressUnitsPerRow << " UTF-16 units, 600x360 at 2x raster" << std::endl;
+    auto start = Window::Clock::now();
+    Require(host && surface && editor->SetDelta(json), "import all styled paragraphs");
+    Require(editor->GetSelection().first == rows * Benchmark::kRichStressUnitsPerRow,
+            "load every UTF-16 unit with no import truncation");
+    output << "Delta parse and install " << elapsed(start) << " ms" << std::endl;
+    start = Window::Clock::now();
+    draw();
+    output << "First layout and paint " << elapsed(start) << " ms" << std::endl;
+    Require(editor->RequestFocus(), "focus the benchmark editor");
+
+    const auto resetCaret = [&] {
+        editor->SetSelection(1, 1);
+        draw();
+    };
+    resetCaret();
+    report("Insert/backspace and paint", [&](std::size_t i) {
+        if (i % 2 == 0) {
+            Require(host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u"x"}),
+                    "commit at the front and rebase remaining intervals");
+        } else {
+            Require(host->OnTextInput(MakeTextCommand(TextCommand::BACKSPACE)), "delete inserted text");
+        }
+        draw();
+    });
+    Require(editor->GetSelection().first == 1, "local editing retains the expected caret");
+    editor->SetSelection(1, 3);
+    report("Format/undo and paint", [&](std::size_t i) {
+        if (i % 2 == 0) {
+            Require(editor->Format(RichFormat::ITALIC, Common::Value(true)), "format one range");
+        } else {
+            Require(host->OnTextInput(MakeTextCommand(TextCommand::UNDO)), "undo one style edit");
+        }
+        draw();
+    });
+    resetCaret();
+    report("Jump and paint distinct viewports", [&](std::size_t i) {
+        const auto caret = ((i * 983) % rows) * Benchmark::kRichStressUnitsPerRow + 1;
+        editor->SetSelection(caret, caret);
+        draw();
+    });
+    resetCaret();
+    Require(host->QueryTextInputState(TextInputQuery::VISIBLE_CARET).height_ > 0,
+            "start scrolling with a visible caret");
+    report("Trackpad scrolling and paint", [&](std::size_t) {
+        window->SendPointer({
+            .type_ = PointerEvent::Type::SCROLL,
+            .x_ = 50,
+            .y_ = 100,
+            .scroll_y_ = 38,
+            .scroll_source_ = PointerEvent::ScrollSource::PRECISE,
+        });
+        draw();
+    });
+    Require(host->QueryTextInputState(TextInputQuery::VISIBLE_CARET).height_ == 0,
+            "move away from the caret while measuring scrolling");
 }
 
 /**
@@ -7886,6 +8517,13 @@ void CheckNative(BackendKind kind) {
  * @return Zero if all checks pass.
  */
 int main(int argc, char** argv) {
+    if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--benchmark-rich-editor") {
+        const auto size = argc == 3 ? std::string_view(argv[2]) : std::string_view{};
+        const auto rows = size == "100k" ? XOS::UI::Benchmark::kRichStressHundredThousandRows :
+                          size == "1m" ? XOS::UI::Benchmark::kRichStressMillionRows : 10000;
+        XOS::UI::BenchmarkRichEditor(std::cout, rows);
+        return 0;
+    }
 #if defined(__linux__)
     if (argc == 2 && std::string_view(argv[1]) == "--linux-event-poll") {
         XOS::UI::Require(XOS::UI::CheckLinuxEventPoll(), "poll desktop and GLib sources safely");
@@ -8027,6 +8665,11 @@ int main(int argc, char** argv) {
         XOS::UI::Require(XOS::UI::CheckX11ResizeBurst(), "submit one latest-size X11 frame");
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-x11-dpi") {
+        XOS::UI::Require(XOS::UI::CheckX11DpiChange(), "apply X11 DPI changes to live windows");
+        std::cout << "X11 live DPI changes passed\n";
+        return 0;
+    }
     if (argc > 1 && (std::string_view(argv[1]) == "--native-x11-unavailable-vsync" ||
                      std::string_view(argv[1]) == "--native-x11-present-rejection")) {
         const bool reject = std::string_view(argv[1]) == "--native-x11-present-rejection";
@@ -8037,15 +8680,24 @@ int main(int argc, char** argv) {
                        : "X11 unavailable VSync checks passed\n");
         return 0;
     }
-    if (argc >= 2 && argc <= 4 && std::string_view(argv[1]) == "--native-wayland-configure") {
+    if (argc >= 2 && std::string_view(argv[1]) == "--native-wayland-configure") {
         const std::string_view renderer = argc >= 3 ? argv[2] : "cpu";
-        const bool layered = argc == 4 && std::string_view(argv[3]) == "--layered";
-        XOS::UI::Require(
-            (renderer == "cpu" || renderer == "gpu") && (argc != 4 || layered),
-            "select CPU or GPU resize drawing with optional --layered");
+        XOS::UI::Require(renderer == "cpu" || renderer == "gpu", "select CPU or GPU resize drawing");
+        bool layered    = false;
+        bool fractional = false;
+        for (int index = 3; index < argc; ++index) {
+            const std::string_view option(argv[index]);
+            XOS::UI::Require(
+                option == "--layered" || option == "--fractional",
+                "select optional --layered or --fractional for the Wayland configure fixture");
+            layered |= option == "--layered";
+            fractional |= option == "--fractional";
+        }
         XOS::UI::Require(
             XOS::UI::CheckWaylandConfigure(
-                renderer == "gpu" ? XOS::UI::RenderMode::GPU : XOS::UI::RenderMode::CPU, layered),
+                renderer == "gpu" ? XOS::UI::RenderMode::GPU : XOS::UI::RenderMode::CPU,
+                layered,
+                fractional),
             "submit the latest Wayland geometry");
         std::cout << "Wayland configure, buffer release and native callback checks passed\n";
         return 0;
@@ -8374,6 +9026,13 @@ int main(int argc, char** argv) {
     XOS::UI::CheckSingleLineCaretAlignment();
     XOS::UI::CheckReentrantFocus();
     XOS::UI::CheckByteAddressedIme();
+    XOS::UI::CheckRichText();
+    XOS::UI::CheckColorPicker();
+    XOS::UI::CheckLocalizedColorPicker();
+    XOS::UI::CheckRichEditor();
+    XOS::UI::CheckRichParagraphFormats();
+    XOS::UI::CheckRichTextBlockLayout();
+    XOS::UI::CheckRichTextBlockEdits();
     XOS::UI::CheckClipboardAndDragging();
     XOS::UI::CheckEditorContextMenu();
     XOS::UI::CheckClosePolicy();

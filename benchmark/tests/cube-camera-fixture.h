@@ -27,9 +27,11 @@ namespace test {
  * @brief Capture material samples lit by the same GPU environment at two exposure states.
  * @param renderer Renderer executing the cube and PBR passes.
  * @param measure Whether to time sustained capture, filter, render and readback.
+ * @param faceSize Size of each raw capture face in pixels.
  * @return Initial and updated linear frames.
  */
-[[nodiscard]] std::array<Image, 2> CaptureCubeEnvironment(Isolated& renderer, bool measure = false);
+[[nodiscard]] std::array<Image, 2> CaptureCubeEnvironment(
+    Isolated& renderer, bool measure = false, int faceSize = 32);
 
 /**
  * @brief Compare distant and box-projected reflections through two lateral camera positions.

@@ -7,14 +7,16 @@ target("interpreter_tests")
     add_tests("bindings", {timeout = 30})
 target_end()
 
-target("interpreter_binding_tests")
-    set_kind("binary")
-    set_default(false)
-    set_exceptions("cxx")
-    add_deps("interpreter_binding")
-    add_files("binding-tests.cc")
-    add_tests("extensions", {timeout = 30})
-target_end()
+if not XOS_COMPONENTS or XOS_COMPONENTS["interpreter-binding"] then
+    target("interpreter_binding_tests")
+        set_kind("binary")
+        set_default(false)
+        set_exceptions("cxx")
+        add_deps("interpreter_binding")
+        add_files("binding-tests.cc")
+        add_tests("extensions", {timeout = 30})
+    target_end()
+end
 
 target("interpreter_bench")
     set_kind("binary")
@@ -24,7 +26,8 @@ target("interpreter_bench")
     add_files("interpreter-bench.cc")
 target_end()
 
-if has_config("interpreter_inspector") then
+if XOS_BUILD_INTERPRETER_INSPECTOR == true or
+   (XOS_BUILD_INTERPRETER_INSPECTOR == nil and has_config("interpreter_inspector")) then
     local fixture = path.join(os.scriptdir(), "inspector", "test-devtools.py")
     target("interpreter_inspector_demo")
         set_kind("binary")

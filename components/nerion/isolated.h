@@ -47,6 +47,20 @@ public:
     explicit Isolated(Surface surface, IsolatedOptions options = {});
 
     /**
+     * @brief Attach a host surface with its initial extent so it is ready for the first frame.
+     * @param surface Host surface supplied by the platform adapter.
+     * @param framebufferSize Physical pixel extent. Zero dimensions pause presentation.
+     * @param pixelRatio Physical pixels per logical unit. Use one for an unscaled surface.
+     * @param options Backend selection and runtime overrides.
+     * @throws std::invalid_argument If the size or scale is invalid.
+     */
+    Isolated(
+        Surface         surface,
+        PixelSize       framebufferSize,
+        float           pixelRatio,
+        IsolatedOptions options = {});
+
+    /**
      * @brief Release GPU resources before releasing the retained surface.
      */
     ~Isolated();
@@ -67,6 +81,15 @@ public:
      * @param surface Native handle and optional lifetime token.
      */
     void AttachSurface(Surface surface);
+
+    /**
+     * @brief Attach a new drawable and apply its current extent in the same call.
+     * @param surface Native handle and optional lifetime token.
+     * @param framebufferSize Physical pixel extent. Zero dimensions pause presentation.
+     * @param pixelRatio Physical pixels per logical unit.
+     * @throws std::invalid_argument If the size or scale is invalid, before replacing any surface.
+     */
+    void AttachSurface(Surface surface, PixelSize framebufferSize, float pixelRatio = 1.0f);
 
     /**
      * @brief Stop presenting to the current surface while keeping the rendering device available.
@@ -95,6 +118,7 @@ public:
     /**
      * @brief Set the output transform for the composited View Tree.
      * @param transform Tone mapper, exposure and transfer function for subsequent frames.
+     * @details Use OutputTransform::WebGl() for WebGL-style canvas output.
      */
     void SetOutputTransform(OutputTransform transform);
 
@@ -116,6 +140,14 @@ public:
      * use display color throughout the stack. An empty list skips the effects.
      */
     void SetPostEffects(const std::vector<PostEffect>& effects);
+
+    /**
+     * @brief Toggle the final image stack while retaining its configuration.
+     * @param enabled Whether to run the full-frame effects after View Tree composition.
+     * @details Tone mapping and the output transfer function remain controlled by
+     * SetOutputTransform. Call on the render thread.
+     */
+    void SetPostEffectsEnabled(bool enabled);
 
     /**
      * @brief Clear temporal history for all View and final-frame post-processing stacks.
@@ -177,8 +209,22 @@ public:
     template <std::derived_from<View> T, class... Args>
         requires std::constructible_from<T, Args...>
     T& CreateView(Args&&... args) {
-        return static_cast<T&>(Add(std::make_unique<T>(std::forward<Args>(args)...)));
+        auto view = std::make_shared<T>(std::forward<Args>(args)...);
+        Root().AppendChild(view);
+        return *view;
     }
+
+    /**
+     * @brief Add a full-size 3D layer. Subsequent Render() calls paint the layer and compose it.
+     * @param scene Shared scene retained by the layer.
+     * @param camera Shared camera retained by the layer. An automatic perspective lens follows
+     *              this View's aspect ratio.
+     * @return Layer valid until removed from the tree or the renderer is destroyed.
+     * @throws std::invalid_argument If either handle is empty. The tree is left unchanged.
+     */
+    SceneView& CreateSceneView(
+        const std::shared_ptr<const Scene>&               scene,
+        const std::shared_ptr<const XOS::Nerion::Camera>& camera);
 
     /**
      * @brief Access the owned View Tree for ordering, grouping or removing layers.
@@ -284,6 +330,20 @@ public:
      * @return CPU image after completion of rendering.
      */
     [[nodiscard]] Image RenderToImage(const View& root, PixelSize size, float pixelRatio = 1.0f);
+
+    /**
+     * @brief Capture a standalone scene with the same output configuration as Render(scene, camera).
+     * @param scene Scene containing the objects to render.
+     * @param camera Camera used with the image aspect ratio.
+     * @param size Physical dimensions of the result.
+     * @param pixelRatio Conversion from logical points to physical pixels.
+     * @return Top-down premultiplied RGBA8 pixels.
+     */
+    [[nodiscard]] Image RenderToImage(
+        const Scene&               scene,
+        const XOS::Nerion::Camera& camera,
+        PixelSize                  size,
+        float                      pixelRatio = 1.0f);
 
     /**
      * @brief Read back the latest completed layers of the owned View Tree.

@@ -6,6 +6,9 @@
 #ifndef NXR_ADAPTER_FOG_SHADING_H
 #define NXR_ADAPTER_FOG_SHADING_H
 
+#include "aces-shading.h"
+#include "neutral-shading.h"
+
 namespace XOS::Nerion::Detail {
 
 /**
@@ -19,7 +22,7 @@ struct NxrFogData {
 };
 
 float NxrFogVisibility(float4 rasterPosition, NxrFogData fog, bool disabled) {
-    if (disabled || fog.color.w == 0.0) {
+    if (disabled || fog.color.w <= 0.0) {
         return 1.0;
     }
     // Perspective fragment W is the reciprocal of positive eye depth. Orthographic W
@@ -52,10 +55,15 @@ float4 NxrFogged(float4 premultiplied, NxrFogData fog, float visibility) {
     if (fog.range.w < 0.0) {
         // The planner enables this only for opaque forward coverage, with a UNORM resolve.
         // WebGL mixes fog in display coordinates and clamps color when writing the sample.
-        float4 linear = max(premultiplied, float4(0.0));
-        float4 toe = 12.92 * linear;
-        float4 shoulder = 1.055 * pow(linear, float4(1.0 / 2.4)) - 0.055;
-        premultiplied.rgb = mix(toe, shoulder, step(float4(0.0031308), linear)).rgb;
+        float3 linear = max(premultiplied.rgb, float3(0.0));
+        if (fog.color.w == -1.0) {
+            linear = clamp(NxrNeutral(linear * fog.depth.x), float3(0.0), float3(1.0));
+        } else if (fog.color.w == -2.0) {
+            linear = clamp(NxrAces(linear, fog.depth.x), float3(0.0), float3(1.0));
+        }
+        float3 toe = 12.92 * linear;
+        float3 shoulder = 1.055 * pow(linear, float3(1.0 / 2.4)) - 0.055;
+        premultiplied.rgb = mix(toe, shoulder, step(float3(0.0031308), linear));
     }
 #endif
     premultiplied.rgb = mix(fog.color.rgb * premultiplied.a, premultiplied.rgb, visibility);

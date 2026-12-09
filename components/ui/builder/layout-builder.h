@@ -6,8 +6,8 @@
 #ifndef NXR_UI_BUILDER_LAYOUT_BUILDER_H
 #define NXR_UI_BUILDER_LAYOUT_BUILDER_H
 
-#include "../i18n/localization-manager.h"
-#include "../attr/theme.h"
+#include "i18n/localization-manager.h"
+#include "attr/theme.h"
 
 #include <filesystem>
 #include <functional>

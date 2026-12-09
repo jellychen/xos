@@ -14,6 +14,7 @@
 namespace XOS::Nerion {
 
 class CubeRenderTarget;
+class CubeTexture;
 namespace Detail {
 class Compositor;
 }
@@ -27,6 +28,44 @@ class Environment final {
 public:
 
     /**
+     * @brief Select the sharpest face size used when baking an authored environment.
+     */
+    enum class Resolution {
+        /**
+         * @brief Use up to 512 texels per face when the panorama provides enough detail.
+         */
+        AUTO,
+
+        /**
+         * @brief Limit faces to 256 texels while retaining the source's HDR range.
+         */
+        COMPACT,
+
+        /**
+         * @brief Prebake a separate 512- or 1024-texel sky for a 1K or 2K panorama respectively.
+         * @details Lighting uses AUTO resolution. The detailed sky occupies at most 49 MiB
+         * in shared upload storage and is uploaded only when used as a visible background.
+         * Devices whose texture limit is smaller than the sky atlas use the lighting atlas.
+         */
+        DETAILED_SKY,
+    };
+
+    /**
+     * @brief Choose the radiance convention used when importing a panorama from disk.
+     */
+    enum class HdrDecoding {
+        /**
+         * @brief Decode standard RGBE or reconstruct the full scene radiance from Ultra HDR.
+         */
+        FULL_RADIANCE,
+
+        /**
+         * @brief Match the default Three.js r187 loaders for RGBE or XMP Ultra HDR files.
+         */
+        THREE_JS_R187,
+    };
+
+    /**
      * @brief Generate a studio environment with large warm and cool light sources.
      */
     [[nodiscard]] static std::shared_ptr<const Environment> Studio();
@@ -35,19 +74,38 @@ public:
      * @brief Prefilter an HDR panorama on the CPU. Call from an asset worker for large images.
      * @param size Panorama dimensions.
      * @param linearRGB Interleaved, top-down RGB floating-point texels.
+     * @param resolution Maximum face detail and texture footprint policy.
      */
     [[nodiscard]] static std::shared_ptr<const Environment> FromEquirectangular(
         PixelSize              size,
-        std::span<const float> linearRGB);
+        std::span<const float> linearRGB,
+        Resolution             resolution = Resolution::AUTO);
 
     /**
-     * @brief Decode and prefilter a local Radiance HDR panorama.
+     * @brief Decode and prefilter a local Radiance HDR or sRGB-base Ultra HDR JPEG panorama.
+     * @param path Local equirectangular environment image.
+     * @param resolution Maximum face detail and texture footprint policy.
+     * @return Owned prefiltered environment ready to assign to a Scene.
      */
     [[nodiscard]] static std::shared_ptr<const Environment> LoadHdr(
-        const std::filesystem::path& path);
+        const std::filesystem::path& path,
+        Resolution                   resolution = Resolution::AUTO);
 
     /**
-     * @brief Borrow the linear RGBM cube atlas shared by the graphics backends.
+     * @brief Decode and prefilter an HDR panorama with an explicit radiance convention.
+     * @param path Local equirectangular HDR image.
+     * @param resolution Maximum face detail and texture footprint policy.
+     * @param decoding Source radiance convention. THREE_JS_R187 targets the default half-float
+     * output of Three.js r187 HDRLoader and the XMP path of UltraHDRLoader.
+     * @return Owned prefiltered environment ready to assign to a Scene.
+     */
+    [[nodiscard]] static std::shared_ptr<const Environment> LoadHdr(
+        const std::filesystem::path& path,
+        Resolution                   resolution,
+        HdrDecoding                  decoding);
+
+    /**
+     * @brief Borrow the RGBM or linear RGBA16F cube atlas shared by the graphics backends.
      * @return Immutable uploaded texture, or null for a renderer-local environment capture.
      * A uniform uploaded environment uses one texel.
      */
@@ -61,15 +119,28 @@ private:
     friend class Detail::Compositor;
 
     /**
-     * @brief Retain the computed texture for lazy GPU upload.
+     * @brief Retain the computed textures for lazy GPU upload.
+     * @param atlas Lighting atlas and portable background fallback.
+     * @param detailedSky Optional single-band high-resolution background.
      */
-    explicit Environment(std::shared_ptr<const Texture> atlas);
+    explicit Environment(
+        std::shared_ptr<const Texture> atlas,
+        std::shared_ptr<const Texture> detailedSky = {});
 
     /**
      * @brief Identify a GPU environment captured and prefiltered by a CubeCamera.
      * @param capture Logical name for the atlas published separately by every renderer.
      */
     explicit Environment(PostCapture capture);
+
+    /**
+     * @brief Borrow the background binding appropriate for the device and filter.
+     * @param maximumTextureExtent Maximum sampled texture width and height in texels.
+     * @param blurred Whether the background needs the prefiltered radiance bands.
+     * @return Shared sky binding reused across this environment's Views.
+     */
+    [[nodiscard]] const std::shared_ptr<const CubeTexture>& Background(
+        int maximumTextureExtent, bool blurred) const noexcept;
 
     /**
      * @brief Mirror-to-diffuse cubemap levels. The last level also supplies cosine irradiance.
@@ -80,6 +151,17 @@ private:
      * @brief Linear radiance atlas to resolve on the renderer consuming this environment.
      */
     std::optional<PostCapture> capture_;
+
+    /**
+     * @brief Private forward-shader binding for drawing this atlas as a sky.
+     * @details Aliases the existing radiance source without another pixel array or GPU texture.
+     */
+    std::shared_ptr<const CubeTexture> background_binding_;
+
+    /**
+     * @brief Optional high-resolution sky atlas, independent of the lighting material bindings.
+     */
+    std::shared_ptr<const CubeTexture> detailed_background_binding_;
 };
 
 }  // namespace XOS::Nerion

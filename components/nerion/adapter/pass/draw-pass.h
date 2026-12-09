@@ -133,6 +133,15 @@ struct DrawPass {
     }
 
     /**
+     * @brief Check whether transmission can sample this pass's clear color at every coordinate.
+     * @return True when no opaque geometry, screen lighting or separate capture can modify it.
+     */
+    [[nodiscard]] bool HasUniformTransmissionBackdrop() const noexcept {
+        return transmission_start_ && *transmission_start_ == first_ && !screen_lighting_ &&
+               !transmission_source_;
+    }
+
+    /**
      * @brief Check whether only back faces are eligible at this location in the auxiliary raster.
      * @param index Absolute index in the submission's draw list.
      * @return True in the captured transmission range after opaque depth has been written.

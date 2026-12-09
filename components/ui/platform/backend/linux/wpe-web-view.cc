@@ -9,8 +9,8 @@
 #include "wpe-frame.h"
 #include "wpe-input-context.h"
 #include "wpe-platform.h"
-#include "../../key-event.h"
-#include "../../pointer-event.h"
+#include "platform/key-event.h"
+#include "platform/pointer-event.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/gpu/ganesh/GrDirectContext.h"

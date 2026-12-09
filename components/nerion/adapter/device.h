@@ -10,6 +10,7 @@
 #include "../platform/surface.h"
 #include "../isolated-options.h"
 #include "frame.h"
+#include "offscreen-completion-profile.h"
 #include "present-result.h"
 #include "readback-profile.h"
 
@@ -34,6 +35,31 @@ public:
      * @brief Identify the active graphics implementation.
      */
     [[nodiscard]] virtual Backend GetBackend() const noexcept = 0;
+
+    /**
+     * @brief Report a supported width or height for ordinary sampled 2D textures.
+     * @details The default is a conservative limit for Metal and Vulkan. GLES reports its
+     * native limit because the GLES 3.0 minimum can be smaller.
+     */
+    [[nodiscard]] virtual int MaxSampledTextureExtent() const noexcept {
+        return 4096;
+    }
+
+    /**
+     * @brief Count successfully created forward mesh programs on the submission thread.
+     * @return Cumulative native pipeline or program builds for this device.
+     */
+    [[nodiscard]] virtual std::uint64_t ForwardPipelineBuildCount() const noexcept {
+        return 0;
+    }
+
+    /**
+     * @brief Count resident forward pipeline or program entries after the last submission.
+     * @return Number of reusable entries, excluding resources retained by pending GPU work.
+     */
+    [[nodiscard]] virtual std::size_t ForwardPipelineCacheSize() const noexcept {
+        return 0;
+    }
 
     /**
      * @brief Report whether this device can record the opaque contact occlusion passes.
@@ -85,10 +111,12 @@ public:
     /**
      * @brief Render the complete offscreen frame and wait for graphics completion.
      * @param frame Frame including the final color output at attachment zero.
+     * @param profile Optional host timing of preparation, encoding, submission and completion.
      * @details The caller can time completion without copying pixels or waiting on a surface.
      *          Use Present or Update for asynchronous application submissions.
      */
-    virtual void RenderOffscreenAndWait(const Frame& frame) = 0;
+    virtual void RenderOffscreenAndWait(
+        const Frame& frame, OffscreenCompletionProfile* profile = nullptr) = 0;
 
     /**
      * @brief Return completed GPU durations where the device supports optional timing.

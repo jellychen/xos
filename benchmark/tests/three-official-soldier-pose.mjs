@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
-import { AddOfficialExampleAssets, officialCaptureFrames } from "./three-official-example.mjs";
+import { AddOfficialExampleAssets, officialSoldierCaptureFrames } from "./three-official-example.mjs";
 import { CompareSkinState, DescribeSkin } from "./three-skin-state.mjs";
 
 /**
@@ -53,6 +53,7 @@ async function CaptureReferencePoses(root) {
         actions = [idleAction, walkAction, runAction];
         createPanel();
         activateAllActions();
+        window.soldierRunStarted = () => runAction.isRunning();
     `;
     const control = { listen: () => control, onChange: () => control };
     const folder = { add: () => control, open() {} };
@@ -67,10 +68,14 @@ async function CaptureReferencePoses(root) {
         context, { filename: pagePath });
     const example = context.window.nxrOfficialExample;
     if (!example.ready()) throw new Error("The reference Soldier actions did not initialize");
-    return new Map(officialCaptureFrames.map(frame => {
+    const poses = new Map(officialSoldierCaptureFrames.map(frame => {
         example.render(frame);
         return [frame, DescribeSkin(gltf.scene, THREE)];
     }));
+    if (!context.window.soldierRunStarted()) {
+        throw new Error("Reference Soldier walk did not reach the loop to start running");
+    }
+    return poses;
 }
 
 const [site, directory] = process.argv.slice(2);

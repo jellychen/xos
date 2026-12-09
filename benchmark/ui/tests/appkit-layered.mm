@@ -6,7 +6,7 @@
 #include "ui/platform/application.h"
 #include "ui/platform/window-options.h"
 #include "ui/view/base/element-host.h"
-#include "ui/view/controller/canvas-view.h"
+#include "ui/view/controller/basic/canvas.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -73,7 +73,8 @@ bool CheckLayeredFrames(Application& app, const WindowOptions& options, RenderMo
         }
     }
     const auto backing = native.contentView.layer;
-    if (!backing || native.opaque || native.backgroundColor.alphaComponent != 0 || backing.opaque ||
+    if (!backing || native.alphaValue != 0 || native.opaque ||
+        native.backgroundColor.alphaComponent != 0 || backing.opaque ||
         (native.styleMask & NSWindowStyleMaskTitled)) {
         return false;
     }
@@ -111,13 +112,18 @@ bool CheckLayeredFrames(Application& app, const WindowOptions& options, RenderMo
         return false;
     };
 
-    const bool initial = waitForSize(options.width_, options.height_) && hasAlpha();
+    const bool firstSubmission = waitForSize(options.width_, options.height_) && hasAlpha();
+    const auto revealDeadline  = Window::Clock::now() + 2s;
+    while (native.alphaValue == 0 && Window::Clock::now() < revealDeadline && app.Pump(15ms)) {
+    }
+    const bool initial = firstSubmission && native.alphaValue == 1;
     [native setContentSize:NSMakeSize(240, 160)];
     const bool resized = waitForSize(240, 160) && hasAlpha();
     window->SetFrameSubmissionCallback({});
     window->Close();
     if (!initial || !resized || !correctMode) {
         std::cerr << options.title_ << ": initial=" << initial << ", resized=" << resized
+                  << ", first submission=" << firstSubmission << ", alpha=" << native.alphaValue
                   << ", selected renderer=" << correctMode << ", submissions=" << submissions
                   << '\n';
     }

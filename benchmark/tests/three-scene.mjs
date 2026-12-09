@@ -722,11 +722,12 @@ function PopulateFrostedGlassScene(scene, camera) {
 }
 
 /**
- * @brief Profile the same four optical modes and timing boundary as the native glass benchmark.
+ * @brief Profile the native glass fixture's optical modes and uniform background variant.
  * @param {boolean} lighting Whether to add the lights used by the native lit benchmark.
+ * @param {boolean} capture Whether to return the centered uniform fixture after timing.
  * @return {Promise<object>} Driver timings without pixel transfer in the timed intervals.
  */
-export async function BenchmarkGlass(lighting) {
+export async function BenchmarkGlass(lighting, capture) {
     const { ProfileOffscreenFrames } = await import("/wide-lines-bench.mjs");
     const { ProfileCompletedFrames } = await import("/frame-completion.mjs");
     const width = 1280, height = 960, samples = 21, warmup = 7, frameSamples = 100;
@@ -762,6 +763,22 @@ export async function BenchmarkGlass(lighting) {
     const read = () => renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
     const modes = ["Opaque PBR", "Alpha blended PBR", "Clear glass", "Frosted glass"];
     const timings = [];
+    /** @brief Capture GPU and completed-frame timings for the current fixture configuration. */
+    const profile = async (name) => {
+        for (let i = 0; i < warmup; ++i) {
+            render();
+            read();
+        }
+        const stages = await ProfileOffscreenFrames(gl, render, read, samples);
+        const completion = await ProfileCompletedFrames(gl, index => {
+            camera.position.x = (index % 16 - 8) / 128;
+            camera.lookAt(0, 0, 0);
+            render();
+        }, warmup, frameSamples);
+        camera.position.x = 0;
+        camera.lookAt(0, 0, 0);
+        timings.push({ name, ...stages, ...completion });
+    };
     renderer.setRenderTarget(target);
     try {
         for (const [mode, name] of modes.entries()) {
@@ -773,19 +790,26 @@ export async function BenchmarkGlass(lighting) {
                 material.opacity = mode === 1 ? 0.58 : 1;
                 material.needsUpdate = true;
             }
-            for (let i = 0; i < warmup; ++i) {
-                render();
-                read();
-            }
-            const stages = await ProfileOffscreenFrames(gl, render, read, samples);
-            const completion = await ProfileCompletedFrames(gl, index => {
-                camera.position.x = (index % 16 - 8) / 128;
-                render();
-            }, warmup, frameSamples);
-            camera.position.x = 0;
-            timings.push({ name, ...stages, ...completion });
+            await profile(name);
         }
-        return { width, height, samples, frameSamples, revision: THREE.REVISION, timings };
+        // The same opaque clear now fills the whole backdrop instead of the patterned chart.
+        scene.remove(scene.children[0]);
+        await profile("Uniform opaque backdrop");
+        let frame;
+        if (capture) {
+            // GPU wait timings are complete. Export only the centered, top-down comparison frame.
+            render();
+            read();
+            const pixels = new Uint8Array(width * height * 3);
+            for (let y = 0; y < height; ++y) {
+                for (let x = 0; x < width; ++x) {
+                    const first = ((height - y - 1) * width + x) * 4;
+                    pixels.set(rgba.subarray(first, first + 3), (y * width + x) * 3);
+                }
+            }
+            frame = { width, height, revision: THREE.REVISION, pixels: Array.from(pixels) };
+        }
+        return { width, height, samples, frameSamples, revision: THREE.REVISION, timings, frame };
     } finally {
         output.dispose();
         hdr.dispose();
@@ -2869,10 +2893,22 @@ export async function BenchmarkDenseMorphs(profile = false) {
             }
         }
         if (panels !== count) throw new Error("Three.js missed dense Morph grid coverage");
+        let completion;
+        if (profile) {
+            // Move the camera by the same subpixel steps as the full native submission.
+            const { ProfileCompletedFrames } = await import("/frame-completion.mjs");
+            completion = await ProfileCompletedFrames(gl, index => {
+                camera.position.x = (index % 16 - 8) / 1024;
+                renderer.render(scene, camera);
+                if (renderer.info.render.triangles !== count * 512) {
+                    throw new Error("The moving camera did not draw the full dense grid");
+                }
+            }, 7, 100);
+        }
         return { width, height, count, p50: median(elapsed), calls: renderer.info.render.calls,
             submit: profile ? median(submitted) : null, complete: profile ? median(completed) : null,
             gpu: gpuTimes.length ? median(gpuTimes) : null, gpuSamples: gpuTimes.length,
-            revision: THREE.REVISION, pixels: Array.from(rgb) };
+            revision: THREE.REVISION, pixels: Array.from(rgb), ...completion };
     } finally {
         for (const query of queries) gl.deleteQuery(query);
         mesh.dispose();

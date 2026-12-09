@@ -12,7 +12,8 @@ import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CompareMsaaRaster, OutsideSsaaEdges } from "./msaa-fixture.mjs";
 import { CompareSkinState } from "./three-skin-state.mjs";
-import { AddOfficialExampleAssets, ReferenceOfficialFrames } from "./three-official-example.mjs";
+import { AddOfficialExampleAssets, officialCaptureFrames, officialSoldierCaptureFrames,
+    ReferenceOfficialFrames } from "./three-official-example.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.NXR_PLAYWRIGHT_MODULE ?? "playwright");
@@ -27,9 +28,11 @@ const worldLineBands = args[0] === "--wide-lines-world-cull-bench" ? 16 :
     args[0] === "--wide-lines-world-cull-bench=64" ? 64 : 0;
 const wideLineGpuDashedBenchmark = args[0] === "--wide-lines-gpu-bench-dashed";
 const cubeEnvironmentBenchmark = args[0] === "--cube-environment-bench";
+const hdrBackground = args[0] === "--hdr-background";
+const hdrEnvironmentBenchmark = hdrBackground || args[0] === "--hdr-environment-atlas";
 const glassBenchmarkLighting = args[0] === "--frosted-glass-lit-bench";
 const glassBenchmark = args[0] === "--frosted-glass-bench" || glassBenchmarkLighting;
-const official = args[0]?.match(/^--official-(cube|rect-area|soldier)(-bench)?$/);
+const official = args[0]?.match(/^--official-(cube|rect-area|soldier|instancing-dynamic|instancing-morph|transmission|gltf-anisotropy|gltf-iridescence)(-bench)?$/);
 const officialKind = official?.[1];
 const officialBenchmark = Boolean(official?.[2]);
 const wideLineGpuBenchmark = wideLineGpuDashedBenchmark || args[0] === "--wide-lines-gpu-bench";
@@ -38,6 +41,7 @@ const wideLinesBenchmark = wideLineGpuBenchmark || wideLineCullBenchmark || worl
 const fixture = officialKind ? "official-" + officialKind :
     ["--dragon", "--dragon-stress"].includes(args[0]) ? "dragon" : args[0] === "--model" ? "model" :
     wideLinesBenchmark ? "wide-lines-bench" : glassBenchmark ? "frosted-glass-bench" :
+    hdrEnvironmentBenchmark ? "hdr-environment-atlas" :
     denseMorphBenchmark ? "dense-morph-bench" :
     morphCullingBenchmark ? "morph-culling-bench" :
     pointCullingBenchmark ? "point-culling-bench" :
@@ -177,7 +181,7 @@ const fixtureCaptures = new Map([
 ]);
 const modelCapture = fixture === "model" || fixture === "dragon" || fixtureCaptures.has(fixture);
 const objCapture = fixture === "obj";
-const captureFiles = args.slice(modelCapture || objCapture ? 2 : fixture === "unlit" ? 0 : 1);
+const captureFiles = args.slice(modelCapture || objCapture || hdrEnvironmentBenchmark ? 2 : fixture === "unlit" ? 0 : 1);
 const cubeFixture = ["cube-camera", "cube-environment"].includes(fixture);
 if (cubeFixture && captureFiles.length % 2 !== 0) {
     throw new Error("Supply the initial and refreshed cube captures for each backend");
@@ -200,11 +204,17 @@ const postInputPath = fixture === "fxaa" ? process.env.NXR_FXAA_INPUT
     : fixture === "smaa" ? process.env.NXR_SMAA_INPUT : undefined;
 const sharedPostInput = postInputPath ? await ReadPpm(postInputPath) : null;
 
+if (hdrEnvironmentBenchmark && (!threeDirectory || !args[1])) {
+    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY "
+        + "[--hdr-environment-atlas|--hdr-background] "
+        + "{royal_esplanade_2k,spruit_sunrise_2k}.hdr.jpg [NXR.ppm ...]");
+}
+
 if (!threeDirectory || (!wideLinesBenchmark && !drawRangeBenchmark && !morphCullingBenchmark &&
-        !denseMorphBenchmark && !cubeEnvironmentBenchmark && !glassBenchmark && !officialBenchmark &&
+        !denseMorphBenchmark && !cubeEnvironmentBenchmark && !glassBenchmark && !officialBenchmark && !hdrEnvironmentBenchmark &&
         captureFiles.length === 0 && !referenceOutput) ||
     ((modelCapture || objCapture) && !args[1])) {
-    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--official-cube | --official-cube-bench | --official-rect-area | --official-rect-area-bench | --official-soldier | --official-soldier-bench | --srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --basic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --rect-area-light | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --gltf-variants FILE.gltf | --animation-blend FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --cube-camera | --cube-environment | --cube-environment-bench | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --clipping-planes | --material-clipping | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --wide-lines-world-cull-bench[=64] | --wide-lines-gpu-bench | --wide-lines-gpu-bench-dashed | --msaa | --alpha-to-coverage | --alpha-hash | --basic-maps | --scene-override | --material-groups | --morph-colors | --instance-morphs | --dense-morph-bench | --dense-morph-profile | --draw-range | --draw-range-bench | --point-culling-bench | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --frosted-glass-bench | --frosted-glass-lit-bench | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
+    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--official-cube | --official-cube-bench | --official-rect-area | --official-rect-area-bench | --official-instancing-dynamic | --official-instancing-dynamic-bench | --official-instancing-morph | --official-instancing-morph-bench | --official-transmission | --official-transmission-bench | --official-soldier | --official-soldier-bench | --srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --basic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --rect-area-light | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --gltf-variants FILE.gltf | --animation-blend FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --cube-camera | --cube-environment | --cube-environment-bench | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --clipping-planes | --material-clipping | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --wide-lines-world-cull-bench[=64] | --wide-lines-gpu-bench | --wide-lines-gpu-bench-dashed | --msaa | --alpha-to-coverage | --alpha-hash | --basic-maps | --scene-override | --material-groups | --morph-colors | --instance-morphs | --dense-morph-bench | --dense-morph-profile | --draw-range | --draw-range-bench | --point-culling-bench | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --frosted-glass-bench | --frosted-glass-lit-bench | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
 }
 
 // GitHub's r187 binaries are pinned by hash so a substituted asset cannot alter the baseline.
@@ -325,10 +335,33 @@ const assets = new Map([
         file: join(threeDirectory, "build", "three.core.js"),
     }],
 ]);
-if (glassBenchmark || officialBenchmark) {
+const profileCompletedFrames =
+    glassBenchmark || officialBenchmark || hdrEnvironmentBenchmark || denseMorphProfile;
+if (profileCompletedFrames) {
     assets.set("/frame-completion.mjs", {
         mime: "text/javascript",
         file: fileURLToPath(new URL("./three-frame-completion.mjs", import.meta.url)),
+    });
+}
+if (hdrEnvironmentBenchmark) {
+    const image = await readFile(args[1]);
+    const digest = createHash("sha256").update(image).digest("hex");
+    // Both official panoramas are pinned so comparisons use the same JPEG and gain map.
+    const expected = [
+        "b05a664c5fb022ddc6104f253a6684570e99876d30b41a220c8dea4482df6d64", // Royal Esplanade
+        "867a853b9076fd7e6a6e0f38ca5f613ff6bbc672191720bf24af828e6384b62d", // Spruit Sunrise
+    ];
+    if (!expected.includes(digest)) {
+        throw new Error("The HDR benchmark requires an official Three.js r187 panorama");
+    }
+    assets.set("/environment.jpg", { mime: "image/jpeg", body: image });
+    assets.set("/hdr-environment.mjs", {
+        mime: "text/javascript",
+        file: fileURLToPath(new URL("./three-hdr-environment.mjs", import.meta.url)),
+    });
+    assets.set("/addons/loaders/UltraHDRLoader.js", {
+        mime: "text/javascript",
+        file: join(threeDirectory, "examples", "jsm", "loaders", "UltraHDRLoader.js"),
     });
 }
 if (officialKind) {
@@ -604,7 +637,7 @@ const server = createServer(async (request, response) => {
     try {
         const body = asset.body ?? await readFile(asset.file);
         const headers = { "Content-Type": asset.mime };
-        if (glassBenchmark || officialBenchmark) {
+        if (profileCompletedFrames) {
             // Give submillisecond completion samples a high-resolution clock on localhost.
             headers["Cross-Origin-Opener-Policy"] = "same-origin";
             headers["Cross-Origin-Embedder-Policy"] = "require-corp";
@@ -989,6 +1022,8 @@ async function ReferenceFrames(page) {
             console.log(`  WebGL completion p50 ${frame.complete.toFixed(3)} ms`);
             console.log(frame.gpu === null ? "  WebGL GPU render p50 unavailable"
                 : `  WebGL GPU render p50 ${frame.gpu.toFixed(3)} ms from ${frame.gpuSamples} samples`);
+            console.log(`Update to GPU completion p50 ${frame.frameP50.toFixed(3)} ms, p95 `
+                + `${frame.frameP95.toFixed(3)} ms (100 frames)`);
         }
         return [frame];
     }
@@ -1015,11 +1050,24 @@ async function ReferenceFrames(page) {
             + `${timing.p50[1].toFixed(3)} ms for ${timing.selected} selected from the same buffer`);
         return timing.frame ? [timing.frame] : [];
     }
+    if (hdrEnvironmentBenchmark) {
+        const result = await page.evaluate(async ({ capture, background }) => {
+            const { BenchmarkHdrEnvironment } = await import("/hdr-environment.mjs");
+            return BenchmarkHdrEnvironment(capture, background);
+        }, { capture: !!referenceOutput || captureFiles.length > 0, background: hdrBackground });
+        if (result.revision !== "187") throw new Error("The HDR benchmark requires Three.js r187");
+        for (const { width, height, frameP50, frameP95 } of result.timings) {
+            console.log(`Three.js r${result.revision} HDR environment${hdrBackground ? " with sky" : ""} at ${width}x${height}\n`
+                + `  Update to GPU completion p50 ${frameP50.toFixed(3)} ms, p95 `
+                + `${frameP95.toFixed(3)} ms (${result.samples} frames)`);
+        }
+        return result.frame ? [result.frame] : [];
+    }
     if (glassBenchmark) {
-        const timing = await page.evaluate(async lighting => {
+        const timing = await page.evaluate(async ({ lighting, capture }) => {
             const { BenchmarkGlass } = await import("/scene.mjs");
-            return BenchmarkGlass(lighting);
-        }, glassBenchmarkLighting);
+            return BenchmarkGlass(lighting, capture);
+        }, { lighting: glassBenchmarkLighting, capture: !!referenceOutput || captureFiles.length > 0 });
         if (timing.revision !== "187") throw new Error("The glass benchmark requires Three.js r187");
         console.log(`Three.js r${timing.revision} ${glassBenchmarkLighting ? "lit " : ""}glass at `
             + `${timing.width}x${timing.height}, `
@@ -1031,7 +1079,7 @@ async function ReferenceFrames(page) {
             console.log(`  Update to GPU completion p50 ${frameP50.toFixed(3)} ms, p95 `
                 + `${frameP95.toFixed(3)} ms (${timing.frameSamples} frames)`);
         }
-        return [];
+        return timing.frame ? [timing.frame] : [];
     }
     if (wideLinesBenchmark) {
         const timing = await page.evaluate(async options => {
@@ -1258,6 +1306,9 @@ try {
         softwareCube ? [0.06, 0.10] :
         fixture === "cube-texture" ? [0.01, 0] :
         softwareSsaa ? [0.06, 0.6] :
+        // Raw WebGL sky and the shared radiance atlas use different cube resolutions.
+        // Limit the full-frame error to half a display code and tighten the outlier budget.
+        hdrBackground ? [0.5, 0.1] :
         stockGtao ? [0.35, 1.0] : [maxMeanError, maxOutlierPercent];
     // Measure each lit object independently so background pixels cannot mask a material regression.
     const litRegions = [
@@ -1337,11 +1388,14 @@ try {
         ["roughness 0.65 and absorption", [90, 131, 147, 171]],
         ["low IOR and tilted surface", [173, 131, 230, 171]],
     ];
-    const officialExampleRegions = [
-        ["frame 1", [0, 0, 640, 432]],
-        ["frame 44", [0, 432, 640, 864]],
-        ["frame 98", [0, 864, 640, 1296]],
+    const hdrEnvironmentRegions = [
+        ["mirror metal", [56, 66, 184, 190]],
+        ["rough metal", [192, 66, 320, 190]],
+        ["matte dielectric", [328, 66, 456, 190]],
     ];
+    const officialRegions = frames => frames.map((frame, index) =>
+        [`frame ${frame}`, [0, index * 432, 640, (index + 1) * 432]]);
+    const officialExampleRegions = officialRegions(officialCaptureFrames);
     const clearcoatRegions = [
         ["bare substrate", [30, 69, 114, 171]],
         ["uniform clearcoat", [138, 69, 222, 171]],
@@ -1516,7 +1570,12 @@ try {
         ["punctual-decay", decayRegions],
         ["frosted", frostedRegions], ["frosted-msaa", frostedRegions],
         ["official-cube", officialExampleRegions], ["official-rect-area", officialExampleRegions],
-        ["official-soldier", officialExampleRegions],
+        ["official-instancing-dynamic", officialExampleRegions],
+        ["official-instancing-morph", officialExampleRegions],
+        ["official-transmission", officialExampleRegions],
+        ["official-gltf-anisotropy", officialExampleRegions],
+        ["official-gltf-iridescence", officialExampleRegions],
+        ["official-soldier", officialRegions(officialSoldierCaptureFrames)],
         ["clearcoat", clearcoatRegions],
         ["anisotropy", anisotropyRegions],
         ["iridescence", iridescenceRegions],
@@ -1603,6 +1662,17 @@ try {
         } else if (!softwareGlitch && !stockSao &&
             (meanError > fullImageLimit[0] || outlierPercent > fullImageLimit[1])) {
             process.exitCode = 1;
+        }
+        if (hdrEnvironmentBenchmark) {
+            if (hdrBackground) {
+                // Exclude the sphere silhouettes when checking the panorama's sharp source.
+                const sky = Compare(reference, sample, [0, 0, sample.width, 50]);
+                console.log(`  sky: ${sky.meanError.toFixed(4)}/255, ${sky.outlierPercent.toFixed(4)}%`);
+            }
+            for (const [name, bounds] of hdrEnvironmentRegions) {
+                const error = Compare(reference, sample, bounds);
+                console.log(`  ${name}: ${error.meanError.toFixed(4)}/255, ${error.outlierPercent.toFixed(4)}%`);
+            }
         }
         if (saoPixelCenter || (fixture === "gtao" && !stockGtao && referenceAngle === "metal")) {
             console.log(`  Maximum channel error: ${maxChannelError}/255`);

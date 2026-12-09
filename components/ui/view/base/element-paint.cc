@@ -5,9 +5,9 @@
 
 #include "element.h"
 
-#include "../../renderer/solid-rect.h"
-#include "../../renderer/paint-border-style.h"
-#include "../../renderer/view-decoration.h"
+#include "renderer/solid-rect.h"
+#include "renderer/paint-border-style.h"
+#include "renderer/view-decoration.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"

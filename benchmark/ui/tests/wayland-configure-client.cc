@@ -10,8 +10,8 @@
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
 #include "ui/view/container/list-view.h"
-#include "ui/view/controller/canvas-view.h"
-#include "ui/view/controller/label.h"
+#include "ui/view/controller/basic/canvas.h"
+#include "ui/view/controller/basic/label.h"
 
 #include "include/core/SkBlendMode.h"
 #include "include/core/SkCanvas.h"
@@ -161,9 +161,10 @@ bool CheckNativeScroll(Application& app, Window& window, ListView& list) {
  * @brief Verify burst coalescing, held-buffer recovery and 80 resizes of a 50,000-row list.
  * @param renderer Requested renderer. The v3 protocol fixture supports only CPU submission.
  * @param layered True to exercise premultiplied alpha through the Wayland shared buffer.
+ * @param fractional True to check per-surface scaling during and after resize.
  * @return True when the server sequence and native frame callback complete.
  */
-bool CheckWaylandConfigure(RenderMode renderer, bool layered) {
+bool CheckWaylandConfigure(RenderMode renderer, bool layered, bool fractional) {
     using namespace std::chrono_literals;
     using namespace Test;
     auto app = Application::Create(BackendKind::WAYLAND);
@@ -232,18 +233,22 @@ bool CheckWaylandConfigure(RenderMode renderer, bool layered) {
         paint.setBlendMode(SkBlendMode::kSrc);
         canvas.drawRect(bounds, paint);
     });
+    const auto frameCount = GetConfigureFrameCount(fractional);
     window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
-        if (submitted == kConfigureFrames) {
+        if (submitted == frameCount) {
             return;
         }
         const auto  expected = GetConfigureSize(submitted);
+        const auto  units    = GetConfigureScaleUnits(submitted, fractional);
         const auto& metrics  = frame.metrics_;
         const auto  bounds   = root->GetBounds();
         peakRows             = std::max(peakRows, list->GetRealizedCount());
-        valid                = draws == submitted + 1 && metrics.scale_ == expected.scale_ &&
-                metrics.pixel_width_ == expected.width_ * expected.scale_ &&
-                metrics.pixel_height_ == expected.height_ * expected.scale_ &&
-                bounds.width() == expected.width_ && bounds.height() == expected.height_ &&
+        valid                = draws == submitted + 1 && metrics.scale_ == units / 120.f &&
+                metrics.pixel_width_ == GetConfigurePixels(expected.width_, units) &&
+                metrics.pixel_height_ == GetConfigurePixels(expected.height_, units) &&
+                metrics.GetLogicalWidth() == expected.width_ &&
+                metrics.GetLogicalHeight() == expected.height_ && bounds.width() == expected.width_ &&
+                bounds.height() == expected.height_ && frame.geometry_changed_ &&
                 frame.render_mode_ == RenderMode::CPU &&
                 frame.gpu_readback_ == Window::Clock::duration::zero() &&
                 list->GetRealizedCount() > 0 && peakRows < 64;
@@ -259,7 +264,7 @@ bool CheckWaylandConfigure(RenderMode renderer, bool layered) {
                 valid = recoveryMs >= kConfigureHoldMs - 2;
             }
         }
-        if (submitted >= kConfigureWarmup.size()) {
+        if (submitted >= kConfigureWarmup.size() && submitted < kConfigureFrames) {
             const auto sample = submitted - kConfigureWarmup.size();
             valid =
                 valid && frame.geometry_changed_ && *frame.geometry_changed_ <= frame.draw_started_;
@@ -270,7 +275,7 @@ bool CheckWaylandConfigure(RenderMode renderer, bool layered) {
                 readback[sample] = millis(frame.gpu_readback_);
             }
         }
-        if (++submitted == kConfigureFrames && valid) {
+        if (++submitted == frameCount && valid) {
             valid = window->RequestDisplayTick([&](Window::Clock::time_point) { tick = true; });
         }
     });
@@ -281,7 +286,7 @@ bool CheckWaylandConfigure(RenderMode renderer, bool layered) {
     window->SetFrameSubmissionCallback({});
     marker->SetDrawHandler({});
     corner->SetDrawHandler({});
-    if (!tick || !valid || submitted != kConfigureFrames) {
+    if (!tick || !valid || submitted != frameCount) {
         std::cerr << "Wayland configure sequence failed after " << submitted << " submissions and "
                   << draws << " draw calls\n";
         return false;
@@ -295,6 +300,9 @@ bool CheckWaylandConfigure(RenderMode renderer, bool layered) {
     PrintResizePhase("Drawable acquisition", acquire);
     PrintResizePhase("Backend submission", submit);
     PrintResizePhase("GPU readback", readback);
+    if (fractional) {
+        std::cout << "Wayland preferred scale changes without xdg configure passed\n";
+    }
     rusage usage{};
     if (getrusage(RUSAGE_SELF, &usage) == 0) {
         std::cout << "Peak process resident size (MiB) " << usage.ru_maxrss / 1024.0 << '\n';

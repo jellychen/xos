@@ -70,6 +70,15 @@ local apple = backend == "macos" or backend == "ios" or backend == "tvos" or
 local desktop_portal = backend == "linux" or backend == "bsd" or backend == "freebsd" or
     backend == "netbsd" or backend == "openbsd" or backend == "dragonfly"
 if (standalone or has_config("os_only")) and not use_wasi_runtime then
+    if XOS_COMPONENTS and not XOS_COMPONENTS.common then
+        target("os")
+            set_kind("phony")
+            on_load(function ()
+                raise("OS requires Common on this platform. Enable common in xmake.config.lua.")
+            end)
+        target_end()
+        return
+    end
     includes("../../common/xmake.lua")
 end
 

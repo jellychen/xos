@@ -29,6 +29,19 @@ struct RasterInstanceUpload {
      */
     std::size_t first_changed_{};
     std::size_t end_changed_{};
+
+    /**
+     * @brief Half-open interval of writes in the clip matrix, or empty at zero.
+     */
+    std::size_t first_clip_changed_{};
+    std::size_t end_clip_changed_{};
+
+    /**
+     * @brief Half-open interval of writes outside the clip matrix, or empty at zero.
+     * @details Includes model, normal basis, Morph indices and tint.
+     */
+    std::size_t first_attribute_changed_{};
+    std::size_t end_attribute_changed_{};
 };
 
 }  // namespace XOS::Nerion::Detail

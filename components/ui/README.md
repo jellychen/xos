@@ -3,7 +3,7 @@
 `XOS::UI` 提供原生桌面窗口和一套独立的 Skia 组件。XML 和 C++ 创建的组件使用同一个 View 树。Yoga 执行布局，Skia 绘制控件、文字、SVG 和 Lottie。
 
 - `platform/backend` 保存 AppKit、Win32、X11 和 Wayland 的系统实现。
-- `view/views.h` 汇总组件。`view/base` 保存 `Element`、`ElementGroup`、`ElementHost` 及事件、绘制和 tile 接入。容器和其他组件分别位于 `view/container` 和 `view/controller`。
+- `view/views.h` 汇总组件。`view/base` 保存 `Element`、`ElementGroup`、`ElementHost` 及事件、绘制和 tile 接入。容器位于 `view/container`。基础控件位于 `view/controller/basic`，富文本、编辑器和其他复合控件位于 `view/controller/advanced`。
 - `view/layout/yoga` 随仓库提供 Yoga 3.2.1 的 C++ 源码、MIT 许可证和项目的布局修改，由 `ui` 直接编译。 [Yoga 3.2.1](https://github.com/react/yoga/releases/tag/v3.2.1)
 - `animation` 提供元素缓动、动画时钟绑定和 Lottie 播放实现。`attr` 提供属性解析和主题。
 - `renderer` 负责 Skia 绘制、排版和 `renderer/tile` 光栅缓存。
@@ -193,6 +193,28 @@ const bool queued = window->PostWindowMessage({kRefresh, std::string("settings")
 `cursor` 使用与 CSS 相同的关键词和继承方式，也支持 `cursor="url('cursor.png') 4 4, pointer"`。图片路径相对于布局文件，数字表示从图片左上角计算的热点坐标，最后的关键词作为后备。输入框默认使用文本指针，可交互按钮使用手形。 [CSS Cursor](https://www.w3.org/TR/css-ui-4/#cursor)
 
 完整程序演示如何通过 `LayoutOptions::on_event_` 接收 XML 注册的事件，以及如何将解析后的布局挂到窗口。在仓库根目录运行 `xmake run ui_demo`。 [UI 样例源码](../../benchmark/ui/samples/main.cc)
+
+### 富文本和行内图片
+
+`RichText` 用一份可选择的文档混排文字和图片，按 Yoga 提供的宽度自动换行。文字可混用字体、字号、颜色、粗体、斜体、下划线和删除线。
+
+```xml
+<RichText width="100%" padding="12" text-color="@color/ink"
+          text-align="start" on-selection-changed="selectionChanged">
+  <Run text="@string/report_title" font-size="24" bold="true"/>
+  <Break/>
+  <Run text="图例 " font-family="Georgia" italic="true"/>
+  <Image src="images/example.png" width="96" alt="[示例图]"/>
+  <Run text=" · 更新记录" color="@color/accent" underline="true"/>
+  <Run text=" · 旧版说明" strikethrough="true"/>
+</RichText>
+```
+
+`Run` 的 `text` 和 `Image` 的 `alt` 支持 `@string/id`，颜色和尺寸可引用主题资源。行内图片使用本地栅格文件，相对路径从布局资源目录解析。仅指定宽或高时按原始比例推算另一边，两者都省略时使用原始尺寸。图片底边与所在行的文字基线对齐。
+
+鼠标拖动可选中内容，支持 Ctrl/Cmd+A、Ctrl/Cmd+C 和右键复制。剪贴板输出纯文本，保留显式换行，并把选中的图片替换成 `alt`。C++ 使用 `SetRuns()` 更新内容，用 `SetSelection()` 和 `GetSelection()` 操作 UTF-16 范围，每张图片占一个位置。运行 `xmake run ui_gallery --component RichText` 查看样例。
+
+长文档沿硬段落边界拆分布局，滚动时按视口定位绘制块，行内图片的坐标在需要绘制时解析。`SetRuns()` 会保留未改动段落的布局。单个没有段落边界的长段落保留完整的 Skia 排版，改变宽度时需要重新换行。运行 `xmake run ui_rich_text_benchmark 50000` 测量 5 万个片段，追加 `updates` 测试局部更新，追加 `unique` 测试不同内容的段落，追加 `continuous` 测试单个长段落，追加 `list` 测试回收式 RichText 列表。
 
 ### 自定义主题与外观
 
@@ -1041,6 +1063,10 @@ X11 在同类焦点边界重置 XIM。Wayland 本地 XKB Compose 将未完成的
 三个桌面系统都先合并窗口的重绘请求，再进入平台绘制入口。macOS 通过 `common/thread/backend/apple/run-loop.h` 接入 AppKit 主循环，CPU 和 Metal 均在 `updateLayer` 中执行布局、Skia 绘制及提交。Win32 使客户区失效后在 `WM_PAINT` 中绘制。X11 将请求放入本地 Expose 队列，与原生暴露事件同批处理。Wayland 的合成器帧回调唤醒宿主事件循环，事件循环在该批协议事件处理完毕后处理申报的重绘。显示信号可以为动画和重绘调度提供节拍，尺寸变化可以直接请求原生绘制。 [Xlib 事件队列](https://www.x.org/docs/X11/xlib.pdf#page=227) · [Wayland 表面帧回调](https://wayland.freedesktop.org/docs/html/apa.html)
 
 获取绘制表面期间收到尺寸变化或关闭通知时，共用绘制流程会释放这次获取的帧资源。待绘制的最新尺寸由下一次原生绘制处理。`xmake run ui_tests` 模拟获取表面期间的 1× 到 1.5× 变化，检查旧帧跳过布局与绘制，以及下一帧使用一致的逻辑视口和物理尺寸。
+
+已打开的窗口会随系统缩放设置刷新。Win32 响应 `WM_DPICHANGED` 并应用系统建议的窗口尺寸，AppKit 响应 backing 属性变化，Wayland 跟随合成器给出的每表面分数比例，并保留 xdg-shell 规定的逻辑尺寸。合成器缺少分数缩放或 viewport 扩展时，继续使用整数输出比例。X11 订阅根窗口的 `RESOURCE_MANAGER`，在 `Xft.dpi` 变化后更新布局、输入坐标、屏幕信息和窗口最小及最大尺寸约束。X11 的物理窗口尺寸由窗口管理器控制。独立 Xvfb 上的 `xmake run ui_tests --native-x11-dpi` 可验证整窗重排和输入坐标。 [Win32 DPI 通知](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged) [GNOME 的 X11 DPI 发布逻辑](https://browse.dgit.debian.org/gnome-settings-daemon.git/tree/plugins/xsettings/gsd-xsettings-manager.c)
+
+Wayland 分数缩放使用同一套逻辑布局和输入坐标。CPU 和 GPU 都按合成器指定的比例获取整像素缓冲，并在提交时设置逻辑 viewport。原生协议回归同时检查缓冲尺寸、左右对角像素、50,000 条虚拟列表以及没有 xdg-shell configure 时的纯比例切换。 [Wayland 分数缩放协议](https://wayland.app/protocols/fractional-scale-v1) [Viewporter](https://wayland.app/protocols/viewporter)
 
 改用上述重绘入口后，Ubuntu 24.04 ARM64 虚拟机通过完整 Linux 原生回归。X11 在最大化和还原后读取客户区右下角的像素，12 次同批尺寸变更只提交一帧。Wayland 在 1× 和 2× 下检查每次提交的两个对角，普通、透明和 GPU 请求回退到 CPU 的三种模式各通过 84 帧，其中 80 次连续缩放的配置接收到提交 p95 分别为 1.43、2.13 和 1.30 ms。同一套件还验证了 X11 和 Wayland 的 EGL 恢复、键盘组合输入以及 Wayland 输入法的撤销与焦点切换。
 

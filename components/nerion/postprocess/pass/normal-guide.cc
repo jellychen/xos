@@ -31,7 +31,7 @@ void AppendNormalGuide(
         const auto& item = frame.draws_[index];
         // Only triangle meshes supply normals. Point sprites and native or expanded lines
         // do not participate in the reference geometry override.
-        if ((!omitDepthMirrors || !item.reflection_depth_) &&
+        if (!item.environment_background_ && (!omitDepthMirrors || !item.reflection_depth_) &&
             item.geometry_->Topology() == PrimitiveTopology::TRIANGLES &&
             item.geometry_->WideLineSegments().empty() && item.geometry_->PointVertices().empty()) {
             frame.draws_.push_back(

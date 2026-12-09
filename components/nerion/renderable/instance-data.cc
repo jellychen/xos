@@ -83,12 +83,21 @@ InstanceData::~InstanceData() = default;
  * @param instance Transform and color authored for a single instance.
  */
 void InstanceData::Validate(const MeshInstance& instance) {
-    const auto& matrix = instance.matrix_;
+    ValidateMatrix(instance.matrix_);
     const auto& color  = instance.color_;
+    if (!std::isfinite(color.x_) || !std::isfinite(color.y_) || !std::isfinite(color.z_)) {
+        throw std::invalid_argument("Mesh instance requires a finite RGB color");
+    }
+}
+
+/**
+ * @brief Validate one affine transform before allowing it to change geometry bounds.
+ * @param matrix Candidate placement with the affine homogeneous row.
+ */
+void InstanceData::ValidateMatrix(const std::array<float, 16>& matrix) {
     if (matrix[3] != 0 || matrix[7] != 0 || matrix[11] != 0 || matrix[15] != 1 ||
-        !std::ranges::all_of(matrix, [](float entry) { return std::isfinite(entry); }) ||
-        !std::isfinite(color.x_) || !std::isfinite(color.y_) || !std::isfinite(color.z_)) {
-        throw std::invalid_argument("Mesh instance requires a finite affine matrix and RGB color");
+        !std::ranges::all_of(matrix, [](float entry) { return std::isfinite(entry); })) {
+        throw std::invalid_argument("Mesh instance requires a finite affine matrix");
     }
 }
 

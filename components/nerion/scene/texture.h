@@ -12,6 +12,8 @@
 #include "texture-sampling.h"
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -87,12 +89,44 @@ public:
         const TextureSampling& sampling);
 
     /**
-     * @brief Borrow the original image for the lifetime of the texture.
-     * @return Full-resolution image, including when this texture owns a mip chain.
+     * @brief Take ownership of a single-level linear RGBA16F image, for example an HDR atlas.
+     * @param size Width and height in pixels.
+     * @param pixels Top-down, interleaved RGBA encoded as IEEE binary16 words.
+     * @return An immutable floating-point texture with linear filtering and edge clamping.
+     * @throws std::invalid_argument If the extent and texel storage disagree.
+     */
+    [[nodiscard]] static std::shared_ptr<const Texture> FromRgba16f(
+        PixelSize                    size,
+        std::vector<std::uint16_t>&& pixels);
+
+    /**
+     * @brief Borrow the original byte image for the lifetime of the texture.
+     * @return Full-resolution RGBA8 image. RGBA16F textures expose their extent here and supply
+     *         their pixel storage through PixelBytes().
      */
     [[nodiscard]] const Image& GetImage() const noexcept {
         const auto& owner = source_ ? *source_ : *this;
         return owner.mip_images_.empty() ? owner.image_ : owner.mip_images_.front();
+    }
+
+    /**
+     * @brief Identify native half-float texels before configuring a device upload.
+     * @return True for linear RGBA16F storage, or false for RGBA8.
+     */
+    [[nodiscard]] bool IsRgba16f() const noexcept {
+        return !(source_ ? source_->rgba16f_ : rgba16f_).empty();
+    }
+
+    /**
+     * @brief Borrow the contiguous base-level upload bytes in the texture's native format.
+     * @return Four bytes per RGBA8 texel or eight bytes per RGBA16F texel.
+     */
+    [[nodiscard]] std::span<const std::byte> PixelBytes() const noexcept {
+        const auto& owner = source_ ? *source_ : *this;
+        if (!owner.rgba16f_.empty()) {
+            return std::as_bytes(std::span{owner.rgba16f_});
+        }
+        return std::as_bytes(std::span{owner.GetImage().pixels_});
     }
 
     /**
@@ -171,6 +205,13 @@ public:
 private:
 
     /**
+     * @brief Retain a validated half-float level without copying its pixels into byte storage.
+     * @param size Width and height in pixels.
+     * @param pixels Binary16 texels retained until the texture and its coordinate views expire.
+     */
+    Texture(PixelSize size, std::vector<std::uint16_t>&& pixels) noexcept;
+
+    /**
      * @brief Store a validated mip chain without duplicating the base-level pixels.
      * @param images Validated levels from largest to smallest.
      * @param colorSpace Encoding of RGB bytes in each level.
@@ -192,6 +233,11 @@ private:
      * @brief Device-independent source bytes.
      */
     Image image_;
+
+    /**
+     * @brief Optional half-float storage. The byte image then carries the same extent only.
+     */
+    std::vector<std::uint16_t> rgba16f_;
 
     /**
      * @brief Authored mip chain, including level zero. Empty for single-image CPU storage.

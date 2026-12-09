@@ -31,6 +31,49 @@ GeometryBounds LineBounds(const glm::vec3& low, const glm::vec3& high) noexcept 
              std::midpoint(low.z, high.z)}};
 }
 
+/**
+ * @brief Pack a path's endpoints and preserve its authored traversal order.
+ * @param points Local-space positions and optional linear colors.
+ * @param topology Connectivity for consuming the vertices.
+ * @return Packed segment endpoints ready for the geometry constructor.
+ * @throws std::invalid_argument If the topology or source vertices are invalid.
+ * @throws std::length_error If the count exceeds the signed GLES instance limit.
+ */
+[[nodiscard]] std::vector<LineSegment> BuildWideLineSegments(
+    std::span<const PointVertex> points,
+    PrimitiveTopology            topology) {
+    const bool pairs = topology == PrimitiveTopology::LINE_SEGMENTS;
+    const bool loop  = topology == PrimitiveTopology::LINE_LOOP;
+    if (points.size() < 2 || (pairs && points.size() % 2 != 0) ||
+        (!pairs && !loop && topology != PrimitiveTopology::LINE_STRIP)) {
+        throw std::invalid_argument("Wide line path has invalid topology or vertex count");
+    }
+    // Independent segments consume two endpoints. Open paths stop at the last vertex.
+    const auto count = pairs ? points.size() / 2 : points.size() - std::size_t(!loop);
+    if (count > std::size_t(std::numeric_limits<int>::max())) {
+        throw std::length_error("Wide line geometry exceeds the native instance count");
+    }
+    std::vector<LineSegment> segments;
+    segments.reserve(count);
+    // A loop ends with a segment to vertex zero, including its authored closing color.
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto  first = i * (pairs ? 2 : 1);
+        const auto& start = points[first];
+        const auto& end   = points[(first + 1) % points.size()];
+        LineSegment segment{start.position_, end.position_, start.color_, end.color_};
+        if (!pairs && (loop || i != 0)) {
+            segment.previous_     = points[first == 0 ? points.size() - 1 : first - 1].position_;
+            segment.has_previous_ = 1.0f;
+        }
+        if (!pairs && (loop || i + 1 < count)) {
+            segment.next_     = points[(first + 2) % points.size()].position_;
+            segment.has_next_ = 1.0f;
+        }
+        segments.push_back(segment);
+    }
+    return segments;
+}
+
 }  // namespace
 
 /**
@@ -113,46 +156,23 @@ Line2::Line2(std::shared_ptr<const Geometry> geometry, const LineMaterial& mater
 }
 
 /**
- * @brief Pack a path's endpoints and preserve its authored traversal order.
- * @param points Local-space positions and optional linear colors.
- * @param topology Connectivity for consuming the vertices.
- * @return Shared immutable segment data ready for the color pass.
- * @throws std::invalid_argument If the topology or source vertices are invalid.
- * @throws std::length_error If the count exceeds the signed GLES instance limit.
+ * @brief Construct wide-line geometry directly from existing endpoint vertices.
+ * @param points Authored path positions and vertex colors.
+ * @param topology Wide line connectivity used to pack the source.
+ */
+Geometry::Geometry(std::span<const PointVertex> points, PrimitiveTopology topology)
+    : Geometry(BuildWideLineSegments(points, topology)) {
+}
+
+/**
+ * @brief Preserve the earlier convenience path for callers using Line2.
+ * @param points Authored path positions and vertex colors.
+ * @param topology Wide line connectivity used to pack the source.
+ * @return Owner of the directly constructed geometry.
  */
 std::shared_ptr<const Geometry> Line2::CreateGeometry(
-    std::span<const PointVertex> points,
-    PrimitiveTopology            topology) {
-    const bool pairs = topology == PrimitiveTopology::LINE_SEGMENTS;
-    const bool loop  = topology == PrimitiveTopology::LINE_LOOP;
-    if (points.size() < 2 || (pairs && points.size() % 2 != 0) ||
-        (!pairs && !loop && topology != PrimitiveTopology::LINE_STRIP)) {
-        throw std::invalid_argument("Wide line path has invalid topology or vertex count");
-    }
-    // Independent segments consume two endpoints. Open paths stop at the last vertex.
-    const auto count = pairs ? points.size() / 2 : points.size() - std::size_t(!loop);
-    if (count > std::size_t(std::numeric_limits<int>::max())) {
-        throw std::length_error("Wide line geometry exceeds the native instance count");
-    }
-    std::vector<LineSegment> segments;
-    segments.reserve(count);
-    // A loop ends with a segment to vertex zero, including its authored closing color.
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto  first = i * (pairs ? 2 : 1);
-        const auto& start = points[first];
-        const auto& end   = points[(first + 1) % points.size()];
-        LineSegment segment{start.position_, end.position_, start.color_, end.color_};
-        if (!pairs && (loop || i != 0)) {
-            segment.previous_     = points[first == 0 ? points.size() - 1 : first - 1].position_;
-            segment.has_previous_ = 1.0f;
-        }
-        if (!pairs && (loop || i + 1 < count)) {
-            segment.next_     = points[(first + 2) % points.size()].position_;
-            segment.has_next_ = 1.0f;
-        }
-        segments.push_back(segment);
-    }
-    return std::make_shared<Geometry>(std::move(segments));
+    std::span<const PointVertex> points, PrimitiveTopology topology) {
+    return std::make_shared<Geometry>(points, topology);
 }
 
 }  // namespace XOS::Nerion

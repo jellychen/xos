@@ -5,7 +5,7 @@
 
 #include "string-catalog.h"
 
-#include "../builder/xml/xml-element.h"
+#include "builder/xml/xml-element.h"
 
 #include "common/format/fmt/args.h"
 #include "common/format/format.h"

@@ -21,11 +21,6 @@ struct GlesLitProgram {
     GLuint name_{};
 
     /**
-     * @brief Borrowed general program if the driver cannot link this specialized variant.
-     */
-    const GlesLitProgram* fallback_{};
-
-    /**
      * @brief Mesh local-to-clip transform.
      */
     GLint transform_{};
@@ -34,6 +29,11 @@ struct GlesLitProgram {
      * @brief Subpixel clip offset for native instance records.
      */
     GLint instance_clip_shift_{-1};
+
+    /**
+     * @brief Layout selector and common transforms for textured instance batches.
+     */
+    GLint instance_basis_{-1};
 
     /**
      * @brief Mesh local-to-world transform.

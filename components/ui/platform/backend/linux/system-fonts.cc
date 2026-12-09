@@ -3,7 +3,7 @@
  * @brief Loads desktop fonts through Fontconfig.
  */
 
-#include "../../system-fonts.h"
+#include "platform/system-fonts.h"
 
 #include "include/ports/SkFontMgr_fontconfig.h"
 #include "include/ports/SkFontScanner_FreeType.h"

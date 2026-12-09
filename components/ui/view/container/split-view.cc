@@ -5,7 +5,7 @@
 
 #include "split-view.h"
 
-#include "../../attr/attributes.h"
+#include "attr/attributes.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"

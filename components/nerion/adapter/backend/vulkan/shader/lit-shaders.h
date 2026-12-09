@@ -15,7 +15,7 @@ inline constexpr auto vulkanLitMaterial = R"glsl(
 layout(std140,set=2,binding=0) uniform DrawMaterial {
     mat4 model;
     mat4 normalMatrix;
-    vec4 material[61];
+    vec4 material[64];
 };
 )glsl";
 
@@ -123,8 +123,9 @@ void main() {
     NxrDeform(p, n, t, color);
 #endif
 #ifdef NXR_MESH_INSTANCES
-    const uint start = drawParameters.offsets.x + uint(gl_InstanceIndex) * 13u;
-    NxrInstanceMorph(start, uint(gl_VertexIndex), p, n, t, color);
+    const uint start = NxrInstanceStart(drawParameters.offsets, uint(gl_InstanceIndex));
+    NxrInstanceMorph(start, uint(gl_VertexIndex), (drawParameters.offsets.w & 1u) != 0u,
+                     p, n, t, color);
 #endif
     bool secondary = material[12].w > 0.0;
     uv01 = vec4(uv, secondary ? uv1 : vec2(0.0));
@@ -136,9 +137,9 @@ void main() {
     }
     const vec4 local = vec4(p, 1.0);
 #ifdef NXR_MESH_INSTANCES
-    const mat4 transform = NxrInstanceClip(start, uintBitsToFloat(drawParameters.offsets.yz));
-    const mat4 model = NxrInstanceMatrix(start + 4u);
-    const mat4 normalMatrix = NxrInstanceMatrix(start + 8u);
+    const mat4 transform = NxrInstanceClip(start, drawParameters.offsets);
+    const mat4 model = NxrInstanceModel(start, drawParameters.offsets.w);
+    const mat4 normalMatrix = NxrInstanceNormal(start, drawParameters.offsets.w);
     gl_Position = transform * local;
 #else
     gl_Position = drawParameters.transform * local;
@@ -168,7 +169,7 @@ void main() {
         }
     }
 #ifdef NXR_MESH_INSTANCES
-    interpolatedColor = color * instanceWords[start + 12u];
+    interpolatedColor = color * NxrInstanceTint(start, drawParameters.offsets.w);
 #elif defined(NXR_VERTEX_COLORS)
     interpolatedColor = color;
 #endif
@@ -195,14 +196,7 @@ inline constexpr auto vulkanLitFragmentDefines = R"glsl(
 #define NXR_DY(value) (-dFdy(value))
 #define rsqrt inversesqrt
 #define NXR_SAMPLE(map,coord) texture(map,coord)
-#define NXR_DATA_PARAMETERS
-#define NXR_DATA_ARGUMENTS
-#define NXR_DATA_NATIVE(uv) NXR_SAMPLE(dfgMap,uv)
-#define NXR_DATA_NATIVE_LOD(uv,lod) textureLod(dfgMap,uv,lod)
-#define NXR_DATA_READ(pixel) texelFetch(dfgMap,pixel,0)
-#define NXR_DATA_LOD(uv,extent) textureQueryLod(dfgMap, (uv) * vec2(extent) / vec2(textureSize(dfgMap, 0))).y
-#define NXR_SAMPLE_DATA(slot,uv) NxrDataSample(NXR_DATA_ARGUMENTS uv, material[53+(slot)], int(material[59].x), int(material[59+((slot)+1)/4][((slot)+1)%4]))
-#define NXR_DFG(uv) NxrDfgLookup(uv, nxrExtendedPbr && material[59].x >= 0.0)
+#define NXR_DFG(uv) NxrDfgLookup(uv, nxrExtendedPbr && material[60].x >= 0.0)
 #define NXR_MAP_UV(slot) NxrTextureUv(uv01, uv23, material[11+2*(slot)], material[12+2*(slot)])
 #define NXR_TRANSFORM_NORMAL(value) (mat3(normalMatrix) * (value))
 #define NXR_DISCARD() discard
@@ -216,6 +210,20 @@ inline constexpr auto vulkanLitFragmentDefines = R"glsl(
 // The pipeline selects the material family without changing the fragment interface.
 layout(constant_id=0) const bool nxrExtendedPbr = true;
 layout(constant_id=1) const bool nxrPbrMaterial = false;
+)glsl";
+
+/**
+ * @brief Bind the same material data sampler operations in forward and masked shadow fragments.
+ */
+inline constexpr auto vulkanMaterialDataDefines = R"glsl(
+#define NXR_DATA_PARAMETERS
+#define NXR_DATA_ARGUMENTS
+#define NXR_DATA_NATIVE(uv) NXR_SAMPLE(dfgMap,uv)
+#define NXR_DATA_NATIVE_LOD(uv,lod) textureLod(dfgMap,uv,lod)
+#define NXR_DATA_READ(pixel) texelFetch(dfgMap,pixel,0)
+#define NXR_DATA_LOD(uv,extent) textureQueryLod(dfgMap, (uv) * vec2(extent) / vec2(textureSize(dfgMap, 0))).y
+#define NXR_SAMPLE_DATA(slot,uv) NxrDataSample(NXR_DATA_ARGUMENTS uv, material[53+(slot)], int(material[60].x), int(material[60+((slot)+1)/4][((slot)+1)%4]))
+#define NXR_ALPHA_UV NxrTextureUv(uv01, uv23, material[62], material[63])
 )glsl";
 
 /**
@@ -279,6 +287,23 @@ void main() {
     const vec2 uv = texcoord;
     // The pipeline already reverses winding for mirrored transforms and culls single-sided backs.
     const float face = gl_FrontFacing ? 1.0 : -1.0;
+)glsl";
+
+/**
+ * @brief Sample sky radiance only at pixels that survive the far-depth test.
+ */
+inline constexpr auto vulkanSkyFragment = R"glsl(
+layout(early_fragment_tests) in;
+
+void main() {
+    vec3 sky = NxrEnvironmentRadiance(environmentMap, worldPosition, material[9].y, material[10]);
+    outputColor = NxrFogged(vec4(sky * material[10].x, 1.0), lighting.raster.fog, 1.0);
+#ifdef NXR_AMBIENT_GUIDES
+    // Empty camera depth has neither a geometric normal nor a lighting response.
+    guideNormal = vec4(0.0, 0.0, 0.0, 1.0);
+    guideResponse = uvec4(0u);
+#endif
+}
 )glsl";
 
 }  // namespace XOS::Nerion::Detail

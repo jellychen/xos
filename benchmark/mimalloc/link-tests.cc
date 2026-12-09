@@ -1,0 +1,83 @@
+/**
+ * @file link-tests.cc
+ * @brief Verifies that linking alone replaces allocation without calling the module API.
+ */
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <new>
+
+#if defined(__APPLE__)
+#include <malloc/malloc.h>
+#elif defined(_WIN32)
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+namespace {
+
+/**
+ * @brief Forces a standard allocation before main.
+ */
+void* const kStartupBlock = std::malloc(73);
+
+/**
+ * @brief Verifies the origin of a standard allocation without referencing mimalloc at link time.
+ * @param block A live standard allocation.
+ * @return True if the link activated the platform allocation override.
+ */
+bool CheckOverride(const void* block) {
+    if (block == nullptr) {
+        return false;
+    }
+#if defined(__APPLE__)
+    // The allocation must belong to the zone registered by mimalloc.
+    auto* const zone = malloc_zone_from_ptr(block);
+    const char* name = zone == nullptr ? nullptr : malloc_get_zone_name(zone);
+    return name != nullptr && std::strcmp(name, "mimalloc") == 0;
+#elif defined(_WIN32)
+    // The DLL must already be loaded by the executable's import table.
+    const auto dll = GetModuleHandleW(L"mimalloc.dll");
+
+    // Match the upstream C calling convention, including on 32-bit Windows.
+    using ContainsAddress = bool(__cdecl*)(const void*);
+    const auto contains =
+        dll == nullptr
+            ? nullptr
+            : reinterpret_cast<ContainsAddress>(GetProcAddress(dll, "mi_any_heap_contains"));
+    return contains != nullptr && contains(block);
+#else
+    // Both standard functions must resolve in the executable ahead of the C and C++ runtimes.
+    const auto cppAllocate = static_cast<void* (*)(std::size_t)>(&::operator new);
+    Dl_info    mallocInfo{};
+    Dl_info    newInfo{};
+    Dl_info    executableInfo{};
+    return dladdr(reinterpret_cast<const void*>(&std::malloc), &mallocInfo) != 0 &&
+           dladdr(reinterpret_cast<const void*>(cppAllocate), &newInfo) != 0 &&
+           dladdr(reinterpret_cast<const void*>(&CheckOverride), &executableInfo) != 0 &&
+           mallocInfo.dli_fbase == executableInfo.dli_fbase &&
+           newInfo.dli_fbase == executableInfo.dli_fbase;
+#endif
+}
+
+}  // namespace
+
+/**
+ * @brief Checks a startup C allocation and an ordinary allocation by global operator new.
+ * @return Zero when both standard allocation paths use mimalloc.
+ */
+int main() {
+    // Call operator new directly so the compiler cannot elide the allocation.
+    void* const cppBlock   = ::operator new(221);
+    const bool  overridden = CheckOverride(kStartupBlock) && CheckOverride(cppBlock);
+    ::operator delete(cppBlock);
+    std::free(kStartupBlock);
+
+    if (!overridden) {
+        std::fputs("Linking mimalloc alone did not replace standard allocation\n", stderr);
+        return 1;
+    }
+    return 0;
+}

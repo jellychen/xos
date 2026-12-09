@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTAINER_DIALOG_H
 #define NXR_UI_VIEW_CONTAINER_DIALOG_H
 
-#include "../../platform/window-options.h"
+#include "platform/window-options.h"
 
 #include <functional>
 

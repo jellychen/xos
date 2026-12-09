@@ -6,8 +6,10 @@
 #ifndef NXR_UI_PLATFORM_BACKEND_LINUX_WAYLAND_WINDOW_H
 #define NXR_UI_PLATFORM_BACKEND_LINUX_WAYLAND_WINDOW_H
 
-#include "../../../tool-popup-placement.h"
-#include "../../../window.h"
+#include "platform/tool-popup-placement.h"
+#include "platform/window.h"
+
+#include "include/core/SkSize.h"
 
 #include <wayland-client.h>
 
@@ -31,6 +33,7 @@ class WaylandConnection;
 class WaylandWindow final : public Window {
 public:
 
+#if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
     /**
      * @brief Open a WPE browser composited in the Wayland window's Skia scene.
      * @param ready Browser initialization callback.
@@ -38,6 +41,7 @@ public:
      */
     [[nodiscard]] std::shared_ptr<NativeWebView> CreateNativeWebView(
         NativeWebView::ReadyCallback ready) override;
+#endif
 
     /**
      * @brief Create a Wayland surface and request its initial size configuration.
@@ -196,6 +200,14 @@ private:
     static void OnLeave(void* data, wl_surface* surface, wl_output* output);
 
     /**
+     * @brief Apply the compositor's preferred fractional scale for this surface.
+     * @param data Borrowed window receiving the scale change.
+     * @param proxy Per-surface scale endpoint.
+     * @param scale Numerator in units of 1/120 logical-to-physical scale.
+     */
+    static void OnPreferredScale(void* data, wl_proxy* proxy, std::uint32_t scale);
+
+    /**
      * @brief Release one frame wait on the compositor's next tick.
      * @param data Borrowed WaylandWindow.
      * @param callback One-shot callback to destroy.
@@ -337,6 +349,11 @@ private:
     [[nodiscard]] bool CommitBuffer(wl_buffer* buffer);
 
     /**
+     * @brief Queue the buffer scale and logical viewport for the native frame commit.
+     */
+    void ApplyBufferScale();
+
+    /**
      * @brief Publish mapping and geometry state after either native submission path.
      */
     void OnFrameCommitted();
@@ -372,6 +389,31 @@ private:
      * @brief Owned Wayland surface. Becomes visible after its first buffer commit.
      */
     wl_surface* surface_ = nullptr;
+
+    /**
+     * @brief Optional per-surface object delivering compositor scale updates.
+     */
+    wl_proxy* fractional_scale_ = nullptr;
+
+    /**
+     * @brief Optional viewport mapping buffer pixels to the compositor's logical extent.
+     */
+    wl_proxy* viewport_ = nullptr;
+
+    /**
+     * @brief Last preferred scale numerator, or zero while using integer output scale.
+     */
+    std::uint32_t preferred_scale_ = 0;
+
+    /**
+     * @brief Last scale sent to the surface, or zero before its first buffer.
+     */
+    int queued_buffer_scale_ = 0;
+
+    /**
+     * @brief Last logical viewport destination queued for this surface.
+     */
+    SkISize queued_destination_ = SkISize::MakeEmpty();
 
     /**
      * @brief EGL drawing device when GPU mode was selected at startup.

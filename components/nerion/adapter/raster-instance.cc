@@ -4,6 +4,7 @@
  */
 
 #include "raster-instance.h"
+#include "compact-raster-instance.h"
 
 #if defined(NXR_NERION_PARALLEL)
 #include <oneapi/tbb/blocked_range.h>
@@ -21,11 +22,13 @@ namespace {
  * @param upload Counters and interval owned exclusively by this range.
  * @param index Placement index in the complete native batch.
  * @param written Number of bytes updated in this placement.
+ * @param attributes Number of those bytes outside the clip matrix.
  */
 void ReportInstanceWrite(
     RasterInstanceUpload& upload,
     std::size_t           index,
-    std::size_t           written) noexcept {
+    std::size_t           written,
+    std::size_t           attributes) noexcept {
     if (!written) {
         return;
     }
@@ -36,9 +39,38 @@ void ReportInstanceWrite(
     }
     upload.end_changed_ = index + 1;
     upload.written_bytes_ += written;
+    if (written > attributes) {
+        if (!upload.end_clip_changed_) {
+            upload.first_clip_changed_ = index;
+        }
+        upload.end_clip_changed_ = index + 1;
+    }
+    if (attributes) {
+        // A camera update can change clip matrices without modifying the attribute texture band.
+        if (!upload.end_attribute_changed_) {
+            upload.first_attribute_changed_ = index;
+        }
+        upload.end_attribute_changed_ = index + 1;
+    }
 }
 
 #if defined(NXR_NERION_PARALLEL)
+/**
+ * @brief Check a native placement range before selecting the parallel rigid packer.
+ * @param draws Compatible packets with any certified prefixes captured by scene collection.
+ * @return True when none of the addressed placements holds skin or Morph records.
+ */
+[[nodiscard]] bool IsRigidBatch(std::span<const Draw> draws) noexcept {
+    for (std::size_t i = 0; i < draws.size();) {
+        const auto& draw = draws[i];
+        if (draw.pose_) {
+            return false;
+        }
+        i += RigidInstanceAdvance(draw, draws.size() - i);
+    }
+    return true;
+}
+
 /**
  * @brief Join dirty intervals from independent ranges without depending on scheduling order.
  * @param left Result from a rigid range or the empty reduction identity.
@@ -55,10 +87,27 @@ void ReportInstanceWrite(
     if (!right.written_bytes_) {
         return left;
     }
+    // In a group of records the absence of one kind of change contributes no lower endpoint.
+    const auto first = [](std::size_t a, std::size_t aEnd, std::size_t b, std::size_t bEnd) {
+        return !aEnd ? b : !bEnd ? a : std::min(a, b);
+    };
     return {
-        .written_bytes_ = left.written_bytes_ + right.written_bytes_,
-        .first_changed_ = std::min(left.first_changed_, right.first_changed_),
-        .end_changed_   = std::max(left.end_changed_, right.end_changed_)};
+        .written_bytes_      = left.written_bytes_ + right.written_bytes_,
+        .first_changed_      = std::min(left.first_changed_, right.first_changed_),
+        .end_changed_        = std::max(left.end_changed_, right.end_changed_),
+        .first_clip_changed_ = first(
+            left.first_clip_changed_,
+            left.end_clip_changed_,
+            right.first_clip_changed_,
+            right.end_clip_changed_),
+        .end_clip_changed_        = std::max(left.end_clip_changed_, right.end_clip_changed_),
+        .first_attribute_changed_ = first(
+            left.first_attribute_changed_,
+            left.end_attribute_changed_,
+            right.first_attribute_changed_,
+            right.end_attribute_changed_),
+        .end_attribute_changed_ =
+            std::max(left.end_attribute_changed_, right.end_attribute_changed_)};
 }
 #endif
 
@@ -82,8 +131,7 @@ RasterInstanceUpload PackRasterInstanceBatch(
     // recording thread, and Morph batches keep their serial influence offsets.
     constexpr std::size_t kParallelThreshold = 4096;
     constexpr std::size_t kPackingGrain      = 1024;
-    if (draws.size() >= kParallelThreshold &&
-        std::ranges::none_of(draws, [](const Draw& draw) { return bool(draw.pose_); })) {
+    if (draws.size() >= kParallelThreshold && IsRigidBatch(draws)) {
         try {
             // Host applications may record inside a cancellable task. This upload must finish
             // once a range starts writing to the backend's storage.
@@ -95,12 +143,14 @@ RasterInstanceUpload PackRasterInstanceBatch(
                 [&](const Range& range, const RasterInstanceUpload& accumulated) {
                     RasterInstanceUpload upload;
                     for (auto index = range.begin(); index < range.end(); ++index) {
-                        const auto written = StoreRasterInstance(
+                        std::size_t attributes;
+                        const auto  written = StoreRasterInstance(
                             draws[index],
                             0,
                             records.data() + index * sizeof(RasterInstance),
-                            index < initialized);
-                        ReportInstanceWrite(upload, index, written);
+                            index < initialized,
+                            &attributes);
+                        ReportInstanceWrite(upload, index, written, attributes);
                     }
                     return MergeRigidUploads(accumulated, upload);
                 },
@@ -127,11 +177,130 @@ RasterInstanceUpload PackRasterInstanceBatch(
             upload.influences_ += values.size();
             previous = draw.pose_.get();
         }
-        const auto written = StoreRasterInstance(
-            draw, first, records.data() + index * sizeof(RasterInstance), index < initialized);
-        ReportInstanceWrite(upload, index, written);
+        std::size_t attributes;
+        const auto  written = StoreRasterInstance(
+            draw,
+            first,
+            records.data() + index * sizeof(RasterInstance),
+            index < initialized,
+            &attributes);
+        ReportInstanceWrite(upload, index, written, attributes);
     }
     return upload;
+}
+
+namespace {
+
+/**
+ * @brief Write compact placement vectors into an initialized native prefix.
+ * @tparam Banded Whether each row separates its clip origins from the attribute pairs.
+ * @param draws Batch using the same immutable clip, model and normal bases.
+ * @param records Native destination with room for all placements and any row padding.
+ * @param rowWidth Power-of-two slots per row when Banded is true.
+ * @param initialized Slots that can be compared with previously published bytes.
+ * @return Changed record and band intervals used by the backend's transfer policy.
+ */
+template <bool Banded>
+RasterInstanceUpload PackCompactPlacements(
+    std::span<const Draw>        draws,
+    std::span<std::byte>         records,
+    [[maybe_unused]] std::size_t rowWidth,
+    std::size_t                  initialized) {
+    constexpr auto kVector = sizeof(glm::vec4);
+    constexpr auto kRecord = sizeof(CompactRasterInstance);
+    const auto     pack    = [&](std::size_t first, std::size_t end) {
+        RasterInstanceUpload upload;
+        for (auto index = first; index < end; ++index) {
+            const auto packed = PackCompactRasterInstance(draws[index]);
+            const auto bytes  = std::as_bytes(std::span{&packed, 1});
+            std::byte* clip;
+            std::byte* attributes;
+            if constexpr (Banded) {
+                const auto slot = index & (rowWidth - 1);
+                auto*      row  = records.data() + (index - slot) * kRecord;
+                clip            = row + slot * kVector;
+                attributes      = row + (rowWidth + 2 * slot) * kVector;
+            } else {
+                clip       = records.data() + index * kRecord;
+                attributes = clip + kVector;
+            }
+            // The bands can be transferred independently. Keep all unchanged vectors resident.
+            const auto store = [&](std::byte* output, const std::byte* value) -> std::size_t {
+                if (index < initialized && std::memcmp(output, value, kVector) == 0) {
+                    return 0;
+                }
+                std::memcpy(output, value, kVector);
+                return kVector;
+            };
+            const auto writtenClip  = store(clip, bytes.data());
+            const auto writtenModel = store(attributes, bytes.data() + kVector);
+            const auto writtenTint  = store(attributes + kVector, bytes.data() + 2 * kVector);
+            if constexpr (Banded) {
+                ReportInstanceWrite(
+                    upload,
+                    index,
+                    writtenClip + writtenModel + writtenTint,
+                    writtenModel + writtenTint);
+            } else {
+                upload.written_bytes_ += writtenClip + writtenModel + writtenTint;
+            }
+        }
+        return upload;
+    };
+#if defined(NXR_NERION_PARALLEL)
+    constexpr std::size_t kParallelThreshold = 4096;
+    if (draws.size() >= kParallelThreshold) {
+        try {
+            // Workers write disjoint placement vectors, even if a row straddles two ranges.
+            using Range = oneapi::tbb::blocked_range<std::size_t>;
+            oneapi::tbb::task_group_context context{oneapi::tbb::task_group_context::isolated};
+            return oneapi::tbb::parallel_reduce(
+                Range{0, draws.size(), 1024},
+                RasterInstanceUpload{},
+                [&](const Range& range, const RasterInstanceUpload& previous) {
+                    return MergeRigidUploads(previous, pack(range.begin(), range.end()));
+                },
+                MergeRigidUploads,
+                context);
+        } catch (const std::bad_alloc&) {
+            // Partial writes cannot count as retained bytes when the reduction discarded them.
+            initialized = 0;
+        }
+    }
+#endif
+    return pack(0, draws.size());
+}
+
+}  // namespace
+
+/**
+ * @brief Store consecutive compact records while retaining unchanged vectors.
+ * @param draws Batch verified by HasCompactInstanceBasis().
+ * @param records Byte storage for consecutive compact placements.
+ * @param initialized Number of previously published records at the start of records.
+ * @return Bytes written into the compact placement stream.
+ */
+std::size_t PackCompactRasterInstanceBatch(
+    std::span<const Draw> draws,
+    std::span<std::byte>  records,
+    std::size_t           initialized) {
+    return PackCompactPlacements<false>(draws, records, 0, initialized).written_bytes_;
+}
+
+/**
+ * @brief Store compact placements directly in texture rows with two transferable bands.
+ * @param draws Batch verified by HasCompactInstanceBasis().
+ * @param rows Byte storage with room for all complete rows.
+ * @param rowWidth Nonzero power-of-two number of slots per row.
+ * @param initialized Number of previously published records in the prefix.
+ * @return Updated vectors and their dirty intervals in authored placement order.
+ */
+RasterInstanceUpload PackCompactRasterInstanceRows(
+    std::span<const Draw> draws,
+    std::span<std::byte>  rows,
+    std::size_t           rowWidth,
+    std::size_t           initialized) {
+    return PackCompactPlacements<true>(draws, rows, rowWidth, initialized);
 }
 
 }  // namespace XOS::Nerion::Detail

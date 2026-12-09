@@ -6,8 +6,44 @@
 #include "image-transfer.h"
 
 #include <algorithm>
+#include <array>
 
 namespace XOS::Nerion::Detail {
+namespace {
+
+/**
+ * @brief Describe one color subresource transition without recording it yet.
+ * @param image Image addressed by this barrier.
+ * @param base First covered level.
+ * @param levels Number of consecutive covered levels.
+ * @param before Current layout of those levels.
+ * @param after Layout required by their next consumer.
+ * @param sourceAccess Access bits to make available.
+ * @param destinationAccess Access bits that must see the result.
+ * @return Native barrier that can be recorded alone or alongside adjacent ranges.
+ */
+[[nodiscard]] VkImageMemoryBarrier ColorMipBarrier(
+    VkImage       image,
+    std::uint32_t base,
+    std::uint32_t levels,
+    VkImageLayout before,
+    VkImageLayout after,
+    VkAccessFlags sourceAccess,
+    VkAccessFlags destinationAccess) noexcept {
+    return {
+        .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask       = sourceAccess,
+        .dstAccessMask       = destinationAccess,
+        .oldLayout           = before,
+        .newLayout           = after,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image               = image,
+        .subresourceRange    = {VK_IMAGE_ASPECT_COLOR_BIT, base, levels, 0, 1},
+    };
+}
+
+}  // namespace
 
 /**
  * @brief Publish a layout and access transition for a contiguous range of color mip levels.
@@ -33,41 +69,72 @@ void TransitionColorMips(
     VkPipelineStageFlags destinationStage,
     VkAccessFlags        sourceAccess,
     VkAccessFlags        destinationAccess) {
-    const VkImageMemoryBarrier barrier{
-        .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-        .srcAccessMask       = sourceAccess,
-        .dstAccessMask       = destinationAccess,
-        .oldLayout           = before,
-        .newLayout           = after,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image               = image,
-        .subresourceRange    = {VK_IMAGE_ASPECT_COLOR_BIT, base, levels, 0, 1},
-    };
+    const auto barrier =
+        ColorMipBarrier(image, base, levels, before, after, sourceAccess, destinationAccess);
     vkCmdPipelineBarrier(
         commands, sourceStage, destinationStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+}
+
+/**
+ * @brief Filter a complete color level without changing any subresource layouts.
+ * @param commands Recording command buffer for the transfer queue.
+ * @param source Image available for transfer reads.
+ * @param sourceLevel Level to filter.
+ * @param sourceSize Entire source extent, in texels.
+ * @param destination Image available for transfer writes.
+ * @param destinationLevel Level receiving the filtered result.
+ * @param destinationSize Entire result extent, in texels.
+ */
+void BlitColorMip(
+    VkCommandBuffer commands,
+    VkImage         source,
+    std::uint32_t   sourceLevel,
+    PixelSize       sourceSize,
+    VkImage         destination,
+    std::uint32_t   destinationLevel,
+    PixelSize       destinationSize) {
+    const VkImageBlit blit{
+        .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, sourceLevel, 0, 1},
+        .srcOffsets     = {{}, {sourceSize.width_, sourceSize.height_, 1}},
+        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, destinationLevel, 0, 1},
+        .dstOffsets     = {{}, {destinationSize.width_, destinationSize.height_, 1}},
+    };
+    vkCmdBlitImage(
+        commands,
+        source,
+        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        destination,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        1,
+        &blit,
+        VK_FILTER_LINEAR);
 }
 
 /**
  * @brief Halve each initialized level in linear color before making the whole image sampleable.
  * @param commands Native command recording context for the current frame.
  * @param texture Texture used as input or storage by the operation.
- * @param sampled Whether the resource is read through a shader sampler.
+ * @param sampled Stages that sample from the completed image.
+ * @param firstLevel Highest level already populated and available in transfer-destination layout.
  */
 void GenerateColorMipmaps(
     VkCommandBuffer      commands,
     const VulkanImage&   texture,
-    VkPipelineStageFlags sampled) {
+    VkPipelineStageFlags sampled,
+    std::uint32_t        firstLevel) {
     constexpr auto transfer    = VK_PIPELINE_STAGE_TRANSFER_BIT;
     constexpr auto write       = VK_ACCESS_TRANSFER_WRITE_BIT;
     constexpr auto read        = VK_ACCESS_TRANSFER_READ_BIT;
     constexpr auto destination = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     constexpr auto source      = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     constexpr auto ready       = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    auto           size        = texture.size_;
+    PixelSize      size{
+        std::max(1, texture.size_.width_ >> firstLevel),
+        std::max(1, texture.size_.height_ >> firstLevel)};
     // Each completed mip becomes the source of the next one. Transition that level before the blit
     // reads it.
-    for (std::uint32_t level = 1; level < texture.mip_levels_; ++level) {
+    const auto last = texture.mip_levels_ - 1;
+    for (std::uint32_t level = firstLevel + 1; level <= last; ++level) {
         TransitionColorMips(
             commands,
             texture.image_,
@@ -79,49 +146,48 @@ void GenerateColorMipmaps(
             transfer,
             write,
             read);
-        const PixelSize   next{std::max(1, size.width_ / 2), std::max(1, size.height_ / 2)};
-        const VkImageBlit blit{
-            .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1},
-            .srcOffsets     = {{}, {size.width_, size.height_, 1}},
-            .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1},
-            .dstOffsets     = {{}, {next.width_, next.height_, 1}},
-        };
-        vkCmdBlitImage(
-            commands,
-            texture.image_,
-            source,
-            texture.image_,
-            destination,
-            1,
-            &blit,
-            VK_FILTER_LINEAR);
+        const PixelSize next{std::max(1, size.width_ / 2), std::max(1, size.height_ / 2)};
+        BlitColorMip(commands, texture.image_, level - 1, size, texture.image_, level, next);
         size = next;
     }
-    const auto last = texture.mip_levels_ - 1;
-    if (last != 0) {
+    constexpr auto shaderRead = VK_ACCESS_SHADER_READ_BIT;
+    if (last == firstLevel) {
+        // Every level was populated by the producer and is still in the same layout.
         TransitionColorMips(
             commands,
             texture.image_,
             0,
-            last,
-            source,
+            texture.mip_levels_,
+            destination,
             ready,
             transfer,
             sampled,
-            read | write,
-            VK_ACCESS_SHADER_READ_BIT);
+            write,
+            shaderRead);
+        return;
     }
-    TransitionColorMips(
+
+    // The whole chain has one consumer. Publish the written tail, the levels read during
+    // generation, and the optional untouched prefix together despite their different layouts.
+    std::array<VkImageMemoryBarrier, 3> barriers;
+    barriers[0] = ColorMipBarrier(
+        texture.image_, firstLevel, last - firstLevel, source, ready, read | write, shaderRead);
+    barriers[1] = ColorMipBarrier(texture.image_, last, 1, destination, ready, write, shaderRead);
+    if (firstLevel) {
+        barriers[2] =
+            ColorMipBarrier(texture.image_, 0, firstLevel, destination, ready, write, shaderRead);
+    }
+    vkCmdPipelineBarrier(
         commands,
-        texture.image_,
-        last,
-        1,
-        destination,
-        ready,
         transfer,
         sampled,
-        write,
-        VK_ACCESS_SHADER_READ_BIT);
+        0,
+        0,
+        nullptr,
+        0,
+        nullptr,
+        firstLevel ? 3 : 2,
+        barriers.data());
 }
 
 }  // namespace XOS::Nerion::Detail

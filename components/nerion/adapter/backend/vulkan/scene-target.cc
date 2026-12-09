@@ -16,16 +16,19 @@ namespace XOS::Nerion::Detail {
  * @param hdr Whether the target stores HDR color.
  * @param sampleDepth Whether later passes must sample the depth attachment.
  * @param samples Native sample count of the scene framebuffer.
+ * @param webGlSamples Whether depth is used with the programmable WebGL positions.
  */
 VulkanSceneTarget::VulkanSceneTarget(
     const VulkanContext&  context,
     PixelSize             size,
     bool                  hdr,
     bool                  sampleDepth,
-    VkSampleCountFlagBits samples)
+    VkSampleCountFlagBits samples,
+    bool                  webGlSamples)
     : hdr_(hdr),
       sample_depth_(sampleDepth),
       samples_(samples),
+      webgl_samples_(webGlSamples),
       color_(context, size, ColorFormat(hdr), color_usage_),
       device_(context.device_) {
 }
@@ -177,7 +180,9 @@ void VulkanSceneTarget::PrepareScene(const VulkanContext& context, VkRenderPass 
             const VkImageUsageFlags use =
                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
                 (sample_depth_ ? VkImageUsageFlags{VK_IMAGE_USAGE_SAMPLED_BIT} : 0u);
-            depth_.emplace(context, color_.size_, depth_format_, use, 1, 1, samples_);
+            const VkImageCreateFlags flags = webgl_samples_
+                ? VkImageCreateFlags{VK_IMAGE_CREATE_SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_BIT_EXT} : 0u;
+            depth_.emplace(context, color_.size_, depth_format_, use, 1, 1, samples_, flags);
         }
         if (samples_ != VK_SAMPLE_COUNT_1_BIT && !multisample_) {
             multisample_.emplace(

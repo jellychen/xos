@@ -79,6 +79,12 @@ private:
     std::array<Matrix, ShadowUniforms::capacity_> transforms_{};
 
     /**
+     * @brief Raster viewport gutters and their populated faces for the last cascaded atlas.
+     */
+    std::array<float, ShadowUniforms::capacity_> insets_{};
+    ShadowPlan::FaceMask cascade_faces_{};
+
+    /**
      * @brief Last depth draws, in their recorded order after light-face culling.
      */
     std::vector<ShadowCasterDepth> casters_;

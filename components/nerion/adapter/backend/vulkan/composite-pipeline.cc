@@ -90,6 +90,7 @@ VulkanCompositePipeline::VulkanCompositePipeline(VkDevice device, Mode mode)
         const auto          filter      = mode == Mode::COMPOSITE || mode == Mode::FXAA ||
                                     mode == Mode::HALFTONE_ATLAS ||
                                     mode == Mode::TRANSITION || mode == Mode::OUTLINE ||
+                                    mode == Mode::OUTLINE_SOBEL ||
                                     dualInput || bloom || mode == Mode::OCCLUSION ||
                                     mode == Mode::CUSTOM_SHADER
                                               ? VK_FILTER_LINEAR
@@ -181,7 +182,8 @@ VulkanCompositePipeline::VulkanCompositePipeline(VkDevice device, Mode mode)
             floats = 4 * UnrealBloomOptions::level_count_;
         } else if (mode == Mode::HALFTONE_PASS || mode == Mode::HALFTONE_ATLAS) {
             floats = std::tuple_size_v<decltype(HalftonePass::controls_)>;
-        } else if (mode == Mode::OUTLINE || mode == Mode::OUTLINE_MASK) {
+        } else if (mode == Mode::OUTLINE || mode == Mode::OUTLINE_MASK ||
+                   mode == Mode::OUTLINE_SOBEL) {
             floats = 12u;
         } else if (SampledImageCount() == 4 && !UsesLightingData()) {
             floats = 24u;
@@ -226,7 +228,8 @@ VkRenderPass VulkanCompositePipeline::PrepareRaster(
     // Alpha blending reads the color written by earlier painters in this target.
     const bool subtract   = mode_ == Mode::AMBIENT_RESOLVE;
     const bool add        = mode_ == Mode::ACCUMULATE || mode_ == Mode::INDIRECT_RESOLVE;
-    const bool blendOver  = mode_ == Mode::COMPOSITE || mode_ == Mode::CANVAS || subtract || add;
+    const bool blendOver  = mode_ == Mode::COMPOSITE || mode_ == Mode::CANVAS ||
+                            mode_ == Mode::OUTLINE_SOBEL || subtract || add;
     const auto load       = mode_ == Mode::CUSTOM_SHADER ? VK_ATTACHMENT_LOAD_OP_CLEAR
                             : blendOver || mode_ == Mode::SCREEN_REFLECTION
                                 ? VK_ATTACHMENT_LOAD_OP_LOAD
@@ -261,7 +264,8 @@ VkRenderPass VulkanCompositePipeline::PrepareRaster(
             fragment = kOcclusionFragmentSpirv;
         } else if (mode_ == Mode::PIXELATED) {
             fragment = kRenderPixelatedFragmentSpirv;
-        } else if (mode_ == Mode::OUTLINE || mode_ == Mode::OUTLINE_MASK) {
+        } else if (mode_ == Mode::OUTLINE || mode_ == Mode::OUTLINE_MASK ||
+                   mode_ == Mode::OUTLINE_SOBEL) {
             fragment = kOutlineFragmentSpirv;
         } else if (mode_ == Mode::UNREAL_BLOOM) {
             fragment = kUnrealBloomCompositeFragmentSpirv;
@@ -682,6 +686,7 @@ unsigned VulkanCompositePipeline::SampledImageCount() const noexcept {
         return 3;
     case Mode::OUTLINE_MASK:
     case Mode::OUTLINE:
+    case Mode::OUTLINE_SOBEL:
         return 5;
     case Mode::SCREEN_REFLECTION:
     case Mode::SCREEN_REFLECTION_RESOLVE:

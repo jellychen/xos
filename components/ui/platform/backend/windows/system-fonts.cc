@@ -3,7 +3,7 @@
  * @brief Loads desktop fonts through DirectWrite.
  */
 
-#include "../../system-fonts.h"
+#include "platform/system-fonts.h"
 
 #include "include/ports/SkTypeface_win.h"
 
