@@ -87,6 +87,34 @@ const examples = {
             render();
         `,
     },
+    "gltf-transmission": {
+        name: "webgl_loader_gltf_transmission",
+        sha256: "6a604abcba0a092dbdff61e19eb897aa58b869e19534e20f3e0b308fed6cb704",
+        assets: [royalEsplanade, {
+            relative: "models/gltf/IridescentDishWithOlives.glb", mime: "model/gltf-binary",
+            sha256: "98a6db7fbc0b90b9807fd57189e8cf71642672ee0301609b0aabcc28c698f29f",
+        }, {
+            relative: "jsm/libs/draco/gltf/draco_wasm_wrapper.js", mime: "text/javascript",
+            sha256: "8bb2952d2ba7d67e1414f8df819410cb0434a666be53f671fff75f68843d76f6",
+        }, {
+            relative: "jsm/libs/draco/gltf/draco_decoder.wasm", mime: "application/wasm",
+            sha256: "a680d927bed9cb864ddbd63521868891af2bfbe755092761b4837487618df8ac",
+        }],
+        addons: ["controls/OrbitControls.js", "loaders/DRACOLoader.js",
+            "loaders/GLTFLoader.js", "loaders/UltraHDRLoader.js",
+            "utils/BufferGeometryUtils.js", "utils/SkeletonUtils.js"],
+        ready: "Boolean(mixer && scene.environment && scene.children.length)",
+        prepare: "",
+        // Sample the animated cover and orbit at timestamps independent of page startup.
+        render: `
+            const tick = frame - 1;
+            const angle = tick * Math.PI / 2400;
+            mixer.setTime(tick / 60);
+            camera.position.set(0.7 * Math.sin(angle), 0.4, 0.7 * Math.cos(angle));
+            camera.lookAt(controls.target);
+            renderer.render(scene, camera);
+        `,
+    },
     "gltf-anisotropy": {
         name: "webgl_loader_gltf_anisotropy",
         sha256: "aeabd8b5985d438afc60f72f83f6495e47b744ce32f8160ac7724ce38b6361b8",

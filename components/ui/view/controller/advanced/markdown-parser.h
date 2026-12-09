@@ -7,7 +7,9 @@
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_MARKDOWN_PARSER_H
 
 #include "markdown-style.h"
-#include "view/controller/advanced/rich-text-run.h"
+#include "rich-text-run.h"
+
+#include "common/thread/stop-token-value.h"
 
 #include <filesystem>
 #include <optional>
@@ -27,12 +29,14 @@ namespace XOS::UI::Detail {
  * @param markdown Borrowed UTF-8 Markdown.
  * @param style Theme snapshot for projected runs.
  * @param images Optional application resolver for local or preloaded raster assets.
+ * @param stop Worker cancellation, when parsing on behalf of a live preview.
  * @return Owned runs, or no value when parsing or resource validation fails.
  */
 [[nodiscard]] std::optional<std::vector<RichTextRun>> ParseMarkdown(
     std::string_view             markdown,
     const MarkdownStyle&         style,
-    const MarkdownImageResolver& images);
+    const MarkdownImageResolver& images,
+    Common::StopToken            stop = {});
 
 }
 

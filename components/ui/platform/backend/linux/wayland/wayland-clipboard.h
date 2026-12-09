@@ -7,6 +7,7 @@
 #define NXR_UI_PLATFORM_BACKEND_LINUX_WAYLAND_WAYLAND_CLIPBOARD_H
 
 #include "platform/clipboard.h"
+#include "platform/file-drop-event.h"
 
 #include <wayland-client.h>
 
@@ -17,6 +18,10 @@
 #include <span>
 #include <string_view>
 #include <vector>
+
+namespace XOS::UI {
+class Window;
+}
 
 namespace XOS::UI::Detail {
 
@@ -87,6 +92,26 @@ public:
 private:
 
     /**
+     * @brief Offered text and local file MIME types for a native data source.
+     */
+    struct Offer {
+        /**
+         * @brief Preferred clipboard text MIME type, when available.
+         */
+        const char* text_ = nullptr;
+
+        /**
+         * @brief True when the source offers a file URI list.
+         */
+        bool files_ = false;
+
+        /**
+         * @brief Current action negotiated by data-device protocol v3.
+         */
+        std::uint32_t action_ = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+    };
+
+    /**
      * @brief One nonblocking read or write in progress.
      */
     struct Transfer {
@@ -94,6 +119,21 @@ private:
          * @brief Read completion, empty for outgoing clipboard bytes.
          */
         ClipboardTextCallback callback_;
+
+        /**
+         * @brief Retained Wayland offer for an active file drop transfer.
+         */
+        wl_data_offer* drop_ = nullptr;
+
+        /**
+         * @brief Weak owning window to revalidate once the asynchronous drop completes.
+         */
+        std::weak_ptr<Window> drop_window_;
+
+        /**
+         * @brief Logical position captured when the native user released the drag.
+         */
+        SkPoint drop_point_ = SkPoint::Make(0, 0);
 
         /**
          * @brief Bytes received from an incoming selection owner.
@@ -141,6 +181,26 @@ private:
     void Finish(int descriptor, bool success);
 
     /**
+     * @brief Request offered bytes over the same bounded nonblocking read path as the clipboard.
+     * @param offer Active native source.
+     * @param format MIME type selected by the receiver.
+     * @param transfer Completion and ownership information.
+     * @return True if the receive request was queued.
+     */
+    bool BeginRead(wl_data_offer* offer, const char* format, Transfer transfer);
+
+    /**
+     * @brief Update which component may receive the current file drag.
+     * @param position Logical point from the compositor.
+     */
+    void MoveDrag(SkPoint position);
+
+    /**
+     * @brief Start reading file paths after the compositor delivers the drop.
+     */
+    void DropFiles();
+
+    /**
      * @brief Borrowed keyboard and pointer seat.
      */
     wl_seat* seat_ = nullptr;
@@ -171,6 +231,26 @@ private:
     wl_data_offer* drag_ = nullptr;
 
     /**
+     * @brief Window underneath the current compositor drag.
+     */
+    std::weak_ptr<Window> drag_window_;
+
+    /**
+     * @brief Latest drag location in the receiving window.
+     */
+    SkPoint drag_point_ = SkPoint::Make(0, 0);
+
+    /**
+     * @brief Enter serial used for subsequent MIME acceptance requests.
+     */
+    std::uint32_t drag_serial_ = 0;
+
+    /**
+     * @brief Last acceptance sent to the source for the active offer.
+     */
+    std::optional<bool> drag_accepted_;
+
+    /**
      * @brief Locally owned clipboard source announced to the compositor.
      */
     wl_data_source* source_ = nullptr;
@@ -188,7 +268,7 @@ private:
     /**
      * @brief Data offers and the preferred accepted MIME type for each proxy.
      */
-    std::map<wl_data_offer*, const char*> offers_;
+    std::map<wl_data_offer*, Offer> offers_;
 
     /**
      * @brief Active read and write descriptors with their bounded transfer state.

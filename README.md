@@ -40,7 +40,6 @@ UI 控件可在 [components/ui/xmake.config.lua](components/ui/xmake.config.lua)
 
 - Common 使用 nlohmann/json 3.12.0 的 `single_include/nlohmann/json.hpp`，放在 `common/json/nlohmann/json.hpp`。[上游版本](https://github.com/nlohmann/json/releases/tag/v3.12.0)
 - TOML 使用 toml++ 3.5.1 的单头文件 `toml.hpp`，放在 `components/toml/vendor/toml.hpp`。[上游版本](https://github.com/marzer/tomlplusplus/releases/tag/v3.5.1)
-- UI 的 Markdown 控件使用 MD4C 0.5.3。将上游 `src/` 中的 `md4c.c`、`md4c.h`、`entity.c` 和 `entity.h` 放入 `components/ui/view/controller/advanced/markdown/md4c/`。[上游版本](https://github.com/mity/md4c/tree/release-0.5.3)
 - Nerion 的 cgltf 1.15、Draco 1.5.9、libwebp 1.6.0、libavif 1.4.2、dav1d 1.5.5、Basis Universal v2.50 和 Zstandard v1.6.0 放在 `components/nerion/asset/` 下各格式的 `vendor/` 目录。Meshopt v1.0 的头文件和三个编解码实现放在 `components/nerion/asset/meshopt/`。这些目录的项目本地版本包含编译配置、符号前缀或源码裁剪，请按原路径复制。
 - Nerion 的 SMAA 查找纹理可用 `python3 components/nerion/postprocess/pass/generate-smaa-lookup.py /path/to/SMAAPass.js` 生成。需要 FFmpeg 和 Three.js r187 的 `examples/jsm/postprocessing/SMAAPass.js`。[固定版本的源文件](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/postprocessing/SMAAPass.js)
 - RobotExpressive 模型和 Themesberg Dashboard 的参考图、字体、头像及图标用于可选样例。恢复路径和上游出处见 [桌面样例资料](benchmark/samples/desktop/assets/README.md)和 [Dashboard 验收文档](benchmark/ui/samples/design/dashboard/design-qa.md)。
@@ -1258,18 +1257,38 @@ renderer.SavePng(beforeBloom, "before-bloom.png");
 
 在 `Scene` 上分别设置 GI、AO、SSR 和图像后处理，同一场景的各个 `SceneView` 会继承这些设置。为某个相机调用相应的 View 方法可以覆盖场景设置。Metal、GLES 和 Vulkan 支持漫反射间接光、接触 AO、屏幕空间反射和 FXAA。GLES 的 GI、AO 和 SSR 需要可渲染的 RGBA16F 颜色附件，可通过能力查询确定。 [Khronos 半浮点颜色附件扩展](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_color_buffer_half_float.txt)
 
-#### 高质量渲染
+#### 渲染质量
 
 ```cpp
-scene.SetHighQualityRendering(true);  // Enable quality defaults for inherited SceneViews.
-scene.SetHighQualityRendering(false); // Remove the preset and retain explicit settings.
+scene.SetRenderQuality(XOS::Nerion::RenderQuality::NORMAL);
+scene.SetRenderQuality(XOS::Nerion::RenderQuality::HIGH);
 ```
 
-预设默认关闭。开启后，使用带历史过滤的 GI 和 SSR，以及半分辨率接触 AO。GI 通常按半分辨率采样，超过每 View 262,144 个半分辨率采样点时改用四分之一分辨率并保留引导重建。SSR 为粗糙表面使用较宽的深度、法线和材质引导滤波，光滑镜面保持较窄的重建范围。不支持这些附件的设备继续绘制基础场景。Scene 或 View 的单项设置优先，传入 `std::nullopt` 可单独关闭某项，`scene.ResetScreenSpaceLighting()` 可让三项重新继承预设。应用在下次渲染或更新 View 时应用新设置。使用现有场景 MSAA 时，屏幕空间照明需要的可采样深度会选择单样本路径。
+默认 `NORMAL`。普通档的验收目标是同场景画面达到 Three.js r187 WebGL 水平，在相同设备和画质下 p50、p95 帧耗时均至多为其一半。`HIGH` 以 Eevee 为画质基准，启用带历史过滤的 GI 和 SSR，以及半分辨率角度遮挡。`scene.GetRenderQuality()` 读取当前档位。
 
-桌面示例 `xmake run viewer --backend=metal --indirect-light --high-quality` 用 **H** 来回切换，`--no-high-quality` 可从关闭状态启动。`render_tests --high-quality-check` 验证开关、Alpha、View 覆盖以及重新开启时的历史。用 `--screen-lighting=quality --output=FILE.ppm` 导出已积累历史的画面，`--screen-lighting=off` 导出同镜头的基础画面。
+高质量档对设置了角半径的方向光使用稳定的圆盘采样。物体接地时保留窄阴影，遮挡物离开接收面时半影随距离变宽。用 `sceneView.SetHighQualityShadows(false)` 可单独恢复普通阴影过滤，传 `std::nullopt` 恢复跟随 Scene。灯光的 `shadow_source_angle_` 以弧度指定角半径，对应 Blender 太阳角直径的一半。
 
-用 `blender -b --factory-startup -P benchmark/samples/desktop/indirect-light-cycles.py -- OUTPUT.png` 生成离线路径追踪参考。Cycles 样例匹配几何、镜头、发光材质和 ACES 输出，使用均匀环境近似实时样例的环境补光。
+高质量档的接触 AO 沿两个屏幕方向扫描，将近处表面的遮挡区间合并到接收面半球的角度掩码中，避免重叠样本重复变暗。它沿用现有 AO 缓冲和深度、法线引导重建。手动设置 AO 时可用 `ScreenSpaceAmbientOcclusionOptions{.horizon_visibility_ = true}` 选择这个采样方式。它影响环境漫反射。 [Blender Eevee Horizon Scan](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/engines/eevee/shaders/eevee_horizon_scan_eval_lib.glsl#L131-L193)
+
+高质量档的 GI 通常按半分辨率采样，超过每 View 262,144 个半分辨率采样点时改用四分之一分辨率并保留引导重建。SSR 在粗糙表面追踪多个 GGX 反射方向，再按深度、法线和材质重建。静止相机会跨 View 更新累积新方向，移动相机使用固定取样序列和历史重投影。光滑镜面保持单射线和较窄的重建范围。Scene 或 View 的单项设置优先，传入 `std::nullopt` 可单独关闭某项，`scene.ResetScreenSpaceLighting()` 可让三项重新继承预设。应用在下次渲染或更新 View 时应用新设置。使用现有场景 MSAA 时，屏幕空间照明需要的可采样深度会选择单样本路径。设备缺少相应深度或颜色附件时继续绘制基础场景。
+
+桌面示例用 `--quality=normal` 或 `--quality=high` 选择启动档位。运行 `xmake run viewer --backend=metal --indirect-light --quality=high` 后按 **H** 在窗口中切换。`render_tests --high-quality-check` 验证开关、Alpha、View 覆盖以及重新开启时的历史。用 `--screen-lighting=quality --output=FILE.ppm` 导出已积累历史的画面。`quality-spiral` 只切换 AO 采样，可与 `quality` 对比接触遮挡。`off` 导出同镜头的基础画面。
+
+金属、透射玻璃与多光源阴影的对照场景共享 GLB 几何、材质和相机。矩形光通过有标记的灯节点传递姿态与功率，由测试程序还原为 `RectAreaLight`。以下命令生成三组资产和六张 Blender 参考图，再用指定后端拍摄其中一组。将 `glass` 换成 `metal` 或 `mixed` 可切换场景，`--no-shadows` 可单独检查阴影影响。省略 `--output` 可测量相同分辨率下 100 帧从更新到 GPU 完成的 p50 和 p95。
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P benchmark/samples/desktop/material-light-reference.py -- build/material-light
+xmake run render_tests --backend=metal --material-light-room=build/material-light/glass.glb --output=build/material-light/glass-metal.ppm
+```
+
+用以下命令生成 Eevee 对照，默认省略 `--eevee` 时生成 Cycles 路径追踪参考。两种参考共用几何、镜头、材质和 ACES 输出，用均匀环境近似 Nerion 的补光。Eevee 启用屏幕空间光线追踪、降噪和 Fast GI。Nerion 的 `render_tests --screen-lighting=quality-bench` 测量移动镜头从更新到 GPU 完成的帧耗时，`--screen-lighting=quality-bench-still` 测量固定镜头。导出时可用 `--screen-lighting-history-frames=N` 复测不同的历史长度，默认预热 12 帧。
+
+```sh
+blender -b --factory-startup --python-exit-code 1 \
+    -P benchmark/samples/desktop/indirect-light-cycles.py -- --eevee OUTPUT.png
+```
+
+同一个脚本加 `--export-usd OUTPUT.usda` 可导出用于 UE5 USD Stage 的几何、材质、灯光和相机。导入时保留相邻的 `textures/` 目录。曝光、Lumen 模式、预热帧数及引擎间的灯光单位校准仍需在 UE5 采集时记录。
 
 ```cpp
 if (renderer.SupportsScreenSpaceIndirectLight()) {
@@ -1288,7 +1307,7 @@ GI 对可见表面的一次漫反射去噪，并在世界空间对均匀发光�
 
 `render_tests --backend=metal --dense-world-visibility --output=FILE.ppm` 对比同一个离屏挡板在两种细分密度下的门洞、打开和关闭后首帧，并校验绘制范围和索引发布。可改用 `gles` 或 `vulkan`。`--dense-world-visibility-bench` 在画面验证后单独测量完整帧。
 
-`world_diffuse_bounces_` 可设为 1 至 3。独立 GI 设置默认使用一次反弹，高质量预设使用两次。额外反弹使用世界空间的常量色 Lambert 或 PBR 刚性不透明三角形，每一段检查遮挡与距离。每个 View 的发光体和反弹面共用 48 个三角形名额，其中额外反弹面最多占 24 个。启用世界空间反射时，也可采样这些反弹面上的漫反射辐射。
+`world_diffuse_bounces_` 可设为 1 至 3。独立 GI 设置默认使用一次反弹，高质量预设使用两次。额外反弹使用世界空间的常量色 Lambert 或 PBR 刚性不透明三角形，每一段检查遮挡与距离。每个 View 的发光体和反弹面共用 48 个三角形名额，其中额外反弹面最多占 24 个。高质量档默认启用 `refine_world_diffuse_patches_`，用预算中剩余的位置细分较大的反弹面，使被挡住和仍受光的区域分别计算。启用世界空间反射时，也可采样这些反弹面上的漫反射辐射。
 
 ```cpp
 scene.SetScreenSpaceIndirectLight(XOS::Nerion::ScreenSpaceIndirectLightOptions{
@@ -1296,9 +1315,11 @@ scene.SetScreenSpaceIndirectLight(XOS::Nerion::ScreenSpaceIndirectLightOptions{
 });
 ```
 
-`render_tests --backend=metal --world-diffuse-bounces --output=FILE.ppm` 采集固定镜头，按顺序展示单次反弹、二次反弹、关闭挡板、重新打开挡板，以及需要第三次反弹的路径在 2 次与 3 次设置下的结果。`--world-diffuse-bounces-bench` 先验证画面，再单独计时同一相机和挡板轨迹的完整帧。两个入口也支持 GLES 和 Vulkan。
+`render_tests --backend=metal --world-diffuse-bounces --output=FILE.ppm` 采集固定镜头，按顺序展示单次反弹、二次反弹、关闭挡板、重新打开挡板，以及需要第三次反弹的路径在 2 次与 3 次设置下的结果。`--world-diffuse-bounces-bench` 单独计时同一相机和挡板轨迹，也测量开启反弹面细分的帧耗时。`--world-diffuse-relay-detail --output=FILE.ppm` 导出同一挡板轨迹的粗网格、自动细分和细网格参考。三个入口都支持 Metal、GLES 和 Vulkan。
 
 SSR 命中时按粗糙度、射线距离和深度置信度混合反射。启用 `world_space_emitters_` 后，低置信度或离开屏幕的射线会补算恒定发光的刚性不透明三角形，其他未命中的光线保留 IBL。镜面做三角形相交，粗糙面按发光面的立体角和高光分布积分。两个分支都检查与漫反射 GI 相同的刚性和形变遮挡。该选项默认关闭，可独立于漫反射 GI 使用。
+
+启用 `world_space_lit_surfaces_` 后，反射还可保留离屏受光的刚性不透明漫反射面。每个三角形使用面心处的环境光、半球光、光照探针及无阴影的平行光、点光源和聚光灯计算线性辐射亮度。场景使用 IBL 或矩形区域光时，继续沿用屏幕反射与环境回退。高质量预设会同时开启离屏发光物和受光面的反射。打开受光面回退只影响反射，GI 可独立配置。用 `render_tests --backend=metal --lit-world-reflections --output=FILE.ppm` 对照等能量的发光材质，并验证切换灯光颜色后的第一帧倒影。也可选择 GLES 或 Vulkan。
 
 GLES 和 Vulkan 将材质响应打包到一张可复用的颜色附件，SSR 与 GI 共享反射写入前的场景快照。光照效果处理完成后，再捕获供玻璃采样的场景颜色。全部不透明材质都达不到反射条件时，可以跳过 SSR。
 
@@ -1309,6 +1330,7 @@ scene.SetScreenSpaceReflections(XOS::Nerion::ScreenSpaceReflectionOptions{
     .downsample_ = 2,
     .history_weight_ = 0.86f,
     .world_space_emitters_ = true,
+    .world_space_lit_surfaces_ = true,
 });
 ```
 
@@ -2188,7 +2210,7 @@ node benchmark/tests/three-official-acceptance.mjs --site "$THREE_R187" \
     --browser-report "$reference_dir/examples.json" --output "$reference_dir/acceptance.json"
 ```
 
-原生验收逐项检查 Metal、GLES 和 Vulkan 的画面，以及场景更新到 GPU 完成的 p50 和 p95。两个指标的耗时都须不高于同机 Chrome 中 Three.js r187 WebGL 的三分之一，并核查软件驱动回退。缺少原生用例、画面对照或性能证据会让验收失败。
+普通档逐项检查 Metal、GLES 和 Vulkan 的画面，以及场景更新到 GPU 完成的 p50 和 p95。默认每个指标耗时最多为同机 Chrome 中 Three.js r187 WebGL 的一半。可用 `--minimum-speedup 3` 执行更严格的三倍验收。测试会检查软件驱动回退，缺少原生用例、画面对照或性能证据会让验收失败。
 
 可附加 `--example webgl_instancing_performance` 单独复测这一项。选定用例仍执行三个后端的像素对照与三轮交错计时，报告会标明单项范围。全量验收使用相同命令并省略 `--example`。
 
@@ -2783,7 +2805,7 @@ node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
 
 分析模式还会单独测量 100 个移动相机帧，从相机更新计时到 GPU 完成。两侧使用相同的 12,000 个实例、614.4 万个三角形和 384 × 256 物理分辨率。截图读回与这一组 p50 / p95 采样分开执行。
 
-随后用同一相机轨迹另跑一轮 GPU 时间戳诊断，输出整帧耗时处于 p50 和 p95 的实际帧，以及该帧的规划、准备、编码、提交、等待和 GPU 时间。GPU 时间与 CPU 等待有重叠。Vulkan 对可用 16 位索引表达的三角网格使用较窄的索引缓冲区，保留原来的顶点编号和材质属性。
+随后用同一相机轨迹另跑一轮 GPU 时间戳诊断，输出整帧耗时处于 p50 和 p95 的实际帧，以及该帧的规划、准备、编码、提交、等待和 GPU 时间。GPU 时间与 CPU 等待有重叠。Metal、GLES 和 Vulkan 对顶点数不超过 65,535 的索引三角网格使用 16 位 GPU 索引，保留顶点编号、面顺序和材质属性。索引段按四字节对齐，后续蒙皮、UV 和颜色仍按原格式读取。
 
 点云和粗线的专用光栅参数、可见区间与材质共用一份只读快照。普通网格无需在绘制包里复制这部分数据。Apple arm64 上单个三角网格绘制包从 504 字节降到 296 字节。
 

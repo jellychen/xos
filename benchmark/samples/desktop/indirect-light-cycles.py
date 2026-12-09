@@ -1,4 +1,4 @@
-"""Render the indirect-light fixture with Blender Cycles for an offline comparison."""
+"""Render the indirect-light fixture with Blender or export its geometry and camera."""
 
 import math
 from pathlib import Path
@@ -163,15 +163,48 @@ def WriteDisplayImage(image, destination):
                             + Chunk(b"IDAT", zlib.compress(scanlines)) + Chunk(b"IEND", b""))
 
 
+def ConfigureEevee(scene):
+    """Enable screen-space indirect lighting and keep the comparison on Eevee's raster path."""
+    scene.render.engine = "BLENDER_EEVEE"
+    eevee = scene.eevee
+    eevee.taa_render_samples = 64
+    eevee.use_raytracing = True
+    eevee.ray_tracing_method = "SCREEN"
+    rays = eevee.ray_tracing_options
+    rays.resolution_scale = "2"
+    rays.use_denoise = True
+    rays.denoise_spatial = rays.denoise_temporal = rays.denoise_bilateral = True
+    eevee.use_fast_gi = True
+    eevee.fast_gi_method = "GLOBAL_ILLUMINATION"
+
+
 def Main():
-    """Render an EXR in temporary storage, then publish only the display PNG."""
+    """Render a Cycles or Eevee reference, or export the reusable USD stage."""
     arguments = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    if len(arguments) != 1:
-        raise SystemExit("Usage: blender -b -P indirect-light-cycles.py -- OUTPUT.png")
+    mode = arguments[0] if len(arguments) == 2 else "--cycles"
+    if mode in ("--cycles", "--eevee", "--export-usd") and len(arguments) == 2:
+        arguments = arguments[1:]
+    if len(arguments) != 1 or arguments[0].startswith("--"):
+        raise SystemExit(
+            "Usage: blender -b -P indirect-light-cycles.py -- [--cycles|--eevee] OUTPUT.png "
+            "or --export-usd OUTPUT.usda")
     destination = Path(arguments[0]).resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
     scene = BuildScene()
-    with tempfile.TemporaryDirectory(prefix="nerion-cycles-") as directory:
+    if mode == "--export-usd":
+        if destination.suffix.lower() != ".usda":
+            raise SystemExit("Use a .usda destination for the reusable comparison stage")
+        # PreviewSurface materials and the scene camera travel with the mesh and sun.
+        # The analytic fill and output transform are authored separately in each renderer.
+        result = bpy.ops.wm.usd_export(
+            filepath=str(destination), export_materials=True, export_lights=True,
+            export_cameras=True, export_animation=False)
+        if "FINISHED" not in result:
+            raise RuntimeError("The comparison stage was not exported")
+        return
+    if mode == "--eevee":
+        ConfigureEevee(scene)
+    with tempfile.TemporaryDirectory(prefix="nerion-blender-") as directory:
         scene.render.image_settings.file_format = "OPEN_EXR"
         scene.render.filepath = str(Path(directory) / "reference.exr")
         bpy.ops.render.render(write_still=True)

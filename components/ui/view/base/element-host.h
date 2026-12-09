@@ -144,6 +144,20 @@ public:
     void OnPointer(PointerEvent event) override;
 
     /**
+     * @brief Check whether an enabled component opted in at the frontmost hit.
+     * @param position Logical window point.
+     * @return True when there is an eligible target or ancestor.
+     */
+    [[nodiscard]] bool CanDropFiles(SkPoint position) const override;
+
+    /**
+     * @brief Route file paths through capture, target and bubble on the selected drop zone.
+     * @param event Owned file paths and their client point.
+     * @return True when delivery was accepted by the target's event route.
+     */
+    bool OnFileDrop(FileDropEvent event) override;
+
+    /**
      * @brief Discard the pointer position when the cursor leaves the native client area.
      */
     void OnPointerLeave() override;
@@ -475,6 +489,13 @@ private:
         SkPoint point,
         std::vector<std::shared_ptr<Element>>* path = nullptr,
         HitTestMode mode = HitTestMode::INPUT) const;
+
+    /**
+     * @brief Select the nearest opted-in ancestor of the frontmost input hit.
+     * @param point Logical client position.
+     * @return Borrowed enabled drop destination, or null.
+     */
+    [[nodiscard]] Element* FindFileDropTarget(SkPoint point) const;
 
     /**
      * @brief Check a logical point against the current client layout dimensions.

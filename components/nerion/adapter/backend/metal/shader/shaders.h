@@ -34,11 +34,13 @@
 #include "postprocess/depth-preview.h"
 #include "postprocess/screen-space-reflections.h"
 #include "../../../reflection-history-shading.h"
+#include "../../../rough-reflection-sampling.h"
 #include "../../../world-reflection-shading.h"
 #include "postprocess/emissive-light-shader.h"
 #include "postprocess/screen-space-indirect-light.h"
 #include "postprocess/indirect-history.h"
 #include "../../../indirect-history-shading.h"
+#include "../../../horizon-occlusion-shading.h"
 #include "postprocess/screen-space-ambient-occlusion.h"
 
 #include <string>
@@ -310,12 +312,15 @@ inline std::string MetalShaderSource() {
         .append(metalReflectionHistoryInputs)
         .append(reflectionHistoryShading)
         .append(worldReflectionShading)
+        .append(roughReflectionSampling)
         .append(metalScreenSpaceReflections)
         .append(metalEmissiveLight)
         .append(metalScreenSpaceIndirectLight)
         .append(metalIndirectHistoryInputs)
         .append(indirectHistoryKernel)
         .append(metalIndirectHistoryMain)
+        .append(metalHorizonOcclusionInputs)
+        .append(horizonOcclusionShading)
         .append(metalScreenSpaceAmbientOcclusion);
     return source;
 }

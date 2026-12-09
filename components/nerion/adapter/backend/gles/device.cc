@@ -52,6 +52,7 @@
 #include "../../depth-function-index.h"
 #include "../../material-blend-state.h"
 #include "../../material-data-cache.h"
+#include "../../mesh-index-storage.h"
 #include "../../morph-deltas.h"
 #include "../../wireframe-indices.h"
 #include "../../shadow-atlas-cache.h"
@@ -438,8 +439,13 @@ private:
      */
     void Destroy(GlesRenderTarget& target) noexcept;
 
-    /** @brief Bind or allocate the raster attachments for a multisampled scene. */
-    void BindMultisample(GlesRenderTarget& target, unsigned samples);
+    /**
+     * @brief Bind or allocate the raster attachments for a multisampled scene.
+     * @param target View image that will receive resolved color.
+     * @param samples Supported samples per pixel, greater than one.
+     * @param allowImplicit Whether the raster can resolve straight into the View image.
+     */
+    void BindMultisample(GlesRenderTarget& target, unsigned samples, bool allowImplicit);
 
     /** @brief Choose a supported sample count for both scene color and depth. */
     [[nodiscard]] unsigned SceneSamples(bool hdr, unsigned requested);
@@ -1216,6 +1222,18 @@ private:
     std::array<unsigned, 2> scene_sample_masks_{};
 
     /**
+     * @brief Optional GLES render-to-texture entry points for color attachment and depth storage.
+     */
+    using AttachMultisampleTexture = void (GL_APIENTRYP)(GLenum, GLenum, GLenum, GLuint, GLint, GLsizei);
+    AttachMultisampleTexture attach_multisample_texture_{};
+    decltype(&::glRenderbufferStorageMultisample) allocate_implicit_depth_{};
+
+    /**
+     * @brief Sample counts that this context rejected for an implicit RGBA8 framebuffer.
+     */
+    unsigned implicit_sample_failures_{};
+
+    /**
      * @brief Resolved transient or retained attachments used by the current plan.
      */
     std::vector<GlesRenderTarget*> attachments_;
@@ -1375,6 +1393,12 @@ void GlesDevice::InitializeDisplay(EGLDisplay display) {
     api_.gl_get_floatv_(GL_ALIASED_POINT_SIZE_RANGE, pointRange.data());
     point_limits_ = {pointRange[0], pointRange[1], 0};
     const auto* extensions = reinterpret_cast<const char*>(api_.gl_get_string_(GL_EXTENSIONS));
+    if (extensions && HasExtensionToken(extensions, "GL_EXT_multisampled_render_to_texture")) {
+        attach_multisample_texture_ = reinterpret_cast<AttachMultisampleTexture>(
+            api_.egl_get_proc_address_("glFramebufferTexture2DMultisampleEXT"));
+        allocate_implicit_depth_ = reinterpret_cast<decltype(allocate_implicit_depth_)>(
+            api_.egl_get_proc_address_("glRenderbufferStorageMultisampleEXT"));
+    }
     ambient_supported_ = extensions &&
         (HasExtensionToken(extensions, "GL_EXT_color_buffer_half_float") ||
          HasExtensionToken(extensions, "GL_EXT_color_buffer_float"));
@@ -1658,6 +1682,9 @@ void GlesDevice::Reset() noexcept {
     attachments_.clear();
     retained_targets_.clear();
     scene_sample_masks_ = {};
+    attach_multisample_texture_ = nullptr;
+    allocate_implicit_depth_ = nullptr;
+    implicit_sample_failures_ = 0;
     targets_.clear();
     buffers_.clear();
     line_endpoints_.clear();
@@ -2023,75 +2050,79 @@ GLuint GlesDevice::GetTexture(const std::shared_ptr<const Texture>& binding) {
  * @return The OpenGL object name associated with the resource.
  */
 GLuint GlesDevice::Buffer(const std::shared_ptr<const Geometry>& source, bool endpointsOnly) {
-    auto&                        buffers = endpointsOnly ? line_endpoints_ : buffers_;
+    auto& buffers = endpointsOnly ? line_endpoints_ : buffers_;
+    if (const auto existing = buffers.find(source); existing != buffers.end()) {
+        return existing->second;
+    }
+
     std::unique_ptr<std::byte[]> compact;
     std::span<const std::byte>   endpointBytes;
     if (endpointsOnly) {
-        if (const auto existing = buffers.find(source); existing != buffers.end()) {
-            return existing->second;
-        }
         const auto lines = source->WideLineSegments();
         const auto size  = lines.size() * sizeof(WideLineEndpoints);
         compact          = std::make_unique_for_overwrite<std::byte[]>(size);
         WriteWideLineEndpoints(lines, {compact.get(), size});
         endpointBytes = {compact.get(), size};
     }
-    // Cache record and whether a GL vertex upload is needed.
-    const auto [entry, inserted] = buffers.try_emplace(source, 0);
-    if (inserted) {
-        api_.gl_gen_buffers_(1, &entry->second);
-        api_.gl_bind_buffer_(GL_ARRAY_BUFFER, entry->second);
-        // Vertex data starts at offset zero. Any uint32 indices follow at a 4-byte boundary.
-        const auto vertices    = endpointsOnly ? endpointBytes : VertexBytes(*source);
-        const auto indices     = source->Indices();
-        const auto skin        = source->SkinVertices();
-        const auto alternate   = source->PointUvs().empty() ? std::as_bytes(source->SecondaryUvs())
-                                                            : std::as_bytes(source->PointUvs());
-        const auto colors      = source->Colors();
-        const auto uvOffset    = vertices.size_bytes() + indices.size_bytes() + skin.size_bytes();
-        const auto colorOffset = uvOffset + alternate.size_bytes();
-        const bool appendStreams =
-            !indices.empty() || !skin.empty() || !alternate.empty() || !colors.empty();
-        static_assert(sizeof(Vertex) % sizeof(std::uint32_t) == 0);
-        static_assert(sizeof(Color) == 4 * sizeof(float));
-        if (!appendStreams) {
-            api_.gl_buffer_data_(
-                GL_ARRAY_BUFFER, vertices.size_bytes(), vertices.data(), GL_STATIC_DRAW);
-        } else {
-            api_.gl_buffer_data_(
-                GL_ARRAY_BUFFER, colorOffset + colors.size_bytes(), nullptr, GL_STATIC_DRAW);
+    // Allocate any conversion storage before publishing the cache entry.
+    auto                         indices = std::as_bytes(source->Indices());
+    std::unique_ptr<std::byte[]> packedIndices;
+    if (!indices.empty() && UsesShortMeshIndices(*source)) {
+        const auto bytes = MeshIndexBytes(*source);
+        packedIndices    = std::make_unique_for_overwrite<std::byte[]>(bytes);
+        WriteMeshIndices(*source, packedIndices.get());
+        indices = {packedIndices.get(), bytes};
+    }
+
+    // Every auxiliary stream uses the same offsets at upload and attribute binding.
+    const auto vertices    = endpointsOnly ? endpointBytes : VertexBytes(*source);
+    const auto skin        = source->SkinVertices();
+    const auto alternate   = source->PointUvs().empty() ? std::as_bytes(source->SecondaryUvs())
+                                                        : std::as_bytes(source->PointUvs());
+    const auto colors      = source->Colors();
+    const auto skinOffset  = vertices.size_bytes() + indices.size_bytes();
+    const auto uvOffset    = skinOffset + skin.size_bytes();
+    const auto colorOffset = uvOffset + alternate.size_bytes();
+    const bool appendStreams =
+        !indices.empty() || !skin.empty() || !alternate.empty() || !colors.empty();
+    static_assert(sizeof(Vertex) % sizeof(std::uint32_t) == 0);
+    static_assert(sizeof(Color) == 4 * sizeof(float));
+    const auto entry = buffers.try_emplace(source, 0).first;
+    api_.gl_gen_buffers_(1, &entry->second);
+    api_.gl_bind_buffer_(GL_ARRAY_BUFFER, entry->second);
+    if (!appendStreams) {
+        api_.gl_buffer_data_(
+            GL_ARRAY_BUFFER, vertices.size_bytes(), vertices.data(), GL_STATIC_DRAW);
+    } else {
+        api_.gl_buffer_data_(
+            GL_ARRAY_BUFFER, colorOffset + colors.size_bytes(), nullptr, GL_STATIC_DRAW);
+    }
+    // Stop after a failed allocation so subsequent writes cannot leave stale driver errors.
+    auto error = api_.gl_get_error_();
+    if (error == GL_NO_ERROR && appendStreams) {
+        api_.gl_buffer_sub_data_(GL_ARRAY_BUFFER, 0, vertices.size_bytes(), vertices.data());
+        if (!indices.empty()) {
+            api_.gl_buffer_sub_data_(
+                GL_ARRAY_BUFFER, vertices.size_bytes(), indices.size_bytes(), indices.data());
         }
-        // Stop after a failed allocation so subsequent writes cannot leave stale driver errors.
-        auto error = api_.gl_get_error_();
-        if (error == GL_NO_ERROR && appendStreams) {
-            api_.gl_buffer_sub_data_(GL_ARRAY_BUFFER, 0, vertices.size_bytes(), vertices.data());
-            if (!indices.empty()) {
-                api_.gl_buffer_sub_data_(
-                    GL_ARRAY_BUFFER, vertices.size_bytes(), indices.size_bytes(), indices.data());
-            }
-            if (!skin.empty()) {
-                api_.gl_buffer_sub_data_(
-                    GL_ARRAY_BUFFER,
-                    vertices.size_bytes() + indices.size_bytes(),
-                    skin.size_bytes(),
-                    skin.data());
-            }
-            if (!alternate.empty()) {
-                api_.gl_buffer_sub_data_(
-                    GL_ARRAY_BUFFER, uvOffset, alternate.size_bytes(), alternate.data());
-            }
-            if (!colors.empty()) {
-                api_.gl_buffer_sub_data_(
-                    GL_ARRAY_BUFFER, colorOffset, colors.size_bytes(), colors.data());
-            }
-            error = api_.gl_get_error_();
+        if (!skin.empty()) {
+            api_.gl_buffer_sub_data_(GL_ARRAY_BUFFER, skinOffset, skin.size_bytes(), skin.data());
         }
-        if (error != GL_NO_ERROR) {
-            api_.gl_delete_buffers_(1, &entry->second);
-            buffers.erase(entry);
-            throw std::runtime_error(
-                "Allocating GLES geometry buffer failed (GL error " + std::to_string(error) + ")");
+        if (!alternate.empty()) {
+            api_.gl_buffer_sub_data_(
+                GL_ARRAY_BUFFER, uvOffset, alternate.size_bytes(), alternate.data());
         }
+        if (!colors.empty()) {
+            api_.gl_buffer_sub_data_(
+                GL_ARRAY_BUFFER, colorOffset, colors.size_bytes(), colors.data());
+        }
+        error = api_.gl_get_error_();
+    }
+    if (error != GL_NO_ERROR) {
+        api_.gl_delete_buffers_(1, &entry->second);
+        buffers.erase(entry);
+        throw std::runtime_error(
+            "Allocating GLES geometry buffer failed (GL error " + std::to_string(error) + ")");
     }
     return entry->second;
 }
@@ -2162,19 +2193,22 @@ unsigned GlesDevice::SceneSamples(bool hdr, unsigned requested) {
  * @brief Bind matching multisample storage, creating the color/depth pair on first use.
  * @param target View image that will receive the resolved color.
  * @param samples Supported samples per pixel, greater than one.
+ * @param allowImplicit Whether this raster can discard its samples at the end of the pass.
  */
-void GlesDevice::BindMultisample(GlesRenderTarget& target, unsigned samples) {
-    if (target.samples_ == samples) {
+void GlesDevice::BindMultisample(GlesRenderTarget& target, unsigned samples, bool allowImplicit) {
+    const bool implicit = allowImplicit && !target.hdr_ && attach_multisample_texture_ &&
+        allocate_implicit_depth_ && !(implicit_sample_failures_ & samples);
+    if (target.samples_ == samples && implicit == (target.multisample_color_ == 0)) {
         api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, target.multisample_framebuffer_);
         return;
     }
     DestroyMultisample(target);
     api_.gl_gen_framebuffers_(1, &target.multisample_framebuffer_);
     api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, target.multisample_framebuffer_);
-    const auto attach = [&](GLuint& renderbuffer, GLenum attachment, GLenum format) {
+    const auto attach = [&](GLuint& renderbuffer, GLenum attachment, GLenum format, auto storage) {
         api_.gl_gen_renderbuffers_(1, &renderbuffer);
         api_.gl_bind_renderbuffer_(GL_RENDERBUFFER, renderbuffer);
-        api_.gl_renderbuffer_storage_multisample_(
+        storage(
             GL_RENDERBUFFER,
             static_cast<GLsizei>(samples),
             format,
@@ -2182,8 +2216,27 @@ void GlesDevice::BindMultisample(GlesRenderTarget& target, unsigned samples) {
             target.size_.height_);
         api_.gl_framebuffer_renderbuffer_(GL_FRAMEBUFFER, attachment, GL_RENDERBUFFER, renderbuffer);
     };
-    attach(target.multisample_color_, GL_COLOR_ATTACHMENT0, target.hdr_ ? GL_RGBA16F : GL_RGBA8);
-    attach(target.multisample_depth_, GL_DEPTH_ATTACHMENT, GL_DEPTH_COMPONENT24);
+    if (implicit) {
+        // The sampleable color belongs to the ordinary FBO as well. Switching to it or
+        // sampling the texture observes the resolve after the raster has finished.
+        attach_multisample_texture_(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                                    target.color_, 0, static_cast<GLsizei>(samples));
+        attach(target.multisample_depth_, GL_DEPTH_ATTACHMENT, GL_DEPTH_COMPONENT24,
+               allocate_implicit_depth_);
+        if (api_.gl_get_error_() == GL_NO_ERROR &&
+            api_.gl_check_framebuffer_status_(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+            target.samples_ = samples;
+            return;
+        }
+        // Some drivers expose the extension but reject a specific sample count or depth format.
+        implicit_sample_failures_ |= samples;
+        BindMultisample(target, samples, false);
+        return;
+    }
+    attach(target.multisample_color_, GL_COLOR_ATTACHMENT0, target.hdr_ ? GL_RGBA16F : GL_RGBA8,
+           api_.gl_renderbuffer_storage_multisample_);
+    attach(target.multisample_depth_, GL_DEPTH_ATTACHMENT, GL_DEPTH_COMPONENT24,
+           api_.gl_renderbuffer_storage_multisample_);
     if (api_.gl_check_framebuffer_status_(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         DestroyMultisample(target);
         throw std::runtime_error("Incomplete GLES multisample scene framebuffer");
@@ -2399,7 +2452,7 @@ void GlesDevice::BindVertexStreams(GLuint name, const Geometry& geometry) {
         api_.gl_disable_vertex_attrib_array_(4);
         api_.gl_disable_vertex_attrib_array_(5);
     } else {
-        const auto offset = geometry.Vertices().size_bytes() + geometry.Indices().size_bytes();
+        const auto offset = geometry.Vertices().size_bytes() + MeshIndexBytes(geometry);
         api_.gl_enable_vertex_attrib_array_(4);
         api_.gl_enable_vertex_attrib_array_(5);
         api_.gl_vertex_attrib_pointer_(
@@ -2419,7 +2472,7 @@ void GlesDevice::BindVertexStreams(GLuint name, const Geometry& geometry) {
     }
 
     // Alternate UVs follow the original geometry ranges in the same buffer.
-    const auto uvOffset = geometry.Vertices().size_bytes() + geometry.Indices().size_bytes() +
+    const auto uvOffset = geometry.Vertices().size_bytes() + MeshIndexBytes(geometry) +
                           geometry.SkinVertices().size_bytes();
     for (unsigned channel = 0; channel < 3; ++channel) {
         const unsigned attribute = 6 + channel;
@@ -2552,17 +2605,21 @@ void GlesDevice::DrawGeometry(
             api_.gl_draw_arrays_instanced_(topology, first, count, instances);
         }
     } else {
-        const auto base = (wireframe || shadowElements) ? 0u : geometry.Vertices().size_bytes();
-        const auto offset =
-            reinterpret_cast<const void*>(base + range.first_ * sizeof(std::uint32_t));
+        // Alternate wire and shadow streams retain their independent 32-bit layouts.
+        const bool   alternate = wireframe || shadowElements;
+        const bool   narrow    = !alternate && UsesShortMeshIndices(geometry);
+        const GLenum type      = narrow ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
+        const auto   base      = alternate ? 0u : geometry.Vertices().size_bytes();
+        const auto   stride    = narrow ? sizeof(std::uint16_t) : sizeof(std::uint32_t);
+        const auto   offset    = reinterpret_cast<const void*>(base + range.first_ * stride);
         if (elementBuffer != name) {
             api_.gl_bind_buffer_(GL_ELEMENT_ARRAY_BUFFER, name);
             elementBuffer = name;
         }
         if (instances == 1) {
-            api_.gl_draw_elements_(topology, count, GL_UNSIGNED_INT, offset);
+            api_.gl_draw_elements_(topology, count, type, offset);
         } else {
-            api_.gl_draw_elements_instanced_(topology, count, GL_UNSIGNED_INT, offset, instances);
+            api_.gl_draw_elements_instanced_(topology, count, type, offset, instances);
         }
     }
 }
@@ -3797,7 +3854,12 @@ void GlesDevice::DrawScene(
     BindTarget(pass.target_, frame, offscreen, samples == 1);
     auto& target = *attachments_[pass.target_];
     if (samples > 1) {
-        BindMultisample(target, samples);
+        // Implicit storage can discard color samples when switching consumers. Keep explicit
+        // storage for transmission and partial rasters, which can depend on those samples.
+        const bool allowImplicit = stage == SceneStage::VIEW && !pass.transmission_start_ &&
+            !pass.transmission_source_ && pass.clip_.x_ == 0 && pass.clip_.y_ == 0 &&
+            pass.clip_.Size() == size;
+        BindMultisample(target, samples, allowImplicit);
     }
     if (stage == SceneStage::VIEW_WITH_BACKDROP) {
         api_.gl_active_texture_(GL_TEXTURE10);
@@ -4415,7 +4477,12 @@ void GlesDevice::DrawScene(
     if (blendEquations != std::array<GLenum, 2>{GL_FUNC_ADD, GL_FUNC_ADD}) {
         api_.gl_blend_equation_(GL_FUNC_ADD);
     }
-    if (samples > 1) {
+    if (samples > 1 && target.multisample_color_ == 0) {
+        // Discard only depth. The extension resolves the color into the existing View texture.
+        constexpr GLenum discard = GL_DEPTH_ATTACHMENT;
+        api_.gl_invalidate_framebuffer_(GL_FRAMEBUFFER, 1, &discard);
+        api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, target.framebuffer_);
+    } else if (samples > 1) {
         // Resolve this stage into its sampleable destination. The source samples are no longer
         // needed, as the next scene pass starts with its own color and depth clear.
         const auto resolved = stage == SceneStage::BACKDROP ? backdrop_.framebuffer_

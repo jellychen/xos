@@ -11,6 +11,7 @@
 #include "../../../../glsl-screen-reflections.h"
 #include "../../../../glsl-screen-response.h"
 #include "../../../../reflection-history-shading.h"
+#include "../../../../rough-reflection-sampling.h"
 #include "../../../../world-reflection-shading.h"
 
 #include <string>
@@ -64,6 +65,7 @@ vec4 NxrReadReflectionEmitter(uint index) {
         .append(glslReflectionHistoryInputs)
         .append(reflectionHistoryShading)
         .append(worldReflectionShading)
+        .append(roughReflectionSampling)
         .append(glslScreenReflections);
 }
 

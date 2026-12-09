@@ -118,7 +118,10 @@ void GlesAmbientOcclusion::Resolve(
     const std::array trace{
         effects.near_plane_, effects.far_plane_, settings.radius_, settings.bias_};
     const std::array resolve{
-        settings.strength_, pixelScale, float(stride), lighting.eye_direction_.w};
+        settings.strength_,
+        settings.horizon_visibility_ ? -pixelScale : pixelScale,
+        float(stride),
+        lighting.eye_direction_.w};
 
     api_.gl_disable_(GL_SCISSOR_TEST);
     api_.gl_disable_(GL_DEPTH_TEST);

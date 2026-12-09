@@ -5,6 +5,9 @@
 
 #include "wayland-clipboard.h"
 
+#include "wayland-window.h"
+#include "platform/backend/linux/file-uri-list.h"
+
 #include "platform/unicode.h"
 
 #include <algorithm>
@@ -111,7 +114,7 @@ WaylandClipboard::~WaylandClipboard() {
 }
 
 /**
- * @brief Bind core clipboard protocol v2, which supports data-device release.
+ * @brief Bind data-device protocol v3 for clipboard transfer and copy-only file drops.
  * @param registry Borrowed Wayland protocol registry.
  * @param id Manager global name.
  * @param version Compositor's available version.
@@ -119,7 +122,7 @@ WaylandClipboard::~WaylandClipboard() {
 void WaylandClipboard::Bind(wl_registry* registry, std::uint32_t id, std::uint32_t version) {
     if (!manager_) {
         manager_    = static_cast<wl_data_device_manager*>(wl_registry_bind(
-            registry, id, &wl_data_device_manager_interface, std::min(2u, version)));
+            registry, id, &wl_data_device_manager_interface, std::min(3u, version)));
         manager_id_ = id;
         BindSeat();
     }
@@ -226,10 +229,23 @@ bool WaylandClipboard::RequestText(ClipboardTextCallback callback) {
         return true;
     }
     auto offer = offers_.find(selection_);
-    if (offer == offers_.end() || !offer->second) {
+    if (offer == offers_.end() || !offer->second.text_) {
         callback(std::nullopt);
         return true;
     }
+    Transfer transfer;
+    transfer.callback_ = std::move(callback);
+    return BeginRead(offer->first, offer->second.text_, std::move(transfer));
+}
+
+/**
+ * @brief Queue a bounded nonblocking incoming clipboard or file transfer.
+ * @param offer Native source proxy.
+ * @param format Requested MIME type.
+ * @param transfer Completion state to own after queuing.
+ * @return True on a successfully created pipe and receive request.
+ */
+bool WaylandClipboard::BeginRead(wl_data_offer* offer, const char* format, Transfer transfer) {
     if (transfers_.size() >= kMaxTransfers) {
         return false;
     }
@@ -242,11 +258,9 @@ bool WaylandClipboard::RequestText(ClipboardTextCallback callback) {
         close(descriptors[1]);
         return false;
     }
-    Transfer transfer;
-    transfer.callback_ = std::move(callback);
     transfer.deadline_ = std::chrono::steady_clock::now() + kTransferTimeout;
     transfers_.emplace(descriptors[0], std::move(transfer));
-    wl_data_offer_receive(offer->first, offer->second, descriptors[1]);
+    wl_data_offer_receive(offer, format, descriptors[1]);
     close(descriptors[1]);
     return true;
 }
@@ -328,12 +342,16 @@ void WaylandClipboard::BindSeat() {
         wl_data_device_listener listener{};
         listener.data_offer = [](void* data, wl_data_device*, wl_data_offer* offer) {
             auto& self = *static_cast<WaylandClipboard*>(data);
-            self.offers_.emplace(offer, nullptr);
+            self.offers_.try_emplace(offer);
             static const wl_data_offer_listener kOfferListener = [] {
                 wl_data_offer_listener value{};
                 value.offer = [](void* data, wl_data_offer* offer, const char* mime) {
                     auto& self    = *static_cast<WaylandClipboard*>(data);
-                    auto& current = self.offers_.at(offer);
+                    auto& formats = self.offers_.at(offer);
+                    if (std::string_view(mime) == "text/uri-list") {
+                        formats.files_ = true;
+                    }
+                    auto& current = formats.text_;
                     for (const auto* format : kFormats) {
                         if (format == current) {
                             break;
@@ -344,33 +362,42 @@ void WaylandClipboard::BindSeat() {
                         }
                     }
                 };
+                value.source_actions = [](void*, wl_data_offer*, std::uint32_t) {};
+                value.action = [](void* data, wl_data_offer* offer, std::uint32_t action) {
+                    static_cast<WaylandClipboard*>(data)->offers_.at(offer).action_ = action;
+                };
                 return value;
             }();
             wl_data_offer_add_listener(offer, &kOfferListener, data);
         };
-        listener.enter = [](void* data,
-                            wl_data_device*,
-                            std::uint32_t serial,
-                            wl_surface*,
-                            wl_fixed_t,
-                            wl_fixed_t,
-                            wl_data_offer* offer) {
+        listener.enter = [](void* data, wl_data_device*, std::uint32_t serial,
+                            wl_surface* surface, wl_fixed_t x, wl_fixed_t y, wl_data_offer* offer) {
             auto& self = *static_cast<WaylandClipboard*>(data);
             self.DestroyOffer(std::exchange(self.drag_, offer));
-            if (offer) {
-                // This data device handles clipboard transfers. Explicitly decline drag offers.
-                wl_data_offer_accept(offer, serial, nullptr);
+            self.drag_window_.reset();
+            self.drag_accepted_.reset();
+            self.drag_serial_ = serial;
+            if (surface) {
+                if (auto* window = static_cast<WaylandWindow*>(wl_surface_get_user_data(surface))) {
+                    self.drag_window_ = window->weak_from_this();
+                }
             }
+            if (offer && wl_data_offer_get_version(offer) >= WL_DATA_OFFER_SET_ACTIONS_SINCE_VERSION) {
+                wl_data_offer_set_actions(offer, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY,
+                                          WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+            }
+            self.MoveDrag(SkPoint::Make(wl_fixed_to_double(x), wl_fixed_to_double(y)));
         };
         listener.leave = [](void* data, wl_data_device*) {
             auto& self = *static_cast<WaylandClipboard*>(data);
             self.DestroyOffer(std::exchange(self.drag_, nullptr));
+            self.drag_window_.reset();
         };
-        listener.motion = [](void*, wl_data_device*, std::uint32_t, wl_fixed_t, wl_fixed_t) {};
-        listener.drop   = [](void* data, wl_data_device*) {
-            auto& self = *static_cast<WaylandClipboard*>(data);
-            self.DestroyOffer(std::exchange(self.drag_, nullptr));
+        listener.motion = [](void* data, wl_data_device*, std::uint32_t, wl_fixed_t x, wl_fixed_t y) {
+            static_cast<WaylandClipboard*>(data)->MoveDrag(
+                SkPoint::Make(wl_fixed_to_double(x), wl_fixed_to_double(y)));
         };
+        listener.drop = [](void* data, wl_data_device*) { static_cast<WaylandClipboard*>(data)->DropFiles(); };
         listener.selection = [](void* data, wl_data_device*, wl_data_offer* offer) {
             auto& self = *static_cast<WaylandClipboard*>(data);
             if (offer != self.selection_) {
@@ -380,6 +407,48 @@ void WaylandClipboard::BindSeat() {
         return listener;
     }();
     wl_data_device_add_listener(device_, &kDeviceListener, this);
+}
+
+/**
+ * @brief Report changes in MIME acceptance while the compositor moves the drag cursor.
+ * @param position Window client coordinates, already in logical surface units.
+ */
+void WaylandClipboard::MoveDrag(SkPoint position) {
+    drag_point_ = position;
+    if (!drag_) {
+        return;
+    }
+    const auto window = drag_window_.lock();
+    const auto found = offers_.find(drag_);
+    const bool accepts = found != offers_.end() && found->second.files_ && window &&
+                         window->CanDropFiles(position);
+    if (drag_accepted_ != accepts) {
+        wl_data_offer_accept(drag_, drag_serial_, accepts ? "text/uri-list" : nullptr);
+        drag_accepted_ = accepts;
+    }
+}
+
+/**
+ * @brief Retain an accepted drag offer until the file list pipe completes.
+ */
+void WaylandClipboard::DropFiles() {
+    auto* offer = std::exchange(drag_, nullptr);
+    const auto found = offers_.find(offer);
+    const auto window = drag_window_.lock();
+    if (found == offers_.end() || !window || drag_accepted_ != true ||
+        !window->CanDropFiles(drag_point_) ||
+        (wl_data_offer_get_version(offer) >= WL_DATA_OFFER_FINISH_SINCE_VERSION &&
+         found->second.action_ != WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY)) {
+        DestroyOffer(offer);
+        return;
+    }
+    Transfer transfer;
+    transfer.drop_ = offer;
+    transfer.drop_window_ = window;
+    transfer.drop_point_ = drag_point_;
+    if (!BeginRead(offer, "text/uri-list", std::move(transfer))) {
+        DestroyOffer(offer);
+    }
 }
 
 /**
@@ -398,6 +467,8 @@ void WaylandClipboard::Reset(bool notify) {
     }
     offers_.clear();
     drag_      = nullptr;
+    drag_window_.reset();
+    drag_accepted_.reset();
     selection_ = nullptr;
     if (source_) {
         wl_data_source_destroy(std::exchange(source_, nullptr));
@@ -441,6 +512,23 @@ void WaylandClipboard::Finish(int descriptor, bool success) {
     auto node = transfers_.extract(descriptor);
     close(descriptor);
     auto& transfer = node.mapped();
+    if (auto* offer = transfer.drop_) {
+        const auto window = transfer.drop_window_.lock();
+        bool accepted = false;
+        if (success && window && window->CanDropFiles(transfer.drop_point_)) {
+            try {
+                accepted = window->DispatchFileDrop(
+                    {transfer.drop_point_, ParseFileUriList(transfer.incoming_)});
+            } catch (...) {
+                accepted = false;
+            }
+        }
+        if (offers_.contains(offer) && accepted &&
+            wl_data_offer_get_version(offer) >= WL_DATA_OFFER_FINISH_SINCE_VERSION) {
+            wl_data_offer_finish(offer);
+        }
+        DestroyOffer(offer);
+    }
     if (transfer.callback_) {
         std::optional<std::u16string> value;
         if (success) {

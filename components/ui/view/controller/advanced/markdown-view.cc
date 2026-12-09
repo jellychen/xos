@@ -5,7 +5,7 @@
 
 #include "markdown-view.h"
 
-#include "markdown/markdown-parser.h"
+#include "markdown-parser.h"
 #include "rich-text-layout-request.h"
 #include "attr/attributes.h"
 #include "common/functional/scope-exit.h"

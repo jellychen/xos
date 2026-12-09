@@ -9,6 +9,22 @@
 namespace XOS::Nerion::Detail {
 
 /**
+ * @brief Bind the shared horizon gather to GLSL types and top-down depth sampling.
+ */
+inline constexpr auto glslHorizonOcclusionInputs = R"glsl(
+#define float2 vec2
+#define float3 vec3
+#define float4 vec4
+#define float4x4 mat4
+#define int2 ivec2
+#define NXR_AO_DEPTH_INPUT
+#define NXR_AO_READ_DEPTH(pixel) AoRead(depthImage, pixel).r
+#define NXR_AO_OUTSIDE(q, extent) (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, extent)))
+#define NXR_AO_SAME(q, pixel) all(equal(q, pixel))
+#define NXR_AO_ANGLE(y, x) atan(y, x)
+)glsl";
+
+/**
  * @brief Evaluate the opaque AO gather, filter and resolve with backend-provided texel access.
  */
 inline constexpr auto glslAmbientOcclusion = R"glsl(
@@ -28,12 +44,6 @@ vec3 UnitNormal(ivec2 pixel) {
 }
 
 #if defined(NXR_AO_GATHER)
-vec3 World(ivec2 pixel, float depth, ivec2 extent) {
-    vec2 uv = (vec2(pixel) + 0.5) / vec2(extent);
-    vec4 world = clipToWorld * vec4(uv * vec2(2, -2) + vec2(-1, 1), depth, 1);
-    return world.xyz / world.w;
-}
-
 void main() {
     ivec2 extent = textureSize(depthImage, 0);
     int stride = int(resolve.z);
@@ -45,10 +55,17 @@ void main() {
         outputColor = vec4(0.0);
         return;
     }
-    vec3 center = World(pixel, depth, extent);
+    vec3 center = NxrAoWorld(pixel, depth, extent, clipToWorld);
     vec3 normal = UnitNormal(pixel);
     float z = resolve.w > 0.0 ? 1.0 : EyeDepth(depth);
-    float radiusPixels = min(resolve.y * trace.z / z, float(max(extent.x, extent.y)));
+    float radiusPixels = min(abs(resolve.y) * trace.z / z, float(max(extent.x, extent.y)));
+    // The sign selects the gather without growing the push constant block.
+    if (resolve.y < 0.0) {
+        float amount = NxrHorizonObscurance(
+            pixel, cell, extent, center, normal, clipToWorld, trace.z, radiusPixels, trace.w);
+        outputColor = vec4(amount, 0.0, 0.0, 1.0);
+        return;
+    }
     float inverseRadiusSquared = 1.0 / (trace.z * trace.z);
     // Match the Metal interleaved golden-angle spiral and normalize after the gather.
     const vec2 rotations[] = vec2[](vec2(1, 0), vec2(0, 1), vec2(0, -1), vec2(-1, 0));
@@ -70,7 +87,7 @@ void main() {
         }
         float other = AoRead(depthImage, q).r;
         if (other < 1.0) {
-            vec3 direction = World(q, other, extent) - center;
+            vec3 direction = NxrAoWorld(q, other, extent, clipToWorld) - center;
             float distanceSquared = dot(direction, direction);
             float height = max(0.0, dot(direction, normal) - trace.w);
             float attenuation = max(0.0, 1.0 - distanceSquared * inverseRadiusSquared);

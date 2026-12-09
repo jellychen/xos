@@ -1,6 +1,6 @@
 /**
  * @file official-transmission.h
- * @brief Native counterpart of the Three.js r187 glass sphere under Ultra HDR lighting.
+ * @brief Native counterparts of the Three.js r187 glass scenes under Ultra HDR lighting.
  */
 
 #ifndef NXR_BENCHMARK_OFFICIAL_TRANSMISSION_H
@@ -30,6 +30,34 @@ namespace XOS::Nerion::test {
 void BenchmarkOfficialTransmission(
     const IsolatedOptions&       options,
     const std::filesystem::path& panorama);
+
+/**
+ * @brief Capture the animated stock glTF dish at three fixed camera and clip times.
+ * @param renderer Device used to render and read back the selected frames.
+ * @param examples Directory containing the stock Three.js model and panorama.
+ * @return Top-down comparison sheet at the official reference resolution.
+ */
+[[nodiscard]] Image CaptureOfficialGltfTransmission(
+    Isolated&                    renderer,
+    const std::filesystem::path& examples);
+
+/**
+ * @brief Measure the same glTF animation and orbit through GPU completion.
+ * @param options Native rendering backend and driver configuration.
+ * @param examples Directory containing the stock Three.js model and panorama.
+ */
+void BenchmarkOfficialGltfTransmission(
+    const IsolatedOptions&       options,
+    const std::filesystem::path& examples);
+
+/**
+ * @brief Report how the animated dish divides Vulkan time between its two rasters.
+ * @param options Native Vulkan backend and driver configuration.
+ * @param examples Directory containing the stock Three.js model and panorama.
+ */
+void ProfileOfficialGltfTransmission(
+    const IsolatedOptions&       options,
+    const std::filesystem::path& examples);
 
 /**
  * @brief Report GPU intervals around both transmission captures of the glass sphere.

@@ -236,7 +236,9 @@ void AppendPlanarReflections(
         }
         const auto* shadowPlan = shadows.get();
         if (shadows) {
+            // The reflection uses the same shadow filter selected by the parent View.
             shadows->uniforms_.raster_.x = static_cast<float>(extent.height_);
+            shadows->uniforms_.raster_.w = draw.shadows_ ? draw.shadows_->uniforms_.raster_.w : 0.0f;
             frame.shadow_plans_.push_back(std::move(shadows));
         }
         AppendSceneRaster(frame, DrawPass{

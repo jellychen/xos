@@ -26,6 +26,60 @@
 #include <stdexcept>
 
 namespace XOS::Nerion::test {
+namespace {
+
+/**
+ * @brief Rotation used to face the hidden lamp and relay toward one another.
+ */
+constexpr float kRelayRightAngle = std::numbers::pi_v<float> * 0.5f;
+
+/**
+ * @brief Create a neutral receiver and an entirely off-camera bounced light path.
+ * @param scene Empty Scene that retains the fixture's geometry and materials.
+ * @return Light source, reflecting wall and moving shutter in that order.
+ */
+std::array<std::shared_ptr<Mesh>, 3> BuildDiffuseRelayScene(Scene& scene) {
+    scene.background_ = Color{0, 0, 0, 1};
+    scene.Add(std::make_shared<Mesh>(Geometry::Plane(1.8f, 1.25f), MeshLambertMaterial{}));
+
+    // The source's only emitting side faces away from the receiver and toward the green wall.
+    MeshStandardMaterial luminous;
+    luminous.color_              = {0, 0, 0, 1};
+    luminous.emissive_           = {1, 1, 1, 1};
+    luminous.emissive_intensity_ = 36;
+    const auto source            = scene.CreateChild<Mesh>(Geometry::Plane(0.62f, 1.3f), luminous);
+    source->position_.Set(1.29f, 0, 1.86f);
+    source->rotation_.y_ = kRelayRightAngle;
+
+    // The initial frame sees only the neutral wall. Both light and colored relay stay offscreen.
+    MeshLambertMaterial tint;
+    tint.color_      = {0.06f, 0.8f, 0.12f, 1};
+    const auto relay = scene.CreateChild<Mesh>(Geometry::Plane(0.96f, 1.35f), tint);
+    relay->position_.Set(2.07f, 0, 1.04f);
+    relay->rotation_.y_ = -kRelayRightAngle;
+
+    // An unlit black shutter changes visibility between the two hidden surfaces.
+    const auto shutter = scene.CreateChild<Mesh>(
+        Geometry::Plane(1.1f, 1.7f),
+        MeshBasicMaterial{
+            Color{0, 0, 0, 1}
+    });
+    shutter->position_.Set(1.68f, 3, 1.47f);
+    shutter->rotation_.y_ = kRelayRightAngle;
+    return {source, relay, shutter};
+}
+
+/**
+ * @brief Point a fixed orthographic camera at the neutral receiver alone.
+ * @return Camera excluding the hidden light source, relay and shutter.
+ */
+OrthographicCamera DiffuseRelayCamera() {
+    OrthographicCamera camera{-0.8f, 0.8f, 0.54f, -0.54f, 0.1f, 8};
+    camera.position_.z_ = 5;
+    return camera;
+}
+
+}  // namespace
 
 /**
  * @brief Verify light in the View from purely off-camera emission and diffuse reflection.
@@ -35,38 +89,15 @@ namespace XOS::Nerion::test {
  */
 Image CaptureWorldDiffuseBounces(Isolated& renderer, const IsolatedOptions* timing) {
     constexpr PixelSize kExtent{161, 103};
-    constexpr float kRightAngle = std::numbers::pi_v<float> * 0.5f;
-    Scene scene;
-    scene.background_ = Color{0, 0, 0, 1};
-    scene.Add(std::make_shared<Mesh>(Geometry::Plane(1.8f, 1.25f), MeshLambertMaterial{}));
-
-    // The source's only emitting side faces away from the receiver and toward the green wall.
-    MeshStandardMaterial luminous;
-    luminous.color_ = {0, 0, 0, 1};
-    luminous.emissive_ = {1, 1, 1, 1};
-    luminous.emissive_intensity_ = 36;
-    const auto source = scene.CreateChild<Mesh>(Geometry::Plane(0.62f, 1.3f), luminous);
-    source->position_.Set(1.29f, 0, 1.86f);
-    source->rotation_.y_ = kRightAngle;
-
-    // The initial frame sees only the neutral wall. Both light and colored relay stay offscreen.
-    MeshLambertMaterial tint;
-    tint.color_ = {0.06f, 0.8f, 0.12f, 1};
-    const auto relay = scene.CreateChild<Mesh>(Geometry::Plane(0.96f, 1.35f), tint);
-    relay->position_.Set(2.07f, 0, 1.04f);
-    relay->rotation_.y_ = -kRightAngle;
-
-    // An unlit black shutter changes visibility between the two hidden surfaces.
-    const auto shutter = scene.CreateChild<Mesh>(
-        Geometry::Plane(1.1f, 1.7f), MeshBasicMaterial{Color{0, 0, 0, 1}});
-    shutter->position_.Set(1.68f, 3, 1.47f);
-    shutter->rotation_.y_ = kRightAngle;
-
-    OrthographicCamera camera{-0.8f, 0.8f, 0.54f, -0.54f, 0.1f, 8};
-    camera.position_.z_ = 5;
-    SceneView spatial{scene, camera};
-    SceneView temporal{scene, camera};
-    const auto capture = [&](const SceneView& view) { return renderer.RenderToImage(view, kExtent); };
+    Scene               scene;
+    const auto [source, relay, shutter] = BuildDiffuseRelayScene(scene);
+    const auto relayTint                = relay->GetMaterial().color_;
+    auto       camera                   = DiffuseRelayCamera();
+    SceneView  spatial{scene, camera};
+    SceneView  temporal{scene, camera};
+    const auto capture = [&](const SceneView& view) {
+        return renderer.RenderToImage(view, kExtent);
+    };
     spatial.SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{});
     const auto direct = capture(spatial);
 
@@ -108,7 +139,7 @@ Image CaptureWorldDiffuseBounces(Isolated& renderer, const IsolatedOptions* timi
         redWall.pixels_[center] <= 2 * redWall.pixels_[center + 1]) {
         throw std::runtime_error("The previous relay color survived an authored material update");
     }
-    relay->GetMaterial().color_ = tint.color_;
+    relay->GetMaterial().color_ = relayTint;
     relay->GetMaterial().MarkNeedsUpdate();
 
     // Block the green wall's direct path to the receiver while allowing it to reach a low shelf.
@@ -116,12 +147,12 @@ Image CaptureWorldDiffuseBounces(Isolated& renderer, const IsolatedOptions* timi
     const auto baffle = scene.CreateChild<Mesh>(
         Geometry::Plane(0.68f, 0.86f), MeshBasicMaterial{Color{0, 0, 0, 1}});
     baffle->position_.Set(1.1f, 0, 0.55f);
-    baffle->rotation_.y_ = kRightAngle;
+    baffle->rotation_.y_ = kRelayRightAngle;
     MeshLambertMaterial shelfMaterial;
     shelfMaterial.color_ = {0.65f, 0.9f, 0.65f, 1};
     const auto shelf = scene.CreateChild<Mesh>(Geometry::Plane(1.3f, 1.25f), shelfMaterial);
     shelf->position_.Set(0.15f, -1.15f, 1.2f);
-    shelf->rotation_.x_ = -kRightAngle;
+    shelf->rotation_.x_ = -kRelayRightAngle;
     // Preserve several linear eight-bit levels after the third reflection attenuates the light.
     source->GetMaterial().Standard()->emissive_intensity_ = 112;
     source->GetMaterial().MarkNeedsUpdate();
@@ -153,44 +184,136 @@ Image CaptureWorldDiffuseBounces(Isolated& renderer, const IsolatedOptions* timi
 
     if (timing) {
         constexpr std::size_t kWarmup = 7, kSamples = 100;
-        std::array<SceneView, 3> views{SceneView{scene, camera}, SceneView{scene, camera},
-                                      SceneView{scene, camera}};
-        const auto device = Detail::MakeDevice(*timing);
+        constexpr std::array  kBounceCounts{1u, 2u, 3u, 2u};
+        constexpr std::size_t kRefined = 3;
+        std::array            views{
+            SceneView{scene, camera},
+            SceneView{scene, camera},
+            SceneView{scene, camera},
+            SceneView{scene, camera}
+        };
+        const auto         device = Detail::MakeDevice(*timing);
         Detail::Compositor compositor{device->MaxSampledTextureExtent()};
-        std::array<std::array<double, kSamples>, 3> planTimes{};
-        std::array<std::array<double, kSamples>, 3> completeTimes{};
+        std::array<std::array<double, kSamples>, kBounceCounts.size()> planTimes{};
+        std::array<std::array<double, kSamples>, kBounceCounts.size()> completeTimes{};
         for (std::size_t mode = 0; mode < views.size(); ++mode) {
-            views[mode].SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{
-                .world_diffuse_bounces_ = static_cast<unsigned>(mode + 1)});
+            views[mode].SetScreenSpaceIndirectLight(
+                ScreenSpaceIndirectLightOptions{
+                    .world_diffuse_bounces_        = kBounceCounts[mode],
+                    .refine_world_diffuse_patches_ = mode == kRefined});
         }
         for (std::size_t index = 0; index < kWarmup + kSamples; ++index) {
             // All bounce counts see the same moving camera and off-camera shutter sequence.
             for (std::size_t offset = 0; offset < views.size(); ++offset) {
-                const auto mode = index % 2 ? offset : views.size() - 1 - offset;
-                const auto start = Detail::ReadbackProfile::Clock::now();
-                camera.position_.x_ = static_cast<float>(int(index % 11) - 5) * 0.006f;
+                const auto mode       = index % 2 ? offset : views.size() - 1 - offset;
+                const auto start      = Detail::ReadbackProfile::Clock::now();
+                camera.position_.x_   = static_cast<float>(int(index % 11) - 5) * 0.006f;
                 shutter->position_.y_ = (index / 10) % 2 ? 0.0f : 3.0f;
-                const auto& frame = compositor.Build(views[mode], kExtent, 1, {0, 0, 0, 1});
-                const double plan = Detail::ReadbackProfile::Elapsed(start);
+                const auto&  frame    = compositor.Build(views[mode], kExtent, 1, {0, 0, 0, 1});
+                const double plan     = Detail::ReadbackProfile::Elapsed(start);
                 device->RenderOffscreenAndWait(frame);
                 compositor.Finish(true);
                 if (index >= kWarmup) {
-                    planTimes[mode][index - kWarmup] = plan;
+                    planTimes[mode][index - kWarmup]     = plan;
                     completeTimes[mode][index - kWarmup] = Detail::ReadbackProfile::Elapsed(start);
                 }
             }
         }
         for (std::size_t mode = 0; mode < views.size(); ++mode) {
-            auto& plan = planTimes[mode];
+            auto& plan     = planTimes[mode];
             auto& complete = completeTimes[mode];
             std::ranges::sort(plan);
             std::ranges::sort(complete);
-            std::cout << mode + 1 << " diffuse bounces, plan p50 " << plan[49]
-                      << " ms, plan p95 " << plan[94] << " ms, complete p50 " << complete[49]
-                      << " ms, complete p95 " << complete[94] << " ms (100 frames)\n";
+            std::cout << kBounceCounts[mode] << " diffuse bounces"
+                      << (mode == kRefined ? " with refined relays" : "") << ", plan p50 "
+                      << plan[49] << " ms, plan p95 " << plan[94] << " ms, complete p50 "
+                      << complete[49] << " ms, complete p95 " << complete[94]
+                      << " ms (100 frames)\n";
         }
     }
     return strip;
+}
+
+/**
+ * @brief Compare automatic subdivision with authored tessellation as an offscreen shutter moves.
+ * @param renderer Native renderer used for spatial captures and the temporal check.
+ * @return A three-row comparison of the same shutter sweep.
+ */
+Image CaptureDiffuseRelayDetail(Isolated& renderer) {
+    constexpr PixelSize  kSize{161, 103};
+    constexpr std::array kHeights{1.6f, 1.05f, 0.85f, 0.65f, 0.0f};
+    Scene                scene;
+    const auto [source, relay, shutter] = BuildDiffuseRelayScene(scene);
+    auto       camera                   = DiffuseRelayCamera();
+    const auto coarseWall               = relay->GetGeometry();
+    // Eighteen relay triangles plus the neutral receiver fit inside the existing global budget.
+    const auto                            authoredWall = Geometry::Plane(0.96f, 1.35f, 3, 3);
+    SceneView                             spatial{scene, camera};
+    SceneView                             refined{scene, camera};
+    SceneView                             history{scene, camera};
+    const ScreenSpaceIndirectLightOptions coarseOptions{.world_diffuse_bounces_ = 2};
+    auto                                  detailedOptions = coarseOptions;
+    detailedOptions.refine_world_diffuse_patches_         = true;
+    spatial.SetScreenSpaceIndirectLight(coarseOptions);
+    refined.SetScreenSpaceIndirectLight(detailedOptions);
+    detailedOptions.history_weight_ = 0.95f;
+    history.SetScreenSpaceIndirectLight(detailedOptions);
+
+    std::array<std::array<Image, kHeights.size()>, 3> poses;
+    std::array<double, 2>                             error{};
+    for (std::size_t i = 0; i < kHeights.size(); ++i) {
+        // All three representations get the same camera and off-screen shutter position.
+        camera.position_.x_   = 0.004f * static_cast<float>(i);
+        shutter->position_.y_ = kHeights[i];
+        relay->SetGeometry(coarseWall);
+        poses[0][i] = renderer.RenderToImage(spatial, kSize);
+        poses[1][i] = renderer.RenderToImage(refined, kSize);
+        relay->SetGeometry(authoredWall);
+        poses[2][i] = renderer.RenderToImage(spatial, kSize);
+        for (std::size_t mode = 0; mode < error.size(); ++mode) {
+            for (std::size_t pixel = 0; pixel < poses[mode][i].pixels_.size(); pixel += 4) {
+                // The green relay supplies the strongest signal in the near-black receiver.
+                error[mode] += std::abs(
+                    int(poses[mode][i].pixels_[pixel + 1]) - int(poses[2][i].pixels_[pixel + 1]));
+            }
+        }
+    }
+    const auto samples = double(kSize.width_ * kSize.height_ * kHeights.size());
+    std::cout << "Off-camera partial shutter, mean green error against 3x3 tessellation "
+              << error[0] / samples << " -> " << error[1] / samples << "/255\n";
+    if (error[0] <= 0 || error[1] >= error[0] * 0.90) {
+        throw std::runtime_error(
+            "Subdividing the hidden relay failed to improve its partial shadow");
+    }
+
+    // Use one continuous history with the coarse authored geometry. Each moved shutter must
+    // produce the same image as the independently resolved frame with refinement enabled.
+    relay->SetGeometry(coarseWall);
+    for (std::size_t i = 0; i < kHeights.size(); ++i) {
+        camera.position_.x_   = 0.004f * static_cast<float>(i);
+        shutter->position_.y_ = kHeights[i];
+        const auto temporal   = renderer.RenderToImage(history, kSize);
+        if (temporal.pixels_ != poses[1][i].pixels_) {
+            throw std::runtime_error("The moved shutter retained radiance from a previous pose");
+        }
+        renderer.UpdateView(history, kSize);
+    }
+
+    Image sheet{
+        {kSize.width_ * static_cast<int>(kHeights.size()), kSize.height_ * 3},
+        {}
+    };
+    const auto stride = kSize.width_ * 4;
+    sheet.pixels_.reserve(static_cast<std::size_t>(sheet.size_.width_) * sheet.size_.height_ * 4);
+    for (const auto& row : poses) {
+        for (int line = 0; line < kSize.height_; ++line) {
+            for (const auto& pose : row) {
+                const auto first = pose.pixels_.begin() + line * stride;
+                sheet.pixels_.insert(sheet.pixels_.end(), first, first + stride);
+            }
+        }
+    }
+    return sheet;
 }
 
 namespace {

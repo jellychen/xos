@@ -22,6 +22,7 @@
 #include <array>
 #include <chrono>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -81,6 +82,44 @@ OrthographicCamera CameraForRanges() {
     OrthographicCamera camera{-3, 3, 2, -2, 0.1f, 15};
     camera.position_.Set(0, 0, 4);
     return camera;
+}
+
+/**
+ * @brief Compare an odd, colored triangle across the 16-bit index boundary.
+ * @param renderer Device used to render the regular and index-limit buffers.
+ * @param camera Common orthographic view of the triangle.
+ */
+void VerifyMeshIndexWidths(Isolated& renderer, const OrthographicCamera& camera) {
+    constexpr PixelSize kSize{48, 32};
+    const auto          draw = [&](std::uint32_t last) {
+        // In the wide stream the third corner uses 0xffff, which must remain a vertex index.
+        std::vector<Vertex> vertices(last + 1);
+        vertices[0].position_    = {-1, -1, 0};
+        vertices[1].position_    = {1, -1, 0};
+        vertices[last].position_ = {0, 1, 0};
+        // Nonconstant colors after three indices detect a missing alignment word.
+        std::vector<Color> colors(last + 1);
+        colors[0]           = {1, 0, 0, 1};
+        colors[1]           = {0, 1, 0, 1};
+        colors[last]        = {0, 0, 1, 1};
+        const auto geometry = std::make_shared<Geometry>(
+            std::move(vertices),
+            std::vector<std::uint32_t>{0, 1, last},
+            std::vector<SkinVertex>{},
+            std::vector<MorphTarget>{},
+            std::vector<Geometry::SecondaryUv>{},
+            std::move(colors));
+        Scene scene;
+        scene.Add(std::make_shared<Mesh>(geometry, MeshBasicMaterial{}));
+        return renderer.RenderToImage(SceneView{scene, camera}, kSize);
+    };
+    const auto     narrow  = draw(2);
+    const auto     wide    = draw(std::numeric_limits<std::uint16_t>::max());
+    constexpr auto kCenter = 4 * (kSize.width_ * (kSize.height_ / 2) + kSize.width_ / 2);
+    Require(
+        narrow.pixels_[kCenter] > 0 && narrow.pixels_[kCenter + 2] > 0 &&
+            narrow.pixels_ == wide.pixels_,
+        "Mesh index width changed a vertex color or treated index 65535 as restart");
 }
 
 /**
@@ -460,6 +499,7 @@ Image VerifyDrawRanges(Isolated& renderer) {
     for (const auto* image : {&center, &right, &empty, &full}) {
         sheet.pixels_.insert(sheet.pixels_.end(), image->pixels_.begin(), image->pixels_.end());
     }
+    VerifyMeshIndexWidths(renderer, camera);
     VerifyPointRanges(renderer, camera);
     VerifyNativePointCoverage(renderer, camera);
     VerifyPointCulling(renderer, camera);

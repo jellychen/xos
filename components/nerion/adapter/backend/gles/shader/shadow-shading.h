@@ -107,6 +107,11 @@ float NxrShadowMapVisibility(NXR_SHADOW_PARAMETERS int first, int face, float3 p
     float penumbra = shadowData.penumbra[face / 4][face % 4];
     if (penumbra > 0.0) {
         // Measure blocker separation in the orthographic map. Contacts retain a one-texel edge.
+        // A stable disk in light space keeps camera motion from rotating the blocker search.
+        bool stableDisk = shadowData.raster.w > 0.0;
+        if (stableDisk) {
+            rotation = float2(1.0, 0.0);
+        }
         float blockers = 0.0;
         float separation = 0.0;
         for (int i = 0; i < 5; ++i) {
@@ -128,6 +133,22 @@ float NxrShadowMapVisibility(NXR_SHADOW_PARAMETERS int first, int face, float3 p
                 NxrShadowTap(NXR_SHADOW_ARGUMENTS face, clip, float2(-d,  d), false) +
                 NxrShadowTap(NXR_SHADOW_ARGUMENTS face, clip, float2( d,  d), false)) * 0.25;
             return mix(1.0, visibility, strength);
+        }
+        if (stableDisk) {
+            // Split the projected sun into three equal-area rings. Four symmetric taps per
+            // ring keep the filter centered, even when the sun covers several shadow texels.
+            float coverage = 0.0;
+            for (int ring = 0; ring < 3; ++ring) {
+                float2 offset = (ring == 0 ? float2(0.4082483, 0.0) :
+                    (ring == 1 ? float2(0.6123724, 0.3535534) :
+                                 float2(0.4564355, 0.7905694))) * radius;
+                for (int quadrant = 0; quadrant < 4; ++quadrant) {
+                    float2 tap = float2(offset.x, NXR_SHADOW_OFFSET_Y(offset.y));
+                    coverage += NxrShadowTap(NXR_SHADOW_ARGUMENTS face, clip, tap, false);
+                    offset = float2(-offset.y, offset.x);
+                }
+            }
+            return mix(1.0, coverage / 12.0, strength);
         }
     }
     float3 tangent = float3(0.0);

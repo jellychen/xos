@@ -62,7 +62,8 @@ struct ScreenReflectionUniforms {
     glm::vec4 previous_eye_weight_{};
 
     /**
-     * @brief World-space eye in XYZ and rough-reflection prefilter enable flag in W.
+     * @brief World-space eye in XYZ and rough-reflection sample phase plus one in W.
+     * @details A zero W bypasses rough-reflection prefiltering.
      */
     glm::vec4 eye_{};
 
@@ -97,8 +98,9 @@ struct ScreenReflectionUniforms {
             weights_.w = float(reflection.downsample_);
             previous_projection_ = history->previous_projection_;
             previous_eye_weight_ = history->previous_eye_weight_;
-            eye_ = lighting.camera_;
-            eye_.w = reflection.prefilter_rough_reflections_ ? 1.0f : 0.0f;
+            eye_                 = lighting.camera_;
+            eye_.w =
+                reflection.prefilter_rough_reflections_ ? float(1 + history->sample_phase_) : 0.0f;
         }
         if (effects.reflection_emitters_) {
             emitter_bounds_ = effects.reflection_emitters_->Bounds();

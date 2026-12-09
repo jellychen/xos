@@ -25,7 +25,7 @@ struct ScreenSpaceIndirectLightUniforms {
     glm::vec4 trace_;
 
     /**
-     * @brief Strength, projected pixel scale, gather downsampling, and denoise axis.
+     * @brief Strength, pixel scale (negative for horizon AO), downsampling and denoise axis.
      */
     glm::vec4 resolve_;
 

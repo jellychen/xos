@@ -88,6 +88,70 @@ float3 NxrVolumeRay(float3 view, float3 normal, float ior, float thickness, floa
     return NxrUnit(refract(-view, normal, 1.0 / ior)) * thickness * modelScale;
 }
 
+#ifdef __METAL_VERSION__
+#define NXR_GLASS_VIEW_PARAMETER constant Lighting& lighting,
+#define NXR_GLASS_VIEW_ARGUMENT lighting,
+#define NXR_GLASS_OUT thread float&
+#else
+// GLSL can read the uniform block directly. Passing the aggregate by value can copy all lights.
+#define NXR_GLASS_VIEW_PARAMETER
+#define NXR_GLASS_VIEW_ARGUMENT
+#define NXR_GLASS_OUT out float
+#endif
+
+// Fit dN = curvature * dP on a locally spherical convex shell. Reject planes, ridges,
+// perturbed normals and authored thicknesses inconsistent with the fitted diameter.
+float NxrGlassCurvature(float3 p, float3 n, float diameter) {
+    float3 px = NXR_DX(p), py = NXR_DY(p);
+    float3 nx = NXR_DX(n), ny = NXR_DY(n);
+    float norm = dot(px, px) + dot(py, py);
+    float k = (dot(px, nx) + dot(py, ny)) / max(norm, 1e-12);
+    float3 ex = nx - k * px, ey = ny - k * py;
+    return abs(k * diameter - 2.0) < 0.35 &&
+        dot(ex, ex) + dot(ey, ey) < 0.04 * k * k * norm ? k : 0.0;
+}
+
+// Intersect the internal ray with the opposite interface, then trace its outgoing direction
+// to the nearest bounded backdrop. The in-glass segment alone contributes to absorption.
+float3 NxrGlassProjection(NXR_GLASS_VIEW_PARAMETER float3 origin, float3 n, float ior,
+    float curvature, float3 ray, NXR_GLASS_OUT opticalLength) {
+    opticalLength = length(ray);
+    if (curvature <= 0.0 || opticalLength <= 0.0) {
+        return ray;
+    }
+    float3 inside = ray / opticalLength;
+    float chord = -2.0 * dot(n, inside) / curvature;
+    if (chord <= 0.0) {
+        return ray;
+    }
+    float3 exitRay = chord * inside;
+    float3 exitNormal = NxrUnit(n + curvature * exitRay);
+    float3 outgoing = refract(inside, -exitNormal, ior);
+    float3 exitPoint = origin + exitRay;
+    float nearest = 1e20;
+    for (int axis = 0; axis < 3; ++axis) {
+        float4 lo = lighting.refractionMin[axis];
+        float3 hi = lighting.refractionMax[axis].xyz;
+        if (lo.w <= 0.0 || abs(outgoing[axis]) < 1e-5) {
+            continue;
+        }
+        float t = ((lo[axis] + hi[axis]) * 0.5 - exitPoint[axis]) / outgoing[axis];
+        if (t <= 0.0 || t >= nearest) {
+            continue;
+        }
+        float3 hit = exitPoint + t * outgoing;
+        int u = (axis + 1) % 3, v = (axis + 2) % 3;
+        if (hit[u] >= lo[u] && hit[u] <= hi[u] && hit[v] >= lo[v] && hit[v] <= hi[v]) {
+            nearest = t;
+        }
+    }
+    if (nearest < 1e20) {
+        opticalLength = chord;
+        return exitRay + outgoing * nearest;
+    }
+    return ray;
+}
+
 /**
  * @brief Project the exit of the transmission ray into the captured backdrop.
  * @param origin Entry point in world space.
@@ -148,7 +212,7 @@ struct NxrTransmittedLight {
  * @return Incoming backdrop and attenuation after volume absorption.
  */
 NxrTransmittedLight NxrTransmitBackdrop(
-    NXR_BACKDROP_PARAMETERS float3 origin, float3 view, float3 normal, float4x4 worldToClip,
+    NXR_BACKDROP_PARAMETERS float3 origin, float3 view, float3 normal, NXR_GLASS_VIEW_PARAMETER float4x4 worldToClip,
     float4 backdropUv, float3 modelScale, float thickness, float ior, float roughness,
     float spread, float inverseDistance, float3 volumeColor, float3 attenuation) {
     NxrTransmittedLight result;
@@ -169,6 +233,15 @@ NxrTransmittedLight NxrTransmitBackdrop(
             return result;
         }
     }
+    float curvature = 0.0;
+    if (!uniformBackdrop && lighting.refractionMax[0].w > 0.0) {
+        float diameter = thickness * (modelScale.x + modelScale.y + modelScale.z) / 3.0;
+        // Unequal axis scales invalidate the spherical exit chord in world space.
+        float shortest = min(modelScale.x, min(modelScale.y, modelScale.z));
+        float longest = max(modelScale.x, max(modelScale.y, modelScale.z));
+        float fitted = NxrGlassCurvature(origin, normal, diameter);
+        curvature = shortest >= 0.95 * longest ? fitted : 0.0;
+    }
     float lodScale = log2(size.x) * roughness;
     if (spread > 0.0) {
         // A uniform backdrop still needs a separate distance for each absorbed wavelength.
@@ -177,10 +250,12 @@ NxrTransmittedLight NxrTransmitBackdrop(
         for (int channel = 0; channel < 3; ++channel) {
             float index = indices[channel];
             float3 ray = NxrVolumeRay(view, normal, index, thickness, modelScale);
+            float opticalLength;
+            ray = NxrGlassProjection(NXR_GLASS_VIEW_ARGUMENT origin, normal, index, curvature, ray, opticalLength);
             float mip = lodScale * clamp(2.0 * index - 2.0, 0.0, 1.0);
             float4 color = uniformBackdrop ? uniformColor : NxrVolumeBackdrop(
                 NXR_BACKDROP_ARGUMENTS origin, ray, worldToClip, backdropUv, size, mip);
-            float distance = length(ray) * inverseDistance;
+            float distance = opticalLength * inverseDistance;
             if (distance > 0.0) {
                 result.attenuation[channel] *= pow(clamp(volumeColor[channel], 1e-6, 1.0), distance);
             }
@@ -190,10 +265,12 @@ NxrTransmittedLight NxrTransmitBackdrop(
         result.incident.a *= 1.0 / 3.0;
     } else {
         float3 ray = NxrVolumeRay(view, normal, ior, thickness, modelScale);
+        float opticalLength;
+        ray = NxrGlassProjection(NXR_GLASS_VIEW_ARGUMENT origin, normal, ior, curvature, ray, opticalLength);
         float mip = lodScale * clamp(2.0 * ior - 2.0, 0.0, 1.0);
         result.incident = uniformBackdrop ? uniformColor : NxrVolumeBackdrop(
             NXR_BACKDROP_ARGUMENTS origin, ray, worldToClip, backdropUv, size, mip);
-        result.attenuation *= NxrVolumeAbsorption(volumeColor, length(ray) * inverseDistance);
+        result.attenuation *= NxrVolumeAbsorption(volumeColor, opticalLength * inverseDistance);
     }
     return result;
 }

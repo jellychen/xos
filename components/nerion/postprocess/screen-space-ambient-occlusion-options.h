@@ -31,6 +31,11 @@ struct ScreenSpaceAmbientOcclusionOptions {
      * @brief Gather at half (2) or quarter (4) of each image dimension.
      */
     unsigned downsample_{2};
+
+    /**
+     * @brief Use finite-thickness angular visibility. The HIGH preset enables this gather.
+     */
+    bool horizon_visibility_{};
 };
 
 }  // namespace XOS::Nerion

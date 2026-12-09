@@ -10,6 +10,8 @@
 
 #include "include/core/SkRect.h"
 
+#include "common/thread/stop-token-value.h"
+
 #include <memory>
 #include <optional>
 #include <span>
@@ -57,13 +59,15 @@ public:
      * @param runEnds Exclusive UTF-16 end of each run.
      * @param style Default Skia paragraph and text style.
      * @param independent True to create independent font and Unicode state on a worker.
+     * @param stop Optional cancellation for an unpublished layout. Cancellation clears it.
      */
     void Build(
         std::u16string_view                     text,
         std::span<const RichTextRun>            runs,
         std::span<const std::size_t>            runEnds,
         const skia::textlayout::ParagraphStyle& style,
-        bool                                    independent = false);
+        bool                                    independent = false,
+        Common::StopToken                         stop = {});
 
     /**
      * @brief Retain whole blocks contained in the unchanged prefix and suffix of an edit.
@@ -94,9 +98,10 @@ public:
     /**
      * @brief Wrap the retained shape at a new width.
      * @param width Logical paragraph width.
+     * @param stop Optional cancellation for an unpublished layout.
      * @return Maximum occupied width and cumulative height in logical pixels.
      */
-    [[nodiscard]] SkSize Layout(float width);
+    [[nodiscard]] SkSize Layout(float width, Common::StopToken stop = {});
 
     /**
      * @brief Paint text, image and selection geometry intersecting the canvas clip.

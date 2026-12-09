@@ -96,6 +96,7 @@ def native_cases(backend, tests, gallery, chat, verify_performance):
             ("AppKit input method", "--native-appkit-ime-sessions"),
             ("AppKit transparent windows and first frame", "--native-appkit-layered"),
             ("AppKit native window backgrounds", "--native-appkit-visual-effects"),
+            ("AppKit opt-in file drops", "--native-appkit-file-drop"),
             ("AppKit Metal recovery", "--native-appkit-metal-recovery"),
             ("AppKit accessibility", "--native-appkit-accessibility"),
         ),

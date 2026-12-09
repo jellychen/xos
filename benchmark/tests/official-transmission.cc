@@ -1,11 +1,13 @@
 /**
  * @file official-transmission.cc
- * @brief Match the geometry, opacity stripes, environment and optics of the stock glass sphere.
+ * @brief Match the stock glass sphere and animated glTF dish under their original panorama.
  */
 
 #include "official-transmission.h"
 #include "official-frame-sequence.h"
 
+#include "../../components/nerion/animation/mixer.h"
+#include "../../components/nerion/asset/model/loader.h"
 #include "../../components/nerion/scene/camera/perspective.h"
 #include "../../components/nerion/scene/ibl/environment.h"
 #include "../../components/nerion/scene/mesh.h"
@@ -13,8 +15,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <iostream>
 #include <memory>
+#include <numbers>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -125,6 +129,102 @@ void SetOptics(MeshStandardParameters& glass, unsigned frame) {
  */
 constexpr OutputTransform kOutput{.tone_mapping_ = ToneMapping::ACES_FILMIC, .srgb_ = true};
 
+/**
+ * @brief Locate a primitive that exercises transmission through a bounded volume.
+ * @param node Imported hierarchy or mesh to inspect.
+ * @return True when a descendant has the dish's nonzero transmission and thickness.
+ */
+[[nodiscard]] bool HasDishMaterial(const Object3D& node) {
+    if (const auto* mesh = dynamic_cast<const Mesh*>(&node)) {
+        const auto* material = mesh->GetMaterial().Standard();
+        if (material && material->transmission_ > 0 && material->thickness_ > 0) {
+            return true;
+        }
+    }
+
+    // A glTF node can hold several primitive meshes below its transform node.
+    return std::ranges::any_of(
+        node.Children(), [](const auto& child) { return HasDishMaterial(*child); });
+}
+
+/**
+ * @brief Own the animated glTF dish, shared HDR environment and stock perspective camera.
+ */
+class DishScene final {
+public:
+
+    /**
+     * @brief Load the untouched Draco model and reproduce its lighting and camera settings.
+     * @param examples Directory containing the stock model and Royal Esplanade panorama.
+     * @throws std::runtime_error If the material or animation required by the example is missing.
+     */
+    explicit DishScene(const std::filesystem::path& examples) {
+        const auto asset =
+            ModelLoader{}.Load(examples / "models/gltf/IridescentDishWithOlives.glb");
+        if (!asset.scene_ || !HasDishMaterial(*asset.scene_) || asset.animations_.empty() ||
+            asset.animations_.front()->tracks_.empty()) {
+            throw std::runtime_error("The official glTF dish is missing its material or animation");
+        }
+
+        scene_.Add(asset.scene_);
+        mixer_.ClipAction(asset.animations_.front()).Play();
+        scene_.SetMsaaSamples(4);
+        scene_.webgl_msaa_  = true;
+        scene_.environment_ = Environment::LoadHdr(
+            examples / "textures/equirectangular/royal_esplanade_2k.hdr.jpg",
+            Environment::Resolution::AUTO,
+            Environment::HdrDecoding::THREE_JS_R187);
+        scene_.background_environment_ = scene_.environment_;
+        scene_.background_blurriness_  = 0.35f;
+    }
+
+    /**
+     * @brief Sample the model clip and the automatic orbit at a prescribed tick.
+     * @param frame One-based 60 Hz reference tick, with frame one at the authored eye.
+     */
+    void SetPose(unsigned frame) {
+        // Use the page's rotation speed of 0.75 turns per minute across independent runs.
+        const auto tick    = static_cast<double>(frame - 1);
+        const auto azimuth = tick * std::numbers::pi / 2400.0;
+        mixer_.SetTime(tick / 60.0);
+        camera_.position_.Set(
+            static_cast<float>(0.7 * std::sin(azimuth)),
+            0.4f,
+            static_cast<float>(0.7 * std::cos(azimuth)));
+        camera_.LookAt(0, 0.1f, 0);
+    }
+
+    /**
+     * @brief Borrow the camera and scene for the two frame-sequence entry points.
+     * @return View valid for the lifetime of this fixture.
+     */
+    [[nodiscard]] SceneView View() const {
+        return {scene_, camera_};
+    }
+
+private:
+
+    /**
+     * @brief Imported dish, its animated children and the shared panorama.
+     */
+    Scene scene_;
+
+    /**
+     * @brief Stock field of view and near/far planes.
+     */
+    PerspectiveCamera camera_{45, 0.25f, 20};
+
+    /**
+     * @brief Owns the action that targets the original animated nodes.
+     */
+    AnimationMixer mixer_;
+};
+
+/**
+ * @brief Stock glTF page settings, applying ACES and sRGB before the canvas resolve.
+ */
+constexpr auto kDishOutput = OutputTransform::WebGl(ToneMapping::ACES_FILMIC, 1.0f);
+
 }  // namespace
 
 /**
@@ -161,6 +261,54 @@ void BenchmarkOfficialTransmission(
     const SceneView   view{scene, camera};
     BenchmarkOfficialFrames(
         options, view, [&](unsigned frame) { SetOptics(glass, frame); }, kOutput);
+}
+
+/**
+ * @brief Capture three poses of the original animated transmission model.
+ * @param renderer Native device used for render and readback.
+ * @param examples Directory containing the stock Three.js model and panorama.
+ * @return Top-down comparison sheet in browser capture order.
+ */
+Image CaptureOfficialGltfTransmission(Isolated& renderer, const std::filesystem::path& examples) {
+    DishScene fixture{examples};
+    return CaptureOfficialFrames(
+        renderer,
+        fixture.View(),
+        [&](unsigned frame) { fixture.SetPose(frame); },
+        kOfficialCaptureFrames,
+        kDishOutput,
+        true);
+}
+
+/**
+ * @brief Time the same animation and camera inputs without screenshot readback.
+ * @param options Native rendering backend and driver configuration.
+ * @param examples Directory containing the stock Three.js model and panorama.
+ */
+void BenchmarkOfficialGltfTransmission(
+    const IsolatedOptions&       options,
+    const std::filesystem::path& examples) {
+    DishScene fixture{examples};
+    BenchmarkOfficialFrames(
+        options,
+        fixture.View(),
+        [&](unsigned frame) { fixture.SetPose(frame); },
+        kDishOutput,
+        {},
+        true);
+}
+
+/**
+ * @brief Timestamp the separate opaque backdrop and display raster of the animated dish.
+ * @param options Native Vulkan backend and driver configuration.
+ * @param examples Directory containing the stock Three.js model and panorama.
+ */
+void ProfileOfficialGltfTransmission(
+    const IsolatedOptions&       options,
+    const std::filesystem::path& examples) {
+    DishScene fixture{examples};
+    ProfileOfficialGlassFrames(
+        options, fixture.View(), [&](unsigned frame) { fixture.SetPose(frame); }, kDishOutput);
 }
 
 /**

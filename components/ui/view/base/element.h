@@ -230,6 +230,14 @@ public:
     bool SetBorder(float width, SkColor color);
 
     /**
+     * @brief Set an inside border with constant device thickness across DPI and view zoom.
+     * @param pixels Nonnegative physical pixels. Use one for a hairline.
+     * @param color sRGB border color.
+     * @return True when the thickness is valid.
+     */
+    bool SetPhysicalBorder(float pixels, SkColor color);
+
+    /**
      * @brief Round the background and border at every corner.
      * @param radius Nonnegative logical radius, scaled down for smaller bounds.
      * @return True when the radius is valid.
@@ -552,6 +560,18 @@ public:
      * @return True if no receiver prevented the default action.
      */
     bool EmitEvent(std::string_view type, ViewEvent::Value value = {});
+
+    /**
+     * @brief Opt this element into native file drops. Disabled by default.
+     * @param accepts True to make it eligible for file-drop events.
+     */
+    void SetAcceptsFileDrop(bool accepts) noexcept { accepts_file_drop_ = accepts; }
+
+    /**
+     * @brief Read the explicit file-drop setting.
+     * @return True when this element can be selected as a file destination.
+     */
+    [[nodiscard]] bool AcceptsFileDrop() const noexcept { return accepts_file_drop_; }
 
     /**
      * @brief Request native keyboard focus through the hosted root.
@@ -1000,6 +1020,11 @@ protected:
 private:
 
     friend class ElementGroup;
+
+    /**
+     * @brief Opt-in flag for receiving file paths from the native window.
+     */
+    bool accepts_file_drop_ = false;
     friend class ElementHost;
     friend class WebView;
     friend class Popup;
@@ -1411,6 +1436,15 @@ private:
      * @return Owned paint data.
      */
     Detail::ViewDecoration& EnsureDecoration();
+
+    /**
+     * @brief Update the stroke and its layout-independent unit.
+     * @param width Border width in the selected unit.
+     * @param color sRGB stroke color.
+     * @param physical True when width is measured in device pixels.
+     * @return True if the width is finite and nonnegative.
+     */
+    bool SetBorderWidth(float width, SkColor color, bool physical);
 
     /**
      * @brief Paint the base fill before the view's content and children.

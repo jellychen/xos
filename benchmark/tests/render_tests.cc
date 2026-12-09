@@ -50,6 +50,8 @@
 #include "animation-blend-fixture.h"
 #include "world-line-benchmark.h"
 #include "glass-benchmark.h"
+#include "material-light-room.h"
+#include "official-frame-sequence.h"
 #include "official-cube.h"
 #include "official-instancing-dynamic.h"
 #include "official-instancing-morph.h"
@@ -95,6 +97,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -5891,12 +5894,19 @@ void TestHighQualityRendering(XOS::Nerion::Isolated& renderer) {
     renderer.SetOutputTransform({ToneMapping::ACES_FILMIC, 1, true});
     const SceneView view{scene, camera};
     const auto      ordinary = renderer.RenderToImage(view, size);
-    scene.SetHighQualityRendering();
+    Expect(
+        scene.GetRenderQuality() == RenderQuality::NORMAL, "A new Scene must use normal quality");
+    scene.SetRenderQuality(RenderQuality::HIGH);
+    Expect(
+        scene.GetRenderQuality() == RenderQuality::HIGH,
+        "The selected high-quality preset must be reported");
 
     // Exercise both sides of the trace budget without allocating a large GPU attachment.
     Detail::Compositor planner;
-    for (const auto& [extent, downsample] :
-         {std::pair{size, 2u}, std::pair{PixelSize{1920, 1280}, 4u}}) {
+    for (const auto& [extent, downsample] : {
+             std::pair{                 size, 2u},
+             std::pair{PixelSize{1920, 1280}, 4u}
+    }) {
         const auto& frame = planner.Build(view, extent, 1, {});
         Expect(std::ranges::any_of(frame.passes_, [&](const auto& operation) {
                    const auto* draw = std::get_if<Detail::DrawPass>(&operation);
@@ -5910,34 +5920,87 @@ void TestHighQualityRendering(XOS::Nerion::Isolated& renderer) {
     const auto first = renderer.RenderToImage(view, size);
     const auto next  = renderer.RenderToImage(view, size);
     const bool supported = renderer.SupportsScreenSpaceAmbientOcclusion();
-    Expect((first.pixels_ != ordinary.pixels_) == supported,
-           "High quality must be visible when supported and fall back otherwise");
+    Expect(first.pixels_ != ordinary.pixels_,
+           "The high-quality preset did not affect extended directional shadows or screen lighting");
     for (std::size_t i = 3; i < ordinary.pixels_.size(); i += 4) {
         Expect(first.pixels_[i] == ordinary.pixels_[i] && next.pixels_[i] == ordinary.pixels_[i],
                "Temporal screen lighting changed scene coverage");
     }
     if (supported) {
         // Use a new View so each comparison starts without an accepted history atlas.
-        auto narrow = *scene.ScreenSpaceReflections();
+        auto spiral = *scene.ScreenSpaceAmbientOcclusion();
+        Expect(spiral.horizon_visibility_, "High quality must select the horizon gather");
+        spiral.horizon_visibility_ = false;
+        SceneView spiralView{scene, camera};
+        spiralView.SetScreenSpaceAmbientOcclusion(spiral);
+        const auto spiralFrame = renderer.RenderToImage(spiralView, size);
+        Expect(
+            spiralFrame.pixels_ != first.pixels_, "The horizon gather did not change contact AO");
+        for (std::size_t i = 3; i < ordinary.pixels_.size(); i += 4) {
+            Expect(
+                first.pixels_[i] == spiralFrame.pixels_[i],
+                "Switching AO gathers changed scene coverage");
+        }
+
+        // An orthographic slice uses parallel eye vectors. Check AO in isolation so GI
+        // and reflections cannot hide a bad depth reconstruction or change in coverage.
+        OrthographicCamera ortho{-3.2f, 3.2f, 2.13f, -2.13f, 0.1f, 30};
+        ortho.position_ = camera.position_;
+        ortho.LookAt(0, 0.60f, -0.48f);
+        SceneView contact{scene, ortho};
+        contact.SetScreenSpaceIndirectLight(std::nullopt);
+        contact.SetScreenSpaceReflections(std::nullopt);
+        const auto occluded = renderer.RenderToImage(contact, size);
+        contact.SetScreenSpaceAmbientOcclusion(std::nullopt);
+        const auto  open     = renderer.RenderToImage(contact, size);
+        std::size_t contacts = 0;
+        for (std::size_t i = 0; i < open.pixels_.size(); i += 4) {
+            contacts += int(occluded.pixels_[i]) + 2 < open.pixels_[i];
+            Expect(
+                occluded.pixels_[i + 3] == open.pixels_[i + 3],
+                "Orthographic horizon AO changed scene coverage");
+            for (unsigned channel = 0; channel < 3; ++channel) {
+                Expect(
+                    occluded.pixels_[i + channel] <= int(open.pixels_[i + channel]) + 1,
+                    "Orthographic horizon AO added scene radiance");
+            }
+        }
+        Expect(contacts > 80, "Orthographic horizon AO did not find enough contacts");
+
+        auto narrow                         = *scene.ScreenSpaceReflections();
         narrow.prefilter_rough_reflections_ = false;
         SceneView unfiltered{scene, camera};
         unfiltered.SetScreenSpaceReflections(narrow);
-        Expect(renderer.RenderToImage(unfiltered, size).pixels_ != first.pixels_,
-               "Rough reflection prefilter must alter the reflective floor");
+        Expect(
+            renderer.RenderToImage(unfiltered, size).pixels_ != first.pixels_,
+            "Rough reflection prefilter must alter the reflective floor");
     }
 
     SceneView bypass{scene, camera};
     bypass.SetScreenSpaceIndirectLight(std::nullopt);
     bypass.SetScreenSpaceAmbientOcclusion(std::nullopt);
     bypass.SetScreenSpaceReflections(std::nullopt);
-    Expect(renderer.RenderToImage(bypass, size).pixels_ == ordinary.pixels_,
-           "Explicit View bypass must take precedence over the Scene quality preset");
-    scene.SetHighQualityRendering(false);
-    Expect(renderer.RenderToImage(view, size).pixels_ == ordinary.pixels_,
-           "Turning off high quality did not restore the baseline image");
+    // Screen-space effects and forward shadows have independent overrides on the same View.
+    const auto softShadowsOnly = renderer.RenderToImage(bypass, size);
+    Expect(softShadowsOnly.pixels_ != ordinary.pixels_, "The high-quality shadow disk was bypassed");
+    bypass.SetHighQualityShadows(false);
+    Expect(
+        renderer.RenderToImage(bypass, size).pixels_ == ordinary.pixels_,
+        "Explicit View bypass must take precedence over the Scene quality preset");
+    bypass.SetHighQualityShadows(std::nullopt);
+    Expect(renderer.RenderToImage(bypass, size).pixels_ == softShadowsOnly.pixels_,
+           "Restoring shadow inheritance did not restore the scene filter");
+    scene.SetRenderQuality(RenderQuality::NORMAL);
+    Expect(
+        renderer.RenderToImage(view, size).pixels_ == ordinary.pixels_,
+        "Turning off high quality did not restore the baseline image");
     scene.SetHighQualityRendering();
-    Expect(renderer.RenderToImage(view, size).pixels_ == first.pixels_,
-           "Re-enabling high quality must not reuse old lighting history");
+    Expect(
+        scene.GetRenderQuality() == RenderQuality::HIGH,
+        "The Boolean shorthand must select the same high-quality preset");
+    Expect(
+        renderer.RenderToImage(view, size).pixels_ == first.pixels_,
+        "Re-enabling high quality must not reuse old lighting history");
 
     renderer.SetTransparentBackground(false);
     renderer.SetOutputTransform({});
@@ -13690,14 +13753,17 @@ int main(int argc, char** argv) {
         bool deformedWorldVisibility = false;
         // Compare a dense occluder's aperture and motion with equivalent sparse geometry.
         bool denseWorldVisibility = false;
-        bool denseWorldTiming = false;
+        bool denseWorldTiming     = false;
         // Verify and capture diffuse transport through off-camera surfaces.
         bool worldDiffuseBounces = false;
+        bool diffuseRelayDetail  = false;
         // Time the same transport without readback after validating the captures.
         bool worldDiffuseTiming = false;
         // Compare specular reflection stability during a fixed camera pan.
         bool reflectionHistory = false;
         bool worldReflections = false;
+        // Compare directly illuminated world proxies with equivalent authored radiance.
+        bool litWorldReflections = false;
         bool assetLifetimes = false;
         // Select the glTF clearcoat reference and its independent lighting modes.
         std::optional<bool> clearcoatReference;
@@ -13723,6 +13789,9 @@ int main(int argc, char** argv) {
         // Exercise Vulkan enumeration, command completion, and color readback independently.
         bool                  vulkanSmoke = false;
         bool                  highQualityCheck = false;
+        std::filesystem::path materialLightRoom;
+        std::filesystem::path cubeAoRoom;
+        bool                  cubeAoOpen = false;
         bool                  fxaaCapture = false;
         bool                  fxaaViewCapture = false;
         bool                  smaaCapture = false;
@@ -13874,11 +13943,13 @@ int main(int argc, char** argv) {
         // An engaged path runs the HDR atlas check. A nonempty path also loads an authored JPEG.
         std::optional<std::filesystem::path> hdrAtlasCheck;
         bool hdrBackground = false;
-        auto hdrResolution = XOS::Nerion::Environment::Resolution::AUTO;
+        auto                  hdrResolution = XOS::Nerion::Environment::Resolution::AUTO;
         std::optional<float>  screenReflections;
         std::string_view      screenLighting;
-        bool                  screenShadows = true;
-        bool                  screenFxaa    = false;
+        constexpr unsigned    kScreenHistoryFrames = 12;
+        unsigned              screenHistoryFrames  = kScreenHistoryFrames;
+        bool                  screenShadows        = true;
+        bool                  screenFxaa           = false;
         std::filesystem::path fbx;
         // Capture one pose of the pinned native FBX blend-shape fixture.
         std::filesystem::path fbxMorph;
@@ -13900,6 +13971,10 @@ int main(int argc, char** argv) {
         bool officialMorphCullCasters = true;
         bool                  officialRectArea = false;
         std::filesystem::path officialTransmissionPanorama;
+        // Stock examples directory for the animated Draco glass dish and its panorama.
+        std::filesystem::path officialGltfTransmissionExamples;
+        // Report the dish's Vulkan backdrop and display timestamps instead of frame latency.
+        bool officialGltfTransmissionProfile = false;
         // Isolate Vulkan GPU stages from the regular whole-frame timing and image capture.
         bool officialTransmissionProfile = false;
         // Validate the per-object contour through the same native path as application scenes.
@@ -13924,6 +13999,14 @@ int main(int argc, char** argv) {
             } else if (argument == "--vulkan-smoke") {
                 options.backend_ = XOS::Nerion::Backend::VULKAN;
                 vulkanSmoke      = true;
+            } else if (argument.starts_with("--cube-ao=")) {
+                cubeAoRoom = argument.substr(std::string_view{"--cube-ao="}.size());
+                Expect(!cubeAoRoom.empty(), "The cube AO comparison requires an exported GLB");
+            } else if (argument == "--cube-ao-open") {
+                cubeAoOpen = true;
+            } else if (argument.starts_with("--material-light-room=")) {
+                materialLightRoom = argument.substr(std::string_view{"--material-light-room="}.size());
+                Expect(!materialLightRoom.empty(), "The material-light room requires an exported GLB");
             } else if (argument == "--high-quality-check") {
                 highQualityCheck = true;
             } else if (argument.starts_with("--angle-dir=")) {
@@ -13965,6 +14048,13 @@ int main(int argc, char** argv) {
                                            : Room::SHEEN;
                 officialGltfExamples = argument.substr(argument.find('=') + 1);
                 Expect(!officialGltfExamples.empty(), "Official GLB requires the examples directory");
+            } else if (argument == "--official-gltf-transmission-profile") {
+                officialGltfTransmissionProfile = true;
+            } else if (argument.starts_with("--official-gltf-transmission=")) {
+                officialGltfTransmissionExamples = argument.substr(argument.find('=') + 1);
+                Expect(
+                    !officialGltfTransmissionExamples.empty(),
+                    "Official glTF transmission requires the examples directory");
             } else if (argument.starts_with("--official-transmission=")) {
                 officialTransmissionPanorama =
                     argument.substr(std::string_view{"--official-transmission="}.size());
@@ -14046,15 +14136,20 @@ int main(int argc, char** argv) {
             } else if (argument == "--dense-world-visibility" ||
                        argument == "--dense-world-visibility-bench") {
                 denseWorldVisibility = true;
-                denseWorldTiming = argument == "--dense-world-visibility-bench";
-            } else if (argument == "--world-diffuse-bounces" ||
-                       argument == "--world-diffuse-bounces-bench") {
+                denseWorldTiming     = argument == "--dense-world-visibility-bench";
+            } else if (
+                argument == "--world-diffuse-bounces" ||
+                argument == "--world-diffuse-bounces-bench") {
                 worldDiffuseBounces = true;
-                worldDiffuseTiming = argument == "--world-diffuse-bounces-bench";
+                worldDiffuseTiming  = argument == "--world-diffuse-bounces-bench";
+            } else if (argument == "--world-diffuse-relay-detail") {
+                diffuseRelayDetail = true;
             } else if (argument == "--temporal-ssr") {
                 reflectionHistory = true;
             } else if (argument == "--world-reflections") {
                 worldReflections = true;
+            } else if (argument == "--lit-world-reflections") {
+                litWorldReflections = true;
             } else if (argument == "--asset-lifetimes") {
                 assetLifetimes = true;
             } else if (argument == "--clearcoat" || argument == "--clearcoat-ibl") {
@@ -14142,8 +14237,9 @@ int main(int argc, char** argv) {
                 const auto selected = std::ranges::find(choices, choice);
                 Expect(selected != choices.end(), "Unknown glTF variant capture label");
                 materialVariantCapture = static_cast<unsigned>(selected - choices.begin());
-            } else if (argument.starts_with("--animation-blend=") ||
-                       argument.starts_with("--animation-additive=")) {
+            } else if (
+                argument.starts_with("--animation-blend=") ||
+                argument.starts_with("--animation-additive=")) {
                 constexpr std::array<std::string_view, 4> normal{"single", "weighted", "fade", "end"};
                 constexpr std::array<std::string_view, 4> additive{"weighted", "extrapolated", "solo", "rest"};
                 animationAdditiveCapture = argument.starts_with("--animation-additive=");
@@ -14246,6 +14342,14 @@ int main(int argc, char** argv) {
                 screenReflections = std::stof(std::string(argument.substr(22)));
             } else if (argument.starts_with("--screen-lighting=")) {
                 screenLighting = argument.substr(18);
+            } else if (argument.starts_with("--screen-lighting-history-frames=")) {
+                constexpr std::string_view kPrefix{"--screen-lighting-history-frames="};
+                const auto                 frames = argument.substr(kPrefix.size());
+                const auto                 end    = frames.data() + frames.size();
+                const auto parsed = std::from_chars(frames.data(), end, screenHistoryFrames);
+                Expect(
+                    parsed.ec == std::errc{} && parsed.ptr == end,
+                    "Screen lighting history frames must be a nonnegative integer");
             } else if (argument == "--no-shadows") {
                 screenShadows = false;
             } else if (argument == "--screen-lighting-fxaa") {
@@ -14272,8 +14376,8 @@ int main(int argc, char** argv) {
                 indirectBench = true;
             } else if (argument == "--gi-shadow-culling") {
                 indirectShadowCulling = true;
-            } else if (argument == "--gi-culling-bench" ||
-                       argument == "--gi-culling-bench=emitters") {
+            } else if (
+                argument == "--gi-culling-bench" || argument == "--gi-culling-bench=emitters") {
                 indirectCullingEmitters = argument.ends_with("=emitters");
             } else if (argument == "--halftone" || argument == "--halftone-flat") {
                 halftoneCapture = argument == "--halftone-flat";
@@ -14538,6 +14642,27 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
+        if (officialGltfTransmissionProfile) {
+            Expect(
+                output.empty() && !officialGltfTransmissionExamples.empty(),
+                "glTF transmission profiling requires the examples directory and no output image");
+            XOS::Nerion::test::ProfileOfficialGltfTransmission(
+                options, officialGltfTransmissionExamples);
+            return 0;
+        }
+        if (!officialGltfTransmissionExamples.empty()) {
+            if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialGltfTransmission(
+                    options, officialGltfTransmissionExamples);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                WritePpm(
+                    XOS::Nerion::test::CaptureOfficialGltfTransmission(
+                        renderer, officialGltfTransmissionExamples),
+                    output);
+            }
+            return 0;
+        }
         if (officialTransmissionProfile) {
             Expect(
                 output.empty() && !officialTransmissionPanorama.empty(),
@@ -14567,6 +14692,49 @@ int main(int argc, char** argv) {
                 WritePpm(
                     XOS::Nerion::test::CaptureOfficialSoldier(renderer, officialSoldierAsset),
                     output);
+            }
+            return 0;
+        }
+        if (!cubeAoRoom.empty()) {
+            using namespace XOS::Nerion;
+            Expect(!output.empty(), "The cube AO comparison requires --output=FILE");
+            Scene scene;
+            scene.background_ = Color{0, 0, 0, 1};
+            const auto asset = ModelLoader{}.Load(cubeAoRoom);
+            Expect(asset.cameras_.size() == 1 && asset.scene_, "Missing cube AO camera or geometry");
+            scene.Add(asset.scene_);
+            scene.Add(std::make_shared<AmbientLight>(Color{1, 1, 1, 1}, 3.0f));
+            scene.SetHighQualityRendering();
+            scene.SetScreenSpaceReflections(std::nullopt);
+            scene.SetScreenSpaceIndirectLight(std::nullopt);
+            scene.shadows_enabled_ = false;
+            if (cubeAoOpen) {
+                scene.SetScreenSpaceAmbientOcclusion(std::nullopt);
+            }
+            // Dividing by the open render cancels the angular material response in linear space.
+            Isolated renderer{options};
+            renderer.SetOutputTransform({.linear_hdr_ = true});
+            WritePpm(renderer.RenderToImage(SceneView{scene, *asset.cameras_.front()}, {640, 400}), output);
+            return 0;
+        }
+        if (!materialLightRoom.empty()) {
+            using namespace XOS::Nerion;
+            Scene scene;
+            const auto camera = test::LoadMaterialLightRoom(scene, materialLightRoom, screenShadows);
+            const SceneView           view{scene, *camera};
+            constexpr PixelSize       kSize{640, 400};
+            constexpr OutputTransform kDisplay{ToneMapping::ACES_FILMIC, 1, true};
+            if (output.empty()) {
+                // Timings use the same raster and camera, with readback outside both sequences.
+                test::BenchmarkOfficialFrames(options, view, [](unsigned) {}, kDisplay,
+                    [](Detail::Device&, Detail::Compositor&) {}, false, kSize);
+            } else {
+                Isolated renderer{options};
+                renderer.SetOutputTransform(kDisplay);
+                for (unsigned frame = 0; frame < 12; ++frame) {
+                    renderer.UpdateView(view, kSize);
+                }
+                WritePpm(renderer.RenderToImage(view, kSize), output);
             }
             return 0;
         }
@@ -15508,6 +15676,13 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
+        if (diffuseRelayDetail) {
+            const auto comparison = XOS::Nerion::test::CaptureDiffuseRelayDetail(renderer);
+            if (!output.empty()) {
+                WritePpm(comparison, output);
+            }
+            return 0;
+        }
         if (reflectionHistory) {
             Expect(!output.empty(), "The temporal reflection fixture requires --output=FILE");
             WritePpm(XOS::Nerion::test::CaptureReflectionHistory(renderer), output);
@@ -15515,6 +15690,13 @@ int main(int argc, char** argv) {
         }
         if (worldReflections) {
             const auto comparison = XOS::Nerion::test::CaptureWorldReflections(options);
+            if (!output.empty()) {
+                WritePpm(comparison, output);
+            }
+            return 0;
+        }
+        if (litWorldReflections) {
+            const auto comparison = XOS::Nerion::test::CaptureLitWorldReflections(renderer);
             if (!output.empty()) {
                 WritePpm(comparison, output);
             }
@@ -15544,46 +15726,66 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (!screenLighting.empty()) {
+            if (screenLighting == "quality-bench" || screenLighting == "quality-bench-still") {
+                XOS::Nerion::test::BenchmarkHighQualityReflectionRoom(
+                    options, screenLighting == "quality-bench-still");
+                return 0;
+            }
             Expect(!output.empty(), "Screen lighting capture requires --output=FILE");
             Expect(
                 screenLighting == "all" || screenLighting == "off" || screenLighting == "gi" ||
-                    screenLighting == "ao" || screenLighting == "ssr" ||
+                    screenLighting == "ao" || screenLighting == "ao-horizon" ||
+                    screenLighting == "ssr" || screenLighting == "quality-spiral" ||
                     screenLighting == "gi-ao" || screenLighting == "gi-screen" ||
                     screenLighting == "screen-only" || screenLighting == "quality",
                 "Unknown screen lighting mode");
             XOS::Nerion::Scene scene;
-            const auto camera      = XOS::Nerion::sample::ConfigureIndirectLight(scene);
-            scene.shadows_enabled_ = screenShadows;
-            scene.SetHighQualityRendering(screenLighting == "quality");
-            const bool all         = screenLighting == "all" || screenLighting == "screen-only";
+            const auto         camera = XOS::Nerion::sample::ConfigureIndirectLight(scene);
+            scene.shadows_enabled_    = screenShadows;
+            const bool high = screenLighting == "quality" || screenLighting == "quality-spiral";
+            scene.SetHighQualityRendering(high);
+            const bool all = screenLighting == "all" || screenLighting == "screen-only";
             if (all || screenLighting == "gi" || screenLighting == "gi-ao" ||
                 screenLighting == "gi-screen") {
-                Expect(renderer.SupportsScreenSpaceIndirectLight(), "Screen-space GI is unavailable");
-                scene.SetScreenSpaceIndirectLight(XOS::Nerion::ScreenSpaceIndirectLightOptions{
-                    .mesh_emitters_ = screenLighting != "screen-only" &&
-                                      screenLighting != "gi-screen"});
+                Expect(
+                    renderer.SupportsScreenSpaceIndirectLight(), "Screen-space GI is unavailable");
+                scene.SetScreenSpaceIndirectLight(
+                    XOS::Nerion::ScreenSpaceIndirectLightOptions{
+                        .mesh_emitters_ =
+                            screenLighting != "screen-only" && screenLighting != "gi-screen"});
             }
-            if (all || screenLighting == "ao" || screenLighting == "gi-ao") {
-                Expect(renderer.SupportsScreenSpaceAmbientOcclusion(), "Screen-space AO is unavailable");
-                scene.SetScreenSpaceAmbientOcclusion(XOS::Nerion::ScreenSpaceAmbientOcclusionOptions{});
+            if (all || screenLighting == "ao" || screenLighting == "gi-ao" ||
+                screenLighting == "ao-horizon" || screenLighting == "quality-spiral") {
+                Expect(
+                    renderer.SupportsScreenSpaceAmbientOcclusion(),
+                    "Screen-space AO is unavailable");
+                scene.SetScreenSpaceAmbientOcclusion(
+                    XOS::Nerion::ScreenSpaceAmbientOcclusionOptions{
+                        .horizon_visibility_ = screenLighting == "ao-horizon"});
             }
             if (all || screenLighting == "ssr") {
-                Expect(renderer.SupportsScreenSpaceReflections(), "Screen-space SSR is unavailable");
+                Expect(
+                    renderer.SupportsScreenSpaceReflections(), "Screen-space SSR is unavailable");
                 scene.SetScreenSpaceReflections(XOS::Nerion::ScreenSpaceReflectionOptions{});
             }
             renderer.SetOutputTransform({XOS::Nerion::ToneMapping::ACES_FILMIC, 1, true});
             if (screenFxaa) {
                 renderer.SetPostEffects({XOS::Nerion::PostEffect::FXAA});
             }
-            const XOS::Nerion::SceneView view{scene, camera};
+            const XOS::Nerion::SceneView     view{scene, camera};
             constexpr XOS::Nerion::PixelSize size{960, 640};
             if (scene.IsHighQualityRenderingEnabled()) {
                 // Settle the preset's history with the same View used for export.
-                for (unsigned frame = 0; frame < 12; ++frame) {
+                for (unsigned frame = 0; frame < screenHistoryFrames; ++frame) {
                     renderer.UpdateView(view, size);
                 }
             }
-            WritePpm(renderer.RenderToImage(view, size), output);
+            const auto frame = renderer.RenderToImage(view, size);
+            if (screenLighting == "quality" && screenShadows && !screenFxaa &&
+                screenHistoryFrames == kScreenHistoryFrames) {
+                XOS::Nerion::test::CheckRoughReflectionRoom(frame);
+            }
+            WritePpm(frame, output);
             return 0;
         }
         TestCompositing(renderer);

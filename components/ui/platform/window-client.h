@@ -9,6 +9,7 @@
 #include "accessibility-hit.h"
 #include "accessibility-node.h"
 #include "accessibility-text-line.h"
+#include "file-drop-event.h"
 #include "text-input-state.h"
 
 #include "include/core/SkPoint.h"
@@ -70,6 +71,26 @@ public:
      * @param event Input in window coordinates.
      */
     virtual void OnPointer(PointerEvent event) = 0;
+
+    /**
+     * @brief Check whether a drag can land on an opted-in component at a window point.
+     * @param position Client position in logical pixels.
+     * @return True for a valid target.
+     */
+    [[nodiscard]] virtual bool CanDropFiles(SkPoint position) const {
+        static_cast<void>(position);
+        return false;
+    }
+
+    /**
+     * @brief Deliver a completed native drop of local paths.
+     * @param event Owned paths and their client position.
+     * @return True when the target received the drop.
+     */
+    virtual bool OnFileDrop(FileDropEvent event) {
+        static_cast<void>(event);
+        return false;
+    }
 
     /**
      * @brief Forget the last hover position while preserving an active pointer grab.

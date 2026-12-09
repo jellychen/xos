@@ -151,6 +151,43 @@ std::shared_ptr<Element> Window::PickElement(SkPoint position) const {
 }
 
 /**
+ * @brief Check file-drop eligibility without invoking user callbacks during drag motion.
+ * @param position Logical client point from a native drag session.
+ * @return True when this window has an enabled file destination at the point.
+ */
+bool Window::CanDropFiles(SkPoint position) const noexcept {
+    if (!IsClosed() && !IsInputBlocked() && position.isFinite()) {
+        if (const auto client = client_.lock()) {
+            try {
+                return client->CanDropFiles(position);
+            } catch (...) {
+                return false;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief Route a complete native drop and defer callback errors to the normal UI dispatcher.
+ * @param event Owned platform drop data.
+ * @return True when the client received the event.
+ */
+bool Window::DispatchFileDrop(FileDropEvent event) noexcept {
+    if (!IsClosed() && !IsInputBlocked() && event.position_.isFinite() && !event.paths_.empty()) {
+        if (const auto client = client_.lock()) {
+            try {
+                return client->OnFileDrop(std::move(event));
+            } catch (...) {
+                render_error_ = std::current_exception();
+                ScheduleWork();
+            }
+        }
+    }
+    return false;
+}
+
+/**
  * @brief Forward on-demand accessibility enumeration to the live window client.
  * @return Visible semantic controls, or an empty list while input is blocked.
  */

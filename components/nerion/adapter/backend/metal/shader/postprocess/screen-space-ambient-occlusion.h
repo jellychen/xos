@@ -9,15 +9,20 @@
 namespace XOS::Nerion::Detail {
 
 /**
+ * @brief Bind the shared horizon gather to a Metal depth texture.
+ */
+inline constexpr auto metalHorizonOcclusionInputs = R"msl(
+#define NXR_AO_DEPTH_INPUT , depth2d<float> depthTexture
+#define NXR_AO_READ_DEPTH(pixel) depthTexture.read(uint2(pixel))
+#define NXR_AO_OUTSIDE(q, extent) (any(q < 0) || any(q >= extent))
+#define NXR_AO_SAME(q, pixel) all(q == pixel)
+#define NXR_AO_ANGLE(y, x) atan2(y, x)
+)msl";
+
+/**
  * @brief Gather half-resolution contact occlusion and resolve it against ambient light.
  */
 inline constexpr auto metalScreenSpaceAmbientOcclusion = R"msl(
-float3 OcclusionWorld(uint2 pixel, float d, float2 extent, float4x4 clipToWorld) {
-    const float2 uv = (float2(pixel) + 0.5) / extent;
-    const float4 h = clipToWorld * float4(uv * float2(2, -2) + float2(-1, 1), d, 1);
-    return h.xyz / h.w;
-}
-
 fragment float4 AmbientOcclusionGatherFragment(Varying in [[stage_in]],
     constant IndirectLightUniforms& view [[buffer(0)]],
     depth2d<float> depth [[texture(1)]], texture2d<float> surface [[texture(2)]],
@@ -29,11 +34,16 @@ fragment float4 AmbientOcclusionGatherFragment(Varying in [[stage_in]],
     if (d >= 1.0 || NxrMaxComponent(ambient.read(pixel).rgb) <= 0.001) {
         return float4(0.0);
     }
-    const float3 center = OcclusionWorld(pixel, d, float2(extent), view.clipToWorld);
+    const float3 center = NxrAoWorld(int2(pixel), d, int2(extent), view.clipToWorld);
     const float3 normal = NxrUnit(surface.read(pixel).xyz);
     const float z = view.projection.x > 0.0 ? 1.0 : ScreenEyeDepth(d, view.trace, false);
     const float radius = view.trace.z;
-    const float radiusPixels = min(view.resolve.y * radius / z, float(max(extent.x, extent.y)));
+    const float radiusPixels = min(abs(view.resolve.y) * radius / z, float(max(extent.x, extent.y)));
+    if (view.resolve.y < 0.0) {
+        const float amount = NxrHorizonObscurance(int2(pixel), int2(cell), int2(extent), center,
+            normal, view.clipToWorld, radius, radiusPixels, view.trace.w, depth);
+        return float4(amount, 0.0, 0.0, 1.0);
+    }
     const float inverseRadiusSquared = 1.0 / (radius * radius);
     // Four interleaved rotations distribute the spiral across directions. Every interior
     // binomial filter footprint receives the same contribution from each rotation.
@@ -60,7 +70,7 @@ fragment float4 AmbientOcclusionGatherFragment(Varying in [[stage_in]],
         if (other >= 1.0) {
             continue;
         }
-        const float3 direction = OcclusionWorld(uint2(q), other, float2(extent), view.clipToWorld) - center;
+        const float3 direction = NxrAoWorld(q, other, int2(extent), view.clipToWorld) - center;
         const float distanceSq = dot(direction, direction);
         const float height = max(0.0, dot(direction, normal) - view.trace.w);
         const float attenuation = max(0.0, 1.0 - distanceSq * inverseRadiusSquared);

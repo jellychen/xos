@@ -101,7 +101,7 @@ void VulkanAmbientOcclusion::Encode(
         settings.radius_,
         settings.bias_,
         settings.strength_,
-        pixelScale,
+        settings.horizon_visibility_ ? -pixelScale : pixelScale,
         float(settings.downsample_),
         lighting.eye_direction_.w};
     std::ranges::copy(parameters, controls.begin() + 16);

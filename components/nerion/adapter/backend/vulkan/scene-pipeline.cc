@@ -10,6 +10,7 @@
 #include "mesh-push.h"
 #include "webgl-msaa.h"
 #include "../../morph-deltas.h"
+#include "../../mesh-index-storage.h"
 #include "../../wireframe-indices.h"
 #include "../../point-uniforms.h"
 #include "../../raster-instance.h"
@@ -707,25 +708,7 @@ struct VulkanMeshBinding {
  * @return Format used when uploading and rebinding the geometry's original indices.
  */
 [[nodiscard]] VkIndexType MeshIndexType(const Geometry& geometry) noexcept {
-    constexpr std::size_t kVertexLimit = 1 + std::numeric_limits<std::uint16_t>::max();
-    return geometry.Topology() == PrimitiveTopology::TRIANGLES &&
-                   geometry.Vertices().size() <= kVertexLimit
-               ? VK_INDEX_TYPE_UINT16
-               : VK_INDEX_TYPE_UINT32;
-}
-
-/**
- * @brief Reserve the index section including alignment for the next vertex attribute stream.
- * @param geometry Immutable vertex and connectivity source.
- * @return Bytes reserved between the primary vertices and their auxiliary streams.
- */
-[[nodiscard]] std::size_t MeshIndexBytes(const Geometry& geometry) noexcept {
-    const auto indices = geometry.Indices();
-    if (MeshIndexType(geometry) == VK_INDEX_TYPE_UINT16) {
-        // The vertex inputs after the elements contain floats. An odd index count needs 2 bytes.
-        return (indices.size() + indices.size() % 2) * sizeof(std::uint16_t);
-    }
-    return indices.size_bytes();
+    return UsesShortMeshIndices(geometry) ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
 }
 
 /**
@@ -1863,7 +1846,6 @@ const std::shared_ptr<VulkanBuffer>& VulkanScenePipeline::GeometryBuffer(
         return cache.emplace(geometry, std::move(uploaded)).first->second;
     }
     const auto vertices     = VertexBytes(*geometry);
-    const auto indices      = geometry->Indices();
     const auto secondaryUvs = geometry->PointUvs().empty() ? std::as_bytes(geometry->SecondaryUvs())
                                                            : std::as_bytes(geometry->PointUvs());
     const auto colors       = geometry->Colors();
@@ -1875,19 +1857,7 @@ const std::shared_ptr<VulkanBuffer>& VulkanScenePipeline::GeometryBuffer(
         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
     auto bytes = uploaded->Bytes();
     std::memcpy(bytes.data(), vertices.data(), vertices.size_bytes());
-    if (!indices.empty()) {
-        auto* elements = bytes.data() + vertices.size_bytes();
-        if (MeshIndexType(*geometry) == VK_INDEX_TYPE_UINT16) {
-            // Geometry has already checked every source index against its vertex count.
-            for (const auto index : indices) {
-                const auto element = static_cast<std::uint16_t>(index);
-                std::memcpy(elements, &element, sizeof(element));
-                elements += sizeof(element);
-            }
-        } else {
-            std::memcpy(elements, indices.data(), indices.size_bytes());
-        }
-    }
+    WriteMeshIndices(*geometry, bytes.data() + vertices.size_bytes());
     if (!secondaryUvs.empty()) {
         std::memcpy(bytes.data() + uvOffset, secondaryUvs.data(), secondaryUvs.size_bytes());
     }

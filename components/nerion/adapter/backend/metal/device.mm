@@ -14,6 +14,7 @@
 #include "../../depth-function-index.h"
 #include "../../material-blend-state.h"
 #include "../../material-data-cache.h"
+#include "../../mesh-index-storage.h"
 #include "../../morph-deltas.h"
 #include "../../wireframe-indices.h"
 #include "../../shadow-atlas-cache.h"
@@ -1689,12 +1690,13 @@ id<MTLBuffer> MetalDevice::GetGeometry(
     // Immutable vertex bytes copied at the first GPU use.
     const auto vertices = VertexBytes(*source);
     // Index bytes are stored directly after the vertex range at an aligned offset.
-    const auto indices      = source->Indices();
+    const auto indexBytes   = MeshIndexBytes(*source);
     const auto skin         = source->SkinVertices();
     const auto secondaryUvs = source->PointUvs().empty() ? std::as_bytes(source->SecondaryUvs())
                                                          : std::as_bytes(source->PointUvs());
     const auto colors       = source->Colors();
-    const auto uvOffset     = vertices.size_bytes() + indices.size_bytes() + skin.size_bytes();
+    const auto skinOffset   = vertices.size_bytes() + indexBytes;
+    const auto uvOffset     = skinOffset + skin.size_bytes();
     const auto colorOffset  = uvOffset + secondaryUvs.size_bytes();
     // GPU copy of the geometry, shared for the initial upload.
     id<MTLBuffer> buffer = [device_ newBufferWithLength:colorOffset + colors.size_bytes()
@@ -1705,12 +1707,9 @@ id<MTLBuffer> MetalDevice::GetGeometry(
     // Byte-addressable pointer to both ranges of the Metal buffer.
     auto* storage = static_cast<std::byte*>(buffer.contents);
     std::memcpy(storage, vertices.data(), vertices.size_bytes());
-    if (!indices.empty()) {
-        std::memcpy(storage + vertices.size_bytes(), indices.data(), indices.size_bytes());
-    }
+    WriteMeshIndices(*source, storage + vertices.size_bytes());
     if (!skin.empty()) {
-        std::memcpy(
-            storage + vertices.size_bytes() + indices.size_bytes(), skin.data(), skin.size_bytes());
+        std::memcpy(storage + skinOffset, skin.data(), skin.size_bytes());
     }
     if (!secondaryUvs.empty()) {
         std::memcpy(storage + uvOffset, secondaryUvs.data(), secondaryUvs.size_bytes());
@@ -2242,12 +2241,13 @@ void MetalDevice::ResolveScreenDiffuse(
     const float pixelScale =
         0.5f * pass.clip_.height_ *
         glm::length(glm::vec3{projection[0][1], projection[1][1], projection[2][1]});
+    const bool horizon = occlusion && screenLighting.occlusion_->horizon_visibility_;
     ScreenSpaceIndirectLightUniforms uniforms{
         lighting.world_to_clip_,
         glm::inverse(lighting.world_to_clip_),
-        {screenLighting.near_plane_, screenLighting.far_plane_,            radius, tolerance},
-        {                  strength,                pixelScale, float(downsample),         0},
-        {lighting.eye_direction_.w, 0, 0, 0}
+        {screenLighting.near_plane_,          screenLighting.far_plane_,            radius, tolerance},
+        {                  strength, horizon ? -pixelScale : pixelScale, float(downsample),         0},
+        { lighting.eye_direction_.w,                                  0,                 0,         0}
     };
 
     // Round up so the last row and column of odd-sized Views have a gather sample.
@@ -2378,7 +2378,7 @@ void MetalDevice::BindSkin(
     [encoder setVertexBytes:&skinned length:sizeof(skinned) atIndex:7];
     if (skinned) {
         const auto offset =
-            item.geometry_->Vertices().size_bytes() + item.geometry_->Indices().size_bytes();
+            item.geometry_->Vertices().size_bytes() + MeshIndexBytes(*item.geometry_);
         [encoder setVertexBuffer:buffer offset:offset atIndex:5];
         meshes.BindPose(device_, encoder, std::as_bytes(paletteData), 6);
     } else {
@@ -2423,7 +2423,7 @@ float MetalDevice::BindAuxiliaryStreams(
     id<MTLRenderCommandEncoder> encoder,
     const Geometry&             geometry,
     id<MTLBuffer>               buffer) {
-    const auto uvOffset = geometry.Vertices().size_bytes() + geometry.Indices().size_bytes() +
+    const auto uvOffset = geometry.Vertices().size_bytes() + MeshIndexBytes(geometry) +
                           geometry.SkinVertices().size_bytes();
     const bool hasUvs    = !geometry.SecondaryUvs().empty();
     const bool hasColors = !geometry.Colors().empty();
@@ -2519,7 +2519,6 @@ void MetalDevice::DrawGeometry(
     const auto& geometry  = *draw.geometry_;
     const bool  wireframe = draw.Wireframe();
     const auto  range     = draw.NativeRange(wireframe);
-    const auto  base      = (wireframe || shadowElements) ? 0u : geometry.Vertices().size_bytes();
     if (wireframe) {
         // Leave the encoder's vertex streams untouched and use the alternate element buffer.
         buffer = WireframeBuffer(draw.geometry_);
@@ -2533,11 +2532,16 @@ void MetalDevice::DrawGeometry(
         [encoder drawPrimitives:topology vertexStart:range.first_ vertexCount:range.count_
                     instanceCount:instances];
     } else {
+        // Alternate wire and shadow streams retain their independent 32-bit layouts.
+        const bool alternate = wireframe || shadowElements;
+        const bool narrow    = !alternate && UsesShortMeshIndices(geometry);
+        const auto base      = alternate ? 0u : geometry.Vertices().size_bytes();
+        const auto stride    = narrow ? sizeof(std::uint16_t) : sizeof(std::uint32_t);
         [encoder drawIndexedPrimitives:topology
                             indexCount:range.count_
-                             indexType:MTLIndexTypeUInt32
+                             indexType:narrow ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32
                            indexBuffer:buffer
-                     indexBufferOffset:base + range.first_ * sizeof(std::uint32_t)
+                     indexBufferOffset:base + range.first_ * stride
                          instanceCount:instances];
     }
     if (const auto edge = draw.LoopClosure()) {

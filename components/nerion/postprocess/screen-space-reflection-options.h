@@ -45,7 +45,7 @@ struct ScreenSpaceReflectionOptions {
     float history_weight_{};
 
     /**
-     * @brief Reconstruct broad reflections across nearby receivers with matching material and depth.
+     * @brief Trace multiple rough reflection directions and reconstruct their receiver edges.
      * @details Smooth surfaces keep the narrow resolve. Enabled by the high-quality Scene preset.
      */
     bool prefilter_rough_reflections_{};
@@ -56,6 +56,14 @@ struct ScreenSpaceReflectionOptions {
      * Other misses retain the scene's environment lighting.
      */
     bool world_space_emitters_{};
+
+    /**
+     * @brief Reflect bounded, constant diffuse surfaces illuminated outside the View.
+     * @details Uses world-space face normals and the scene's ambient and unshadowed punctual
+     * lighting. Scene IBL, area lights and shadow-dependent or textured faces retain the existing
+     * screen fallback. Independent of world-space emitter tracing and diffuse GI.
+     */
+    bool world_space_lit_surfaces_{};
 };
 
 }  // namespace XOS::Nerion

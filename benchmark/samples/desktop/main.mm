@@ -241,6 +241,8 @@ XOS::Nerion::ToneMapping ParseToneMapping(std::string_view name) {
  * @param argv Command-line arguments including the program name.
  */
 void Run(int argc, char** argv) {
+    using XOS::Nerion::RenderQuality;
+
     // Device configuration supplied by the viewer flags.
     XOS::Nerion::IsolatedOptions options;
     // Stop after this many successful submissions. Zero runs interactively.
@@ -288,7 +290,7 @@ void Run(int argc, char** argv) {
     bool                fatlineOverhead  = false;
     bool                indirectDemo     = false;
     // The indirect-light demo starts in high quality unless the host overrides it.
-    std::optional<bool> highQuality;
+    std::optional<RenderQuality> quality;
     bool                enableGi         = true;
     bool                enableAo         = true;
     bool                enableSsr        = true;
@@ -372,10 +374,12 @@ void Run(int argc, char** argv) {
             fatlineShowcase = fatlineOverhead = true;
         } else if (argument == "--indirect-light") {
             indirectDemo = true;
-        } else if (argument == "--high-quality") {
-            highQuality = true;
-        } else if (argument == "--no-high-quality") {
-            highQuality = false;
+        } else if (argument == "--quality=high" || argument == "--high-quality") {
+            quality = RenderQuality::HIGH;
+        } else if (argument == "--quality=normal" || argument == "--no-high-quality") {
+            quality = RenderQuality::NORMAL;
+        } else if (argument.starts_with("--quality=")) {
+            throw std::invalid_argument("Specify --quality=normal or --quality=high");
         } else if (argument == "--no-gi") {
             enableGi = false;
         } else if (argument == "--no-ao") {
@@ -744,8 +748,9 @@ void Run(int argc, char** argv) {
         std::cout << "Loaded " << modelPath.filename().string() << ' ' << clipName << std::endl;
     }
     // The viewer's reduced-resolution override applies only to the enabled preview mode.
-    const auto setQuality = [&](bool enabled) {
-        scene.SetHighQualityRendering(enabled);
+    const auto setQuality = [&](RenderQuality mode) {
+        scene.SetRenderQuality(mode);
+        const bool enabled = mode == RenderQuality::HIGH;
         if (screenDownsample == 4) {
             scene.ResetScreenSpaceLighting();
             if (enabled) {
@@ -775,7 +780,7 @@ void Run(int argc, char** argv) {
                 : "Nerion — 间接光 · 高质量关闭 · H 切换");
         }
     };
-    setQuality(highQuality.value_or(indirectDemo));
+    setQuality(quality.value_or(indirectDemo ? RenderQuality::HIGH : RenderQuality::NORMAL));
 
     if (msaaSamples) {
         // Use the host override after the selected sample has configured its default quality.
@@ -1001,7 +1006,8 @@ void Run(int argc, char** argv) {
             glfwPollEvents();
             if (input.toggle_quality_) {
                 input.toggle_quality_ = false;
-                setQuality(!scene.IsHighQualityRenderingEnabled());
+                setQuality(scene.GetRenderQuality() == RenderQuality::HIGH
+                    ? RenderQuality::NORMAL : RenderQuality::HIGH);
             }
             if (frameLimit == 0 && glfwGetWindowAttrib(window.get(), GLFW_ICONIFIED)) {
                 glfwWaitEvents();

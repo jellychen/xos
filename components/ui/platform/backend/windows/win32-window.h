@@ -26,6 +26,7 @@ class LayeredSurface;
 class VerticalBlank;
 class Win32Accessibility;
 class Win32Composition;
+class Win32FileDrop;
 
 /**
  * @brief Owns an HWND and sends top-down Skia pixels through GDI.
@@ -287,6 +288,11 @@ private:
      * @brief Shared desktop composition target for layered browser visuals.
      */
     std::shared_ptr<Win32Composition> composition_;
+
+    /**
+     * @brief OLE registration offering local file drops to opted-in components.
+     */
+    std::unique_ptr<Win32FileDrop> file_drop_;
 
     /**
      * @brief Hardware renderer when GPU mode was selected at startup.

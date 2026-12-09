@@ -69,12 +69,21 @@ std::optional<ReflectionHistory> AppendReflectionHistory(
         previous->options_.max_distance_ == options.max_distance_ &&
         previous->options_.thickness_ == options.thickness_ &&
         previous->options_.max_steps_ == options.max_steps_ &&
+        previous->options_.prefilter_rough_reflections_ == options.prefilter_rough_reflections_ &&
         SameWorldLighting(previous->emitters_.get(), emitters.get())) {
         pass.previous_ = static_cast<unsigned>(frame.targets_.size());
         frame.targets_.push_back(previous->atlas_);
         pass.previous_projection_ = previous->projection_;
         pass.previous_eye_weight_ = {previous->eye_, options.history_weight_};
+        // Keep the spatial sequence fixed during camera motion. A settled camera integrates
+        // new lobe directions over successive successful updates.
+        if (options.prefilter_rough_reflections_ && previous->projection_ == next.projection_) {
+            constexpr unsigned kPhaseCount = 64;
+            pass.sample_phase_ =
+                previous->sample_phase_ >= kPhaseCount ? 1 : previous->sample_phase_ + 1;
+        }
     }
+    next.sample_phase_                         = pass.sample_phase_;
     draw.screen_lighting_->reflection_history_ = pass;
     return next;
 }

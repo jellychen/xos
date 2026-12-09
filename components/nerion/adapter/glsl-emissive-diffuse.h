@@ -109,9 +109,11 @@ float EmissiveVisibility(vec3 origin, vec3 point,
 }
 
 vec3 EmissiveIrradiance(vec3 world, vec3 normal, float radius) {
-    uint emitters = uint(ReadEmitter(0u).x);
-    uint blockers = uint(ReadEmitter(0u).y);
-    uint bounds = 1u + emitters * 4u;
+    vec4 counts = ReadEmitter(0u);
+    uint emitters = uint(counts.z);
+    uint blockers = uint(counts.y);
+    // Reflection-only radiance follows the diffuse prefix before the shared blockers.
+    uint bounds = 1u + uint(counts.x) * 4u;
     uint geometry = bounds + blockers * 2u;
     vec3 irradiance = vec3(0.0);
     // A world-space normal offset keeps both receivers and planar emitters clear of self hits.

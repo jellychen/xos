@@ -103,9 +103,11 @@ float EmissiveVisibility(float3 origin, float3 point,
 }
 
 float3 EmissiveIrradiance(float3 world, float3 normal, float radius, constant float4* records) {
-    const uint emitters = uint(records[0].x);
-    const uint blockers = uint(records[0].y);
-    constant float4* bounds = records + 1u + emitters * 4u;
+    const float4 counts = records[0];
+    const uint emitters = uint(counts.z);
+    const uint blockers = uint(counts.y);
+    // Reflection-only radiance follows the diffuse prefix before the shared blockers.
+    constant float4* bounds = records + 1u + uint(counts.x) * 4u;
     constant float4* geometry = bounds + blockers * 2u;
     float3 irradiance(0.0);
     // A world-space normal offset keeps both receivers and planar emitters clear of self hits.

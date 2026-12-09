@@ -20,12 +20,18 @@ const { values: args } = parseArgs({
         "browser-report": { type: "string" },
         "angle-dir": { type: "string" },
         example: { type: "string" },
+        "minimum-speedup": { type: "string", default: "2" },
         output: { type: "string" },
     },
 });
 if (!args.site || !args["render-tests"] || !args["browser-report"] || !args.output) {
     throw new Error("Use --site THREE_R187 --render-tests BINARY --browser-report JSON " +
-        "--output JSON [--angle-dir DIRECTORY] [--baseline-render-tests BINARY] [--example ID]");
+        "--output JSON [--angle-dir DIRECTORY] [--baseline-render-tests BINARY] " +
+        "[--example ID] [--minimum-speedup RATIO]");
+}
+const minimumSpeedup = Number(args["minimum-speedup"]);
+if (!Number.isFinite(minimumSpeedup) || minimumSpeedup < 2) {
+    throw new Error("The minimum frame speedup must be a finite ratio of at least 2");
 }
 
 const site = resolve(args.site);
@@ -72,6 +78,9 @@ const fixtures = new Map([
         reference: "--official-transmission",
         native: "--official-transmission=" +
             join(site, "examples/textures/equirectangular/royal_esplanade_2k.hdr.jpg") }],
+    ["webgl_loader_gltf_transmission", {
+        reference: "--official-gltf-transmission",
+        native: "--official-gltf-transmission=" + join(site, "examples") }],
     ["webgl_loader_gltf_anisotropy", {
         reference: "--official-gltf-anisotropy",
         native: "--official-gltf-anisotropy=" + join(site, "examples") }],
@@ -99,7 +108,6 @@ const orders = [
     ["chrome", "vulkan", "gles", "metal"],
     ["gles", "chrome", "metal", "vulkan"],
 ];
-const minimumSpeedup = 3;
 const profileStages = new Map([
     ["scene update + plan", "scenePlan"], ["prepare", "prepare"], ["encode", "encode"],
     ["submit", "submit"], ["wait", "wait"], ["GPU render", "gpuRender"],

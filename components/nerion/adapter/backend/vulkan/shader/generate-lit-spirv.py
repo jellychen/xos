@@ -70,6 +70,8 @@ def main():
     stages.add_argument("--outline-only", action="store_true")
     stages.add_argument("--indirect-only", action="store_true")
     stages.add_argument("--reflection-only", action="store_true")
+    stages.add_argument("--transmission-only", action="store_true",
+                        help="regenerate the forward fragments that sample the glass backdrop")
     stages.add_argument("--lit-fragments-only", action="store_true",
                         help="regenerate forward fragments, ambient guide variants and lit masks")
     stages.add_argument("--shadowed-fragments-only", action="store_true",
@@ -419,11 +421,14 @@ void main() {
     ambient_shader = literal(
         (backend / "postprocess/ambient-occlusion.h").read_text(), "vulkanAmbientOcclusion")
     ambient_shader += packed_response
-    ambient_shader += literal(
-        (backend.parents[2] / "glsl-ambient-occlusion.h").read_text(), "glslAmbientOcclusion")
+    ambient_source = (backend.parents[2] / "glsl-ambient-occlusion.h").read_text()
+    horizon_source = literal(ambient_source, "glslHorizonOcclusionInputs") + literal(
+        (backend.parents[2] / "horizon-occlusion-shading.h").read_text(), "horizonOcclusionShading")
+    ambient_source = literal(ambient_source, "glslAmbientOcclusion")
     ambient_pass_variants = tuple(
         ("ambient" + name.capitalize() + "Fragment", "frag",
-         ambient_shader.replace("\n", f"\n#define NXR_AO_{name.upper()}\n", 1),
+         ambient_shader.replace("\n", f"\n#define NXR_AO_{name.upper()}\n", 1) +
+         (horizon_source if name == "gather" else "") + ambient_source,
          f"postprocess/ambient-{name}-fragment-spirv.h")
         for name in ("gather", "filter", "resolve"))
     indirect_shader = literal(
@@ -448,11 +453,13 @@ void main() {
     reflection_source = (backend.parents[2] / "glsl-screen-reflections.h").read_text()
     reflection_history = (backend.parents[2] / "reflection-history-shading.h").read_text()
     world_reflections = (backend.parents[2] / "world-reflection-shading.h").read_text()
+    rough_reflection_samples = (backend.parents[2] / "rough-reflection-sampling.h").read_text()
     reflection_shader += (packed_response + environment + environment_box
                           + literal(reflection_source, "glslScreenReflectionTools")
                           + literal(reflection_history, "glslReflectionHistoryInputs")
                           + literal(reflection_history, "reflectionHistoryShading")
                           + literal(world_reflections, "worldReflectionShading")
+                          + literal(rough_reflection_samples, "roughReflectionSampling")
                           + literal(reflection_source, "glslScreenReflections"))
     reflection_variants = (("screenReflectionFragment", "frag", reflection_shader,
                             "postprocess/screen-reflection-fragment-spirv.h"),
@@ -520,6 +527,9 @@ void main() {
         variants = tuple(variant for variant in mesh_variants + color_variants
                          if variant[1] == "vert" and "DeformedVertex" in
                          variant[0][:1].upper() + variant[0][1:])
+    elif options.transmission_only:
+        variants = tuple(v for v in lit_variants + color_variants + ambient_mesh_variants
+                         if v[1] == "frag" and "#define NXR_TRANSMISSION\n" in v[2])
     elif options.lit_fragments_only:
         variants = tuple(variant for variant in lit_variants + color_variants + ambient_mesh_variants
                          if variant[1] == "frag" and (variant[2].endswith(fragment) or

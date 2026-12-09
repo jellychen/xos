@@ -1,0 +1,47 @@
+name: Printer Slicer checks
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/printer-slicer.yml
+      - benchmark/printer-slicer/**
+      - components/printer-slicer/**
+      - xmake.config.lua
+      - xmake.lua
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  geometry:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install pinned GLM headers
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 -o glm.tar.gz \
+            https://github.com/g-truc/glm/archive/refs/tags/1.0.3.tar.gz
+          read -r digest _ < <(cmake -E sha256sum glm.tar.gz)
+          test "$digest" = 6775e47231a446fd086d660ecc18bcd076531cfedd912fbd66e576b118607001
+          cmake -E tar xzf glm.tar.gz
+          cmake -S glm-1.0.3 -B glm-build -DGLM_BUILD_LIBRARY=OFF \
+            -DGLM_BUILD_TESTS=OFF -DGLM_BUILD_INSTALL=ON
+          cmake --install glm-build --prefix "$RUNNER_TEMP/printer-slicer-glm"
+      - name: Build and test slicer
+        run: |
+          cmake -S components/printer-slicer -B "$RUNNER_TEMP/printer-slicer" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/printer-slicer-glm"
+          cmake --build "$RUNNER_TEMP/printer-slicer" --config Release --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/printer-slicer" -C Release --output-on-failure

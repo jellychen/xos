@@ -7,7 +7,6 @@
 #include "official-frame-sequence.h"
 #include "official-room.h"
 
-#include "../../components/nerion/adapter/readback-profile.h"
 #include "../../components/nerion/asset/model/loader.h"
 #include "../../components/nerion/scene/camera/cube.h"
 #include "../../components/nerion/scene/camera/perspective.h"
@@ -15,12 +14,8 @@
 #include "../../components/nerion/scene/scene.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <iostream>
 #include <stdexcept>
-#include <utility>
-#include <vector>
 
 namespace XOS::Nerion::test {
 namespace {
@@ -221,68 +216,15 @@ void BenchmarkOfficialGltfRoom(
 void ProfileOfficialGltfDispersion(
     const IsolatedOptions&       options,
     const std::filesystem::path& examples) {
-    using Detail::ReadbackProfile;
-    if (options.backend_ != Backend::VULKAN) {
-        throw std::invalid_argument("Official dispersion stage profiling requires Vulkan");
-    }
     RoomAssetScene fixture{OfficialGltfRoom::DISPERSION, examples};
-    auto           timedOptions     = options;
-    timedOptions.enable_gpu_timing_ = true;
-    const auto         device       = Detail::MakeDevice(timedOptions);
-    Detail::Compositor compositor{device->MaxSampledTextureExtent()};
-    fixture.Prepare(*device, compositor);
-    const auto view = fixture.View();
-    // The profile uses the same standalone plan as the full-frame benchmark. Transfer to
-    // the CPU only happens after its GPU timestamps have closed.
-    const auto render = [&](unsigned frame, ReadbackProfile* profile) {
-        fixture.SetPose(frame);
-        const auto& plan = compositor.Build(
-            view,
-            kOfficialCaptureSize,
-            1,
-            {0, 0, 0, 1},
-            fixture.Output(),
-            true,
-            {},
-            false,
-            false,
-            true);
-        static_cast<void>(device->Readback(plan, profile));
-        compositor.Finish(true);
-    };
-    constexpr unsigned kWarm    = 7;
-    constexpr unsigned kSamples = 40;
-    for (unsigned frame = 1; frame <= kWarm; ++frame) {
-        render(frame, nullptr);
-    }
-    constexpr std::array kStages{
-        std::pair{            "GPU render",        &ReadbackProfile::gpu_render_ms_},
-        std::pair{"Opaque backdrop raster",        &ReadbackProfile::scene_draw_ms_},
-        std::pair{         "Backdrop copy", &ReadbackProfile::transmission_copy_ms_},
-        std::pair{    "Backdrop mip chain", &ReadbackProfile::transmission_mips_ms_},
-        std::pair{        "Display raster", &ReadbackProfile::transmission_draw_ms_},
-    };
-    std::array<std::vector<double>, kStages.size()> samples;
-    for (unsigned frame = 1; frame <= kSamples; ++frame) {
-        ReadbackProfile profile{
-            .measure_scene_output_ = true, .measure_transmission_capture_ = true};
-        render(frame, &profile);
-        for (std::size_t index = 0; index < kStages.size(); ++index) {
-            // A missing driver timestamp must not be counted as a zero-duration stage.
-            if (const auto ms = profile.*kStages[index].second) {
-                samples[index].push_back(*ms);
-            }
-        }
-    }
-    for (std::size_t index = 0; index < kStages.size(); ++index) {
-        auto& times = samples[index];
-        if (times.size() != kSamples) {
-            throw std::runtime_error("The original dispersion plan did not report every stage");
-        }
-        std::ranges::sort(times);
-        std::cout << kStages[index].first << " p50 " << times[kSamples / 2 - 1] << " ms, p95 "
-                  << times[kSamples * 95 / 100 - 1] << " ms\n";
-    }
+    ProfileOfficialGlassFrames(
+        options,
+        fixture.View(),
+        [&](unsigned frame) { fixture.SetPose(frame); },
+        fixture.Output(),
+        [&](Detail::Device& device, Detail::Compositor& compositor) {
+            fixture.Prepare(device, compositor);
+        });
 }
 
 }  // namespace XOS::Nerion::test

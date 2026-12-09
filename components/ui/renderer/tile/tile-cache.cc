@@ -6,6 +6,7 @@
 #include "tile-cache.h"
 
 #include "common/container/inlined-vector.h"
+#include "renderer/paint-device-transform.h"
 
 #include "include/core/SkBBHFactory.h"
 #include "include/core/SkCanvas.h"
@@ -145,6 +146,10 @@ bool TileCache::Draw(
     const SkRect&                                                  bounds,
     std::uint64_t                                                  revision,
     const std::function<void(SkCanvas&, std::span<const SkRect>)>& paint) {
+    if (PaintDeviceTransform::IsRecording(canvas)) {
+        // Keep nested content in the outer picture so all pixel widths use its true scale.
+        return false;
+    }
     const auto matrix = canvas.getLocalToDeviceAs3x3();
     const auto scaleX = matrix.getScaleX();
     const auto scaleY = matrix.getScaleY();
@@ -261,7 +266,9 @@ bool TileCache::Draw(
         if (!clipped) {
             SkPictureRecorder recorder;
             SkRTreeFactory    hierarchy;
-            paint(*recorder.beginRecording(bounds, largeGrid ? &hierarchy : nullptr), {});
+            auto& drawing = *recorder.beginRecording(bounds, largeGrid ? &hierarchy : nullptr);
+            const PaintDeviceTransform recordingTransform(drawing, matrix);
+            paint(drawing, {});
             picture_ = recorder.finishRecordingAsPicture();
             if (!picture_) {
                 return false;
@@ -359,6 +366,7 @@ bool TileCache::Draw(
         SkRTreeFactory    hierarchy;
         auto& drawing =
             *recorder.beginRecording(missing, missingTiles.size() >= 4 ? &hierarchy : nullptr);
+        const PaintDeviceTransform recordingTransform(drawing, matrix);
         drawing.clipRect(missing);
         paint(drawing, std::span(missingTiles));
         recording = recorder.finishRecordingAsPicture();

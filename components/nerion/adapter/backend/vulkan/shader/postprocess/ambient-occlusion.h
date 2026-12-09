@@ -19,7 +19,7 @@ layout(set=0,binding=3) uniform usampler2D responseImage;
 layout(push_constant) uniform Occlusion {
     mat4 clipToWorld;
     vec4 trace;   // Near plane, far plane, world radius and bias.
-    vec4 resolve; // Strength, pixel scale, gather stride and orthographic flag.
+    vec4 resolve; // Strength, pixel scale (negative for horizon), stride and orthographic flag.
 };
 layout(location=0) out vec4 outputColor;
 

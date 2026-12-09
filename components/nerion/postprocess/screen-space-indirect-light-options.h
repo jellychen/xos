@@ -59,6 +59,13 @@ struct ScreenSpaceIndirectLightOptions {
      * surfaces outside the View. This work shares the existing world-space triangle budget.
      */
     unsigned world_diffuse_bounces_{1};
+
+    /**
+     * @brief Subdivide large diffuse relays when spare world-space emitter records are available.
+     * @details The high-quality Scene preset enables this. Each child solves its own visibility
+     * so a partially occluded wall can relay light from its exposed area.
+     */
+    bool refine_world_diffuse_patches_{};
 };
 
 }  // namespace XOS::Nerion

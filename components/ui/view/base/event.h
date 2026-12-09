@@ -7,6 +7,7 @@
 #define NXR_UI_VIEW_BASE_EVENT_H
 
 #include "platform/pointer-event.h"
+#include "platform/file-drop-event.h"
 #include "platform/text-input-event.h"
 
 #include "include/core/SkPoint.h"
@@ -48,8 +49,8 @@ public:
     /**
      * @brief Payload of a pointer, keyboard command or semantic component event.
      */
-    using Value =
-        std::variant<std::monostate, PointerEvent, bool, float, std::string, double, TextCommand>;
+    using Value = std::variant<std::monostate, PointerEvent, bool, float, std::string, double,
+                               TextCommand, FileDropEvent>;
 
     /**
      * @brief Look up the case-sensitive event name.

@@ -271,9 +271,15 @@ int main() {
 
 `MarkdownView` 是可选择和复制的 Skia 阅读组件，支持 CommonMark 标题、引用、列表、链接、代码、分隔线，以及 GFM 删除线、任务清单和表格。紧凑的等宽表格会按列对齐，复杂表格保留为可选择的内容行。订阅 `link-activated` 后由应用决定如何处理链接。配置 `SetImageResolver()` 可接入应用的图片资源，缺少图片时显示替代文本。
 
+Markdown 组件使用 UI 模块自带的 C++ 解析器。解析器先识别块结构并收集引用定义，再处理行内定界符并生成 Skia 使用的富文本片段。支持标题、引用、列表、任务清单、对齐表格、代码、链接和图片。原始 HTML 按文本显示。文件和内存输入均接受 UTF-8 BOM，同样式的相邻文本合并为一个片段。用 `xmake run ui_tests --benchmark-markdown-parser` 测量包含 10 万个实体的解析。[CommonMark 语法](https://spec.commonmark.org/0.31.2/) · [GFM 扩展](https://github.github.com/gfm/)
+
+表格最多识别 128 列。稀疏表格达到空单元格的补齐上限后，余下的行继续按普通 Markdown 解析。
+
+编辑中尚未闭合的链接、HTML 标签和行内定界符会尽量按字面保留，后续合法语法继续解析。完整的行内 HTML 标签和注释按原样显示。未闭合的围栏代码块遵循 Markdown 语义，持续到当前容器末尾。
+
 `MarkdownEditor` 直接编辑 UTF-8 源码，支持高亮、行号、搜索、原生输入法、撤销和重做。`WrapSelection()` 可以把加粗、斜体或链接格式作为一次编辑。`markdown-edited` 事件适合大文档，它只通知已发生编辑。需要完整源码时调用 `GetMarkdown()`。
 
-`MarkdownWorkspace` 把两者放在同一个控件里，`mode="edit|split|read-only"` 分别选择源码、实时分栏或只读预览。切换模式保留同一编辑器和历史。分栏模式在提交文字后合并短时间内的改动，由后台解析并准备预览，旧任务结果会被丢弃。应用自行布局时可以用 `MarkdownEditor::SetLivePreview()` 绑定一个独立的 `MarkdownView`。
+`MarkdownWorkspace` 把两者放在同一个控件里，`mode="edit|split|read-only"` 分别选择源码、实时分栏或只读预览。切换模式保留同一编辑器和历史。分栏模式会合并短时间内的编辑，由后台解析并排版。旧编辑版本在下一个取消检查点停止。视口宽度变化时复用解析和字形结果，按当前宽度重新换行。应用自行布局时可以用 `MarkdownEditor::SetLivePreview()` 绑定一个独立的 `MarkdownView`。
 
 ```xml
 <MarkdownWorkspace id="notes" width="100%" height="440" mode="split"
@@ -304,7 +310,7 @@ int main() {
 
 可复制 [Paper and Ink 示例包](../../benchmark/ui/samples/gallery/markdown-theme-pack/theme-package.xml)。调试台用 `xmake run ui_gallery --theme-variant ink` 打开深色变体，也可以用工作区上方的主题下拉框切换。
 
-运行 `xmake run ui_gallery --component MarkdownWorkspace` 体验三种模式。使用 `xmake run ui_tests --benchmark-markdown-edit` 测量 50 万字符的单行和多行编辑及 CPU 绘制，使用 `xmake run ui_tests --native-markdown-preview` 验证原生窗口的实时预览。Markdown 解析使用 MD4C 0.5.3，源码准备步骤见 [首次检出与本地依赖](../../README.md#首次检出与本地依赖)。
+运行 `xmake run ui_gallery --component MarkdownWorkspace` 体验三种模式。使用 `xmake run ui_tests --benchmark-markdown-edit` 测量 50 万字符的单行和多行编辑及 CPU 绘制，使用 `xmake run ui_tests --native-markdown-preview` 验证原生窗口的实时预览。
 
 ### 自定义主题与外观
 
@@ -362,6 +368,8 @@ int main() {
 `corner-radii="5 10 10 10"` 从左上角开始按顺时针设置四个圆角。C++ 可调用 `SetCornerRadii()`。描边、背景模糊、阴影和键鼠拾取共用同一个轮廓，只有启用 `clip-to-outline` 时才裁切子元素并排除圆角之外的命中位置。
 
 元素可用 `box-shadow` 或 C++ 的 `SetBoxShadows()` 设置多层阴影。每层支持水平和垂直偏移、模糊半径、带符号的扩散半径、颜色和 `inset`。尺寸使用逻辑像素，可附加 `px`。颜色支持项目现有的 `#RRGGBB`、`#AARRGGBB` 和 `rgb()`、`rgba()`。逗号分隔阴影层，第一层绘制在同类阴影的最上面。用 `box-shadow="none"` 清空。阴影跟随元素圆角和变换，布局与点击区域仍使用元素本身的几何范围。
+
+使用 `border-width="hairline"` 绘制一个物理像素宽的内边框，颜色仍取 `border-color`。C++ 可调用 `SetPhysicalBorder(1, color)`。宽度由实际绘制变换计算，窗口换 DPI 和瓦片回放时仍使用物理像素。
 
 ```xml
 <Flex background="#FFFFFF" corner-radius="12"
@@ -989,6 +997,15 @@ EGL 窗口表面接入后，在同一 ARM64 Xvfb 会话以直呈、离屏、离�
 切换到 Wayland EGL 直呈后，同一虚拟机的 X11 和 Wayland 均通过批量原生回归，聊天基准记录的 GPU 帧回读次数为零。Weston 60 Hz 的最后两轮严格复测中，滚动、批量更新与输入并发时分别提交 59.84 和 59.47 帧每秒，键盘分发到提交的 p95 为 16.98 和 17.11 ms。另在 Weston 2× 输出上确认了 EGL 提交的缓冲缩放和 GPU 瓦片像素。上述回归使用 Mesa 软件驱动。
 
 ## 事件、渲染与输入
+
+文件拖入默认关闭。需要接收文件的组件可设置 `accept-file-drop="true"` 或调用 `SetAcceptsFileDrop(true)`，通过 `on-file-drop` 或 `AddEventListener("file-drop", …)` 订阅。命中最前面的组件后，沿父链寻找最近的可接收目标，事件经过捕获、目标和冒泡阶段。`std::get<FileDropEvent>(event.GetValue())` 提供本地文件和目录路径 `paths_`，以及窗口逻辑坐标 `position_`。应用根据文件类型和当前状态决定如何处理这些路径。
+
+```xml
+<Flex accept-file-drop="true" on-file-drop="importFiles"
+      border-width="hairline" border-color="#C8D1D7">
+  <Label text="拖入文件" />
+</Flex>
+```
 
 所有 `Element` 都可以用 `AddEventListener` 监听捕获、目标和冒泡阶段。按钮、文本框和滑块等组件还提供类型化回调。XML 用 `on-click` 或 `on-submit` 监听目标，用 `on-capture-click` 和 `on-bubble-click` 在容器上集中处理后代事件。这些属性把应用动作名和 `ViewEvent` 一起传给 `LayoutOptions::on_event_`。事件沿开始时保留的路径传播。可用 `xmake run ui_tests --benchmark-picking` 复跑 5 万元素的命中查询和指针派发。指针事件的 `GetValue()` 提供当前监听者的局部点，`GetWindowPointerPosition()` 在捕获、目标和冒泡阶段都返回原始的窗口客户区逻辑坐标。可以从 UI 线程增删子树或替换根。绘制期间增删子树会请求下一帧，测量回调应只计算尺寸。
 

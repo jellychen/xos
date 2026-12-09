@@ -4,6 +4,7 @@
  */
 
 #include "compositor.h"
+#include "refraction-receivers.h"
 #include "planar-reflections.h"
 #include "prune-indirect-draws.h"
 #include "../adapter/scene-raster.h"
@@ -1547,8 +1548,14 @@ void Compositor::AppendContent(
             indirect && indirect->strength_ > 0 && indirect->mesh_emitters_;
         const bool specularEmitters =
             reflections && reflections->strength_ > 0 && reflections->world_space_emitters_;
+        // The diffuse proxy evaluates analytic lights. Keep screen/IBL when a scene
+        // environment would give the captured surface a different radiance.
+        const bool specularLitSurfaces =
+            reflections && reflections->strength_ > 0 && reflections->world_space_lit_surfaces_ &&
+            (!scene->GetScene().environment_ || scene->GetScene().environment_intensity_ <= 0);
         const bool preserveOffscreen =
-            (diffuseEmitters || specularEmitters) && MayHaveWorldEmitters(scene->GetScene());
+            specularLitSurfaces ||
+            ((diffuseEmitters || specularEmitters) && MayHaveWorldEmitters(scene->GetScene()));
         const auto range = AppendSceneDraws(
             scene->GetScene(),
             scene->Camera(),
@@ -1593,8 +1600,12 @@ void Compositor::AppendContent(
             frame_.passes_.emplace_back(ClearPass{target.index_, clearColor});
             return;
         }
+        auto occlusion = screenLightingEnabled ? scene->ScreenSpaceAmbientOcclusion() : std::nullopt;
         if (shadows) {
+            // A View may retain ordinary direct shadows while independently testing AO or GI.
+            const bool quality = !inspectDepth && scene->HighQualityShadows();
             shadows->uniforms_.raster_.x = static_cast<float>(clip.height_);
+            shadows->uniforms_.raster_.w = quality ? 1.0f : 0.0f;
         }
         auto* shadowPlan = shadows.get();
         if (shadows) {
@@ -1604,7 +1615,6 @@ void Compositor::AppendContent(
             lighting.backdrop_uv_ = {1, 1, 0, 0};
         }
         std::optional<ScreenSpaceLightingPass> screenLighting;
-        auto occlusion = screenLightingEnabled ? scene->ScreenSpaceAmbientOcclusion() : std::nullopt;
         // Only collect beauty depth for SSR when a candidate mirror survived draw collection.
         // Inspecting the collected packets avoids traversing the scene a second time.
         const bool ssrBeauty =
@@ -1658,22 +1668,29 @@ void Compositor::AppendContent(
                         indirect,
                         occlusion});
                 if (preserveOffscreen &&
-                    ((indirect && diffuseEmitters) || (reflections && specularEmitters))) {
+                    ((indirect && diffuseEmitters) ||
+                     (reflections && (specularEmitters || specularLitSurfaces)))) {
                     // Diffuse transport is built in world coordinates before camera-only pruning.
                     auto emitters = std::make_shared<const EmissiveLighting>(
-                        opaque, world_occluder_partitions_,
-                        indirect && diffuseEmitters ? &*indirect : nullptr);
-                    if (!emitters->Packed().empty()) {
-                        if (indirect && diffuseEmitters) {
-                            // Removing source radiance from the screen gather is only needed
-                            // when the diffuse pass also integrates it in world space.
-                            emitters->MarkSources(
-                                std::span{frame_.draws_}.subspan(first, opaque.size()));
-                            screenLighting->emitters_ = emitters;
-                        }
-                        if (reflections && specularEmitters) {
-                            screenLighting->reflection_emitters_ = std::move(emitters);
-                        }
+                        opaque,
+                        world_occluder_partitions_,
+                        indirect && diffuseEmitters ? &*indirect : nullptr,
+                        WorldReflectionLighting{
+                            .include_emitters_ = reflections && specularEmitters,
+                            .lighting_ =
+                                reflections && specularLitSurfaces && lighting.environment_.w == 0
+                                    ? &lighting
+                                    : nullptr,
+                            .shadows_ = shadowPlan});
+                    if (indirect && diffuseEmitters && emitters->HasDiffuse()) {
+                        // Only diffuse sources are removed from the screen gather. The lit
+                        // proxies share visibility storage without injecting that light into GI.
+                        emitters->MarkSources(
+                            std::span{frame_.draws_}.subspan(first, opaque.size()));
+                        screenLighting->emitters_ = emitters;
+                    }
+                    if (reflections && emitters->HasReflections()) {
+                        screenLighting->reflection_emitters_ = std::move(emitters);
                     }
                 }
             }
@@ -1692,6 +1709,10 @@ void Compositor::AppendContent(
             if (transmissionStart) {
                 *transmissionStart -= removed;
             }
+        }
+        if (transmissionStart && scene->GetScene().IsHighQualityRenderingEnabled()) {
+            FindRefractionReceivers(
+                std::span{frame_.draws_}.subspan(first, *transmissionStart - first), lighting);
         }
         auto& attachment = frame_.targets_[target.index_];
         attachment.sample_depth_ |= inspectDepth;

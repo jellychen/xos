@@ -41,9 +41,14 @@ struct BoxShadowPaint {
  */
 struct ViewDecoration {
     /**
-     * @brief Inner border thickness in logical pixels.
+     * @brief Inner border thickness in its current unit.
      */
     float border_width_ = 0;
+
+    /**
+     * @brief True when the border thickness is measured in physical pixels.
+     */
+    bool border_physical_ = false;
 
     /**
      * @brief Border color in sRGB.

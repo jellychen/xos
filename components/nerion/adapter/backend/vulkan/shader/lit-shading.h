@@ -658,7 +658,7 @@ inline constexpr auto litShadingBody = R"shader(
             if (!invisible) {
                 float spread = nxrExtendedPbr && (materialMaps & 32768) != 0 ? -material[2].w : 0.0;
                 NxrTransmittedLight volume = NxrTransmitBackdrop(
-                    worldPosition, view, normal, lighting.worldToClip, lighting.backdropUV,
+                    worldPosition, view, normal, NXR_GLASS_VIEW_ARGUMENT lighting.worldToClip, lighting.backdropUV,
                     material[8].xyz, thickness, material[6].z, roughness, spread, material[6].w,
                     material[7].rgb, base.rgb * (1.0 - metal));
                 // The dielectric and metallic lobes share the energy removed from transmission.

@@ -175,7 +175,7 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 /**
  * @brief Owns the layer and forwards AppKit input and lifecycle events.
  */
-@interface NXRDesktopView : NSView <NSWindowDelegate, NSTextInputClient> {
+@interface NXRDesktopView : NSView <NSWindowDelegate, NSTextInputClient, NSDraggingDestination> {
 @public
     /**
      * @brief Borrowed backend, cleared before closing the native window.
@@ -648,6 +648,57 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 }
 
 /**
+ * @brief Ask the component tree whether the current file drop position is enabled.
+ * @param sender Borrowed AppKit drag session.
+ * @return A copy-only operation or NSDragOperationNone.
+ */
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    return [self draggingUpdated:sender];
+}
+
+/**
+ * @brief Update native drag feedback without extracting file paths during motion.
+ * @param sender Borrowed AppKit drag session.
+ * @return Copy for an enabled target, otherwise none.
+ */
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    const auto point = [self convertPoint:sender.draggingLocation fromView:nil];
+    return owner_ && (sender.draggingSourceOperationMask & NSDragOperationCopy) &&
+                   owner_->CanDropFiles(SkPoint::Make(point.x, point.y))
+               ? NSDragOperationCopy : NSDragOperationNone;
+}
+
+/**
+ * @brief Read local file URLs only when the application accepts the final drop position.
+ * @param sender Native drag source with its actual pasteboard.
+ * @return True when the component route accepted the files.
+ */
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    auto owner = owner_ ? owner_->weak_from_this().lock() : nullptr;
+    const auto point = [self convertPoint:sender.draggingLocation fromView:nil];
+    XOS::UI::FileDropEvent event{.position_ = SkPoint::Make(point.x, point.y), .paths_ = {}};
+    if (!owner || !(sender.draggingSourceOperationMask & NSDragOperationCopy) ||
+        !owner->CanDropFiles(event.position_)) {
+        return NO;
+    }
+    const auto files = [sender.draggingPasteboard readObjectsForClasses:@[NSURL.class]
+        options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    try {
+        for (NSURL* url in files) {
+            if (url.isFileURL && url.fileSystemRepresentation) {
+                std::filesystem::path file(url.fileSystemRepresentation);
+                if (file.is_absolute()) {
+                    event.paths_.push_back(std::move(file));
+                }
+            }
+        }
+    } catch (...) {
+        return NO;
+    }
+    return owner->DispatchFileDrop(std::move(event));
+}
+
+/**
  * @brief Request a context menu without changing primary selection or capture.
  * @param event Native secondary press.
  */
@@ -1004,6 +1055,7 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     }
     view->owner_                = this;
     view.wantsLayer             = YES;
+    [view registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
     view.layerContentsPlacement = NSViewLayerContentsPlacementScaleAxesIndependently;
     content_view_               = view;
     SetNativeBackdrop(InstallBackdrop(window_, view, options.backdrop_));
@@ -1720,6 +1772,7 @@ void AppKitWindow::DestroyNative() noexcept {
     }
     auto* view   = static_cast<NXRDesktopView*>(content_view_);
     view->owner_ = nullptr;
+    [view unregisterDraggedTypes];
     [NSNotificationCenter.defaultCenter removeObserver:view];
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:view];
     window_.delegate = nil;

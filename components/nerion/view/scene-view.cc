@@ -132,6 +132,25 @@ const std::optional<RenderPixelatedOptions>& SceneView::RenderPixelated() const 
 }
 
 /**
+ * @brief Select the penumbra filter for this camera and invalidate accumulated samples.
+ * @param enabled Local filter choice, or empty to restore inheritance.
+ */
+void SceneView::SetHighQualityShadows(std::optional<bool> enabled) noexcept {
+    if (high_quality_shadows_ != enabled) {
+        high_quality_shadows_ = enabled;
+        ResetTaa();
+    }
+}
+
+/**
+ * @brief Resolve the camera override at paint time so later scene edits take effect.
+ * @return True for stable disk filtering of extended directional lights.
+ */
+bool SceneView::HighQualityShadows() const noexcept {
+    return high_quality_shadows_.value_or(GetScene().IsHighQualityRenderingEnabled());
+}
+
+/**
  * @brief Enable opaque reflections for this view on a supported backend.
  * @param options Trace controls, or std::nullopt to turn the effect off.
  * @throws std::invalid_argument If distance or thickness is invalid or strength is outside [0,

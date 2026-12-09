@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_ADVANCED_MARKDOWN_VIEW_H
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_MARKDOWN_VIEW_H
 
-#include "markdown/markdown-style.h"
+#include "markdown-style.h"
 #include "rich-text.h"
 
 #include <filesystem>

@@ -166,6 +166,18 @@ public:
     [[nodiscard]] const std::optional<RenderPixelatedOptions>& RenderPixelated() const noexcept;
 
     /**
+     * @brief Override filtering of a directional light with a nonzero angular radius.
+     * @param enabled True uses a stable disk, false uses the ordinary filter, empty inherits.
+     */
+    void SetHighQualityShadows(std::optional<bool> enabled) noexcept;
+
+    /**
+     * @brief Resolve the direct-shadow filter independently of the View's screen-space effects.
+     * @return The override when set, otherwise whether the Scene selects high quality.
+     */
+    [[nodiscard]] bool HighQualityShadows() const noexcept;
+
+    /**
      * @brief Enable opaque reflections for this view on a supported backend.
      * @param options Trace controls, or std::nullopt to turn the effect off.
      * @throws std::invalid_argument If distance or thickness is invalid or strength is outside [0,
@@ -271,6 +283,11 @@ private:
      * @brief Explicit low-resolution render policy, which can override an enabled Scene default.
      */
     std::optional<std::optional<RenderPixelatedOptions>> render_pixelated_;
+
+    /**
+     * @brief Camera-specific penumbra filter, or empty to follow the Scene's quality preset.
+     */
+    std::optional<bool> high_quality_shadows_;
 
     /**
      * @brief Local reflection override. An empty inner optional disables the inherited effect.

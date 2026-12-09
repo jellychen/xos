@@ -280,13 +280,15 @@ RichTextLayout& RichTextLayout::operator=(RichTextLayout&& other) noexcept = def
  * @param runEnds Exclusive UTF-16 end of each source span.
  * @param style Default paragraph style.
  * @param independent True when the current thread must avoid the UI's caches.
+ * @param stop Optional cancellation for unpublished shapes.
  */
 void RichTextLayout::Build(
     std::u16string_view          text,
     std::span<const RichTextRun> runs,
     std::span<const std::size_t> runEnds,
     const ParagraphStyle&        style,
-    bool                         independent) {
+    bool                         independent,
+    Common::StopToken               stop) {
     const auto hasFormattedLines =
         std::ranges::any_of(runs, [](const auto& run) { return run.line_ != RichLineStyle{}; });
     if (hard_lines_ != hasFormattedLines) {
@@ -300,6 +302,10 @@ void RichTextLayout::Build(
     auto        reuse     = retained.begin();
     std::size_t newBlocks = 0;
     for (std::size_t first = 0; first < text.size();) {
+        if (stop.stop_requested()) {
+            Reset();
+            return;
+        }
         // An adjacent edit can turn an old CR boundary into the middle of a new CRLF.
         while (reuse != retained.end() &&
                (reuse->first_ < first || !IsBlockBoundary(text, reuse->first_) ||
@@ -324,6 +330,10 @@ void RichTextLayout::Build(
     if (hard_lines_) {
         std::size_t ordinal = 0;
         for (auto& block : blocks_) {
+            if (stop.stop_requested()) {
+                Reset();
+                return;
+            }
             const auto paintEnd = ExcludeRichLineSeparator(text, block.first_, block.last_);
             if (paintEnd < block.last_) {
                 const auto run = std::ranges::upper_bound(runEnds, block.last_ - 1);
@@ -410,6 +420,9 @@ void RichTextLayout::Build(
                     std::move(fonts), SkUnicodes::ICU::Make());
                 // A lane owns these mutable caches until all of its paragraphs have been built.
                 for (auto* block : lane) {
+                    if (stop.stop_requested()) {
+                        return;
+                    }
                     buildBlock(*block, resources->first, resources->second);
                     block->resources_ = resources;
                 }
@@ -418,17 +431,28 @@ void RichTextLayout::Build(
     } else
 #endif
     {
-        sk_sp<FontCollection> fonts;
+        sk_sp<FontCollection> shortFonts;
+        sk_sp<FontCollection> longFonts;
         const auto unicode = independent ? SkUnicodes::ICU::Make() : GetTextUnicode();
-        if (independent) {
-            fonts = sk_make_sp<FontCollection>();
-            fonts->setDefaultFontManager(GetSystemFontManager());
-            fonts->getParagraphCache()->turnOn(false);
-        }
         for (auto& block : blocks_) {
+            if (stop.stop_requested()) {
+                Reset();
+                return;
+            }
             if (!block.paragraph_) {
-                buildBlock(block, fonts ? fonts : GetTextFonts(
-                    block.last_ - block.first_ <= 2 * kBlockLength), unicode);
+                const bool cacheable = block.last_ - block.first_ <= 2 * kBlockLength;
+                if (!independent) {
+                    buildBlock(block, GetTextFonts(cacheable), unicode);
+                    continue;
+                }
+                // Repeated short paragraphs can share shaping in a worker-local bounded cache.
+                auto& fonts = cacheable ? shortFonts : longFonts;
+                if (!fonts) {
+                    fonts = sk_make_sp<FontCollection>();
+                    fonts->setDefaultFontManager(GetSystemFontManager());
+                    fonts->getParagraphCache()->turnOn(cacheable);
+                }
+                buildBlock(block, fonts, unicode);
             }
         }
     }
@@ -491,9 +515,10 @@ bool RichTextLayout::NeedsBuild() const noexcept {
 /**
  * @brief Reuse shaping while accumulating the exact wrapped height of the document.
  * @param width Logical paragraph width.
+ * @param stop Optional cancellation for unpublished geometry.
  * @return Measured content extent.
  */
-SkSize RichTextLayout::Layout(float width) {
+SkSize RichTextLayout::Layout(float width, Common::StopToken stop) {
     if (width_ == width) {
         return size_;
     }
@@ -537,6 +562,9 @@ SkSize RichTextLayout::Layout(float width) {
             [&](const auto& lane) {
                 // Preserved and newly built blocks can interleave. Group by cache ownership.
                 for (auto* block : lane) {
+                    if (stop.stop_requested()) {
+                        return;
+                    }
                     wrapBlock(*block);
                 }
             },
@@ -546,6 +574,10 @@ SkSize RichTextLayout::Layout(float width) {
     float bottom = 0;
     float widest = 0;
     for (auto& block : blocks_) {
+        if (stop.stop_requested()) {
+            width_.reset();
+            return size_;
+        }
         wrapBlock(block);
         // The next block owns the empty trailing line after the shared hard break.
         const auto height =

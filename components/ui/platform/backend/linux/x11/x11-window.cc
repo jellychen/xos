@@ -13,6 +13,7 @@
 #include "x11-clipboard.h"
 
 #include "x11-connection.h"
+#include "x11-file-drop.h"
 #include "x11-visual.h"
 #include "platform/backend/linux/egl-renderer.h"
 #include "platform/backend/linux/vulkan-surfaces.h"
@@ -148,7 +149,8 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
                                XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE |
                                XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_FOCUS_CHANGE |
                                XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW |
-                               XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE;
+                               XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE |
+                               XCB_EVENT_MASK_PROPERTY_CHANGE;
     const std::array<std::uint32_t, 5> values{
         0, 0, options.popup_placement_ ? 1u : 0u, mask, colormap_};
     auto  attributes      = static_cast<std::uint32_t>(XCB_CW_EVENT_MASK);
@@ -188,6 +190,7 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
     }
 
     xid_ = xid;
+    file_drop_ = std::make_unique<X11FileDrop>(native, xid_, screen->root);
     xi_pointer_ = backend_.SelectPointerInput(xid_);
     gc_  = xcb_generate_id(native);
     xcb_create_gc(native, gc_, xid_, 0, nullptr);
@@ -334,6 +337,9 @@ X11Window::~X11Window() {
  * @param event Borrowed XCB event for this window.
  */
 void X11Window::Dispatch(XEvent& event) {
+    if (file_drop_ && file_drop_->Dispatch(*this, event)) {
+        return;
+    }
     switch (event.type) {
     case MapNotify:
         mapped_          = true;

@@ -39,6 +39,11 @@ struct ReflectionHistory {
     glm::vec3 eye_{};
 
     /**
+     * @brief Rough reflection sample phase published with the atlas.
+     */
+    unsigned sample_phase_{};
+
+    /**
      * @brief World identity and visibility mask used to select compatible history.
      */
     std::uint64_t scene_id_{};

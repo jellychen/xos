@@ -24,9 +24,29 @@ namespace test {
 /**
  * @brief Measure offscreen mirror and rough reflections, including a moving occluder.
  * @param options Native offscreen renderer configuration.
- * @return Screen-only, world fallback, visible source and blocked captures in matching rows.
+ * @return Screen-only, world fallback, visible source, blocked and partially blocked views.
  */
 [[nodiscard]] Image CaptureWorldReflections(const IsolatedOptions& options);
+
+/**
+ * @brief Compare world-space diffuse face lighting to equivalent authored emission.
+ * @param renderer Active offscreen renderer with native world reflections.
+ * @return Screen-only, directly lit and relit views at the same camera pose.
+ */
+[[nodiscard]] Image CaptureLitWorldReflections(Isolated& renderer);
+
+/**
+ * @brief Reject a hard cyan reflection edge in the settled room fixture.
+ * @param image The 960×640 room rendered with default shadows and ACES output.
+ */
+void CheckRoughReflectionRoom(const Image& image);
+
+/**
+ * @brief Measure update-to-GPU-completion cost for the high-quality reflection room.
+ * @param options Native device to use for the fixed camera and resolution.
+ * @param stationary Whether to hold the View constant to accumulate rough directions.
+ */
+void BenchmarkHighQualityReflectionRoom(const IsolatedOptions& options, bool stationary);
 
 }  // namespace test
 }  // namespace XOS::Nerion

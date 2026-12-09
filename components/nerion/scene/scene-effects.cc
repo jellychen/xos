@@ -15,24 +15,27 @@ namespace XOS::Nerion {
 namespace {
 
 /**
- * @brief Accumulate diffuse light and include one world-space relay before the receiver.
+ * @brief Accumulate diffuse light and refine large world-space relays before the final bounce.
  */
-constexpr auto kHighQualityIndirect =
-    ScreenSpaceIndirectLightOptions{.history_weight_ = 0.85f,
-                                    .half_resolution_sample_limit_ = 512u * 512u,
-                                    .world_diffuse_bounces_ = 2};
+constexpr auto kHighQualityIndirect = ScreenSpaceIndirectLightOptions{
+    .history_weight_               = 0.85f,
+    .half_resolution_sample_limit_ = 512u * 512u,
+    .world_diffuse_bounces_        = 2,
+    .refine_world_diffuse_patches_ = true};
 
 /**
  * @brief Use the denser contact occlusion grid supported by the portable gather.
  */
-constexpr auto kHighQualityOcclusion = ScreenSpaceAmbientOcclusionOptions{.downsample_ = 2};
+constexpr auto kHighQualityOcclusion =
+    ScreenSpaceAmbientOcclusionOptions{.downsample_ = 2, .horizon_visibility_ = true};
 
 /**
  * @brief Spend more samples per reflection ray and reconstruct full-resolution edges separately.
  */
 constexpr auto kHighQualityReflections = ScreenSpaceReflectionOptions{
     .max_steps_ = 48, .downsample_ = 2, .history_weight_ = 0.86f,
-    .prefilter_rough_reflections_ = true};
+    .prefilter_rough_reflections_ = true, .world_space_emitters_ = true,
+    .world_space_lit_surfaces_ = true};
 
 /**
  * @brief Borrow an explicit setting or a shared immutable preset for this effect.
@@ -177,7 +180,7 @@ void Scene::SetScreenSpaceReflections(std::optional<ScreenSpaceReflectionOptions
  */
 const std::optional<ScreenSpaceIndirectLightOptions>& Scene::ScreenSpaceIndirectLight()
     const noexcept {
-    return ResolveScreenLighting<kHighQualityIndirect>(indirect_, high_quality_rendering_);
+    return ResolveScreenLighting<kHighQualityIndirect>(indirect_, IsHighQualityRenderingEnabled());
 }
 
 /**
@@ -186,7 +189,8 @@ const std::optional<ScreenSpaceIndirectLightOptions>& Scene::ScreenSpaceIndirect
  */
 const std::optional<ScreenSpaceAmbientOcclusionOptions>& Scene::ScreenSpaceAmbientOcclusion()
     const noexcept {
-    return ResolveScreenLighting<kHighQualityOcclusion>(occlusion_, high_quality_rendering_);
+    return ResolveScreenLighting<kHighQualityOcclusion>(
+        occlusion_, IsHighQualityRenderingEnabled());
 }
 
 /**
@@ -194,7 +198,8 @@ const std::optional<ScreenSpaceAmbientOcclusionOptions>& Scene::ScreenSpaceAmbie
  * @return Borrowed Scene override or preset controls, empty when disabled.
  */
 const std::optional<ScreenSpaceReflectionOptions>& Scene::ScreenSpaceReflections() const noexcept {
-    return ResolveScreenLighting<kHighQualityReflections>(reflections_, high_quality_rendering_);
+    return ResolveScreenLighting<kHighQualityReflections>(
+        reflections_, IsHighQualityRenderingEnabled());
 }
 
 }  // namespace XOS::Nerion

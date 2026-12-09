@@ -23,6 +23,7 @@
 #include "ui/renderer/text/text-paragraph.h"
 #include "ui/view/controller/basic/text-block-layout.h"
 #include "ui/view/controller/basic/text-word-navigation.h"
+#include "ui/view/controller/advanced/markdown-parser.h"
 #include "ui/renderer/tile/tile-cache.h"
 #include "ui/view/views.h"
 #include "builder-probe.h"
@@ -39,6 +40,8 @@
 #include "modules/skparagraph/include/Paragraph.h"
 #include "modules/skparagraph/include/ParagraphBuilder.h"
 #include "modules/skunicode/include/SkUnicode.h"
+
+#include "common/thread/stop-source.h"
 
 #include <algorithm>
 #include <any>
@@ -297,6 +300,13 @@ bool CheckAppKitLayeredRenderers(Application& app);
  * @return True when the backgrounds stay under the foreground after appearance and size changes.
  */
 bool CheckAppKitVisualEffects(Application& app);
+
+/**
+ * @brief Exercise the AppKit file-URL destination callback.
+ * @param app Native AppKit test application.
+ * @return True when only an opted-in destination receives the offered paths.
+ */
+bool CheckAppKitFileDrop(Application& app);
 
 /**
  * @brief Check temporary Metal drawable loss and raster recovery on the original AppKit window.
@@ -1938,6 +1948,87 @@ void CheckBoxShadows() {
     Require(card->SetAttribute("box-shadow", "none"), "clear the shadow stack");
     draw();
     Require(sample(18, 32) == SK_ColorWHITE, "remove the shadow from the painted tiles");
+}
+
+/**
+ * @brief Require opt-in before dispatching a file drop and retain native input routing order.
+ */
+void CheckFileDropRouting() {
+    constexpr auto kPosition = SkPoint::Make(20, 20);
+    const std::vector<std::filesystem::path> expected{std::filesystem::path(u8"/tmp/笔记.md"),
+                                                      std::filesystem::path("/tmp/images")};
+    std::vector<std::string> phases;
+    LayoutOptions options;
+    options.on_event_ = [&](std::string_view action, ViewEvent& event) {
+        const auto& files = std::get<FileDropEvent>(event.GetValue());
+        Require(files.paths_ == expected && files.position_ == kPosition &&
+                    event.GetWindowPointerPosition() == kPosition && event.GetTarget().GetId() == "target",
+                "deliver complete paths and the logical drop position through every phase");
+        phases.emplace_back(action);
+    };
+    std::string error;
+    const auto root = BuildLayoutXml(R"(
+        <Flex on-capture-file-drop="capture" on-bubble-file-drop="bubble">
+          <Flex id="target" height="48" on-file-drop="target"><Label text="Drop files"/></Flex>
+          <View height="40" accept-file-drop="false" on-file-drop="disabled"/>
+        </Flex>)", options, error);
+    const auto window = std::make_shared<TestWindow>();
+    const auto host = ElementHost::Attach(window, root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(120, 100));
+    Require(host && surface, error);
+    host->Draw(*surface->getCanvas(), {120, 100, 1});
+    const auto target = host->Find("target");
+    Require(target && !target->AcceptsFileDrop() && !window->CanDropFiles(kPosition) &&
+                !window->DispatchFileDrop({kPosition, expected}) && phases.empty(),
+            "listeners alone do not enable file drops");
+    Require(target->SetAttribute("accept-file-drop", "true") && window->CanDropFiles(kPosition) &&
+                window->DispatchFileDrop({kPosition, expected}) &&
+                phases == std::vector<std::string>{"capture", "target", "bubble"},
+            "route a file drop to an explicitly enabled component");
+    target->SetEnabled(false);
+    Require(!window->CanDropFiles(kPosition) && !window->DispatchFileDrop({kPosition, expected}),
+            "reject an opted-in component while disabled");
+    target->SetEnabled(true);
+    target->SetAcceptsFileDrop(false);
+    Require(!window->CanDropFiles(kPosition), "allow an application to revoke drop acceptance");
+}
+
+/**
+ * @brief Verify that one physical inside pixel survives DPI changes and tile replay.
+ */
+void CheckPhysicalBorder() {
+    std::string error;
+    const auto root = BuildLayoutXml(R"(
+        <Flex background="#FFFFFF">
+          <View id="card" position="absolute" left="8" top="8" width="32" height="24"
+                background="#FFFFFF" border-width="hairline" border-color="#000000"/>
+        </Flex>)", {}, error);
+    Require(static_cast<bool>(root), error);
+    const auto group = std::dynamic_pointer_cast<ElementGroup>(root);
+    const auto card = group ? group->FindViewById("card") : nullptr;
+    Require(static_cast<bool>(card), "find the inset stroke fixture");
+    for (const bool tiled : {false, true}) {
+        root->SetTileCaching(tiled);
+        for (const float scale : {1.f, 1.25f, 1.5f, 2.f}) {
+            const auto size = static_cast<int>(64 * scale);
+            const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(size, size));
+            Require(static_cast<bool>(surface), "allocate the target physical scale");
+            auto& canvas = *surface->getCanvas();
+            canvas.scale(scale, scale);
+            root->Layout(SkSize::Make(64, 64));
+            root->Paint(canvas);
+            root->Paint(canvas);
+            SkPixmap pixels;
+            const auto left = static_cast<int>(8 * scale);
+            const auto center = static_cast<int>(20 * scale);
+            Require(surface->peekPixels(&pixels) && pixels.getColor(left - 1, center) == SK_ColorWHITE &&
+                        pixels.getColor(left, center) == SK_ColorBLACK &&
+                        pixels.getColor(left + 1, center) == SK_ColorWHITE &&
+                        pixels.getColor(center, left) == SK_ColorBLACK &&
+                        pixels.getColor(center, left + 1) == SK_ColorWHITE,
+                    "one physical pixel remains one pixel across raster scales and cached tiles");
+        }
+    }
 }
 
 /**
@@ -8381,6 +8472,35 @@ void CheckMarkdownComponents() {
     Require(editor && viewer && editor->GetMarkdown() == viewer->GetMarkdown() &&
                 viewer->GetText().starts_with(u"Release notes\n"),
             "load the Markdown and theme from files using XML");
+    const auto imported = Detail::ParseMarkdown("\xEF\xBB\xBF# Title\r\n\r\nA &amp; B", {}, {});
+    Require(imported && imported->size() == 4 && (*imported)[0].text_ == "Title" &&
+                (*imported)[1].line_.heading_ == 1 && (*imported)[2].text_ == "A & B",
+            "decode CRLF and UTF-8 signatures and merge fragments with the same presentation");
+
+    const auto syntax = Detail::ParseMarkdown(
+        "Heading\n===\n\n[project][STRASSE] ***both*** ~~retired~~\n\n"
+        "> - [x] quoted task\n\n9. ordered\n\n"
+        "```\n**literal** &amp;\n```\n\n"
+        "[Straße]: <https://example.test/a(b)?x=1&amp;y=2>\n", {}, {});
+    Require(static_cast<bool>(syntax), "parse blocks and resolve forward references");
+    Require(syntax->size() >= 2 && (*syntax)[0].text_ == "Heading" &&
+                (*syntax)[1].text_ == "\n" && (*syntax)[1].line_.heading_ == 1 &&
+            std::ranges::any_of(*syntax, [](const auto& run) {
+                return run.text_ == "project" && run.link_ == "https://example.test/a(b)?x=1&y=2";
+            }) && std::ranges::any_of(*syntax, [](const auto& run) {
+                return run.text_ == "both" && run.bold_ && run.italic_;
+            }) && std::ranges::any_of(*syntax, [](const auto& run) {
+                return run.text_ == "retired" && run.strikethrough_;
+            }),
+            "retain heading levels, folded reference labels, and nested inline formatting");
+    Require(std::ranges::any_of(*syntax, [](const auto& run) {
+                return run.line_.quote_ && run.line_.list_ == RichListMarker::CHECKED;
+            }) && std::ranges::any_of(*syntax, [](const auto& run) {
+                return run.line_.list_ == RichListMarker::ORDERED && run.line_.ordinal_ == 9;
+            }) && std::ranges::any_of(*syntax, [](const auto& run) {
+                return run.text_ == "**literal** &amp;";
+            }),
+            "retain nested task markers, list start numbers and literal code");
 
     const auto window = std::make_shared<TestWindow>();
     const auto host = ElementHost::Attach(window, root);
@@ -8424,6 +8544,53 @@ void CheckMarkdownComponents() {
                 viewer->GetText().find(u"\u2502    N") != std::u16string_view::npos &&
                 viewer->GetText().find(u"\u2502  123") != std::u16string_view::npos,
             "align compact table columns and honor the source's alignment markers");
+    Require(viewer->SetMarkdown("> ```\n> literal\nOutside\n\nA  \nB\\\nC\nD") &&
+                viewer->GetText() == u"literal\nOutside\nA\nB\nC D\n",
+            "end a fenced quote at the container boundary and distinguish hard and soft line breaks");
+    Require(viewer->SetMarkdown("(www.example.test)(https://example.test/a(b))") &&
+                viewer->GetLink(1) == "http://www.example.test" &&
+                viewer->GetLink(19) == "https://example.test/a(b)",
+            "stop adjacent bare links at unmatched closing parentheses");
+
+    const auto damaged = Detail::ParseMarkdown(
+        "<span title='**literal** &amp;'>x</span> <!-- ~~literal~~ -->\n\n"
+        "<broken title=\"oops\n\n[unfinished](path **still bold**\n\n"
+        "**outer _cross** end_ &nope; &#xQQ; `unfinished\n\n"
+        "## Continues\n\n[valid](https://example.test)", {}, {});
+    Require(static_cast<bool>(damaged), "publish a document with unfinished and crossed syntax");
+    std::string recovered;
+    for (const auto& run : *damaged) {
+        recovered.append(run.text_);
+    }
+    Require(recovered ==
+                "<span title='**literal** &amp;'>x</span> <!-- ~~literal~~ -->\n"
+                "<broken title=\"oops\n[unfinished](path still bold\n"
+                "outer _cross end_ &nope; &#xQQ; `unfinished\nContinues\nvalid\n" &&
+                std::ranges::any_of(*damaged, [](const auto& run) {
+                    return run.text_ == "still bold" && run.bold_;
+                }) && std::ranges::any_of(*damaged, [](const auto& run) {
+                    return run.text_ == "valid" && run.link_ == "https://example.test";
+                }),
+            "keep malformed source visible and resume parsing subsequent valid markup");
+    Common::StopSource stopped;
+    stopped.request_stop();
+    Require(!Detail::ParseMarkdown("# Obsolete", {}, {}, stopped.get_token()),
+            "discard a canceled parse without publishing partial runs");
+    Common::StopSource interrupted;
+    unsigned resolved = 0;
+    Require(!Detail::ParseMarkdown(
+                "![first](one.png)\n\n![second](two.png)", {},
+                [&](std::string_view) -> sk_sp<SkImage> {
+                    ++resolved;
+                    interrupted.request_stop();
+                    return {};
+                }, interrupted.get_token()) && resolved == 1,
+            "stop at the next block boundary after canceling during a parse");
+    Require(viewer->SetMarkdown("A <!-- incomplete\n\nB **recovers**\n\n"
+                                "[label <i title=']'>ok</i>](https://example.test)\n") &&
+                viewer->GetText().starts_with(u"A <!-- incomplete\nB recovers\nlabel ") &&
+                viewer->GetLink(viewer->GetText().find(u"label")) == "https://example.test",
+            "recover across blocks and ignore brackets inside a complete tag");
 
     const auto workspace = std::dynamic_pointer_cast<MarkdownWorkspace>(BuildLayoutXml(
         R"(<MarkdownWorkspace mode="read-only" markdown="# One editor"
@@ -8616,6 +8783,38 @@ void CheckNativeMarkdownPreview(Application& app) {
             "publish theme ink on the same 500,000-character document and retain selection and undo");
     std::cout << "Markdown theme selection on UI thread, 500000 characters (ms)  "
               << themeElapsed << '\n';
+
+    // Let each debounced job start before mutating its source or viewport.
+    const auto pumpSubmission = [&] {
+        bool eligible = false;
+        const auto timer = app.StartTimer(79ms, false, [&] { eligible = true; });
+        const bool reached = timer != 0 && waitFor([&] { return eligible; });
+        app.CancelTimer(timer);
+        Require(reached, "allow the preview worker to start");
+    };
+    const auto obsolete = huge + "\n\nObsolete background preview";
+    Require(editor.SetMarkdown(obsolete), "queue a large draft that will be superseded");
+    pumpSubmission();
+    std::string current;
+    current.reserve(500032);
+    for (std::size_t line = 0; current.size() < 500000; ++line) {
+        current += "**Item " + std::to_string(line) + "** [details](https://example.test)\n\n";
+    }
+    current += "Latest after width change";
+    const auto resizeStart = Window::Clock::now();
+    Require(editor.SetMarkdown(current), "supersede the running preview");
+    pumpSubmission();
+    const auto splitWidth = preview.GetBounds().width();
+    workspace->SetMode(MarkdownWorkspace::Mode::READ_ONLY);
+    Require(waitFor([&] {
+                Require(preview.GetMarkdown() != obsolete, "never publish superseded worker output");
+                return preview.GetBounds().width() > splitWidth &&
+                       preview.GetMarkdown() == current;
+            }) && preview.GetText().ends_with(u"Latest after width change\n"),
+            "publish the current document after reflowing a width change");
+    std::cout << "Native live preview with distinct paragraphs and reflow (ms)  "
+              << std::chrono::duration<double, std::milli>(Window::Clock::now() - resizeStart).count()
+              << '\n';
     window->Close();
 }
 
@@ -10054,6 +10253,13 @@ int main(int argc, char** argv) {
         std::cout << "AppKit native background materials passed\n";
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-appkit-file-drop") {
+        using namespace XOS::UI;
+        auto app = Application::Create(BackendKind::APPKIT);
+        Require(app && CheckAppKitFileDrop(*app), "accept AppKit file drops only after opt-in");
+        std::cout << "AppKit file drop opt-in passed\n";
+        return 0;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--native-appkit-metal-recovery") {
         auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
         XOS::UI::Require(static_cast<bool>(app), "open AppKit desktop");
@@ -10203,6 +10409,21 @@ int main(int argc, char** argv) {
         return 0;
     }
 #endif
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-markdown-parser") {
+        std::string source;
+        source.reserve(500000);
+        for (int index = 0; index < 100000; ++index) {
+            source.append("&amp;");
+        }
+        const auto start = XOS::UI::Window::Clock::now();
+        const auto runs = XOS::UI::Detail::ParseMarkdown(source, {}, {});
+        const auto duration = std::chrono::duration<double, std::milli>(XOS::UI::Window::Clock::now() - start);
+        XOS::UI::Require(runs && runs->size() == 2 && runs->front().text_.size() == 100000,
+                         "merge 100,000 decoded entities into one shaped text run");
+        std::cout << "Markdown parser, " << source.size() << " bytes (ms)  " << duration.count()
+                  << ", " << runs->size() << " output runs\n";
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--benchmark-markdown-edit") {
         XOS::UI::CheckMarkdownEditPerformance(std::cout);
         return 0;
@@ -10398,6 +10619,8 @@ int main(int argc, char** argv) {
     XOS::UI::CheckCustomComponent();
     XOS::UI::CheckThemeAppearance();
     XOS::UI::CheckBoxShadows();
+    XOS::UI::CheckFileDropRouting();
+    XOS::UI::CheckPhysicalBorder();
     XOS::UI::CheckLiveThemeSession();
     XOS::UI::CheckSemanticNotifications();
     XOS::UI::CheckProgressBarOutline();

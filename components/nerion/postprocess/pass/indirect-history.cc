@@ -37,14 +37,15 @@ IndirectHistory AppendIndirectHistory(
 
     // A world-space blocker or light can change irradiance while the receiving depth and normal
     // stay valid. Reject that history, but keep the two atlas attachments for the next samples.
-    const bool compatible = previous && previous->extent_ == extent &&
-                            previous->scene_id_ == sceneId && previous->layers_ == layers &&
-                            previous->options_.downsample_ == options.downsample_ &&
-                            previous->options_.max_distance_ == options.max_distance_ &&
-                            previous->options_.thickness_ == options.thickness_ &&
-                            previous->options_.mesh_emitters_ == options.mesh_emitters_ &&
-                            previous->options_.world_diffuse_bounces_ == options.world_diffuse_bounces_ &&
-                            SameWorldLighting(previous->emitters_.get(), emitters.get());
+    const bool compatible =
+        previous && previous->extent_ == extent && previous->scene_id_ == sceneId &&
+        previous->layers_ == layers && previous->options_.downsample_ == options.downsample_ &&
+        previous->options_.max_distance_ == options.max_distance_ &&
+        previous->options_.thickness_ == options.thickness_ &&
+        previous->options_.mesh_emitters_ == options.mesh_emitters_ &&
+        previous->options_.world_diffuse_bounces_ == options.world_diffuse_bounces_ &&
+        previous->options_.refine_world_diffuse_patches_ == options.refine_world_diffuse_patches_ &&
+        SameWorldDiffuseLighting(previous->emitters_.get(), emitters.get());
     const bool      reuse = previous && previous->spare_.image_ && previous->spare_.size_ == atlas;
     IndirectHistory next{
         .atlas_ =

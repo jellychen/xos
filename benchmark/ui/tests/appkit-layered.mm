@@ -18,6 +18,18 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CAMetalLayer.h>
 
+/**
+ * @brief Supplies AppKit's destination callbacks with an isolated test dragging pasteboard.
+ */
+@interface NXRTestFileDrag : NSObject
+@property(nonatomic) NSPoint draggingLocation;
+@property(nonatomic) NSDragOperation draggingSourceOperationMask;
+@property(nonatomic, strong) NSPasteboard* draggingPasteboard;
+@end
+
+@implementation NXRTestFileDrag
+@end
+
 namespace XOS::UI {
 namespace {
 
@@ -200,6 +212,66 @@ bool CheckAppKitVisualEffects(Application& app) {
                                         .width_ = 180,
                                         .height_ = 120,
                                         .backdrop_ = WindowBackdrop::SIDEBAR}, RenderMode::GPU);
+    }
+}
+
+/**
+ * @brief Call the AppKit drop receiver with a real file-URL pasteboard and verify opt-in.
+ * @param app Native AppKit desktop loop.
+ * @return True when only the enabled destination receives the file paths.
+ */
+bool CheckAppKitFileDrop(Application& app) {
+    @autoreleasepool {
+        using namespace std::chrono_literals;
+        const auto window = app.OpenWindow({.title_ = "NXR file drop test", .width_ = 180,
+                                            .height_ = 120, .render_mode_ = RenderMode::CPU,
+                                            .backdrop_ = WindowBackdrop::SIDEBAR});
+        const auto root = std::make_shared<CanvasView>();
+        const auto host = ElementHost::Attach(window, root);
+        if (!host) {
+            return false;
+        }
+        bool ready = false;
+        window->SetFrameSubmissionCallback([&](const FrameSubmission&) { ready = true; });
+        const auto deadline = Window::Clock::now() + 2s;
+        while (!ready && Window::Clock::now() < deadline && app.Pump(15ms)) {
+        }
+        window->SetFrameSubmissionCallback({});
+        NSView* foreground = nil;
+        for (NSWindow* candidate in NSApp.windows) {
+            if ([candidate.title isEqualToString:@"NXR file drop test"]) {
+                foreground = candidate.contentView.subviews.firstObject;
+                break;
+            }
+        }
+        if (!ready || !foreground) {
+            window->Close();
+            return false;
+        }
+        auto* url = [NSURL fileURLWithPath:@"/tmp/拖放说明.md"];
+        auto* sender = [NXRTestFileDrag new];
+        sender.draggingLocation = [foreground convertPoint:NSMakePoint(20, 20) toView:nil];
+        sender.draggingSourceOperationMask = NSDragOperationCopy;
+        sender.draggingPasteboard = NSPasteboard.pasteboardWithUniqueName;
+        if (![sender.draggingPasteboard writeObjects:@[url]]) {
+            window->Close();
+            return false;
+        }
+        int deliveries = 0;
+        root->AddEventListener("file-drop", EventPhase::TARGET, [&](ViewEvent& event) {
+            const auto& file = std::get<FileDropEvent>(event.GetValue());
+            deliveries += file.paths_.size() == 1 &&
+                          file.paths_.front() == std::filesystem::path(url.fileSystemRepresentation) &&
+                          file.position_ == SkPoint::Make(20, 20);
+        });
+        const auto session = (id<NSDraggingInfo>)sender;
+        const bool rejected = [foreground draggingEntered:session] == NSDragOperationNone &&
+                              ![foreground performDragOperation:session];
+        root->SetAcceptsFileDrop(true);
+        const bool accepted = [foreground draggingUpdated:session] == NSDragOperationCopy &&
+                              [foreground performDragOperation:session] && deliveries == 1;
+        window->Close();
+        return rejected && accepted;
     }
 }
 

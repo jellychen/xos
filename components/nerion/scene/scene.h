@@ -19,6 +19,7 @@
 #include "fog/linear.h"
 #include "clipping-plane.h"
 #include "object-3d.h"
+#include "render-quality.h"
 #include "ibl/environment-box.h"
 #include "ibl/environment.h"
 
@@ -118,13 +119,30 @@ public:
     unsigned StepPhysics(float seconds);
 
     /**
+     * @brief Select the default rendering quality of this Scene on the next View update.
+     * @param quality NORMAL for the base pipeline, or HIGH for enhanced indirect lighting.
+     * @details Defaults to NORMAL. Explicit Scene and View effect options take precedence.
+     */
+    void SetRenderQuality(RenderQuality quality) noexcept {
+        render_quality_ = quality;
+    }
+
+    /**
+     * @brief Read the preset selected for this Scene.
+     * @return Scene quality independent of individual effect overrides and device capabilities.
+     */
+    [[nodiscard]] RenderQuality GetRenderQuality() const noexcept {
+        return render_quality_;
+    }
+
+    /**
      * @brief Apply the high-quality screen-lighting preset to this Scene's Views.
      * @param enabled True to supply defaults for GI, ambient occlusion and reflections.
      * @details Defaults to off. Explicit Scene and View options still take precedence. The
      * renderer uses the preset on backends with screen-lighting support.
      */
     void SetHighQualityRendering(bool enabled = true) noexcept {
-        high_quality_rendering_ = enabled;
+        SetRenderQuality(enabled ? RenderQuality::HIGH : RenderQuality::NORMAL);
     }
 
     /**
@@ -132,7 +150,7 @@ public:
      * @return True when the preset is enabled, independent of individual effect overrides.
      */
     [[nodiscard]] bool IsHighQualityRenderingEnabled() const noexcept {
-        return high_quality_rendering_;
+        return GetRenderQuality() == RenderQuality::HIGH;
     }
 
     /**
@@ -405,9 +423,9 @@ private:
     std::optional<RenderPixelatedOptions> render_pixelated_;
 
     /**
-     * @brief Whether the high-quality preset supplies defaults for this Scene's lighting.
+     * @brief Quality preset inherited by this Scene's Views.
      */
-    bool high_quality_rendering_{};
+    RenderQuality render_quality_{RenderQuality::NORMAL};
 
     /**
      * @brief Scene overrides for diffuse tracing, ambient occlusion and specular tracing.

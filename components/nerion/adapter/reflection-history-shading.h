@@ -45,7 +45,7 @@ float NxrReflectionPeak(float3 value) {
 
 float3 NxrStableReflection(NXR_REFLECTION_ATLAS_PARAMETER float3 current, float travel,
     float maxDistance, float3 origin, float3 normal, float4x4 previousProjection,
-    float4 previousEyeWeight, int2 extent, int stride) {
+    float4 previousEyeWeight, int2 extent, int stride, float lobeSpread) {
     if (previousEyeWeight.w <= 0.0) {
         return current;
     }
@@ -67,7 +67,8 @@ float3 NxrStableReflection(NXR_REFLECTION_ATLAS_PARAMETER float3 current, float 
     float4 gathered = float4(0.0);
     // A current reflected hit is required before this function is called. Check its distance
     // against each historical hit in addition to testing the reprojected receiver geometry.
-    float tolerance = max(0.045, travel * 0.045) / maxDistance;
+    // Different rough directions can reach the same reflector at different distances.
+    float tolerance = max(0.045, travel * mix(0.045, 0.14, lobeSpread)) / maxDistance;
     float encoded = 1.0 + travel / maxDistance;
     for (int y = 0; y < 2; ++y) {
         for (int x = 0; x < 2; ++x) {
@@ -99,7 +100,7 @@ float3 NxrStableReflection(NXR_REFLECTION_ATLAS_PARAMETER float3 current, float 
         return current;
     }
     // The current signed correction limits old highlights when the reflected material changes.
-    float3 allowance = 0.5 * abs(current) + 0.004;
+    float3 allowance = mix(0.5, 0.9, lobeSpread) * abs(current) + 0.004;
     float3 stable = clamp(gathered.rgb / gathered.a, current - allowance, current + allowance);
     return mix(current, stable, min(gathered.a, 1.0) * previousEyeWeight.w);
 }
@@ -124,8 +125,8 @@ float3 NxrReconstructReflection(NXR_REFLECTION_COMPOSITE_PARAMETERS int2 pixel, 
     int stride, float3 position, float3 normal, float3 eye, float roughness, float3 response,
     bool prefilterRoughReflections) {
     int2 size = NxrReflectionGrid(extent, stride);
-    // Grow a single footprint from bilinear to a 3x3 tent. Smooth receivers retain the usual
-    // two-by-two reconstruction, or a single exact sample at full resolution.
+    // The rough lobe shares its angular strata with neighboring trace cells. Widen their
+    // reconstruction as the lobe expands, while smooth mirrors retain a bilinear footprint.
     float spread = prefilterRoughReflections ? smoothstep(0.20, 0.42, roughness) : 0.0;
     bool broad = spread > 0.0;
     if (stride == 1 && !broad) {
@@ -133,18 +134,22 @@ float3 NxrReconstructReflection(NXR_REFLECTION_COMPOSITE_PARAMETERS int2 pixel, 
     }
     float3 relative = position - eye;
     float2 coordinate = (float2(pixel) - float(stride / 2)) / float(stride);
-    int taps = broad ? 3 : 2;
-    int2 first = int2(floor(coordinate + (broad ? 0.5 : 0.0))) - int2(broad ? 1 : 0);
-    float inverseRadius = 1.0 / (1.0 + 0.5 * spread);
+    float radius = 1.0 + 1.35 * spread;
+    int margin = broad ? int(ceil(radius - 0.5)) - 1 : 0;
+    int taps = broad ? 3 + 2 * margin : 2;
+    int2 first = int2(floor(coordinate + (broad ? 0.5 : 0.0))) -
+        int2(broad ? 1 + margin : 0);
+    float inverseRadius = 1.0 / radius;
     float4 gathered = float4(0.0);
     // Keep neighbors contiguous to avoid repeating a reflected silhouette. A compatible miss
     // carries zero correction so the lobe can transition smoothly back to the environment.
     for (int y = 0; y < taps; ++y) {
         for (int x = 0; x < taps; ++x) {
             int2 candidate = first + int2(x, y);
-            float2 tent = max(1.0 - abs(float2(candidate) - coordinate) * inverseRadius,
-                float2(0.0));
-            float weight = tent.x * tent.y;
+            float2 offset = (float2(candidate) - coordinate) * inverseRadius;
+            float2 tent = max(1.0 - abs(offset), float2(0.0));
+            // Reject the corners of a broad footprint to keep sampling cost bounded.
+            float weight = broad && dot(offset, offset) >= 1.0 ? 0.0 : tent.x * tent.y;
             if (weight > 0.0) {
                 candidate = clamp(candidate, int2(0), size - 1);
                 gathered += NxrReflectionResolveTap(NXR_REFLECTION_COMPOSITE_ARGUMENTS

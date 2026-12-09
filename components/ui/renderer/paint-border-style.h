@@ -15,7 +15,7 @@ namespace XOS::UI::Detail {
  */
 struct PaintBorderStyle {
     /**
-     * @brief Thickness in logical pixels.
+     * @brief Thickness in logical or device pixels, as selected by physical_.
      */
     float width_ = 0;
 
@@ -28,6 +28,11 @@ struct PaintBorderStyle {
      * @brief Whether the control paints its content inside the border and can combine both fills.
      */
     bool paint_with_background_ = false;
+
+    /**
+     * @brief True when thickness remains constant in physical pixels.
+     */
+    bool physical_ = false;
 };
 
 }

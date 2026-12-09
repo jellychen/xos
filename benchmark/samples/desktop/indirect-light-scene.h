@@ -58,7 +58,8 @@ namespace XOS::Nerion::sample {
     const auto key = std::make_shared<DirectionalLight>(Color{1, 0.91f, 0.81f, 1}, 0.48f);
     key->position_.Set(-2.4f, 5.0f, 2.7f);
     key->cast_shadow_         = true;
-    key->shadow_source_angle_ = 0.07f;
+    // Blender's 0.07-radian sun angle is the full apparent diameter.
+    key->shadow_source_angle_ = 0.035f;
     // Keep the small plate's contact shadow well sampled without using the light's default far
     // plane.
     key->shadow_.far_plane_   = 20.0f;

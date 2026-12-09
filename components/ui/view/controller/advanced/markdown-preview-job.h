@@ -7,8 +7,10 @@
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_MARKDOWN_PREVIEW_JOB_H
 
 #include "markdown-parser.h"
-#include "view/controller/advanced/rich-text-layout.h"
-#include "view/controller/advanced/rich-text-layout-request.h"
+#include "rich-text-layout.h"
+#include "rich-text-layout-request.h"
+
+#include "common/thread/stop-source.h"
 
 #include <atomic>
 #include <cstdint>
@@ -16,7 +18,7 @@
 namespace XOS::UI::Detail {
 
 /**
- * @brief Immutable input and one worker-owned result acquired by the UI thread.
+ * @brief Snapshot and result handed exclusively between the UI thread and the worker.
  */
 struct MarkdownPreviewJob {
     /**
@@ -35,9 +37,14 @@ struct MarkdownPreviewJob {
     MarkdownStyle style_;
 
     /**
-     * @brief Preview wrap width and typography at submission time.
+     * @brief Captured typography and the wrap width actually used by the worker.
      */
     std::optional<RichTextLayoutRequest> request_;
+
+    /**
+     * @brief Latest positive viewport width offered by the UI while shaping is in flight.
+     */
+    std::atomic<float> wrap_width_ = 0;
 
     /**
      * @brief Result written only by the worker, acquired after ready_ becomes true.
@@ -48,6 +55,11 @@ struct MarkdownPreviewJob {
      * @brief Shaping built on the worker for the request, when it had a visible width.
      */
     std::unique_ptr<RichTextLayout> layout_;
+
+    /**
+     * @brief Requests that obsolete work stop at its next safe checkpoint.
+     */
+    Common::StopSource stop_;
 
     /**
      * @brief Published after the worker stores the complete result or reports failure.

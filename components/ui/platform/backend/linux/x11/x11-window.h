@@ -19,6 +19,7 @@ class EglRenderer;
 class VulkanSwapchain;
 
 class X11Connection;
+class X11FileDrop;
 
 /**
  * @brief Owns an X11 toplevel, a copy GC and an optional Present subscription.
@@ -443,6 +444,11 @@ private:
      * @brief WM_PROTOCOLS atom used to recognize close messages.
      */
     xcb_atom_t protocols_ = XCB_ATOM_NONE;
+
+    /**
+     * @brief Xdnd receiver associated with the client XID.
+     */
+    std::unique_ptr<X11FileDrop> file_drop_;
 
     /**
      * @brief WM_DELETE_WINDOW atom requested during native close.

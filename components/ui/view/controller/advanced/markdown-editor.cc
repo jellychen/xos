@@ -6,8 +6,8 @@
 #include "markdown-editor.h"
 
 #include "markdown-view.h"
-#include "markdown/markdown-parser.h"
-#include "markdown/markdown-preview-job.h"
+#include "markdown-parser.h"
+#include "markdown-preview-job.h"
 #include "attr/attributes.h"
 #include "platform/application.h"
 #include "platform/unicode.h"
@@ -41,22 +41,36 @@ Common::TaskThread* GetMarkdownWorker() {
  * @param job Job receiving its completed layout before publication.
  */
 void PrepareMarkdownPreview(Detail::MarkdownPreviewJob& job) {
-    job.runs_ = Detail::ParseMarkdown(job.source_, job.style_, {});
-    if (!job.runs_ || !job.request_ || job.request_->width_ <= 0 || job.runs_->empty()) {
+    const auto stop = job.stop_.get_token();
+    if (!job.runs_) {
+        job.runs_ = Detail::ParseMarkdown(job.source_, job.style_, {}, stop);
+    }
+    if (stop.stop_requested() || !job.runs_ || !job.request_ ||
+        job.request_->width_ <= 0 || job.runs_->empty()) {
         return;
     }
-    std::u16string           text;
-    std::vector<std::size_t> runEnds;
-    text.reserve(job.source_.size());
-    runEnds.reserve(job.runs_->size());
-    for (const auto& run : *job.runs_) {
-        text.append(Detail::ToUtf16(run.text_));
-        runEnds.push_back(text.size());
+    if (!job.layout_) {
+        std::u16string           text;
+        std::vector<std::size_t> runEnds;
+        text.reserve(job.source_.size());
+        runEnds.reserve(job.runs_->size());
+        for (const auto& run : *job.runs_) {
+            if (stop.stop_requested()) {
+                return;
+            }
+            text.append(Detail::ToUtf16(run.text_));
+            runEnds.push_back(text.size());
+        }
+        auto layout = std::make_unique<Detail::RichTextLayout>();
+        layout->Build(text, *job.runs_, runEnds, job.request_->style_, true, stop);
+        if (stop.stop_requested() || layout->NeedsBuild()) {
+            return;
+        }
+        job.layout_ = std::move(layout);
     }
-    auto layout = std::make_unique<Detail::RichTextLayout>();
-    layout->Build(text, *job.runs_, runEnds, job.request_->style_, true);
-    static_cast<void>(layout->Layout(job.request_->width_));
-    job.layout_ = std::move(layout);
+    // Width can change while text is being shaped. Wrap once at the most recent viewport.
+    job.request_->width_ = job.wrap_width_.load(std::memory_order_relaxed);
+    static_cast<void>(job.layout_->Layout(job.request_->width_, stop));
 }
 
 /**
@@ -147,6 +161,15 @@ MarkdownEditor::MarkdownEditor() {
     TextField::SetAttribute("scrollbar-track-color", "transparent");
     SublimeEditor::SetAttribute("gutter-background", "#F4F5F6");
     SublimeEditor::SetAttribute("gutter-color", "#676F76");
+}
+
+/**
+ * @brief Release this editor's claim on any running preview.
+ */
+MarkdownEditor::~MarkdownEditor() {
+    if (preview_job_) {
+        preview_job_->stop_.request_stop();
+    }
 }
 
 /**
@@ -246,7 +269,42 @@ void MarkdownEditor::RefreshLivePreview() {
  */
 void MarkdownEditor::QueuePreview() noexcept {
     ++preview_generation_;
+    if (preview_job_) {
+        preview_job_->stop_.request_stop();
+    }
     preview_due_ = Window::Clock::now() + 75ms;
+}
+
+/**
+ * @brief Transfer a snapshot or ready-to-reflow result to the worker.
+ * @param job Work still owned exclusively on this thread.
+ * @return True once the worker owns the next step.
+ */
+bool MarkdownEditor::SubmitPreview(const std::shared_ptr<Detail::MarkdownPreviewJob>& job) {
+    auto* worker = GetMarkdownWorker();
+    if (!worker) {
+        return false;
+    }
+    job->wrap_width_.store(job->request_ ? job->request_->width_ : 0.f, std::memory_order_relaxed);
+    const bool wasReady = job->ready_.exchange(false, std::memory_order_relaxed);
+    if (!worker->TryPost([job] {
+            try {
+                PrepareMarkdownPreview(*job);
+            } catch (...) {
+                // Keep the previous preview visible if this snapshot could not be prepared.
+                job->runs_.reset();
+            }
+            if (!job->runs_ || job->stop_.stop_requested()) {
+                job->runs_.reset();
+                job->layout_.reset();
+            }
+            job->ready_.store(true, std::memory_order_release);
+        })) {
+        job->ready_.store(wasReady, std::memory_order_relaxed);
+        return false;
+    }
+    preview_job_ = job;
+    return true;
 }
 
 /**
@@ -293,10 +351,34 @@ void MarkdownEditor::AdvancePreview() {
     if (!preview || !GetApplication()) {
         return;
     }
+    if (preview_job_) {
+        if (const auto width = preview->GetContentBounds().width(); width > 0) {
+            preview_job_->wrap_width_.store(width, std::memory_order_relaxed);
+        }
+    }
     if (preview_job_ && preview_job_->ready_.load(std::memory_order_acquire)) {
         auto finished = std::exchange(preview_job_, {});
-        if (finished->generation_ == preview_generation_ && finished->style_ == preview->style_ &&
-            (!finished->request_ || *finished->request_ == preview->GetPreviewLayoutRequest())) {
+        if (finished->generation_ == preview_generation_ && finished->style_ == preview->style_) {
+            if (finished->runs_ && !preview->images_) {
+                auto current = preview->GetPreviewLayoutRequest();
+                if (current.width_ > 0 && (!finished->request_ || current != *finished->request_)) {
+                    // The source is already parsed. Keep shaping for a width-only change.
+                    std::unique_ptr<Detail::RichTextLayout> oldLayout;
+                    if (finished->layout_ && current.style_ != finished->request_->style_) {
+                        oldLayout = std::move(finished->layout_);
+                    }
+                    const auto previous = std::exchange(finished->request_, std::move(current));
+                    if (!SubmitPreview(finished)) {
+                        finished->request_ = previous;
+                        if (oldLayout) {
+                            finished->layout_ = std::move(oldLayout);
+                        }
+                        preview_job_ = std::move(finished);
+                    }
+                    SchedulePreview();
+                    return;
+                }
+            }
             preview_finished_ = finished->generation_;
             if (finished->runs_ &&
                 !preview->IsPreviewCurrent(finished->source_, finished->style_)) {
@@ -321,20 +403,9 @@ void MarkdownEditor::AdvancePreview() {
                 job->request_ = request;
             }
         }
-        auto* worker = GetMarkdownWorker();
-        if (preview->IsPreviewCurrent(job->source_, job->style_) || !worker) {
+        if (preview->IsPreviewCurrent(job->source_, job->style_) || !GetMarkdownWorker()) {
             preview_finished_ = preview_generation_;
-        } else if (worker->TryPost([job] {
-                       try {
-                           PrepareMarkdownPreview(*job);
-                       } catch (...) {
-                           // The existing preview remains usable if preparation fails.
-                           job->runs_.reset();
-                       }
-                       job->ready_.store(true, std::memory_order_release);
-                   })) {
-            preview_job_ = std::move(job);
-        } else {
+        } else if (!SubmitPreview(job)) {
             preview_due_ = Window::Clock::now() + 30ms;
         }
     }

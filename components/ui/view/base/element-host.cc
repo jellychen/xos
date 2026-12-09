@@ -663,6 +663,50 @@ void ElementHost::OnPointer(PointerEvent event) {
 }
 
 /**
+ * @brief Query the active tree and popup without running a drag-time application callback.
+ * @param position Logical client position.
+ * @return True when there is an opted-in drop target with a listener.
+ */
+bool ElementHost::CanDropFiles(SkPoint position) const {
+    return FindFileDropTarget(position) != nullptr;
+}
+
+/**
+ * @brief Locate an opted-in component on the current topmost input path.
+ * @param point Logical window position.
+ * @return Borrowed target retaining normal modal, popup, clipping and z-order rules.
+ */
+Element* ElementHost::FindFileDropTarget(SkPoint point) const {
+    if (!point.isFinite()) {
+        return nullptr;
+    }
+    for (auto* candidate = HitWindow(point); candidate; candidate = candidate->parent_) {
+        if (candidate->IsEnabled() && candidate->AcceptsFileDrop() &&
+            candidate->HasEventSubscriber("file-drop")) {
+            return candidate;
+        }
+    }
+    return nullptr;
+}
+
+/**
+ * @brief Deliver file paths once through the ordinary DOM dispatch route.
+ * @param event Entire drop data, moved into the event payload.
+ * @return True if an eligible target received delivery without preventing acceptance.
+ */
+bool ElementHost::OnFileDrop(FileDropEvent event) {
+    auto* target = FindFileDropTarget(event.position_);
+    if (!target || event.paths_.empty()) {
+        return false;
+    }
+    const auto point = event.position_;
+    ViewEvent routed("file-drop", *target, std::move(event));
+    routed.window_pointer_ = point;
+    DispatchEvent(routed);
+    return !routed.IsDefaultPrevented();
+}
+
+/**
  * @brief Give capture, target and bubble listeners priority over the default context menu.
  * @param event Pointer position in the window hosting the target tree.
  */

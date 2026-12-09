@@ -8,6 +8,7 @@
 
 #include "../../../../glsl-ambient-occlusion.h"
 #include "../../../../glsl-screen-response.h"
+#include "../../../../horizon-occlusion-shading.h"
 
 #include <string>
 #include <string_view>
@@ -46,8 +47,12 @@ ivec2 AoOutputPixel(ivec2 extent) {
     return ivec2(int(gl_FragCoord.x), extent.y - 1 - int(gl_FragCoord.y));
 }
 )glsl";
-    return std::string{"#version 300 es\n"}.append(stage).append(inputs).append(glslScreenResponse).append(
-        glslAmbientOcclusion);
+    auto           source =
+        std::string{"#version 300 es\n"}.append(stage).append(inputs).append(glslScreenResponse);
+    if (stage.find("NXR_AO_GATHER") != std::string_view::npos) {
+        source.append(glslHorizonOcclusionInputs).append(horizonOcclusionShading);
+    }
+    return source.append(glslAmbientOcclusion);
 }
 
 /**

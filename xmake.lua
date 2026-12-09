@@ -121,6 +121,12 @@ option("barcode_creator_only")
     set_description("Configure QR code generation and its verification targets")
 option_end()
 
+option("printer_slicer_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the FFF slicing library and its tests")
+option_end()
+
 option("service_only")
     set_default(false)
     set_showmenu(true)
@@ -644,7 +650,8 @@ local profiles = {
     {"sensors_only", "sensors"}, {"io_bluetooth_only", "io-bluetooth"},
     {"location_only", "location"}, {"clipboard_only", "clipboard"},
     {"hooker_only", "hooker"}, {"barcode_only", "barcode"},
-    {"barcode_creator_only", "barcode-creator"}, {"onnx_only", "onnx"},
+    {"barcode_creator_only", "barcode-creator"}, {"printer_slicer_only", "printer-slicer"},
+    {"onnx_only", "onnx"},
     {"service_only", "service"}, {"comet_only", "comet"}, {"usb_only", "usb"}, {"ipc_only", "ipc"},
     {"link_probe_only", "link-probe"}, {"net_icmp_tracer_only", "net-icmp-tracer"},
     {"net_proxy_only", "net-proxy"}, {"lanhello_only", "lanhello"},
@@ -780,6 +787,7 @@ local components = {
     {"usb", enabled("usb")},
     {"barcode", enabled("barcode")},
     {"barcode-creator", enabled("barcode-creator")},
+    {"printer-slicer", enabled("printer-slicer")},
     {"onnx", enabled("onnx")},
     {"clipboard", enabled("clipboard")},
     {"hooker", enabled("hooker")},

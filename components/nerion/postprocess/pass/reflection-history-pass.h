@@ -36,6 +36,11 @@ struct ReflectionHistoryPass {
      * @brief Previous world-space eye position and effective history weight.
      */
     glm::vec4 previous_eye_weight_{};
+
+    /**
+     * @brief Angular sample phase of a compatible static camera. Zero uses the spatial sequence.
+     */
+    unsigned sample_phase_{};
 };
 
 }  // namespace XOS::Nerion::Detail

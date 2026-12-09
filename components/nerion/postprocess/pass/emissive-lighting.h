@@ -21,6 +21,28 @@ namespace XOS::Nerion::Detail {
 
 class EmissiveLighting;
 class WorldOccluderPartitions;
+struct SceneLighting;
+struct ShadowPlan;
+
+/**
+ * @brief Select which radiance records are available to the world reflection rays.
+ */
+struct WorldReflectionLighting {
+    /**
+     * @brief Include emissive and diffuse relay records in reflections.
+     */
+    bool include_emitters_{true};
+
+    /**
+     * @brief Borrow lighting for diffuse surface proxies, or null to omit those proxies.
+     */
+    const SceneLighting* lighting_{};
+
+    /**
+     * @brief Optional active shadow atlas used to rule out unsupported shadowed proxies.
+     */
+    const ShadowPlan* shadows_{};
+};
 
 /**
  * @brief Check whether the scene can supply world-space light without finding visible draws.
@@ -36,7 +58,18 @@ class WorldOccluderPartitions;
  * @return True when no emitter or blocker bytes changed.
  */
 [[nodiscard]] bool SameWorldLighting(
-    const EmissiveLighting* previous, const EmissiveLighting* current) noexcept;
+    const EmissiveLighting* previous,
+    const EmissiveLighting* current) noexcept;
+
+/**
+ * @brief Compare only the diffuse radiance and visibility inputs for diffuse history reuse.
+ * @param previous World lighting retained by the previous frame, or null.
+ * @param current World lighting captured for the current frame, or null.
+ * @return True when diffuse rays see the same records.
+ */
+[[nodiscard]] bool SameWorldDiffuseLighting(
+    const EmissiveLighting* previous,
+    const EmissiveLighting* current) noexcept;
 
 /**
  * @brief Build a bounded world-space light and visibility list from the view's opaque draws.
@@ -49,9 +82,13 @@ public:
      * @param opaque Consecutive opaque draws in scene submission order.
      * @param partitions Per-compositor cache for dense triangle ranges.
      * @param indirect Diffuse settings for this View, or null to build only authored emitters.
+     * @param reflections Optional surface lighting and emitter selection for world reflections.
      */
-    explicit EmissiveLighting(std::span<const Draw> opaque, WorldOccluderPartitions& partitions,
-        const ScreenSpaceIndirectLightOptions* indirect = nullptr);
+    explicit EmissiveLighting(
+        std::span<const Draw>                  opaque,
+        WorldOccluderPartitions&               partitions,
+        const ScreenSpaceIndirectLightOptions* indirect    = nullptr,
+        const WorldReflectionLighting&         reflections = {});
 
     /**
      * @brief Mark the integrated sources and split rigid batches only at source boundaries.
@@ -64,6 +101,20 @@ public:
      */
     [[nodiscard]] std::span<const glm::vec4> Packed() const noexcept {
         return packed_;
+    }
+
+    /**
+     * @brief Return whether the record prefix contains diffuse GI sources.
+     */
+    [[nodiscard]] bool HasDiffuse() const noexcept {
+        return !packed_.empty() && packed_.front().z > 0;
+    }
+
+    /**
+     * @brief Return whether any world radiance records can be hit by reflection rays.
+     */
+    [[nodiscard]] bool HasReflections() const noexcept {
+        return bounds_.front().w > 0;
     }
 
     /**
@@ -82,12 +133,14 @@ private:
     std::vector<std::size_t> emitter_draws_;
 
     /**
-     * @brief Header, emitter triangles, visibility hierarchy and occluder triangles, in that order.
+     * @brief Counts, emissive and reflection-only triangles, visibility nodes and blocker triangles.
+     * @details Header lanes are total radiance count, visibility node count, diffuse count,
+     * and the first triangle index used by specular reflection.
      */
     std::vector<glm::vec4> packed_;
 
     /**
-     * @brief Enclosing box of the emissive triangles, excluding visibility-only blockers.
+     * @brief Enclosing box of the triangles read by specular reflections.
      */
     std::array<glm::vec4, 2> bounds_{};
 };

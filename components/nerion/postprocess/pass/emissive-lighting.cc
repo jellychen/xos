@@ -8,6 +8,7 @@
 #include "world-occluder-partitions.h"
 #include "../../adapter/morph-deltas.h"
 #include "../../adapter/raster-instance.h"
+#include "../../adapter/shadow-plan.h"
 #include "../../scene/mesh.h"
 #include "../../scene/scene.h"
 
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <optional>
 
@@ -331,9 +333,10 @@ void AppendDenseOccluders(std::span<const Draw> opaque, WorldOccluderPartitions&
 /**
  * @brief Resolve a rigid opaque draw's spatially constant diffuse reflectance.
  * @param draw Recorded draw already admitted to the world-space visibility list.
+ * @param includeBlack Whether a black surface needs a radiance record for specular visibility.
  * @return Linear Lambertian RGB when the material can be represented by one value.
  */
-std::optional<glm::vec3> DiffuseReflectance(const Draw& draw) noexcept {
+std::optional<glm::vec3> DiffuseReflectance(const Draw& draw, bool includeBlack = false) noexcept {
     const auto& material = draw.Material();
     const auto* standard = material.Standard();
     const auto* surface = material.Surface();
@@ -361,10 +364,165 @@ std::optional<glm::vec3> DiffuseReflectance(const Draw& draw) noexcept {
         const float f0 = amplitude * amplitude * std::clamp(standard->specular_intensity_, 0.0f, 1.0f);
         reflectance *= (1 - std::clamp(standard->metalness_, 0.0f, 1.0f)) * (1 - f0);
     }
-    if (glm::dot(reflectance, reflectance) == 0) {
+    if (!includeBlack && glm::dot(reflectance, reflectance) == 0) {
         return std::nullopt;
     }
     return reflectance;
+}
+
+/**
+ * @brief Evaluate flat diffuse lighting with the packed raster light convention.
+ * @param world Face center in world coordinates.
+ * @param normal Unit surface normal oriented toward the reflective hemisphere.
+ * @param reflectance Linear Lambertian surface response without the reciprocal of pi.
+ * @param lighting View's ambient and punctual light block.
+ * @param shadows Active atlas for a shadow-receiving material, or null when it ignores shadows.
+ * @return Linear outgoing RGB, or empty when the face needs shadow sampling.
+ */
+std::optional<glm::vec3> EvaluateReflectionRadiance(
+    const glm::vec3&     world,
+    const glm::vec3&     normal,
+    const glm::vec3&     reflectance,
+    const SceneLighting& lighting,
+    const ShadowPlan*    shadows) noexcept {
+    glm::vec3 irradiance{lighting.ambient_};
+    if (lighting.ambient_.w > 0) {
+        for (glm::length_t axis = 0; axis < 3; ++axis) {
+            irradiance += glm::vec3{lighting.diffuse_gradient_[axis]} * normal[axis];
+        }
+        if (lighting.ambient_.w > 1) {
+            const std::array weights{
+                normal.x * normal.y,
+                normal.y * normal.z,
+                normal.z * normal.z,
+                normal.x * normal.z,
+                normal.x * normal.x - normal.y * normal.y};
+            for (std::size_t i = 0; i < weights.size(); ++i) {
+                irradiance += glm::vec3{lighting.diffuse_curvature_[i]} * weights[i];
+            }
+        }
+    }
+
+    // Match the forward punctual lights' cosine, range window, cone and distance decay.
+    for (unsigned index = 0; index < static_cast<unsigned>(lighting.camera_.w); ++index) {
+        const auto& light  = lighting.lights_[index];
+        const auto& energy = lighting.energy_[index];
+        glm::vec3   direction{light};
+        float       attenuation = 1;
+        if (light.w >= 0) {
+            const auto separation      = glm::vec3{light} - world;
+            const auto squaredDistance = glm::dot(separation, separation);
+            direction                  = separation / std::sqrt(std::max(squaredDistance, 1e-20f));
+            if (light.w > 0) {
+                const auto ratio = squaredDistance / (light.w * light.w);
+                const auto edge  = std::clamp(1 - ratio * ratio, 0.0f, 1.0f);
+                attenuation      = edge * edge;
+            }
+            if (energy.w > 0) {
+                const auto& cone      = lighting.cones_[index];
+                const auto  alignment = glm::dot(glm::vec3{cone}, -direction);
+                attenuation *= energy.w > cone.w ? glm::smoothstep(cone.w, energy.w, alignment)
+                                                 : float(alignment >= cone.w);
+            }
+            const auto decay = lighting.light_decay_[index / 4][index % 4];
+            const auto distancePower =
+                decay == 2   ? squaredDistance
+                : decay == 0 ? 1.0f
+                             : std::pow(std::max(squaredDistance, 1e-20f), 0.5f * decay);
+            attenuation /= std::max(distancePower, 0.01f);
+        }
+        const auto weight = std::max(0.0f, glm::dot(normal, direction)) * attenuation;
+        const auto tint   = glm::vec3{energy};
+        if (weight > 0 && glm::dot(tint, tint) > 0) {
+            // An atlas-dependent face cannot be represented by one constant light value.
+            if (shadows && shadows->uniforms_.lights_[index].x != 0) {
+                return std::nullopt;
+            }
+            irradiance += tint * weight;
+        }
+    }
+
+    const auto result =
+        glm::max(irradiance * reflectance / std::numbers::pi_v<float>, glm::vec3{0});
+    return std::isfinite(result.x) && std::isfinite(result.y) && std::isfinite(result.z)
+               ? std::optional{result}
+               : std::nullopt;
+}
+
+/**
+ * @brief Capture one bounded list of diffuse faces for the world specular fallback.
+ * @param opaque Opaque view packets before camera-only pruning.
+ * @param lighting Lighting inputs and optional shadow plan for the active View.
+ * @param budget Maximum number of oriented triangle records.
+ * @param records Output radiance records, four vec4 values per triangle.
+ */
+void AppendLitReflectionSurfaces(
+    std::span<const Draw>          opaque,
+    const WorldReflectionLighting& lighting,
+    std::size_t                    budget,
+    std::vector<glm::vec4>&        records) {
+    for (std::size_t index = 0; index < opaque.size() && records.size() / 4 < budget;) {
+        const auto& draw        = opaque[index];
+        const auto& material    = draw.Material();
+        const auto  side        = material.Side();
+        const auto  sides       = side == MaterialSide::DOUBLE ? 2u : 1u;
+        const auto  count       = TriangleCount(draw);
+        const auto  reflectance = DiffuseReflectance(draw, true);
+        const auto* surface     = material.Surface();
+        const auto* lambert     = material.Lambert();
+        const auto* standard    = material.Standard();
+        // Baked textures and local environment blending can make a single face value misleading.
+        const bool mapped =
+            (surface && surface->emissive_map_) ||
+            (lambert && (lambert->ao_map_ || lambert->light_map_ || lambert->env_map_)) ||
+            (standard && (standard->ao_map_ || standard->diffuse_roughness_map_ ||
+                          standard->diffuse_roughness_ != 0 || standard->iridescence_ != 0 ||
+                          standard->sheen_color_.r_ != 0 || standard->sheen_color_.g_ != 0 ||
+                          standard->sheen_color_.b_ != 0));
+        if (!reflectance || count == 0 || count > (budget - records.size() / 4) / sides || mapped ||
+            !RigidOpaque(draw, surface) || !HasOpaqueVisibilityCoverage(draw) ||
+            EmitterRadiance(material, EmitterSurface(material))) {
+            // All placements in a certified run share this material and triangle count.
+            index += RigidInstanceAdvance(draw, opaque.size() - index);
+            continue;
+        }
+
+        // Each side receives a different cosine-weighted light value. Separate windings
+        // let the existing triangle tracer select the correct hemisphere without a new layout.
+        const bool  mirrored = glm::determinant(glm::mat3{draw.model_}) < 0;
+        const bool  reverse  = mirrored != (side == MaterialSide::BACK);
+        const auto* shadowPlan =
+            draw.receive_shadow_ && material.ReceivesShadows() ? lighting.shadows_ : nullptr;
+        for (std::size_t triangle = 0; triangle < count; ++triangle) {
+            auto points = WorldTriangle(draw, triangle);
+            if (reverse) {
+                std::swap(points[1], points[2]);
+            }
+            const auto direction = glm::cross(points[1] - points[0], points[2] - points[0]);
+            const auto squared   = glm::dot(direction, direction);
+            if (!(squared > 0) || !std::isfinite(squared)) {
+                continue;
+            }
+            const auto normal = direction / std::sqrt(squared);
+            const auto center = (points[0] + points[1] + points[2]) / 3.0f;
+            for (unsigned face = 0; face < sides; ++face) {
+                const auto radiance = EvaluateReflectionRadiance(
+                    center,
+                    face == 0 ? normal : -normal,
+                    *reflectance,
+                    *lighting.lighting_,
+                    shadowPlan);
+                if (radiance) {
+                    records.emplace_back(points[0], 0);
+                    records.emplace_back(points[1], 0);
+                    records.emplace_back(points[2], 0);
+                    records.emplace_back(*radiance, 0);
+                }
+                std::swap(points[1], points[2]);
+            }
+        }
+        ++index;
+    }
 }
 
 }  // namespace
@@ -407,23 +565,63 @@ bool SameWorldLighting(const EmissiveLighting* previous, const EmissiveLighting*
 }
 
 /**
+ * @brief Compare diffuse emitters and blockers independently of specular-only light edits.
+ * @param previous World lighting retained by the previous frame, or null.
+ * @param current World lighting captured for the current frame, or null.
+ * @return True when both records describe the same diffuse input.
+ */
+bool SameWorldDiffuseLighting(
+    const EmissiveLighting* previous,
+    const EmissiveLighting* current) noexcept {
+    if (previous == current) {
+        return true;
+    }
+    if (!previous || !current) {
+        return false;
+    }
+    const auto oldRecords = previous->Packed();
+    const auto newRecords = current->Packed();
+    if (oldRecords.empty() || newRecords.empty()) {
+        return oldRecords.empty() && newRecords.empty();
+    }
+    const auto oldHeader = oldRecords.front();
+    const auto newHeader = newRecords.front();
+    if (oldHeader.y != newHeader.y || oldHeader.z != newHeader.z) {
+        return false;
+    }
+    const auto equal = [](std::span<const glm::vec4> first, std::span<const glm::vec4> second) {
+        return first.size() == second.size() &&
+               (first.empty() || std::memcmp(first.data(), second.data(), first.size_bytes()) == 0);
+    };
+    const auto diffuseWords = static_cast<std::size_t>(oldHeader.z) * 4;
+    return equal(oldRecords.subspan(1, diffuseWords), newRecords.subspan(1, diffuseWords)) &&
+           equal(
+               oldRecords.subspan(1 + static_cast<std::size_t>(oldHeader.x) * 4),
+               newRecords.subspan(1 + static_cast<std::size_t>(newHeader.x) * 4));
+}
+
+/**
  * @brief Collect emitters and visibility geometry, then optionally solve extra diffuse bounces.
  * @param opaque Opaque draws used to build the visibility inputs.
  * @param partitions Per-compositor cache for dense triangle ranges.
  * @param indirect Optional settings that bound the extra light paths retained in the frame.
+ * @param reflections Emitter selection and optional scene light inputs for reflection proxies.
  */
 EmissiveLighting::EmissiveLighting(
-    std::span<const Draw> opaque, WorldOccluderPartitions& partitions,
-    const ScreenSpaceIndirectLightOptions* indirect) {
+    std::span<const Draw>                  opaque,
+    WorldOccluderPartitions&               partitions,
+    const ScreenSpaceIndirectLightOptions* indirect,
+    const WorldReflectionLighting&         reflections) {
     std::vector<glm::vec4> emission;
     // Keep all triangles of each selected emitter together. Partially registering a mesh would
     // arbitrarily remove some of its light.
-    for (std::size_t index = 0; index < opaque.size() && emission.size() / 4 < maxEmitters;) {
+    for (std::size_t index = 0; (indirect || reflections.include_emitters_) &&
+                                index < opaque.size() && emission.size() / 4 < maxEmitters;) {
         const auto& draw     = opaque[index];
         const auto& material = draw.Material();
         const auto* surface  = EmitterSurface(material);
         const auto  radiance = EmitterRadiance(material, surface);
-        const auto count = TriangleCount(draw);
+        const auto  count    = TriangleCount(draw);
         if (!radiance || count == 0 || count > maxEmitters - emission.size() / 4 ||
             !RigidOpaque(draw, surface)) {
             // A certified rigid range shares material, topology and pose eligibility. If its
@@ -432,7 +630,7 @@ EmissiveLighting::EmissiveLighting(
             continue;
         }
         const bool mirrored = glm::determinant(glm::mat3{draw.model_}) < 0;
-        const bool reverse = mirrored != (material.Side() == MaterialSide::BACK);
+        const bool reverse  = mirrored != (material.Side() == MaterialSide::BACK);
         const auto first    = emission.size();
         for (std::size_t triangle = 0; triangle < count; ++triangle) {
             auto points = WorldTriangle(draw, triangle);
@@ -457,21 +655,29 @@ EmissiveLighting::EmissiveLighting(
         // Advance individually so every accepted source uses its own geometry and budget.
         ++index;
     }
-    if (emission.empty()) {
+    // Relays keep their existing diffuse budget. Specular-only records are appended once
+    // they can share the same visibility hierarchy without entering the diffuse integral.
+    const auto available  = maxEmitters - emission.size() / 4;
+    const auto maxPatches = !emission.empty() && indirect && indirect->world_diffuse_bounces_ > 1
+                                ? std::min(maxDiffusePatches, available)
+                                : 0;
+    std::vector<glm::vec4> litSurfaces;
+    if (reflections.lighting_) {
+        AppendLitReflectionSurfaces(opaque, reflections, available - maxPatches, litSurfaces);
+    }
+    if (emission.empty() && litSurfaces.empty()) {
         return;
     }
 
-    // Skip each radiance record when bounding the actual emitter vertices.
-    glm::vec3 minEmitter{emission.front()};
-    glm::vec3 maxEmitter{minEmitter};
+    // Only authored emitters define which patches can participate in diffuse relays.
+    glm::vec3 minEmitter{std::numeric_limits<float>::infinity()};
+    glm::vec3 maxEmitter{-minEmitter};
     for (std::size_t first = 0; first < emission.size(); first += 4) {
         for (std::size_t vertex = first; vertex < first + 3; ++vertex) {
             minEmitter = glm::min(minEmitter, glm::vec3{emission[vertex]});
             maxEmitter = glm::max(maxEmitter, glm::vec3{emission[vertex]});
         }
     }
-    const auto maxPatches = indirect && indirect->world_diffuse_bounces_ > 1
-        ? std::min(maxDiffusePatches, maxEmitters - emission.size() / 4) : 0;
     const float reach = maxPatches ? indirect->max_distance_ * (indirect->world_diffuse_bounces_ - 1) : 0;
 
     std::vector<OccluderBounds> bounds;
@@ -566,22 +772,39 @@ EmissiveLighting::EmissiveLighting(
         }
     }
     if (!patches.empty()) {
-        const auto first = emission.size();
-        AppendDiffuseBounces(emission, patches, nodes, triangles, indirect->max_distance_,
-                             indirect->world_diffuse_bounces_);
-        // The fallback bounds must include lit relays as well as the authored sources.
-        for (std::size_t base = first; base < emission.size(); base += 4) {
-            for (std::size_t i = base; i < base + 3; ++i) {
-                minEmitter = glm::min(minEmitter, glm::vec3{emission[i]});
-                maxEmitter = glm::max(maxEmitter, glm::vec3{emission[i]});
+        AppendDiffuseBounces(
+            emission,
+            patches,
+            nodes,
+            triangles,
+            indirect->max_distance_,
+            indirect->world_diffuse_bounces_,
+            indirect->refine_world_diffuse_patches_ ? maxPatches : patches.size());
+    }
+    const auto diffuseCount    = emission.size() / 4;
+    const auto firstReflection = reflections.include_emitters_ ? 0u : diffuseCount;
+    emission.insert(emission.end(), litSurfaces.begin(), litSurfaces.end());
+    if (firstReflection < emission.size() / 4) {
+        glm::vec3 low{std::numeric_limits<float>::infinity()};
+        glm::vec3 high{-low};
+        for (std::size_t base = firstReflection * 4; base < emission.size(); base += 4) {
+            for (std::size_t vertex = base; vertex < base + 3; ++vertex) {
+                low  = glm::min(low, glm::vec3{emission[vertex]});
+                high = glm::max(high, glm::vec3{emission[vertex]});
             }
         }
+        bounds_ = {
+            glm::vec4{ low, 1},
+            glm::vec4{high, 0}
+        };
     }
-    bounds_ = {glm::vec4{minEmitter, 1}, glm::vec4{maxEmitter, 0}};
     // Triangle spans are relative to the triangle block, independent of the order of leaves.
     packed_.reserve(1 + emission.size() + nodes.size() + triangles.size());
     packed_.emplace_back(
-        static_cast<float>(emission.size() / 4), static_cast<float>(nodes.size() / 2), 0, 0);
+        static_cast<float>(emission.size() / 4),
+        static_cast<float>(nodes.size() / 2),
+        static_cast<float>(diffuseCount),
+        static_cast<float>(firstReflection));
     packed_.insert(packed_.end(), emission.begin(), emission.end());
     packed_.insert(packed_.end(), nodes.begin(), nodes.end());
     packed_.insert(packed_.end(), triangles.begin(), triangles.end());

@@ -7,6 +7,7 @@
 
 #include "view-decoration.h"
 #include "paint-border-style.h"
+#include "paint-device-transform.h"
 
 #include "include/core/SkBlurTypes.h"
 #include "include/core/SkCanvas.h"
@@ -26,6 +27,26 @@
 
 namespace XOS::UI {
 namespace {
+
+/**
+ * @brief Convert a physical thickness to local insets normal to each side of the outline.
+ * @param canvas Current destination or logical tile recorder.
+ * @param border Current border width and unit.
+ * @return Logical insets for the left/right and top/bottom sides respectively.
+ */
+SkSize GetBorderInsets(const SkCanvas& canvas, const Detail::PaintBorderStyle& border) noexcept {
+    if (!border.physical_) {
+        return SkSize::Make(border.width_, border.width_);
+    }
+    const auto matrix = Detail::PaintDeviceTransform::Get(canvas);
+    const auto xLength = std::hypot(matrix.getScaleX(), matrix.getSkewY());
+    const auto yLength = std::hypot(matrix.getSkewX(), matrix.getScaleY());
+    // Divide by the projected scale perpendicular to each side, including affine shear.
+    const auto area = std::abs(matrix.getScaleX() * matrix.getScaleY() -
+                               matrix.getSkewX() * matrix.getSkewY());
+    return area > 0 ? SkSize::Make(border.width_ * yLength / area, border.width_ * xLength / area)
+                    : SkSize::Make(0, 0);
+}
 
 /**
  * @brief Construct a gradient spanning the projection of the view onto its gradient axis.
@@ -112,13 +133,36 @@ void Element::ClearBackgroundGradient() noexcept {
  * @return True for a finite nonnegative thickness.
  */
 bool Element::SetBorder(float width, SkColor color) {
+    return SetBorderWidth(width, color, false);
+}
+
+/**
+ * @brief Keep an inside border at the requested physical pixel width.
+ * @param pixels Nonnegative physical stroke thickness.
+ * @param color sRGB border color.
+ * @return True for a finite nonnegative thickness.
+ */
+bool Element::SetPhysicalBorder(float pixels, SkColor color) {
+    return SetBorderWidth(pixels, color, true);
+}
+
+/**
+ * @brief Update the shared inside border only when its visible style changes.
+ * @param width Stroke thickness in the selected unit.
+ * @param color sRGB stroke color.
+ * @param physical True to specify device pixels.
+ * @return True when the width is valid.
+ */
+bool Element::SetBorderWidth(float width, SkColor color, bool physical) {
     if (!std::isfinite(width) || width < 0) {
         return false;
     }
     auto& decoration = EnsureDecoration();
-    if (decoration.border_width_ != width || decoration.border_color_ != color) {
+    if (decoration.border_width_ != width || decoration.border_color_ != color ||
+        decoration.border_physical_ != physical) {
         decoration.border_width_ = width;
         decoration.border_color_ = color;
+        decoration.border_physical_ = physical;
         Invalidate();
     }
     return true;
@@ -378,7 +422,9 @@ std::optional<SkColor> Element::GetBaseTransitionFill() const noexcept {
  */
 Detail::PaintBorderStyle Element::GetPaintBorder() const noexcept {
     return decoration_
-               ? Detail::PaintBorderStyle{decoration_->border_width_, decoration_->border_color_}
+               ? Detail::PaintBorderStyle{.width_ = decoration_->border_width_,
+                                          .color_ = decoration_->border_color_,
+                                          .physical_ = decoration_->border_physical_}
                : Detail::PaintBorderStyle{};
 }
 
@@ -432,7 +478,8 @@ bool Element::PaintFramedBackground(
     }
     const auto outer = GetPaintOutline(bounds);
     auto       inner = outer;
-    inner.inset(border.width_, border.width_);
+    const auto inset = GetBorderInsets(canvas, border);
+    inner.inset(inset.width(), inset.height());
     SkPaint paint;
     paint.setAntiAlias(!outer.isRect());
     paint.setColor(border.color_);
@@ -461,7 +508,8 @@ void Element::PaintBorder(
     }
     const auto outer = GetPaintOutline(bounds);
     auto inner = outer;
-    inner.inset(width, width);
+    const auto inset = GetBorderInsets(canvas, border);
+    inner.inset(inset.width(), inset.height());
     SkPaint paint;
     paint.setAntiAlias(!outer.isRect());
     paint.setColor(color);

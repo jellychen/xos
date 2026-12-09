@@ -115,6 +115,16 @@ struct alignas(16) SceneLighting {
     glm::vec4 environment_box_maximum_{};
 
     /**
+     * @brief World minima of three finite refraction receivers. W marks a valid plane.
+     */
+    std::array<glm::vec4, 3> refraction_min_{};
+
+    /**
+     * @brief World maxima of the receivers. W of the first record enables the shader path.
+     */
+    std::array<glm::vec4, 3> refraction_max_{};
+
+    /**
      * @brief Wide-line projection scales, followed by perspective shifts or reciprocal depth scale.
      * @details This final vector is consumed by the CPU when packing line shader controls.
      */
@@ -139,7 +149,7 @@ static_assert(SceneLighting::capacity_ % 4 == 0);
 static_assert(
     sizeof(SceneLighting) ==
     sizeof(SceneRasterUniforms) +
-        (25 + 3 * SceneLighting::capacity_ + SceneLighting::capacity_ / 4) * 16);
+        (31 + 3 * SceneLighting::capacity_ + SceneLighting::capacity_ / 4) * 16);
 
 /**
  * @brief Native shader layout of the preceding View block.
@@ -163,6 +173,8 @@ struct Lighting {
     float4 environmentBoxOrigin;
     float4 environmentBoxMinimum;
     float4 environmentBoxMaximum;
+    float4 refractionMin[3];
+    float4 refractionMax[3];
 };
 )shader";
 

@@ -105,7 +105,7 @@ float4 ScreenReflectionMiss(bool atlas) {
 // Return radiance and world distance for the first accepted screen crossing, with its confidence.
 float4 TraceScreenReflection(constant ReflectionUniforms& view, texture2d<float> sceneColor,
     depth2d<float> sceneDepth, float3 rayOrigin, float3 ray, float bias, float roughness,
-    float roughnessFade, bool orthographic, thread float& confidence) {
+    float roughnessFade, bool orthographic, int maxSteps, thread float& confidence) {
     constexpr sampler nearest(address::clamp_to_edge, filter::nearest);
     constexpr sampler radianceSampler(address::clamp_to_edge, filter::linear, mip_filter::linear);
     confidence = 0.0;
@@ -131,7 +131,7 @@ float4 TraceScreenReflection(constant ReflectionUniforms& view, texture2d<float>
     }
 
     // Step in projected pixels, skip the source footprint, and refine a front-to-back depth crossing.
-    const int count = clamp(int(ceil(span * end * 0.5)), 1, int(view.weights.y));
+    const int count = clamp(int(ceil(span * end * 0.5)), 1, maxSteps);
     const float skip = 2.0 / span;
     const float stride = (end - skip) / float(count);
     float previous = skip;
@@ -179,6 +179,46 @@ float4 TraceScreenReflection(constant ReflectionUniforms& view, texture2d<float>
     return float4(0.0);
 }
 
+// Average confidence over the lobe, including misses. Only accepted samples contribute
+// radiance and hit distance, leaving the unobserved share to the world fallback.
+float4 TraceScreenReflectionLobe(constant ReflectionUniforms& view, texture2d<float> sceneColor,
+    depth2d<float> sceneDepth, float3 origin, float3 incident, float3 normal, float3 mirror,
+    float bias, float roughness, float roughnessFade, int2 cell, bool orthographic,
+    thread float& confidence) {
+    const int maxSteps = int(view.weights.y);
+    const float sideShare = NxrRoughReflectionShare(
+        roughness, dot(-incident, normal), view.eye.w > 0.0);
+    confidence = 0.0;
+    float4 total(0.0);
+    // Once the GGX lobe represents the full reflection, the long mirror trace adds no coverage.
+    if (sideShare < 1.0) {
+        const float4 center = TraceScreenReflection(view, sceneColor, sceneDepth, origin, mirror,
+            bias, roughness, roughnessFade, orthographic, maxSteps, confidence);
+        if (sideShare <= 0.0) {
+            return center;
+        }
+        confidence *= 1.0 - sideShare;
+        total = center * confidence;
+    }
+
+    const auto lobe = NxrPrepareRoughReflection(-incident, normal, roughness);
+    const float2 shift = NxrRoughReflectionShift(uint(cell.x), uint(cell.y), uint(view.eye.w) - 1u);
+    // Peripheral samples cover a wider footprint and can use fewer depth reads.
+    const int sideSteps = max(8, maxSteps / 4);
+    for (int index = 0; index < NXR_ROUGH_REFLECTION_SAMPLES; ++index) {
+        const float3 ray = NxrRoughReflectionRay(lobe, incident, shift, index);
+        if (dot(ray, normal) > 0.0) {
+            float hitWeight;
+            const float4 hit = TraceScreenReflection(view, sceneColor, sceneDepth, origin, ray,
+                bias, roughness * 0.85, roughnessFade, orthographic, sideSteps, hitWeight);
+            hitWeight *= sideShare / float(NXR_ROUGH_REFLECTION_SAMPLES);
+            confidence += hitWeight;
+            total += hit * hitWeight;
+        }
+    }
+    return confidence > 1e-6 ? total / confidence : float4(0.0);
+}
+
 fragment float4 ScreenReflectionFragment(Varying in [[stage_in]],
     constant ReflectionUniforms& view [[buffer(0)]],
     const device float4* records [[buffer(1)]],
@@ -224,8 +264,8 @@ fragment float4 ScreenReflectionFragment(Varying in [[stage_in]],
     const float bias = min(view.controls.w * 0.1, 0.02);
     const float3 rayOrigin = origin + normal * bias;
     float screenWeight;
-    const float4 screenHit = TraceScreenReflection(view, sceneColor, sceneDepth, rayOrigin,
-        ray, bias, roughness, roughnessFade, orthographic, screenWeight);
+    const float4 screenHit = TraceScreenReflectionLobe(view, sceneColor, sceneDepth, rayOrigin,
+        incident, normal, ray, bias, roughness, roughnessFade, cell, orthographic, screenWeight);
     // Retain the environment share for rays that miss the bounded world emitter scene.
     const float worldWeight = max(0.0, roughnessFade - screenWeight);
     const NxrWorldRadiance worldHit = NxrSampleWorldReflection(records, rayOrigin, ray, normal,
@@ -255,9 +295,10 @@ fragment float4 ScreenReflectionFragment(Varying in [[stage_in]],
         length = mix(worldHit.distance, length, screenWeight / max(screenWeight + contribution, 1e-6));
     }
     if (atlas) {
+        const float spread = view.eye.w > 1.0 ? smoothstep(0.20, 0.42, roughness) : 0.0;
         const float3 stable = NxrStableReflection(historyAtlas, correction, length,
             view.controls.z, origin, normal, view.previousProjection,
-            view.previousEyeWeight, extent, sampleStride);
+            view.previousEyeWeight, extent, sampleStride, spread);
         return float4(stable, 1.0 + length / view.controls.z);
     }
     return float4(max(original.rgb + correction, float3(0.0)), original.a);

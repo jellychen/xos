@@ -425,6 +425,8 @@ void X11Connection::Dispatch(XEvent& event) {
     xcb_window_t xid = static_cast<xcb_window_t>(event.xany.window);
     switch (event.type) {
     case ConfigureNotify: xid = static_cast<xcb_window_t>(event.xconfigure.window); break;
+    case ReparentNotify:  xid = static_cast<xcb_window_t>(event.xreparent.window); break;
+    case SelectionNotify: xid = static_cast<xcb_window_t>(event.xselection.requestor); break;
     case MapNotify:       xid = static_cast<xcb_window_t>(event.xmap.window); break;
     case UnmapNotify:     xid = static_cast<xcb_window_t>(event.xunmap.window); break;
     case DestroyNotify:   xid = static_cast<xcb_window_t>(event.xdestroywindow.window); break;

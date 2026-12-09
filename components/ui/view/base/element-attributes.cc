@@ -74,6 +74,13 @@ bool SetGradient(Element& view, std::string_view value) {
  * @return True if the corresponding property changed or was already valid.
  */
 bool Element::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "accept-file-drop") {
+        if (const auto accepts = Detail::ParseBoolean(value)) {
+            SetAcceptsFileDrop(*accepts);
+            return true;
+        }
+        return false;
+    }
     if (name == "enabled" || name == "disabled" || name == "focusable") {
         const auto flag = Detail::ParseBoolean(value);
         if (!flag) {
@@ -246,12 +253,16 @@ std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::
     if (name == "background" || name == "border-color") {
         if (const auto color = Detail::ParseColor(value)) {
             if (name == "border-color") {
-                return SetBorder(decoration_ ? decoration_->border_width_ : 0, *color);
+                return SetBorderWidth(decoration_ ? decoration_->border_width_ : 0, *color,
+                                      decoration_ && decoration_->border_physical_);
             }
             SetBackground(*color);
             return true;
         }
         return false;
+    }
+    if (name == "border-width" && value == "hairline") {
+        return SetPhysicalBorder(1, decoration_ ? decoration_->border_color_ : SK_ColorTRANSPARENT);
     }
     if (name == "corner-radius" || name == "border-width") {
         const auto size = Detail::ParseNumber(value);

@@ -26,7 +26,7 @@ struct alignas(16) ShadowUniforms {
     glm::vec4 atlas_{};
 
     /**
-     * @brief Color target height in X, bounded face mask in Y and atlas edge guard flag in Z.
+     * @brief Target height, bounded face mask, atlas edge guard and high-quality filter flag.
      */
     glm::vec4 raster_{};
 

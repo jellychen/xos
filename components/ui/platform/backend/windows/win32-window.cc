@@ -10,6 +10,7 @@
 #include "layered-surface.h"
 #include "vertical-blank.h"
 #include "win32-accessibility.h"
+#include "win32-file-drop.h"
 #include "win32-gpu-renderer.h"
 
 #include "platform/pointer-event.h"
@@ -256,6 +257,7 @@ Win32Window::Win32Window(const WindowOptions& options)
         instance,
         this);
     if (handle) {
+        file_drop_ = std::make_unique<Win32FileDrop>(handle, *this);
         if (!layered_ && !options.popup_placement_ && options.backdrop_ != WindowBackdrop::NONE &&
             InstallBackdrop(handle, options.backdrop_)) {
             SetNativeBackdrop(options.backdrop_);
@@ -1348,6 +1350,7 @@ bool Win32Window::Present(const SkPixmap& pixels) {
  * @brief Destroy the Win32 window on its owning thread.
  */
 void Win32Window::DestroyNative() noexcept {
+    file_drop_.reset();
     accessibility_.reset();
     gpu_.reset();
     composition_.reset();

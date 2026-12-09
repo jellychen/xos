@@ -69,7 +69,7 @@ vec4 ReflectionMiss(bool atlas) {
 // Return radiance and world distance for the first accepted screen crossing, with its confidence.
 vec4 TraceScreenReflection(vec3 rayOrigin, vec3 ray, float bias, float roughness,
                            float roughnessFade, ivec2 size, bool orthographic,
-                           out float confidence) {
+                           int maxSteps, out float confidence) {
     confidence = 0.0;
     vec4 start = worldToClip * vec4(rayOrigin, 1.0);
     vec4 delta = worldToClip * vec4(ray, 0.0);
@@ -92,7 +92,7 @@ vec4 TraceScreenReflection(vec3 rayOrigin, vec3 ray, float bias, float roughness
     }
 
     // Skip the source footprint and refine the first plausible front-to-back depth crossing.
-    int count = clamp(int(ceil(span * end * 0.5)), 1, int(weights.y));
+    int count = clamp(int(ceil(span * end * 0.5)), 1, maxSteps);
     float skip = 2.0 / span;
     float stride = (end - skip) / float(count);
     float previous = skip;
@@ -142,6 +142,45 @@ vec4 TraceScreenReflection(vec3 rayOrigin, vec3 ray, float bias, float roughness
     }
     return vec4(0.0);
 }
+
+// Average confidence over the lobe, including misses. Normalize only the conditional
+// radiance and hit distance, so a partially visible reflector leaves room for world lighting.
+vec4 TraceScreenReflectionLobe(vec3 origin, vec3 incident, vec3 normal, vec3 mirror,
+    float bias, float roughness, float roughnessFade, ivec2 size, ivec2 cell, bool orthographic,
+    out float confidence) {
+    int maxSteps = int(weights.y);
+    float sideShare = NxrRoughReflectionShare(roughness, dot(-incident, normal), eye.w > 0.0);
+    confidence = 0.0;
+    vec4 total = vec4(0.0);
+    // Once the GGX lobe represents the full reflection, the long mirror trace adds no coverage.
+    if (sideShare < 1.0) {
+        vec4 center = TraceScreenReflection(origin, mirror, bias, roughness, roughnessFade,
+            size, orthographic, maxSteps, confidence);
+        if (sideShare <= 0.0) {
+            return center;
+        }
+        confidence *= 1.0 - sideShare;
+        total = center * confidence;
+    }
+
+    NxrRoughReflectionLobe lobe = NxrPrepareRoughReflection(-incident, normal, roughness);
+    vec2 shift = NxrRoughReflectionShift(uint(cell.x), uint(cell.y), uint(eye.w) - 1u);
+    // Peripheral samples cover a wider footprint and can use fewer depth reads.
+    int sideSteps = max(8, maxSteps / 4);
+    for (int index = 0; index < NXR_ROUGH_REFLECTION_SAMPLES; ++index) {
+        vec3 ray = NxrRoughReflectionRay(lobe, incident, shift, index);
+        if (dot(ray, normal) > 0.0) {
+            float hitWeight;
+            vec4 hit = TraceScreenReflection(origin, ray, bias, roughness * 0.85,
+                roughnessFade, size, orthographic, sideSteps, hitWeight);
+            hitWeight *= sideShare / float(NXR_ROUGH_REFLECTION_SAMPLES);
+            confidence += hitWeight;
+            total += hit * hitWeight;
+        }
+    }
+    return confidence > 1e-6 ? total / confidence : vec4(0.0);
+}
+
 void main() {
     ivec2 size = textureSize(normalImage, 0);
     bool atlas = weights.w > 0.0;
@@ -183,8 +222,8 @@ void main() {
     float bias = min(trace.w * 0.1, 0.02);
     vec3 rayOrigin = origin + normal * bias;
     float screenWeight;
-    vec4 screenHit = TraceScreenReflection(
-        rayOrigin, ray, bias, roughness, roughnessFade, size, orthographic, screenWeight);
+    vec4 screenHit = TraceScreenReflectionLobe(rayOrigin, incident, normal, ray, bias,
+        roughness, roughnessFade, size, cell, orthographic, screenWeight);
     // Retain the environment share for rays that miss the bounded world emitter scene.
     float worldWeight = max(0.0, roughnessFade - screenWeight);
     NxrWorldRadiance worldHit = NxrSampleWorldReflection(rayOrigin, ray, normal,
@@ -213,8 +252,9 @@ void main() {
         length = mix(worldHit.distance, length, screenWeight / max(screenWeight + contribution, 1e-6));
     }
     if (atlas) {
+        float spread = eye.w > 1.0 ? smoothstep(0.20, 0.42, roughness) : 0.0;
         vec3 stable = NxrStableReflection(correction, length, trace.z, origin, normal,
-            previousProjection, previousEyeWeight, size, sampleStride);
+            previousProjection, previousEyeWeight, size, sampleStride, spread);
         outputColor = vec4(stable, 1.0 + length / trace.z);
         return;
     }

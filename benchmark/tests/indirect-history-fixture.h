@@ -53,6 +53,13 @@ namespace test {
 [[nodiscard]] Image CaptureWorldDiffuseBounces(Isolated& renderer,
     const IsolatedOptions* timing = nullptr);
 
+/**
+ * @brief Compare an off-camera relay's partial shadow to a more finely authored wall.
+ * @param renderer Native offscreen device.
+ * @return Rows of coarse, refined and reference light at the same shutter poses.
+ */
+[[nodiscard]] Image CaptureDiffuseRelayDetail(Isolated& renderer);
+
 }  // namespace test
 }  // namespace XOS::Nerion
 #endif

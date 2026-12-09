@@ -17,6 +17,7 @@
 #include "window-appearance.h"
 #include "window-backdrop.h"
 #include "window-frame-action.h"
+#include "file-drop-event.h"
 #include "window-message.h"
 #include "window-metrics.h"
 
@@ -120,6 +121,20 @@ public:
      * @return Shared deepest hit, or empty if the window has no component at that point.
      */
     [[nodiscard]] std::shared_ptr<Element> PickElement(SkPoint position) const;
+
+    /**
+     * @brief Query whether a native file drag can be accepted at a client point.
+     * @param position Client position in logical pixels.
+     * @return True for an enabled target in this unblocked window.
+     */
+    [[nodiscard]] bool CanDropFiles(SkPoint position) const noexcept;
+
+    /**
+     * @brief Deliver native file paths to the current client without opening them.
+     * @param event Paths and their logical client position.
+     * @return True when an opted-in target receives the drop event.
+     */
+    bool DispatchFileDrop(FileDropEvent event) noexcept;
 
     /**
      * @brief Enumerate the controls exposed to the current native accessibility adapter.

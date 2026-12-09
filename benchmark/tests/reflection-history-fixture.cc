@@ -4,13 +4,17 @@
  */
 
 #include "reflection-history-fixture.h"
+#include "../samples/desktop/indirect-light-scene.h"
 
 #include "../../components/nerion/adapter/device.h"
 #include "../../components/nerion/adapter/readback-profile.h"
 #include "../../components/nerion/compositor/compositor.h"
 #include "../../components/nerion/isolated.h"
+#include "../../components/nerion/postprocess/pass/emissive-lighting.h"
 #include "../../components/nerion/scene/camera/orthographic.h"
+#include "../../components/nerion/scene/light/directional.h"
 #include "../../components/nerion/scene/material/basic.h"
+#include "../../components/nerion/scene/material/lambert.h"
 #include "../../components/nerion/scene/mesh.h"
 #include "../../components/nerion/scene/scene.h"
 #include "../../components/nerion/scene/texture.h"
@@ -22,6 +26,7 @@
 #include <iostream>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 
 namespace XOS::Nerion::test {
 namespace {
@@ -181,6 +186,33 @@ Image CaptureReflectionHistory(Isolated& renderer) {
         }
     }
 
+    // The chrome receiver is below the rough-lobe threshold. Enabling the quality path must
+    // leave its original ray, color lookup and history seed untouched.
+    options.prefilter_rough_reflections_ = true;
+    scene.SetScreenSpaceReflections(options);
+    if (render(0).pixels_ != full.pixels_) {
+        throw std::runtime_error("Rough reflection filtering changed a smooth receiver");
+    }
+
+    // Accumulate the rough lobe with textured screen-space radiance. This source has no
+    // matching world emitter, so invalidation must still work when only the screen changes.
+    chrome.roughness_ = 0.42f;
+    mirror->SetMaterial(chrome);
+    scene.SetScreenSpaceReflections(std::nullopt);
+    const auto withoutReflection = render(0);
+    options.downsample_          = 2;
+    scene.SetScreenSpaceReflections(options);
+    for (unsigned frame = 0; frame < 12; ++frame) {
+        renderer.UpdateView(view, kExtent);
+    }
+    const auto settled = render(0);
+    pattern->visible_  = false;
+    const auto cleared = render(0);
+    scene.SetScreenSpaceReflections(std::nullopt);
+    if (settled.pixels_ == withoutReflection.pixels_ || cleared.pixels_ != render(0).pixels_) {
+        throw std::runtime_error("Rough reflection history retained a removed screen source");
+    }
+
     Image comparison{
         .size_ = {2 * kExtent.width_, kExtent.height_}
     };
@@ -199,7 +231,7 @@ Image CaptureReflectionHistory(Isolated& renderer) {
 /**
  * @brief Verify that static world emitters persist offscreen and update when visibility changes.
  * @param options Device and backend used for the captures and completion timing.
- * @return Four reference columns at a shared camera projection and output extent.
+ * @return Reference columns, including a partially occluded rough reflection.
  */
 Image CaptureWorldReflections(const IsolatedOptions& options) {
     constexpr PixelSize kRaster{240, 160};
@@ -356,8 +388,37 @@ Image CaptureWorldReflections(const IsolatedOptions& options) {
     }
 
     blocker->SetGeometry(rigidGeometry);
-    blocker->position_.y_    = 2;
     settings.history_weight_ = 0;
+    scene.SetScreenSpaceReflections(settings);
+
+    // Sweep the off-camera blocker across the same source without temporal filtering.
+    // The lower receiver should lose rough radiance gradually as visibility shrinks.
+    constexpr unsigned kSweepSteps  = 40;
+    constexpr unsigned kPartialPose = 30;
+    std::array<double, kSweepSteps + 1> roughSweep{};
+    Image partial;
+    for (unsigned step = 0; step <= kSweepSteps; ++step) {
+        blocker->position_.y_ = 1.55f - float(step) * 0.04f;
+        auto image = capture();
+        roughSweep[step] = averageRed(image, 115, 125, 107, 124);
+        if (step == kPartialPose) {
+            partial = std::move(image);
+        }
+    }
+    double maxRoughStep = 0;
+    for (unsigned step = 1; step <= kSweepSteps; ++step) {
+        maxRoughStep = std::max(maxRoughStep, std::abs(roughSweep[step] - roughSweep[step - 1]));
+    }
+    std::cout << "Rough world visibility sweep, open " << roughSweep.front()
+              << ", closed " << roughSweep.back() << ", max step " << maxRoughStep << "/255\n";
+    // Test relative to the total occlusion range so a darker reflection cannot pass
+    // by shrinking every transition by the same factor.
+    const auto radianceRange = roughSweep.front() - roughSweep.back();
+    if (!(radianceRange > 20 && maxRoughStep < 0.30 * radianceRange)) {
+        throw std::runtime_error("The world blocker produced an abrupt rough reflection transition");
+    }
+
+    blocker->position_.y_ = 2;
     std::array<std::array<double, kSamples>, 2> timings{};
     for (int index = -kWarmup; index < kSamples; ++index) {
         pan(0.015f * float((index + kWarmup) % 8));
@@ -404,8 +465,8 @@ Image CaptureWorldReflections(const IsolatedOptions& options) {
         throw std::runtime_error("A reflection View bound the wrong world geometry records");
     }
 
-    Image comparison{.size_ = {4 * kRaster.width_, kRaster.height_}};
-    const std::array<const Image*, 4> views{&screen, &reflected, &visible, &blocked};
+    const std::array<const Image*, 5> views{&screen, &reflected, &visible, &blocked, &partial};
+    Image comparison{.size_ = {static_cast<int>(views.size()) * kRaster.width_, kRaster.height_}};
     const auto rowBytes = 4 * kRaster.width_;
     comparison.pixels_.resize(std::size_t(rowBytes) * views.size() * kRaster.height_);
     for (int row = 0; row < kRaster.height_; ++row) {
@@ -415,6 +476,265 @@ Image CaptureWorldReflections(const IsolatedOptions& options) {
         }
     }
     return comparison;
+}
+
+/**
+ * @brief Verify a movable light's diffuse radiance survives outside the camera.
+ * @param renderer Active backend used to reproduce the same Lambertian radiance in two ways.
+ * @return Three comparison views showing a miss, the lit reflector and the relit reflector.
+ */
+Image CaptureLitWorldReflections(Isolated& renderer) {
+    constexpr PixelSize kSize{240, 160};
+    constexpr float     kLightIntensity = 2.0f;
+    constexpr auto      kSurfaceColor   = Color{0.85f, 0.85f, 0.85f, 1};
+    constexpr auto      kFirstLight     = Color{0.1f, 0.95f, 0.2f, 1};
+    constexpr auto      kSecondLight    = Color{0.95f, 0.12f, 0.25f, 1};
+    Scene               scene;
+    scene.background_ = Color{0.035f, 0.045f, 0.065f, 1};
+
+    MeshStandardMaterial mirror;
+    mirror.color_     = kSurfaceColor;
+    mirror.metalness_ = 1;
+    const auto plane  = Geometry::Plane(2.75f, 0.82f);
+    for (unsigned row = 0; row < 2; ++row) {
+        mirror.roughness_   = row == 0 ? 0.04f : 0.45f;
+        auto sheet          = scene.CreateChild<Mesh>(plane, mirror);
+        sheet->rotation_.y_ = std::numbers::pi_v<float> / 6;
+        sheet->position_.y_ = row == 0 ? 0.45f : -0.45f;
+    }
+
+    MeshLambertMaterial wall;
+    wall.color_        = kSurfaceColor;
+    wall.double_sided_ = true;
+    const auto source  = scene.CreateChild<Mesh>(Geometry::Plane(0.56f, 1.64f), wall);
+    source->position_.Set(2.08f, 0, 1.2f);
+    const auto light = scene.CreateChild<DirectionalLight>(kFirstLight, kLightIntensity);
+    // The mirror sees the back of the off-camera panel. Illuminate that hemisphere directly.
+    light->position_.Set(0, 0, -4);
+
+    OrthographicCamera camera{-1.5f, 1.5f, 1, -1, 0.1f, 8};
+    camera.position_.z_ = 4;
+    const SceneView              view{scene, camera};
+    ScreenSpaceReflectionOptions settings{.max_distance_ = 4, .downsample_ = 2};
+    renderer.SetOutputTransform({});
+    const auto capture = [&] { return renderer.RenderToImage(view, kSize); };
+    const auto average = [&](const Image& image, unsigned channel, int top) {
+        unsigned sum = 0;
+        for (int y = top; y < top + 17; ++y) {
+            for (int x = 115; x < 125; ++x) {
+                sum += image.pixels_[4 * (y * kSize.width_ + x) + channel];
+            }
+        }
+        return static_cast<double>(sum) / 170;
+    };
+
+    scene.SetScreenSpaceReflections(settings);
+    const auto screenOnly              = capture();
+    settings.world_space_lit_surfaces_ = true;
+    scene.SetScreenSpaceReflections(settings);
+    const auto lit         = capture();
+    const auto mirrorGreen = average(lit, 1, 36);
+    const auto roughGreen  = average(lit, 1, 107);
+    if (!(mirrorGreen > average(screenOnly, 1, 36) + 40 &&
+          roughGreen > average(screenOnly, 1, 107) + 8)) {
+        throw std::runtime_error(
+            "The off-camera Lambertian panel did not reflect its direct light");
+    }
+
+    // A flat Lambertian emitter under this parallel, normal-incidence light has a known
+    // radiance of albedo times irradiance divided by pi. Feed the same radiance directly
+    // through the established world emissive path to isolate the capture from SSR and IBL.
+    constexpr float      kScale = kLightIntensity * kSurfaceColor.r_ / std::numbers::pi_v<float>;
+    MeshStandardMaterial reference;
+    reference.color_    = {0, 0, 0, 1};
+    reference.emissive_ = {
+        kFirstLight.r_ * kScale, kFirstLight.g_ * kScale, kFirstLight.b_ * kScale, 1};
+    reference.emissive_intensity_ = 1;
+    // The reference has the same back-facing orientation as the directly lit surface.
+    reference.side_ = MaterialSide::BACK;
+    source->SetMaterial(reference);
+    settings.world_space_lit_surfaces_ = false;
+    settings.world_space_emitters_     = true;
+    scene.SetScreenSpaceReflections(settings);
+    const auto emitted = capture();
+    unsigned   error   = 0;
+    for (std::size_t i = 0; i < lit.pixels_.size(); ++i) {
+        error = std::max(error, unsigned(std::abs(int(lit.pixels_[i]) - int(emitted.pixels_[i]))));
+    }
+    if (error > 2) {
+        throw std::runtime_error(
+            "Captured diffuse light diverged from the Lambertian reference by " +
+            std::to_string(error) + "/255. Mirror " + std::to_string(mirrorGreen) + " versus " +
+            std::to_string(average(emitted, 1, 36)) + ", rough " + std::to_string(roughGreen) +
+            " versus " + std::to_string(average(emitted, 1, 107)));
+    }
+
+    // Change only the light color after warming history. The first updated frame must carry
+    // the new radiance, including the rough receiver and the portions that never appear onscreen.
+    source->SetMaterial(wall);
+    settings.world_space_emitters_     = false;
+    settings.world_space_lit_surfaces_ = true;
+    settings.history_weight_           = 0.86f;
+    scene.SetScreenSpaceReflections(settings);
+    static_cast<void>(capture());
+    static_cast<void>(capture());
+    light->color_        = kSecondLight;
+    const auto relit     = capture();
+    const auto mirrorRed = average(relit, 0, 36);
+    const auto roughRed  = average(relit, 0, 107);
+    if (!(mirrorRed > average(relit, 1, 36) + 40 && roughRed > average(relit, 1, 107) + 8)) {
+        throw std::runtime_error(
+            "World reflections reused stale radiance after a direct light edit");
+    }
+    if (std::abs(mirrorRed - mirrorGreen) > 2 || std::abs(roughRed - roughGreen) > 2) {
+        throw std::runtime_error("The relit reflection lost energy during its color change");
+    }
+    std::cout << "Lit world reflection, mirror " << mirrorGreen << " -> " << mirrorRed << ", rough "
+              << roughGreen << " -> " << roughRed << ", Lambertian reference max error " << error
+              << "/255\n";
+
+    // Add a true emitter to the diffuse gather while leaving it disabled for specular.
+    // The world lists can share native storage, but neither trace may consume the other's range.
+    const auto donor = scene.CreateChild<Mesh>(Geometry::Plane(0.4f, 0.6f), reference);
+    donor->position_.Set(-2.2f, 0, 0.9f);
+    scene.SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{.mesh_emitters_ = true});
+    Detail::Compositor planner;
+    const auto&        plan  = planner.Build(view, kSize, 1, {}, {});
+    const auto         found = std::ranges::find_if(plan.passes_, [](const auto& operation) {
+        const auto* draw = std::get_if<Detail::DrawPass>(&operation);
+        return draw && draw->screen_lighting_ && draw->screen_lighting_->indirect_ &&
+               draw->screen_lighting_->reflections_;
+    });
+    if (found == plan.passes_.end()) {
+        throw std::runtime_error("The combined world reflection fixture did not schedule GI");
+    }
+    const auto& effects = *std::get<Detail::DrawPass>(*found).screen_lighting_;
+    if (!effects.emitters_ || effects.emitters_ != effects.reflection_emitters_) {
+        throw std::runtime_error("World reflection and GI did not share visibility records");
+    }
+    const auto header = effects.emitters_->Packed().front();
+    if (!(header.z == 2 && header.x > header.z && header.w == header.z)) {
+        throw std::runtime_error("World lit proxies entered the diffuse source range");
+    }
+    planner.Finish(false);
+
+    const std::array<const Image*, 3> views{&screenOnly, &lit, &relit};
+    const auto                        rowBytes = 4 * kSize.width_;
+    Image                             comparison{
+                                    .size_ = {3 * kSize.width_, kSize.height_}
+    };
+    comparison.pixels_.resize(std::size_t(rowBytes) * views.size() * kSize.height_);
+    for (int y = 0; y < kSize.height_; ++y) {
+        auto output = comparison.pixels_.begin() + views.size() * y * rowBytes;
+        for (const auto* image : views) {
+            output = std::copy_n(image->pixels_.begin() + y * rowBytes, rowBytes, output);
+        }
+    }
+    return comparison;
+}
+
+/**
+ * @brief Check that the cyan floor reflection fades across the emitter's projected silhouette.
+ * @param image Settled 960×640 RGBA8 image of the high-quality room, top row first.
+ * @throws std::runtime_error If the floor has a hard edge or loses its cyan highlight.
+ */
+void CheckRoughReflectionRoom(const Image& image) {
+    if (image.size_.width_ != 960 || image.size_.height_ != 640) {
+        throw std::runtime_error("The rough reflection check requires the fixed room resolution");
+    }
+
+    // The viewport and camera are fixed. This stripe includes the cyan cutoff without
+    // intersecting the occluder or crossing the floor's outer edge.
+    constexpr int    kFirstColumn = 678;
+    constexpr int    kLastColumn  = 716;
+    constexpr int    kFirstRow    = 375;
+    constexpr int    kLastRow     = 508;
+    constexpr double kColumns     = kLastColumn - kFirstColumn + 1;
+    const auto       chromaAt     = [&](int row, int column) {
+        const auto offset = 4 * (row * image.size_.width_ + column);
+        return int(image.pixels_[offset + 2]) - int(image.pixels_[offset]);
+    };
+    double previous    = 0;
+    double largestStep = 0;
+    double peak        = 0;
+    for (int row = kFirstRow; row <= kLastRow; ++row) {
+        int chroma = 0;
+        for (int column = kFirstColumn; column <= kLastColumn; ++column) {
+            chroma += chromaAt(row, column);
+        }
+        const double mean = chroma / kColumns;
+        // The first row seeds the finite difference. Its absolute color is used only for the peak.
+        if (row != kFirstRow) {
+            largestStep = std::max(largestStep, std::abs(mean - previous));
+        }
+        peak     = std::max(peak, mean);
+        previous = mean;
+    }
+    // The single-ray baseline produces a 13.95/255 jump in this stripe. Also require a
+    // visible reflection so suppressing the whole contribution cannot pass the edge check.
+    if (largestStep > 6.5 || peak < 80) {
+        throw std::runtime_error("The rough cyan reflection has a hard edge or lost its highlight");
+    }
+
+    // The tail stays on the smooth floor. Measure deviations from the two horizontal
+    // neighbors to distinguish grain from a gradual intensity change across the reflection.
+    constexpr int kTailLeft   = 684;
+    constexpr int kTailRight  = 712;
+    constexpr int kTailTop    = 485;
+    constexpr int kTailBottom = 507;
+    constexpr int kTailPixels = (kTailRight - kTailLeft + 1) * (kTailBottom - kTailTop + 1);
+    int           residual    = 0;
+    for (int row = kTailTop; row <= kTailBottom; ++row) {
+        for (int column = kTailLeft; column <= kTailRight; ++column) {
+            residual += std::abs(
+                2 * chromaAt(row, column) - chromaAt(row, column - 1) - chromaAt(row, column + 1));
+        }
+    }
+    if (residual / (2.0 * kTailPixels) > 0.42) {
+        throw std::runtime_error("The settled rough cyan reflection has excessive grain");
+    }
+}
+
+/**
+ * @brief Time the same room used by the spatial comparison without a screenshot transfer.
+ * @param options Native device and hardware driver selection.
+ * @param stationary True to accumulate angular samples at the same camera pose.
+ */
+void BenchmarkHighQualityReflectionRoom(const IsolatedOptions& options, bool stationary) {
+    constexpr PixelSize       kRaster{960, 640};
+    constexpr unsigned        kWarmup  = 12;
+    constexpr unsigned        kSamples = 100;
+    constexpr OutputTransform kOutput{ToneMapping::ACES_FILMIC, 1, true};
+    Scene                     scene;
+    auto                      camera = sample::ConfigureIndirectLight(scene);
+    scene.SetHighQualityRendering(true);
+    const SceneView    view{scene, camera};
+    const auto         device = Detail::MakeDevice(options);
+    Detail::Compositor compositor{
+        device->MaxSampledTextureExtent(), device->SupportsScreenSpaceAmbientOcclusion()};
+    const auto render = [&](unsigned frame) {
+        const auto start = Detail::ReadbackProfile::Clock::now();
+        // Small repeatable offsets distinguish the reprojected moving case from a settled View.
+        if (!stationary) {
+            camera.position_.x_ = 1.05f + static_cast<float>(frame % 8) * 0.003f;
+            camera.LookAt(0, 0.60f, -0.48f);
+        }
+        const auto& plan = compositor.Build(view, kRaster, 1, {0, 0, 0, 1}, kOutput);
+        device->RenderOffscreenAndWait(plan);
+        compositor.Finish(true);
+        return Detail::ReadbackProfile::Elapsed(start);
+    };
+    for (unsigned frame = 0; frame < kWarmup; ++frame) {
+        static_cast<void>(render(frame));
+    }
+    std::array<double, kSamples> samples{};
+    for (unsigned frame = 0; frame < kSamples; ++frame) {
+        samples[frame] = render(kWarmup + frame);
+    }
+    std::ranges::sort(samples);
+    std::cout << "High-quality reflection room, update to GPU completion p50 "
+              << samples[kSamples / 2 - 1] << " ms, p95 " << samples[kSamples * 95 / 100 - 1]
+              << " ms\n";
 }
 
 }  // namespace XOS::Nerion::test

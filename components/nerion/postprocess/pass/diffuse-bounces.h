@@ -10,6 +10,7 @@
 #include <glm/vec4.hpp>
 
 #include <array>
+#include <cstddef>
 #include <span>
 #include <vector>
 
@@ -43,14 +44,16 @@ struct DiffusePatch {
  * @param occluders World-space blocker corners, three vec4 values per triangle.
  * @param radius World-space transport radius for each leg.
  * @param bounces Maximum path length in diffuse reflections, including the final GPU gather.
+ * @param patchBudget Maximum number of relays to encode after spatial refinement.
  */
 void AppendDiffuseBounces(
-    std::vector<glm::vec4>&        emitters,
+    std::vector<glm::vec4>&       emitters,
     std::span<const DiffusePatch> patches,
     std::span<const glm::vec4>    nodes,
     std::span<const glm::vec4>    occluders,
-    float                        radius,
-    unsigned                     bounces);
+    float                         radius,
+    unsigned                      bounces,
+    std::size_t                   patchBudget);
 
 }  // namespace XOS::Nerion::Detail
 

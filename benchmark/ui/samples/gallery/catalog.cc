@@ -13,23 +13,29 @@ namespace {
  */
 constexpr GallerySpecimen kCatalog[]{
     {"Box Shadow", "Appearance materials glass window elevation inset blur", R"xml(
-      <Flex id="sample" width="100%" gap="22" padding="14" max-width="640">
-        <Label text="Box shadow" font-size="23" font-weight="650" text-color="@color/ink" />
-        <Flex flex-direction="row" gap="22" flex-wrap="wrap">
-          <Flex width="172" height="144" style="Inset" justify-content="center" align-items="center" gap="5"
-                box-shadow="0 8px 18px -5px rgba(0,0,0,.32)">
-            <Label text="Outer" style="Heading" />
-            <Label text="Soft elevation" style="Caption" />
+      <Flex id="sample" width="100%" gap="22" padding="22" max-width="640"
+            background="#D8E0E5" corner-radius="14">
+        <Label text="Box shadow" font-size="23" font-weight="650" text-color="#1B2830" />
+        <Flex flex-direction="row" gap="22" flex-wrap="wrap" padding="10" padding-bottom="30">
+          <Flex width="172" height="144" background="#F7FAFB" corner-radius="12"
+                justify-content="center" align-items="center" gap="5" border-width="hairline"
+                border-color="#CCD7DD"
+                box-shadow="0 10px 20px -4px rgba(16,34,45,.36)">
+            <Label text="Outer" style="Heading" text-color="#1B2830" />
+            <Label text="Soft elevation" style="Caption" text-color="#465C67" />
           </Flex>
-          <Flex width="172" height="144" style="Inset" justify-content="center" align-items="center" gap="5"
-                box-shadow="0 2px 5px rgba(0,0,0,.18), 0 16px 26px -8px rgba(0,0,0,.44)">
-            <Label text="Layered" style="Heading" />
-            <Label text="Two outer shadows" style="Caption" />
+          <Flex width="172" height="144" background="#F7FAFB" corner-radius="12"
+                justify-content="center" align-items="center" gap="5" border-width="hairline"
+                border-color="#CCD7DD"
+                box-shadow="0 2px 5px rgba(16,34,45,.25), 0 18px 27px -7px rgba(16,34,45,.48)">
+            <Label text="Layered" style="Heading" text-color="#1B2830" />
+            <Label text="Two outer shadows" style="Caption" text-color="#465C67" />
           </Flex>
-          <Flex width="172" height="144" style="Inset" justify-content="center" align-items="center" gap="5"
-                box-shadow="inset 0 3px 9px 2px rgba(0,0,0,.3)">
-            <Label text="Inset" style="Heading" />
-            <Label text="Inner shading" style="Caption" />
+          <Flex width="172" height="144" background="#D8E0E5" corner-radius="12"
+                justify-content="center" align-items="center" gap="5"
+                box-shadow="inset 0 5px 12px 1px rgba(16,34,45,.40), 0 1px 0 rgba(255,255,255,.65)">
+            <Label text="Inset" style="Heading" text-color="#1B2830" />
+            <Label text="Inner shading" style="Caption" text-color="#465C67" />
           </Flex>
         </Flex>
       </Flex>)xml"},

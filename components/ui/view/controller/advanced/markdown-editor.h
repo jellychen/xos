@@ -32,6 +32,11 @@ public:
     MarkdownEditor();
 
     /**
+     * @brief Cancel any preview work still owned by this editor.
+     */
+    ~MarkdownEditor() override;
+
+    /**
      * @brief Apply source, syntax colors, or a standard source editor property.
      * @param name Property name.
      * @param value UTF-8 property value.
@@ -143,6 +148,13 @@ private:
      * @brief Start a parser job or publish a ready result if its generation is current.
      */
     void AdvancePreview();
+
+    /**
+     * @brief Submit an initial preview or rewrap a completed result on the worker.
+     * @param job Snapshot exclusively held by the UI until submission succeeds.
+     * @return True when the worker accepted the job.
+     */
+    bool SubmitPreview(const std::shared_ptr<Detail::MarkdownPreviewJob>& job);
 
     /**
      * @brief Ink for heading, list and emphasis syntax.

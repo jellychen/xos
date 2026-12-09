@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace XOS::Nerion::Detail {
 namespace {
@@ -235,6 +236,82 @@ bool HasRadiance(const glm::vec3& value) noexcept {
            std::max({value.r, value.g, value.b}) > kMinimumTransfer;
 }
 
+/**
+ * @brief Partition the largest relay triangles while preserving every original surface.
+ * @param patches Coarse oriented triangles participating in diffuse light transport.
+ * @param radius World-space trace radius of one diffuse leg.
+ * @param budget Maximum number of output patches, including unrefined triangles.
+ * @return Refined triangles, or an empty array when no subdivision is needed.
+ */
+std::vector<DiffusePatch>
+RefinePatches(std::span<const DiffusePatch> patches, float radius, std::size_t budget) {
+    constexpr std::size_t kAdditionalPatches = 3;
+    if (budget < patches.size() + kAdditionalPatches) {
+        return {};
+    }
+
+    // Compare edge length with the trace radius so refinement follows the scene's units.
+    const float                                minimumEdge = radius * 0.25f;
+    std::vector<std::pair<float, std::size_t>> candidates;
+    candidates.reserve(patches.size());
+    for (std::size_t i = 0; i < patches.size(); ++i) {
+        const auto& corners = patches[i].corners_;
+        const auto  ab      = corners[1] - corners[0];
+        const auto  bc      = corners[2] - corners[1];
+        const auto  ca      = corners[0] - corners[2];
+        const auto  longest = std::max({glm::dot(ab, ab), glm::dot(bc, bc), glm::dot(ca, ca)});
+        if (longest > minimumEdge * minimumEdge) {
+            candidates.emplace_back(longest, i);
+        }
+    }
+    if (candidates.empty()) {
+        return {};
+    }
+
+    // Keep the partition independent of view projection and lighting visibility. A moving
+    // blocker changes the radiance that reaches a child without moving the subdivision.
+    std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+        return a.first == b.first ? a.second < b.second : a.first > b.first;
+    });
+    const auto count = std::min(candidates.size(), (budget - patches.size()) / kAdditionalPatches);
+    std::vector<unsigned char> split(patches.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        split[candidates[i].second] = true;
+    }
+    std::vector<DiffusePatch> refined;
+    refined.reserve(patches.size() + count * kAdditionalPatches);
+    for (std::size_t i = 0; i < patches.size(); ++i) {
+        const auto& patch = patches[i];
+        if (!split[i]) {
+            refined.push_back(patch);
+            continue;
+        }
+        // Midpoints partition the original area into four equally sized, consistently wound
+        // triangles. Only the lighting representation changes. The blockers stay intact.
+        const auto& [a, b, c] = patch.corners_;
+        const auto ab         = (a + b) * 0.5f;
+        const auto bc         = (b + c) * 0.5f;
+        const auto ca         = (c + a) * 0.5f;
+        refined.push_back({
+            {a, ab, ca},
+            patch.normal_, patch.reflectance_
+        });
+        refined.push_back({
+            {ab, b, bc},
+            patch.normal_, patch.reflectance_
+        });
+        refined.push_back({
+            {ca, bc, c},
+            patch.normal_, patch.reflectance_
+        });
+        refined.push_back({
+            {ab, bc, ca},
+            patch.normal_, patch.reflectance_
+        });
+    }
+    return refined;
+}
+
 }  // namespace
 
 /**
@@ -245,14 +322,21 @@ bool HasRadiance(const glm::vec3& value) noexcept {
  * @param occluders Packed blocker triangle vertices referenced by the hierarchy.
  * @param radius World-space trace radius for each leg of the path.
  * @param bounces Number of reflections, with the last reflection evaluated on the GPU.
+ * @param patchBudget Maximum number of relays to encode after spatial refinement.
  */
 void AppendDiffuseBounces(
-    std::vector<glm::vec4>&        emitters,
+    std::vector<glm::vec4>&       emitters,
     std::span<const DiffusePatch> patches,
     std::span<const glm::vec4>    nodes,
     std::span<const glm::vec4>    occluders,
-    float                        radius,
-    unsigned                     bounces) {
+    float                         radius,
+    unsigned                      bounces,
+    std::size_t                   patchBudget) {
+    const auto refined = RefinePatches(patches, radius, patchBudget);
+    if (!refined.empty()) {
+        patches = refined;
+    }
+
     // These arrays store an immutable previous order, the current order, and their sum.
     std::vector<glm::vec3> previous(patches.size(), glm::vec3{0});
     std::vector<glm::vec3> current(patches.size(), glm::vec3{0});

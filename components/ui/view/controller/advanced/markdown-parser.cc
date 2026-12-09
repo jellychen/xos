@@ -1,23 +1,18 @@
 /**
  * @file markdown-parser.cc
- * @brief Projects MD4C's parser callbacks into selectable, styled Skia text.
+ * @brief Projects our Markdown parser events into selectable, styled Skia text.
  */
 
 #include "markdown-parser.h"
+#include "markdown-syntax.h"
 #include "markdown-table-cell.h"
-
-#include "md4c/md4c.h"
-
-extern "C" {
-#include "md4c/entity.h"
-}
 
 #include "common/files/util.h"
 #include "common/strings/utf8.h"
 
 #include <algorithm>
-#include <charconv>
 #include <iterator>
+#include <tuple>
 #include <utility>
 
 namespace XOS::UI::Detail {
@@ -29,62 +24,22 @@ namespace {
 constexpr std::size_t kMaxMarkdownBytes = 32 * 1024 * 1024;
 
 /**
- * @brief Decode a single entity emitted by the parser while preserving unknown names.
- * @param target Destination UTF-8 buffer.
- * @param entity Entity including its ampersand and semicolon.
+ * @brief Skip a UTF-8 signature before parsing an imported document or pasted text.
+ * @param text Borrowed source, possibly beginning with a byte-order mark.
+ * @return Source view beginning at the first Markdown token.
  */
-void AppendEntity(std::string& target, std::string_view entity) {
-    if (entity.starts_with("&#") && entity.ends_with(';')) {
-        auto       digits = entity.substr(2, entity.size() - 3);
-        const bool hex    = digits.starts_with('x') || digits.starts_with('X');
-        if (hex) {
-            digits.remove_prefix(1);
-        }
-        unsigned   scalar = 0;
-        const auto result =
-            std::from_chars(digits.data(), digits.data() + digits.size(), scalar, hex ? 16 : 10);
-        if (result.ec != std::errc{} || result.ptr != digits.data() + digits.size() ||
-            scalar == 0 || !Common::AppendUtf8(target, static_cast<char32_t>(scalar))) {
-            target.append("\uFFFD");
-        }
-    } else if (const auto* named = entity_lookup(entity.data(), entity.size())) {
-        for (const auto scalar : named->codepoints) {
-            if (scalar) {
-                static_cast<void>(Common::AppendUtf8(target, static_cast<char32_t>(scalar)));
-            }
-        }
-    } else {
-        target.append(entity);
+std::string_view SkipUtf8Bom(std::string_view text) noexcept {
+    constexpr std::string_view kBom = "\xEF\xBB\xBF";
+    if (text.starts_with(kBom)) {
+        text.remove_prefix(kBom.size());
     }
-}
-
-/**
- * @brief Decode a parser-provided destination attribute without reading past its size.
- * @param source Parser-provided segmented attribute.
- * @return UTF-8 destination.
- */
-std::string DecodeAttribute(const MD_ATTRIBUTE& source) {
-    std::string output;
-    for (std::size_t index = 0; source.size && source.substr_offsets[index] < source.size;
-         ++index) {
-        const auto first = source.substr_offsets[index];
-        const auto part =
-            std::string_view(source.text + first, source.substr_offsets[index + 1] - first);
-        if (source.substr_types[index] == MD_TEXT_ENTITY) {
-            AppendEntity(output, part);
-        } else if (source.substr_types[index] == MD_TEXT_NULLCHAR) {
-            output.append("\uFFFD");
-        } else {
-            output.append(part);
-        }
-    }
-    return output;
+    return text;
 }
 
 /**
  * @brief Convert ordered parser callbacks to native paragraphs and inline styles.
  */
-class MarkdownParser final {
+class MarkdownParser final : public MarkdownSyntaxSink {
 public:
 
     /**
@@ -99,40 +54,17 @@ public:
     /**
      * @brief Run the parser and publish complete native runs only after success.
      * @param source Borrowed source bytes.
+     * @param stop Cancellation request to discard incomplete output.
      * @return Parsed runs, or no value on failure.
      */
-    std::optional<std::vector<RichTextRun>> Parse(std::string_view source) {
-        const MD_PARSER parser{
-            .abi_version = 0,
-            .flags       = MD_DIALECT_GITHUB | MD_FLAG_NOHTML,
-            .enter_block =
-                [](MD_BLOCKTYPE type, void* detail, void* state) {
-                    return Invoke(state, [&](auto& self) { self.EnterBlock(type, detail); });
-                },
-            .leave_block =
-                [](MD_BLOCKTYPE type, void*, void* state) {
-                    return Invoke(state, [&](auto& self) { self.LeaveBlock(type); });
-                },
-            .enter_span =
-                [](MD_SPANTYPE type, void* detail, void* state) {
-                    return Invoke(state, [&](auto& self) { self.EnterSpan(type, detail); });
-                },
-            .leave_span =
-                [](MD_SPANTYPE type, void*, void* state) {
-                    return Invoke(state, [&](auto& self) { self.LeaveSpan(type); });
-                },
-            .text =
-                [](MD_TEXTTYPE type, const MD_CHAR* value, MD_SIZE size, void* state) {
-                    return Invoke(state, [&](auto& self) { self.Text(type, {value, size}); });
-                },
-            .debug_log = nullptr,
-            .syntax    = nullptr,
-        };
-        if (md_parse(
-                source.empty() ? "" : source.data(),
-                static_cast<MD_SIZE>(source.size()),
-                &parser,
-                this) != 0) {
+    std::optional<std::vector<RichTextRun>> Parse(std::string_view source, Common::StopToken stop) {
+        try {
+            ParseMarkdownSyntax(source, *this, stop);
+            if (stop.stop_requested()) {
+                return {};
+            }
+            FinishLine();
+        } catch (...) {
             return {};
         }
         return std::move(runs_);
@@ -159,21 +91,6 @@ private:
          */
         bool tight_ = false;
     };
-
-    /**
-     * @brief Run a callback with C-compatible failure handling.
-     * @param state Parser address stored in the MD4C user data.
-     * @param callback Replacement for one parser callback.
-     * @return Zero to continue, or a negative value to abort.
-     */
-    static int Invoke(void* state, const auto& callback) noexcept {
-        try {
-            callback(*static_cast<MarkdownParser*>(state));
-            return 0;
-        } catch (...) {
-            return -1;
-        }
-    }
 
     /**
      * @brief Set native paragraph properties when its first run arrives.
@@ -215,72 +132,68 @@ private:
 
     /**
      * @brief Start or finish a logical native paragraph as Markdown block state changes.
-     * @param type Incoming block.
-     * @param detail Borrowed block-specific attributes.
+     * @param block Incoming block kind and presentation metadata.
      */
-    void EnterBlock(MD_BLOCKTYPE type, const void* detail) {
+    void EnterBlock(MarkdownBlock block) override {
+        const auto type = block.kind_;
         switch (type) {
-        case MD_BLOCK_QUOTE:
+        case MarkdownBlockKind::QUOTE:
             FinishLine();
             ++quotes_;
             break;
-        case MD_BLOCK_UL:
-        case MD_BLOCK_OL:
+        case MarkdownBlockKind::BULLET_LIST:
+        case MarkdownBlockKind::ORDERED_LIST:
             if (!lists_.empty() && lists_.back().pending_ != RichListMarker::NONE) {
                 StartLine();
             }
             FinishLine();
-            if (type == MD_BLOCK_OL) {
-                const auto& ordered = *static_cast<const MD_BLOCK_OL_DETAIL*>(detail);
-                lists_.push_back({.next_ = ordered.start, .tight_ = ordered.is_tight != 0});
-            } else {
-                lists_.push_back(
-                    {.tight_ = static_cast<const MD_BLOCK_UL_DETAIL*>(detail)->is_tight != 0});
-            }
+            lists_.push_back({
+                .next_  = type == MarkdownBlockKind::ORDERED_LIST ? std::optional(block.number_)
+                                                                  : std::nullopt,
+                .tight_ = block.tight_,
+            });
             break;
-        case MD_BLOCK_LI: {
-            const auto& item = *static_cast<const MD_BLOCK_LI_DETAIL*>(detail);
-            auto&       list = lists_.back();
-            list.pending_    = item.is_task ? (item.task_mark == ' ' ? RichListMarker::UNCHECKED
-                                                                     : RichListMarker::CHECKED)
-                               : list.next_ ? RichListMarker::ORDERED
-                                            : RichListMarker::BULLET;
+        case MarkdownBlockKind::ITEM: {
+            auto& list    = lists_.back();
+            list.pending_ = block.task_  ? (block.task_ == ' ' ? RichListMarker::UNCHECKED
+                                                               : RichListMarker::CHECKED)
+                            : list.next_ ? RichListMarker::ORDERED
+                                         : RichListMarker::BULLET;
             break;
         }
-        case MD_BLOCK_H:
+        case MarkdownBlockKind::HEADING:
             FinishLine();
-            heading_ =
-                static_cast<std::uint8_t>(static_cast<const MD_BLOCK_H_DETAIL*>(detail)->level);
+            heading_ = static_cast<std::uint8_t>(block.number_);
             break;
-        case MD_BLOCK_CODE:
+        case MarkdownBlockKind::CODE:
             FinishLine();
             code_block_ = runs_.size();
             break;
-        case MD_BLOCK_P: FinishLine(); break;
-        case MD_BLOCK_TABLE:
+        case MarkdownBlockKind::PARAGRAPH: FinishLine(); break;
+        case MarkdownBlockKind::TABLE:
             FinishLine();
             table_start_ = runs_.size();
             break;
-        case MD_BLOCK_HR:
+        case MarkdownBlockKind::RULE:
             FinishLine();
             StartLine();
             line_.rule_color_ = style_.rule_color_;
             FinishLine(style_.paragraph_gap_);
             break;
-        case MD_BLOCK_TR: table_columns_ = 0; break;
-        case MD_BLOCK_TH:
-        case MD_BLOCK_TD: {
+        case MarkdownBlockKind::ROW:         table_columns_ = 0; break;
+        case MarkdownBlockKind::HEADER_CELL:
+        case MarkdownBlockKind::CELL:        {
             if (table_columns_++ != 0) {
-                Append("  \u2502  ", style_.marker_color_);
+                Append("  \u2502  ", style_.marker_color_, false);
             }
-            const auto alignment = static_cast<const MD_BLOCK_TD_DETAIL*>(detail)->align;
+            const auto alignment = block.alignment_;
             table_cells_.push_back(
                 {.first_          = runs_.size(),
                  .column_         = table_columns_ - 1,
-                 .leading_halves_ = alignment == MD_ALIGN_RIGHT    ? 2u
-                                    : alignment == MD_ALIGN_CENTER ? 1u
-                                                                   : 0u});
-            header_cell_ = type == MD_BLOCK_TH;
+                 .leading_halves_ = alignment == MarkdownColumnAlignment::RIGHT    ? 2u
+                                    : alignment == MarkdownColumnAlignment::CENTER ? 1u
+                                                                                   : 0u});
+            header_cell_ = type == MarkdownBlockKind::HEADER_CELL;
             break;
         }
         default: break;
@@ -291,55 +204,54 @@ private:
      * @brief Keep only block-level spacing and restore enclosing list and quote state.
      * @param type Completed block.
      */
-    void LeaveBlock(MD_BLOCKTYPE type) {
+    void LeaveBlock(MarkdownBlockKind type) override {
         switch (type) {
-        case MD_BLOCK_QUOTE:
+        case MarkdownBlockKind::QUOTE:
             FinishLine();
             --quotes_;
             break;
-        case MD_BLOCK_UL:
-        case MD_BLOCK_OL:
+        case MarkdownBlockKind::BULLET_LIST:
+        case MarkdownBlockKind::ORDERED_LIST:
             FinishLine();
             lists_.pop_back();
             break;
-        case MD_BLOCK_LI:
+        case MarkdownBlockKind::ITEM:
             if (lists_.back().pending_ != RichListMarker::NONE) {
                 StartLine();
             }
             FinishLine(lists_.back().tight_ ? 2.f : style_.paragraph_gap_);
             break;
-        case MD_BLOCK_H:
+        case MarkdownBlockKind::HEADING:
             FinishLine(style_.paragraph_gap_);
             heading_ = 0;
             break;
-        case MD_BLOCK_CODE:
+        case MarkdownBlockKind::CODE:
             FinishLine();
             if (runs_.size() > *code_block_) {
                 runs_.back().line_.spacing_after_ = style_.paragraph_gap_;
             }
             code_block_.reset();
             break;
-        case MD_BLOCK_P:
+        case MarkdownBlockKind::PARAGRAPH:
             FinishLine(!lists_.empty() && lists_.back().tight_ ? 2.f : style_.paragraph_gap_);
             break;
-        case MD_BLOCK_TH:
-        case MD_BLOCK_TD:
+        case MarkdownBlockKind::HEADER_CELL:
+        case MarkdownBlockKind::CELL:
             table_cells_.back().last_ = runs_.size();
             header_cell_              = false;
             break;
-        case MD_BLOCK_TR:
+        case MarkdownBlockKind::ROW:
             StartLine();
             FinishLine(3);
             break;
-        case MD_BLOCK_TABLE:
+        case MarkdownBlockKind::TABLE:
             AlignTable();
             table_cells_.clear();
             if (runs_.size() > table_start_) {
                 runs_.back().line_.spacing_after_ = style_.paragraph_gap_;
             }
             break;
-        case MD_BLOCK_DOC: FinishLine(); break;
-        default:           break;
+        default: break;
         }
     }
 
@@ -414,34 +326,33 @@ private:
     /**
      * @brief Compose nested inline formatting without losing the prior run style.
      * @param type Incoming span.
-     * @param detail Borrowed link or image destination when present.
+     * @param destination Decoded link or image destination when present.
      */
-    void EnterSpan(MD_SPANTYPE type, const void* detail) {
+    void EnterSpan(MarkdownSpanKind type, std::string_view destination) override {
         if (image_depth_) {
-            if (type == MD_SPAN_IMG) {
+            if (type == MarkdownSpanKind::IMAGE) {
                 ++image_depth_;
             }
             return;
         }
-        if (type == MD_SPAN_IMG) {
-            image_depth_ = 1;
-            image_destination_ =
-                DecodeAttribute(static_cast<const MD_SPAN_IMG_DETAIL*>(detail)->src);
+        if (type == MarkdownSpanKind::IMAGE) {
+            image_depth_       = 1;
+            image_destination_ = destination;
             return;
         }
         span_stack_.push_back(inline_);
         switch (type) {
-        case MD_SPAN_EM:     inline_.italic_ = true; break;
-        case MD_SPAN_STRONG: inline_.bold_ = true; break;
-        case MD_SPAN_DEL:    inline_.strikethrough_ = true; break;
-        case MD_SPAN_CODE:
+        case MarkdownSpanKind::EMPHASIS: inline_.italic_ = true; break;
+        case MarkdownSpanKind::STRONG:   inline_.bold_ = true; break;
+        case MarkdownSpanKind::STRIKE:   inline_.strikethrough_ = true; break;
+        case MarkdownSpanKind::CODE:
             inline_.font_family_ = style_.code_font_;
             inline_.color_       = style_.code_color_;
             inline_.highlight_   = style_.code_background_;
             break;
-        case MD_SPAN_A:
-            inline_.link_  = DecodeAttribute(static_cast<const MD_SPAN_A_DETAIL*>(detail)->href);
-            inline_.color_ = style_.link_color_;
+        case MarkdownSpanKind::LINK:
+            inline_.link_      = destination;
+            inline_.color_     = style_.link_color_;
             inline_.underline_ = true;
             break;
         default: break;
@@ -452,9 +363,9 @@ private:
      * @brief Restore inline state or attach an approved image with its accessible fallback.
      * @param type Completed span.
      */
-    void LeaveSpan(MD_SPANTYPE type) {
+    void LeaveSpan(MarkdownSpanKind type) override {
         if (image_depth_) {
-            if (type != MD_SPAN_IMG || --image_depth_ != 0) {
+            if (type != MarkdownSpanKind::IMAGE || --image_depth_ != 0) {
                 return;
             }
             auto asset =
@@ -481,14 +392,14 @@ private:
      * @brief Collect one formatted fragment, wrapping run styling around content only.
      * @param value Borrowed UTF-8 fragment.
      * @param color Optional marker or fallback override.
+     * @param coalesce True when this fragment may extend an existing run.
      */
-    void Append(std::string_view value, std::optional<SkColor> color = {}) {
+    void Append(std::string_view value, std::optional<SkColor> color = {}, bool coalesce = true) {
         if (value.empty()) {
             return;
         }
         StartLine();
-        auto run  = inline_;
-        run.text_ = value;
+        auto run = inline_;
         if (code_block_) {
             run.font_family_ = style_.code_font_;
             run.color_       = style_.code_color_;
@@ -500,6 +411,29 @@ private:
         if (color) {
             run.color_ = color;
         }
+        const auto typography = [](const RichTextRun& span) {
+            return std::tie(
+                span.font_family_,
+                span.link_,
+                span.font_size_,
+                span.color_,
+                span.highlight_,
+                span.baseline_shift_,
+                span.bold_,
+                span.italic_,
+                span.underline_,
+                span.strikethrough_,
+                span.line_);
+        };
+        // Entity callbacks and source wrapping can split a single shaped style into many spans.
+        const bool firstInCell =
+            !table_cells_.empty() && table_cells_.back().first_ == runs_.size();
+        if (coalesce && !firstInCell && !runs_.empty() && !runs_.back().image_ &&
+            !runs_.back().text_.ends_with('\n') && typography(runs_.back()) == typography(run)) {
+            runs_.back().text_.append(value);
+            return;
+        }
+        run.text_ = value;
         runs_.push_back(std::move(run));
     }
 
@@ -508,22 +442,18 @@ private:
      * @param type Parser text interpretation.
      * @param value Original parser span.
      */
-    void Text(MD_TEXTTYPE type, std::string_view value) {
-        std::string decoded;
-        if (type == MD_TEXT_ENTITY) {
-            AppendEntity(decoded, value);
-            value = decoded;
-        } else if (type == MD_TEXT_NULLCHAR) {
-            value = "\uFFFD";
-        }
+    void Text(MarkdownTextKind type, std::string_view value) override {
         if (image_depth_) {
-            image_alt_.append(type == MD_TEXT_BR || type == MD_TEXT_SOFTBR ? " " : value);
-        } else if (type == MD_TEXT_SOFTBR) {
+            image_alt_.append(
+                type == MarkdownTextKind::HARD_BREAK || type == MarkdownTextKind::SOFT_BREAK
+                    ? " "
+                    : value);
+        } else if (type == MarkdownTextKind::SOFT_BREAK) {
             Append(" ");
-        } else if (type == MD_TEXT_BR) {
+        } else if (type == MarkdownTextKind::HARD_BREAK) {
             StartLine();
             FinishLine();
-        } else if (type == MD_TEXT_CODE && code_block_) {
+        } else if (type == MarkdownTextKind::CODE && code_block_) {
             for (auto lineEnd = value.find('\n'); lineEnd != std::string_view::npos;
                  lineEnd      = value.find('\n')) {
                 StartLine();
@@ -653,16 +583,19 @@ std::optional<std::string> ReadMarkdownFile(const std::filesystem::path& path) {
  * @param markdown Borrowed UTF-8 source bytes.
  * @param style Markdown presentation roles.
  * @param images Optional resolver for embedded images.
+ * @param stop Worker cancellation, when specified.
  * @return Owned render runs, or no value when parsing failed.
  */
 std::optional<std::vector<RichTextRun>> ParseMarkdown(
     std::string_view             markdown,
     const MarkdownStyle&         style,
-    const MarkdownImageResolver& images) {
-    if (markdown.size() > kMaxMarkdownBytes || !Common::IsValidUtf8(markdown)) {
+    const MarkdownImageResolver& images,
+    Common::StopToken            stop) {
+    if (stop.stop_requested() || markdown.size() > kMaxMarkdownBytes ||
+        !Common::IsValidUtf8(markdown)) {
         return {};
     }
-    return MarkdownParser(style, images).Parse(markdown);
+    return MarkdownParser(style, images).Parse(SkipUtf8Bom(markdown), std::move(stop));
 }
 
 }

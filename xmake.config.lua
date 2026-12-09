@@ -32,6 +32,7 @@ XOS_COMPONENTS = {
     onnx                      = true,
     os                        = true,
     platform                  = true,
+    ["printer-slicer"]        = true,
     rof                       = true,
     sensors                   = true,
     service                   = true,
