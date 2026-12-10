@@ -518,8 +518,9 @@ private:
      * @brief Upload the canvas stream once and execute planned passes on the same real context.
      * @param frame Recorded frame and the resources referenced by its passes.
      * @param offscreen Whether to use an offscreen render target.
+     * @param hostOutput Optional terminal conversion writing into the attached host framebuffer.
      */
-    void Execute(const Frame& frame, bool offscreen);
+    void Execute(const Frame& frame, bool offscreen, const OutputPass* hostOutput = nullptr);
 
     /**
      * @brief Release least recently used programs after the frame's GL calls are recorded.
@@ -586,21 +587,25 @@ private:
      * @param target Render target receiving the pass output.
      * @param offscreen Whether to use an offscreen render target.
      * @param program Shader program bound or updated by the operation.
+     * @param externalFramebuffer Host color attachment for a terminal conversion, or zero.
      */
     void BeginFullscreen(
         const Frame& frame,
         unsigned     source,
         unsigned     target,
         bool         offscreen,
-        GLuint       program);
+        GLuint       program,
+        GLuint       externalFramebuffer = 0);
 
     /**
      * @brief Replace the destination with a resolved color image and optional conversion.
      * @param frame Frame identifying both attachment extents.
      * @param pass Source, destination and display settings.
      * @param offscreen Whether to use an offscreen render target.
+     * @param externalFramebuffer Host color attachment for a terminal conversion, or zero.
      */
-    void DrawOutput(const Frame& frame, const OutputPass& pass, bool offscreen);
+    void DrawOutput(
+        const Frame& frame, const OutputPass& pass, bool offscreen, GLuint externalFramebuffer = 0);
 
     /**
      * @brief Configure mesh vertex streams in the shared scene vertex array.
@@ -962,6 +967,11 @@ private:
      * @brief CGL window retained until the corresponding EGL surface has been destroyed.
      */
     std::shared_ptr<void> cgl_window_;
+
+    /**
+     * @brief Only ANGLE's macOS OpenGL translator presents through a CAOpenGLLayer.
+     */
+    bool uses_cgl_window_{};
 
     /**
      * @brief Update point-to-pixel mapping only when the native layout changes.
@@ -1411,6 +1421,9 @@ void GlesDevice::Initialize(const Surface* initialSurface) {
     const auto             captureDriver = [&](std::string_view label) {
         const auto* renderer = reinterpret_cast<const char*>(api_.gl_get_string_(GL_RENDERER));
         driver_name_.assign(label);
+#if defined(NXR_HAS_CGL_WINDOW_LAYER)
+        uses_cgl_window_ = label == "Desktop OpenGL";
+#endif
         const auto* version = reinterpret_cast<const char*>(api_.gl_get_string_(GL_VERSION));
         // The Emulator build can lose opaque depth after resolving a live multisample pass.
         separate_multisample_backdrop_ = label == "Metal" && version &&
@@ -1498,54 +1511,64 @@ void GlesDevice::InitializeDisplay(EGLDisplay display) {
     if (!api_.egl_bind_api_(EGL_OPENGL_ES_API)) {
         throw EglError(api_, "Selecting OpenGL ES");
     }
-    // Framebuffer format required by both window and idle surfaces.
-    const EGLint attributes[]{
-        EGL_RENDERABLE_TYPE,
-        EGL_OPENGL_ES3_BIT_KHR,
-        EGL_SURFACE_TYPE,
-        EGL_PBUFFER_BIT | EGL_WINDOW_BIT,
-        EGL_RED_SIZE,
-        8,
-        EGL_GREEN_SIZE,
-        8,
-        EGL_BLUE_SIZE,
-        8,
-        EGL_ALPHA_SIZE,
-        8,
-        EGL_DEPTH_SIZE,
-        24,
-        EGL_NONE};
-    /*
-     * X11 windows already have an immutable visual. Enumerate compatible framebuffer
-     * configurations because eglChooseConfig does not match EGL_NATIVE_VISUAL_ID.
-     */
-    EGLint configCount{};
-    if (visual_id_) {
-        if (!api_.egl_choose_config_(display_, attributes, nullptr, 0, &configCount) ||
-            configCount <= 0) {
-            throw EglError(api_, "Listing native window framebuffer configurations");
+    const auto* extensions = api_.egl_query_string_(display_, EGL_EXTENSIONS);
+    const bool surfaceless = extensions &&
+                             HasExtensionToken(extensions, "EGL_KHR_surfaceless_context");
+    const auto chooseConfig = [&](EGLint surfaceTypes) -> EGLConfig {
+        const EGLint attributes[]{
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+            EGL_SURFACE_TYPE,    surfaceTypes,
+            EGL_RED_SIZE,        8,
+            EGL_GREEN_SIZE,      8,
+            EGL_BLUE_SIZE,       8,
+            EGL_ALPHA_SIZE,      8,
+            EGL_DEPTH_SIZE,      24,
+            EGL_NONE};
+        EGLint count{};
+        if (!visual_id_) {
+            EGLConfig first{};
+            if (!api_.egl_choose_config_(display_, attributes, &first, 1, &count)) {
+                throw EglError(api_, "Choosing a GLES 3 window configuration");
+            }
+            return count ? first : nullptr;
         }
-        std::vector<EGLConfig> candidates(static_cast<std::size_t>(configCount));
-        if (!api_.egl_choose_config_(
-                display_, attributes, candidates.data(), configCount, &configCount)) {
+
+        /*
+         * EGL does not filter by the native X11 visual. The existing window's immutable
+         * visual must match even when retrying with fewer surface type requirements.
+         */
+        if (!api_.egl_choose_config_(display_, attributes, nullptr, 0, &count)) {
+            throw EglError(api_, "Counting native window framebuffer configurations");
+        }
+        if (!count) {
+            return nullptr;
+        }
+        std::vector<EGLConfig> candidates(static_cast<std::size_t>(count));
+        if (!api_.egl_choose_config_(display_, attributes, candidates.data(), count, &count)) {
             throw EglError(api_, "Reading native window framebuffer configurations");
         }
-        candidates.resize(static_cast<std::size_t>(configCount));
-        const auto selected = std::ranges::find_if(candidates, [&](EGLConfig candidate) {
+        candidates.resize(static_cast<std::size_t>(count));
+        for (const auto candidate : candidates) {
             EGLint visual{};
-            return api_.egl_get_config_attrib_(
-                       display_, candidate, EGL_NATIVE_VISUAL_ID, &visual) &&
-                   static_cast<unsigned long>(visual) == visual_id_;
-        });
-        if (selected == candidates.end()) {
-            throw std::runtime_error(
-                "No GLES 3 framebuffer configuration matches the X11 window visual");
+            if (api_.egl_get_config_attrib_(display_, candidate, EGL_NATIVE_VISUAL_ID, &visual) &&
+                static_cast<unsigned long>(visual) == visual_id_) {
+                return candidate;
+            }
         }
-        config_ = *selected;
-    } else if (
-        !api_.egl_choose_config_(display_, attributes, &config_, 1, &configCount) ||
-        configCount == 0) {
-        throw EglError(api_, "Finding a window and pbuffer GLES 3 framebuffer configuration");
+        return nullptr;
+    };
+
+    /*
+     * Prefer a configuration that also accepts the idle pbuffer. Wayland EGL can expose
+     * only window configurations while allowing FBO draws with no surface bound.
+     */
+    config_ = chooseConfig(EGL_WINDOW_BIT | EGL_PBUFFER_BIT);
+    const bool windowOnly = !config_ && surfaceless;
+    if (windowOnly) {
+        config_ = chooseConfig(EGL_WINDOW_BIT);
+    }
+    if (!config_) {
+        throw std::runtime_error("No RGBA8 GLES 3 window configuration matches the native drawable");
     }
     // Request an OpenGL ES 3 client context.
     const EGLint contextAttributes[]{EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
@@ -1558,9 +1581,11 @@ void GlesDevice::InitializeDisplay(EGLDisplay display) {
      * A surfaceless EGL context can keep its FBOs alive without switching to a native pbuffer.
      * Fall back to the small drawable for providers that require one for offscreen rendering.
      */
-    const auto* extensions = api_.egl_query_string_(display_, EGL_EXTENSIONS);
-    if (!extensions || !HasExtensionToken(extensions, "EGL_KHR_surfaceless_context") ||
-        BindSurface(EGL_NO_SURFACE) != EGL_SUCCESS) {
+    const auto idleStatus = surfaceless ? BindSurface(EGL_NO_SURFACE) : EGL_BAD_MATCH;
+    if (idleStatus != EGL_SUCCESS) {
+        if (windowOnly) {
+            throw EglError(idleStatus, "Binding the surfaceless GLES context");
+        }
         const EGLint pbufferAttributes[]{EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
         idle_ = api_.egl_create_pbuffer_surface_(display_, config_, pbufferAttributes);
         if (idle_ == EGL_NO_SURFACE) {
@@ -2068,7 +2093,7 @@ void GlesDevice::Attach(const Surface& surface) {
 #endif
 #if defined(NXR_HAS_CGL_WINDOW_LAYER)
     std::shared_ptr<void> cglWindow;
-    if (driver_name_.starts_with("Desktop OpenGL /")) {
+    if (uses_cgl_window_) {
         cglWindow = CreateCglWindowLayer(handle);
         drawable  = cglWindow.get();
     }
@@ -4833,14 +4858,20 @@ void GlesDevice::DrawScene(
  * @param target Render target receiving the pass output.
  * @param offscreen Whether to use an offscreen render target.
  * @param program Shader program bound or updated by the operation.
+ * @param externalFramebuffer Host color attachment for a terminal conversion, or zero.
  */
 void GlesDevice::BeginFullscreen(
     const Frame& frame,
     unsigned     source,
     unsigned     target,
     bool         offscreen,
-    GLuint       program) {
-    BindTarget(target, frame, offscreen, false);
+    GLuint       program,
+    GLuint       externalFramebuffer) {
+    if (externalFramebuffer) {
+        api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, externalFramebuffer);
+    } else {
+        BindTarget(target, frame, offscreen, false);
+    }
     // The replacement shader covers the whole destination, which later passes can sample.
     // Invalidation immediately before this draw loses the produced color on some ANGLE builds.
     const auto extent = frame.targets_[target].size_;
@@ -4861,9 +4892,12 @@ void GlesDevice::BeginFullscreen(
  * @param frame Frame containing the read and write attachments.
  * @param pass Source, destination and display settings.
  * @param offscreen Whether to use an offscreen render target.
+ * @param externalFramebuffer Host color attachment for a terminal conversion, or zero.
  */
-void GlesDevice::DrawOutput(const Frame& frame, const OutputPass& pass, bool offscreen) {
-    BeginFullscreen(frame, pass.source_, pass.target_, offscreen, output_program_);
+void GlesDevice::DrawOutput(
+    const Frame& frame, const OutputPass& pass, bool offscreen, GLuint externalFramebuffer) {
+    BeginFullscreen(
+        frame, pass.source_, pass.target_, offscreen, output_program_, externalFramebuffer);
     api_.gl_uniform4f_(
         output_location_,
         pass.transform_.exposure_,
@@ -5127,8 +5161,9 @@ void GlesDevice::DrawSkiaLayers(const Frame& frame) {
  * @brief Upload the canvas stream once and execute planned passes on the same real context.
  * @param frame Recorded frame and the resources referenced by its passes.
  * @param offscreen Whether to use an offscreen render target.
+ * @param hostOutput Terminal conversion that can write the caller's texture directly.
  */
-void GlesDevice::Execute(const Frame& frame, bool offscreen) try {
+void GlesDevice::Execute(const Frame& frame, bool offscreen, const OutputPass* hostOutput) try {
     if (borrowed_ || state_dirty_) {
         /*
          * A borrowed stream can contain unannounced host commands. Privately owned devices
@@ -5273,7 +5308,8 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen) try {
                 0, 0, extent.width_, extent.height_, 0, 0, extent.width_, extent.height_,
                 GL_COLOR_BUFFER_BIT, GL_NEAREST);
         } else if (const auto* conversion = std::get_if<OutputPass>(&pass)) {
-            DrawOutput(frame, *conversion, offscreen);
+            DrawOutput(
+                frame, *conversion, offscreen, conversion == hostOutput ? host_framebuffer_ : 0);
         } else if (const auto* bokeh = std::get_if<BokehPass>(&pass)) {
             if (!bokeh_program_) {
                 bokeh_program_    = Program(glesCompositeVertex, glesBokehFragment);
@@ -5654,7 +5690,7 @@ void GlesDevice::Update(const Frame& frame) {
 }
 
 /**
- * @brief Blit the resolved GLES output into a host texture in the same context.
+ * @brief Publish the completed frame into a host texture on the same GLES context.
  * @param frame Recorded View and composition passes.
  * @param target Host texture name and physical extent.
  */
@@ -5686,28 +5722,35 @@ void GlesDevice::RenderToTexture(const Frame& frame, const HostTexture& target) 
     }
 
     /*
-     * The dedicated blit FBO stays attached until the copy finishes. Scene passes bind their
-     * own FBOs, so rebinding this FBO preserves the checked attachment across the entire frame.
+     * A terminal display conversion writes every pixel. Send it directly to the host when
+     * the planner designated slot zero as the final output. Retained views and any other
+     * final pass still need their own backing and are copied after rendering.
      */
+    const auto* last =
+        frame.passes_.empty() ? nullptr : std::get_if<OutputPass>(&frame.passes_.back());
+    const auto* direct = last && last->target_ == 0 && frame.output_target_ == 0 ? last : nullptr;
     try {
-        Execute(frame, true);
+        Execute(frame, true, direct);
     } catch (...) {
         if (api_.egl_get_current_context_() == context_) {
             api_.gl_bind_framebuffer_(GL_DRAW_FRAMEBUFFER, host_framebuffer_);
-            api_.gl_framebuffer_texture2_d_(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+            api_.gl_framebuffer_texture2_d_(
+                GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
         }
         throw;
     }
     api_.gl_bind_framebuffer_(GL_DRAW_FRAMEBUFFER, host_framebuffer_);
-    api_.gl_bind_framebuffer_(
-        GL_READ_FRAMEBUFFER, attachments_[frame.output_target_]->framebuffer_);
-    api_.gl_disable_(GL_SCISSOR_TEST);
-    const auto [width, height] = target.size_;
-    api_.gl_blit_framebuffer_(
-        0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    if (!direct) {
+        api_.gl_bind_framebuffer_(
+            GL_READ_FRAMEBUFFER, attachments_[frame.output_target_]->framebuffer_);
+        api_.gl_disable_(GL_SCISSOR_TEST);
+        const auto [width, height] = target.size_;
+        api_.gl_blit_framebuffer_(
+            0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    }
     api_.gl_framebuffer_texture2_d_(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
     if (api_.gl_get_error_() != GL_NO_ERROR) {
-        throw std::runtime_error("Copying resolved color to the host GLES texture failed");
+        throw std::runtime_error("Writing the host GLES texture failed");
     }
 }
 

@@ -419,8 +419,11 @@ const Frame& Compositor::Build(
         } else if (!hasOutputTransform) {
             frame_.passes_.emplace_back(ClearPass{0, clearColor});
         } else {
-            // Preserve the ordinary output of an empty paint, including the selected color curve.
-            target = AddTarget({.size_ = size, .image_ = {}, .hdr_ = true});
+            /*
+             * An empty paint needs the same working precision as the rest of the frame.
+             * Display encoding alone must also work on GLES devices with only RGBA8 targets.
+             */
+            target = AddTarget({.size_ = size, .image_ = {}, .hdr_ = frame_.Hdr()});
             frame_.passes_.emplace_back(ClearPass{target, clearColor});
         }
     }

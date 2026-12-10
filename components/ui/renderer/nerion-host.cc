@@ -97,7 +97,14 @@ sk_sp<SkImage> NerionHost::Draw(const Nerion::View& root, SkSurface& surface, fl
      */
     auto texture =
         SkSurfaces::GetBackendTexture(&surface, SkSurfaces::BackendHandleAccess::kDiscardWrite);
-    context_.flushAndSubmit();
+    /*
+     * GetBackendTexture flushes Ganesh work touching this surface. The borrowed image pins
+     * it until earlier sampling retires. Submit those commands on the shared queue without
+     * flushing unrelated UI draws or waiting for GPU completion on the CPU.
+     */
+    if (!texture.isValid() || !context_.submit()) {
+        throw std::runtime_error("NerionView could not submit the host texture handoff");
+    }
     const auto backend = options_.host_.backend_;
 
     /*

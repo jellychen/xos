@@ -121,12 +121,17 @@ PathResult<FileStat> Snapshot(HANDLE handle) noexcept {
     result.identity_[0] = info.dwVolumeSerialNumber;
     result.identity_[1] =
         (static_cast<std::uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+#if _WIN32_WINNT >= 0x0602
+    /*
+     * Windows 8 and later expose the full ReFS identifier. Older target SDKs expose
+     * only the volume and file index already obtained from the same handle above.
+     */
     FILE_ID_INFO id{};
-    // ReFS can use all 128 bits of the file identifier.
     if (GetFileInformationByHandleEx(handle, FileIdInfo, &id, sizeof(id))) {
         result.identity_[0] = id.VolumeSerialNumber;
         std::memcpy(result.identity_.data() + 1, id.FileId.Identifier, 16);
     }
+#endif
     result.size_ = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
     result.access_time_       = UnixTime(info.ftLastAccessTime);
     result.modification_time_ = UnixTime(info.ftLastWriteTime);

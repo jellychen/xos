@@ -934,7 +934,9 @@ Metal 和 Vulkan 原点在左上。输出使用预乘 Alpha，颜色编码由渲
 
 #### ANGLE 与外部 GL 代码交接
 
-3D、Canvas2D 和内置 SkiaView 共用当前 Nerion 设备的一个物理 EGL context，各层将内容保留在自己的 FBO 中。Nerion 成批绘制 SkiaView，交接时自动让 Ganesh 和 3D 渲染器分别恢复自己的状态。普通 View Tree 直接调用 `Render()` 即可。
+选择 ANGLE 时，同一渲染设备上的 3D、Canvas2D 和 SkiaView 共用一个真实的 `EGLContext`。各层把内容保留在自己的 FBO，切换 View 只需绑定目标并设置绘制状态。Nerion 成批绘制 SkiaView，交接时自动恢复 Ganesh 和 3D 渲染器各自需要的状态。普通 View Tree 直接调用 `Render()` 即可。
+
+自有窗口由 Nerion 设备创建上下文。内嵌 UI 时，宿主把自己的上下文绑定到渲染线程，Nerion 通过 `HostGraphics::CurrentGles()` 借用它，整个 View 树共享这次绑定。窗口开始或结束一帧时，宿主可以绑定或恢复原先的 EGL 读写 Surface。独立创建的窗口或设备可以持有不同的上下文。ANGLE 选择 D3D、Vulkan、Metal 或桌面 OpenGL 作为底层驱动时，View 的用法和共享规则一致。
 
 当应用自己在同一个 context 上发出 GL 指令时，在外部绘制结束后、下一次调用 Nerion 之前标记状态失效。调用只记录标记，下一次绘制会恢复需要的状态。外部引擎接回控制权时也应刷新自己的 GL 状态缓存，例如 Ganesh 的 `resetContext()`。这项接入使用 ANGLE/GLES 专用头文件。
 

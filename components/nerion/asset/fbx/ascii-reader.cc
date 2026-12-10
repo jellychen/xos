@@ -8,6 +8,10 @@
 #include <charconv>
 #include <stdexcept>
 
+#if defined(__APPLE__)
+#include <Availability.h>
+#endif
+
 #if defined(__ANDROID__) || (                                   \
     defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) &&  \
     __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ < 260000) || \
@@ -15,8 +19,8 @@
      __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 260000) || \
     (defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__) &&     \
      __ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__ < 260000) ||    \
-    (defined(__ENVIRONMENT_VISION_OS_VERSION_MIN_REQUIRED__) && \
-     __ENVIRONMENT_VISION_OS_VERSION_MIN_REQUIRED__ < 260000)
+    (defined(__VISION_OS_VERSION_MIN_REQUIRED) &&               \
+     __VISION_OS_VERSION_MIN_REQUIRED < 260000)
 #define NXR_FBX_USE_C_REAL_FALLBACK
 #include <cerrno>
 #include <cmath>

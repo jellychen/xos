@@ -1257,7 +1257,8 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
                                    samples == VK_SAMPLE_COUNT_4_BIT && context_.SupportsWebGlMsaa();
         if (attachment.hdr_ && !hdr_validated_) {
             if (!SupportsHdrComposition()) {
-                throw std::runtime_error("Vulkan device does not support RGBA16F composition and sampling");
+                throw std::runtime_error(
+                    "Vulkan device does not support RGBA16F composition and sampling");
             }
             hdr_validated_ = true;
         }

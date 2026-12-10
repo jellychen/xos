@@ -171,6 +171,11 @@ target("common")
             {prefixdir = "common"})
         add_files("thread/backend/windows/*.cc")
         add_syslinks("user32", "bcrypt", "shlwapi", "advapi32", "dbghelp", {public = true})
+        if is_plat("mingw") then
+            -- MinGW's Abseil thread identity uses POSIX thread-local storage.
+            -- Propagate the import library through static consumers to the final executable.
+            add_syslinks("pthread", {public = true})
+        end
         add_defines("COMMON_HAS_WINDOWS_RUN_LOOP", {public = true})
         add_defines("COMMON_HAS_WINDOWS_IO_RUN_LOOP", {public = true})
         add_defines("NOMINMAX")

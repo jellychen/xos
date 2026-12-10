@@ -28,6 +28,22 @@ using namespace XOS::Nerion;
 using XOS::Common::ScopeExit;
 
 /**
+ * @brief Verify the physical EGL binding across a logical renderer handoff.
+ * @param api EGL entry points belonging to the active provider.
+ * @param context Expected render-thread context.
+ * @param draw Expected native draw surface, including a surfaceless binding.
+ * @param read Expected native read surface, which can differ from the draw surface.
+ */
+void VerifyBinding(
+    const Detail::GlesApi& api, EGLContext context, EGLSurface draw, EGLSurface read) {
+    if (api.egl_get_current_context_() != context ||
+        api.egl_get_current_surface_(EGL_DRAW) != draw ||
+        api.egl_get_current_surface_(EGL_READ) != read) {
+        throw std::runtime_error("A logical handoff changed the physical EGL binding");
+    }
+}
+
+/**
  * @brief Run the assertable fixture while a host-created EGL context is current.
  * @param library Directory containing ANGLE's matching EGL and GLES libraries.
  */
@@ -92,8 +108,24 @@ void VerifyHost(const char* library) {
         throw std::runtime_error("Could not create host GLES pbuffer");
     }
     const ScopeExit destroySurface([&]() noexcept { api.egl_destroy_surface_(display, surface); });
-    if (!api.egl_make_current_(display, surface, surface, context)) {
-        throw std::runtime_error("Could not make host GLES context current");
+    /*
+     * A different read drawable exposes an accidental rebind to (draw, draw). Some EGL
+     * providers require identical surfaces, so exercise their supported binding instead.
+     */
+    const auto separateRead =
+        api.egl_create_pbuffer_surface_(display, config, surfaceAttributes);
+    const ScopeExit destroyRead([&]() noexcept {
+        if (separateRead != EGL_NO_SURFACE) {
+            api.egl_destroy_surface_(display, separateRead);
+        }
+    });
+    EGLSurface read = separateRead;
+    if (read == EGL_NO_SURFACE || !api.egl_make_current_(display, surface, read, context)) {
+        static_cast<void>(api.egl_get_error_());
+        read = surface;
+        if (!api.egl_make_current_(display, surface, read, context)) {
+            throw std::runtime_error("Could not make host GLES context current");
+        }
     }
     const ScopeExit unbind([&]() noexcept {
         api.egl_make_current_(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -119,6 +151,23 @@ void VerifyHost(const char* library) {
         api.gl_delete_framebuffers_(1, &framebuffer);
         api.gl_delete_textures_(1, &texture);
     });
+    /*
+     * Sample the host-owned texture after each handoff. A quarter-intensity red channel
+     * distinguishes linear bytes from display encoding and detects a duplicate conversion.
+     */
+    const auto verifyCenter = [&](int expectedRed) {
+        VerifyBinding(api, context, surface, read);
+        api.gl_bind_framebuffer_(GL_FRAMEBUFFER, framebuffer);
+        api.gl_framebuffer_texture2_d_(
+            GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+        std::array<std::uint8_t, 4> pixel{};
+        api.gl_read_pixels_(
+            extent.width_ / 2, extent.height_ / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
+        if (api.gl_get_error_() != GL_NO_ERROR || std::abs(int(pixel[0]) - expectedRed) > 1 ||
+            pixel[1] || pixel[2] || pixel[3] != 255) {
+            throw std::runtime_error("Host GLES consumer received incorrect scene color");
+        }
+    };
 
     Scene             scene;
     PerspectiveCamera camera;
@@ -126,8 +175,11 @@ void VerifyHost(const char* library) {
     [[maybe_unused]] const auto cube = scene.CreateChild<Mesh>(
         Geometry::Box(),
         MeshBasicMaterial{
-            {1, 0, 0, 1}
+            {0.25f, 0, 0, 1}
     });
+#if defined(NXR_HAS_SKIA)
+    bool painted = false;
+#endif
     {
         Isolated renderer{
             IsolatedOptions{
@@ -143,20 +195,32 @@ void VerifyHost(const char* library) {
         api.gl_color_mask_(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
         api.gl_front_face_(GL_CW);
         renderer.RenderToTexture(scene, camera, HostTexture::Gles(texture, extent));
+        verifyCenter(64);
+        renderer.UseDisplayOutput();
+        renderer.RenderToTexture(scene, camera, HostTexture::Gles(texture, extent));
+#if defined(NXR_HAS_SKIA)
+        /*
+         * Inspect the live binding inside a hosted Skia painter as well as after submission.
+         * The small corner layer leaves the center available for the 3D color assertion.
+         */
+        renderer.CreateView<SceneView>(scene, camera);
+        auto& layer = renderer.CreateView<SkiaView>([&](SkCanvas& canvas) {
+            VerifyBinding(api, context, surface, read);
+            canvas.clear(SK_ColorGREEN);
+            painted = true;
+        });
+        layer.SetBounds({0, 0, 4, 4});
+        renderer.RenderToTexture(HostTexture::Gles(texture, extent));
+        if (!painted) {
+            throw std::runtime_error("Hosted Skia painter did not run");
+        }
+#endif
     }
 
     if (api.egl_get_current_context_() != context || !api.gl_is_texture_(texture)) {
         throw std::runtime_error("Nerion changed ownership of host GLES objects");
     }
-    api.gl_bind_framebuffer_(GL_FRAMEBUFFER, framebuffer);
-    api.gl_framebuffer_texture2_d_(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
-    std::array<std::uint8_t, 4> pixel{};
-    api.gl_read_pixels_(
-        extent.width_ / 2, extent.height_ / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
-    if (api.gl_get_error_() != GL_NO_ERROR ||
-        pixel != std::array<std::uint8_t, 4>{255, 0, 0, 255}) {
-        throw std::runtime_error("Host GLES consumer did not capture the rendered red mesh");
-    }
+    verifyCenter(137);
 }
 
 /**
@@ -173,7 +237,8 @@ void VerifyStateHandoff(const char* library) {
     Detail::GlesApi api{GlesBinding::DYNAMIC, library};
     api.LoadGles();
     const auto context = api.egl_get_current_context_();
-    const auto surface = api.egl_get_current_surface_(EGL_DRAW);
+    const auto draw    = api.egl_get_current_surface_(EGL_DRAW);
+    const auto read    = api.egl_get_current_surface_(EGL_READ);
     if (context == EGL_NO_CONTEXT) {
         throw std::runtime_error("Renderer has no physical GLES context");
     }
@@ -194,10 +259,7 @@ void VerifyStateHandoff(const char* library) {
      */
     const auto addLayer = [&](Rect bounds, SkColor color) {
         auto& layer = renderer.CreateView<SkiaView>([&, color](SkCanvas& canvas) {
-            if (api.egl_get_current_context_() != context ||
-                api.egl_get_current_surface_(EGL_DRAW) != surface) {
-                throw std::runtime_error("SkiaView switched the physical EGL binding");
-            }
+            VerifyBinding(api, context, draw, read);
             canvas.clear(color);
         });
         layer.SetBounds(bounds);
@@ -246,12 +308,11 @@ void VerifyStateHandoff(const char* library) {
      * Compose existing targets first so a Skia repaint cannot mask a missing explicit reset.
      */
     if (renderer.ComposeToImage(extent).pixels_ != baseline.pixels_ ||
-        renderer.RenderToImage().pixels_ != baseline.pixels_ ||
-        api.egl_get_current_context_() != context ||
-        api.egl_get_current_surface_(EGL_DRAW) != surface) {
+        renderer.RenderToImage().pixels_ != baseline.pixels_) {
         throw std::runtime_error(
             "Logical context reset did not preserve the frame and EGL binding");
     }
+    VerifyBinding(api, context, draw, read);
 #if defined(NXR_HAS_SKIA)
     /*
      * Aborting the painter still returns the physical stream to the next Nerion submission.

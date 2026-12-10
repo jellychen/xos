@@ -82,6 +82,8 @@ xmake build ui_samba_demo
 xmake run ui_samba_demo /path/to/three.js/examples/models/gltf/Michelle.glb
 ```
 
+固定舞姿比对使用同一份 GLB、相机和摄影棚光照。`benchmark/tests/three-samba-viewport.mjs` 接收 Three.js r187 目录、模型路径和输出目录，用 Playwright 在 Chromium 中生成 0.25 秒、1.25 秒的 WebGL 参考帧。运行 `ui_nerion_tests` 时设置 `NXR_SAMBA_CAPTURE_DIR` 并传入 `--samba=模型路径`，可导出 UI 合成后的两帧。在 Retina 2× 的 480 × 400 自有窗口，用 `nerion_desktop_tests 后端 --samba=模型路径 --stills --captures=输出目录` 生成相同尺寸的导出图，并停留在每个舞姿供系统截图。使用 `python3 benchmark/tests/compare-samba-viewport.py 参考.png 实际.png` 检查轮廓和颜色。脚本使用 Pillow，并按截图内嵌的显示器 ICC 配置转换到 sRGB。
+
 ### VideoView
 
 `--ui_video=y` 启用 `VideoView` 并让 UI 链接原生 AV。默认关闭，`--ui_only=y --ui_video=n` 可以独立构建 UI。启用时可用 `--audio_ffmpeg_root` 指定目标平台的 FFmpeg SDK。
