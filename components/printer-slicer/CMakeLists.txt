@@ -15,9 +15,15 @@ add_library(printer-slicer STATIC
     passes/walls/offset-walls.cc
     passes/walls/trace-thin-ring.cc
     passes/supports/build-supports.cc
+    passes/supports/auto-supports.cc
+    passes/supports/support-footprint.cc
+    passes/supports/support-route.cc
+    passes/supports/support-rows.cc
+    passes/supports/surface-contacts.cc
     passes/supports/tree-supports.cc
     passes/supports/tree-section-load.cc
     formats/gcode.cc
+    formats/support-contact-check.cc
     formats/plan-gcode-paths.cc
     preview/build-preview-mesh.cc)
 add_library(XOS::PrinterSlicer ALIAS printer-slicer)

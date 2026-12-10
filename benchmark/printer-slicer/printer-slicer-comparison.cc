@@ -4,10 +4,9 @@
  * comparisons.
  */
 
-#include "fixtures.h"
+#include "write-stl.h"
 #include "components/printer-slicer/gcode.h"
 
-#include <bit>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -21,45 +20,6 @@
 namespace XOS::PrinterSlicer::Tests {
 
 namespace {
-
-/**
- * @brief Writes one number as little-endian bytes in a binary STL.
- * @param output Destination stream.
- * @param value Bits of an unsigned integer or IEEE 754 float.
- */
-void WriteWord(std::ostream& output, std::uint32_t value) {
-    for (unsigned shift = 0; shift < 32; shift += 8) {
-        output.put(static_cast<char>((value >> shift) & 0xffu));
-    }
-}
-
-/**
- * @brief Writes the shared input in the STL format accepted by external slicers.
- * @param file Destination for the fixture.
- * @param model Fixture already quantized to STL precision.
- * @return True when the file was fully written.
- */
-bool WriteStl(const std::filesystem::path& file, const Fixture& model) {
-    std::ofstream                  output(file, std::ios::binary);
-    constexpr std::array<char, 80> kHeader{
-        'P', 'r', 'i', 'n', 't', 'e', 'r', ' ', 'S', 'l', 'i', 'c', 'e', 'r'};
-    output.write(kHeader.data(), kHeader.size());
-    WriteWord(output, static_cast<std::uint32_t>(model.triangles_.size()));
-    for (const auto& face : model.triangles_) {
-        const auto a      = model.vertices_[face[0]];
-        const auto b      = model.vertices_[face[1]];
-        const auto c      = model.vertices_[face[2]];
-        const auto normal = glm::normalize(glm::cross(b - a, c - a));
-        for (const auto point : {normal, a, b, c}) {
-            for (const double coordinate : {point.x, point.y, point.z}) {
-                WriteWord(output, std::bit_cast<std::uint32_t>(static_cast<float>(coordinate)));
-            }
-        }
-        output.put(0).put(0);
-    }
-    output.close();
-    return static_cast<bool>(output);
-}
 
 /**
  * @brief Creates either a two-sided bridge or an isolated cantilever.
@@ -96,13 +56,15 @@ Fixture Overhang(bool bridge) {
  * @param name Stable fixture stem.
  * @param model Model owned by the caller until measurement completes.
  * @param supports Whether to generate support material.
+ * @param pattern Support geometry used on support-enabled fixtures.
  * @return True when a usable G-code result and metrics were written.
  */
 bool RunCase(
     const std::filesystem::path& directory,
     std::string_view             name,
     Fixture&&                    model,
-    bool                         supports) {
+    bool                         supports,
+    SupportPattern               pattern = SupportPattern::LINES) {
     auto low  = model.vertices_.front();
     auto high = low;
     for (auto& point : model.vertices_) {
@@ -119,6 +81,7 @@ bool RunCase(
     }
     Pipeline pipeline;
     pipeline.options_.generate_supports_ = supports;
+    pipeline.options_.support_pattern_   = pattern;
     GcodeOptions printer;
     printer.build_size_ = {200, 200, 200};
     const auto start    = std::chrono::steady_clock::now();
@@ -143,11 +106,13 @@ bool RunCase(
     std::size_t modelLayers   = 0;
     std::size_t unresolved    = 0;
     std::size_t paths         = 0;
+    std::size_t contacts      = 0;
     for (const auto& layer : layers) {
         const double height   = layer.top_z_ - layer.bottom_z_;
         bool         hasModel = false;
         unresolved += layer.has_unresolved_walls_;
         paths += layer.paths_.size();
+        contacts += layer.support_contacts_.size();
         for (const auto& path : layer.paths_) {
             double volume = 0.0;
             for (std::size_t i = 0; i < path.SegmentCount(); ++i) {
@@ -178,7 +143,9 @@ bool RunCase(
               << ",\"model_mm3\":" << modelVolume << ",\"support_mm3\":" << supportVolume
               << ",\"bridge_mm3\":" << bridgeVolume << ",\"slice_export_ms\":"
               << std::chrono::duration<double, std::milli>(end - start).count()
-              << ",\"support_enabled\":" << (supports ? "true" : "false") << "}\n";
+              << ",\"support_enabled\":" << (supports ? "true" : "false")
+              << ",\"automatic_supports\":" << (pattern == SupportPattern::AUTO ? "true" : "false")
+              << ",\"support_contacts\":" << contacts << "}\n";
     return true;
 }
 
@@ -189,21 +156,25 @@ bool RunCase(
 /**
  * @brief Exports a repeatable set of model files with candidate G-code and metrics.
  * @param argc Argument count.
- * @param argv Output directory.
+ * @param argv Output directory and optional automatic support selector.
  * @return Process status.
  */
 int main(int argc, char** argv) {
     using namespace XOS::PrinterSlicer::Tests;
-    if (argc != 2 || !std::filesystem::is_directory(argv[1])) {
-        std::cerr << "Usage: printer_slicer_comparison EMPTY_OUTPUT_DIRECTORY\n";
+    const bool automatic = argc == 3 && std::string_view(argv[2]) == "--automatic-supports";
+    if ((argc != 2 && !automatic) || !std::filesystem::is_directory(argv[1])) {
+        std::cerr
+            << "Usage: printer_slicer_comparison EMPTY_OUTPUT_DIRECTORY [--automatic-supports]\n";
         return EXIT_FAILURE;
     }
+    using XOS::PrinterSlicer::SupportPattern;
+    const auto supportPattern = automatic ? SupportPattern::AUTO : SupportPattern::LINES;
     const std::filesystem::path directory(argv[1]);
     const bool                  success = RunCase(directory, "box", Box(20.0, 12.0, 2.0), false) &&
                          RunCase(directory, "tube", Tube(96, 5, 5.0), false) &&
                          RunCase(directory, "thin-ring", ThinAnnulus(), false) &&
                          RunCase(directory, "bridge", Overhang(true), false) &&
-                         RunCase(directory, "cantilever", Overhang(false), true) &&
+                         RunCase(directory, "cantilever", Overhang(false), true, supportPattern) &&
                          RunCase(directory, "dense-tube", Tube(512, 64, 30.0), false) &&
                          RunCase(directory, "mixed-thin-islands", MixedThinIslands(false), false);
     return success ? EXIT_SUCCESS : EXIT_FAILURE;

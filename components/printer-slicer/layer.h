@@ -7,6 +7,7 @@
 #define PRINTER_SLICER_LAYER_H
 
 #include "contour.h"
+#include "support-contact.h"
 #include "toolpath.h"
 
 #include <vector>
@@ -41,6 +42,10 @@ struct Layer {
      * @brief True when a wall offset has open fragments or a region is too small for a route.
      */
     bool has_unresolved_walls_ = false;
+    /**
+     * @brief Automatic support contacts on this model underside, in input XY.
+     */
+    std::vector<SupportContact> support_contacts_{};
 };
 
 }

@@ -608,7 +608,8 @@ SliceError BuildTreeSupports(
             const auto   center = origin + branch.center_;
             const double radius = branch.radius_ - width * 0.5;
             Toolpath     wall{{}, PathRole::SUPPORT, width, true};
-            const auto   corners = std::max<std::size_t>(
+            wall.support_form_ = SupportForm::TREE;
+            const auto corners = std::max<std::size_t>(
                 12,
                 static_cast<std::size_t>(
                     std::ceil(2.0 * std::numbers::pi * radius / (0.45 * width))));

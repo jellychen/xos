@@ -16,6 +16,23 @@ namespace XOS::PrinterSlicer::Detail {
 using Intervals = std::vector<glm::dvec2>;
 
 /**
+ * @brief Appends the intervals cut from a finite line by a segment and its round ends.
+ * @param a First segment endpoint relative to the scan origin.
+ * @param b Second segment endpoint relative to the scan origin.
+ * @param direction Unit direction along the scan.
+ * @param domain Finite scan domain in millimeters.
+ * @param radius Capsule radius in millimeters.
+ * @param result Destination for the strip and endpoint chords.
+ */
+void AppendCapsuleIntervals(
+    glm::dvec2 a,
+    glm::dvec2 b,
+    glm::dvec2 direction,
+    glm::dvec2 domain,
+    double     radius,
+    Intervals& result);
+
+/**
  * @brief Intersects two sorted sets of ranges.
  * @param a First set.
  * @param b Second set.

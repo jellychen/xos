@@ -72,6 +72,37 @@ void AddDisk(
 }
 
 /**
+ * @brief Intersects one rounded deposition segment with a finite line.
+ * @param a Initial endpoint relative to the scan origin.
+ * @param b Final endpoint relative to the scan origin.
+ * @param direction Unit scan direction.
+ * @param domain Finite extent along the scan.
+ * @param radius Half width of the capsule.
+ * @param result Receives the intersecting portions.
+ */
+void AppendCapsuleIntervals(
+    glm::dvec2 a,
+    glm::dvec2 b,
+    glm::dvec2 direction,
+    glm::dvec2 domain,
+    double     radius,
+    Intervals& result) {
+    const auto   along  = b - a;
+    const double length = glm::length(along);
+    if (length > 0.0) {
+        const auto axis   = along / length;
+        const auto across = Left(axis);
+        auto       strip  = domain;
+        if (ClipSlab({0.0, length}, -glm::dot(a, axis), glm::dot(direction, axis), strip) &&
+            ClipSlab({-radius, radius}, -glm::dot(a, across), glm::dot(direction, across), strip)) {
+            result.push_back(strip);
+        }
+        AddDisk(b, direction, domain, radius, result);
+    }
+    AddDisk(a, direction, domain, radius, result);
+}
+
+/**
  * @brief Walks two ordered interval lists to find their common portions.
  * @param a First list.
  * @param b Second list.
@@ -190,21 +221,8 @@ Intervals ScanCapsules(
             return along.x <= start + interval.y + radius && along.y >= start + interval.x - radius;
         },
         [&](const Edge& edge) {
-            // A capsule is the union of the edge's rectangular strip and endpoint disks.
-            const auto   a      = edge.a_ - origin;
-            const auto   b      = edge.b_ - origin;
-            const auto   along  = b - a;
-            const double length = glm::length(along);
-            const auto   axis   = along / length;
-            const auto   across = Left(axis);
-            auto         strip  = interval;
-            if (ClipSlab({0.0, length}, -glm::dot(a, axis), glm::dot(direction, axis), strip) &&
-                ClipSlab(
-                    {-radius, radius}, -glm::dot(a, across), glm::dot(direction, across), strip)) {
-                out.push_back(strip);
-            }
-            AddDisk(a, direction, interval, radius, out);
-            AddDisk(b, direction, interval, radius, out);
+            AppendCapsuleIntervals(
+                edge.a_ - origin, edge.b_ - origin, direction, interval, radius, out);
         });
 
     std::sort(out.begin(), out.end(), [](glm::dvec2 a, glm::dvec2 b) { return a.x < b.x; });

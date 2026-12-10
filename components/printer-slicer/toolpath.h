@@ -6,6 +6,8 @@
 #ifndef PRINTER_SLICER_TOOLPATH_H
 #define PRINTER_SLICER_TOOLPATH_H
 
+#include "support-mode.h"
+
 #include <cstddef>
 #include <vector>
 
@@ -42,11 +44,11 @@ enum class PathRole {
      */
     THIN_WALL,
     /**
-     * @brief Rectilinear support ribs below unsupported geometry.
+     * @brief Load-bearing support extrusion beneath the model.
      */
     SUPPORT,
     /**
-     * @brief Dense rectilinear support immediately below a part.
+     * @brief Support extrusion at the interface with a supported feature.
      */
     SUPPORT_INTERFACE,
 };
@@ -76,6 +78,10 @@ struct Toolpath {
      * @details When set, contains SegmentCount() entries in traversal order.
      */
     std::vector<double> segment_widths_{};
+    /**
+     * @brief Selected support structure for preview and inspection.
+     */
+    SupportForm support_form_ = SupportForm::NONE;
 
     /**
      * @brief Counts consecutive segments and the closing segment of a closed path.

@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Defines calibrated load inputs for mechanically sized tree supports.
+ * @brief Defines calibrated material and load inputs for tree and automatic supports.
  */
 
 #ifndef PRINTER_SLICER_TREE_SUPPORT_MECHANICS_H
@@ -9,7 +9,7 @@
 namespace XOS::PrinterSlicer {
 
 /**
- * @brief Inputs for an elastic tube model using effective as-printed material properties.
+ * @brief Inputs for support section sizing using effective as-printed material properties.
  * @details Values must come from the target material and printing process. Zero-initialized
  * material and load fields require calibration before mechanical sizing can be enabled.
  */
@@ -39,7 +39,7 @@ struct TreeSupportMechanics {
      */
     double safety_factor_ = 2.0;
     /**
-     * @brief Fail if the required outer radius is larger than this value in millimeters.
+     * @brief Maximum tree tube radius or automatic web half-thickness, in millimeters.
      */
     double maximum_radius_mm_ = 4.0;
 };

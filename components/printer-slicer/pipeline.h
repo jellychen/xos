@@ -119,6 +119,14 @@ public:
     SliceOptions options_;
 
     /**
+     * @brief Enables mixed regional support planning with the current process settings.
+     */
+    void UseAutomaticSupports() noexcept {
+        options_.generate_supports_ = true;
+        options_.support_pattern_   = SupportPattern::AUTO;
+    }
+
+    /**
      * @brief Ordered interceptors. The first handler that takes responsibility ends the search.
      */
     std::vector<StageHandler> handlers_;

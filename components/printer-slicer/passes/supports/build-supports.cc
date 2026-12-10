@@ -4,6 +4,7 @@
  */
 
 #include "build-supports.h"
+#include "auto-supports.h"
 #include "tree-supports.h"
 
 #include "../../geometry/scan-line.h"
@@ -208,6 +209,7 @@ SliceError BuildRibs(
                         options.line_width_,
                         false
                     });
+                    paths.back().support_form_ = alternate ? SupportForm::GRID : SupportForm::RIB;
                 }
                 return true;
             };
@@ -236,6 +238,9 @@ SliceError BuildSupports(
     const SliceOptions&        options,
     std::stop_token            stop,
     std::vector<Layer>&        layers) {
+    if (options.support_pattern_ == SupportPattern::AUTO) {
+        return BuildAutoSupports(sections, origin, options, stop, layers);
+    }
     if (options.support_pattern_ == SupportPattern::TREE) {
         return BuildTreeSupports(sections, origin, options, stop, layers);
     }

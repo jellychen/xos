@@ -51,18 +51,34 @@ SliceError CheckOptions(const SliceOptions& options) noexcept {
         !(options.support_z_gap_ >= 0.0 && options.support_z_gap_ <= 10.0) ||
         !(options.support_density_ >= 0.0 && options.support_density_ <= 1.0) ||
         options.support_pattern_ < SupportPattern::LINES ||
-        options.support_pattern_ > SupportPattern::TREE ||
+        options.support_pattern_ > SupportPattern::AUTO ||
         options.support_placement_ < SupportPlacement::BUILD_PLATE ||
         options.support_placement_ > SupportPlacement::EVERYWHERE ||
         options.support_interface_layers_ > 32 || options.wall_count_ > 64 ||
         options.top_layers_ > 64 || options.bottom_layers_ > 64 || options.max_layers_ == 0 ||
         options.max_layers_ > 1000000 || options.max_paths_per_layer_ == 0 ||
-        options.max_paths_per_layer_ > 1000000 || options.workers_ > 256) {
+        options.max_paths_per_layer_ > 1000000 || options.max_support_search_steps_ == 0 ||
+        options.workers_ > 256) {
         return {ErrorCode::INVALID_OPTIONS, "One or more slicing options are out of range."};
+    }
+    if (!options.support_contact_edits_.empty()) {
+        if (options.support_pattern_ != SupportPattern::AUTO || !options.generate_supports_ ||
+            !options.generate_toolpaths_ || options.support_contact_edits_.size() > 200000) {
+            return {ErrorCode::INVALID_OPTIONS, "Contact edits require automatic support paths."};
+        }
+        for (const auto& edit : options.support_contact_edits_) {
+            if (!std::isfinite(edit.sampled_.x) || !std::isfinite(edit.sampled_.y) ||
+                !std::isfinite(edit.sampled_.z) || !std::isfinite(edit.position_.x) ||
+                !std::isfinite(edit.position_.y)) {
+                return {
+                    ErrorCode::INVALID_OPTIONS, "Invalid automatic support contact coordinate."};
+            }
+        }
     }
     if (options.tree_mechanics_) {
         const auto& mechanics = *options.tree_mechanics_;
-        if (options.support_pattern_ != SupportPattern::TREE ||
+        if ((options.support_pattern_ != SupportPattern::TREE &&
+             options.support_pattern_ != SupportPattern::AUTO) ||
             !(mechanics.modulus_mpa_ > 0.0 && mechanics.modulus_mpa_ <= 1e6) ||
             !(mechanics.allowable_stress_mpa_ > 0.0 && mechanics.allowable_stress_mpa_ <= 1e4) ||
             !(mechanics.axial_load_per_tip_n_ >= 0.0 && mechanics.axial_load_per_tip_n_ <= 1e4) ||
@@ -74,7 +90,8 @@ SliceError CheckOptions(const SliceOptions& options) noexcept {
             !(mechanics.safety_factor_ >= 1.0 && mechanics.safety_factor_ <= 10.0) ||
             !(mechanics.maximum_radius_mm_ >= width * 1.2 &&
               mechanics.maximum_radius_mm_ <= 25.0)) {
-            return {ErrorCode::INVALID_OPTIONS, "Invalid calibrated tree support options."};
+            return {
+                ErrorCode::INVALID_OPTIONS, "Invalid calibrated support material or load options."};
         }
     }
     return {};

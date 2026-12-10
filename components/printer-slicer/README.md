@@ -15,8 +15,7 @@ SliceError ExportModel(std::span<const Triangle> triangles, std::ostream& output
     Pipeline pipeline;
     pipeline.options_.layer_height_ = 0.20;
     pipeline.options_.infill_density_ = 0.18;
-    pipeline.options_.generate_supports_ = true;
-    pipeline.options_.support_pattern_ = SupportPattern::TREE;
+    pipeline.UseAutomaticSupports();
     GcodeOptions printer;
     printer.build_size_ = {220, 220, 250};
     return SliceToGcode(triangles, output, pipeline, printer);
@@ -36,10 +35,27 @@ SliceError ExportModel(std::span<const Triangle> triangles, std::ostream& output
 - 共享网格边标识用于闭环重建，Z 区间索引排除与切平面无交点的面。支持固定层高、指定首层和基于三角面法向的自适应层高。
 - 轮廓使用分离凸环偏移或通用胶囊裁剪处理凸角、凹角、孔及偏移分裂。符合间隙条件的平行窄壁可生成单道路径。每个由两个凸环围成且常规墙线完全消失的薄壳岛可独立生成一条闭合走线，并逐段验证挤出线宽。同层厚壁岛仍按正常工艺处理。未闭合的偏移或过小的截面可通过 `Layer::has_unresolved_walls_` 检查。
 - 平行扫描线生成交替方向的直线填充。邻层覆盖检测产生局部顶底壳，双端有锚点的底部线可使用桥接速度和流量。发现邻层几何变化时，默认尝试多个整层填充方向，优先选择有锚点、跨度较短的桥。
-- 支持平行直线、逐层正交网格和带锥度的树形支撑。直线与网格支持致密接触层，以及仅从热床生长或允许落在模型上的投影。树形支撑检查模型间距并保留连接热床的枝条。
+- 支撑可自动混用直肋、树形、扇形和斜撑，也可指定平行直线、逐层正交网格或锥形树支撑。直线与网格支持致密接触层，锥形树支撑可按材料和载荷参数计算枝条截面。
 - G-code 输出对整件模型做热床空间和走线校验，同时应用挤出截面、耗材直径、体积流量上限和长距离空移回抽。默认配置使用 220 × 220 × 250 mm 的笛卡尔热床，启用自动居中，热端 200°C，热床 60°C。G-code 默认优化同用途开口填充的空移顺序。最多八条的批次在固定出口的约束下精确求解，较大批次仅采纳按实际回抽规则计时有收益的候选。与外壁和孔洞保持间隙的短距离稀疏填充空移可省去回抽。这两项均可关闭。使用真实机器时应传入对应的配置并验证固件指令。输出流由调用方管理。
 
 对照 OrcaSlicer 源码时，重点研究了按 Z 限定面求交范围、沿共享拓扑闭合曲线、偏移后的墙线路径、填充前的表皮分类、Arachne 可变珠宽，以及有避让空间和枝条合并的树支撑。本库的几何及走线代码独立实现。参考 [TriangleMeshSlicer](https://github.com/OrcaSlicer/OrcaSlicer/blob/main/src/libslic3r/TriangleMeshSlicer.cpp)、[PerimeterGenerator](https://github.com/OrcaSlicer/OrcaSlicer/blob/main/src/libslic3r/PerimeterGenerator.cpp)、[PrintObject](https://github.com/OrcaSlicer/OrcaSlicer/blob/main/src/libslic3r/PrintObject.cpp)、[Arachne](https://github.com/OrcaSlicer/OrcaSlicer/blob/main/src/libslic3r/Arachne/WallToolPaths.cpp) 和 [TreeSupport3D](https://github.com/OrcaSlicer/OrcaSlicer/blob/main/src/libslic3r/Support/TreeSupport3D.cpp)。
+
+## 自动混合支撑
+
+调用 `pipeline.UseAutomaticSupports()` 后，库按悬挑区域决定结构，同一层可出现多种支撑。默认从热床起支撑。允许利用模型上的台阶时，设 `pipeline.options_.support_placement_ = SupportPlacement::EVERYWHERE`。这种模式会检查落脚截面的边界，并验证每道底部走线的中心线下方都有已规划的模型挤出。
+
+采样行跟随区域的轮廓方向，细悬边会获得独立采样行。连续斜面上的相邻采样还会检查三维距离和中间各层的材料连通性。宽悬挑可使用共用主干的树枝，狭长悬边要求连续的承托线，有可用台阶时还会尝试缩短落脚距离。算法先检查托点覆盖、层间搭接、模型间距、结构间干涉和承载约束，再按实际挤出体积选择这一行的分组与结构。用料相同时优先保留最弱构件承载余量较大的组合，余量也相同时优先减少起笔。
+
+默认使用高细比约束进行几何筛选。提供同一材料和工艺实测的 `tree_mechanics_` 后，自动模式会按每个托点的载荷和安全系数检查轴压、偏心弯曲和弹性屈曲，并按需增加相互粘接的并行走线。受限空间内找不到合格结构时，返回带层号的 `SUPPORT_STABILITY_FAILED`。可用 `max_support_search_steps_` 控制搜索预算，超出预算返回 `RESOURCE_LIMIT`。
+
+预览可用每道走线的 `Toolpath::support_form_` 为支撑分类着色。每个受托模型层的 `Layer::support_contacts_` 给出原采样位置、实际托点 XY 及下方承托层号。托点的 XY 沿用输入坐标，Z 是模型移到热床后悬挑下表面的高度，单位均为毫米。界面可复制选中的托点，在原采样单元和同一悬挑内移动后重新切片。无效或过期的编辑返回 `INVALID_OPTIONS`。
+
+```cpp
+auto moved = selectedContact;
+moved.position_ += glm::dvec2(0.1, 0.0);
+pipeline.options_.support_contact_edits_.push_back(moved);
+auto updated = Slice(triangles, pipeline);
+```
 
 ## 力学校验树支撑
 
@@ -74,7 +90,7 @@ auto preview = BuildPreviewMesh(layers, {.first_layer_ = 10, .layer_count_ = 1})
 
 ## 导出可用性
 
-`ValidateGcodePlan(layers, printer)` 可以在界面预览阶段检查这份走线能否通过导出预检，`WriteGcode` 在写入前执行同样的检查。模型层或单独的轮廓岛缺少本体挤出、墙线未解决、路径无实质挤出运动、连续打印层之间出现完全空白层、或者挤出超出配置的机器范围都会返回错误。边界检查包括挤出线宽，错误有对应层时，`SliceError::index_` 是从零开始的层号。失败的预检不接触输出流。
+`ValidateGcodePlan(layers, printer)` 可以在界面预览阶段检查这份走线能否通过导出预检，`WriteGcode` 在写入前执行同样的检查。模型层或单独的轮廓岛缺少本体挤出、墙线未解决、路径无实质挤出运动、托点下方缺少支撑走线或挤出超出机器范围都会返回错误。内部空白层只有在它对应已记录的支撑 Z 间隙、且恢复打印的每个模型岛都有承托时才能通过。边界检查包括挤出线宽，`SliceError::index_` 在有对应层时给出从零开始的层号。预检失败时输出流仍为空或保持调用前的内容。
 
 发布文件时应在临时文件上完成写入，并在关闭成功后发布成品，避免把 I/O 中断留下的半个文件交给打印机。成品可在目标固件对应的预览器里重新打开，核对层数、薄壁、桥接和支撑。机型、喷嘴、材料及工艺组合的可打印性仍以同一配置下的实打结果验收。
 
@@ -86,6 +102,8 @@ cmake -S components/printer-slicer -B /tmp/printer-slicer -DCMAKE_BUILD_TYPE=Rel
 cmake --build /tmp/printer-slicer --config Release
 ctest --test-dir /tmp/printer-slicer -C Release --output-on-failure
 /tmp/printer-slicer/printer-slicer-benchmark/printer_slicer_benchmark --million
+/tmp/printer-slicer/printer-slicer-benchmark/printer_slicer_auto_support /tmp/printer-slicer
+/tmp/printer-slicer/printer-slicer-benchmark/printer_slicer_auto_support --million
 ```
 
 xmake 可以用 `--printer_slicer_glm_include=/path/to/include` 指向已安装的 GLM。CMake 可通过 `CMAKE_PREFIX_PATH` 指定 GLM 安装前缀。项目提供 macOS、Windows 和 Linux 的跨平台测试矩阵。
@@ -102,5 +120,11 @@ python3 benchmark/printer-slicer/compare-orca.py \
 该脚本保留 G-code、有效参考工艺、统计和日志，各算例检查模型层覆盖、必要支撑或桥接、耗材体积和按指令速度积分的运动时间。混合薄壁样件还从双方 G-code 验证各层均有两个岛。对照 OrcaSlicer 2.5.3 的七个样件均通过，耗材体积少约 10.5%–23.9%，指令运动时间少约 3.2%–77.6%。运动时间估算包含线性挤出、空移和回抽，实际打印时间还受加速度、等待、冷却和固件限制影响。
 
 独立的树支撑回归用两个悬臂验证截面优化、整枝屈曲、接触覆盖和过载拒绝。短悬臂以合成载荷对照库原有树支撑，保留同样的 9 个托点和 171 道支撑壁。支撑体积从 55.67 mm³ 降至 27.24 mm³，整件 G-code 指令运动时间从 126.09 s 降至 119.31 s。
+
+自动支撑回归使用一件同时含宽悬挑和细悬边的连体支架。相同参数下，自动模式和本库直线模式都覆盖了指定的 42 个托点，支撑用料分别为 69.75 mm³ 和 172.17 mm³，整件指令运动时间分别约为 204 s 和 215 s。带下部台阶的另一变体有 14 层同时包含树形、扇形和斜撑。回归还覆盖五种旋转角度、四种连续斜面、逐点编辑、底脚下方走线中断、临界屈曲载荷和搜索预算。
+
+给 `printer_slicer_auto_support` 传入现有目录，可导出两个支架的 STL、G-code 和台阶样件的 `shelved-supports.ndjson`。预览数据按行记录每道支撑的类型、两端坐标、线宽、层高范围，以及各托点对应的支撑层。传入 `--million` 会把台阶样件细分到 1,016,400 个三角面，从无索引三角形数组重新切片，并与粗网格核对支撑体积、42 个托点和导出预检。在 macOS arm64 的 Release 构建上，五次完整切片的中位耗时为 209 ms，包含网格焊接、40 层模型及自动支撑走线。计时从调用 `Slice` 开始，到收到各层走线结束。
+
+给上述 Orca 对照命令追加 `--automatic-supports` 可在悬臂样件启用本库自动模式。对同一个 14 × 10 × 6 mm 悬臂件，本库自动模式的支撑为 24.27 mm³，已存档的 OrcaSlicer 2.5.3 常规自动支撑为 184.83 mm³。两份 G-code 对应 30 个模型层，整件指令运动时间分别约为 130 s 和 200 s。支撑接触图样不同，表面质量与拆除效果需要同机同料实打比较。
 
 商业质量验收仍需和 Simplify3D 做同机实打，检查成功率、尺寸偏差、表面质量、窄壁完整性、桥下垂和支撑拆除效果。原计划的十倍计算性能目标也需要同阶段计时。通用模型修复、多材料、机器专用配置、完整 Arachne 珠宽分配和实机效果仍待覆盖。参考 [Simplify3D 功能说明](https://www.simplify3d.com/products/simplify3d-software/features/)。

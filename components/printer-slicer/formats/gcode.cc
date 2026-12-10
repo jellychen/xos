@@ -8,6 +8,7 @@
 #include "../geometry/path-widths.h"
 #include "../geometry/ring-index.h"
 #include "plan-gcode-paths.h"
+#include "support-contact-check.h"
 
 #include <algorithm>
 #include <charconv>
@@ -63,7 +64,7 @@ SliceError Place(std::span<const Layer> layers, const GcodeOptions& options, glm
     glm::dvec2 low(std::numeric_limits<double>::infinity());
     glm::dvec2 high(-std::numeric_limits<double>::infinity());
     double     previous = 0.0;
-    // Only trailing empty sections may be omitted from a job without leaving a deposition gap.
+    // An internal gap needs matching roof contacts on the last depositing layer.
     std::size_t firstEmpty = layers.size();
     for (std::size_t i = 0; i < layers.size(); ++i) {
         const auto&  layer  = layers[i];
@@ -135,11 +136,14 @@ SliceError Place(std::span<const Layer> layers, const GcodeOptions& options, glm
         }
         if (layer.paths_.empty()) {
             firstEmpty = std::min(firstEmpty, i);
-        } else if (firstEmpty != layers.size()) {
-            return {
-                ErrorCode::INCOMPLETE_TOOLPATH,
-                "An empty layer interrupts deposition.",
-                firstEmpty};
+        } else if (firstEmpty != layers.size() || !layer.support_contacts_.empty()) {
+            if (!Detail::CheckSupportContacts(layers, i, firstEmpty, rings ? &*rings : nullptr)) {
+                return {
+                    ErrorCode::INCOMPLETE_TOOLPATH,
+                    "Missing support contact or unexplained deposition gap.",
+                    firstEmpty == layers.size() ? i : firstEmpty};
+            }
+            firstEmpty = layers.size();
         }
         previous = layer.top_z_;
     }

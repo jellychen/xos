@@ -69,7 +69,7 @@ enum class ErrorCode {
      */
     INCOMPLETE_TOOLPATH,
     /**
-     * @brief The calibrated tree could not meet the configured route or load constraints.
+     * @brief No admissible support satisfies the requested contact, geometry, or load constraints.
      */
     SUPPORT_STABILITY_FAILED,
 };

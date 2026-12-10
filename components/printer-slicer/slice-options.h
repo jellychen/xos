@@ -6,11 +6,13 @@
 #ifndef PRINTER_SLICER_SLICE_OPTIONS_H
 #define PRINTER_SLICER_SLICE_OPTIONS_H
 
+#include "support-contact.h"
 #include "support-mode.h"
 #include "tree-support-mechanics.h"
 
 #include <cstddef>
 #include <optional>
+#include <vector>
 
 namespace XOS::PrinterSlicer {
 
@@ -67,7 +69,7 @@ struct SliceOptions {
      */
     bool auto_bridge_direction_ = true;
     /**
-     * @brief Whether to enable build-plate projections for unsupported model sections.
+     * @brief Whether to generate the selected support structures below overhangs.
      */
     bool generate_supports_ = false;
     /**
@@ -75,15 +77,16 @@ struct SliceOptions {
      */
     SupportPattern support_pattern_ = SupportPattern::LINES;
     /**
-     * @brief Optional calibrated section sizing for bed-connected tree supports.
+     * @brief Optional calibrated stiffness, strength, and loads for tree and automatic supports.
      */
     std::optional<TreeSupportMechanics> tree_mechanics_{};
     /**
-     * @brief Permitted landing points for rectilinear support projections.
+     * @brief Permitted landing points for rectilinear and automatic supports.
      */
     SupportPlacement support_placement_ = SupportPlacement::BUILD_PLATE;
     /**
-     * @brief Upper rectilinear support layers printed with dense ribs.
+     * @brief Upper contact layers. Rectilinear modes print dense ribs and automatic routes retain
+     * their tips.
      */
     std::size_t support_interface_layers_ = 2;
     /**
@@ -99,7 +102,8 @@ struct SliceOptions {
      */
     double support_z_gap_ = 0.20;
     /**
-     * @brief Fraction of solid line density used by support structures.
+     * @brief Support density. Automatic sampling uses at least four line widths between nominal
+     * sites.
      */
     double support_density_ = 0.25;
     /**
@@ -118,6 +122,14 @@ struct SliceOptions {
      * @brief Maximum number of extrusion paths accepted on a layer.
      */
     std::size_t max_paths_per_layer_ = 200000;
+    /**
+     * @brief Optional replacements for individual automatic contacts from a previous slice.
+     */
+    std::vector<SupportContact> support_contact_edits_{};
+    /**
+     * @brief Maximum units of candidate and layer evaluation in the automatic support search.
+     */
+    std::size_t max_support_search_steps_ = 25000000;
 };
 
 }

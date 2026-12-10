@@ -223,11 +223,15 @@ def assess(candidate: dict[str, Any], baseline: dict[str, Any]) -> list[str]:
     return gaps
 
 
-def compare(orca: Path, candidate: Path, output: Path, repeat: int) -> list[dict[str, Any]]:
+def compare(orca: Path, candidate: Path, output: Path, repeat: int,
+            automatic_supports: bool = False) -> list[dict[str, Any]]:
     """Slice all fixtures and save settings, logs, and raw measurement files."""
     candidate_dir = output / "candidate"
     candidate_dir.mkdir()
-    measurements, _ = run_cli([str(candidate.resolve()), str(candidate_dir)], candidate_dir)
+    command = [str(candidate.resolve()), str(candidate_dir)]
+    if automatic_supports:
+        command.append("--automatic-supports")
+    measurements, _ = run_cli(command, candidate_dir)
     items = [json.loads(line) for line in measurements.splitlines()]
     if not items:
         raise RuntimeError("Candidate fixture exporter did not produce measurements")
@@ -305,6 +309,8 @@ def main() -> int:
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--output", type=Path, help="New directory for raw outputs and the report")
     parser.add_argument("--repeat", type=int, default=3)
+    parser.add_argument("--automatic-supports", action="store_true",
+                        help="Use regional automatic supports on the candidate cantilever")
     args = parser.parse_args()
     if not 1 <= args.repeat <= 20:
         parser.error("--repeat must be between 1 and 20")
@@ -314,10 +320,10 @@ def main() -> int:
     if args.output:
         output = args.output.resolve()
         output.mkdir()
-        rows = compare(args.orca, args.candidate, output, args.repeat)
+        rows = compare(args.orca, args.candidate, output, args.repeat, args.automatic_supports)
     else:
         with tempfile.TemporaryDirectory(prefix="printer-slicer-compare-") as directory:
-            rows = compare(args.orca, args.candidate, Path(directory), args.repeat)
+            rows = compare(args.orca, args.candidate, Path(directory), args.repeat, args.automatic_supports)
     return int(any(row["geometry_flags"] or row["efficiency_flags"] for row in rows))
 
 
