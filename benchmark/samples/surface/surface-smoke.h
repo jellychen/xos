@@ -11,6 +11,7 @@
 #include "../../../components/nerion/scene/mesh.h"
 #include "../../../components/nerion/scene/scene.h"
 
+#include <optional>
 #include <string_view>
 
 namespace XOS::Nerion::Benchmark {
@@ -25,8 +26,9 @@ public:
      * @brief Create the authored scene and attachable renderer on the host's UI thread.
      * @param options Explicit graphics backend and optional ANGLE runtime directory.
      * @param skia Whether to require a separately painted Skia HUD in the fixture.
+     * @param surface Optional native window to exercise automatic device selection at startup.
      */
-    SurfaceSmoke(const IsolatedOptions& options, bool skia);
+    SurfaceSmoke(const IsolatedOptions& options, bool skia, std::optional<Surface> surface = {});
 
     /**
      * @brief Attach the platform window or layer while the host still owns it.
@@ -88,10 +90,26 @@ public:
     void VerifyEmptyExtent();
 
     /**
+     * @brief Report the backend actually selected for the window lifecycle.
+     * @return Concrete graphics backend used by this fixture.
+     */
+    [[nodiscard]] Backend SelectedBackend() const noexcept {
+        return renderer_.GetBackend();
+    }
+
+    /**
      * @brief Report the device used for the completed lifecycle.
      * @return Driver name borrowed from the retained renderer.
      */
     [[nodiscard]] std::string_view Driver() const noexcept;
+
+    /**
+     * @brief Borrow the active renderer for additional host-scheduled animation samples.
+     * @return Renderer valid until the fixture is destroyed.
+     */
+    [[nodiscard]] Isolated& Renderer() noexcept {
+        return renderer_;
+    }
 
 private:
 

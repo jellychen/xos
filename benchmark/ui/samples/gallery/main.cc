@@ -10,6 +10,7 @@
 #include "../sample-assets.h"
 
 #include "ui/platform/application.h"
+#include "ui/i18n/localization-manager.h"
 
 #include "include/core/SkSurface.h"
 
@@ -132,6 +133,8 @@ int Run(int argc, char** argv) {
             mode = RenderMode::CPU;
         } else if (flag == "--png" && index + 1 < argc) {
             png = argv[++index];
+        } else if (flag == "--locale" && index + 1 < argc) {
+            LocalizationManager::GetInstance().Configure(StringCatalog{}, argv[++index]);
         } else if (flag == "--component" && index + 1 < argc) {
             component = argv[++index];
         } else if (flag == "--theme-variant" && index + 1 < argc) {
@@ -139,7 +142,7 @@ int Run(int argc, char** argv) {
         } else {
             std::cerr << "Usage: ui_gallery [--x11|--wayland] [--cpu] [--dark] [--open] "
                          "[--backdrop window|sidebar|transient|tabbed] "
-                         "[--component NAME] [--theme-variant paper|ink] "
+                         "[--component NAME] [--theme-variant paper|ink] [--locale en|zh-CN] "
                          "[--smoke|--check|--png FILE]\n";
             return 1;
         }
@@ -172,6 +175,27 @@ int Run(int argc, char** argv) {
         return 1;
     }
     if (!png.empty()) {
+        if (open && component == "FilePickerWindow") {
+            FilePickerOptions options;
+            const auto chinese = LocalizationManager::GetInstance().GetLocale() == "zh-CN";
+            options.filters_ = {
+                {chinese ? "所有文件" : "All files", {}},
+                {chinese ? "图像" : "Images", {"png", "jpg", "gif"}}};
+            options.directory_ = assets.parent_path() / "chat" / "assets";
+            options.filename_ = "coast.jpg";
+            options.places_ = std::make_shared<FilePickerPlaces>();
+            options.places_->bookmarks_.push_back(options.directory_.parent_path());
+            options.places_->recent_.push_back(assets);
+            const auto width = options.window_.width_;
+            const auto height = options.window_.height_;
+            const auto root = FilePickerWindow::CreateContent(
+                std::move(options), {}, {.dark_ = dark});
+            if (!root) {
+                std::cerr << "Could not build file picker content.\n";
+                return 1;
+            }
+            return WriteProof(*root, width, height, 2, png, {}, {}, 0);
+        }
         gallery.GetRoot()->Layout(SkSize::Make(kGalleryWidth, kGalleryHeight));
         gallery.RefreshGeometry(2);
         gallery.RecordBackend(RenderMode::CPU);

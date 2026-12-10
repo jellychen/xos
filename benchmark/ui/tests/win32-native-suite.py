@@ -50,7 +50,10 @@ def main() -> int:
         ("Native frame and animation", ["run", "ui_tests", "--native"]),
         ("Native frame coalescing", ["run", "ui_tests", "--native-frame-coalescing"]),
         ("Native window messages", ["run", "ui_tests", "--native-window-messages"]),
+        ("Native modal file and color pickers", ["run", "ui_tests", "--native-file-picker"]),
         ("Native GPU tiles and teardown", ["run", "ui_tests", "--native-gpu"]),
+        ("Native charts (cpu)", ["run", "ui_tests", "--native-charts", "cpu"]),
+        ("Native charts (gpu)", ["run", "ui_tests", "--native-charts", "gpu"]),
     ]
     if options.layered_gpu:
         checks.append(

@@ -22,7 +22,7 @@ namespace XOS::UI {
 void Element::SetTileCaching(bool enabled) {
     if (enabled != static_cast<bool>(tile_cache_)) {
         tile_cache_ = enabled ? std::make_shared<Detail::TileCache>() : nullptr;
-        Invalidate();
+        InvalidateAppearance();
     }
 }
 

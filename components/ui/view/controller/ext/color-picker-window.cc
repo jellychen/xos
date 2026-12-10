@@ -7,13 +7,18 @@
 
 #include "color-picker-surface.h"
 
+#include "attr/desktop-theme.h"
 #include "builder/layout-builder.h"
 #include "platform/text-input-event.h"
 #include "platform/window.h"
+#include "renderer/control-glyph.h"
 #include "view/base/element-group.h"
 #include "view/container/dialog.h"
 #include "view/controller/basic/button.h"
 #include "view/controller/basic/text-field.h"
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkPaint.h"
 
 #include <array>
 #include <charconv>
@@ -79,6 +84,9 @@ constexpr char kColorPickerCancelKey[]       = "ui.color_picker.cancel";
 constexpr char kColorPickerHexHintKey[]      = "ui.color_picker.hex_hint";
 constexpr char kColorPickerHexErrorKey[]     = "ui.color_picker.hex_error";
 constexpr char kColorPickerTitleKey[]        = "ui.color_picker.title";
+constexpr char kTitleBarId[]                 = "picker-titlebar";
+constexpr char kTitleId[]                    = "picker-title";
+constexpr char kCloseId[]                    = "picker-close";
 
 /**
  * @brief Declarative property names.
@@ -105,7 +113,7 @@ constexpr char kFocusRingWidthAttribute[]     = "focus-ring-width";
  */
 constexpr char kDarkApplyHoverBorder[]     = "#72FFFFFF";
 constexpr char kLightApplyHoverBorder[]    = "#55000000";
-constexpr char kDefaultMinHeight[]         = "21";
+constexpr char kDefaultMinHeight[]         = "20";
 constexpr char kDefaultPaddingHorizontal[] = "0";
 constexpr char kDefaultCornerRadius[]      = "6";
 constexpr char kDefaultFontSize[]          = "12";
@@ -123,7 +131,13 @@ using Detail::ColorPickerSurface;
  */
 constexpr auto kLayout = R"xml(
 <Flex width="100%" height="100%" padding="14" gap="9">
-  <Flex id="plane" height="152" margin-horizontal="-8" />
+  <Flex id="picker-titlebar" height="24" flex-direction="row" align-items="center"
+        window-drag="true">
+    <Label id="picker-title" flex-grow="1" min-width="0" font-size="13" font-weight="600" />
+    <Button id="picker-close" width="24" height="24" min-height="0" corner-radius="5"
+            icon-size="13" padding-horizontal="0" />
+  </Flex>
+  <Flex id="plane" height="133" margin-horizontal="-8" />
   <Flex id="channels" gap="1">
     <Flex height="24" flex-direction="row" align-items="center" gap="4">
       <Label id="hue-label" width="72" wrap="true" font-size="12" />
@@ -139,23 +153,23 @@ constexpr auto kLayout = R"xml(
   <Flex gap="4">
     <Flex id="value-group" height="34" flex-direction="row" align-items="center"
       padding-horizontal="5" gap="7" corner-radius="8">
-      <Flex id="preview" width="44" height="22" />
+      <Flex id="preview" width="34" height="22" />
       <Label id="hex-label" max-width="62" font-size="11" font-weight="600" />
-      <TextField id="hex" height="26" flex-grow="1" min-width="136" max-length="9" direction="ltr"
+      <TextField id="hex" height="26" flex-grow="1" min-width="102" max-length="9" direction="ltr"
         font-size="13" corner-radius="5" background="transparent"
         outline-color="transparent" outline-width="1" />
     </Flex>
-    <Label id="hex-hint" height="24" wrap="true" font-size="11" />
+    <Label id="hex-hint" height="26" wrap="true" font-size="11" />
+    <Label id="presets-label" height="16" wrap="true" font-size="12" />
   </Flex>
-  <Flex id="presets" height="26" flex-direction="row" align-items="center" gap="6">
-    <Label id="presets-label" width="66" wrap="true" font-size="12" />
-  </Flex>
+  <Flex id="presets" height="23" flex-direction="row" align-items="center" justify-content="space-between" />
   <Flex gap="9">
     <Flex id="separator" height="1" />
     <Flex height="32" flex-direction="row" align-items="center" justify-content="end" gap="8">
-      <Button id="cancel" min-width="74" height="32" corner-radius="8" font-size="13" />
+      <Button id="cancel" min-width="74" height="32" corner-radius="8" font-size="13"
+        icon-size="14" icon-gap="6" />
       <Button id="apply" min-width="80" height="32" corner-radius="8" font-size="13"
-        font-weight="600" />
+        icon-size="14" icon-gap="6" font-weight="600" />
     </Flex>
   </Flex>
 </Flex>)xml";
@@ -237,16 +251,53 @@ SkColor ContrastingInk(SkColor color) {
 }
 
 /**
- * @brief Apply a small contrasting tint to a pressed primary button.
- * @param color Base accent.
- * @param ink Button text color, used to preserve contrast.
- * @return Pressed fill.
+ * @brief Darken the native accent without introducing a second hue.
  */
-SkColor PressedAccent(SkColor color, SkColor ink) noexcept {
-    const int  target  = ink == SK_ColorWHITE ? 0 : 255;
-    const auto channel = [target](int value) { return (7 * value + target + 4) / 8; };
+SkColor DarkenAccent(SkColor color) noexcept {
+    const auto channel = [](unsigned value) { return (7 * value + 4) / 8; };
     return SkColorSetRGB(
         channel(SkColorGetR(color)), channel(SkColorGetG(color)), channel(SkColorGetB(color)));
+}
+
+/** @brief Paint a compact action mark using the same ink as the adjacent label. */
+class ColorPickerActionIcon final : public Element {
+public:
+
+    /** @brief Capture the button's action and its resolved text color. */
+    ColorPickerActionIcon(bool confirm, SkColor ink) : confirm_(confirm), ink_(ink) {
+    }
+
+private:
+
+    /** @brief Draw the standard confirm mark or a matching two-stroke cancel mark. */
+    void OnDraw(SkCanvas& canvas, const SkRect& bounds) override {
+        const auto center = SkPoint::Make(bounds.centerX(), bounds.centerY());
+        if (confirm_) {
+            Detail::DrawControlCheck(canvas, center, ink_);
+            return;
+        }
+        constexpr float half = 3.25f;
+        SkPaint         paint;
+        paint.setColor(ink_);
+        paint.setAntiAlias(true);
+        paint.setStrokeWidth(1.45f);
+        paint.setStrokeCap(SkPaint::kRound_Cap);
+        canvas.drawLine(
+            center.x() - half, center.y() - half, center.x() + half, center.y() + half, paint);
+        canvas.drawLine(
+            center.x() - half, center.y() + half, center.x() + half, center.y() - half, paint);
+    }
+
+    /** @brief True for the apply checkmark. */
+    bool confirm_;
+    /** @brief Current enabled or disabled caption color. */
+    SkColor ink_;
+};
+
+/** @brief Update a button's caption and icon as a single visual pair. */
+void SetActionInk(Button& button, bool confirm, SkColor ink) {
+    button.SetTextColor(ink);
+    button.SetIconView(std::make_unique<ColorPickerActionIcon>(confirm, ink));
 }
 
 /**
@@ -345,8 +396,10 @@ struct PickerState {
         RefreshEntryTone();
         if (const auto apply = apply_.lock()) {
             apply->SetEnabled(valid);
-            apply->SetTextColor(
-                valid               ? ContrastingInk(appearance_.accent_)
+            SetActionInk(
+                *apply,
+                true,
+                valid               ? SK_ColorWHITE
                 : appearance_.dark_ ? 0xFFC1C2C9
                                     : 0xFF515562);
         }
@@ -379,12 +432,12 @@ struct PickerState {
      * @param appearance Effective system appearance.
      */
     void SetAppearance(ElementGroup& root, WindowAppearance appearance) {
-        appearance_          = appearance;
-        const bool dark      = appearance.dark_;
-        const bool contrast  = appearance.increased_contrast_;
-        const auto panel     = dark ? 0xFF252629 : 0xFFF5F6F8;
-        const auto control   = dark ? 0xFF34353A : SK_ColorWHITE;
-        const auto ink       = dark ? 0xFFF1F1F5 : 0xFF22242C;
+        appearance_         = appearance;
+        const bool dark     = appearance.dark_;
+        const bool contrast = appearance.increased_contrast_;
+        const auto panel   = appearance.window_background_.value_or(dark ? 0xFF252629 : 0xFFF5F6F8);
+        const auto control = dark ? 0xFF34353A : appearance.content_background_.value_or(SK_ColorWHITE);
+        const auto ink     = dark ? 0xFFF1F1F5 : 0xFF22242C;
         const auto secondary = dark ? 0xFFC1C2C9 : 0xFF515562;
         const auto border =
             dark ? (contrast ? 0xFFA7A8B0 : 0xFF515259) : (contrast ? 0xFF747784 : 0xFFD3D5DD);
@@ -392,6 +445,12 @@ struct PickerState {
         const auto disabled = dark ? 0xFF414249 : 0xFFE0E2E8;
         const auto hex      = ColorPickerWindow::FormatHex;
         root.SetBackground(panel);
+        root.FindViewById(kTitleId)->SetAttribute(kTextColorAttribute, hex(ink));
+        const auto close = std::static_pointer_cast<Button>(root.FindViewById(kCloseId));
+        close->SetAttribute(kButtonColorAttribute, kTransparent);
+        close->SetAttribute(kPressedColorAttribute, hex(pressed));
+        close->SetAttribute(kFocusRingColorAttribute, hex(appearance.accent_));
+        SetActionInk(*close, false, secondary);
         for (const auto id :
              {kHueLabelId,
               kHueValueId,
@@ -404,29 +463,28 @@ struct PickerState {
         root.FindViewById(kSeparatorId)->SetBackground(border);
         const auto valueGroup = root.FindViewById(kValueGroupId);
         valueGroup->SetBackground(control);
-        valueGroup->SetBorder(1, border);
+        valueGroup->SetPhysicalBorder(1, border);
         if (const auto entry = entry_.lock()) {
             entry->SetAttribute(kTextColorAttribute, hex(ink));
         }
         RefreshEntryTone();
 
-        const auto cancel = root.FindViewById(kCancelId);
+        const auto cancel = std::static_pointer_cast<Button>(root.FindViewById(kCancelId));
         cancel->SetAttribute(kButtonColorAttribute, hex(control));
         cancel->SetAttribute(kPressedColorAttribute, hex(pressed));
         cancel->SetAttribute(kFocusRingColorAttribute, hex(appearance.accent_));
-        cancel->SetAttribute(kTextColorAttribute, hex(ink));
-        cancel->SetBorder(1, border);
+        SetActionInk(*cancel, false, ink);
+        cancel->SetPhysicalBorder(1, border);
         cancel->SetAttribute(kHoverBorderColorAttribute, hex(secondary));
 
-        const auto apply      = root.FindViewById(kApplyId);
-        const auto primaryInk = ContrastingInk(appearance.accent_);
-        apply->SetAttribute(kButtonColorAttribute, hex(appearance.accent_));
-        apply->SetAttribute(
-            kPressedColorAttribute, hex(PressedAccent(appearance.accent_, primaryInk)));
+        const auto apply  = std::static_pointer_cast<Button>(root.FindViewById(kApplyId));
+        const auto accent = GetDesktopWhiteCaptionFill(appearance.accent_);
+        apply->SetAttribute(kButtonColorAttribute, hex(accent));
+        apply->SetAttribute(kPressedColorAttribute, hex(DarkenAccent(accent)));
         apply->SetAttribute(kDisabledColorAttribute, hex(disabled));
-        apply->SetAttribute(kFocusRingColorAttribute, hex(primaryInk));
-        apply->SetAttribute(kTextColorAttribute, hex(valid_ ? primaryInk : secondary));
-        apply->SetBorder(1, dark ? 0x32FFFFFF : 0x22000000);
+        apply->SetAttribute(kFocusRingColorAttribute, hex(SK_ColorWHITE));
+        SetActionInk(*apply, true, valid_ ? SK_ColorWHITE : secondary);
+        apply->SetPhysicalBorder(1, dark ? 0x32FFFFFF : 0x22000000);
         apply->SetAttribute(
             kHoverBorderColorAttribute, dark ? kDarkApplyHoverBorder : kLightApplyHoverBorder);
 
@@ -437,7 +495,7 @@ struct PickerState {
         }
         for (const auto& weak : presets_) {
             if (const auto swatch = weak.lock()) {
-                swatch->SetBorder(1, dark ? 0x52FFFFFF : 0x360B1427);
+                swatch->SetPhysicalBorder(1, dark ? 0x52FFFFFF : 0x360B1427);
                 swatch->SetAttribute(kHoverBorderColorAttribute, hex(secondary));
             }
         }
@@ -531,7 +589,7 @@ struct PickerState {
  * @return Width and height in logical pixels.
  */
 SkISize ColorPickerWindow::GetContentSize() noexcept {
-    return SkISize::Make(376, 396);
+    return SkISize::Make(263, 396);
 }
 
 /**
@@ -573,10 +631,12 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
     const auto opacity = std::dynamic_pointer_cast<Label>(root->FindViewById(kOpacityValueId));
     const auto apply   = std::dynamic_pointer_cast<Button>(root->FindViewById(kApplyId));
     const auto cancel  = std::dynamic_pointer_cast<Button>(root->FindViewById(kCancelId));
+    const auto close   = std::dynamic_pointer_cast<Button>(root->FindViewById(kCloseId));
     const auto presets = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById(kPresetsId));
-    if (!entry || !hint || !opacity || !apply || !cancel || !presets) {
+    if (!entry || !hint || !opacity || !apply || !cancel || !close || !presets) {
         return {};
     }
+    root->FindViewById(kTitleBarId)->SetVisible(false);
 
     root->FindViewById(kHueLabelId)
         ->SetAttribute(kTextAttribute, Caption(kColorPickerHueKey, kHue));
@@ -590,6 +650,7 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
         kAccessibilityLabelAttribute, Caption(kColorPickerHexKey, kHexadecimalColorText));
     apply->SetText(Caption(kColorPickerApplyKey, kApply));
     cancel->SetText(Caption(kColorPickerCancelKey, kCancel));
+    close->SetAttribute(kAccessibilityLabelAttribute, Caption(kColorPickerCancelKey, kCancel));
 
     const auto state    = std::make_shared<PickerState>();
     state->entry_hint_  = Caption(kColorPickerHexHintKey, kSixRgbOrEightRgbaText);
@@ -654,7 +715,7 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
         const auto color  = kPresets[index];
         const auto swatch = std::make_shared<Button>();
         const auto hex    = ColorPickerWindow::FormatHex(color);
-        swatch->SetSize(SkSize::Make(21, 21));
+        swatch->SetSize(SkSize::Make(20, 20));
         swatch->SetAttribute(kMinHeightAttribute, kDefaultMinHeight);
         swatch->SetAttribute(kPaddingHorizontalAttribute, kDefaultPaddingHorizontal);
         swatch->SetAttribute(kPaddingVerticalAttribute, kDefaultPaddingHorizontal);
@@ -694,6 +755,7 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
         }
     });
     cancel->SetOnClick([finish] { finish(std::nullopt); });
+    close->SetOnClick([finish] { finish(std::nullopt); });
     const auto handleKeys = [state, finish](ViewEvent& event) {
         const auto* command = std::get_if<TextCommand>(&event.GetValue());
         if (const auto entry = state->entry_.lock();
@@ -776,6 +838,10 @@ std::shared_ptr<Window> ColorPickerWindow::Open(
     if (options.title_.empty() || options.title_ == WindowOptions{}.title_) {
         options.title_ = Caption(kColorPickerTitleKey, kChooseColorText);
     }
+    const auto title = std::static_pointer_cast<Label>(content->FindViewById(kTitleId));
+    title->SetText(options.title_);
+    title->SetTextEllipsis(true);
+    content->FindViewById(kCloseId)->SetVisible(options.closable_);
     auto window = Dialog::Open(app, options, content, [result, completed = std::move(completed)] {
         if (completed) {
             completed(*result);
@@ -783,10 +849,17 @@ std::shared_ptr<Window> ColorPickerWindow::Open(
     });
     if (window) {
         *dialog = window;
-        window->SetAppearanceCallback([root   = std::weak_ptr(content),
-                                       picker = std::weak_ptr(state)](WindowAppearance appearance) {
+        const bool customTitle = options.borderless_ || options.layered_;
+        window->SetAppearanceCallback([root = std::weak_ptr(content), picker = std::weak_ptr(state),
+                                       customTitle](WindowAppearance appearance) {
             if (const auto tree = root.lock()) {
                 if (const auto model = picker.lock()) {
+                    const bool needsTitle = customTitle || appearance.client_title_bar_required_;
+                    tree->FindViewById(kTitleBarId)->SetVisible(needsTitle);
+                    tree->FindViewById(kPlane)->EditLayout([needsTitle](YGNodeRef node) {
+                        // Reserve the title bar and its gap within the fixed client size.
+                        YGNodeStyleSetHeight(node, needsTitle ? 100 : 133);
+                    });
                     model->SetAppearance(*tree, appearance);
                 }
             }

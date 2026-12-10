@@ -3,6 +3,8 @@
  * @brief Presents Skia frames into Vulkan WSI images without CPU readback.
  */
 
+#include "renderer/nerion-host.h"
+
 #include "vulkan-swapchain.h"
 
 #if defined(NXR_UI_VULKAN)
@@ -174,6 +176,13 @@ struct VulkanSwapchain::State {
      */
     sk_sp<GrDirectContext> context_;
 
+#if defined(XOS_UI_HAS_NERION)
+    /**
+     * @brief Embedded scene producer, retired before the native device and its window.
+     */
+    std::unique_ptr<NerionHost> nerion_;
+#endif
+
     /**
      * @brief Wrapped swap chain images indexed by the driver's acquisition result.
      */
@@ -287,6 +296,12 @@ struct VulkanSwapchain::State {
             deviceExtensions.data());
         native.fVkExtensions = &extensions;
         context_             = GrDirectContexts::MakeVulkan(native);
+#if defined(XOS_UI_HAS_NERION)
+        if (context_) {
+            nerion_ = std::make_unique<NerionHost>(*context_, Nerion::IsolatedOptions{
+                .host_ = Nerion::HostGraphics::Vulkan(instance_, physical_, device_, queue_, queue_family_)});
+        }
+#endif
         return static_cast<bool>(context_);
     }
 
@@ -515,6 +530,9 @@ struct VulkanSwapchain::State {
      * @brief Tear down progressively initialized Vulkan objects in dependency order.
      */
     ~State() {
+#if defined(XOS_UI_HAS_NERION)
+        nerion_.reset();
+#endif
         ReleaseChain();
         if (context_) {
             context_->releaseResourcesAndAbandonContext();

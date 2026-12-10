@@ -5,6 +5,7 @@
 
 #include "text-input.h"
 
+
 #include "wayland-window.h"
 #include "platform/key-event.h"
 #include "platform/unicode.h"
@@ -244,6 +245,19 @@ void WaylandTextInput::SetSeat(wl_seat* seat) {
     ClearInputState();
     seat_ = seat;
     BindSeat();
+}
+
+/**
+ * @brief Copy XKB's effective pointer selection modifiers.
+ * @param event Same-seat pointer input.
+ */
+void WaylandTextInput::ApplyPointerModifiers(PointerEvent& event) const noexcept {
+    if (keys_ && keyboard_ && keyboard_target_) {
+        event.extend_selection_ =
+            xkb_state_mod_name_is_active(keys_, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
+        event.toggle_selection_ =
+            xkb_state_mod_name_is_active(keys_, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
+    }
 }
 
 /**

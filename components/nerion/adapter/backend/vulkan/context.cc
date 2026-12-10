@@ -46,9 +46,47 @@ void CheckVulkan(VkResult result, const char* operation) {
 }
 
 /**
- * @brief Create a Vulkan instance without requiring a host window.
+ * @brief Initialize a private instance or adopt the application Vulkan device.
+ * @param host Optional graphics handles supplied by the application.
  */
-VulkanContext::VulkanContext() {
+VulkanContext::VulkanContext(const HostGraphics& host)
+    : borrowed_(host.backend_ == Backend::VULKAN) {
+#if defined(_WIN32)
+    /*
+     * Leave ANGLE-only Windows installations independent of the optional system Vulkan loader.
+     */
+    LoadWindowsVulkan();
+#endif
+    if (borrowed_) {
+        if (!host.instance_ || !host.physical_device_ || !host.device_ || !host.queue_) {
+            throw std::invalid_argument(
+                "Host Vulkan requires an instance, physical device, logical device and queue");
+        }
+        instance_        = static_cast<VkInstance>(host.instance_);
+        physical_        = static_cast<VkPhysicalDevice>(host.physical_device_);
+        device_          = static_cast<VkDevice>(host.device_);
+        graphics_queue_  = static_cast<VkQueue>(host.queue_);
+        graphics_family_ = host.queue_family_;
+
+        /*
+         * Vulkan cannot query enabled optional features on an existing VkDevice. Use the
+         * portable raster path until the host explicitly negotiates those capabilities.
+         */
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(physical_, &properties);
+        uint32_t count{};
+        vkGetPhysicalDeviceQueueFamilyProperties(physical_, &count, nullptr);
+        std::vector<VkQueueFamilyProperties> families(count);
+        vkGetPhysicalDeviceQueueFamilyProperties(physical_, &count, families.data());
+        if (properties.apiVersion < VK_API_VERSION_1_1 || graphics_family_ >= count ||
+            !(families[graphics_family_].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
+            throw std::invalid_argument("Host Vulkan requires a Vulkan 1.1 graphics queue");
+        }
+        driver_name_ = properties.deviceName;
+        vkGetPhysicalDeviceMemoryProperties(physical_, &memory_);
+        return;
+    }
+
     uint32_t   version          = VK_API_VERSION_1_0;
     const auto enumerateVersion = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
         vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion"));
@@ -68,11 +106,19 @@ VulkanContext::VulkanContext() {
         vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data()),
         "Enumerating Vulkan instance extensions");
     std::vector<const char*> extensions;
-    const auto*              platform = VulkanSurfaceExtension();
-    surface_enabled_ = platform && HasExtension(available, VK_KHR_SURFACE_EXTENSION_NAME) &&
-                       HasExtension(available, platform);
-    if (surface_enabled_) {
-        extensions.insert(extensions.end(), {VK_KHR_SURFACE_EXTENSION_NAME, platform});
+    if (HasExtension(available, VK_KHR_SURFACE_EXTENSION_NAME)) {
+        /*
+         * Linux can expose X11, Wayland, or both through the current Vulkan loader.
+         */
+        for (const auto* platform : VulkanSurfaceExtensions()) {
+            if (HasExtension(available, platform)) {
+                extensions.push_back(platform);
+            }
+        }
+        surface_enabled_ = !extensions.empty();
+        if (surface_enabled_) {
+            extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+        }
     }
     VkInstanceCreateFlags flags = 0;
     if (HasExtension(available, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
@@ -99,6 +145,12 @@ VulkanContext::VulkanContext() {
  * @brief Release the logical device and instance after child resources are destroyed.
  */
 VulkanContext::~VulkanContext() {
+    /*
+     * All external handles remain owned by the application after the last Nerion frame.
+     */
+    if (borrowed_) {
+        return;
+    }
     if (device_) {
         vkDestroyDevice(device_, nullptr);
     }
@@ -202,14 +254,22 @@ void VulkanContext::OpenDevice(VkSurfaceKHR surface) {
         throw std::runtime_error("No Vulkan 1.1 graphics device supports the requested surface");
     }
 
-    if (advertisedSampleLocations) {
+    /*
+     * Android API 24 links against Vulkan 1.0 symbols even on devices with a newer loader.
+     */
+    const auto queryProperties =
+        advertisedSampleLocations
+            ? reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+                  vkGetInstanceProcAddr(instance_, "vkGetPhysicalDeviceProperties2"))
+            : nullptr;
+    if (queryProperties) {
         // The desired offsets need three fractional bits and a one-pixel grid. Also verify
         // that the chosen depth format can be used with a programmable sample pattern.
         VkPhysicalDeviceSampleLocationsPropertiesEXT locations{
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLE_LOCATIONS_PROPERTIES_EXT};
         VkPhysicalDeviceProperties2 properties{
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &locations};
-        vkGetPhysicalDeviceProperties2(physical_, &properties);
+        queryProperties(physical_, &properties);
         VkImageFormatProperties depth{};
         const auto depthStatus = vkGetPhysicalDeviceImageFormatProperties(
             physical_, VulkanSceneTarget::depth_format_, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,

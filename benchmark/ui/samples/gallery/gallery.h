@@ -172,9 +172,10 @@ private:
     /**
      * @brief Populate fixtures that need application data or custom Skia drawing.
      * @param target The sample's primary resizable element.
+     * @param specimen Catalog entry whose data is being built.
      * @return True when the sample model was installed.
      */
-    bool ConfigureSample(Element& target);
+    bool ConfigureSample(Element& target, std::string_view specimen);
 
     /**
      * @brief Apply both width and height together and surface malformed settings.

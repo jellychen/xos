@@ -7,6 +7,7 @@
 #define NXR_UI_PLATFORM_BACKEND_LINUX_WAYLAND_TEXT_INPUT_H
 
 #include "key-repeat.h"
+#include "platform/pointer-event.h"
 #include "platform/text-input-event.h"
 #include "platform/text-input-state.h"
 #include "platform/utf8-surrounding-text.h"
@@ -48,6 +49,12 @@ public:
      * @param keyboard Owned native keyboard or null when removed.
      */
     void SetKeyboard(wl_keyboard* keyboard);
+
+    /**
+     * @brief Transfer the seat's active Shift and Control state to a pointer action.
+     * @param event Pointer event for the same Wayland seat.
+     */
+    void ApplyPointerModifiers(PointerEvent& event) const noexcept;
 
     /**
      * @brief Bind the optional Wayland input-method manager.

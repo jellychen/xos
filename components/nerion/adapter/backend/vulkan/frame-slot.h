@@ -45,6 +45,11 @@ struct VulkanFrameSlot {
     bool pending_{};
 
     /**
+     * @brief Host image retained until the queue completes the external texture write.
+     */
+    std::shared_ptr<const void> host_texture_owner_;
+
+    /**
      * @brief Evicted pipelines still protected by this slot's last submitted work.
      */
     std::vector<std::shared_ptr<VulkanRetiredForwardPipelines>> retired_forward_pipelines_;

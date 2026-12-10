@@ -192,7 +192,7 @@ void Element::InvalidateTransform(const SkRect& oldBounds) noexcept {
         auto       damage = GetTransformedBounds(shift);
         damage.join(oldBounds.makeOffset(shift));
         if (decoration_ || !damage.isFinite()) {
-            parent_->Invalidate();
+            parent_->InvalidateAppearance();
         } else {
             parent_->InvalidatePaint(damage);
         }

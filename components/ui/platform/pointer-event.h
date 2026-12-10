@@ -204,6 +204,16 @@ struct PointerEvent {
      * @brief Signed native wheel units before line or page conversion, or zero when absent.
      */
     std::int32_t scroll_native_units_ = 0;
+
+    /**
+     * @brief Shift was held when the pointer was pressed.
+     */
+    bool extend_selection_ = false;
+
+    /**
+     * @brief The desktop selection modifier was held, Command on macOS and Control elsewhere.
+     */
+    bool toggle_selection_ = false;
 };
 
 }

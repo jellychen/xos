@@ -8,15 +8,17 @@
 
 #include "../surface.h"
 
+#include <span>
+
 #include <vulkan/vulkan_core.h>
 
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Identify the instance extension used by this system's window adapter.
- * @return Extension name, or null on builds with offscreen Vulkan only.
+ * @brief List the instance extensions used by the available window adapters.
+ * @return Candidate platform extensions, empty on offscreen-only builds.
  */
-[[nodiscard]] const char* VulkanSurfaceExtension() noexcept;
+[[nodiscard]] std::span<const char* const> VulkanSurfaceExtensions() noexcept;
 
 /**
  * @brief Create the platform surface for a validated host handle.

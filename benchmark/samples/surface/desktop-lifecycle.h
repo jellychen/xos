@@ -7,6 +7,7 @@
 #define NXR_BENCHMARK_DESKTOP_LIFECYCLE_H
 
 #include "surface-smoke.h"
+#include "../samba/playback.h"
 
 #include <chrono>
 #include <iostream>
@@ -35,9 +36,12 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
     constexpr int   finalHeight   = 459;
     IsolatedOptions options{.backend_ = defaultBackend};
     bool            skia = false;
+    std::filesystem::path model;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument{argv[index]};
-        if (argument == "--backend=metal") {
+        if (argument == "--backend=auto") {
+            options.backend_ = Backend::AUTOMATIC;
+        } else if (argument == "--backend=metal") {
             options.backend_ = Backend::METAL;
         } else if (argument == "--backend=gles") {
             options.backend_ = Backend::GLES;
@@ -45,6 +49,8 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
             options.backend_ = Backend::VULKAN;
         } else if (argument.starts_with("--angle-dir=")) {
             options.angle_library_directory_ = argument.substr(12);
+        } else if (argument.starts_with("--samba=")) {
+            model = argument.substr(8);
         } else if (argument == "--skia") {
             skia = true;
         } else {
@@ -54,7 +60,7 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
 
     // Destroy the renderer before the currently borrowed window on every exit path.
     auto         window = std::make_unique<Window>(initialWidth, initialHeight);
-    SurfaceSmoke smoke{options, skia};
+    SurfaceSmoke smoke{options, skia, window->PresentationSurface()};
     const auto   until = [&](std::string_view stage, const auto& ready) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         do {
@@ -66,12 +72,27 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
         } while (std::chrono::steady_clock::now() < deadline);
         throw std::runtime_error("Timed out waiting for native surface " + std::string{stage});
     };
+    const auto verify = [&](std::string_view stage, bool updated) {
+        try {
+            smoke.VerifyRetained(updated);
+        } catch (const std::exception& error) {
+            throw std::runtime_error(
+                std::string{stage} + " on " + std::string{smoke.Driver()} + ": " + error.what());
+        }
+    };
     const auto [initial, initialScale] = window->Layout();
     smoke.Attach(window->PresentationSurface());
     smoke.Resize(initial, initialScale);
     until("first presentation", [&] { return smoke.Present(true); });
     window->VerifyLayout(initial, initialScale);
-    smoke.VerifyRetained(false);
+    verify("first present", false);
+
+    /*
+     * Repeated configure callbacks for a live native window must preserve its drawable and Views.
+     */
+    smoke.Attach(window->PresentationSurface());
+    until("repeat attachment without repaint", [&] { return smoke.Present(false); });
+    verify("repeated attachment", false);
     until("standalone MSAA presentation", [&] { return smoke.PresentStandalone(); });
     until("retained MSAA presentation", [&] { return smoke.PresentRetainedScene(true); });
     until("retained MSAA presentation without repaint", [&] {
@@ -81,10 +102,10 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
     smoke.UpdateScene();
 
     smoke.ChangeSceneColor();
-    smoke.VerifyRetained(false);
+    verify("before repaint", false);
     smoke.UpdateScene();
     until("compose-only presentation", [&] { return smoke.Present(false); });
-    smoke.VerifyRetained(true);
+    verify("retained composition", true);
     smoke.VerifyEmptyExtent();
 
     window->SetSize(finalWidth, finalHeight);
@@ -97,12 +118,13 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
     until("resized presentation", [&] { return smoke.Present(true); });
     until("resized standalone MSAA presentation", [&] { return smoke.PresentStandalone(); });
     window->VerifyLayout(resized, resizedScale);
-    smoke.VerifyRetained(true);
+    verify("resized scene", true);
 
     // Old presentation objects must be released before a new borrowed handle is installed.
     smoke.Detach();
+    verify("detached window still alive", true);
     window.reset();
-    smoke.VerifyRetained(true);
+    verify("offscreen after detach", true);
     window = std::make_unique<Window>(finalWidth, finalHeight);
     until("replacement window layout", [&] {
         return window->Layout() == std::pair{resized, resizedScale};
@@ -111,11 +133,19 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
     smoke.Resize(resized, resizedScale);
     until("reattached compose-only presentation", [&] { return smoke.Present(false); });
     window->VerifyLayout(resized, resizedScale);
-    smoke.VerifyRetained(true);
+    verify("replacement window", true);
+    if (!model.empty()) {
+        SambaPlayback playback(model);
+        for (unsigned frame = 0; frame < 120; ++frame) {
+            until("Samba animation", [&] { return playback.Present(smoke.Renderer(), frame); });
+        }
+        playback.VerifyPoses(smoke.Renderer());
+        std::cout << "NXR_SAMBA_HOST_PASSED submitted=120\n";
+    }
     smoke.Detach();
-    const auto backend = options.backend_ == Backend::METAL  ? "metal"
-                         : options.backend_ == Backend::GLES ? "gles"
-                                                             : "vulkan";
+    const auto backend = smoke.SelectedBackend() == Backend::METAL  ? "metal"
+                         : smoke.SelectedBackend() == Backend::GLES ? "gles"
+                                                                    : "vulkan";
     std::cout << "NXR_SURFACE_SMOKE_PASSED backend=" << backend;
     if (!smoke.Driver().empty()) {
         std::cout << " driver=\"" << smoke.Driver() << '"';

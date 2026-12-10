@@ -8,6 +8,8 @@
 
 #include "include/core/SkColor.h"
 
+#include <optional>
+
 namespace XOS::UI {
 
 /**
@@ -33,6 +35,17 @@ struct WindowAppearance {
      * @brief True when the platform requests less discretionary motion.
      */
     bool reduced_motion_ = false;
+
+    /** @brief System window background in sRGB, when the backend can resolve it. */
+    std::optional<SkColor> window_background_;
+
+    /** @brief System text and content surface background in sRGB, when available. */
+    std::optional<SkColor> content_background_;
+
+    /**
+     * @brief True when a decorated toplevel must draw its own title bar.
+     */
+    bool client_title_bar_required_ = false;
 
     /**
      * @brief Compare all appearance preferences.

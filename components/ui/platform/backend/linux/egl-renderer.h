@@ -6,6 +6,8 @@
 #ifndef NXR_UI_PLATFORM_LINUX_EGL_RENDERER_H
 #define NXR_UI_PLATFORM_LINUX_EGL_RENDERER_H
 
+#include "renderer/nerion-host.h"
+
 #include "platform/window-metrics.h"
 
 #include "include/core/SkSurface.h"
@@ -134,6 +136,13 @@ private:
      * @brief Ganesh device that owns the frame and tile GPU resources.
      */
     sk_sp<GrDirectContext> context_;
+
+#if defined(XOS_UI_HAS_NERION)
+    /**
+     * @brief Embedded scene producer, retired before the native device and its window.
+     */
+    std::unique_ptr<NerionHost> nerion_;
+#endif
 
     /**
      * @brief Retained render target at the current window size.

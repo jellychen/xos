@@ -123,16 +123,33 @@ public:
      * @param sender AppKit display link, or nil for a Core Video tick.
      * @param nativeTimeSeconds Native target presentation time, or zero when unavailable.
      * @param posted Local enqueue time for a Core Video tick.
+     * @param sourceDisplay Core Video output that generated the asynchronous notification.
      */
     void OnDisplayTick(
         CADisplayLink*                   sender,
         double                           nativeTimeSeconds,
-        std::optional<Clock::time_point> posted = {}) noexcept;
+        std::optional<Clock::time_point> posted = {},
+        CGDirectDisplayID sourceDisplay = 0) noexcept;
 
     /**
      * @brief Draw the current frame in AppKit's layer update callback.
      */
     void OnPaint() noexcept;
+
+    /**
+     * @brief Return the exclusive drawable and the window's present display assignment.
+     */
+    NativeDrawable GetExternalDrawable() const noexcept override;
+
+    /**
+     * @brief Set the logical size of a renderer-owned window.
+     */
+    bool SetClientSize(int width, int height) override;
+
+    /**
+     * @brief Move the window in the desktop coordinates exposed by GetScreens().
+     */
+    bool SetDesktopPosition(int x, int y) override;
 
 private:
 

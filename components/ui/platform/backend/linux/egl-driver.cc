@@ -48,7 +48,8 @@ EglDriver::EglDriver(bool angle) {
         if (error) {
             return;
         }
-        const auto library = executable.parent_path() / "angle" / "libEGL.so";
+        directory_ = executable.parent_path() / "angle";
+        const auto library = directory_ / "libEGL.so";
         module_            = dlopen(library.c_str(), RTLD_LOCAL | RTLD_NOW);
         if (!module_) {
             return;

@@ -27,6 +27,9 @@ Surface::Surface(SurfaceKind kind, void* handle, std::shared_ptr<void> owner) no
  * @return Surface configuration returned by the operation.
  */
 Surface Surface::Borrow(SurfaceKind kind, void* handle) {
+    if (kind == SurfaceKind::X11_WINDOW || kind == SurfaceKind::WAYLAND_SURFACE) {
+        throw std::invalid_argument("Use BorrowX11 or BorrowWayland with the native display");
+    }
     if (!handle) {
         throw std::invalid_argument("A surface requires a native handle");
     }
@@ -40,12 +43,50 @@ Surface Surface::Borrow(SurfaceKind kind, void* handle) {
  * @return Surface configuration returned by the operation.
  */
 Surface Surface::Retain(SurfaceKind kind, std::shared_ptr<void> handle) {
-    if (!handle) {
-        throw std::invalid_argument("A surface requires a native handle");
+    /*
+     * Share the validation used by borrowed handles before transferring the ownership token.
+     */
+    auto surface   = Borrow(kind, handle.get());
+    surface.owner_ = std::move(handle);
+    return surface;
+}
+
+/**
+ * @brief Pair a borrowed X11 Display and Window for native Vulkan presentation.
+ * @param display Connected Xlib display.
+ * @param window Window identifier allocated by the host.
+ * @return Borrowed Linux window.
+ */
+Surface Surface::BorrowX11(void* display, unsigned long window, unsigned long visual) {
+    /*
+     * WSI needs both native handles to identify a desktop window.
+     */
+    if (!display || !window) {
+        throw std::invalid_argument("An X11 surface requires a display and a window");
     }
-    // Borrowed address read before moving the retained token.
-    auto* nativeHandle = handle.get();
-    return Surface{kind, nativeHandle, std::move(handle)};
+    Surface result{SurfaceKind::X11_WINDOW, nullptr, {}};
+    result.display_    = display;
+    result.x11_window_ = window;
+    result.x11_visual_ = visual;
+    return result;
+}
+
+/**
+ * @brief Pair a borrowed wl_display and wl_surface for native Vulkan presentation.
+ * @param display Connected Wayland display.
+ * @param surface Configured Wayland surface.
+ * @return Borrowed Linux window.
+ */
+Surface Surface::BorrowWayland(void* display, void* surface) {
+    /*
+     * A Wayland surface is only valid on the connection that created it.
+     */
+    if (!display || !surface) {
+        throw std::invalid_argument("A Wayland surface requires a display and a surface");
+    }
+    Surface result{SurfaceKind::WAYLAND_SURFACE, surface, {}};
+    result.display_ = display;
+    return result;
 }
 
 }  // namespace XOS::Nerion

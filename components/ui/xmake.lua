@@ -17,38 +17,50 @@ includes("xmake.config.lua")
 
 -- Each entry owns its implementation and lists the Views it needs at link time.
 local basic = "controller/basic/"
-local advanced = "controller/advanced/"
+local extension = "controller/ext/"
 local container = "container/"
 local views = {
     activity_indicator = {{basic .. "activity-indicator"}},
     button = {{basic .. "button"}, {"label"}},
-    calendar = {{advanced .. "calendar", advanced .. "civil-date"}, {"label"}},
+    calendar = {{extension .. "calendar", extension .. "civil-date"}, {"label"}},
     canvas = {{basic .. "canvas"}},
     canvas_board = {{basic .. "canvas-board"}},
+    carousel = {{container .. "carousel", container .. "carousel-attributes",
+        container .. "carousel-input", container .. "carousel-navigation", container .. "carousel-options"}, {"button"}},
+    charts = {{extension .. "charts/charts", extension .. "charts/charts-data", extension .. "charts/chart-plot",
+        extension .. "charts/chart-point", extension .. "charts/chart-series", extension .. "charts/chart-item",
+        extension .. "charts/chart-slice", extension .. "charts/chart-data-result",
+        extension .. "charts/chart-drawing", extension .. "charts/chart-polar", extension .. "charts/chart-network",
+        extension .. "charts/chart-node", extension .. "charts/chart-link"}},
     check_box = {{basic .. "check-box"}, {"button"}},
-    color_picker = {{advanced .. "color-picker-window", advanced .. "color-picker-surface"},
+    color_picker = {{extension .. "color-picker-window", extension .. "color-picker-surface"},
         {"button", "dialog", "text_field"}},
     combo_box = {{basic .. "combo-box"}, {"button", "list_view", "popup"}},
-    console = {{advanced .. "console", advanced .. "console-input"}, {"label", "list_view", "text_field"}},
-    date_picker = {{advanced .. "date-picker", advanced .. "date-picker-editor"},
+    console = {{extension .. "console", extension .. "console-input"}, {"label", "list_view", "text_field"}},
+    date_picker = {{extension .. "date-picker", extension .. "date-picker-editor"},
         {"button", "calendar", "popup", "text_field"}},
     dialog = {{container .. "dialog"}},
     divider = {{basic .. "divider"}},
     double_spin_box = {{basic .. "double-spin-box"}, {"spin_box"}},
+    file_picker = {{extension .. "file-picker-window", extension .. "file-picker-options",
+        extension .. "file-picker-model", extension .. "file-picker-row", extension .. "file-picker-design"},
+        {"button", "check_box", "combo_box", "dialog", "image", "list_view", "scroll_view", "svg", "text_field"}},
+    gif = {{basic .. "gif"}},
     image = {{basic .. "image"}},
     label = {{basic .. "label"}},
     list_view = {{container .. "list-view", container .. "list-view-accessibility"}, {"scroll_bar"}},
-    lottie = {{advanced .. "lottie", advanced .. "lottie-animation"}},
-    markdown_editor = {{advanced .. "markdown-editor"}, {"markdown_view", "sublime_editor"}},
-    markdown_view = {{advanced .. "markdown-view", advanced .. "markdown-parser"}, {"rich_text"}},
+    lottie = {{extension .. "lottie", extension .. "lottie-animation"}},
+    markdown_editor = {{extension .. "markdown-editor"}, {"markdown_view", "sublime_editor"}},
+    markdown_view = {{extension .. "markdown-view", extension .. "markdown-parser"}, {"rich_text"}},
     menu_window = {{container .. "menu-window", container .. "menu-item", container .. "menu-style"},
         {"label", "popup", "scroll_view"}},
-    message_box = {{advanced .. "message-box", advanced .. "message-box-options"}, {"button", "dialog"}},
+    message_box = {{extension .. "message-box", extension .. "message-box-options"}, {"button", "dialog"}},
+    nerion_view = {{extension .. "nerion-view"}},
     popup = {{container .. "popup"}},
     progress_bar = {{basic .. "progress-bar"}},
     radio_button = {{basic .. "radio-button"}, {"check_box"}},
-    rich_editor = {{advanced .. "rich-editor", advanced .. "rich-delta-edit"}, {"text_field"}},
-    rich_text = {{advanced .. "rich-text", advanced .. "rich-text-layout"}},
+    rich_editor = {{extension .. "rich-editor", extension .. "rich-delta-edit"}, {"text_field"}},
+    rich_text = {{extension .. "rich-text", extension .. "rich-text-layout"}},
     scroll_bar = {{basic .. "scroll-bar"}},
     scroll_view = {{container .. "scroll-view"}, {"scroll_bar"}},
     slider = {{basic .. "slider"}},
@@ -57,23 +69,26 @@ local views = {
     split_pane = {{container .. "split-pane"}},
     split_view = {{container .. "split-view"}, {"split_pane"}},
     stacked_view = {{container .. "stacked-view"}},
-    sublime_editor = {{advanced .. "sublime-editor", advanced .. "sublime-editor-theme",
-        advanced .. "cpp-syntax"}, {"text_field"}},
+    sublime_editor = {{extension .. "sublime-editor", extension .. "sublime-editor-theme",
+        extension .. "cpp-syntax"}, {"text_field"}},
     svg = {{basic .. "svg"}},
     switch = {{basic .. "switch"}, {"check_box"}},
     tab_page = {{container .. "tab-page"}},
     tab_view = {{container .. "tab-view"}, {"button", "tab_page"}},
     text_field = {{basic .. "text-field", basic .. "text-block-layout", basic .. "text-block-preedit",
         basic .. "text-word-navigation"}, {"scroll_bar"}},
+    tree_view = {{container .. "tree-view", container .. "tree-model", container .. "tree-visibility",
+        container .. "tree-transaction", container .. "tree-selection"}, {"label", "list_view"}},
     video_view = {{basic .. "video-view", basic .. "video-playback-status"}},
-    web_view = {{advanced .. "web", advanced .. "web-navigation-delegate"}},
+    web_view = {{extension .. "web", extension .. "web-navigation-delegate"}},
 }
 
 XOS_UI_ENABLED_VIEWS = {}
 local function enables_view(name)
     if XOS_UI_ENABLED_VIEWS[name] == nil then
         local enabled = XOS_UI_VIEWS[name] == true and
-            (name ~= "video_view" or has_config("ui_video"))
+            (name ~= "video_view" or has_config("ui_video")) and
+            (name ~= "nerion_view" or XOS_BUILD_UI_NERION == true)
         if enabled then
             for _, dependency in ipairs(views[name][2] or {}) do
                 if not enables_view(dependency) then
@@ -117,6 +132,12 @@ target("ui")
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
     set_kind("static")
     add_deps("common")
+    if enabled.nerion_view then
+        add_deps("nerion", {public = true})
+        local vk_headers = get_config("vulkan_headers") or ""
+        add_sysincludedirs(vk_headers ~= "" and vk_headers or path.join(skia_root, "include/third_party/vulkan"))
+        add_defines("XOS_UI_HAS_NERION", {public = true})
+    end
     if enabled.video_view then
         add_deps("av", {public = true})
     end
@@ -163,26 +184,31 @@ target("ui")
         end
     end
     if enabled.rich_editor or enabled.rich_text then
-        add_files("view/controller/advanced/rich-delta.cc", "view/controller/advanced/rich-line-style.cc",
-            "view/controller/advanced/rich-document.cc")
-        add_headerfiles("(view/controller/advanced/rich-delta.h)",
-            "(view/controller/advanced/rich-line-style.h)",
-            "(view/controller/advanced/rich-document.h)",
-            "(view/controller/advanced/rich-text-layout-request.h)",
-            "(view/controller/advanced/rich-text-run.h)",
-            "(view/controller/advanced/rich-strings.h)", {prefixdir = "ui"})
+        add_files("view/controller/ext/rich-delta.cc", "view/controller/ext/rich-line-style.cc",
+            "view/controller/ext/rich-document.cc")
+        add_headerfiles("(view/controller/ext/rich-delta.h)",
+            "(view/controller/ext/rich-line-style.h)",
+            "(view/controller/ext/rich-document.h)",
+            "(view/controller/ext/rich-text-layout-request.h)",
+            "(view/controller/ext/rich-text-run.h)",
+            "(view/controller/ext/rich-strings.h)", {prefixdir = "ui"})
     end
     if enabled.rich_text then
         add_files("builder/rich-text-xml.cc")
     end
     if enabled.markdown_view then
-        add_files("view/controller/advanced/markdown-syntax.cc", "view/controller/advanced/markdown-inline.cc",
-            "view/controller/advanced/markdown-entities.cc")
-        add_headerfiles("(view/controller/advanced/markdown-style.h)", {prefixdir = "ui"})
+        add_files("view/controller/ext/markdown-syntax.cc", "view/controller/ext/markdown-inline.cc",
+            "view/controller/ext/markdown-entities.cc")
+        add_headerfiles("(view/controller/ext/markdown-style.h)", {prefixdir = "ui"})
     end
     if enabled.list_view or enabled.text_field then
         add_files("view/container/list-row-heights.cc")
         add_headerfiles("(view/container/list-row-heights.h)", {prefixdir = "ui"})
+    end
+    if enabled.tree_view then
+        add_headerfiles("(view/container/tree-node.h)", "(view/container/tree-edit.h)",
+            "(view/container/tree-scroll-options.h)", "(view/container/tree-search-options.h)",
+            {prefixdir = "ui"})
     end
     if enabled.list_view or enabled.scroll_view or enabled.text_field then
         add_files("view/container/scroll-motion.cc")
@@ -215,6 +241,7 @@ target("ui")
         end
     elseif is_plat("windows") then
         add_files("platform/backend/windows/*.cc|win32-web-view.cc")
+        add_cxxflags("/utf-8", {tools = {"cl", "clang_cl"}})
         add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0A00", "SK_GL")
         if has_config("ui_windows_d3d") then
             add_defines("SK_GANESH", "SK_DIRECT3D", "NXR_UI_WINDOWS_D3D", {public = true})
@@ -225,7 +252,10 @@ target("ui")
             add_rules("xos.ui.webview2-runtime")
         end
         add_syslinks("user32", "gdi32", "shcore", "imm32", "dxgi", "dwrite", "ole32", "windowscodecs",
-            "oleaut32", "uiautomationcore", "opengl32", "dcomp", "dwmapi", "shell32", {public = true})
+            "oleaut32", "uiautomationcore", "opengl32", "dcomp", "dwmapi", "shell32", "advapi32", {public = true})
+        if enabled.file_picker then
+            add_syslinks("uuid", {public = true})
+        end
     elseif is_plat("linux") then
         add_rules("xos.ui.linux-glib")
         add_files("platform/backend/linux/*.cc|wpe-*.cc", "platform/backend/linux/x11/*.cc",
@@ -239,3 +269,22 @@ target("ui")
             "freetype", "EGL", "GLESv2", "dl", "pthread", "rt", {public = true})
     end
 target_end()
+
+-- The standalone adapter shares only the native event shell at runtime. Its window owns no UI renderer.
+if XOS_BUILD_UI_NERION and is_plat("macosx", "windows", "mingw", "linux") then
+    target("nerion_desktop")
+        set_kind("static")
+        set_languages("cxx20")
+        add_deps("ui", "nerion", {public = true})
+        add_files("../nerion/platform/shell/*.cc")
+        if is_plat("macosx") then
+            add_files("../nerion/platform/shell/macos/*.mm")
+            add_mxflags("-fobjc-arc", {force = true})
+        elseif is_plat("linux") then
+            add_files("../nerion/platform/shell/linux/*.cc")
+        else
+            add_files("../nerion/platform/shell/windows/*.cc")
+        end
+        add_headerfiles("../nerion/(platform/shell/*.h)", {prefixdir = "nerion"})
+    target_end()
+end

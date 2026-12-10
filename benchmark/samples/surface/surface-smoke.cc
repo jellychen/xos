@@ -49,8 +49,10 @@ void ExpectPixel(
  * @brief Author MSAA geometry over an opaque background and keep the HUD in a separate View.
  * @param options Device configuration provided by the host.
  * @param skia Request a manual GPU Skia layer instead of the Canvas2D fixture.
+ * @param surface Optional native window supplied at device creation.
  */
-SurfaceSmoke::SurfaceSmoke(const IsolatedOptions& options, bool skia) : renderer_(options) {
+SurfaceSmoke::SurfaceSmoke(const IsolatedOptions& options, bool skia, std::optional<Surface> surface)
+    : renderer_(surface ? Isolated(std::move(*surface), options) : Isolated(options)) {
     scene_.background_ = Color{0.125f, 0.1875f, 0.25f, 1};
     scene_.SetMsaaSamples(4);
     mesh_ = std::make_shared<Mesh>(
@@ -178,6 +180,7 @@ void SurfaceSmoke::VerifyRetained(bool updated) {
  * @brief Release the current drawable while keeping the compositor usable offscreen.
  */
 void SurfaceSmoke::Detach() {
+    renderer_.DetachSurface();
     renderer_.DetachSurface();
     if (Present(false)) {
         throw std::runtime_error("Detached surface still accepted a present");

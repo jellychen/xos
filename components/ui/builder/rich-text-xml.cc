@@ -4,11 +4,11 @@
  */
 
 #include "rich-text-xml.h"
-#include "view/controller/advanced/rich-strings.h"
+#include "view/controller/ext/rich-strings.h"
 
 #include "attr/attributes.h"
 #include "renderer/image-asset.h"
-#include "view/controller/advanced/rich-text.h"
+#include "view/controller/ext/rich-text.h"
 #include "xml/xml-element.h"
 
 #include <utility>

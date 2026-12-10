@@ -130,8 +130,6 @@ protected:
      */
     void DrawText(SkCanvas& canvas, const SkRect& bounds, bool centerHorizontally) const;
 
-private:
-
     /**
      * @brief Horizontal alignment override for the shaped line.
      */
@@ -156,6 +154,13 @@ private:
          */
         RIGHT,
     };
+
+    /** @brief Return the authored horizontal alignment for derived controls. */
+    [[nodiscard]] Alignment GetHorizontalAlignment() const noexcept {
+        return alignment_;
+    }
+
+private:
 
     /**
      * @brief Shape the current text and lay it out only when its width changes.

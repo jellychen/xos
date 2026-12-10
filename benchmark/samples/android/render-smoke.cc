@@ -3,8 +3,11 @@
  * @brief Exercise retained NXR Views, readback and ANativeWindow presentation from NativeActivity.
  */
 
+#include "../samba/playback.h"
+
 #include "../../../components/nerion/asset/fbx/fbx-loader.h"
 #include "../../../components/nerion/isolated.h"
+#include "../../../components/nerion/platform/android/surface.h"
 #include "../../../components/nerion/scene/camera/perspective.h"
 #include "../../../components/nerion/scene/mesh.h"
 #include "../../../components/nerion/scene/scene-bounds.h"
@@ -209,7 +212,7 @@ struct SmokeHost {
      */
     void Attach(ANativeWindow* window, const ANativeActivity& activity) {
         using namespace XOS::Nerion;
-        const auto surface = Surface::Borrow(SurfaceKind::ANDROID_WINDOW, window);
+        const auto surface = AndroidWindowSurface(window);
         if (!renderer_) {
             renderer_ = std::make_unique<Isolated>(surface, IsolatedOptions{.backend_ = backend_});
             CheckAnimatedAsset(activity, *renderer_);
@@ -229,6 +232,17 @@ struct SmokeHost {
         ++attachment_;
         first_present_ = true;
         Draw(window);
+        if (ReadIntentFlag(activity, "samba")) {
+            /*
+             * Recreate the asset for each window generation. Sample the same skeletal poses
+             * through the selected mobile device after a real ANativeWindow submission.
+             */
+            Benchmark::SambaPlayback samba(StageAsset(activity, "Michelle.glb"));
+            samba.VerifyPoses(*renderer_);
+            const auto status = samba.Present(*renderer_, 45);
+            __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                "NXR_SAMBA_POSES_PASSED generation=%u presented=%d", attachment_, int(status));
+        }
     }
 
     /**

@@ -69,6 +69,25 @@ option("vulkan_headers")
     set_description("Vulkan SDK include directory, when not supplied by the platform")
 option_end()
 
+-- Target declarations cannot read files. Probe native system headers in the option check hook.
+option("nerion_system_vulkan_headers")
+    set_showmenu(false)
+    on_check(function (option)
+        import("core.project.config")
+        if config.plat() ~= os.host() or config.plat() == "windows" then
+            return
+        end
+        for _, directory in ipairs({"/usr/include", "/usr/local/include", "/opt/homebrew/include",
+            "/usr/pkg/include"}) do
+            local header = path.join(directory, "vulkan", "vulkan_core.h")
+            if os.isfile(header) and io.readfile(header):find("VK_KHR_ray_query", 1, true) then
+                option:set_value(directory)
+                return
+            end
+        end
+    end)
+option_end()
+
 option("vulkan_libdir")
     set_default("")
     set_showmenu(true)

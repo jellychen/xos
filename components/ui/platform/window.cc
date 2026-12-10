@@ -686,7 +686,14 @@ bool Window::RequestNativeClipboardText(ClipboardTextCallback callback) {
 void Window::RequestFrame() noexcept {
     dirty_             = true;
     vsync_unavailable_ = false;
-    ScheduleWork();
+
+    /*
+     * FinishRendering checks pending damage after callbacks, including nested event pumps.
+     * A renderer-owned window already waiting for its output clock is woken by SignalVSync.
+     */
+    if (!rendering_ && !(waiting_for_vsync_ && render_mode_ == RenderMode::EXTERNAL)) {
+        ScheduleWork();
+    }
 }
 
 /**
@@ -717,6 +724,7 @@ void Window::PromoteFrameDeadline(Clock::time_point now) noexcept {
  * @brief Make changed drawable geometry eligible without waiting for the next display tick.
  */
 void Window::RequestGeometryFrame() noexcept {
+    ++placement_revision_;
     geometry_changed_at_ = frame_submission_callback_ ? std::optional(Clock::now()) : std::nullopt;
     RetryGeometryFrame();
 }
@@ -742,6 +750,15 @@ void Window::ScheduleNativePaint() {
  * @param exposed True when the platform needs pixels for an exposure.
  */
 void Window::PaintNativeFrame(bool exposed) {
+    if (render_mode_ == RenderMode::EXTERNAL) {
+        /*
+         * A native expose may request pixels; only the display clock grants submission.
+         */
+        if (exposed && !IsClosed()) {
+            RequestFrame();
+        }
+        return;
+    }
     if (rendering_ || render_error_ || IsClosed() ||
         (!native_paint_pending_ && !geometry_dirty_ && !vsync_ready_ && !exposed)) {
         return;
@@ -785,6 +802,7 @@ void Window::SetNativeKeyboardFocus(bool focused) noexcept {
  * @param appearance System preferences resolved for this window.
  */
 void Window::SetNativeAppearance(WindowAppearance appearance) noexcept {
+    appearance.client_title_bar_required_ = client_title_bar_required_;
     if (IsClosed() || appearance_ == appearance) {
         return;
     }
@@ -798,6 +816,15 @@ void Window::SetNativeAppearance(WindowAppearance appearance) noexcept {
             ScheduleWork();
         }
     }
+}
+
+/**
+ * @brief Republish the cached appearance with the negotiated decoration state.
+ * @param required True when the client must provide the title bar.
+ */
+void Window::SetClientTitleBarRequired(bool required) noexcept {
+    client_title_bar_required_ = required;
+    SetNativeAppearance(appearance_);
 }
 
 /**
@@ -923,6 +950,49 @@ bool Window::RequestVSync(VSyncCallback callback) {
 }
 
 /**
+ * @brief Wake only exclusive windows when a native desktop layout notification arrives.
+ */
+void Window::NotifyDesktopPlacementChanged() noexcept {
+    if (render_mode_ == RenderMode::EXTERNAL) {
+        ++placement_revision_;
+        RequestFrame();
+    }
+}
+
+/**
+ * @brief Keep ordinary UI painting and exclusive presentation on disjoint submission paths.
+ */
+void Window::SetExternalFrameHandler(VSyncCallback callback) {
+    if (render_mode_ != RenderMode::EXTERNAL) {
+        throw std::logic_error("An external producer requires an external window");
+    }
+    external_frame_ = callback ? std::make_shared<VSyncCallback>(std::move(callback)) : nullptr;
+    ResetVSync();
+    if (external_frame_) {
+        RequestFrame();
+    }
+}
+
+/**
+ * @brief Several animated elements or intervening exposures need only one pending paint.
+ */
+bool Window::RequestAnimationFrame() {
+    if (!HasVSync()) {
+        return false;
+    }
+    if (!vsync_paint_requested_ || vsync_unavailable_) {
+        /*
+         * All animated elements share one armed tick. A frame-only request needs no callback
+         * allocation.
+         */
+        vsync_paint_requested_ = true;
+        vsync_unavailable_     = false;
+        ScheduleWork();
+    }
+    return true;
+}
+
+/**
  * @brief Deliver a display tick without imposing new damage on the window.
  * @param callback Receiver called before any eligible drawing on the tick.
  * @return True when the native display clock can deliver the callback.
@@ -954,7 +1024,7 @@ bool Window::QueueDisplayTick(VSyncCallback callback, bool repaint) {
  */
 void Window::SetVSyncEnabled(bool enabled) noexcept {
     vsync_ = enabled;
-    if (!vsync_ && vsync_callbacks_.empty()) {
+    if (!vsync_ && !HasPendingDisplayCallbacks()) {
         ResetVSync();
     }
     ScheduleWork();
@@ -1003,6 +1073,9 @@ bool Window::RequestClose() {
 void Window::Close() noexcept {
     if (!closed_) {
         closed_ = true;
+        if (application_) {
+            application_->retirement_pending_ = true;
+        }
         DismissNativeToolPopup();
         ScheduleWork();
     }
@@ -1047,6 +1120,7 @@ void Window::SignalVSync(
     if (waiting_for_vsync_) {
         waiting_for_vsync_ = false;
         vsync_ready_       = true;
+        tick_time_         = display_clock_.Sample(nativeTimeUs, posted ? *posted : Clock::now());
         if (observed_tick_) {
             observed_tick_->received_       = Clock::now();
             observed_tick_->sequence_       = sequence;
@@ -1085,17 +1159,20 @@ bool Window::HasNativeVSync() const noexcept {
 }
 
 /**
- * @brief Distinguish explicit callbacks from ordinary paced redrawing.
- * @return True when at least one callback is waiting for a display tick.
+ * @brief Check for explicit display work, including a frame requested without a callback.
+ * @return True when the next tick has a waiting client or an animation paint.
  */
 bool Window::HasPendingDisplayCallbacks() const noexcept {
-    return !vsync_callbacks_.empty();
+    return vsync_paint_requested_ || !vsync_callbacks_.empty();
 }
 
 /**
  * @brief Clear the state of a tick armed for an obsolete native drawable.
  */
-void Window::ResetVSync() noexcept {
+void Window::ResetVSync(bool sourceChanged) noexcept {
+    if (sourceChanged) {
+        display_clock_.ResetSource();
+    }
     waiting_for_vsync_         = false;
     vsync_unavailable_         = false;
     vsync_ready_               = false;
@@ -1108,6 +1185,10 @@ void Window::ResetVSync() noexcept {
  * @return Earliest drawable or scheduled view work, or no value while idle.
  */
 std::optional<Window::Clock::time_point> Window::GetFrameDeadline() const noexcept {
+    if (render_mode_ == RenderMode::EXTERNAL && !render_error_ &&
+        (!external_frame_ || waiting_for_vsync_ || vsync_unavailable_)) {
+        return {};
+    }
     if (render_error_) {
         return Clock::time_point{};
     }
@@ -1117,7 +1198,7 @@ std::optional<Window::Clock::time_point> Window::GetFrameDeadline() const noexce
     }
 
     const bool tickPending =
-        !vsync_callbacks_.empty() && (vsync_ready_ || (!vsync_unavailable_ && HasNativeVSync()));
+        HasPendingDisplayCallbacks() && (vsync_ready_ || (!vsync_unavailable_ && HasNativeVSync()));
     if (!dirty_ && !geometry_dirty_ && !tickPending && !scheduled_frame_) {
         return {};
     }
@@ -1132,9 +1213,8 @@ std::optional<Window::Clock::time_point> Window::GetFrameDeadline() const noexce
 
 /**
  * @brief Prepare a frame and ask the platform to invoke painting.
- * @param now Frame scheduling time on the UI thread.
  */
-void Window::RenderPending(Clock::time_point now) {
+void Window::RenderPending() {
     if (auto error = std::exchange(render_error_, {})) {
         std::rethrow_exception(std::move(error));
     }
@@ -1142,13 +1222,41 @@ void Window::RenderPending(Clock::time_point now) {
         return;
     }
     const auto due = GetFrameDeadline();
-    if (!due || now < *due) {
+    if (!due) {
+        return;
+    }
+    const auto now = Clock::now();
+    if (now < *due) {
         return;
     }
     PromoteFrameDeadline(now);
 
+    if (render_mode_ == RenderMode::EXTERNAL) {
+        if (!vsync_ready_) {
+            waiting_for_vsync_ = true;
+            if (!HasNativeVSync() || !ArmVSync()) {
+                waiting_for_vsync_ = false;
+                vsync_unavailable_ = true;
+            }
+            return;
+        }
+
+        /*
+         * Consume the request before calling out; a request inside the handler is for the next
+         * tick.
+         */
+        vsync_ready_    = false;
+        dirty_          = false;
+        geometry_dirty_ = false;
+        rendering_      = true;
+        const XOS::Common::ScopeExit finish([this]() noexcept { FinishRendering(); });
+        const auto                   handler = external_frame_;
+        (*handler)(tick_time_);
+        return;
+    }
+
     if (!geometry_dirty_ && !vsync_ready_ && HasNativeVSync() &&
-        (vsync_ || !vsync_callbacks_.empty())) {
+        (vsync_ || HasPendingDisplayCallbacks())) {
         waiting_for_vsync_ = true;
         if (frame_submission_callback_) {
             observed_tick_.emplace().requested_ = Clock::now();
@@ -1175,7 +1283,7 @@ void Window::RenderPending(Clock::time_point now) {
             PromoteFrameDeadline(Clock::now());
         }
         if (!dirty_ && !geometry_dirty_) {
-            ResetVSync();
+            ResetVSync(false);
             return;
         }
         if (IsClosed()) {
@@ -1191,7 +1299,7 @@ void Window::RenderPending(Clock::time_point now) {
  */
 void Window::DispatchVSyncCallbacks() {
     auto       callbacks = std::exchange(vsync_callbacks_, {});
-    const auto frameTime = Clock::now();
+    const auto frameTime = tick_time_;
     for (const auto& callback : callbacks) {
         if (IsClosed()) {
             return;
@@ -1208,6 +1316,7 @@ void Window::PaintFrame(bool exposed) {
     rendering_ = true;
     bool publishAccessibility = false;
     const XOS::Common::ScopeExit finishRendering([this, &publishAccessibility]() noexcept {
+        frame_display_time_.reset();
         FinishRendering();
         if (publishAccessibility && !IsClosed()) {
             OnAccessibilityTreeChanged();
@@ -1215,6 +1324,9 @@ void Window::PaintFrame(bool exposed) {
     });
     // Clear consumed state before dispatch so receivers can schedule the next frame.
     const bool displayPaced = std::exchange(vsync_ready_, false);
+    if (displayPaced) {
+        frame_display_time_ = tick_time_;
+    }
     const bool callbacksDelivered =
         displayPaced && std::exchange(vsync_callbacks_delivered_, false);
     const bool tickPaint =

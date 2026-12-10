@@ -52,6 +52,9 @@ public:
      */
     void SetIcon(sk_sp<SkImage> icon);
 
+    /** @brief Paint a detached icon element inside the button without giving it input focus. */
+    void SetIconView(std::unique_ptr<Element> icon);
+
     /**
      * @brief Parse and install an SVG icon.
      * @param source Complete SVG source text.
@@ -160,12 +163,6 @@ protected:
     [[nodiscard]] bool IsArmed() const noexcept;
 
 private:
-
-    /**
-     * @brief Install a Skia asset view to paint inside this button.
-     * @param icon Owned detached icon, or empty.
-     */
-    void SetIconView(std::unique_ptr<Element> icon);
 
     /**
      * @brief Owned Skia icon view hosted in the button's content rectangle.

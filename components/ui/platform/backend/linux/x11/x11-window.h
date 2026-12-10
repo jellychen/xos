@@ -111,6 +111,21 @@ public:
      */
     xcb_window_t xid_ = XCB_WINDOW_NONE;
 
+    /**
+     * @brief Return the exclusive drawable and the window's present display assignment.
+     */
+    NativeDrawable GetExternalDrawable() const noexcept override;
+
+    /**
+     * @brief Set the logical size of a renderer-owned window.
+     */
+    bool SetClientSize(int width, int height) override;
+
+    /**
+     * @brief Move the window in the desktop coordinates exposed by GetScreens().
+     */
+    bool SetDesktopPosition(int x, int y) override;
+
 private:
 
     friend class X11PointerInput;

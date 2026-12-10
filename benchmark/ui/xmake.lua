@@ -9,7 +9,7 @@ end
 
 local all_views = true
 for name, enabled in pairs(XOS_UI_ENABLED_VIEWS) do
-    all_views = all_views and (name == "video_view" or enabled)
+    all_views = all_views and (name == "video_view" or name == "nerion_view" or enabled)
 end
 
 if has_views("activity_indicator", "button", "check_box", "divider", "label",
@@ -91,6 +91,9 @@ if all_views then
     target("ui_gallery")
         set_kind("binary")
         set_default(false)
+        if is_plat("windows") then
+            add_cxxflags("/utf-8", {tools = {"cl", "clang_cl"}})
+        end
         add_deps("ui")
         add_files("samples/gallery/*.cc", "samples/design/png-proof.cc")
         add_defines('NXR_UI_GALLERY_DIRECTORY="' ..
@@ -100,7 +103,9 @@ if all_views then
         add_installfiles("samples/gallery/(markdown-theme-pack/*.xml)",
             {prefixdir = "share/nxr-ui/gallery"})
         add_installfiles("samples/assets/(mark.svg)", "samples/assets/(pulse.json)",
+            "samples/assets/(gif-demo.gif)",
             {prefixdir = "share/nxr-ui/assets"})
+        add_installfiles("samples/chat/assets/(coast.jpg)", {prefixdir = "share/nxr-ui/chat/assets"})
         add_tests("gallery", {runargs = {"--check"}})
     target_end()
 end
@@ -150,9 +155,13 @@ if all_views then
     target("ui_tests")
         set_kind("binary")
         set_default(false)
+        if is_plat("windows") then
+            add_cxxflags("/utf-8", {tools = {"cl", "clang_cl"}})
+        end
         add_deps("ui")
         add_files("tests/ui-tests.cc", "tests/dense-paint-benchmark.cc", "tests/list-height-benchmark.cc",
-            "tests/large-editor-native.cc", "tests/native-web-view.cc")
+            "tests/large-editor-native.cc", "tests/native-web-view.cc", "tests/gif-view-tests.cc",
+            "tests/tree-view-tests.cc", "tests/charts-tests.cc")
         add_defines('NXR_UI_MARKDOWN_SAMPLE_DIRECTORY="' ..
             path.join(os.scriptdir(), "samples", "gallery"):gsub("\\", "/") .. '"')
         add_defines('NXR_UI_SUBLIME_THEME_PACKAGE="' ..
@@ -188,6 +197,44 @@ if is_plat("linux") and has_views("web_view") then
     target_end()
 end
 
+if has_views("nerion_view", "button", "slider", "label") then
+    target("ui_samba_demo")
+        set_kind("binary")
+        set_default(false)
+        add_deps("ui")
+        add_files("samples/samba/main.cc")
+        if is_plat("windows") then
+            add_cxxflags("/utf-8", {tools = {"cl", "clang_cl"}})
+        end
+    target_end()
+end
+
+if has_views("nerion_view") then
+    target("ui_nerion_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("ui")
+        add_files("tests/nerion/*.cc")
+        add_tests("window-clock", {runargs = {"window"}})
+        add_tests("layered-clock", {runargs = {"layered"}})
+        local angle = get_config("angle_headers") or ""
+        if angle ~= "" then
+            add_sysincludedirs(angle)
+        end
+        local vk = get_config("vulkan_headers") or ""
+        add_sysincludedirs(vk ~= "" and vk or path.join(get_config("skia_root"), "include/third_party/vulkan"))
+        if is_plat("macosx") and has_config("ui_macos_metal") then
+            add_files("tests/nerion/metal.mm")
+            add_defines("NERION_TEST_APPKIT_METAL")
+            add_mxflags("-fobjc-arc", {force = true})
+            add_tests("metal", {runargs = {"metal"}})
+        end
+        if get_config("vulkan") == true or get_config("vulkan") == "y" then
+            add_tests("vulkan", {runargs = {"vulkan"}})
+        end
+    target_end()
+end
+
 if has_views("video_view") then
     target("ui_video_tests")
         set_kind("binary")
@@ -219,5 +266,15 @@ if has_views("video_view", "button", "label", "slider") then
         set_default(false)
         add_deps("ui")
         add_files("samples/video.cc", "samples/design/png-proof.cc")
+    target_end()
+end
+
+if XOS_BUILD_UI_NERION and is_plat("macosx", "windows", "mingw", "linux") then
+    target("nerion_desktop_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion_desktop")
+        add_files("tests/desktop-window/*.cc")
+        add_tests("exclusive-window")
     target_end()
 end

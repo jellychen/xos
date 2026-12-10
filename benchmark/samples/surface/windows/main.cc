@@ -125,7 +125,7 @@ public:
      * @return Platform Surface referring to this window.
      */
     [[nodiscard]] XOS::Nerion::Surface PresentationSurface() const {
-        return XOS::Nerion::Surface::Borrow(XOS::Nerion::SurfaceKind::WIN32_WINDOW, handle_);
+        return XOS::Nerion::Surface::BorrowWin32(handle_);
     }
 
     /**

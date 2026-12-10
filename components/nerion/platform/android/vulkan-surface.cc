@@ -14,8 +14,12 @@ namespace XOS::Nerion::Detail {
  * @brief Return the Android Vulkan surface extension.
  * @return Name used when creating the Vulkan instance.
  */
-const char* VulkanSurfaceExtension() noexcept {
-    return VK_KHR_ANDROID_SURFACE_EXTENSION_NAME;
+std::span<const char* const> VulkanSurfaceExtensions() noexcept {
+    /*
+     * The static array keeps the returned span valid for the lifetime of the process.
+     */
+    static constexpr const char* extensions[]{VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+    return extensions;
 }
 
 /**

@@ -89,7 +89,7 @@ void Element::InvalidateCompositeOpacity() noexcept {
     if (parent_) {
         const auto damage = GetTransformedBounds(parent_->GetChildOffset(*this));
         if (decoration_ || !damage.isFinite()) {
-            parent_->Invalidate();
+            parent_->InvalidateAppearance();
         } else {
             parent_->InvalidatePaint(damage);
         }
@@ -177,7 +177,7 @@ void Element::ScheduleAnimation(const Detail::AnimationTrack& track) noexcept {
     if (start > Window::Clock::now() && HasDisplayClock()) {
         InvalidateAt(start);
     } else {
-        Invalidate();
+        InvalidateAppearance();
     }
 }
 

@@ -9,6 +9,15 @@
 #include "animation/animate.h"
 #include "animation/timeline.h"
 #include "system-support.h"
+#if !defined(XOS_UI_DISABLE_VIEW_CAROUSEL)
+#include "container/carousel.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_CHARTS)
+#include "controller/ext/charts/charts.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_FILE_PICKER)
+#include "controller/ext/file-picker-window.h"
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_DIALOG)
 #include "container/dialog.h"
 #endif
@@ -39,11 +48,17 @@
 #if !defined(XOS_UI_DISABLE_VIEW_LIST_VIEW)
 #include "container/list-view.h"
 #endif
+#if !defined(XOS_UI_DISABLE_VIEW_TREE_VIEW)
+#include "container/tree-view.h"
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_ACTIVITY_INDICATOR)
 #include "controller/basic/activity-indicator.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_BUTTON)
 #include "controller/basic/button.h"
+#endif
+#if defined(XOS_UI_HAS_NERION)
+#include "controller/ext/nerion-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_CANVAS)
 #include "controller/basic/canvas.h"
@@ -62,6 +77,9 @@
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_DOUBLE_SPIN_BOX)
 #include "controller/basic/double-spin-box.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_GIF)
+#include "controller/basic/gif.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_IMAGE)
 #include "controller/basic/image.h"
@@ -94,43 +112,43 @@
 #include "controller/basic/text-field.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_CALENDAR)
-#include "controller/advanced/calendar.h"
+#include "controller/ext/calendar.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_CONSOLE)
-#include "controller/advanced/console.h"
+#include "controller/ext/console.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_DATE_PICKER)
-#include "controller/advanced/date-picker.h"
+#include "controller/ext/date-picker.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_LOTTIE)
-#include "controller/advanced/lottie.h"
+#include "controller/ext/lottie.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_EDITOR)
-#include "controller/advanced/markdown-editor.h"
+#include "controller/ext/markdown-editor.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_VIEW)
-#include "controller/advanced/markdown-view.h"
+#include "controller/ext/markdown-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_MESSAGE_BOX)
-#include "controller/advanced/message-box.h"
+#include "controller/ext/message-box.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_COLOR_PICKER)
-#include "controller/advanced/color-picker-window.h"
+#include "controller/ext/color-picker-window.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_RICH_EDITOR)
-#include "controller/advanced/rich-editor.h"
+#include "controller/ext/rich-editor.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_RICH_TEXT)
-#include "controller/advanced/rich-text.h"
+#include "controller/ext/rich-text.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_SUBLIME_EDITOR)
-#include "controller/advanced/sublime-editor.h"
+#include "controller/ext/sublime-editor.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_VIDEO_VIEW)
 #include "view/controller/basic/video-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
-#include "controller/advanced/web.h"
+#include "controller/ext/web.h"
 #endif
 #include "attr/theme.h"
 #include "attr/theme-package.h"

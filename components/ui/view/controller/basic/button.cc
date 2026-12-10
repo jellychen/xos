@@ -20,6 +20,7 @@
 #include "include/core/SkRRect.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace XOS::UI {
@@ -242,7 +243,8 @@ SkSize Button::MeasureContent() const {
         return label;
     }
     const float gap = GetText().empty() ? 0 : icon_gap_;
-    return SkSize::Make(label.width() + gap + icon_size_, std::max(label.height(), icon_size_));
+    return SkSize::Make(
+        std::ceil(label.width()) + gap + icon_size_, std::max(label.height(), icon_size_));
 }
 
 /**
@@ -300,11 +302,20 @@ void Button::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         }
     } else {
         const auto textWidth = Label::MeasureContent().width();
-        const auto total     = std::min(content.width(), textWidth + gap + iconSize);
-        const auto start     = content.centerX() - total / 2;
+        // SkParagraph lays out ellipsized text in whole logical pixels.
+        const auto total     = std::min(content.width(), std::ceil(textWidth) + gap + iconSize);
+        const auto alignment = GetHorizontalAlignment();
+        const auto start     = alignment == Alignment::LEFT    ? content.left()
+                               : alignment == Alignment::RIGHT ? content.right() - total
+                                                               : content.centerX() - total / 2;
         iconX                = rtl ? start + total - iconSize : start;
         textBounds.fLeft     = rtl ? start : iconX + iconSize + gap;
         textBounds.fRight    = rtl ? iconX - gap : start + total;
+        if (alignment == Alignment::LEFT && !rtl) {
+            textBounds.fRight = content.right();
+        } else if (alignment == Alignment::RIGHT && rtl) {
+            textBounds.fLeft = content.left();
+        }
     }
     icon_->Layout(SkSize::Make(iconSize, iconSize));
     {

@@ -435,7 +435,7 @@ target("my_app")
 target_end()
 ```
 
-`Isolated` 是应用入口。直接创建 `Isolated renderer;` 可离屏渲染。窗口版由宿主提供 `Surface`、物理像素尺寸与缩放比例。macOS 和 iOS 用 `AppleLayerSurface()` 包装 `CAMetalLayer`，Windows 用 `Surface::Borrow(SurfaceKind::WIN32_WINDOW, hwnd)`，Android 用 `Surface::Borrow(SurfaceKind::ANDROID_WINDOW, nativeWindow)`。借用的句柄应保持有效，直到调用 `DetachSurface()`。 [接入宿主](#接入宿主) · [各平台的原生窗口样例](benchmark/samples/surface/README.md)
+`Isolated` 是应用入口。直接创建 `Isolated renderer;` 可离屏渲染。窗口版由宿主提供 `Surface`、物理像素尺寸与缩放比例。macOS 和 iOS 用 `AppleLayerSurface()` 包装 `CAMetalLayer`，Windows 用 `Surface::Borrow(SurfaceKind::WIN32_WINDOW, hwnd)`，Android 用 `Surface::Borrow(SurfaceKind::ANDROID_WINDOW, nativeWindow)`。Linux 用 `Surface::BorrowX11(display, window)` 或 `Surface::BorrowWayland(display, wlSurface)`。借用的句柄应保持有效，直到调用 `DetachSurface()`。 [接入宿主](#接入宿主) · [各平台的原生窗口样例](benchmark/samples/surface/README.md)
 
 默认启用后端自动选择。需要指定后端时设置 `IsolatedOptions::backend_` 为 `Backend::METAL`、`Backend::GLES` 或 `Backend::VULKAN`，再把选项传给构造函数。桌面 ANGLE 可指定 `angle_library_directory_`，Android 的 GLES 默认使用系统 EGL/GLES。Vulkan 用 `--vulkan=y` 启用。 [EGL / GLES 驱动绑定](#egl--gles-驱动绑定) · [Vulkan 图形路径](#vulkan-图形路径)
 
@@ -830,9 +830,9 @@ renderer.SavePng(scene, camera, "frame.png");
 
 在 `components/nerion/xmake.config.lua` 中将对应字段设为 `false` 并重新配置 xmake。开关默认开启，可单独裁剪模型加载器、压缩几何与纹理解码器、图形后端、物理、Skia、oneTBB 和离线路径追踪。关闭模型格式后，加载器会报告构建配置错误。外部 SDK 仍通过对应的 xmake 参数提供，例如 Skia 使用 `--skia_root=...`，Bullet 使用 `--bullet=y` 或 `--bullet_root=...`，OIDN 使用 `--oidn_root=...`。
 
-### 原生窗口
+### 整窗直出
 
-宿主的 xmake 目标通过 `add_deps("nerion")` 链接渲染模块。创建 `Isolated` 时传入宿主的 `Surface`、物理像素尺寸和缩放比例。单场景直接在宿主帧回调里调用 `Render(scene, camera)`。
+宿主的 xmake 目标通过 `add_deps("nerion")` 链接渲染模块。创建 `Isolated` 时传入宿主的 `Surface` 和物理像素尺寸。缩放比例默认为 1，HiDPI 窗口传入实际比例。单场景直接在宿主帧回调里调用 `Render(scene, camera)`。
 
 ```cpp
 #include <nerion/isolated.h>
@@ -852,6 +852,13 @@ const auto status = renderer.Render(scene, camera);
 ```
 
 宿主收到尺寸或缩放变化时调用 `renderer.Resize(framebufferSize, pixelRatio)`，透视相机自动适配画面宽高比。窗口分离时调用 `DetachSurface()`，新窗口使用 `AttachSurface(surface, framebufferSize, pixelRatio)`。没有可用画布时，`Render` 返回 `FrameStatus::SKIPPED`。在 Apple 平台，包含 `<nerion/platform/apple/surface.h>` 后可用 `AppleLayerSurface(layerPointer)` 创建持有 `CAMetalLayer` 的 Surface。渲染器的创建、调用及销毁在同一提交线程进行。
+
+这个模式由 Nerion 管理整窗的 GPU 设备、交换链和呈现。窗口与事件循环仍由宿主拥有。重复挂接同一个窗口并传入相同尺寸和比例时，会复用当前呈现资源。驱动报告窗口已经失效时，`Render()` 或 `Compose()` 返回一次 `FrameStatus::SURFACE_LOST` 并解除挂接。宿主在下一次窗口可用回调里调用 `AttachSurface(surface, framebufferSize, pixelRatio)` 即可继续使用原有的场景与 View。
+
+- Windows 传入 `Surface::BorrowWin32(hwnd)`。默认依次尝试编入的 ANGLE 和 Vulkan，直到成功挂接。显式选择可使用 `Isolated renderer{Surface::BorrowWin32(hwnd), size, scale, {.backend_ = Backend::VULKAN}}`，选择 ANGLE 时使用 `Backend::GLES`。ANGLE 的 `libEGL.dll` 与 `libGLESv2.dll` 使用同一发行版本，可放在应用旁边或通过 `angle_library_directory_` 指定目录。动态绑定构建只在选择对应后端时加载其图形运行库。[Windows 双后端验收](benchmark/samples/surface/README.md#windows)
+- macOS、iOS、iPadOS、tvOS 和 visionOS 的二维应用窗口使用 `AppleLayerSurface(layerPointer)`，默认选择 Metal。
+- Android 在窗口创建回调里调用 `AndroidWindowSurface(window)`，由适配层持有一个 `ANativeWindow` 引用。系统窗口销毁时在同一提交线程调用 `DetachSurface()`。Android 可使用系统 EGL/GLES 或 Vulkan。
+- Linux 与 BSD 桌面使用 `Surface::BorrowX11(display, window)` 或 `Surface::BorrowWayland(display, surface)`。以窗口构造时选择 Vulkan，先创建离屏设备再挂接时可显式指定 `Backend::VULKAN`。
 
 HUD、分屏和分组滤镜都通过 View Tree 组织。用 `CreateSceneView(scene, camera)` 添加 3D 层，再用无参数的 `Render()` 绘制并合成整棵树。3D 层持有传入的场景和相机，即使初始化函数已经返回。子视图按添加顺序合成，后添加的图层位于上方。示例中的 `hud` 由宿主持有，须在 `overlay` 存在期间保持有效。
 
@@ -878,6 +885,66 @@ const auto status = renderer.Render();
 在 View 完成首次绘制后，用 `renderer.SavePng(view, "layer.png")` 导出独立图层，或用 `renderer.SavePng("frame.png")` 导出整棵树。独立导出使用 View 的本地尺寸、滤镜和透明度。PNG 保存直通 Alpha，可用普通图像软件继续合成。
 
 用 `IsolatedOptions::transparent_background_` 或 `renderer.SetTransparentBackground(true)` 开启透明背景。关闭后恢复设定的清屏颜色。离屏输出保留预乘 Alpha，窗口呈现需要宿主提供启用 Alpha 合成的 Surface。
+
+### 自有透明窗口
+
+桌面应用链接 xmake 目标 `nerion_desktop`，在事件线程上构造 `DesktopWindow`。窗口持有一个 Nerion 渲染器；透明区域由系统桌面合成器显示。首次显示会请求一帧，此后修改场景时调用 `RequestRenderNextFrame()`，同一帧的多次请求会合并。[窗口接口](components/nerion/platform/shell/window.h)
+
+```cpp
+#include "components/nerion/platform/shell/window.h"
+
+using namespace XOS::Nerion;
+
+DesktopWindow window({.width_ = 640, .height_ = 480, .anchor_ = WindowAnchor::BOTTOM_RIGHT});
+window.Renderer().CreateSceneView(scene, camera);
+window.RequestRenderNextFrame();
+window.Run();
+```
+
+自有窗口默认输出 sRGB，与嵌入 UI 的 `NerionView` 使用相同的显示转换。需要指定色调映射时，调用 `window.Renderer().SetOutputTransform(...)`。
+
+连续动画用 `SetFrameCallback()` 接收当前窗口的显示时间，在回调中修改场景，并在动画继续时请求下一帧。多个窗口可以共享事件循环。尺寸使用逻辑单位，`GetFramebufferSize()` 返回物理像素。`SetAnchor()` 支持九点定位，`SetPosition()` 成功后切回自由定位。
+
+窗口定位与置顶请求返回系统是否接受。Wayland 的图层协议可在分配给窗口的输出内定位，只有 xdg-shell 的桌面由合成器决定顶层窗口的位置。Vulkan 透明呈现需要窗口表面支持相应的 Alpha 模式。
+
+### 宿主 GPU 纹理
+
+在 XOS UI 中嵌入场景可直接创建 `NerionView`。修改场景后调用 `Invalidate()`，连续动画使用所有 UI 元素共用的 `SetAnimationLoop()`。[控件与窗口动画用法](components/ui/README.md#nerionview)
+
+宿主已有渲染器时，使用 `HostGraphics` 把同一条 GPU 命令流提供给 Nerion，调用 `RenderToTexture()` 输出到宿主分配的单采样纹理。宿主提交后续采样命令并负责最终上屏。以下是 Objective-C++ 中的 Metal 调用。
+
+```cpp
+using namespace XOS::Nerion;
+
+Isolated renderer{IsolatedOptions{
+    .transparent_background_ = true,
+    .host_ = HostGraphics::Metal((__bridge void*)commandQueue),
+}};
+const auto output = HostTexture::Metal((__bridge void*)colorTexture, framebufferSize);
+renderer.RenderToTexture(scene, camera, output, pixelRatio);
+```
+
+已经通过 `renderer.Add(...)` 组织好多层内容时，用 `renderer.RenderToTexture(output, pixelRatio)` 输出整棵树。若只输出其中一个 View，调用 `renderer.RenderToTexture(view, output, pixelRatio)`。
+
+- Metal 纹理为 `BGRA8Unorm`，需要渲染与采样用途及受跟踪的 GPU 资源。
+- GLES 使用 `HostGraphics::CurrentGles()` 和当前 EGL 提供者，目标为 `RGBA8`，原点在左下。宿主在交接前提交自己的绘制，恢复绘制时重建自己缓存的 GLES 状态。
+- Vulkan 用 `HostGraphics::Vulkan()` 提供同一逻辑设备和 graphics queue。用 `HostTexture::Vulkan(image, size)` 包装具有 `TRANSFER_DST` 和 `SAMPLED` 用途的 `R8G8B8A8_UNORM` 图像。连续帧复用同一个描述符即可，每帧输出后可在同一队列提交片元采样。
+
+Metal 和 Vulkan 原点在左上。输出使用预乘 Alpha，颜色编码由渲染器的 `OutputTransform` 决定。纹理要保留到 Nerion 写入和宿主采样都完成。 [宿主 GPU 纹理独立样例](benchmark/samples/host-texture/metal.mm)
+
+#### ANGLE 与外部 GL 代码交接
+
+3D、Canvas2D 和内置 SkiaView 共用当前 Nerion 设备的一个物理 EGL context，各层将内容保留在自己的 FBO 中。Nerion 成批绘制 SkiaView，交接时自动让 Ganesh 和 3D 渲染器分别恢复自己的状态。普通 View Tree 直接调用 `Render()` 即可。
+
+当应用自己在同一个 context 上发出 GL 指令时，在外部绘制结束后、下一次调用 Nerion 之前标记状态失效。调用只记录标记，下一次绘制会恢复需要的状态。外部引擎接回控制权时也应刷新自己的 GL 状态缓存，例如 Ganesh 的 `resetContext()`。这项接入使用 ANGLE/GLES 专用头文件。
+
+```cpp
+#include <nerion/adapter/backend/gles/angle-context.h>
+
+// 在提交线程上，外部引擎已经完成本次 GL 命令的录制与提交。
+XOS::Nerion::AngleContext::ResetContext(renderer);
+renderer.Render(scene, camera);
+```
 
 ### 后处理
 

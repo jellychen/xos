@@ -787,6 +787,8 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     if (owner_) {
         const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
         PointerEvent  input{type, static_cast<float>(point.x), static_cast<float>(point.y)};
+        input.extend_selection_ = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+        input.toggle_selection_ = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
         if (type == PointerEvent::Type::SCROLL) {
             using Phase          = PointerEvent::ScrollPhase;
             const auto  momentum = event.momentumPhase;
@@ -914,7 +916,6 @@ CVReturn OnCoreVideoTick(
     CVOptionFlags      flags,
     CVOptionFlags*     outputFlags,
     void*              context) {
-    static_cast<void>(link);
     static_cast<void>(now);
     static_cast<void>(flags);
     static_cast<void>(outputFlags);
@@ -924,10 +925,11 @@ CVReturn OnCoreVideoTick(
                                      ? target->hostTime / CVGetHostClockFrequency()
                                      : 0.0;
         const auto posted      = XOS::UI::Window::Clock::now();
+        const auto display     = CVDisplayLinkGetCurrentCGDisplay(link);
         // Capturing the view keeps the Objective-C object alive through UI-thread delivery.
         dispatch_async(dispatch_get_main_queue(), ^{
           if (view->owner_) {
-              view->owner_->OnDisplayTick(nil, displayTime, posted);
+              view->owner_->OnDisplayTick(nil, displayTime, posted, display);
           }
           view->tick_queued_.store(false);
         });
@@ -978,8 +980,13 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     : Window(options, options.popup_placement_.has_value()) {
     SetNativeKeyboardFocus(false);
     const bool        borderless = options.borderless_ || options.layered_;
+    const bool extendContent =
+        options.extend_content_into_titlebar_ && !borderless && !options.popup_placement_;
     NSWindowStyleMask style =
         borderless ? NSWindowStyleMaskBorderless : NSWindowStyleMaskTitled;
+    if (extendContent) {
+        style |= NSWindowStyleMaskFullSizeContentView;
+    }
     if (options.closable_ && !borderless) {
         style |= NSWindowStyleMaskClosable;
     }
@@ -1009,6 +1016,7 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
                                                          styleMask:style
                                                            backing:NSBackingStoreBuffered
                                                              defer:NO];
+        [(NXRBorderlessWindow*)window_ SetUsesFullDisplayBounds:options.render_mode_ == RenderMode::EXTERNAL];
     } else {
         window_ = [[NSWindow alloc] initWithContentRect:rect
                                               styleMask:style
@@ -1018,8 +1026,12 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     if (!window_) {
         return;
     }
+    if (extendContent) {
+        window_.titlebarAppearsTransparent = YES;
+        window_.titleVisibility = NSWindowTitleHidden;
+    }
     // Keep an ordered drawable for Metal and AppKit without showing an empty backing.
-    window_.alphaValue = 0;
+    window_.alphaValue = options.render_mode_ == RenderMode::EXTERNAL ? 1 : 0;
     if (borderless) {
         // Adding NSWindowStyleMaskResizable can enable AppKit's system outline and shadow.
         window_.hasShadow = options.popup_placement_.has_value() ||
@@ -1053,13 +1065,21 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
             metal_.reset();
         }
     }
-    if (!metal_) {
+    if (!metal_ && options.render_mode_ != RenderMode::EXTERNAL) {
         raster_ = std::make_unique<AppKitRasterRenderer>();
     }
 #else
-    raster_ = std::make_unique<AppKitRasterRenderer>();
+    if (options.render_mode_ != RenderMode::EXTERNAL) {
+        raster_ = std::make_unique<AppKitRasterRenderer>();
+    }
 #endif
     view->owner_                = this;
+    if (options.render_mode_ == RenderMode::EXTERNAL) {
+        CAMetalLayer* layer   = [CAMetalLayer layer];
+        layer.opaque          = NO;
+        layer.backgroundColor = NSColor.clearColor.CGColor;
+        view.layer            = layer;
+    }
     view.wantsLayer             = YES;
     [view registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
     view.layerContentsPlacement = NSViewLayerContentsPlacementScaleAxesIndependently;
@@ -1372,20 +1392,26 @@ void AppKitWindow::OnAppearanceChanged() noexcept {
             .increased_contrast_ = contrast,
             .reduced_motion_ = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion};
         if (@available(macOS 11.0, *)) {
-            __block NSColor* accent = nil;
-            [appearance performAsCurrentDrawingAppearance:^{
-              accent =
-                  [NSColor.controlAccentColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-            }];
-            if (accent) {
+            const auto color = [](NSColor* native) -> std::optional<SkColor> {
+                NSColor* srgb = [native colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+                if (!srgb) {
+                    return std::nullopt;
+                }
                 const auto channel = [](CGFloat value) {
                     return std::lround(std::clamp(value, CGFloat{0}, CGFloat{1}) * 255);
                 };
-                resolved.accent_ = SkColorSetRGB(
-                    channel(accent.redComponent),
-                    channel(accent.greenComponent),
-                    channel(accent.blueComponent));
-            }
+                return SkColorSetRGB(
+                    channel(srgb.redComponent),
+                    channel(srgb.greenComponent),
+                    channel(srgb.blueComponent));
+            };
+            __block WindowAppearance system = resolved;
+            [appearance performAsCurrentDrawingAppearance:^{
+              system.accent_ = color(NSColor.controlAccentColor).value_or(system.accent_);
+              system.window_background_  = color(NSColor.windowBackgroundColor);
+              system.content_background_ = color(NSColor.textBackgroundColor);
+            }];
+            resolved = system;
         }
         SetNativeAppearance(resolved);
     }
@@ -1395,6 +1421,7 @@ void AppKitWindow::OnAppearanceChanged() noexcept {
  * @brief Schedule placement for dropdowns without repainting idle windows during a move.
  */
 void AppKitWindow::OnPositionChanged() noexcept {
+        NotifyDesktopPlacementChanged();
     for (NSWindow* child in window_.childWindows) {
         if (child.styleMask & NSWindowStyleMaskNonactivatingPanel) {
             RequestFrame();
@@ -1493,6 +1520,12 @@ void AppKitWindow::OnScreenChanged() noexcept {
             RequestFrame();
         }
     }
+    if (video_display_link_ && CVDisplayLinkGetCurrentCGDisplay(video_display_link_) !=
+        [window_.screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue]) {
+        CVDisplayLinkStop(video_display_link_);
+        ResetVSync();
+        RequestFrame();
+    }
     OnPositionChanged();
 }
 
@@ -1505,9 +1538,11 @@ void AppKitWindow::OnScreenChanged() noexcept {
 void AppKitWindow::OnDisplayTick(
     CADisplayLink*                   sender,
     double                           nativeTimeSeconds,
-    std::optional<Clock::time_point> posted) noexcept {
+    std::optional<Clock::time_point> posted,
+    CGDirectDisplayID sourceDisplay) noexcept {
     if (!sender) {
-        if (!video_display_link_ || !CVDisplayLinkIsRunning(video_display_link_)) {
+        if (!video_display_link_ || !CVDisplayLinkIsRunning(video_display_link_) ||
+            sourceDisplay != CVDisplayLinkGetCurrentCGDisplay(video_display_link_)) {
             return;
         }
         CVDisplayLinkStop(video_display_link_);
@@ -1535,6 +1570,54 @@ void AppKitWindow::SetNativeTitle(std::string_view title) {
                                              length:title.size()
                                            encoding:NSUTF8StringEncoding]
                         ?: @"";
+}
+
+/**
+ * @brief Borrow the presentation handle and current output from the exclusive window.
+ * @return Native descriptor valid while the window is open, or an empty descriptor.
+ */
+NativeDrawable AppKitWindow::GetExternalDrawable() const noexcept {
+    if (IsClosed() || !window_ || GetRequestedRenderMode() != RenderMode::EXTERNAL) {
+        return {};
+    }
+    const auto frame = window_.frame;
+    return {
+        .kind_      = NativeDrawable::Kind::APPLE_LAYER,
+        .handle_    = (__bridge void*)content_view_.layer,
+        .screen_id_ = [window_.screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue],
+        .position_  = std::pair{
+                                static_cast<int>(std::lround(NSMinX(frame))),
+                                static_cast<int>(
+                std::lround(NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(frame)))}
+    };
+}
+
+/**
+ * @brief Request a borderless client extent in logical units.
+ * @param width Requested width in points.
+ * @param height Requested height in points.
+ * @return True when the native resize request was accepted.
+ */
+bool AppKitWindow::SetClientSize(int width, int height) {
+    if (IsClosed() || width < 1 || height < 1 || width > 16384 || height > 16384) {
+        return false;
+    }
+    [window_ setContentSize:NSMakeSize(width, height)];
+    return true;
+}
+
+/**
+ * @brief Position the top-left corner in this backend's desktop coordinate system.
+ * @param x Left edge in desktop units.
+ * @param y Top edge in desktop units.
+ * @return True when the native shell accepts the requested origin.
+ */
+bool AppKitWindow::SetDesktopPosition(int x, int y) {
+    if (IsClosed() || !window_) {
+        return false;
+    }
+    [window_ setFrameTopLeftPoint:NSMakePoint(x, NSMaxY(NSScreen.screens.firstObject.frame) - y)];
+    return true;
 }
 
 /**
@@ -1586,6 +1669,15 @@ bool AppKitWindow::ArmVSync() {
         if (display_link_) {
             if (video_display_link_ && CVDisplayLinkIsRunning(video_display_link_)) {
                 CVDisplayLinkStop(video_display_link_);
+            }
+
+            /*
+             * Let a high-refresh or variable-refresh display pace this window up to its
+             * current maximum. AppKit may lower the effective rate for power or visibility.
+             */
+            const float maximum = static_cast<float>(screen.maximumFramesPerSecond);
+            if (maximum > 0 && display_link_.preferredFrameRateRange.preferred != maximum) {
+                display_link_.preferredFrameRateRange = CAFrameRateRangeMake(1, maximum, maximum);
             }
             display_link_.paused = NO;
             return true;

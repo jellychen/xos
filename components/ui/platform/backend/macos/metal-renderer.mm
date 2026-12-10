@@ -38,6 +38,10 @@ MetalRenderer::MetalRenderer(bool opaque) {
         return;
     }
 
+#if defined(XOS_UI_HAS_NERION)
+    nerion_ = std::make_unique<NerionHost>(*context_, Nerion::IsolatedOptions{
+        .host_ = Nerion::HostGraphics::Metal((__bridge void*)queue_)});
+#endif
     layer_ = [CAMetalLayer layer];
     layer_.device = device;
     layer_.pixelFormat = MTLPixelFormatBGRA8Unorm;
@@ -56,6 +60,9 @@ MetalRenderer::MetalRenderer(bool opaque) {
  * @brief Let Skia retire its GPU resources even if detached views still retain tile images.
  */
 MetalRenderer::~MetalRenderer() {
+#if defined(XOS_UI_HAS_NERION)
+    nerion_.reset();
+#endif
     [layer_ removeFromSuperlayer];
     if (context_) {
         context_->releaseResourcesAndAbandonContext();

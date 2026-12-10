@@ -5,9 +5,11 @@
 
 #include "element-group.h"
 
+#include "element-children.h"
 #include "element-host.h"
 
 #include <algorithm>
+#include <vector>
 
 namespace XOS::UI {
 
@@ -22,6 +24,46 @@ ElementGroup::ElementGroup() : ElementGroup(false) {
  * @param automaticFrame True to call the component's frame hook.
  */
 ElementGroup::ElementGroup(bool automaticFrame) : Element(false, automaticFrame) {
+}
+
+/**
+ * @brief Initialize a separate layout order before attaching logical children.
+ */
+void ElementGroup::EnableSparseChildLayout() {
+    if (ReadChildren().empty()) {
+        static_cast<void>(EditChildren());
+        children_->layout_order_ = std::make_shared<const Children>();
+    }
+}
+
+/**
+ * @brief Exchange the compact Yoga order and clear geometry only for retiring branches.
+ * @param children Unique direct children in layout order.
+ */
+void ElementGroup::SetLayoutChildren(std::span<const std::shared_ptr<Element>> children) {
+    const auto previous = children_->layout_order_;
+    if (std::ranges::equal(*previous, children)) {
+        return;
+    }
+    auto next = std::make_shared<const Children>(children.begin(), children.end());
+    if (next->empty()) {
+        YGNodeRemoveAllChildren(node_);
+    } else {
+        std::vector<YGNodeRef> nodes;
+        nodes.reserve(next->size());
+        for (const auto& child : *next) {
+            nodes.push_back(child->node_);
+        }
+        YGNodeSetChildren(node_, nodes.data(), nodes.size());
+    }
+    children_->layout_order_ = std::move(next);
+    InvalidateChildStacking();
+    for (const auto& child : *previous) {
+        if (std::ranges::find(children, child) == children.end()) {
+            child->ClearLayoutBounds();
+        }
+    }
+    InvalidateAppearance();
 }
 
 /**
@@ -54,7 +96,9 @@ bool ElementGroup::InsertChild(std::size_t index, std::shared_ptr<Element> child
     auto&      children = EditChildren();
     const auto inserted = children.insert(children.begin() + index, std::move(child));
     auto&      attached = **inserted;
-    YGNodeInsertChild(node_, attached.node_, index);
+    if (!children_->layout_order_) {
+        YGNodeInsertChild(node_, attached.node_, index);
+    }
     attached.parent_ = this;
     if (attached.subtree_has_backdrop_) {
         RefreshBackdropInSubtree();
@@ -86,8 +130,10 @@ bool ElementGroup::MoveChild(std::size_t from, std::size_t to) {
         auto  child    = std::move(children[from]);
         children.erase(children.begin() + from);
         children.insert(children.begin() + to, child);
-        YGNodeRemoveChild(node_, child->node_);
-        YGNodeInsertChild(node_, child->node_, to);
+        if (!children_->layout_order_) {
+            YGNodeRemoveChild(node_, child->node_);
+            YGNodeInsertChild(node_, child->node_, to);
+        }
         child->InvalidateAccessibilityTree();
         Invalidate();
     }
@@ -114,7 +160,9 @@ std::shared_ptr<Element> ElementGroup::RemoveChild(const Element& child) {
     if (detached->z_index_ != 0) {
         --indexed_children_;
     }
-    YGNodeRemoveChild(node_, detached->node_);
+    if (!children_->layout_order_) {
+        YGNodeRemoveChild(node_, detached->node_);
+    }
     ChangeFrameSources(detached->frame_sources_, false);
     detached->InvalidateAccessibilityTree();
     detached->parent_ = nullptr;
@@ -122,6 +170,12 @@ std::shared_ptr<Element> ElementGroup::RemoveChild(const Element& child) {
     detached->available_.reset();
     detached->SetPresented(true);
     children.erase(children.begin() + index);
+    if (const auto& layout = children_->layout_order_;
+        layout && std::ranges::find(*layout, detached) != layout->end()) {
+        auto remaining = *layout;
+        std::erase(remaining, detached);
+        SetLayoutChildren(remaining);
+    }
     if (detached->subtree_has_backdrop_) {
         RefreshBackdropInSubtree();
     }

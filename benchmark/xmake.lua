@@ -28,7 +28,9 @@ if is_plat("android") then
     target_end()
 end
 
-if is_plat("macosx", "iphoneos", "windows") then
+local uikit_surface_hosts = {iphoneos = "ios", appletvos = "tvos", applexros = "visionos"}
+local uikit_surface_host = uikit_surface_hosts[get_config("plat")]
+if uikit_surface_host or is_plat("macosx", "windows", "mingw", "linux", "bsd") then
     target("nxr_surface_smoke")
         set_kind("binary")
         set_default(false)
@@ -38,16 +40,66 @@ if is_plat("macosx", "iphoneos", "windows") then
             add_files("samples/surface/macos/main.mm")
             add_frameworks("AppKit")
             add_mxflags("-fobjc-arc", {force = true})
-        elseif is_plat("iphoneos") then
+        elseif uikit_surface_host then
             add_rules("xcode.application")
             set_values("xcode.bundle_identifier", "org.nxr.surface-smoke")
-            add_files("samples/surface/ios/main.mm", "samples/surface/ios/Info.plist")
+            add_files("samples/surface/ios/main.mm", "samples/surface/" .. uikit_surface_host .. "/Info.plist")
             add_frameworks("UIKit")
             add_mxflags("-fobjc-arc", {force = true})
+        elseif is_plat("linux", "bsd") then
+            add_files("samples/surface/linux/main.cc")
+            if glfw_root and glfw_root ~= "" then
+                add_includedirs(path.join(glfw_root, "include"))
+                add_linkdirs(path.join(glfw_root, "lib"))
+            end
+            add_links("glfw")
         else
             add_files("samples/surface/windows/main.cc")
             add_defines("NOMINMAX", "_WIN32_WINNT=0x0A00")
             add_syslinks("user32")
+        end
+    target_end()
+end
+
+if is_plat("macosx") and (not NXR_FEATURES or NXR_FEATURES.metal) then
+    target("nerion_host_texture_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("samples/host-texture/metal.mm")
+        add_mxflags("-fobjc-arc", {force = true})
+        add_tests("nerion-host-texture")
+    target_end()
+end
+
+if is_plat("macosx", "windows", "mingw") and (not NXR_FEATURES or NXR_FEATURES.gles)
+    and has_config("angle_headers") then
+    target("nerion_host_gles_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("samples/host-texture/gles.cc")
+        add_includedirs(get_config("angle_headers"))
+    target_end()
+end
+
+local raster_vulkan = get_config("vulkan")
+if is_plat("macosx", "windows", "linux") and (not NXR_FEATURES or NXR_FEATURES.vulkan)
+    and (raster_vulkan == true or raster_vulkan == "y") then
+    target("nerion_host_vulkan_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("samples/host-texture/vulkan.cc")
+        if is_plat("windows") then
+            -- The fixture creates its own host instance through the Vulkan SDK import library.
+            add_links("vulkan-1")
+        end
+        local headers = get_config("vulkan_headers")
+        if headers and headers ~= "" then
+            add_sysincludedirs(headers)
+        elseif os.getenv("VULKAN_SDK") then
+            add_sysincludedirs(path.join(os.getenv("VULKAN_SDK"), is_plat("windows") and "Include" or "include"))
         end
     target_end()
 end

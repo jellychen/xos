@@ -4,6 +4,7 @@
  */
 
 #include "wayland-window.h"
+#include "layer-shell.h"
 
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
 #include "platform/backend/linux/wpe-web-view.h"
@@ -62,7 +63,8 @@ WaylandWindow::WaylandWindow(WaylandConnection& backend, const WindowOptions& op
       height_(options.height_),
       normal_width_(options.width_),
       normal_height_(options.height_),
-      resizable_(options.resizable_) {
+      resizable_(options.resizable_),
+      wants_decorations_(!options.borderless_ && !options.layered_) {
     SetNativeKeyboardFocus(false);
     surface_ = wl_compositor_create_surface(backend_.GetCompositor());
     if (!surface_) {
@@ -89,6 +91,37 @@ WaylandWindow::WaylandWindow(WaylandConnection& backend, const WindowOptions& op
                 WaylandScaling::Destroy(std::exchange(viewport_, nullptr));
             }
         }
+    }
+    if (GetRequestedRenderMode() == RenderMode::EXTERNAL && backend_.GetLayerShell()) {
+        overlay_ = LayerShell::Create(backend_.GetLayerShell(), surface_, options.always_on_top_);
+        if (!overlay_) {
+            return;
+        }
+        static void (*listeners[])(void) = {
+            reinterpret_cast<void (*)(void)>(+[](void*         data,
+                                                 wl_proxy*     role,
+                                                 std::uint32_t serial,
+                                                 std::uint32_t width,
+                                                 std::uint32_t height) {
+                auto& self = *static_cast<WaylandWindow*>(data);
+                LayerShell::Acknowledge(role, serial);
+                if (width) {
+                    self.width_ = static_cast<int>(width);
+                }
+                if (height) {
+                    self.height_ = static_cast<int>(height);
+                }
+                self.configured_           = true;
+                self.needs_geometry_frame_ = true;
+                self.RequestGeometryFrame();
+            }),
+            reinterpret_cast<void (*)(void)>(+[](void* data, wl_proxy*) {
+                static_cast<void>(static_cast<WaylandWindow*>(data)->RequestClose());
+            })};
+        wl_proxy_add_listener(overlay_, listeners, this);
+        LayerShell::Place(overlay_, width_, height_, 0, 0);
+        wl_surface_commit(surface_);
+        return;
     }
     shell_surface_ = XdgShell::CreateSurface(backend_.GetShell(), surface_);
     if (!shell_surface_) {
@@ -143,6 +176,7 @@ WaylandWindow::WaylandWindow(WaylandConnection& backend, const WindowOptions& op
         options.borderless_ || options.layered_,
         kDecorationListener,
         this);
+    SetClientTitleBarRequired(wants_decorations_ && !decoration_);
     XdgShell::SetSizeLimits(
         toplevel_,
         options.resizable_ ? options.min_width_ : width_,
@@ -165,7 +199,7 @@ WaylandWindow::~WaylandWindow() {
  * @return True for a valid native role.
  */
 bool WaylandWindow::IsValid() const noexcept {
-    return toplevel_ || popup_;
+    return overlay_ || toplevel_ || popup_;
 }
 
 /**
@@ -377,19 +411,26 @@ void WaylandWindow::UpdateOutputs(wl_output* removed) {
     }
     int   scale = 1;
     float rate  = 0;
+    std::uint64_t selected = 0;
+    std::pair<int,int> origin{};
     for (auto* native : outputs_) {
         const auto output = backend_.GetOutput(native);
-        if (output.scale_ >= scale) {
+        if (output.scale_ > scale || (output.scale_ == scale && output.refresh_hz_ >= rate)) {
+            selected = output.id_;
+            origin = {output.x_, output.y_};
             rate  = output.scale_ > scale ? output.refresh_hz_ : std::max(rate, output.refresh_hz_);
             scale = static_cast<int>(output.scale_);
         }
     }
+    const bool moved         = std::exchange(output_origin_, origin) != origin;
+    const bool outputChanged = std::exchange(output_id_, selected) != selected;
     const bool scaleChanged = std::exchange(scale_, scale) != scale;
     const bool rateChanged  = std::exchange(refresh_hz_, rate) != rate;
     if (scaleChanged && !preferred_scale_) {
         needs_geometry_frame_ = true;
         RequestGeometryFrame();
-    } else if (rateChanged) {
+    } else if (rateChanged || outputChanged || moved) {
+        NotifyDesktopPlacementChanged();
         RequestFrame();
     }
 }
@@ -490,6 +531,7 @@ void WaylandWindow::OnClose(void* data, wl_proxy* toplevel) {
  */
 void WaylandWindow::OnConfigure(void* data, wl_proxy* surface, std::uint32_t serial) {
     auto& self = *static_cast<WaylandWindow*>(data);
+    const auto retained = self.weak_from_this().lock();
     if (self.IsClosed()) {
         return;
     }
@@ -510,6 +552,14 @@ void WaylandWindow::OnConfigure(void* data, wl_proxy* surface, std::uint32_t ser
     self.configured_           = true;
     self.needs_geometry_frame_ = true;
     self.ResetVSync();
+
+    /*
+     * The decoration configure applies with this xdg_surface configure.
+     */
+    self.SetClientTitleBarRequired(self.wants_decorations_ && !self.server_decorations_);
+    if (self.IsClosed()) {
+        return;
+    }
     // Paint the latest size after dispatching this batch, including any buffer releases.
     self.RequestGeometryFrame();
 }
@@ -583,6 +633,94 @@ void WaylandWindow::SetNativeTitle(std::string_view title) {
 }
 
 /**
+ * @brief Borrow the presentation handle and current output from the exclusive window.
+ * @return Native descriptor valid while the window is open, or an empty descriptor.
+ */
+NativeDrawable WaylandWindow::GetExternalDrawable() const noexcept {
+    if (IsClosed() || !surface_ || GetRequestedRenderMode() != RenderMode::EXTERNAL) {
+        return {};
+    }
+    NativeDrawable result{
+        .kind_      = NativeDrawable::Kind::WAYLAND,
+        .handle_    = surface_,
+        .display_   = backend_.GetNativeDisplay(),
+        .screen_id_ = output_id_};
+    if (overlay_ && output_id_) {
+        result.position_ = std::pair{
+            output_origin_.first + overlay_offset_.first,
+            output_origin_.second + overlay_offset_.second};
+    }
+    return result;
+}
+
+/**
+ * @brief Request a borderless client extent in logical units.
+ * @param width Requested width in points.
+ * @param height Requested height in points.
+ * @return True when the native resize request was accepted.
+ */
+bool WaylandWindow::SetClientSize(int width, int height) {
+    if (IsClosed() || (!toplevel_ && !overlay_) || width < 1 || height < 1 || width > 16384 ||
+        height > 16384) {
+        return false;
+    }
+    width_ = normal_width_ = width;
+    height_ = normal_height_ = height;
+    if (overlay_) {
+        LayerShell::Place(overlay_, width, height, overlay_offset_.first, overlay_offset_.second);
+    } else if (!resizable_) {
+        XdgShell::SetSizeLimits(toplevel_, width, height, width, height);
+    }
+    needs_geometry_frame_ = true;
+    RequestGeometryFrame();
+    return true;
+}
+
+/**
+ * @brief Apply persistent stacking to a window with a layer-shell role.
+ * @param enabled Whether to use the overlay layer.
+ * @return True when the layer request was submitted.
+ */
+bool WaylandWindow::SetNativeAlwaysOnTop(bool enabled) {
+    if (!overlay_ || IsClosed()) {
+        return false;
+    }
+    LayerShell::SetAbove(overlay_, enabled);
+    wl_surface_commit(surface_);
+    return true;
+}
+
+/**
+ * @brief Position the top-left corner in this backend's desktop coordinate system.
+ * @param x Left edge in desktop units.
+ * @param y Top edge in desktop units.
+ * @return True when the native shell accepts the requested origin.
+ */
+bool WaylandWindow::SetDesktopPosition(int x, int y) {
+    if (!overlay_ || IsClosed()) {
+        return false;
+    }
+
+    /*
+     * A layer surface is assigned to one output by the compositor. Translate desktop units to
+     * margins.
+     */
+    for (auto* output : outputs_) {
+        const auto screen = backend_.GetOutput(output);
+        if (screen.id_ != output_id_ || x < screen.x_ || y < screen.y_ ||
+            std::int64_t(x) + width_ > std::int64_t(screen.x_) + screen.width_ ||
+            std::int64_t(y) + height_ > std::int64_t(screen.y_) + screen.height_) {
+            continue;
+        }
+        overlay_offset_ = {x - screen.x_, y - screen.y_};
+        LayerShell::Place(overlay_, width_, height_, overlay_offset_.first, overlay_offset_.second);
+        wl_surface_commit(surface_);
+        return true;
+    }
+    return false;
+}
+
+/**
  * @brief Determine the physical raster dimensions and current output scale.
  * @return Drawable metrics when buffers can be submitted.
  */
@@ -630,6 +768,21 @@ bool WaylandWindow::QueueFrameCallback() {
  * @return True when a compositor tick is pending.
  */
 bool WaylandWindow::ArmVSync() {
+    if (GetRequestedRenderMode() == RenderMode::EXTERNAL && configured_) {
+        /*
+         * A compositor may withhold frame callbacks until a surface has mapped. Commit a
+         * transparent native buffer once; all scene rendering still requires a frame signal.
+         */
+        if (!mapped_) {
+            const auto metrics = GetNativeMetrics();
+            auto*      buffer  = PrepareBuffer(metrics.pixel_width_, metrics.pixel_height_);
+            return buffer && CommitBuffer(buffer->ClearTransparent());
+        }
+        if (needs_geometry_frame_) {
+            ApplyBufferScale();
+            needs_geometry_frame_ = false;
+        }
+    }
     if (!mapped_ || needs_geometry_frame_) {
         return false;
     }
@@ -648,7 +801,7 @@ bool WaylandWindow::ArmVSync() {
  * @return True while a native subscription is supported.
  */
 bool WaylandWindow::HasNativeVSync() const noexcept {
-    return toplevel_ || popup_;
+    return overlay_ || toplevel_ || popup_;
 }
 
 /**
@@ -886,6 +1039,7 @@ void WaylandWindow::DestroyNative() noexcept {
     for (auto& buffer : buffers_) {
         buffer.reset();
     }
+    LayerShell::Destroy(std::exchange(overlay_, nullptr));
     XdgShell::Destroy(std::exchange(decoration_, nullptr));
     XdgShell::Destroy(std::exchange(modal_dialog_, nullptr));
     DismissNativeToolPopup();
@@ -902,6 +1056,9 @@ void WaylandWindow::DestroyNative() noexcept {
  * @return True when the compositor request was queued.
  */
 bool WaylandWindow::PerformNativeFrameAction(WindowFrameAction action) {
+    if (overlay_) {
+        return action == WindowFrameAction::BRING_TO_TOP && RequestActivation();
+    }
     if (!toplevel_) {
         return false;
     }

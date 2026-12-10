@@ -206,6 +206,13 @@ bool ShmBuffer::IsBusy() const noexcept {
  * @param pixels Borrowed raster with the same physical dimensions.
  * @return Native buffer prepared for attachment, or null on failure.
  */
+wl_buffer* ShmBuffer::ClearTransparent() noexcept {
+    if (!buffer_ || busy_) return nullptr;
+    std::memset(mapping_, 0, static_cast<std::size_t>(width_) * height_ * 4);
+    busy_ = true;
+    return buffer_;
+}
+
 wl_buffer* ShmBuffer::CopyPixels(const SkPixmap& pixels) noexcept {
     if (!CanReuse(pixels.width(), pixels.height())) {
         return nullptr;

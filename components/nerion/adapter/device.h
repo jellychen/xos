@@ -9,6 +9,7 @@
 #include "../core/image.h"
 #include "../platform/surface.h"
 #include "../isolated-options.h"
+#include "../host-texture.h"
 #include "frame.h"
 #include "offscreen-completion-profile.h"
 #include "present-result.h"
@@ -67,6 +68,13 @@ public:
     [[nodiscard]] virtual bool SupportsScreenSpaceAmbientOcclusion() const noexcept = 0;
 
     /**
+     * @brief Whether the active device can blend into and filter RGBA16F scene textures.
+     */
+    [[nodiscard]] virtual bool SupportsHdrComposition() const noexcept {
+        return false;
+    }
+
+    /**
      * @brief Return a native driver description when the backend exposes one.
      */
     [[nodiscard]] virtual std::string_view GetDriverName() const noexcept {
@@ -117,6 +125,13 @@ public:
     virtual void Update(const Frame& frame) = 0;
 
     /**
+     * @brief Submit the finished frame into a native host texture without pixel readback.
+     * @param frame Frame plan with a resolved color output.
+     * @param target Destination on the submission device.
+     */
+    virtual void RenderToTexture(const Frame& frame, const HostTexture& target) = 0;
+
+    /**
      * @brief Render the complete offscreen frame and wait for graphics completion.
      * @param frame Frame including the final color output at attachment zero.
      * @param profile Optional host timing of preparation, encoding, submission and completion.
@@ -155,7 +170,7 @@ public:
 /**
  * @brief Load the supplied EGL implementation and initialize one GLES context.
  */
-[[nodiscard]] std::unique_ptr<Device> MakeGlesDevice(const IsolatedOptions& options);
+[[nodiscard]] std::unique_ptr<Device> MakeGlesDevice(const IsolatedOptions& options, const Surface* surface = nullptr);
 #endif
 
 #if defined(NXR_HAS_VULKAN)
@@ -169,7 +184,7 @@ public:
 /**
  * @brief Select the requested backend or the platform default, reporting unavailable choices.
  */
-[[nodiscard]] std::unique_ptr<Device> MakeDevice(const IsolatedOptions& options);
+[[nodiscard]] std::unique_ptr<Device> MakeDevice(const IsolatedOptions& options, const Surface* surface = nullptr);
 
 }  // namespace XOS::Nerion::Detail
 #endif

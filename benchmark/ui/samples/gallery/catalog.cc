@@ -182,9 +182,81 @@ constexpr GallerySpecimen kCatalog[]{
     {     "CalendarView",                                          "Dates month", R"xml(
       <CalendarView id="sample" date="2028-02-29" minimum-date="2028-02-01"
                     maximum-date="2028-12-31" on-date-changed="log" on-date-selected="log" />)xml"},
+    {"Carousel", "Display slides gallery image animation drag", R"xml(
+      <Carousel id="sample" width="100%" height="294" max-width="620" corner-radius="12"
+                background="#182630" show-arrow="true" dot-type="line"
+                draggable="true" on-current-changed="log">
+        <Flex width="100%" height="100%">
+          <ImageView width="100%" height="100%" object-fit="cover"
+                     src="../chat/assets/coast.jpg" accessibility-label="A path along a rocky coast" />
+        </Flex>
+        <Flex width="100%" height="100%" background="#253B3E" justify-content="center"
+              padding-horizontal="72" gap="8">
+          <Label text="Along the headland" font-size="23" font-weight="600" text-color="#F2F7F6" />
+          <Label text="Follow the shoreline path to the lookout." wrap="true" text-color="#D1E2DF" />
+        </Flex>
+        <Flex width="100%" height="100%" background="#324158" justify-content="center"
+              padding-horizontal="72" gap="8">
+          <Label text="Across the bay" font-size="23" font-weight="600" text-color="#F1F5FD" />
+          <Label text="See the offshore islands from the eastern point." wrap="true" text-color="#DAE5F5" />
+        </Flex>
+      </Carousel>)xml"},
+    {"Charts", "Data visualization line area grouped column scatter", R"xml(
+      <Charts id="sample" width="100%" height="316" style="Inset" title="Weekly order volume"
+              wheel-zoom="true" on-item-activated="log" on-legend-changed="log" />)xml"},
+    {"Charts Donut", "Data visualization pie doughnut", R"xml(
+      <Charts id="sample" width="100%" height="316" style="Inset" title="Orders by channel"
+              on-item-activated="log" on-legend-changed="log" />)xml"},
+    {"Charts Scatter", "Data visualization correlation", R"xml(
+      <Charts id="sample" width="100%" height="316" style="Inset" title="Response time and payload size"
+              wheel-zoom="true" on-item-activated="log" on-legend-changed="log" />)xml"},
+    {"Charts Line", "Data visualization line trend", R"xml(
+      <Charts id="sample" width="100%" height="316" style="Inset" title="Weekly orders" wheel-zoom="true"
+              on-item-activated="log" />)xml"},
+    {"Charts Area", "Data visualization area time series", R"xml(
+      <Charts id="sample" width="100%" height="316" style="Inset" title="Processing volume" wheel-zoom="true"
+              on-item-activated="log" />)xml"},
+    {"Charts Bars", "Data visualization vertical columns", R"xml(
+      <Charts id="sample" width="100%" height="316" style="Inset" title="Online orders" wheel-zoom="true"
+              on-item-activated="log" />)xml"},
+    {"Charts Pie", "Data visualization pie distribution", R"xml(
+      <Charts id="sample" width="100%" height="316" style="Inset" title="Orders by channel"
+              on-item-activated="log" />)xml"},
+    {"Charts Radar", "Data visualization radar multivariate profile", R"xml(
+      <Charts id="sample" width="100%" height="316" style="Inset" title="Experience by platform"
+              on-item-activated="log" />)xml"},
+    {"Charts Gauge", "Data visualization gauge meter", R"xml(
+      <Charts id="sample" width="100%" height="316" style="Inset" title="System capacity"
+              on-item-activated="log" />)xml"},
+    {"Charts Tree", "Data visualization tree hierarchy", R"xml(
+      <Charts id="sample" width="100%" height="316" style="Inset" title="Workspace structure"
+              on-item-activated="log" />)xml"},
+    {"Charts Treemap", "Data visualization treemap hierarchy weights", R"xml(
+      <Charts id="sample" width="100%" height="316" style="Inset" title="Repository footprint"
+              on-item-activated="log" />)xml"},
+    {"Charts Graph", "Data visualization graph network relationships", R"xml(
+      <Charts id="sample" width="100%" height="316" style="Inset" title="Service dependencies"
+              on-item-activated="log" />)xml"},
+    {"Charts Chord", "Data visualization chord relationship weights", R"xml(
+      <Charts id="sample" width="100%" height="316" style="Inset" title="Regional exchanges"
+              on-item-activated="log" />)xml"},
+    {"Charts Sankey", "Data visualization sankey flows", R"xml(
+      <Charts id="sample" width="100%" height="316" style="Inset" title="Customer journey"
+              on-item-activated="log" />)xml"},
     {         "ListView",                    "Layout RecyclerView virtual 50000", R"xml(
       <ListView id="sample" style="Inset" height="315"
                 scrollbar-thumb-color="@color/scroll-thumb" />)xml"},
+    {         "TreeView",                 "Layout outline files folders virtual", R"xml(
+      <Flex width="300" gap="8">
+        <Flex flex-direction="row" gap="6">
+          <TextField id="tree-query" placeholder="Find a node" flex-grow="1"
+                     on-key-command="tree-search-key" />
+          <Button text="Find next" width="86" on-click="tree-search" />
+        </Flex>
+        <TreeView id="sample" style="Inset" height="294" width="300" drag-enabled="true" multi-select="true"
+                  on-selection-changed="log" on-selection-set-changed="log" on-node-moved="log"
+                  on-node-found="log" on-search-miss="log" />
+      </Flex>)xml"},
     {       "ScrollView",                              "Layout nested scrollbar", R"xml(
       <ScrollView id="sample" style="Inset" height="229" scrollbar-thumb-color="@color/scroll-thumb">
         <Flex padding="16" gap="18">
@@ -240,6 +312,9 @@ constexpr GallerySpecimen kCatalog[]{
     {"ColorPickerWindow",                           "Overlays color picker well", R"xml(
       <Button id="sample" style="DesktopPrimary" text="Choose color" width="146"
               height="28" on-click="color-picker" />)xml"},
+    {"FilePickerWindow", "Overlays files folders open save", R"xml(
+      <Button id="sample" style="DesktopPrimary" text="Browse files" width="146"
+              height="28" on-click="file-picker" />)xml"},
     {       "MenuWindow",                                "Overlays menu submenu", R"xml(
       <Button id="sample" text="Open menu" width="120" on-click="menu" />)xml"},
     {            "Popup",                                             "Overlays", R"xml(
@@ -283,6 +358,9 @@ constexpr GallerySpecimen kCatalog[]{
     {        "ImageView",                                 "Display bitmap image", R"xml(
       <ImageView id="sample" width="100%" height="264" corner-radius="10" clip-to-outline="true"
                  src="../chat/assets/coast.jpg" />)xml"},
+    {          "GifView",                                  "Play animated GIF", R"xml(
+      <GifView id="sample" width="168" height="168" src="../assets/gif-demo.gif"
+               loop="true" autoplay="true" object-fit="contain" />)xml"},
     {          "SvgView",                                  "Display vector icon", R"xml(
       <SvgView id="sample" width="128" height="128" src="../assets/mark.svg" />)xml"},
     {       "LottieView",                            "Display Skottie animation", R"xml(

@@ -7,6 +7,7 @@
 #define NXR_UI_PLATFORM_LINUX_EGL_DRIVER_H
 
 #include <EGL/egl.h>
+#include <filesystem>
 
 namespace XOS::UI::Detail {
 
@@ -38,6 +39,11 @@ public:
      * @return Borrowed process-lifetime driver.
      */
     [[nodiscard]] static const EglDriver& System();
+
+    /**
+     * @brief Exact loader location for clients sharing this EGL provider, empty for system EGL.
+     */
+    [[nodiscard]] const std::filesystem::path& LibraryDirectory() const noexcept { return directory_; }
 
     /**
      * @brief Load the EGL runtime deployed in the executable's angle subdirectory.
@@ -151,6 +157,11 @@ private:
      * @brief Runtime handle for the isolated ANGLE EGL library.
      */
     void* module_ = nullptr;
+
+    /**
+     * @brief Directory containing the application's paired ANGLE libraries.
+     */
+    std::filesystem::path directory_;
 
     /**
      * @brief Read the driver extension string before selecting the platform.

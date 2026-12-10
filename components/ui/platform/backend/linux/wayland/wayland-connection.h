@@ -8,6 +8,7 @@
 
 #include "platform/backend/desktop-backend.h"
 #include "platform/backend/linux/desktop-egl-displays.h"
+#include "platform/backend/linux/linux-appearance.h"
 
 #include "platform/cursor.h"
 
@@ -104,6 +105,12 @@ public:
      * @return Shared-memory proxy borrowed for the runtime lifetime.
      */
     [[nodiscard]] wl_shm* GetShm() const noexcept;
+
+    /**
+     * @brief Optional layer-shell manager for borderless exclusive windows.
+     */
+    [[nodiscard]] wl_proxy* GetLayerShell() const noexcept { return layer_shell_; }
+
 
     /**
      * @brief Lazily initialize EGL on the Wayland connection.
@@ -294,6 +301,11 @@ private:
     wl_proxy* decoration_manager_ = nullptr;
 
     /**
+     * @brief Bound v2 layer-shell global, used only for exclusive desktop overlays.
+     */
+    wl_proxy* layer_shell_ = nullptr;
+
+    /**
      * @brief Owned optional fractional scale manager.
      */
     wl_proxy* fractional_scale_manager_ = nullptr;
@@ -367,6 +379,11 @@ private:
      * @brief Borrowed registered toplevel windows.
      */
     std::set<WaylandWindow*> windows_;
+
+    /**
+     * @brief Effective desktop preferences shared by the toplevel windows.
+     */
+    LinuxAppearance appearance_;
 
     /**
      * @brief True once the initial registry exchange succeeds.

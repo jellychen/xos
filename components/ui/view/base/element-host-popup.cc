@@ -330,7 +330,8 @@ bool ElementHost::DrawPopup(SkCanvas& canvas, Window::Clock::time_point timestam
     if (popup != popup_) {
         return false;
     }
-    const bool animate = content.AdvanceFrame(timestamp, window_->HasVSync());
+    const bool animate = content.AdvanceFrame(
+        timestamp, window_->HasVSync(), window_->GetFrameDisplayTime().has_value());
     if (popup != popup_) {
         return false;
     }

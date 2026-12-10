@@ -19,8 +19,12 @@ namespace XOS::Nerion::Detail {
  * @brief Return the Windows Vulkan surface extension.
  * @return Name used when creating the Vulkan instance.
  */
-const char* VulkanSurfaceExtension() noexcept {
-    return VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+std::span<const char* const> VulkanSurfaceExtensions() noexcept {
+    /*
+     * The static array keeps the returned span valid for the lifetime of the process.
+     */
+    static constexpr const char* extensions[]{VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+    return extensions;
 }
 
 /**
@@ -38,10 +42,15 @@ VkSurfaceKHR CreateVulkanSurface(VkInstance instance, const Surface& surface) {
     if (!create) {
         throw std::runtime_error("Vulkan could not load vkCreateWin32SurfaceKHR");
     }
+
+    /*
+     * A component DLL can register its own window class in a host executable.
+     */
+    const auto window = static_cast<HWND>(surface.NativeHandle());
     const VkWin32SurfaceCreateInfoKHR info{
         .sType     = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR,
-        .hinstance = GetModuleHandleW(nullptr),
-        .hwnd      = static_cast<HWND>(surface.NativeHandle()),
+        .hinstance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(window, GWLP_HINSTANCE)),
+        .hwnd      = window,
     };
     VkSurfaceKHR result = VK_NULL_HANDLE;
     CheckVulkan(create(instance, &info, nullptr, &result), "Creating Vulkan Win32 surface");

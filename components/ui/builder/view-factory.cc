@@ -6,7 +6,7 @@
 #include "view-factory.h"
 
 #include "view/views.h"
-#include "view/controller/advanced/rich-strings.h"
+#include "view/controller/ext/rich-strings.h"
 
 #include <algorithm>
 #include <utility>
@@ -50,12 +50,23 @@ ViewFactory::ViewFactory() {
             .accepts_children_    = false
     });
 #endif
+#if defined(XOS_UI_HAS_NERION)
+    Register<NerionView>("NerionView", {.accepts_children_ = false});
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_CANVAS)
     Register<CanvasView>("CanvasView");
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_CANVAS_BOARD)
     Register<CanvasBoard>("CanvasBoard");
     Register<CanvasBoard>("canvas-board");
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_CAROUSEL)
+    Register<Carousel>("Carousel", {.after_children_ = {"default-index", "current-index"},
+                                    .after_configuration_ = {"on-current-changed"}});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_CHARTS)
+    Register<Charts>("Charts", {.accepts_children_ = false});
+    Register<Charts>("charts", {.accepts_children_ = false});
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_CHECK_BOX)
     Register<CheckBox>("CheckBox");
@@ -97,6 +108,10 @@ ViewFactory::ViewFactory() {
     Register<DoubleSpinBox>("DoubleSpinBox", {.accepts_children_ = false});
 #endif
     Register<ElementGroup>("Flex");
+#if !defined(XOS_UI_DISABLE_VIEW_GIF)
+    Register<GifView>("GifView", {.after_configuration_ = {"src"}, .accepts_children_ = false});
+    Register<GifView>("gif-view", {.after_configuration_ = {"src"}, .accepts_children_ = false});
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_IMAGE)
     Register<ImageView>("ImageView");
 #endif
@@ -107,6 +122,12 @@ ViewFactory::ViewFactory() {
 #if !defined(XOS_UI_DISABLE_VIEW_LIST_VIEW)
     Register<ListView>("ListView", {.accepts_children_ = false});
     Register<ListView>("RecyclerView", {.accepts_children_ = false});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TREE_VIEW)
+    const ViewDefinition tree{
+        .file_attributes_ = {"file-icon-src", "folder-icon-src"}, .accepts_children_ = false};
+    Register<TreeView>("TreeView", tree);
+    Register<TreeView>("tree-view", tree);
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_EDITOR)
     Register<MarkdownEditor>("MarkdownEditor", {

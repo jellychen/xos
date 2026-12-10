@@ -4,6 +4,7 @@
  */
 
 #include "wayland-connection.h"
+#include "layer-shell.h"
 
 #include "fractional-scale.h"
 
@@ -339,6 +340,9 @@ struct PointerState {
             event.type_     = type;
             event.scroll_x_ = dx;
             event.scroll_y_ = dy;
+            if (input_ && (type == PointerEvent::Type::DOWN || type == PointerEvent::Type::UP)) {
+                input_->ApplyPointerModifiers(event);
+            }
             target_->ForwardPointer(event, serial);
         }
     }
@@ -648,6 +652,7 @@ WaylandConnection::~WaylandConnection() {
     for (auto& [id, output] : outputs_) {
         wl_output_destroy(output.proxy_);
     }
+    if (layer_shell_) wl_proxy_destroy(layer_shell_);
     XdgShell::Destroy(decoration_manager_);
     XdgShell::Destroy(activation_manager_);
     XdgShell::Destroy(dialog_manager_);
@@ -741,6 +746,7 @@ std::shared_ptr<Window> WaylandConnection::OpenWindow(const WindowOptions& optio
         return {};
     }
     windows_.insert(window.get());
+    appearance_.Watch(window);
     return window;
 }
 
@@ -974,6 +980,8 @@ void WaylandConnection::OnGlobal(
         if (self.shm_) {
             wl_shm_add_listener(self.shm_, &kShmListener, nullptr);
         }
+    } else if (name == LayerShell::kManager.name && version >= 2 && !self.layer_shell_) {
+        self.layer_shell_ = static_cast<wl_proxy*>(wl_registry_bind(registry,id,&LayerShell::kManager,2));
     } else if (name == XdgShell::kShellInterface.name && !self.shell_) {
         self.shell_ = static_cast<wl_proxy*>(
             wl_registry_bind(registry, id, &XdgShell::kShellInterface, std::min(version, 3u)));

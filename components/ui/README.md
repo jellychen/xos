@@ -3,7 +3,7 @@
 `XOS::UI` 提供原生桌面窗口和一套独立的 Skia 组件。XML 和 C++ 创建的组件使用同一个 View 树。Yoga 执行布局，Skia 绘制控件、文字、SVG 和 Lottie。
 
 - `platform/backend` 保存 AppKit、Win32、X11 和 Wayland 的系统实现。
-- `view/views.h` 汇总组件。`view/base` 保存 `Element`、`ElementGroup`、`ElementHost` 及事件、绘制和 tile 接入。容器位于 `view/container`。基础控件位于 `view/controller/basic`，富文本、编辑器和其他复合控件位于 `view/controller/advanced`。
+- `view/views.h` 汇总组件。`view/base` 保存 `Element`、`ElementGroup`、`ElementHost` 及事件、绘制和 tile 接入。容器位于 `view/container`。基础控件位于 `view/controller/basic`，富文本、编辑器和其他复合控件位于 `view/controller/ext`。
 - `view/layout/yoga` 随仓库提供 Yoga 3.2.1 的 C++ 源码、MIT 许可证和项目的布局修改，由 `ui` 直接编译。 [Yoga 3.2.1](https://github.com/react/yoga/releases/tag/v3.2.1)
 - `animation` 提供元素缓动、动画时钟绑定和 Lottie 播放实现。`attr` 提供属性解析和主题。
 - `renderer` 负责 Skia 绘制、排版和 `renderer/tile` 光栅缓存。
@@ -23,6 +23,64 @@ xmake run ui_tests --native
 ```
 
 UI 链接的 Common JSON 模块需要 `nlohmann/json.hpp`。可安装 nlohmann/json 开发头文件，或在 `common/json/nlohmann/` 提供单头文件版本。
+
+### 按需重绘和显示时钟
+
+所有 UI 元素都支持在 UI 线程调用 `element->Invalidate()`。调用返回时只标记内容变化并请求窗口帧。同一窗口在 paint 前收到的多次请求会合并。系统要求恢复被遮挡的区域时，可以直接合成已有内容。
+
+连续动画在元素上安装 `SetAnimationLoop()`。回调参数是从第一次显示 tick 开始经过的秒数，窗口在当前帧绘制前统一更新。下面的动画停在最后一次提交的位置。
+
+```cpp
+// badge 是已经加入布局的 UI 元素。回调只保留弱引用，便于随时移除控件。
+std::weak_ptr<XOS::UI::Element> weak = badge;
+badge->SetAnimationLoop([weak](double seconds) {
+    if (const auto element = weak.lock()) {
+        element->SetOpacity(static_cast<float>(0.65 + 0.35 * std::cos(seconds * 3.0)));
+    }
+});
+// 动画结束时调用。
+badge->SetAnimationLoop({});
+```
+
+窗口默认启用 VSync。macOS 跟随窗口所在屏幕的 display link，Windows 普通窗口和分层窗口跟随所在显示器的 DXGI 垂直刷新。X11 使用窗口的 Present MSC，Wayland 使用窗口 surface 的 compositor frame callback。动画按实际送达的 tick 取样。没有可用显示时钟时，单次 `Invalidate()` 仍可请求绘制。应用可以通过 `window->GetMetrics().refresh_hz_` 查看系统报告的刷新率，`SetFrameSubmissionCallback()` 可测量实际提交间隔。
+
+### NerionView
+
+在已有 UI 布局中，把 `NerionView` 作为普通子元素添加。可以从 `views.h` 使用它，也可以直接包含扩展控件的头文件。[NerionView 接口](view/controller/ext/nerion-view.h)
+
+宿主自行管理帧循环时，可以提供 GPU 纹理或原生窗口。希望由 Nerion 创建透明窗口并负责显示时钟时，使用 `DesktopWindow`。[宿主接入接口](../nerion/isolated.h) · [自有窗口用法](../../README.md#自有透明窗口)
+
+完整构建同时启用 UI 和 Nerion 时会注册 `NerionView`。单独构建 UI 时传入 `--ui_only=y --ui_nerion=y`，使用 `--ui_nerion=n` 可以关闭接入。Windows 和 Linux 的 GLES 3 路径需为 Nerion 配置 `--angle_headers`，Vulkan 路径需启用 `--ui_vulkan=y --vulkan=y` 并提供对应 SDK。Skia SDK 需支持所选 Ganesh 后端。
+
+```cpp
+auto viewport = std::make_shared<XOS::UI::NerionView>();
+viewport->SetScene(scene, camera);  // View 持有这两个共享对象。
+viewport->SetSize({480, 320});
+root->AddChild(viewport);
+
+mesh->position_.x_ = 1;
+viewport->Invalidate();            // 下一次窗口绘制时更新 3D 内容。
+
+// 也可让窗口驱动动画。回调结束后自动标脏。
+viewport->SetAnimationLoop([mesh](double seconds) {
+    mesh->position_.x_ = static_cast<float>(std::sin(seconds));
+});
+```
+
+XML 可用 `<NerionView id="scene" width="100%" height="320"/>`。使用 `SetContent(viewTree)` 可嵌入包含多个 SceneView、SkiaView 的 Nerion 树，`SetContent({})` 可清空。首次显示、尺寸或像素密度变化、窗口设备更换会自动更新。其他控件变化只需重新合成已有纹理。
+
+嵌入场景与自有窗口默认在合成后将线性 RGB 转为显示用 sRGB，Alpha 保持线性。设备支持时，合成前的颜色使用半精度浮点，保留人物肤色等暗部的层次。
+
+Metal、ANGLE/GLES 3 和 Vulkan 的共享设备路径将结果写入离屏颜色纹理，UI 直接采样。每个窗口共用一个按需创建的 Nerion 渲染器。尚被 UI 或 GPU 使用的纹理由持有者保活，控件缓存至多三个可复用目标。纯 CPU、D3D12 或未注册的宿主无法共享这些纹理，控件保持透明并返回诊断。嵌入模式全程使用 GPU 纹理。初始化或绘制出错时可查看 `GetLastError()`，条件恢复后调用 `Invalidate()` 重试。
+
+发生绘制错误时，控件会停止自己的动画循环。修复错误后可调用 `SetAnimationLoop()` 重新启动。集成回归目标为 `ui_nerion_tests`。参数 `metal`、`vulkan` 或 `gles /path/to/angle` 验证纹理像素和延后回放，`window` 和 `layered` 测量普通及透明 GPU 窗口中 3D 与 UI 动画的提交节奏。
+
+运行普通 UI 窗口里的桑巴舞示例，可以在人物前方点击播放按钮、拖动进度条，或切换人物背后的 UI 底色。传入 Three.js 示例仓库里的原始模型路径。人物使用内置摄影棚 IBL，暂停时仍可操作控件。共享 Vulkan 设备使用 Ganesh 的默认内存分配器时，Skia SDK 需启用 `skia_use_vma=true`。
+
+```sh
+xmake build ui_samba_demo
+xmake run ui_samba_demo /path/to/three.js/examples/models/gltf/Michelle.glb
+```
 
 ### VideoView
 
@@ -187,6 +245,8 @@ Windows 下可以用 `xmake run ui_tests --native-win32-window` 单独验证普�
 `--native-win32-window` 也会验证滚轮位置从屏幕坐标转换到逻辑坐标、取消捕获后丢弃对应的抬键，以及自定义拖动区域把原始按下坐标交给系统标题栏。滚轮测试读取当前系统设置。 [Win32 鼠标捕获状态](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-capturechanged)
 
 自绘标题栏可在 XML 中加 `window-drag="true"`。内部控件优先处理点击，未消费的主键按下才会进入平台的窗口移动操作。自定义拖动代码也可在同一个按下事件中直接调用 `Window::BeginMove()`。`draggable_ = false` 关闭应用提供的拖动。支持调整尺寸的无边框 Wayland 窗口会把边缘按下交给合成器。Wayland 工具窗通过 xdg-shell 所属关系实现，未显式给出所属窗口时使用本应用最近打开的普通窗口。合成器仍决定服务端装饰、系统快捷动作及任务栏显示。
+
+macOS 的有框窗口可以设置 `extend_content_into_titlebar_ = true`。内容可延伸到标题区，AppKit 继续绘制标准窗口按钮、圆角和阴影。自定义标题区需要为系统按钮预留空间。
 
 X11 无边框窗口的边缘和四角预留 6 个逻辑像素用于调整尺寸。开启 `resizable_` 时，框架通过 EWMH 把拖动交给窗口管理器，尺寸上下限沿用窗口的 `WM_NORMAL_HINTS`。窗口管理器未声明该能力时，边缘按下仍按客户区事件处理。`--native-x11-window` 在 Openbox 下验证边缘缩放、尺寸上限和固定窗口的边缘点击。 [EWMH 移动和缩放协议](https://specifications.freedesktop.org/wm/latest-single/)
 
@@ -419,6 +479,59 @@ Markdown 组件使用 UI 模块自带的 C++ 解析器。解析器先识别块�
 ```
 
 `ImageView` 的 `object-fit="cover"` 按原比例填满视口并居中裁切。配合 `clip-to-outline="true"`，图片会沿组件圆角裁切。默认的 `contain` 保留整张图片。
+
+### 二维图表
+
+用 `SetLine`、`SetArea`、`SetBars`、`SetScatter`、`SetPie` 或 `SetDonut` 一次赋值。前三个接口自动用数据下标生成横坐标，可同时提供分类标签。无分类标签时显示数值横轴。
+
+```cpp
+chart.SetTitle("月度销售");
+if (const auto result = chart.SetLine({32, 48, 42}, "线上", {"一月", "二月", "三月"}); !result) {
+    // result.error_、result.series_ 和 result.point_ 指明第一处输入错误。
+}
+```
+
+混合图通过 `SetData` 一次提交系列和公共坐标。数据无效时保留当前图表和交互状态。
+
+```cpp
+chart.SetStackedBars(true);
+const auto result = chart.SetData({
+    ChartSeries::Bars({32, 48, 42}, "线上"),
+    ChartSeries::Bars({12, 17, 15}, "门店"),
+    ChartSeries::Line({45, 63, 60}, "目标"),
+}, {"一月", "二月", "三月"});
+```
+
+- `SetRadar({"速度", "覆盖", "稳定"}, {90, 70, 85})` 接收相同顺序的维度和分数。多组对比用多个 `ChartSeries::Radar(...)`，通过 `SetData` 共享维度。
+- `SetGauge(73, 0, 100, "利用率 %")` 接收读数和闭区间。饼图和环图接受名称和值，例如 `SetDonut({{"线上", 68}, {"门店", 32}})`。
+- `SetTree`、`SetTreemap`、`SetGraph`、`SetChord` 和 `SetSankey` 共用节点列表和连线列表。例如 `SetSankey({{"搜索"}, {"试用"}, {"订阅"}}, {{0, 1, 36}, {1, 2, 18}})`。每条连线提供从零开始的源和目标索引，以及可选权重。树图和矩形树图要求每个子节点只有一个父节点。桑基图要求有向无环。关系图采用环形节点布局，矩形树图按叶子权重分配面积。
+
+`SetOnItemActivated` 接收类型化的 `ChartItem`。可以用 `GetPoint(item)` 读取标签和数值，借用结果在下一次成功提交前有效。`Pick()` 按组件内的逻辑像素命中同样的数据。XML 事件继续可用，`on-item-activated` 的值为 `系列索引:数据索引`。`SetWheelZoomEnabled(true)` 开启直角坐标的滚轮缩放，`ResetZoom()` 恢复完整横轴。
+
+```xml
+<Charts id="sales" width="100%" height="300" title="销售量"
+        stack-bars="true" wheel-zoom="true" on-item-activated="openRecord" />
+```
+
+可通过主题或 XML 设置 `chart-text-color`、`chart-grid-color`、`chart-tooltip-color` 和 `chart-palette`。色板用 `|` 分隔颜色。既有 `SetSeries` 和 `SetCategories` 仍可分别调用。直角坐标的折线、面积和柱状点要求横坐标严格递增，散点允许乱序和重复坐标。折线和面积用 `NaN` 表示缺口。
+
+密集散点按屏幕位置分区拾取。密集图形的静态像素层根据 DPI 建立在当前 CPU 或 GPU 设备上，鼠标移动复用底图。数据、缩放和设备变化后重新准备。使用 `xmake run ui_tests --benchmark-charts` 测量 10 万个同横坐标的散点。
+
+组件展台包含 13 种图表的独立示例和一个混合图。可运行 `xmake run ui_gallery --component "Charts Sankey"`，或在目录搜索 `Charts`。
+
+原生验收分别执行 `xmake run ui_tests --native-charts cpu` 和 `xmake run ui_tests --native-charts gpu`。Linux 会话可在末尾加 `x11` 或 `wayland`。用例核对实际提交的渲染器、13 种图表的像素与拾取、密集底图的 1× 与 2× 切换，以及原生窗口中已显示图表的点击和悬浮重绘。GPU 入口遇到 CPU 回退会报失败。候选发布脚本为每个原生后端分别运行两种模式。
+
+### GIF 播放
+
+`GifView` 使用 Skia GIF 解码器，支持透明帧、局部帧和 GIF 的帧处置方式。C++ 可用 `LoadFile(path)` 读取本地文件，`LoadMemory(bytes)` 复制调用方的编码数据，或 `LoadData(data)` 共享不可变的 `SkData`。加载失败会保留当前图片。Windows、macOS 和 Linux 共用这一实现，所选 Skia SDK 需启用 GIF 解码。用 GN 构建 Skia 时开启 `skia_use_wuffs=true`。
+
+```xml
+<GifView id="preview" width="160" height="160" src="animation.gif"
+         autoplay="true" loop="source" speed="1" object-fit="contain"
+         on-finished="animationFinished" />
+```
+
+通过 `Play()`、`Pause()`、`Stop()` 和 `Seek(std::chrono::milliseconds)` 控制播放。`loop="source"` 使用文件内的循环次数，`true` 持续循环，`false` 播放一遍。组件按 GIF 帧时长安排系统重绘。播放结束会发出 `finished`，播放中解码失败会保留最后一帧并发出 `playback-error`。可通过 `xmake run ui_gallery --component GifView` 查看示例。
 
 `corner-radii="5 10 10 10"` 从左上角开始按顺时针设置四个圆角。C++ 可调用 `SetCornerRadii()`。描边、背景模糊、阴影和键鼠拾取共用同一个轮廓，只有启用 `clip-to-outline` 时才裁切子元素并排除圆角之外的命中位置。
 
@@ -653,6 +766,70 @@ options.factory_ = &factory;
 `ComboBox` 可用 `popup-gap` 指定触发器与弹出面板之间的距离，单位为逻辑像素。WorkBench 预设使用 3 px，面板在屏幕边缘翻转时沿用同一距离。多级菜单可通过 `MenuStyle::gap_` 设置首层间距。
 
 多级菜单默认在指针停留 140 ms 后切换子菜单，划过一行或移开指针会取消待执行动作，点击立即打开。`MenuStyle::submenu_delay_` 可调整停留时间。开关的值和事件在激活时立即更新，滑块和轨道在原生帧回调驱动下短暂过渡。`off-track-color` 可单独设置关闭轨道的颜色。可用 `toggle-animation="false"` 或 `Switch::SetToggleAnimationEnabled(false)` 关闭开关动效，系统启用减少动态效果时也会直接切换。
+
+### 文件选择窗口
+
+`FilePickerWindow::OpenFiles()` 打开模态窗口并允许选择多个文件。传入允许的后缀和可选的启动目录即可。
+
+```cpp
+auto picker = FilePickerWindow::OpenFiles(
+    app, mainWindow, {"png", "jpg"}, [](auto selection) {
+        if (selection) {
+            ImportFiles(*selection);
+        }
+    }, projectDirectory);
+```
+
+启动目录省略时使用当前工作目录。后缀支持 `png`、`.PNG` 和 `*.tar.gz` 等写法，也会约束用户手输的路径。确认、取消、Esc 和关窗都会在父窗口恢复输入后回调一次。确认返回绝对路径，取消或关窗返回 `std::nullopt`。
+
+`FilePickerWindow::Open()` 支持单文件、文件夹、保存路径和自定义筛选菜单。设置 `FilePickerOptions::locale_` 为 `zh-CN` 或 `en` 可以覆盖应用语言。窗口默认使用系统标题栏和窗体边缘，客户区跟随系统深浅色与强调色。目录和所选图片的缩略图在后台读取，文件列表用虚拟行。多个窗口可共用 `FilePickerOptions::places_` 保存书签和最近位置。
+
+组件展台的 `FilePickerWindow` 可以预览。交互测试入口为 `xmake run ui_tests --file-picker`，原生测试入口为 `xmake run ui_tests --native-file-picker`，Linux 可追加 `x11` 或 `wayland`。
+
+### 虚拟树
+
+`TreeView` 使用紧凑的编辑器侧栏样式，支持指针和键盘展开、折叠、选中及激活。数据使用先序排列，根的层级为 0，节点 ID 唯一。树复制拓扑，文本和图标由应用按 ID 提供，只在绑定视口及预备行时读取。辅助技术查询也可以按需读取节点文本。
+
+```xml
+<TreeView id="files" width="280" height="320" row-height="22" indent="14"
+          file-icon-src="icons/file.png" folder-icon-src="icons/folder.png"
+          multi-select="true" drag-enabled="true"
+          on-selection-changed="showNode" on-selection-set-changed="updateSelection"
+          on-node-moved="saveTree" />
+```
+
+```cpp
+const XOS::UI::TreeNode nodes[]{{10, 0, true}, {11, 1}, {12, 1}};
+tree.SetNodes(nodes, [&](std::uint64_t id) { return files.at(id).name; });
+tree.SetIconProvider([&](std::uint64_t id) { return files.at(id).icon; });
+tree.SetDropFilter([&](auto source, auto target, auto where) {
+    return CanMoveFile(source, target, where);
+});
+```
+
+`file-icon-src` 和 `folder-icon-src` 接受相对布局文件的位图路径。`SetDefaultIcons()` 可以传入内存中的 Skia 图像。`SetIconProvider()` 可按节点 ID 覆盖默认图标，返回空图像时继续使用默认图标。`show-icons="false"` 隐藏图标并收回图标占位。
+
+`indent` 或 `SetIndent()` 设置每深入一级增加的水平距离，默认 14 个逻辑像素。`GetIndent()` 返回配置值。很深的层级会按当前宽度限制视觉缩进，行点击与箭头位置使用同一计算。
+
+`SetExpanded()` 控制展开状态。`Select()` 和 `ScrollToNode()` 使用稳定 ID。`InsertNodes()`、`RemoveNode()`、`ReplaceNode()` 和 `VisitNodes()` 可以操作整棵树或指定子树。`ApplyEdits()` 按顺序校验并原子提交插入、删除、替换和移动，批中可以引用前一操作插入的节点。结构修改一次性重建索引，展开、折叠和随机定位使用对数级查询或更新。层深由数据决定，遍历不会使用递归调用栈，视觉缩进会为文字保留空间。
+
+`ClearChildren(id)` 保留父节点并删除全部后代，`Clear()` 清空整棵树与选中状态。`SetNodeEnabled(id, false)` 禁用单行的选择、激活与拖放，键盘导航跳过该行。可通过 `IsNodeEnabled(id)` 查询。子节点拥有独立状态。
+
+可为还没有加载子数据的节点设置 `TreeNode::expandable_ = true`。收到 `node-expanded` 后，应用可读取数据并调用 `InsertNodes()` 更新子节点。`PickNode(point)` 可在右键事件中取得行 ID，再用项目的菜单组件显示对应操作。
+
+`multi-select="true"` 或 `SetMultiSelect(true)` 开启多选。Ctrl 点选在 Windows 与 Linux 上切换单行，macOS 使用 ⌘。Shift 点选及 Shift 加方向键选择可见范围，Ctrl 或 ⌘ 加 A 选择当前已展开的可用节点。连续选区以区间存储，选择范围不创建行组件，也不读取标签或图标。禁用或折叠造成不可选的节点会从选区移除。
+
+`GetSelection()` 返回主选中节点。`GetSelectedCount()` 返回选区大小，`VisitSelection()` 按显示顺序枚举 ID，`SetSelectedNodes()`、`SelectRange()` 和 `ToggleSelection()` 可在 C++ 中修改选区。`selection-changed` 携带主节点 ID，`selection-set-changed` 携带选区大小。启用 `on-node-context-menu` 后，右键已选行保留现有选区。
+
+拖放默认关闭，可通过 XML 或 `SetDragEnabled()` 打开。拖到行边缘前后插入，拖到分支中部移入该分支，靠近视口边缘时自动滚动。如果从已选行开始拖动，最外层的选中子树作为一批移动，任一落点检查失败都会拒绝整批。树会拒绝循环移动。应用可用 `SetDropFilter()` 限制落点。`node-expanded`、`node-collapsed`、`node-activated` 和 `selection-changed` 携带十进制节点 ID，清空选中时值为空。`node-moved` 携带三个以空格分隔的字段，即源 ID、目标 ID 和 `before`、`inside` 或 `after`。移动多棵子树时还会发出一次 `nodes-moved`，值为移动的子树数。
+
+用 `FindNext()` 查找标签中的子串，支持前后查找、循环、大小写选项和只查当前已展开的节点。默认可查折叠分支，也能通过 `SetSearchProvider()` 接入应用的数据索引。默认搜索只读取节点标签。查找结果可以交给 `SearchAndReveal()` 展开祖先、选中并定位。
+
+`EnsureNodeVisible(id, options)` 可以定位折叠分支中的节点，`ScrollToNode(id, options)` 用于已经展开的节点。`TreeScrollOptions` 支持最近边缘、顶部、居中与底部四种对齐。把 `duration_` 设为正值可按原生帧时钟平滑滚动，系统启用减弱动态效果时直接定位。`IsNodeInViewport()` 检查当前实际可见区域，`CancelScrollAnimation()` 可中断动画。鼠标按下、滚轮或 Esc 也可接管滚动。
+
+`nodes-changed` 在结构提交后携带节点总数，`node-enabled` 和 `node-disabled` 携带状态变化的节点 ID。`node-found` 和 `node-revealed` 携带节点 ID，`search-miss` 携带搜索词。`scroll-animation-started` 携带目标偏移，`scroll-animation-finished` 和 `scroll-animation-cancelled` 携带实际偏移，单位均为逻辑像素。
+
+在组件展台选择 `TreeView`。输入 `record-500000` 并点击 Find next 可以测试搜索、展开和动画定位。运行 `xmake run ui_tests --tree-view` 可以验证百万节点、百万层单链、图标、搜索、键鼠操作和批量修改。原生动画及提交测试使用 `xmake run ui_tests --native-tree-view cpu` 或 `gpu`。
 
 ### 多级菜单与输入框右键菜单
 

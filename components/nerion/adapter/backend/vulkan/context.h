@@ -6,6 +6,7 @@
 #ifndef NXR_ADAPTER_VULKAN_CONTEXT_H
 #define NXR_ADAPTER_VULKAN_CONTEXT_H
 
+#include "../../../host-graphics.h"
 #include "../../../platform/surface.h"
 #include "../../point-raster-limits.h"
 
@@ -13,6 +14,10 @@
 #include <string_view>
 
 #include <vulkan/vulkan.h>
+
+#if defined(_WIN32)
+#include "../../../platform/windows/vulkan-loader.h"
+#endif
 
 namespace XOS::Nerion::Detail {
 
@@ -23,9 +28,10 @@ class VulkanContext final {
 public:
 
     /**
-     * @brief Create a Vulkan instance without requiring a host window.
+     * @brief Create a Vulkan instance or borrow a matching host graphics device.
+     * @param host Optional host Vulkan handles.
      */
-    VulkanContext();
+    explicit VulkanContext(const HostGraphics& host = {});
 
     /**
      * @brief Release the logical device and instance after child resources are destroyed.
@@ -84,6 +90,14 @@ public:
     }
 
     /**
+     * @brief Report whether this context shares the application's device and graphics queue.
+     * @return True when the caller retains ownership of Vulkan handles.
+     */
+    [[nodiscard]] bool IsBorrowed() const noexcept {
+        return borrowed_;
+    }
+
+    /**
      * @brief Return whether four portable canvas sample locations are enabled on this device.
      */
     [[nodiscard]] bool SupportsWebGlMsaa() const noexcept {
@@ -136,6 +150,11 @@ private:
      * @brief Whether this instance enabled the native platform's WSI extensions.
      */
     bool surface_enabled_{};
+
+    /**
+     * @brief The host retains ownership of every imported native Vulkan handle.
+     */
+    bool borrowed_{};
 
     /**
      * @brief Whether the chosen device enabled swapchain operations.

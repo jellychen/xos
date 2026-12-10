@@ -199,13 +199,15 @@ const ClearPass* ClearOnly(const Frame& frame) {
  * @param previous Previous value used as an input for comparison or reuse.
  * @param next Next value or state after the transition.
  * @param externalStage Additional source stage for an acquired image's semaphore wait.
+ * @param externalAccess Earlier host accesses ordered before overwriting a shared image.
  */
 void ColorLayout(
     VkCommandBuffer      commands,
     VkImage              image,
     VkImageLayout        previous,
     VkImageLayout        next,
-    VkPipelineStageFlags externalStage = 0) {
+    VkPipelineStageFlags externalStage  = 0,
+    VkAccessFlags        externalAccess = 0) {
     const bool           drawn      = previous == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     const bool           copied     = previous == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     const bool           copiedFrom = previous == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -231,12 +233,13 @@ void ColorLayout(
     default: break;
     }
     const VkImageMemoryBarrier barrier{
-        .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-        .srcAccessMask       = drawn        ? VkAccessFlags{VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT}
-                               : copied     ? VkAccessFlags{VK_ACCESS_TRANSFER_WRITE_BIT}
-                               : copiedFrom ? VkAccessFlags{VK_ACCESS_TRANSFER_READ_BIT}
-                               : sampled    ? VkAccessFlags{VK_ACCESS_SHADER_READ_BIT}
-                                            : VkAccessFlags{},
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask =
+            externalAccess | (drawn        ? VkAccessFlags{VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT}
+                              : copied     ? VkAccessFlags{VK_ACCESS_TRANSFER_WRITE_BIT}
+                              : copiedFrom ? VkAccessFlags{VK_ACCESS_TRANSFER_READ_BIT}
+                              : sampled    ? VkAccessFlags{VK_ACCESS_SHADER_READ_BIT}
+                                           : VkAccessFlags{}),
         .dstAccessMask       = access,
         .oldLayout           = previous,
         .newLayout           = next,
@@ -288,7 +291,8 @@ public:
      * @param options Options controlling the requested operation.
      */
     explicit VulkanDevice(const IsolatedOptions& options)
-        : measure_gpu_(options.enable_gpu_timing_),
+        : context_(options.host_),
+          measure_gpu_(options.enable_gpu_timing_),
           forward_pipeline_capacity_(options.forward_pipeline_cache_capacity_) {
     }
 
@@ -317,6 +321,25 @@ public:
      */
     [[nodiscard]] std::size_t ForwardPipelineCacheSize() const noexcept override {
         return scene_pipeline_ ? scene_pipeline_->ForwardPipelineCacheSize() : 0;
+    }
+
+    /**
+     * @brief Check the selected device's RGBA16F blend, sampling and transfer operations.
+     */
+    [[nodiscard]] bool SupportsHdrComposition() const noexcept override {
+        if (!context_.physical_) {
+            return false;
+        }
+        constexpr auto required = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
+                                  VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT |
+                                  VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                  VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                                  VK_FORMAT_FEATURE_TRANSFER_SRC_BIT |
+                                  VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(
+            context_.physical_, VulkanSceneTarget::hdr_format_, &properties);
+        return (properties.optimalTilingFeatures & required) == required;
     }
 
     /**
@@ -398,6 +421,13 @@ public:
      * @param frame Recorded frame and the resources referenced by its passes.
      */
     void Update(const Frame& frame) override;
+
+    /**
+     * @brief Publish a resolved frame into the host's texture on the shared graphics stream.
+     * @param frame Recorded View and composition passes.
+     * @param target Host texture matching the final frame extent.
+     */
+    void RenderToTexture(const Frame& frame, const HostTexture& target) override;
 
     /**
      * @brief Complete the full offscreen frame on the Vulkan graphics queue.
@@ -507,9 +537,9 @@ private:
 
     /**
      * @brief Create a FIFO swapchain for the latest nonempty host framebuffer extent.
-     * @return True when the presentation resources were recreated successfully.
+     * @return Vulkan status, including VK_NOT_READY while the native and requested extents differ.
      */
-    [[nodiscard]] bool RecreateSwapchain();
+    [[nodiscard]] VkResult RecreateSwapchain();
 
     /**
      * @brief Release synchronization names and images owned by the prior swapchain.
@@ -571,6 +601,16 @@ private:
      * @brief Current native presentation surface. The public renderer holds its host owner.
      */
     VkSurfaceKHR surface_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Require an alpha-capable swapchain for transparent native windows.
+     */
+    bool compositor_alpha_{};
+
+    /**
+     * @brief Whether the window system can inherit alpha from its native visual.
+     */
+    bool allow_inherited_alpha_{};
 
     /**
      * @brief Swapchain associated with the attached native surface.
@@ -797,7 +837,14 @@ private:
  */
 VulkanDevice::~VulkanDevice() {
     if (context_.device_) {
-        vkDeviceWaitIdle(context_.device_);
+        /*
+         * Hosted rendering submits only to the supplied queue. Other host queues stay independent.
+         */
+        if (context_.IsBorrowed()) {
+            vkQueueWaitIdle(context_.graphics_queue_);
+        } else {
+            vkDeviceWaitIdle(context_.device_);
+        }
         DestroySwapchain();
         DestroyCommands();
     }
@@ -814,11 +861,31 @@ void VulkanDevice::Attach(const Surface& surface) {
     const auto replacement = context_.CreateSurface(surface);
     try {
         SetupCommands(replacement);
+        if (surface.RequiresCompositorAlpha()) {
+            /*
+             * Reject opaque-only presentation while backend selection can still fall back.
+             * Win32 HWND presentation needs an explicit premultiplied mode.
+             */
+            VkSurfaceCapabilitiesKHR caps{};
+            CheckVulkan(
+                vkGetPhysicalDeviceSurfaceCapabilitiesKHR(context_.physical_, replacement, &caps),
+                "Checking desktop presentation transparency");
+            VkCompositeAlphaFlagsKHR allowed = VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
+            if (surface.Kind() != SurfaceKind::WIN32_WINDOW) {
+                allowed |= VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+            }
+            if (!(caps.supportedCompositeAlpha & allowed)) {
+                throw std::runtime_error(
+                    "The Vulkan surface cannot present per-pixel window alpha");
+            }
+        }
         Detach();
     } catch (...) {
         vkDestroySurfaceKHR(context_.instance_, replacement, nullptr);
         throw;
     }
+    compositor_alpha_      = surface.RequiresCompositorAlpha();
+    allow_inherited_alpha_ = surface.Kind() != SurfaceKind::WIN32_WINDOW;
     surface_         = replacement;
     swapchain_dirty_ = true;
 }
@@ -1189,15 +1256,9 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
         const bool  webGlSamples = attachment.UsesWebGlSampleLocations() &&
                                    samples == VK_SAMPLE_COUNT_4_BIT && context_.SupportsWebGlMsaa();
         if (attachment.hdr_ && !hdr_validated_) {
-            ValidateFormat(
-                context_.physical_,
-                VulkanSceneTarget::hdr_format_,
-                VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
-                    VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT |
-                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
-                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
-                    VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT,
-                "Vulkan device does not support RGBA16F composition and sampling");
+            if (!SupportsHdrComposition()) {
+                throw std::runtime_error("Vulkan device does not support RGBA16F composition and sampling");
+            }
             hdr_validated_ = true;
         }
         if (attachment.sample_depth_ && !depth_validated_) {
@@ -2187,6 +2248,7 @@ bool VulkanDevice::CanBegin(VulkanFrameSlot& slot, bool wait) const {
             vkWaitForFences(context_.device_, 1, &slot.complete_, VK_TRUE, UINT64_MAX),
             "Waiting for Vulkan frame");
         slot.pending_ = false;
+        slot.host_texture_owner_.reset();
         slot.retired_forward_pipelines_.clear();
         return true;
     }
@@ -2196,6 +2258,7 @@ bool VulkanDevice::CanBegin(VulkanFrameSlot& slot, bool wait) const {
     }
     CheckVulkan(status, "Checking Vulkan frame fence");
     slot.pending_ = false;
+    slot.host_texture_owner_.reset();
     slot.retired_forward_pipelines_.clear();
     return true;
 }
@@ -2307,22 +2370,29 @@ void VulkanDevice::DestroySwapchain() noexcept {
     }
     display_ready_.clear();
     swap_images_.clear();
-    vkDestroySwapchainKHR(context_.device_, swapchain_, nullptr);
-    swapchain_ = VK_NULL_HANDLE;
+
+    /*
+     * Offscreen and borrowed devices may not even enable the swapchain extension.
+     */
+    if (swapchain_) {
+        vkDestroySwapchainKHR(context_.device_, swapchain_, nullptr);
+        swapchain_ = VK_NULL_HANDLE;
+    }
 }
 
 /**
  * @brief Create a FIFO swapchain for the latest nonempty host framebuffer extent.
- * @return True when the presentation resources were recreated successfully.
+ * @return Vulkan status, including VK_NOT_READY while the native and requested extents differ.
  */
-bool VulkanDevice::RecreateSwapchain() {
+VkResult VulkanDevice::RecreateSwapchain() {
     if (!surface_ || requested_.width_ <= 0 || requested_.height_ <= 0) {
-        return false;
+        return VK_NOT_READY;
     }
     VkSurfaceCapabilitiesKHR caps{};
-    CheckVulkan(
-        vkGetPhysicalDeviceSurfaceCapabilitiesKHR(context_.physical_, surface_, &caps),
-        "Querying Vulkan surface capabilities");
+    auto result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(context_.physical_, surface_, &caps);
+    if (result != VK_SUCCESS) {
+        return result;
+    }
     auto extent = caps.currentExtent;
     // A variable extent is chosen by the client. Clamp the request to what the native surface can
     // allocate.
@@ -2336,23 +2406,38 @@ bool VulkanDevice::RecreateSwapchain() {
             caps.minImageExtent.height,
             caps.maxImageExtent.height);
     }
-    // A minimized native surface cannot acquire a drawable. Wait for the
-    // next resize without changing retained views.
-    if (extent.width == 0 || extent.height == 0) {
-        return false;
+
+    /*
+     * The host and WSI can observe a resize on different frames. Keep the old swapchain
+     * until a replacement can actually display the requested layout.
+     */
+#if defined(VK_USE_PLATFORM_ANDROID_KHR)
+    /*
+     * BufferQueue can publish its new orientation only once a replacement swapchain connects.
+     */
+    if (!extent.width || !extent.height) {
+#else
+    if (extent.width != static_cast<uint32_t>(requested_.width_) ||
+        extent.height != static_cast<uint32_t>(requested_.height_)) {
+#endif
+        return VK_NOT_READY;
     }
     if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
         throw std::runtime_error("The Vulkan surface does not support transfer writes");
     }
     uint32_t formatCount = 0;
-    CheckVulkan(
-        vkGetPhysicalDeviceSurfaceFormatsKHR(context_.physical_, surface_, &formatCount, nullptr),
-        "Counting Vulkan surface formats");
+    result =
+        vkGetPhysicalDeviceSurfaceFormatsKHR(context_.physical_, surface_, &formatCount, nullptr);
+    if (result != VK_SUCCESS) {
+        return result;
+    }
     std::vector<VkSurfaceFormatKHR> formats(formatCount);
-    CheckVulkan(
-        vkGetPhysicalDeviceSurfaceFormatsKHR(
-            context_.physical_, surface_, &formatCount, formats.data()),
-        "Querying Vulkan surface formats");
+    result = vkGetPhysicalDeviceSurfaceFormatsKHR(
+        context_.physical_, surface_, &formatCount, formats.data());
+    if (result != VK_SUCCESS) {
+        return result;
+    }
+    formats.resize(formatCount);
     const auto choice = std::ranges::find_if(formats, [](const auto& format) {
         return (format.format == rgbaFormat || format.format == VK_FORMAT_B8G8R8A8_UNORM ||
                 format.format == VK_FORMAT_UNDEFINED) &&
@@ -2369,8 +2454,13 @@ bool VulkanDevice::RecreateSwapchain() {
         VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
         VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR,
     };
-    const auto alpha = std::ranges::find_if(
-        alphaModes, [&](auto mode) { return (caps.supportedCompositeAlpha & mode) != 0; });
+    const auto alpha = std::ranges::find_if(alphaModes, [&](auto mode) {
+        if (compositor_alpha_ && mode != VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR &&
+            (mode != VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR || !allow_inherited_alpha_)) {
+            return false;
+        }
+        return (caps.supportedCompositeAlpha & mode) != 0;
+    });
     if (alpha == alphaModes.end()) {
         throw std::runtime_error("No Vulkan presentation alpha mode is available");
     }
@@ -2381,8 +2471,14 @@ bool VulkanDevice::RecreateSwapchain() {
 #else
     const auto preTransform = caps.currentTransform;
 #endif
-    CheckVulkan(vkDeviceWaitIdle(context_.device_), "Completing old Vulkan swapchain work");
-    DestroySwapchain();
+    /*
+     * The first attach has no display submissions to drain.
+     */
+    if (swapchain_) {
+        CheckVulkan(
+            vkQueueWaitIdle(context_.graphics_queue_), "Completing old Vulkan swapchain work");
+        DestroySwapchain();
+    }
     const VkSwapchainCreateInfoKHR info{
         .sType            = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
         .surface          = surface_,
@@ -2399,9 +2495,10 @@ bool VulkanDevice::RecreateSwapchain() {
         .clipped          = VK_TRUE,
     };
     try {
-        CheckVulkan(
-            vkCreateSwapchainKHR(context_.device_, &info, nullptr, &swapchain_),
-            "Creating Vulkan swapchain");
+        result = vkCreateSwapchainKHR(context_.device_, &info, nullptr, &swapchain_);
+        if (result != VK_SUCCESS) {
+            return result;
+        }
         uint32_t count = 0;
         CheckVulkan(
             vkGetSwapchainImagesKHR(context_.device_, swapchain_, &count, nullptr),
@@ -2425,7 +2522,7 @@ bool VulkanDevice::RecreateSwapchain() {
     }
     presented_       = {static_cast<int>(extent.width), static_cast<int>(extent.height)};
     swapchain_dirty_ = false;
-    return true;
+    return VK_SUCCESS;
 }
 
 /**
@@ -2435,8 +2532,20 @@ bool VulkanDevice::RecreateSwapchain() {
  */
 PresentResult VulkanDevice::Present(const Frame& frame) {
     const auto* clear = ClearOnly(frame);
-    if (swapchain_dirty_ && !RecreateSwapchain()) {
-        return {FrameStatus::SKIPPED};
+    if (swapchain_dirty_) {
+        const auto result = RecreateSwapchain();
+        if (result == VK_ERROR_SURFACE_LOST_KHR) {
+            return {FrameStatus::SURFACE_LOST};
+        }
+
+        /*
+         * Another native resize can invalidate the extent or the format list mid-query.
+         */
+        if (result == VK_NOT_READY || result == VK_ERROR_OUT_OF_DATE_KHR ||
+            result == VK_INCOMPLETE) {
+            return {FrameStatus::SKIPPED};
+        }
+        CheckVulkan(result, "Preparing Vulkan window swapchain");
     }
     if (frame.OutputSize() != presented_) {
         swapchain_dirty_ = true;
@@ -2461,6 +2570,9 @@ PresentResult VulkanDevice::Present(const Frame& frame) {
         // Fence the queued Skia writes even when presentation fails to acquire its target.
         Begin(slot);
         Submit(slot);
+    }
+    if (acquired == VK_ERROR_SURFACE_LOST_KHR) {
+        return {FrameStatus::SURFACE_LOST, !frame.skia_.empty()};
     }
     if (acquired == VK_NOT_READY || acquired == VK_TIMEOUT ||
         acquired == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -2530,10 +2642,14 @@ PresentResult VulkanDevice::Present(const Frame& frame) {
     PublishGpuTiming(slot, result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR);
     // Android may report suboptimal on every present while the system owns display rotation.
     // Its host Resize callback and OUT_OF_DATE still invalidate buffers that need replacement.
-    swapchain_dirty_ = acquired == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR;
+    swapchain_dirty_ = result == VK_ERROR_OUT_OF_DATE_KHR;
 #if !defined(VK_USE_PLATFORM_ANDROID_KHR)
-    swapchain_dirty_ = swapchain_dirty_ || result == VK_SUBOPTIMAL_KHR;
+    swapchain_dirty_ =
+        swapchain_dirty_ || acquired == VK_SUBOPTIMAL_KHR || result == VK_SUBOPTIMAL_KHR;
 #endif
+    if (result == VK_ERROR_SURFACE_LOST_KHR) {
+        return {FrameStatus::SURFACE_LOST, draws || !frame.skia_.empty()};
+    }
     if (result == VK_ERROR_OUT_OF_DATE_KHR) {
         // Presentation rejected the image after offscreen passes were already submitted.
         return {FrameStatus::SKIPPED, draws || !frame.skia_.empty()};
@@ -2553,6 +2669,84 @@ void VulkanDevice::Update(const Frame& frame) {
     // Paints on retained targets remain ordered with later updates, readback and presentation.
     SubmitOffscreen(frame, update_slots_[next_update_], false);
     next_update_ = (next_update_ + 1) % update_slots_.size();
+}
+
+/**
+ * @brief Publish resolved color and its sampling layout on the host's graphics queue.
+ * @param frame Recorded View and composition passes.
+ * @param target Host image and whether it was already in its sampling layout.
+ */
+void VulkanDevice::RenderToTexture(const Frame& frame, const HostTexture& target) {
+#if VK_USE_64_BIT_PTR_DEFINES
+    const auto image = reinterpret_cast<VkImage>(target.handle_);
+#else
+    const auto image = static_cast<VkImage>(target.handle_);
+#endif
+    const auto* clear = ClearOnly(frame);
+    SetupCommands();
+    auto& slot = update_slots_[next_update_];
+
+    /*
+     * Wait only when all available producer slots still contain in-flight work.
+     */
+    static_cast<void>(CanBegin(slot, true));
+    CollectGpuTiming();
+    if (!clear) {
+        PrepareScene(frame, slot);
+#if defined(NXR_HAS_SKIA)
+        DrawSkiaLayers(frame, slot);
+#endif
+    }
+
+    Begin(slot);
+    BeginGpuTiming(slot);
+
+    /*
+     * The entire destination is overwritten. Discarding its old layout is valid on both the
+     * first and later frames, but earlier sampling and writes must still finish on this queue.
+     */
+    const auto previous =
+        target.sampleable_ ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+    ColorLayout(
+        slot.commands_,
+        image,
+        previous,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+        VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    if (clear) {
+        ClearTarget(slot.commands_, image, clear->color_);
+    } else {
+        EncodeScene(frame, slot, true);
+        const auto        source = slot.targets_[frame.output_target_]->color_.image_;
+        const VkImageCopy region{
+            .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+            .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+            .extent         = {uint32_t(target.size_.width_), uint32_t(target.size_.height_), 1},
+        };
+        vkCmdCopyImage(
+            slot.commands_,
+            source,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            image,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            1,
+            &region);
+        FinishOutputTransfer(slot.commands_, frame, source);
+    }
+    ColorLayout(
+        slot.commands_,
+        image,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    EndGpuTiming(slot);
+    Submit(slot);
+    slot.host_texture_owner_ = target.lifetime_;
+    next_update_ = (next_update_ + 1) % update_slots_.size();
+    PublishGpuTiming(slot, false);
+    if (!clear && slot.textures_) {
+        texture_cache_->CommitUploads(*slot.textures_);
+    }
 }
 
 /**

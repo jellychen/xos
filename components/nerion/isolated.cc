@@ -46,11 +46,89 @@ public:
      * @brief Create the device on the constructing thread without attaching a surface.
      * @param options Options controlling the requested operation.
      */
-    explicit Impl(IsolatedOptions options)
-        : device_(Detail::MakeDevice(options)),
-          compositor_(device_->MaxSampledTextureExtent(),
-                      device_->SupportsScreenSpaceAmbientOcclusion()),
-          transparent_background_(options.transparent_background_) {
+    explicit Impl(const IsolatedOptions& options, const Surface* surface)
+        : device_(Detail::MakeDevice(options, surface)),
+          compositor_(
+              device_->MaxSampledTextureExtent(),
+              device_->SupportsScreenSpaceAmbientOcclusion()),
+          transparent_background_(options.transparent_background_),
+          hosted_(options.host_.backend_ != Backend::AUTOMATIC) {
+    }
+
+    /**
+     * @brief Select a device that can initialize the requested output, including an optional
+     * window.
+     * @param surface Optional native window. A null surface with nonempty size requests a headless
+     * device.
+     * @param size Initial physical extent. An empty extent defers the first rendering.
+     * @param ratio Physical pixels per logical unit.
+     * @param options Requested backend or automatic platform selection.
+     * @return Initialized renderer on its submission thread.
+     */
+    static std::unique_ptr<Impl>
+    Open(const Surface* surface, PixelSize size, float ratio, IsolatedOptions options) {
+        /*
+         * Reject invalid input before creating a device or trying an alternative backend.
+         */
+        ValidateSize(size, ratio);
+        if (surface && options.host_.backend_ != Backend::AUTOMATIC) {
+            throw std::invalid_argument("An exclusive window requires a renderer-owned device");
+        }
+        const auto open = [&] {
+            auto state = std::make_unique<Impl>(options, surface);
+            if (surface) {
+                state->AttachPresentation(*surface, size, ratio);
+            } else if (size.width_ > 0 && size.height_ > 0) {
+                state->device_->InitializeOffscreen();
+                state->ResizePresentation(size, ratio);
+                state->size_        = size;
+                state->pixel_ratio_ = ratio;
+            }
+            state->RememberLayout(size, ratio);
+            return state;
+        };
+        if (options.backend_ != Backend::AUTOMATIC ||
+            options.host_.backend_ != Backend::AUTOMATIC) {
+            return open();
+        }
+
+        /*
+         * A compiled driver can still be missing at runtime or reject this particular window.
+         */
+        std::string failures;
+        for (const auto candidate : {
+#if defined(NXR_HAS_METAL)
+                 Backend::METAL,
+#endif
+#if defined(NXR_DESKTOP_VULKAN_WSI) && defined(NXR_HAS_VULKAN)
+                 /*
+                  * Keep a surface-less desktop renderer attachable to either native protocol.
+                  */
+                 Backend::VULKAN,
+#endif
+#if defined(NXR_HAS_GLES)
+                 Backend::GLES,
+#endif
+#if !defined(NXR_DESKTOP_VULKAN_WSI) && defined(NXR_HAS_VULKAN)
+                 Backend::VULKAN,
+#endif
+                 Backend::AUTOMATIC}) {
+            if (candidate == Backend::AUTOMATIC) {
+                break;
+            }
+            options.backend_ = candidate;
+            try {
+                return open();
+            } catch (const std::runtime_error& error) {
+                /*
+                 * Only runtime driver failures justify fallback. Preserve caller input errors.
+                 */
+                failures += "\n";
+                failures += error.what();
+            }
+        }
+        throw std::runtime_error(
+            "No available backend could initialize the requested output" + failures);
     }
 
     /**
@@ -80,10 +158,41 @@ public:
      * @param size Physical framebuffer extent of the replacement surface.
      * @param ratio Physical pixels per logical unit.
      */
-    void AttachPresentation(Surface&& surface, PixelSize size, float ratio) {
+    void AttachPresentation(const Surface& surface, PixelSize size, float ratio) {
+        /*
+         * Hosted devices already belong to an application command stream.
+         */
+        if (hosted_) {
+            throw std::logic_error("Host graphics can only render offscreen");
+        }
         ValidateSize(size, ratio);
-        device_->Attach(surface);
-        surface_ = std::move(surface);
+
+        /*
+         * Duplicate configure callbacks must not re-create a swapchain for the same window.
+         */
+        const bool same = surface_ && surface_->Kind() == surface.Kind() &&
+                          surface_->NativeDisplay() == surface.NativeDisplay() &&
+                          surface_->NativeHandle() == surface.NativeHandle() &&
+                          surface_->X11Window() == surface.X11Window() &&
+                          surface_->RequiresCompositorAlpha() == surface.RequiresCompositorAlpha();
+        if (!same) {
+#if defined(NXR_HAS_APPLE_LAYER)
+            /*
+             * EGL may allocate its swap images during attach. Supply the Retina scale before
+             * that allocation so the first frame already has the requested physical size.
+             */
+            Detail::ResizeAppleLayer(surface, size, ratio);
+#endif
+            device_->Attach(surface);
+        }
+
+        /*
+         * Keep the ownership contract of the newest successful attach, even for the same handle.
+         */
+        surface_ = surface;
+        if (same && size_ == size && pixel_ratio_ == ratio) {
+            return;
+        }
 
         // Apply the new surface's layout directly, without briefly applying the old extent.
         ResizePresentation(size, ratio);
@@ -157,6 +266,12 @@ public:
             [&](const Detail::Frame& frame) { return device_->Present(frame); });
         if (result.status_ == FrameStatus::RENDERED) {
             RememberLayout(size_, pixel_ratio_);
+        } else if (result.status_ == FrameStatus::SURFACE_LOST) {
+            /*
+             * Retire the driver's window resources before releasing the native lifetime token.
+             */
+            device_->Detach();
+            surface_.reset();
         }
         return result.status_;
     }
@@ -234,6 +349,54 @@ public:
             export_size_        = extent;
             export_pixel_ratio_ = ratio;
         }
+    }
+
+    /**
+     * @brief Submit a View tree into a texture owned by the same host graphics stream.
+     * @param root Scene or View tree supplying the frame contents.
+     * @param target Host-owned native destination.
+     * @param pixelRatio Physical pixels per logical point.
+     * @param standalone Whether the root is the private single-scene convenience View.
+     */
+    void
+    WriteTexture(const View& root, const HostTexture& target, float pixelRatio, bool standalone) {
+        RequireRenderThread();
+
+        /*
+         * Reject native handles from independent devices before recording any View changes.
+         */
+        if (!hosted_) {
+            throw std::logic_error("RenderToTexture requires HostGraphics");
+        }
+        ValidateSize(target.size_, pixelRatio);
+        if (!target.handle_ || target.backend_ != device_->GetBackend() ||
+            target.size_.width_ == 0 || target.size_.height_ == 0) {
+            throw std::invalid_argument(
+                "RenderToTexture requires a matching nonempty host texture");
+        }
+
+        /*
+         * Keep the regular View and post-processing plan, replacing only its final destination.
+         */
+        Submit(
+            [&]() -> const Detail::Frame& {
+                return compositor_.Build(
+                    root,
+                    target.size_,
+                    pixelRatio,
+                    FrameClearColor(),
+                    output_,
+                    true,
+                    PostEffects(),
+                    false,
+                    false,
+                    standalone);
+            },
+            [&](const Detail::Frame& frame) {
+                device_->RenderToTexture(frame, target);
+                return true;
+            });
+        RememberLayout(target.size_, pixelRatio);
     }
 
     /**
@@ -358,13 +521,28 @@ public:
      * @brief Persistent root for app-owned SceneView, SkiaView, and other layers.
      */
     ViewGroup root_;
+
+    /**
+     * @brief True when the renderer borrows the application's offscreen graphics stream.
+     */
+    bool hosted_{};
 };
 
 /**
  * @brief Start with an initialized device and no attached native target.
  * @param options Options controlling the requested operation.
  */
-Isolated::Isolated(IsolatedOptions options) : impl_(std::make_unique<Impl>(std::move(options))) {
+Isolated::Isolated(IsolatedOptions options)
+    : impl_(Impl::Open(nullptr, {}, 1, std::move(options))) {
+}
+
+/**
+ * @brief Validate a backend-specific handoff before exposing the private submission device.
+ * @return Device owned by this renderer.
+ */
+Detail::Device& Isolated::SubmissionDevice() const {
+    impl_->RequireRenderThread();
+    return *impl_->device_;
 }
 
 /**
@@ -379,9 +557,7 @@ Isolated::Isolated(int width, int height, IsolatedOptions options) {
     if (width == 0 || height == 0) {
         throw std::invalid_argument("Headless rendering requires a positive width and height");
     }
-    impl_ = std::make_unique<Impl>(std::move(options));
-    impl_->device_->InitializeOffscreen();
-    Resize(extent);
+    impl_ = Impl::Open(nullptr, extent, 1, std::move(options));
 }
 
 /**
@@ -389,8 +565,8 @@ Isolated::Isolated(int width, int height, IsolatedOptions options) {
  * @param surface Native presentation surface supplied by the host.
  * @param options Options controlling the requested operation.
  */
-Isolated::Isolated(Surface surface, IsolatedOptions options) : Isolated(std::move(options)) {
-    AttachSurface(std::move(surface));
+Isolated::Isolated(Surface surface, IsolatedOptions options)
+    : Isolated(std::move(surface), PixelSize{}, 1.0f, std::move(options)) {
 }
 
 /**
@@ -405,8 +581,7 @@ Isolated::Isolated(
     PixelSize       framebufferSize,
     float           pixelRatio,
     IsolatedOptions options)
-    : Isolated(std::move(options)) {
-    AttachSurface(std::move(surface), framebufferSize, pixelRatio);
+    : impl_(Impl::Open(&surface, framebufferSize, pixelRatio, std::move(options))) {
 }
 
 /**
@@ -420,7 +595,7 @@ Isolated::~Isolated() = default;
  */
 void Isolated::AttachSurface(Surface surface) {
     impl_->RequireRenderThread();
-    impl_->AttachPresentation(std::move(surface), impl_->size_, impl_->pixel_ratio_);
+    impl_->AttachPresentation(surface, impl_->size_, impl_->pixel_ratio_);
 }
 
 /**
@@ -431,7 +606,7 @@ void Isolated::AttachSurface(Surface surface) {
  */
 void Isolated::AttachSurface(Surface surface, PixelSize framebufferSize, float pixelRatio) {
     impl_->RequireRenderThread();
-    impl_->AttachPresentation(std::move(surface), framebufferSize, pixelRatio);
+    impl_->AttachPresentation(surface, framebufferSize, pixelRatio);
     impl_->RememberLayout(framebufferSize, pixelRatio);
 }
 
@@ -440,8 +615,14 @@ void Isolated::AttachSurface(Surface surface, PixelSize framebufferSize, float p
  */
 void Isolated::DetachSurface() {
     impl_->RequireRenderThread();
-    impl_->device_->Detach();
-    impl_->surface_.reset();
+
+    /*
+     * A texture renderer has no presentation resources or surface-owned handles to retire.
+     */
+    if (impl_->surface_) {
+        impl_->device_->Detach();
+        impl_->surface_.reset();
+    }
 }
 
 /**
@@ -488,6 +669,14 @@ void Isolated::SetOutputTransform(OutputTransform transform) {
         throw std::invalid_argument("Output exposure must be finite and nonnegative");
     }
     impl_->output_ = transform;
+}
+
+/**
+ * @brief Encode linear scene color once when the destination expects display sRGB.
+ */
+void Isolated::UseDisplayOutput() {
+    impl_->RequireRenderThread();
+    SetOutputTransform({.srgb_ = true, .linear_hdr_ = impl_->device_->SupportsHdrComposition()});
 }
 
 /**
@@ -744,6 +933,41 @@ FrameStatus Isolated::Compose() {
  */
 FrameStatus Isolated::Compose(const View& root) {
     return impl_->Present(root, false);
+}
+
+/**
+ * @brief Submit a fully composed View tree into a host-owned GPU texture.
+ * @param root View tree to render.
+ * @param target Host-owned destination texture and its physical extent.
+ * @param pixelRatio Physical pixels per logical point.
+ */
+void Isolated::RenderToTexture(const View& root, const HostTexture& target, float pixelRatio) {
+    impl_->WriteTexture(root, target, pixelRatio, false);
+}
+
+/**
+ * @brief Render all layers attached to this renderer into the host texture.
+ * @param target Native destination in the host graphics device.
+ * @param pixelRatio Physical pixels per logical point.
+ */
+void Isolated::RenderToTexture(const HostTexture& target, float pixelRatio) {
+    RenderToTexture(Root(), target, pixelRatio);
+}
+
+/**
+ * @brief Draw a scene into the host's texture with the frame plan used for direct scene rendering.
+ * @param scene Scene borrowed while recording.
+ * @param camera Camera used for the scene's projection.
+ * @param target Native destination in the host graphics device.
+ * @param pixelRatio Physical pixels per logical point.
+ */
+void Isolated::RenderToTexture(
+    const Scene&               scene,
+    const XOS::Nerion::Camera& camera,
+    const HostTexture&         target,
+    float                      pixelRatio) {
+    impl_->RequireRenderThread();
+    impl_->WriteTexture(impl_->ConvenienceScene(scene, camera), target, pixelRatio, true);
 }
 
 /**

@@ -26,6 +26,11 @@ struct ElementChildren {
     std::vector<std::shared_ptr<Element>> order_;
 
     /**
+     * @brief Optional layout and traversal subset, ordered independently of the ownership list.
+     */
+    std::shared_ptr<const std::vector<std::shared_ptr<Element>>> layout_order_;
+
+    /**
      * @brief Tree-order indices of direct child branches with a frame source, when cached.
      */
     std::shared_ptr<const std::vector<std::size_t>> frame_indices_;

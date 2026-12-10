@@ -252,7 +252,7 @@ bool Element::SetAttribute(std::string_view name, std::string_view value) {
         return false;
     }
     if (YGNodeIsDirty(node_)) {
-        Invalidate();
+        InvalidateAppearance();
     }
     return true;
 }
@@ -268,7 +268,7 @@ bool Element::SetSize(std::string_view width, std::string_view height) {
         return false;
     }
     if (YGNodeIsDirty(node_)) {
-        Invalidate();
+        InvalidateAppearance();
     }
     return true;
 }

@@ -27,6 +27,7 @@ namespace XOS::Nerion::Detail {
     F(eglTerminate, egl_terminate_)                                \
     F(eglBindAPI, egl_bind_api_)                                   \
     F(eglChooseConfig, egl_choose_config_)                         \
+    F(eglGetConfigAttrib, egl_get_config_attrib_)                  \
     F(eglCreateContext, egl_create_context_)                       \
     F(eglDestroyContext, egl_destroy_context_)                     \
     F(eglCreatePbufferSurface, egl_create_pbuffer_surface_)        \
@@ -118,6 +119,8 @@ namespace XOS::Nerion::Detail {
     F(glViewport, gl_viewport_)                                    \
     F(glScissor, gl_scissor_)                                      \
     F(glEnable, gl_enable_)                                        \
+    F(glIsTexture, gl_is_texture_)                                 \
+    F(glDepthRangef, gl_depth_rangef_)                             \
     F(glIsEnabled, gl_is_enabled_)                                 \
     F(glDisable, gl_disable_)                                      \
     F(glColorMask, gl_color_mask_)                                 \

@@ -174,6 +174,14 @@ public:
     }
 
     /**
+     * @brief Identify the Metal GPU used by this renderer.
+     * @return Device name retained for the lifetime of the renderer.
+     */
+    [[nodiscard]] std::string_view GetDriverName() const noexcept override {
+        return driver_name_;
+    }
+
+    /**
      * @brief Count native forward pipelines created before the current submission.
      */
     [[nodiscard]] std::uint64_t ForwardPipelineBuildCount() const noexcept override {
@@ -185,6 +193,13 @@ public:
      */
     [[nodiscard]] std::size_t ForwardPipelineCacheSize() const noexcept override {
         return lit_pipelines_.Size();
+    }
+
+    /**
+     * @brief Whether scene composition can preserve linear color in half-float textures.
+     */
+    [[nodiscard]] bool SupportsHdrComposition() const noexcept override {
+        return true;
     }
 
     /**
@@ -235,6 +250,13 @@ public:
      * @param frame Recorded frame and the resources referenced by its passes.
      */
     void Update(const Frame& frame) override;
+
+    /**
+     * @brief Publish a resolved frame into the host's texture on the shared graphics stream.
+     * @param frame Recorded View and composition passes.
+     * @param target Host texture matching the final frame extent.
+     */
+    void RenderToTexture(const Frame& frame, const HostTexture& target) override;
 
     /**
      * @brief Complete the full offscreen frame on the Metal command queue.
@@ -736,6 +758,11 @@ private:
 
     // Native device shared by textures, buffers, and the window layer.
     id<MTLDevice> device_;
+
+    /**
+     * @brief Owned UTF-8 name for diagnostics outside an autorelease pool.
+     */
+    std::string driver_name_;
     // Graphics queue sequencing all frame and readback commands.
     id<MTLCommandQueue> queue_;
 #if defined(NXR_HAS_SKIA)
@@ -1121,11 +1148,21 @@ MetalDevice::MetalDevice(const IsolatedOptions& options)
     : forward_pipeline_capacity_(options.forward_pipeline_cache_capacity_),
       gpu_frame_times_(options.enable_gpu_timing_ ? std::make_shared<GpuFrameTimes>() : nullptr) {
     @autoreleasepool {
-        device_ = MTLCreateSystemDefaultDevice();
-        queue_  = [device_ newCommandQueue];
+        /*
+         * A hosted renderer inherits the GPU and submission order from the application's queue.
+         */
+        if (options.host_.backend_ == Backend::METAL) {
+            queue_  = (__bridge id<MTLCommandQueue>)options.host_.queue_;
+            device_ = queue_.device;
+        } else {
+            device_ = MTLCreateSystemDefaultDevice();
+            queue_  = [device_ newCommandQueue];
+        }
         if (!queue_) {
             throw MetalError("Metal device or command queue is unavailable");
         }
+        driver_name_ = device_.name.UTF8String ?: "Metal";
+
         // Native diagnostic consumed immediately if creation fails.
         NSError* error = nil;
         // Assembled shader translation unit for this device.
@@ -4173,6 +4210,62 @@ void MetalDevice::Update(const Frame& frame) {
         UploadCanvas(frame, canvas);
         MetalMeshStream meshes;
         Encode(frame, nil, commands, canvas, meshes);
+        [commands commit];
+    }
+}
+
+/**
+ * @brief Encode directly into a host Metal texture or copy the retained SceneView output.
+ * @param frame Recorded View and composition passes.
+ * @param target Destination that the host will consume on the same command queue.
+ */
+void MetalDevice::RenderToTexture(const Frame& frame, const HostTexture& target) {
+    @autoreleasepool {
+        /*
+         * The destination must match the existing byte-output pipelines.
+         */
+        id<MTLTexture> output = (__bridge id<MTLTexture>)reinterpret_cast<void*>(target.handle_);
+        if (output.device != device_ || output.textureType != MTLTextureType2D ||
+            output.pixelFormat != colorFormat || output.sampleCount != 1 ||
+            output.width != static_cast<NSUInteger>(target.size_.width_) ||
+            output.height != static_cast<NSUInteger>(target.size_.height_) ||
+            !(output.usage & MTLTextureUsageRenderTarget) ||
+            !(output.usage & MTLTextureUsageShaderRead) ||
+            output.storageMode == MTLStorageModeMemoryless ||
+            output.hazardTrackingMode == MTLHazardTrackingModeUntracked) {
+            throw std::invalid_argument("Incompatible host Metal texture");
+        }
+
+        /*
+         * A regular command buffer retains the output and all encoded transient resources.
+         */
+        id<MTLCommandBuffer> commands = [queue_ commandBuffer];
+        if (!commands) {
+            throw MetalError("Creating host Metal command buffer failed");
+        }
+        id<MTLBuffer> canvas = nil;
+        UploadCanvas(frame, canvas);
+        MetalMeshStream meshes;
+        Encode(frame, output, commands, canvas, meshes);
+        if (frame.HasRetainedOutput()) {
+            /*
+             * A direct SceneView keeps its paint for later retained composition.
+             */
+            id<MTLBlitCommandEncoder> copy = [commands blitCommandEncoder];
+            if (!copy) {
+                throw MetalError("Creating host Metal color copy failed");
+            }
+            [copy copyFromTexture:ColorTexture(frame.output_target_, frame, output)
+                      sourceSlice:0
+                      sourceLevel:0
+                     sourceOrigin:MTLOriginMake(0, 0, 0)
+                       sourceSize:MTLSizeMake(output.width, output.height, 1)
+                        toTexture:output
+                 destinationSlice:0
+                 destinationLevel:0
+                destinationOrigin:MTLOriginMake(0, 0, 0)];
+            [copy endEncoding];
+        }
         [commands commit];
     }
 }

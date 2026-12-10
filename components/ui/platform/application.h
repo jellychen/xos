@@ -225,6 +225,17 @@ private:
     std::vector<std::shared_ptr<Window>> windows_;
 
     /**
+     * @brief Dispatch snapshot reused until registration or retirement changes the window list.
+     *        Callbacks retain their own copy of the handle across nested event pumps.
+     */
+    std::shared_ptr<const std::vector<std::shared_ptr<Window>>> dispatch_windows_;
+
+    /**
+     * @brief A close request arrived, or an active frame still holds a closing native window.
+     */
+    bool retirement_pending_ = false;
+
+    /**
      * @brief Posted messages in insertion order with weak recipients and owned payloads.
      */
     std::deque<std::pair<std::weak_ptr<Window>, WindowMessage>> window_messages_;

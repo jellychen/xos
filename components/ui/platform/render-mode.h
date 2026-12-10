@@ -20,6 +20,11 @@ enum class RenderMode {
      * @brief Draw on a CPU-backed Skia surface.
      */
     CPU,
+
+    /**
+     * @brief Delegate the complete drawable to a producer scheduled only by native display ticks.
+     */
+    EXTERNAL,
 };
 
 }

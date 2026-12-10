@@ -366,6 +366,7 @@ void X11Window::Dispatch(XEvent& event) {
         }
         break;
     case ConfigureNotify:
+        NotifyDesktopPlacementChanged();
         if (client_origin_) {
             client_origin_.reset();
             RequestFrame();
@@ -425,9 +426,11 @@ void X11Window::Dispatch(XEvent& event) {
         if (!xi_pointer_ || event.xbutton.send_event) {
             const auto& button = event.xbutton;
             ForwardButton(
-                {event.type == ButtonPress ? PointerEvent::Type::DOWN : PointerEvent::Type::UP,
-                 static_cast<float>(button.x),
-                 static_cast<float>(button.y)},
+                {.type_ = event.type == ButtonPress ? PointerEvent::Type::DOWN : PointerEvent::Type::UP,
+                 .x_ = static_cast<float>(button.x),
+                 .y_ = static_cast<float>(button.y),
+                 .extend_selection_ = (button.state & ShiftMask) != 0,
+                 .toggle_selection_ = (button.state & ControlMask) != 0},
                 button.button,
                 button.x_root,
                 button.y_root,
@@ -1013,6 +1016,7 @@ void X11Window::UpdateRefresh(bool topologyChanged) noexcept {
     const auto refresh = output ? output->refresh_hz_ : 0;
     if (topologyChanged || output_id_ != id || metrics_.refresh_hz_ != refresh) {
         ResetPresentClock();
+        NotifyDesktopPlacementChanged();
         output_id_           = id;
         metrics_.refresh_hz_ = refresh;
     }
@@ -1093,6 +1097,61 @@ void X11Window::SetNativeTitle(std::string_view title) {
         length,
         title.data());
     xcb_flush(connection);
+}
+
+/**
+ * @brief Borrow the presentation handle and current output from the exclusive window.
+ * @return Native descriptor valid while the window is open, or an empty descriptor.
+ */
+NativeDrawable X11Window::GetExternalDrawable() const noexcept {
+    if (IsClosed() || !xid_ || GetRequestedRenderMode() != RenderMode::EXTERNAL) {
+        return {};
+    }
+    int        x{}, y{};
+    ::Window   child{};
+    const bool located = XTranslateCoordinates(
+        backend_.display_, xid_, backend_.screen_->root, 0, 0, &x, &y, &child);
+    return {
+        .kind_      = NativeDrawable::Kind::X11,
+        .display_   = backend_.display_,
+        .xid_       = xid_,
+        .visual_id_ = native_visual_,
+        .screen_id_ = output_id_,
+        .position_  = located ? std::optional{std::pair{x, y}} : std::nullopt};
+}
+
+/**
+ * @brief Request a borderless client extent in logical units.
+ * @param width Requested width in points.
+ * @param height Requested height in points.
+ * @return True when the native resize request was accepted.
+ */
+bool X11Window::SetClientSize(int width, int height) {
+    if (IsClosed() || !xid_ || width < 1 || height < 1 || width > 16384 || height > 16384) {
+        return false;
+    }
+    XResizeWindow(
+        backend_.display_,
+        xid_,
+        std::max(1L, std::lround(width * metrics_.scale_)),
+        std::max(1L, std::lround(height * metrics_.scale_)));
+    XFlush(backend_.display_);
+    return true;
+}
+
+/**
+ * @brief Position the top-left corner in this backend's desktop coordinate system.
+ * @param x Left edge in desktop units.
+ * @param y Top edge in desktop units.
+ * @return True when the native shell accepts the requested origin.
+ */
+bool X11Window::SetDesktopPosition(int x, int y) {
+    if (IsClosed() || !xid_) {
+        return false;
+    }
+    XMoveWindow(backend_.display_, xid_, x, y);
+    XFlush(backend_.display_);
+    return true;
 }
 
 /**

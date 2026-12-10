@@ -11,11 +11,11 @@
 #include "view-factory.h"
 #include "view/base/element-group.h"
 #if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_VIEW)
-#include "view/controller/advanced/markdown-view.h"
+#include "view/controller/ext/markdown-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_RICH_TEXT)
 #include "rich-text-xml.h"
-#include "view/controller/advanced/rich-text.h"
+#include "view/controller/ext/rich-text.h"
 #endif
 #include "xml/xml-element.h"
 

@@ -14,9 +14,18 @@ namespace XOS::Nerion::Detail {
  * @param options Options controlling the requested operation.
  * @return The owned graphics backend device, or null if initialization failed.
  */
-std::unique_ptr<Device> MakeDevice(const IsolatedOptions& options) {
+std::unique_ptr<Device> MakeDevice(const IsolatedOptions& options, const Surface* surface) {
     // Requested backend, resolved to the build-specific default for Auto.
     auto backend = options.backend_;
+    if (options.host_.backend_ != Backend::AUTOMATIC) {
+        /*
+         * Resolve automatic selection to the stream actually supplied by the host.
+         */
+        if (backend != Backend::AUTOMATIC && backend != options.host_.backend_) {
+            throw std::invalid_argument("Requested rendering backend does not match host graphics");
+        }
+        backend = options.host_.backend_;
+    }
     if (backend == Backend::AUTOMATIC) {
 #if defined(NXR_HAS_METAL)
         backend = Backend::METAL;
@@ -35,7 +44,7 @@ std::unique_ptr<Device> MakeDevice(const IsolatedOptions& options) {
 #endif
     case Backend::GLES:
 #if defined(NXR_HAS_GLES)
-        return MakeGlesDevice(options);
+        return MakeGlesDevice(options, surface);
 #else
         throw std::runtime_error("The GLES backend is not available in this build");
 #endif

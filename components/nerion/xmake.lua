@@ -56,6 +56,9 @@ target("nerion")
     if is_plat("android") then
         -- The host links this archive into a JNI or NativeActivity shared library.
         add_cxflags("-fPIC")
+        add_files("platform/android/surface.cc")
+        add_headerfiles("(platform/android/surface.h)", {prefixdir = "nerion"})
+        add_syslinks("android", {public = true})
     end
     add_installfiles("postprocess/pass/smaa-license.txt", "postprocess/pass/three-license.txt",
         "adapter/rect-area-ltc-license.txt",
@@ -206,13 +209,17 @@ target("nerion")
             add_syslinks("m", {public = true})
         end
         -- Compile the portable decoder and the upstream image scaler into the same static archive.
+        local avif_compile = {
+            defines = avif_defines,
+            sysincludedirs = {path.join(avif_include, "libavif/include"),
+                path.join(avif_include, "libavif/third_party/libyuv/include"),
+                path.join(avif_include, "dav1d"), path.join(avif_include, "dav1d/include")}
+        }
         add_files(avif_vendor .. "libavif/src/*.c", avif_vendor .. "libavif/third_party/libyuv/source/*.c",
-            avif_vendor .. "dav1d/src/*.c", avif_vendor .. "dav1d/bitdepth/*.c", {
-                defines = avif_defines,
-                sysincludedirs = {path.join(avif_include, "libavif/include"),
-                    path.join(avif_include, "libavif/third_party/libyuv/include"),
-                    path.join(avif_include, "dav1d"), path.join(avif_include, "dav1d/include")}
-            })
+            avif_vendor .. "dav1d/src/*.c", avif_vendor .. "dav1d/bitdepth/*.c", avif_compile)
+        if windows_target then
+            add_files(avif_vendor .. "dav1d/src/win32/thread.c", avif_compile)
+        end
         -- The wrappers compile each template separately with 8-bit and 16-bit sample storage.
         remove_files(avif_vendor .. "dav1d/src/*_tmpl.c")
     end
@@ -346,13 +353,13 @@ target("nerion")
         add_mxflags("-fobjc-arc", {force = true})
         add_frameworks("Foundation", "Metal", {public = true})
     end
-    if is_plat("macosx", "iphoneos") then
+    if apple_gpu_target then
         add_files("platform/apple/surface.mm")
         add_defines("NXR_HAS_APPLE_LAYER")
         add_mxflags("-fobjc-arc", {force = true})
         add_frameworks("CoreFoundation", "Foundation", "QuartzCore", {public = true})
     end
-    if use.metal and is_plat("macosx", "iphoneos") then
+    if use.metal and apple_gpu_target then
         add_files("adapter/backend/metal/device.mm", "adapter/backend/metal/mesh-stream.mm")
         add_defines("NXR_HAS_METAL")
         add_frameworks("Metal", {public = true})
@@ -365,12 +372,20 @@ target("nerion")
             end
         end
     end
+    if use.gles and has_angle_headers and is_plat("linux") then
+        add_files("platform/linux/wayland-egl-window.cc")
+    end
     if use.gles and (has_angle_headers or is_plat("android")) then
+        add_headerfiles("(adapter/backend/gles/angle-context.h)", {prefixdir = "nerion"})
         if has_angle_headers then
             add_includedirs(angle_headers)
         end
-        add_defines("NXR_HAS_GLES")
+        add_defines("NXR_HAS_GLES", {public = true})
         add_files("adapter/backend/gles/*.cc")
+        if is_plat("macosx") then
+            add_files("adapter/backend/gles/macos/cgl-window-layer.mm")
+            add_defines("NXR_HAS_CGL_WINDOW_LAYER")
+        end
         if has_skia then
             add_defines("SK_GL")
         else
@@ -405,33 +420,24 @@ target("nerion")
     end
     local vulkan_option = get_config("vulkan")
     local sdk_available = headers ~= "" and
-        os.isfile(path.join(headers, "vulkan", "vulkan.h")) and library ~= "" and
-        (os.isfile(path.join(library, "vulkan-1.lib")) or
-         os.isfile(path.join(library, "libvulkan.dylib")) or
-         os.isfile(path.join(library, "libvulkan.so")) or
-         os.isfile(path.join(library, "libvulkan-1.dll.a")))
+        os.isfile(path.join(headers, "vulkan", "vulkan.h")) and (windows_target or (library ~= "" and
+        (os.isfile(path.join(library, "libvulkan.dylib")) or
+         os.isfile(path.join(library, "libvulkan.so")))))
     local raster_vulkan = use.vulkan and
         (vulkan_option == true or vulkan_option == "y" or
          (vulkan_option == "detect" and sdk_available))
     local trace_vulkan_option = get_config("tracer_vulkan")
     local trace_headers = headers
-    if trace_headers == "" and is_plat(os.host()) and not windows_target then
-        for _, directory in ipairs({"/usr/include", "/usr/local/include", "/opt/homebrew/include",
-            "/usr/pkg/include"}) do
-            local core_header = path.join(directory, "vulkan", "vulkan_core.h")
-            if os.isfile(core_header) and
-                io.readfile(core_header):find("VK_KHR_ray_query", 1, true) then
-                trace_headers = directory
-                break
-            end
-        end
+    if trace_headers == "" then
+        trace_headers = get_config("nerion_system_vulkan_headers") or ""
     end
     local trace_vulkan = use.path_tracing and not wasm_target and
         trace_vulkan_option ~= false and trace_vulkan_option ~= "n" and
         (trace_vulkan_option == true or trace_vulkan_option == "y" or raster_vulkan or
          os.isfile(path.join(trace_headers, "vulkan", "vulkan.h")) or is_plat("android"))
     if trace_vulkan or raster_vulkan then
-        if headers ~= "" then
+        -- GCC's standard C++ wrappers use include_next to reach the compiler's system headers.
+        if headers ~= "" and not (is_plat(os.host()) and headers == "/usr/include") then
             add_sysincludedirs(headers)
         end
         if library ~= "" then
@@ -444,7 +450,8 @@ target("nerion")
         end
     end
     if trace_vulkan then
-        if trace_headers ~= "" and trace_headers ~= headers then
+        if trace_headers ~= "" and trace_headers ~= headers and
+            not (is_plat(os.host()) and trace_headers == "/usr/include") then
             add_sysincludedirs(trace_headers)
         end
         add_defines("NXR_TRACER_HAS_VULKAN")
@@ -455,26 +462,31 @@ target("nerion")
         end
     end
     if raster_vulkan then
-        add_defines("NXR_HAS_VULKAN")
+        add_defines("NXR_HAS_VULKAN", {public = true})
         add_files("adapter/backend/vulkan/*.cc")
         if has_skia then
             add_defines("SK_VULKAN")
         else
             remove_files("adapter/backend/vulkan/skia-context.cc")
         end
-        if is_plat("macosx", "iphoneos") then
+        if apple_gpu_target then
             add_files("platform/apple/vulkan-surface.cc")
             add_defines("VK_USE_PLATFORM_METAL_EXT")
         elseif windows_target then
-            add_files("platform/windows/vulkan-surface.cc")
+            add_files("platform/windows/vulkan-surface.cc", "platform/windows/vulkan-loader.cc")
             add_defines("NOMINMAX")
         elseif is_plat("android") then
             add_files("platform/android/vulkan-surface.cc")
             add_defines("VK_USE_PLATFORM_ANDROID_KHR")
+        elseif is_plat("linux", "bsd") then
+            add_files("platform/linux/vulkan-surface.cc")
+            add_defines("NXR_DESKTOP_VULKAN_WSI")
         else
             add_files("platform/headless/vulkan-surface.cc")
         end
-        add_links(windows_target and "vulkan-1" or "vulkan", {public = true})
+        if not windows_target then
+            add_links("vulkan", {public = true})
+        end
     end
 target_end()
 

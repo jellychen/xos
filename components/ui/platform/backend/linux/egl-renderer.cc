@@ -154,6 +154,14 @@ void EglRenderer::Initialize(EGLConfig config) {
                     return static_cast<const EglDriver*>(state)->get_proc_address_(name);
                 }));
         }
+#if defined(XOS_UI_HAS_NERION)
+        if (context_) {
+            nerion_ = std::make_unique<NerionHost>(*context_, Nerion::IsolatedOptions{
+                .angle_library_directory_ = driver_.LibraryDirectory(),
+                .gles_binding_ = Nerion::GlesBinding::DYNAMIC,
+                .host_ = Nerion::HostGraphics::CurrentGles()});
+        }
+#endif
         Finish();
     }
     driver_.bind_api_(previousApi);
@@ -165,11 +173,17 @@ void EglRenderer::Initialize(EGLConfig config) {
 EglRenderer::~EglRenderer() {
     if (context_) {
         if (Bind()) {
+#if defined(XOS_UI_HAS_NERION)
+                nerion_.reset();
+#endif
             surface_.reset();
             context_->releaseResourcesAndAbandonContext();
             Finish();
         } else {
             context_->abandonContext();
+#if defined(XOS_UI_HAS_NERION)
+                nerion_.reset();
+#endif
         }
     }
     if (drawable_ != EGL_NO_SURFACE) {

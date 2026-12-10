@@ -109,7 +109,9 @@ def native_cases(backend, tests, gallery, chat, verify_performance):
         "wayland": (),
     }
     yield "Native window and modality", [tests, "--native-window-checks", *arguments]
+    yield "Native modal file and color pickers", [tests, "--native-file-picker", *arguments]
     yield "Native frame coalescing", [tests, "--native-frame-coalescing", *arguments]
+    yield "Native GIF playback and completion", [tests, "--native-gif", *arguments]
     for label, mode in specific[backend]:
         yield label, [tests, mode]
     browser = [sys.executable, "-B", str(SOURCES / "webview-release.py"), tests]
@@ -120,6 +122,8 @@ def native_cases(backend, tests, gallery, chat, verify_performance):
         yield "Layered WebView2 with CPU rendering", [*browser, "--layered"]
         yield "Layered WebView2 with GPU rendering", [*browser, "--layered-gpu"]
     for renderer in ("cpu", "gpu"):
+        yield f"Native charts ({renderer})", [tests, "--native-charts", renderer, *arguments]
+        yield f"Million-node tree ({renderer})", [tests, "--native-tree-view", renderer, *arguments]
         yield f"Workbench startup ({renderer})", [
             gallery, "--smoke", *(["--" + backend] if linux else []),
             *(["--cpu"] if renderer == "cpu" else []),

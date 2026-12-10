@@ -21,6 +21,12 @@ enum class FrameStatus {
      * @brief No drawable was available, or the surface was detached or empty.
      */
     SKIPPED,
+
+    /**
+     * @brief The system invalidated the native surface. Attach the next available window to resume.
+     * @details The graphics device and View tree remain available for offscreen work.
+     */
+    SURFACE_LOST,
 };
 
 }  // namespace XOS::Nerion

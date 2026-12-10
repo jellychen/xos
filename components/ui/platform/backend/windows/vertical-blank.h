@@ -9,7 +9,9 @@
 #include <windows.h>
 #include <dxgi.h>
 
+#include <chrono>
 #include <condition_variable>
+#include <optional>
 #include <mutex>
 #include <thread>
 
@@ -44,6 +46,11 @@ public:
      */
     void Request(IDXGIOutput* output, WPARAM token);
 
+    /**
+     * @brief Read the blank timestamp for this output generation before UI message latency.
+     */
+    [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> GetDeliveryTime(WPARAM token);
+
 private:
 
     /**
@@ -75,6 +82,12 @@ private:
      * @brief Request token to return when the current wait completes.
      */
     WPARAM token_ = 0;
+
+    /**
+     * @brief Last delivered monitor generation and worker-side monotonic sample.
+     */
+    WPARAM delivered_token_ = 0;
+    std::chrono::steady_clock::time_point delivered_at_{};
 
     /**
      * @brief True once the owner requests shutdown.

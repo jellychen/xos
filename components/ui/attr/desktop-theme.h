@@ -33,6 +33,9 @@ enum class DesktopThemePreset {
  */
 [[nodiscard]] SkColor GetDesktopMarkColor(WindowAppearance appearance) noexcept;
 
+/** @brief Retain the system accent hue and darken it only as needed for white captions. */
+[[nodiscard]] SkColor GetDesktopWhiteCaptionFill(SkColor accent);
+
 /**
  * @brief Install shared control styles and semantic colors into an existing theme.
  * @param theme Theme receiving built-in defaults. Application styles can be added afterward.

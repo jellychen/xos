@@ -64,9 +64,9 @@ std::vector<std::shared_ptr<Element>> ElementHost::GetAccessibleElements() const
             elements.push_back(element);
             return;
         }
-        if (const auto children = element->children_;
+        if (const auto children = element->ReadLayoutChildren();
             children && element->ExposesAccessibleDescendants()) {
-            for (const auto& child : children->order_) {
+            for (const auto& child : *children) {
                 visit(visit, child, clip);
             }
         }

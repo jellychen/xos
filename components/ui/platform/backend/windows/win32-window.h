@@ -51,7 +51,27 @@ public:
      */
     [[nodiscard]] bool IsValid() const noexcept;
 
+    /**
+     * @brief Return the exclusive drawable and the window's present display assignment.
+     */
+    NativeDrawable GetExternalDrawable() const noexcept override;
+
+    /**
+     * @brief Set the logical size of a renderer-owned window.
+     */
+    bool SetClientSize(int width, int height) override;
+
+    /**
+     * @brief Move the window in the desktop coordinates exposed by GetScreens().
+     */
+    bool SetDesktopPosition(int x, int y) override;
+
 private:
+
+    /**
+     * @brief Refresh native chrome colors and publish the client appearance.
+     */
+    void RefreshAppearance() noexcept;
 
     /**
      * @brief Publish logical focus changes to clients of the native provider.

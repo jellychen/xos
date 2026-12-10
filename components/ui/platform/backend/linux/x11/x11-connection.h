@@ -10,6 +10,7 @@
 
 #include "platform/backend/desktop-backend.h"
 #include "platform/backend/linux/desktop-egl-displays.h"
+#include "platform/backend/linux/linux-appearance.h"
 
 #include <EGL/egl.h>
 #include <xcb/xcb.h>
@@ -208,6 +209,11 @@ private:
      * @brief Weak window references resolved by XID before delivering a native event.
      */
     std::map<xcb_window_t, std::weak_ptr<X11Window>> windows_;
+
+    /**
+     * @brief Effective desktop preferences shared by the toplevel windows.
+     */
+    LinuxAppearance appearance_;
 
     /**
      * @brief Cached native monitor geometry and modes.

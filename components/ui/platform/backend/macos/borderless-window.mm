@@ -8,6 +8,27 @@
 @implementation NXRBorderlessWindow
 
 /**
+ * @brief Select the coordinate policy before the first programmatic placement.
+ * @param enabled YES when the renderer shell supplies a fully fitted frame.
+ */
+- (void)SetUsesFullDisplayBounds:(BOOL)enabled {
+    uses_full_display_bounds_ = enabled;
+}
+
+/**
+ * @brief Preserve the shell's full-display anchor when AppKit constrains programmatic moves.
+ * @param frame Proposed window rectangle in AppKit screen points.
+ * @param screen Destination screen selected by AppKit.
+ * @return The fitted shell rectangle or AppKit's normal application-window placement.
+ */
+- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen*)screen {
+    if (uses_full_display_bounds_) {
+        return frame;
+    }
+    return [super constrainFrameRect:frame toScreen:screen];
+}
+
+/**
  * @brief Permit keyboard input for a borderless window.
  * @return YES even without the standard title bar.
  */

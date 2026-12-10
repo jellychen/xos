@@ -61,6 +61,15 @@ SkColor GetDesktopMarkColor(WindowAppearance appearance) noexcept {
         adapt(SkColorGetB(appearance.accent_)));
 }
 
+SkColor GetDesktopWhiteCaptionFill(SkColor accent) {
+    const auto darken = [](unsigned channel) { return (7 * channel + 4) / 8; };
+    while (AccentInk(accent) != SK_ColorWHITE) {
+        accent = SkColorSetRGB(
+            darken(SkColorGetR(accent)), darken(SkColorGetG(accent)), darken(SkColorGetB(accent)));
+    }
+    return accent;
+}
+
 /**
  * @brief Update shared semantic resources from the active system appearance.
  * @param theme Theme receiving the palette.
@@ -454,6 +463,27 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
         {"TabView"},
         {},
         {{"tab-font-size", textSize}});
+    style(
+        "DesktopCharts",
+        {
+            {   "chart-text-color",   "@color/ink"},
+            {   "chart-grid-color",  "@color/line"},
+            {"chart-tooltip-color", "@color/popup"},
+    },
+        {"Charts", "charts"});
+    style(
+        "DesktopTree",
+        {
+            {         "row-text-color",          "@color/ink"},
+            {"row-disabled-text-color", "@color/disabled-ink"},
+            {        "row-hover-color",        "@color/hover"},
+            {    "row-selection-color",    "@color/highlight"},
+            {        "row-focus-color",        "@color/focus"},
+            {  "scrollbar-thumb-color",        "@color/thumb"},
+    },
+        {"TreeView", "tree-view"},
+        {},
+        {{"font-size", textSize}});
     style(
         "DesktopCodeEditor",
         {

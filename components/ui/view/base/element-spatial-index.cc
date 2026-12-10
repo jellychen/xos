@@ -39,7 +39,9 @@ void Detail::ChildSpatialIndex::Search(const SkRect& region, std::vector<int>& m
  */
 const Detail::ChildSpatialIndex* Element::ReadChildSpatialIndex(
     std::span<const std::shared_ptr<Element>> children) {
-    const auto* order = !indexed_children_ && children_ ? &children_->order_ : stacked_children_.get();
+    const auto* order = !indexed_children_ && children_
+        ? (children_->layout_order_ ? children_->layout_order_.get() : &children_->order_)
+        : stacked_children_.get();
     if (!order || order->data() != children.data() || order->size() != children.size() ||
         children.size() < spatial_index_min_children_ ||
         children.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||

@@ -11,10 +11,10 @@ namespace XOS::Nerion::Detail {
 
 /**
  * @brief Report that the instance does not need a window-system extension.
- * @return Null extension name for offscreen Vulkan.
+ * @return Empty extension list for offscreen Vulkan.
  */
-const char* VulkanSurfaceExtension() noexcept {
-    return nullptr;
+std::span<const char* const> VulkanSurfaceExtensions() noexcept {
+    return {};
 }
 
 /**

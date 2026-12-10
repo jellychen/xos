@@ -829,6 +829,40 @@ bool CheckAppKitWindowStyles() {
 }
 
 /**
+ * @brief Check that a custom title area still uses AppKit's window controls.
+ * @param app Application under test.
+ * @return True for a titled window with a transparent title bar and native close button.
+ */
+bool CheckAppKitTitlebarExtension(Application& app) {
+    @autoreleasepool {
+        const auto window = app.OpenWindow({
+            .title_ = "NXR AppKit custom title bar",
+            .width_ = 220,
+            .height_ = 150,
+            .render_mode_ = RenderMode::CPU,
+            .extend_content_into_titlebar_ = true,
+        });
+        if (!window) {
+            return false;
+        }
+        const auto result = [&] {
+            for (NSWindow* native in NSApp.windows) {
+                if ([native.title isEqualToString:@"NXR AppKit custom title bar"]) {
+                    constexpr auto style = NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView;
+                    return (native.styleMask & style) == style &&
+                           native.titleVisibility == NSWindowTitleHidden &&
+                           native.titlebarAppearsTransparent &&
+                           [native standardWindowButton:NSWindowCloseButton] != nil;
+                }
+            }
+            return false;
+        }();
+        window->Close();
+        return result;
+    }
+}
+
+/**
  * @brief Verify AppKit frame transitions, floating levels and one-time ordering.
  * @param app Application under test.
  * @return True when the live windows reflect the requested native actions.

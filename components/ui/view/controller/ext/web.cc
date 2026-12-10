@@ -303,13 +303,8 @@ void WebView::Synchronize(
     if (native_) {
         const auto browser = native_;
         const bool scene   = browser->ComposesInScene();
-        float      opacity = 1;
-        if (!scene) {
-            for (const Element* element = this; element; element = element->parent_) {
-                opacity *= element->GetOpacity();
-            }
-        }
-        browser->SetOpacity(opacity);
+        // Scene-composited browser textures already pass through Skia's enclosing groups.
+        browser->SetOpacity(scene ? 1.f : GetEffectiveOpacity());
         browser->SetInputEnabled(IsEnabled());
         if (scene) {
             browser->SetWindowKeyboardFocused(window.HasNativeKeyboardFocus());

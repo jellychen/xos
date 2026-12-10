@@ -10,7 +10,7 @@
 #include "ui/animation/animation-timeline.h"
 #include "ui/attr/desktop-theme.h"
 #include "ui/attr/theme-bindings.h"
-#include "ui/view/controller/advanced/sublime-editor-theme.h"
+#include "ui/view/controller/ext/sublime-editor-theme.h"
 #include "ui/builder/layout-builder.h"
 #include "ui/builder/view-factory.h"
 #include "ui/platform/application.h"
@@ -24,7 +24,7 @@
 #include "ui/renderer/text/text-paragraph.h"
 #include "ui/view/controller/basic/text-block-layout.h"
 #include "ui/view/controller/basic/text-word-navigation.h"
-#include "ui/view/controller/advanced/markdown-parser.h"
+#include "ui/view/controller/ext/markdown-parser.h"
 #include "ui/renderer/tile/tile-cache.h"
 #include "ui/view/views.h"
 #include "builder-probe.h"
@@ -153,6 +153,55 @@ bool CheckListHeightPerformance(std::ostream& output);
  */
 bool CheckNativeWebView(BackendKind kind, bool layered, RenderMode mode);
 
+/**
+ * @brief Verify GIF loading and frame disposal on a raster or GPU target.
+ * @param destination Optional GPU surface provider.
+ * @return True when the expected frames are reproduced.
+ */
+bool CheckGifView(SkCanvas* destination);
+
+/**
+ * @brief Verify chart data, hit testing and painting on the active renderer.
+ * @param destination Optional GPU surface provider.
+ * @return True when the chart geometry and pixels match.
+ */
+bool CheckCharts(SkCanvas* destination);
+
+/**
+ * @brief Verify charts in a native window with the requested renderer.
+ * @param kind Native window backend to exercise.
+ * @param mode Required render mode for submitted frames.
+ * @return True when rendering and hosted interaction both pass.
+ */
+bool CheckNativeCharts(BackendKind kind, RenderMode mode);
+
+/**
+ * @brief Measure dense scatter preparation, picking and cached painting.
+ * @return True when the benchmark draws and picks the expected points.
+ */
+bool BenchmarkCharts();
+
+/**
+ * @brief Verify GIF timing with a native window's repaint loop.
+ * @param kind Desktop backend under test.
+ * @return True when the GIF plays both passes and emits completion once.
+ */
+bool CheckNativeGifView(BackendKind kind);
+
+/**
+ * @brief Verify a million-node tree with bounded viewport work and deep disclosure.
+ * @return True when the tree fixtures pass.
+ */
+bool CheckTreeView();
+
+/**
+ * @brief Validate the tree on an actual native display and renderer.
+ * @param kind Desktop backend.
+ * @param mode Expected render mode.
+ * @return True when native viewport frames pass.
+ */
+bool CheckNativeTreeView(BackendKind kind, RenderMode mode);
+
 #if defined(__linux__)
 /**
  * @brief Check the native descriptor wait and the separate GLib dispatch phase.
@@ -249,6 +298,9 @@ bool CheckAppKitSplitKeyboard(SplitView& split);
  * @return True when the fixed borderless window and its utility panel are configured.
  */
 bool CheckAppKitWindowStyles();
+
+/** @brief Verify AppKit retains its controls around a custom title area. */
+bool CheckAppKitTitlebarExtension(Application& app);
 
 /**
  * @brief Check native stacking, minimization and zoom from the window facade.
@@ -804,6 +856,23 @@ void Require(bool passed, std::string_view issue) {
         std::cerr << issue << '\n';
         std::exit(1);
     }
+}
+
+/** @brief Preserve a 60-to-120 Hz monitor transition under irregular message delivery. */
+void CheckDisplayClock() {
+    using namespace std::chrono_literals;
+    Detail::DisplayClock clock;
+    const auto start = Window::Clock::time_point{} + 4s;
+    Require(clock.Sample(2000000, start) == start &&
+            clock.Sample(2016667, start + 22ms) == start + 16667us,
+            "use native display intervals despite delayed UI dispatch");
+    clock.ResetSource();
+    Require(clock.Sample(300, start + 40ms) == start + 40ms &&
+            clock.Sample(8633, start + 51ms) == start + 48333us,
+            "rebase a new output epoch and immediately use its 120 Hz interval");
+    Require(clock.Sample(UINT64_MAX, start + 58ms) == start + 58ms &&
+            clock.Sample({}, start + 66ms) == start + 66ms,
+            "recover from a discontinuous or missing display server timestamp");
 }
 
 /**
@@ -1422,6 +1491,9 @@ void CheckElementStates(SkSurface& surface) {
           <View position="absolute" top="0" left="0" width="60" height="60" background="#FF0000" />
           <View position="absolute" top="0" left="0" width="60" height="60" background="#FF0000" />
         </Flex>
+        <Flex id="opacity-parent" width="60" height="60" opacity="0.5" tile-cache="true">
+          <View id="opacity-child" width="60" height="60" background="#FF0000" opacity="0.5" />
+        </Flex>
       </Flex>)xml",
         options,
         error));
@@ -1429,8 +1501,14 @@ void CheckElementStates(SkSurface& surface) {
     const auto parent      = root->FindViewById("parent");
     const auto target      = root->FindViewById("target");
     const auto translucent = root->FindViewById("translucent");
+    const auto opacityParent = root->FindViewById("opacity-parent");
+    const auto opacityChild = root->FindViewById("opacity-child");
     const auto host        = ElementHost::Attach(std::make_shared<TestWindow>(), root);
-    Require(parent && target && translucent && host, "attach the element state fixture");
+    Require(parent && target && translucent && opacityParent && opacityChild && host,
+            "attach the element state fixture");
+    Require(root->GetOpacity() == 1 && target->GetEffectiveOpacity() == 1 &&
+                opacityChild->GetOpacity() == .5f && opacityChild->GetEffectiveOpacity() == .25f,
+            "default opacity to one and multiply an XML child's opacity through its parent");
     Require(
         !target->SetAttribute("transition", "-150ms ease") &&
             !target->SetAttribute("transition", "150ms cubic-bezier(1.1, 0, 0, 1)") &&
@@ -1456,6 +1534,18 @@ void CheckElementStates(SkSurface& surface) {
             std::abs(static_cast<int>(SkColorGetG(translucentPixel)) - 127) <= 2 &&
             std::abs(static_cast<int>(SkColorGetB(translucentPixel)) - 127) <= 2,
         "apply group opacity once to overlapping children");
+    Require(std::abs(static_cast<int>(SkColorGetG(pixelAt(30, 150))) - 191) <= 2,
+            "paint the product of parent and child opacity through both tile caches");
+    Require(opacityParent->SetOpacity(0) && opacityChild->GetEffectiveOpacity() == 0 &&
+                opacityChild->GetOpacity() == .5f,
+            "hide the entire subtree without changing its configured local opacity");
+    draw();
+    Require(pixelAt(30, 150) == SK_ColorWHITE && opacityParent->SetOpacity(1),
+            "remove nested cached pixels when the parent becomes transparent");
+    draw();
+    Require(opacityChild->GetEffectiveOpacity() == .5f &&
+                std::abs(static_cast<int>(SkColorGetG(pixelAt(30, 150))) - 127) <= 2,
+            "restore each child's own opacity when its parent becomes opaque");
     host->OnPointer({PointerEvent::Type::MOVE, 30, 30});
     draw();
     Require(
@@ -3240,6 +3330,204 @@ void CheckStackedView() {
 }
 
 /**
+ * @brief Check XML routing, visible-page layout and native input for the carousel.
+ */
+void CheckCarousel() {
+    std::string error;
+    std::vector<std::string> events;
+    LayoutOptions options;
+    options.on_event_ = [&](std::string_view action, ViewEvent& event) {
+        Require(action == "changed", "route the carousel's XML event binding");
+        events.push_back(std::get<std::string>(event.GetValue()));
+    };
+    const auto carousel = std::dynamic_pointer_cast<Carousel>(BuildLayoutXml(
+        R"xml(<Carousel width="320" height="180" default-index="1" show-arrow="true"
+                       draggable="true" transition-duration="0ms" on-current-changed="changed">
+            <Flex id="first" width="100%" height="100%" background="#556B65" />
+            <Flex id="second" width="100%" height="100%" background="#475B74">
+                <Button id="link" width="70" height="30" text="Open" />
+            </Flex>
+            <Flex id="third" width="100%" height="100%" background="#A66D52" />
+        </Carousel>)xml", options, error));
+    Require(carousel && carousel->GetSlideCount() == 3 && carousel->GetCurrentIndex() == 1 &&
+                events.empty(), "initialize carousel pages and the XML index before binding events");
+    const auto first = carousel->GetSlide(0);
+    const auto second = carousel->GetSlide(1);
+    const auto third = carousel->GetSlide(2);
+    const auto button = std::static_pointer_cast<Button>(carousel->FindViewById("link"));
+    const auto window = std::make_shared<TestWindow>();
+    window->SendKeyboardFocus(true);
+    const auto host = ElementHost::Attach(window, carousel);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(640, 480));
+    const auto draw = [&] {
+        host->Draw(*surface->getCanvas(), {.pixel_width_ = 640, .pixel_height_ = 480, .scale_ = 2});
+    };
+    draw();
+    Require(first->GetBounds().isEmpty() && third->GetBounds().isEmpty() &&
+                second->GetBounds().width() == 320,
+            "give only the visible page its full logical extent at 2x scale");
+    const auto send = [&](PointerEvent::Type action, float x, float y) {
+        window->SendPointer({action, x, y});
+    };
+    int clicks = 0;
+    button->SetOnClick([&] { ++clicks; });
+    send(PointerEvent::Type::DOWN, 32, 15);
+    send(PointerEvent::Type::UP, 32, 15);
+    Require(clicks == 1 && carousel->GetCurrentIndex() == 1, "preserve interactive slide content");
+
+    send(PointerEvent::Type::DOWN, 303, 90);
+    send(PointerEvent::Type::UP, 303, 90);
+    Require(carousel->GetCurrentIndex() == 2 && events == std::vector<std::string>{"2"},
+            "select the next page using the visible arrow once");
+    draw();
+    send(PointerEvent::Type::DOWN, 230, 70);
+    send(PointerEvent::Type::MOVE, 95, 70);
+    send(PointerEvent::Type::UP, 95, 70);
+    Require(carousel->GetCurrentIndex() == 0, "wrap a primary drag across the last-to-first boundary");
+    draw();
+    send(PointerEvent::Type::DOWN, 230, 70);
+    send(PointerEvent::Type::MOVE, 155, 70);
+    send(PointerEvent::Type::CANCEL, 155, 70);
+    draw();
+    Require(carousel->GetCurrentIndex() == 0 && first->GetBounds().width() == 320 &&
+                second->GetBounds().isEmpty(), "cancel a drag and restore the selected page");
+    Require(carousel->RequestFocus() && host->OnTextInput(MakeTextCommand(TextCommand::RIGHT)) &&
+                carousel->GetCurrentIndex() == 1, "navigate with the directional key on the focused carousel");
+    // The second selection has been committed, but the displayed track is still on the first.
+    Require(carousel->To(0, false) && carousel->SetAttribute("transition-duration", "180") &&
+                carousel->Next(), "queue a transition before taking over its track");
+    send(PointerEvent::Type::DOWN, 230, 70);
+    send(PointerEvent::Type::MOVE, 95, 70);
+    send(PointerEvent::Type::UP, 95, 70);
+    Require(carousel->GetCurrentIndex() == 1, "interrupt a transition without skipping a page");
+    Require(carousel->SetAttribute("transition-duration", "0") && carousel->To(1, false),
+            "settle the pointer fixture");
+    Require(carousel->SetSize(SkSize::Make(78, 56)), "resize to a compact carousel");
+    draw();
+    send(PointerEvent::Type::DOWN, 60, 28);
+    send(PointerEvent::Type::UP, 60, 28);
+    Require(carousel->GetCurrentIndex() == 2, "keep the arrow usable when the compact rail would overlap");
+    Require(carousel->SetSize(SkSize::Make(320, 180)) && carousel->To(1, false),
+            "restore the main viewport after the compact check");
+    draw();
+
+    std::optional<std::size_t> typedBefore;
+    std::optional<std::size_t> typedAfter;
+    carousel->SetOnCurrentChanged([&](auto after, auto before) {
+        typedAfter = after;
+        typedBefore = before;
+    });
+    Require(carousel->MoveChild(1, 0) && carousel->GetSlide(*carousel->GetCurrentIndex()) == second &&
+                typedBefore == 1 && typedAfter == 0, "retain the selected view through a reorder");
+    Require(carousel->RemoveChild(*second) == second && carousel->GetSlideCount() == 2 &&
+                carousel->GetCurrentIndex() == 0, "detach reusable slide content and select a neighbor");
+    ElementGroup external;
+    Require(external.AddChild(second), "allow the original slide to be reused in another layout");
+
+    auto settings = carousel->GetOptions();
+    settings.loop_ = false;
+    settings.slides_per_view_ = 2;
+    settings.space_between_ = 12;
+    Require(carousel->SetOptions(settings), "configure a finite two-page viewport");
+    draw();
+    Require(first->GetBounds().width() == 154 && third->GetBounds().width() == 154 &&
+                !carousel->Next() && !carousel->Prev(),
+            "fill a multi-slide viewport exactly while holding finite ends");
+    settings.effect_ = CarouselEffect::CARD;
+    Require(carousel->SetOptions(settings) && carousel->To(1), "support the card presentation");
+    draw();
+    Require(first->GetBounds().width() > 200 && third->GetBounds().width() > 200,
+            "lay out the center card and its visible neighbor");
+
+    const auto timed = std::make_shared<Carousel>();
+    Require(timed->SetSize(SkSize::Make(320, 180)) &&
+                timed->AddChild(std::make_shared<Element>()) &&
+                timed->AddChild(std::make_shared<Element>()), "build the playback fixture");
+    const auto playbackWindow = std::make_shared<TestWindow>();
+    const auto playback = ElementHost::Attach(playbackWindow, timed);
+    auto autoOptions = timed->GetOptions();
+    autoOptions.autoplay_ = true;
+    autoOptions.interval_ = std::chrono::milliseconds(1);
+    autoOptions.duration_ = std::chrono::milliseconds(0);
+    Require(timed->SetOptions(autoOptions), "enable scheduled playback");
+    playbackWindow->SendKeyboardFocus(true);
+    const auto paint = [&] { playback->Draw(*surface->getCanvas(), playbackWindow->GetMetrics()); };
+    paint();
+    std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    paint();
+    Require(timed->GetCurrentIndex() == 1, "advance once at the due paint");
+    playbackWindow->SendPointer({PointerEvent::Type::MOVE, 60, 65});
+    std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    paint();
+    Require(timed->GetCurrentIndex() == 1, "pause playback while hovered");
+    playbackWindow->SetTestReducedMotion(true);
+    playbackWindow->SendPointer({PointerEvent::Type::MOVE, 60, 199});
+    paint();
+    std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    paint();
+    Require(timed->GetCurrentIndex() == 1, "honor reduced motion during autoplay");
+}
+
+/**
+ * @brief Verify that a large retained carousel keeps Yoga and live traversal on a bounded subset.
+ */
+void CheckLargeCarousel() {
+    constexpr std::size_t kCount = 10'000;
+    const auto carousel = std::make_shared<Carousel>();
+    Require(carousel->SetSize(SkSize::Make(320, 180)), "size a large carousel viewport");
+    auto options = carousel->GetOptions();
+    options.duration_ = std::chrono::milliseconds(0);
+    options.show_dots_ = false;
+    Require(carousel->SetOptions(options), "configure a large retained carousel");
+    for (std::size_t index = 0; index < kCount; ++index) {
+        auto slide = std::make_shared<ElementGroup>();
+        slide->SetBackground(index % 2 == 0 ? 0xFF273B47 : 0xFF3C4C45);
+        Require(slide->SetSize("100%", "100%") && carousel->AddChild(slide),
+                "attach a retained gallery page");
+    }
+    const auto original = carousel->GetSlide(0);
+    original->SetAttribute("id", "first-large-slide");
+    const auto window = std::make_shared<TestWindow>();
+    const auto host = ElementHost::Attach(window, carousel);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    const auto draw = [&] { host->Draw(*surface->getCanvas(), window->GetMetrics()); };
+    const auto layoutCount = [&] {
+        std::size_t count = 0;
+        carousel->EditLayout([&](YGNodeRef node) { count = YGNodeGetChildCount(node); });
+        return count;
+    };
+    draw();
+    Require(layoutCount() == 4 && carousel->GetChildren().size() == kCount + 3,
+            "retain all slides with only one page and the three structural controls in Yoga");
+    for (const auto index : {kCount - 1, std::size_t{1}, kCount / 2}) {
+        Require(carousel->To(index, false), "jump across the retained collection");
+        draw();
+        Require(layoutCount() == 4 && window->PickElement(SkPoint::Make(32, 32)) == carousel->GetSlide(index),
+                "bound layout and hit testing to the currently mounted page");
+    }
+    Require(original->GetBounds().isEmpty() && carousel->FindViewById("first-large-slide") == original,
+            "preserve DOM lookup for an inactive slide while retiring its geometry");
+    const auto selected = carousel->GetSlide(*carousel->GetCurrentIndex());
+    Require(carousel->RemoveChild(*selected) == selected,
+            "remove the mounted wrapper without affecting the remaining logical pages");
+    draw();
+    Require(carousel->GetSlideCount() == kCount - 1 && layoutCount() == 4,
+            "mount the replacement selection once after removing a visible page");
+
+    using Duration = std::chrono::duration<double, std::milli>;
+    std::array<double, 120> elapsed{};
+    for (std::size_t i = 0; i < elapsed.size(); ++i) {
+        const auto begin = Window::Clock::now();
+        static_cast<void>(carousel->To((i * 79) % carousel->GetSlideCount(), false));
+        draw();
+        elapsed[i] = Duration(Window::Clock::now() - begin).count();
+    }
+    std::sort(elapsed.begin(), elapsed.end());
+    std::cout << "Carousel: " << carousel->GetSlideCount() << " retained pages, jump + raster p95 "
+              << elapsed[113] << " ms\n";
+}
+
+/**
  * @brief Check multi-pane dragging, keyboard controls and preferred minimum sizes.
  */
 void CheckSplitView() {
@@ -3801,6 +4089,178 @@ void CheckListViewportPainting() {
                 list.GetRealizedCount() <= 9 && created <= 9,
             "draw five intersecting rows and recycle the remaining viewport pool");
     }
+}
+
+/**
+ * @brief Verify that chart clicks and cursor regions use the same geometry as picking.
+ */
+void CheckChartsInteraction() {
+    const auto chart = std::make_shared<Charts>();
+    const auto window = std::make_shared<TestWindow>();
+    const auto host = ElementHost::Attach(window, chart);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(host && surface && chart->SetAttribute("legend", "false") &&
+            chart->SetSeries({{ChartType::DONUT, "Series", {{0, 2, "First"}, {0, 2, "Second"}}}}),
+            "mount a chart in the event host");
+    std::string activated;
+    std::optional<ChartItem> typed;
+    bool cancel = false;
+    chart->SetOnItemActivated([&](ChartItem item) { typed = item; });
+    chart->AddEventListener("item-activated", EventPhase::TARGET, [&](ViewEvent& event) {
+        activated = std::get<std::string>(event.GetValue());
+        if (cancel) {
+            event.PreventDefault();
+        }
+    });
+    host->Draw(*surface->getCanvas(), {320, 240, 1});
+    host->OnPointer({PointerEvent::Type::MOVE, 226, 120});
+    Require(window->GetCursor().shape_ == CursorKind::POINTER, "show a hand over a slice");
+    host->OnPointer({PointerEvent::Type::DOWN, 226, 120});
+    host->OnPointer({PointerEvent::Type::UP, 226, 120});
+    Require(activated == "0:0" && typed == ChartItem{0, 0},
+            "emit the same clicked slice through XML and the typed callback");
+    cancel = true;
+    typed.reset();
+    host->OnPointer({PointerEvent::Type::DOWN, 94, 120});
+    host->OnPointer({PointerEvent::Type::UP, 94, 120});
+    Require(activated == "0:1" && !typed, "a canceled chart event skips the typed callback");
+    host->OnPointer({PointerEvent::Type::MOVE, 160, 120});
+    Require(window->GetCursor().shape_ == CursorKind::ARROW, "keep the arrow over the donut hole");
+}
+
+/**
+ * @brief Drive tree pointer capture, keyboard focus and guarded subtree drops through the host.
+ */
+void CheckTreeInteraction() {
+    const auto tree = std::make_shared<TreeView>();
+    const auto window = std::make_shared<TestWindow>();
+    const auto host = ElementHost::Attach(window, tree);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(300, 200));
+    constexpr std::array nodes{
+        TreeNode{1, 0, true}, TreeNode{2, 1}, TreeNode{3, 0, true},
+        TreeNode{4, 1}, TreeNode{5, 0}};
+    Require(host && surface && tree->SetNodes(nodes), "mount a keyboard and pointer tree fixture");
+    const auto paint = [&] { host->Draw(*surface->getCanvas(), {300, 200, 1}); };
+    const auto point = [&](PointerEvent::Type type, float x, float y) {
+        host->OnPointer({type, x, y});
+    };
+    const auto key = [&](TextCommand command) { return host->OnTextInput(MakeTextCommand(command)); };
+    paint();
+    window->SendKeyboardFocus(true);
+    Require(tree->RequestFocus() && key(TextCommand::HOME) && tree->GetSelection() == 1 &&
+                key(TextCommand::RIGHT) && tree->GetSelection() == 2 &&
+                key(TextCommand::LEFT) && tree->GetSelection() == 1,
+            "focus the tree and navigate from parent to child and back");
+    point(PointerEvent::Type::DOWN, 12, 11);
+    point(PointerEvent::Type::UP, 12, 11);
+    Require(!tree->IsExpanded(1) && tree->GetVisibleCount() == 4 &&
+                key(TextCommand::RIGHT) && tree->IsExpanded(1),
+            "click the disclosure and reopen with the keyboard");
+    const auto drag = [&] {
+        point(PointerEvent::Type::DOWN, 70, 33);
+        point(PointerEvent::Type::MOVE, 70, 55);
+        point(PointerEvent::Type::UP, 70, 55);
+    };
+    paint();
+    drag();
+    Require(tree->GetVisibleIndex(2) == 1, "keep pointer moves disabled by default");
+    tree->SetDragEnabled(true);
+    tree->SetDropFilter([](std::uint64_t, std::uint64_t, TreePlacement) { return false; });
+    drag();
+    Require(tree->GetVisibleIndex(2) == 1, "reject drag moves through the application policy");
+    tree->SetDropFilter({});
+    std::string moved;
+    tree->AddEventListener("node-moved", EventPhase::TARGET, [&](ViewEvent& event) {
+        moved = std::get<std::string>(event.GetValue());
+    });
+    drag();
+    Require(tree->GetVisibleIndex(2) == 3 && moved == "2 3 inside" &&
+                key(TextCommand::END) && tree->GetSelection() == 5,
+            "drop a subtree into the target and keep keyboard focus on the tree");
+    Require(tree->SetNodeEnabled(5, false) && !tree->GetSelection() &&
+                !tree->Select(5) && key(TextCommand::END) && tree->GetSelection() == 2 &&
+                tree->SetNodeEnabled(3, false) && tree->IsNodeEnabled(2) &&
+                key(TextCommand::HOME) && key(TextCommand::DOWN) && tree->GetSelection() == 4,
+            "skip disabled rows in the indexed keyboard projection and leave descendants enabled");
+    paint();
+    point(PointerEvent::Type::DOWN, 70, 99);
+    point(PointerEvent::Type::UP, 70, 99);
+    Require(tree->PickNode({70, 99}) == 5 && tree->GetSelection() == 4 &&
+                tree->SetNodeEnabled(5, true) && key(TextCommand::END) &&
+                tree->GetSelection() == 5,
+            "keep disabled rows pickable without activating them and allow reenabling");
+}
+
+/**
+ * @brief Exercise file-tree modifiers, range focus and atomic group drops through the host.
+ */
+void CheckTreeMultiInteraction() {
+    const auto tree = std::make_shared<TreeView>();
+    const auto window = std::make_shared<TestWindow>();
+    const auto host = ElementHost::Attach(window, tree);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(300, 220));
+    constexpr std::array nodes{
+        TreeNode{1, 0}, TreeNode{2, 0}, TreeNode{3, 0, false, false}, TreeNode{4, 0},
+        TreeNode{5, 0}, TreeNode{6, 0}, TreeNode{7, 0}, TreeNode{8, 0, true},
+        TreeNode{9, 1}};
+    tree->SetMultiSelect(true);
+    Require(host && surface && tree->SetNodes(nodes), "mount a tree with multiple selection");
+    const auto paint = [&] { host->Draw(*surface->getCanvas(), {300, 220, 1}); };
+    const auto click = [&](float y, bool extend = false, bool toggle = false) {
+        host->OnPointer({.type_ = PointerEvent::Type::DOWN, .x_ = 70, .y_ = y,
+                         .extend_selection_ = extend, .toggle_selection_ = toggle});
+        host->OnPointer({PointerEvent::Type::UP, 70, y});
+    };
+    const auto selected = [&] {
+        std::vector<std::uint64_t> ids;
+        Require(tree->VisitSelection([&](auto id) {
+            ids.push_back(id);
+            return true;
+        }), "read ordered selection without modifying it");
+        return ids;
+    };
+    const auto key = [&](TextCommand command, bool extend = false) {
+        auto event = MakeTextCommand(command);
+        event.extend_ = extend;
+        return host->OnTextInput(event);
+    };
+    paint();
+    window->SendKeyboardFocus(true);
+    click(11);
+    click(77, true);
+    Require(selected() == std::vector<std::uint64_t>{1, 2, 4}, "Shift-click an enabled range");
+    Require(key(TextCommand::UP, true) && selected() == std::vector<std::uint64_t>{1, 2} &&
+                key(TextCommand::DOWN, true) && selected() == std::vector<std::uint64_t>{1, 2, 4},
+            "keyboard range shrinks and grows from the original anchor");
+    click(11, false, true);
+    Require(selected() == std::vector<std::uint64_t>{2, 4}, "toggle one row using press modifiers");
+
+    std::string menu;
+    tree->AddEventListener("node-context-menu", EventPhase::TARGET, [&](ViewEvent& event) {
+        menu = std::get<std::string>(event.GetValue());
+    });
+    host->OnPointer({PointerEvent::Type::CONTEXT_MENU, 70, 77});
+    Require(menu == "4" && selected() == std::vector<std::uint64_t>{2, 4} &&
+                key(TextCommand::ENTER) && selected() == std::vector<std::uint64_t>{2, 4},
+            "right-click and activation preserve a selection already containing that row");
+
+    const auto drag = [&] {
+        host->OnPointer({PointerEvent::Type::DOWN, 70, 33});
+        host->OnPointer({PointerEvent::Type::MOVE, 70, 165});
+        host->OnPointer({PointerEvent::Type::UP, 70, 165});
+    };
+    tree->SetDragEnabled(true);
+    tree->SetDropFilter([](auto source, auto, auto) { return source != 4; });
+    drag();
+    Require(tree->GetVisibleIndex(2) == 1 && tree->GetVisibleIndex(4) == 3,
+            "rejection of one selected subtree prevents the entire group drop");
+    tree->SetDropFilter({});
+    drag();
+    Require(tree->GetVisibleIndex(2) == 7 && tree->GetVisibleIndex(4) == 8 &&
+                selected() == std::vector<std::uint64_t>{2, 4},
+            "drop the selected subtrees in display order and keep stable selection");
+    Require(key(TextCommand::SELECT_ALL) && tree->GetSelectedCount() == 8 &&
+                !tree->IsNodeSelected(3), "Select All covers only enabled rows");
 }
 
 /**
@@ -8659,6 +9119,280 @@ void CheckRichText() {
     Require(clicked.empty(), "do not activate a link from adjacent whitespace");
 }
 
+/** @brief Exercise Unicode names, reversible navigation, filters and save confirmation. */
+void CheckFilePicker() {
+    namespace fs = std::filesystem;
+    const auto temporary = Common::TemporaryDirectory::Create();
+    Require(static_cast<bool>(temporary), "create a private fixture directory");
+    const auto base = fs::canonical(temporary.GetValue().Path());
+    const auto folder = base / fs::path(u8"资料");
+    const auto file = base / fs::path(u8"方案.TXT");
+    fs::create_directory(folder);
+    std::ofstream(file) << "unchanged";
+    std::ofstream(base / "visible.txt") << "visible";
+    std::ofstream(base / ".secret.txt") << "hidden";
+    std::ofstream(base / "skip.jpg") << "filtered";
+
+    const auto window = std::make_shared<TestWindow>();
+    std::shared_ptr<ElementGroup> root;
+    std::shared_ptr<ElementHost> host;
+    std::vector<FilePickerWindow::Result> results;
+    const auto places = std::make_shared<FilePickerPlaces>();
+    const auto start = [&](FilePickerMode mode, fs::path name = {}, std::string locale = "en",
+                           std::vector<std::string> extensions = {}) {
+        host.reset();
+        root = FilePickerWindow::CreateContent(
+            {.mode_ = mode, .directory_ = base, .filename_ = std::move(name),
+             .filters_ = {{"Text files", {"txt"}}, {"All files", {}}}, .places_ = places,
+             .locale_ = std::move(locale), .extensions_ = std::move(extensions)},
+            [&](auto result) { results.push_back(std::move(result)); });
+        Require(static_cast<bool>(root), "construct the reusable file picker");
+        host = ElementHost::Attach(window, root);
+        Require(static_cast<bool>(host), "attach a headless file picker");
+        root->Layout(SkSize::Make(900, 550));
+        results.clear();
+    };
+    const auto key = [&](TextCommand command) {
+        return host->OnTextInput(MakeTextCommand(command));
+    };
+    const auto focus = [&](std::string_view id) {
+        return root->FindViewById(id)->RequestFocus();
+    };
+    const auto activate = [&](std::string_view id) {
+        return focus(id) && key(TextCommand::ACTIVATE);
+    };
+    const auto field = [&](std::string_view id) {
+        return std::dynamic_pointer_cast<TextField>(root->FindViewById(id));
+    };
+
+    start(FilePickerMode::OPEN_FILE, file.filename());
+    Require(activate("bookmark") && places->bookmarks_ == std::vector{base},
+            "retain bookmarks in shared picker state");
+    Require(focus("filename") && key(TextCommand::ENTER) && results.size() == 1 &&
+                results.front() == std::vector{file} && places->recent_ == std::vector{base},
+            "return the exact native Unicode path and update recent folders");
+
+    start(FilePickerMode::OPEN_FILES);
+    const auto originalLocation = field("location")->GetText();
+    Require(focus("entries") && key(TextCommand::HOME) && key(TextCommand::ENTER) &&
+                results.empty() && field("location")->GetText() != originalLocation,
+            "enter a Unicode directory with the keyboard");
+    Require(activate("back") && focus("entries") && key(TextCommand::END) &&
+                key(TextCommand::ACTIVATE) && key(TextCommand::UP) && key(TextCommand::ACTIVATE) &&
+                activate("confirm") && results.size() == 1 && results[0] &&
+                results[0]->size() == 2 &&
+                std::ranges::find(*results[0], base / "visible.txt") != results[0]->end() &&
+                std::ranges::find(*results[0], file) != results[0]->end(),
+            "select two projected files while excluding hidden and nonmatching files");
+
+    start(FilePickerMode::OPEN_FILES);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(900, 550));
+    Require(static_cast<bool>(surface), "create a raster viewport for file picker pointer tests");
+    host->Draw(*surface->getCanvas(), {900, 550, 1});
+    const auto list = window->GetAccessibilityNode(*root->FindViewById("entries"));
+    Require(list && !list->bounds_.isEmpty(), "locate the visible file list");
+    const auto click = [&](std::size_t row, bool extend, bool toggle) {
+        const auto x = list->bounds_.left() + 74;
+        const auto y = list->bounds_.top() + static_cast<float>(row) * 36 + 18;
+        window->SendPointer({PointerEvent::Type::DOWN, x, y,
+                             .extend_selection_ = extend, .toggle_selection_ = toggle});
+        window->SendPointer({PointerEvent::Type::UP, x, y});
+    };
+    click(1, false, false);
+    click(2, true, false);
+    click(1, false, true);
+    Require(activate("confirm") && results.size() == 1 && results.front() == std::vector{file},
+            "use Shift to select a range and the desktop modifier to toggle one file");
+
+    start(FilePickerMode::OPEN_DIRECTORY);
+    Require(activate("new-folder") && field("folder-name")->SetText("Imported") &&
+                focus("folder-name") && key(TextCommand::ENTER) &&
+                fs::is_directory(base / "Imported") && activate("confirm") &&
+                results.size() == 1 && results.front() == std::vector{base / "Imported"},
+            "create and confirm a directory");
+
+    start(FilePickerMode::SAVE_FILE, "design");
+    Require(activate("confirm") && results.size() == 1 &&
+                results.front() == std::vector{base / "design.txt"} &&
+                !fs::exists(base / "design.txt"),
+            "append a single allowed extension and leave the save to the caller");
+
+    start(FilePickerMode::SAVE_FILE, file.filename());
+    Require(activate("confirm") && results.empty() && activate("confirm") &&
+                results.size() == 1 && results.front() == std::vector{file} &&
+                fs::file_size(file) == std::string_view("unchanged").size(),
+            "require a second action to confirm an existing save target");
+
+#if defined(_WIN32)
+    for (const auto* name : {"CON.txt", "LPT1.txt", "report:stream.txt", "trailing.txt."}) {
+        start(FilePickerMode::SAVE_FILE, name);
+        Require(activate("confirm") && results.empty(),
+                "reject Windows device names, streams and invalid leaf names");
+    }
+#endif
+
+    start(FilePickerMode::OPEN_FILE);
+    const auto previousLocation = field("location")->GetText();
+    Require(activate("edit-path") && field("location")->SetText("does-not-exist") && focus("location") &&
+                key(TextCommand::ENTER) && !root->FindViewById("back")->IsEnabled() &&
+                field("location")->SetText(previousLocation) && key(TextCommand::ENTER) &&
+                !root->FindViewById("back")->IsEnabled(),
+            "preserve the current directory and history when navigation fails");
+    Require(focus("edit-path") && key(TextCommand::ESCAPE) && results.size() == 1 &&
+                !results.front(),
+            "return cancellation from the same keyboard route as native windows");
+
+    start(FilePickerMode::OPEN_FILE, "skip.jpg", "zh-CN", {"*.TXT"});
+    const auto label = [&](std::string_view id) {
+        return std::dynamic_pointer_cast<Label>(root->FindViewById(id))->GetText();
+    };
+    const auto filter = std::dynamic_pointer_cast<ComboBox>(root->FindViewById("filter"));
+    Require(label("confirm") == "打开" && label("cancel") == "取消" &&
+                filter->SetSelectedIndex(1) &&
+                field("filename")->SetText("skip.jpg") && focus("filename") &&
+                key(TextCommand::ENTER) && results.empty() &&
+                label("status") == "文件名与所选文件类型不符",
+            "localize actions and errors and apply the allowlist even with the All files filter");
+    Require(activate("close") && results.size() == 1 && !results.front(),
+            "the custom title bar close delivers cancellation");
+
+    for (int index = 0; index < 30; ++index) {
+        std::ofstream(base / ("archive-" + std::to_string(index) + ".txt")) << "fixture";
+    }
+    start(FilePickerMode::OPEN_FILE);
+    const auto entries = std::dynamic_pointer_cast<ListView>(root->FindViewById("entries"));
+    const auto rowWidth = [&] {
+        for (const auto& row : entries->GetChildren()) {
+            if (!std::dynamic_pointer_cast<ScrollBar>(row)) {
+                return row->GetBounds().width();
+            }
+        }
+        return 0.f;
+    };
+    host->Draw(*surface->getCanvas(), {790, 416, 1});
+    const float scrollingWidth = rowWidth();
+    Require(focus("query") &&
+                host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u"visible"}),
+            "filter the compact picker using keyboard input");
+    host->Draw(*surface->getCanvas(), {790, 416, 1});
+    Require(scrollingWidth > 0 && rowWidth() == scrollingWidth,
+            "keep details columns aligned when filtering changes scrollbar visibility");
+}
+
+/** @brief Verify rendering, decoration and modal cancellation for both native pickers. */
+void CheckNativeFilePicker(BackendKind backend) {
+    using namespace std::chrono_literals;
+    auto app = Application::Create(backend);
+    Require(static_cast<bool>(app), "connect to the specified desktop backend");
+    auto owner = app->OpenWindow(
+        {.title_ = "File picker owner", .width_ = 300, .height_ = 130, .render_mode_ = RenderMode::CPU});
+    Require(static_cast<bool>(owner), "open the native owner");
+    const auto waitForFrame = [&](const std::shared_ptr<Window>& window, RenderMode renderer) {
+        std::optional<FrameSubmission> submitted;
+        window->SetVSyncEnabled(false);
+        window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) { submitted = frame; });
+        window->RequestFrame();
+        const auto deadline = Window::Clock::now() + 3s;
+        while (!submitted && Window::Clock::now() < deadline && app->Pump(16ms)) {
+        }
+        window->SetFrameSubmissionCallback({});
+        Require(submitted.has_value(), "submit a native picker frame");
+        Require(renderer == RenderMode::GPU || submitted->render_mode_ == RenderMode::CPU,
+                "honor an explicit CPU picker renderer");
+        Require(submitted->gpu_readback_ == Window::Clock::duration::zero(),
+                "present picker frames without GPU readback");
+        if (renderer == RenderMode::GPU) {
+            std::cout << "Picker GPU request used "
+                      << (submitted->render_mode_ == RenderMode::GPU ? "GPU" : "CPU fallback")
+                      << '\n';
+        }
+        const auto metrics = submitted->metrics_;
+        Require(metrics.pixel_width_ > 0 && metrics.pixel_height_ > 0 &&
+                    std::abs(metrics.GetLogicalWidth() * metrics.scale_ - metrics.pixel_width_) <= 1 &&
+                    std::abs(metrics.GetLogicalHeight() * metrics.scale_ - metrics.pixel_height_) <= 1,
+                "match logical picker bounds to the physical drawable");
+    };
+    const auto hasControl = [](const Window& window, std::string_view id) {
+        return std::ranges::any_of(window.GetAccessibleElements(), [id](const auto& element) {
+            return element->GetId() == id;
+        });
+    };
+    const auto temporary = Common::TemporaryDirectory::Create();
+    Require(static_cast<bool>(temporary), "create a directory for the native scan");
+    const auto base = std::filesystem::canonical(temporary.GetValue().Path());
+    std::ofstream(base / "visible.txt") << "native";
+    FilePickerOptions options;
+    options.window_.owner_ = owner;
+    options.window_.render_mode_ = RenderMode::CPU;
+    options.directory_ = base;
+    auto count = 0;
+    const auto open = [&] {
+        return FilePickerWindow::Open(*app, options, [&](auto result) {
+            Require(!result && !owner->IsInputBlocked(),
+                    "notify cancellation after unblocking the owner");
+            ++count;
+        });
+    };
+    auto dialog = open();
+    Require(dialog && dialog->IsModal() && owner->IsInputBlocked() && !owner->RequestClose(),
+            "block the owner while the file picker is open");
+    const auto published = [&] {
+        for (const auto& view : dialog->GetAccessibleElements()) {
+            if (view->GetId() == "reload" && view->IsEnabled()) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto deadline = Window::Clock::now() + 3s;
+    while (!published() && Window::Clock::now() < deadline && app->Pump(16ms)) {
+    }
+    Require(published(), "publish the directory on the common native UI loop");
+    waitForFrame(dialog, RenderMode::CPU);
+    Require(hasControl(*dialog, "close") == dialog->GetAppearance().client_title_bar_required_,
+            "show the file picker close control only when the client owns the title bar");
+#if defined(__APPLE__)
+    if (__builtin_available(macOS 11.0, *)) {
+        const auto appearance = dialog->GetAppearance();
+        Require(appearance.window_background_.has_value() && appearance.content_background_.has_value(),
+                "resolve the file picker's window and content colors from AppKit");
+    }
+#endif
+    Require(dialog->RequestClose() && app->Pump(0ms) && count == 1,
+            "cancel the first picker through the native close request");
+    dialog = FilePickerWindow::OpenFiles(*app, owner, {"txt"}, [&](auto result) {
+        Require(!result && !owner->IsInputBlocked(), "notify convenience API cancellation once");
+        ++count;
+    }, base);
+    Require(dialog && dialog->RequestClose() && app->Pump(0ms) && count == 2,
+            "cancel a second picker while a directory read is pending");
+    for (const auto renderer : {RenderMode::CPU, RenderMode::GPU}) {
+        const bool customTitle = renderer == RenderMode::GPU;
+        dialog = ColorPickerWindow::Open(
+            *app, {.borderless_ = customTitle, .owner_ = owner, .render_mode_ = renderer},
+            0xFF026B9E, [&](auto color) {
+                Require(!color && !owner->IsInputBlocked(),
+                        "notify color picker cancellation after restoring owner input");
+                ++count;
+            });
+        Require(dialog && dialog->IsModal() && owner->IsInputBlocked() && !owner->RequestClose(),
+                "block the owner while the color picker is open");
+        waitForFrame(dialog, renderer);
+        Require(hasControl(*dialog, "picker-close") ==
+                    (customTitle || dialog->GetAppearance().client_title_bar_required_),
+                "retain one close control for the color picker title bar");
+        Require(hasControl(*dialog, "apply") && hasControl(*dialog, "cancel"),
+                "retain the bottom actions at the native scale");
+        const auto previous = count;
+        Require(dialog->RequestClose() && app->Pump(0ms) && count == previous + 1,
+                "cancel the color picker once");
+    }
+    owner->Close();
+#if defined(__APPLE__)
+    Require(CheckAppKitTitlebarExtension(*app), "keep AppKit's controls around a custom title area");
+#endif
+}
+
 /**
  * @brief Exercise precise RGBA entry, pointer capture, live preview and final color actions.
  */
@@ -8671,6 +9405,7 @@ void CheckColorPicker() {
         [&](auto color) { preview.push_back(color); });
     Require(root != nullptr, "build the native color picker");
     const auto size   = ColorPickerWindow::GetContentSize();
+    Require(size.width() == 263, "use the compact color picker width");
     const auto window = std::make_shared<TestWindow>();
     const auto host   = ElementHost::Attach(window, root);
     root->Layout(SkSize::Make(size.width(), size.height()));
@@ -9677,6 +10412,8 @@ void CheckNativeGpuTiles(Application& app) {
         Require(CheckNativeSolidRects(canvas), "batch opaque GPU fills without changing pixels");
         CheckCanvasLayer(canvas);
         CheckCanvasBoard(canvas);
+        Require(CheckCharts(&canvas), "paint and pick charts through the native GPU");
+        Require(CheckGifView(&canvas), "compose GIF frames through the native GPU");
         const auto stacking = canvas.makeSurface(SkImageInfo::MakeN32Premul(1024, 1024));
         Require(static_cast<bool>(stacking), "allocate GPU surface for sibling stacking");
         CheckElementStacking(*stacking);
@@ -9910,6 +10647,11 @@ void CheckNativeFrameCoalescing(BackendKind kind) {
                         list->UpdateSizedItems(suffix, suffix.size()),
                         "append and expire indexed rows within one display callback");
                 }
+                // The revision changes the retained canvas content as well as the window.
+                const std::shared_ptr<Element> content = marker;
+                content->Invalidate();
+                content->Invalidate();
+                Require(paintedRevision != revision, "Invalidate must wait for native paint");
                 window->RequestFrame();
                 invalidateDuringDraw = requestAnotherFrame;
             }),
@@ -10562,6 +11304,80 @@ void CheckNative(BackendKind kind) {
  * @return Zero if all checks pass.
  */
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--charts") {
+        XOS::UI::CheckChartsInteraction();
+        return XOS::UI::CheckCharts(nullptr) ? 0 : 1;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-charts") {
+        return XOS::UI::BenchmarkCharts() ? 0 : 1;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-charts") {
+        using namespace XOS::UI;
+        const std::string_view mode    = argc > 2 ? argv[2] : "gpu";
+        const std::string_view backend = argc == 4 ? argv[3] : "";
+        if (argc > 4 || (mode != "cpu" && mode != "gpu") ||
+            (argc == 4 && backend != "x11" && backend != "wayland")) {
+            std::cerr << "Usage: ui_tests --native-charts [cpu|gpu [x11|wayland]]\n";
+            return 1;
+        }
+        const auto kind = backend == "x11"       ? BackendKind::X11
+                          : backend == "wayland" ? BackendKind::WAYLAND
+                                                 : BackendKind::AUTOMATIC;
+        return CheckNativeCharts(kind, mode == "gpu" ? RenderMode::GPU : RenderMode::CPU) ? 0 : 1;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--tree-view") {
+        XOS::UI::CheckTreeInteraction();
+        XOS::UI::CheckTreeMultiInteraction();
+        return XOS::UI::CheckTreeView() ? 0 : 1;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-tree-view") {
+        using namespace XOS::UI;
+        const std::string_view mode = argc > 2 ? argv[2] : "";
+        const std::string_view backend = argc == 4 ? argv[3] : "";
+        if (argc > 4 || (mode != "cpu" && mode != "gpu") ||
+            (argc == 4 && backend != "x11" && backend != "wayland")) {
+            std::cerr << "Usage: ui_tests --native-tree-view cpu|gpu [x11|wayland]\n";
+            return 1;
+        }
+        const auto kind = backend == "x11" ? BackendKind::X11
+                        : backend == "wayland" ? BackendKind::WAYLAND : BackendKind::AUTOMATIC;
+        return CheckNativeTreeView(kind, mode == "gpu" ? RenderMode::GPU : RenderMode::CPU) ? 0 : 1;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--carousel") {
+        XOS::UI::CheckCarousel();
+        XOS::UI::CheckLargeCarousel();
+        std::cout << "Carousel checks passed\n";
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--file-picker") {
+        XOS::UI::CheckFilePicker();
+        std::cout << "File picker interaction checks passed\n";
+        return 0;
+    }
+    if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--native-file-picker") {
+        using namespace XOS::UI;
+        const std::string_view backend = argc == 3 ? argv[2] : "";
+        Require(backend.empty() || backend == "x11" || backend == "wayland",
+                "select the default, X11 or Wayland backend");
+        CheckNativeFilePicker(backend == "x11" ? BackendKind::X11
+                            : backend == "wayland" ? BackendKind::WAYLAND
+                                                   : BackendKind::AUTOMATIC);
+        std::cout << "Native file and color picker checks passed\n";
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-gif") {
+        using namespace XOS::UI;
+        const std::string_view backend = argc == 3 ? argv[2] : "";
+        if (argc > 3 || (argc == 3 && backend != "x11" && backend != "wayland")) {
+            std::cerr << "Usage: ui_tests --native-gif [x11|wayland]\n";
+            return 1;
+        }
+        const auto kind = backend == "x11" ? BackendKind::X11
+                        : backend == "wayland" ? BackendKind::WAYLAND : BackendKind::AUTOMATIC;
+        Require(CheckNativeGifView(kind), "play GIF frames on the native repaint loop");
+        std::cout << "Native GIF playback checks passed\n";
+        return 0;
+    }
     if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--native-window-checks") {
         using XOS::UI::BackendKind;
         const std::string_view backend = argc == 3 ? argv[2] : "";
@@ -11095,6 +11911,7 @@ int main(int argc, char** argv) {
     XOS::UI::CheckBuilder();
     XOS::UI::CheckUnavailableWebView();
     XOS::UI::CheckWaylandKeyRepeatSchedule();
+    XOS::UI::CheckDisplayClock();
     XOS::UI::CheckWaylandFrameTimestamp();
     XOS::UI::CheckElementTransforms();
     XOS::UI::CheckPointerRouteSnapshot();
@@ -11120,6 +11937,9 @@ int main(int argc, char** argv) {
     XOS::UI::CheckSizedList();
     XOS::UI::CheckSizedListUpdates();
     XOS::UI::CheckListViewportPainting();
+    XOS::UI::CheckTreeInteraction();
+    XOS::UI::CheckTreeMultiInteraction();
+    XOS::UI::Require(XOS::UI::CheckTreeView(), "virtualize and edit a million tree nodes");
     XOS::UI::CheckAccessibilityUpdates();
     XOS::UI::CheckGeometryDuringSurfaceAllocation();
     XOS::UI::CheckMeasuredList();
@@ -11135,6 +11955,9 @@ int main(int argc, char** argv) {
         XOS::UI::CheckCanvasBoard(*canvas->getCanvas());
     }
     XOS::UI::CheckCanvasMetrics();
+    XOS::UI::Require(XOS::UI::CheckCharts(nullptr), "paint and pick raster charts");
+    XOS::UI::CheckChartsInteraction();
+    XOS::UI::Require(XOS::UI::CheckGifView(nullptr), "decode local and in-memory GIF frames");
     XOS::UI::CheckButtonHoverFromBaseFill();
     XOS::UI::CheckTiledFocusAppearance();
     XOS::UI::CheckIndependentCorners();
@@ -11170,6 +11993,8 @@ int main(int argc, char** argv) {
     XOS::UI::CheckDateRangePicker();
     XOS::UI::CheckAnchoredPopup();
     XOS::UI::CheckStackedView();
+    XOS::UI::CheckCarousel();
+    XOS::UI::CheckLargeCarousel();
     XOS::UI::CheckSplitView();
     XOS::UI::CheckSpinBox();
     XOS::UI::CheckAssetsAndEditing();
@@ -11196,6 +12021,7 @@ int main(int argc, char** argv) {
     XOS::UI::CheckReentrantFocus();
     XOS::UI::CheckByteAddressedIme();
     XOS::UI::CheckRichText();
+    XOS::UI::CheckFilePicker();
     XOS::UI::CheckColorPicker();
     XOS::UI::CheckLocalizedColorPicker();
     XOS::UI::CheckRichEditor();

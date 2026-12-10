@@ -44,6 +44,51 @@ namespace {
 constexpr wchar_t kWindowClass[] = L"NXR.DesktopWindow";
 
 /**
+ * @brief Read standard Win32 system colors in opaque Skia format.
+ * @param index Native system color identifier.
+ * @return Opaque sRGB color.
+ */
+SkColor ReadSystemColor(int index) noexcept {
+    const auto color = GetSysColor(index);
+    return SkColorSetRGB(GetRValue(color), GetGValue(color), GetBValue(color));
+}
+
+/**
+ * @brief Resolve the user's current Windows appearance preferences.
+ * @return Desktop preferences for Skia controls and DWM chrome.
+ */
+WindowAppearance ReadWindowsAppearance() noexcept {
+    constexpr wchar_t kPersonalize[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+    constexpr wchar_t kAppsUseLightTheme[] = L"AppsUseLightTheme";
+    DWORD light = 1;
+    DWORD bytes = sizeof(light);
+    const bool dark = RegGetValueW(
+        HKEY_CURRENT_USER, kPersonalize, kAppsUseLightTheme, RRF_RT_REG_DWORD,
+        nullptr, &light, &bytes) == ERROR_SUCCESS && light == 0;
+    HIGHCONTRASTW contrast{};
+    contrast.cbSize = sizeof(contrast);
+    const bool highContrast =
+        SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+        (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    DWORD tint = 0;
+    BOOL opaque = FALSE;
+    const auto accent = !highContrast && SUCCEEDED(DwmGetColorizationColor(&tint, &opaque))
+                            ? SkColorSetA(tint, 255) : ReadSystemColor(COLOR_HIGHLIGHT);
+    const auto background = ReadSystemColor(COLOR_WINDOW);
+    WindowAppearance appearance;
+    appearance.dark_ = highContrast
+        ? SkColorGetR(background) + SkColorGetG(background) + SkColorGetB(background) < 3 * 128
+        : dark;
+    appearance.increased_contrast_ = highContrast;
+    appearance.accent_ = accent;
+    if (!highContrast) {
+        appearance.window_background_ = dark ? 0xFF202020 : ReadSystemColor(COLOR_3DFACE);
+        appearance.content_background_ = dark ? 0xFF1B1B1B : background;
+    }
+    return appearance;
+}
+
+/**
  * @brief Apply the system material to the HWND and extend it into the Skia client area.
  * @param window Native window with its regular redirection and nonclient chrome.
  * @param backdrop Semantic backdrop requested for the client area.
@@ -203,7 +248,6 @@ Win32Window::Win32Window(const WindowOptions& options)
       max_size_{options.max_width_, options.max_height_} {
     const bool useGpu = next_gpu_backend_ != Win32GpuBackend::END;
     wheel_settings_.Refresh();
-    SetNativeAppearance({.reduced_motion_ = PrefersReducedMotion()});
     SetNativeKeyboardFocus(false);
     SetNativeCursor(GetCursor());
     const auto instance = GetModuleHandleW(nullptr);
@@ -229,7 +273,9 @@ Win32Window::Win32Window(const WindowOptions& options)
                           : borderless_ && !owner ? WS_EX_APPWINDOW
                                                   : 0;
     if (layered_) {
-        extended |= useGpu ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED;
+        extended |= (useGpu || options.render_mode_ == RenderMode::EXTERNAL)
+                        ? WS_EX_NOREDIRECTIONBITMAP
+                        : WS_EX_LAYERED;
     }
     if (options.always_on_top_) {
         extended |= WS_EX_TOPMOST;
@@ -242,21 +288,55 @@ Win32Window::Win32Window(const WindowOptions& options)
     if (!borderless_) {
         AdjustWindowRectExForDpi(&size, style, FALSE, extended, dpi);
     }
+    auto width = size.right - size.left;
+    auto height = size.bottom - size.top;
+    int x = CW_USEDEFAULT;
+    int y = CW_USEDEFAULT;
+    if (options.modal_ && owner) {
+        RECT ownerBounds{};
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        if (GetWindowRect(owner->handle_, &ownerBounds) &&
+            GetMonitorInfoW(MonitorFromWindow(owner->handle_, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            const auto& work = monitor.rcWork;
+            if (options.resizable_) {
+                RECT minimum{0, 0, MulDiv(options.min_width_, dpi, 96),
+                             MulDiv(options.min_height_, dpi, 96)};
+                if (!borderless_) {
+                    AdjustWindowRectExForDpi(&minimum, style, FALSE, extended, dpi);
+                }
+                const auto margin = MulDiv(16, dpi, 96);
+                const auto maxWidth = std::max(minimum.right - minimum.left,
+                                               work.right - work.left - margin);
+                const auto maxHeight = std::max(minimum.bottom - minimum.top,
+                                                work.bottom - work.top - margin);
+                width = std::min(width, maxWidth);
+                height = std::min(height, maxHeight);
+            }
+            x = std::clamp(
+                ownerBounds.left + (ownerBounds.right - ownerBounds.left - width) / 2,
+                work.left, std::max(work.left, work.right - width));
+            y = std::clamp(
+                ownerBounds.top + (ownerBounds.bottom - ownerBounds.top - height) / 2,
+                work.top, std::max(work.top, work.bottom - height));
+        }
+    }
     const auto title  = ToWide(options.title_);
     const auto handle = CreateWindowExW(
         extended,
         kWindowClass,
         title.c_str(),
         style,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
-        size.right - size.left,
-        size.bottom - size.top,
+        x,
+        y,
+        width,
+        height,
         owner ? owner->handle_ : nullptr,
         nullptr,
         instance,
         this);
     if (handle) {
+        RefreshAppearance();
         file_drop_ = std::make_unique<Win32FileDrop>(handle, *this);
         if (!layered_ && !options.popup_placement_ && options.backdrop_ != WindowBackdrop::NONE &&
             InstallBackdrop(handle, options.backdrop_)) {
@@ -284,6 +364,23 @@ Win32Window::Win32Window(const WindowOptions& options)
         }
         UpdateMetrics();
     }
+}
+
+/**
+ * @brief Keep the native nonclient area and the Skia client in the same color scheme.
+ */
+void Win32Window::RefreshAppearance() noexcept {
+    auto appearance = ReadWindowsAppearance();
+    appearance.reduced_motion_ = PrefersReducedMotion();
+    const auto previous = GetAppearance();
+    if (!borderless_ &&
+        (appearance.dark_ != previous.dark_ ||
+         appearance.increased_contrast_ != previous.increased_contrast_)) {
+        constexpr DWORD kUseImmersiveDarkMode = 20;
+        const BOOL dark = appearance.dark_ && !appearance.increased_contrast_;
+        DwmSetWindowAttribute(handle_, kUseImmersiveDarkMode, &dark, sizeof(dark));
+    }
+    SetNativeAppearance(appearance);
 }
 
 /**
@@ -442,9 +539,9 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         }
         break;
     case kVerticalBlankResult:
-        if (output_ && wParam == display_generation_) {
+        if (output_ && vertical_blank_ && wParam == display_generation_) {
             if (lParam) {
-                SignalVSync();
+                SignalVSync({}, {}, vertical_blank_->GetDeliveryTime(wParam));
             } else {
                 std::exchange(output_, nullptr)->Release();
                 DiscardNativeVSync();
@@ -659,16 +756,18 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         RequestFrame();
         break;
     case WM_SETTINGCHANGE:
-        if (wParam == SPI_SETCLIENTAREAANIMATION || wParam == 0) {
-            auto appearance            = GetAppearance();
-            appearance.reduced_motion_ = PrefersReducedMotion();
-            SetNativeAppearance(appearance);
-        }
         if (wParam == SPI_SETWHEELSCROLLLINES || wParam == SPI_SETWHEELSCROLLCHARS || wParam == 0) {
             wheel_settings_.Refresh();
         }
+        RefreshAppearance();
+        break;
+    case WM_THEMECHANGED:
+    case WM_SYSCOLORCHANGE:
+    case WM_DWMCOLORIZATIONCOLORCHANGED:
+        RefreshAppearance();
         break;
     case WM_MOVE:
+        NotifyDesktopPlacementChanged();
         UpdateMetrics();
         RequestFrame();
         break;
@@ -727,6 +826,8 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         const POINT  point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         PointerEvent event{
             PointerEvent::Type::MOVE, point.x / metrics_.scale_, point.y / metrics_.scale_};
+        event.extend_selection_ = (wParam & MK_SHIFT) != 0;
+        event.toggle_selection_ = (wParam & MK_CONTROL) != 0;
         if (message == WM_LBUTTONDOWN) {
             if (IsClosed() || IsInputBlocked()) {
                 return 0;
@@ -787,6 +888,11 @@ void Win32Window::UpdateMetrics(bool displayChanged) noexcept {
     const auto handle      = MonitorFromWindow(handle_, MONITOR_DEFAULTTONEAREST);
     if (displayChanged || handle != monitor_) {
         UpdateOutput(handle);
+
+        /*
+         * A clock can become available on the new monitor even at the same size and DPI.
+         */
+        RequestFrame();
         metrics_.refresh_hz_ = 0;
         MONITORINFOEXW monitor{};
         monitor.cbSize = sizeof(monitor);
@@ -1142,6 +1248,66 @@ bool Win32Window::HandleComposition(LPARAM flags) {
  */
 void Win32Window::SetNativeTitle(std::string_view title) {
     SetWindowTextW(handle_, ToWide(title).c_str());
+}
+
+/**
+ * @brief Borrow the presentation handle and current output from the exclusive window.
+ * @return Native descriptor valid while the window is open, or an empty descriptor.
+ */
+NativeDrawable Win32Window::GetExternalDrawable() const noexcept {
+    if (IsClosed() || !handle_ || GetRequestedRenderMode() != RenderMode::EXTERNAL) {
+        return {};
+    }
+    POINT      origin{};
+    const bool located = ClientToScreen(handle_, &origin);
+    return {
+        .kind_      = NativeDrawable::Kind::WINDOWS_HWND,
+        .handle_    = handle_,
+        .screen_id_ = reinterpret_cast<std::uintptr_t>(monitor_),
+        .position_ =
+            located ? std::optional{std::pair<int, int>{origin.x, origin.y}} : std::nullopt};
+}
+
+/**
+ * @brief Request a borderless client extent in logical units.
+ * @param width Requested width in points.
+ * @param height Requested height in points.
+ * @return True when the native resize request was accepted.
+ */
+bool Win32Window::SetClientSize(int width, int height) {
+    if (IsClosed() || width < 1 || height < 1 || width > 16384 || height > 16384) {
+        return false;
+    }
+    const auto dpi = GetDpiForWindow(handle_);
+    RECT       bounds{0, 0, MulDiv(width, dpi, 96), MulDiv(height, dpi, 96)};
+    if (!AdjustWindowRectExForDpi(
+            &bounds,
+            GetWindowLongW(handle_, GWL_STYLE),
+            FALSE,
+            GetWindowLongW(handle_, GWL_EXSTYLE),
+            dpi)) {
+        return false;
+    }
+    return SetWindowPos(
+               handle_,
+               nullptr,
+               0,
+               0,
+               bounds.right - bounds.left,
+               bounds.bottom - bounds.top,
+               SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
+}
+
+/**
+ * @brief Position the top-left corner in this backend's desktop coordinate system.
+ * @param x Left edge in desktop units.
+ * @param y Top edge in desktop units.
+ * @return True when the native shell accepts the requested origin.
+ */
+bool Win32Window::SetDesktopPosition(int x, int y) {
+    return !IsClosed() &&
+           SetWindowPos(handle_, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) !=
+               FALSE;
 }
 
 /**

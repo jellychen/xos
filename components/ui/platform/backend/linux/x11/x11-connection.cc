@@ -226,6 +226,7 @@ std::shared_ptr<Window> X11Connection::OpenWindow(const WindowOptions& options) 
         return {};
     }
     windows_.emplace(window->xid_, window);
+    appearance_.Watch(window);
     return window;
 }
 

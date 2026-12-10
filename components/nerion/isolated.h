@@ -13,6 +13,7 @@
 #include "postprocess/output-transform.h"
 #include "postprocess/post-capture.h"
 #include "platform/surface.h"
+#include "host-texture.h"
 #include "isolated-options.h"
 #include "view/canvas-view.h"
 #include "view/scene-view.h"
@@ -26,6 +27,10 @@
 namespace XOS::Nerion {
 
 class CubeCamera;
+
+namespace Detail {
+class Device;
+}
 
 /**
  * @brief Embeddable renderer. Create, use and destroy it on the host's submission thread.
@@ -53,7 +58,8 @@ public:
     /**
      * @brief Create a device and attach a host-owned surface.
      * @param surface Host surface supplied by the platform adapter.
-     * @param options Backend selection and runtime overrides.
+     * @param options Automatic selection tries available window backends. An explicit choice is
+     * binding.
      */
     explicit Isolated(Surface surface, IsolatedOptions options = {});
 
@@ -62,14 +68,15 @@ public:
      * @param surface Host surface supplied by the platform adapter.
      * @param framebufferSize Physical pixel extent. Zero dimensions pause presentation.
      * @param pixelRatio Physical pixels per logical unit. Use one for an unscaled surface.
-     * @param options Backend selection and runtime overrides.
+     * @param options Automatic selection tries available window backends. An explicit choice is
+     * binding.
      * @throws std::invalid_argument If the size or scale is invalid.
      */
     Isolated(
         Surface         surface,
         PixelSize       framebufferSize,
-        float           pixelRatio,
-        IsolatedOptions options = {});
+        float           pixelRatio = 1.0f,
+        IsolatedOptions options    = {});
 
     /**
      * @brief Release GPU resources before releasing the retained surface.
@@ -132,6 +139,13 @@ public:
      * @details Use OutputTransform::WebGl() for WebGL-style canvas output.
      */
     void SetOutputTransform(OutputTransform transform);
+
+    /**
+     * @brief Select sRGB display output for an initialized presentation or shared-device renderer.
+     * @details Preserves dark linear colors in RGBA16F when available and keeps alpha linear.
+     *          Call SetOutputTransform to supply a custom display transform.
+     */
+    void UseDisplayOutput();
 
     /**
      * @brief Install a fullscreen curve for ToneMapping::CUSTOM.
@@ -314,6 +328,39 @@ public:
     [[nodiscard]] FrameStatus Compose(const View& root);
 
     /**
+     * @brief Render a View tree into the application's native GPU texture.
+     * @param root View tree to update and compose.
+     * @param target Host-owned destination texture on the supplied HostGraphics stream.
+     * @param pixelRatio Physical pixels per logical point.
+     * @details Configure IsolatedOptions::host_ before construction. Call this on the submission
+     *          thread and enqueue consumer commands on the same stream after the call returns.
+     *          Keep the texture alive until both sets of commands have finished.
+     * @throws std::invalid_argument If the texture handle, size, scale or backend is incompatible.
+     * @throws std::logic_error If the renderer uses an independently owned graphics device.
+     */
+    void RenderToTexture(const View& root, const HostTexture& target, float pixelRatio = 1.0f);
+
+    /**
+     * @brief Submit the owned View tree into a texture on the host graphics stream.
+     * @param target Destination with the same device and native format as the hosted renderer.
+     * @param pixelRatio Physical pixels per logical unit.
+     */
+    void RenderToTexture(const HostTexture& target, float pixelRatio = 1.0f);
+
+    /**
+     * @brief Submit one scene directly into a texture on the host graphics stream.
+     * @param scene Scene borrowed during recording.
+     * @param camera Camera used to prepare the scene.
+     * @param target Host-owned, single-sample destination.
+     * @param pixelRatio Physical pixels per logical unit.
+     */
+    void RenderToTexture(
+        const Scene&               scene,
+        const XOS::Nerion::Camera& camera,
+        const HostTexture&         target,
+        float                      pixelRatio = 1.0f);
+
+    /**
      * @brief Drain recent presented-frame GPU durations in milliseconds.
      * @details Enable IsolatedOptions::enable_gpu_timing_ at construction and call this method on
      * the submission thread. Empty until a timed frame completes or when timing is unavailable.
@@ -448,7 +495,14 @@ public:
 private:
 
     class Impl;
+    friend class AngleContext;
     friend class CubeCamera;
+
+    /**
+     * @brief Borrow the backend for an explicitly selected native integration on its owner thread.
+     * @return Active graphics device after checking submission affinity and reentrancy.
+     */
+    [[nodiscard]] Detail::Device& SubmissionDevice() const;
 
     /**
      * @brief Submit a GPU cube capture on the same device as the consuming scene.

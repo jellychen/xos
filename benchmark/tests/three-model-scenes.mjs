@@ -633,7 +633,7 @@ export async function CaptureFbxAnimation() {
 }
 
 /** @brief Generate the same three-panel HDR studio radiance as the C++ Environment::Studio. */
-function BuildStudioPanorama() {
+export function BuildStudioPanorama() {
     const width = 256;
     const height = 128;
     const pixels = new Float32Array(width * height * 4);

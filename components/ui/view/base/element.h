@@ -52,6 +52,7 @@ class TileCache;
 enum class AnimationProperty;
 struct AnimationTrack;
 struct AnimationTracks;
+struct ElementAnimationLoop;
 struct ChildSpatialIndex;
 struct ElementChildren;
 struct ElementTransform;
@@ -184,6 +185,22 @@ public:
     void Layout(SkSize available, YGDirection direction = YGDirectionLTR);
 
     /**
+     * @brief Mark this element dirty and request a native paint on the UI thread.
+     * @details Multiple requests before a frame coalesce. Drawing runs in the system paint
+     *          callback. Detached elements keep their dirty state until painted or attached.
+     */
+    void Invalidate() noexcept;
+
+    /**
+     * @brief Update this element on the native display clock and repaint the resulting content.
+     * @param update Receives elapsed seconds since its first delivered tick, or {} to stop.
+     * @details All active elements in one window sample the same tick. Install on the UI thread.
+     *          A system exposure can repaint the last state between ticks. With no native clock,
+     *          application-driven Invalidate calls still work.
+     */
+    void SetAnimationLoop(std::function<void(double)> update);
+
+    /**
      * @brief Query the latest rectangle relative to this view's parent's content origin.
      * @return Logical layout rectangle, or an empty rectangle before layout.
      */
@@ -258,17 +275,24 @@ public:
     void SetClipToOutline(bool clip) noexcept;
 
     /**
-     * @brief Set the composited opacity of this view and its descendants.
+     * @brief Set this view's group opacity, applied once to its composited subtree.
      * @param opacity Finite value between zero and one.
      * @return True when applied.
      */
     bool SetOpacity(float opacity) noexcept;
 
     /**
-     * @brief Read the effective opacity for the current interaction state.
-     * @return Fraction from zero to one.
+     * @brief Read this view's local opacity for its current interaction state.
+     * @return Fraction from zero to one, defaulting to one.
      */
     [[nodiscard]] float GetOpacity() const noexcept;
+
+    /**
+     * @brief Resolve this view's opacity through its live parent chain.
+     * @return Product of local and ancestor opacities, from zero to one.
+     * @details Use for external layers. Skia applies each group's local opacity when compositing.
+     */
+    [[nodiscard]] float GetEffectiveOpacity() const noexcept;
 
     /**
      * @brief Set whether this element and its subtree can receive user input.
@@ -620,9 +644,14 @@ protected:
     [[nodiscard]] Element* GetParent() const noexcept;
 
     /**
-     * @brief Request another paint through the owning host.
+     * @brief Flag any private retained content when the application requests a redraw.
      */
-    void Invalidate() noexcept;
+    virtual void OnContentInvalidated() noexcept {}
+
+    /**
+     * @brief Schedule a frame for UI layout or styling without changing retained content.
+     */
+    void InvalidateAppearance() noexcept;
 
     /**
      * @brief Request a paint for a known change within the element's clipped content.
@@ -1266,6 +1295,17 @@ private:
     [[nodiscard]] std::span<const std::shared_ptr<Element>> ReadChildren() const noexcept;
 
     /**
+     * @brief Read the live layout subset or the full ownership list.
+     * @return Retained layout order, or null for a leaf.
+     */
+    [[nodiscard]] std::shared_ptr<const Children> ReadLayoutChildren() const noexcept;
+
+    /**
+     * @brief Clear cached geometry for a subtree leaving the active layout.
+     */
+    void ClearLayoutBounds() noexcept;
+
+    /**
      * @brief Capture bottom-to-top sibling order, preserving insertion order for ties.
      * @return Shared snapshot retained for a paint or hit-test traversal.
      */
@@ -1541,9 +1581,11 @@ private:
     /**
      * @brief Advance animations across visible descendants.
      * @param timestamp Current UI frame time.
+     * @param paced Whether the window has a display clock for subsequent animation frames.
+     * @param displayTick Whether this paint carries a new sample from that clock.
      * @return True when any visible component requests another native frame.
      */
-    bool AdvanceFrame(Window::Clock::time_point timestamp, bool paced);
+    bool AdvanceFrame(Window::Clock::time_point timestamp, bool paced, bool displayTick);
 
     /**
      * @brief Update cached frame sources for this view and its ancestors.
@@ -1676,6 +1718,11 @@ private:
      * @brief Property animation registry, allocated only after an animation is scheduled.
      */
     std::unique_ptr<Detail::AnimationTracks> animations_;
+
+    /**
+     * @brief Application frame callback retained during reentrant replacement or cancellation.
+     */
+    std::shared_ptr<Detail::ElementAnimationLoop> animation_loop_;
 
     /**
      * @brief Opacity applied to this subtree during compositing.

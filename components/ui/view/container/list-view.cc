@@ -52,11 +52,6 @@ namespace {
 constexpr auto kMaxRows = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
 
 /**
- * @brief Width reserved for an enabled vertical scrollbar.
- */
-constexpr float kBarWidth = 12;
-
-/**
  * @brief Extra rows retained on each side of the visible range.
  */
 constexpr std::size_t kOverscan = 2;
@@ -72,7 +67,7 @@ ListView::ListView() : ElementGroup(true), scrollbar_(std::make_shared<ScrollBar
         YGNodeStyleSetPosition(node, YGEdgeRight, 0);
         YGNodeStyleSetPosition(node, YGEdgeTop, 0);
         YGNodeStyleSetPosition(node, YGEdgeBottom, 0);
-        YGNodeStyleSetWidth(node, kBarWidth);
+        YGNodeStyleSetWidth(node, kScrollbarGutterWidth);
     });
     scrollbar_->SetOnScroll([this](double offset) { ScrollTo(offset); });
     AddChild(scrollbar_);
@@ -111,6 +106,15 @@ bool ListView::SetAttribute(std::string_view name, std::string_view value) {
             return true;
         }
         return false;
+    }
+    if (name == "scrollbar-gutter") {
+        if (value != "stable" && value != "auto") {
+            return false;
+        }
+        stable_scrollbar_gutter_ = value == "stable";
+        ReconcileRows();
+        Invalidate();
+        return true;
     }
     if (name.starts_with(kScrollbarPrefix)) {
         return scrollbar_->SetAttribute(name.substr(10), value);
@@ -188,6 +192,24 @@ bool ListView::SetUniformItemCount(
         Invalidate();
     }
     return true;
+}
+
+/**
+ * @brief Apply the tree's new projection and refresh its intersecting realized rows.
+ * @param count Positive visible count from the same model.
+ * @param offset Viewport position after resolving its logical anchor.
+ * @param firstChanged First row with changed presentation or meaning.
+ */
+void ListView::ReplaceUniformProjection(
+    std::size_t count,
+    double      offset,
+    std::size_t firstChanged) {
+    ++accessibility_generation_;
+    model_->count_ = count;
+    scroll_motion_.Translate(offset - offset_);
+    requested_offset_ = offset;
+    ReconcileRows();
+    static_cast<void>(RefreshItems(firstChanged, count - firstChanged));
 }
 
 /**
@@ -527,7 +549,7 @@ void ListView::ApplyRowStyle(Element& row, const Model& model, std::size_t index
     row.EditLayout([bar, height, estimated](YGNodeRef node) {
         YGNodeStyleSetPositionType(node, YGPositionTypeAbsolute);
         YGNodeStyleSetPosition(node, YGEdgeLeft, 0);
-        YGNodeStyleSetPosition(node, YGEdgeRight, bar ? kBarWidth : 0);
+        YGNodeStyleSetPosition(node, YGEdgeRight, bar ? kScrollbarGutterWidth : 0);
         YGNodeStyleSetPosition(node, YGEdgeTop, 0);
         if (estimated) {
             YGNodeStyleSetHeightAuto(node);
@@ -768,6 +790,7 @@ void ListView::ReconcileVisibleRows() {
     const auto content  = rowsEnd + end_inset_;
     offset_             = std::clamp(requested_offset_, 0.0, std::max(0.0, content - viewport));
     const bool bar      = show_scrollbar_ && viewport > 0 && content > viewport;
+    const bool gutter   = show_scrollbar_ && (bar || stable_scrollbar_gutter_);
     scrollbar_->SetVisible(bar);
     scrollbar_->SetMetrics(content, viewport, offset_);
 
@@ -787,7 +810,7 @@ void ListView::ReconcileVisibleRows() {
                                          : heights.Find(bottom, true);
     const auto  end  = std::min(count, last + kOverscan);
     const auto  begin   = first >= kOverscan ? first - kOverscan : 0;
-    const bool  restyle = laid_out_row_height_ != row_height_ || reserved_scrollbar_ != bar;
+    const bool  restyle = laid_out_row_height_ != row_height_ || reserved_scrollbar_ != gutter;
     if (!restyle && first_visible_row_ == begin && end_visible_row_ == end &&
         rows_.size() == end - begin) {
         return;
@@ -798,7 +821,7 @@ void ListView::ReconcileVisibleRows() {
             it = RecycleRow(it);
         } else {
             if (restyle) {
-                ApplyRowStyle(*it->second, *model, it->first, bar);
+                ApplyRowStyle(*it->second, *model, it->first, gutter);
             }
             ++it;
         }
@@ -824,15 +847,15 @@ void ListView::ReconcileVisibleRows() {
         }
         rows_.emplace(index, row);
         row_indices_.emplace(row.get(), index);
-        ApplyRowStyle(*row, *model, index, bar);
+        ApplyRowStyle(*row, *model, index, gutter);
         model->bind_(*row, index);
         if (row_indices_.contains(row.get())) {
-            ApplyRowStyle(*row, *model, index, bar);
+            ApplyRowStyle(*row, *model, index, gutter);
             MarkChildPaintDirty(*row);
         }
     }
     laid_out_row_height_ = rowHeight;
-    reserved_scrollbar_  = bar;
+    reserved_scrollbar_  = gutter;
     first_visible_row_   = begin;
     end_visible_row_     = end;
     if (pool_.size() > end - begin) {

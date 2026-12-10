@@ -18,10 +18,12 @@ namespace XOS::UI {
  * @param describe Optional read-only display name callback.
  * @param activate Optional action callback taking a logical row index.
  */
-void ListView::SetAccessibleRows(DescribeRow describe, ActivateRow activate) {
+void ListView::SetAccessibleRows(DescribeRow describe, ActivateRow activate, IsRowEnabled enabled) {
     auto nameCallback = describe ? std::make_shared<DescribeRow>(std::move(describe)) : nullptr;
     auto activation =
         nameCallback && activate ? std::make_shared<ActivateRow>(std::move(activate)) : nullptr;
+    accessible_row_enabled_ =
+        nameCallback && enabled ? std::make_shared<IsRowEnabled>(std::move(enabled)) : nullptr;
     describe_accessible_row_ = std::move(nameCallback);
     activate_accessible_row_ = std::move(activation);
     ++accessibility_generation_;
@@ -112,8 +114,11 @@ std::optional<AccessibilityNode> ListView::DescribeAccessibilityRow(Accessibilit
     if (!HasAccessibilityRow(row)) {
         return {};
     }
-    const auto describe = describe_accessible_row_;
-    auto       name     = (*describe)(row.index_);
+    const auto describe   = describe_accessible_row_;
+    auto       name       = (*describe)(row.index_);
+    const auto rowEnabled = accessible_row_enabled_;
+    const bool enabled =
+        IsEnabled() && HasAccessibilityRow(row) && (!rowEnabled || (*rowEnabled)(row.index_));
     if (!HasAccessibilityRow(row)) {
         return {};
     }
@@ -124,8 +129,8 @@ std::optional<AccessibilityNode> ListView::DescribeAccessibilityRow(Accessibilit
         .role_    = AccessibilityRole::ROW,
         .bounds_  = SkRect::MakeLTRB(0, static_cast<float>(top), width, static_cast<float>(bottom)),
         .name_    = std::move(name),
-        .enabled_ = IsEnabled(),
-        .row_pressable_ = static_cast<bool>(activate_accessible_row_)};
+        .enabled_ = enabled,
+        .row_pressable_ = enabled && static_cast<bool>(activate_accessible_row_)};
 }
 
 /**
@@ -139,6 +144,10 @@ bool ListView::PerformAccessibilityRowAction(AccessibilityRowId row, Accessibili
         return false;
     }
     if (action == AccessibilityAction::PRESS) {
+        if (const auto enabled = accessible_row_enabled_;
+            enabled && (!(*enabled)(row.index_) || !HasAccessibilityRow(row))) {
+            return false;
+        }
         if (const auto activate = activate_accessible_row_) {
             (*activate)(row.index_);
             return true;

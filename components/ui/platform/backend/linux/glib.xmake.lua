@@ -16,6 +16,13 @@ rule("xos.ui.linux-glib")
             target:add("sysincludedirs", glib.sysincludedirs or glib.includedirs or {})
             target:add("linkdirs", glib.linkdirs or {}, {public = true})
             target:add("links", glib.links or {}, {public = true})
+            local gio = find_package("pkgconfig::gio-2.0", {system = true, external = true})
+            if gio then
+                target:add("defines", "NXR_UI_LINUX_GIO")
+                target:add("sysincludedirs", gio.sysincludedirs or gio.includedirs or {})
+                target:add("linkdirs", gio.linkdirs or {}, {public = true})
+                target:add("links", gio.links or {}, {public = true})
+            end
         end
         if wpe_enabled and glib and target:is_static() then
             local options = {system = true, external = true, require_version = ">=2.54.0"}

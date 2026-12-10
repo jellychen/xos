@@ -11,8 +11,10 @@
 #include "accessibility-text-line.h"
 #include "clipboard.h"
 #include "cursor.h"
+#include "display-clock.h"
 #include "frame-submission.h"
 #include "native-web-view.h"
+#include "native-drawable.h"
 #include "text-input-state.h"
 #include "window-appearance.h"
 #include "window-backdrop.h"
@@ -36,6 +38,10 @@ class SkPixmap;
 class SkSurface;
 
 namespace XOS::UI {
+
+namespace Detail {
+class LinuxAppearance;
+}
 
 class Element;
 
@@ -413,6 +419,18 @@ public:
     [[nodiscard]] bool RequestVSync(VSyncCallback callback);
 
     /**
+     * @brief Request one coalesced animation paint at the next native display tick.
+     */
+    [[nodiscard]] bool RequestAnimationFrame();
+
+    /**
+     * @brief Monotonic tick driving this paint, empty for exposure and unpaced paints.
+     */
+    [[nodiscard]] std::optional<Clock::time_point> GetFrameDisplayTime() const noexcept {
+        return frame_display_time_;
+    }
+
+    /**
      * @brief Queue a one-shot native display callback without forcing a redraw.
      * @param callback Receiver for the monotonic UI-thread timestamp.
      * @return True if accepted. Changes made by the callback can still draw on this tick.
@@ -454,6 +472,46 @@ public:
      * @return True once close has been requested.
      */
     [[nodiscard]] bool IsClosed() const noexcept;
+
+    /**
+     * @brief Set the tick-driven producer for an EXTERNAL window; an empty handler detaches it.
+     */
+    void SetExternalFrameHandler(VSyncCallback callback);
+
+    /**
+     * @brief Borrow the drawable and its current output. A closed window returns an empty record.
+     */
+    [[nodiscard]] virtual NativeDrawable GetExternalDrawable() const noexcept {
+        return {};
+    }
+
+    /**
+     * @brief Changes only on geometry or output notifications, so animation need not enumerate
+     * screens.
+     */
+    [[nodiscard]] std::uint64_t GetPlacementRevision() const noexcept {
+        return placement_revision_;
+    }
+
+    /**
+     * @brief Ask a renderer-owned window to recheck bounds and its selected output at the next
+     * tick.
+     */
+    void NotifyDesktopPlacementChanged() noexcept;
+
+    /**
+     * @brief Request logical client dimensions, returning false for an unsupported request.
+     */
+    virtual bool SetClientSize(int width, int height) {
+        return false;
+    }
+
+    /**
+     * @brief Request a top-left desktop position in the coordinate system of GetScreens().
+     */
+    virtual bool SetDesktopPosition(int x, int y) {
+        return false;
+    }
 
 protected:
 
@@ -668,6 +726,12 @@ protected:
     void SetNativeAppearance(WindowAppearance appearance) noexcept;
 
     /**
+     * @brief Publish the negotiated title-bar ownership for a decorated toplevel.
+     * @param required True when the system leaves the title bar to the client.
+     */
+    void SetClientTitleBarRequired(bool required) noexcept;
+
+    /**
      * @brief Apply a title to a live native window.
      * @param title Borrowed UTF-8 title.
      */
@@ -712,7 +776,7 @@ protected:
     /**
      * @brief Drop an armed wait after the native drawable changes visibility or configuration.
      */
-    void ResetVSync() noexcept;
+    void ResetVSync(bool sourceChanged = true) noexcept;
 
     /**
      * @brief Allocate the raster backing for a new native client size.
@@ -758,6 +822,7 @@ private:
     friend class Application;
     friend class ElementHost;
     friend class WebView;
+    friend class Detail::LinuxAppearance;
 
     /**
      * @brief Queue an accessibility update for the next successfully submitted scene.
@@ -789,9 +854,8 @@ private:
 
     /**
      * @brief Process a pending frame if the drawable and frame clock are ready.
-     * @param now Current monotonic time.
      */
-    void RenderPending(Clock::time_point now);
+    void RenderPending();
 
     /**
      * @brief Consume an eligible frame if the drawable is ready.
@@ -904,6 +968,11 @@ private:
     WindowAppearance appearance_;
 
     /**
+     * @brief Title-bar ownership, kept independently of desktop color updates.
+     */
+    bool client_title_bar_required_ = false;
+
+    /**
      * @brief Optional receiver for changes to the system appearance.
      */
     std::shared_ptr<AppearanceCallback> appearance_callback_;
@@ -919,6 +988,31 @@ private:
     std::optional<DisplayTick> observed_tick_;
 
     /**
+     * @brief Converts the active display clock to process time for animation sampling.
+     */
+    Detail::DisplayClock display_clock_;
+
+    /**
+     * @brief Monotonic time of the signaled tick, shared by its callbacks and paint.
+     */
+    Clock::time_point tick_time_{};
+
+    /**
+     * @brief Retained during dispatch so a producer may close or detach itself safely.
+     */
+    std::shared_ptr<VSyncCallback> external_frame_;
+
+    /**
+     * @brief Revision of desktop position, size or output assignment.
+     */
+    std::uint64_t placement_revision_ = 1;
+
+    /**
+     * @brief Set only within paint dispatch for a display-paced frame.
+     */
+    std::optional<Clock::time_point> frame_display_time_;
+
+    /**
      * @brief Most recent observed native geometry change that has yet to be submitted.
      */
     std::optional<Clock::time_point> geometry_changed_at_;
@@ -929,7 +1023,7 @@ private:
     std::vector<VSyncCallback> vsync_callbacks_;
 
     /**
-     * @brief Whether any of the queued native callbacks requires a draw after it runs.
+     * @brief Whether an animation frame or display callback requests paint on the next tick.
      */
     bool vsync_paint_requested_ = false;
 

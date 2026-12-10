@@ -161,6 +161,8 @@ std::shared_ptr<Window> Application::OpenWindow(const WindowOptions& options) {
     auto window = backend_->OpenWindow(normalized);
     if (window) {
         windows_.push_back(window);
+        dispatch_windows_.reset();
+        retirement_pending_ |= window->IsClosed();
         window->application_ = this;
         if (options.modal_) {
             normalized.owner_->modal_child_ = window;
@@ -345,13 +347,30 @@ void Application::DispatchWork() {
         (*callback)();
     }
 
-    // A draw callback can add windows and reallocate the application registry.
-    const auto windows = windows_;
-    for (const auto& window : windows) {
+    /*
+     * Opening or closing a window invalidates the cached registration list. A dispatch already
+     * on the stack holds the old list until every callback in its batch has returned.
+     */
+    if (!dispatch_windows_ && !windows_.empty()) {
+        dispatch_windows_ = std::make_shared<const std::vector<std::shared_ptr<Window>>>(windows_);
+    }
+    const auto windows = dispatch_windows_;
+    if (!windows) {
+        return;
+    }
+    for (const auto& window : *windows) {
         if (quit_) {
             break;
         }
-        window->RenderPending(Window::Clock::now());
+        window->RenderPending();
+    }
+
+    /*
+     * Frames, timers and input dominate dispatch. Only traverse owner chains and partition the
+     * registry after an actual close. A close from native teardown arms the following batch.
+     */
+    if (!std::exchange(retirement_pending_, false)) {
+        return;
     }
 
     // A nested native pump can observe closure while a frame still borrows its drawable.
@@ -366,6 +385,8 @@ void Application::DispatchWork() {
             }
         }
     }
+    retirement_pending_ = !paintingBranch.empty();
+
     // Remove each retired entry before native teardown can synchronously dispatch messages.
     auto closed = std::stable_partition(windows_.begin(), windows_.end(), [&](const auto& window) {
         return !window->IsClosed() ||
@@ -375,7 +396,10 @@ void Application::DispatchWork() {
     std::vector<std::shared_ptr<Window>> retired(closed, windows_.end());
     std::vector<std::function<void()>>   completions;
     completions.reserve(retired.size());
-    windows_.erase(closed, windows_.end());
+    if (closed != windows_.end()) {
+        dispatch_windows_.reset();
+        windows_.erase(closed, windows_.end());
+    }
     // Native ownership references are created in opening order, so release dependents first.
     for (auto it = retired.rbegin(); it != retired.rend(); ++it) {
         if ((*it)->close_completion_) {

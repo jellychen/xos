@@ -8,6 +8,7 @@
 #include "../../trace-exception.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 

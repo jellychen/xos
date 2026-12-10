@@ -17,6 +17,10 @@ namespace XOS::UI {
 
 class ScrollBar;
 
+namespace Detail {
+class TreeRow;
+}
+
 /**
  * @brief Displays a fixed- or variable-height row model using viewport-sized view allocations.
  * @details Row binders may update the supplied row's attributes and subtree. Model changes
@@ -61,6 +65,11 @@ public:
     using ActivateRow = std::function<void(std::size_t)>;
 
     /**
+     * @brief Reads whether an accessible logical row accepts activation.
+     */
+    using IsRowEnabled = std::function<bool(std::size_t)>;
+
+    /**
      * @brief Create an empty list with an internal scrollbar.
      */
     ListView();
@@ -84,6 +93,9 @@ public:
      * @return True when the height was accepted.
      */
     bool SetRowHeight(float height);
+
+    /** @brief Logical width reserved for an active or stable scrollbar gutter. */
+    static constexpr float kScrollbarGutterWidth = 12;
 
     /**
      * @brief Replace the virtual model and row callbacks.
@@ -130,8 +142,10 @@ public:
      * @brief Expose the current and subsequent row models to assistive clients.
      * @param describe Read-only name callback for a logical index. Empty removes row semantics.
      * @param activate Optional callback invoking the same action as pointer or keyboard input.
+     * @param enabled Optional read-only predicate for individual row activation.
      */
-    void SetAccessibleRows(DescribeRow describe, ActivateRow activate = {});
+    void
+    SetAccessibleRows(DescribeRow describe, ActivateRow activate = {}, IsRowEnabled enabled = {});
 
     /**
      * @brief Extend a variable-height model after its data source appends a row.
@@ -257,6 +271,16 @@ public:
 private:
 
     friend class ConsoleView;
+    friend class TreeView;
+    friend class Detail::TreeRow;
+
+    /**
+     * @brief Replace a uniform model's visible projection without dropping its row pool.
+     * @param count New logical row count.
+     * @param offset Restored viewport offset in logical pixels.
+     * @param firstChanged First row whose contents or accessibility identity changed.
+     */
+    void ReplaceUniformProjection(std::size_t count, double offset, std::size_t firstChanged);
 
     /**
      * @brief Expose the virtual model as a list when semantic callbacks have been installed.
@@ -474,6 +498,11 @@ private:
     std::shared_ptr<const ActivateRow> activate_accessible_row_;
 
     /**
+     * @brief Per-row enabled state exposed through the native accessibility tree.
+     */
+    std::shared_ptr<const IsRowEnabled> accessible_row_enabled_;
+
+    /**
      * @brief Identity shared by all handle indices of this model and semantic configuration.
      */
     std::uint64_t accessibility_generation_ = 1;
@@ -547,6 +576,9 @@ private:
      * @brief True while the viewport reserves right-edge scrollbar space.
      */
     bool show_scrollbar_ = true;
+
+    /** @brief Preserve the right gutter even when the rows fit inside the viewport. */
+    bool stable_scrollbar_gutter_ = false;
 
     /**
      * @brief Whether retained row styles currently reserve space for the scrollbar.

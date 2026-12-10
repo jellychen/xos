@@ -8,7 +8,7 @@
 #if defined(XOS_UI_RICH_CLIPBOARD)
 #include "clipboard/clipboard.h"
 #include "platform/unicode.h"
-#include "view/controller/advanced/rich-editor.h"
+#include "view/controller/ext/rich-editor.h"
 #endif
 
 #include "anchored-popup-state.h"
@@ -16,7 +16,7 @@
 #include "element-group.h"
 #include "platform/application.h"
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
-#include "view/controller/advanced/web.h"
+#include "view/controller/ext/web.h"
 #endif
 #include "common/functional/scope-exit.h"
 
@@ -390,8 +390,9 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
         if (root != root_) {
             return;
         }
-        timestamp = Window::Clock::now();
-        animate   = root->AdvanceFrame(timestamp, window_->HasVSync());
+        const auto tick = window_->GetFrameDisplayTime();
+        timestamp = tick ? *tick : Window::Clock::now();
+        animate = root->AdvanceFrame(timestamp, window_->HasVSync(), tick.has_value());
         record(&ElementDrawTiming::frame_update_);
         if (root != root_) {
             return;
@@ -426,7 +427,7 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
     }
     if (animate || animatePopup) {
         // A native tick is required to continue playback. The next draw advances the scene.
-        static_cast<void>(window_->RequestVSync([](Window::Clock::time_point) {}));
+        static_cast<void>(window_->RequestAnimationFrame());
     }
     if (timing && draw_timing_) {
         record(&ElementDrawTiming::finish_);
@@ -1295,11 +1296,11 @@ bool ElementHost::FocusNext(bool backwards) {
         if (view->CanReceiveFocus()) {
             focusable.push_back(view);
         }
-        const auto children = view->children_;
+        const auto children = view->ReadLayoutChildren();
         if (!children) {
             return;
         }
-        for (const auto& child : children->order_) {
+        for (const auto& child : *children) {
             if (child->parent_ != view.get()) {
                 continue;
             }
@@ -1486,7 +1487,8 @@ Element* ElementHost::Hit(
     } else if (mode == HitTestMode::INPUT && !view->IsEnabled()) {
         return view.get();
     }
-    const auto stacked = view->indexed_children_ ? view->ReadStackedChildren() : nullptr;
+    const auto stacked = view->indexed_children_ || (view->children_ && view->children_->layout_order_)
+                             ? view->ReadStackedChildren() : nullptr;
     const auto children = stacked ? std::span<const std::shared_ptr<Element>>(*stacked)
                                   : view->ReadChildren();
     const auto hitChild = [&](const std::shared_ptr<Element>& child) {

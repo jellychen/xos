@@ -303,10 +303,12 @@ void X11PointerInput::Dispatch(XGenericEventCookie& cookie, X11Connection& conne
                     }
                 }
                 window->ForwardButton(
-                    {cookie.evtype == XI_ButtonPress ? PointerEvent::Type::DOWN
-                                                     : PointerEvent::Type::UP,
-                     static_cast<float>(input.event_x),
-                     static_cast<float>(input.event_y)},
+                    {.type_ = cookie.evtype == XI_ButtonPress ? PointerEvent::Type::DOWN
+                                                             : PointerEvent::Type::UP,
+                     .x_ = static_cast<float>(input.event_x),
+                     .y_ = static_cast<float>(input.event_y),
+                     .extend_selection_ = (input.mods.effective & ShiftMask) != 0,
+                     .toggle_selection_ = (input.mods.effective & ControlMask) != 0},
                     input.detail,
                     static_cast<int>(std::lround(input.root_x)),
                     static_cast<int>(std::lround(input.root_y)),

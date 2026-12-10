@@ -57,15 +57,40 @@ std::filesystem::path GlesLibrary(const std::filesystem::path& directory) {
  */
 DynamicLibrary::DynamicLibrary(const std::filesystem::path& file) {
 #if defined(_WIN32)
-    handle_ = LoadLibraryW(file.c_str());
+    /*
+     * An explicit driver directory must also supply dependent DLLs from that same distribution.
+     */
+    if (file.has_parent_path()) {
+        const auto path = std::filesystem::absolute(file);
+        handle_         = LoadLibraryExW(
+            path.c_str(),
+            nullptr,
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    } else {
+        handle_ = LoadLibraryW(file.c_str());
+    }
 #else
     handle_ = dlopen(file.c_str(), RTLD_LOCAL | RTLD_NOW);
+#if defined(__linux__) && !defined(__ANDROID__)
+    /*
+     * A production desktop can have only the SONAME from the runtime package. Keep
+     * explicit ANGLE directories paired and never replace them with system libraries.
+     */
+    if (!handle_ && !file.has_parent_path()) {
+        if (file == "libEGL.so") {
+            handle_ = dlopen("libEGL.so.1", RTLD_LOCAL | RTLD_NOW);
+        } else if (file == "libGLESv2.so") {
+            handle_ = dlopen("libGLESv2.so.2", RTLD_LOCAL | RTLD_NOW);
+        }
+    }
+#endif
 #endif
     if (!handle_) {
 #if defined(_WIN32)
+        const auto code = GetLastError();
         throw std::runtime_error(
             "Could not load graphics library " + file.string() + " (Win32 error " +
-            std::to_string(GetLastError()) + ")");
+            std::to_string(code) + ")");
 #else
         const char* reason = dlerror();
         throw std::runtime_error(

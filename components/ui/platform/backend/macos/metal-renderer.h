@@ -6,6 +6,8 @@
 #ifndef NXR_UI_PLATFORM_MACOS_METAL_RENDERER_H
 #define NXR_UI_PLATFORM_MACOS_METAL_RENDERER_H
 
+#include "renderer/nerion-host.h"
+
 #include "platform/window-metrics.h"
 
 #include "include/core/SkSurface.h"
@@ -104,6 +106,13 @@ private:
      * @brief Ganesh device for both the window and its cached tile textures.
      */
     sk_sp<GrDirectContext> context_;
+
+#if defined(XOS_UI_HAS_NERION)
+    /**
+     * @brief Embedded scene producer, retired before the native device and its window.
+     */
+    std::unique_ptr<NerionHost> nerion_;
+#endif
 
     /**
      * @brief Drawable acquired during the current native paint pass.

@@ -74,4 +74,9 @@ std::optional<std::string> LocalizationManager::GetDirection() const {
     return direction ? std::optional<std::string>(*direction) : std::nullopt;
 }
 
+std::string LocalizationManager::GetLocale() const {
+    const std::shared_lock lock(mutex_);
+    return locale_;
+}
+
 }

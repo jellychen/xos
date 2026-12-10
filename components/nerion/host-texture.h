@@ -1,0 +1,100 @@
+/**
+ * @file host-texture.h
+ * @brief Describes a single-sample texture supplied by the host for offscreen rendering.
+ */
+
+#ifndef NXR_HOST_TEXTURE_H
+#define NXR_HOST_TEXTURE_H
+
+#include "adapter/backend/backend.h"
+#include "core/pixel-size.h"
+
+#include <cstdint>
+#include <memory>
+
+namespace XOS::Nerion {
+
+/**
+ * @brief Destination for the resolved premultiplied color produced by Isolated::RenderToTexture.
+ * @details Allocate a 2D single-sample image in the same device or context as the renderer.
+ *          Metal expects BGRA8Unorm with RenderTarget and ShaderRead usage. GLES expects RGBA8
+ *          level zero and a bottom-left origin. Vulkan expects R8G8B8A8_UNORM with TRANSFER_DST
+ *          and SAMPLED usage. Metal and Vulkan use a top-left origin. The configured output
+ *          transform controls the encoding of the color channels.
+ *          Keep the texture alive until both the producer and consumer GPU work completes.
+ */
+struct HostTexture {
+    /**
+     * @brief Backend for the native image handle.
+     */
+    Backend backend_{Backend::AUTOMATIC};
+
+    /**
+     * @brief Destination width and height in physical pixels.
+     */
+    PixelSize size_;
+
+    /**
+     * @brief Native id<MTLTexture> pointer bits, GLuint texture name or VkImage handle bits.
+     */
+    std::uint64_t handle_{};
+
+    /**
+     * @brief Indicate that Vulkan can transition from the image's known sampling layout.
+     * @details The default discards old texels and works for both first use and reuse. All
+     *          writes finish in SHADER_READ_ONLY_OPTIMAL. The host samples in the fragment
+     *          stage on the shared queue. Metal and GLES disregard this hint.
+     */
+    bool sampleable_{};
+
+    /**
+     * @brief Optional backing owner held through Vulkan submission completion.
+     * @details Supply this when the host may discard a VkImage before its producer fence signals.
+     *          Metal command buffers and GLES commands retain their native resource references.
+     */
+    std::shared_ptr<const void> lifetime_;
+
+    /**
+     * @brief Wrap a host Metal texture for rendering on its owning command queue.
+     * @param texture Native id<MTLTexture> bridged to void* in Objective-C++.
+     * @param size Level-zero extent in physical pixels.
+     * @return Borrowed BGRA8 render target.
+     */
+    [[nodiscard]] static HostTexture Metal(const void* texture, PixelSize size) noexcept {
+        return {Backend::METAL, size, reinterpret_cast<std::uintptr_t>(texture)};
+    }
+
+    /**
+     * @brief Wrap a 2D texture name from the current host EGL context.
+     * @param texture Native GLuint texture name.
+     * @param size Level-zero extent in physical pixels.
+     * @return Borrowed RGBA8 render target.
+     */
+    [[nodiscard]] static HostTexture Gles(std::uint32_t texture, PixelSize size) noexcept {
+        return {Backend::GLES, size, texture};
+    }
+
+    /**
+     * @brief Wrap a VkImage on Vulkan ABIs that use an integer handle.
+     * @param image Native image on the host graphics device.
+     * @param size Level-zero extent in physical pixels.
+     * @return Borrowed image suitable for repeated full-frame rendering.
+     */
+    [[nodiscard]] static HostTexture Vulkan(std::uint64_t image, PixelSize size) noexcept {
+        return {Backend::VULKAN, size, image};
+    }
+
+    /**
+     * @brief Wrap a VkImage on Vulkan ABIs that use an opaque pointer handle.
+     * @param image Native image on the host graphics device.
+     * @param size Level-zero extent in physical pixels.
+     * @return Borrowed image suitable for repeated full-frame rendering.
+     */
+    [[nodiscard]] static HostTexture Vulkan(const void* image, PixelSize size) noexcept {
+        return Vulkan(reinterpret_cast<std::uintptr_t>(image), size);
+    }
+};
+
+}
+
+#endif

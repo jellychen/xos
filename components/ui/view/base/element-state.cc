@@ -162,7 +162,7 @@ void Element::SetEnabled(bool enabled) {
         enabled_ = enabled;
         RefreshEnabled(!parent_ || parent_->IsEnabled());
         InvalidateAccessibilityTree();
-        Invalidate();
+        InvalidateAppearance();
         auto* root = this;
         while (root->parent_) {
             root = root->parent_;
@@ -205,7 +205,7 @@ void Element::RefreshEnabled(bool parentEnabled) noexcept {
 void Element::SetFocusable(bool focusable) noexcept {
     if (focusable_ != focusable) {
         focusable_ = focusable;
-        Invalidate();
+        InvalidateAppearance();
     }
 }
 
@@ -287,11 +287,23 @@ std::optional<SkColor> Element::GetPaintStateColor(
 }
 
 /**
- * @brief Read the opacity used during compositing.
- * @return Fraction from zero to one.
+ * @brief Read the local opacity applied while compositing this element's subtree.
+ * @return Fraction from zero to one, independent of parent opacity.
  */
 float Element::GetOpacity() const noexcept {
     return GetPaintStateValue(&ElementStateStyle::opacity_).value_or(opacity_);
+}
+
+/**
+ * @brief Resolve inherited opacity for a layer composited outside the Skia scene.
+ * @return Product of this view's opacity and its live ancestors' opacities.
+ */
+float Element::GetEffectiveOpacity() const noexcept {
+    float opacity = GetOpacity();
+    for (const auto* ancestor = parent_; ancestor && opacity > 0; ancestor = ancestor->parent_) {
+        opacity *= ancestor->GetOpacity();
+    }
+    return opacity;
 }
 
 /**
@@ -324,7 +336,7 @@ bool Element::SetStateStyle(ElementState state, const ElementStateStyle& style) 
  */
 void Element::InvalidateStateStyle(const SkMatrix& previous) noexcept {
     InvalidateTransformChange(previous);
-    Invalidate();
+    InvalidateAppearance();
 }
 
 /**

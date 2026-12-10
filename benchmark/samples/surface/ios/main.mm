@@ -3,6 +3,8 @@
  * @brief Exercise a host-owned UIKit Metal layer from a foreground window scene.
  */
 
+#include "../../samba/playback.h"
+
 #include "../surface-smoke.h"
 #include "../../../../components/nerion/platform/apple/surface.h"
 
@@ -25,6 +27,7 @@ enum class Phase {
     UPDATED,
     RESIZED,
     REATTACHED,
+    SAMBA,
     FINISHED
 };
 
@@ -54,6 +57,12 @@ enum class Phase {
      * @brief Keep one compositor and all retained scene content through both layer generations.
      */
     std::unique_ptr<XOS::Nerion::Benchmark::SurfaceSmoke> smoke_;
+
+    /**
+     * @brief Optional bundled glTF fixture and the next display-paced pose.
+     */
+    std::unique_ptr<XOS::Nerion::Benchmark::SambaPlayback> samba_;
+    unsigned samba_frame_;
 }
 @end
 
@@ -89,8 +98,9 @@ enum class Phase {
     static_cast<void>(options);
     auto* controller = [[UIViewController alloc] init];
     [controller loadViewIfNeeded];
-    controller.view.backgroundColor = UIColor.systemBackgroundColor;
+    controller.view.backgroundColor = UIColor.blackColor;
     status_                         = [[UILabel alloc] initWithFrame:CGRectMake(16, 48, 320, 32)];
+    status_.textColor               = UIColor.whiteColor;
     status_.text                    = @"Running Nerion Surface smoke";
     [controller.view addSubview:status_];
     window_                    = [[UIWindow alloc] initWithWindowScene:(UIWindowScene*)scene];
@@ -116,7 +126,7 @@ enum class Phase {
  */
 - (void)ResizeRenderer {
     const auto  size  = host_.bounds.size;
-    const float scale = static_cast<float>(window_.windowScene.screen.scale);
+    const float scale = static_cast<float>(host_.traitCollection.displayScale);
     smoke_->Resize(
         {static_cast<int>(std::lround(size.width * scale)),
          static_cast<int>(std::lround(size.height * scale))},
@@ -128,7 +138,7 @@ enum class Phase {
  */
 - (void)VerifyLayer {
     const auto bounds = host_.bounds.size;
-    const auto scale  = window_.windowScene.screen.scale;
+    const auto scale  = host_.traitCollection.displayScale;
     const auto actual = layer_.drawableSize;
     if (actual.width != std::lround(bounds.width * scale) ||
         actual.height != std::lround(bounds.height * scale) || layer_.contentsScale != scale) {
@@ -227,6 +237,23 @@ enum class Phase {
             if (smoke_->Present(false)) {
                 [self VerifyLayer];
                 smoke_->VerifyRetained(true);
+                if ([NSProcessInfo.processInfo.arguments containsObject:@"--samba"]) {
+                    NSString* model = [NSBundle.mainBundle pathForResource:@"Michelle" ofType:@"glb"];
+                    if (!model) {
+                        throw std::runtime_error("Missing bundled Michelle.glb");
+                    }
+                    samba_ = std::make_unique<XOS::Nerion::Benchmark::SambaPlayback>(model.fileSystemRepresentation);
+                    deadline_ = NSProcessInfo.processInfo.systemUptime + 60;
+                    phase_ = Phase::SAMBA;
+                } else {
+                    [self Finish:nullptr];
+                }
+            }
+            break;
+        case Phase::SAMBA:
+            if (samba_->Present(smoke_->Renderer(), samba_frame_) && ++samba_frame_ == 120) {
+                samba_->VerifyPoses(smoke_->Renderer());
+                std::puts("NXR_SAMBA_HOST_PASSED submitted=120");
                 [self Finish:nullptr];
             }
             break;

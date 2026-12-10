@@ -44,8 +44,11 @@ bool Element::IsPlainFill() const noexcept {
  * @param parentClip Optional conservative clip already resolved for this traversal.
  */
 void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip) {
+    if (!IsPresented() || bounds_.isEmpty()) {
+        return;
+    }
     const auto opacity = GetOpacity();
-    if (!IsPresented() || bounds_.isEmpty() || opacity <= 0) {
+    if (opacity <= 0) {
         return;
     }
     const bool transformed = HasTransform();

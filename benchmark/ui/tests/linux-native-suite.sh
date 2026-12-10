@@ -69,6 +69,7 @@ run "X11 native windows" xvfb-run -a -s "$display_options" timeout 30s sh -eu -c
             "$1" --native-x11-window
             "$1" --native-frame-coalescing x11
             "$1" --native-window-messages x11
+            "$1" --native-file-picker x11
             for phase in swap-initial swap-mapped bind-mapped; do
                 "$1" --native-egl-recovery x11 "$phase"
             done
@@ -90,6 +91,10 @@ run "X11 transparent CPU and GPU" xvfb-run -a -s "$display_options" timeout 20s 
     "$tests" --native-x11-layered
 run "X11 wheel input" xvfb-run -a -s "$display_options" timeout 20s \
     "$tests" --native-x11-scroll
+for renderer in cpu gpu; do
+    run "X11 charts ($renderer)" xvfb-run -a -s "$display_options" timeout 35s \
+        "$tests" --native-charts "$renderer" x11
+done
 if [ -n "$x11_high_resolution_wheel" ]; then
     run "X11 high-resolution wheel and native Present pacing" \
         python3 "$sources/x11-scroll-uinput.py" "$tests"

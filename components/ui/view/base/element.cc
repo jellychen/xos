@@ -6,6 +6,7 @@
 #include "element.h"
 
 #include "animation/animation-tracks.h"
+#include "../../animation/element-animation-loop.h"
 #include "animation/state-transition.h"
 #include "element-children.h"
 #include "element-spatial-index.h"
@@ -93,7 +94,7 @@ void Element::EditLayout(const std::function<void(YGNodeRef)>& edit) {
     if (edit) {
         edit(node_);
         if (YGNodeIsDirty(node_)) {
-            Invalidate();
+            InvalidateAppearance();
         }
     }
 }
@@ -111,7 +112,7 @@ bool Element::SetSize(SkSize size) {
     YGNodeStyleSetWidth(node_, size.width());
     YGNodeStyleSetHeight(node_, size.height());
     if (YGNodeIsDirty(node_)) {
-        Invalidate();
+        InvalidateAppearance();
     }
     return true;
 }
@@ -288,7 +289,7 @@ void Element::UpdateVisibility() noexcept {
     }
     YGNodeStyleSetDisplay(node_, IsPresented() ? YGDisplayFlex : YGDisplayNone);
     InvalidateAccessibilityTree();
-    Invalidate();
+    InvalidateAppearance();
     if (!IsPresented()) {
         if (const auto host = GetElementHost()) {
             const auto keepAlive = weak_from_this().lock();
@@ -445,9 +446,36 @@ Element* Element::GetParent() const noexcept {
 }
 
 /**
- * @brief Walk up the tree to coalesce an invalidation at the hosted root.
+ * @brief Track active loops in the existing sparse frame traversal; static siblings stay idle.
+ */
+void Element::SetAnimationLoop(std::function<void(double)> update) {
+    const bool active = static_cast<bool>(animation_loop_);
+    if (update) {
+        auto next = std::make_shared<Detail::ElementAnimationLoop>();
+        next->update_ = std::move(update);
+        animation_loop_ = std::move(next);
+        if (!active) {
+            ChangeFrameSources(1, true);
+        }
+        InvalidateAppearance();
+    } else if (active) {
+        animation_loop_.reset();
+        ChangeFrameSources(1, false);
+    }
+}
+
+/**
+ * @brief Invalidate private content and schedule its normal window paint.
  */
 void Element::Invalidate() noexcept {
+    OnContentInvalidated();
+    InvalidateAppearance();
+}
+
+/**
+ * @brief Walk up the tree to coalesce an invalidation at the hosted root.
+ */
+void Element::InvalidateAppearance() noexcept {
     auto* root = this;
     while (root->parent_) {
         ++root->paint_revision_;
@@ -597,7 +625,7 @@ void Element::InvalidateMeasurement() noexcept {
     if (YGNodeHasMeasureFunc(node_)) {
         YGNodeMarkDirty(node_);
     }
-    Invalidate();
+    InvalidateAppearance();
 }
 
 /**
@@ -839,6 +867,18 @@ std::span<const std::shared_ptr<Element>> Element::ReadChildren() const noexcept
 }
 
 /**
+ * @brief Retain the layout subset without taking a copy of the underlying child sequence.
+ * @return Active layout snapshot, or null for a node without children.
+ */
+std::shared_ptr<const Element::Children> Element::ReadLayoutChildren() const noexcept {
+    if (!children_) {
+        return {};
+    }
+    return children_->layout_order_ ? children_->layout_order_
+                                    : std::shared_ptr<const Children>{children_, &children_->order_};
+}
+
+/**
  * @brief Copy the child sequence only when a live traversal already holds it.
  * @return Current writable child sequence.
  */
@@ -847,11 +887,26 @@ Element::Children& Element::EditChildren() {
     if (!children_) {
         children_ = std::make_shared<Detail::ElementChildren>();
     } else if (children_.use_count() != 1) {
-        children_ = std::make_shared<Detail::ElementChildren>(children_->order_);
+        children_ =
+            std::make_shared<Detail::ElementChildren>(children_->order_, children_->layout_order_);
     } else {
         children_->frame_indices_.reset();
     }
     return children_->order_;
+}
+
+/**
+ * @brief Clear physical placement and invalidate recordings before a subtree goes offscreen.
+ */
+void Element::ClearLayoutBounds() noexcept {
+    bounds_.setEmpty();
+    ++paint_revision_;
+    InvalidateChildSpatialIndex();
+    if (const auto children = ReadLayoutChildren()) {
+        for (const auto& child : *children) {
+            child->ClearLayoutBounds();
+        }
+    }
 }
 
 /**
@@ -874,8 +929,8 @@ bool Element::UpdateBounds() {
         InvalidateChildSpatialIndex();
     }
     bool changed = resized;
-    if (const auto children = children_) {
-        for (const auto& child : children->order_) {
+    if (const auto children = ReadLayoutChildren()) {
+        for (const auto& child : *children) {
             if (child->parent_ == this) {
                 changed = child->UpdateBounds() || changed;
             }
@@ -904,7 +959,7 @@ bool Element::DispatchPointer(const PointerEvent& event) {
  * @param timestamp Monotonic UI frame time.
  * @return True if another native frame is requested.
  */
-bool Element::AdvanceFrame(Window::Clock::time_point timestamp, bool paced) {
+bool Element::AdvanceFrame(Window::Clock::time_point timestamp, bool paced, bool displayTick) {
     if (frame_sources_ == 0 || !IsPresented() || bounds_.isEmpty()) {
         return false;
     }
@@ -913,12 +968,26 @@ bool Element::AdvanceFrame(Window::Clock::time_point timestamp, bool paced) {
     const bool transition = state_transition_ && state_transition_->running_ &&
                             AdvanceStateTransition(timestamp, paced);
     const bool content = automatic_frame_ && OnFrame(timestamp);
-    if (content || frame_animated_) {
+    const bool sample = displayTick && animation_loop_;
+    if (sample) {
+        const auto loop = animation_loop_;
+        if (!loop->start_) {
+            loop->start_ = timestamp;
+        }
+        loop->update_(std::chrono::duration<double>(timestamp - *loop->start_).count());
+
+        /*
+         * This paint is already scheduled. Refresh private retained layers, including
+         * CanvasView and NerionView, without scheduling another paint behind this one.
+         */
+        OnContentInvalidated();
+    }
+    if (sample || content || frame_animated_) {
         MarkPaintDirty();
     }
     frame_animated_       = content;
-    bool       more       = properties || transition || content;
-    const auto ownSources = static_cast<std::size_t>(automatic_frame_) +
+    bool       more       = properties || transition || content || (animation_loop_ && paced);
+    const auto ownSources = static_cast<std::size_t>(automatic_frame_) + static_cast<bool>(animation_loop_) +
                             (animations_ && animations_->active_ != 0) +
                             (state_transition_ && state_transition_->running_);
     if (frame_sources_ == ownSources) {
@@ -928,13 +997,21 @@ bool Element::AdvanceFrame(Window::Clock::time_point timestamp, bool paced) {
     if (!children) {
         return more;
     }
+    if (const auto active = children->layout_order_) {
+        for (const auto& child : *active) {
+            if (child->frame_sources_ != 0 && child->parent_ == this) {
+                more = child->AdvanceFrame(timestamp, paced, displayTick) || more;
+            }
+        }
+        return more;
+    }
 
     const auto& order   = children->order_;
     std::size_t next    = 0;
     const auto  advance = [&](std::size_t index) {
         const auto& child = order[index];
         if (child->frame_sources_ != 0 && child->parent_ == this) {
-            more = child->AdvanceFrame(timestamp, paced) || more;
+            more = child->AdvanceFrame(timestamp, paced, displayTick) || more;
         }
     };
     // Dense branches are cheaper to traverse in place. The subtree source count bounds the

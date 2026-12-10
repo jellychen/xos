@@ -290,6 +290,12 @@ option("ui")
     set_description("Build the native desktop Skia and Yoga UI module")
 option_end()
 
+option("ui_nerion")
+    set_default("auto")
+    set_showmenu(true)
+    set_description("Embed NerionView in UI (auto when building both components)")
+option_end()
+
 option("ui_video")
     set_default(false)
     set_showmenu(true)
@@ -652,6 +658,8 @@ local function validate_component(name)
 end
 
 XOS_BUILD_UI_CLIPBOARD = XOS_COMPONENTS["clipboard"] and get_config("clipboard") ~= false
+-- Each configuration pass starts without a renderer dependency until its profile selects one.
+XOS_BUILD_UI_NERION = false
 
 local function include_component(name, with_benchmarks)
     if not validate_component(name) then
@@ -709,6 +717,13 @@ for _, profile in ipairs(profiles) do
             if not include_component(profile[index], false) then
                 return
             end
+        end
+        if name == "ui" and get_config("ui_nerion") == true then
+            if get_config("nerion") == false or not XOS_COMPONENTS.nerion then
+                raise("--ui_nerion=y requires the nerion component")
+            end
+            XOS_BUILD_UI_NERION = true
+            include_component("nerion", false)
         end
         if name == "ui" and has_config("ui_video") then
             if get_config("av") == false or get_config("audio") == false or
@@ -803,6 +818,11 @@ local has_v8 = not is_plat("macosx") or has_path("interpreter_v8_root") or
 XOS_BUILD_CAPTURE = common_enabled and enabled("capture",
     capture_sdk or not is_plat("harmony", "appletvos", "applexros", "bsd"))
 XOS_BUILD_INTERPRETER_INSPECTOR = enabled("interpreter-inspector")
+
+XOS_BUILD_UI_NERION = enabled("nerion") and get_config("ui_nerion") ~= false
+if get_config("ui_nerion") == true and not XOS_BUILD_UI_NERION then
+    raise("--ui_nerion=y requires the nerion component")
+end
 
 local components = {
     {"mimalloc", enabled("mimalloc", desktop or is_plat("bsd"))},

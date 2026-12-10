@@ -75,6 +75,19 @@ protected:
     explicit ElementGroup(bool automaticFrame);
 
     /**
+     * @brief Keep direct children in the ownership tree and opt into a bounded layout subset.
+     * @pre Call before inserting any children.
+     */
+    void EnableSparseChildLayout();
+
+    /**
+     * @brief Publish the direct children participating in Yoga and live scene traversal.
+     * @param children Unique direct children in the desired layout order.
+     * @pre Enable sparse layout before calling this method.
+     */
+    void SetLayoutChildren(std::span<const std::shared_ptr<Element>> children);
+
+    /**
      * @brief Control whether a direct child participates in layout, painting and input.
      * @param child Direct child to show or hide.
      * @param presented True to honor the child's own visibility setting.

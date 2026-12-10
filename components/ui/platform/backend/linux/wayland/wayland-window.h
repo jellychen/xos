@@ -112,6 +112,26 @@ public:
      */
     void RecordKeyboardSerial(std::uint32_t serial) noexcept;
 
+    /**
+     * @brief Return the exclusive drawable and the window's present display assignment.
+     */
+    NativeDrawable GetExternalDrawable() const noexcept override;
+
+    /**
+     * @brief Set the logical size of a renderer-owned window.
+     */
+    bool SetClientSize(int width, int height) override;
+
+    /**
+     * @brief Move the window in the desktop coordinates exposed by GetScreens().
+     */
+    bool SetDesktopPosition(int x, int y) override;
+
+    /**
+     * @brief Request a native stacking layer for a positioned overlay.
+     */
+    bool SetNativeAlwaysOnTop(bool enabled) override;
+
 private:
 
     /**
@@ -448,6 +468,21 @@ private:
     wl_proxy* shell_surface_ = nullptr;
 
     /**
+     * @brief Exclusive layer role, mutually exclusive with xdg_toplevel.
+     */
+    wl_proxy* overlay_ = nullptr;
+
+    /**
+     * @brief Requested top-left position relative to the selected output.
+     */
+    std::pair<int, int> overlay_offset_{};
+
+    /**
+     * @brief Left and top coordinates of the selected output, refreshed on display notifications.
+     */
+    std::pair<int, int> output_origin_{};
+
+    /**
      * @brief Owned toplevel role and window management endpoint.
      */
     wl_proxy* toplevel_ = nullptr;
@@ -558,6 +593,11 @@ private:
     int scale_ = 1;
 
     /**
+     * @brief Entered output used for metrics when a surface spans outputs.
+     */
+    std::uint64_t output_id_ = 0;
+
+    /**
      * @brief Current output mode in hertz, or zero before monitor entry.
      */
     float refresh_hz_ = 0;
@@ -571,6 +611,11 @@ private:
      * @brief True when the compositor provides native window decorations.
      */
     bool server_decorations_ = false;
+
+    /**
+     * @brief True when a decorated toplevel can fall back to client-side chrome.
+     */
+    bool wants_decorations_ = false;
 
     /**
      * @brief Serial of the pointer-button press currently being dispatched.

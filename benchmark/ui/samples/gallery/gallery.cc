@@ -6,11 +6,13 @@
 #include "gallery.h"
 
 #include "catalog.h"
+#include "chart-specimens.h"
 
 #include "common/format/format.h"
 #include "common/strings/ascii.h"
 #include "ui/attr/attributes.h"
 #include "ui/attr/desktop-theme.h"
+#include "ui/i18n/localization-manager.h"
 #include "ui/builder/layout-builder.h"
 #include "ui/platform/application.h"
 
@@ -397,6 +399,9 @@ bool Gallery::OpenCurrentPopup(ElementHost& host) {
         if (title == "ColorPickerWindow") {
             return OpenOverlay("color-picker", *target_);
         }
+        if (title == "FilePickerWindow") {
+            return OpenOverlay("file-picker", *target_);
+        }
     }
     return false;
 }
@@ -563,7 +568,7 @@ bool Gallery::Select(std::size_t index, bool resetSize, std::string& error) {
             target = group->FindViewById("sample");
         }
     }
-    if (!target || !ConfigureSample(*target)) {
+    if (!target || !ConfigureSample(*target, definition.title_)) {
         error = std::string(definition.title_) + " · " +
                 (error.empty() ? "Missing or invalid sample view" : error);
         return false;
@@ -615,14 +620,32 @@ bool Gallery::Select(std::size_t index, bool resetSize, std::string& error) {
 /**
  * @brief Populate fixtures that need application data or custom Skia drawing.
  * @param target The sample's primary resizable element.
+ * @param specimen Catalog entry whose data is being built.
  * @return True when the sample model was installed.
  */
-bool Gallery::ConfigureSample(Element& target) {
+bool Gallery::ConfigureSample(Element& target, std::string_view specimen) {
     if (auto* canvas = dynamic_cast<CanvasView*>(&target)) {
         canvas->SetDrawHandler(DrawCanvas);
     } else if (auto* board = dynamic_cast<CanvasBoard*>(&target)) {
         const auto bounds = SkRect::MakeWH(304, 184);
         return board->Replace(bounds, [&](SkCanvas* canvas) { DrawCanvas(*canvas, bounds); });
+    } else if (auto* chart = dynamic_cast<Charts*>(&target)) {
+        return ConfigureCharts(*chart, specimen);
+    } else if (auto* tree = dynamic_cast<TreeView*>(&target)) {
+        static constexpr std::array names{
+            "pet", "benchmark", "ui", "components", "ui", "element.cc", "tree-view.cc",
+            "rich-text.cc", "common", "task", "README.md", "Generated records"};
+        std::vector<TreeNode> nodes{
+            {0, 0, true}, {1, 1, true}, {2, 2}, {3, 1, true}, {4, 2, true}, {5, 3},
+            {6, 3}, {7, 3}, {8, 1, true}, {9, 2}, {10, 1}, {11, 1}};
+        nodes.reserve(1'000'000);
+        for (std::uint64_t id = nodes.size(); id < 1'000'000; ++id) {
+            nodes.push_back({id, 2});
+        }
+        return tree->SetNodes(nodes, [](std::uint64_t id) {
+            return id < names.size() ? std::string(names[id])
+                                     : Common::Format("record-{:06}.json", id - names.size() + 1);
+        }) && tree->Select(6);
     } else if (auto* list = dynamic_cast<ListView*>(&target)) {
         std::vector<float> heights(kStressRows);
         for (std::size_t index = 0; index < heights.size(); ++index) {
@@ -681,6 +704,17 @@ void Gallery::ApplySize() {
 void Gallery::Handle(std::string_view action, ViewEvent& event) {
     if (action == "filter") {
         Filter(static_cast<TextField&>(event.GetTarget()).GetText());
+    } else if (action == "tree-search" || action == "tree-search-key") {
+        if (action == "tree-search-key" && std::get<TextCommand>(event.GetValue()) != TextCommand::ENTER) {
+            return;
+        }
+        event.PreventDefault();
+        if (const auto tree = std::dynamic_pointer_cast<TreeView>(target_)) {
+            const auto query = Find<TextField>("tree-query")->GetText();
+            if (!query.empty()) {
+                static_cast<void>(tree->SearchAndReveal(query, {.after_ = tree->GetSelection()}));
+            }
+        }
     } else if (action == "theme") {
         const auto selected = Find<ComboBox>("theme")->GetSelectedIndex().value_or(0);
         if (!SetAppearance(selected == 0 ? std::nullopt : std::optional(selected == 2))) {
@@ -698,7 +732,7 @@ void Gallery::Handle(std::string_view action, ViewEvent& event) {
         UpdateLog();
     } else if (
         action == "popup" || action == "dialog" || action == "message" || action == "menu" ||
-        action == "color-picker") {
+        action == "color-picker" || action == "file-picker") {
         OpenOverlay(action, event.GetTarget());
     } else if (action == "switch-page") {
         auto& stack = static_cast<StackedView&>(*target_);
@@ -761,6 +795,22 @@ bool Gallery::OpenOverlay(std::string_view action, Element& anchor) {
             *app_, {.owner_ = window_}, Color("@color/accent"), [this](auto value) {
                 Log(value ? ColorPickerWindow::FormatHex(*value) : "Color picker dismissed");
             }));
+    } else if (action == "file-picker" && app_) {
+        FilePickerOptions options;
+        options.window_.owner_ = window_;
+        options.window_.render_mode_ = render_mode_;
+        const auto chinese = LocalizationManager::GetInstance().GetLocale().starts_with("zh");
+        options.filters_ = {
+            {chinese ? "所有文件" : "All files", {}},
+            {chinese ? "图像" : "Images", {"png", "jpg", "gif"}}};
+        opened = static_cast<bool>(FilePickerWindow::Open(*app_, std::move(options), [this](auto paths) {
+            if (paths && !paths->empty()) {
+                const auto text = paths->front().u8string();
+                Log(std::string(text.begin(), text.end()));
+            } else {
+                Log("File picker dismissed");
+            }
+        }));
     } else if (action == "menu") {
         const MenuStyle style{
             .width_         = 196,

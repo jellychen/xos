@@ -127,6 +127,13 @@ struct WindowOptions {
      * ordinary background. Win32 gives an explicitly layered window priority.
      */
     WindowBackdrop backdrop_ = WindowBackdrop::NONE;
+
+    /**
+     * @brief Let custom content extend into the title bar while AppKit retains its window controls.
+     * @details macOS only. Applies to titled windows. The caller reserves space for the native
+     *          buttons when laying out an interactive title region.
+     */
+    bool extend_content_into_titlebar_ = false;
 };
 
 }

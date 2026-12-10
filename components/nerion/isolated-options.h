@@ -8,6 +8,7 @@
 
 #include "adapter/backend/backend.h"
 #include "adapter/backend/gles/gles-binding.h"
+#include "host-graphics.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -51,6 +52,11 @@ struct IsolatedOptions {
      * retain the pipelines they still need.
      */
     std::size_t forward_pipeline_cache_capacity_{128};
+
+    /**
+     * @brief Optional host-owned graphics stream for GPU texture rendering.
+     */
+    HostGraphics host_;
 };
 
 }  // namespace XOS::Nerion

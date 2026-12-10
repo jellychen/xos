@@ -55,6 +55,9 @@ public:
 
 private:
 
+    /** @brief Refresh all caller-drawn pixels on the next system paint. */
+    void OnContentInvalidated() noexcept override { full_damage_ = true; }
+
     /**
      * @brief Refresh the offscreen layer when needed and composite its image.
      * @param canvas Borrowed local canvas.

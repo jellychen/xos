@@ -53,6 +53,14 @@ void VerticalBlank::Request(IDXGIOutput* output, WPARAM token) {
 }
 
 /**
+ * @brief A delayed message from a former monitor must never time the new window output.
+ */
+std::optional<std::chrono::steady_clock::time_point> VerticalBlank::GetDeliveryTime(WPARAM token) {
+    const std::scoped_lock lock(mutex_);
+    return token == delivered_token_ ? std::optional(delivered_at_) : std::nullopt;
+}
+
+/**
  * @brief Wait for an actual vertical blank and post whether the driver delivered it.
  */
 void VerticalBlank::Run() noexcept {
@@ -70,6 +78,12 @@ void VerticalBlank::Run() noexcept {
             token  = token_;
         }
         const auto result = output->WaitForVBlank();
+        const auto delivered = std::chrono::steady_clock::now();
+        {
+            const std::scoped_lock lock(mutex_);
+            delivered_token_ = token;
+            delivered_at_ = delivered;
+        }
         output->Release();
         PostMessageW(window_, kVerticalBlankResult, token, SUCCEEDED(result) ? 1 : 0);
     }

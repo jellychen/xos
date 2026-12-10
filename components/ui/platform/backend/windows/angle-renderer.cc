@@ -3,6 +3,8 @@
  * @brief Renders Ganesh frames into hardware ANGLE-backed Win32 buffers.
  */
 
+#include "renderer/nerion-host.h"
+
 #include "angle-renderer.h"
 
 #include "win32-angle-api.h"
@@ -70,7 +72,14 @@ public:
             SURFACE_TYPE,
             WINDOW_BIT,
             RENDERABLE_TYPE,
+#if defined(XOS_UI_HAS_NERION) && defined(NXR_HAS_GLES)
+            /*
+             * EGL_OPENGL_ES3_BIT_KHR for the shared Nerion/Ganesh device.
+             */
+            0x0040,
+#else
             OPENGL_ES2_BIT,
+#endif
             RED_SIZE,
             8,
             GREEN_SIZE,
@@ -101,7 +110,12 @@ public:
             return;
         }
         const XOS::Common::ScopeExit restoreApi([&]() noexcept { api_.bind_api_(previousApi); });
-        const int                    contextAttributes[]{CONTEXT_CLIENT_VERSION, 2, NONE};
+#if defined(XOS_UI_HAS_NERION) && defined(NXR_HAS_GLES)
+        constexpr int clientVersion = 3;
+#else
+        constexpr int clientVersion = 2;
+#endif
+        const int contextAttributes[]{CONTEXT_CLIENT_VERSION, clientVersion, NONE};
         native_context_ = api_.create_context_(display_, config_, nullptr, contextAttributes);
         if (!native_context_ || !Bind()) {
             return;
@@ -125,6 +139,13 @@ public:
                 context_ = GrDirectContexts::MakeGL(std::move(functions));
             }
         }
+#if defined(XOS_UI_HAS_NERION)
+        if (context_) {
+            nerion_ = std::make_unique<NerionHost>(*context_, Nerion::IsolatedOptions{
+                .gles_binding_ = Nerion::GlesBinding::DYNAMIC,
+                .host_ = Nerion::HostGraphics::CurrentGles()});
+        }
+#endif
         valid_ = static_cast<bool>(context_);
     }
 
@@ -134,11 +155,17 @@ public:
     ~AngleRenderer() override {
         if (context_) {
             if (Bind()) {
+#if defined(XOS_UI_HAS_NERION)
+                nerion_.reset();
+#endif
                 frame_.reset();
                 context_->releaseResourcesAndAbandonContext();
                 Finish();
             } else {
                 context_->abandonContext();
+#if defined(XOS_UI_HAS_NERION)
+                nerion_.reset();
+#endif
                 frame_.reset();
             }
         }
@@ -330,6 +357,13 @@ private:
      * @brief Ganesh context shared with cached tiles.
      */
     sk_sp<GrDirectContext> context_;
+
+#if defined(XOS_UI_HAS_NERION)
+    /**
+     * @brief Embedded scene producer, retired before the native device and its window.
+     */
+    std::unique_ptr<NerionHost> nerion_;
+#endif
 
     /**
      * @brief Skia wrapper of the default framebuffer for the current dimensions.

@@ -65,6 +65,11 @@ public:
     [[nodiscard]] bool IsBusy() const noexcept;
 
     /**
+     * @brief Map an exclusive window with a transparent buffer before the first frame callback.
+     */
+    [[nodiscard]] wl_buffer* ClearTransparent() noexcept;
+
+    /**
      * @brief Copy raster pixels and mark the buffer unavailable until release.
      * @param pixels Matching BGRA raster.
      * @return Borrowed buffer for surface attachment, or null if allocation failed.

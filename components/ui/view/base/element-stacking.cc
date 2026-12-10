@@ -32,7 +32,7 @@ void Element::SetZIndex(std::int32_t index) noexcept {
     parent_->InvalidateChildStacking();
     if (decoration_) {
         // A shadow can contribute outside the transformed layout rectangle.
-        parent_->Invalidate();
+        parent_->InvalidateAppearance();
     } else {
         parent_->InvalidatePaint(GetTransformedBounds(parent_->GetChildOffset(*this)));
     }
@@ -51,14 +51,12 @@ std::int32_t Element::GetZIndex() const noexcept {
  * @return Retained bottom-to-top sequence.
  */
 std::shared_ptr<const Element::Children> Element::ReadStackedChildren() const {
-    if (!children_) {
-        return {};
-    }
-    if (!indexed_children_ || children_->order_.size() < 2) {
-        return {children_, &children_->order_};
+    const auto order = ReadLayoutChildren();
+    if (!order || !indexed_children_ || order->size() < 2) {
+        return order;
     }
     if (!stacked_children_) {
-        auto sorted = std::make_shared<Children>(children_->order_);
+        auto sorted = std::make_shared<Children>(*order);
         std::stable_sort(sorted->begin(), sorted->end(), [](const auto& left, const auto& right) {
             return left->z_index_ < right->z_index_;
         });
