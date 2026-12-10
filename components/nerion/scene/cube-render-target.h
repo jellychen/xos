@@ -8,6 +8,8 @@
 
 #include "cube-texture.h"
 
+#include <any>
+
 namespace XOS::Nerion {
 
 class Environment;
@@ -58,6 +60,12 @@ public:
      * @details Call on the renderer's submission thread before CubeCamera::Update.
      */
     [[nodiscard]] std::shared_ptr<const Environment> GetEnvironment();
+
+    /**
+     * @brief Optional application data. Starts empty and is ignored by the renderer.
+     * @details Assign through a shared const handle. Read with std::any_cast<T>(&user_data_).
+     */
+    mutable std::any user_data_{};
 
 private:
 

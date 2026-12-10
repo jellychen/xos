@@ -29,6 +29,68 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kTextAttribute[]                = "text";
+constexpr char kCaretWidthAttribute[]          = "caret-width";
+constexpr char kCaretStyleAttribute[]          = "caret-style";
+constexpr char kPlaceholderAttribute[]         = "placeholder";
+constexpr char kPlaceholderColorAttribute[]    = "placeholder-color";
+constexpr char kCaretColorAttribute[]          = "caret-color";
+constexpr char kSelectionColorAttribute[]      = "selection-color";
+constexpr char kInputTypeAttribute[]           = "input-type";
+constexpr char kMultilineAttribute[]           = "multiline";
+constexpr char kSmoothScrollingAttribute[]     = "smooth-scrolling";
+constexpr char kVerticalScrollbarAttribute[]   = "vertical-scrollbar";
+constexpr char kScrollbarTrackColorAttribute[] = "scrollbar-track-color";
+constexpr char kScrollbarThumbColorAttribute[] = "scrollbar-thumb-color";
+constexpr char kMaxLengthAttribute[]           = "max-length";
+constexpr char kFontSizeAttribute[]            = "font-size";
+constexpr char kTextVerticalAlignAttribute[]   = "text-vertical-align";
+constexpr char kTextColorAttribute[]           = "text-color";
+constexpr char kAccentColorAttribute[]         = "accent-color";
+constexpr char kOutlineColorAttribute[]        = "outline-color";
+constexpr char kOutlineWidthAttribute[]        = "outline-width";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char     kBar[]            = "bar";
+constexpr char     kBlock[]          = "block";
+constexpr char     kInherit[]        = "inherit";
+constexpr char     kNumber[]         = "number";
+constexpr char     kInteger[]        = "integer";
+constexpr char     kPassword[]       = "password";
+constexpr char     kTop[]            = "top";
+constexpr char     kCenter[]         = "center";
+constexpr char     kBottom[]         = "bottom";
+constexpr char     kCut[]            = "Cut";
+constexpr char     kCopy[]           = "Copy";
+constexpr char     kPaste[]          = "Paste";
+constexpr char     kSelectAllText[]  = "Select All";
+constexpr char     kClear[]          = "Clear";
+constexpr char16_t kHardLineBreaks[] = u"\r\n\u2028\u2029";
+constexpr char16_t kNewline[]        = u"\n";
+
+/**
+ * @brief Localization keys and layout element identifiers.
+ */
+constexpr char kEditCutKey[]       = "ui.edit.cut";
+constexpr char kEditCopyKey[]      = "ui.edit.copy";
+constexpr char kEditPasteKey[]     = "ui.edit.paste";
+constexpr char kEditSelectAllKey[] = "ui.edit.select-all";
+constexpr char kEditClearKey[]     = "ui.edit.clear";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kSubmitEvent[]      = "submit";
+constexpr char kTextChangedEvent[] = "text-changed";
+
+}
 namespace Detail {
 
 /**
@@ -191,31 +253,31 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
         }
         return *applied;
     }
-    if (name == "text") {
+    if (name == kTextAttribute) {
         return SetText(value);
     }
-    if (name == "caret-width") {
+    if (name == kCaretWidthAttribute) {
         const auto width = Detail::ParseNumber(value);
         return width && SetCaretWidth(*width);
     }
-    if (name == "caret-style") {
-        if (value != "bar" && value != "block") {
+    if (name == kCaretStyleAttribute) {
+        if (value != kBar && value != kBlock) {
             return false;
         }
-        if (const bool block = value == "block"; block_caret_ != block) {
+        if (const bool block = value == kBlock; block_caret_ != block) {
             block_caret_ = block;
             InvalidateSelection();
         }
         return true;
     }
-    if (name == "placeholder") {
+    if (name == kPlaceholderAttribute) {
         placeholder_ = Detail::ToUtf16(value);
         InvalidateText();
         return true;
     }
-    if (name == "placeholder-color") {
+    if (name == kPlaceholderColorAttribute) {
         const auto color = Detail::ParseColor(value);
-        if (!color && value != "inherit") {
+        if (!color && value != kInherit) {
             return false;
         }
         if (placeholder_color_ != color) {
@@ -224,26 +286,38 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
         }
         return true;
     }
-    if (name == "input-type") {
-        if (value == "text") {
+    if (name == kCaretColorAttribute || name == kSelectionColorAttribute) {
+        const auto color = Detail::ParseColor(value);
+        if (!color && value != kInherit) {
+            return false;
+        }
+        auto& current = name == kCaretColorAttribute ? caret_color_ : selection_color_;
+        if (current != color) {
+            current = color;
+            Invalidate();
+        }
+        return true;
+    }
+    if (name == kInputTypeAttribute) {
+        if (value == kTextAttribute) {
             return SetInputType(InputType::TEXT);
         }
-        if (value == "number") {
+        if (value == kNumber) {
             return SetInputType(InputType::NUMBER);
         }
-        if (value == "integer") {
+        if (value == kInteger) {
             return SetInputType(InputType::INTEGER);
         }
-        if (value == "password") {
+        if (value == kPassword) {
             return SetInputType(InputType::PASSWORD);
         }
         return false;
     }
-    if (name == "multiline") {
+    if (name == kMultilineAttribute) {
         const auto multiline = Detail::ParseBoolean(value);
         return multiline && SetMultiline(*multiline);
     }
-    if (name == "smooth-scrolling") {
+    if (name == kSmoothScrollingAttribute) {
         const auto enabled = Detail::ParseBoolean(value);
         if (!enabled) {
             return false;
@@ -251,7 +325,7 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
         SetSmoothScrolling(*enabled);
         return true;
     }
-    if (name == "vertical-scrollbar") {
+    if (name == kVerticalScrollbarAttribute) {
         const auto enabled = Detail::ParseBoolean(value);
         if (!enabled) {
             return false;
@@ -263,17 +337,17 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
         }
         return true;
     }
-    if (name == "scrollbar-track-color" || name == "scrollbar-thumb-color") {
+    if (name == kScrollbarTrackColorAttribute || name == kScrollbarThumbColorAttribute) {
         const auto color = Detail::ParseColor(value);
         if (!color) {
             return false;
         }
-        (name == "scrollbar-track-color" ? scrollbar_track_color_ : scrollbar_thumb_color_) =
+        (name == kScrollbarTrackColorAttribute ? scrollbar_track_color_ : scrollbar_thumb_color_) =
             *color;
         Invalidate();
         return true;
     }
-    if (name == "max-length") {
+    if (name == kMaxLengthAttribute) {
         if (value.empty()) {
             return false;
         }
@@ -290,27 +364,27 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
         redo_.clear();
         return true;
     }
-    if (name == "font-size") {
+    if (name == kFontSizeAttribute) {
         const auto size = Detail::ParseNumber(value);
         return size && SetFontSize(*size);
     }
-    if (name == "text-vertical-align") {
-        if (value != "top" && value != "center" && value != "bottom") {
+    if (name == kTextVerticalAlignAttribute) {
+        if (value != kTop && value != kCenter && value != kBottom) {
             return false;
         }
-        vertical_alignment_ = value == "top" ? 0.f : value == "center" ? 0.5f : 1.f;
+        vertical_alignment_ = value == kTop ? 0.f : value == kCenter ? 0.5f : 1.f;
         Invalidate();
         return true;
     }
-    if (name == "text-color" || name == "accent-color") {
+    if (name == kTextColorAttribute || name == kAccentColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
-            (name == "text-color" ? text_color_ : accent_) = *color;
+            (name == kTextColorAttribute ? text_color_ : accent_) = *color;
             InvalidateText();
             return true;
         }
         return false;
     }
-    if (name == "outline-color") {
+    if (name == kOutlineColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
             outline_color_ = *color;
             Invalidate();
@@ -318,7 +392,7 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
-    if (name == "outline-width") {
+    if (name == kOutlineWidthAttribute) {
         if (const auto width = Detail::ParseNumber(value); width && *width >= 0) {
             outline_width_ = *width;
             Invalidate();
@@ -662,19 +736,18 @@ bool TextField::OnContextMenu(SkPoint position) {
     return MenuWindow::Open(
         *this,
         {
-            {.text_      = localized("ui.edit.cut", "Cut"),
+            {.text_      = localized(kEditCutKey, kCut),
              .on_select_ = action(TextCommand::CUT),
              .enabled_   = selection},
-            {.text_      = localized("ui.edit.copy", "Copy"),
+            {.text_      = localized(kEditCopyKey, kCopy),
              .on_select_ = action(TextCommand::COPY),
              .enabled_   = selection},
-            {.text_      = localized("ui.edit.paste", "Paste"),
-             .on_select_ = action(TextCommand::PASTE)},
+            {.text_ = localized(kEditPasteKey, kPaste), .on_select_ = action(TextCommand::PASTE)},
             {},
-            {.text_      = localized("ui.edit.select-all", "Select All"),
+            {.text_      = localized(kEditSelectAllKey, kSelectAllText),
              .on_select_ = action(TextCommand::SELECT_ALL),
              .enabled_   = hasText},
-            {.text_ = localized("ui.edit.clear", "Clear"),
+            {.text_ = localized(kEditClearKey, kClear),
              .on_select_ =
                  [weak] {
                      if (const auto element = weak.lock()) {
@@ -1022,7 +1095,7 @@ void TextField::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     canvas.clipRect(geometry.viewport_);
     if (caret_visible_ && block_caret_) {
         // Paint behind the shaped text so an insertion point over a character leaves it legible.
-        paint.setColor(SkColorSetA(accent_, 140));
+        paint.setColor(caret_color_.value_or(SkColorSetA(accent_, 140)));
         canvas.drawRect(caret_rect_, paint);
     }
     const auto start      = GetDisplayOffset(std::min(edit_.anchor_, edit_.caret_));
@@ -1041,7 +1114,7 @@ void TextField::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
                 std::min(end, block.last_) - block.first_,
                 geometry.viewport_.top() - top,
                 geometry.viewport_.bottom() - top);
-            paint.setColor(SkColorSetA(accent_, 80));
+            paint.setColor(selection_color_.value_or(SkColorSetA(accent_, 80)));
             for (const auto& box : paragraph.getRectsForRange(
                      first, last, RectHeightStyle::kMax, RectWidthStyle::kTight)) {
                 canvas.drawRect(box.rect.makeOffset(left, top), paint);
@@ -1074,7 +1147,7 @@ void TextField::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         paintBlock({&paragraph_, 0, display_length_, 0});
     }
     if (caret_visible_ && !block_caret_) {
-        paint.setColor(text_color_);
+        paint.setColor(caret_color_.value_or(text_color_));
         canvas.drawRect(caret_rect_, paint);
     }
 }
@@ -1089,7 +1162,7 @@ bool TextField::IsValid(std::u16string_view text) const noexcept {
         return false;
     }
     if (text.size() > max_length_ || text.find(u'\0') != std::u16string_view::npos ||
-        (!multiline_ && text.find_first_of(u"\r\n\u2028\u2029") != std::u16string_view::npos)) {
+        (!multiline_ && text.find_first_of(kHardLineBreaks) != std::u16string_view::npos)) {
         return false;
     }
     if (input_type_ != InputType::NUMBER && input_type_ != InputType::INTEGER) {
@@ -1423,9 +1496,9 @@ bool TextField::Execute(TextCommand command, bool extend) {
     }
     case TextCommand::ENTER:
         if (multiline_) {
-            return Replace(first, last, u"\n");
+            return Replace(first, last, kNewline);
         }
-        static_cast<void>(EmitEvent("submit"));
+        static_cast<void>(EmitEvent(kSubmitEvent));
         return true;
     case TextCommand::ESCAPE:               CancelTextComposition(); return true;
     case TextCommand::COPY:
@@ -1804,12 +1877,12 @@ void TextField::NotifyChanged() {
         OnEditorTextChanged(first, erased, inserted);
     }
     const auto callback = changed_;
-    if (HasEventSubscriber("text-changed")) {
+    if (HasEventSubscriber(kTextChangedEvent)) {
         ViewEvent::Value payload;
         if (input_type_ != InputType::PASSWORD) {
             payload = GetText();
         }
-        if (!EmitEvent("text-changed", std::move(payload))) {
+        if (!EmitEvent(kTextChangedEvent, std::move(payload))) {
             return;
         }
     }

@@ -78,7 +78,69 @@ def Compare(directory):
     (directory / "material-light-evidence.json").write_text(json.dumps(report, indent=2) + "\n")
 
 
+def RankCycles(reference, captures, output):
+    """Rank matched modes by mean RGB error to Cycles and show the winning native mode."""
+    backends = ("metal", "gles", "vulkan")
+    modes = ("normal", "high")
+    output.mkdir(parents=True, exist_ok=True)
+    sheet = Image.new("RGB", (1280, 856), "#18202b")
+    draw = ImageDraw.Draw(sheet)
+    font = ImageFont.load_default(size=18)
+    for column, engine in enumerate(("Cycles reference", "Selected Nerion", "Three.js r187", "Eevee")):
+        draw.text((column * 320 + 8, 8), engine, font=font, fill="white")
+    report = {
+        "metric": "Mean per-channel absolute error to Cycles, display RGB code values (0..255)",
+        "policy": "Equal weight per scene and per backend. Smaller mean error ranks first.",
+        "scenes": {},
+    }
+    totals = {name: [] for name in (*modes, "three", "eevee")}
+
+    for row, (stage, label) in enumerate(STAGES.items()):
+        reference_image = Read(reference, stage, "cycles")
+        browser = Read(captures, stage, "three")
+        eevee = Read(reference, stage, "eevee")
+        frames = {(mode, backend): Read(captures, stage, f"{mode}-{backend}")
+                  for mode in modes for backend in backends}
+        # Each Nerion mode must work across the three backends. Rank their average rather than
+        # taking the most favorable backend. Show Metal as a consistent preview across scenes.
+        native = {mode: {backend: Differences(frames[mode, backend], reference_image)
+                         for backend in backends} for mode in modes}
+        means = {mode: float(np.mean([result["mean"] for result in native[mode].values()]))
+                 for mode in modes}
+        selected = min(modes, key=means.get)
+        comparison = {"three": Differences(browser, reference_image),
+                      "eevee": Differences(eevee, reference_image)}
+        scores = {**means, **{key: value["mean"] for key, value in comparison.items()}}
+        for name, score in scores.items():
+            totals[name].append(score)
+        report["scenes"][stage] = {
+            "asset_sha256": hashlib.sha256((reference / (stage + ".glb")).read_bytes()).hexdigest(),
+            "native": native, "other_renderers": comparison, "mean_error": scores,
+            "closest_to_cycles": min(scores, key=scores.get), "selected_nerion_mode": selected,
+        }
+        y = 38 + row * 270
+        draw.text((8, y), label, font=font, fill="white")
+        review = (reference_image, frames[selected, "metal"], browser, eevee)
+        names = ("Reference", f"{selected}  {scores[selected]:.3f}/255",
+                 f"{scores['three']:.3f}/255", f"{scores['eevee']:.3f}/255")
+        for column, (image, name) in enumerate(zip(review, names)):
+            x = column * 320
+            sheet.paste(image.resize((320, 200), Image.Resampling.BOX), (x, y + 30))
+            draw.text((x + 8, y + 236), name, font=font, fill="white")
+
+    report["mean_error"] = {name: float(np.mean(values)) for name, values in totals.items()}
+    report["closest_to_cycles"] = min(report["mean_error"], key=report["mean_error"].get)
+    report["selected_nerion_mode"] = min(modes, key=report["mean_error"].get)
+    sheet.save(output / "cycles-comparison.png")
+    (output / "cycles-ranking.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    Compare(parser.parse_args().directory)
+    parser.add_argument("--rank-cycles", nargs=2, type=Path, metavar=("CAPTURES", "OUTPUT"))
+    arguments = parser.parse_args()
+    if arguments.rank_cycles:
+        RankCycles(arguments.directory, *arguments.rank_cycles)
+    else:
+        Compare(arguments.directory)

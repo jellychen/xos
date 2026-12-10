@@ -65,7 +65,7 @@ float NxrShadowTap(NXR_SHADOW_PARAMETERS int face, float3 clip, float2 offset, b
 
 // Rotate a five-tap disk per pixel. Bilinear depth comparisons supply subtexel filtering.
 float NxrShadowMapVisibility(NXR_SHADOW_PARAMETERS int first, int face, float3 position,
-                             float3 lightPosition, float2 pixel, float4 options, bool point) {
+                             float3 lightPosition, float3 normal, float2 pixel, float4 options, bool point) {
     float3 ray = position - lightPosition;
     float4 projection = shadowData.transforms[face] * float4(position, 1.0);
     if (projection.w <= 0.0) {
@@ -74,6 +74,23 @@ float NxrShadowMapVisibility(NXR_SHADOW_PARAMETERS int first, int face, float3 p
     float3 clip = projection.xyz / projection.w;
     if (max(abs(clip.x), abs(clip.y)) > 1.00001 || clip.z < 0.0 || clip.z > 1.0) {
         return 1.0;
+    }
+    float2 gradient = float2(0.0);
+    if (shadowData.raster.w > 0.0 && options.w > 0.0 && !point) {
+        // Project two directions in the receiver plane. Dividing their homogeneous
+        // derivatives by w cancels in the ratio used to solve dz / d(shadow texel).
+        float3 axis = abs(normal.z) < 0.8 ? float3(0, 0, 1) : float3(0, 1, 0);
+        float3 tangent = cross(normal, axis);
+        float4 a = shadowData.transforms[face] * float4(tangent, 0.0);
+        float4 b = shadowData.transforms[face] * float4(cross(normal, tangent), 0.0);
+        float3 plane = cross(a.xyz - clip * a.w, b.xyz - clip * b.w);
+        if (abs(plane.z) > 1e-6 * max(abs(plane.x), abs(plane.y)) && abs(plane.z) > 1e-12) {
+            float width = shadowData.atlas.w - 2.0 * shadowData.cascades[face].w;
+            gradient = clamp((-2.0 / width) * plane.xy / plane.z, float2(-0.002), float2(0.002));
+            gradient.y = NXR_SHADOW_OFFSET_Y(gradient.y);
+            // A hardware bilinear comparison uses four different texel centers.
+            clip.z -= abs(gradient.x) + abs(gradient.y);
+        }
     }
     clip.z += options.y;
     // Outside the expanded caster extent every tap reads depth 1. A positive bias can
@@ -121,7 +138,7 @@ float NxrShadowMapVisibility(NXR_SHADOW_PARAMETERS int first, int face, float3 p
                                    rotation.y * disk[i].x + rotation.x * disk[i].y) * radius;
             offset.y = NXR_SHADOW_OFFSET_Y(offset.y);
             float depth = NXR_SHADOW_READ(NxrShadowUV(NXR_SHADOW_ARGUMENTS face, clip, offset, false));
-            float gap = clip.z - depth;
+            float gap = clip.z + dot(gradient, offset) - depth;
             separation += max(gap, 0.0);
             blockers += gap > 0.0 ? 1.0 : 0.0;
         }
@@ -146,7 +163,7 @@ float NxrShadowMapVisibility(NXR_SHADOW_PARAMETERS int first, int face, float3 p
                                  float2(0.4564355, 0.7905694))) * radius;
                 for (int quadrant = 0; quadrant < 4; ++quadrant) {
                     float2 tap = float2(offset.x, NXR_SHADOW_OFFSET_Y(offset.y));
-                    coverage += NxrShadowTap(NXR_SHADOW_ARGUMENTS face, clip, tap, false);
+                    coverage += NxrShadowTap(NXR_SHADOW_ARGUMENTS face, clip + float3(0, 0, dot(gradient, tap)), tap, false);
                     offset = float2(-offset.y, offset.x);
                 }
             }
@@ -175,7 +192,7 @@ float NxrShadowMapVisibility(NXR_SHADOW_PARAMETERS int first, int face, float3 p
             visibility += NxrShadowTap(NXR_SHADOW_ARGUMENTS tapFace, tapClip, float2(0.0), false);
         } else {
             offset.y = NXR_SHADOW_OFFSET_Y(offset.y);
-            visibility += NxrShadowTap(NXR_SHADOW_ARGUMENTS face, clip, offset, false);
+            visibility += NxrShadowTap(NXR_SHADOW_ARGUMENTS face, clip + float3(0, 0, dot(gradient, offset)), offset, false);
         }
     }
     return mix(1.0, visibility * 0.2, strength);
@@ -198,7 +215,7 @@ float NxrShadowVisibility(NXR_SHADOW_PARAMETERS int index, float3 position, floa
             float3 interval = shadowData.cascades[face].xyz;
             if (depth >= interval.x && depth < interval.y) {
                 float shadow = NxrShadowMapVisibility(NXR_SHADOW_ARGUMENTS first, face, biased,
-                                                      lightPosition, pixel, options, false);
+                                                      lightPosition, normal, pixel, options, false);
                 visibility = mix(shadow, visibility, smoothstep(interval.z, interval.y, depth));
             }
         }
@@ -207,7 +224,7 @@ float NxrShadowVisibility(NXR_SHADOW_PARAMETERS int index, float3 position, floa
     bool point = options.x < 0.0;
     int face = first + (point ? NxrShadowFace(biased - lightPosition) : 0);
     return NxrShadowMapVisibility(NXR_SHADOW_ARGUMENTS first, face, biased,
-                                  lightPosition, pixel, options, point);
+                                  lightPosition, normal, pixel, options, point);
 }
 )shader";
 

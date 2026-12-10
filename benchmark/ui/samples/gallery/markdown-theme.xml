@@ -29,19 +29,4 @@
     <Item name="line-numbers" value="true" />
     <Item name="font-size" value="13" />
   </Style>
-
-  <Style name="MarkdownDocument" component="MarkdownWorkspace">
-    <Item name="gap" value="10" />
-    <Item name="editor-background" value="@color/markdown-paper" />
-    <Item name="editor-text-color" value="@color/markdown-ink" />
-    <Item name="editor-markdown-syntax-color" value="@color/markdown-blue" />
-    <Item name="editor-markdown-code-color" value="@color/markdown-code" />
-    <Item name="editor-gutter-background" value="#F0F2F3" />
-    <Item name="editor-gutter-color" value="#67727A" />
-    <Item name="preview-background" value="@color/markdown-paper" />
-    <Item name="preview-text-color" value="@color/markdown-ink" />
-    <Item name="preview-markdown-link-color" value="@color/markdown-blue" />
-    <Item name="preview-markdown-code-color" value="@color/markdown-code" />
-    <Item name="preview-markdown-code-background" value="#F2EFEB" />
-  </Style>
 </Theme>

@@ -77,6 +77,12 @@ int main() {
             return 10;
         }
     }
+    const auto user = Os::GetCurrentUser();
+    if (Os::Supports("get_current_user")
+            ? (!user || (!user.GetValue().uid_ && !user.GetValue().sid_))
+            : (user || !Os::IsUnsupported(user.GetError()))) {
+        return 11;
+    }
     std::cout << "NXR OS SDK PASS (" << Os::GetBackend() << ")\n";
     return 0;
 }

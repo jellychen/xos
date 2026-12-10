@@ -13,6 +13,12 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Declarative property names.
+ */
+constexpr char kMinimumSizeAttribute[] = "minimum-size";
+constexpr char kWeightAttribute[]      = "weight";
+
+/**
  * @brief Keeps typical fractional weights above Yoga's unit floor for fractional flex growth.
  */
 constexpr float kGrowScale = 1024;
@@ -37,9 +43,9 @@ SplitPane::SplitPane() {
  * @return True when the property was accepted.
  */
 bool SplitPane::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "minimum-size" || name == "weight") {
+    if (name == kMinimumSizeAttribute || name == kWeightAttribute) {
         const auto size = Detail::ParseNumber(value);
-        return size && (name == "minimum-size" ? SetMinimumSize(*size) : SetWeight(*size));
+        return size && (name == kMinimumSizeAttribute ? SetMinimumSize(*size) : SetWeight(*size));
     }
     return ElementGroup::SetAttribute(name, value);
 }

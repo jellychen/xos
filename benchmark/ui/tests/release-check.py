@@ -112,10 +112,13 @@ def native_cases(backend, tests, gallery, chat, verify_performance):
     yield "Native frame coalescing", [tests, "--native-frame-coalescing", *arguments]
     for label, mode in specific[backend]:
         yield label, [tests, mode]
-    yield "Offline WebView from the installed package", [
-        sys.executable, "-B", str(SOURCES / "webview-release.py"), tests,
-        *(["--backend", backend] if linux else []),
-    ]
+    browser = [sys.executable, "-B", str(SOURCES / "webview-release.py"), tests]
+    browser_backend = ["--backend", backend] if linux else []
+    yield "Offline WebView with CPU rendering", [*browser, *browser_backend, "--cpu"]
+    yield "Offline WebView with GPU rendering", [*browser, *browser_backend]
+    if backend == "win32":
+        yield "Layered WebView2 with CPU rendering", [*browser, "--layered"]
+        yield "Layered WebView2 with GPU rendering", [*browser, "--layered-gpu"]
     for renderer in ("cpu", "gpu"):
         yield f"Workbench startup ({renderer})", [
             gallery, "--smoke", *(["--" + backend] if linux else []),

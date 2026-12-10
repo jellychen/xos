@@ -22,6 +22,28 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Declarative property names.
+ */
+constexpr char kTextAttribute[]              = "text";
+constexpr char kWrapAttribute[]              = "wrap";
+constexpr char kTextOverflowAttribute[]      = "text-overflow";
+constexpr char kTextColorAttribute[]         = "text-color";
+constexpr char kDisabledTextColorAttribute[] = "disabled-text-color";
+constexpr char kFontSizeAttribute[]          = "font-size";
+constexpr char kTextAlignAttribute[]         = "text-align";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kClip[]         = "clip";
+constexpr char kEllipsis[]     = "ellipsis";
+constexpr char kLeftText[]     = "left";
+constexpr char kCenter[]       = "center";
+constexpr char kRightText[]    = "right";
+constexpr char kAuto[]         = "auto";
+constexpr char kEllipsisText[] = "\u2026";
+
+/**
  * @brief Large shaping width used for a single unwrapped line.
  */
 constexpr float kNaturalTextWidth = 1048576.f;
@@ -55,11 +77,11 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
         }
         return *applied;
     }
-    if (name == "text") {
+    if (name == kTextAttribute) {
         SetText(value);
         return true;
     }
-    if (name == "wrap") {
+    if (name == kWrapAttribute) {
         const auto wrap = Detail::ParseBoolean(value);
         if (!wrap) {
             return false;
@@ -71,16 +93,16 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
         }
         return true;
     }
-    if (name == "text-overflow") {
-        if (value != "clip" && value != "ellipsis") {
+    if (name == kTextOverflowAttribute) {
+        if (value != kClip && value != kEllipsis) {
             return false;
         }
-        SetTextEllipsis(value == "ellipsis");
+        SetTextEllipsis(value == kEllipsis);
         return true;
     }
-    if (name == "text-color" || name == "disabled-text-color") {
+    if (name == kTextColorAttribute || name == kDisabledTextColorAttribute) {
         if (auto color = Detail::ParseColor(value)) {
-            if (name == "text-color") {
+            if (name == kTextColorAttribute) {
                 SetTextColor(*color);
             } else {
                 disabled_text_color_ = *color;
@@ -90,18 +112,18 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
-    if (name == "font-size") {
+    if (name == kFontSizeAttribute) {
         const auto size = Detail::ParseNumber(value);
         return size && SetFontSize(*size);
     }
-    if (name == "text-align") {
-        if (value == "left") {
+    if (name == kTextAlignAttribute) {
+        if (value == kLeftText) {
             alignment_ = Alignment::LEFT;
-        } else if (value == "center") {
+        } else if (value == kCenter) {
             alignment_ = Alignment::CENTER;
-        } else if (value == "right") {
+        } else if (value == kRightText) {
             alignment_ = Alignment::RIGHT;
-        } else if (value == "auto") {
+        } else if (value == kAuto) {
             alignment_ = Alignment::AUTOMATIC;
         } else {
             return false;
@@ -299,7 +321,7 @@ void Label::EnsureParagraph(float width) const {
     if (!wrap_) {
         style.setMaxLines(1);
         if (text_ellipsis_) {
-            style.setEllipsis(SkString("\u2026"));
+            style.setEllipsis(SkString(kEllipsisText));
         }
     }
     auto builder = skia::textlayout::ParagraphBuilder::make(

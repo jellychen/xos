@@ -5,6 +5,7 @@
 
 #include "support-footprint.h"
 
+#include "../../geometry/extrusion-segments.h"
 #include "../../geometry/segment-distance.h"
 #include "../../geometry/scan-line.h"
 
@@ -59,17 +60,17 @@ bool HasDepositedFooting(const Layer& layer, glm::dvec2 a, glm::dvec2 b) {
     const auto low = glm::min(a, b), high = glm::max(a, b);
     Intervals  covered;
     for (const auto& path : layer.paths_) {
-        if (path.role_ == PathRole::SUPPORT || path.role_ == PathRole::SUPPORT_INTERFACE) {
+        if (IsSupport(path.role_) || path.role_ == PathRole::IRONING) {
             continue;
         }
-        for (std::size_t j = 0; j < path.SegmentCount(); ++j) {
-            const auto   p = path.points_[j], q = path.points_[(j + 1) % path.points_.size()];
-            const double radius = 0.5 * path.SegmentWidth(j);
+        VisitExtrusionSegments(path, false, [&](glm::dvec2 p, glm::dvec2 q, double, double width) {
+            const double radius = 0.5 * width;
             if (glm::all(glm::lessThanEqual(glm::min(p, q) - radius, high)) &&
                 glm::all(glm::lessThanEqual(low, glm::max(p, q) + radius))) {
                 AppendCapsuleIntervals(p - a, q - a, direction, {0.0, length}, radius, covered);
             }
-        }
+            return true;
+        });
     }
     std::ranges::sort(covered, {}, [](glm::dvec2 interval) { return interval.x; });
     double end = 0.0;
@@ -124,8 +125,28 @@ bool SupportOccupancy::Overlaps(std::size_t layer, const SupportFootprint& footp
 void SupportOccupancy::Add(std::size_t layer, const SupportFootprint& footprint) {
     const double low  = std::min(footprint.a_.y, footprint.b_.y) - footprint.radius_;
     const double high = std::max(footprint.a_.y, footprint.b_.y) + footprint.radius_;
-    rows_[layer].emplace(low, footprint);
+    pending_.emplace_back(layer, rows_[layer].emplace(low, footprint));
     heights_[layer] = std::max(heights_[layer], high - low);
+}
+
+/**
+ * @brief Releases trial handles while preserving all accepted reservations.
+ */
+void SupportOccupancy::Commit() noexcept {
+    pending_.clear();
+}
+
+/**
+ * @brief Restores layer paths and exact occupancy to the preceding region boundary.
+ * @param layers Layer paths appended in reservation order.
+ */
+void SupportOccupancy::Rollback(std::span<Layer> layers) {
+    for (auto it = pending_.rbegin(); it != pending_.rend(); ++it) {
+        rows_[it->first].erase(it->second);
+        layers[it->first].paths_.pop_back();
+    }
+    // A larger cached search interval remains conservative after removing a long stroke.
+    pending_.clear();
 }
 
 }

@@ -169,6 +169,10 @@ public:
      */
     bool Perform(Command command) override {
         if (!browser_) {
+            if (command == Command::STOP && document_) {
+                document_ = nil;
+                return true;
+            }
             return false;
         }
         switch (command) {

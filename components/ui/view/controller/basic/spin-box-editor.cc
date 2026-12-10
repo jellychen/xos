@@ -8,6 +8,19 @@
 #include "spin-box.h"
 
 namespace XOS::UI::Detail {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kOutlineWidthAttribute[] = "outline-width";
+
+/**
+ * @brief Default values and palette entries.
+ */
+constexpr char kDefaultOutlineWidth[] = "0";
+
+}
 
 /**
  * @brief Remember the composite while it owns numeric editing.
@@ -15,7 +28,7 @@ namespace XOS::UI::Detail {
  */
 SpinBoxEditor::SpinBoxEditor(SpinBox& owner) : owner_(&owner) {
     SetBackground(SK_ColorTRANSPARENT);
-    SetAttribute("outline-width", "0");
+    SetAttribute(kOutlineWidthAttribute, kDefaultOutlineWidth);
 }
 
 /**

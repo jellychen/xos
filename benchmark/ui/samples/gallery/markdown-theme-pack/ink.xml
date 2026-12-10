@@ -6,25 +6,31 @@
   <Resource name="color/code" value="#E4BC85" />
   <Resource name="color/muted" value="#BABCB7" />
   <Resource name="color/line" value="#494A46" />
-  <Style name="MarkdownInk" component="MarkdownWorkspace">
-    <Item name="editor-background" value="@color/paper" />
-    <Item name="editor-text-color" value="@color/body" />
-    <Item name="editor-accent-color" value="@color/link" />
-    <Item name="editor-border-color" value="@color/line" />
-    <Item name="editor-outline-color" value="@color/line" />
-    <Item name="editor-gutter-background" value="#1E1F1E" />
-    <Item name="editor-gutter-color" value="@color/muted" />
-    <Item name="editor-markdown-syntax-color" value="@color/link" />
-    <Item name="editor-markdown-code-color" value="@color/code" />
-    <Item name="preview-background" value="@color/paper" />
-    <Item name="preview-text-color" value="@color/body" />
-    <Item name="preview-markdown-link-color" value="@color/link" />
-    <Item name="preview-markdown-code-color" value="@color/code" />
-    <Item name="preview-markdown-code-background" value="#38322B" />
-    <Item name="preview-markdown-marker-color" value="@color/muted" />
-    <Item name="preview-markdown-rule-color" value="@color/line" />
-    <Item name="preview-selection-color" value="#66477481" />
-    <Item name="preview-font-size" value="13" />
-    <Item name="preview-markdown-paragraph-gap" value="8" />
+  <Resource name="color/gutter" value="#1E1F1E" />
+  <Resource name="color/code-fill" value="#38322B" />
+  <Resource name="color/selection" value="#66477481" />
+  <Style name="MarkdownEditorInk" component="MarkdownEditor">
+    <Item name="background" value="@color/paper" />
+    <Item name="text-color" value="@color/body" />
+    <Item name="accent-color" value="@color/link" />
+    <Item name="border-color" value="@color/line" />
+    <Item name="outline-color" value="@color/line" />
+    <Item name="gutter-background" value="@color/gutter" />
+    <Item name="gutter-color" value="@color/muted" />
+    <Item name="markdown-syntax-color" value="@color/link" />
+    <Item name="markdown-code-color" value="@color/code" />
+  </Style>
+
+  <Style name="MarkdownViewInk" component="MarkdownView">
+    <Item name="background" value="@color/paper" />
+    <Item name="text-color" value="@color/body" />
+    <Item name="markdown-link-color" value="@color/link" />
+    <Item name="markdown-code-color" value="@color/code" />
+    <Item name="markdown-code-background" value="@color/code-fill" />
+    <Item name="markdown-marker-color" value="@color/muted" />
+    <Item name="markdown-rule-color" value="@color/line" />
+    <Item name="selection-color" value="@color/selection" />
+    <Item name="font-size" value="13" />
+    <Item name="markdown-paragraph-gap" value="8" />
   </Style>
 </Theme>

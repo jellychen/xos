@@ -71,34 +71,6 @@ double IntersectRay(const Rays& ring, double angle, glm::dvec2 direction, std::s
 }
 
 /**
- * @brief Computes the largest local bead that stays clear of every nearby edge.
- * @param section Model's indexed boundaries.
- * @param a First local centerline endpoint.
- * @param b Second local centerline endpoint.
- * @param maximum Nominal bead width in millimeters.
- * @return Fitted width in millimeters.
- */
-double FitWidth(const EdgeIndex& section, glm::dvec2 a, glm::dvec2 b, double maximum) {
-    const auto radius    = glm::dvec2(maximum * 0.5);
-    const auto low       = glm::min(a, b) - radius;
-    const auto high      = glm::max(a, b) + radius;
-    double     clearance = maximum * maximum * 0.25;
-    VisitEdges(
-        section,
-        [&](const Bounds& box) {
-            return glm::all(glm::lessThanEqual(low, box[1])) &&
-                   glm::all(glm::lessThanEqual(box[0], high));
-        },
-        [&](const Edge& edge) {
-            if (glm::all(glm::lessThanEqual(low, glm::max(edge.a_, edge.b_))) &&
-                glm::all(glm::lessThanEqual(glm::min(edge.a_, edge.b_), high))) {
-                clearance = std::min(clearance, SegmentDistanceSquared(a, b, edge.a_, edge.b_));
-            }
-        });
-    return 2.0 * std::sqrt(clearance) - kClearanceSlack;
-}
-
-/**
  * @brief Traces polar bisectors and certifies the bead clearance along each segment.
  * @param section Indexed layer boundaries.
  * @param origin Offset to input coordinates.
@@ -176,7 +148,7 @@ SliceError TraceThinRing(
         }
         const auto   a      = path.points_[k];
         const auto   b      = path.points_[(k + 1) % path.points_.size()];
-        const double fitted = FitWidth(section, a, b, width);
+        const double fitted = FittedBeadWidth(section, a, b, width);
         if (fitted < height || !Contains(section, (a + b) * 0.5)) {
             return {};
         }
@@ -194,6 +166,34 @@ SliceError TraceThinRing(
     return {};
 }
 
+}
+
+/**
+ * @brief Computes the largest local bead that stays clear of every nearby edge.
+ * @param section Model's indexed boundaries.
+ * @param a First local centerline endpoint.
+ * @param b Second local centerline endpoint.
+ * @param maximum Nominal bead width in millimeters.
+ * @return Fitted width in millimeters.
+ */
+double FittedBeadWidth(const EdgeIndex& section, glm::dvec2 a, glm::dvec2 b, double maximum) {
+    const auto radius    = glm::dvec2(maximum * 0.5);
+    const auto low       = glm::min(a, b) - radius;
+    const auto high      = glm::max(a, b) + radius;
+    double     clearance = maximum * maximum * 0.25;
+    VisitEdges(
+        section,
+        [&](const Bounds& box) {
+            return glm::all(glm::lessThanEqual(low, box[1])) &&
+                   glm::all(glm::lessThanEqual(box[0], high));
+        },
+        [&](const Edge& edge) {
+            if (glm::all(glm::lessThanEqual(low, glm::max(edge.a_, edge.b_))) &&
+                glm::all(glm::lessThanEqual(glm::min(edge.a_, edge.b_), high))) {
+                clearance = std::min(clearance, SegmentDistanceSquared(a, b, edge.a_, edge.b_));
+            }
+        });
+    return 2.0 * std::sqrt(clearance) - kClearanceSlack;
 }
 
 /**

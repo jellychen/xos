@@ -3,7 +3,7 @@
  * @brief Streams an HTTP(S) audio file to the default playback device.
  */
 
-#include <components/audio/audio.h>
+#include <components/av/audio/audio.h>
 
 #include <chrono>
 #include <exception>

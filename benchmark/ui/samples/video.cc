@@ -1,0 +1,332 @@
+/**
+ * @file video.cc
+ * @brief Demonstrates playback and scrubbing in a native VideoView.
+ */
+
+#include "ui/builder/layout-builder.h"
+#include "ui/platform/application.h"
+#include "ui/platform/window-options.h"
+#include "ui/view/views.h"
+#include "design/png-proof.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <iomanip>
+#include <iostream>
+#include <sstream>
+
+namespace XOS::UI {
+namespace {
+
+constexpr std::string_view kLayout = R"xml(
+<Flex width="100%" height="100%" padding="20" gap="12" background="#12171F">
+  <VideoView id="video" width="100%" min-height="0" flex-grow="1" />
+  <Flex flex-direction="row" align-items="center" gap="14" height="24">
+    <Slider id="position" flex-grow="1" height="24" track-color="#303A4A"
+      progress-color="#7CBBFF" thumb-color="#DCEEFF" focus-ring-color="#7CBBFF" />
+    <Label id="time" width="126" font-size="14" text-color="#C7D4E5" />
+  </Flex>
+  <Flex flex-direction="row" align-items="center" gap="8" height="36">
+    <Button id="play" text="Play" width="90" height="36" button-color="#3267A5" on-click="play" />
+    <Button text="Stop" width="72" height="36" button-color="#2A3544" on-click="stop" />
+    <Button text="Replay" width="78" height="36" button-color="#2A3544" on-click="replay" />
+    <Button id="mute" text="Unmute" width="92" height="36" button-color="#2A3544" on-click="mute" />
+    <Label id="state" flex-grow="1" min-width="0" font-size="14" text-color="#C7D4E5" />
+  </Flex>
+</Flex>)xml";
+
+/** @brief Format the elapsed or total time in minutes and seconds. */
+std::string FormatTime(AV::MediaTime time) {
+    const auto         seconds = std::chrono::duration_cast<std::chrono::seconds>(time).count();
+    std::ostringstream value;
+    value << std::setfill('0') << std::setw(2) << (seconds / 60) << ':' << std::setw(2)
+          << (seconds % 60);
+    return value.str();
+}
+
+/** @brief Show a transport state beside the controls. */
+std::string_view StateLabel(VideoPlaybackStatus::State state) {
+    using State = VideoPlaybackStatus::State;
+    switch (state) {
+    case State::EMPTY:     return "No media";
+    case State::LOADING:   return "Loading…";
+    case State::PAUSED:    return "Paused";
+    case State::PLAYING:   return "Playing";
+    case State::BUFFERING: return "Buffering…";
+    case State::SCRUBBING: return "Scrubbing";
+    case State::ENDED:     return "Ended";
+    case State::FAILED:    return "Playback failed";
+    }
+    return {};
+}
+
+/** @brief Give people a short diagnosis alongside the playback controls. */
+std::string_view ErrorLabel(AV::Error::Code code) {
+    using Code = AV::Error::Code;
+    switch (code) {
+    case Code::FILE_IO:      return "Could not read the video file";
+    case Code::NETWORK:      return "Could not load video over the network";
+    case Code::PARSE:        return "Could not parse the video file";
+    case Code::NO_TRACK:     return "No video track found";
+    case Code::UNSUPPORTED:  return "Unsupported video format or decoder";
+    case Code::AUDIO_DEVICE: return "Audio device unavailable";
+    default:                 return "Playback failed";
+    }
+}
+
+/** @brief Require actual native frame submission and measure pointer-position latency. */
+bool CheckNativePlayback(
+    Application&                 app,
+    Window&                      window,
+    ElementHost&                 host,
+    VideoView&                   video,
+    Slider&                      slider,
+    RenderMode                   renderer,
+    AV::Acceleration             decoder,
+    const std::filesystem::path& snapshot) {
+    using namespace std::chrono_literals;
+    using State = VideoPlaybackStatus::State;
+    std::optional<FrameSubmission> submitted;
+    AV::MediaTime                  submittedPosition{};
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        submitted         = frame;
+        submittedPosition = video.Status().position_;
+    });
+    const auto wait = [&](auto ready) {
+        const auto deadline = Window::Clock::now() + 4s;
+        while (!ready() && !video.Status().error_ && Window::Clock::now() < deadline &&
+               app.Pump(5ms)) {
+        }
+        return ready();
+    };
+    const auto checked = [&] {
+        if (!wait([&] { return submitted && video.Status().state_ == State::PLAYING; }) ||
+            submitted->render_mode_ != renderer || !video.Status().duration_) {
+            std::cerr << "Could not start playback with the requested window renderer.\n";
+            return false;
+        }
+        const auto& device = video.Status().hardware_device_;
+        if ((decoder == AV::Acceleration::REQUIRED && device.empty()) ||
+            (decoder == AV::Acceleration::SOFTWARE && !device.empty())) {
+            std::cerr << "Playback used a different decoder than requested.\n";
+            return false;
+        }
+        const auto           decoderName = device.empty() ? "software" : device;
+        constexpr std::array fractions{0.15f, 0.21f, 0.83f, 0.76f, 0.28f, 0.59f, 0.71f, 0.46f};
+        std::array<double, fractions.size()> milliseconds{};
+        static_cast<void>(slider.EmitEvent("drag-started", slider.GetValue()));
+        for (std::size_t index = 0; index < fractions.size(); ++index) {
+            const auto target = std::chrono::duration_cast<AV::MediaTime>(
+                *video.Status().duration_ * fractions[index]);
+            const auto started = Window::Clock::now();
+            slider.SetValue(fractions[index]);
+            if (!wait([&] {
+                    return submitted && submitted->submitted_ >= started &&
+                           submitted->render_mode_ == renderer && submittedPosition == target &&
+                           video.Status().state_ == State::SCRUBBING;
+                })) {
+                std::cerr << "The native window did not render the requested drag position.\n";
+                return false;
+            }
+            milliseconds[index] =
+                std::chrono::duration<double, std::milli>(submitted->submitted_ - started).count();
+        }
+        if (!snapshot.empty() &&
+            Sample::WriteProof(*host.GetRoot(), 920, 620, 1, snapshot, {}, {}, 0, &host) != 0) {
+            return false;
+        }
+        static_cast<void>(slider.EmitEvent("drag-ended", slider.GetValue()));
+        if (!wait([&] { return video.Status().state_ == State::PLAYING; })) {
+            std::cerr << "Playback did not resume after the drag.\n";
+            return false;
+        }
+        std::ranges::sort(milliseconds);
+        std::cout << decoderName << " decode / " << (renderer == RenderMode::GPU ? "GPU" : "CPU")
+                  << " window: median " << milliseconds[milliseconds.size() / 2] << " ms, max "
+                  << milliseconds.back() << " ms across " << milliseconds.size() << " seeks\n";
+        return true;
+    }();
+    window.SetFrameSubmissionCallback({});
+    return checked;
+}
+
+/** @brief Open a sample player for a local path or an HTTP(S) URL. */
+int RunVideoDemo(
+    std::string_view             source,
+    BackendKind                  backend,
+    RenderMode                   renderer,
+    AV::Acceleration             decoder,
+    bool                         check,
+    const std::filesystem::path& snapshot) {
+    const auto app = Application::Create(backend);
+    if (!app) {
+        std::cerr << "Could not connect to the desktop session.\n";
+        return 1;
+    }
+    bool          playing = false;
+    bool          muted   = true;
+    LayoutOptions layout;
+    layout.on_event_ = [&](std::string_view action, ViewEvent& event) {
+        const auto host  = event.GetCurrentTarget().GetElementHost();
+        const auto video = host ? host->Find<VideoView>("video") : nullptr;
+        if (!video) {
+            return;
+        }
+        if (action == "play") {
+            if (playing) {
+                video->Pause();
+            } else {
+                video->Play();
+            }
+        } else if (action == "stop") {
+            video->Stop();
+        } else if (action == "replay") {
+            video->Replay();
+        } else if (action == "mute") {
+            muted = !muted;
+            video->SetMuted(muted);
+            static_cast<Button&>(event.GetCurrentTarget()).SetText(muted ? "Unmute" : "Mute");
+        }
+    };
+
+    std::string error;
+    const auto  root =
+        std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(kLayout, layout, error));
+    if (!root) {
+        std::cerr << error << '\n';
+        return 1;
+    }
+    const auto window = app->OpenWindow(
+        {.title_       = "VideoView Player",
+         .width_       = 920,
+         .height_      = 620,
+         .min_width_   = 460,
+         .min_height_  = 300,
+         .render_mode_ = renderer});
+    const auto host = window ? ElementHost::Attach(window, root) : nullptr;
+    if (!host) {
+        std::cerr << "Could not open the player window.\n";
+        return 1;
+    }
+    const auto video    = host->Find<VideoView>("video");
+    const auto position = host->Find<Slider>("position");
+    const auto play     = host->Find<Button>("play");
+    const auto time     = host->Find<Label>("time");
+    const auto state    = host->Find<Label>("state");
+    if (!video || !position || !play || !time || !state) {
+        return 1;
+    }
+
+    bool       updatingPosition = false;
+    bool       dragging         = false;
+    const auto seekTime         = [&](float fraction) -> AV::MediaTime {
+        return std::chrono::duration_cast<AV::MediaTime>(
+            video->Status().duration_.value_or(AV::MediaTime{}) * fraction);
+    };
+    position->AddEventListener("drag-started", EventPhase::TARGET, [&](ViewEvent&) {
+        dragging = true;
+        video->BeginScrub();
+    });
+    position->AddEventListener("drag-ended", EventPhase::TARGET, [&](ViewEvent&) {
+        video->EndScrub(seekTime(position->GetValue()));
+        dragging = false;
+    });
+    position->SetOnValueChanged([&](float fraction) {
+        const auto duration = video->Status().duration_;
+        if (!updatingPosition && duration) {
+            if (dragging) {
+                video->ScrubTo(seekTime(fraction));
+                time->SetText(FormatTime(seekTime(fraction)) + " / " + FormatTime(*duration));
+            } else {
+                video->Seek(seekTime(fraction));
+            }
+        }
+    });
+    video->AddEventListener("playback-changed", EventPhase::TARGET, [&](ViewEvent&) {
+        using State        = VideoPlaybackStatus::State;
+        const auto& status = video->Status();
+        if (status.state_ != State::SCRUBBING) {
+            playing = status.state_ == State::PLAYING || status.state_ == State::BUFFERING;
+        }
+        play->SetText(playing ? "Pause" : "Play");
+        state->SetText(
+            status.error_ ? ErrorLabel(status.error_->code_) : StateLabel(status.state_));
+        const auto& duration = status.duration_;
+        if (!dragging) {
+            time->SetText(
+                FormatTime(status.position_) + " / " +
+                (duration ? FormatTime(*duration) : "--:--"));
+            updatingPosition = true;
+            position->SetValue(
+                duration && duration->count() > 0
+                    ? static_cast<float>(status.position_.count()) / duration->count()
+                    : 0.0f);
+            updatingPosition = false;
+        }
+        if (status.error_) {
+            std::cerr << status.error_->message_ << '\n';
+        }
+    });
+
+    video->SetMuted(muted);
+    video->SetAutoplay(true);
+    const auto media = source.starts_with("http://") || source.starts_with("https://")
+                           ? AV::MediaSource::Url(source)
+                           : AV::MediaSource::File(std::filesystem::path(
+                                 std::u8string(source.begin(), source.end())));
+    video->Open(media, {.decode_ = {.acceleration_ = decoder}, .loop_ = true});
+    if (check) {
+        const auto success = CheckNativePlayback(
+            *app, *window, *host, *video, *position, renderer, decoder, snapshot);
+        window->Close();
+        return success ? 0 : 1;
+    }
+    app->Run();
+    return 0;
+}
+
+}
+}
+
+/** @brief Run the player with a media path or URL and an optional CPU render mode. */
+int main(int argc, char** argv) {
+    using namespace XOS::UI;
+    auto                  backend  = BackendKind::AUTOMATIC;
+    auto                  renderer = RenderMode::GPU;
+    auto                  decoder  = XOS::AV::Acceleration::AUTO;
+    bool                  check    = false;
+    std::string_view      source;
+    std::filesystem::path snapshot;
+    for (int index = 1; index < argc; ++index) {
+        const std::string_view arg(argv[index]);
+        if (arg == "--x11") {
+            backend = BackendKind::X11;
+        } else if (arg == "--wayland") {
+            backend = BackendKind::WAYLAND;
+        } else if (arg == "--cpu") {
+            renderer = RenderMode::CPU;
+        } else if (arg == "--software") {
+            decoder = XOS::AV::Acceleration::SOFTWARE;
+        } else if (arg == "--hardware") {
+            decoder = XOS::AV::Acceleration::REQUIRED;
+        } else if (arg == "--check") {
+            check = true;
+        } else if (arg == "--snapshot" && index + 1 < argc) {
+            snapshot = argv[++index];
+            check    = true;
+        } else if (!arg.starts_with("--") && source.empty()) {
+            source = arg;
+        } else {
+            std::cerr << "Unknown player argument " << arg << '\n';
+            return 1;
+        }
+    }
+    if (source.empty()) {
+        std::cerr
+            << "Usage: ui_video_demo [--x11|--wayland] [--cpu] [--software|--hardware] [--check] "
+               "[--snapshot PATH] <file-or-url>\n";
+        return 1;
+    }
+    return RunVideoDemo(source, backend, renderer, decoder, check, snapshot);
+}

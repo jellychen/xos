@@ -14,6 +14,20 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kOffTrackColorAttribute[]   = "off-track-color";
+constexpr char kToggleAnimationAttribute[] = "toggle-animation";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kInherit[] = "inherit";
+
+}
 
 /**
  * @brief Reuse binary checked state with a switch indicator.
@@ -29,9 +43,9 @@ Switch::Switch(std::string_view text) : CheckBox(text) {
  * @return True when accepted.
  */
 bool Switch::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "off-track-color") {
+    if (name == kOffTrackColorAttribute) {
         const auto color = Detail::ParseColor(value);
-        if (!color && value != "inherit") {
+        if (!color && value != kInherit) {
             return false;
         }
         if (off_track_color_ != color) {
@@ -40,7 +54,7 @@ bool Switch::SetAttribute(std::string_view name, std::string_view value) {
         }
         return true;
     }
-    if (name != "toggle-animation") {
+    if (name != kToggleAnimationAttribute) {
         return CheckBox::SetAttribute(name, value);
     }
     if (const auto enabled = Detail::ParseBoolean(value)) {

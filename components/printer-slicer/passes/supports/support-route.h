@@ -76,6 +76,13 @@ struct SupportRoute {
     double interface_z_ = 0.0;
 
     /**
+     * @brief Returns the cross-web thickness limit used for sizing and band pruning.
+     * @param options Process limits and optional calibrated maximum radius.
+     * @return Maximum thickness in millimeters.
+     */
+    [[nodiscard]] double MaximumThickness(const SliceOptions& options) const noexcept;
+
+    /**
      * @brief Chooses the lightest lane count satisfying section and stability constraints.
      * @param options Geometry, load case, and material limits.
      * @param layers Print schedule.

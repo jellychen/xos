@@ -11,6 +11,7 @@ import { once } from "node:events";
 import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CompareMsaaRaster, OutsideSsaaEdges } from "./msaa-fixture.mjs";
+import { SpatialErrors } from "./three-official-spatial-quality.mjs";
 import { CompareSkinState } from "./three-skin-state.mjs";
 import { AddOfficialExampleAssets, OfficialExampleFrames, ParseOfficialExampleFlag,
     ReferenceOfficialFrames } from "./three-official-example.mjs";
@@ -64,6 +65,7 @@ const fixture = officialKind ? "official-" + officialKind :
     args[0] === "--gltf-punctual" ? "gltf-punctual" :
     args[0] === "--gltf-cameras" ? "gltf-cameras" :
     args[0] === "--gltf-instancing" ? "gltf-instancing" :
+    args[0] === "--material-light-room" ? "material-light-room" :
     args[0] === "--gltf-variants" ? "gltf-variants" :
     args[0] === "--animation-blend" ? "animation-blend" :
     args[0] === "--animation-additive" ? "animation-additive" :
@@ -169,6 +171,7 @@ const fixtureCaptures = new Map([
     ["gltf-punctual", "CaptureGltfPunctualLights"],
     ["gltf-cameras", "CaptureGltfCameras"],
     ["gltf-instancing", "CaptureGltfInstancing"],
+    ["material-light-room", "CaptureMaterialLightRoom"],
     ["gltf-variants", "CaptureGltfMaterialVariants"],
     ["animation-blend", "CaptureAnimationBlend"],
     ["animation-additive", "CaptureAnimationAdditive"],
@@ -366,6 +369,14 @@ if (hdrEnvironmentBenchmark) {
         file: join(threeDirectory, "examples", "jsm", "loaders", "UltraHDRLoader.js"),
     });
 }
+if (fixture === "material-light-room") {
+    for (const name of ["RectAreaLightUniformsLib.js", "RectAreaLightTexturesLib.js"]) {
+        assets.set("/addons/lights/" + name, {
+            mime: "text/javascript",
+            file: join(threeDirectory, "examples", "jsm", "lights", name),
+        });
+    }
+}
 if (officialKind) {
     await AddOfficialExampleAssets(assets, threeDirectory, officialKind);
 }
@@ -561,7 +572,8 @@ if (modelCapture) {
             "gltf-cameras.glb": "ed01191fcb8c4271bc725b9ee4fb54c523b87e34d88498daa69355a6d8738a2e",
         }[basename(args[1])],
         poses: ["rest", "tracking", "orthographic", "default-aspect perspective"],
-    } : fixture === "animation-additive" && basename(args[1]) === "gltf-animation-blend.gltf" ? {
+    } : fixture === "material-light-room" ? { poses: ["authored Cycles camera"] } :
+        fixture === "animation-additive" && basename(args[1]) === "gltf-animation-blend.gltf" ? {
         ...modelFixtures.get("gltf-animation-blend.gltf"),
         poses: ["weighted", "extrapolated", "solo", "rest"],
     } : modelFixtures.get(basename(args[1]));
@@ -572,7 +584,7 @@ if (modelCapture) {
         throw new Error(`Supply ${model.poses.length} capture paths per device, in pose order`);
     }
     const bytes = await readFile(args[1]);
-    if (createHash("sha256").update(bytes).digest("hex") !== model.sha256) {
+    if (model.sha256 && createHash("sha256").update(bytes).digest("hex") !== model.sha256) {
         throw new Error("The model does not match the fixture SHA-256");
     }
     assets.set("/model.glb", { mime: "model/gltf-binary", body: bytes });
@@ -1617,6 +1629,22 @@ try {
         }
     }
     const samples = await Promise.all(captureFiles.map(ReadPpm));
+    if (officialKind && !officialBenchmark && process.env.NXR_REFERENCE_SPATIAL_QUALITY === "1") {
+        try {
+            // Reopen the original page so stateful animations start at the same tick.
+            const [high] = await ReferenceOfficialFrames(page, officialKind, false, 2);
+            const ticks = OfficialExampleFrames(officialKind);
+            const measurements = samples.map((sample, i) => [basename(captureFiles[i], ".ppm"),
+                SpatialErrors(high, sample, ticks)]);
+            console.log("Official spatial quality " + JSON.stringify({
+                frames: ticks, chrome: SpatialErrors(high, frames[0], ticks),
+                native: Object.fromEntries(measurements),
+            }));
+        } catch (error) {
+            // Keep independent parity evidence available if the higher-resolution capture failed.
+            console.error("Spatial reference unavailable: " + error.message);
+        }
+    }
     for (const [index, sample] of samples.entries()) {
         const filename = captureFiles[index];
         const reference = frames[index % frames.length];
@@ -1838,6 +1866,7 @@ try {
                 process.exitCode = 1;
             }
         }
+        const poseErrors = [];
         const boundsToCheck = officialExampleRegions ?? regionsByFixture.get(fixture);
         if (boundsToCheck) {
             for (const [name, bounds] of boundsToCheck) {
@@ -1892,11 +1921,25 @@ try {
                         (referenceAngle === "metal" ? [0.08, 0.05] : [0.30, 0.08]) :
                     (softwareSsaa || fixture === "cube-texture") ? fullImageLimit :
                     [maxMeanError, maxOutlierPercent];
-                if (result.meanError > limits[0] || result.outlierPercent > limits[1]) {
+                const failed = result.meanError > limits[0] || result.outlierPercent > limits[1];
+                if (officialKind) {
+                    poseErrors.push({ frame: OfficialExampleFrames(officialKind)[poseErrors.length],
+                        meanAbsoluteRgb: result.meanError, pixelsAbove8Percent: result.outlierPercent,
+                        maxChannelError: result.maxChannelError, passed: !failed });
+                }
+                if (failed) {
                     console.error(`${filename}: ${name} failed (${result.meanError.toFixed(4)}/255, ${result.outlierPercent.toFixed(4)}%)`);
                     process.exitCode = 1;
                 }
             }
+        }
+        if (officialKind) {
+            console.log("Official pixel comparison " + JSON.stringify({
+                backend: basename(filename, ".ppm"), frames: poseErrors,
+                passed: poseErrors.length === OfficialExampleFrames(officialKind).length &&
+                    poseErrors.every(pose => pose.passed) && meanError <= fullImageLimit[0] &&
+                    outlierPercent <= fullImageLimit[1],
+            }));
         }
         if (regions) {
             for (const [name, [r, g, b]] of dragonRegions) {

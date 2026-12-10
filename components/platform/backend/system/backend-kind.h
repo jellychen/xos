@@ -202,6 +202,14 @@ enum class Capability {
      * @brief Check whether a named desktop or home screen shortcut exists.
      */
     DESKTOP_SHORTCUT_QUERY,
+    /**
+     * @brief Open a regular local file in a named, registered application.
+     */
+    OPEN_FILE_WITH_APPLICATION,
+    /**
+     * @brief Display the system application chooser for a regular local file.
+     */
+    CHOOSE_FILE_APPLICATION,
 
     /**
      * @name Source compatibility with earlier enum spellings
@@ -462,8 +470,13 @@ enum class RunningState {
     Unknown    = UNKNOWN,
     /// @}
 };
+
+// WinNet exposes REGISTERED as a macro. Preserve it for callers of the Windows SDK.
+#pragma push_macro("REGISTERED")
+#undef REGISTERED
+
 /**
- * @brief Reports the current startup registration state.
+ * @brief Describes the current application's registration for user login startup.
  */
 enum class StartupState {
     /**
@@ -493,6 +506,8 @@ enum class StartupState {
     AwaitingApproval = AWAITING_APPROVAL,
     /// @}
 };
+
+#pragma pop_macro("REGISTERED")
 
 }  // namespace XOS::Platform
 

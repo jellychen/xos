@@ -43,6 +43,61 @@ function CaptureFrame(renderer, target, scene, camera) {
 }
 
 /**
+ * @brief Render a shared Cycles fixture through the original Three.js WebGL PBR path.
+ * @return Display-referred RGB at the exported camera, exposure and resolution.
+ */
+export async function CaptureMaterialLightRoom() {
+    const { RectAreaLightUniformsLib } = await import("three/addons/lights/RectAreaLightUniformsLib.js");
+    const { scene, cameras, parser } = await new GLTFLoader().loadAsync("/model.glb");
+    if (THREE.REVISION !== "187" || cameras.length !== 1) {
+        throw new Error("Expected r187 and the camera shared with Cycles");
+    }
+    RectAreaLightUniformsLib.init();
+    scene.background = new THREE.Color(0);
+    const lightDefinitions = parser.json.extensions.KHR_lights_punctual.lights;
+    const emitter = parser.json.nodes.find(node => {
+        const index = node.extensions?.KHR_lights_punctual?.light;
+        return lightDefinitions[index]?.name === "Reference rectangle 2x1 carrier";
+    });
+    let carrier;
+    scene.traverse(node => {
+        if (node.isMesh) {
+            node.castShadow = true;
+            node.receiveShadow = true;
+        } else if (node.isSpotLight && node.userData.name === emitter?.name) {
+            carrier = node;
+        } else if (node.isLight && node.shadow) {
+            node.castShadow = true;
+            node.shadow.mapSize.set(1024, 1024);
+            node.shadow.camera.far = 20;
+            node.shadow.bias = -0.0003;
+            node.shadow.normalBias = 0.003;
+            node.shadow.radius = 3;
+        }
+    });
+    if (emitter) {
+        if (!carrier) throw new Error("The shared rectangle carrier was not imported");
+        // Restore the 2×1 Lambertian emitter carried as a punctual glTF light.
+        carrier.add(new THREE.RectAreaLight(carrier.color, 2 * carrier.intensity, 2, 1));
+        carrier.intensity = 0;
+    }
+    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
+    renderer.setSize(640, 400);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1;
+    const [camera] = cameras;
+    camera.aspect = 640 / 400;
+    camera.updateProjectionMatrix();
+    try {
+        return [CaptureFrame(renderer, null, scene, camera)];
+    } finally {
+        renderer.dispose();
+    }
+}
+
+/**
  * @brief Use the stock WebP image loader on the same three cards as the native capture.
  * @return The linear RGB reference rendered by Three.js r187.
  */

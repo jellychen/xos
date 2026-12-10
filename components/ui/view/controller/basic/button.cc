@@ -23,6 +23,37 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kSvgIconAttribute[]        = "svg-icon";
+constexpr char kIconSrcAttribute[]        = "icon-src";
+constexpr char kSvgIconSrcAttribute[]     = "svg-icon-src";
+constexpr char kIconPositionAttribute[]   = "icon-position";
+constexpr char kIconSizeAttribute[]       = "icon-size";
+constexpr char kIconGapAttribute[]        = "icon-gap";
+constexpr char kEnabledAttribute[]        = "enabled";
+constexpr char kButtonColorAttribute[]    = "button-color";
+constexpr char kPressedColorAttribute[]   = "pressed-color";
+constexpr char kDisabledColorAttribute[]  = "disabled-color";
+constexpr char kFocusRingColorAttribute[] = "focus-ring-color";
+constexpr char kFocusRingWidthAttribute[] = "focus-ring-width";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kLeading[]  = "leading";
+constexpr char kTrailing[] = "trailing";
+constexpr char kInherit[]  = "inherit";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kClickEvent[] = "click";
+
+}
 
 /**
  * @brief Initialize button text and minimum Yoga tap area.
@@ -45,11 +76,11 @@ Button::Button(std::string_view text) : Label(text) {
  * @return True for recognized valid attributes.
  */
 bool Button::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "svg-icon") {
+    if (name == kSvgIconAttribute) {
         return SetSvgIcon(value);
     }
 #if !defined(XOS_UI_DISABLE_VIEW_IMAGE)
-    if (name == "icon-src") {
+    if (name == kIconSrcAttribute) {
         auto icon = std::make_unique<ImageView>();
         if (!icon->LoadFile(value)) {
             return false;
@@ -59,7 +90,7 @@ bool Button::SetAttribute(std::string_view name, std::string_view value) {
     }
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_SVG)
-    if (name == "svg-icon-src") {
+    if (name == kSvgIconSrcAttribute) {
         auto icon = std::make_unique<SvgView>();
         if (!icon->LoadFile(value)) {
             return false;
@@ -68,39 +99,39 @@ bool Button::SetAttribute(std::string_view name, std::string_view value) {
         return true;
     }
 #endif
-    if (name == "icon-position") {
-        if (value != "leading" && value != "trailing") {
+    if (name == kIconPositionAttribute) {
+        if (value != kLeading && value != kTrailing) {
             return false;
         }
-        trailing_icon_ = value == "trailing";
+        trailing_icon_ = value == kTrailing;
         Invalidate();
         return true;
     }
-    if (name == "icon-size" || name == "icon-gap") {
+    if (name == kIconSizeAttribute || name == kIconGapAttribute) {
         if (auto number = Detail::ParseNumber(value); number && *number >= 0) {
-            (name == "icon-size" ? icon_size_ : icon_gap_) = *number;
+            (name == kIconSizeAttribute ? icon_size_ : icon_gap_) = *number;
             InvalidateMeasurement();
             return true;
         }
         return false;
     }
-    if (name == "enabled") {
+    if (name == kEnabledAttribute) {
         if (auto enabled = Detail::ParseBoolean(value)) {
             SetEnabled(*enabled);
             return true;
         }
         return false;
     }
-    if (name == "button-color") {
+    if (name == kButtonColorAttribute) {
         if (auto color = Detail::ParseColor(value)) {
             SetButtonColor(*color);
             return true;
         }
         return false;
     }
-    if (name == "pressed-color" || name == "disabled-color") {
-        auto& state = name == "pressed-color" ? pressed_color_ : disabled_color_;
-        if (value == "inherit") {
+    if (name == kPressedColorAttribute || name == kDisabledColorAttribute) {
+        auto& state = name == kPressedColorAttribute ? pressed_color_ : disabled_color_;
+        if (value == kInherit) {
             state.reset();
         } else if (const auto color = Detail::ParseColor(value)) {
             state = *color;
@@ -110,7 +141,7 @@ bool Button::SetAttribute(std::string_view name, std::string_view value) {
         Invalidate();
         return true;
     }
-    if (name == "focus-ring-color") {
+    if (name == kFocusRingColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
             focus_ring_color_ = *color;
             Invalidate();
@@ -118,7 +149,7 @@ bool Button::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
-    if (name == "focus-ring-width") {
+    if (name == kFocusRingWidthAttribute) {
         if (const auto width = Detail::ParseNumber(value); width && *width >= 0) {
             focus_ring_width_ = *width;
             Invalidate();
@@ -406,7 +437,7 @@ void Button::Activate() {
  */
 bool Button::DispatchClick() {
     const auto click = click_;
-    if (!EmitEvent("click")) {
+    if (!EmitEvent(kClickEvent)) {
         return false;
     }
     if (click) {

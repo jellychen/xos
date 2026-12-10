@@ -103,7 +103,7 @@ struct CameraMaterial {
         if (overrides_.size() == std::numeric_limits<unsigned>::max()) {
             throw std::length_error("Too many camera material groups");
         }
-        MeshMaterial snapshot = *material_;
+        auto snapshot = material_->CopyRenderState();
         snapshot.opacity_ = material_->Opacity() * opacity;
         // Auxiliary output shaders and native lines select their own coverage rules.
         snapshot.alpha_hash_ = material_->alpha_hash_ &&
@@ -1340,7 +1340,7 @@ void Collect(
             }
         }
     } else if (const auto* sprite = dynamic_cast<const Sprite*>(&node); sprite && match) {
-        MeshMaterial material{sprite->material_};
+        auto material = MeshMaterial::CopyRenderState(sprite->material_);
         material.alpha_hash_ = false;
         material.opacity_ = material.Opacity() * nodeOpacity;
         material.wireframe_ = false;
@@ -1401,7 +1401,7 @@ void Collect(
                 // Keep the stroke controls and its clipped ranges with the material snapshot.
                 auto recorded = DrawMaterial{
                     std::move(material),
-                    style,
+                    style.CopyRenderState(),
                     ranges ? std::move(*ranges) : std::vector<DrawRange>{}};
                 draws.push_back({geometry, std::move(recorded), world, world});
                 draws.back().range_ = range;
@@ -1409,7 +1409,7 @@ void Collect(
             }
         }
     } else if (const auto* line = dynamic_cast<const Line*>(&node); line && match) {
-        MeshMaterial material{line->material_};
+        MeshMaterial material{line->material_.CopyRenderState()};
         const auto& source = line->GetGeometry();
         const auto geometry = Geometry::Snapshot(source);
         const auto range = source->GetDrawRange();

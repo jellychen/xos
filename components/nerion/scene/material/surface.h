@@ -35,6 +35,19 @@ public:
     MeshMaterial() = default;
 
     /**
+     * @brief Copy the active shading and raster values for a render recording.
+     * @return Render state without user data or a previous publication.
+     */
+    [[nodiscard]] MeshMaterial CopyRenderState() const;
+
+    /**
+     * @brief Capture the sprite's raster and shading values for a render recording.
+     * @param sprite Authored sprite material.
+     * @return Render state without user data.
+     */
+    [[nodiscard]] static MeshMaterial CopyRenderState(const SpriteMaterial& sprite);
+
+    /**
      * @brief Commit authored field edits to a new immutable render version.
      * @details Call after editing a batch of values. Following the first call, drawing uses the
      * latest committed state until this method is called again. Edit between scene recordings.

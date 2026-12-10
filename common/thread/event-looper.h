@@ -148,6 +148,12 @@ public:
     ~EventLooper();
 
     /**
+     * @brief Check whether the platform event pump is supplied by the host.
+     * @return True when the caller can integrate this looper with a GUI pump.
+     */
+    [[nodiscard]] bool IsHost() const noexcept;
+
+    /**
      * @brief Borrow a handle for immediate, delayed and cancellable work.
      * @return Task runner that safely rejects posts after shutdown.
      */

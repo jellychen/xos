@@ -200,7 +200,7 @@ private:
     }
 
     /**
-     * @brief Common source attached to AppKit's native run loop. Two slots allow replacement.
+     * @brief Dedicated native wake source for UI work during AppKit's nested event tracking.
      */
     XOS::Common::AppleRunLoop work_loop_{2};
 

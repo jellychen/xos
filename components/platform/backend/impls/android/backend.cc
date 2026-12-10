@@ -9,6 +9,7 @@
 #include "../../posix-status.h"
 #include "../../status-internal.h"
 #include "../../schedule-internal.h"
+#include "../../file-open-native.h"
 
 #include <jni.h>
 #include <sys/system_properties.h>
@@ -168,6 +169,69 @@ Availability IntentAvailability(const char* action, const std::string& url, bool
     return Availability::AVAILABLE;
 }
 
+/**
+ * @brief Probes or opens a document through the Android host's read-only provider.
+ * @param path Absolute app-private file, or null for a capability probe.
+ * @param options Handler selection and the Android package name for a specific application.
+ * @return The intent submission result or an error reported by the host.
+ */
+ActionResult DispatchFileOpen(const Path* path, const FileOpenOptions& options) {
+    const auto     current = CurrentHost();
+    const JniScope scope(current.vm_);
+    auto*          env = scope.Local();
+    if (!env) {
+        return Unavailable("The Android host is not initialized");
+    }
+    const auto method = env->GetStaticMethodID(
+        current.provider_, "openFile", "(Landroid/content/Context;[BLjava/lang/String;Z)I");
+    if (!method) {
+        env->ExceptionClear();
+        return Unsupported();
+    }
+    jbyteArray filename = nullptr;
+    if (path) {
+        const auto& text = path->native();
+        if (text.size() > static_cast<std::size_t>(std::numeric_limits<jsize>::max()) ||
+            !ValidNativeText(text)) {
+            return Error{ErrorCode::INVALID_ARGUMENT, "Android requires a valid UTF-8 file path"};
+        }
+        const auto size = static_cast<jsize>(text.size());
+        filename        = env->NewByteArray(size);
+        if (!filename) {
+            env->ExceptionClear();
+            return Error{
+                ErrorCode::RESOURCE_EXHAUSTED, "Android could not prepare the document path"};
+        }
+        env->SetByteArrayRegion(filename, 0, size, reinterpret_cast<const jbyte*>(text.data()));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return Error{ErrorCode::SYSTEM_ERROR, "Android could not encode the document path"};
+        }
+    }
+    const auto package = env->NewStringUTF(options.application_id_.c_str());
+    if (!package) {
+        env->ExceptionClear();
+        return Error{ErrorCode::RESOURCE_EXHAUSTED, "Android could not prepare the application ID"};
+    }
+    const auto result = env->CallStaticIntMethod(
+        current.provider_,
+        method,
+        current.context_,
+        filename,
+        package,
+        static_cast<jboolean>(options.mode_ == FileOpenMode::CHOOSE_APPLICATION));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return Error{ErrorCode::SYSTEM_ERROR, "The Android document request failed"};
+    }
+    switch (result) {
+    case 0:  return std::monostate{};
+    case 2:  return Error{ErrorCode::PERMISSION_DENIED, "Android denied access to the document"};
+    case 3:  return Unsupported();
+    default: return Unavailable("The Android host or a suitable document viewer is unavailable");
+    }
+}
+
 class AndroidBackend final : public Backend {
 public:
 
@@ -190,6 +254,7 @@ public:
         case Capability::MEMORY_INFO: return Availability::AVAILABLE;
         case Capability::OPEN_WEB_PAGE:
             return IntentAvailability(ViewAction, "https://example.invalid/", false);
+        case Capability::OPEN_PATH: return QueryNativeFileOpen(FileOpenMode::DEFAULT_APPLICATION);
         default: return Backend::Query(capability);
         }
     }
@@ -327,6 +392,16 @@ private:
      */
     ActionResult OpenWebPageImpl(std::string_view url) const override {
         return DispatchIntent(ViewAction, AsciiUrl(url), false, false);
+    }
+
+    /**
+     * @brief Opens an app-private file using Android's normal intent resolution.
+     * @param path Existing absolute path supplied by the shared backend.
+     * @param reveal Whether to locate the file in a file manager instead.
+     * @return Submission success or a portable host or access error.
+     */
+    ActionResult OpenPathImpl(const Path& path, bool reveal) const override {
+        return reveal ? ActionResult(Unsupported()) : DispatchFileOpen(&path, {});
     }
 };
 
@@ -1703,6 +1778,27 @@ const Internal::ScheduleAdapter& Internal::NativeScheduleAdapter() {
  */
 std::unique_ptr<Backend> CreateBackend(BackendOptions) {
     return std::make_unique<AndroidBackend>();
+}
+
+/**
+ * @brief Reports whether the installed Android host provides document intent dispatch.
+ * @param mode Requested handler selection strategy.
+ * @return Availability of the host bridge, independent of the individual document.
+ */
+Availability Internal::QueryNativeFileOpen(FileOpenMode mode) {
+    const auto  result = DispatchFileOpen(nullptr, {mode, {}});
+    const auto* error  = std::get_if<Error>(&result);
+    return error ? ErrorAvailability(*error) : Availability::AVAILABLE;
+}
+
+/**
+ * @brief Sends a native open request for one app-private file.
+ * @param path Validated absolute path to a regular file.
+ * @param options Handler mode and optional installed package name.
+ * @return Result of submitting the system intent.
+ */
+ActionResult Internal::OpenNativeFile(const Path& path, const FileOpenOptions& options) {
+    return DispatchFileOpen(&path, options);
 }
 
 /**

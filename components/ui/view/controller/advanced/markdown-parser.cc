@@ -19,6 +19,14 @@ namespace XOS::UI::Detail {
 namespace {
 
 /**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kUtf8Bom[]           = "\xEF\xBB\xBF";
+constexpr char kNewline[]           = "\n";
+constexpr char kQuoteIndentMarker[] = "  \u2502  ";
+constexpr char kSpace[]             = " ";
+
+/**
  * @brief UTF-8 budget shared by file reads and in-memory parsing.
  */
 constexpr std::size_t kMaxMarkdownBytes = 32 * 1024 * 1024;
@@ -29,7 +37,7 @@ constexpr std::size_t kMaxMarkdownBytes = 32 * 1024 * 1024;
  * @return Source view beginning at the first Markdown token.
  */
 std::string_view SkipUtf8Bom(std::string_view text) noexcept {
-    constexpr std::string_view kBom = "\xEF\xBB\xBF";
+    constexpr std::string_view kBom = kUtf8Bom;
     if (text.starts_with(kBom)) {
         text.remove_prefix(kBom.size());
     }
@@ -125,7 +133,7 @@ private:
     void FinishLine(float gap = 0) {
         if (line_open_) {
             line_.spacing_after_ = gap;
-            runs_.push_back({.text_ = "\n", .line_ = line_});
+            runs_.push_back({.text_ = kNewline, .line_ = line_});
             line_open_ = false;
         }
     }
@@ -184,7 +192,7 @@ private:
         case MarkdownBlockKind::HEADER_CELL:
         case MarkdownBlockKind::CELL:        {
             if (table_columns_++ != 0) {
-                Append("  \u2502  ", style_.marker_color_, false);
+                Append(kQuoteIndentMarker, style_.marker_color_, false);
             }
             const auto alignment = block.alignment_;
             table_cells_.push_back(
@@ -446,10 +454,10 @@ private:
         if (image_depth_) {
             image_alt_.append(
                 type == MarkdownTextKind::HARD_BREAK || type == MarkdownTextKind::SOFT_BREAK
-                    ? " "
+                    ? kSpace
                     : value);
         } else if (type == MarkdownTextKind::SOFT_BREAK) {
-            Append(" ");
+            Append(kSpace);
         } else if (type == MarkdownTextKind::HARD_BREAK) {
             StartLine();
             FinishLine();
@@ -572,7 +580,7 @@ std::optional<std::string> ReadMarkdownFile(const std::filesystem::path& path) {
     }
     const auto& contents = bytes.GetValue();
     auto        text     = std::string(contents.begin(), contents.end());
-    if (text.starts_with("\xEF\xBB\xBF")) {
+    if (text.starts_with(kUtf8Bom)) {
         text.erase(0, 3);
     }
     return text;

@@ -228,7 +228,7 @@ void main() {
     float alpha = drawParameters.tint.a * (threshold < -1.0 ? texel.a : 1.0);
     float visibility = NxrFogVisibility(gl_FragCoord, sceneRaster.fog,
         (drawParameters.offsets.w & 0x80000000u) != 0u);
-    outputColor = NxrFogged(vec4(texel.rgb * drawParameters.tint.rgb * alpha, alpha),
+    outputColor = NxrUnlitFogged(vec4(texel.rgb * drawParameters.tint.rgb, alpha),
                            sceneRaster.fog, visibility);
 #endif
 }

@@ -10,6 +10,7 @@
 #include "ui/animation/animation-timeline.h"
 #include "ui/attr/desktop-theme.h"
 #include "ui/attr/theme-bindings.h"
+#include "ui/view/controller/advanced/sublime-editor-theme.h"
 #include "ui/builder/layout-builder.h"
 #include "ui/builder/view-factory.h"
 #include "ui/platform/application.h"
@@ -41,11 +42,15 @@
 #include "modules/skparagraph/include/ParagraphBuilder.h"
 #include "modules/skunicode/include/SkUnicode.h"
 
+#include "common/thread/event-looper.h"
+#include "common/thread/post-task-and-reply.h"
 #include "common/thread/stop-source.h"
+#include "common/thread/task-thread.h"
 
 #include <algorithm>
 #include <any>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -55,6 +60,7 @@
 #include <iostream>
 #include <limits>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 namespace XOS::UI {
@@ -4493,6 +4499,180 @@ void CheckTileCache() {
 }
 
 /**
+ * @brief Check retained CanvasView content, localized invalidation and physical allocation.
+ * @param destination Canvas providing the CPU or GPU backend under test.
+ */
+void CheckCanvasLayer(SkCanvas& destination) {
+    const auto target = destination.makeSurface(SkImageInfo::MakeN32Premul(64, 48));
+    auto child = std::make_shared<CanvasView>();
+    ElementGroup root;
+    Require(target && root.SetAttribute("tile-cache", "true") &&
+                child->SetAttribute("width", "24") && child->SetAttribute("height", "16") &&
+                root.AddChild(child),
+            "create the offscreen CanvasView under a tile cache");
+    root.Layout(SkSize::Make(32, 24));
+
+    int draws = 0;
+    auto fill = SK_ColorRED;
+    SkISize buffer{};
+    float density = 0;
+    child->SetPaintCallback([&](SkCanvas* paint) {
+        ++draws;
+        Require(paint && paint != target->getCanvas() &&
+                    paint->recordingContext() == destination.recordingContext(),
+                "expose the independent layer on the same rendering backend");
+        buffer  = paint->getBaseLayerSize();
+        density = paint->getLocalToDeviceAs3x3().getScaleX();
+        const auto metrics = child->GetCanvasMetrics();
+        Require(metrics.logical_size_ == SkSize::Make(24, 16) &&
+                    metrics.physical_size_ == buffer &&
+                    metrics.pixel_ratio_ == SkSize::Make(density, density),
+                "report the same CanvasView metrics used to allocate the active surface");
+        paint->drawColor(fill, SkBlendMode::kSrc);
+    });
+    const auto draw = [&](float scale) {
+        auto& canvas = *target->getCanvas();
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.clear(SK_ColorTRANSPARENT);
+        canvas.scale(scale, scale);
+        root.Paint(canvas);
+    };
+    const auto pixel = [&](int x, int y) {
+        std::uint32_t color = 0;
+        const SkPixmap point(SkImageInfo::MakeN32Premul(1, 1), &color, sizeof(color));
+        Require(target->readPixels(point, x, y), "inspect a test pixel on the composited layer");
+        return point.getColor(0, 0);
+    };
+    draw(1);
+    draw(1);
+    Require(draws == 1 && density == 1 && buffer == SkISize::Make(24, 16) &&
+                pixel(20, 12) == SK_ColorRED,
+            "reuse the cached canvas on unchanged frames");
+    fill = SK_ColorGREEN;
+    child->RequestDraw(SkRect::MakeXYWH(4, 4, 6, 5));
+    draw(1);
+    Require(draws == 2 && pixel(6, 6) == SK_ColorGREEN && pixel(20, 12) == SK_ColorRED,
+            "retain pixels outside the offscreen layer's logical damage");
+    draw(2);
+    Require(draws == 3 && density == 2 && buffer == SkISize::Make(48, 32) &&
+                pixel(40, 24) == SK_ColorGREEN && pixel(49, 24) == SK_ColorTRANSPARENT,
+            "recreate the layer at 2x and composite it at the same logical size");
+    draw(1.25f);
+    Require(draws == 4 && density == 1.25f && buffer == SkISize::Make(30, 20) &&
+                pixel(28, 18) == SK_ColorGREEN && pixel(31, 18) == SK_ColorTRANSPARENT,
+            "allocate and composite the canvas at a fractional device scale");
+}
+
+/**
+ * @brief Validate immediate recording, explicit invalidation and board cache modes.
+ * @param destination CPU or GPU surface provider.
+ */
+void CheckCanvasBoard(SkCanvas& destination) {
+    constexpr auto kWidth  = 24.f;
+    constexpr auto kHeight = 16.f;
+    const auto area = SkRect::MakeWH(kWidth, kHeight);
+    const auto mark = SkRect::MakeXYWH(4, 4, 6, 5);
+    auto board = std::make_shared<CanvasBoard>();
+    int recordings = 0;
+    Require(board->Draw(area, [&](SkCanvas* canvas) {
+                ++recordings;
+                canvas->drawColor(SK_ColorRED);
+            }) && recordings == 1,
+            "record board content immediately before layout or attachment");
+    ElementGroup root;
+    Require(root.SetAttribute("tile-cache", "true") &&
+                board->SetSize(SkSize::Make(kWidth, kHeight)) && root.AddChild(board),
+            "put the active board into the tiled scene");
+    root.Layout(SkSize::Make(32, 24));
+    const auto surface = destination.makeSurface(SkImageInfo::MakeN32Premul(64, 48));
+    Require(static_cast<bool>(surface), "create the board verification target");
+    const auto present = [&](float scale) {
+        auto& canvas = *surface->getCanvas();
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.clear(SK_ColorTRANSPARENT);
+        canvas.scale(scale, scale);
+        root.Paint(canvas);
+    };
+    const auto pixel = [&](int x, int y) {
+        std::uint32_t color = 0;
+        const SkPixmap point(SkImageInfo::MakeN32Premul(1, 1), &color, sizeof(color));
+        Require(surface->readPixels(point, x, y), "check the presented CanvasBoard pixels");
+        return point.getColor(0, 0);
+    };
+    present(1);
+    present(1);
+    Require(board->IsLayerCachingEnabled() && pixel(6, 6) == SK_ColorRED && recordings == 1,
+            "retain the initial picture across unchanged frames");
+    root.SetTileCaching(false);
+    Require(board->Draw(mark, [&](SkCanvas* canvas) {
+                ++recordings;
+                present(1);
+                Require(pixel(6, 6) == SK_ColorRED,
+                        "a nested paint uses the last committed content during recording");
+                canvas->drawColor(SK_ColorGREEN);
+            }) && recordings == 2,
+            "append and register damage without waiting for a paint callback");
+    root.SetTileCaching(true);
+    present(1);
+    Require(pixel(6, 6) == SK_ColorGREEN && pixel(20, 12) == SK_ColorRED,
+            "preserve previous batches outside the appended damage");
+    present(2);
+    Require(pixel(12, 12) == SK_ColorGREEN && pixel(40, 24) == SK_ColorRED && recordings == 2,
+            "rebuild the DPI-dependent layer from the same pictures");
+    Require(board->SetAttribute("layer-cache", "false") && !board->IsLayerCachingEnabled(),
+            "disable the board's layer using an XML-compatible attribute");
+    present(2);
+    Require(pixel(12, 12) == SK_ColorGREEN && pixel(40, 24) == SK_ColorRED,
+            "replay the same commands directly when the intermediate cache is disabled");
+    Require(board->Replace(mark, [](SkCanvas* canvas) { canvas->drawColor(SK_ColorBLUE); }),
+            "replace the complete content even with a smaller recording clip");
+    present(1);
+    Require(pixel(6, 6) == SK_ColorBLUE && pixel(20, 12) == SK_ColorTRANSPARENT,
+            "invalidate the old viewport when replacing the command stream");
+    board->SetLayerCachingEnabled(true);
+    present(1.25f);
+    Require(pixel(7, 7) == SK_ColorBLUE && pixel(25, 15) == SK_ColorTRANSPARENT,
+            "rebuild the cache without restoring discarded batches");
+    Require(board->Clear(), "clear the retained drawing");
+    present(1);
+    Require(pixel(6, 6) == SK_ColorTRANSPARENT, "remove cached pixels on the next paint");
+}
+
+/**
+ * @brief Query both view types before paint and after a native DPI update.
+ */
+void CheckCanvasMetrics() {
+    const auto window = std::make_shared<TestWindow>();
+    const auto root = std::make_shared<ElementGroup>();
+    const auto canvas = std::make_shared<CanvasView>();
+    const auto board = std::make_shared<CanvasBoard>();
+    Require(canvas->SetSize(SkSize::Make(20, 12)) && board->SetSize(SkSize::Make(20, 12)) &&
+                root->AddChild(canvas) && root->AddChild(board),
+            "arrange both canvases without drawing");
+    const auto host = ElementHost::Attach(window, root);
+    Require(static_cast<bool>(host), "provide the canvases with window DPI metrics");
+    root->Layout(SkSize::Make(64, 48));
+    window->SetTestGeometry({.pixel_width_ = 96, .pixel_height_ = 72, .scale_ = 1.5f});
+    for (const auto metrics : {canvas->GetCanvasMetrics(), board->GetCanvasMetrics()}) {
+        Require(metrics.logical_size_ == SkSize::Make(20, 12) &&
+                    metrics.physical_size_ == SkISize::Make(30, 18) &&
+                    metrics.pixel_ratio_ == SkSize::Make(1.5f, 1.5f),
+                "read actual window density before issuing the next draw");
+    }
+    Require(board->SetAttribute("transform", "scale(2, 1)"), "apply an anisotropic board transform");
+    const auto metrics = board->GetCanvasMetrics();
+    Require(metrics.physical_size_ == SkISize::Make(60, 18) &&
+                metrics.pixel_ratio_ == SkSize::Make(3, 1.5f),
+            "account for different physical pixel ratios along each view axis");
+    Require(root->SetAttribute("transform", "scale(2)"), "scale the parent view");
+    board->SetVisible(false);
+    const auto hidden = board->GetCanvasMetrics();
+    Require(hidden.physical_size_ == SkISize::Make(120, 36) &&
+                hidden.pixel_ratio_ == SkSize::Make(6, 3),
+            "prepare physical render parameters while the transformed board is hidden");
+}
+
+/**
  * @brief Verify hover uses the configured button fill and press remains immediate.
  */
 void CheckButtonHoverFromBaseFill() {
@@ -5683,6 +5863,180 @@ void CheckNativeWindowMessages(BackendKind kind) {
 }
 
 /**
+ * @brief Saturate the native Common queue and verify that concurrent retries deliver once in order.
+ * @param app Application responsible for pumping the native UI thread.
+ * @param window Native window used to check that rendering keeps making progress.
+ */
+void CheckNativeTaskBurst(Application& app, Window& window) {
+    using namespace std::chrono_literals;
+    using Task = Common::SequencedTaskRunner::Task;
+    constexpr std::size_t kProducers = 4;
+    constexpr unsigned kTasksPerProducer = 2048;
+    const auto ui = app.GetTaskRunner();
+
+    unsigned delivered = 0;
+    unsigned queued = 0;
+    unsigned nextPrefill = 0;
+    while (queued < 8192 && ui.TryPost(Task([&, ordinal = queued] {
+               Require(nextPrefill == ordinal, "deliver each prefilled task in order exactly once");
+               ++nextPrefill;
+               ++delivered;
+           }))) {
+        ++queued;
+    }
+    Require(queued > 0 && queued < 8192, "fill the bounded queue before pumping");
+
+    const auto deadline = Window::Clock::now() + 5s;
+    std::atomic_uint blocked = 0;
+    std::array<unsigned, kProducers> next{};
+    std::array<std::unique_ptr<Common::TaskThread>, kProducers> workers;
+    for (std::size_t producer = 0; producer < workers.size(); ++producer) {
+        auto result = Common::TaskThread::Start(4);
+        Require(static_cast<bool>(result), "start an independent Common producer");
+        workers[producer] = std::move(result.GetValue());
+        Require(workers[producer]->TryPost([&, producer] {
+                    bool observedFull = false;
+                    for (unsigned ordinal = 0; ordinal < kTasksPerProducer; ++ordinal) {
+                        Task deliver([&, producer, ordinal] {
+                            Require(ui.RunsTasksInCurrentSequence() && next[producer] == ordinal,
+                                    "preserve per-producer order and deliver each task once");
+                            ++next[producer];
+                            ++delivered;
+                        });
+                        while (!ui.TryPost(std::move(deliver))) {
+                            if (!observedFull) {
+                                observedFull = true;
+                                blocked.fetch_add(1, std::memory_order_relaxed);
+                            }
+                            if (Window::Clock::now() >= deadline) {
+                                return;
+                            }
+                            std::this_thread::sleep_for(1ms);
+                        }
+                    }
+                }), "enqueue a cross-thread producer");
+    }
+    while (blocked.load(std::memory_order_relaxed) < kProducers && Window::Clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+    Require(blocked.load(std::memory_order_relaxed) == kProducers,
+            "observe backpressure on every producer while the UI is idle");
+
+    bool timerFired = false;
+    bool frameSubmitted = false;
+    window.SetFrameSubmissionCallback([&](const FrameSubmission&) { frameSubmitted = true; });
+    window.RequestFrame();
+    const auto timer = app.StartTimer(1ms, false, [&] { timerFired = true; });
+    Require(timer != 0, "start a native UI timer while the task queue is full");
+    const auto expected = queued + kProducers * kTasksPerProducer;
+    while ((delivered != expected || !timerFired || !frameSubmitted) &&
+           Window::Clock::now() < deadline && app.Pump(20ms)) {
+    }
+    app.CancelTimer(timer);
+    window.SetFrameSubmissionCallback({});
+    Require(delivered == expected && nextPrefill == queued &&
+                std::ranges::all_of(next, [](unsigned count) { return count == kTasksPerProducer; }) &&
+                timerFired && frameSubmitted,
+            "drain every accepted post while keeping timers and native frames live");
+    std::cout << "Native task burst " << delivered << " callbacks, " << kProducers
+              << " saturated producers, timer and frame delivered\n";
+}
+
+/**
+ * @brief Verify that real native Pump and Run calls dispatch Common work on the UI thread.
+ * @param kind Desktop backend to exercise, including the Linux display protocol.
+ */
+void CheckNativeTaskLoop(BackendKind kind) {
+    using namespace std::chrono_literals;
+    using Common::EventLooper;
+    using Task = Common::SequencedTaskRunner::Task;
+
+    for (const bool borrowHost : {false, true}) {
+        std::unique_ptr<EventLooper> host;
+        if (borrowHost) {
+            auto result = EventLooper::Create(EventLooper::Mode::HOST);
+            Require(static_cast<bool>(result), "create an externally owned Common native loop");
+            host = std::move(result.GetValue());
+        }
+        auto app = Application::Create(kind);
+        Require(
+            app && EventLooper::Current() && EventLooper::Current()->IsHost(),
+            "register the Common host alongside the native UI");
+        Require(
+            !host || EventLooper::Current() == host.get(),
+            "preserve the caller's existing native task queue");
+        auto window = app->OpenWindow(
+            {.title_       = "Common UI task loop",
+             .width_       = 168,
+             .height_      = 96,
+             .vsync_       = false,
+             .render_mode_ = RenderMode::CPU});
+        auto worker = Common::TaskThread::Start(16);
+        Require(window && worker, "open a window and start a Common worker thread");
+        const auto tree = ElementHost::Attach(window, std::make_shared<ElementGroup>());
+        Require(static_cast<bool>(tree), "attach a real UI tree for the native frame check");
+        const auto ui         = app->GetTaskRunner();
+        const auto background = worker.GetValue()->GetTaskRunner();
+        const auto canceled = ui.TryPostCancelableAt(
+            Task([] { Require(false, "never dispatch a canceled callback"); }),
+            Common::Deadline::After(1s).GetTimePoint());
+        Require(static_cast<bool>(canceled), "register a cancelable task");
+        bool       pumped     = false;
+        Require(
+            worker.GetValue()->TryPostDelayed(Task([&, ui, canceled] {
+                Require(!ui.RunsTasksInCurrentSequence(), "start off the UI thread");
+                Require(canceled.Cancel(), "cancel a UI task from a producer thread");
+                Require(
+                    ui.TryPost(Task([&, ui] {
+                        Require(ui.RunsTasksInCurrentSequence(), "wake the UI task loop");
+                        pumped = true;
+                    })),
+                    "post across threads");
+            }), 25ms),
+            "submit worker request");
+        const auto deadline = Window::Clock::now() + 2s;
+        while (!pumped && Window::Clock::now() < deadline && app->Pump(20ms)) {
+        }
+        Require(pumped, "deliver worker posts through bounded native Pump");
+
+        CheckNativeTaskBurst(*app, *window);
+
+        int        payload = 0;
+        bool       replied = false;
+        const auto relay   = Common::PostTaskAndReply(
+            background, EventLooper::CurrentTaskRunner(), Task([&] { payload = 17; }), Task([&] {
+                replied = ui.RunsTasksInCurrentSequence() && payload == 17;
+                window->Close();
+            }));
+        Require(
+            static_cast<bool>(relay) && app->StartTimer(2s, false, [&] { app->Quit(); }),
+            "schedule a worker reply and guard the native run");
+        app->Run();
+        Require(replied && window->IsClosed(), "deliver the reply on the UI thread and close");
+
+        auto payloadOwner = std::make_shared<int>(42);
+        const std::weak_ptr<int> pendingPayload = payloadOwner;
+        const auto pending = ui.TryPostCancelableAt(
+            Task([payloadOwner = std::move(payloadOwner)] {
+                Require(*payloadOwner == 42, "retain the accepted task payload until dispatch");
+            }), Common::Deadline::After(30s).GetTimePoint());
+        Require(pending.IsPending() && !pendingPayload.expired(),
+                "retain an accepted payload while the task is waiting");
+
+        app.reset();
+
+        Require(EventLooper::Current() == host.get(), "leave only an externally owned loop bound");
+        Require(ui.TryPost(Task([] {})) == borrowHost, "honor the task queue owner's lifetime");
+        if (borrowHost) {
+            Require(pending.IsPending() && pending.Cancel(),
+                    "leave the externally owned task queue intact when the application closes");
+        }
+        Require(!pending.IsPending() && pendingPayload.expired(),
+                "release undispatched payloads on shutdown or explicit cancellation");
+    }
+}
+
+/**
  * @brief Check scroll transforms, active input retirement and deferred model replacement.
  */
 void CheckListReentrancyAndInput() {
@@ -6771,6 +7125,99 @@ void CheckSublimeEditorCpp() {
         "remove the opening delimiter and revisit the same block text");
     draw();
     Require(hasRed(), "recompute cached shapes when only their inherited token context changes");
+}
+
+/**
+ * @brief Verify external syntax and switching live token palettes without editing the source.
+ */
+void CheckSublimeEditorThemePackage() {
+    std::string error;
+    const auto package = SublimeEditorTheme::Load(NXR_UI_SUBLIME_THEME_PACKAGE, error);
+    Require(static_cast<bool>(package), error);
+    Require(!SublimeEditorTheme::Parse(
+                R"({"version":1,"default":"missing","variants":{"dark":{}}})", error),
+            "reject a JSON palette whose default variant is missing");
+    Require(!SublimeEditorTheme::Parse(
+                R"({"version":1,"default":"dark","variants":{"dark":{"colors":{"text":"black"}}}})",
+                error),
+            "reject invalid color roles before a JSON palette can change an editor");
+    Require(!SublimeEditorTheme::Parse(
+                R"({"version":1,"default":"dark","variants":{"dark":{"keywordColors":{"a b":"#008000"}}}})",
+                error),
+            "require whole identifiers in per-keyword overrides");
+    const auto editor = std::dynamic_pointer_cast<SublimeEditor>(BuildLayoutXml(
+        R"xml(<sublime-editor width="100%" height="100%" language="custom" font-size="14"
+                 syntax-keywords="def return" syntax-types="str" syntax-literals="True"
+                 syntax-line-comments="# //" syntax-functions="true" line-numbers="false"/>)xml",
+        {},
+        error));
+    Require(editor && package->Apply(*editor), error);
+    constexpr std::string_view kSource =
+        "def fn(s: str):\n  return True and ' # return ' or 0x2A + 1e+2 // return\n"
+        "  # return\n  prefixed_return\n";
+    Require(editor->SetText(kSource), "load a custom syntax profile without C++ keywords");
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(1280, 360));
+    const auto window = std::make_shared<TestWindow>();
+    const auto host = ElementHost::Attach(window, editor);
+    Require(host && surface && editor->RequestFocus(), "prepare the externally themed source editor");
+
+    const auto draw = [&] {
+        auto& canvas = *surface->getCanvas();
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.scale(2, 2);
+        host->Draw(canvas, {1280, 360, 2});
+    };
+    SkPixmap pixels;
+    Require(surface->peekPixels(&pixels), "inspect custom syntax rendering");
+    const auto hasColor = [&](SkColor color) {
+        for (int y = 0; y < pixels.height(); ++y) {
+            for (int x = 0; x < pixels.width(); ++x) {
+                if (pixels.getColor(x, y) == color) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    draw();
+    Require(
+        hasColor(0xfff92672) && hasColor(0xffff4c7c) && hasColor(0xff66d9ef) &&
+            hasColor(0xffa6e22e) && hasColor(0xffe6db74) && hasColor(0xffae81ff) &&
+            hasColor(0xff88846f),
+        "draw external keywords, exact keyword overrides, types, literals, strings and comments");
+    Require(!editor->SetAttribute("keyword-colors", "return=#00FF00 def=invalid"),
+            "reject an invalid keyword color list without applying its valid prefix");
+    Require(!package->Apply(*editor, "missing"), "reject an absent variant without recoloring");
+    draw();
+    Require(hasColor(0xffff4c7c), "keep the active palette when loading an unknown variant");
+    const auto index = kSource.find("return");
+    editor->SetSelection(index, index + 6);
+    Require(host->OnTextInput(MakeTextCommand(TextCommand::BACKSPACE)),
+            "remove the only independently highlighted keyword");
+    draw();
+    Require(!hasColor(0xffff4c7c), "exclude words inside identifiers, strings and comments");
+    const auto edited = editor->GetText();
+    const auto selection = [&] {
+        const auto state = host->QueryTextInputState(TextInputQuery::SUMMARY);
+        return std::pair(state.anchor_, state.caret_);
+    };
+    editor->SetSelection(0, 3);
+    const auto savedSelection = selection();
+    Require(package->Apply(*editor, "light"), "switch the live editor package");
+    draw();
+    Require(hasColor(0xfffafaf8) && hasColor(0xffa52352) && hasColor(0xffd4e2fc) &&
+                !hasColor(0xfff92672) && editor->GetText() == edited &&
+                selection() == savedSelection,
+            "recolor the current source without replacing the document or selection");
+    Require(host->OnTextInput(MakeTextCommand(TextCommand::UNDO)), "retain undo after recoloring");
+    draw();
+    Require(hasColor(0xff762253), "apply the new exact keyword color to restored text");
+    const auto base = SublimeEditorTheme::Parse(
+        R"({"version":1,"default":"default","variants":{"default":{}}})", error);
+    Require(base && base->Apply(*editor), "allow a variant composed of built-in defaults");
+    draw();
+    Require(hasColor(0xfff92672) && !hasColor(0xff762253),
+            "restore omitted color roles and clear omitted keyword overrides");
 }
 
 /**
@@ -8592,17 +9039,10 @@ void CheckMarkdownComponents() {
                 viewer->GetLink(viewer->GetText().find(u"label")) == "https://example.test",
             "recover across blocks and ignore brackets inside a complete tag");
 
-    const auto workspace = std::dynamic_pointer_cast<MarkdownWorkspace>(BuildLayoutXml(
-        R"(<MarkdownWorkspace mode="read-only" markdown="# One editor"
-                              editor-line-numbers="false" preview-font-size="16"/>)",
-        {.theme_ = &*theme}, error));
-    Require(workspace && workspace->GetMode() == MarkdownWorkspace::Mode::READ_ONLY &&
-                !workspace->GetEditor().IsVisible() &&
-                workspace->GetPreview().GetText().starts_with(u"One editor"),
-            "build a single-pane preview with distinct native child styles");
-    workspace->SetMode(MarkdownWorkspace::Mode::SPLIT);
-    Require(workspace->GetEditor().IsVisible() && workspace->GetEditor().GetMarkdown() == "# One editor",
-            "change modes while keeping the same source editor");
+    Require(editor->SetMarkdown("# Edited separately") &&
+                viewer->GetText().starts_with(u"A <!-- incomplete") &&
+                editor->RefreshPreview(*viewer) && viewer->GetText().starts_with(u"Edited separately"),
+            "standalone Markdown views change only when explicitly given new source");
 }
 
 /**
@@ -8621,50 +9061,49 @@ void CheckMarkdownThemePackages() {
     Require(static_cast<bool>(LoadThemePackage(directory / "theme-package.xml", error)),
             "accept both a package directory and the explicit manifest");
 
-    Theme outerTheme;
-    outerTheme.SetResource("color/outer", "#FF0000");
-    ThemeBindings bindings;
+    const auto session = std::make_shared<ThemeSession>();
+    Require(session->SetPackage(package, "ink"), "activate a Markdown palette before building the views");
     int changes = 0;
-    const auto workspace = std::dynamic_pointer_cast<MarkdownWorkspace>(BuildLayoutXml(
-        R"(<MarkdownWorkspace theme-package="markdown-theme-pack" theme-variant="ink"
-                              editor-background="@color/outer" markdown="# Release notes"
-                              on-markdown-theme-changed="theme"/>)",
-        {.theme_ = &outerTheme, .directory_ = assets, .on_event_ = [&](auto action, auto& event) {
-            Require(action == "theme" && std::get<std::string>(event.GetValue()) == "paper",
-                    "deliver the selected runtime theme variant");
-            ++changes;
-        }, .theme_bindings_ = &bindings},
-        error));
-    Require(workspace && workspace->GetThemeVariant() == "ink" && changes == 0,
-            "load the relative package before the Markdown document in XML");
-    auto& preview = workspace->GetPreview();
-    preview.SetSelection(0, 7);
-    const auto selection = preview.GetSelection();
+    const auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(<Flex flex-direction="row" on-theme-changed="theme">
+              <MarkdownEditor id="editor" width="120" markdown="# Source draft"/>
+              <MarkdownView id="preview" width="360" height="160" markdown="# Release notes"/>
+            </Flex>)",
+        {.on_event_ = [&](auto action, auto& event) {
+             Require(action == "theme" && std::get<std::string>(event.GetValue()) == "paper",
+                     "deliver the selected runtime theme variant");
+             ++changes;
+         }, .theme_session_ = session}, error));
+    Require(static_cast<bool>(root), error);
+    const auto editor = std::dynamic_pointer_cast<MarkdownEditor>(root->FindViewById("editor"));
+    const auto preview = std::dynamic_pointer_cast<MarkdownView>(root->FindViewById("preview"));
+    Require(editor && preview && session->GetVariant() == "ink" && changes == 0,
+            "apply the same package independently to both Markdown components");
+    preview->SetSelection(0, 7);
+    const auto selection = preview->GetSelection();
     const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(480, 160));
     const auto window = std::make_shared<TestWindow>();
-    const auto host = ElementHost::Attach(window, workspace);
+    const auto host = ElementHost::Attach(window, root);
     Require(host && surface, "prepare the theme package visual fixture");
     const auto background = [&] {
         host->Draw(*surface->getCanvas(), {480, 160, 1});
         SkPixmap pixels;
-        Require(surface->peekPixels(&pixels), "measure the packaged editor surface");
-        return pixels.getColor(200, 120);
+        Require(surface->peekPixels(&pixels), "measure the packaged preview surface");
+        return pixels.getColor(420, 120);
     };
-    Require(background() == 0xff232322 && workspace->SetThemeVariant("paper", error) &&
-                changes == 1 && background() == 0xfffcfcfb &&
-                preview.GetSelection() == selection && preview.GetSelectedText() == "Release",
-            "apply a new palette and preserve the native preview's selection");
-    Require(bindings.Apply(outerTheme) && background() == 0xfffcfcfb,
-            "keep packaged roles when the surrounding desktop palette changes");
-    Require(!workspace->SetThemeVariant("missing", error) && !error.empty() &&
-                workspace->GetThemeVariant() == "paper" && changes == 1 &&
-                workspace->GetEditor().GetMarkdown() == "# Release notes",
-            "reject missing variants without mutating editor state or sending a change event");
+    Require(background() == 0xff232322 && session->SetVariant("paper") && changes == 1 &&
+                background() == 0xfffcfcfb && preview->GetSelection() == selection &&
+                preview->GetSelectedText() == "Release" &&
+                editor->GetMarkdown() == "# Source draft",
+            "switch the package without changing either document or the preview selection");
+    Require(!session->SetVariant("missing") && changes == 1 && background() == 0xfffcfcfb &&
+                preview->GetSelection() == selection,
+            "reject a missing variant and keep the current palette");
 
     const auto temporary = Common::TemporaryDirectory::Create();
     Require(static_cast<bool>(temporary), "reserve an isolated temporary package directory");
-    const auto root = temporary.GetValue().Path();
-    const auto bundle = root / "bundle";
+    const auto directoryRoot = temporary.GetValue().Path();
+    const auto bundle = directoryRoot / "bundle";
     Require(std::filesystem::create_directory(bundle), "create the fixture package folder");
     const auto write = [](const std::filesystem::path& path, std::string_view xml) {
         std::ofstream output(path);
@@ -8672,25 +9111,11 @@ void CheckMarkdownThemePackages() {
         output.close();
         return !output.fail();
     };
-    constexpr std::string_view kRejectedTheme = R"(<Theme>
-        <Style name="Bad" component="MarkdownWorkspace">
-          <Item name="editor-background" value="#FF0000" />
-          <Item name="editor-max-length" value="1" />
-        </Style>
-      </Theme>)";
-    Require(write(root / "outside.xml", kRejectedTheme) && write(bundle / "theme-package.xml", R"(
+    Require(write(directoryRoot / "outside.xml", "<Theme />") && write(bundle / "theme-package.xml", R"(
         <ThemePackage version="1" id="test" name="Test" default="bad">
           <Variant name="bad" file="../outside.xml" />
         </ThemePackage>)") && !LoadThemePackage(bundle, error),
             "reject theme paths that escape the package directory");
-    Require(write(bundle / "bad.xml", kRejectedTheme) && write(bundle / "theme-package.xml", R"(
-        <ThemePackage version="1" id="test" name="Test" default="bad">
-          <Variant name="bad" file="bad.xml" />
-        </ThemePackage>)"), "create a valid package with an unsupported workspace setting");
-    const auto bad = LoadThemePackage(bundle, error);
-    Require(bad && !workspace->SetThemePackage(bad, {}, error) && !error.empty() && changes == 1 &&
-                background() == 0xfffcfcfb && preview.GetSelection() == selection,
-            "validate all appearance properties before applying any part of a theme");
 }
 
 /**
@@ -8701,31 +9126,46 @@ void CheckNativeMarkdownPreview(Application& app) {
     using namespace std::chrono_literals;
     const auto window = app.OpenWindow({.title_ = "Markdown preview check", .width_ = 720,
                                        .height_ = 440, .render_mode_ = RenderMode::CPU});
-    const auto workspace = std::make_shared<MarkdownWorkspace>();
-    const auto host = ElementHost::Attach(window, workspace);
-    Require(window && host, "attach a native split Markdown workspace");
+    std::string error;
+    const auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(<Flex width="100%" height="100%" flex-direction="row">
+              <MarkdownEditor id="editor" flex-grow="1" flex-basis="0" min-width="0"/>
+              <ScrollView id="preview-pane" flex-grow="1" flex-basis="0" min-width="0">
+                <MarkdownView id="preview" width="100%" padding="16"/>
+              </ScrollView>
+            </Flex>)", {}, error));
+    Require(window && root, error);
+    const auto source = std::dynamic_pointer_cast<MarkdownEditor>(root->FindViewById("editor"));
+    const auto viewer = std::dynamic_pointer_cast<MarkdownView>(root->FindViewById("preview"));
+    const auto pane = root->FindViewById("preview-pane");
+    Require(source && viewer && pane, "build independent Markdown components");
+    source->SetLivePreview(viewer);
+    const auto host = ElementHost::Attach(window, root);
+    Require(static_cast<bool>(host), "attach the split Markdown layout");
     const auto waitFor = [&](const auto& ready) {
         const auto deadline = Window::Clock::now() + 10s;
         while (!ready() && Window::Clock::now() < deadline && app.Pump(20ms)) {
         }
         return ready();
     };
-    auto& editor = workspace->GetEditor();
-    auto& preview = workspace->GetPreview();
+    auto& editor = *source;
+    auto& preview = *viewer;
     Require(waitFor([&] { return editor.GetBounds().width() > 0; }) && editor.RequestFocus(),
             "start with the source pane visible and focused");
     Require(editor.SetMarkdown("# Older") && editor.SetMarkdown("# Current") &&
                 host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u" state"}) &&
                 waitFor([&] { return preview.GetMarkdown() == "# Current state"; }),
             "publish only the latest committed source to the live native preview");
-    workspace->SetMode(MarkdownWorkspace::Mode::READ_ONLY);
+    editor.SetVisible(false);
     Require(!editor.IsVisible() && preview.GetText().starts_with(u"Current state") &&
                 !host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u"ignored"}) &&
                 editor.GetMarkdown() == "# Current state",
             "present the same document read-only without routing edits to the hidden source");
     preview.SetSelection(0, preview.GetText().size());
     Require(preview.GetSelectedText().starts_with("Current state"), "retain selection in read-only mode");
-    workspace->SetMode(MarkdownWorkspace::Mode::EDIT);
+    editor.SetVisible(true);
+    pane->SetVisible(false);
+    editor.SetLivePreview(nullptr);
     Require(waitFor([&] { return editor.GetBounds().width() >= 700; }) && editor.RequestFocus() &&
                 host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
                 editor.GetMarkdown() == "# Current",
@@ -8736,7 +9176,8 @@ void CheckNativeMarkdownPreview(Application& app) {
     while (huge.size() < 500000) {
         huge.append(kLine.substr(0, 500000 - huge.size()));
     }
-    workspace->SetMode(MarkdownWorkspace::Mode::SPLIT);
+    pane->SetVisible(true);
+    editor.SetLivePreview(viewer);
     Require(editor.SetMarkdown(huge), "begin a background preview of a 500,000-character document");
     const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(720, 440));
     Require(static_cast<bool>(surface), "allocate native preview fixture canvas");
@@ -8751,50 +9192,20 @@ void CheckNativeMarkdownPreview(Application& app) {
               << std::chrono::duration<double, std::milli>(Window::Clock::now() - start).count()
               << '\n';
 
-    const auto packageDirectory =
-        std::filesystem::path(NXR_UI_MARKDOWN_SAMPLE_DIRECTORY) / "markdown-theme-pack";
-    std::string error;
-    const auto package = LoadThemePackage(packageDirectory, error);
-    preview.SetSelection(0, 8);
-    const auto selection = preview.GetSelection();
-    const auto draft = editor.GetMarkdown();
-    const auto themeStart = Window::Clock::now();
-    Require(package && workspace->SetThemePackage(package, "paper", error) &&
-                workspace->SetThemeVariant("ink", error),
-            "queue only the final theme variant for a large live preview");
-    const auto themeElapsed =
-        std::chrono::duration<double, std::milli>(Window::Clock::now() - themeStart).count();
-    Require(waitFor([&] {
-                host->Draw(*surface->getCanvas(), {720, 440, 1});
-                SkPixmap pixels;
-                if (!surface->peekPixels(&pixels)) {
-                    return false;
-                }
-                for (int y = 17; y < 130; ++y) {
-                    for (int x = 385; x < 700; ++x) {
-                        if (pixels.getColor(x, y) == 0xffe7e7e3) {
-                            return true;
-                        }
-                    }
-                }
-                return false;
-            }) && preview.GetSelection() == selection && editor.GetMarkdown() == draft &&
-                host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) && editor.GetMarkdown() == huge,
-            "publish theme ink on the same 500,000-character document and retain selection and undo");
-    std::cout << "Markdown theme selection on UI thread, 500000 characters (ms)  "
-              << themeElapsed << '\n';
+    Require(host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) && editor.GetMarkdown() == huge,
+            "retain source undo after a large asynchronous preview");
 
-    // Let each debounced job start before mutating its source or viewport.
-    const auto pumpSubmission = [&] {
+    // Let a one-shot UI timer mark the end of a bounded test interval.
+    const auto pumpFor = [&](std::chrono::milliseconds delay) {
         bool eligible = false;
-        const auto timer = app.StartTimer(79ms, false, [&] { eligible = true; });
+        const auto timer = app.StartTimer(delay, false, [&] { eligible = true; });
         const bool reached = timer != 0 && waitFor([&] { return eligible; });
         app.CancelTimer(timer);
-        Require(reached, "allow the preview worker to start");
+        Require(reached, "wait through a native preview interval");
     };
     const auto obsolete = huge + "\n\nObsolete background preview";
     Require(editor.SetMarkdown(obsolete), "queue a large draft that will be superseded");
-    pumpSubmission();
+    pumpFor(79ms);
     std::string current;
     current.reserve(500032);
     for (std::size_t line = 0; current.size() < 500000; ++line) {
@@ -8803,19 +9214,58 @@ void CheckNativeMarkdownPreview(Application& app) {
     current += "Latest after width change";
     const auto resizeStart = Window::Clock::now();
     Require(editor.SetMarkdown(current), "supersede the running preview");
-    pumpSubmission();
+    pumpFor(79ms);
     const auto splitWidth = preview.GetBounds().width();
-    workspace->SetMode(MarkdownWorkspace::Mode::READ_ONLY);
-    Require(waitFor([&] {
-                Require(preview.GetMarkdown() != obsolete, "never publish superseded worker output");
-                return preview.GetBounds().width() > splitWidth &&
-                       preview.GetMarkdown() == current;
-            }) && preview.GetText().ends_with(u"Latest after width change\n"),
+    editor.SetVisible(false);
+    Require(pane->SetAttribute("flex-basis", "auto") && pane->SetSize("720", "440"),
+            "expand the standalone preview viewport");
+    host->Draw(*surface->getCanvas(), {720, 440, 1});
+    const bool reflowed = waitFor([&] {
+        Require(preview.GetMarkdown() != obsolete, "never publish superseded worker output");
+        return preview.GetBounds().width() > splitWidth && preview.GetMarkdown() == current;
+    });
+    if (!reflowed) {
+        std::cerr << "Markdown reflow width " << splitWidth << " -> "
+                  << preview.GetBounds().width() << ", pane width " << pane->GetBounds().width()
+                  << ", current source " << (preview.GetMarkdown() == current) << '\n';
+    }
+    Require(reflowed && preview.GetText().ends_with(u"Latest after width change\n"),
             "publish the current document after reflowing a width change");
     std::cout << "Native live preview with distinct paragraphs and reflow (ms)  "
               << std::chrono::duration<double, std::milli>(Window::Clock::now() - resizeStart).count()
               << '\n';
+
+    const auto ui = app.GetTaskRunner();
+    const auto releaseAt = Common::Deadline::After(30s).GetTimePoint();
+    using Task = Common::SequencedTaskRunner::Task;
+    std::vector<Common::TaskTicket> pending;
+    while (pending.size() < 8192) {
+        auto ticket = ui.TryPostCancelableAt(Task([] {}), releaseAt);
+        if (!ticket) {
+            break;
+        }
+        pending.push_back(std::move(ticket));
+    }
+    constexpr std::string_view kRetried = "# Preview after reply capacity returns";
+    Require(!pending.empty() && pending.size() < 8192 && editor.SetMarkdown(kRetried),
+            "fill the reply queue before submitting a new preview");
+    pumpFor(125ms);
+    Require(preview.GetMarkdown() == current && pending.back().Cancel(),
+            "keep the previous preview while reserving the reply fails");
+    Require(waitFor([&] { return preview.GetMarkdown() == kRetried; }),
+            "publish the latest snapshot after one reply slot is freed");
+    for (auto& ticket : pending) {
+        ticket.Cancel();
+    }
+
+    Require(editor.SetMarkdown(current + "\n\nDiscard after window close"),
+            "submit another large document before closing the retained window");
+    pumpFor(79ms);
     window->Close();
+    pumpFor(175ms);
+    Require(preview.GetMarkdown() == kRetried,
+            "discard an outstanding reply after the retained UI window closes");
+    std::cout << "Markdown preview recovered from a full reply queue and discarded a closed-window reply\n";
 }
 
 /**
@@ -9177,15 +9627,38 @@ void CheckClosePolicy() {
  */
 void CheckNativeGpuTiles(Application& app) {
     using namespace std::chrono_literals;
+    /**
+     * @brief Inspect the window drawable directly for framebuffer and tile checks.
+     */
+    class WindowDrawableProbe final : public Element {
+    public:
+        /**
+         * @brief Test callback borrowing the native drawable.
+         */
+        std::function<void(SkCanvas&)> inspect_;
+
+    private:
+        /**
+         * @brief Provide the window canvas during its normal paint callback.
+         * @param canvas Native Skia destination.
+         * @param bounds Logical view bounds.
+         */
+        void OnDraw(SkCanvas& canvas, const SkRect& bounds) override {
+            static_cast<void>(bounds);
+            if (inspect_) {
+                inspect_(canvas);
+            }
+        }
+    };
     auto window = app.OpenWindow({.title_ = "NXR GPU tile check", .width_ = 360, .height_ = 160});
-    auto probe = std::make_shared<CanvasView>();
+    auto probe = std::make_shared<WindowDrawableProbe>();
     auto host = ElementHost::Attach(window, probe);
     Require(window && host, "create the default GPU window");
 
     Detail::TileCache cache;
     bool tilePixels = false;
     bool gpuFrame = false;
-    probe->SetDrawHandler([&](SkCanvas& canvas, const SkRect&) {
+    probe->inspect_ = [&](SkCanvas& canvas) {
         if (tilePixels || !canvas.recordingContext()) {
             return;
         }
@@ -9202,6 +9675,8 @@ void CheckNativeGpuTiles(Application& app) {
                 !RasterizeCursor({.image_ = cursorImage}, cursorPixels),
             "reject a GPU texture rather than downloading it for the native cursor");
         Require(CheckNativeSolidRects(canvas), "batch opaque GPU fills without changing pixels");
+        CheckCanvasLayer(canvas);
+        CheckCanvasBoard(canvas);
         const auto stacking = canvas.makeSurface(SkImageInfo::MakeN32Premul(1024, 1024));
         Require(static_cast<bool>(stacking), "allocate GPU surface for sibling stacking");
         CheckElementStacking(*stacking);
@@ -9229,7 +9704,7 @@ void CheckNativeGpuTiles(Application& app) {
                      cache.Draw(drawing, bounds, 1, paint) && recordings == 1 &&
                      cache.GetResidentTextureCount() == 2 &&
                      target->readPixels(pixel, 260, 8) && pixel.getColor(0, 0) == SK_ColorGREEN;
-    });
+    };
     window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
         gpuFrame = frame.render_mode_ == RenderMode::GPU &&
                    frame.gpu_readback_ == Window::Clock::duration::zero();
@@ -9238,7 +9713,7 @@ void CheckNativeGpuTiles(Application& app) {
     while (!(gpuFrame && tilePixels) && Window::Clock::now() < deadline && app.Pump(20ms)) {
     }
     window->SetFrameSubmissionCallback({});
-    probe->SetDrawHandler({});
+    probe->inspect_ = {};
     window->Close();
     Require(gpuFrame && tilePixels, "submit a GPU frame and draw cached GPU tile pixels");
 }
@@ -10117,20 +10592,26 @@ int main(int argc, char** argv) {
         auto kind = BackendKind::AUTOMATIC;
         auto mode = RenderMode::GPU;
         bool layered = false;
-        if (argc == 3 && std::string_view(argv[2]) == "x11") {
-            kind = BackendKind::X11;
-        } else if (argc == 3 && std::string_view(argv[2]) == "wayland") {
-            kind = BackendKind::WAYLAND;
-#if defined(_WIN32)
-        } else if (argc == 3 && std::string_view(argv[2]) == "layered") {
-            layered = true;
-            mode = RenderMode::CPU;
-        } else if (argc == 3 && std::string_view(argv[2]) == "layered-gpu") {
-            layered = true;
-#endif
-        } else if (argc != 2) {
-            std::cerr << "Usage: ui_tests --native-web-view [x11|wayland|layered|layered-gpu]\n";
+        const auto usage = [] {
+            std::cerr << "Usage: ui_tests --native-web-view "
+                         "[x11|wayland] [--cpu] or [layered|layered-gpu]\n";
             return 1;
+        };
+        for (int index = 2; index < argc; ++index) {
+            const std::string_view argument(argv[index]);
+            if (argument == "--cpu" && !layered && mode == RenderMode::GPU) {
+                mode = RenderMode::CPU;
+            } else if ((argument == "x11" || argument == "wayland") && !layered &&
+                       kind == BackendKind::AUTOMATIC) {
+                kind = argument == "x11" ? BackendKind::X11 : BackendKind::WAYLAND;
+#if defined(_WIN32)
+            } else if ((argument == "layered" || argument == "layered-gpu") && argc == 3) {
+                layered = true;
+                mode = argument == "layered" ? RenderMode::CPU : RenderMode::GPU;
+#endif
+            } else {
+                return usage();
+            }
         }
         Require(CheckNativeWebView(kind, layered, mode), "run installed native WebView alongside Skia");
         std::cout << "Native WebView release check passed\n";
@@ -10592,16 +11073,22 @@ int main(int argc, char** argv) {
                                    : XOS::UI::BackendKind::AUTOMATIC);
         return 0;
     }
-    if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--native-window-messages") {
+    if ((argc == 2 || argc == 3) && (std::string_view(argv[1]) == "--native-window-messages" ||
+                                     std::string_view(argv[1]) == "--native-task-loop")) {
         const std::string_view backend = argc == 3 ? argv[2] : "";
         XOS::UI::Require(
             backend.empty() || backend == "x11" || backend == "wayland",
             "select the default, X11 or Wayland backend");
-        XOS::UI::CheckNativeWindowMessages(
-            backend == "x11"       ? XOS::UI::BackendKind::X11
-            : backend == "wayland" ? XOS::UI::BackendKind::WAYLAND
-                                   : XOS::UI::BackendKind::AUTOMATIC);
-        std::cout << "Native window message checks passed\n";
+        const auto kind = backend == "x11"       ? XOS::UI::BackendKind::X11
+                          : backend == "wayland" ? XOS::UI::BackendKind::WAYLAND
+                                                 : XOS::UI::BackendKind::AUTOMATIC;
+        if (std::string_view(argv[1]) == "--native-task-loop") {
+            XOS::UI::CheckNativeTaskLoop(kind);
+            std::cout << "Native Common task loop checks passed\n";
+        } else {
+            XOS::UI::CheckNativeWindowMessages(kind);
+            std::cout << "Native window message checks passed\n";
+        }
         return 0;
     }
     XOS::UI::CheckWindowMessages();
@@ -10641,6 +11128,13 @@ int main(int argc, char** argv) {
     XOS::UI::CheckYogaStyleEdges();
     XOS::UI::CheckYogaPixelRounding();
     XOS::UI::CheckTileCache();
+    {
+        const auto canvas = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(64, 48));
+        XOS::UI::Require(static_cast<bool>(canvas), "create a raster CanvasView test target");
+        XOS::UI::CheckCanvasLayer(*canvas->getCanvas());
+        XOS::UI::CheckCanvasBoard(*canvas->getCanvas());
+    }
+    XOS::UI::CheckCanvasMetrics();
     XOS::UI::CheckButtonHoverFromBaseFill();
     XOS::UI::CheckTiledFocusAppearance();
     XOS::UI::CheckIndependentCorners();
@@ -10685,6 +11179,7 @@ int main(int argc, char** argv) {
     XOS::UI::CheckSublimeEditor();
     XOS::UI::CheckSublimeEditorScrollbar();
     XOS::UI::CheckSublimeEditorCpp();
+    XOS::UI::CheckSublimeEditorThemePackage();
     XOS::UI::CheckVisibleTextSelection();
     XOS::UI::CheckTextBlockPreedit();
     XOS::UI::CheckOversizedTextBlockPreedit();

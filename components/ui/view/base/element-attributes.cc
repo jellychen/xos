@@ -18,6 +18,51 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kNone[]       = "none";
+constexpr char kAuto[]       = "auto";
+constexpr char kClose[]      = "close";
+constexpr char kMinimize[]   = "minimize";
+constexpr char kMaximize[]   = "maximize";
+constexpr char kRestore[]    = "restore";
+constexpr char kBringToTop[] = "bring-to-top";
+constexpr char kRtl[]        = "rtl";
+constexpr char kLtr[]        = "ltr";
+constexpr char kInherit[]    = "inherit";
+constexpr char kHairline[]   = "hairline";
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kAcceptFileDropAttribute[]     = "accept-file-drop";
+constexpr char kEnabledAttribute[]            = "enabled";
+constexpr char kDisabledAttribute[]           = "disabled";
+constexpr char kFocusableAttribute[]          = "focusable";
+constexpr char kZIndexAttribute[]             = "z-index";
+constexpr char kAccessibilityLabelAttribute[] = "accessibility-label";
+constexpr char kWindowActionAttribute[]       = "window-action";
+constexpr char kOpacityAttribute[]            = "opacity";
+constexpr char kTransformAttribute[]          = "transform";
+constexpr char kTransformOriginAttribute[]    = "transform-origin";
+constexpr char kCursorAttribute[]             = "cursor";
+constexpr char kDirectionAttribute[]          = "direction";
+constexpr char kIdAttribute[]                 = "id";
+constexpr char kVisibleAttribute[]            = "visible";
+constexpr char kWindowDragAttribute[]         = "window-drag";
+constexpr char kTileCacheAttribute[]          = "tile-cache";
+constexpr char kBackgroundAttribute[]         = "background";
+constexpr char kBorderColorAttribute[]        = "border-color";
+constexpr char kBorderWidthAttribute[]        = "border-width";
+constexpr char kCornerRadiusAttribute[]       = "corner-radius";
+constexpr char kBackgroundGradientAttribute[] = "background-gradient";
+constexpr char kCornerRadiiAttribute[]        = "corner-radii";
+constexpr char kBackdropBlurAttribute[]       = "backdrop-blur";
+constexpr char kBoxShadowAttribute[]          = "box-shadow";
+constexpr char kShadowAttribute[]             = "shadow";
+constexpr char kClipToOutlineAttribute[]      = "clip-to-outline";
+
+/**
  * @brief Whitespace separating the angle and colors in a gradient declaration.
  */
 constexpr std::string_view kWhitespace = " \t\r\n";
@@ -51,7 +96,7 @@ std::optional<std::array<std::string_view, Size>> ReadTokens(std::string_view va
  * @return True when the value was applied.
  */
 bool SetGradient(Element& view, std::string_view value) {
-    if (value == "none") {
+    if (value == kNone) {
         view.ClearBackgroundGradient();
         return true;
     }
@@ -74,35 +119,35 @@ bool SetGradient(Element& view, std::string_view value) {
  * @return True if the corresponding property changed or was already valid.
  */
 bool Element::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "accept-file-drop") {
+    if (name == kAcceptFileDropAttribute) {
         if (const auto accepts = Detail::ParseBoolean(value)) {
             SetAcceptsFileDrop(*accepts);
             return true;
         }
         return false;
     }
-    if (name == "enabled" || name == "disabled" || name == "focusable") {
+    if (name == kEnabledAttribute || name == kDisabledAttribute || name == kFocusableAttribute) {
         const auto flag = Detail::ParseBoolean(value);
         if (!flag) {
             return false;
         }
-        if (name == "focusable") {
+        if (name == kFocusableAttribute) {
             SetFocusable(*flag);
         } else {
-            SetEnabled(name == "enabled" ? *flag : !*flag);
+            SetEnabled(name == kEnabledAttribute ? *flag : !*flag);
         }
         return true;
     }
     if (const auto applied = SetStateAttribute(name, value)) {
         return *applied;
     }
-    if (name == "z-index") {
+    if (name == kZIndexAttribute) {
         const auto first = value.find_first_not_of(kWhitespace);
         if (first == std::string_view::npos) {
             return false;
         }
         value = value.substr(first, value.find_last_not_of(kWhitespace) - first + 1);
-        if (value == "auto") {
+        if (value == kAuto) {
             SetZIndex(0);
             return true;
         }
@@ -121,7 +166,7 @@ bool Element::SetAttribute(std::string_view name, std::string_view value) {
         SetZIndex(index);
         return true;
     }
-    if (name == "accessibility-label") {
+    if (name == kAccessibilityLabelAttribute) {
         const auto current = accessibility_label_ ? std::string_view(*accessibility_label_)
                                                   : std::string_view{};
         if (current != value) {
@@ -130,73 +175,73 @@ bool Element::SetAttribute(std::string_view name, std::string_view value) {
         }
         return true;
     }
-    if (name == "window-action") {
-        if (value == "close") {
+    if (name == kWindowActionAttribute) {
+        if (value == kClose) {
             frame_action_ = WindowFrameAction::CLOSE;
-        } else if (value == "minimize") {
+        } else if (value == kMinimize) {
             frame_action_ = WindowFrameAction::MINIMIZE;
-        } else if (value == "maximize") {
+        } else if (value == kMaximize) {
             frame_action_ = WindowFrameAction::MAXIMIZE;
-        } else if (value == "restore") {
+        } else if (value == kRestore) {
             frame_action_ = WindowFrameAction::RESTORE;
-        } else if (value == "bring-to-top") {
+        } else if (value == kBringToTop) {
             frame_action_ = WindowFrameAction::BRING_TO_TOP;
-        } else if (value == "none") {
+        } else if (value == kNone) {
             frame_action_.reset();
         } else {
             return false;
         }
         return true;
     }
-    if (name == "opacity") {
+    if (name == kOpacityAttribute) {
         const auto opacity = Detail::ParseNumber(value);
         return opacity && SetOpacity(*opacity);
     }
-    if (name == "transform") {
+    if (name == kTransformAttribute) {
         const auto matrix = Detail::ParseTransform(value);
         return matrix && SetTransform(*matrix);
     }
-    if (name == "transform-origin") {
+    if (name == kTransformOriginAttribute) {
         const auto origin = Detail::ParseTransformOrigin(value);
         return origin && SetTransformOrigin(origin->first, origin->second);
     }
-    if (name == "cursor") {
+    if (name == kCursorAttribute) {
         return SetCursorStyle(value);
     }
-    if (name == "direction") {
+    if (name == kDirectionAttribute) {
         auto direction = YGDirectionInherit;
-        if (value == "rtl") {
+        if (value == kRtl) {
             direction = YGDirectionRTL;
-        } else if (value == "ltr") {
+        } else if (value == kLtr) {
             direction = YGDirectionLTR;
-        } else if (value != "inherit") {
+        } else if (value != kInherit) {
             return false;
         }
         EditLayout([direction](YGNodeRef node) { YGNodeStyleSetDirection(node, direction); });
         return true;
     }
-    if (name == "id") {
+    if (name == kIdAttribute) {
         id_ = value;
         return true;
     }
     if (const auto applied = SetDecorationAttribute(name, value)) {
         return *applied;
     }
-    if (name == "visible") {
+    if (name == kVisibleAttribute) {
         if (auto visible = Detail::ParseBoolean(value)) {
             SetVisible(*visible);
             return true;
         }
         return false;
     }
-    if (name == "window-drag") {
+    if (name == kWindowDragAttribute) {
         if (const auto valueAsBool = Detail::ParseBoolean(value)) {
             SetWindowDrag(*valueAsBool);
             return true;
         }
         return false;
     }
-    if (name == "tile-cache") {
+    if (name == kTileCacheAttribute) {
         if (const auto enabled = Detail::ParseBoolean(value)) {
             SetTileCaching(*enabled);
             return true;
@@ -250,9 +295,9 @@ bool Element::SetLocalizedAttribute(
  * @return True or false for a recognized attribute, or no value when unknown.
  */
 std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::string_view value) {
-    if (name == "background" || name == "border-color") {
+    if (name == kBackgroundAttribute || name == kBorderColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
-            if (name == "border-color") {
+            if (name == kBorderColorAttribute) {
                 return SetBorderWidth(decoration_ ? decoration_->border_width_ : 0, *color,
                                       decoration_ && decoration_->border_physical_);
             }
@@ -261,21 +306,21 @@ std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::
         }
         return false;
     }
-    if (name == "border-width" && value == "hairline") {
+    if (name == kBorderWidthAttribute && value == kHairline) {
         return SetPhysicalBorder(1, decoration_ ? decoration_->border_color_ : SK_ColorTRANSPARENT);
     }
-    if (name == "corner-radius" || name == "border-width") {
+    if (name == kCornerRadiusAttribute || name == kBorderWidthAttribute) {
         const auto size = Detail::ParseNumber(value);
         return size &&
-               (name == "corner-radius"
+               (name == kCornerRadiusAttribute
                     ? SetCornerRadius(*size)
                     : SetBorder(
                           *size, decoration_ ? decoration_->border_color_ : SK_ColorTRANSPARENT));
     }
-    if (name == "background-gradient") {
+    if (name == kBackgroundGradientAttribute) {
         return SetGradient(*this, value);
     }
-    if (name == "corner-radii") {
+    if (name == kCornerRadiiAttribute) {
         const auto tokens = ReadTokens<4>(value);
         if (!tokens) {
             return false;
@@ -290,19 +335,19 @@ std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::
         }
         return SetCornerRadii(radii);
     }
-    if (name == "backdrop-blur") {
-        if (value == "none") {
+    if (name == kBackdropBlurAttribute) {
+        if (value == kNone) {
             return SetBackdropBlur(0);
         }
         const auto sigma = Detail::ParseNumber(value);
         return sigma && SetBackdropBlur(*sigma);
     }
-    if (name == "box-shadow") {
+    if (name == kBoxShadowAttribute) {
         const auto shadows = Detail::ParseBoxShadows(value);
         return shadows && SetBoxShadows(*shadows);
     }
-    if (name == "shadow") {
-        if (value == "none") {
+    if (name == kShadowAttribute) {
+        if (value == kNone) {
             return SetShadow(SkPoint::Make(0, 0), 0, SK_ColorTRANSPARENT);
         }
         const auto tokens = ReadTokens<4>(value);
@@ -315,7 +360,7 @@ std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::
         const auto color = Detail::ParseColor((*tokens)[3]);
         return x && y && sigma && color && SetShadow(SkPoint::Make(*x, *y), *sigma, *color);
     }
-    if (name == "clip-to-outline") {
+    if (name == kClipToOutlineAttribute) {
         if (const auto clip = Detail::ParseBoolean(value)) {
             SetClipToOutline(*clip);
             return true;

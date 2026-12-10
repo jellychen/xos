@@ -119,13 +119,13 @@ vertex Varying DeformedMeshVertex(uint index [[vertex_id]], device const Vertex*
             color, float3(v.position)};
 }
 
-float4 NxrUnlitColor(float4 texel, float4 tint, float alphaThreshold) {
+float4 NxrUnlitSample(float4 texel, float4 tint, float alphaThreshold) {
     // Apply the coverage rule before fading so all forward outputs agree on the depth mask.
     if (texel.a < alphaThreshold) {
         discard_fragment();
     }
     float alpha = tint.a * (alphaThreshold < -1.0 ? texel.a : 1.0);
-    return float4(texel.rgb * tint.rgb * alpha, alpha);
+    return float4(texel.rgb * tint.rgb, alpha);
 }
 
 float4 NxrMeshColor(Varying in, constant float4* material, constant NxrSceneRaster& sceneRaster,
@@ -174,7 +174,7 @@ float4 NxrMeshColor(Varying in, constant float4* material, constant NxrSceneRast
         return NxrCoverageColor(float4(texel.rgb * material[0].rgb, alpha), sceneRaster.fog,
                                 visibility, rasterMaterial.coverage.y > 0.0);
     }
-    return NxrFogged(NxrUnlitColor(texel, material[0], material[1].x), sceneRaster.fog, visibility);
+    return NxrUnlitFogged(NxrUnlitSample(texel, material[0], material[1].x), sceneRaster.fog, visibility);
 }
 
 fragment float4 MeshFragment(Varying in [[stage_in]], constant float4* material [[buffer(0)]],
@@ -321,6 +321,7 @@ inline std::string MetalShaderSource() {
         .append(metalIndirectHistoryMain)
         .append(metalHorizonOcclusionInputs)
         .append(horizonOcclusionShading)
+        .append(horizonOcclusionFilter)
         .append(metalScreenSpaceAmbientOcclusion);
     return source;
 }

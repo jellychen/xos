@@ -56,12 +56,60 @@ void InstanceBoundsIndex::Invalidate(std::size_t first, std::size_t count) noexc
 }
 
 /**
- * @brief Mark a translation edit without discarding valid affine basis extrema.
- * @param first First changed slot in the fixed array.
- * @param count Number of consecutive changed slots.
+ * @brief Update origins and bound indexed leaves while the compact source stream is hot.
+ * @param instances Detached, fixed-capacity placement storage.
+ * @param first First edited slot, with the entire validated range inside the array.
+ * @param translations New local origins in slot order.
+ * @param index Retained bounds when available. Small arrays need only the scatter writes.
  */
-void InstanceBoundsIndex::InvalidateTranslations(std::size_t first, std::size_t count) noexcept {
-    InvalidateRange(first, count, InstanceTransformBounds::Dirty::TRANSLATION);
+void InstanceBoundsIndex::WriteTranslations(
+    std::span<MeshInstance> instances,
+    std::size_t             first,
+    std::span<const Vec3>   translations,
+    InstanceBoundsIndex*    index) noexcept {
+    using Dirty = InstanceTransformBounds::Dirty;
+    while (!translations.empty()) {
+        const auto leaf      = first / leaf_capacity_;
+        const auto leafStart = leaf * leaf_capacity_;
+        const auto leafSize  = std::min(leaf_capacity_, instances.size() - leafStart);
+        const auto count     = index ? std::min(leafSize - (first - leafStart), translations.size())
+                                      : translations.size();
+        const auto positions = translations.first(count);
+        const auto slots     = instances.subspan(first, count);
+        const auto write     = [&](std::size_t i) {
+            const auto& origin = positions[i];
+            auto&       matrix = slots[i].matrix_;
+            matrix[12]       = origin.x_;
+            matrix[13]       = origin.y_;
+            matrix[14]       = origin.z_;
+            return glm::vec3{origin.x_, origin.y_, origin.z_};
+        };
+        if (index) {
+            index->InvalidateLeaf(leaf, Dirty::TRANSLATION);
+        }
+        // A complete overwrite defines exact new extrema, including a short final leaf.
+        // Partial leaves and leaves with pending basis edits still require their original data.
+        auto* bound = index ? &index->tree_[index->leaves_ + leaf] : nullptr;
+        if (bound && count == leafSize && bound->dirty_ == Dirty::TRANSLATION) {
+            auto minimum = write(0);
+            auto maximum = minimum;
+            for (std::size_t i = 1; i < count; ++i) {
+                const auto value = write(i);
+                minimum = glm::min(minimum, value);
+                maximum = glm::max(maximum, value);
+            }
+            // InstanceData validates the affine homogeneous row before publishing a matrix.
+            bound->minimum_[3] = glm::vec4(minimum, 1);
+            bound->maximum_[3] = glm::vec4(maximum, 1);
+            bound->dirty_      = Dirty::CLEAN;
+        } else {
+            for (std::size_t i = 0; i < count; ++i) {
+                write(i);
+            }
+        }
+        first += count;
+        translations = translations.subspan(count);
+    }
 }
 
 /**
@@ -180,11 +228,22 @@ void InstanceBoundsIndex::Refresh(std::size_t index, std::size_t first, std::siz
         const auto half = width / 2;
         const auto left = 2 * index;
         Refresh(left, first, half, instances);
-        result = tree_[left];
-        // A tree with power-of-two capacity has no source matrices in the padded subtrees.
-        if (first + half < instances.size()) {
+        const bool hasRight = first + half < instances.size();
+        if (hasRight) {
             Refresh(left + 1, first + half, half, instances);
-            Extend(result, tree_[left + 1].minimum_, tree_[left + 1].maximum_);
+        }
+        const auto& a = tree_[left];
+        if (result.dirty_ == Dirty::TRANSLATION) {
+            // A translation-only subtree already has exact basis extrema at every level.
+            result.minimum_[3] = hasRight ? glm::min(a.minimum_[3], tree_[left + 1].minimum_[3])
+                                          : a.minimum_[3];
+            result.maximum_[3] = hasRight ? glm::max(a.maximum_[3], tree_[left + 1].maximum_[3])
+                                          : a.maximum_[3];
+        } else {
+            result = a;
+            if (hasRight) {
+                Extend(result, tree_[left + 1].minimum_, tree_[left + 1].maximum_);
+            }
         }
     }
     result.dirty_ = Dirty::CLEAN;

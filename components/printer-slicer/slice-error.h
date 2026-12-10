@@ -72,6 +72,10 @@ enum class ErrorCode {
      * @brief No admissible support satisfies the requested contact, geometry, or load constraints.
      */
     SUPPORT_STABILITY_FAILED,
+    /**
+     * @brief Breakaway support lies inside a sealed void with no exterior removal path.
+     */
+    ENCLOSED_SUPPORT,
 };
 
 /**

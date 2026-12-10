@@ -206,6 +206,14 @@ EventLooper::~EventLooper() {
 }
 
 /**
+ * @brief Identify a looper that relies on an external native pump.
+ * @return True for host integration mode.
+ */
+bool EventLooper::IsHost() const noexcept {
+    return impl_->mode_ == Mode::HOST;
+}
+
+/**
  * @brief Return the calling thread's registered native dispatcher.
  * @return Borrowed looper or null when the thread has no registration.
  */

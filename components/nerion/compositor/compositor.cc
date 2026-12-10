@@ -793,8 +793,8 @@ void Compositor::EncodeSceneSamples(
         }
     }
 
-    // The supported forward shaders write either an opaque sample or no sample at all.
-    // Coverage blending and specialized primitives continue to use the linear path.
+    // The opaque clear keeps destination alpha at one throughout ordinary source-over.
+    // A private WebGL canvas can therefore blend encoded unlit colors directly.
     const auto entries   = std::span{frame_.draws_}.subspan(draw->first_, draw->count_);
     const bool supported = std::ranges::all_of(entries, [&](const Draw& item) {
         const auto& material = item.Material();
@@ -809,9 +809,13 @@ void Compositor::EncodeSceneSamples(
         // The tone-mapped private output currently uses only triangle shaders.
         const bool canvasTopology = topology == PrimitiveTopology::TRIANGLES ||
                                     (!toneMapped && (item.geometry_->IsLine() || item.Wireframe()));
-        return canvasTopology && !item.reflector_ && !material.Transparent() &&
+        const bool canvasBlend = standalone && !toneMapped &&
+                                 topology == PrimitiveTopology::TRIANGLES &&
+                                 !material.UsesSurfaceShader() &&
+                                 material.RasterBlendMode() == MaterialBlendMode::NORMAL;
+        return canvasTopology && !item.reflector_ && (!material.Transparent() || canvasBlend) &&
                !item.AlphaToCoverage() && !material.alpha_hash_ &&
-               (material.Lit() || opaqueBasic || (toneMapped && item.environment_background_));
+               (material.Lit() || opaqueBasic || canvasBlend || (toneMapped && item.environment_background_));
     });
     if (!supported) {
         return;

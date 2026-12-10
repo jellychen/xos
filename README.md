@@ -54,7 +54,7 @@ UI 随仓库提供 Yoga 3.2.1 的 C++ 源码、MIT 许可证和项目的布局�
 - `XOS::SystemSupport::PARTIALLY_SUPPORTED` 表示组件可用，但有功能依赖未提供的系统或构建能力。
 - `XOS::SystemSupport::UNSUPPORTED` 表示组件的主要操作没有可用实现。
 
-查询使用当前构建的后端和相关系统限制，无需打开设备或请求授权。设备、权限、会话以及单项操作的状态以各 API 的结果为准。尚未接入视频后端的 `video_support` 目标返回 `UNSUPPORTED`。
+查询使用当前构建的后端和相关系统限制，无需打开设备或请求授权。设备、权限、会话以及单项操作的状态以各 API 的结果为准。视频的实际硬件编解码能力可通过 `VideoReader::ProbeHardware()` 和 `Composition::ProbeHardware()` 查询。
 
 ## Clipboard 剪贴板与拖放
 
@@ -396,9 +396,9 @@ python3 benchmark/run-clean.py -p applexros -a arm64 --appledev=simulator \
 
 运行 iOS 或 tvOS 模拟器时，分别改用 `-p iphoneos --target_minver=15.0` 或 `-p appletvos --target_minver=16.0`，并将安装命令的 `.app` 路径替换为当前构建的产物路径。Wear OS ARM64 回归使用 Android 目标 `-p android -a arm64-v8a`，在 Wear OS 模拟器或设备中执行。
 
-## Audio 音频组件
+## AV 音视频组件
 
-`audio` 提供本地和 HTTP(S) 异步播放、多声轨混音、音频信息读取及转码。使用 `--audio=y` 启用，宿主链接 `add_deps("audio")`。接口及平台配置见 [Audio 使用说明](components/audio/README.md)。
+`av` 提供本地视频播放、多层时间轴预览、无损合轨和剪辑混音导出。宿主链接 `add_deps("av")` 并包含 `<components/av/av.h>`。`audio` 现位于 `components/av/audio`，可独立链接，提供本地和 HTTP(S) 音频播放、多声轨混音及音频转码。 [AV 使用说明](components/av/README.md) · [Audio 使用说明](components/av/audio/README.md)
 
 ## Capture 采集组件
 
@@ -1264,7 +1264,7 @@ scene.SetRenderQuality(XOS::Nerion::RenderQuality::NORMAL);
 scene.SetRenderQuality(XOS::Nerion::RenderQuality::HIGH);
 ```
 
-默认 `NORMAL`。普通档的验收目标是同场景画面达到 Three.js r187 WebGL 水平，在相同设备和画质下 p50、p95 帧耗时均至多为其一半。`HIGH` 以 Eevee 为画质基准，启用带历史过滤的 GI 和 SSR，以及半分辨率角度遮挡。`scene.GetRenderQuality()` 读取当前档位。
+默认 `NORMAL`。普通档的验收目标是同场景画面达到 Three.js r187 WebGL 水平，在相同设备和画质下 p50、p95 帧耗时均至多为其三分之一。`HIGH` 以 Cycles 为物理画质参考，启用带历史过滤的 GI 和 SSR，以及半分辨率角度遮挡。`scene.GetRenderQuality()` 读取当前档位。
 
 高质量档对设置了角半径的方向光使用稳定的圆盘采样。物体接地时保留窄阴影，遮挡物离开接收面时半影随距离变宽。用 `sceneView.SetHighQualityShadows(false)` 可单独恢复普通阴影过滤，传 `std::nullopt` 恢复跟随 Scene。灯光的 `shadow_source_angle_` 以弧度指定角半径，对应 Blender 太阳角直径的一半。
 
@@ -1280,6 +1280,8 @@ scene.SetRenderQuality(XOS::Nerion::RenderQuality::HIGH);
 blender -b --factory-startup --python-exit-code 1 -P benchmark/samples/desktop/material-light-reference.py -- build/material-light
 xmake run render_tests --backend=metal --material-light-room=build/material-light/glass.glb --output=build/material-light/glass-metal.ppm
 ```
+
+比较哪组设置更接近 Cycles 时，使用相同 GLB、导出的相机、640×400 和 ACES 曝光 1。原生采集默认使用高质量模式，加 `--material-light-normal` 可采集普通模式。Three.js 使用 `three-reference.mjs --material-light-room` 加同一个 GLB 路径，通过 `NXR_REFERENCE_PPM` 导出并将输出重命名为 `场景-three.ppm`。将该图与三个原生后端的 `场景-模式-后端.ppm` 放入同一目录，再用 `compare-material-light.py 参考目录 --rank-cycles 采集目录 输出目录` 生成排序和对照图。评分使用对 Cycles 的平均 RGB 通道绝对误差，三个后端和三个场景分别等权。
 
 用以下命令生成 Eevee 对照，默认省略 `--eevee` 时生成 Cycles 路径追踪参考。两种参考共用几何、镜头、材质和 ACES 输出，用均匀环境近似 Nerion 的补光。Eevee 启用屏幕空间光线追踪、降噪和 Fast GI。Nerion 的 `render_tests --screen-lighting=quality-bench` 测量移动镜头从更新到 GPU 完成的帧耗时，`--screen-lighting=quality-bench-still` 测量固定镜头。导出时可用 `--screen-lighting-history-frames=N` 复测不同的历史长度，默认预热 12 帧。
 
@@ -1741,6 +1743,21 @@ node benchmark/tests/three-reference.mjs /path/to/three-r187 --gltf-point-morph 
     benchmark/tests/assets/gltf-point-morph.gltf /tmp/nxr-point-rest.ppm /tmp/nxr-point-unit.ppm /tmp/nxr-point-sprites.ppm
 ```
 
+## 给元素附加应用数据
+
+Scene、Mesh、Group、灯光、相机和各种 View 都可以直接写 `user_data_`。材质、几何、纹理、环境贴图和立方体渲染目标也提供同一个字段。它是默认空的 `std::any`，可保存可复制的类型。下例把业务 ID 附在网格上，使用指针形式的 `std::any_cast` 时，类型不匹配会得到空指针。
+
+```cpp
+auto mesh = scene.CreateChild<XOS::Nerion::Mesh>(XOS::Nerion::Geometry::Box());
+mesh->user_data_ = std::string{"product-42"};
+if (const auto* id = std::any_cast<std::string>(&mesh->user_data_)) {
+    // Use *id to look up the selected product.
+}
+mesh->user_data_.reset();
+```
+
+数据随对象生命周期保留，重新挂载节点也会保留。多个 Mesh 共享同一份几何或纹理时，也共享该资源上的数据。按值复制材质会复制其中的数据，移动 View 会转移数据。应用侧可直接修改这些字段，渲染和材质发布忽略它们，无需调用 `MarkNeedsUpdate()`。使用和场景编辑相同的线程访问，保存指向父节点的引用时用 `std::weak_ptr` 表达非拥有关系。
+
 ## 材质和灯光
 
 材质、灯光与相机分别位于 `components/nerion/scene/material/`、`components/nerion/scene/light/` 和 `components/nerion/scene/camera/`。环境贴图、IBL 预过滤和 BRDF 积分集中在 `components/nerion/scene/ibl/`。
@@ -2191,6 +2208,8 @@ Apple M4 上，四种材质样片在三个原生后端的 RGB 输出逐字节相
 
 ### 官网示例巡检
 
+验收目标覆盖范围内全部 588 个 Three.js r187 官方用例。每个用例需要 Three.js、Metal、GLES/ANGLE、Vulkan 在一致的输入下完成像素对照，并在同一设备测量场景更新到 GPU 完成的 p50、p95。每个后端的两项完整帧耗时均须达到 Three.js 对应耗时的三分之一以内。缺少场景、差异图或同画质计时的用例列为待完成。
+
 `benchmark/tests/three-examples-audit.mjs` 按官网清单启动 Chromium，用实际绘制、DOM 渲染与视口截图记录每个示例。可用 `--site` 指向固定版本的本地 Three.js 仓库，或用 `--manifest` 和 `--example-base` 指向官网。浏览器会使用合成摄像头和麦克风输入。示例记录包括加载、绘制和资源异常，Nerion 的图像偏差由各同场景夹具验证。 [Three.js r187 官方清单](https://github.com/mrdoob/three.js/blob/r187/examples/files.json)
 
 ```sh
@@ -2207,10 +2226,23 @@ r187 官方清单共 621 项。本次排除 31 项 XR、1 项纯视频和 1 项�
 ```sh
 node benchmark/tests/three-official-acceptance.mjs --site "$THREE_R187" \
     --render-tests "$RENDER_TESTS" --angle-dir "$ANGLE_DIR" \
-    --browser-report "$reference_dir/examples.json" --output "$reference_dir/acceptance.json"
+    --browser-report "$reference_dir/examples.json" --output "$reference_dir/acceptance.json" \
+    --images "$reference_dir/images"
 ```
 
-普通档逐项检查 Metal、GLES 和 Vulkan 的画面，以及场景更新到 GPU 完成的 p50 和 p95。默认每个指标耗时最多为同机 Chrome 中 Three.js r187 WebGL 的一半。可用 `--minimum-speedup 3` 执行更严格的三倍验收。测试会检查软件驱动回退，缺少原生用例、画面对照或性能证据会让验收失败。
+普通档逐项检查 Metal、GLES 和 Vulkan 的画面，以及场景更新到 GPU 完成的 p50 和 p95。两个指标的耗时都要在同机 Chrome 运行 Three.js r187 WebGL 的三分之一以内。每个示例、每个后端单独达标。可用 `--minimum-speedup` 指定更高的门槛。像素对照验证场景和输出是否与原例一致。要证明画质提升，还需在同一相机、材质与曝光下与更高质量的参考图比较。测试会检查软件驱动回退，缺少原生用例、画面对照或性能证据会让验收失败。
+
+使用 `--images` 会保存每个姿态的四张原图、三张放大 8 倍的绝对 RGB 差异图，以及一张标明后端和误差的并排预览。打开输出目录的 `index.md` 可逐项查看，未接入的场景也列在索引中。PNG 导出使用 Pillow，`NXR_TEST_PYTHON` 可指定已安装 Pillow 的解释器。JSON 中的 `pixelsByBackend` 保存各后端逐帧误差，单个像素以三个通道中最大的绝对差计算是否超过 8/255。
+
+空间采样质量另行对照。原页在 1280×864、4× MSAA 下重放同一组相机与动画，在显示线性 RGB 中按 2×2 像素求平均，得到 640×432 参考。报告保存原页和每个后端在每个姿态的 RMS 误差。每一帧相对原页的误差降低超过 1%，且绝对差超过 `1e-6`，才计入空间质量提升。高分辨率采集独立于计时。该指标衡量空间采样，材质物理准确性与运动时的闪烁还需要各自的参考。
+
+指定 `--pixels-only` 可专门复测官方画面。完整运行按 588 个范围内条目生成结果，缺少原生场景或任何后端像素超差都会使验收失败。`webgl_morphtargets_horse` 使用官网无 MSAA 的缓冲区和一秒 Morph 循环。`webgl_postprocessing_afterimage` 回放完整的历史帧序列。`webgl_loader_gltf_instancing` 用原始 Damaged Helmet 的外部纹理、摆放数据和 HDR 环境比较高光。
+
+`webgl_animation_multiple` 对照官网默认的独立骨骼模式。三个 Soldier 实例共享网格数据，保持各自的姿态和默认的待机、奔跑、行走动画。逐帧比较角色、地面阴影和雾，单项测试可用 `--example webgl_animation_multiple`。
+
+`webgl_loader_obj` 加载官网原始的 male02 OBJ、MTL 和 JPEG，保留镜头跟随的点光、环境光、4× MSAA 和 Phong 材质。用 `--example webgl_loader_obj` 可独立执行同画面的三个原生后端对照和性能测量。
+
+`webgl_loader_gltf_avif` 直接加载官方 Forest House 的 Draco 几何与 AVIF 纹理。原生和浏览器使用原页的 sRGB 背景、4× MSAA 与相同的环绕输入，比较树叶透明覆盖和建筑纹理。普通模式对不透明背景上的独立场景使用 `OutputTransform::WebGl()` 时，无色调映射的基础透明三角形先编码直通 RGB，再按片元 Alpha 混合，匹配 WebGL 画布。可用 `--example webgl_loader_gltf_avif` 单独运行。
 
 可附加 `--example webgl_instancing_performance` 单独复测这一项。选定用例仍执行三个后端的像素对照与三轮交错计时，报告会标明单项范围。全量验收使用相同命令并省略 `--example`。
 

@@ -9,6 +9,8 @@
 #include "cpp-syntax.h"
 #include "view/controller/basic/text-field.h"
 
+#include <map>
+
 namespace XOS::UI {
 
 /**
@@ -127,6 +129,15 @@ protected:
 
 private:
 
+    friend class SublimeEditorTheme;
+
+    /**
+     * @brief Validate a single source identifier used in keyword color rules.
+     * @param word Borrowed UTF-16 identifier.
+     * @return True if it can match a complete keyword.
+     */
+    [[nodiscard]] static bool IsSyntaxKeyword(std::u16string_view word) noexcept;
+
     /**
      * @brief Active syntax highlighting mode.
      */
@@ -143,7 +154,19 @@ private:
          * @brief Color C++ source using the configurable Monokai roles.
          */
         CPP,
+        /**
+         * @brief Color source using externally supplied lexical rules.
+         */
+        CUSTOM,
     };
+
+    /**
+     * @brief Apply a declarative custom lexer rule or keyword color override.
+     * @param name Attribute beginning with syntax-, or keyword-colors.
+     * @param value UTF-8 configuration.
+     * @return True when the attribute is valid and applied.
+     */
+    bool SetSyntaxAttribute(std::string_view name, std::string_view value);
 
     /**
      * @brief Refresh the hard-line index only when the committed document changes.
@@ -196,6 +219,41 @@ private:
     Language language_ = Language::PLAIN;
 
     /**
+     * @brief Sorted, case-sensitive keyword list for custom source.
+     */
+    std::vector<std::u16string> syntax_keywords_;
+
+    /**
+     * @brief Sorted names highlighted as types in custom source.
+     */
+    std::vector<std::u16string> syntax_types_;
+
+    /**
+     * @brief Sorted names highlighted as literal values in custom source.
+     */
+    std::vector<std::u16string> syntax_literals_;
+
+    /**
+     * @brief Prefixes that start trailing comments in custom source.
+     */
+    std::vector<std::u16string> syntax_line_comments_;
+
+    /**
+     * @brief Quote characters that delimit single-line strings in custom source.
+     */
+    std::u16string syntax_quotes_ = u"\"'";
+
+    /**
+     * @brief Whether to highlight ordinary identifiers followed by a parenthesis.
+     */
+    bool syntax_functions_ = false;
+
+    /**
+     * @brief Exact keyword colors that override the shared keyword foreground.
+     */
+    std::map<std::u16string, SkColor, std::less<>> keyword_colors_;
+
+    /**
      * @brief Committed revision represented by the C++ continuation index, if built.
      */
     mutable std::optional<std::uint64_t> syntax_revision_;
@@ -213,47 +271,47 @@ private:
     /**
      * @brief Foreground for ordinary line numbers.
      */
-    SkColor gutter_color_ = 0xff90908a;
+    SkColor gutter_color_{};
 
     /**
      * @brief Surface behind the line numbers.
      */
-    SkColor gutter_background_ = 0xff272822;
+    SkColor gutter_background_{};
 
     /**
-     * @brief Foreground of C++ keywords and preprocessing directives.
+     * @brief Foreground of keywords and C++ preprocessing directives.
      */
-    SkColor keyword_color_ = 0xfff92672;
+    SkColor keyword_color_{};
 
     /**
-     * @brief Foreground of C++ built-in types.
+     * @brief Foreground of type names.
      */
-    SkColor type_color_ = 0xff66d9ef;
+    SkColor type_color_{};
 
     /**
-     * @brief Foreground of C++ function names.
+     * @brief Foreground of function names.
      */
-    SkColor function_color_ = 0xffa6e22e;
+    SkColor function_color_{};
 
     /**
-     * @brief Foreground of C++ comments.
+     * @brief Foreground of comments.
      */
-    SkColor comment_color_ = 0xff88846f;
+    SkColor comment_color_{};
 
     /**
      * @brief Foreground of string and C++ character literals.
      */
-    SkColor string_color_ = 0xffe6db74;
+    SkColor string_color_{};
 
     /**
      * @brief Foreground of numeric literals.
      */
-    SkColor number_color_ = 0xffae81ff;
+    SkColor number_color_{};
 
     /**
-     * @brief Foreground of the JSON literals true, false and null.
+     * @brief Foreground of named literals in JSON and custom source.
      */
-    SkColor literal_color_ = 0xffa6e22e;
+    SkColor literal_color_{};
 };
 
 }

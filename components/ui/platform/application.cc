@@ -9,6 +9,7 @@
 #include "window-options.h"
 
 #include "common/functional/scope-exit.h"
+#include "common/thread/event-looper.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +17,14 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief The desktop application using this thread's native display pump.
+ */
+thread_local Application* currentApplication = nullptr;
+
+}
 
 /**
  * @brief Open the selected native desktop session.
@@ -23,17 +32,40 @@ namespace XOS::UI {
  * @return Owned application or null when native initialization fails.
  */
 std::unique_ptr<Application> Application::Create(BackendKind kind) {
+    const auto* current = Common::EventLooper::Current();
+    if (currentApplication || (current && !current->IsHost())) {
+        return {};
+    }
     auto backend = Detail::CreateDesktopBackend(kind);
-    return backend ? std::unique_ptr<Application>(new Application(std::move(backend))) : nullptr;
+    if (!backend) {
+        return {};
+    }
+
+    std::unique_ptr<Common::EventLooper> looper;
+    if (!current) {
+        constexpr std::size_t kTaskCapacity = 1024;
+        auto result = Common::EventLooper::Create(Common::EventLooper::Mode::HOST, kTaskCapacity);
+        if (!result) {
+            return {};
+        }
+        looper = std::move(result.GetValue());
+    }
+    return std::unique_ptr<Application>(new Application(std::move(backend), std::move(looper)));
 }
 
 /**
  * @brief Store the native event source.
  * @param backend Owned desktop connection.
+ * @param looper Owned Common task adapter, or null when the current host is borrowed.
  */
-Application::Application(std::unique_ptr<Detail::DesktopBackend> backend)
-    : backend_(std::move(backend)) {
+Application::Application(
+    std::unique_ptr<Detail::DesktopBackend> backend,
+    std::unique_ptr<Common::EventLooper>    looper)
+    : owned_looper_(std::move(looper)),
+      task_runner_(Common::EventLooper::CurrentTaskRunner()),
+      backend_(std::move(backend)) {
     backend_->SetWorkHandler([this] { DispatchHostWork(); });
+    currentApplication = this;
 }
 
 /**
@@ -41,9 +73,13 @@ Application::Application(std::unique_ptr<Detail::DesktopBackend> backend)
  */
 Application::~Application() {
     backend_->SetWorkHandler({});
+    if (owned_looper_) {
+        owned_looper_->Quit();
+    }
     for (auto it = windows_.rbegin(); it != windows_.rend(); ++it) {
         (*it)->Release();
     }
+    currentApplication = nullptr;
 }
 
 /**
@@ -52,6 +88,14 @@ Application::~Application() {
  */
 BackendKind Application::GetBackend() const noexcept {
     return backend_->GetKind();
+}
+
+/**
+ * @brief Capture the Common task runner serviced by this native UI thread.
+ * @return Cross-thread submission handle for the current host looper.
+ */
+Common::SequencedTaskRunner Application::GetTaskRunner() const noexcept {
+    return task_runner_;
 }
 
 /**
@@ -222,6 +266,9 @@ void Application::Run() {
 void Application::Quit() noexcept {
     quit_ = true;
     backend_->StopHostLoop();
+    if (owned_looper_) {
+        owned_looper_->Quit();
+    }
 }
 
 /**

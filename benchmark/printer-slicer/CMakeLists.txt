@@ -18,3 +18,11 @@ set_tests_properties(printer-slicer.quality PROPERTIES TIMEOUT 60)
 
 add_executable(printer_slicer_comparison printer-slicer-comparison.cc)
 target_link_libraries(printer_slicer_comparison PRIVATE XOS::PrinterSlicer)
+
+find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME printer-slicer.motion-replay
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/verify-motion.py"
+            $<TARGET_FILE:printer_slicer_comparison>)
+    set_tests_properties(printer-slicer.motion-replay PROPERTIES TIMEOUT 60)
+endif()

@@ -10,6 +10,7 @@
 #include "../../components/nerion/scene/group.h"
 #include "../../components/nerion/scene/lod.h"
 #include "../../components/nerion/renderable/sprite.h"
+#include "../../components/nerion/renderable/line-2.h"
 #include "../../components/nerion/renderable/points.h"
 #include "../../components/nerion/scene/query/raycaster.h"
 #include "../../components/nerion/scene/camera/orthographic.h"
@@ -18,6 +19,7 @@
 #include "../../components/nerion/renderable/instanced-mesh.h"
 #include "../../components/nerion/renderable/reflector.h"
 
+#include <any>
 #include <array>
 #include <chrono>
 #include <algorithm>
@@ -279,6 +281,65 @@ void VerifyDomTrees() {
     Expect(!destination->ParentNode(), "Clearing the tree left a borrowed parent link");
     const auto edge = std::make_shared<EdgesGeometry>(*box);
     Expect(edge->IsLine() && edge->DrawElementCount() == 24, "Direct edge construction is invalid");
+}
+
+/**
+ * @brief Check application metadata on detached, moved and published scene elements.
+ */
+void VerifyUserData() {
+    Scene scene;
+    const auto geometry = Geometry::Box();
+    MeshStandardMaterial pbr;
+    pbr.user_data_ = std::string{"steel"};
+    const auto mesh = scene.CreateChild<Mesh>(geometry, pbr);
+    Expect(!mesh->user_data_.has_value() && !scene.user_data_.has_value(),
+           "New scene nodes must have independent empty user data");
+    mesh->user_data_ = 42;
+
+    // Removing a node must preserve both its metadata and the metadata of shared resources.
+    const auto detached = scene.RemoveChild(*mesh);
+    geometry->user_data_ = 7u;
+    Expect(std::any_cast<int>(detached->user_data_) == 42 &&
+               std::any_cast<unsigned>(mesh->GetGeometry()->user_data_) == 7u,
+           "Detaching a mesh lost node or shared geometry user data");
+    const auto texture = std::make_shared<const Texture>(
+        Image{{1, 1}, {255, 255, 255, 255}});
+    texture->user_data_ = std::string{"white"};
+    Expect(std::any_cast<std::string>(texture->user_data_) == "white",
+           "Const texture handles must expose editable user data");
+
+    // Publication copies drawable settings without holding the user's value in GPU recordings.
+    auto& material = mesh->GetMaterial();
+    material.Standard()->roughness_ = 0.3f;
+    material.map_ = texture;
+    material.MarkNeedsUpdate();
+    material.user_data_ = std::string{"matte steel"};
+    Expect(std::any_cast<std::string>(pbr.user_data_) == "steel" &&
+               std::any_cast<std::string>(material.user_data_) == "matte steel" &&
+               !material.Published().user_data_.has_value() &&
+               material.Published().map_ == texture &&
+               material.Published().Standard()->roughness_ == 0.3f && material.Version() == 1,
+           "User data leaked into a material publication or edited the original value");
+
+    PerspectiveCamera camera{45, 0.1f, 100};
+    camera.user_data_ = 3;
+    SceneView source{scene, camera};
+    source.user_data_ = std::string{"preview"};
+    ViewGroup root;
+    auto& child = root.Add(std::move(source));
+    const auto* name = std::any_cast<std::string>(&child.user_data_);
+    Expect(name && *name == "preview" && !std::any_cast<int>(&child.user_data_) &&
+               std::any_cast<int>(camera.user_data_) == 3,
+           "Moving a View lost its metadata or changed camera metadata");
+    child.user_data_.reset();
+    Expect(!child.user_data_.has_value(), "Application data was not cleared");
+
+    LineMaterial line;
+    PointsMaterial points;
+    line.user_data_ = 4;
+    points.user_data_ = 5;
+    Expect(!line.CopyRenderState().user_data_.has_value() && std::any_cast<int>(points.user_data_) == 5,
+           "Primitive material user data is unavailable or was copied into a render recording");
 }
 
 /**
@@ -826,6 +887,7 @@ int main(int argc, const char* argv[]) {
         VerifyCameraFraming();
         VerifyHighQualityRendering();
         VerifyDomTrees();
+        VerifyUserData();
         VerifyRaycaster();
         VerifyCameraDependentPicking();
         VerifyPickingChunkOrder();

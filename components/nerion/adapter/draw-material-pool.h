@@ -38,7 +38,7 @@ public:
             page->reserve(kPageSize);
             page_ = std::move(page);
         }
-        auto& stored = page_->emplace_back(material);
+        auto& stored = page_->emplace_back(material.CopyRenderState());
         std::forward<Configure>(configure)(stored);
         return DrawMaterial{std::shared_ptr<const MeshMaterial>{page_, &stored}};
     }

@@ -9,6 +9,7 @@
 #include "../../geometry/edge-index.h"
 
 #include <map>
+#include <span>
 
 namespace XOS::PrinterSlicer::Detail {
 
@@ -62,6 +63,12 @@ public:
     explicit SupportOccupancy(std::size_t layers);
 
     /**
+     * @brief Reservation handles belong to the original interval index.
+     */
+    SupportOccupancy(const SupportOccupancy&)            = delete;
+    SupportOccupancy& operator=(const SupportOccupancy&) = delete;
+
+    /**
      * @brief Tests whether another structure would occupy the same space.
      * @param layer Zero-based deposition layer.
      * @param footprint Envelope being considered.
@@ -76,6 +83,17 @@ public:
      */
     void Add(std::size_t layer, const SupportFootprint& footprint);
 
+    /**
+     * @brief Keeps all issued paths and releases their rollback handles.
+     */
+    void Commit() noexcept;
+
+    /**
+     * @brief Discards trial reservations and their matching appended layer paths.
+     * @param layers Destination used when emitting the current group.
+     */
+    void Rollback(std::span<Layer> layers);
+
 private:
 
     /**
@@ -86,6 +104,10 @@ private:
      * @brief Largest interval extent per layer for the bounded overlap lookup.
      */
     std::vector<double> heights_;
+    /**
+     * @brief Stable reservation handles since the last committed region.
+     */
+    std::vector<std::pair<std::size_t, std::multimap<double, SupportFootprint>::iterator>> pending_;
 };
 
 }

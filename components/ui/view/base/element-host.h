@@ -648,9 +648,11 @@ private:
     /**
      * @brief Resolve the matrix used for this view's rendering and input.
      * @param view Candidate in the current tree.
-     * @return Local-to-window transform, or no value when hidden or detached.
+     * @param requirePresented True to restrict the query to presented content.
+     * @return Local-to-window transform when the candidate belongs to this host.
      */
-    [[nodiscard]] std::optional<SkMatrix> GetTransformToWindow(const Element& view) const noexcept;
+    [[nodiscard]] std::optional<SkMatrix> GetTransformToWindow(
+        const Element& view, bool requirePresented = true) const noexcept;
 
     /**
      * @brief Get the window-space rectangle covered by this presented element.

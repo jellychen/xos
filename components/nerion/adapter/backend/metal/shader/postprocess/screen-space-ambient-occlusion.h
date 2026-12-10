@@ -12,6 +12,9 @@ namespace XOS::Nerion::Detail {
  * @brief Bind the shared horizon gather to a Metal depth texture.
  */
 inline constexpr auto metalHorizonOcclusionInputs = R"msl(
+#define NXR_AO_FILTER_TEXTURES , depth2d<float> depthTexture, texture2d<float> surface, texture2d<float> occlusion
+#define NXR_AO_VALUE(q) occlusion.read(uint2(q))
+#define NXR_AO_NORMAL(q) surface.read(uint2(q)).xyz
 #define NXR_AO_DEPTH_INPUT , depth2d<float> depthTexture
 #define NXR_AO_READ_DEPTH(pixel) depthTexture.read(uint2(pixel))
 #define NXR_AO_OUTSIDE(q, extent) (any(q < 0) || any(q >= extent))
@@ -86,6 +89,13 @@ fragment float4 AmbientOcclusionFilterFragment(Varying in [[stage_in]],
     texture2d<float> occlusion [[texture(0)]], depth2d<float> depth [[texture(1)]],
     texture2d<float> surface [[texture(2)]]) {
     const uint2 cell = uint2(in.position.xy);
+    if (view.resolve.y < 0.0) {
+        const uint2 extent = uint2(surface.get_width(), surface.get_height());
+        const uint2 pixel = DiffuseGuidePixel(cell, extent, uint(view.resolve.z));
+        const float z = view.projection.x > 0.0 ? 1.0 : ScreenEyeDepth(depth.read(pixel), view.trace, false);
+        return NxrAoFilter(int2(cell), int2(extent), int(view.resolve.z), view.trace.z,
+                           -view.resolve.y * view.trace.z / z, view.clipToWorld, depth, surface, occlusion);
+    }
     const float4 base = occlusion.read(cell);
     if (base.a == 0.0) {
         return base;

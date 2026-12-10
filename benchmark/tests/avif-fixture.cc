@@ -4,6 +4,7 @@
  */
 
 #include "avif-fixture.h"
+#include "official-frame-sequence.h"
 
 #include "nerion/asset/model/loader.h"
 #include "nerion/isolated.h"
@@ -67,6 +68,31 @@ void VerifyTruncation(const std::filesystem::path& path) {
         throw;
     }
     throw std::runtime_error("Truncated AVIF texture was accepted");
+}
+
+/**
+ * @brief Reproduce the stock Forest House background, multisampling and camera drag.
+ * @param path Original Draco-compressed GLB containing AVIF foliage and building textures.
+ * @param render Receives the loaded view and a callable for deterministic camera motion.
+ */
+auto WithOfficialForest(const std::filesystem::path& path, const auto& render) {
+    Scene scene;
+    scene.Add(ModelLoader{}.Load(path).scene_);
+    // Decode the original 0xf6eedc sRGB background into the scene's linear working space.
+    const auto linear = [](double byte) {
+        return static_cast<float>(std::pow((byte / 255.0 + 0.055) / 1.055, 2.4));
+    };
+    scene.background_ = Color{linear(246), linear(238), linear(220), 1};
+    scene.SetMsaaSamples(4);
+    scene.webgl_msaa_ = true;
+    PerspectiveCamera camera{45, 0.1f, 100};
+    const SceneView   view{scene, camera};
+    return render(view, [&](unsigned frame) {
+        const double angle = (frame - 1) * 0.0025;
+        camera.position_.Set(static_cast<float>(1.5 * std::cos(angle) + 9 * std::sin(angle)), 4,
+                             static_cast<float>(9 * std::cos(angle) - 1.5 * std::sin(angle)));
+        camera.LookAt(0, 2, 0);
+    });
 }
 
 }  // namespace
@@ -133,6 +159,22 @@ Image CaptureAvifForest(Isolated& renderer, const std::filesystem::path& path) {
     renderer.SetPostEffects({});
     renderer.SetClearColor({245 / 255.0f, 238 / 255.0f, 220 / 255.0f, 1});
     return renderer.RenderToImage(SceneView{scene, camera}, {480, 360});
+}
+
+/** @copydoc CaptureOfficialForest */
+Image CaptureOfficialForest(Isolated& renderer, const std::filesystem::path& path) {
+    return WithOfficialForest(path, [&](const SceneView& view, const auto& pose) {
+        return CaptureOfficialFrames(renderer, view, pose, kOfficialCaptureFrames,
+                                     OutputTransform::WebGl(ToneMapping::NONE), true);
+    });
+}
+
+/** @copydoc BenchmarkOfficialForest */
+void BenchmarkOfficialForest(const IsolatedOptions& options, const std::filesystem::path& path) {
+    WithOfficialForest(path, [&](const SceneView& view, const auto& pose) {
+        BenchmarkOfficialFrames(options, view, pose, OutputTransform::WebGl(ToneMapping::NONE),
+                                {}, true);
+    });
 }
 
 }  // namespace XOS::Nerion::test

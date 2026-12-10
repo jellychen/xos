@@ -11,6 +11,7 @@
 #include "texture-coordinates.h"
 #include "texture-sampling.h"
 
+#include <any>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -201,6 +202,12 @@ public:
         int               cells         = 8,
         int               pixelsPerCell = 8,
         TextureColorSpace colorSpace    = TextureColorSpace::LINEAR);
+
+    /**
+     * @brief Optional application data. Starts empty and is ignored by the renderer.
+     * @details Assign through a shared const handle. Read with std::any_cast<T>(&user_data_).
+     */
+    mutable std::any user_data_{};
 
 private:
 

@@ -24,6 +24,51 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Declarative property names.
+ */
+constexpr char kIconPositionAttribute[]        = "icon-position";
+constexpr char kItemsAttribute[]               = "items";
+constexpr char kSelectedIndexAttribute[]       = "selected-index";
+constexpr char kPlaceholderAttribute[]         = "placeholder";
+constexpr char kPopupRowHeightAttribute[]      = "popup-row-height";
+constexpr char kPopupGapAttribute[]            = "popup-gap";
+constexpr char kPopupAnimationAttribute[]      = "popup-animation";
+constexpr char kPopupWidthAttribute[]          = "popup-width";
+constexpr char kPopupMaxHeightAttribute[]      = "popup-max-height";
+constexpr char kIndicatorColorAttribute[]      = "indicator-color";
+constexpr char kSvgIconAttribute[]             = "svg-icon";
+constexpr char kSvgIconSrcAttribute[]          = "svg-icon-src";
+constexpr char kIconSrcAttribute[]             = "icon-src";
+constexpr char kPopupBackgroundAttribute[]     = "popup-background";
+constexpr char kPopupTextColorAttribute[]      = "popup-text-color";
+constexpr char kPopupHighlightAttribute[]      = "popup-highlight";
+constexpr char kPopupBorderColorAttribute[]    = "popup-border-color";
+constexpr char kPopupHoverColorAttribute[]     = "popup-hover-color";
+constexpr char kPopupCheckColorAttribute[]     = "popup-check-color";
+constexpr char kEnabledAttribute[]             = "enabled";
+constexpr char kMinHeightAttribute[]           = "min-height";
+constexpr char kFlexGrowAttribute[]            = "flex-grow";
+constexpr char kScrollbarTrackColorAttribute[] = "scrollbar-track-color";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kTrailing[]    = "trailing";
+constexpr char kTransparent[] = "transparent";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char k1Event[]                = "-1";
+constexpr char kSelectionChangedEvent[] = "selection-changed";
+
+/**
+ * @brief Default values and palette entries.
+ */
+constexpr char kDefaultMinHeight[] = "0";
+constexpr char kDefaultFlexGrow[]  = "1";
+
+/**
  * @brief Padding around the option list inside the rounded popup.
  */
 constexpr float kPopupInset = 4;
@@ -180,7 +225,7 @@ private:
  */
 ComboBox::ComboBox() {
     SetTextEllipsis(true);
-    Button::SetAttribute("icon-position", "trailing");
+    Button::SetAttribute(kIconPositionAttribute, kTrailing);
     EditLayout([](YGNodeRef node) {
         YGNodeStyleSetMinWidth(node, 96);
         YGNodeStyleSetPadding(node, YGEdgeEnd, 23);
@@ -194,7 +239,7 @@ ComboBox::ComboBox() {
  * @return True for recognized valid input.
  */
 bool ComboBox::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "items") {
+    if (name == kItemsAttribute) {
         std::vector<std::string> labels;
         if (!value.empty()) {
             for (;;) {
@@ -208,8 +253,8 @@ bool ComboBox::SetAttribute(std::string_view name, std::string_view value) {
         }
         return SetItems(std::move(labels));
     }
-    if (name == "selected-index") {
-        if (value == "-1") {
+    if (name == kSelectedIndexAttribute) {
+        if (value == k1Event) {
             return SetSelectedIndex({});
         }
         if (value.empty()) {
@@ -220,33 +265,33 @@ bool ComboBox::SetAttribute(std::string_view name, std::string_view value) {
         return result.ec == std::errc{} && result.ptr == value.data() + value.size() &&
                SetSelectedIndex(index);
     }
-    if (name == "placeholder") {
+    if (name == kPlaceholderAttribute) {
         placeholder_ = value;
         UpdateCaption();
         return true;
     }
-    if (name == "popup-row-height") {
+    if (name == kPopupRowHeightAttribute) {
         const auto number = Detail::ParseNumber(value);
         return number && SetOptionRowHeight(*number);
     }
-    if (name == "popup-gap") {
+    if (name == kPopupGapAttribute) {
         const auto gap = Detail::ParseNumber(value);
         return gap && SetOptionsGap(*gap);
     }
-    if (name == "popup-animation") {
+    if (name == kPopupAnimationAttribute) {
         if (const auto enabled = Detail::ParseBoolean(value)) {
             SetPopupAnimationEnabled(*enabled);
             return true;
         }
         return false;
     }
-    if (name == "popup-width" || name == "popup-max-height") {
+    if (name == kPopupWidthAttribute || name == kPopupMaxHeightAttribute) {
         const auto number = Detail::ParseNumber(value);
         return number && SetOptionsSize(
-                             name == "popup-width" ? SkSize::Make(*number, popup_height_)
-                                                   : SkSize::Make(popup_width_, *number));
+                             name == kPopupWidthAttribute ? SkSize::Make(*number, popup_height_)
+                                                          : SkSize::Make(popup_width_, *number));
     }
-    if (name == "indicator-color") {
+    if (name == kIndicatorColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
             indicator_ = *color;
             Invalidate();
@@ -254,7 +299,7 @@ bool ComboBox::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
-    if (name == "svg-icon" || name == "svg-icon-src" || name == "icon-src") {
+    if (name == kSvgIconAttribute || name == kSvgIconSrcAttribute || name == kIconSrcAttribute) {
         if (!Button::SetAttribute(name, value)) {
             return false;
         }
@@ -262,12 +307,12 @@ bool ComboBox::SetAttribute(std::string_view name, std::string_view value) {
         return true;
     }
     constexpr std::pair<std::string_view, SkColor ComboBox::*> kPopupColors[]{
-        {  "popup-background", &ComboBox::popup_background_},
-        {  "popup-text-color",       &ComboBox::popup_text_},
-        {   "popup-highlight",  &ComboBox::popup_highlight_},
-        {"popup-border-color",     &ComboBox::popup_border_},
-        { "popup-hover-color",      &ComboBox::popup_hover_},
-        { "popup-check-color",      &ComboBox::popup_check_},
+        { kPopupBackgroundAttribute, &ComboBox::popup_background_},
+        {  kPopupTextColorAttribute,       &ComboBox::popup_text_},
+        {  kPopupHighlightAttribute,  &ComboBox::popup_highlight_},
+        {kPopupBorderColorAttribute,     &ComboBox::popup_border_},
+        { kPopupHoverColorAttribute,      &ComboBox::popup_hover_},
+        { kPopupCheckColorAttribute,      &ComboBox::popup_check_},
     };
     for (const auto& [key, target] : kPopupColors) {
         if (name == key) {
@@ -282,7 +327,7 @@ bool ComboBox::SetAttribute(std::string_view name, std::string_view value) {
             return true;
         }
     }
-    if (name == "enabled") {
+    if (name == kEnabledAttribute) {
         if (const auto enabled = Detail::ParseBoolean(value)) {
             SetEnabled(*enabled);
             return true;
@@ -372,7 +417,8 @@ bool ComboBox::SetSelectedIndex(std::optional<std::size_t> index) {
             }
         }
         if (auto callback = selection_changed_;
-            EmitEvent("selection-changed", index ? std::to_string(*index) : "-1") && callback) {
+            EmitEvent(kSelectionChangedEvent, index ? std::to_string(*index) : k1Event) &&
+            callback) {
             (*callback)(index);
         }
     }
@@ -453,9 +499,9 @@ bool ComboBox::OpenOptions() {
     panel->SetClipToOutline(true);
     panel->EditLayout([](YGNodeRef node) { YGNodeStyleSetPadding(node, YGEdgeAll, kPopupInset); });
     auto list = std::make_shared<ListView>();
-    list->SetAttribute("min-height", "0");
-    list->SetAttribute("flex-grow", "1");
-    list->SetAttribute("scrollbar-track-color", "transparent");
+    list->SetAttribute(kMinHeightAttribute, kDefaultMinHeight);
+    list->SetAttribute(kFlexGrowAttribute, kDefaultFlexGrow);
+    list->SetAttribute(kScrollbarTrackColorAttribute, kTransparent);
     static_cast<void>(list->SetRowHeight(row_height_));
     highlighted_       = selected_.value_or(0);
     const auto owner   = weak_from_this();

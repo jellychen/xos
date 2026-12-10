@@ -21,6 +21,7 @@
 #include "draw-range.h"
 #include "extrude-options.h"
 
+#include <any>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -922,6 +923,12 @@ public:
      * @return Line geometry suitable for constructing a Line scene node.
      */
     [[nodiscard]] static std::shared_ptr<const Geometry> Wireframe(const Geometry& geometry);
+
+    /**
+     * @brief Optional application data. Starts empty and is ignored by the renderer.
+     * @details Assign through a shared const handle. Read with std::any_cast<T>(&user_data_).
+     */
+    mutable std::any user_data_{};
 
 private:
 

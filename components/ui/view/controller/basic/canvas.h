@@ -6,6 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_BASIC_CANVAS_H
 #define NXR_UI_VIEW_CONTROLLER_BASIC_CANVAS_H
 
+#include "renderer/canvas-layer.h"
 #include "view/base/element.h"
 
 namespace XOS::UI {
@@ -20,6 +21,20 @@ public:
      * @brief Create a drawing view whose paint callback runs in response to invalidation.
      */
     CanvasView();
+
+    /**
+     * @brief Paint content into the view's offscreen layer on the UI thread.
+     * @param handler Receiver for the borrowed canvas, or empty to clear the content.
+     * @details Coordinates are logical pixels. The pointer is valid only in the callback.
+     *          Draw the contents of the current clip from application state.
+     */
+    void SetPaintCallback(std::function<void(SkCanvas*)> handler);
+
+    /**
+     * @brief Return logical dimensions, physical backing size and per-axis pixel ratios.
+     * @return Rendering parameters from the active paint or current window geometry.
+     */
+    [[nodiscard]] CanvasMetrics GetCanvasMetrics() const noexcept;
 
     /**
      * @brief Install a custom drawing function.
@@ -41,7 +56,7 @@ public:
 private:
 
     /**
-     * @brief Draw the current content through Skia.
+     * @brief Refresh the offscreen layer when needed and composite its image.
      * @param canvas Borrowed local canvas.
      * @param bounds Logical content area.
      */
@@ -51,6 +66,26 @@ private:
      * @brief Shared drawing callback retained through reentrant updates.
      */
     std::shared_ptr<std::function<void(SkCanvas&, const SkRect&)>> handler_;
+
+    /**
+     * @brief Backing surface and snapshot for this view.
+     */
+    Detail::CanvasLayer layer_;
+
+    /**
+     * @brief Pending localized damage in logical coordinates.
+     */
+    SkRect damage_ = SkRect::MakeEmpty();
+
+    /**
+     * @brief Whether the next update must clear and repaint the entire layer.
+     */
+    bool full_damage_ = true;
+
+    /**
+     * @brief Whether application drawing is currently using the layer's borrowed canvas.
+     */
+    bool drawing_ = false;
 };
 
 }

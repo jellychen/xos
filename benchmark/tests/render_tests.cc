@@ -53,12 +53,16 @@
 #include "material-light-room.h"
 #include "official-frame-sequence.h"
 #include "official-cube.h"
+#include "official-afterimage.h"
 #include "official-instancing-dynamic.h"
 #include "official-instancing-morph.h"
 #include "official-instancing-performance.h"
 #include "official-rect-area.h"
 #include "official-transmission.h"
 #include "official-gltf-lamp.h"
+#include "official-gltf-instancing.h"
+#include "official-horse.h"
+#include "official-obj.h"
 #include "official-gltf-room.h"
 #include "object-outline-fixture.h"
 #include "official-soldier.h"
@@ -3600,6 +3604,17 @@ void TestDisplayMsaa(XOS::Nerion::Isolated& renderer) {
     renderer.SetClearColor({0.25f, 0.5f, 0.75f, 1});
     ExpectPixel(renderer.RenderToImage(view, kSize), 5, 4, {137, 188, 225, 255});
     renderer.SetClearColor({0, 0, 0, 1});
+    // A WebGL canvas encodes straight RGB before applying source alpha. Half coverage over
+    // opaque black should halve the display codes for 0.25, 0.50 and 0.75 linear intensity.
+    {
+        Scene layer;
+        layer.SetMsaaSamples(4);
+        MeshBasicMaterial tint{Color{0.25f, 0.5f, 0.75f, 1}};
+        tint.transparent_ = true;
+        tint.opacity_     = 0.5f;
+        layer.CreateChild<Mesh>(Geometry::Plane(2, 2), tint);
+        ExpectPixel(renderer.RenderToImage(layer, camera, kSize), 3, 4, {69, 94, 113, 255});
+    }
     // Raster output metadata must preserve the orthographic depth reconstruction for fog.
     scene.fog_ = Fog{
         {0, 0, 1, 1},
@@ -13790,6 +13805,7 @@ int main(int argc, char** argv) {
         bool                  vulkanSmoke = false;
         bool                  highQualityCheck = false;
         std::filesystem::path materialLightRoom;
+        bool materialLightHigh = true;
         std::filesystem::path cubeAoRoom;
         bool                  cubeAoOpen = false;
         bool                  fxaaCapture = false;
@@ -13957,6 +13973,15 @@ int main(int argc, char** argv) {
         std::filesystem::path fbxAnimation;
         // Local Wavefront model captured with the pinned material-comparison setup.
         std::filesystem::path obj;
+        // Forest House uses the stock display transform and animated camera orbit.
+        std::filesystem::path officialForestAsset;
+        // Source files for the stock morph and glTF instance scenes.
+        std::filesystem::path officialHorseAsset;
+        // Located beside the original MTL library and JPEGs.
+        std::filesystem::path officialObjAsset;
+        std::filesystem::path officialHelmetAssets;
+        // Replay the complete temporal history before exporting the original Afterimage frames.
+        bool officialAfterimage = false;
         std::filesystem::path officialCubeTexture;
         std::filesystem::path officialDynamicTexture;
         // Compare the stock 1,000 static Suzanne instances through a moving camera.
@@ -13987,6 +14012,8 @@ int main(int argc, char** argv) {
         std::filesystem::path                              officialGltfExamples;
         // Capture or time the matching stock Soldier animation sequence.
         std::filesystem::path officialSoldierAsset;
+        // The default multiple-animation page runs three independently animated clones.
+        std::filesystem::path officialMultipleSoldiers;
         for (int i = 1; i < argc; ++i) {
             // Current command-line option.
             const std::string_view argument = argv[i];
@@ -14004,6 +14031,8 @@ int main(int argc, char** argv) {
                 Expect(!cubeAoRoom.empty(), "The cube AO comparison requires an exported GLB");
             } else if (argument == "--cube-ao-open") {
                 cubeAoOpen = true;
+            } else if (argument == "--material-light-normal") {
+                materialLightHigh = false;
             } else if (argument.starts_with("--material-light-room=")) {
                 materialLightRoom = argument.substr(std::string_view{"--material-light-room="}.size());
                 Expect(!materialLightRoom.empty(), "The material-light room requires an exported GLB");
@@ -14017,6 +14046,20 @@ int main(int argc, char** argv) {
                 options.gles_binding_ = XOS::Nerion::GlesBinding::DYNAMIC;
             } else if (argument.starts_with("--output=")) {
                 output = argument.substr(9);
+            } else if (argument.starts_with("--official-gltf-avif=")) {
+                officialForestAsset = argument.substr(argument.find('=') + 1);
+                Expect(!officialForestAsset.empty(), "Official Forest House requires its GLB");
+            } else if (argument == "--official-afterimage") {
+                officialAfterimage = true;
+            } else if (argument.starts_with("--official-obj=")) {
+                officialObjAsset = argument.substr(argument.find('=') + 1);
+                Expect(!officialObjAsset.empty(), "Official OBJ requires male02.obj");
+            } else if (argument.starts_with("--official-horse=")) {
+                officialHorseAsset = argument.substr(argument.find('=') + 1);
+                Expect(!officialHorseAsset.empty(), "Official horse requires Horse.glb");
+            } else if (argument.starts_with("--official-gltf-instancing=")) {
+                officialHelmetAssets = argument.substr(argument.find('=') + 1);
+                Expect(!officialHelmetAssets.empty(), "Official helmet requires the asset directory");
             } else if (argument.starts_with("--official-cube=")) {
                 officialCubeTexture = argument.substr(std::string_view("--official-cube=").size());
                 Expect(
@@ -14084,6 +14127,9 @@ int main(int argc, char** argv) {
                 officialMorphStandalone = false;
             } else if (argument == "--official-morph-no-camera-culling") {
                 officialMorphCullCasters = false;
+            } else if (argument.starts_with("--official-animation-multiple=")) {
+                officialMultipleSoldiers = argument.substr(argument.find('=') + 1);
+                Expect(!officialMultipleSoldiers.empty(), "Multiple soldiers require Soldier.glb");
             } else if (argument.starts_with("--official-soldier=")) {
                 officialSoldierAsset =
                     argument.substr(std::string_view("--official-soldier=").size());
@@ -14572,6 +14618,52 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
+        if (!officialForestAsset.empty()) {
+            if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialForest(options, officialForestAsset);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                WritePpm(XOS::Nerion::test::CaptureOfficialForest(renderer, officialForestAsset), output);
+            }
+            return 0;
+        }
+        if (officialAfterimage) {
+            if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialAfterimage(options);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                WritePpm(XOS::Nerion::test::CaptureOfficialAfterimage(renderer), output);
+            }
+            return 0;
+        }
+        if (!officialObjAsset.empty()) {
+            if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialObj(options, officialObjAsset);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                WritePpm(XOS::Nerion::test::CaptureOfficialObj(renderer, officialObjAsset), output);
+            }
+            return 0;
+        }
+        if (!officialHorseAsset.empty()) {
+            if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialHorse(options, officialHorseAsset);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                WritePpm(XOS::Nerion::test::CaptureOfficialHorse(renderer, officialHorseAsset), output);
+            }
+            return 0;
+        }
+        if (!officialHelmetAssets.empty()) {
+            if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialGltfInstancing(options, officialHelmetAssets);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                WritePpm(XOS::Nerion::test::CaptureOfficialGltfInstancing(renderer, officialHelmetAssets),
+                         output);
+            }
+            return 0;
+        }
         if (!officialCubeTexture.empty()) {
             if (output.empty()) {
                 XOS::Nerion::test::BenchmarkOfficialCube(options, officialCubeTexture);
@@ -14680,6 +14772,17 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
+        if (!officialMultipleSoldiers.empty()) {
+            if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialMultipleSoldiers(options, officialMultipleSoldiers);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                const auto image =
+                    XOS::Nerion::test::CaptureOfficialMultipleSoldiers(renderer, officialMultipleSoldiers);
+                WritePpm(image, output);
+            }
+            return 0;
+        }
         if (!officialSoldierAsset.empty()) {
             if (!skinState.empty()) {
                 Expect(
@@ -14697,7 +14800,6 @@ int main(int argc, char** argv) {
         }
         if (!cubeAoRoom.empty()) {
             using namespace XOS::Nerion;
-            Expect(!output.empty(), "The cube AO comparison requires --output=FILE");
             Scene scene;
             scene.background_ = Color{0, 0, 0, 1};
             const auto asset = ModelLoader{}.Load(cubeAoRoom);
@@ -14712,15 +14814,24 @@ int main(int argc, char** argv) {
                 scene.SetScreenSpaceAmbientOcclusion(std::nullopt);
             }
             // Dividing by the open render cancels the angular material response in linear space.
-            Isolated renderer{options};
-            renderer.SetOutputTransform({.linear_hdr_ = true});
-            WritePpm(renderer.RenderToImage(SceneView{scene, *asset.cameras_.front()}, {640, 400}), output);
+            const SceneView view{scene, *asset.cameras_.front()};
+            constexpr PixelSize kSize{640, 400};
+            constexpr OutputTransform kLinear{.linear_hdr_ = true};
+            if (output.empty()) {
+                test::BenchmarkOfficialFrames(options, view, [](unsigned) {}, kLinear,
+                    [](Detail::Device&, Detail::Compositor&) {}, false, kSize);
+            } else {
+                Isolated renderer{options};
+                renderer.SetOutputTransform(kLinear);
+                WritePpm(renderer.RenderToImage(view, kSize), output);
+            }
             return 0;
         }
         if (!materialLightRoom.empty()) {
             using namespace XOS::Nerion;
             Scene scene;
             const auto camera = test::LoadMaterialLightRoom(scene, materialLightRoom, screenShadows);
+            scene.SetHighQualityRendering(materialLightHigh);
             const SceneView           view{scene, *camera};
             constexpr PixelSize       kSize{640, 400};
             constexpr OutputTransform kDisplay{ToneMapping::ACES_FILMIC, 1, true};

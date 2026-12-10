@@ -109,7 +109,7 @@ public:
     /**
      * @brief Handle an explicit browser command.
      * @param command Requested native operation.
-     * @return True when the initialized browser accepted it.
+     * @return True when the browser accepted it. Stop may cancel a source queued during startup.
      */
     virtual bool Perform(Command command) = 0;
 

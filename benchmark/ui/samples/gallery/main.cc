@@ -161,7 +161,7 @@ int Run(int argc, char** argv) {
         return 1;
     }
     if (!themeVariant.empty() && component.empty()) {
-        component = "MarkdownWorkspace";
+        component = "MarkdownView";
     }
     if (!smoke && !component.empty() && !gallery.SelectByName(component, error)) {
         std::cerr << error << '\n';

@@ -11,6 +11,7 @@
 #include "view-offset.h"
 #include "../layers.h"
 
+#include <any>
 #include <array>
 #include <memory>
 #include <optional>
@@ -167,6 +168,12 @@ public:
      * @brief Optional name assigned by the application or read from an asset.
      */
     std::string name_;
+
+    /**
+     * @brief Optional application data. Starts empty and is ignored by the renderer.
+     * @details Assign a copyable value and read it with std::any_cast<T>(&user_data_).
+     */
+    std::any user_data_{};
 
     /**
      * @brief Eye position in world space, or offset in the attached mount's local space.

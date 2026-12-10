@@ -44,7 +44,7 @@ if (const auto* path = std::get_if<std::filesystem::path>(&temporary)) {
 - **摄像头与输入设备** · `GetCameras()`、`GetCameraCount()`、`HasCamera()`、`SubscribeCameras()`、`GetInputDevices()`、`HasInputDevice()`、`SubscribeInputDevices()`、`GetInputMethod()`、`SubscribeInputMethod()`。 [摄像头和输入设备](#摄像头和输入设备) · [当前输入法](#当前输入法)
 - **剪贴板、网络接口与文件** · `GetClipboardText()`、`SetClipboardText()`、`SubscribeClipboard()`、`GetNetworkInterfaces()`、`SubscribeNetworkInterfaces()`、`WatchFiles()`。 [剪贴板](#剪贴板usb-和音频设备) · [网卡与本机 IP](#网卡和本机-ip-地址) · [文件监控](#文件监控)
 - **桌面输入与托盘** · `GetPointerPosition()`、`RequestPointerAccess()`、`SubscribePointerPosition()`、`SubscribeGlobalInput()`、`RequestGlobalInputAccess()`、`SubscribeGlobalShortcut()`、`AddTrayItem()`。 [鼠标位置](#全局鼠标位置) · [全局输入](#全局键盘和鼠标事件) · [快捷键与托盘](#全局快捷键和系统托盘)
-- **桌面启动、进程与会话** · `CreateDesktopShortcut()`、`HasDesktopShortcut()`、`GetLoginStartup()`、`SetLoginStartup()`、`FindProcess()`、`GetProcesses()`、`GetProcessInfo()`、`AcquireSingleInstance()`、`OpenWebPage()`、`OpenPath()`、`RevealPath()`、`OpenSettings()`、`RequestPowerAction()`。 [桌面快捷方式](#桌面快捷方式) · [登录自启动](#登录自启动) · [进程与单实例](#进程枚举和单实例) · [系统分发与电源操作](#系统分发与电源操作)
+- **桌面启动、进程与会话** · `CreateDesktopShortcut()`、`HasDesktopShortcut()`、`GetLoginStartup()`、`SetLoginStartup()`、`FindProcess()`、`GetProcesses()`、`GetProcessInfo()`、`AcquireSingleInstance()`、`OpenWebPage()`、`OpenPath()`、`OpenFile()`、`RevealPath()`、`OpenSettings()`、`RequestPowerAction()`。 [桌面快捷方式](#桌面快捷方式) · [登录自启动](#登录自启动) · [进程与单实例](#进程枚举和单实例) · [系统分发与电源操作](#系统分发与电源操作)
 - **日历与提醒** · `RequestScheduleAccess()`、`ListCalendars()`、`GetCalendarEvents()`、`AddCalendarEvent()`、`AddSystemReminder()`、`ScheduleLocalReminder()`、`CancelLocalReminder()`。 [日历和提醒](#日历和提醒)
 
 ## 回调重入
@@ -63,7 +63,7 @@ if (const auto* path = std::get_if<std::filesystem::path>(&temporary)) {
 
 - `Query()` 提供 `Capability`、`Directory`、`SettingsPage`、`PowerAction`、`ProcessMatch`、`StatusTopic + StatusOperation`、`SystemControl` 和 `ScheduleCapability` 八种查询。返回值区分可用、需要授权、当前环境不可用和平台不支持。系统权限、会话或设备状态变化时，以实际调用结果为准。
 - `Result<T>` 保存结果或 `Error`，无返回值的操作使用 `ActionResult`。无效参数使用 `INVALID_ARGUMENT`，同名或排他资源冲突使用 `CONFLICT`，已取消使用 `CANCELLED`，其他系统调用失败使用 `SYSTEM_ERROR`。
-- `Query(Capability)` 的入口包括 `SYSTEM_INFO`、`MEMORY_INFO`、`STORAGE_INFO`、`STORAGE_VOLUMES`、`ENVIRONMENT_VARIABLES`、`OPEN_WEB_PAGE`、`OPEN_PATH`、`REVEAL_PATH`、`LOGIN_STARTUP`、`GLOBAL_SHORTCUT`、`GLOBAL_INPUT`、`SYSTEM_TRAY`、`FILE_WATCH`、`PROCESS_LIST`、`SINGLE_INSTANCE`、`DESKTOP_SHORTCUT` 和 `DESKTOP_SHORTCUT_QUERY`。
+- `Query(Capability)` 的入口包括 `SYSTEM_INFO`、`MEMORY_INFO`、`STORAGE_INFO`、`STORAGE_VOLUMES`、`ENVIRONMENT_VARIABLES`、`OPEN_WEB_PAGE`、`OPEN_PATH`、`OPEN_FILE_WITH_APPLICATION`、`CHOOSE_FILE_APPLICATION`、`REVEAL_PATH`、`LOGIN_STARTUP`、`GLOBAL_SHORTCUT`、`GLOBAL_INPUT`、`SYSTEM_TRAY`、`FILE_WATCH`、`PROCESS_LIST`、`SINGLE_INSTANCE`、`DESKTOP_SHORTCUT` 和 `DESKTOP_SHORTCUT_QUERY`。
 - 目录接口返回路径，调用者按需创建目录。Windows 和 Linux 的应用目录和登录项使用 `application_id_`。macOS 的应用目录可从主应用的 bundle ID 取值。磁盘空间通过现有路径定位存储卷，容量以字节计。可用内存是平台提供的值或估计值，缺少同等数据时为空。
 - 进程查询采用系统可见范围内的精确匹配。macOS 支持 bundle ID，三个桌面平台支持进程名和绝对可执行文件路径。Linux 的进程名来自内核 `comm`，长文件名可用绝对路径查询。访问受限或无法完成枚举时可能返回 `Unknown`。进程状态只代表查询时的快照。
 - Windows 和 Linux 的 `Registered` 表示写入了当前应用自己的登录注册。启动时机和桌面策略由系统决定。macOS 使用 `SMAppService` 读取实际的登录项状态，要求 macOS 13 或更高版本以及有效的应用包。Windows 和 Linux 默认注册当前可执行文件，打包器可以传入稳定的 `startup_executable_`。
@@ -74,6 +74,18 @@ if (const auto* path = std::get_if<std::filesystem::path>(&temporary)) {
 - `OpenSettings()` 支持查询和打开系统设置入口。可选择首页 `HOME`、关于 `ABOUT`、显示 `DISPLAY`、声音 `SOUND`、存储 `STORAGE`、`WIFI`、`BLUETOOTH`、应用列表 `APPS`、本应用 `THIS_APP`、日期时间 `DATE_TIME`、电池 `BATTERY` 和修改系统设置授权页 `WRITE_SYSTEM_SETTINGS`。用 `Query(SettingsPage)` 检查所选页面。可用页面随系统版本、宿主和桌面环境变化。
 - `RequestPowerAction()` 支持查询并提交关机 `SHUTDOWN`、重启 `RESTART`、睡眠 `SLEEP`、锁屏 `LOCK` 和注销 `LOG_OUT`。Windows 使用系统会话和电源接口。macOS 通过登录窗口提交关机、重启和注销，睡眠取决于系统电源管理。Linux 通过 `systemd-logind` 查询和执行电源操作，注销还取决于桌面会话。普通移动应用缺少系统电源控制权限。 [systemd-logind D-Bus 接口](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html)
 - Linux 的电源查询区分操作可用、需要认证、当前调用方被拒绝以及硬件或驱动不支持。系统阻止操作或服务无法响应时返回 `UNAVAILABLE`。 [logind 能力查询](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html)
+
+### 为单个文件选择打开方式
+
+`OpenFile(path)` 使用系统关联。`OpenFile(path, {FileOpenMode::SPECIFIC_APPLICATION, id})` 指定应用。`OpenFile(path, {FileOpenMode::CHOOSE_APPLICATION, {}})` 发起系统应用选择。路径必须指向普通文件，方式只作用于这次打开。调用方可先用 `Query(Capability::OPEN_PATH)`、`OPEN_FILE_WITH_APPLICATION` 或 `CHOOSE_FILE_APPLICATION` 查询对应能力。
+
+- **Windows** 使用有 `open` 动作的 ProgID 或注册在 Shell `Applications` 下的 `.exe` 文件名。选择器由 Windows Shell 提供。调用线程已初始化为 MTA 时，后端会把 Shell 请求交给临时 STA 线程。 [Microsoft Shell 注册类型和选择器](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-shellexecuteinfow) · [SHOpenWithDialog](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shopenwithdialog)
+- **macOS** 用 bundle ID，例如 `com.apple.TextEdit`。选择器使用 AppKit 的应用选择面板，由已初始化 AppKit 的主线程调用。 [NSWorkspace](https://developer.apple.com/documentation/appkit/nsworkspace)
+- **Linux** 使用已安装应用的 `.desktop` ID，例如 `org.gnome.TextEditor.desktop`。这两种显式打开方式需要构建时检测到 `gio-unix-2.0`，与托盘构建选项独立。可连接用户会话总线的后台进程可以直接调用第 3 版或以上的 OpenURI portal，由系统显示选择器。 [XDG Desktop Portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.OpenURI.html)
+- **Android** 使用包名，例如 `com.example.viewer`。宿主合并新版 Android manifest，有已启动且未停止的 Activity 时，可将 `filesDir` 或 `cacheDir` 下的文件以临时、只读的内容 URI 交给查看器或选择器。 [Android 文件 URI 权限](https://developer.android.com/training/secure-file-sharing/share-file)
+- **iOS 与 visionOS** 在前台 UIKit 主线程提供系统「打开方式」菜单。按应用 ID 指定处理器和按默认关联打开返回 `UNSUPPORTED`。HarmonyOS、watchOS、tvOS、WASI 等其余目标当前返回 `UNSUPPORTED`。 [UIKit 文档交互菜单](https://developer.apple.com/documentation/uikit/uidocumentinteractioncontroller)
+
+系统接受请求后，应用启动和文件读取仍可能由系统异步完成。桌面选择器取消可返回 `CANCELLED`。找不到指定应用或当前无桌面会话时返回 `UNAVAILABLE`。查询能力只检查对应机制的可用性，应用 ID 与具体文件在打开时解析。
 
 ## 系统目录和应用存储
 
@@ -413,8 +425,8 @@ auto item = system->AddTrayItem(tray, [](const TrayEvent& event) {
 用 `Query(Capability::LOGIN_STARTUP)` 查询能力，用 `GetLoginStartup()` 读取状态，用 `SetLoginStartup(bool)` 开启或关闭。这里管理当前用户登录时的应用启动。
 
 - macOS 13+ 的签名应用包通过 ServiceManagement 注册。首次注册前没有登录项时返回 `DISABLED`，可以直接调用 `SetLoginStartup(true)`。登记后系统可能要求用户批准，此时返回 `AWAITING_APPROVAL`。
-- Windows 使用当前用户的 Run 注册项，Linux 使用 XDG Autostart。两者返回 `REGISTERED` 表示登录项已登记，实际启动由系统和用户设置决定。Linux 通过原子替换写入登录项，读取时对文件类型和大小设限。
-- Android（含 Wear OS）、iOS、watchOS、visionOS 和 HarmonyOS 的登录自启动查询、读取和设置均返回 `UNSUPPORTED`。系统调度的后台任务由各平台宿主管理。
+- Windows 使用当前用户的 Run 注册项，Linux 使用 XDG Autostart。两者返回 `REGISTERED` 表示存在登录登记，实际启动由系统和用户设置决定。Linux 按 XDG 优先级读取用户项与系统项，关闭继承的系统项时写入当前用户的 `Hidden=true` 覆盖。 [Windows Run 键](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys) · [XDG Autostart](https://specifications.freedesktop.org/autostart/latest/)
+- Android（含 Wear OS）、iOS、watchOS、tvOS、visionOS、HarmonyOS 和其他后备目标可调用同样的查询与设置 API，当前返回 `UNSUPPORTED`。Android 的开机广播用于受系统约束的后台任务，宿主需要单独声明接收和执行逻辑。 [Android 开机广播限制](https://developer.android.com/about/versions/15/behavior-changes-15#fgs-boot-completed)
 
 ## 日历和提醒
 
@@ -448,6 +460,7 @@ xmake build -P components/platform platform_backend
 
 ### 逐模块验收
 
+- **文件打开**运行 `platform_tests/file_open`。Windows 的 `file_open_mta` 注册后清理一次性 Shell 处理器，验证 MTA 调用方可以发送文件。Linux 的 `file_open_handler` 验证应用收到完整路径，`platform_linux_file_open_portal_tests/private_portal` 在私有 D-Bus 上检查没有显示变量时的选择器选项和文件描述符。Android 宿主还应验证接收应用获得的是临时只读权限。
 - **系统、目录、环境变量与存储**运行 `platform_tests/platform`、`directories`、`environment`、`resources` 和独立 SDK 消费测试。WASI 额外检查映射目录和访问失败。系统分发、设置和电源操作应在目标会话检查能力和权限，常规发布测试只验证无副作用的路径。
 - **进程与单实例**运行 `platform_tests/platform`，核对 PID 顺序、当前进程元数据、并发锁和非法路径拒绝。Linux 从同一个 `/proc` 描述符读取进程目录和元数据，减少每项记录的路径分配。测试也会主动耗尽描述符，验证枚举返回 `RESOURCE_EXHAUSTED`。
 - **状态和硬件**运行 `status_accuracy`、`peripherals`、`network_interfaces`、`unsupported`、`read_recovery` 和 `resource_recovery`。鼠标位置、剪贴板、USB、耳麦、摄像头、蓝牙、Wi‑Fi、显示、时钟及输入法的实际权限和硬件变化仍由目标会话验证。Linux 有独立 BlueZ、输入法和电量用例。

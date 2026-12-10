@@ -3,7 +3,7 @@
  * @brief Plays local and remote audio together in one device context.
  */
 
-#include <components/audio/audio.h>
+#include <components/av/audio/audio.h>
 
 #include <chrono>
 #include <exception>

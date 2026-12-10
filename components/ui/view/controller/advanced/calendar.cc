@@ -19,6 +19,53 @@
 namespace XOS::UI {
 namespace {
 
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kTextAlignAttribute[]     = "text-align";
+constexpr char kFontWeightAttribute[]    = "font-weight";
+constexpr char kDateAttribute[]          = "date";
+constexpr char kMinimumDateAttribute[]   = "minimum-date";
+constexpr char kMaximumDateAttribute[]   = "maximum-date";
+constexpr char kDisabledDatesAttribute[] = "disabled-dates";
+constexpr char kFirstWeekdayAttribute[]  = "first-weekday";
+constexpr char kEnabledAttribute[]       = "enabled";
+constexpr char kFontFamilyAttribute[]    = "font-family";
+constexpr char kFontSizeAttribute[]      = "font-size";
+constexpr char kFontStyleAttribute[]     = "font-style";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kCenter[]            = "center";
+constexpr char kPreviousChevron[]   = "‹";
+constexpr char kNextChevron[]       = "›";
+constexpr char kTextColor[]         = "text-color";
+constexpr char kMutedColor[]        = "muted-color";
+constexpr char kAccentColor[]       = "accent-color";
+constexpr char kRangeColor[]        = "range-color";
+constexpr char kSelectedTextColor[] = "selected-text-color";
+constexpr char kYear[]              = "year";
+constexpr char kMonth[]             = "month";
+constexpr char kEmptyText[]         = "";
+
+/**
+ * @brief Localization keys and layout element identifiers.
+ */
+constexpr char kCalendarFirstWeekdayKey[] = "calendar.first-weekday";
+constexpr char kCalendarMonthTitleKey[]   = "calendar.month-title";
+
+/**
+ * @brief Default values and palette entries.
+ */
+constexpr char kDefaultFontWeight[] = "600";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kDateChangedEvent[]  = "date-changed";
+constexpr char kDateSelectedEvent[] = "date-selected";
+
 using namespace std::chrono;
 
 /**
@@ -80,7 +127,7 @@ std::shared_ptr<ElementGroup> MakeCalendarRow(float weight) {
  */
 std::shared_ptr<Label> MakeCalendarCell(ElementGroup& row, float weight = 1.f) {
     auto label = std::make_shared<Label>();
-    label->SetAttribute("text-align", "center");
+    label->SetAttribute(kTextAlignAttribute, kCenter);
     label->SetClipToOutline(true);
     label->SetCornerRadius(5);
     label->EditLayout([=](YGNodeRef node) {
@@ -110,7 +157,7 @@ bool HitCalendarCell(const Element& row, const Label& label, SkPoint point) noex
  */
 CalendarView::CalendarView() : active_(Detail::LocalCivilDate()), today_(active_) {
     const auto& language = LocalizationManager::GetInstance();
-    if (const auto first = language.Format("calendar.first-weekday")) {
+    if (const auto first = language.Format(kCalendarFirstWeekdayKey)) {
         first_weekday_ = ParseWeekday(*first).value_or(first_weekday_);
     }
     const auto preferred = PreferredSize();
@@ -133,9 +180,9 @@ void CalendarView::MakeCells() {
     previous_   = MakeCalendarCell(*header);
     heading_    = MakeCalendarCell(*header, 5);
     next_       = MakeCalendarCell(*header);
-    previous_->SetText("‹");
-    next_->SetText("›");
-    heading_->SetAttribute("font-weight", "600");
+    previous_->SetText(kPreviousChevron);
+    next_->SetText(kNextChevron);
+    heading_->SetAttribute(kFontWeightAttribute, kDefaultFontWeight);
     ElementGroup::InsertChild(GetChildren().size(), std::move(header));
     auto weekdays = MakeCalendarRow(.8f);
     for (auto& label : weekdays_) {
@@ -164,20 +211,21 @@ void CalendarView::MakeCells() {
  * @return True for a valid configuration.
  */
 bool CalendarView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "date" || name == "minimum-date" || name == "maximum-date") {
-        if (name == "date" && value.empty()) {
+    if (name == kDateAttribute || name == kMinimumDateAttribute || name == kMaximumDateAttribute) {
+        if (name == kDateAttribute && value.empty()) {
             return SetDate({});
         }
         const auto date = Detail::ParseCivilDate(value);
         if (!date) {
             return false;
         }
-        if (name == "date") {
+        if (name == kDateAttribute) {
             return SetDate(*date);
         }
-        return name == "minimum-date" ? SetRange(*date, maximum_) : SetRange(minimum_, *date);
+        return name == kMinimumDateAttribute ? SetRange(*date, maximum_)
+                                             : SetRange(minimum_, *date);
     }
-    if (name == "disabled-dates") {
+    if (name == kDisabledDatesAttribute) {
         std::vector<Date> disabled;
         if (!value.empty()) {
             // A trailing separator is rejected just like any other empty date token.
@@ -196,7 +244,7 @@ bool CalendarView::SetAttribute(std::string_view name, std::string_view value) {
         }
         return SetDisabledDates(std::move(disabled));
     }
-    if (name == "first-weekday") {
+    if (name == kFirstWeekdayAttribute) {
         const auto weekday = ParseWeekday(value);
         if (!weekday) {
             return false;
@@ -205,7 +253,7 @@ bool CalendarView::SetAttribute(std::string_view name, std::string_view value) {
         RefreshCells();
         return true;
     }
-    if (name == "enabled") {
+    if (name == kEnabledAttribute) {
         const auto enabled = Detail::ParseBoolean(value);
         if (!enabled) {
             return false;
@@ -217,11 +265,11 @@ bool CalendarView::SetAttribute(std::string_view name, std::string_view value) {
         return true;
     }
     for (const auto& [property, target] : {
-             std::pair<std::string_view, SkColor*>{         "text-color",          &text_color_},
-             {        "muted-color",         &muted_color_},
-             {       "accent-color",        &accent_color_},
-             {        "range-color",         &range_color_},
-             {"selected-text-color", &selected_text_color_}
+             std::pair<std::string_view, SkColor*>{        kTextColor,          &text_color_},
+             {       kMutedColor,         &muted_color_},
+             {      kAccentColor,        &accent_color_},
+             {       kRangeColor,         &range_color_},
+             {kSelectedTextColor, &selected_text_color_}
     }) {
         if (name == property) {
             if (auto color = Detail::ParseColor(value)) {
@@ -232,11 +280,11 @@ bool CalendarView::SetAttribute(std::string_view name, std::string_view value) {
             return false;
         }
     }
-    if (name == "font-family" || name == "font-size" || name == "font-weight" ||
-        name == "font-style") {
+    if (name == kFontFamilyAttribute || name == kFontSizeAttribute ||
+        name == kFontWeightAttribute || name == kFontStyleAttribute) {
         std::unique_ptr<Detail::TextAppearance> appearance;
-        const auto size = name == "font-size" ? Detail::ParseNumber(value) : std::nullopt;
-        if (name == "font-size"
+        const auto size = name == kFontSizeAttribute ? Detail::ParseNumber(value) : std::nullopt;
+        if (name == kFontSizeAttribute
                 ? !size || *size <= 0
                 : !Detail::SetTextAppearance(appearance, name, value).value_or(false)) {
             return false;
@@ -305,7 +353,7 @@ bool CalendarView::SetDate(std::optional<Date> date) {
     selected_          = date;
     ResetCursor(date);
     if (changed) {
-        EmitEvent("date-changed", date ? Detail::FormatCivilDate(*date) : std::string{});
+        EmitEvent(kDateChangedEvent, date ? Detail::FormatCivilDate(*date) : std::string{});
     }
     return true;
 }
@@ -371,8 +419,8 @@ void CalendarView::OnLayout() {
         MakeCells();
     }
     const bool rtl = GetWritingDirection() == YGDirectionRTL;
-    previous_->SetText(rtl ? "›" : "‹");
-    next_->SetText(rtl ? "‹" : "›");
+    previous_->SetText(rtl ? kNextChevron : kPreviousChevron);
+    next_->SetText(rtl ? kPreviousChevron : kNextChevron);
 }
 
 /**
@@ -581,9 +629,9 @@ void CalendarView::Choose(Date date) {
     }
     if (!commit_on_activation_) {
         Browse(date);
-        EmitEvent("date-selected", Detail::FormatCivilDate(date));
+        EmitEvent(kDateSelectedEvent, Detail::FormatCivilDate(date));
     } else if (SetDate(date) && selected_ == date) {
-        EmitEvent("date-selected", Detail::FormatCivilDate(date));
+        EmitEvent(kDateSelectedEvent, Detail::FormatCivilDate(date));
     }
 }
 
@@ -638,10 +686,10 @@ void CalendarView::RefreshCells() {
     const auto  monthText = std::to_string(unsigned(month.month()));
     heading_->SetText(language
                           .Format(
-                              "calendar.month-title",
+                              kCalendarMonthTitleKey,
                               {
-                                  { "year",  yearText},
-                                  {"month", monthText}
+                                  { kYear,  yearText},
+                                  {kMonth, monthText}
     })
                           .value_or(Detail::FormatCivilDate(month / 1).substr(0, 7)));
     heading_->SetTextColor(text_color_);
@@ -657,7 +705,7 @@ void CalendarView::RefreshCells() {
     for (std::size_t index = 0; index < days_.size(); ++index) {
         const auto date = Date(first_cell_ + days(index));
         days_[index]->SetText(
-            Detail::IsCivilDate(date) ? std::to_string(unsigned(date.day())) : "");
+            Detail::IsCivilDate(date) ? std::to_string(unsigned(date.day())) : kEmptyText);
     }
     RefreshDayAppearance();
 }

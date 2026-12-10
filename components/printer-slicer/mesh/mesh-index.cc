@@ -4,10 +4,12 @@
  */
 
 #include "mesh-index.h"
+#include "sample-ridges.h"
 
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <numeric>
 #include <tuple>
 #include <unordered_map>
 
@@ -72,10 +74,12 @@ double BuildIntervals(MeshIndex& mesh, std::size_t first, std::size_t last, std:
  * @param view Input vertices and triangle indices.
  * @param stop Cooperative cancellation.
  * @param mesh Validated output index.
+ * @param contactPitch Spacing for independent mesh feature sampling, or zero to disable.
  * @return Structured error or NONE.
  * @throws std::bad_alloc If storage cannot be allocated.
  */
-SliceError IndexMesh(const MeshView& view, std::stop_token stop, MeshIndex& mesh) {
+SliceError
+IndexMesh(const MeshView& view, std::stop_token stop, MeshIndex& mesh, double contactPitch) {
     // Keep edge and position indices representable on all supported word sizes.
     constexpr auto   kInvalid           = std::numeric_limits<std::uint32_t>::max();
     constexpr double kMaximumCoordinate = 1e6;
@@ -151,6 +155,17 @@ SliceError IndexMesh(const MeshView& view, std::stop_token stop, MeshIndex& mesh
     // Store the first triangle and incidence bit alongside each shared edge ID.
     std::unordered_map<std::uint64_t, std::uint32_t> edgeIndices;
     std::vector<std::size_t>                         firstUse;
+    std::vector<std::uint32_t>                       parents(count);
+    std::iota(parents.begin(), parents.end(), 0u);
+    const auto root = [&](std::uint32_t i) {
+        while (parents[i] != i) {
+            parents[i] = parents[parents[i]];
+            i          = parents[i];
+        }
+        return i;
+    };
+    std::vector<bool> minimum(contactPitch > 0.0 ? mesh.vertices_.size() : 0, true);
+    std::vector<std::array<std::uint32_t, 2>> ridges;
     mesh.faces_.reserve(triangles.size());
     for (std::size_t i = 0; i < triangles.size(); ++i) {
         if ((i & 1023u) == 0 && stop.stop_requested()) {
@@ -168,6 +183,7 @@ SliceError IndexMesh(const MeshView& view, std::stop_token stop, MeshIndex& mesh
 
         IndexedFace face{
             {}, std::min({a.z, b.z, c.z}), std::max({a.z, b.z, c.z}), std::abs(normal.z) / length};
+        face.shell_ = static_cast<std::uint32_t>(i);
         for (std::size_t j = 0; j < 3; ++j) {
             const auto [start, end] = std::minmax(triangle[j], triangle[(j + 1) % 3]);
             const auto key          = (static_cast<std::uint64_t>(start) << 32) | end;
@@ -175,12 +191,30 @@ SliceError IndexMesh(const MeshView& view, std::stop_token stop, MeshIndex& mesh
                 edgeIndices.try_emplace(key, static_cast<std::uint32_t>(mesh.edges_.size()));
             const auto edge = entry->second;
             if (inserted) {
+                const double z0 = mesh.vertices_[start].z, z1 = mesh.vertices_[end].z;
+                if (contactPitch > 0.0 && z0 >= z1) {
+                    minimum[start] = false;
+                }
+                if (contactPitch > 0.0 && z1 >= z0) {
+                    minimum[end] = false;
+                }
                 mesh.edges_.push_back({start, end});
                 firstUse.push_back(i);
             } else if (firstUse[edge] == triangles.size()) {
                 return {ErrorCode::NON_MANIFOLD_MESH, "Edge has more than two incident faces.", i};
             } else {
-                firstUse[edge] = triangles.size();
+                const double z = mesh.vertices_[start].z;
+                if (contactPitch > 0.0 && z > 0.0 && z == mesh.vertices_[end].z &&
+                    mesh.vertices_[triangle[(j + 2) % 3]].z > z) {
+                    const auto& other = triangles[firstUse[edge]];
+                    if (std::any_of(other.begin(), other.end(), [&](auto vertex) {
+                            return mesh.vertices_[vertex].z > z;
+                        })) {
+                        ridges.push_back({start, end});
+                    }
+                }
+                parents[root(face.shell_)] = root(static_cast<std::uint32_t>(firstUse[edge]));
+                firstUse[edge]             = triangles.size();
             }
             face.edges_[j] = edge;
         }
@@ -193,6 +227,23 @@ SliceError IndexMesh(const MeshView& view, std::stop_token stop, MeshIndex& mesh
             return {ErrorCode::OPEN_MESH, "Edge has only one incident face.", first};
         }
     }
+
+    for (auto& face : mesh.faces_) {
+        face.shell_ = root(face.shell_);
+    }
+    for (std::size_t i = 0; i < minimum.size(); ++i) {
+        if (minimum[i] && mesh.vertices_[i].z > 0.0) {
+            mesh.tips_.push_back(mesh.vertices_[i]);
+        }
+    }
+    if (!ridges.empty()) {
+        const auto status = SampleRidges(ridges, mesh.vertices_, contactPitch, stop, mesh.tips_);
+        if (status.code_ != ErrorCode::NONE) {
+            return status;
+        }
+    }
+    std::ranges::sort(
+        mesh.tips_, {}, [](glm::dvec3 point) { return std::array{point.z, point.y, point.x}; });
 
     // Canonical face order and bounded leaves keep queries independent of worker order.
     std::sort(mesh.faces_.begin(), mesh.faces_.end(), [](const auto& a, const auto& b) {

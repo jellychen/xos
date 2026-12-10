@@ -12,6 +12,17 @@
 namespace XOS::PrinterSlicer::Detail {
 
 /**
+ * @brief Computes the largest local bead that stays clear of every nearby edge.
+ * @param section Model's indexed boundaries.
+ * @param a First local centerline endpoint.
+ * @param b Second local centerline endpoint.
+ * @param maximum Nominal bead width in millimeters.
+ * @return Fitted width in millimeters.
+ */
+[[nodiscard]] double
+FittedBeadWidth(const EdgeIndex& section, glm::dvec2 a, glm::dvec2 b, double maximum);
+
+/**
  * @brief Recovers closed beads in narrow islands bounded by two convex rings.
  * @param section Indexed boundaries in local coordinates.
  * @param origin Offset from local coordinates to input XY.

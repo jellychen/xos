@@ -1,4 +1,4 @@
-"""Render finite-radius ray-traced AO for a reproducible 100-cube GLB from two cameras."""
+"""Render a matched 100-cube AO reference. Pass OUTPUT [--eevee] [--mixed] after Blender's --."""
 
 import math
 from pathlib import Path
@@ -10,7 +10,7 @@ from mathutils import Vector
 import numpy as np
 
 
-def Build():
+def Build(mixed):
     """Populate a 10-by-10 grid with varied gaps, heights and contact distances."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -21,8 +21,18 @@ def Build():
         for col in range(10):
             size = 0.51 + 0.055 * ((col * 3 + row * 7) % 8)
             gap = 0.11 if (col + row * 2) % 9 == 0 else 0.0
-            bpy.ops.mesh.primitive_cube_add(size=size, location=(
-                col - 4.5, row - 4.5, size / 2 + gap))
+            position = (col - 4.5, row - 4.5, size / 2 + gap)
+            if mixed and (row + col) % 3 == 0:
+                bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=size / 2,
+                                                     location=position)
+                for face in bpy.context.object.data.polygons:
+                    face.use_smooth = True
+            elif mixed and (row + col) % 3 == 1:
+                # Floating plates expose false shadows beneath thin, disconnected surfaces.
+                bpy.ops.mesh.primitive_cube_add(size=size, location=position)
+                bpy.context.object.scale = (1, 0.7, 0.08)
+            else:
+                bpy.ops.mesh.primitive_cube_add(size=size, location=position)
             obj = bpy.context.object
             obj.rotation_euler.z = math.radians(5 * ((col + 2 * row) % 3 - 1))
             obj.data.materials.append(material)
@@ -40,7 +50,8 @@ def Main():
     """Export the neutral material then render linear AO visibility without direct or bounce light."""
     out = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    scene, material = Build()
+    flags = sys.argv[sys.argv.index("--") + 2:]
+    scene, material = Build("--mixed" in flags)
     nodes = material.node_tree.nodes
     ao = nodes.new("ShaderNodeAmbientOcclusion")
     ao.inputs["Distance"].default_value = 0.55
@@ -50,7 +61,9 @@ def Main():
     links = material.node_tree.links
     links.new(ao.outputs["AO"], emission.inputs["Color"])
     surface = nodes["Material Output"].inputs["Surface"]
-    scene.render.engine = "CYCLES"
+    engine = "eevee" if "--eevee" in flags else "cycles"
+    scene.render.engine = "CYCLES" if engine == "cycles" else "BLENDER_EEVEE"
+    scene.eevee.taa_render_samples = 64
     scene.cycles.samples = 64
     scene.cycles.use_adaptive_sampling = False
     scene.cycles.use_denoising = False
@@ -70,7 +83,7 @@ def Main():
             w, h = image.size
             data = np.empty(w * h * 4, np.float32)
             image.pixels.foreach_get(data)
-            np.save(out / f"{shot}-cycles.npy", data.reshape(h, w, 4)[::-1, :, 0])
+            np.save(out / f"{shot}-{engine}.npy", data.reshape(h, w, 4)[::-1, :, 0])
             bpy.data.images.remove(image)
 
 

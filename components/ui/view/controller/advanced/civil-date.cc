@@ -11,6 +11,14 @@
 #include <charconv>
 
 namespace XOS::UI::Detail {
+namespace {
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kIsoDateFormat[] = "{:04}-{:02}-{:02}";
+
+}
 
 /**
  * @brief Reject nonexistent dates and values outside the four-digit range.
@@ -53,7 +61,7 @@ std::optional<std::chrono::year_month_day> ParseCivilDate(std::string_view text)
  */
 std::string FormatCivilDate(std::chrono::year_month_day date) {
     return Common::Format(
-        "{:04}-{:02}-{:02}", int(date.year()), unsigned(date.month()), unsigned(date.day()));
+        kIsoDateFormat, int(date.year()), unsigned(date.month()), unsigned(date.day()));
 }
 
 /**

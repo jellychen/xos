@@ -19,6 +19,19 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Declarative property names.
+ */
+constexpr char kThumbColorAttribute[]     = "thumb-color";
+constexpr char kFocusRingColorAttribute[] = "focus-ring-color";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kDragStartedEvent[]  = "drag-started";
+constexpr char kDragEndedEvent[]    = "drag-ended";
+constexpr char kValueChangedEvent[] = "value-changed";
+
+/**
  * @brief Maximum radius of the draggable thumb in logical pixels.
  */
 constexpr float kThumbRadius = 7;
@@ -32,9 +45,9 @@ constexpr float kThumbRadius = 7;
  * @return True for a valid attribute.
  */
 bool Slider::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "thumb-color" || name == "focus-ring-color") {
+    if (name == kThumbColorAttribute || name == kFocusRingColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
-            (name == "thumb-color" ? thumb_color_ : focus_color_) = *color;
+            (name == kThumbColorAttribute ? thumb_color_ : focus_color_) = *color;
             Invalidate();
             return true;
         }
@@ -126,6 +139,9 @@ bool Slider::OnPointer(const PointerEvent& event) {
         const bool tookThumb = std::abs(distance) <= radius;
         grab_                = tookThumb ? distance : 0;
         Invalidate();
+        if (HasEventSubscriber(kDragStartedEvent)) {
+            static_cast<void>(EmitEvent(kDragStartedEvent, GetValue()));
+        }
         if (tookThumb) {
             return true;
         }
@@ -137,12 +153,18 @@ bool Slider::OnPointer(const PointerEvent& event) {
         dragging_ = false;
         Invalidate();
         if (event.type_ == Type::CANCEL) {
+            if (HasEventSubscriber(kDragEndedEvent)) {
+                static_cast<void>(EmitEvent(kDragEndedEvent, GetValue()));
+            }
             return true;
         }
     }
     if (available > 0) {
         const auto fraction = (event.x_ - grab_ - radius) / available;
         SetValue(rtl ? 1 - fraction : fraction);
+    }
+    if (event.type_ == Type::UP && HasEventSubscriber(kDragEndedEvent)) {
+        static_cast<void>(EmitEvent(kDragEndedEvent, GetValue()));
     }
     return true;
 }
@@ -193,8 +215,8 @@ void Slider::OnFocusChanged(bool focused) {
  */
 void Slider::OnValueChanged(float value) {
     const auto callback = changed_;
-    if ((callback || HasEventSubscriber("value-changed")) && EmitEvent("value-changed", value) &&
-        callback) {
+    if ((callback || HasEventSubscriber(kValueChangedEvent)) &&
+        EmitEvent(kValueChangedEvent, value) && callback) {
         (*callback)(value);
     }
 }

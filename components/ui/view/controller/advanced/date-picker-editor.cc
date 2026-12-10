@@ -10,15 +10,36 @@
 #include <utility>
 
 namespace XOS::UI::Detail {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kMaxLengthAttribute[]         = "max-length";
+constexpr char kTextVerticalAlignAttribute[] = "text-vertical-align";
+constexpr char kOutlineWidthAttribute[]      = "outline-width";
+
+/**
+ * @brief Default values and palette entries.
+ */
+constexpr char kDefaultMaxLength[]    = "64";
+constexpr char kDefaultOutlineWidth[] = "0";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kCenter[] = "center";
+
+}
 
 /**
  * @brief Initialize a date draft that fits normal text clipboard and IME input.
  * @param owner Composite owning the editor.
  */
 DatePickerEditor::DatePickerEditor(DatePicker& owner) : owner_(&owner) {
-    SetAttribute("max-length", "64");
-    SetAttribute("text-vertical-align", "center");
-    SetAttribute("outline-width", "0");
+    SetAttribute(kMaxLengthAttribute, kDefaultMaxLength);
+    SetAttribute(kTextVerticalAlignAttribute, kCenter);
+    SetAttribute(kOutlineWidthAttribute, kDefaultOutlineWidth);
     SetBackground(SK_ColorTRANSPARENT);
 }
 

@@ -7,6 +7,7 @@
 #define PRINTER_SLICER_PRINTER_SLICER_H
 
 #include "pipeline.h"
+#include "support-material.h"
 
 #include <variant>
 #include <vector>

@@ -24,6 +24,7 @@ local views = {
     button = {{basic .. "button"}, {"label"}},
     calendar = {{advanced .. "calendar", advanced .. "civil-date"}, {"label"}},
     canvas = {{basic .. "canvas"}},
+    canvas_board = {{basic .. "canvas-board"}},
     check_box = {{basic .. "check-box"}, {"button"}},
     color_picker = {{advanced .. "color-picker-window", advanced .. "color-picker-surface"},
         {"button", "dialog", "text_field"}},
@@ -40,7 +41,6 @@ local views = {
     lottie = {{advanced .. "lottie", advanced .. "lottie-animation"}},
     markdown_editor = {{advanced .. "markdown-editor"}, {"markdown_view", "sublime_editor"}},
     markdown_view = {{advanced .. "markdown-view", advanced .. "markdown-parser"}, {"rich_text"}},
-    markdown_workspace = {{advanced .. "markdown-workspace"}, {"markdown_editor", "scroll_view"}},
     menu_window = {{container .. "menu-window", container .. "menu-item", container .. "menu-style"},
         {"label", "popup", "scroll_view"}},
     message_box = {{advanced .. "message-box", advanced .. "message-box-options"}, {"button", "dialog"}},
@@ -57,20 +57,23 @@ local views = {
     split_pane = {{container .. "split-pane"}},
     split_view = {{container .. "split-view"}, {"split_pane"}},
     stacked_view = {{container .. "stacked-view"}},
-    sublime_editor = {{advanced .. "sublime-editor", advanced .. "cpp-syntax"}, {"text_field"}},
+    sublime_editor = {{advanced .. "sublime-editor", advanced .. "sublime-editor-theme",
+        advanced .. "cpp-syntax"}, {"text_field"}},
     svg = {{basic .. "svg"}},
     switch = {{basic .. "switch"}, {"check_box"}},
     tab_page = {{container .. "tab-page"}},
     tab_view = {{container .. "tab-view"}, {"button", "tab_page"}},
     text_field = {{basic .. "text-field", basic .. "text-block-layout", basic .. "text-block-preedit",
         basic .. "text-word-navigation"}, {"scroll_bar"}},
+    video_view = {{basic .. "video-view", basic .. "video-playback-status"}},
     web_view = {{advanced .. "web", advanced .. "web-navigation-delegate"}},
 }
 
 XOS_UI_ENABLED_VIEWS = {}
 local function enables_view(name)
     if XOS_UI_ENABLED_VIEWS[name] == nil then
-        local enabled = XOS_UI_VIEWS[name] == true
+        local enabled = XOS_UI_VIEWS[name] == true and
+            (name ~= "video_view" or has_config("ui_video"))
         if enabled then
             for _, dependency in ipairs(views[name][2] or {}) do
                 if not enables_view(dependency) then
@@ -114,6 +117,9 @@ target("ui")
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
     set_kind("static")
     add_deps("common")
+    if enabled.video_view then
+        add_deps("av", {public = true})
+    end
     if enabled.rich_editor and XOS_BUILD_UI_CLIPBOARD then
         add_deps("clipboard")
         add_defines("XOS_UI_RICH_CLIPBOARD")
@@ -194,9 +200,13 @@ target("ui")
     end
 
     if is_plat("macosx") then
-        add_files("platform/backend/macos/*.mm|appkit-web-*.mm")
+        add_files("platform/backend/macos/*.mm|appkit-web-*.mm|metal-renderer.mm")
         add_mxflags("-fobjc-arc", {force = true})
-        add_defines("SK_METAL", "XOS_UI_APPKIT")
+        add_defines("XOS_UI_APPKIT")
+        if has_config("ui_macos_metal") then
+            add_files("platform/backend/macos/metal-renderer.mm")
+            add_defines("SK_METAL", "NXR_UI_APPKIT_METAL")
+        end
         add_frameworks("AppKit", "CoreFoundation", "CoreGraphics", "CoreText", "CoreVideo",
             "Foundation", "ImageIO", "IOSurface", "Metal", "QuartzCore", {public = true})
         if enabled.web_view then

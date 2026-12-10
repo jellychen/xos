@@ -20,14 +20,17 @@ namespace XOS::PrinterSlicer::Detail {
  * @param options Print process, placement, and optional calibrated loads.
  * @param stop Cooperative cancellation.
  * @param layers Path and contact destination on successful slicing.
+ * @param tips Elevated point minima and hanging ridge samples from the original welded mesh, in
+ * local coordinates.
  * @return Failure with the relevant layer index, or NONE.
  */
 [[nodiscard]] SliceError BuildAutoSupports(
-    std::span<const EdgeIndex> sections,
-    glm::dvec2                 origin,
-    const SliceOptions&        options,
-    std::stop_token            stop,
-    std::vector<Layer>&        layers);
+    std::span<const EdgeIndex>  sections,
+    glm::dvec2                  origin,
+    const SliceOptions&         options,
+    std::stop_token             stop,
+    std::vector<Layer>&         layers,
+    std::span<const glm::dvec3> tips = {});
 
 }
 

@@ -5,6 +5,7 @@
 
 #include "../../backend-internal.h"
 #include "../../environment-native.h"
+#include "../../file-open-native.h"
 #include "../../storage-internal.h"
 #include "common/functional/scope-exit.h"
 
@@ -29,6 +30,7 @@
 #include <tlhelp32.h>
 
 #include <algorithm>
+#include <future>
 #include <limits>
 #include <mutex>
 #include <vector>
@@ -193,24 +195,75 @@ bool InteractiveSession() {
 }
 
 /**
- * @brief Submits a local path or registered URI to the Shell handler.
+ * @brief Translates a Windows Shell launch or selection failure.
+ * @param error Win32 error from the Shell or application registration lookup.
+ * @return A portable handler, cancellation, resource or system error.
+ */
+Error FileOpenFailure(DWORD error) {
+    switch (error) {
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:
+    case ERROR_NO_ASSOCIATION:
+        return Unavailable("Windows could not resolve the file or its requested application");
+    case ERROR_CANCELLED: return {ErrorCode::CANCELLED, "Application selection was cancelled"};
+    case ERROR_NOT_ENOUGH_MEMORY:
+    case ERROR_OUTOFMEMORY:
+        return {ErrorCode::RESOURCE_EXHAUSTED, "The Windows Shell ran out of memory"};
+    case ERROR_CALL_NOT_IMPLEMENTED: return Unsupported();
+    default:                         return WinError(error);
+    }
+}
+
+/**
+ * @brief Invokes a Shell action in an STA without changing the caller's COM apartment.
+ * @tparam Operation Callable that submits the action and returns a portable result.
+ * @param action Borrowed operation to complete before this function returns.
+ * @return The Shell result or an error initializing its thread or apartment.
+ */
+template <class Operation>
+ActionResult InShellApartment(const Operation& action) {
+    return GuardNativeResult([&]() -> ActionResult {
+        const ComApartment current;
+        if (current.initialized_ != RPC_E_CHANGED_MODE) {
+            return SUCCEEDED(current.initialized_)
+                       ? action()
+                       : FileOpenFailure(HRESULT_CODE(current.initialized_));
+        }
+        // Shell extensions may require an STA. Only callers already in another apartment need a
+        // worker. Shell windows have no parent HWND in the calling apartment.
+        return std::async(
+                   std::launch::async,
+                   [&]() -> ActionResult {
+                       const ComApartment worker;
+                       return SUCCEEDED(worker.initialized_)
+                                  ? action()
+                                  : FileOpenFailure(HRESULT_CODE(worker.initialized_));
+                   })
+            .get();
+    });
+}
+
+/**
+ * @brief Submits a local path or registered URI to the default Shell handler.
  * @param uri Validated native URI to open.
- * @return Success if the requested operation was accepted, or an error describing why it failed.
+ * @return Successful Shell dispatch or its portable error.
  */
 ActionResult OpenUri(const wchar_t* uri) {
     if (!InteractiveSession()) {
         return Unavailable("Opening a URI requires an interactive Windows session");
     }
-    const ComApartment com;
-    const auto         result = reinterpret_cast<INT_PTR>(
-        ShellExecuteW(nullptr, L"open", uri, nullptr, nullptr, SW_SHOWNORMAL));
-    if (result > 32) {
+    return InShellApartment([&]() -> ActionResult {
+        SHELLEXECUTEINFOW request{};
+        request.cbSize = sizeof(request);
+        request.fMask  = SEE_MASK_NOASYNC;
+        request.lpVerb = L"open";
+        request.lpFile = uri;
+        request.nShow  = SW_SHOWNORMAL;
+        if (!ShellExecuteExW(&request)) {
+            return FileOpenFailure(GetLastError());
+        }
         return std::monostate{};
-    }
-    if (result == SE_ERR_NOASSOC || result == SE_ERR_FNF) {
-        return Unavailable("Windows has no handler for this URI");
-    }
-    return WinError(static_cast<DWORD>(result));
+    });
 }
 
 /**
@@ -325,8 +378,11 @@ public:
         case Capability::OPEN_PATH:
         case Capability::REVEAL_PATH:
             return InteractiveSession() ? Availability::AVAILABLE : Availability::UNAVAILABLE;
-        case Capability::LOGIN_STARTUP:
-            return HasApplicationId() ? Availability::AVAILABLE : Availability::UNAVAILABLE;
+        case Capability::LOGIN_STARTUP: {
+            const auto  state = GetLoginStartup();
+            const auto* error = std::get_if<Error>(&state);
+            return error ? ErrorAvailability(*error) : Availability::AVAILABLE;
+        }
         default: return Backend::Query(capability);
         }
     }
@@ -732,6 +788,76 @@ private:
 };
 
 }  // namespace
+
+/**
+ * @brief Checks whether the process belongs to an interactive Shell session.
+ * @param mode Explicit application or system chooser mode.
+ * @return Availability of the Windows Shell for the current process.
+ */
+Availability Internal::QueryNativeFileOpen(FileOpenMode mode) {
+    if (mode == FileOpenMode::DEFAULT_APPLICATION) {
+        return Availability::UNSUPPORTED;
+    }
+    return InteractiveSession() ? Availability::AVAILABLE : Availability::UNAVAILABLE;
+}
+
+/**
+ * @brief Opens a file using an explicit registered Shell class or Windows' Open With dialog.
+ * @param path Validated absolute path to a regular file.
+ * @param options Handler selection strategy and optional ProgID.
+ * @return Result of the Shell operation or application selection.
+ */
+ActionResult Internal::OpenNativeFile(const Path& path, const FileOpenOptions& options) {
+    if (!InteractiveSession()) {
+        return Unavailable("Opening a file requires an interactive Windows session");
+    }
+    return InShellApartment([&]() -> ActionResult {
+        if (options.mode_ == FileOpenMode::CHOOSE_APPLICATION) {
+            const OPENASINFO request{path.c_str(), nullptr, OAIF_EXEC};
+            const auto       result = SHOpenWithDialog(nullptr, &request);
+            if (result == S_OK) {
+                return std::monostate{};
+            }
+            if (result == E_NOTIMPL) {
+                return Unsupported();
+            }
+            if (result == S_FALSE || result == E_ABORT) {
+                return FileOpenFailure(ERROR_CANCELLED);
+            }
+            return FileOpenFailure(HRESULT_CODE(result));
+        }
+
+        // An explicit request must resolve a registered open verb before asking the Shell to
+        // launch.
+        const auto  appId = Wide(options.application_id_);
+        RegistryKey app;
+        RegistryKey verb;
+        auto error = RegOpenKeyExW(HKEY_CLASSES_ROOT, appId.c_str(), 0, KEY_READ, &app.value_);
+        if (error == ERROR_FILE_NOT_FOUND && appId.size() > 4 &&
+            EqualOrdinal(std::wstring_view(appId).substr(appId.size() - 4), L".exe")) {
+            const auto registeredExecutable = L"Applications\\" + appId;
+            error                           = RegOpenKeyExW(
+                HKEY_CLASSES_ROOT, registeredExecutable.c_str(), 0, KEY_READ, &app.value_);
+        }
+        if (error == ERROR_SUCCESS) {
+            error = RegOpenKeyExW(app.value_, L"shell\\open", 0, KEY_READ, &verb.value_);
+        }
+        if (error != ERROR_SUCCESS) {
+            return FileOpenFailure(static_cast<DWORD>(error));
+        }
+        SHELLEXECUTEINFOW request{};
+        request.cbSize    = sizeof(request);
+        request.fMask     = SEE_MASK_CLASSKEY | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+        request.lpVerb    = L"open";
+        request.lpFile    = path.c_str();
+        request.nShow     = SW_SHOWNORMAL;
+        request.hkeyClass = app.value_;
+        if (!ShellExecuteExW(&request)) {
+            return FileOpenFailure(GetLastError());
+        }
+        return std::monostate{};
+    });
+}
 
 /**
  * @brief Reads the current value through the case-insensitive Win32 environment.

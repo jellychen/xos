@@ -353,7 +353,35 @@ public:
             pressed_ ? WPE_MODIFIER_POINTER_BUTTON1 : static_cast<WPEModifiers>(0);
         WPEEvent* native = nullptr;
         switch (event.type_) {
-        case PointerEvent::Type::CONTEXT_MENU: return false;
+        case PointerEvent::Type::CONTEXT_MENU: {
+            // The desktop host routes one context gesture. WebKit expects a right-button pair.
+            auto* down = wpe_event_pointer_button_new(
+                WPE_EVENT_POINTER_DOWN,
+                view_,
+                WPE_INPUT_SOURCE_MOUSE,
+                time,
+                static_cast<WPEModifiers>(modifiers | WPE_MODIFIER_POINTER_BUTTON3),
+                3,
+                event.x_,
+                event.y_,
+                1);
+            if (!down) {
+                return false;
+            }
+            wpe_view_event(view_, down);
+            wpe_event_unref(down);
+            native = wpe_event_pointer_button_new(
+                WPE_EVENT_POINTER_UP,
+                view_,
+                WPE_INPUT_SOURCE_MOUSE,
+                time,
+                modifiers,
+                3,
+                event.x_,
+                event.y_,
+                1);
+            break;
+        }
         case PointerEvent::Type::DOWN:
             pressed_ = true;
             native   = wpe_event_pointer_button_new(

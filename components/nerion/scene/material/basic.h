@@ -15,6 +15,7 @@
 #include "side.h"
 #include "../texture.h"
 
+#include <any>
 #include <optional>
 
 namespace XOS::Nerion {
@@ -164,6 +165,45 @@ struct MeshBasicMaterial {
      * @details Set false to hide a single material slot without affecting its neighboring groups.
      */
     bool visible_{true};
+
+    /**
+     * @brief Optional application data. Starts empty and is ignored by the renderer.
+     * @details Assign a copyable value and read it with std::any_cast<T>(&user_data_).
+     */
+    std::any user_data_{};
+
+    /**
+     * @brief Capture the renderable settings without retaining application data.
+     * @return Independent frame settings with an empty user payload.
+     */
+    [[nodiscard]] MeshBasicMaterial CopyRenderState() const {
+        return {
+            .color_                 = color_,
+            .map_                   = map_,
+            .opacity_               = opacity_,
+            .transparent_           = transparent_,
+            .unlit_                 = unlit_,
+            .fog_                   = fog_,
+            .wireframe_             = wireframe_,
+            .depth_test_            = depth_test_,
+            .depth_write_override_  = depth_write_override_,
+            .force_single_pass_     = force_single_pass_,
+            .side_                  = side_,
+            .shadow_side_           = shadow_side_,
+            .blending_              = blending_,
+            .depth_func_            = depth_func_,
+            .color_write_           = color_write_,
+            .polygon_offset_        = polygon_offset_,
+            .polygon_offset_factor_ = polygon_offset_factor_,
+            .polygon_offset_units_  = polygon_offset_units_,
+            .custom_blend_          = custom_blend_,
+            .clipping_              = clipping_,
+            .alpha_to_coverage_     = alpha_to_coverage_,
+            .alpha_hash_            = alpha_hash_,
+            .allow_override_        = allow_override_,
+            .visible_               = visible_,
+        };
+    }
 };
 
 }  // namespace XOS::Nerion

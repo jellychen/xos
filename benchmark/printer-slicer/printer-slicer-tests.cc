@@ -4,6 +4,7 @@
  */
 
 #include "fixtures.h"
+#include "components/printer-slicer/formats/motion-time.h"
 #include "components/printer-slicer/formats/plan-gcode-paths.h"
 #include "components/printer-slicer/gcode.h"
 #include "components/printer-slicer/passes/supports/tree-section-load.h"
@@ -289,7 +290,9 @@ void TestHatchTravel() {
     GcodeOptions settings;
     settings.center_on_bed_ = false;
     const auto emit         = [&](bool optimize) {
-        settings.optimize_hatch_travel_ = optimize;
+        const bool support                = IsSupport(layer.paths_.front().role_);
+        settings.optimize_hatch_travel_   = !support && optimize;
+        settings.optimize_support_travel_ = support && optimize;
         std::ostringstream output;
         Require(
             WriteGcode(output, {&layer, 1}, settings).code_ == ErrorCode::NONE,
@@ -320,12 +323,68 @@ void TestHatchTravel() {
         std::sort(strokes.begin(), strokes.end());
         return std::make_tuple(strokes, filament, distance);
     };
-    const auto [original, originalFilament, originalTravel]    = emit(false);
-    const auto [optimized, optimizedFilament, optimizedTravel] = emit(true);
+    for (const auto role :
+         {PathRole::SPARSE_FILL, PathRole::SUPPORT, PathRole::SUPPORT_INTERFACE}) {
+        // Longer support runs exercise nearest-neighbor ordering and direction optimization.
+        if (role == PathRole::SUPPORT) {
+            for (double y : {10.0, 24.0, 12.0, 26.0}) {
+                layer.paths_.push_back({
+                    {{5.0, y}, {25.0, y}},
+                    role, 0.45, false
+                });
+            }
+        }
+        for (auto& stroke : layer.paths_) {
+            stroke.role_ = role;
+        }
+        const auto [original, originalFilament, originalTravel]    = emit(false);
+        const auto [optimized, optimizedFilament, optimizedTravel] = emit(true);
+        Require(
+            optimized == original && std::abs(optimizedFilament - originalFilament) < 1e-8,
+            "hatch travel changed the printed geometry or filament quantity");
+        Require(optimizedTravel < originalTravel * 0.65, "hatch travel did not improve");
+    }
+}
+
+/**
+ * @brief Checks cooling time, speed floor, and protected bridge feeds in serialized G-code.
+ */
+void TestShortLayerCooling() {
+    Layer layer;
+    layer.top_z_ = 0.2;
+    layer.paths_.push_back({
+        {{1, 1}, {21, 1}},
+        PathRole::SOLID_FILL, 0.45, false
+    });
+    GcodeOptions printer;
+    printer.center_on_bed_ = false;
+    printer.outer_speed_   = 20.0;
+    const auto feed        = [&](double target) {
+        printer.minimum_layer_seconds_ = target;
+        std::ostringstream output;
+        Require(
+            WriteGcode(output, {&layer, 1}, printer).code_ == ErrorCode::NONE,
+            "cooling test export failed");
+        std::istringstream lines(output.str());
+        for (std::string line; std::getline(lines, line);) {
+            if (line.starts_with("G1 X")) {
+                return std::stod(line.substr(line.rfind('F') + 1)) / 60;
+            }
+        }
+        throw std::runtime_error("missing cooling test extrusion");
+    };
+    const double fixed = 0.2 / 15 + std::sqrt(2.0) / printer.travel_speed_;
+    Require(feed(0) == 20 && feed(0.5) == 20, "long layers were unnecessarily slowed");
     Require(
-        optimized == original && std::abs(optimizedFilament - originalFilament) < 1e-8,
-        "hatch travel changed the printed geometry or filament quantity");
-    Require(optimizedTravel < originalTravel * 0.65, "hatch travel did not improve");
+        std::abs(fixed + 20 / feed(3.0) - 3.0) < 0.001,
+        "short layer did not meet its reachable cooling time");
+    Require(feed(100) == 4, "cooling reduced the print speed below its limit");
+    layer.paths_.front().role_ = PathRole::BRIDGE;
+    Require(feed(100) == printer.bridge_speed_, "cooling changed the tuned bridge feed");
+    printer.cooling_speed_floor_ratio_ = 0.0;
+    Require(
+        ValidateGcodePlan({&layer, 1}, printer).code_ == ErrorCode::INVALID_OPTIONS,
+        "unrepresentable cooling speed fraction passed preflight");
 }
 
 /**
@@ -742,6 +801,144 @@ void TestBridge() {
         }
     }
     Require(bridges > 0, "anchored bottom spans were not classified as bridges");
+    auto perpendicular = model;
+    for (auto& vertex : perpendicular.vertices_) {
+        vertex = {30.0 - vertex.y, vertex.x, vertex.z};
+    }
+    Join(model, perpendicular);
+    std::size_t horizontal = 0, vertical = 0;
+    for (const auto& layer : Layers(Slice(model.View(), pipeline))) {
+        for (const auto& path : layer.paths_) {
+            if (path.role_ == PathRole::BRIDGE) {
+                const auto d = path.points_.back() - path.points_.front();
+                horizontal += path.points_.front().x < 15 && std::abs(d.y) < 1e-8;
+                vertical += path.points_.front().x > 15 && std::abs(d.x) < 1e-8;
+            }
+        }
+    }
+    Require(horizontal && vertical, "two perpendicular bridges lost independent anchors");
+}
+
+/**
+ * @brief Checks two independent bridge spans and their finite anchoring lengths under one roof.
+ */
+void TestSharedRoof() {
+    auto model = Box(32, 20, 6);
+    for (const bool turn : {false, true}) {
+        auto cavity = Box(turn ? 4 : 10, turn ? 10 : 4, 2);
+        for (auto& p : cavity.vertices_) {
+            p += glm::dvec3(turn ? 23 : 3, 4, 2);
+        }
+        for (auto& face : cavity.triangles_) {
+            std::swap(face[1], face[2]);
+        }
+        Join(model, cavity);
+    }
+    Pipeline pipeline;
+    pipeline.options_.bridge_anchor_mm_ = 0.8;
+    const auto  layers                  = Layers(Slice(model.View(), pipeline));
+    std::size_t alongX = 0, alongY = 0;
+    for (const auto& layer : layers) {
+        for (const auto& path : layer.paths_) {
+            if (path.role_ != PathRole::BRIDGE) {
+                continue;
+            }
+            const auto start = path.points_.front(), delta = path.points_.back() - start;
+            Require(
+                std::abs(glm::length(delta) - 5.6) < 1e-7,
+                "bridge used the wrong span or anchor extension");
+            if (start.x < 17 && std::abs(delta.x) < 1e-8) {
+                ++alongY;
+            }
+            if (start.x > 17 && std::abs(delta.y) < 1e-8) {
+                ++alongX;
+            }
+        }
+    }
+    Require(alongX && alongY, "connected roof did not select distinct local bridge directions");
+    pipeline.options_.bridge_anchor_mm_ = 25.0;
+    for (const auto& layer : Layers(Slice(model.View(), pipeline))) {
+        Require(
+            std::ranges::none_of(
+                layer.paths_, [](const Toolpath& path) { return path.role_ == PathRole::BRIDGE; }),
+            "bridge claimed an anchor longer than the available ledge");
+    }
+}
+
+/**
+ * @brief Checks a tapered strip, optional exposed-skin finishing, and the shared motion estimator.
+ */
+void TestFinishingAndMotion() {
+    const std::array<glm::dvec2, 4> outline{
+        {{0, 0}, {10, 0}, {10, 0.42}, {0, 0.26}}
+    };
+    const std::array<std::array<std::uint32_t, 3>, 2> cap{
+        {{0, 1, 2}, {0, 2, 3}}
+    };
+    const auto strip = Layers(Slice(Prism(outline, cap, 1).View()));
+    Require(ValidateGcodePlan(strip).code_ == ErrorCode::NONE, "tapered strip cannot be exported");
+    for (const auto& layer : strip) {
+        Require(
+            layer.paths_.size() == 1 && layer.paths_[0].role_ == PathRole::THIN_WALL &&
+                !layer.paths_[0].segment_widths_.empty() &&
+                std::abs(
+                    layer.paths_[0].segment_widths_.front() -
+                    layer.paths_[0].segment_widths_.back()) > 0.08,
+            "tapered wall lost its width gradient");
+    }
+    Pipeline pipeline;
+    pipeline.options_.iron_top_surfaces_ = true;
+    const auto  layers                   = Layers(Slice(Box(12, 10, 1).View(), pipeline));
+    std::size_t iron = 0, skin = 0;
+    for (const auto& layer : layers) {
+        for (const auto& path : layer.paths_) {
+            if (path.role_ == PathRole::TOP_SURFACE || path.role_ == PathRole::IRONING) {
+                Require(&layer == &layers.back(), "surface finishing below exposed skin");
+                iron += path.role_ == PathRole::IRONING;
+                skin += path.role_ == PathRole::TOP_SURFACE;
+            }
+        }
+    }
+    Require(iron > skin && skin > 0, "missing fine top finishing raster");
+    GcodeOptions machine;
+    machine.top_fan_percent_ = 40;
+    std::ostringstream output;
+    Require(
+        WriteGcode(output, layers, machine).code_ == ErrorCode::NONE &&
+            output.str().find("M106 S102") != std::string::npos,
+        "missing surface fan command");
+    const MotionProfile profile{100, 100, 100, 0.0};
+    Detail::MotionTime  straight(profile), reverse(profile);
+    straight.Add({5, 0, 0, 0}, 100, false);
+    straight.Add({5, 0, 0, 0}, 100, false);
+    reverse.Add({5, 0, 0, 0}, 100, false);
+    reverse.Add({-5, 0, 0, 0}, 100, false);
+    Require(
+        std::abs(straight.Seconds() - 2 * std::sqrt(10.0 / 100)) < 1e-9 &&
+            std::abs(reverse.Seconds() - 4 * std::sqrt(5.0 / 100)) < 1e-9,
+        "junction lookahead violates acceleration limits");
+    Detail::MotionTime cruise(profile);
+    cruise.Add({20, 0, 0, 0}, 10, false);
+    Require(
+        std::abs(cruise.Seconds() - 2.1) < 1e-9, "constant-speed portion of a long move was lost");
+    const MotionProfile cornerProfile{100, 100, 100, 0.1};
+    Detail::MotionTime  corner(cornerProfile);
+    corner.Add({10, 0, 0, 0}, 100, false);
+    corner.Add({0, 10, 0, 0}, 100, false);
+    const double junctionSquared = 10 * (1 + std::sqrt(2.0));
+    const double expectedCorner =
+        (4 * std::sqrt(1000 + junctionSquared / 2) - 2 * std::sqrt(junctionSquared)) / 100;
+    Require(
+        std::abs(corner.Seconds() - expectedCorner) < 1e-9,
+        "corner entry exceeded junction deviation");
+    const auto slow = EstimatePrintTime(layers, machine, profile),
+               fast = EstimatePrintTime(layers, machine);
+    Require(
+        std::get<double>(slow) > std::get<double>(fast), "public estimator ignored acceleration");
+    Require(
+        std::get<SliceError>(EstimatePrintTime(layers, machine, {0, 100, 100, 0})).code_ ==
+            ErrorCode::INVALID_OPTIONS,
+        "invalid machine acceleration accepted");
 }
 
 /**
@@ -880,6 +1077,17 @@ void TestPrintReadiness() {
     };
     expectRejected(collapsed, "export accepted a path without any emitted extrusion");
 
+    auto missingBead = valid;
+    missingBead[1].paths_.push_back({
+        {{2.0, 2.0}, {2.000009, 2.0}, {2.0, 4.0}},
+        PathRole::SUPPORT, 0.45, false
+    });
+    const glm::dvec2 tip(2.225005, 2.0);
+    missingBead[kLayer].support_contacts_.push_back(
+        {glm::dvec3(tip, missingBead[kLayer].bottom_z_), tip, 1});
+    expectRejected(
+        missingBead, "export credited a support segment shorter than its emission limit");
+
     auto airGap = valid;
     airGap[kLayer].contours_.clear();
     airGap[kLayer].paths_.clear();
@@ -919,6 +1127,7 @@ int main() {
         TestCurvedThinWall();
         TestMixedThinIslands();
         TestHatchTravel();
+        TestShortLayerCooling();
         TestEnclosedRetraction();
         TestOptimalHatchWindow();
         TestChain();
@@ -926,6 +1135,8 @@ int main() {
         TestTreeSectionSizing();
         TestSupports();
         TestBridge();
+        TestSharedRoof();
+        TestFinishingAndMotion();
         TestAdaptiveAndSplit();
         TestMeshAndGcode();
         TestPrintReadiness();

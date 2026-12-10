@@ -1,7 +1,9 @@
 includes("xmake.config.lua")
 
 local native_downloads = is_plat("watchos") or has_config("net_native_downloads")
-local audio_http_only = has_config("audio_only") and not has_config("net_only") and
+local media_http_only = (has_config("audio_only") or has_config("av_only") or
+    (has_config("ui_only") and has_config("ui_video"))) and
+    not has_config("net_only") and
     get_config("net") ~= true and not has_config("net_full")
 local native_features = {http = true, ping = true, arp = true, icmp = true}
 local legacy_options = {ssh = "net_ssh", smb = "net_smb", capture = "net_capture"}
@@ -14,8 +16,8 @@ for name, enabled in pairs(NET_PROTOCOLS) do
     if type(override) == "boolean" then
         enabled = override
     end
-    -- Audio's only network dependency is the HTTP client and downloader.
-    NET_ENABLED[name] = enabled == true and (not audio_http_only or name == "http") and
+    -- Audio and AV only use the HTTP client and downloader in their standalone builds.
+    NET_ENABLED[name] = enabled == true and (not media_http_only or name == "http") and
         (not native_downloads or native_features[name] == true) and
         (name ~= "ping" or not XOS_COMPONENTS or XOS_COMPONENTS["link-probe"])
     all_enabled = all_enabled and NET_ENABLED[name]

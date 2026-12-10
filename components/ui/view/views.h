@@ -48,6 +48,9 @@
 #if !defined(XOS_UI_DISABLE_VIEW_CANVAS)
 #include "controller/basic/canvas.h"
 #endif
+#if !defined(XOS_UI_DISABLE_VIEW_CANVAS_BOARD)
+#include "controller/basic/canvas-board.h"
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_CHECK_BOX)
 #include "controller/basic/check-box.h"
 #endif
@@ -108,9 +111,6 @@
 #if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_VIEW)
 #include "controller/advanced/markdown-view.h"
 #endif
-#if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_WORKSPACE)
-#include "controller/advanced/markdown-workspace.h"
-#endif
 #if !defined(XOS_UI_DISABLE_VIEW_MESSAGE_BOX)
 #include "controller/advanced/message-box.h"
 #endif
@@ -125,6 +125,9 @@
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_SUBLIME_EDITOR)
 #include "controller/advanced/sublime-editor.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_VIDEO_VIEW)
+#include "view/controller/basic/video-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
 #include "controller/advanced/web.h"

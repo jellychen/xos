@@ -995,7 +995,7 @@ private:
     SkColor scrollbar_thumb_color_ = 0xff80899e;
 
     /**
-     * @brief Themeable text and caret color.
+     * @brief Themeable text color and default bar caret color.
      */
     SkColor text_color_ = SkColorSetRGB(28, 31, 38);
 
@@ -1003,6 +1003,16 @@ private:
      * @brief Explicit placeholder color, or the default translucent text color.
      */
     std::optional<SkColor> placeholder_color_;
+
+    /**
+     * @brief Explicit caret color, with a style-dependent default when absent.
+     */
+    std::optional<SkColor> caret_color_;
+
+    /**
+     * @brief Explicit selection fill, or the translucent accent when absent.
+     */
+    std::optional<SkColor> selection_color_;
 
     /**
      * @brief Themeable focused border, selection and composition accent.

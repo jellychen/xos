@@ -6,6 +6,7 @@
 #include "offset-walls.h"
 
 #include "trace-thin-ring.h"
+#include "../../geometry/ring-index.h"
 
 #include "../../geometry/scan-line.h"
 
@@ -354,6 +355,69 @@ bool OffsetSeparated(
 }
 
 /**
+ * @brief Fits a variable bead between the two long sides of a narrow tapered quadrilateral.
+ * @param section All model boundaries for whole-segment clearance checks.
+ * @param ring Exterior strip polygon in input coordinates.
+ * @param origin XY translation for local calculations.
+ * @param options Width and path budget.
+ * @param layer Destination for the certified open path.
+ * @return Failure or NONE, leaving unsupported shapes to the normal preflight.
+ */
+SliceError AddTaper(
+    const EdgeIndex&    section,
+    const Contour&      ring,
+    glm::dvec2          origin,
+    const SliceOptions& options,
+    Layer&              layer) {
+    const auto& p = ring.points_;
+    if (ring.hole_ || p.size() != 4) {
+        return {};
+    }
+    std::size_t side = 0;
+    for (std::size_t i = 1; i < 4; ++i) {
+        if (glm::length(p[(i + 1) % 4] - p[i]) > glm::length(p[(side + 1) % 4] - p[side])) {
+            side = i;
+        }
+    }
+    const auto   a = p[side] - origin, b = p[(side + 1) % 4] - origin;
+    const auto   c = p[(side + 3) % 4] - origin, d = p[(side + 2) % 4] - origin;
+    const double width = options.line_width_, height = layer.top_z_ - layer.bottom_z_;
+    if (glm::length(c - a) >= width || glm::length(d - b) >= width ||
+        glm::dot(b - a, d - c) <= 0.0) {
+        return {};
+    }
+    const auto   start = (a + c) * 0.5, end = (b + d) * 0.5;
+    const double length = glm::length(end - start);
+    if (length <= 2.0 * width) {
+        return {};
+    }
+    const auto   axis  = (end - start) / length;
+    const double inset = width * 0.5;
+    // Subdivide by width change rather than absolute length to bound work on long strips.
+    const auto count = static_cast<std::size_t>(std::clamp(
+        std::ceil(std::abs(glm::length(c - a) - glm::length(d - b)) / (0.05 * width)), 2.0, 32.0));
+    Toolpath   path{{}, PathRole::THIN_WALL, 0.0, false};
+    for (std::size_t i = 0; i <= count; ++i) {
+        const auto point = start + axis * std::lerp(inset, length - inset, double(i) / count);
+        if (i) {
+            const auto   previous = path.points_.back() - origin;
+            const double fitted   = FittedBeadWidth(section, previous, point, width);
+            if (fitted < height || !Contains(section, (point + previous) * 0.5)) {
+                return {};
+            }
+            path.width_ = std::max(path.width_, fitted);
+            path.segment_widths_.push_back(fitted);
+        }
+        path.points_.push_back(point + origin);
+    }
+    if (layer.paths_.size() >= options.max_paths_per_layer_) {
+        return {ErrorCode::RESOURCE_LIMIT, "Tapered wall path limit exceeded."};
+    }
+    layer.paths_.push_back(std::move(path));
+    return {};
+}
+
+/**
  * @brief Traces a fitted single bead between nearby opposing section boundaries.
  * @param index Section boundary index.
  * @param origin Translation back to input XY.
@@ -534,6 +598,31 @@ SliceError BuildWalls(
         status = AddThinWalls(index, origin, options, stop, recovered, layer);
         if (status.code_ != ErrorCode::NONE) {
             return status;
+        }
+        if (std::any_of(layer.contours_.begin(), layer.contours_.end(), [&](const Contour& ring) {
+                if (ring.hole_ || ring.points_.size() != 4) {
+                    return false;
+                }
+                const auto& p = ring.points_;
+                return (glm::length(p[1] - p[0]) < width && glm::length(p[3] - p[2]) < width) ||
+                       (glm::length(p[2] - p[1]) < width && glm::length(p[0] - p[3]) < width);
+            })) {
+            const RingIndex   owners(layer.contours_);
+            std::vector<bool> occupied(layer.contours_.size());
+            for (const auto& path : layer.paths_) {
+                const auto id = owners.FindIsland(path.points_.front());
+                if (id != kNoContour) {
+                    occupied[id] = true;
+                }
+            }
+            for (std::size_t i = 0; i < layer.contours_.size(); ++i) {
+                if (!occupied[i]) {
+                    status = AddTaper(index, layer.contours_[i], origin, options, layer);
+                    if (status.code_ != ErrorCode::NONE) {
+                        return status;
+                    }
+                }
+            }
         }
         if (!layer.contours_.empty() && layer.paths_.empty()) {
             layer.has_unresolved_walls_ = true;

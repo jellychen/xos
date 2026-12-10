@@ -105,6 +105,14 @@ if is_plat("macosx", "windows", "mingw", "linux") then
             add_files("../tests/platform_apple_notifications.mm")
         end
         add_tests("platform", {group = "platform-release", timeout = 90})
+        add_tests("file_open", {group = "platform-release", timeout = 15, runargs = {"--file-open"}})
+        if is_plat("linux") then
+            add_tests("file_open_handler", {group = "platform-release", timeout = 15, runargs = {"--file-open-handler"}})
+        end
+        if is_plat("windows", "mingw") then
+            add_tests("login_startup", {group = "platform-release", timeout = 15, runargs = {"--login-startup"}})
+            add_tests("file_open_mta", {group = "platform-release", timeout = 15, runargs = {"--file-open-mta"}})
+        end
         add_tests("environment", {group = "platform-release", timeout = 15, runargs = {"--environment"}})
         add_tests("global_input", {group = "platform-release", timeout = 15, runargs = {"--global-input"}})
         add_tests("resources", {group = "platform-release", timeout = 15, runargs = {"--resources"}})
@@ -144,6 +152,16 @@ if is_plat("macosx", "windows", "mingw", "linux") then
 end
 
 if is_plat("linux") then
+    target("platform_linux_file_open_portal_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("platform_backend")
+        add_rules("nxr.platform.linux-file-open")
+        add_files("../tests/platform-linux-file-open-portal-tests.cc")
+        add_tests("private_portal", {group = "platform-release", timeout = 20})
+    target_end()
+
     target("platform_linux_system_benchmark")
         set_kind("binary")
         set_languages("cxx20")
@@ -212,7 +230,7 @@ if is_plat("linux") then
         add_files("../tests/platform-linux-tray-tests.cc")
         if get_config("nxr_platform_linux_tray") == "required" then
             add_tests("status_notifier", {group = "platform-release", timeout = 60,
-                pass_outputs = "StatusNotifier protocol and private bus integration passed"})
+                trim_output = true, pass_outputs = "StatusNotifier protocol and private bus integration passed"})
         else
             add_tests("status_notifier", {group = "platform-release", timeout = 60})
         end

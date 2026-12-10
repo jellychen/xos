@@ -17,6 +17,9 @@ inline constexpr auto glslHorizonOcclusionInputs = R"glsl(
 #define float4 vec4
 #define float4x4 mat4
 #define int2 ivec2
+#define NXR_AO_FILTER_TEXTURES
+#define NXR_AO_VALUE(q) AoRead(obscuranceImage, q)
+#define NXR_AO_NORMAL(q) AoRead(normalImage, q).xyz
 #define NXR_AO_DEPTH_INPUT
 #define NXR_AO_READ_DEPTH(pixel) AoRead(depthImage, pixel).r
 #define NXR_AO_OUTSIDE(q, extent) (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, extent)))
@@ -100,6 +103,14 @@ void main() {
 #elif defined(NXR_AO_FILTER)
 void main() {
     ivec2 cell = AoOutputPixel(textureSize(obscuranceImage, 0));
+    if (resolve.y < 0.0) {
+        ivec2 extent = textureSize(depthImage, 0);
+        ivec2 pixel = GuidePixel(cell, extent);
+        float z = resolve.w > 0.0 ? 1.0 : EyeDepth(AoRead(depthImage, pixel).r);
+        outputColor = NxrAoFilter(cell, extent, int(resolve.z), trace.z,
+                                 -resolve.y * trace.z / z, clipToWorld);
+        return;
+    }
     vec4 base = AoRead(obscuranceImage, cell);
     if (base.a == 0.0) {
         outputColor = base;

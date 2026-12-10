@@ -35,6 +35,29 @@ if (Os::Supports("os.getenv")) {
 
 原生接口的语义参考 [Python os](https://docs.python.org/3.14/library/os.html) 和 [Python os.path](https://docs.python.org/3.14/library/os.path.html)。
 
+## 当前系统用户
+
+`GetCurrentUser()` 读取运行当前进程的系统账户。POSIX 使用真实 UID 查询账户资料，同时返回真实和有效 UID、GID 及补充组。Windows 使用进程访问令牌，返回账户名、SID、域和用户配置目录。POSIX 还可提供显示名称、账户主目录和登录 Shell。
+
+```cpp
+#include <os/os.h>
+#include <iostream>
+
+int main() {
+    auto user = XOS::OS::GetCurrentUser();
+    if (!user) {
+        std::cerr << user.GetError().message() << '\n';
+        return 1;
+    }
+    std::cout << user.GetValue().name_.value_or("未知账户") << '\n';
+    if (const auto& home = user.GetValue().home_directory_) {
+        std::cout << *home << '\n';
+    }
+}
+```
+
+账户资料以系统查询结果为准。`USER`、`USERNAME` 或 `HOME` 的改动不会覆盖该结果。账户数据库、域或配置目录不可读时，相应字段留空，已获得的 UID 或 SID 仍可使用。移动端可能只公开应用进程的账户，精简 Linux 容器可能只提供数字身份。WASI、Emscripten 和通用后端返回 `unsupported`。可用 `Supports("get_current_user")` 查询构建是否提供此能力。
+
 ## 端口和进程
 
 ```cpp
@@ -96,6 +119,8 @@ xmake install -P components/os -o /path/to/sdk os
 ```
 
 安装目录可整体移动。CMake 项目使用 `find_package(NXROs CONFIG REQUIRED)` 和 `target_link_libraries(app PRIVATE XOS::os)`。原有的 `NXR::os` 仍可作为别名使用。已安装 SDK 的示例见 [sdk-consumer](../../benchmark/os/sdk-consumer)。
+
+使用打包了 Common 的 SDK 时，CMake 还需要目标平台的 Abseil 20260817。若 Abseil 安装在自定义目录，可将其前缀加入 `CMAKE_PREFIX_PATH`。
 
 跨平台构建时，编译器和 SDK 决定目标系统和架构。需要显式选择时使用 `--os_backend=<目录名>`。用 `-p wasm --toolchain=wasi --sdk=<WASI SDK>` 构建 WASI，或用 `-p wasm --emsdk=<Emscripten SDK>` 构建 Emscripten。自定义 WASI 工具链可用 `-p cross --target_os=wasi` 选择后端。
 

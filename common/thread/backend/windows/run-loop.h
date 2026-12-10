@@ -8,6 +8,7 @@
 
 #include "../../sequenced-task-runner.h"
 
+#include <chrono>
 #include <cstddef>
 #include <memory>
 
@@ -29,6 +30,13 @@ public:
      * @brief Move-only callback executed on the host's run loop thread.
      */
     using Task = TaskQueue::Task;
+
+    /**
+     * @brief Dispatch a bounded batch from the current Win32 thread's native message queue.
+     * @param timeout Maximum wait when no messages are pending.
+     * @return False when the thread receives WM_QUIT or the native wait fails.
+     */
+    [[nodiscard]] static bool PumpNativeMessages(std::chrono::milliseconds timeout);
 
     /**
      * @brief Create a message-only window on the current thread.

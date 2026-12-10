@@ -9,6 +9,7 @@
 #include "../texture.h"
 #include "../../postprocess/post-capture.h"
 
+#include <any>
 #include <optional>
 
 namespace XOS::Nerion {
@@ -119,6 +120,12 @@ public:
      * @return Shared texture, or an empty handle for a live GPU capture.
      */
     [[nodiscard]] const std::shared_ptr<const Texture>& RadianceAtlas(bool blurred) const noexcept;
+
+    /**
+     * @brief Optional application data. Starts empty and is ignored by the renderer.
+     * @details Assign through a shared const handle. Read with std::any_cast<T>(&user_data_).
+     */
+    mutable std::any user_data_{};
 
 private:
 

@@ -666,6 +666,12 @@ protected:
     [[nodiscard]] WindowAppearance GetWindowAppearance() const noexcept;
 
     /**
+     * @brief Resolve the layout transform including the live window pixel ratio.
+     * @return Local-to-physical transform, or the local transform when detached.
+     */
+    [[nodiscard]] SkMatrix GetLocalToDeviceTransform() const noexcept;
+
+    /**
      * @brief Borrow the application during a hosted interaction.
      * @return Live UI-thread scheduler, or null for a detached or in-memory tree.
      */

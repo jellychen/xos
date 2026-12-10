@@ -249,7 +249,7 @@ bool Supports(std::string_view name, Capability capability) noexcept {
     }
 #if defined(NXR_OS_HAS_POSIX) || defined(NXR_OS_HAS_WINDOWS_CRT)
     if (name == "get_port_usage" || name == "is_port_occupied" || name == "get_process_info" ||
-        name == "force_terminate_process") {
+        name == "force_terminate_process" || name == "get_current_user") {
         return true;
     }
 #endif

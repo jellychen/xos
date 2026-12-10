@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <iomanip>
 #include <memory>
 #include <numeric>
@@ -185,6 +186,10 @@ bool RunScene(bool custom, int rows, std::ostream& output) {
 
     std::size_t draws      = 0;
     SkColor     frameColor = SK_ColorRED;
+    std::vector<CanvasView*> canvases;
+    if (custom) {
+        canvases.reserve(kColumns * rows);
+    }
     for (int row = 0; row < rows; ++row) {
         for (int column = 0; column < kColumns; ++column) {
             std::shared_ptr<Element> element;
@@ -196,6 +201,7 @@ bool RunScene(bool custom, int rows, std::ostream& output) {
                     target.drawRect(bounds, paint);
                     ++draws;
                 });
+                canvases.push_back(canvas.get());
                 element = std::move(canvas);
             } else {
                 element = std::make_shared<Element>();
@@ -221,6 +227,9 @@ bool RunScene(bool custom, int rows, std::ostream& output) {
         draws            = 0;
         frameColor       = frame % 2 == 0 ? SK_ColorRED : SK_ColorGREEN;
         const auto start = Window::Clock::now();
+        for (auto* view : canvases) {
+            view->RequestDraw();
+        }
         paint();
         times[frame] = Milliseconds(Window::Clock::now() - start).count();
         if (custom && draws != kColumns * rows) {
@@ -254,6 +263,35 @@ bool RunScene(bool custom, int rows, std::ostream& output) {
 }
 
 /**
+ * @brief Count raw tile recording callbacks independently of CanvasView's own layer cache.
+ */
+class TileViewportProbe final : public Element {
+public:
+
+    /**
+     * @brief Record the test cell on the active tile canvas.
+     */
+    std::function<void(SkCanvas&, const SkRect&)> draw_;
+
+    /**
+     * @brief Report changed cell pixels through the ordinary view-tree damage path.
+     */
+    void RequestDraw() noexcept {
+        const auto bounds = GetBounds();
+        InvalidatePaint(SkRect::MakeWH(bounds.width(), bounds.height()));
+    }
+
+private:
+
+    /**
+     * @brief Paint after the tile cache has chosen this cell for recording.
+     * @param canvas Tile recorder or direct test canvas.
+     * @param bounds Cell-local logical bounds.
+     */
+    void OnDraw(SkCanvas& canvas, const SkRect& bounds) override { draw_(canvas, bounds); }
+};
+
+/**
  * @brief Measure a small moving viewport over a tiled scene with many custom draw callbacks.
  * @param output Stream receiving initial draw, scrolling and content update timings.
  * @return True when each viewport contains the expected scene pixels.
@@ -279,13 +317,13 @@ bool CheckTileViewportWork(std::ostream& output) {
     ElementGroup root;
     for (int row = 0; row < kRows; ++row) {
         for (int column = 0; column < kColumns; ++column) {
-            auto cell = std::make_shared<CanvasView>();
-            cell->SetDrawHandler([&, row, column](SkCanvas& canvas, const SkRect& bounds) {
+            auto cell = std::make_shared<TileViewportProbe>();
+            cell->draw_ = [&, row, column](SkCanvas& canvas, const SkRect& bounds) {
                 SkPaint paint;
                 paint.setColor(color(row, column));
                 canvas.drawRect(bounds, paint);
                 ++draws;
-            });
+            };
             Place(*cell, column, row);
             if (!root.AddChild(std::move(cell))) {
                 return false;
@@ -388,7 +426,8 @@ bool CheckTileViewportWork(std::ostream& output) {
                 relay->RequestDraw(combined);
             } else {
                 for (const auto& cell : kChangedCells) {
-                    static_cast<CanvasView&>(*children[cell.y() * kColumns + cell.x()]).RequestDraw();
+                    static_cast<TileViewportProbe&>(*children[cell.y() * kColumns + cell.x()])
+                        .RequestDraw();
                 }
             }
             std::size_t callbacks = 0;
@@ -412,7 +451,8 @@ bool CheckTileViewportWork(std::ostream& output) {
     for (auto& revisit : revisits) {
         alternateSparse = !alternateSparse;
         for (const auto& cell : kChangedCells) {
-            static_cast<CanvasView&>(*children[cell.y() * kColumns + cell.x()]).RequestDraw();
+            static_cast<TileViewportProbe&>(*children[cell.y() * kColumns + cell.x()])
+                .RequestDraw();
         }
         std::size_t callbacks = 0;
         if (!draw(0, kAwayColumn, first, callbacks, viewport) || callbacks != 0 ||
@@ -580,7 +620,7 @@ bool CheckNativeDensePaint(
     std::shared_ptr<CanvasView> dirty;
     std::vector<CanvasView*>    demoCells;
     int                         highlighted = (rows / 2) * kColumns + kColumns / 2;
-    if (show) {
+    if (show || (custom && !damage)) {
         demoCells.reserve(cells);
     }
     auto       color = SK_ColorRED;
@@ -608,6 +648,7 @@ bool CheckNativeDensePaint(
                     demoCells.push_back(view.get());
                 } else if (!damage) {
                     view->SetDrawHandler(paint);
+                    demoCells.push_back(view.get());
                 } else if (row == rows / 2 && column == kColumns / 2) {
                     dirty = view;
                     view->SetDrawHandler([&](SkCanvas& canvas, const SkRect& bounds) {
@@ -745,8 +786,12 @@ bool CheckNativeDensePaint(
         } else if (dirty) {
             dirty->RequestDraw();
         } else {
-            // All callbacks see the new color without a Yoga or tree mutation.
-            window->RequestFrame();
+            for (auto* view : demoCells) {
+                view->RequestDraw();
+            }
+            if (demoCells.empty()) {
+                window->RequestFrame();
+            }
         }
     });
     app.Run();

@@ -3,6 +3,14 @@
  * @brief Exercises the installed platform SDK from a separate build.
  */
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+// Exercise coexistence with the Windows SDK when the host includes it first.
+#include <windows.h>
+#endif
+
 #include <platform/adapter.h>
 
 #include <chrono>
@@ -395,6 +403,28 @@ bool CheckInputMethodEntryPoints(const Backend& backend) {
  * @return True when invalid registrations fail and unsupported file watches report their status.
  */
 bool CheckDesktopEntryPoints(const Backend& backend) {
+    // Unsupported login startup must agree across querying and both mutation directions.
+    if (backend.Query(Capability::LOGIN_STARTUP) == Availability::UNSUPPORTED) {
+        const auto startup = backend.GetLoginStartup();
+        const auto enable  = backend.SetLoginStartup(true);
+        const auto disable = backend.SetLoginStartup(false);
+        if (!std::holds_alternative<Error>(startup) ||
+            std::get<Error>(startup).code_ != ErrorCode::UNSUPPORTED ||
+            !std::holds_alternative<Error>(enable) ||
+            std::get<Error>(enable).code_ != ErrorCode::UNSUPPORTED ||
+            !std::holds_alternative<Error>(disable) ||
+            std::get<Error>(disable).code_ != ErrorCode::UNSUPPORTED) {
+            std::cerr << "Login startup did not report its unsupported capability\n";
+            return false;
+        }
+    }
+    const auto file = backend.OpenFile({}, {FileOpenMode::CHOOSE_APPLICATION, {}});
+    if (!std::holds_alternative<Error>(file) ||
+        std::get<Error>(file).code_ != ErrorCode::INVALID_ARGUMENT) {
+        std::cerr << "File opening accepted an empty path\n";
+        return false;
+    }
+
     // Empty callbacks exercise the desktop API symbols without registering system resources.
     auto       files    = backend.WatchFiles({}, {});
     const auto limited  = backend.WatchFilesWithLimit({}, {}, {}, 1);

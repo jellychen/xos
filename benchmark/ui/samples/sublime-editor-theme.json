@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "default": "dark",
+  "variants": {
+    "dark": {
+      "colors": {
+        "background": "#272822",
+        "text-color": "#F8F8F2",
+        "gutter-background": "#272822",
+        "gutter-color": "#90908A",
+        "accent-color": "#B8B687",
+        "outline-color": "#3B3E35",
+        "caret-color": "#F8F8F2",
+        "selection-color": "#515342",
+        "scrollbar-track-color": "#272822",
+        "scrollbar-thumb-color": "#77786C",
+        "string-color": "#E6DB74",
+        "number-color": "#AE81FF",
+        "literal-color": "#A6E22E",
+        "keyword-color": "#F92672",
+        "type-color": "#66D9EF",
+        "function-color": "#A6E22E",
+        "comment-color": "#88846F"
+      },
+      "keywordColors": {
+        "return": "#FF4C7C"
+      }
+    },
+    "light": {
+      "colors": {
+        "background": "#FAFAF8",
+        "text-color": "#252623",
+        "gutter-background": "#F0F0ED",
+        "gutter-color": "#686B64",
+        "accent-color": "#335EA7",
+        "outline-color": "#C4C7BE",
+        "caret-color": "#252623",
+        "selection-color": "#D4E2FC",
+        "scrollbar-track-color": "#FAFAF8",
+        "scrollbar-thumb-color": "#9C9D95",
+        "string-color": "#116849",
+        "number-color": "#185C91",
+        "literal-color": "#8C441B",
+        "keyword-color": "#A52352",
+        "type-color": "#136678",
+        "function-color": "#2056A0",
+        "comment-color": "#656D64"
+      },
+      "keywordColors": {
+        "return": "#762253"
+      }
+    }
+  }
+}

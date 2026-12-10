@@ -20,6 +20,7 @@
 #include <iostream>
 #include <memory>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -454,9 +455,9 @@ bool CheckResizeDuringDraw(Application& app, Window& window, NSWindow* native, C
 }
 
 /**
- * @brief Resize a real NSWindow and wait for work in the tracking mode alone.
+ * @brief Resize a real NSWindow and receive worker tasks in tracking mode.
  * @param app Application driving the AppKit backend under test.
- * @return True when consecutive resizes and a UI timer run without entering Application::Pump.
+ * @return True when tracking mode delivers resize frames, a UI timer and a Common task.
  */
 bool CheckAppKitLiveResize(Application& app) {
     @autoreleasepool {
@@ -494,10 +495,34 @@ bool CheckAppKitLiveResize(Application& app) {
         bool       timerFired = false;
         const auto timer =
             app.StartTimer(std::chrono::milliseconds(10), false, [&] { timerFired = true; });
-
         const auto larger  = NSMakeSize(516, 364);
         const auto smaller = NSMakeSize(376, 268);
         [native setContentSize:larger];
+
+        const auto ui = app.GetTaskRunner();
+        Common::TaskTicket task;
+        bool taskFired = false;
+        bool trackingMode = false;
+        std::thread producer([&] {
+            task = ui.TryPostCancelable(Common::SequencedTaskRunner::Task([&] {
+                const auto mode = CFRunLoopCopyCurrentMode(CFRunLoopGetCurrent());
+                taskFired = ui.RunsTasksInCurrentSequence();
+                trackingMode = mode &&
+                               CFEqual(mode, (__bridge CFStringRef)NSEventTrackingRunLoopMode);
+                if (mode) {
+                    CFRelease(mode);
+                }
+            }));
+        });
+        producer.join();
+        if (task && !taskFired) {
+            // Enter tracking immediately after the worker posts. AppKit geometry calls can
+            // otherwise service default-mode sources before the tracking test starts.
+            CFRunLoopRunInMode((__bridge CFStringRef)NSEventTrackingRunLoopMode, 0.2, false);
+        }
+        const bool trackingTask = task && taskFired && trackingMode;
+        task.Cancel();
+
         const bool grew     = WaitForTrackingFrame(native.contentView, *child, larger);
         const bool retained = grew && CheckRetainedRaster(app, native.contentView, *child);
         [native setContentSize:smaller];
@@ -510,7 +535,16 @@ bool CheckAppKitLiveResize(Application& app) {
         const bool superseded = paced && CheckResizeDuringDraw(app, *window, native, *child);
         const bool shared     = superseded && CheckSharedResizeRoundTrip(native, *child);
         window->Close();
-        return host && grew && shrank && retained && timerFired && paced && superseded && shared;
+        if (!(host && grew && shrank && retained && timerFired && trackingTask && paced &&
+              superseded && shared)) {
+            std::cerr << "AppKit tracking: task accepted=" << static_cast<bool>(task)
+                      << ", ran on UI=" << taskFired << ", tracking mode=" << trackingMode
+                      << ", timer=" << timerFired << ", grew=" << grew << ", shrank=" << shrank
+                      << ", retained=" << retained << ", paced=" << paced
+                      << ", superseded=" << superseded << ", shared=" << shared << '\n';
+        }
+        return host && grew && shrank && retained && timerFired && trackingTask && paced &&
+               superseded && shared;
     }
 }
 

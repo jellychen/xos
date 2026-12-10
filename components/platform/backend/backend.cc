@@ -7,6 +7,7 @@
 #include "desktop-internal.h"
 #include "desktop-shortcut-internal.h"
 #include "environment-native.h"
+#include "file-open-native.h"
 #include "process-native.h"
 #include "common/files/util.h"
 #include "common/strings/ascii.h"
@@ -72,6 +73,35 @@ bool ValidWebAuthority(std::string_view authority) {
     return colon != 0 && authority.find_first_of("[]") == std::string_view::npos &&
            (colon == std::string_view::npos || ValidPort(authority.substr(colon + 1)));
 }
+
+#if !defined(__wasi__)
+/**
+ * @brief Resolves a validated path and checks that it is suitable for dispatch.
+ * @param path Filesystem path that passed native-text validation.
+ * @param regularOnly Whether to reject directories and special files.
+ * @return An existing absolute path or an input or filesystem error.
+ */
+Result<std::filesystem::path> ResolveLaunchPath(
+    const std::filesystem::path& path,
+    bool                         regularOnly) {
+    std::error_code error;
+    auto            absolute = std::filesystem::absolute(path, error);
+    if (error) {
+        return Internal::FileError(error);
+    }
+    const auto status = std::filesystem::status(absolute, error);
+    if (status.type() == std::filesystem::file_type::not_found) {
+        return Internal::Unavailable("The path does not exist");
+    }
+    if (error) {
+        return Internal::FileError(error);
+    }
+    if (regularOnly && !std::filesystem::is_regular_file(status)) {
+        return Error{ErrorCode::INVALID_ARGUMENT, "The path must identify a regular file"};
+    }
+    return absolute;
+}
+#endif
 
 }  // namespace
 
@@ -153,6 +183,12 @@ Availability Backend::Query(Capability capability) const {
     case Capability::ENVIRONMENT_VARIABLES: return Internal::kEnvironmentAvailability;
     case Capability::GLOBAL_SHORTCUT:       return Internal::QueryNativeGlobalShortcut();
     case Capability::GLOBAL_INPUT:          return Internal::QueryNativeGlobalInput();
+#if defined(NXR_PLATFORM_HAS_FILE_OPEN_OPTIONS)
+    case Capability::OPEN_FILE_WITH_APPLICATION:
+        return Internal::QueryNativeFileOpen(FileOpenMode::SPECIFIC_APPLICATION);
+    case Capability::CHOOSE_FILE_APPLICATION:
+        return Internal::QueryNativeFileOpen(FileOpenMode::CHOOSE_APPLICATION);
+#endif
 #if defined(NXR_PLATFORM_HAS_DESKTOP_SHORTCUT)
     case Capability::DESKTOP_SHORTCUT: return Internal::QueryNativeDesktopShortcut(*this);
     case Capability::DESKTOP_SHORTCUT_QUERY:
@@ -339,6 +375,52 @@ ActionResult Backend::OpenPath(const std::filesystem::path& path) const {
 }
 
 /**
+ * @brief Validates a file open request and chooses the default or explicit native handler.
+ * @param path Existing local file, relative to the working directory or absolute.
+ * @param options Handler selection mode and identifier for a specific application.
+ * @return Success if the request was accepted, or a portable error.
+ */
+ActionResult Backend::OpenFile(const std::filesystem::path& path, const FileOpenOptions& options)
+    const {
+    const auto id = std::string_view(options.application_id_);
+    switch (options.mode_) {
+    case FileOpenMode::DEFAULT_APPLICATION:
+        if (id.empty()) {
+            return DispatchPath(path, false, true);
+        }
+        [[fallthrough]];
+    case FileOpenMode::CHOOSE_APPLICATION:
+        if (!id.empty()) {
+            return Error{ErrorCode::INVALID_ARGUMENT, "This mode does not take an application ID"};
+        }
+        break;
+    case FileOpenMode::SPECIFIC_APPLICATION:
+        if (id.empty() || id.size() > 255 || !XOS::Common::IsAsciiAlnum(id.substr(0, 1)) ||
+            id.find_first_not_of(
+                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != id.npos) {
+            return Error{
+                ErrorCode::INVALID_ARGUMENT, "A valid registered application ID is required"};
+        }
+        break;
+    default: return Error{ErrorCode::INVALID_ARGUMENT, "Unknown file open mode"};
+    }
+    if (!XOS::Common::IsValidFilePath(path)) {
+        return Error{ErrorCode::INVALID_ARGUMENT, "A valid file path is required"};
+    }
+#if defined(NXR_PLATFORM_HAS_FILE_OPEN_OPTIONS)
+    return Internal::GuardNativeResult([&]() -> ActionResult {
+        auto resolved = ResolveLaunchPath(path, true);
+        if (auto* error = std::get_if<Error>(&resolved)) {
+            return std::move(*error);
+        }
+        return Internal::OpenNativeFile(std::get<std::filesystem::path>(resolved), options);
+    });
+#else
+    return Internal::Unsupported();
+#endif
+}
+
+/**
  * @brief Reveals a path in the system file manager.
  * @param path Existing absolute path.
  * @return Success if the file manager accepted the request, or an error.
@@ -351,30 +433,30 @@ ActionResult Backend::RevealPath(const std::filesystem::path& path) const {
  * @brief Validates a local path and submits the requested operation.
  * @param path Path requested by the caller.
  * @param reveal Whether to reveal instead of opening.
+ * @param regularOnly Whether to restrict the request to regular files.
  * @return Success if dispatch was accepted, or an error.
  */
-ActionResult Backend::DispatchPath(const std::filesystem::path& path, bool reveal) const {
+ActionResult Backend::DispatchPath(const std::filesystem::path& path, bool reveal, bool regularOnly)
+    const {
     if (!XOS::Common::IsValidFilePath(path)) {
         return Error{ErrorCode::INVALID_ARGUMENT, "A valid file or directory path is required"};
     }
 #if defined(__wasi__)
     (void)reveal;
+    (void)regularOnly;
     return Internal::Unsupported();
 #else
     if (Query(reveal ? Capability::REVEAL_PATH : Capability::OPEN_PATH) ==
         Availability::UNSUPPORTED) {
         return Internal::Unsupported();
     }
-    std::error_code error;
-    const auto      absolute = std::filesystem::absolute(path, error);
-    if (error) {
-        return Internal::FileError(error);
-    }
-    if (!std::filesystem::exists(absolute, error)) {
-        return error ? Internal::FileError(error)
-                     : Internal::Unavailable("The path does not exist");
-    }
-    return OpenPathImpl(absolute, reveal);
+    return Internal::GuardNativeResult([&]() -> ActionResult {
+        auto resolved = ResolveLaunchPath(path, regularOnly);
+        if (auto* error = std::get_if<Error>(&resolved)) {
+            return std::move(*error);
+        }
+        return OpenPathImpl(std::get<std::filesystem::path>(resolved), reveal);
+    });
 #endif
 }
 

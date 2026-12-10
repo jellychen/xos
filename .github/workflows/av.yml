@@ -1,0 +1,69 @@
+name: AV desktop checks
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/av.yml
+      - benchmark/av/**
+      - benchmark/audio/**
+      - benchmark/run-clean.py
+      - common/**
+      - components/av/**
+      - components/net/**
+      - components/video/**
+      - xmake.config.lua
+      - xmake.lua
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-av:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.12"
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.0"
+      - name: Install Linux media SDK
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libavcodec-dev libavformat-dev \
+            libavutil-dev libswresample-dev libswscale-dev
+      - name: Install macOS media SDK
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - name: Build Common's Abseil dependency
+        run: |
+          git clone --depth 1 --branch 20260817.0 https://github.com/abseil/abseil-cpp.git "$RUNNER_TEMP/abseil-src"
+          cmake -S "$RUNNER_TEMP/abseil-src" -B "$RUNNER_TEMP/abseil-build" \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/abseil" -DCMAKE_BUILD_TYPE=Release \
+            -DABSL_ENABLE_INSTALL=ON -DABSL_PROPAGATE_CXX_STD=ON -DCMAKE_CXX_STANDARD=20
+          cmake --build "$RUNNER_TEMP/abseil-build" --config Release --parallel 4
+          cmake --install "$RUNNER_TEMP/abseil-build" --config Release
+      - name: Run AV and offline audio regression tests
+        run: |
+          media_sdk=()
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            media_sdk+=(--audio_ffmpeg_root=/usr)
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            media_sdk+=("--audio_ffmpeg_root=$(brew --prefix ffmpeg)" --net_native_downloads=y)
+          fi
+          python benchmark/run-clean.py --av_only=y -m release -y \
+            "--abseil_root=$RUNNER_TEMP/abseil" "${media_sdk[@]}" -- \
+            xmake test -j 4 'av_tests/*' 'audio_tests/*' 'audio_device_tests/*' 'audio_playback_smoke/*'

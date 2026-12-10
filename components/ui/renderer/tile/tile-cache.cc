@@ -189,15 +189,22 @@ bool TileCache::Draw(
     // Match native 32-bit targets to avoid channel conversion when composing tiles.
     // Ganesh's D3D12 backend requires RGBA8 even when the native swap chain is BGRA.
     auto tileColorType = info.colorType();
+#if !defined(XOS_UI_APPKIT)
     if (context && context->backend() == GrBackendApi::kDirect3D) {
         tileColorType = kRGBA_8888_SkColorType;
-    } else if (tileColorType != kBGRA_8888_SkColorType && tileColorType != kRGBA_8888_SkColorType) {
+    }
+#endif
+    if (tileColorType != kBGRA_8888_SkColorType && tileColorType != kRGBA_8888_SkColorType) {
         tileColorType = kN32_SkColorType;
     }
     SkAutoCanvasRestore restore(&canvas, true);
     if (device.isValid()) {
         // Ganesh GL breaks vertical ties from the bottom-left framebuffer origin.
+#if defined(XOS_UI_APPKIT)
+        constexpr bool gl = false;  // AppKit submits Metal or CPU surfaces.
+#else
         const bool gl = context->backend() == GrBackendApi::kOpenGL;
+#endif
         const auto snapX = [](float position) { return std::ceil(position - 0.5f); };
         const auto snapY = [gl, snapX](float position) {
             return gl ? std::floor(position + 0.5f) : snapX(position);
@@ -267,7 +274,7 @@ bool TileCache::Draw(
             SkPictureRecorder recorder;
             SkRTreeFactory    hierarchy;
             auto& drawing = *recorder.beginRecording(bounds, largeGrid ? &hierarchy : nullptr);
-            const PaintDeviceTransform recordingTransform(drawing, matrix);
+            const PaintDeviceTransform recordingTransform(drawing, matrix, canvas);
             paint(drawing, {});
             picture_ = recorder.finishRecordingAsPicture();
             if (!picture_) {
@@ -366,7 +373,7 @@ bool TileCache::Draw(
         SkRTreeFactory    hierarchy;
         auto& drawing =
             *recorder.beginRecording(missing, missingTiles.size() >= 4 ? &hierarchy : nullptr);
-        const PaintDeviceTransform recordingTransform(drawing, matrix);
+        const PaintDeviceTransform recordingTransform(drawing, matrix, canvas);
         drawing.clipRect(missing);
         paint(drawing, std::span(missingTiles));
         recording = recorder.finishRecordingAsPicture();

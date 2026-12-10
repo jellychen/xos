@@ -45,6 +45,8 @@ SliceError CheckOptions(const SliceOptions& options) noexcept {
         (options.cusp_tolerance_ > 0.0 && options.minimum_layer_height_ > height) ||
         (options.generate_toolpaths_ && (height > width || options.first_layer_height_ > width)) ||
         !(options.infill_density_ >= 0 && options.infill_density_ <= 1.0) ||
+        !(options.bridge_anchor_mm_ >= 0.0 && options.bridge_anchor_mm_ <= 1e6) ||
+        !(options.cavity_bridge_span_mm_ >= 0.0 && options.cavity_bridge_span_mm_ <= 1e6) ||
         !std::isfinite(options.infill_angle_) ||
         !(options.support_angle_ >= 5.0 && options.support_angle_ <= 89.0) ||
         !(options.support_xy_gap_ >= 0.0 && options.support_xy_gap_ <= 10.0) ||
@@ -61,9 +63,9 @@ SliceError CheckOptions(const SliceOptions& options) noexcept {
         options.workers_ > 256) {
         return {ErrorCode::INVALID_OPTIONS, "One or more slicing options are out of range."};
     }
-    if (!options.support_contact_edits_.empty()) {
-        if (options.support_pattern_ != SupportPattern::AUTO || !options.generate_supports_ ||
-            !options.generate_toolpaths_ || options.support_contact_edits_.size() > 200000) {
+    if (options.generate_supports_ && !options.support_contact_edits_.empty()) {
+        if (options.support_pattern_ != SupportPattern::AUTO || !options.generate_toolpaths_ ||
+            options.support_contact_edits_.size() > 200000) {
             return {ErrorCode::INVALID_OPTIONS, "Contact edits require automatic support paths."};
         }
         for (const auto& edit : options.support_contact_edits_) {
@@ -232,7 +234,7 @@ SliceError CheckPaths(
         for (const auto& path : layer.paths_) {
             if (path.points_.size() < (path.closed_ ? 3u : 2u) ||
                 !HasValidWidths(path, layer.top_z_ - layer.bottom_z_) ||
-                path.role_ < PathRole::OUTER_WALL || path.role_ > PathRole::SUPPORT_INTERFACE) {
+                path.role_ < PathRole::OUTER_WALL || path.role_ > PathRole::IRONING) {
                 return {ErrorCode::INVALID_TOOLPATH, "Invalid path geometry or bead width.", i};
             }
             for (const auto point : path.points_) {
@@ -261,8 +263,13 @@ SliceResult RunPipeline(const MeshView& view, const Pipeline& pipeline) {
     if (stop.stop_requested()) {
         return SliceError{ErrorCode::CANCELLED, "Cancelled before indexing the mesh."};
     }
-    MeshIndex mesh;
-    error = IndexMesh(view, stop, mesh);
+    MeshIndex    mesh;
+    const double contactPitch =
+        options.generate_toolpaths_ && options.generate_supports_ &&
+                options.support_pattern_ == SupportPattern::AUTO && options.support_density_ > 0.0
+            ? std::max(4.0 * options.line_width_, options.line_width_ / options.support_density_)
+            : 0.0;
+    error = IndexMesh(view, stop, mesh, contactPitch);
     if (error.code_ != ErrorCode::NONE) {
         return error;
     }
@@ -363,7 +370,15 @@ SliceResult RunPipeline(const MeshView& view, const Pipeline& pipeline) {
         return BuildWalls(sections[i], origin, options, pitch(layers[i]), stop, layers[i]);
     };
     const auto infill = [&](std::size_t i) {
-        return HatchFill(sections, i, origin, options, pitch(layers[i]), stop, layers[i]);
+        return HatchFill(
+            sections,
+            i,
+            origin,
+            options,
+            pitch(layers[i]),
+            stop,
+            layers[i],
+            i ? &layers[i - 1] : nullptr);
     };
 
     // With no interceptors, run both local passes together to reuse hot geometry and workers.
@@ -373,7 +388,13 @@ SliceResult RunPipeline(const MeshView& view, const Pipeline& pipeline) {
             return status.code_ == ErrorCode::NONE ? infill(i) : status;
         });
         if (error.code_ == ErrorCode::NONE && options.generate_supports_) {
-            error = BuildSupports(sections, origin, options, stop, layers);
+            error = BuildSupports(
+                sections,
+                origin,
+                options,
+                stop,
+                layers,
+                defaultContours ? std::span(mesh.tips_) : std::span<glm::dvec3>{});
         }
     } else {
         // With interceptors, retain a barrier and caller-thread callbacks at every pass boundary.
@@ -399,7 +420,13 @@ SliceResult RunPipeline(const MeshView& view, const Pipeline& pipeline) {
         }
         if (error.code_ == ErrorCode::NONE && options.generate_supports_) {
             error = execute(Stage::BUILD_SUPPORTS, [&] {
-                return BuildSupports(sections, origin, options, stop, layers);
+                return BuildSupports(
+                    sections,
+                    origin,
+                    options,
+                    stop,
+                    layers,
+                    defaultContours ? std::span(mesh.tips_) : std::span<glm::dvec3>{});
             });
         }
     }

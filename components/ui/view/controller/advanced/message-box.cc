@@ -17,6 +17,41 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kDialogLayout[] =
+    R"(<Flex padding="18" gap="14">
+            <ScrollView flex-grow="1" flex-shrink="1" min-height="0">
+                <Label id="message" wrap="true" flex-shrink="0" padding-right="14" />
+            </ScrollView>
+            <Flex id="actions" flex-direction="row" flex-wrap="wrap" justify-content="end" gap="8" />
+        </Flex>)";
+constexpr char kPanelColorResource[]  = "@color/panel";
+constexpr char kButton[]              = "Button";
+constexpr char kDesktopPrimary[]      = "DesktopPrimary";
+constexpr char kPrimaryButtonLayout[] = R"(<Button style="DesktopPrimary" min-width="72" />)";
+constexpr char kButtonLayout[]        = R"(<Button min-width="72" />)";
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kBackgroundAttribute[] = "background";
+
+/**
+ * @brief Localization keys and layout element identifiers.
+ */
+constexpr char kMessageId[] = "message";
+constexpr char kActionsId[] = "actions";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kKeyCommandEvent[] = "key-command";
+
+}
 
 /**
  * @brief Build the message and actions, then open an owner-modal dialog.
@@ -43,24 +78,17 @@ MessageBox::Show(Application& app, const MessageBoxOptions& options, Completion 
     }
     std::string         error;
     const LayoutOptions layout{.theme_ = theme};
-    auto                root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
-        R"(<Flex padding="18" gap="14">
-            <ScrollView flex-grow="1" flex-shrink="1" min-height="0">
-                <Label id="message" wrap="true" flex-shrink="0" padding-right="14" />
-            </ScrollView>
-            <Flex id="actions" flex-direction="row" flex-wrap="wrap" justify-content="end" gap="8" />
-        </Flex>)",
-        layout,
-        error));
+    auto                root =
+        std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(kDialogLayout, layout, error));
     if (!root) {
         return {};
     }
-    if (const auto fill = theme->Resolve("@color/panel")) {
-        root->SetAttribute("background", *fill);
+    if (const auto fill = theme->Resolve(kPanelColorResource)) {
+        root->SetAttribute(kBackgroundAttribute, *fill);
     }
-    const bool hasPrimary = theme->GetAttributes("Button", "DesktopPrimary").has_value();
-    auto       message    = std::dynamic_pointer_cast<Label>(root->FindViewById("message"));
-    auto       actions    = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById("actions"));
+    const bool hasPrimary = theme->GetAttributes(kButton, kDesktopPrimary).has_value();
+    auto       message    = std::dynamic_pointer_cast<Label>(root->FindViewById(kMessageId));
+    auto       actions    = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById(kActionsId));
     if (!message || !actions) {
         return {};
     }
@@ -68,9 +96,8 @@ MessageBox::Show(Application& app, const MessageBoxOptions& options, Completion 
     std::vector<std::shared_ptr<Button>> buttons;
     buttons.reserve(options.buttons_.size());
     for (std::size_t index = 0; index < options.buttons_.size(); ++index) {
-        const auto xml    = hasPrimary && index == options.default_button_
-                                ? R"(<Button style="DesktopPrimary" min-width="72" />)"
-                                : R"(<Button min-width="72" />)";
+        const auto xml =
+            hasPrimary && index == options.default_button_ ? kPrimaryButtonLayout : kButtonLayout;
         auto       button = std::dynamic_pointer_cast<Button>(BuildLayoutXml(xml, layout, error));
         if (!button || !actions->AddChild(button)) {
             return {};
@@ -114,8 +141,8 @@ MessageBox::Show(Application& app, const MessageBoxOptions& options, Completion 
             resolve(defaultButton);
         }
     };
-    root->AddEventListener("key-command", EventPhase::CAPTURE, handleKeys);
-    root->AddEventListener("key-command", EventPhase::TARGET, handleKeys);
+    root->AddEventListener(kKeyCommandEvent, EventPhase::CAPTURE, handleKeys);
+    root->AddEventListener(kKeyCommandEvent, EventPhase::TARGET, handleKeys);
 
     // Scroll and focus bounds are available before the first native paint can deliver input.
     root->Layout(SkSize::Make(options.window_.width_, options.window_.height_));

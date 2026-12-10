@@ -4,10 +4,10 @@
  */
 
 #include "../../../common/functional/scope-exit.h"
-#include "../../../components/audio/audio.h"
-#include "../../../components/audio/audio-stream.h"
-#include "../../../components/audio/audio-voice-slot.h"
-#include "../../../components/audio/http-audio-source.h"
+#include "../../../components/av/audio/audio.h"
+#include "../../../components/av/audio/audio-stream.h"
+#include "../../../components/av/audio/audio-voice-slot.h"
+#include "../../../components/av/audio/http-audio-source.h"
 #include <net/core/error.h>
 #include <net/protocol/http/downloader.h>
 #include <net/protocol/http/request-options.h>

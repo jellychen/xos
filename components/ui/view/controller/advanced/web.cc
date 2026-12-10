@@ -11,8 +11,27 @@
 #include "include/core/SkSamplingOptions.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kUserAgentAttribute[] = "user-agent";
+constexpr char kHtmlAttribute[]      = "html";
+constexpr char kSrcAttribute[]       = "src";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kBlankPage[]            = "about:blank";
+constexpr char kHttpsPrefix[]          = "https://";
+constexpr char kHttpPrefix[]           = "http://";
+constexpr char kAuthorityTerminators[] = "/?#\\";
+
+}
 
 /**
  * @brief Apply a declarative source or an ordinary view property.
@@ -21,14 +40,14 @@ namespace XOS::UI {
  * @return True when the attribute was accepted.
  */
 bool WebView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "user-agent") {
+    if (name == kUserAgentAttribute) {
         return SetCustomUserAgent(value);
     }
-    if (name == "html") {
+    if (name == kHtmlAttribute) {
         SetHtml(value);
         return true;
     }
-    return name == "src" ? SetUrl(value) : Element::SetAttribute(name, value);
+    return name == kSrcAttribute ? SetUrl(value) : Element::SetAttribute(name, value);
 }
 
 /**
@@ -37,9 +56,17 @@ bool WebView::SetAttribute(std::string_view name, std::string_view value) {
  * @return True for a supported source URL.
  */
 bool WebView::SetUrl(std::string_view url) {
-    if (url.find('\0') != std::string_view::npos ||
-        (url != "about:blank" && !url.starts_with("https://") && !url.starts_with("http://"))) {
-        return false;
+    if (url != kBlankPage) {
+        const auto schemeLength = url.starts_with(kHttpsPrefix)  ? 8u
+                                  : url.starts_with(kHttpPrefix) ? 7u
+                                                                 : 0u;
+        if (!schemeLength || url.size() <= schemeLength ||
+            std::string_view(kAuthorityTerminators).find(url[schemeLength]) !=
+                std::string_view::npos ||
+            std::ranges::any_of(
+                url, [](unsigned char code) { return code <= 0x20 || code == 0x7f; })) {
+            return false;
+        }
     }
     content_          = url;
     html_             = false;
@@ -92,11 +119,14 @@ bool WebView::Reload() {
 }
 
 /**
- * @brief Stop a load in the active platform browser.
- * @return True on native acceptance.
+ * @brief Cancel a pending source or stop the active platform browser.
+ * @return True if a source was cancelled or the native browser accepted the stop.
  */
 bool WebView::StopLoading() {
-    return Perform(Detail::NativeWebView::Command::STOP);
+    const bool pending = std::exchange(document_pending_, false);
+    const auto browser = native_;
+    const bool stopped = browser && browser->Perform(Detail::NativeWebView::Command::STOP);
+    return pending || stopped;
 }
 
 /**
@@ -340,7 +370,7 @@ void WebView::BindNavigationCallbacks() {
                 return false;
             }
             const auto delegate = element->navigation_delegate_.lock();
-            return !delegate || delegate->ShouldNavigate(*element, url);
+            return (!delegate || delegate->ShouldNavigate(*element, url)) && current() == element;
         },
         [current](WebNavigationPhase phase, std::string_view url, std::string_view error) {
             if (const auto element = current()) {
@@ -408,6 +438,15 @@ bool WebView::OnPointer(const PointerEvent& event) {
     const auto browser = native_;
     return browser &&
            browser->HandlePointer(event, SkSize::Make(bounds_.width(), bounds_.height()));
+}
+
+/**
+ * @brief Send the default context-menu action through the same coordinates as pointer input.
+ * @param point View-local logical position.
+ * @return True when a scene or composition browser handled it.
+ */
+bool WebView::OnContextMenu(SkPoint point) {
+    return OnPointer({PointerEvent::Type::CONTEXT_MENU, point.x(), point.y()});
 }
 
 /**

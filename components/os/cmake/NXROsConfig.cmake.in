@@ -16,6 +16,7 @@ foreach(_nxr_os_file IN ITEMS "${_nxr_os_include}/os/os.h"
                              "${_nxr_os_include}/os/system-preferences.h"
                              "${_nxr_os_include}/os/system-preference-subscription.h"
                              "${_nxr_os_include}/os/system-theme.h"
+                             "${_nxr_os_include}/os/user-info.h"
                              "${_nxr_os_include}/common/path/path.h"
                              "${_nxr_os_include}/common/types/result.h"
                              "${_nxr_os_archive}")
@@ -33,6 +34,10 @@ if(_nxr_os_common)
         return()
     endif()
     list(PREPEND _nxr_os_dependencies "${_nxr_os_lib}/${_nxr_os_common}")
+    # The bundled Common archive uses Abseil synchronization through its task runner.
+    include(CMakeFindDependencyMacro)
+    find_dependency(absl 20260817 EXACT CONFIG)
+    list(APPEND _nxr_os_dependencies absl::synchronization)
 endif()
 
 if(@DESKTOP_PORTAL@)

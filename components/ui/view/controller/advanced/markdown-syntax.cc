@@ -19,12 +19,26 @@ namespace XOS::UI::Detail {
 namespace {
 
 /**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kHorizontalWhitespace[]   = " \t";
+constexpr char kThematicBreakMarkers[]   = "-_*";
+constexpr char kUnorderedListMarkers[]   = "-+*";
+constexpr char kDecimalDigits[]          = "0123456789";
+constexpr char kCrLf[]                   = "\r\n";
+constexpr char kNewline[]                = "\n";
+constexpr char kReferenceLabelEnd[]      = "]:";
+constexpr char kReferenceLabelBrackets[] = "[]";
+constexpr char kTableEscapeCharacters[]  = "\\|";
+constexpr char kReplacementCharacter[]   = "\uFFFD";
+
+/**
  * @brief Remove only leading whitespace, preserving hard-break markers at line ends.
  * @param line Borrowed source line without a line ending.
  * @return Remaining text or an empty line.
  */
 std::string_view TrimLeft(std::string_view line) noexcept {
-    const auto first = line.find_first_not_of(" \t");
+    const auto first = line.find_first_not_of(kHorizontalWhitespace);
     return first == std::string_view::npos ? line.substr(line.size()) : line.substr(first);
 }
 
@@ -142,7 +156,8 @@ bool IsRule(std::string_view line) noexcept {
         return false;
     }
     line = TrimLeft(line);
-    if (line.empty() || std::string_view("-_*").find(line.front()) == std::string_view::npos) {
+    if (line.empty() ||
+        std::string_view(kThematicBreakMarkers).find(line.front()) == std::string_view::npos) {
         return false;
     }
     const auto marker = line.front();
@@ -219,8 +234,8 @@ std::optional<MarkdownListMarker> ReadListMarker(std::string_view line) noexcept
     }
     std::size_t             marker = 0;
     std::optional<unsigned> number;
-    if (std::string_view("-+*").find(line.front()) == std::string_view::npos) {
-        const auto digits = line.find_first_not_of("0123456789");
+    if (std::string_view(kUnorderedListMarkers).find(line.front()) == std::string_view::npos) {
+        const auto digits = line.find_first_not_of(kDecimalDigits);
         if (digits == 0 || digits > 9 || (line[digits] != '.' && line[digits] != ')')) {
             return {};
         }
@@ -374,12 +389,12 @@ public:
     void Parse(std::string_view source, MarkdownSyntaxSink& sink) {
         std::vector<std::string_view> lines;
         while (!source.empty() && !stop_.stop_requested()) {
-            const auto end = source.find_first_of("\r\n");
+            const auto end = source.find_first_of(kCrLf);
             lines.push_back(source.substr(0, end));
             if (end == std::string_view::npos) {
                 break;
             }
-            const auto separator = source.substr(end).starts_with("\r\n") ? 2u : 1u;
+            const auto separator = source.substr(end).starts_with(kCrLf) ? 2u : 1u;
             source.remove_prefix(end + separator);
         }
         ReadBlocks(lines, 0);
@@ -489,7 +504,7 @@ private:
         if (!line.empty()) {
             events_.push_back({.action_ = Action::CODE, .source_ = line});
         }
-        events_.push_back({.action_ = Action::CODE, .source_ = "\n"});
+        events_.push_back({.action_ = Action::CODE, .source_ = kNewline});
     }
 
     /**
@@ -637,12 +652,12 @@ private:
         if (!line.starts_with('[') || Indent(lines.front()) > 3) {
             return 0;
         }
-        const auto labelEnd = line.find("]:");
+        const auto labelEnd = line.find(kReferenceLabelEnd);
         if (labelEnd > 1000 || labelEnd <= 1) {
             return 0;
         }
         const auto label = line.substr(1, labelEnd - 1);
-        if (label.find_first_of("[]") != std::string_view::npos) {
+        if (label.find_first_of(kReferenceLabelBrackets) != std::string_view::npos) {
             return 0;
         }
         auto key = NormalizeMarkdownReference(label);
@@ -696,7 +711,7 @@ private:
             Enter({.kind_ = kind, .alignment_ = alignments[column]});
             if (column < row.size()) {
                 auto value = row[column];
-                if (value.find("\\|") != std::string_view::npos) {
+                if (value.find(kTableEscapeCharacters) != std::string_view::npos) {
                     auto& unescaped = paragraphs_.emplace_back();
                     for (std::size_t index = 0; index < value.size(); ++index) {
                         if (value[index] == '\\' && index + 1 < value.size() &&
@@ -860,7 +875,7 @@ void ParseMarkdownSyntax(
     normalized.reserve(source.size());
     for (const char byte : source) {
         if (byte == '\0') {
-            normalized.append("\uFFFD");
+            normalized.append(kReplacementCharacter);
         } else {
             normalized.push_back(byte);
         }

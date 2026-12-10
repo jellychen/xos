@@ -17,6 +17,14 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kFinishedEvent[] = "finished";
+
+}
 
 /**
  * @brief Construct an empty asset view.
@@ -147,7 +155,7 @@ bool LottieView::OnFrame(Window::Clock::time_point timestamp) {
             seconds_ = duration;
             animation_->seekFrameTime(seconds_);
             Pause();
-            if (auto finished = finished_; EmitEvent("finished") && finished) {
+            if (auto finished = finished_; EmitEvent(kFinishedEvent) && finished) {
                 (*finished)();
             }
             return playing_ && animation_;

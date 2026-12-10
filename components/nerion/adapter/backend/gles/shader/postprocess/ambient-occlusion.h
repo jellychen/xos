@@ -49,8 +49,11 @@ ivec2 AoOutputPixel(ivec2 extent) {
 )glsl";
     auto           source =
         std::string{"#version 300 es\n"}.append(stage).append(inputs).append(glslScreenResponse);
-    if (stage.find("NXR_AO_GATHER") != std::string_view::npos) {
+    if (stage.find("NXR_AO_RESOLVE") == std::string_view::npos) {
         source.append(glslHorizonOcclusionInputs).append(horizonOcclusionShading);
+    }
+    if (stage.find("NXR_AO_FILTER") != std::string_view::npos) {
+        source.append(horizonOcclusionFilter);
     }
     return source.append(glslAmbientOcclusion);
 }

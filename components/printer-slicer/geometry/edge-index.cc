@@ -4,6 +4,9 @@
  */
 
 #include "edge-index.h"
+#include "ring-index.h"
+
+#include <set>
 
 #include "ring-area.h"
 
@@ -223,9 +226,10 @@ SliceError IndexContours(Layer& layer, glm::dvec2 origin, std::stop_token stop, 
 
     long double materialArea = 0.0;
     for (std::size_t i = 0; i < layer.contours_.size(); ++i) {
-        auto& contour   = layer.contours_[i];
-        contour.hole_   = Contains(index, contour.points_.front() - origin, i);
-        const bool flip = (areas[i] < 0) != contour.hole_;
+        auto& contour        = layer.contours_[i];
+        contour.sealed_void_ = false;
+        contour.hole_        = Contains(index, contour.points_.front() - origin, i);
+        const bool flip      = (areas[i] < 0) != contour.hole_;
         materialArea += areas[i] * (flip ? -0.5L : 0.5L);
         reverse.push_back(flip);
         if (flip) {
@@ -236,6 +240,34 @@ SliceError IndexContours(Layer& layer, glm::dvec2 origin, std::stop_token stop, 
     for (auto& edge : index.edges_) {
         if (reverse[edge.ring_]) {
             std::swap(edge.a_, edge.b_);
+        }
+    }
+    // A through-hole crosses the same connected surface twice. Air within distinct
+    // nested closed shells cannot reach the exterior without crossing model material.
+    if (std::any_of(
+            layer.contours_.begin(),
+            layer.contours_.end(),
+            [&](const Contour& ring) { return ring.shell_ != layer.contours_.front().shell_; }) &&
+        std::any_of(layer.contours_.begin(), layer.contours_.end(), [](const Contour& ring) {
+            return ring.hole_;
+        })) {
+        const RingIndex          rings(layer.contours_);
+        std::vector<std::size_t> parents(layer.contours_.size());
+        for (std::size_t i = 0; i < parents.size(); ++i) {
+            parents[i] = rings.FindContaining(layer.contours_[i].points_.front(), i);
+        }
+        for (std::size_t i = 0; i < parents.size(); ++i) {
+            if (!layer.contours_[i].hole_) {
+                continue;
+            }
+            std::set<std::uint32_t> inside;
+            for (auto j = i; j != kNoContour; j = parents[j]) {
+                const auto shell = layer.contours_[j].shell_;
+                if (!inside.erase(shell)) {
+                    inside.insert(shell);
+                }
+            }
+            layer.contours_[i].sealed_void_ = !inside.empty();
         }
     }
     return {};

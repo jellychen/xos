@@ -16,6 +16,28 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kOrientationAttribute[]        = "orientation";
+constexpr char kDividerSizeAttribute[]        = "divider-size";
+constexpr char kDividerColorAttribute[]       = "divider-color";
+constexpr char kActiveDividerColorAttribute[] = "active-divider-color";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kHorizontal[] = "horizontal";
+constexpr char kVertical[]   = "vertical";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kDividerMovedEvent[] = "divider-moved";
+
+}
 
 /**
  * @brief Allocate a row as the default split axis.
@@ -32,23 +54,23 @@ SplitView::SplitView() {
  * @return True if the property was applied.
  */
 bool SplitView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "orientation") {
-        if (value != "horizontal" && value != "vertical") {
+    if (name == kOrientationAttribute) {
+        if (value != kHorizontal && value != kVertical) {
             return false;
         }
-        SetOrientation(value == "horizontal" ? Orientation::HORIZONTAL : Orientation::VERTICAL);
+        SetOrientation(value == kHorizontal ? Orientation::HORIZONTAL : Orientation::VERTICAL);
         return true;
     }
-    if (name == "divider-size") {
+    if (name == kDividerSizeAttribute) {
         const auto size = Detail::ParseNumber(value);
         return size && SetDividerSize(*size);
     }
-    if (name == "divider-color" || name == "active-divider-color") {
+    if (name == kDividerColorAttribute || name == kActiveDividerColorAttribute) {
         const auto color = Detail::ParseColor(value);
         if (!color) {
             return false;
         }
-        (name == "divider-color" ? divider_color_ : active_color_) = *color;
+        (name == kDividerColorAttribute ? divider_color_ : active_color_) = *color;
         Invalidate();
         return true;
     }
@@ -216,7 +238,7 @@ void SplitView::ResizeDivider(std::size_t index, const Divider& divider, float r
     }
     static_cast<void>(divider.first_.SetWeight(next));
     static_cast<void>(divider.second_.SetWeight(weight - next));
-    static_cast<void>(EmitEvent("divider-moved", std::to_string(index)));
+    static_cast<void>(EmitEvent(kDividerMovedEvent, std::to_string(index)));
 }
 
 /**

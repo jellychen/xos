@@ -13,6 +13,10 @@
 
 namespace XOS::UI {
 
+namespace Detail {
+struct MarkdownPreviewJob;
+}
+
 /**
  * @brief Displays CommonMark and GFM in the same selection space as RichText.
  * @details Use a ScrollView parent for a document taller than the viewport.
@@ -66,7 +70,11 @@ public:
 private:
 
     friend class MarkdownEditor;
-    friend class MarkdownWorkspace;
+
+    /**
+     * @brief Share the current viewport width with the active worker after layout.
+     */
+    void OnLayout() override;
 
     /**
      * @brief Snapshot the active typography so pending theme variants cannot reflow old runs.
@@ -123,6 +131,11 @@ private:
      * @brief Application-controlled source of image assets.
      */
     MarkdownImageResolver images_;
+
+    /**
+     * @brief Current worker snapshot, weakly held so layout can offer a newer wrap width.
+     */
+    std::weak_ptr<Detail::MarkdownPreviewJob> preview_job_;
 
     /**
      * @brief Prevents a resolver or selection listener from interleaving document installation.

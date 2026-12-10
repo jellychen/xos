@@ -4,11 +4,13 @@
  */
 
 #include "../../apple-system.h"
+#include "../../file-open-native.h"
 
 #import <AppKit/AppKit.h>
 #import <CoreServices/CoreServices.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import <ServiceManagement/ServiceManagement.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <libproc.h>
 #include <mach/mach.h>
 #include <sys/stat.h>
@@ -573,6 +575,98 @@ private:
 };
 
 }  // namespace
+
+/**
+ * @brief Checks the supported Launch Services and AppKit file selection modes.
+ * @param mode Explicit application or system chooser mode.
+ * @return Availability of application lookup or the native application picker.
+ */
+Availability Internal::QueryNativeFileOpen(FileOpenMode mode) {
+    if (mode == FileOpenMode::CHOOSE_APPLICATION) {
+        if (@available(macOS 11.0, *)) {
+            return NSThread.isMainThread && NSApp ? Availability::AVAILABLE
+                                                  : Availability::UNAVAILABLE;
+        }
+    } else if (@available(macOS 10.15, *)) {
+        return Availability::AVAILABLE;
+    }
+    return Availability::UNSUPPORTED;
+}
+
+/**
+ * @brief Opens a file in an application resolved by bundle ID or selected in AppKit.
+ * @param path Validated absolute path to a regular file.
+ * @param options Handler selection and bundle identifier.
+ * @return Submission acceptance, cancellation, or a portable launch error.
+ */
+ActionResult Internal::OpenNativeFile(
+    const std::filesystem::path& path,
+    const FileOpenOptions&       options) {
+    @autoreleasepool {
+        if (@available(macOS 10.15, *)) {
+            NSWorkspace* workspace   = NSWorkspace.sharedWorkspace;
+            NSURL*       application = nil;
+            if (options.mode_ == FileOpenMode::CHOOSE_APPLICATION) {
+                if (@available(macOS 11.0, *)) {
+                    if (!NSThread.isMainThread || !NSApp) {
+                        return Unavailable(
+                            "The application picker requires the AppKit main thread");
+                    }
+                    NSOpenPanel* picker                    = NSOpenPanel.openPanel;
+                    picker.allowedContentTypes             = @[ UTTypeApplicationBundle ];
+                    picker.treatsFilePackagesAsDirectories = NO;
+                    picker.directoryURL = [NSURL fileURLWithPath:@"/Applications" isDirectory:YES];
+                    if ([picker runModal] != NSModalResponseOK) {
+                        return Error{ErrorCode::CANCELLED, "Application selection was cancelled"};
+                    }
+                    application = picker.URL;
+                } else {
+                    return Unsupported();
+                }
+            } else {
+                application = [workspace
+                    URLForApplicationWithBundleIdentifier:AppleString(options.application_id_)];
+            }
+            if (!application) {
+                return Unavailable("The requested macOS application is not installed");
+            }
+            NSURL* document = [NSURL fileURLWithFileSystemRepresentation:path.c_str()
+                                                             isDirectory:NO
+                                                           relativeToURL:nil];
+            // NSWorkspace completes on a concurrent queue. Keep command-line callers alive until
+            // Launch Services accepts the document or the bounded wait expires.
+            dispatch_semaphore_t completed = dispatch_semaphore_create(0);
+            __block NSError*     failure   = nil;
+            __block bool         launched  = false;
+            [workspace openURLs:@[ document ]
+                withApplicationAtURL:application
+                       configuration:NSWorkspaceOpenConfiguration.configuration
+                   completionHandler:^(NSRunningApplication* app, NSError* error) {
+                     failure  = error;
+                     launched = app != nil;
+                     dispatch_semaphore_signal(completed);
+                   }];
+            if (dispatch_semaphore_wait(
+                    completed, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) != 0) {
+                return Unavailable("Launch Services did not respond in time");
+            }
+            if (launched && !failure) {
+                return std::monostate{};
+            }
+            if ([failure.domain isEqualToString:NSCocoaErrorDomain]) {
+                if (failure.code == NSUserCancelledError) {
+                    return Error{ErrorCode::CANCELLED, "Opening the file was cancelled"};
+                }
+                if (failure.code == NSFileReadNoPermissionError) {
+                    return Error{ErrorCode::PERMISSION_DENIED, "macOS denied access to the file"};
+                }
+            }
+            return Unavailable(
+                "Launch Services could not open the document in the requested application");
+        }
+        return Unsupported();
+    }
+}
 
 /**
  * @brief Creates an independent adapter for the current operating system.

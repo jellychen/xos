@@ -10,6 +10,7 @@
 #include "desktop/desktop-shortcut-options.h"
 #include "desktop/desktop-shortcut-presence-callback.h"
 #include "desktop/desktop-shortcut-result.h"
+#include "desktop/file-open-options.h"
 #include "desktop/global-input-subscription.h"
 #include "desktop/global-shortcut.h"
 #include "desktop/global-shortcut-subscription.h"
@@ -559,6 +560,18 @@ public:
      */
     [[nodiscard]] ActionResult OpenPath(const std::filesystem::path& path) const;
     /**
+     * @brief Opens a regular local file with the requested application selection mode.
+     * @param path Existing regular file. Relative paths use the process working directory.
+     * @param options Per-request handler selection. Default mode uses the current association.
+     * @return Success if the system accepted the request, or a portable failure.
+     * @details Use OPEN_PATH, OPEN_FILE_WITH_APPLICATION or CHOOSE_FILE_APPLICATION to query the
+     * corresponding operation. The chooser requires an interactive session and may block until
+     * it closes on desktop targets. Acceptance can precede application startup or selection.
+     */
+    [[nodiscard]] ActionResult OpenFile(
+        const std::filesystem::path& path,
+        const FileOpenOptions&       options = {}) const;
+    /**
      * @brief Reveals a path in the system file manager.
      * @param path Existing absolute path.
      * @return Success if the file manager accepted the request, or an error.
@@ -713,9 +726,13 @@ private:
      * @brief Validates a local path and submits the requested operation.
      * @param path Path requested by the caller.
      * @param reveal Whether to reveal instead of opening.
+     * @param regularOnly Whether to restrict the request to regular files.
      * @return Success if dispatch was accepted, or an error.
      */
-    [[nodiscard]] ActionResult DispatchPath(const std::filesystem::path& path, bool reveal) const;
+    [[nodiscard]] ActionResult DispatchPath(
+        const std::filesystem::path& path,
+        bool                         reveal,
+        bool                         regularOnly = false) const;
 };
 
 /**

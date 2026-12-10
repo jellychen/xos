@@ -450,6 +450,35 @@ void CheckNativeLanguageChanges() {
     Check(restored && restoredLanguages, "Restore the original locale and priority list");
 }
 
+/**
+ * @brief Verify the current account provider against the process credentials.
+ */
+void CheckCurrentUser() {
+    const auto user = Os::GetCurrentUser();
+    const auto uid  = Os::GetUid();
+    if (!Os::Supports("os.get_current_user")) {
+        Check(!user && Os::IsUnsupported(user.GetError()), "Unsupported current account");
+    } else if (uid) {
+        Check(user && user.GetValue().uid_ == uid.GetValue(), "Read the real POSIX user ID");
+        const auto euid   = Os::GetEuid();
+        const auto gid    = Os::GetGid();
+        const auto egid   = Os::GetEgid();
+        const auto groups = Os::GetGroups();
+        Check(
+            euid && gid && egid && user.GetValue().effective_uid_ == euid.GetValue() &&
+                user.GetValue().gid_ == gid.GetValue() &&
+                user.GetValue().effective_gid_ == egid.GetValue(),
+            "Read real and effective POSIX credentials");
+        Check(
+            !groups || user.GetValue().supplementary_groups_ == groups.GetValue(),
+            "Read POSIX supplementary groups");
+    } else {
+        Check(
+            user && user.GetValue().sid_ && user.GetValue().sid_->starts_with("S-"),
+            "Read the Windows process token SID");
+    }
+}
+
 }  // namespace
 
 /**
@@ -462,6 +491,7 @@ int main() {
     Check(Os::Path::BaseName("parent/child") == "child", "Shared path implementation");
     Check(!Os::Supports("os.no_such_function"), "Unknown native capability");
     CheckEnvironment();
+    CheckCurrentUser();
     CheckExecPath();
     CheckFiles();
     CheckPipes();

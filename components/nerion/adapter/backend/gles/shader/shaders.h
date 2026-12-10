@@ -169,7 +169,7 @@ void main() {
     }
     float alpha = tint.a * (alphaThreshold < -1.0 ? texel.a : 1.0);
     float visibility = NxrFogVisibility(gl_FragCoord, sceneRaster.fog, noFog);
-    outputColor = NxrFogged(vec4(texel.rgb * tint.rgb * alpha, alpha), sceneRaster.fog, visibility);
+    outputColor = NxrUnlitFogged(vec4(texel.rgb * tint.rgb, alpha), sceneRaster.fog, visibility);
 }
 )glsl";
 

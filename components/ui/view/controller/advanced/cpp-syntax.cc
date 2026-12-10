@@ -13,6 +13,127 @@ namespace XOS::UI::Detail {
 namespace {
 
 /**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char16_t kLineCommentMarker[]          = u"//";
+constexpr char16_t kBlockCommentEnd[]            = u"*/";
+constexpr char16_t kWideLiteralPrefix[]          = u"L";
+constexpr char16_t kUtf16LiteralPrefix[]         = u"u";
+constexpr char16_t kUtf32LiteralPrefix[]         = u"U";
+constexpr char16_t kUtf8LiteralPrefix[]          = u"u8";
+constexpr char16_t kRawDelimiterStopCharacters[] = u"( )\\\t\r\n\u2028\u2029";
+constexpr char16_t kClosingParenthesis[]         = u")";
+constexpr char16_t kTrueLiteral[]                = u"true";
+constexpr char16_t kFalseLiteral[]               = u"false";
+constexpr char16_t kNullptrLiteral[]             = u"nullptr";
+constexpr char16_t kDelimitedTokenStarts[]       = u"\"'/";
+constexpr char16_t kHorizontalWhitespace[]       = u" \t";
+constexpr char16_t kInclude[]                    = u"include";
+constexpr char16_t kHeaderNameStops[]            = u">\r\n";
+constexpr char16_t kExponentMarkers[]            = u"eEpP";
+
+/**
+ * @brief Built-in type names recognized by the C++ lexer.
+ */
+constexpr std::u16string_view kTypes[]{
+    u"auto",
+    u"bool",
+    u"char",
+    u"char16_t",
+    u"char32_t",
+    u"char8_t",
+    u"double",
+    u"float",
+    u"int",
+    u"long",
+    u"short",
+    u"signed",
+    u"unsigned",
+    u"void",
+    u"wchar_t"};
+
+/**
+ * @brief Reserved C++ words in lexical order for binary search.
+ */
+constexpr std::u16string_view kKeywords[]{
+    u"alignas",
+    u"alignof",
+    u"and",
+    u"and_eq",
+    u"asm",
+    u"bitand",
+    u"bitor",
+    u"break",
+    u"case",
+    u"catch",
+    u"class",
+    u"co_await",
+    u"co_return",
+    u"co_yield",
+    u"compl",
+    u"concept",
+    u"const",
+    u"const_cast",
+    u"consteval",
+    u"constexpr",
+    u"constinit",
+    u"continue",
+    u"decltype",
+    u"default",
+    u"delete",
+    u"do",
+    u"dynamic_cast",
+    u"else",
+    u"enum",
+    u"explicit",
+    u"export",
+    u"extern",
+    u"for",
+    u"friend",
+    u"goto",
+    u"if",
+    u"import",
+    u"inline",
+    u"module",
+    u"mutable",
+    u"namespace",
+    u"new",
+    u"noexcept",
+    u"not",
+    u"not_eq",
+    u"operator",
+    u"or",
+    u"or_eq",
+    u"private",
+    u"protected",
+    u"public",
+    u"register",
+    u"reinterpret_cast",
+    u"requires",
+    u"return",
+    u"sizeof",
+    u"static",
+    u"static_assert",
+    u"static_cast",
+    u"struct",
+    u"switch",
+    u"template",
+    u"this",
+    u"thread_local",
+    u"throw",
+    u"try",
+    u"typedef",
+    u"typeid",
+    u"typename",
+    u"union",
+    u"using",
+    u"virtual",
+    u"volatile",
+    u"while",
+    u"xor",
+    u"xor_eq"};
+
+/**
  * @brief Physical line boundaries recognized by the editor.
  */
 constexpr std::u16string_view kBreaks = u"\r\n\u2028\u2029";
@@ -47,12 +168,12 @@ std::size_t FindDelimitedEnd(
     std::u16string_view text,
     std::size_t         start,
     std::u16string_view delimiter) noexcept {
-    if (delimiter.size() > 1 && delimiter != u"//") {
+    if (delimiter.size() > 1 && delimiter != kLineCommentMarker) {
         const auto end = text.find(delimiter, start);
         return end == std::u16string_view::npos ? text.size() : end + delimiter.size();
     }
 
-    const bool lineComment = delimiter == u"//";
+    const bool lineComment = delimiter == kLineCommentMarker;
     while (start < text.size()) {
         const auto ch = text[start];
         if (ch == u'\\' && start + 1 < text.size()) {
@@ -86,7 +207,7 @@ std::size_t ReadDelimited(std::u16string_view text, std::size_t start, std::u16s
     const auto  ch   = text[start];
     std::size_t from = start + 1;
     if (ch == u'/' && from < text.size() && (text[from] == u'/' || text[from] == u'*')) {
-        closing = text[from++] == u'/' ? u"//" : u"*/";
+        closing = text[from++] == u'/' ? kLineCommentMarker : kBlockCommentEnd;
     } else if (ch == u'"' || ch == u'\'') {
         if (ch == u'\'' && start > 0 && IsIdentifier(text[start - 1])) {
             auto word = start;
@@ -94,15 +215,16 @@ std::size_t ReadDelimited(std::u16string_view text, std::size_t start, std::u16s
                 --word;
             }
             const auto prefix = text.substr(word, start - word);
-            if (prefix != u"L" && prefix != u"u" && prefix != u"U" && prefix != u"u8") {
+            if (prefix != kWideLiteralPrefix && prefix != kUtf16LiteralPrefix &&
+                prefix != kUtf32LiteralPrefix && prefix != kUtf8LiteralPrefix) {
                 return start;
             }
         }
         if (ch == u'"' && start > 0 && text[start - 1] == u'R') {
             const auto candidate = text.substr(from, 17);
-            const auto open      = candidate.find_first_of(u"( )\\\t\r\n\u2028\u2029");
+            const auto open      = candidate.find_first_of(kRawDelimiterStopCharacters);
             if (open != std::u16string_view::npos && candidate[open] == u'(') {
-                closing = u")";
+                closing = kClosingParenthesis;
                 closing.append(candidate.substr(0, open));
                 closing += u'"';
                 from += open + 1;
@@ -124,99 +246,6 @@ std::size_t ReadDelimited(std::u16string_view text, std::size_t start, std::u16s
  * @return Syntax role, or no value for a plain identifier.
  */
 std::optional<CppToken> ClassifyWord(std::u16string_view word, bool followedByParen) noexcept {
-    static constexpr std::u16string_view kTypes[]{
-        u"auto",
-        u"bool",
-        u"char",
-        u"char16_t",
-        u"char32_t",
-        u"char8_t",
-        u"double",
-        u"float",
-        u"int",
-        u"long",
-        u"short",
-        u"signed",
-        u"unsigned",
-        u"void",
-        u"wchar_t"};
-    static constexpr std::u16string_view kKeywords[]{
-        u"alignas",
-        u"alignof",
-        u"and",
-        u"and_eq",
-        u"asm",
-        u"bitand",
-        u"bitor",
-        u"break",
-        u"case",
-        u"catch",
-        u"class",
-        u"co_await",
-        u"co_return",
-        u"co_yield",
-        u"compl",
-        u"concept",
-        u"const",
-        u"const_cast",
-        u"consteval",
-        u"constexpr",
-        u"constinit",
-        u"continue",
-        u"decltype",
-        u"default",
-        u"delete",
-        u"do",
-        u"dynamic_cast",
-        u"else",
-        u"enum",
-        u"explicit",
-        u"export",
-        u"extern",
-        u"for",
-        u"friend",
-        u"goto",
-        u"if",
-        u"import",
-        u"inline",
-        u"module",
-        u"mutable",
-        u"namespace",
-        u"new",
-        u"noexcept",
-        u"not",
-        u"not_eq",
-        u"operator",
-        u"or",
-        u"or_eq",
-        u"private",
-        u"protected",
-        u"public",
-        u"register",
-        u"reinterpret_cast",
-        u"requires",
-        u"return",
-        u"sizeof",
-        u"static",
-        u"static_assert",
-        u"static_cast",
-        u"struct",
-        u"switch",
-        u"template",
-        u"this",
-        u"thread_local",
-        u"throw",
-        u"try",
-        u"typedef",
-        u"typeid",
-        u"typename",
-        u"union",
-        u"using",
-        u"virtual",
-        u"volatile",
-        u"while",
-        u"xor",
-        u"xor_eq"};
 
     if (std::ranges::binary_search(kTypes, word)) {
         return CppToken::TYPE;
@@ -224,7 +253,7 @@ std::optional<CppToken> ClassifyWord(std::u16string_view word, bool followedByPa
     if (std::ranges::binary_search(kKeywords, word)) {
         return CppToken::KEYWORD;
     }
-    if (word == u"true" || word == u"false" || word == u"nullptr") {
+    if (word == kTrueLiteral || word == kFalseLiteral || word == kNullptrLiteral) {
         return CppToken::NUMBER;
     }
     return followedByParen ? std::optional(CppToken::FUNCTION) : std::nullopt;
@@ -258,7 +287,8 @@ bool AppendCppContinuations(
     std::vector<CppContinuation>& spans) {
     const auto     region = text.substr(0, last);
     std::u16string closing;
-    for (auto start = region.find_first_of(u"\"'/", first); start != std::u16string_view::npos;) {
+    for (auto start = region.find_first_of(kDelimitedTokenStarts, first);
+         start != std::u16string_view::npos;) {
         const auto end = ReadDelimited(text, start, closing);
         if (end > last) {
             return false;
@@ -267,7 +297,7 @@ bool AppendCppContinuations(
             region.substr(start, end - start).find_first_of(kBreaks) != std::u16string_view::npos) {
             spans.push_back({start, end, closing});
         }
-        start = region.find_first_of(u"\"'/", std::max(end, start + 1));
+        start = region.find_first_of(kDelimitedTokenStarts, std::max(end, start + 1));
     }
     return true;
 }
@@ -343,7 +373,8 @@ void VisitCppTokens(
             visit(
                 0,
                 start,
-                context == u"*/" || context == u"//" ? CppToken::COMMENT : CppToken::STRING);
+                context == kBlockCommentEnd || context == kLineCommentMarker ? CppToken::COMMENT
+                                                                             : CppToken::STRING);
         }
     }
 
@@ -357,16 +388,16 @@ void VisitCppTokens(
             visit(start, end, ch == u'/' ? CppToken::COMMENT : CppToken::STRING);
             start = end;
         } else if (ch == u'#' && IsDirectiveStart(text, start)) {
-            const auto first = text.find_first_not_of(u" \t", start + 1);
+            const auto first = text.find_first_not_of(kHorizontalWhitespace, start + 1);
             auto       next  = first == std::u16string_view::npos ? start + 1 : first;
             while (next < text.size() && IsIdentifier(text[next])) {
                 ++next;
             }
             visit(start, next, CppToken::KEYWORD);
-            if (first < next && text.substr(first, next - first) == u"include") {
-                const auto header = text.find_first_not_of(u" \t", next);
+            if (first < next && text.substr(first, next - first) == kInclude) {
+                const auto header = text.find_first_not_of(kHorizontalWhitespace, next);
                 if (header < text.size() && text[header] == u'<') {
-                    const auto close = text.find_first_of(u">\r\n", header + 1);
+                    const auto close = text.find_first_of(kHeaderNameStops, header + 1);
                     if (close < text.size() && text[close] == u'>') {
                         visit(header, close + 1, CppToken::STRING);
                         next = close + 1;
@@ -379,9 +410,9 @@ void VisitCppTokens(
             auto next = start + 1;
             while (next < text.size()) {
                 const auto c = text[next];
-                const bool exponent =
-                    (c == u'+' || c == u'-') &&
-                    std::u16string_view(u"eEpP").find(text[next - 1]) != std::u16string_view::npos;
+                const bool exponent = (c == u'+' || c == u'-') &&
+                                      std::u16string_view(kExponentMarkers).find(text[next - 1]) !=
+                                          std::u16string_view::npos;
                 if (!IsIdentifier(c) && c != u'.' && c != u'\'' && !exponent) {
                     break;
                 }
@@ -394,7 +425,7 @@ void VisitCppTokens(
             while (next < text.size() && IsIdentifier(text[next])) {
                 ++next;
             }
-            const auto significant = text.find_first_not_of(u" \t", next);
+            const auto significant = text.find_first_not_of(kHorizontalWhitespace, next);
             const auto token       = ClassifyWord(
                 text.substr(start, next - start),
                 significant < text.size() && text[significant] == u'(');

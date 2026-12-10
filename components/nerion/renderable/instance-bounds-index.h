@@ -47,11 +47,17 @@ public:
     void Invalidate(std::size_t first, std::size_t count) noexcept;
 
     /**
-     * @brief Refresh only translation extrema for an edit that left the affine bases intact.
+     * @brief Write validated origins and refresh complete, previously indexed leaves in one pass.
+     * @param instances Fixed-capacity editable placements, detached from other owners.
      * @param first First affected capacity slot.
-     * @param count Number of affected slots within the source array.
+     * @param translations Nonempty contiguous range of finite local origins.
+     * @param index Optional bounds retained by a source spanning more than one leaf.
      */
-    void InvalidateTranslations(std::size_t first, std::size_t count) noexcept;
+    static void WriteTranslations(
+        std::span<MeshInstance> instances,
+        std::size_t             first,
+        std::span<const Vec3>   translations,
+        InstanceBoundsIndex*    index) noexcept;
 
     /**
      * @brief Get the total span in slots represented by the root, including padding.

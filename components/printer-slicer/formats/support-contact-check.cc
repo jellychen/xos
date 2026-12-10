@@ -6,6 +6,7 @@
 #include "support-contact-check.h"
 
 #include "../geometry/segment-distance.h"
+#include "../geometry/extrusion-segments.h"
 
 #include <cmath>
 #include <map>
@@ -34,8 +35,7 @@ bool CheckSupportContacts(
     }
     if (gap && (firstEmpty == 0 ||
                 std::any_of(layer.paths_.begin(), layer.paths_.end(), [](const Toolpath& path) {
-                    return path.role_ == PathRole::SUPPORT ||
-                           path.role_ == PathRole::SUPPORT_INTERFACE;
+                    return IsSupport(path.role_);
                 }))) {
         return false;
     }
@@ -74,24 +74,25 @@ bool CheckSupportContacts(
         std::ranges::sort(ids, {}, y);
         auto remaining = ids.size();
         for (const auto& path : layers[plane].paths_) {
-            if (path.role_ != PathRole::SUPPORT && path.role_ != PathRole::SUPPORT_INTERFACE) {
+            if (!IsSupport(path.role_)) {
                 continue;
             }
-            for (std::size_t j = 0; j < path.SegmentCount(); ++j) {
-                const auto   a = path.points_[j], b = path.points_[(j + 1) % path.points_.size()];
-                const double radius = 0.5 * path.SegmentWidth(j);
-                const auto   low = glm::min(a, b) - radius, high = glm::max(a, b) + radius;
-                for (auto it = std::ranges::lower_bound(ids, low.y, {}, y);
-                     it != ids.end() && y(*it) <= high.y;
-                     ++it) {
-                    const auto point = contacts[*it].position_;
-                    if (!covered[*it] && point.x >= low.x && point.x <= high.x &&
-                        PointDistanceSquared(point, a, b) <= radius * radius) {
-                        covered[*it] = true;
-                        --remaining;
+            VisitExtrusionSegments(
+                path, false, [&](glm::dvec2 a, glm::dvec2 b, double, double width) {
+                    const double radius = 0.5 * width;
+                    const auto   low = glm::min(a, b) - radius, high = glm::max(a, b) + radius;
+                    for (auto it = std::ranges::lower_bound(ids, low.y, {}, y);
+                         it != ids.end() && y(*it) <= high.y;
+                         ++it) {
+                        const auto point = contacts[*it].position_;
+                        if (!covered[*it] && point.x >= low.x && point.x <= high.x &&
+                            PointDistanceSquared(point, a, b) <= radius * radius) {
+                            covered[*it] = true;
+                            --remaining;
+                        }
                     }
-                }
-            }
+                    return remaining != 0;
+                });
             if (!remaining) {
                 break;
             }

@@ -23,6 +23,99 @@
 namespace XOS::UI {
 namespace {
 
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kHashPrefix[]            = "#";
+constexpr char kValue[]                 = "value";
+constexpr char kDegreeSign[]            = "°";
+constexpr char kPercentSign[]           = "%";
+constexpr char kCheckMark[]             = "✓";
+constexpr char kEmptyText[]             = "";
+constexpr char kTransparent[]           = "transparent";
+constexpr char kHexDigitsText[]         = "0123456789ABCDEF";
+constexpr char kHue[]                   = "Hue";
+constexpr char kOpacity[]               = "Opacity";
+constexpr char kPresetsText[]           = "Presets";
+constexpr char kHEX[]                   = "HEX";
+constexpr char kHexadecimalColorText[]  = "Hexadecimal color";
+constexpr char kApply[]                 = "Apply";
+constexpr char kCancel[]                = "Cancel";
+constexpr char kSixRgbOrEightRgbaText[] = "Six RGB or eight RGBA hex digits";
+constexpr char kEnterAValidSixDigitText[] =
+    "Enter a valid six-digit RGB or eight-digit RGBA color.";
+constexpr char kFillExtent[]      = "100%";
+constexpr char kPlane[]           = "plane";
+constexpr char kHueText[]         = "hue";
+constexpr char kOpacityText[]     = "opacity";
+constexpr char kPreview[]         = "preview";
+constexpr char kChooseColorText[] = "Choose color";
+
+/**
+ * @brief Localization keys and layout element identifiers.
+ */
+constexpr char kColorPickerHueValueKey[]     = "ui.color_picker.hue_value";
+constexpr char kColorPickerOpacityValueKey[] = "ui.color_picker.opacity_value";
+constexpr char kHueLabelId[]                 = "hue-label";
+constexpr char kHueValueId[]                 = "hue-value";
+constexpr char kOpacityLabelId[]             = "opacity-label";
+constexpr char kOpacityValueId[]             = "opacity-value";
+constexpr char kHexLabelId[]                 = "hex-label";
+constexpr char kPresetsLabelId[]             = "presets-label";
+constexpr char kSeparatorId[]                = "separator";
+constexpr char kValueGroupId[]               = "value-group";
+constexpr char kCancelId[]                   = "cancel";
+constexpr char kApplyId[]                    = "apply";
+constexpr char kHexId[]                      = "hex";
+constexpr char kHexHintId[]                  = "hex-hint";
+constexpr char kPresetsId[]                  = "presets";
+constexpr char kColorPickerHueKey[]          = "ui.color_picker.hue";
+constexpr char kColorPickerOpacityKey[]      = "ui.color_picker.opacity";
+constexpr char kColorPickerPresetsKey[]      = "ui.color_picker.presets";
+constexpr char kColorPickerHexShortKey[]     = "ui.color_picker.hex_short";
+constexpr char kColorPickerHexKey[]          = "ui.color_picker.hex";
+constexpr char kColorPickerApplyKey[]        = "ui.color_picker.apply";
+constexpr char kColorPickerCancelKey[]       = "ui.color_picker.cancel";
+constexpr char kColorPickerHexHintKey[]      = "ui.color_picker.hex_hint";
+constexpr char kColorPickerHexErrorKey[]     = "ui.color_picker.hex_error";
+constexpr char kColorPickerTitleKey[]        = "ui.color_picker.title";
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kAccentColorAttribute[]        = "accent-color";
+constexpr char kOutlineColorAttribute[]       = "outline-color";
+constexpr char kTextColorAttribute[]          = "text-color";
+constexpr char kButtonColorAttribute[]        = "button-color";
+constexpr char kPressedColorAttribute[]       = "pressed-color";
+constexpr char kFocusRingColorAttribute[]     = "focus-ring-color";
+constexpr char kHoverBorderColorAttribute[]   = "hover-border-color";
+constexpr char kDisabledColorAttribute[]      = "disabled-color";
+constexpr char kTextAttribute[]               = "text";
+constexpr char kAccessibilityLabelAttribute[] = "accessibility-label";
+constexpr char kMinHeightAttribute[]          = "min-height";
+constexpr char kPaddingHorizontalAttribute[]  = "padding-horizontal";
+constexpr char kPaddingVerticalAttribute[]    = "padding-vertical";
+constexpr char kCornerRadiusAttribute[]       = "corner-radius";
+constexpr char kFontSizeAttribute[]           = "font-size";
+constexpr char kFocusRingWidthAttribute[]     = "focus-ring-width";
+
+/**
+ * @brief Default values and palette entries.
+ */
+constexpr char kDarkApplyHoverBorder[]     = "#72FFFFFF";
+constexpr char kLightApplyHoverBorder[]    = "#55000000";
+constexpr char kDefaultMinHeight[]         = "21";
+constexpr char kDefaultPaddingHorizontal[] = "0";
+constexpr char kDefaultCornerRadius[]      = "6";
+constexpr char kDefaultFontSize[]          = "12";
+constexpr char kDefaultFocusRingWidth[]    = "1";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kKeyCommandEvent[] = "key-command";
+
 using Detail::ColorPickerSurface;
 
 /**
@@ -101,7 +194,7 @@ std::string Caption(std::string_view id, std::string_view fallback) {
 std::string FormatEntry(SkColor color) {
     const auto argb = ColorPickerWindow::FormatHex(color);
     if (argb.size() == 9) {
-        return "#" + argb.substr(3) + argb.substr(1, 2);
+        return kHashPrefix + argb.substr(3) + argb.substr(1, 2);
     }
     return argb;
 }
@@ -183,11 +276,11 @@ struct PickerState {
             hue_degrees_ = degrees;
             if (const auto hue = hue_.lock()) {
                 const auto label = LocalizationManager::GetInstance().Format(
-                    "ui.color_picker.hue_value",
+                    kColorPickerHueValueKey,
                     {
-                        {"value", static_cast<std::int64_t>(degrees)}
+                        {kValue, static_cast<std::int64_t>(degrees)}
                 });
-                hue->SetText(label.value_or(std::to_string(degrees) + "°"));
+                hue->SetText(label.value_or(std::to_string(degrees) + kDegreeSign));
             }
         }
         const int percent = (SkColorGetA(color_) * 100 + 127) / 255;
@@ -195,11 +288,11 @@ struct PickerState {
             opacity_percent_ = percent;
             if (const auto opacity = opacity_.lock()) {
                 const auto label = LocalizationManager::GetInstance().Format(
-                    "ui.color_picker.opacity_value",
+                    kColorPickerOpacityValueKey,
                     {
-                        {"value", static_cast<std::int64_t>(percent)}
+                        {kValue, static_cast<std::int64_t>(percent)}
                 });
-                opacity->SetText(label.value_or(std::to_string(percent) + "%"));
+                opacity->SetText(label.value_or(std::to_string(percent) + kPercentSign));
             }
         }
         for (const auto& weak : surfaces_) {
@@ -212,7 +305,7 @@ struct PickerState {
                 const auto preset = kPresets[index];
                 if (preset == previous || preset == color) {
                     if (const auto swatch = presets_[index].lock()) {
-                        swatch->SetText(preset == color ? "✓" : "");
+                        swatch->SetText(preset == color ? kCheckMark : kEmptyText);
                     }
                 }
             }
@@ -272,9 +365,11 @@ struct PickerState {
         }
         if (const auto entry = entry_.lock()) {
             entry->SetAttribute(
-                "accent-color", ColorPickerWindow::FormatHex(valid_ ? appearance_.accent_ : error));
+                kAccentColorAttribute,
+                ColorPickerWindow::FormatHex(valid_ ? appearance_.accent_ : error));
             entry->SetAttribute(
-                "outline-color", valid_ ? "transparent" : ColorPickerWindow::FormatHex(error));
+                kOutlineColorAttribute,
+                valid_ ? kTransparent : ColorPickerWindow::FormatHex(error));
         }
     }
 
@@ -298,40 +393,42 @@ struct PickerState {
         const auto hex      = ColorPickerWindow::FormatHex;
         root.SetBackground(panel);
         for (const auto id :
-             {"hue-label",
-              "hue-value",
-              "opacity-label",
-              "opacity-value",
-              "hex-label",
-              "presets-label"}) {
-            root.FindViewById(id)->SetAttribute("text-color", hex(secondary));
+             {kHueLabelId,
+              kHueValueId,
+              kOpacityLabelId,
+              kOpacityValueId,
+              kHexLabelId,
+              kPresetsLabelId}) {
+            root.FindViewById(id)->SetAttribute(kTextColorAttribute, hex(secondary));
         }
-        root.FindViewById("separator")->SetBackground(border);
-        const auto valueGroup = root.FindViewById("value-group");
+        root.FindViewById(kSeparatorId)->SetBackground(border);
+        const auto valueGroup = root.FindViewById(kValueGroupId);
         valueGroup->SetBackground(control);
         valueGroup->SetBorder(1, border);
         if (const auto entry = entry_.lock()) {
-            entry->SetAttribute("text-color", hex(ink));
+            entry->SetAttribute(kTextColorAttribute, hex(ink));
         }
         RefreshEntryTone();
 
-        const auto cancel = root.FindViewById("cancel");
-        cancel->SetAttribute("button-color", hex(control));
-        cancel->SetAttribute("pressed-color", hex(pressed));
-        cancel->SetAttribute("focus-ring-color", hex(appearance.accent_));
-        cancel->SetAttribute("text-color", hex(ink));
+        const auto cancel = root.FindViewById(kCancelId);
+        cancel->SetAttribute(kButtonColorAttribute, hex(control));
+        cancel->SetAttribute(kPressedColorAttribute, hex(pressed));
+        cancel->SetAttribute(kFocusRingColorAttribute, hex(appearance.accent_));
+        cancel->SetAttribute(kTextColorAttribute, hex(ink));
         cancel->SetBorder(1, border);
-        cancel->SetAttribute("hover-border-color", hex(secondary));
+        cancel->SetAttribute(kHoverBorderColorAttribute, hex(secondary));
 
-        const auto apply      = root.FindViewById("apply");
+        const auto apply      = root.FindViewById(kApplyId);
         const auto primaryInk = ContrastingInk(appearance.accent_);
-        apply->SetAttribute("button-color", hex(appearance.accent_));
-        apply->SetAttribute("pressed-color", hex(PressedAccent(appearance.accent_, primaryInk)));
-        apply->SetAttribute("disabled-color", hex(disabled));
-        apply->SetAttribute("focus-ring-color", hex(primaryInk));
-        apply->SetAttribute("text-color", hex(valid_ ? primaryInk : secondary));
+        apply->SetAttribute(kButtonColorAttribute, hex(appearance.accent_));
+        apply->SetAttribute(
+            kPressedColorAttribute, hex(PressedAccent(appearance.accent_, primaryInk)));
+        apply->SetAttribute(kDisabledColorAttribute, hex(disabled));
+        apply->SetAttribute(kFocusRingColorAttribute, hex(primaryInk));
+        apply->SetAttribute(kTextColorAttribute, hex(valid_ ? primaryInk : secondary));
         apply->SetBorder(1, dark ? 0x32FFFFFF : 0x22000000);
-        apply->SetAttribute("hover-border-color", dark ? "#72FFFFFF" : "#55000000");
+        apply->SetAttribute(
+            kHoverBorderColorAttribute, dark ? kDarkApplyHoverBorder : kLightApplyHoverBorder);
 
         for (const auto& weak : surfaces_) {
             if (const auto surface = weak.lock()) {
@@ -341,7 +438,7 @@ struct PickerState {
         for (const auto& weak : presets_) {
             if (const auto swatch = weak.lock()) {
                 swatch->SetBorder(1, dark ? 0x52FFFFFF : 0x360B1427);
-                swatch->SetAttribute("hover-border-color", hex(secondary));
+                swatch->SetAttribute(kHoverBorderColorAttribute, hex(secondary));
             }
         }
     }
@@ -443,7 +540,7 @@ SkISize ColorPickerWindow::GetContentSize() noexcept {
  * @return Hexadecimal RGB or alpha-first ARGB.
  */
 std::string ColorPickerWindow::FormatHex(SkColor color) {
-    constexpr std::string_view kHexDigits = "0123456789ABCDEF";
+    constexpr std::string_view kHexDigits = kHexDigitsText;
     std::string                hex(SkColorGetA(color) == 255 ? 7 : 9, '#');
     for (auto index = hex.size() - 1; index > 0; --index) {
         hex[index] = kHexDigits[color & 0xF];
@@ -471,35 +568,36 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
         return {};
     }
 
-    const auto entry   = std::dynamic_pointer_cast<TextField>(root->FindViewById("hex"));
-    const auto hint    = std::dynamic_pointer_cast<Label>(root->FindViewById("hex-hint"));
-    const auto opacity = std::dynamic_pointer_cast<Label>(root->FindViewById("opacity-value"));
-    const auto apply   = std::dynamic_pointer_cast<Button>(root->FindViewById("apply"));
-    const auto cancel  = std::dynamic_pointer_cast<Button>(root->FindViewById("cancel"));
-    const auto presets = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById("presets"));
+    const auto entry   = std::dynamic_pointer_cast<TextField>(root->FindViewById(kHexId));
+    const auto hint    = std::dynamic_pointer_cast<Label>(root->FindViewById(kHexHintId));
+    const auto opacity = std::dynamic_pointer_cast<Label>(root->FindViewById(kOpacityValueId));
+    const auto apply   = std::dynamic_pointer_cast<Button>(root->FindViewById(kApplyId));
+    const auto cancel  = std::dynamic_pointer_cast<Button>(root->FindViewById(kCancelId));
+    const auto presets = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById(kPresetsId));
     if (!entry || !hint || !opacity || !apply || !cancel || !presets) {
         return {};
     }
 
-    root->FindViewById("hue-label")->SetAttribute("text", Caption("ui.color_picker.hue", "Hue"));
-    root->FindViewById("opacity-label")
-        ->SetAttribute("text", Caption("ui.color_picker.opacity", "Opacity"));
-    root->FindViewById("presets-label")
-        ->SetAttribute("text", Caption("ui.color_picker.presets", "Presets"));
-    root->FindViewById("hex-label")
-        ->SetAttribute("text", Caption("ui.color_picker.hex_short", "HEX"));
-    entry->SetAttribute("accessibility-label", Caption("ui.color_picker.hex", "Hexadecimal color"));
-    apply->SetText(Caption("ui.color_picker.apply", "Apply"));
-    cancel->SetText(Caption("ui.color_picker.cancel", "Cancel"));
+    root->FindViewById(kHueLabelId)
+        ->SetAttribute(kTextAttribute, Caption(kColorPickerHueKey, kHue));
+    root->FindViewById(kOpacityLabelId)
+        ->SetAttribute(kTextAttribute, Caption(kColorPickerOpacityKey, kOpacity));
+    root->FindViewById(kPresetsLabelId)
+        ->SetAttribute(kTextAttribute, Caption(kColorPickerPresetsKey, kPresetsText));
+    root->FindViewById(kHexLabelId)
+        ->SetAttribute(kTextAttribute, Caption(kColorPickerHexShortKey, kHEX));
+    entry->SetAttribute(
+        kAccessibilityLabelAttribute, Caption(kColorPickerHexKey, kHexadecimalColorText));
+    apply->SetText(Caption(kColorPickerApplyKey, kApply));
+    cancel->SetText(Caption(kColorPickerCancelKey, kCancel));
 
     const auto state    = std::make_shared<PickerState>();
-    state->entry_hint_  = Caption("ui.color_picker.hex_hint", "Six RGB or eight RGBA hex digits");
-    state->entry_error_ = Caption(
-        "ui.color_picker.hex_error", "Enter a valid six-digit RGB or eight-digit RGBA color.");
+    state->entry_hint_  = Caption(kColorPickerHexHintKey, kSixRgbOrEightRgbaText);
+    state->entry_error_ = Caption(kColorPickerHexErrorKey, kEnterAValidSixDigitText);
     hint->SetText(state->entry_hint_);
     state->entry_     = entry;
     state->hint_      = hint;
-    state->hue_       = std::dynamic_pointer_cast<Label>(root->FindViewById("hue-value"));
+    state->hue_       = std::dynamic_pointer_cast<Label>(root->FindViewById(kHueValueId));
     state->opacity_   = opacity;
     state->apply_     = apply;
     using Kind        = ColorPickerSurface::Kind;
@@ -509,7 +607,7 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
                             ColorPickerSurface::ChangeHandler change = {}) {
         const auto slot    = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById(id));
         const auto surface = std::make_shared<ColorPickerSurface>(kind, std::move(change));
-        surface->SetSize("100%", "100%");
+        surface->SetSize(kFillExtent, kFillExtent);
         if (kind == Kind::PREVIEW) {
             surface->SetOriginalColor(initial);
         }
@@ -526,7 +624,7 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
     };
     if (!attach(
             0,
-            "plane",
+            kPlane,
             Kind::PLANE,
             [state, updateHsv](float saturation, float value) {
                 state->hsv_[1] = saturation;
@@ -535,7 +633,7 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
             }) ||
         !attach(
             1,
-            "hue",
+            kHueText,
             Kind::HUE,
             [state, updateHsv](float hue, float) {
                 state->hsv_[0] = hue * 360;
@@ -543,12 +641,12 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
             }) ||
         !attach(
             2,
-            "opacity",
+            kOpacityText,
             Kind::OPACITY,
             [state](float alpha, float) {
                 state->Update(SkColorSetA(state->color_, std::lround(alpha * 255)), true);
             }) ||
-        !attach(3, "preview", Kind::PREVIEW)) {
+        !attach(3, kPreview, Kind::PREVIEW)) {
         return {};
     }
 
@@ -557,18 +655,18 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
         const auto swatch = std::make_shared<Button>();
         const auto hex    = ColorPickerWindow::FormatHex(color);
         swatch->SetSize(SkSize::Make(21, 21));
-        swatch->SetAttribute("min-height", "21");
-        swatch->SetAttribute("padding-horizontal", "0");
-        swatch->SetAttribute("padding-vertical", "0");
-        swatch->SetAttribute("button-color", hex);
-        swatch->SetAttribute("corner-radius", "6");
-        swatch->SetAttribute("font-size", "12");
+        swatch->SetAttribute(kMinHeightAttribute, kDefaultMinHeight);
+        swatch->SetAttribute(kPaddingHorizontalAttribute, kDefaultPaddingHorizontal);
+        swatch->SetAttribute(kPaddingVerticalAttribute, kDefaultPaddingHorizontal);
+        swatch->SetAttribute(kButtonColorAttribute, hex);
+        swatch->SetAttribute(kCornerRadiusAttribute, kDefaultCornerRadius);
+        swatch->SetAttribute(kFontSizeAttribute, kDefaultFontSize);
         const auto ink = ContrastingInk(color);
         swatch->SetTextColor(ink);
-        swatch->SetAttribute("focus-ring-color", ColorPickerWindow::FormatHex(ink));
-        swatch->SetAttribute("focus-ring-width", "1");
+        swatch->SetAttribute(kFocusRingColorAttribute, ColorPickerWindow::FormatHex(ink));
+        swatch->SetAttribute(kFocusRingWidthAttribute, kDefaultFocusRingWidth);
         state->presets_[index] = swatch;
-        swatch->SetAttribute("accessibility-label", hex);
+        swatch->SetAttribute(kAccessibilityLabelAttribute, hex);
         swatch->SetOnClick([state, color] { state->SetRgb(color, true); });
         if (!presets->AddChild(swatch)) {
             return {};
@@ -614,8 +712,8 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
             }
         }
     };
-    root->AddEventListener("key-command", EventPhase::CAPTURE, handleKeys);
-    root->AddEventListener("key-command", EventPhase::TARGET, handleKeys);
+    root->AddEventListener(kKeyCommandEvent, EventPhase::CAPTURE, handleKeys);
+    root->AddEventListener(kKeyCommandEvent, EventPhase::TARGET, handleKeys);
     return {root, state};
 }
 
@@ -676,7 +774,7 @@ std::shared_ptr<Window> ColorPickerWindow::Open(
     options.resizable_   = false;
     options.tool_window_ = true;
     if (options.title_.empty() || options.title_ == WindowOptions{}.title_) {
-        options.title_ = Caption("ui.color_picker.title", "Choose color");
+        options.title_ = Caption(kColorPickerTitleKey, kChooseColorText);
     }
     auto window = Dialog::Open(app, options, content, [result, completed = std::move(completed)] {
         if (completed) {
@@ -694,7 +792,7 @@ std::shared_ptr<Window> ColorPickerWindow::Open(
             }
         });
         content->Layout(SkSize::Make(size.width(), size.height()));
-        if (const auto entry = content->FindViewById("hex")) {
+        if (const auto entry = content->FindViewById(kHexId)) {
             static_cast<void>(entry->RequestFocus());
         }
     }

@@ -6,6 +6,7 @@
 
 #include "write-stl.h"
 #include "components/printer-slicer/gcode.h"
+#include "components/printer-slicer/geometry/extrusion-segments.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -57,6 +58,8 @@ Fixture Overhang(bool bridge) {
  * @param model Model owned by the caller until measurement completes.
  * @param supports Whether to generate support material.
  * @param pattern Support geometry used on support-enabled fixtures.
+ * @param process Optional geometric settings of the comparison.
+ * @param printer Machine settings for the standard comparison bed.
  * @return True when a usable G-code result and metrics were written.
  */
 bool RunCase(
@@ -64,7 +67,9 @@ bool RunCase(
     std::string_view             name,
     Fixture&&                    model,
     bool                         supports,
-    SupportPattern               pattern = SupportPattern::LINES) {
+    SupportPattern               pattern = SupportPattern::LINES,
+    const SliceOptions&          process = {},
+    GcodeOptions                 printer = {}) {
     auto low  = model.vertices_.front();
     auto high = low;
     for (auto& point : model.vertices_) {
@@ -80,12 +85,12 @@ bool RunCase(
         return false;
     }
     Pipeline pipeline;
+    pipeline.options_                    = process;
     pipeline.options_.generate_supports_ = supports;
     pipeline.options_.support_pattern_   = pattern;
-    GcodeOptions printer;
-    printer.build_size_ = {200, 200, 200};
-    const auto start    = std::chrono::steady_clock::now();
-    auto       result   = Slice(model.View(), pipeline);
+    printer.build_size_                  = {200, 200, 200};
+    const auto start                     = std::chrono::steady_clock::now();
+    auto       result                    = Slice(model.View(), pipeline);
     if (const auto* error = std::get_if<SliceError>(&result)) {
         std::cerr << name << ": " << error->message_ << '\n';
         return false;
@@ -100,13 +105,22 @@ bool RunCase(
         return false;
     }
 
-    double      modelVolume   = 0.0;
-    double      supportVolume = 0.0;
-    double      bridgeVolume  = 0.0;
-    std::size_t modelLayers   = 0;
-    std::size_t unresolved    = 0;
-    std::size_t paths         = 0;
-    std::size_t contacts      = 0;
+    const auto estimated = EstimatePrintTime(layers, printer);
+    if (const auto* error = std::get_if<SliceError>(&estimated)) {
+        std::cerr << name << ": " << error->message_ << '\n';
+        return false;
+    }
+    double     modelVolume = 0.0;
+    const auto support     = MeasureSupportMaterial(layers, printer.filament_diameter_);
+    if (const auto* error = std::get_if<SliceError>(&support)) {
+        std::cerr << name << ": " << error->message_ << '\n';
+        return false;
+    }
+    double      bridgeVolume = 0.0;
+    std::size_t modelLayers  = 0;
+    std::size_t unresolved   = 0;
+    std::size_t paths        = 0;
+    std::size_t contacts     = 0;
     for (const auto& layer : layers) {
         const double height   = layer.top_z_ - layer.bottom_z_;
         bool         hasModel = false;
@@ -114,23 +128,25 @@ bool RunCase(
         paths += layer.paths_.size();
         contacts += layer.support_contacts_.size();
         for (const auto& path : layer.paths_) {
-            double volume = 0.0;
-            for (std::size_t i = 0; i < path.SegmentCount(); ++i) {
-                const double length =
-                    glm::length(path.points_[(i + 1) % path.points_.size()] - path.points_[i]);
-                if (length >= 1e-5) {
-                    volume += length * height *
-                              (path.SegmentWidth(i) - height * (1.0 - std::numbers::pi / 4.0));
-                }
+            if (IsSupport(path.role_)) {
+                continue;
             }
-            if (path.role_ == PathRole::SUPPORT || path.role_ == PathRole::SUPPORT_INTERFACE) {
-                supportVolume += volume;
-            } else {
-                modelVolume += volume;
-                hasModel |= volume > 0.0;
-                if (path.role_ == PathRole::BRIDGE) {
-                    bridgeVolume += volume * printer.bridge_flow_;
-                }
+            double volume = 0.0;
+            Detail::VisitExtrusionSegments(
+                path, false, [&](auto, auto, double length, double width) {
+                    volume += length * Detail::BeadArea(height, width);
+                    return true;
+                });
+            switch (path.role_) {
+            case PathRole::BRIDGE:      volume *= printer.bridge_flow_; break;
+            case PathRole::TOP_SURFACE: volume *= printer.top_flow_; break;
+            case PathRole::IRONING:     volume *= printer.ironing_flow_; break;
+            default:                    break;
+            }
+            modelVolume += volume;
+            hasModel |= volume > 0.0;
+            if (path.role_ == PathRole::BRIDGE) {
+                bridgeVolume += volume;
             }
         }
         modelLayers += hasModel;
@@ -140,7 +156,9 @@ bool RunCase(
               << "\",\"facets\":" << model.triangles_.size() << ",\"height_mm\":" << size.z
               << ",\"layers\":" << layers.size() << ",\"model_layers\":" << modelLayers
               << ",\"unresolved\":" << unresolved << ",\"paths\":" << paths
-              << ",\"model_mm3\":" << modelVolume << ",\"support_mm3\":" << supportVolume
+              << ",\"motion_estimate_s\":" << std::get<double>(estimated)
+              << ",\"model_mm3\":" << modelVolume
+              << ",\"support_mm3\":" << std::get<SupportMaterial>(support).volume_mm3_
               << ",\"bridge_mm3\":" << bridgeVolume << ",\"slice_export_ms\":"
               << std::chrono::duration<double, std::milli>(end - start).count()
               << ",\"support_enabled\":" << (supports ? "true" : "false")
@@ -162,15 +180,44 @@ bool RunCase(
 int main(int argc, char** argv) {
     using namespace XOS::PrinterSlicer::Tests;
     const bool automatic = argc == 3 && std::string_view(argv[2]) == "--automatic-supports";
-    if ((argc != 2 && !automatic) || !std::filesystem::is_directory(argv[1])) {
-        std::cerr
-            << "Usage: printer_slicer_comparison EMPTY_OUTPUT_DIRECTORY [--automatic-supports]\n";
+    const bool cube      = argc == 3 && std::string_view(argv[2]) == "--calibration-cube";
+    if ((argc != 2 && !automatic && !cube) || !std::filesystem::is_directory(argv[1])) {
+        std::cerr << "Usage: printer_slicer_comparison EMPTY_OUTPUT_DIRECTORY "
+                     "[--automatic-supports | --calibration-cube]\n";
         return EXIT_FAILURE;
     }
     using XOS::PrinterSlicer::SupportPattern;
     const auto supportPattern = automatic ? SupportPattern::AUTO : SupportPattern::LINES;
     const std::filesystem::path directory(argv[1]);
-    const bool                  success = RunCase(directory, "box", Box(20.0, 12.0, 2.0), false) &&
+    if (cube) {
+        // Shared nominal geometry and settings with the public 20 mm ABS reference.
+        XOS::PrinterSlicer::SliceOptions process;
+        process.line_width_         = 0.5;
+        process.layer_height_       = 0.25;
+        process.first_layer_height_ = 0.225;
+        process.infill_density_     = 0.2;
+        XOS::PrinterSlicer::GcodeOptions printer;
+        printer.center_on_bed_         = false;
+        printer.print_speed_           = 50.0;
+        printer.outer_speed_           = 25.0;
+        printer.travel_speed_          = 150.0;
+        printer.retraction_            = 8.4;
+        printer.retract_speed_         = 60.0;
+        printer.nozzle_temperature_    = 230;
+        printer.bed_temperature_       = 100;
+        printer.minimum_layer_seconds_ = 15.0;
+        return RunCase(
+                   directory,
+                   "calibration-cube",
+                   Box(20, 20, 20),
+                   false,
+                   SupportPattern::LINES,
+                   process,
+                   printer)
+                   ? EXIT_SUCCESS
+                   : EXIT_FAILURE;
+    }
+    const bool success = RunCase(directory, "box", Box(20.0, 12.0, 2.0), false) &&
                          RunCase(directory, "tube", Tube(96, 5, 5.0), false) &&
                          RunCase(directory, "thin-ring", ThinAnnulus(), false) &&
                          RunCase(directory, "bridge", Overhang(true), false) &&

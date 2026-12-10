@@ -277,6 +277,22 @@ void VerifyInstanceRanges(Isolated& renderer) {
     mesh->SetMatrices(original, kBoundary);
     check(130);
 
+    // Update an entire warm leaf and the short final leaf. Keep the final Morph override at
+    // its authored origin. Parents must widen and shrink without dropping either edit.
+    std::array<Vec3, 128> wholeLeaf;
+    wholeLeaf.fill({0, 0.5f, 0});
+    std::array<Vec3, 5> shortLeaf;
+    shortLeaf.fill({0, 0.5f, 0});
+    shortLeaf.back().x_ = 12;
+    mesh->SetTranslations(wholeLeaf, 256);
+    mesh->SetTranslations(shortLeaf, 512);
+    check(130 + wholeLeaf.size() + shortLeaf.size() - 1);
+    wholeLeaf.fill({12, 0.5f, 0});
+    shortLeaf.fill({12, 0.5f, 0});
+    mesh->SetTranslations(wholeLeaf, 256);
+    mesh->SetTranslations(shortLeaf, 512);
+    check(130);
+
     // Warm both leaves before moving their origins. A rejected edit cannot mutate either leaf.
     const std::array oldOrigins{
         Vec3{original[0][12], original[0][13], original[0][14]},

@@ -15,6 +15,33 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kEase[]              = "ease";
+constexpr char kLinear[]            = "linear";
+constexpr char kEaseIn[]            = "ease-in";
+constexpr char kEaseOut[]           = "ease-out";
+constexpr char kEaseInOut[]         = "ease-in-out";
+constexpr char kSpringText[]        = "spring";
+constexpr char kCubicBezierPrefix[] = "cubic-bezier(";
+constexpr char kSpringPrefix[]      = "spring(";
+constexpr char kMs[]                = "ms";
+constexpr char kNone[]              = "none";
+constexpr char kNormal[]            = "normal";
+constexpr char kHover[]             = "hover";
+constexpr char kFocus[]             = "focus";
+constexpr char kDisabled[]          = "disabled";
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kTransitionAttribute[]  = "transition";
+constexpr char kOpacityAttribute[]     = "opacity";
+constexpr char kTransformAttribute[]   = "transform";
+constexpr char kBackgroundAttribute[]  = "background";
+constexpr char kBorderColorAttribute[] = "border-color";
+
+/**
  * @brief Spacing permitted between declarative transition tokens.
  */
 constexpr std::string_view kTransitionWhitespace = " \t\r\n\f";
@@ -67,33 +94,33 @@ std::optional<std::array<float, Count>> ParseCurveParameters(std::string_view va
  * @return Timing curve or no value when invalid.
  */
 std::optional<Easing> ParseTransitionEasing(std::string_view value) noexcept {
-    if (value.empty() || value == "ease") {
+    if (value.empty() || value == kEase) {
         return Easing::Ease();
     }
-    if (value == "linear") {
+    if (value == kLinear) {
         return Easing{};
     }
-    if (value == "ease-in") {
+    if (value == kEaseIn) {
         return Easing::EaseIn();
     }
-    if (value == "ease-out") {
+    if (value == kEaseOut) {
         return Easing::EaseOut();
     }
-    if (value == "ease-in-out") {
+    if (value == kEaseInOut) {
         return Easing::EaseInOut();
     }
-    if (value == "spring") {
+    if (value == kSpringText) {
         return Easing::InteractiveSpring();
     }
 
-    constexpr std::string_view kBezier = "cubic-bezier(";
+    constexpr std::string_view kBezier = kCubicBezierPrefix;
     if (value.starts_with(kBezier)) {
         if (const auto points = ParseCurveParameters<4>(value.substr(kBezier.size()))) {
             const auto& [x1, y1, x2, y2] = *points;
             return Easing::CubicBezier(x1, y1, x2, y2);
         }
     }
-    constexpr std::string_view kSpring = "spring(";
+    constexpr std::string_view kSpring = kSpringPrefix;
     if (value.starts_with(kSpring)) {
         if (const auto parameters = ParseCurveParameters<2>(value.substr(kSpring.size()))) {
             const auto& [dampingRatio, naturalCycles] = *parameters;
@@ -109,7 +136,7 @@ std::optional<Easing> ParseTransitionEasing(std::string_view value) noexcept {
  * @return Duration rounded to whole milliseconds, or no value when invalid.
  */
 std::optional<std::chrono::milliseconds> ParseTransitionDuration(std::string_view value) noexcept {
-    const bool milliseconds = value.ends_with("ms");
+    const bool milliseconds = value.ends_with(kMs);
     if (!value.ends_with('s')) {
         return {};
     }
@@ -307,12 +334,12 @@ void Element::InvalidateStateStyle(const SkMatrix& previous) noexcept {
  * @return Application result, or no value when the attribute belongs to another property.
  */
 std::optional<bool> Element::SetStateAttribute(std::string_view name, std::string_view value) {
-    if (name == "transition") {
+    if (name == kTransitionAttribute) {
         value = TrimTiming(value);
-        if (value == "none") {
+        if (value == kNone) {
             return SetStateTransition({});
         }
-        if (value == "spring") {
+        if (value == kSpringText) {
             return SetStateTransition();
         }
         const auto separator = value.find_first_of(kTransitionWhitespace);
@@ -326,29 +353,29 @@ std::optional<bool> Element::SetStateAttribute(std::string_view name, std::strin
     if (dash == std::string_view::npos) {
         return {};
     }
-    constexpr std::array<std::string_view, 4> names{"normal", "hover", "focus", "disabled"};
+    constexpr std::array<std::string_view, 4> names{kNormal, kHover, kFocus, kDisabled};
     for (std::size_t index = 0; index < names.size(); ++index) {
         if (name.substr(0, dash) != names[index]) {
             continue;
         }
         const auto property = name.substr(dash + 1);
         auto       style    = state_styles_ ? (*state_styles_)[index] : ElementStateStyle{};
-        if (property == "opacity") {
+        if (property == kOpacityAttribute) {
             style.opacity_ = Detail::ParseNumber(value);
             if (!style.opacity_) {
                 return false;
             }
-        } else if (property == "transform") {
+        } else if (property == kTransformAttribute) {
             style.transform_ = Detail::ParseTransform(value);
             if (!style.transform_) {
                 return false;
             }
-        } else if (property == "background" || property == "border-color") {
+        } else if (property == kBackgroundAttribute || property == kBorderColorAttribute) {
             const auto color = Detail::ParseColor(value);
             if (!color) {
                 return false;
             }
-            (property == "background" ? style.background_ : style.border_color_) = *color;
+            (property == kBackgroundAttribute ? style.background_ : style.border_color_) = *color;
         } else {
             return {};
         }

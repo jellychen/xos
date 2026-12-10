@@ -230,16 +230,18 @@ SliceError BuildRibs(
  * @param options Support settings.
  * @param stop Cooperative cancellation.
  * @param layers Path destination.
+ * @param tips Elevated point minima and hanging ridge samples from the original welded mesh, in local coordinates.
  * @return Failure or NONE.
  */
 SliceError BuildSupports(
-    std::span<const EdgeIndex> sections,
-    glm::dvec2                 origin,
-    const SliceOptions&        options,
-    std::stop_token            stop,
-    std::vector<Layer>&        layers) {
+    std::span<const EdgeIndex>  sections,
+    glm::dvec2                  origin,
+    const SliceOptions&         options,
+    std::stop_token             stop,
+    std::vector<Layer>&         layers,
+    std::span<const glm::dvec3> tips) {
     if (options.support_pattern_ == SupportPattern::AUTO) {
-        return BuildAutoSupports(sections, origin, options, stop, layers);
+        return BuildAutoSupports(sections, origin, options, stop, layers, tips);
     }
     if (options.support_pattern_ == SupportPattern::TREE) {
         return BuildTreeSupports(sections, origin, options, stop, layers);

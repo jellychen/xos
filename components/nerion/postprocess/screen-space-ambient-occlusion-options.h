@@ -33,7 +33,7 @@ struct ScreenSpaceAmbientOcclusionOptions {
     unsigned downsample_{2};
 
     /**
-     * @brief Use finite-thickness angular visibility. The HIGH preset enables this gather.
+     * @brief Integrate cosine-weighted visibility up to each sampled depth horizon. The HIGH preset enables this gather.
      */
     bool horizon_visibility_{};
 };

@@ -33,6 +33,10 @@ struct SectionVertex {
      * @brief Whether the contour walker has already emitted this point.
      */
     bool visited_ = false;
+    /**
+     * @brief Source surface of both triangles incident to this crossing edge.
+     */
+    std::uint32_t shell_ = 0;
 };
 
 /**
@@ -92,6 +96,7 @@ SliceError SliceContours(const MeshIndex& mesh, std::stop_token stop, Layer& lay
             const auto [entry, inserted] = vertices.try_emplace(crossings[i]);
             auto& vertex                 = entry->second;
             if (inserted) {
+                vertex.shell_ = face.shell_;
                 vertex.point_ = Intersect(mesh, crossings[i], z);
                 order.push_back(crossings[i]);
             }
@@ -117,7 +122,9 @@ SliceError SliceContours(const MeshIndex& mesh, std::stop_token stop, Layer& lay
             continue;
         }
 
-        auto& ring     = layer.contours_.emplace_back().points_;
+        auto& contour  = layer.contours_.emplace_back();
+        contour.shell_ = vertices.at(seed).shell_;
+        auto& ring     = contour.points_;
         auto  previous = std::numeric_limits<std::uint32_t>::max();
         auto  current  = seed;
         do {

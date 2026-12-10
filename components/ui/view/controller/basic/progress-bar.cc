@@ -15,6 +15,22 @@
 #include <cmath>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kValueAttribute[]         = "value";
+constexpr char kTrackHeightAttribute[]   = "track-height";
+constexpr char kProgressColorAttribute[] = "progress-color";
+constexpr char kTrackColorAttribute[]    = "track-color";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kValueChangedEvent[] = "value-changed";
+
+}
 
 /**
  * @brief Create an indicator with no continuous frame work.
@@ -29,7 +45,7 @@ ProgressBar::ProgressBar() : Element(true, false) {
  * @return True if the property was accepted.
  */
 bool ProgressBar::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "value") {
+    if (name == kValueAttribute) {
         if (const auto number = Detail::ParseNumber(value);
             number && *number >= 0 && *number <= 1) {
             SetValue(*number);
@@ -37,7 +53,7 @@ bool ProgressBar::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
-    if (name == "track-height") {
+    if (name == kTrackHeightAttribute) {
         const auto height = Detail::ParseNumber(value);
         if (!height || *height <= 0) {
             return false;
@@ -48,9 +64,9 @@ bool ProgressBar::SetAttribute(std::string_view name, std::string_view value) {
         }
         return true;
     }
-    if (name == "progress-color" || name == "track-color") {
+    if (name == kProgressColorAttribute || name == kTrackColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
-            (name == "progress-color" ? progress_ : track_) = *color;
+            (name == kProgressColorAttribute ? progress_ : track_) = *color;
             Invalidate();
             return true;
         }
@@ -79,8 +95,8 @@ void ProgressBar::SetValue(float value) {
  * @param value Current normalized fraction.
  */
 void ProgressBar::OnValueChanged(float value) {
-    if (HasEventSubscriber("value-changed")) {
-        static_cast<void>(EmitEvent("value-changed", value));
+    if (HasEventSubscriber(kValueChangedEvent)) {
+        static_cast<void>(EmitEvent(kValueChangedEvent, value));
     }
 }
 

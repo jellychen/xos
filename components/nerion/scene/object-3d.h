@@ -13,6 +13,7 @@
 
 #include "object-outline.h"
 
+#include <any>
 #include <array>
 #include <concepts>
 #include <cstdint>
@@ -262,6 +263,12 @@ public:
      * @brief Optional, nonunique name for lookup.
      */
     std::string name_;
+
+    /**
+     * @brief Optional application data. Starts empty and is ignored by the renderer.
+     * @details Assign a copyable value and read it with std::any_cast<T>(&user_data_).
+     */
+    std::any user_data_{};
 
     /**
      * @brief Optional Sobel outline for this node's own rendered geometry.

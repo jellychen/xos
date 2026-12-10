@@ -36,5 +36,22 @@ void WriteOfficialSoldierSkinStates(
     const std::filesystem::path& asset,
     const std::filesystem::path& directory);
 
+/**
+ * @brief Capture the stock independent idle, run and walk skeletons at the comparison ticks.
+ * @param renderer Native device producing the three images.
+ * @param asset Original Soldier.glb.
+ * @return Top-down comparison sheet.
+ */
+[[nodiscard]] Image CaptureOfficialMultipleSoldiers(
+    Isolated& renderer, const std::filesystem::path& asset);
+
+/**
+ * @brief Measure the same three animated skeletons and their shadows.
+ * @param options Native backend selection.
+ * @param asset Original Soldier.glb.
+ */
+void BenchmarkOfficialMultipleSoldiers(
+    const IsolatedOptions& options, const std::filesystem::path& asset);
+
 }  // namespace XOS::Nerion::test
 #endif

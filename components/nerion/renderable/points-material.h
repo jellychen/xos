@@ -12,6 +12,7 @@
 #include "../scene/material/custom-blend.h"
 #include "../scene/material/depth-function.h"
 
+#include <any>
 #include <memory>
 
 namespace XOS::Nerion {
@@ -121,6 +122,12 @@ struct PointsMaterial {
      * @details Leave false to select the native point topology where it preserves coverage.
      */
     bool force_quads_{};
+
+    /**
+     * @brief Optional application data. Starts empty and is ignored by the renderer.
+     * @details Assign a copyable value and read it with std::any_cast<T>(&user_data_).
+     */
+    std::any user_data_{};
 };
 
 }  // namespace XOS::Nerion

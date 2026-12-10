@@ -6,12 +6,14 @@
 #include "platform/adapter.h"
 #include "platform/backend/system-event-worker.h"
 #include "../../common/files/temporary-directory.h"
+#include "../../common/functional/scope-exit.h"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <future>
+#include <fstream>
 #include <iostream>
 #include <latch>
 #include <memory>
@@ -26,20 +28,19 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <objbase.h>
+#include <shellapi.h>
 #else
 #include <unistd.h>
 #endif
 
 #ifdef __linux__
-#include "../../common/functional/scope-exit.h"
-
 #include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 
 #include <array>
 #include <cerrno>
-#include <fstream>
 #endif
 
 #ifdef __APPLE__
@@ -302,6 +303,18 @@ void CheckGlobalInputRegistration(const Backend& platform) {
 class ContractBackend final : public Backend {
 public:
 
+    using Backend::Query;
+
+    /**
+     * @brief Exposes the simulated path handler and preserves other capability probes.
+     * @param capability Portable operation to inspect.
+     * @return Availability matching the test backend's handler.
+     */
+    Availability Query(Capability capability) const override {
+        return capability == Capability::OPEN_PATH ? Availability::AVAILABLE
+                                                   : Backend::Query(capability);
+    }
+
     /**
      * @brief Resolves one directory or returns a controlled failure for an availability check.
      * @param directory Directory kind to inspect.
@@ -324,6 +337,10 @@ public:
      */
     mutable std::string url_;
     /**
+     * @brief Last local path passed to the simulated system handler.
+     */
+    mutable std::filesystem::path opened_path_;
+    /**
      * @brief Optional isolated data directory used by tests that exercise application locks.
      */
     std::filesystem::path data_;
@@ -339,7 +356,113 @@ protected:
         url_ = url;
         return std::monostate{};
     }
+
+    /**
+     * @brief Captures a valid path without launching a desktop application.
+     * @param path Absolute path supplied by the shared validator.
+     * @param reveal Whether the request is for file manager selection.
+     * @return Successful dispatch to the test handler.
+     */
+    ActionResult OpenPathImpl(const std::filesystem::path& path, bool reveal) const override {
+        Require(!reveal, "A file open was dispatched as a reveal operation");
+        opened_path_ = path;
+        return std::monostate{};
+    }
 };
+
+/**
+ * @brief Verifies argument validation, file-only scope and safe missing-handler failure.
+ * @param platform Native backend selected for this test process.
+ */
+void CheckFileOpen(const Backend& platform) {
+    auto directory = XOS::Common::TemporaryDirectory::Create();
+    Require(static_cast<bool>(directory), "Could not create file-open fixtures");
+    const auto& root = directory.GetValue().Path();
+    const auto  path = root / "document with spaces.txt";
+    Require(static_cast<bool>(std::ofstream(path) << "file-open fixture"), "Could not create file");
+
+    ContractBackend intercepted;
+    ExpectError(intercepted.OpenFile({}), ErrorCode::INVALID_ARGUMENT);
+    ExpectError(intercepted.OpenFile(root), ErrorCode::INVALID_ARGUMENT);
+    ExpectError(intercepted.OpenFile(root / "missing.txt"), ErrorCode::UNAVAILABLE);
+    Value(intercepted.OpenPath(root));
+    Require(intercepted.opened_path_ == root, "Directory opening changed through OpenPath");
+    Value(intercepted.OpenFile(path));
+    Require(intercepted.opened_path_ == path, "Default opening did not keep the full path");
+
+    for (const auto id : {"", "../Viewer", "Viewer/1", "Viewer;argument", "-option"}) {
+        ExpectError(
+            platform.OpenFile(path, {FileOpenMode::SPECIFIC_APPLICATION, id}),
+            ErrorCode::INVALID_ARGUMENT);
+    }
+    ExpectError(
+        platform.OpenFile(path, {FileOpenMode::CHOOSE_APPLICATION, "unexpected"}),
+        ErrorCode::INVALID_ARGUMENT);
+    ExpectError(
+        platform.OpenFile(path, {FileOpenMode::DEFAULT_APPLICATION, "unexpected"}),
+        ErrorCode::INVALID_ARGUMENT);
+    ExpectError(
+        platform.OpenFile(path, {static_cast<FileOpenMode>(999), {}}), ErrorCode::INVALID_ARGUMENT);
+
+    const auto availability = platform.Query(Capability::OPEN_FILE_WITH_APPLICATION);
+    const auto attempt      = platform.OpenFile(
+        path, {FileOpenMode::SPECIFIC_APPLICATION, "org.nxr.MissingFileHandler.138957.desktop"});
+    ExpectError(
+        attempt,
+        availability == Availability::UNSUPPORTED ? ErrorCode::UNSUPPORTED
+                                                  : ErrorCode::UNAVAILABLE);
+    if (platform.Query(Capability::CHOOSE_FILE_APPLICATION) == Availability::UNSUPPORTED) {
+        ExpectError(
+            platform.OpenFile(path, {FileOpenMode::CHOOSE_APPLICATION, {}}),
+            ErrorCode::UNSUPPORTED);
+    }
+}
+
+#if defined(__linux__)
+/**
+ * @brief Verifies GIO passes an exact file path to a private registered application.
+ * @param platform Linux backend selected for this dedicated test process.
+ */
+void CheckLinuxFileOpenHandler(const Backend& platform) {
+    using namespace std::chrono_literals;
+
+    Require(setenv("DISPLAY", ":987", 1) == 0, "Could not configure a test display address");
+    if (platform.Query(Capability::OPEN_FILE_WITH_APPLICATION) == Availability::UNSUPPORTED) {
+        std::cout << "Linux file handler integration requires GIO\n";
+        return;
+    }
+    auto fixture = XOS::Common::TemporaryDirectory::Create("/tmp");
+    Require(static_cast<bool>(fixture), "Could not create the test desktop registry");
+    const auto& root         = fixture.GetValue().Path();
+    const auto  path         = root / "document with spaces.txt";
+    const auto  marker       = root / "received";
+    const auto  handler      = root / "handler.sh";
+    const auto  applications = root / "applications";
+    Require(
+        setenv("XDG_DATA_HOME", root.c_str(), 1) == 0 &&
+            setenv("NXR_FILE_OPEN_MARKER", marker.c_str(), 1) == 0,
+        "Could not configure the private desktop registry");
+    std::filesystem::create_directories(applications);
+    std::ofstream(path) << "Private desktop handler fixture";
+    // GIO supplies the filename as an argument to the fixed fixture script.
+    std::ofstream(handler) << "printf '%s' \"$1\" > \"$NXR_FILE_OPEN_MARKER\"\n";
+    std::ofstream(applications / "org.nxr.OpenFileTest.desktop")
+        << "[Desktop Entry]\nType=Application\nName=NXR File Open Test\nExec=/bin/sh "
+        << handler.native() << " %f\n";
+    Value(platform.OpenFile(
+        path, {FileOpenMode::SPECIFIC_APPLICATION, "org.nxr.OpenFileTest.desktop"}));
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    do {
+        std::ifstream     received(marker);
+        const std::string value(std::istreambuf_iterator<char>(received), {});
+        if (value == path.native()) {
+            return;
+        }
+        std::this_thread::sleep_for(10ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    Require(false, "The registered Linux handler did not receive the original path");
+}
+#endif
 
 /**
  * @brief Verifies common capability mapping and rejects malformed browser URLs before dispatch.
@@ -1036,6 +1159,8 @@ void CheckLinuxLoginStartup(const std::filesystem::path& temp) {
     } cleanup{pattern};
 
     Require(setenv("XDG_CONFIG_HOME", pattern.c_str(), 1) == 0, "Could not set test config path");
+    const auto systemConfig = cleanup.directory_ / "system-config";
+    Require(setenv("XDG_CONFIG_DIRS", systemConfig.c_str(), 1) == 0, "Could not isolate system config");
     const auto executable = cleanup.directory_ / "App with space and 50%";
     std::filesystem::create_symlink("/proc/self/exe", executable);
     auto platform = CreateBackend({"org.nxr.test", executable});
@@ -1066,6 +1191,30 @@ void CheckLinuxLoginStartup(const std::filesystem::path& temp) {
     Value(platform->SetLoginStartup(false));
     Require(!std::filesystem::exists(entry), "Disabling did not remove the registration");
 
+    const auto inherited = systemConfig / "autostart" / entry.filename();
+    std::filesystem::create_directories(inherited.parent_path());
+    const std::string inheritedBody = "[Desktop Entry]\nType=Application\nExec=/bin/true\n";
+    std::ofstream(inherited) << inheritedBody;
+    Require(
+        Value(platform->GetLoginStartup()) == StartupState::REGISTERED,
+        "The system-wide registration was not detected");
+    Value(platform->SetLoginStartup(false));
+    Value(platform->SetLoginStartup(false));
+    Require(
+        Value(platform->GetLoginStartup()) == StartupState::DISABLED,
+        "Disabling should hide the inherited registration");
+    std::ifstream systemEntry(inherited);
+    Require(
+        std::string(std::istreambuf_iterator<char>(systemEntry), {}) == inheritedBody,
+        "Disabling changed the system-wide registration");
+    systemEntry.close();
+    Value(platform->SetLoginStartup(true));
+    Require(
+        Value(platform->GetLoginStartup()) == StartupState::REGISTERED,
+        "Enabling should replace the personal override");
+    std::filesystem::remove(inherited);
+    Value(platform->SetLoginStartup(false));
+
     Require(mkfifo(entry.c_str(), 0600) == 0, "Could not create a login path conflict");
     ExpectError(platform->GetLoginStartup(), ErrorCode::CONFLICT);
     Require(std::filesystem::remove(entry), "Could not clean up the test FIFO");
@@ -1081,6 +1230,125 @@ void CheckLinuxLoginStartup(const std::filesystem::path& temp) {
 }
 #endif
 
+#if defined(_WIN32)
+/**
+ * @brief Records the file handed to this executable by a disposable Shell handler.
+ * @return Process success when the complete document was readable.
+ */
+int ReceiveWindowsFileOpen() {
+    int                          count = 0;
+    auto*                        args  = CommandLineToArgvW(GetCommandLineW(), &count);
+    const XOS::Common::ScopeExit release([&]() noexcept { LocalFree(args); });
+    if (!args || count != 3) {
+        return 1;
+    }
+    const std::filesystem::path path(args[2]);
+    std::ifstream               input(path);
+    const std::string           content(std::istreambuf_iterator<char>(input), {});
+    std::ofstream               observed(path.parent_path() / "received");
+    observed << content;
+    return input.bad() || !observed ? 1 : 0;
+}
+
+/**
+ * @brief Opens a file in a disposable registered handler while the caller is COM MTA.
+ * @param platform Windows backend running in this dedicated test process.
+ */
+void CheckWindowsMtaFileOpen(const Backend& platform) {
+    using namespace std::chrono_literals;
+    if (platform.Query(Capability::OPEN_FILE_WITH_APPLICATION) != Availability::AVAILABLE) {
+        std::cout << "Windows Shell launch requires an interactive session\n";
+        return;
+    }
+    auto fixture = XOS::Common::TemporaryDirectory::Create();
+    Require(static_cast<bool>(fixture), "Could not create Windows file-open fixtures");
+    const auto&    root     = fixture.GetValue().Path();
+    const auto     path     = root / L"document with spaces \u00e9.txt";
+    constexpr auto kPayload = "Windows file-open fixture";
+    std::ofstream(path) << kPayload;
+
+    const auto id = "NxrOpenTest." + std::to_string(GetCurrentProcessId()) + "." +
+                    std::to_string(GetTickCount64());
+    const auto key        = L"Software\\Classes\\" + std::wstring(id.begin(), id.end());
+    const auto commandKey = key + L"\\shell\\open\\command";
+    // Some Wine releases expose only the virtual machine classes through HKEY_CLASSES_ROOT.
+    // Native Windows always registers this disposable handler in the user's classes.
+    const auto registry = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")
+                              ? HKEY_LOCAL_MACHINE
+                              : HKEY_CURRENT_USER;
+    HKEY       entry    = nullptr;
+    Require(
+        RegCreateKeyExW(
+            registry, commandKey.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &entry, nullptr) ==
+            ERROR_SUCCESS,
+        "Could not register the disposable Shell handler");
+    const XOS::Common::ScopeExit removeHandler([&]() noexcept {
+        RegCloseKey(entry);
+        (void)RegDeleteTreeW(registry, key.c_str());
+    });
+    std::wstring                 executable(32768, L'\0');
+    const auto                   size =
+        GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+    Require(size && size < executable.size(), "Could not locate the file handler test executable");
+    executable.resize(size);
+    const auto command = L"\"" + executable + L"\" --receive-opened-file \"%1\"";
+    Require(
+        RegSetValueExW(
+            entry,
+            nullptr,
+            0,
+            REG_SZ,
+            reinterpret_cast<const BYTE*>(command.c_str()),
+            static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS,
+        "Could not store the disposable handler command");
+
+    const auto apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    Require(SUCCEEDED(apartment), "Could not initialize the caller as MTA");
+    const XOS::Common::ScopeExit closeApartment([]() noexcept { CoUninitialize(); });
+    Value(platform.OpenFile(path, {FileOpenMode::SPECIFIC_APPLICATION, id}));
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    do {
+        std::ifstream     observed(root / "received");
+        const std::string received(std::istreambuf_iterator<char>(observed), {});
+        if (received == kPayload) {
+            std::cout << "Windows MTA file handler received the document\n";
+            return;
+        }
+        std::this_thread::sleep_for(20ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    Require(false, "The Windows Shell handler did not receive the original document");
+}
+
+/**
+ * @brief Exercises registration, query and repeated removal with a disposable Run value.
+ */
+void CheckWindowsLoginStartup() {
+    const auto id = "org.nxr.test.startup." + std::to_string(GetCurrentProcessId()) + "." +
+                    std::to_string(GetTickCount64());
+    const auto wideId   = std::wstring(id.begin(), id.end());
+    const auto platform = CreateBackend({id, {}});
+    Require(
+        Value(platform->GetLoginStartup()) == StartupState::DISABLED,
+        "Disposable Windows login entry already exists");
+    const XOS::Common::ScopeExit cleanup([&]() noexcept {
+        (void)RegDeleteKeyValueW(
+            HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            wideId.c_str());
+    });
+    Value(platform->SetLoginStartup(true));
+    Value(platform->SetLoginStartup(true));
+    Require(
+        Value(platform->GetLoginStartup()) == StartupState::Registered,
+        "Windows did not register login startup");
+    Value(platform->SetLoginStartup(false));
+    Value(platform->SetLoginStartup(false));
+    Require(
+        Value(platform->GetLoginStartup()) == StartupState::DISABLED,
+        "The Windows login entry was not removed");
+}
+#endif
+
 }  // namespace
 
 /**
@@ -1092,6 +1360,29 @@ void CheckLinuxLoginStartup(const std::filesystem::path& temp) {
 int main(int argc, char** argv) {
     try {
         auto platform = CreateBackend({"org.nxr.test", {}});
+#if defined(_WIN32)
+        if (argc == 3 && std::string_view(argv[1]) == "--receive-opened-file") {
+            return ReceiveWindowsFileOpen();
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--file-open-mta") {
+            CheckWindowsMtaFileOpen(*platform);
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--login-startup") {
+            CheckWindowsLoginStartup();
+            return 0;
+        }
+#endif
+        if (argc == 2 && std::string_view(argv[1]) == "--file-open") {
+            CheckFileOpen(*platform);
+            return 0;
+        }
+#if defined(__linux__)
+        if (argc == 2 && std::string_view(argv[1]) == "--file-open-handler") {
+            CheckLinuxFileOpenHandler(*platform);
+            return 0;
+        }
+#endif
         if (argc == 2 && std::string_view(argv[1]) == "--directories") {
             CheckDirectories(*platform);
             return 0;

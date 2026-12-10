@@ -30,6 +30,45 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Declarative property names.
+ */
+constexpr char kFlexDirectionAttribute[]       = "flex-direction";
+constexpr char kAlignItemsAttribute[]          = "align-items";
+constexpr char kFlexShrinkAttribute[]          = "flex-shrink";
+constexpr char kHeightAttribute[]              = "height";
+constexpr char kPaddingHorizontalAttribute[]   = "padding-horizontal";
+constexpr char kPaddingEndAttribute[]          = "padding-end";
+constexpr char kGapAttribute[]                 = "gap";
+constexpr char kCornerRadiusAttribute[]        = "corner-radius";
+constexpr char kAccessibilityLabelAttribute[]  = "accessibility-label";
+constexpr char kFlexGrowAttribute[]            = "flex-grow";
+constexpr char kMinWidthAttribute[]            = "min-width";
+constexpr char kPaddingAttribute[]             = "padding";
+constexpr char kMinHeightAttribute[]           = "min-height";
+constexpr char kScrollbarTrackColorAttribute[] = "scrollbar-track-color";
+constexpr char kMarginVerticalAttribute[]      = "margin-vertical";
+constexpr char kMarginHorizontalAttribute[]    = "margin-horizontal";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kRow[]         = "row";
+constexpr char kCenter[]      = "center";
+constexpr char kTransparent[] = "transparent";
+
+/**
+ * @brief Default values and palette entries.
+ */
+constexpr char kDefaultFlexShrink[]        = "0";
+constexpr char kDefaultPaddingHorizontal[] = "8";
+constexpr char kDefaultPaddingEnd[]        = "28";
+constexpr char kDefaultCornerRadius[]      = "6";
+constexpr char kDefaultFlexGrow[]          = "1";
+constexpr char kDefaultPadding[]           = "5";
+constexpr char kDefaultMarginVertical[]    = "4";
+constexpr char kDefaultMarginHorizontal[]  = "7";
+
+/**
  * @brief Visual density in logical pixels, shared by the panel and its menu rows.
  */
 constexpr float kSeparatorHeight = 9;
@@ -93,15 +132,17 @@ public:
      */
     MenuRow(std::shared_ptr<MenuBranch> branch, const MenuItem& item)
         : branch_(std::move(branch)), item_(item) {
-        SetAttribute("flex-direction", "row");
-        SetAttribute("align-items", "center");
-        SetAttribute("flex-shrink", "0");
-        SetAttribute("height", std::to_string(branch_->style_.row_height_));
-        SetAttribute("padding-horizontal", "8");
-        SetAttribute("padding-end", item_.children_.empty() ? "8" : "28");
-        SetAttribute("gap", "8");
-        SetAttribute("corner-radius", "6");
-        SetAttribute("accessibility-label", item_.text_);
+        SetAttribute(kFlexDirectionAttribute, kRow);
+        SetAttribute(kAlignItemsAttribute, kCenter);
+        SetAttribute(kFlexShrinkAttribute, kDefaultFlexShrink);
+        SetAttribute(kHeightAttribute, std::to_string(branch_->style_.row_height_));
+        SetAttribute(kPaddingHorizontalAttribute, kDefaultPaddingHorizontal);
+        SetAttribute(
+            kPaddingEndAttribute,
+            item_.children_.empty() ? kDefaultPaddingHorizontal : kDefaultPaddingEnd);
+        SetAttribute(kGapAttribute, kDefaultPaddingHorizontal);
+        SetAttribute(kCornerRadiusAttribute, kDefaultCornerRadius);
+        SetAttribute(kAccessibilityLabelAttribute, item_.text_);
         SetEnabled(item_.enabled_);
         SetStateStyle(ElementState::NORMAL, {.background_ = SK_ColorTRANSPARENT});
         SetStateStyle(ElementState::HOVER, {.background_ = branch_->style_.hover_});
@@ -129,13 +170,13 @@ public:
                 icon = std::make_shared<Element>();
             }
             icon->SetSize(SkSize::Make(kIconSize, kIconSize));
-            icon->SetAttribute("flex-shrink", "0");
+            icon->SetAttribute(kFlexShrinkAttribute, kDefaultFlexShrink);
             static_cast<void>(AddChild(std::move(icon)));
         }
 
         auto caption = std::make_shared<Label>(item_.text_);
-        caption->SetAttribute("flex-grow", "1");
-        caption->SetAttribute("min-width", "0");
+        caption->SetAttribute(kFlexGrowAttribute, kDefaultFlexGrow);
+        caption->SetAttribute(kMinWidthAttribute, kDefaultFlexShrink);
         caption->SetFontSize(branch_->style_.font_size_);
         caption->SetTextColor(
             item_.enabled_ ? branch_->style_.text_ : branch_->style_.disabled_text_);
@@ -369,14 +410,14 @@ bool OpenBranch(
     bool                               beside) {
     auto panel = std::make_shared<ElementGroup>();
     auto rows  = std::make_shared<ScrollView>();
-    panel->SetAttribute("padding", "5");
+    panel->SetAttribute(kPaddingAttribute, kDefaultPadding);
     panel->SetBackground(branch->style_.background_);
     panel->SetBorder(1, branch->style_.border_);
     panel->SetCornerRadius(10);
     panel->SetClipToOutline(true);
-    rows->SetAttribute("min-height", "0");
-    rows->SetAttribute("flex-grow", "1");
-    rows->SetAttribute("scrollbar-track-color", "transparent");
+    rows->SetAttribute(kMinHeightAttribute, kDefaultFlexShrink);
+    rows->SetAttribute(kFlexGrowAttribute, kDefaultFlexGrow);
+    rows->SetAttribute(kScrollbarTrackColorAttribute, kTransparent);
     float height = kPanelPadding * 2;
     for (const auto& item : *branch->items_) {
         if (!item.text_.empty()) {
@@ -387,10 +428,10 @@ bool OpenBranch(
             continue;
         }
         auto separator = std::make_shared<Element>();
-        separator->SetAttribute("height", "1");
-        separator->SetAttribute("flex-shrink", "0");
-        separator->SetAttribute("margin-vertical", "4");
-        separator->SetAttribute("margin-horizontal", "7");
+        separator->SetAttribute(kHeightAttribute, kDefaultFlexGrow);
+        separator->SetAttribute(kFlexShrinkAttribute, kDefaultFlexShrink);
+        separator->SetAttribute(kMarginVerticalAttribute, kDefaultMarginVertical);
+        separator->SetAttribute(kMarginHorizontalAttribute, kDefaultMarginHorizontal);
         separator->SetBackground(branch->style_.border_);
         if (!rows->AddChild(std::move(separator))) {
             return false;

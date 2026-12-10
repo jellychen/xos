@@ -53,7 +53,7 @@ float NxrFogVisibility(float4 rasterPosition, NxrFogData fog, bool disabled) {
 float4 NxrFogged(float4 premultiplied, NxrFogData fog, float visibility) {
 #ifdef NXR_MULTISAMPLE_SRGB
     if (fog.range.w < 0.0) {
-        // The planner enables this only for opaque forward coverage, with a UNORM resolve.
+        // This transfer takes straight RGB. The canvas blend path supplies unit coverage here.
         // WebGL mixes fog in display coordinates and clamps color when writing the sample.
         float3 linear = max(premultiplied.rgb, float3(0.0));
         if (fog.color.w == -1.0) {
@@ -68,6 +68,17 @@ float4 NxrFogged(float4 premultiplied, NxrFogData fog, float visibility) {
 #endif
     premultiplied.rgb = mix(fog.color.rgb * premultiplied.a, premultiplied.rgb, visibility);
     return premultiplied;
+}
+
+// The WebGL canvas converts straight fragment RGB to sRGB before fixed-function source-over.
+// Premultiplying first would apply the nonlinear curve to coverage as well as color.
+float4 NxrUnlitFogged(float4 straight, NxrFogData fog, float visibility) {
+#ifdef NXR_MULTISAMPLE_SRGB
+    if (fog.range.w < 0.0) {
+        return NxrFogged(float4(straight.rgb, 1.0), fog, visibility) * straight.a;
+    }
+#endif
+    return NxrFogged(float4(straight.rgb * straight.a, straight.a), fog, visibility);
 }
 )shader";
 

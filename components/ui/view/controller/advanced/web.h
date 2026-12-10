@@ -58,7 +58,7 @@ public:
     /**
      * @brief Load an HTTP(S) page or clear the browser with about:blank.
      * @param url UTF-8 browser address.
-     * @return False for a scheme this document API does not accept.
+     * @return False for an unsupported scheme, missing authority or unescaped ASCII whitespace.
      */
     [[nodiscard]] bool SetUrl(std::string_view url);
 
@@ -88,8 +88,8 @@ public:
     [[nodiscard]] bool Reload();
 
     /**
-     * @brief Cancel the browser's current loading operation.
-     * @return True when the initialized browser accepted the stop command.
+     * @brief Cancel a source waiting to load or stop the native browser's current load.
+     * @return True when a pending source was cancelled or the browser accepted the command.
      */
     [[nodiscard]] bool StopLoading();
 
@@ -247,6 +247,13 @@ private:
      * @return True when the browser consumed the input.
      */
     bool OnPointer(const PointerEvent& event) override;
+
+    /**
+     * @brief Forward an uncancelled context-menu gesture to a routed native browser.
+     * @param point Gesture location in local logical pixels.
+     * @return True when the browser handled it.
+     */
+    bool OnContextMenu(SkPoint point) override;
 
     /**
      * @brief Clear hover in the native browser after the pointer leaves this element.

@@ -31,6 +31,10 @@ struct IndexedFace {
      * @brief Absolute vertical component of the triangle's unit normal.
      */
     double slope_;
+    /**
+     * @brief Edge-connected surface component used to distinguish tunnels from sealed voids.
+     */
+    std::uint32_t shell_ = 0;
 };
 
 }

@@ -15,6 +15,21 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kObjectFitAttribute[] = "object-fit";
+constexpr char kSrcAttribute[]       = "src";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kCover[]   = "cover";
+constexpr char kContain[] = "contain";
+
+}
 
 /**
  * @brief Construct an empty asset view.
@@ -34,14 +49,14 @@ ImageView::~ImageView() = default;
  * @return True if recognized and valid.
  */
 bool ImageView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "object-fit") {
-        if (value != "cover" && value != "contain") {
+    if (name == kObjectFitAttribute) {
+        if (value != kCover && value != kContain) {
             return false;
         }
-        SetCover(value == "cover");
+        SetCover(value == kCover);
         return true;
     }
-    return name == "src" ? LoadFile(value) : Element::SetAttribute(name, value);
+    return name == kSrcAttribute ? LoadFile(value) : Element::SetAttribute(name, value);
 }
 
 /**

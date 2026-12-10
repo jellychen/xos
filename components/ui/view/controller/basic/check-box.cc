@@ -17,6 +17,19 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Declarative property names.
+ */
+constexpr char kCheckedAttribute[]              = "checked";
+constexpr char kIndicatorColorAttribute[]       = "indicator-color";
+constexpr char kIndicatorBorderColorAttribute[] = "indicator-border-color";
+constexpr char kIndicatorMarkColorAttribute[]   = "indicator-mark-color";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kCheckedChangedEvent[] = "checked-changed";
+
+/**
  * @brief Distance between the leading edge, indicator and caption.
  */
 constexpr float kLeading = 5;
@@ -43,7 +56,7 @@ CheckBox::CheckBox(std::string_view text) : Button(text) {
  * @return True when the attribute was recognized and parsed.
  */
 bool CheckBox::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "checked") {
+    if (name == kCheckedAttribute) {
         if (auto checked = Detail::ParseBoolean(value)) {
             SetChecked(*checked);
             return true;
@@ -51,9 +64,9 @@ bool CheckBox::SetAttribute(std::string_view name, std::string_view value) {
         return false;
     }
     constexpr std::pair<std::string_view, SkColor CheckBox::*> kIndicatorColors[]{
-        {       "indicator-color",        &CheckBox::indicator_color_},
-        {"indicator-border-color", &CheckBox::indicator_border_color_},
-        {  "indicator-mark-color",   &CheckBox::indicator_mark_color_},
+        {      kIndicatorColorAttribute,        &CheckBox::indicator_color_},
+        {kIndicatorBorderColorAttribute, &CheckBox::indicator_border_color_},
+        {  kIndicatorMarkColorAttribute,   &CheckBox::indicator_mark_color_},
     };
     for (const auto& [property, target] : kIndicatorColors) {
         if (name == property) {
@@ -222,7 +235,7 @@ void CheckBox::ChangeChecked(bool checked) {
         return;
     }
     SetChecked(checked);
-    if (auto callback = changed_; EmitEvent("checked-changed", checked_) && callback) {
+    if (auto callback = changed_; EmitEvent(kCheckedChangedEvent, checked_) && callback) {
         (*callback)(checked_);
     }
 }

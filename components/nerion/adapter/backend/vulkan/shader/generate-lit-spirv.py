@@ -56,6 +56,8 @@ def main():
     parser.add_argument("--validator")
     parser.add_argument("--jobs", type=int, default=1, help="number of parallel compiler processes")
     stages = parser.add_mutually_exclusive_group()
+    stages.add_argument("--basic-fragments-only", action="store_true",
+                        help="regenerate the four display-capable unlit fragments")
     stages.add_argument("--canvas-only", action="store_true")
     stages.add_argument("--output-only", action="store_true")
     stages.add_argument("--display-output-only", action="store_true",
@@ -78,6 +80,7 @@ def main():
                         help="regenerate fragment variants that sample the scene shadow atlas")
     stages.add_argument("--shadow-instances-only", action="store_true",
                         help="regenerate the vertex shader for opaque depth batches")
+    stages.add_argument("--horizon-only", action="store_true")
     stages.add_argument("--ambient-only", action="store_true")
     stages.add_argument("--instances-only", action="store_true")
     stages.add_argument("--normal-only", action="store_true",
@@ -424,11 +427,14 @@ void main() {
     ambient_source = (backend.parents[2] / "glsl-ambient-occlusion.h").read_text()
     horizon_source = literal(ambient_source, "glslHorizonOcclusionInputs") + literal(
         (backend.parents[2] / "horizon-occlusion-shading.h").read_text(), "horizonOcclusionShading")
+    horizon_filter = literal((backend.parents[2] / "horizon-occlusion-shading.h").read_text(),
+                            "horizonOcclusionFilter")
     ambient_source = literal(ambient_source, "glslAmbientOcclusion")
     ambient_pass_variants = tuple(
         ("ambient" + name.capitalize() + "Fragment", "frag",
          ambient_shader.replace("\n", f"\n#define NXR_AO_{name.upper()}\n", 1) +
-         (horizon_source if name == "gather" else "") + ambient_source,
+         (horizon_source if name != "resolve" else "") +
+         (horizon_filter if name == "filter" else "") + ambient_source,
          f"postprocess/ambient-{name}-fragment-spirv.h")
         for name in ("gather", "filter", "resolve"))
     indirect_shader = literal(
@@ -485,7 +491,10 @@ void main() {
     shadow_instance_variants = (("shadowInstancesVertex", "vert",
         literal((backend / "shadow-instances.h").read_text(), "vulkanShadowInstancesVertex"),
         "shadow-instances-vertex-spirv.h"),)
-    if options.canvas_only:
+    if options.basic_fragments_only:
+        variants = tuple(v for v in basic_fragments + color_variants if v[0] in
+                         ("basicFragment", "coloredBasicFragment", "texturedFragment", "coloredTexturedFragment"))
+    elif options.canvas_only:
         variants = canvas_variants
     elif options.output_only:
         variants = output_variants
@@ -516,6 +525,8 @@ void main() {
             variant for variant in ambient_mesh_variants if variant[0] == "ambientWideLineFragment")
     elif options.gaussians_only:
         variants = gaussian_variants
+    elif options.horizon_only:
+        variants = tuple(v for v in ambient_pass_variants if v[0] != "ambientResolveFragment")
     elif options.ambient_only:
         variants = ambient_mesh_variants + ambient_pass_variants
     elif options.instances_only:
@@ -536,7 +547,8 @@ void main() {
                              variant[0] in ("shadowMaskFragment", "coloredShadowMaskFragment"))) + sky_variants
     elif options.shadowed_fragments_only:
         variants = tuple(variant for variant in lit_variants + color_variants + ambient_mesh_variants
-                         if variant[1] == "frag" and "#define NXR_SHADOWS\n" in variant[2])
+                         if variant[1] == "frag" and ("#define NXR_SHADOWS\n" in variant[2] or
+                             variant[0] in ("shadowMaskFragment", "coloredShadowMaskFragment")))
     elif options.shadow_instances_only:
         variants = shadow_instance_variants
     else:

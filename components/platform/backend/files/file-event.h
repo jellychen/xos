@@ -14,6 +14,10 @@
 
 namespace XOS::Platform {
 
+// WinGDI exposes ERROR as a macro. Preserve it for callers of the Windows SDK.
+#pragma push_macro("ERROR")
+#undef ERROR
+
 /**
  * @brief Classifies a filesystem change or a transient observation error.
  */
@@ -33,8 +37,14 @@ enum class FileEventKind {
     /**
      * @brief Observation failed. Recoverable scan errors retain the last complete snapshot.
      */
-    ERROR,
+    OBSERVATION_ERROR,
+    /**
+     * @brief Source-compatible spelling used by earlier clients.
+     */
+    ERROR = OBSERVATION_ERROR,
 };
+
+#pragma pop_macro("ERROR")
 
 /**
  * @brief Identifies the affected path and the change observed by the watcher.

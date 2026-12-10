@@ -19,9 +19,11 @@ public:
      * @brief Push the destination transform for paint commands issued to this recorder.
      * @param recorder Logical picture canvas.
      * @param destination Transform that replays the picture into the physical surface.
+     * @param target Live surface canvas that will replay this picture.
      */
-    PaintDeviceTransform(const SkCanvas& recorder, SkMatrix destination) noexcept
-        : recorder_(recorder), destination_(destination), previous_(current_) {
+    PaintDeviceTransform(
+        const SkCanvas& recorder, SkMatrix destination, SkCanvas& target) noexcept
+        : recorder_(recorder), destination_(destination), target_(target), previous_(current_) {
         current_ = this;
     }
 
@@ -52,6 +54,15 @@ public:
         return IsRecording(canvas) ? SkMatrix::Concat(current_->destination_, local) : local;
     }
 
+    /**
+     * @brief Resolve the surface canvas from which to allocate an independent backing layer.
+     * @param canvas Active element canvas, possibly recording into a tile.
+     * @return Live destination during recording, or the supplied canvas during direct paint.
+     */
+    [[nodiscard]] static SkCanvas& GetTarget(SkCanvas& canvas) noexcept {
+        return IsRecording(canvas) ? current_->target_ : canvas;
+    }
+
 private:
     /**
      * @brief Recorder associated with this scope.
@@ -62,6 +73,11 @@ private:
      * @brief Actual destination transform for the logical picture.
      */
     SkMatrix destination_;
+
+    /**
+     * @brief Live surface canvas borrowed for this recording scope.
+     */
+    SkCanvas& target_;
 
     /**
      * @brief Previously active recording on this thread.

@@ -22,6 +22,40 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Declarative property names.
+ */
+constexpr char kMaxLengthAttribute[]      = "max-length";
+constexpr char kDecimalsAttribute[]       = "decimals";
+constexpr char kRangeAttribute[]          = "range";
+constexpr char kStepAttribute[]           = "step";
+constexpr char kValueAttribute[]          = "value";
+constexpr char kWrappingAttribute[]       = "wrapping";
+constexpr char kRailColorAttribute[]      = "rail-color";
+constexpr char kArrowColorAttribute[]     = "arrow-color";
+constexpr char kPressedColorAttribute[]   = "pressed-color";
+constexpr char kFocusRingColorAttribute[] = "focus-ring-color";
+constexpr char kFontSizeAttribute[]       = "font-size";
+constexpr char kFontFamilyAttribute[]     = "font-family";
+constexpr char kFontWeightAttribute[]     = "font-weight";
+constexpr char kFontStyleAttribute[]      = "font-style";
+constexpr char kTextColorAttribute[]      = "text-color";
+constexpr char kAccentColorAttribute[]    = "accent-color";
+constexpr char kOutlineColorAttribute[]   = "outline-color";
+constexpr char kOutlineWidthAttribute[]   = "outline-width";
+
+/**
+ * @brief Default values and palette entries.
+ */
+constexpr char kDefaultMaxLength[] = "64";
+constexpr char kBorderColor[]      = "border-color";
+constexpr char kBorderWidth[]      = "border-width";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kValueChangedEvent[] = "value-changed";
+
+/**
  * @brief Logical width of the two-arrow stepper rail.
  */
 constexpr float kRailWidth = 22;
@@ -85,7 +119,7 @@ SpinBox::SpinBox(unsigned decimals)
     SetBorder(1, SkColorSetRGB(203, 213, 225));
     ElementGroup::InsertChild(0, editor_);
     ElementGroup::InsertChild(1, rail_);
-    editor_->SetAttribute("max-length", "64");
+    editor_->SetAttribute(kMaxLengthAttribute, kDefaultMaxLength);
     static_cast<void>(editor_->SetInputType(TextField::InputType::INTEGER));
     static_cast<void>(SetDecimals(decimals));
     RefreshEditor();
@@ -105,7 +139,7 @@ SpinBox::~SpinBox() {
  * @return True when the property is valid for this stepper.
  */
 bool SpinBox::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "decimals") {
+    if (name == kDecimalsAttribute) {
         if (value.empty()) {
             return false;
         }
@@ -114,7 +148,7 @@ bool SpinBox::SetAttribute(std::string_view name, std::string_view value) {
         const auto  result   = std::from_chars(value.data(), end, decimals);
         return result.ec == std::errc{} && result.ptr == end && SetDecimals(decimals);
     }
-    if (name == "range") {
+    if (name == kRangeAttribute) {
         value            = Trim(value);
         const auto split = value.find_first_of(kWhitespace);
         if (split == std::string_view::npos) {
@@ -124,12 +158,12 @@ bool SpinBox::SetAttribute(std::string_view name, std::string_view value) {
         const auto maximum = Detail::ParseDecimalUnits(Trim(value.substr(split)), decimals_);
         return minimum && maximum && SetRangeUnits(*minimum, *maximum);
     }
-    if (name == "step" || name == "value") {
+    if (name == kStepAttribute || name == kValueAttribute) {
         const auto units = Detail::ParseDecimalUnits(value, decimals_);
         if (!units || *units < -Detail::kDecimalUnitLimit || *units > Detail::kDecimalUnitLimit) {
             return false;
         }
-        if (name == "step") {
+        if (name == kStepAttribute) {
             if (*units <= 0) {
                 return false;
             }
@@ -139,24 +173,24 @@ bool SpinBox::SetAttribute(std::string_view name, std::string_view value) {
         }
         return true;
     }
-    if (name == "wrapping") {
+    if (name == kWrappingAttribute) {
         if (const auto wrapping = Detail::ParseBoolean(value)) {
             SetWrapping(*wrapping);
             return true;
         }
         return false;
     }
-    if (name == "rail-color" || name == "arrow-color" || name == "pressed-color" ||
-        name == "focus-ring-color") {
+    if (name == kRailColorAttribute || name == kArrowColorAttribute ||
+        name == kPressedColorAttribute || name == kFocusRingColorAttribute) {
         const auto color = Detail::ParseColor(value);
         if (!color) {
             return false;
         }
-        if (name == "rail-color") {
+        if (name == kRailColorAttribute) {
             rail_color_ = *color;
-        } else if (name == "arrow-color") {
+        } else if (name == kArrowColorAttribute) {
             arrow_color_ = *color;
-        } else if (name == "pressed-color") {
+        } else if (name == kPressedColorAttribute) {
             pressed_color_ = *color;
         } else {
             focus_ring_color_ = *color;
@@ -164,13 +198,14 @@ bool SpinBox::SetAttribute(std::string_view name, std::string_view value) {
         Invalidate();
         return true;
     }
-    if (name == "font-size" || name == "font-family" || name == "font-weight" ||
-        name == "font-style" || name == "text-color" || name == "accent-color") {
+    if (name == kFontSizeAttribute || name == kFontFamilyAttribute ||
+        name == kFontWeightAttribute || name == kFontStyleAttribute ||
+        name == kTextColorAttribute || name == kAccentColorAttribute) {
         return editor_->SetAttribute(name, value);
     }
-    if (name == "outline-color" || name == "outline-width") {
+    if (name == kOutlineColorAttribute || name == kOutlineWidthAttribute) {
         return ElementGroup::SetAttribute(
-            name == "outline-color" ? "border-color" : "border-width", value);
+            name == kOutlineColorAttribute ? kBorderColor : kBorderWidth, value);
     }
     return ElementGroup::SetAttribute(name, value);
 }
@@ -340,7 +375,7 @@ void SpinBox::ApplyValue(std::int64_t units, bool notify) {
     if (changed) {
         Invalidate();
         if (notify) {
-            static_cast<void>(EmitEvent("value-changed", GetValue()));
+            static_cast<void>(EmitEvent(kValueChangedEvent, GetValue()));
         }
     }
 }

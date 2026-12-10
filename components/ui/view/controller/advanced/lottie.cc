@@ -8,6 +8,19 @@
 #include "attr/attributes.h"
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kSrcAttribute[]      = "src";
+constexpr char kJsonAttribute[]     = "json";
+constexpr char kLoopAttribute[]     = "loop";
+constexpr char kAutoplayAttribute[] = "autoplay";
+constexpr char kSpeedAttribute[]    = "speed";
+constexpr char kProgressAttribute[] = "progress";
+
+}
 
 /**
  * @brief Apply properties for this view.
@@ -16,15 +29,15 @@ namespace XOS::UI {
  * @return True if recognized and valid.
  */
 bool LottieView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "src") {
+    if (name == kSrcAttribute) {
         return LoadFile(value);
     }
-    if (name == "json") {
+    if (name == kJsonAttribute) {
         return SetAnimation(value);
     }
-    if (name == "loop" || name == "autoplay") {
+    if (name == kLoopAttribute || name == kAutoplayAttribute) {
         if (const auto enabled = Detail::ParseBoolean(value)) {
-            if (name == "loop") {
+            if (name == kLoopAttribute) {
                 SetLoop(*enabled);
             } else if (*enabled) {
                 Play();
@@ -35,16 +48,16 @@ bool LottieView::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
-    if (name == "speed" || name == "progress") {
+    if (name == kSpeedAttribute || name == kProgressAttribute) {
         const auto number = Detail::ParseNumber(value);
         if (!number) {
             return false;
         }
-        if (name == "speed" && *number > 0) {
+        if (name == kSpeedAttribute && *number > 0) {
             speed_ = *number;
             return true;
         }
-        if (name == "progress" && *number >= 0 && *number <= 1 && animation_) {
+        if (name == kProgressAttribute && *number >= 0 && *number <= 1 && animation_) {
             Seek(*number);
             return true;
         }

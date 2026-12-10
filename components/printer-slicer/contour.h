@@ -6,6 +6,7 @@
 #ifndef PRINTER_SLICER_CONTOUR_H
 #define PRINTER_SLICER_CONTOUR_H
 
+#include <cstdint>
 #include <vector>
 
 #include <glm/vec2.hpp>
@@ -24,6 +25,14 @@ struct Contour {
      * @brief True for clockwise holes. Counterclockwise islands are exterior rings.
      */
     bool hole_ = false;
+    /**
+     * @brief Edge-connected source shell. Built-in contours preserve the welded mesh topology.
+     */
+    std::uint32_t shell_ = 0;
+    /**
+     * @brief Air directly inside this hole is enclosed by closed mesh surfaces.
+     */
+    bool sealed_void_ = false;
 };
 
 }

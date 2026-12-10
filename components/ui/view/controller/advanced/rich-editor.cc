@@ -25,6 +25,11 @@
 namespace XOS::UI {
 namespace {
 
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char16_t kNewline[] = u"\n";
+
 using Common::Value;
 using Detail::RichDeltaSpan;
 using Detail::RichDeltaStyle;
@@ -944,7 +949,7 @@ bool RichEditor::OnTextInput(const TextInputEvent& event) {
                 Detail::RichDeltaEdit edit{
                     .first_  = first,
                     .erased_ = last - first,
-                    .text_   = u"\n",
+                    .text_   = kNewline,
                     .spans_  = {{first, first + 1, line}},
                 };
                 return ApplyRichEdit(edit);

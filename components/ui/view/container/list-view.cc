@@ -16,6 +16,26 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kSmoothScrollingAttribute[] = "smooth-scrolling";
+constexpr char kRowHeightAttribute[]       = "row-height";
+constexpr char kScrollbarAttribute[]       = "scrollbar";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kScrollbarPrefix[] = "scrollbar-";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kScrollChangedEvent[] = "scroll-changed";
+
+}
 
 /**
  * @brief Withhold transient row views because an assistive client can retain old handles.
@@ -72,18 +92,18 @@ ListView::~ListView() {
  * @return True when recognized and applied.
  */
 bool ListView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "smooth-scrolling") {
+    if (name == kSmoothScrollingAttribute) {
         if (const auto enabled = Detail::ParseBoolean(value)) {
             SetSmoothScrolling(*enabled);
             return true;
         }
         return false;
     }
-    if (name == "row-height") {
+    if (name == kRowHeightAttribute) {
         const auto height = Detail::ParseNumber(value);
         return height && SetRowHeight(*height);
     }
-    if (name == "scrollbar") {
+    if (name == kScrollbarAttribute) {
         if (auto enabled = Detail::ParseBoolean(value)) {
             show_scrollbar_ = *enabled;
             ReconcileRows();
@@ -92,7 +112,7 @@ bool ListView::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
-    if (name.starts_with("scrollbar-")) {
+    if (name.starts_with(kScrollbarPrefix)) {
         return scrollbar_->SetAttribute(name.substr(10), value);
     }
     return ElementGroup::SetAttribute(name, value);
@@ -645,7 +665,7 @@ bool ListView::OnPointer(const PointerEvent& event) {
     }
     if (*target != offset_) {
         ApplyScrollOffset(*target);
-        static_cast<void>(EmitEvent("scroll-changed", static_cast<float>(*target / limit)));
+        static_cast<void>(EmitEvent(kScrollChangedEvent, static_cast<float>(*target / limit)));
     } else if (scroll_motion_.IsActive()) {
         Invalidate();
     }
@@ -691,7 +711,8 @@ bool ListView::OnFrame(Window::Clock::time_point timestamp) {
             const auto previous = offset_;
             ApplyScrollOffset(*position);
             if (offset_ != previous && limit > 0) {
-                static_cast<void>(EmitEvent("scroll-changed", static_cast<float>(offset_ / limit)));
+                static_cast<void>(
+                    EmitEvent(kScrollChangedEvent, static_cast<float>(offset_ / limit)));
             }
         }
     }

@@ -7,10 +7,12 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { KnownExclusion, ObservedExclusion } from "./three-example-scope.mjs";
+
+import { OfficialExampleFrames } from "./three-official-example.mjs";
 
 const { values: args } = parseArgs({
     options: {
@@ -20,18 +22,25 @@ const { values: args } = parseArgs({
         "browser-report": { type: "string" },
         "angle-dir": { type: "string" },
         example: { type: "string" },
-        "minimum-speedup": { type: "string", default: "2" },
+        images: { type: "string" },
+        "pixels-only": { type: "boolean" },
+        "minimum-speedup": { type: "string", default: "3" },
         output: { type: "string" },
     },
 });
 if (!args.site || !args["render-tests"] || !args["browser-report"] || !args.output) {
     throw new Error("Use --site THREE_R187 --render-tests BINARY --browser-report JSON " +
         "--output JSON [--angle-dir DIRECTORY] [--baseline-render-tests BINARY] " +
-        "[--example ID] [--minimum-speedup RATIO]");
+        "[--example ID] [--minimum-speedup RATIO] [--images DIRECTORY] [--pixels-only]");
 }
+const pixelsOnly = args["pixels-only"] === true;
 const minimumSpeedup = Number(args["minimum-speedup"]);
-if (!Number.isFinite(minimumSpeedup) || minimumSpeedup < 2) {
-    throw new Error("The minimum frame speedup must be a finite ratio of at least 2");
+if (!Number.isFinite(minimumSpeedup) || minimumSpeedup < 3) {
+    throw new Error("The minimum frame speedup must be a finite ratio of at least 3");
+}
+
+if (pixelsOnly && args["baseline-render-tests"]) {
+    throw new Error("Native performance baseline timing requires the full acceptance run");
 }
 
 const site = resolve(args.site);
@@ -60,6 +69,23 @@ for (const entry of official) {
 }
 
 const fixtures = new Map([
+    ["webgl_animation_multiple", {
+        reference: "--official-animation-multiple",
+        native: "--official-animation-multiple=" + join(site, "examples/models/gltf/Soldier.glb") }],
+    ["webgl_loader_obj", {
+        reference: "--official-obj",
+        native: "--official-obj=" + join(site, "examples/models/obj/male02/male02.obj") }],
+    ["webgl_postprocessing_afterimage", {
+        reference: "--official-afterimage", native: "--official-afterimage" }],
+    ["webgl_morphtargets_horse", {
+        reference: "--official-horse",
+        native: "--official-horse=" + join(site, "examples/models/gltf/Horse.glb") }],
+    ["webgl_loader_gltf_instancing", {
+        reference: "--official-gltf-instancing",
+        native: "--official-gltf-instancing=" + join(site, "examples") }],
+    ["webgl_loader_gltf_avif", {
+        reference: "--official-gltf-avif",
+        native: "--official-gltf-avif=" + join(site, "examples/models/gltf/AVIFTest/forest_house.glb") }],
     ["webgl_instancing_morph", {
         reference: "--official-instancing-morph",
         native: "--official-instancing-morph=" + join(site, "examples/models/gltf/Horse.glb") }],
@@ -116,6 +142,8 @@ const softwareDriver = /SwiftShader|llvmpipe|lavapipe|software rasterizer/i;
 const env = { ...process.env, NXR_REFERENCE_ANGLE: process.env.NXR_REFERENCE_ANGLE ??
     (process.platform === "darwin" ? "metal" : "swiftshader") };
 delete env.NXR_REFERENCE_MORPH_NO_SHADOWS;
+delete env.NXR_REFERENCE_LINEAR_RESOLVE;
+delete env.NXR_REFERENCE_SPATIAL_QUALITY;
 // Screenshot/export variables must stay outside the measured browser invocation.
 delete env.NXR_REFERENCE_PPM;
 
@@ -125,10 +153,11 @@ const scratch = await mkdtemp(join(tmpdir(), "nerion-official-acceptance-"));
  * @brief Run a bounded capture or benchmark job and collect its evidence.
  * @param {string} command Executable to call directly.
  * @param {string[]} parameters Arguments passed without shell interpolation.
+ * @param {object} environment Child environment, including any capture-only options.
  * @return {{passed: boolean, log: string}} Exit result and combined diagnostics.
  */
-function Run(command, parameters) {
-    const result = spawnSync(command, parameters, { env, encoding: "utf8", timeout: 120000 });
+function Run(command, parameters, environment = env) {
+    const result = spawnSync(command, parameters, { env: environment, encoding: "utf8", timeout: 120000 });
     const log = [result.stdout, result.stderr, result.error?.message]
         .filter(Boolean).join("").replaceAll(scratch + "/", "");
     return { passed: result.status === 0, log };
@@ -221,9 +250,10 @@ function CompareNativeRuns(baseline, candidate, backend) {
 /**
  * @brief Verify all three native paths against an original page and measure complete frames.
  * @param {{reference: string, native: string, skin?: boolean}} fixture Scene and pose checks.
+ * @param {string} id Official manifest entry naming the output directory.
  * @return {Promise<object>} Capture logs, timing rounds and explicit gate results.
  */
-async function VerifyFixture(fixture) {
+async function VerifyFixture(fixture, id) {
     const driverArgs = args["angle-dir"] ? ["--angle-dir=" + resolve(args["angle-dir"])] : [];
     const native = (executable, backend, ...extra) => Run(executable,
         ["--backend=" + backend, ...driverArgs, fixture.native, ...extra]);
@@ -237,8 +267,52 @@ async function VerifyFixture(fixture) {
     }
     const captures = backends.map(backend => join(scratch, backend + ".ppm"));
     const captureRuns = backends.map((backend, i) => native(binary, backend, "--output=" + captures[i]));
-    const pixels = captureRuns.every(run => run.passed)
-        ? browser(fixture.reference, ...captures) : { passed: false, log: "Native capture failed" };
+    const available = captures.filter((_, i) => captureRuns[i].passed);
+    const stock = join(scratch, "three.ppm");
+    // Each fixture must produce its own reference even if a prior page captured the same poses.
+    await rm(stock, { force: true });
+    const pixels = Run(process.execPath, [comparator, site, fixture.reference, ...available],
+        { ...env, NXR_REFERENCE_SPATIAL_QUALITY: pixelsOnly ? "0" : "1", NXR_REFERENCE_PPM: stock });
+    pixels.passed &&= available.length === backends.length;
+    let images = null;
+    if (args.images) {
+        const directory = resolve(args.images, id);
+        const ticks = OfficialExampleFrames(fixture.reference.slice("--official-".length));
+        const exported = Run(process.env.NXR_TEST_PYTHON ?? "python3", [
+            fileURLToPath(new URL("./write-official-images.py", import.meta.url)), directory,
+            JSON.stringify(ticks), stock, ...available]);
+        images = exported.passed ? {
+            directory: relative(dirname(resolve(args.output)), directory),
+            frames: JSON.parse(exported.log),
+        } : { error: exported.log };
+        pixels.passed &&= exported.passed;
+    }
+    const comparisons = new Map(Array.from(pixels.log.matchAll(/^Official pixel comparison (.+)$/gm),
+        match => { const entry = JSON.parse(match[1]); return [entry.backend, entry]; }));
+    const pixelsByBackend = Object.fromEntries(backends.map((backend, i) =>
+        [backend, captureRuns[i].passed ? comparisons.get(backend) ?? null : null]));
+    if (pixelsOnly) {
+        return { captures: captureRuns, pixels, pixelsByBackend, images, skin };
+    }
+
+    const measured = /^Official spatial quality (.+)$/m.exec(pixels.log);
+    const spatialQuality = measured ? JSON.parse(measured[1]) : null;
+    const qualityByBackend = Object.fromEntries(backends.map(backend => {
+        const errors = spatialQuality?.native[backend];
+        const stock = spatialQuality?.chrome;
+        if (!errors?.length || errors.length !== stock?.length ||
+            errors.length !== spatialQuality.frames.length ||
+            ![...errors, ...stock].every(error => Number.isFinite(error) && error >= 0)) {
+            return [backend, "unverified"];
+        }
+        // Require a measurable reduction on every captured pose. Track near-ties separately.
+        const gain = errors.map((error, i) => stock[i] - error);
+        const band = stock.map(error => Math.max(1e-6, 0.01 * error));
+        if (gain.every((value, i) => value > band[i])) return [backend, "improved"];
+        if (gain.some((value, i) => value < -band[i])) return [backend, "regressed-pose"];
+        return [backend, "within-band-or-partial"];
+    }));
+    const qualityPassed = backends.every(backend => qualityByBackend[backend] === "improved");
     const baselineCaptures = baselineBinary ? backends.map(backend =>
         join(scratch, "baseline-" + backend + ".ppm")) : null;
     const baselineCaptureRuns = baselineCaptures ? backends.map((backend, i) =>
@@ -302,8 +376,8 @@ async function VerifyFixture(fixture) {
     const hardwareNative = backends.every(backend => hardwareByBackend[backend]);
     const performancePassed = backends.every(backend => performanceByBackend[backend] === "passed");
     return {
-        captures: captureRuns, pixels, skin, runs, timings, speedup, frameBudgetMs, phasesByBackend,
-        hardwareReference, hardwareNative,
+        captures: captureRuns, pixels, pixelsByBackend, images, skin, runs, timings, speedup, frameBudgetMs, phasesByBackend,
+        hardwareReference, hardwareNative, spatialQuality, qualityByBackend, qualityPassed,
         performanceByBackend, performancePassed, baseline,
     };
 }
@@ -320,18 +394,22 @@ try {
         const referencePassed = rendered.has(reference.status) && !!(reference.screenshot ??
             reference.screenshotCaptured) && reference.failures.length === 0;
         const fixture = fixtures.get(id);
-        const native = fixture && (!args.example || args.example === id) ? await VerifyFixture(fixture) : null;
-        const passed = referencePassed && !!native?.pixels.passed && !!native?.performancePassed &&
-            (native.skin?.passed ?? true) && (native.baseline?.passed ?? true);
-        results.push({ id, referencePassed, native, passed });
+        const native = fixture && (!args.example || args.example === id) ? await VerifyFixture(fixture, id) : null;
+        const visualPassed = referencePassed && !!native?.pixels.passed && (native.skin?.passed ?? true);
+        const passed = visualPassed && (pixelsOnly ||
+            (native.qualityPassed && native.performancePassed && (native.baseline?.passed ?? true)));
+        results.push({ id, referencePassed, native, passed,
+            visualStatus: native ? (native.pixels.passed ? "passed" : "failed") :
+                (fixture ? "not-selected" : "missing-native-fixture") });
         if (native) {
             console.log(`${id} pixels ${native.pixels.passed ? "passed" : "failed"}`);
             if (native.skin) console.log(`  skin state ${native.skin.passed ? "passed" : "failed"}`);
+            if (pixelsOnly) continue;
             for (const backend of backends) {
                 const speedup = native.speedup[backend];
                 console.log(`  ${backend} p50/p95 ${speedup
                     ? `${speedup.p50.toFixed(2)}×/${speedup.p95.toFixed(2)}×` : "unverified"} ` +
-                    `(${native.performanceByBackend[backend]})`);
+                    `(${native.performanceByBackend[backend]}, spatial ${native.qualityByBackend[backend]})`);
                 if (native.baseline) {
                     const comparison = native.baseline.comparison[backend];
                     const row = comparison ? ["p50", "p95"].map(metric => {
@@ -353,10 +431,16 @@ try {
         scoped.filter(result => result.referencePassed && result.native?.pixels.passed &&
             (result.native.skin?.passed ?? true) &&
             (result.native.baseline?.passedByBackend[backend] ?? true) &&
-            result.native.performanceByBackend[backend] === "passed").length]));
+            (pixelsOnly ? result.native.pixelsByBackend[backend]?.passed :
+                result.native.performanceByBackend[backend] === "passed" &&
+                result.native.qualityByBackend[backend] === "improved")).length]));
     const summary = {
         inScope: scoped.length, referencePassed, nativeImplemented, nativePixelsPassed, passed,
         missingNativeComparison: scoped.length - nativeImplemented, passedByBackend,
+        nativePixelsPassedByBackend: Object.fromEntries(backends.map(backend => [backend,
+            scoped.filter(row => row.referencePassed && row.native?.pixelsByBackend[backend]?.passed).length])),
+        nativeSpatialQualityPassed: scoped.filter(result => result.native?.qualityPassed).length,
+        nativePerformancePassed: scoped.filter(result => result.native?.performancePassed).length,
         exclusions: Object.fromEntries(["xr", "video", "canvas2d"].map(reason =>
             [reason, results.filter(result => result.exclusion === reason).length])),
     };
@@ -374,8 +458,27 @@ try {
     }
     await mkdir(dirname(resolve(args.output)), { recursive: true });
     await writeFile(args.output, JSON.stringify({
-        revision: "187", manifestSha256, minimumSpeedup, selectedExample: args.example ?? null, summary, results,
+        revision: "187", manifestSha256, mode: pixelsOnly ? "pixels" : "full",
+        minimumSpeedup: pixelsOnly ? null : minimumSpeedup,
+        selectedExample: args.example ?? null, summary, results,
     }, null, 2) + "\n");
+    if (args.images) {
+        const root = resolve(args.images);
+        await mkdir(root, { recursive: true });
+        const lines = ["# Three.js r187 与 Nerion 三后端画面对照", "",
+            "每张对照图上排依次为 Three.js、Metal、GLES、Vulkan。下排为各后端相对原图的绝对 RGB 差放大 8 倍。原始 PNG 均保留 640×432 像素。", "",
+            "## 已执行原生对照", ""];
+        for (const row of scoped.filter(result => result.native)) {
+            const links = row.native.images?.frames?.map(frame =>
+                `[第 ${frame.frame} 帧](${row.id}/${frame.comparison})`).join(" · ");
+            lines.push(`- ${row.id}（${row.native.pixels.passed ? "像素通过" : "未通过"}） ${links ?? "图像导出失败"}`);
+        }
+        lines.push("", "## 待对照", "");
+        for (const row of scoped.filter(result => !result.native)) {
+            lines.push(`- ${row.id}（${row.visualStatus === "not-selected" ? "本次未选中" : "缺少原生场景"}）`);
+        }
+        await writeFile(join(root, "index.md"), lines.join("\n") + "\n");
+    }
     if (args.example) {
         const selected = scoped.find(result => result.id === args.example);
         console.log(`Selected example ${selected.passed ? "passed" : "failed"}; ` +
@@ -383,7 +486,9 @@ try {
         if (!selected.passed) process.exitCode = 1;
     } else {
         const baselineGate = baselineBinary ? " and the native baseline gate" : "";
-        console.log(`Passed ${passed}/${scoped.length} in-scope examples including the ≥${minimumSpeedup}× performance gate${baselineGate}`);
+        const criteria = pixelsOnly ? "three-backend pixel gate" :
+            `≥${minimumSpeedup}× performance and spatial quality gates${baselineGate}`;
+        console.log(`Passed ${passed}/${scoped.length} in-scope examples with the ${criteria}`);
         if (passed !== scoped.length) process.exitCode = 1;
     }
 } finally {

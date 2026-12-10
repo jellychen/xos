@@ -20,14 +20,17 @@ namespace XOS::PrinterSlicer::Detail {
  * @param options Support angles, clearances, and limits.
  * @param stop Cooperative cancellation token.
  * @param layers Destination layers in print order.
+ * @param tips Elevated point minima and hanging ridge samples from the original welded mesh, in
+ * local coordinates.
  * @return Failure or NONE.
  */
 [[nodiscard]] SliceError BuildSupports(
-    std::span<const EdgeIndex> sections,
-    glm::dvec2                 origin,
-    const SliceOptions&        options,
-    std::stop_token            stop,
-    std::vector<Layer>&        layers);
+    std::span<const EdgeIndex>  sections,
+    glm::dvec2                  origin,
+    const SliceOptions&         options,
+    std::stop_token             stop,
+    std::vector<Layer>&         layers,
+    std::span<const glm::dvec3> tips = {});
 
 }
 

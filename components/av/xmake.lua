@@ -1,0 +1,39 @@
+target("av")
+    set_kind("static")
+    set_languages("cxx20")
+    add_deps("audio")
+    add_files("video/*.cc")
+    add_includedirs("../..", {public = true})
+    add_headerfiles("(av.h)", "(error.h)", {prefixdir = "components/av"})
+    add_headerfiles("video/(system-support.h)", "video/(video-clip.h)",
+        "video/(video-decode-options.h)", "video/(video-frame.h)", "video/(video-info.h)",
+        "video/(video-player.h)", "video/(video-reader.h)",
+        "video/(composition*.h)", "video/(media-source.h)", "video/(export-job.h)", "video/(av-capabilities.h)", "video/(video-placement.h)", "video/(audio-clip.h)", "video/(mux-options.h)",
+        {prefixdir = "components/av/video"})
+    add_headerfiles("../video/(system-support.h)", {prefixdir = "components/video"})
+
+    local ffmpeg_root = get_config("audio_ffmpeg_root") or ""
+    if ffmpeg_root ~= "" then
+        if not (is_plat("linux", "bsd") and path.absolute(ffmpeg_root) == "/usr") then
+            add_sysincludedirs(path.join(ffmpeg_root, "include"))
+        end
+        add_links("swscale", {public = true})
+    end
+    if is_plat("android") then
+        set_runtimes("c++_shared")
+        add_syslinks("mediandk", {public = true})
+    elseif is_plat("macosx", "iphoneos", "appletvos", "applexros") then
+        add_frameworks("CoreFoundation", "CoreMedia", "CoreVideo", "VideoToolbox", {public = true})
+    elseif is_plat("windows", "mingw") then
+        add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+    end
+    if is_plat("android", "harmony") then
+        add_cxflags("-fPIC")
+    end
+target_end()
+
+target("video_support")
+    set_kind("phony")
+    set_default(false)
+    add_deps("av")
+target_end()

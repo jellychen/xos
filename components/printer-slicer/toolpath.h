@@ -51,7 +51,24 @@ enum class PathRole {
      * @brief Support extrusion at the interface with a supported feature.
      */
     SUPPORT_INTERFACE,
+    /**
+     * @brief Monotonic fill at an exposed top surface.
+     */
+    TOP_SURFACE,
+    /**
+     * @brief Low-flow finishing strokes over previously deposited top skin.
+     */
+    IRONING,
 };
+
+/**
+ * @brief Classifies both structural and contact-interface support extrusion.
+ * @param role Toolpath feature role.
+ * @return True for material included in support consumption.
+ */
+[[nodiscard]] constexpr bool IsSupport(PathRole role) noexcept {
+    return role == PathRole::SUPPORT || role == PathRole::SUPPORT_INTERFACE;
+}
 
 /**
  * @brief Stores contiguous extrusion with optional segment widths and no travel motion.

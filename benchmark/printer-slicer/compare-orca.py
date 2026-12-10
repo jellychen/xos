@@ -6,12 +6,13 @@ import argparse
 import json
 import math
 from pathlib import Path
-import re
 import statistics
 import subprocess
 import tempfile
 import time
 from typing import Any
+
+from gcode_motion import motion
 
 
 def run_cli(command: list[str], directory: Path) -> tuple[str, float]:
@@ -125,86 +126,6 @@ def read_orca(file: Path) -> dict[str, Any]:
         "bridge_mm3": sum(value["volume"] for name, value in features.items()
                           if name.lower() == "bridge"),
     }
-
-
-# These outputs have arc fitting disabled. An unsupported motion must fail the comparison.
-_WORD = re.compile(r"([A-Z])([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))")
-
-
-def motion(file: Path, check_islands: bool = False) -> dict[str, float]:
-    """Integrate linear move lengths at emitted feed rates, excluding acceleration and warmup."""
-    x = y = z = extruder = speed = 0.0
-    absolute_xyz = True
-    absolute_e = True
-    printed = False
-    deposited_x: dict[float, list[tuple[float, float]]] = {}
-    values = {
-        "extrusion_mm": 0.0,
-        "travel_mm": 0.0,
-        "extrusion_s": 0.0,
-        "travel_s": 0.0,
-        "retract_s": 0.0,
-        "filament_mm": 0.0,
-    }
-    with file.open() as stream:
-        for line in stream:
-            code = line.split(";", 1)[0].strip()
-            if not code:
-                continue
-            command = code.split(None, 1)[0]
-            if command == "G90":
-                absolute_xyz = True
-            elif command == "G91":
-                absolute_xyz = False
-            elif command == "M82":
-                absolute_e = True
-            elif command == "M83":
-                absolute_e = False
-            elif command in ("G2", "G3"):
-                raise RuntimeError("Motion estimator requires G-code with arc fitting disabled")
-            elif command == "G92":
-                axes = {axis: float(value) for axis, value in _WORD.findall(code)}
-                x = axes.get("X", x)
-                y = axes.get("Y", y)
-                z = axes.get("Z", z)
-                extruder = axes.get("E", extruder)
-            elif command in ("G0", "G1"):
-                axes = {axis: float(value) for axis, value in _WORD.findall(code)}
-                if absolute_xyz:
-                    a, b, c = axes.get("X", x), axes.get("Y", y), axes.get("Z", z)
-                else:
-                    a, b, c = x + axes.get("X", 0.0), y + axes.get("Y", 0.0), z + axes.get("Z", 0.0)
-                amount = axes.get("E", extruder) - extruder if absolute_e else axes.get("E", 0.0)
-                extruder += amount
-                speed = axes.get("F", speed)
-                distance = math.dist((a, b, c), (x, y, z))
-                if check_islands and distance > 0.0 and amount > 0.0 and z == c:
-                    deposited_x.setdefault(z, []).append((min(x, a), max(x, a)))
-                x, y, z = a, b, c
-                if speed <= 0.0:
-                    continue
-                if distance > 0.0 and amount > 0.0:
-                    printed = True
-                    values["extrusion_mm"] += distance
-                    values["extrusion_s"] += distance * 60.0 / speed
-                    values["filament_mm"] += amount
-                elif printed and distance > 0.0:
-                    values["travel_mm"] += distance
-                    values["travel_s"] += distance * 60.0 / speed
-                elif printed and amount != 0.0:
-                    values["retract_s"] += abs(amount) * 60.0 / speed
-    values["command_motion_s"] = values["extrusion_s"] + values["travel_s"] + values["retract_s"]
-    if check_islands:
-        double_island_layers = 0
-        for intervals in deposited_x.values():
-            right = -math.inf
-            groups = 0
-            for left, end in sorted(intervals):
-                groups += left > right + 0.45
-                right = max(right, end)
-            double_island_layers += groups == 2
-        values["two_island_layers"] = double_island_layers
-    return values
 
 
 def assess(candidate: dict[str, Any], baseline: dict[str, Any]) -> list[str]:

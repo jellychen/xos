@@ -13,6 +13,26 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kSmoothScrollingAttribute[] = "smooth-scrolling";
+constexpr char kScrollbarAttribute[]       = "scrollbar";
+constexpr char kScrollYAttribute[]         = "scroll-y";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kScrollbarPrefix[] = "scrollbar-";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kScrollChangedEvent[] = "scroll-changed";
+
+}
 
 /**
  * @brief Set up vertical overflow, the overlay scrollbar and the display-frame hook.
@@ -47,14 +67,14 @@ ScrollView::~ScrollView() {
  * @return True when accepted.
  */
 bool ScrollView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "smooth-scrolling") {
+    if (name == kSmoothScrollingAttribute) {
         if (const auto enabled = Detail::ParseBoolean(value)) {
             SetSmoothScrolling(*enabled);
             return true;
         }
         return false;
     }
-    if (name == "scrollbar") {
+    if (name == kScrollbarAttribute) {
         if (auto visible = Detail::ParseBoolean(value)) {
             show_scrollbar_ = *visible;
             scrollbar_->SetVisible(show_scrollbar_ && maximum_ > 0);
@@ -62,10 +82,10 @@ bool ScrollView::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
-    if (name.starts_with("scrollbar-")) {
+    if (name.starts_with(kScrollbarPrefix)) {
         return scrollbar_->SetAttribute(name.substr(10), value);
     }
-    if (name == "scroll-y") {
+    if (name == kScrollYAttribute) {
         if (const auto position = Detail::ParseNumber(value); position && *position >= 0) {
             ScrollTo(*position);
             return true;
@@ -127,7 +147,7 @@ void ScrollView::ApplyScrollOffset(float offset) noexcept {
  * @brief Coalesce scroll notifications until the same frame that paints the new position.
  */
 void ScrollView::QueueScrollNotification() noexcept {
-    if (!scroll_notification_pending_ && HasEventSubscriber("scroll-changed")) {
+    if (!scroll_notification_pending_ && HasEventSubscriber(kScrollChangedEvent)) {
         scroll_notification_pending_ = true;
         SetFrameUpdatesEnabled(true);
     }
@@ -204,7 +224,7 @@ bool ScrollView::OnFrame(Window::Clock::time_point timestamp) {
         ApplyScrollOffset(static_cast<float>(*offset));
     }
     if (std::exchange(scroll_notification_pending_, false)) {
-        static_cast<void>(EmitEvent("scroll-changed", maximum_ > 0 ? offset_ / maximum_ : 0.f));
+        static_cast<void>(EmitEvent(kScrollChangedEvent, maximum_ > 0 ? offset_ / maximum_ : 0.f));
     }
     if (scroll_notification_pending_) {
         // A listener can request another scroll while the current frame is being prepared.

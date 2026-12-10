@@ -15,6 +15,12 @@ namespace XOS::UI::Detail {
 namespace {
 
 /**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kReplacementCharacter[] = "\uFFFD";
+constexpr char kEscapeScanCharacters[] = "\\&\0";
+
+/**
  * @brief Sorted name-to-UTF-8 mappings from the HTML named character reference table.
  */
 constexpr std::pair<std::string_view, std::string_view> kEntities[]{
@@ -63,7 +69,7 @@ bool AppendReference(std::string_view name, std::string& result) {
         return false;
     }
     if (scalar == 0 || !Common::AppendUtf8(result, static_cast<char32_t>(scalar))) {
-        result.append("\uFFFD");
+        result.append(kReplacementCharacter);
     }
     return true;
 }
@@ -78,7 +84,7 @@ bool AppendReference(std::string_view name, std::string& result) {
 std::string DecodeMarkdownText(std::string_view value) {
     std::string result;
     result.reserve(value.size());
-    constexpr std::string_view kSpecial{"\\&\0", 3};
+    constexpr std::string_view kSpecial{kEscapeScanCharacters, 3};
     while (!value.empty()) {
         const auto next = value.find_first_of(kSpecial);
         result.append(value.substr(0, next));
@@ -92,7 +98,7 @@ std::string DecodeMarkdownText(std::string_view value) {
             result.push_back(value.front());
             value.remove_prefix(1);
         } else if (token == '\0') {
-            result.append("\uFFFD");
+            result.append(kReplacementCharacter);
         } else if (token == '&') {
             const auto end = value.substr(0, 33).find(';');
             if (end != std::string_view::npos && AppendReference(value.substr(0, end), result)) {

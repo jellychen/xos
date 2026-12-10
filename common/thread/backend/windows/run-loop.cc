@@ -70,6 +70,35 @@ void ArmTimerAfter(PTP_TIMER timer, Deadline::Duration delay) noexcept {
 }  // namespace
 
 /**
+ * @brief Service window messages and all Common sources attached to this thread.
+ * @param timeout Maximum idle wait.
+ * @return True while native dispatch can continue.
+ */
+bool WindowsRunLoop::PumpNativeMessages(std::chrono::milliseconds timeout) {
+    const auto duration = std::clamp(
+        timeout.count(),
+        std::chrono::milliseconds::rep{0},
+        static_cast<std::chrono::milliseconds::rep>(INFINITE - 1));
+    if (MsgWaitForMultipleObjectsEx(
+            0, nullptr, static_cast<DWORD>(duration), QS_ALLINPUT, MWMO_INPUTAVAILABLE) ==
+        WAIT_FAILED) {
+        return false;
+    }
+
+    constexpr int kMaxMessages = 64;
+    MSG           message{};
+    for (int index = 0; index < kMaxMessages && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);
+         ++index) {
+        if (message.message == WM_QUIT) {
+            return false;
+        }
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    return true;
+}
+
+/**
  * @brief Owns the queue, message target and reusable timer registrations.
  */
 struct WindowsRunLoop::Impl {

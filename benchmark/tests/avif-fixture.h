@@ -12,6 +12,7 @@
 
 namespace XOS::Nerion {
 class Isolated;
+struct IsolatedOptions;
 
 namespace test {
 
@@ -27,6 +28,21 @@ void VerifyAvifTextures();
  * @return Image with a linear RGB background and the original transparent foliage.
  */
 [[nodiscard]] Image CaptureAvifForest(Isolated& renderer, const std::filesystem::path& path);
+
+/**
+ * @brief Capture the stock Forest House page under three reproducible camera poses.
+ * @param renderer Native device producing the RGB comparison sheet.
+ * @param path Original forest_house.glb from the official r187 repository.
+ * @return Three 640×432 poses in top-down order.
+ */
+[[nodiscard]] Image CaptureOfficialForest(Isolated& renderer, const std::filesystem::path& path);
+
+/**
+ * @brief Measure camera update through GPU completion for the stock Forest House.
+ * @param options Backend and device configuration matching the capture.
+ * @param path Original forest_house.glb, loaded before the warmup.
+ */
+void BenchmarkOfficialForest(const IsolatedOptions& options, const std::filesystem::path& path);
 
 }  // namespace test
 }  // namespace XOS::Nerion

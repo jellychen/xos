@@ -22,6 +22,7 @@ namespace XOS::PrinterSlicer::Detail {
  * @param pitch Pitch between adjacent solid beads in millimeters.
  * @param stop Cooperative cancellation.
  * @param layer Destination after any wall paths.
+ * @param lower Previous slice, or null on the first layer.
  * @return Failure or NONE.
  */
 [[nodiscard]] SliceError HatchFill(
@@ -31,7 +32,8 @@ namespace XOS::PrinterSlicer::Detail {
     const SliceOptions&        options,
     double                     pitch,
     std::stop_token            stop,
-    Layer&                     layer);
+    Layer&                     layer,
+    const Layer*               lower = nullptr);
 
 }
 

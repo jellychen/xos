@@ -15,6 +15,30 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kThumbColorAttribute[]      = "thumb-color";
+constexpr char kTrackColorAttribute[]      = "track-color";
+constexpr char kThumbHoverColorAttribute[] = "thumb-hover-color";
+constexpr char kThumbDragColorAttribute[]  = "thumb-drag-color";
+constexpr char kContentSizeAttribute[]     = "content-size";
+constexpr char kViewportSizeAttribute[]    = "viewport-size";
+constexpr char kOffsetAttribute[]          = "offset";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kInherit[] = "inherit";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kScrollChangedEvent[] = "scroll-changed";
+
+}
 
 /**
  * @brief Keep the desktop arrow over the scrollbar, including inside text surfaces.
@@ -43,32 +67,33 @@ CursorKind ScrollBar::GetDefaultCursorKindAt(SkPoint position, bool captured) co
  * @return True for a valid property.
  */
 bool ScrollBar::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "thumb-color" || name == "track-color") {
+    if (name == kThumbColorAttribute || name == kTrackColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
-            (name == "thumb-color" ? thumb_color_ : track_color_) = *color;
+            (name == kThumbColorAttribute ? thumb_color_ : track_color_) = *color;
             Invalidate();
             return true;
         }
         return false;
     }
-    if (name == "thumb-hover-color" || name == "thumb-drag-color") {
+    if (name == kThumbHoverColorAttribute || name == kThumbDragColorAttribute) {
         const auto color = Detail::ParseColor(value);
-        if (!color && value != "inherit") {
+        if (!color && value != kInherit) {
             return false;
         }
-        auto& target = name == "thumb-hover-color" ? thumb_hover_color_ : thumb_drag_color_;
+        auto& target = name == kThumbHoverColorAttribute ? thumb_hover_color_ : thumb_drag_color_;
         if (target != color) {
             target = color;
             Invalidate();
         }
         return true;
     }
-    if (name == "content-size" || name == "viewport-size" || name == "offset") {
+    if (name == kContentSizeAttribute || name == kViewportSizeAttribute ||
+        name == kOffsetAttribute) {
         if (const auto number = Detail::ParseNumber(value); number && *number >= 0) {
             SetMetrics(
-                name == "content-size" ? *number : content_,
-                name == "viewport-size" ? *number : viewport_,
-                name == "offset" ? *number : offset_);
+                name == kContentSizeAttribute ? *number : content_,
+                name == kViewportSizeAttribute ? *number : viewport_,
+                name == kOffsetAttribute ? *number : offset_);
             return true;
         }
         return false;
@@ -248,7 +273,7 @@ bool ScrollBar::OnPointer(const PointerEvent& event) {
         if (offset != offset_) {
             SetMetrics(content_, viewport_, offset);
             if (auto callback = changed_;
-                EmitEvent("scroll-changed", static_cast<float>(*fraction)) && callback) {
+                EmitEvent(kScrollChangedEvent, static_cast<float>(*fraction)) && callback) {
                 (*callback)(offset);
             }
         }

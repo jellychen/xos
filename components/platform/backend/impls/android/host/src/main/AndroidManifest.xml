@@ -42,5 +42,10 @@
             android:name="com.nxr.platform.PlatformBackendProvider"
             android:authorities="${applicationId}.nxr-platform-backend"
             android:exported="false" />
+        <provider
+            android:name="com.nxr.platform.PlatformFileOpenProvider"
+            android:authorities="${applicationId}.nxr-platform-files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

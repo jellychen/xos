@@ -6,14 +6,16 @@
 #include "../gcode.h"
 
 #include "../geometry/path-widths.h"
+#include "../geometry/segment-distance.h"
 #include "../geometry/ring-index.h"
+#include "../geometry/extrusion-segments.h"
 #include "plan-gcode-paths.h"
+#include "motion-time.h"
 #include "support-contact-check.h"
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
-#include <numbers>
 #include <optional>
 #include <string>
 
@@ -24,11 +26,6 @@
 namespace XOS::PrinterSlicer {
 
 namespace {
-
-/**
- * @brief Shorter moves are merged into the next printable move during export, in millimeters.
- */
-constexpr double kMinExtrusionMove = 1e-5;
 
 /**
  * @brief Checks settings against finite positive process and serialization limits.
@@ -45,12 +42,18 @@ bool ValidProfile(const GcodeOptions& options) {
            options.travel_speed_ >= 0.01 && options.travel_speed_ <= 1000.0 &&
            options.print_speed_ >= 0.01 && options.print_speed_ <= 1000.0 &&
            options.outer_speed_ >= 0.01 && options.outer_speed_ <= 1000.0 &&
-           options.bridge_speed_ >= 0.01 && options.bridge_speed_ <= 1000.0 &&
-           options.bridge_flow_ >= 0.1 && options.bridge_flow_ <= 2.0 &&
-           options.retraction_ >= 0.0 && options.retraction_ <= 20.0 &&
-           options.retract_speed_ >= 0.01 && options.retract_speed_ <= 200.0 &&
-           options.nozzle_temperature_ > 0 && options.nozzle_temperature_ <= 500 &&
-           options.bed_temperature_ <= 150;
+           options.top_speed_ >= 0.01 && options.top_speed_ <= 1000.0 && options.top_flow_ >= 0.1 &&
+           options.top_flow_ <= 2.0 && options.ironing_speed_ >= 0.01 &&
+           options.ironing_speed_ <= 1000.0 && options.ironing_flow_ >= 0.001 &&
+           options.ironing_flow_ <= 1.0 && options.top_fan_percent_ >= -1 &&
+           options.top_fan_percent_ <= 100 && options.bridge_speed_ >= 0.01 &&
+           options.bridge_speed_ <= 1000.0 && options.bridge_flow_ >= 0.1 &&
+           options.bridge_flow_ <= 2.0 && options.retraction_ >= 0.0 &&
+           options.retraction_ <= 20.0 && options.retract_speed_ >= 0.01 &&
+           options.retract_speed_ <= 200.0 && options.minimum_layer_seconds_ >= 0.0 &&
+           options.minimum_layer_seconds_ <= 3600.0 && options.cooling_speed_floor_ratio_ >= 0.1 &&
+           options.cooling_speed_floor_ratio_ <= 1.0 && options.nozzle_temperature_ > 0 &&
+           options.nozzle_temperature_ <= 500 && options.bed_temperature_ <= 150;
 }
 
 /**
@@ -69,7 +72,7 @@ SliceError Place(std::span<const Layer> layers, const GcodeOptions& options, glm
     for (std::size_t i = 0; i < layers.size(); ++i) {
         const auto&  layer  = layers[i];
         const double height = layer.top_z_ - layer.bottom_z_;
-        if (layer.bottom_z_ != previous || !(height >= kMinExtrusionMove) ||
+        if (layer.bottom_z_ != previous || !(height >= Detail::kMinExtrusionMove) ||
             layer.top_z_ > options.build_size_.z) {
             return {ErrorCode::INVALID_TOOLPATH, "Layer elevations exceed the machine profile.", i};
         }
@@ -91,17 +94,35 @@ SliceError Place(std::span<const Layer> layers, const GcodeOptions& options, glm
             }
             covered.resize(layer.contours_.size(), false);
         }
+        const bool checkCavity = !options.allow_enclosed_supports_ && rings &&
+                                 std::ranges::any_of(layer.contours_, [](const Contour& ring) {
+                                     return ring.sealed_void_;
+                                 });
+        std::vector<std::pair<std::size_t, Detail::Bounds>> cavities;
+        if (checkCavity) {
+            for (std::size_t j = 0; j < layer.contours_.size(); ++j) {
+                const auto& ring = layer.contours_[j];
+                if (!ring.sealed_void_) {
+                    continue;
+                }
+                Detail::Bounds box{ring.points_.front(), ring.points_.front()};
+                for (const auto point : ring.points_) {
+                    box[0] = glm::min(box[0], point);
+                    box[1] = glm::max(box[1], point);
+                }
+                cavities.emplace_back(j, box);
+            }
+        }
         bool hasModelExtrusion = false;
         for (const auto& path : layer.paths_) {
             if (path.points_.size() < (path.closed_ ? 3u : 2u) ||
                 !Detail::HasValidWidths(path, height) || path.role_ < PathRole::OUTER_WALL ||
-                path.role_ > PathRole::SUPPORT_INTERFACE) {
+                path.role_ > PathRole::IRONING) {
                 return {ErrorCode::INVALID_TOOLPATH, "Invalid G-code path geometry.", i};
             }
             // A stroke must travel far enough from its first point for the writer to emit it.
-            const bool isModel =
-                path.role_ != PathRole::SUPPORT && path.role_ != PathRole::SUPPORT_INTERFACE;
-            bool hasMotion = false;
+            const bool isModel   = !IsSupport(path.role_) && path.role_ != PathRole::IRONING;
+            bool       hasMotion = false;
             for (std::size_t j = 0; j < path.points_.size(); ++j) {
                 const auto point  = path.points_[j];
                 const auto radius = glm::dvec2(Detail::WidthAtPoint(path, j) * 0.5);
@@ -110,7 +131,8 @@ SliceError Place(std::span<const Layer> layers, const GcodeOptions& options, glm
                 }
                 low  = glm::min(low, point - radius);
                 high = glm::max(high, point + radius);
-                if (!hasMotion && glm::length(point - path.points_.front()) >= kMinExtrusionMove) {
+                if (!hasMotion &&
+                    glm::length(point - path.points_.front()) >= Detail::kMinExtrusionMove) {
                     hasMotion = true;
                     if (isModel && missing > 0) {
                         const auto sample =
@@ -125,6 +147,37 @@ SliceError Place(std::span<const Layer> layers, const GcodeOptions& options, glm
             }
             if (!hasMotion) {
                 return {ErrorCode::INCOMPLETE_TOOLPATH, "Path produces no depositing motion.", i};
+            }
+            if (IsSupport(path.role_) && checkCavity) {
+                const bool clear = Detail::VisitExtrusionSegments(
+                    path, false, [&](glm::dvec2 a, glm::dvec2 b, double, double width) {
+                        const auto owner = rings->FindContaining(a);
+                        if (owner != Detail::kNoContour && layer.contours_[owner].sealed_void_) {
+                            return false;
+                        }
+                        const double radius = width * 0.5;
+                        for (const auto& [id, box] : cavities) {
+                            if (glm::any(glm::lessThan(glm::max(a, b) + radius, box[0])) ||
+                                glm::any(glm::greaterThan(glm::min(a, b) - radius, box[1]))) {
+                                continue;
+                            }
+                            const auto& vertices = layer.contours_[id].points_;
+                            for (std::size_t j = 0; j < vertices.size(); ++j) {
+                                if (Detail::SegmentDistanceSquared(
+                                        a, b, vertices[j], vertices[(j + 1) % vertices.size()]) <
+                                    radius * radius) {
+                                    return false;
+                                }
+                            }
+                        }
+                        return true;
+                    });
+                if (!clear) {
+                    return {
+                        ErrorCode::ENCLOSED_SUPPORT,
+                        "Support is trapped inside a sealed cavity.",
+                        i};
+                }
             }
             hasModelExtrusion |= isModel;
         }
@@ -219,7 +272,9 @@ void AppendMove(std::string& buffer, glm::dvec2 point, double speed, double fila
         Append(buffer, filament, 7);
     }
     buffer += " F";
-    Append(buffer, speed * 60.0, 1);
+    const double feed = speed * 60.0;
+    // Extremely low melt limits still require a positive, representable F command.
+    Append(buffer, feed, feed < 0.1 ? 6 : 1);
     buffer += '\n';
 }
 
@@ -237,6 +292,110 @@ void AppendRetract(std::string& buffer, double amount, const GcodeOptions& optio
     buffer += '\n';
 }
 
+/**
+ * @brief Computes deposited area and flow-limited speed for one bead.
+ * @param role Feature controlling the requested speed and flow.
+ * @param first Whether the bead belongs to the bed layer.
+ * @param height Layer height in millimeters.
+ * @param width Actual width of the segment in millimeters.
+ * @param options Machine and material settings.
+ * @return Area in mm² and speed in mm/s before cooling.
+ */
+std::pair<double, double> BeadRate(
+    PathRole            role,
+    bool                first,
+    double              height,
+    double              width,
+    const GcodeOptions& options) noexcept {
+    double speed =
+        first || role == PathRole::OUTER_WALL ? options.outer_speed_ : options.print_speed_;
+    double flow = 1.0;
+    switch (role) {
+    case PathRole::BRIDGE:
+        speed = options.bridge_speed_;
+        flow  = options.bridge_flow_;
+        break;
+    case PathRole::TOP_SURFACE:
+        speed = options.top_speed_;
+        flow  = options.top_flow_;
+        break;
+    case PathRole::IRONING:
+        speed = options.ironing_speed_;
+        flow  = options.ironing_flow_;
+        break;
+    default: break;
+    }
+    const double area = flow * Detail::BeadArea(height, width);
+    return {area, std::min(speed, options.max_flow_ / area)};
+}
+
+/**
+ * @brief Keeps tuned bridge and ironing speeds and very low flow-limited feeds intact.
+ * @param role Deposition feature.
+ * @param speed Actual flow-limited speed in mm/s.
+ * @param options Minimum allowed cooling speed fraction.
+ * @return True when the segment can absorb cooling time.
+ */
+bool CanSlow(PathRole role, double speed, const GcodeOptions& options) noexcept {
+    return role != PathRole::BRIDGE && role != PathRole::IRONING &&
+           speed * options.cooling_speed_floor_ratio_ >= 0.01;
+}
+
+/**
+ * @brief Sets a single layer slowdown from its actual ordered strokes, travels and retractions.
+ * @param layer Validated layer of model and support paths.
+ * @param order Export order including stroke reversal.
+ * @param position Last emitted XY in input coordinates.
+ * @param printed Whether an earlier layer deposited material.
+ * @param first Whether this is the bed layer.
+ * @param zSeconds Commanded duration of the incoming Z move.
+ * @param options Thermal target and machine limits.
+ * @return Fraction of the normal feed for eligible strokes.
+ */
+double CoolingScale(
+    const Layer&                       layer,
+    std::span<const Detail::GcodePath> order,
+    glm::dvec2                         position,
+    bool                               printed,
+    bool                               first,
+    double                             zSeconds,
+    const GcodeOptions&                options) {
+    double       fixed = zSeconds, adjustable = 0.0;
+    bool         previousSparse = false;
+    const double height         = layer.top_z_ - layer.bottom_z_;
+    for (const auto& [entry, reverse] : order) {
+        const auto& path   = *entry;
+        const auto  start  = reverse ? path.points_.back() : path.points_.front();
+        const bool  sparse = path.role_ == PathRole::SPARSE_FILL;
+        fixed += glm::length(position - start) / options.travel_speed_;
+        if (Detail::NeedsGcodeRetraction(
+                layer, position, start, printed, previousSparse && sparse, path.width_, options)) {
+            fixed += 2.0 * options.retraction_ / options.retract_speed_;
+        }
+        previousSparse     = sparse;
+        const auto uniform = BeadRate(path.role_, first, height, path.width_, options);
+        Detail::VisitExtrusionSegments(
+            path, reverse, [&](glm::dvec2, glm::dvec2 end, double length, double width) {
+                const auto rate = path.segment_widths_.empty()
+                                      ? uniform
+                                      : BeadRate(path.role_, first, height, width, options);
+                (CanSlow(path.role_, rate.second, options) ? adjustable : fixed) +=
+                    length / rate.second;
+                position = end;
+                printed  = true;
+                return true;
+            });
+        // Commanded time is a lower bound on movement time, even before acceleration is considered.
+        if (fixed + adjustable >= options.minimum_layer_seconds_) {
+            return 1.0;
+        }
+    }
+    return std::clamp(
+        adjustable / (options.minimum_layer_seconds_ - fixed),
+        options.cooling_speed_floor_ratio_,
+        1.0);
+}
+
 }
 
 /**
@@ -252,15 +411,17 @@ SliceError ValidateGcodePlan(std::span<const Layer> layers, const GcodeOptions& 
 
 /**
  * @brief Validates the whole job before streaming formatted motion.
- * @param output Caller-owned stream.
+ * @param output Caller-owned stream, or null for timing only.
  * @param layers Paths generated by a completed slice.
  * @param options Machine settings.
+ * @param motion Optional receiver of moves used to predict motion time.
  * @return Failure or NONE.
  */
-SliceError WriteGcode(
-    std::ostream&          output,
+static SliceError ProcessGcode(
+    std::ostream*          output,
     std::span<const Layer> layers,
-    const GcodeOptions&    options) noexcept {
+    const GcodeOptions&    options,
+    Detail::MotionTime*    motion) noexcept {
     try {
         glm::dvec2 shift(0.0);
         const auto placement = Prepare(layers, options, shift);
@@ -278,14 +439,21 @@ SliceError WriteGcode(
         }
         buffer += "M109 S" + std::to_string(options.nozzle_temperature_) + "\nM83\n";
 
-        const double filamentArea =
-            std::numbers::pi * options.filament_diameter_ * options.filament_diameter_ * 0.25;
-        glm::dvec2 position(0.0);
-        bool       printed = false;
+        const double filamentArea = Detail::FilamentArea(options.filament_diameter_);
+        glm::dvec2   position(0.0);
+        bool         printed      = false;
+        bool         finishingFan = false;
+        double       previousZ    = 0.0;
         for (std::size_t i = 0; i < layers.size(); ++i) {
             const auto& layer = layers[i];
             if (layer.paths_.empty()) {
                 continue;
+            }
+            if (motion) {
+                motion->Add(
+                    {0, 0, layer.top_z_ - previousZ, 0},
+                    std::min(options.travel_speed_, 15.0),
+                    true);
             }
             buffer += "; LAYER " + std::to_string(i) + "\nG0 Z";
             Append(buffer, layer.top_z_, 5);
@@ -295,7 +463,19 @@ SliceError WriteGcode(
 
             const double height = layer.top_z_ - layer.bottom_z_;
             const auto   order  = Detail::PlanGcodePaths(layer, position - shift, printed, options);
-            bool         previousSparse = false;
+            const double scale =
+                options.minimum_layer_seconds_ > 0.0
+                    ? CoolingScale(
+                          layer,
+                          order,
+                          position - shift,
+                          printed,
+                          i == 0,
+                          (layer.top_z_ - previousZ) / std::min(options.travel_speed_, 15.0),
+                          options)
+                    : 1.0;
+            previousZ           = layer.top_z_;
+            bool previousSparse = false;
             for (const auto& [entry, reverse] : order) {
                 const auto& path   = *entry;
                 const auto  first  = (reverse ? path.points_.back() : path.points_.front()) + shift;
@@ -310,51 +490,76 @@ SliceError WriteGcode(
                     options);
                 previousSparse = sparse;
                 if (retract) {
+                    if (motion) {
+                        motion->Add({0, 0, 0, -options.retraction_}, options.retract_speed_, false);
+                    }
                     AppendRetract(buffer, -options.retraction_, options);
                 }
-                AppendMove(buffer, first, options.travel_speed_, 0);
+                if (motion) {
+                    motion->Add(
+                        glm::dvec4(first - position, 0.0, 0.0), options.travel_speed_, true);
+                }
+                if (output) {
+                    AppendMove(buffer, first, options.travel_speed_, 0);
+                }
                 if (retract) {
+                    if (motion) {
+                        motion->Add({0, 0, 0, options.retraction_}, options.retract_speed_, false);
+                    }
                     AppendRetract(buffer, options.retraction_, options);
                 }
                 position = first;
 
-                const bool   bridge = path.role_ == PathRole::BRIDGE;
-                const double requested =
-                    bridge ? options.bridge_speed_
-                           : (i == 0 || path.role_ == PathRole::OUTER_WALL ? options.outer_speed_
-                                                                           : options.print_speed_);
-                const double flow             = bridge ? options.bridge_flow_ : 1.0;
-                const double heightCorrection = height * (1.0 - std::numbers::pi / 4.0);
-                const double scale            = height * flow;
-                const double uniformArea      = scale * (path.width_ - heightCorrection);
-                const double uniformSpeed = std::min(requested, options.max_flow_ / uniformArea);
-                for (std::size_t segment = 0; segment < path.SegmentCount(); ++segment) {
-                    const auto   point    = reverse ? 0u : (segment + 1) % path.points_.size();
-                    const auto   end      = path.points_[point] + shift;
-                    const double distance = glm::length(end - position);
-                    if (distance >= kMinExtrusionMove) {
-                        double area  = uniformArea;
-                        double speed = uniformSpeed;
-                        if (!path.segment_widths_.empty()) {
-                            area  = scale * (path.SegmentWidth(segment) - heightCorrection);
-                            speed = std::min(requested, options.max_flow_ / area);
+                const bool top  = path.role_ == PathRole::TOP_SURFACE;
+                const bool iron = path.role_ == PathRole::IRONING;
+                if (options.top_fan_percent_ >= 0 && finishingFan != (top || iron)) {
+                    finishingFan = top || iron;
+                    buffer +=
+                        finishingFan
+                            ? "M106 S" +
+                                  std::to_string((options.top_fan_percent_ * 255 + 50) / 100) + "\n"
+                            : "M107\n";
+                }
+                const auto uniform = BeadRate(path.role_, i == 0, height, path.width_, options);
+                const auto emitted = Detail::VisitExtrusionSegments(
+                    path, reverse, [&](glm::dvec2, glm::dvec2 end, double distance, double width) {
+                        auto [area, speed] =
+                            path.segment_widths_.empty()
+                                ? uniform
+                                : BeadRate(path.role_, i == 0, height, width, options);
+                        if (scale < 1.0 && CanSlow(path.role_, speed, options)) {
+                            speed *= scale;
                         }
-                        AppendMove(buffer, end, speed, distance * area / filamentArea);
-                        printed  = true;
-                        position = end;
-                    }
-                    if (buffer.size() >= 32768) {
-                        if (!output.write(
-                                buffer.data(), static_cast<std::streamsize>(buffer.size()))) {
-                            return {ErrorCode::IO_ERROR, "Failed writing G-code stream.", i};
+                        if (motion) {
+                            const double feed       = speed * 60.0;
+                            const double resolution = feed < 0.1 ? 1e6 : 10.0;
+                            const double commandSpeed =
+                                std::nearbyint(feed * resolution) / (60.0 * resolution);
+                            motion->Add(
+                                glm::dvec4(end + shift - position, 0.0, 0.0), commandSpeed, false);
                         }
-                        buffer.clear();
-                    }
+                        position = end + shift;
+                        if (output) {
+                            AppendMove(buffer, position, speed, distance * area / filamentArea);
+                        }
+                        printed = true;
+                        if (buffer.size() >= 32768) {
+                            if (output &&
+                                !output->write(
+                                    buffer.data(), static_cast<std::streamsize>(buffer.size()))) {
+                                return false;
+                            }
+                            buffer.clear();
+                        }
+                        return true;
+                    });
+                if (!emitted) {
+                    return {ErrorCode::IO_ERROR, "Failed writing G-code stream.", i};
                 }
             }
         }
         buffer += "M107\nM104 S0\nM140 S0\n";
-        if (!output.write(buffer.data(), static_cast<std::streamsize>(buffer.size()))) {
+        if (output && !output->write(buffer.data(), static_cast<std::streamsize>(buffer.size()))) {
             return {ErrorCode::IO_ERROR, "Failed finishing G-code stream."};
         }
         return {};
@@ -363,6 +568,52 @@ SliceError WriteGcode(
     } catch (...) {
         return {ErrorCode::IO_ERROR, "Unable to write G-code."};
     }
+}
+
+/**
+ * @brief Emits the preflighted Cartesian motion sequence.
+ * @param output Destination stream.
+ * @param layers Planned deposition.
+ * @param options Export configuration.
+ * @return Structured result.
+ */
+SliceError WriteGcode(
+    std::ostream&          output,
+    std::span<const Layer> layers,
+    const GcodeOptions&    options) noexcept {
+    return ProcessGcode(&output, layers, options, nullptr);
+}
+
+/**
+ * @brief Times the same machine moves used by the G-code writer.
+ * @param layers Planned deposition.
+ * @param options Export configuration.
+ * @param motion Effective acceleration and cornering parameters.
+ * @return Motion seconds or a structured error.
+ */
+std::variant<double, SliceError> EstimatePrintTime(
+    std::span<const Layer> layers,
+    const GcodeOptions&    options,
+    const MotionProfile&   motion) noexcept {
+    for (const double a :
+         {motion.print_acceleration_, motion.travel_acceleration_, motion.retract_acceleration_}) {
+        if (!(a > 0.0 && a <= 1e7)) {
+            return SliceError{ErrorCode::INVALID_OPTIONS, "Invalid motion acceleration."};
+        }
+    }
+    if (!(motion.junction_deviation_ >= 0.0 && motion.junction_deviation_ <= 100.0)) {
+        return SliceError{ErrorCode::INVALID_OPTIONS, "Invalid motion junction deviation."};
+    }
+    Detail::MotionTime estimator(motion);
+    const auto         error = ProcessGcode(nullptr, layers, options, &estimator);
+    if (error.code_ != ErrorCode::NONE) {
+        return error;
+    }
+    const double seconds = estimator.Seconds();
+    if (!std::isfinite(seconds)) {
+        return SliceError{ErrorCode::INVALID_OPTIONS, "Motion duration exceeds the numeric range."};
+    }
+    return seconds;
 }
 
 /**

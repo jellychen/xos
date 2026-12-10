@@ -14,6 +14,35 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kTitleChangedEvent[]     = "title-changed";
+constexpr char kSelectionChangedEvent[] = "selection-changed";
+constexpr char k1Event[]                = "-1";
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kTabFontSizeAttribute[]          = "tab-font-size";
+constexpr char kTabTrackColorAttribute[]        = "tab-track-color";
+constexpr char kTabTextColorAttribute[]         = "tab-text-color";
+constexpr char kSelectedTabTextColorAttribute[] = "selected-tab-text-color";
+constexpr char kTabBorderColorAttribute[]       = "tab-border-color";
+constexpr char kTabColorAttribute[]             = "tab-color";
+constexpr char kTabFocusColorAttribute[]        = "tab-focus-color";
+constexpr char kSelectedIndexAttribute[]        = "selected-index";
+constexpr char kButtonColorAttribute[]          = "button-color";
+constexpr char kFocusRingColorAttribute[]       = "focus-ring-color";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kTransparent[] = "transparent";
+
+}
 
 /**
  * @brief Build the tab strip and subscribe to caption updates.
@@ -29,7 +58,7 @@ TabView::TabView() : bar_(std::make_shared<ElementGroup>()) {
     ElementGroup::InsertChild(0, bar_);
     EditLayout([](YGNodeRef node) { YGNodeStyleSetGap(node, YGGutterAll, 6); });
     AddEventListener(
-        "title-changed", EventPhase::BUBBLE, [this](ViewEvent&) { RefreshSelection(); });
+        kTitleChangedEvent, EventPhase::BUBBLE, [this](ViewEvent&) { RefreshSelection(); });
 }
 
 /**
@@ -50,7 +79,7 @@ TabView::~TabView() {
  * @return True for a recognized valid property.
  */
 bool TabView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "tab-font-size") {
+    if (name == kTabFontSizeAttribute) {
         const auto size = Detail::ParseNumber(value);
         if (!size || *size <= 0) {
             return false;
@@ -62,10 +91,10 @@ bool TabView::SetAttribute(std::string_view name, std::string_view value) {
         return true;
     }
     constexpr std::pair<std::string_view, SkColor TabView::*> kColors[]{
-        {        "tab-track-color",         &TabView::tab_track_color_},
-        {         "tab-text-color",          &TabView::tab_text_color_},
-        {"selected-tab-text-color", &TabView::selected_tab_text_color_},
-        {       "tab-border-color",        &TabView::tab_border_color_},
+        {       kTabTrackColorAttribute,         &TabView::tab_track_color_},
+        {        kTabTextColorAttribute,          &TabView::tab_text_color_},
+        {kSelectedTabTextColorAttribute, &TabView::selected_tab_text_color_},
+        {      kTabBorderColorAttribute,        &TabView::tab_border_color_},
     };
     for (const auto& [property, target] : kColors) {
         if (name == property) {
@@ -78,15 +107,15 @@ bool TabView::SetAttribute(std::string_view name, std::string_view value) {
             return false;
         }
     }
-    if (name == "tab-color" || name == "tab-focus-color") {
+    if (name == kTabColorAttribute || name == kTabFocusColorAttribute) {
         if (!Detail::ParseColor(value)) {
             return false;
         }
-        (name == "tab-color" ? tab_color_ : tab_focus_color_) = value;
+        (name == kTabColorAttribute ? tab_color_ : tab_focus_color_) = value;
         RefreshSelection();
         return true;
     }
-    if (name != "selected-index") {
+    if (name != kSelectedIndexAttribute) {
         return ElementGroup::SetAttribute(name, value);
     }
     if (value.empty()) {
@@ -217,9 +246,10 @@ bool TabView::Select(std::size_t index) {
  * @brief Emit the same selection event regardless of input or assignment origin.
  */
 void TabView::NotifySelectionChanged() {
-    if (HasEventSubscriber("selection-changed")) {
+    if (HasEventSubscriber(kSelectionChangedEvent)) {
         const auto selected = GetSelectedIndex();
-        static_cast<void>(EmitEvent("selection-changed", selected ? std::to_string(*selected) : "-1"));
+        static_cast<void>(
+            EmitEvent(kSelectionChangedEvent, selected ? std::to_string(*selected) : k1Event));
     }
 }
 
@@ -262,8 +292,9 @@ void TabView::RefreshSelection() {
         button->SetText(page.GetTitle());
         button->SetFontSize(tab_font_size_);
         const bool active = index == selected;
-        button->SetAttribute("button-color", active ? std::string_view(tab_color_) : "transparent");
-        button->SetAttribute("focus-ring-color", tab_focus_color_);
+        button->SetAttribute(
+            kButtonColorAttribute, active ? std::string_view(tab_color_) : kTransparent);
+        button->SetAttribute(kFocusRingColorAttribute, tab_focus_color_);
         button->SetTextColor(active ? selected_tab_text_color_ : tab_text_color_);
         button->SetBorder(1, active ? tab_border_color_ : SK_ColorTRANSPARENT);
     }

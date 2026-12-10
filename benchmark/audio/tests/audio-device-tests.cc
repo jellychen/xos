@@ -3,9 +3,9 @@
  * @brief Exercises device faults, stalls and recovery without using host audio hardware.
  */
 
-#include "../../../components/audio/audio-mixer.h"
-#include "../../../components/audio/audio-device-control.h"
-#include "../../../components/audio/platform/audio-output.h"
+#include "../../../components/av/audio/audio-mixer.h"
+#include "../../../components/av/audio/audio-device-control.h"
+#include "../../../components/av/audio/platform/audio-output.h"
 
 #include <array>
 #include <atomic>

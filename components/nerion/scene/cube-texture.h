@@ -9,6 +9,7 @@
 #include "texture.h"
 #include "../postprocess/post-capture.h"
 
+#include <any>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -64,6 +65,12 @@ public:
     [[nodiscard]] const std::shared_ptr<const Texture>& Atlas() const noexcept {
         return atlas_;
     }
+
+    /**
+     * @brief Optional application data. Starts empty and is ignored by the renderer.
+     * @details Assign through a shared const handle. Read with std::any_cast<T>(&user_data_).
+     */
+    mutable std::any user_data_{};
 
 private:
 

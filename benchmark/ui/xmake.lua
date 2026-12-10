@@ -8,8 +8,8 @@ local function has_views(...)
 end
 
 local all_views = true
-for _, enabled in pairs(XOS_UI_ENABLED_VIEWS) do
-    all_views = all_views and enabled
+for name, enabled in pairs(XOS_UI_ENABLED_VIEWS) do
+    all_views = all_views and (name == "video_view" or enabled)
 end
 
 if has_views("activity_indicator", "button", "check_box", "divider", "label",
@@ -74,7 +74,7 @@ if has_views("sublime_editor") then
         add_deps("ui")
         add_files("samples/sublime-editor.cc")
         add_defines('NXR_UI_EDITOR_THEME="' ..
-            path.join(os.scriptdir(), "samples", "sublime-editor-theme.xml"):gsub("\\", "/") .. '"')
+            path.join(os.scriptdir(), "samples", "sublime-editor-theme.json"):gsub("\\", "/") .. '"')
     target_end()
 end
 
@@ -155,6 +155,8 @@ if all_views then
             "tests/large-editor-native.cc", "tests/native-web-view.cc")
         add_defines('NXR_UI_MARKDOWN_SAMPLE_DIRECTORY="' ..
             path.join(os.scriptdir(), "samples", "gallery"):gsub("\\", "/") .. '"')
+        add_defines('NXR_UI_SUBLIME_THEME_PACKAGE="' ..
+            path.join(os.scriptdir(), "samples", "sublime-editor-theme.json"):gsub("\\", "/") .. '"')
         add_installfiles("tests/(release-check.py)", "tests/(webview-release.py)",
             {prefixdir = "share/nxr-ui/tests"})
         if is_plat("macosx") then
@@ -183,5 +185,39 @@ if is_plat("linux") and has_views("web_view") then
         add_deps("ui")
         add_rules("xos.ui.linux-glib")
         add_files("tests/wpe-frame-test.cc")
+    target_end()
+end
+
+if has_views("video_view") then
+    target("ui_video_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("ui", "av")
+        add_files("tests/video-view-tests.cc")
+        local ffmpeg_root = get_config("audio_ffmpeg_root") or ""
+        if ffmpeg_root ~= "" and not (is_plat("linux") and path.absolute(ffmpeg_root) == "/usr") then
+            add_sysincludedirs(path.join(ffmpeg_root, "include"))
+        end
+        add_tests("video", {timeout = 25})
+    target_end()
+
+    target("ui_video_http_test")
+        set_kind("phony")
+        set_default(false)
+        add_deps("ui_video_tests")
+        on_run(function (target)
+            local python = os.getenv("UI_TEST_PYTHON") or (is_host("windows") and "python" or "python3")
+            os.execv(python, {path.join(target:scriptdir(), "tests", "video-view-http-test.py"),
+                path.absolute(target:dep("ui_video_tests"):targetfile())})
+        end)
+    target_end()
+end
+
+if has_views("video_view", "button", "label", "slider") then
+    target("ui_video_demo")
+        set_kind("binary")
+        set_default(false)
+        add_deps("ui")
+        add_files("samples/video.cc", "samples/design/png-proof.cc")
     target_end()
 end

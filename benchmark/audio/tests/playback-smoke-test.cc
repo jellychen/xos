@@ -4,7 +4,7 @@
  */
 
 #include <common/files/temporary-directory.h>
-#include <components/audio/audio.h>
+#include <components/av/audio/audio.h>
 
 #include <algorithm>
 #include <array>

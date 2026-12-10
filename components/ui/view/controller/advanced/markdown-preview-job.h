@@ -13,7 +13,6 @@
 #include "common/thread/stop-source.h"
 
 #include <atomic>
-#include <cstdint>
 
 namespace XOS::UI::Detail {
 
@@ -21,11 +20,6 @@ namespace XOS::UI::Detail {
  * @brief Snapshot and result handed exclusively between the UI thread and the worker.
  */
 struct MarkdownPreviewJob {
-    /**
-     * @brief Editor generation sampled when the job began.
-     */
-    std::uint64_t generation_;
-
     /**
      * @brief Owned UTF-8 document to parse.
      */
@@ -47,7 +41,7 @@ struct MarkdownPreviewJob {
     std::atomic<float> wrap_width_ = 0;
 
     /**
-     * @brief Result written only by the worker, acquired after ready_ becomes true.
+     * @brief Result written by the worker and read on the UI thread after task delivery.
      */
     std::optional<std::vector<RichTextRun>> runs_;
 
@@ -60,11 +54,6 @@ struct MarkdownPreviewJob {
      * @brief Requests that obsolete work stop at its next safe checkpoint.
      */
     Common::StopSource stop_;
-
-    /**
-     * @brief Published after the worker stores the complete result or reports failure.
-     */
-    std::atomic_bool ready_ = false;
 };
 
 }

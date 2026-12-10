@@ -138,56 +138,16 @@ public:
     }
 
     /**
-     * @brief Drive Win32 while Common schedules UI work on the same message queue.
-     * @return True after the native loop returns.
-     */
-    bool RunHostLoop() override {
-        host_stopping_ = false;
-        while (!host_stopping_ && !native_stopped_) {
-            MSG message{};
-            if (GetMessageW(&message, nullptr, 0, 0) <= 0) {
-                native_stopped_ = true;
-                break;
-            }
-            Dispatch(message);
-        }
-        return true;
-    }
-
-    /**
-     * @brief End the owned run when the current native dispatch returns.
-     */
-    void StopHostLoop() noexcept override {
-        host_stopping_ = true;
-    }
-
-    /**
      * @brief Wait for Win32 messages and dispatch a limited batch.
      * @param timeout Native event wait budget.
      * @return False once Win32 posts WM_QUIT or its wait fails.
      */
     bool Pump(std::chrono::milliseconds timeout) override {
-        if (native_stopped_ || MsgWaitForMultipleObjectsEx(
-                0,
-                nullptr,
-                static_cast<DWORD>(timeout.count()),
-                QS_ALLINPUT,
-                MWMO_INPUTAVAILABLE) == WAIT_FAILED) {
-            native_stopped_ = true;
-            return false;
+        const bool running = XOS::Common::WindowsRunLoop::PumpNativeMessages(timeout);
+        if (auto error = std::exchange(work_error_, {})) {
+            std::rethrow_exception(std::move(error));
         }
-        constexpr int kMaxMessages = 64;
-        MSG           message{};
-        for (int index = 0;
-             index < kMaxMessages && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);
-             ++index) {
-            if (message.message == WM_QUIT) {
-                native_stopped_ = true;
-                return false;
-            }
-            Dispatch(message);
-        }
-        return true;
+        return running;
     }
 
 private:
@@ -197,28 +157,18 @@ private:
      */
     void HandleWork() noexcept {
         work_deadline_.reset();
+        if (work_error_) {
+            return;
+        }
         try {
             work_handler_();
         } catch (...) {
             work_error_ = std::current_exception();
-            StopHostLoop();
         }
     }
 
     /**
-     * @brief Dispatch a Win32 message and surface any retained application exception.
-     * @param message Message obtained from this thread's native queue.
-     */
-    void Dispatch(const MSG& message) {
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
-        if (auto error = std::exchange(work_error_, {})) {
-            std::rethrow_exception(std::move(error));
-        }
-    }
-
-    /**
-     * @brief Common's Win32 adapter, with room to replace one outstanding wake.
+     * @brief Dedicated native wake source for UI work during nested application tasks.
      */
     XOS::Common::WindowsRunLoop work_loop_{2};
 
@@ -241,16 +191,6 @@ private:
      * @brief Exception retained until control returns from a native procedure.
      */
     std::exception_ptr work_error_;
-
-    /**
-     * @brief True when the application has asked the current owned run to return.
-     */
-    bool host_stopping_ = false;
-
-    /**
-     * @brief True after WM_QUIT or a failed native message wait.
-     */
-    bool native_stopped_ = false;
 };
 
 }

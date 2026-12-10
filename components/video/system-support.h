@@ -1,22 +1,11 @@
 /**
  * @file system-support.h
- * @brief Declares the video support query.
+ * @brief Preserves the original Video support include path.
  */
 
-#ifndef XOS_VIDEO_SYSTEM_SUPPORT_H
-#define XOS_VIDEO_SYSTEM_SUPPORT_H
+#ifndef XOS_COMPAT_VIDEO_SYSTEM_SUPPORT_H
+#define XOS_COMPAT_VIDEO_SYSTEM_SUPPORT_H
 
-#include "common/types/system-support.h"
+#include "../av/video/system-support.h"
 
-namespace XOS::Video {
-
-/**
- * @brief Query the video capabilities of the current system and build.
- * @details The query does not open devices or request permissions.
- * @return The component's system support level.
- */
-[[nodiscard]] XOS::SystemSupport IsCurrentSystemSupported() noexcept;
-
-}  // namespace XOS::Video
-
-#endif  // XOS_VIDEO_SYSTEM_SUPPORT_H
+#endif

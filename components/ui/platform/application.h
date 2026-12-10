@@ -10,11 +10,17 @@
 #include "screen.h"
 #include "window.h"
 
+#include "common/thread/sequenced-task-runner.h"
+
 #include <cstdint>
 #include <deque>
 #include <map>
 #include <utility>
 #include <vector>
+
+namespace XOS::Common {
+class EventLooper;
+}
 
 namespace XOS::UI {
 
@@ -28,6 +34,7 @@ class DesktopBackend;
  * @brief Drives one native desktop session.
  * @details Create and use one Application on the main thread. Window, timer and client
  *          callbacks all run there. Callbacks can change windows and timers.
+ *          An existing Common HOST looper can be reused and must outlive this application.
  */
 class Application final {
 public:
@@ -47,6 +54,7 @@ public:
 
     /**
      * @brief Close native windows and discard pending callbacks.
+     * @pre Destroy on the UI thread outside native event dispatch and task callbacks.
      */
     ~Application();
 
@@ -55,6 +63,14 @@ public:
      * @return Concrete native backend.
      */
     [[nodiscard]] BackendKind GetBackend() const noexcept;
+
+    /**
+     * @brief Obtain the UI thread's Common task sequence.
+     * @return Copyable runner for posting immediate, delayed or cancellable work from any thread.
+     * @details Obtain the handle on the UI thread. A runner borrowed from an external host
+     *          follows the lifetime of that host.
+     */
+    [[nodiscard]] Common::SequencedTaskRunner GetTaskRunner() const noexcept;
 
     /**
      * @brief Enumerate connected displays.
@@ -140,8 +156,11 @@ private:
     /**
      * @brief Adopt a successfully opened native session.
      * @param backend Owned native backend.
+     * @param looper Owned task-capable host adapter, or null when borrowing the current adapter.
      */
-    explicit Application(std::unique_ptr<Detail::DesktopBackend> backend);
+    Application(
+        std::unique_ptr<Detail::DesktopBackend> backend,
+        std::unique_ptr<Common::EventLooper>    looper);
 
     /**
      * @brief Enqueue an application message addressed to a specific window.
@@ -184,6 +203,16 @@ private:
      * @return Native wait budget rounded up to whole milliseconds.
      */
     [[nodiscard]] std::chrono::milliseconds GetWait(std::chrono::milliseconds limit) const;
+
+    /**
+     * @brief Task adapter created for this application, if the thread had no host loop.
+     */
+    std::unique_ptr<Common::EventLooper> owned_looper_;
+
+    /**
+     * @brief Submission handle bound to the native UI thread.
+     */
+    Common::SequencedTaskRunner task_runner_;
 
     /**
      * @brief Native desktop connection and event source.

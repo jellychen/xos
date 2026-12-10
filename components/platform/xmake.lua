@@ -51,6 +51,19 @@ rule("nxr.platform.linux-tray")
     end)
 rule_end()
 
+rule("nxr.platform.linux-file-open")
+    on_load(function (target)
+        import("lib.detect.find_package")
+        local gio = find_package("pkgconfig::gio-unix-2.0", {system = true, external = true})
+        if gio then
+            target:add("defines", "NXR_PLATFORM_HAS_FILE_OPEN_OPTIONS")
+            target:add("sysincludedirs", gio.sysincludedirs or {})
+            target:add("linkdirs", gio.linkdirs or {}, {public = true})
+            target:add("links", gio.links or {}, {public = true})
+        end
+    end)
+rule_end()
+
 rule("nxr.platform.sdk")
     before_build(function (target)
         -- A cached top-level source can save its dependencies before other sources create this directory.
@@ -83,6 +96,9 @@ rule("nxr.platform.sdk")
 
         local desktop_packages = {}
         local defines = table.wrap(target:get("defines"))
+        if target:is_plat("linux") and table.contains(defines, "NXR_PLATFORM_HAS_FILE_OPEN_OPTIONS") then
+            table.insert(desktop_packages, "gio-unix-2.0")
+        end
         if target:is_plat("linux") and table.contains(defines, "NXR_PLATFORM_HAS_SYSTEM_TRAY") then
             table.insert(desktop_packages, "gio-2.0")
             if table.contains(defines, "NXR_PLATFORM_HAS_TRAY_PIXBUF") then
@@ -192,21 +208,21 @@ target("platform_backend")
 
     if is_plat("windows", "mingw") then
         add_files("backend/impls/windows/*.cc")
-        add_defines("NXR_PLATFORM_HAS_GLOBAL_SHORTCUT", "NXR_PLATFORM_HAS_SYSTEM_TRAY")
+        add_defines("NXR_PLATFORM_HAS_GLOBAL_SHORTCUT", "NXR_PLATFORM_HAS_SYSTEM_TRAY", "NXR_PLATFORM_HAS_FILE_OPEN_OPTIONS")
         add_syslinks("advapi32", "dxva2", "iphlpapi", "ole32", "oleaut32", "powrprof", "psapi", "setupapi", "shell32", "user32", "uuid", "wbemuuid", "wlanapi", "ws2_32", {public = true})
         if is_plat("windows") then
             add_syslinks("windowsapp", {public = true})
         end
     elseif is_plat("macosx") then
         add_files("backend/impls/macos/*.mm", "backend/apple-cameras.mm")
-        add_defines("NXR_PLATFORM_HAS_GLOBAL_SHORTCUT", "NXR_PLATFORM_HAS_SYSTEM_TRAY")
+        add_defines("NXR_PLATFORM_HAS_GLOBAL_SHORTCUT", "NXR_PLATFORM_HAS_SYSTEM_TRAY", "NXR_PLATFORM_HAS_FILE_OPEN_OPTIONS")
         add_mxflags("-fobjc-arc")
-        add_frameworks("AppKit", "Carbon", "CoreAudio", "AudioToolbox", "CoreBluetooth", "CoreGraphics", "CoreWLAN", "CoreServices", "Foundation", "IOKit", "ServiceManagement", "AVFoundation", {public = true})
+        add_frameworks("AppKit", "Carbon", "CoreAudio", "AudioToolbox", "CoreBluetooth", "CoreGraphics", "CoreWLAN", "CoreServices", "Foundation", "IOKit", "ServiceManagement", "AVFoundation", "UniformTypeIdentifiers", {public = true})
     elseif is_plat("linux") then
         add_files("backend/impls/linux/*.cc")
         add_defines("NXR_PLATFORM_HAS_GLOBAL_SHORTCUT")
         add_syslinks("dl", "pthread", {public = true})
-        add_rules("nxr.platform.linux-tray")
+        add_rules("nxr.platform.linux-tray", "nxr.platform.linux-file-open")
     elseif is_plat("harmony") then
         add_files("backend/impls/harmonyos/*.cc")
         add_defines("NXR_PLATFORM_HAS_ASYNC_DESKTOP_SHORTCUT_QUERY")
@@ -218,6 +234,7 @@ target("platform_backend")
             {prefixdir = "share/nxr/platform/harmonyos-host"})
     elseif is_plat("android") then
         set_runtimes("c++_shared")
+        add_defines("NXR_PLATFORM_HAS_FILE_OPEN_OPTIONS")
         set_symbols("hidden")
         add_shflags("-Wl,-soname,libplatform_backend.so", "-Wl,-z,max-page-size=16384", {force = true})
         add_files("backend/impls/android/backend.cc")
@@ -239,6 +256,8 @@ target("platform_backend")
             add_files("backend/impls/watchos/*.mm")
             add_frameworks("WatchKit", {public = true})
         else
+            add_defines("NXR_PLATFORM_HAS_FILE_OPEN_OPTIONS")
+            add_files("backend/apple-document-open.mm")
             add_files("backend/apple-mobile-status.mm", "backend/apple-mobile-clipboard.mm", "backend/apple-cameras.mm", "backend/apple-mobile-input-devices.mm")
             if is_plat("applexros") then
                 add_files("backend/impls/visionos/*.mm")

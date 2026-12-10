@@ -252,6 +252,29 @@ void TestMixed(const std::filesystem::path& directory) {
         "moving a single contact dropped another contact");
     const auto& editedRoof = edited[static_cast<std::size_t>(roof - layers.begin())];
     Check(editedRoof.support_contacts_.at(2).position_ == edit.position_, "contact move was lost");
+    pipeline.SetSupportsEnabled(false);
+    const auto disabled = SliceFixture(model, pipeline);
+    const auto off      = std::get<SupportMaterial>(MeasureSupportMaterial(disabled));
+    Check(
+        !pipeline.SupportsEnabled() && off.volume_mm3_ == 0.0 && off.filament_mm_ == 0.0 &&
+            std::ranges::all_of(
+                disabled,
+                [](const Layer& layer) {
+                    return layer.support_contacts_.empty() &&
+                           std::ranges::none_of(layer.paths_, [](const auto& path) {
+                               return IsSupport(path.role_);
+                           });
+                }),
+        "disabling a configured support pass left extrusion or contact metadata");
+    pipeline.SetSupportsEnabled(true);
+    const auto  enabled     = SliceFixture(model, pipeline);
+    const auto& enabledRoof = enabled[static_cast<std::size_t>(roof - layers.begin())];
+    const auto  on          = std::get<SupportMaterial>(MeasureSupportMaterial(enabled));
+    Check(
+        pipeline.SupportsEnabled() &&
+            enabledRoof.support_contacts_.at(2).position_ == edit.position_ &&
+            std::abs(on.volume_mm3_ - Material(edited)) < 1e-8,
+        "re-enabling support lost the original profile or user edit");
     auto       missing = layers;
     const auto head    = edit.support_layer_;
     std::erase_if(missing[head].paths_, [](const Toolpath& path) {
@@ -278,6 +301,64 @@ void TestMixed(const std::filesystem::path& directory) {
     Check(
         std::get<SliceError>(Slice(model.View(), pipeline)).code_ == ErrorCode::INVALID_OPTIONS,
         "nonfinite contact coordinates were accepted");
+}
+
+/**
+ * @brief Cross-checks both support roles, a closed variable-width path, and a merged short move.
+ */
+void TestSupportMaterial() {
+    Layer layer;
+    layer.top_z_ = 0.2;
+    layer.paths_ = {
+        {{{2.0, 2.0}, {2.000009, 2.0}, {2.0, 4.0}},PathRole::SUPPORT,0.5, false,{0.25, 0.45}           },
+        {     {{5.0, 5.0}, {8.0, 5.0}, {8.0, 9.0}},
+         PathRole::SUPPORT_INTERFACE,
+         0.5,  true,
+         {0.3, 0.4, 0.5}}
+    };
+    const double correction = 0.2 * (1.0 - std::numbers::pi / 4.0);
+    const double expected   = 0.2 * (2.0 * (0.45 - correction) + 3.0 * (0.3 - correction) +
+                                   4.0 * (0.4 - correction) + 5.0 * (0.5 - correction));
+    GcodeOptions options;
+    options.filament_diameter_ = 2.85;
+    const auto estimate =
+        std::get<SupportMaterial>(MeasureSupportMaterial({&layer, 1}, options.filament_diameter_));
+    Check(
+        std::abs(estimate.volume_mm3_ - expected) < 1e-12,
+        "support material differs from the analytic volume");
+    std::ostringstream gcode;
+    Check(
+        WriteGcode(gcode, {&layer, 1}, options).code_ == ErrorCode::NONE,
+        "support sample failed export");
+    std::istringstream lines(gcode.str());
+    std::string        line;
+    double             printed = 0.0;
+    while (std::getline(lines, line)) {
+        const auto e = line.find(" E");
+        if (line.starts_with("G1 X") && e != std::string::npos) {
+            printed += std::stod(line.substr(e + 2));
+        }
+    }
+    Check(
+        std::abs(printed - estimate.filament_mm_) < 2e-7,
+        "material estimate disagrees with emitted G-code");
+    layer.paths_.push_back({
+        {{1.0, 1.0}, {2.0, 3.0}},
+        PathRole::SOLID_FILL, 0.45, false
+    });
+    Check(
+        std::get<SupportMaterial>(MeasureSupportMaterial({&layer, 1}, 2.85)).volume_mm3_ ==
+            estimate.volume_mm3_,
+        "model paths were counted as support material");
+    Check(
+        std::get<SliceError>(MeasureSupportMaterial({&layer, 1}, 0)).code_ ==
+            ErrorCode::INVALID_OPTIONS,
+        "material estimate accepted an invalid filament diameter");
+    layer.paths_[1].segment_widths_.pop_back();
+    const auto malformed = std::get<SliceError>(MeasureSupportMaterial({&layer, 1}));
+    Check(
+        malformed.code_ == ErrorCode::INVALID_TOOLPATH && malformed.index_ == 0,
+        "material estimate accepted missing interface width metadata");
 }
 
 /**
@@ -416,6 +497,324 @@ void TestOrientation() {
                     std::abs(Material(layers) - volume) < 1e-7,
                 "support coverage or volume depends on bed-axis alignment");
         }
+    }
+}
+
+/**
+ * @brief Checks the complete analytical contact grid of the bracket's two rectangular roofs.
+ * @param layers Planned deposition.
+ * @param lip Depth of the narrow roof in millimeters.
+ * @param pipeline Profile used to sample the bracket.
+ */
+void VerifyBracketGrid(const std::vector<Layer>& layers, double lip, const Pipeline& pipeline) {
+    const auto roof = std::find_if(layers.begin(), layers.end(), [](const Layer& layer) {
+        return !layer.support_contacts_.empty();
+    });
+    Check(roof != layers.end() && roof != layers.begin(), "missing bracket roof");
+    const auto&  sites    = roof->support_contacts_;
+    const double spacing  = pipeline.options_.line_width_ / pipeline.options_.support_density_;
+    const double left     = 3.0 + roof->sample_z_ - std::prev(roof)->sample_z_;
+    const auto   columns  = static_cast<std::size_t>(std::ceil((14.0 - left) / spacing - 1e-12));
+    std::size_t  expected = 0;
+    for (const auto region : {
+             glm::dvec2{ 0.0, 8.0},
+             glm::dvec2{12.0, lip}
+    }) {
+        const auto rows = static_cast<std::size_t>(std::ceil(region.y / spacing - 1e-12));
+        for (std::size_t j = 0; j < rows; ++j) {
+            for (std::size_t i = 0; i < columns; ++i) {
+                const glm::dvec2 point{
+                    left + (i + 0.5) * (14.0 - left) / columns,
+                    region.x + (j + 0.5) * region.y / rows};
+                Check(
+                    std::any_of(
+                        sites.begin(),
+                        sites.end(),
+                        [&](const auto& site) {
+                            return glm::length(point - site.position_) < 1e-7;
+                        }),
+                    "regional routing lost or displaced a prescribed contact");
+                ++expected;
+            }
+        }
+    }
+    Check(
+        expected == VerifyContacts(layers, pipeline.options_.support_z_gap_),
+        "unexpected bracket contact or missing roof bead");
+}
+
+/**
+ * @brief Checks that all extruded supports clear the known rectangular obstacle.
+ * @param a First endpoint of a support bead.
+ * @param b Last endpoint of a support bead.
+ * @param low Lower XY bound of the obstacle.
+ * @param high Upper XY bound of the obstacle.
+ * @param clearance Required centerline separation including the bead radius.
+ */
+void VerifyRectangleGap(
+    glm::dvec2 a,
+    glm::dvec2 b,
+    glm::dvec2 low,
+    glm::dvec2 high,
+    double     clearance) {
+    const std::array<glm::dvec2, 4> corners{
+        low, glm::dvec2{high.x,  low.y},
+         high, glm::dvec2{ low.x, high.y}
+    };
+    Check(
+        !(glm::all(glm::greaterThanEqual(a, low)) && glm::all(glm::lessThanEqual(a, high))),
+        "support lies inside the bracket");
+    for (std::size_t side = 0; side < corners.size(); ++side) {
+        const double squared = Detail::SegmentDistanceSquared(
+            a, b, corners[side], corners[(side + 1) % corners.size()]);
+        Check(
+            squared >= (clearance - 1e-8) * (clearance - 1e-8),
+            "support crosses the model clearance");
+    }
+}
+
+/**
+ * @brief Exercises joint row routing across height, resolution, footing, and roof width.
+ */
+void TestTallBrackets() {
+    for (const bool shelf : {false, true}) {
+        for (const double lip : {0.6, 1.0, 2.0, 3.0}) {
+            for (const double scale : {1.0, 2.0, 3.0, 5.0}) {
+                auto model = Bracket(lip, shelf);
+                for (auto& vertex : model.vertices_) {
+                    vertex.z *= scale;
+                }
+                Pipeline pipeline;
+                pipeline.UseAutomaticSupports();
+                if (shelf) {
+                    pipeline.options_.support_placement_ = SupportPlacement::EVERYWHERE;
+                }
+                for (const double height : {0.16, 0.20, 0.28}) {
+                    pipeline.options_.layer_height_ = height;
+                    const auto layers               = SliceFixture(model, pipeline);
+                    VerifyBracketGrid(layers, lip, pipeline);
+                    for (const auto& layer : layers) {
+                        for (const auto& path : layer.paths_) {
+                            if (!IsSupport(path.role_)) {
+                                continue;
+                            }
+                            const auto   a = path.points_.front(), b = path.points_.back();
+                            const double gap =
+                                pipeline.options_.support_xy_gap_ + 0.5 * path.width_;
+                            VerifyRectangleGap(a, b, {0, 0}, {3, 12 + lip}, gap);
+                            if (shelf && layer.sample_z_ < 3 * scale) {
+                                VerifyRectangleGap(a, b, {3, 8}, {14, 12}, gap);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * @brief Checks layer-to-layer bearing on a tall loaded support, including shelf landings.
+ * @param layers Planned support and model paths.
+ */
+void VerifyTallFootings(const std::vector<Layer>& layers) {
+    for (std::size_t i = 1; i < layers.size(); ++i) {
+        for (const auto& path : layers[i].paths_) {
+            if (!IsSupport(path.role_)) {
+                continue;
+            }
+            const auto a = path.points_.front(), b = path.points_.back();
+            if (Detail::HasDepositedFooting(layers[i - 1], a, b)) {
+                continue;
+            }
+            for (const double t : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+                Check(
+                    SupportClearance(layers[i - 1], a + t * (b - a)) <= path.width_ * 0.35,
+                    "a shared web lost support between deposition layers");
+            }
+        }
+    }
+}
+
+/**
+ * @brief Loads a tall shelf bracket and checks reinforcement and rejection under a size limit.
+ */
+void TestLoadedBracket() {
+    auto model = Bracket(2.0, true);
+    for (auto& point : model.vertices_) {
+        point.z *= 3.0;
+    }
+    Pipeline pipeline;
+    pipeline.UseAutomaticSupports();
+    pipeline.options_.support_placement_ = SupportPlacement::EVERYWHERE;
+    pipeline.options_.tree_mechanics_    = TreeSupportMechanics{800.0, 8.0, 0.1, 0.002};
+    const auto light                     = SliceFixture(model, pipeline);
+    VerifyBracketGrid(light, 2.0, pipeline);
+    pipeline.options_.tree_mechanics_->lateral_load_per_tip_n_ = 0.02;
+    const auto reinforced                                      = SliceFixture(model, pipeline);
+    VerifyBracketGrid(reinforced, 2.0, pipeline);
+    VerifyTallFootings(reinforced);
+    Check(
+        Material(reinforced) > Material(light), "increased contact load received no reinforcement");
+    std::ostringstream output;
+    Check(
+        WriteGcode(output, reinforced).code_ == ErrorCode::NONE && !output.str().empty(),
+        "qualified shared support could not be exported");
+    pipeline.options_.tree_mechanics_->maximum_radius_mm_    = 0.60;
+    pipeline.options_.tree_mechanics_->axial_load_per_tip_n_ = 100.0;
+    std::ostringstream rejected;
+    const auto         failure = SliceToGcode(model.View(), rejected, pipeline);
+    Check(
+        failure.code_ == ErrorCode::SUPPORT_STABILITY_FAILED && rejected.str().empty(),
+        "regional retries bypassed a load or section limit");
+}
+
+/**
+ * @brief Requires a real foundation for an underside inside a closed cavity.
+ */
+void TestCavityPlacement() {
+    auto model  = Box(12, 10, 12);
+    auto cavity = Box(8, 6, 6);
+    for (auto& point : cavity.vertices_) {
+        point += glm::dvec3(2, 2, 3);
+    }
+    for (auto& face : cavity.triangles_) {
+        std::swap(face[1], face[2]);
+    }
+    Join(model, cavity);
+    Pipeline pipeline;
+    pipeline.UseAutomaticSupports();
+    std::ostringstream rejected;
+    const auto         error = SliceToGcode(model.View(), rejected, pipeline);
+    Check(
+        error.code_ == ErrorCode::SUPPORT_STABILITY_FAILED && rejected.str().empty(),
+        "bed-only support penetrated a sealed floor");
+    pipeline.options_.support_placement_ = SupportPlacement::EVERYWHERE;
+    const auto  result                   = Slice(model.View(), pipeline);
+    const auto& layers                   = std::get<std::vector<Layer>>(result);
+    Check(
+        VerifyContacts(layers, pipeline.options_.support_z_gap_) > 0,
+        "cavity ceiling lost contacts");
+    VerifyTallFootings(layers);
+    Check(
+        WriteGcode(rejected, layers).code_ == ErrorCode::ENCLOSED_SUPPORT && rejected.str().empty(),
+        "trapped breakaway support passed export");
+    auto crossed = layers;
+    for (auto& layer : crossed) {
+        std::erase_if(layer.paths_, [](const Toolpath& p) { return IsSupport(p.role_); });
+        layer.support_contacts_.clear();
+    }
+    crossed[20].paths_.push_back({
+        {{1, 5}, {11, 5}},
+        PathRole::SUPPORT, 0.45, false
+    });
+    Check(
+        ValidateGcodePlan(crossed).code_ == ErrorCode::ENCLOSED_SUPPORT,
+        "support crossing the cavity with both endpoints outside escaped preflight");
+
+    auto tube     = Tube(24, 1, 5.0);
+    auto separate = Box(3, 3, 5);
+    for (auto& p : separate.vertices_) {
+        p.x += 35.0;
+    }
+    Join(tube, separate);
+    auto bore = SliceFixture(tube, Pipeline{});
+    bore.front().paths_.push_back({
+        {{12, 13}, {14, 13}},
+        PathRole::SUPPORT, 0.45, false
+    });
+    Check(
+        ValidateGcodePlan(bore).code_ == ErrorCode::NONE,
+        "a through-hole beside an independent shell was classified as enclosed");
+
+    GcodeOptions intentional;
+    intentional.allow_enclosed_supports_ = true;
+    Check(
+        WriteGcode(rejected, layers, intentional).code_ == ErrorCode::NONE,
+        "explicit permanent internal support could not be exported");
+    pipeline.options_.cavity_bridge_span_mm_ = 4.0;
+    Check(
+        ValidateGcodePlan(std::get<std::vector<Layer>>(Slice(model.View(), pipeline))).code_ ==
+            ErrorCode::ENCLOSED_SUPPORT,
+        "cavity exceeded the material's calibrated span");
+    pipeline.options_.cavity_bridge_span_mm_ = 9.0;
+    pipeline.options_.infill_angle_          = 0.0;
+    const auto bridged                       = SliceFixture(model, pipeline);
+    Check(
+        Material(bridged) == 0.0 &&
+            std::ranges::any_of(
+                bridged,
+                [](const Layer& l) {
+                    return std::ranges::any_of(
+                        l.paths_, [](const Toolpath& p) { return p.role_ == PathRole::BRIDGE; });
+                }),
+        "qualified bridge left breakaway material inside the cavity");
+}
+
+/**
+ * @brief Checks an asymmetric inverted pyramid against its mesh minimum independently of sampling.
+ */
+void TestPointMinimum() {
+    auto    model = Box(2, 2, 4);
+    Fixture pyramid;
+    pyramid.vertices_ = {
+        { 8,  5,   3},
+        { 7,  4, 3.3},
+        {19,  4, 3.3},
+        {19, 16, 3.3},
+        { 7, 16, 3.3}
+    };
+    pyramid.triangles_ = {
+        {0, 2, 1},
+        {0, 3, 2},
+        {0, 4, 3},
+        {0, 1, 4},
+        {1, 2, 3},
+        {1, 3, 4}
+    };
+    Join(model, pyramid);
+    Pipeline pipeline;
+    pipeline.UseAutomaticSupports();
+    const auto  layers = SliceFixture(model, pipeline);
+    const auto& sites  = layers[15].support_contacts_;
+    Check(
+        std::any_of(
+            sites.begin(),
+            sites.end(),
+            [&](const SupportContact& site) {
+                return glm::length(site.position_ - glm::dvec2(8, 5)) < 1e-8 &&
+                       SupportClearance(layers[site.support_layer_], site.position_) <= 1e-8;
+            }),
+        "mesh minimum lacks an actual support bead");
+}
+
+/**
+ * @brief Verifies a sharp hanging ridge independently of scan-row phase.
+ */
+void TestRidgeMinimum() {
+    const std::array<glm::dvec2, 3> section{
+        {{9.35, 3}, {17, 3.4}, {8, 3.4}}
+    };
+    const std::array<std::array<std::uint32_t, 3>, 1> cap{{{0, 1, 2}}};
+    auto                                              ridge = Prism(section, cap, 7.0);
+    for (auto& p : ridge.vertices_) {
+        std::swap(p.y, p.z);
+    }
+    auto model = Box(2, 2, 4);
+    Join(model, ridge);
+    Pipeline pipeline;
+    pipeline.UseAutomaticSupports();
+    const auto layers = SliceFixture(model, pipeline);
+    for (std::size_t i = 0; i < 4; ++i) {
+        const glm::dvec2 site(9.35, 7.0 * (i + 0.5) / 4);
+        Check(
+            std::ranges::any_of(
+                layers[15].support_contacts_,
+                [&](const SupportContact& p) {
+                    return glm::length(p.position_ - site) < 1e-8 &&
+                           SupportClearance(layers[p.support_layer_], site) <= 1e-8;
+                }),
+            "sharp hanging ridge has a missing required contact");
     }
 }
 
@@ -728,8 +1127,14 @@ int main(int argc, char** argv) {
         }
         const auto directory = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
         TestMixed(directory);
+        TestSupportMaterial();
         TestRegionsAndScale(directory);
         TestOrientation();
+        TestTallBrackets();
+        TestLoadedBracket();
+        TestCavityPlacement();
+        TestPointMinimum();
+        TestRidgeMinimum();
         TestSlopingRoofs();
         TestSurfaceContinuity();
         TestFootingAndLimits();

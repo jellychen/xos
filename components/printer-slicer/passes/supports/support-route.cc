@@ -30,6 +30,16 @@ double BaseLength(const SupportRoute& route) noexcept {
 }
 
 /**
+ * @brief Resolves the maximum bonded width allowed by the current support profile.
+ * @param options Process limits and optional load profile.
+ * @return Width limit in millimeters.
+ */
+double SupportRoute::MaximumThickness(const SliceOptions& options) const noexcept {
+    return options.tree_mechanics_ ? 2.0 * options.tree_mechanics_->maximum_radius_mm_
+                                   : 64.0 * pitch_;
+}
+
+/**
  * @brief Tests printable lane counts in increasing material order.
  * @param options Optional calibrated load case and process limits.
  * @param layers Ordered print intervals.
@@ -51,11 +61,15 @@ bool SupportRoute::Size(const SliceOptions& options, std::span<const Layer> laye
     const double cosine       = 1.0 / std::hypot(1.0, lean);
     const double length       = height / cosine;
     const auto&  mechanics    = options.tree_mechanics_;
-    const double maxThickness = mechanics ? 2.0 * mechanics->maximum_radius_mm_ : 64.0 * pitch_;
+    const double maxThickness = MaximumThickness(options);
     for (lanes_ = 1; lanes_ <= 64; ++lanes_) {
         const double web = lanes_ * pitch_;
         if (web + options.line_width_ - pitch_ > maxThickness + 1e-9) {
             return false;
+        }
+        // A shared web must provide bonded lanes under the complete transverse contact span.
+        if ((lanes_ - 1) * pitch_ + Width(layers[top_]) < transverse_span_) {
+            continue;
         }
         const double a = BaseLength(*this) * cosine;
         const double b = web * cosine;

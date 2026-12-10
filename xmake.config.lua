@@ -2,6 +2,7 @@
 -- Platform and SDK requirements still apply when a component is enabled.
 XOS_COMPONENTS = {
     audio                     = true,
+    av                        = true,
     barcode                   = true,
     ["barcode-creator"]       = true,
     capture                   = true,
@@ -11,6 +12,7 @@ XOS_COMPONENTS = {
     crypto                    = true,
     dll                       = true,
     hooker                    = true,
+    ["include-blob"]           = true,
     ini                       = true,
     interpreter               = true,
     ["interpreter-binding"]   = true,
@@ -44,7 +46,6 @@ XOS_COMPONENTS = {
     ui                        = true,
     usb                       = true,
     val                       = true,
-    video                     = true,
     xcom                      = true,
     zlib                      = true,
 }

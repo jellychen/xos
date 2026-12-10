@@ -6,6 +6,7 @@ find_package(glm CONFIG REQUIRED)
 add_library(printer-slicer STATIC
     printer-slicer.cc
     mesh/mesh-index.cc
+    mesh/sample-ridges.cc
     passes/layer-plan/plan-layers.cc
     passes/contours/slice-contours.cc
     geometry/edge-index.cc
@@ -23,7 +24,9 @@ add_library(printer-slicer STATIC
     passes/supports/tree-supports.cc
     passes/supports/tree-section-load.cc
     formats/gcode.cc
+    formats/motion-time.cc
     formats/support-contact-check.cc
+    formats/support-material.cc
     formats/plan-gcode-paths.cc
     preview/build-preview-mesh.cc)
 add_library(XOS::PrinterSlicer ALIAS printer-slicer)

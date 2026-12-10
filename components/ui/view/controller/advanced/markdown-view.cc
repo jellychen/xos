@@ -6,6 +6,7 @@
 #include "markdown-view.h"
 
 #include "markdown-parser.h"
+#include "markdown-preview-job.h"
 #include "rich-text-layout-request.h"
 #include "attr/attributes.h"
 #include "common/functional/scope-exit.h"
@@ -17,6 +18,20 @@
 
 namespace XOS::UI {
 namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kMarkdownAttribute[]               = "markdown";
+constexpr char kTextAttribute[]                   = "text";
+constexpr char kSrcAttribute[]                    = "src";
+constexpr char kMarkdownLinkColorAttribute[]      = "markdown-link-color";
+constexpr char kMarkdownCodeColorAttribute[]      = "markdown-code-color";
+constexpr char kMarkdownCodeBackgroundAttribute[] = "markdown-code-background";
+constexpr char kMarkdownMarkerColorAttribute[]    = "markdown-marker-color";
+constexpr char kMarkdownRuleColorAttribute[]      = "markdown-rule-color";
+constexpr char kMarkdownParagraphGapAttribute[]   = "markdown-paragraph-gap";
+constexpr char kMarkdownCodeFontAttribute[]       = "markdown-code-font";
 
 /**
  * @brief Overlay package typography onto the view's inherited paragraph style.
@@ -51,19 +66,19 @@ Detail::RichTextLayoutRequest ApplyBodyStyle(
  * @return True when the value was recognized and valid.
  */
 bool MarkdownView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "markdown" || name == "text") {
+    if (name == kMarkdownAttribute || name == kTextAttribute) {
         return SetMarkdown(value);
     }
-    if (name == "src") {
+    if (name == kSrcAttribute) {
         return LoadFile(std::filesystem::path(
             std::u8string_view(reinterpret_cast<const char8_t*>(value.data()), value.size())));
     }
     constexpr std::pair<std::string_view, SkColor MarkdownStyle::*> colors[]{
-        {     "markdown-link-color",      &MarkdownStyle::link_color_},
-        {     "markdown-code-color",      &MarkdownStyle::code_color_},
-        {"markdown-code-background", &MarkdownStyle::code_background_},
-        {   "markdown-marker-color",    &MarkdownStyle::marker_color_},
-        {     "markdown-rule-color",      &MarkdownStyle::rule_color_},
+        {     kMarkdownLinkColorAttribute,      &MarkdownStyle::link_color_},
+        {     kMarkdownCodeColorAttribute,      &MarkdownStyle::code_color_},
+        {kMarkdownCodeBackgroundAttribute, &MarkdownStyle::code_background_},
+        {   kMarkdownMarkerColorAttribute,    &MarkdownStyle::marker_color_},
+        {     kMarkdownRuleColorAttribute,      &MarkdownStyle::rule_color_},
     };
     for (const auto& [property, field] : colors) {
         if (name == property) {
@@ -79,7 +94,7 @@ bool MarkdownView::SetAttribute(std::string_view name, std::string_view value) {
             return SetMarkdownStyle(std::move(style));
         }
     }
-    if (name == "markdown-paragraph-gap") {
+    if (name == kMarkdownParagraphGapAttribute) {
         const auto gap = Detail::ParseNumber(value);
         if (!gap) {
             return false;
@@ -88,7 +103,7 @@ bool MarkdownView::SetAttribute(std::string_view name, std::string_view value) {
         style.paragraph_gap_ = *gap;
         return SetMarkdownStyle(std::move(style));
     }
-    if (name == "markdown-code-font") {
+    if (name == kMarkdownCodeFontAttribute) {
         auto style       = style_;
         style.code_font_ = value;
         return SetMarkdownStyle(std::move(style));
@@ -157,6 +172,18 @@ Detail::RichTextLayoutRequest MarkdownView::GetLayoutRequest() const {
  */
 Detail::RichTextLayoutRequest MarkdownView::GetPreviewLayoutRequest() const {
     return ApplyBodyStyle(RichText::GetLayoutRequest(), style_);
+}
+
+/**
+ * @brief Offer the next wrap width directly from Yoga layout on the UI thread.
+ */
+void MarkdownView::OnLayout() {
+    RichText::OnLayout();
+    if (const auto job = preview_job_.lock()) {
+        if (const auto width = GetContentBounds().width(); width > 0) {
+            job->wrap_width_.store(width, std::memory_order_relaxed);
+        }
+    }
 }
 
 /**

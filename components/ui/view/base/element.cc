@@ -22,6 +22,11 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kClick[] = "click";
+
+/**
  * @brief Clamp an intrinsic content dimension to the measure mode given by Yoga.
  * @param natural Unconstrained size in logical pixels.
  * @param available Finite constraint for an exact or upper-bound measurement.
@@ -363,7 +368,7 @@ void Element::RemoveEventListener(ListenerId id) noexcept {
 bool Element::EmitEvent(std::string_view type, ViewEvent::Value value) {
     ViewEvent event(type, *this, std::move(value));
     ElementHost::DispatchEvent(event);
-    if (!event.IsDefaultPrevented() && type == "click" && frame_action_) {
+    if (!event.IsDefaultPrevented() && type == kClick && frame_action_) {
         auto* root = this;
         while (root->parent_) {
             root = root->parent_;
@@ -511,6 +516,24 @@ WindowAppearance Element::GetWindowAppearance() const noexcept {
         root = root->parent_;
     }
     return root->host_ ? root->host_->window_->GetAppearance() : WindowAppearance{};
+}
+
+/**
+ * @brief Supply device geometry for callers preparing rendering outside a paint callback.
+ * @return Local transform scaled to the host window's current physical pixels.
+ */
+SkMatrix Element::GetLocalToDeviceTransform() const noexcept {
+    const auto* root = this;
+    while (root->parent_) {
+        root = root->parent_;
+    }
+    if (const auto* host = root->host_) {
+        const auto scale = host->window_->GetMetrics().scale_;
+        auto transform = host->GetTransformToWindow(*this, false).value_or(GetTransform());
+        transform.postScale(scale, scale);
+        return transform;
+    }
+    return GetTransform();
 }
 
 /**

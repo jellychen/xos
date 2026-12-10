@@ -138,6 +138,11 @@ public final class PlatformBackendProvider extends ContentProvider {
         return directory == null ? null : directory.getBytes(StandardCharsets.UTF_8);
     }
 
+    /** Dispatches the JNI document open request through the private content provider. */
+    private static int openFile(Context context, byte[] path, String packageName, boolean chooser) {
+        return PlatformFileOpenProvider.open(context, path, packageName, chooser);
+    }
+
     private static int intent(Context context, String action, String url, boolean thisApp, boolean probe) {
         Intent intent = new Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (thisApp) {

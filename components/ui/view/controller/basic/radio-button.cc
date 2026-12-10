@@ -11,6 +11,14 @@
 #include "include/core/SkPaint.h"
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kGroupAttribute[] = "group";
+
+}
 
 /**
  * @brief Create a radio control with checkbox text and focus behavior.
@@ -26,7 +34,7 @@ RadioButton::RadioButton(std::string_view text) : CheckBox(text) {
  * @return True if accepted.
  */
 bool RadioButton::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "group") {
+    if (name == kGroupAttribute) {
         group_ = value;
         return true;
     }

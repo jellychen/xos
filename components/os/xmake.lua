@@ -193,14 +193,17 @@ target("os")
             add_frameworks("UIKit", {public = true})
         end
     elseif backend == "windows" then
-        add_files("backend/windows/system-preferences.cc")
-        add_syslinks("advapi32", {public = true})
+        add_files("backend/windows/system-preferences.cc", "backend/windows/current-user.cc")
+        add_syslinks("advapi32", "userenv", {public = true})
     else
         add_files("backend/system-preferences.cc")
         if desktop_portal then
             add_files("backend/desktop-portal.cc")
             add_rules("nxr.os.desktop-portal")
         end
+    end
+    if backend ~= "windows" then
+        add_files("backend/current-user.cc")
     end
     if backend ~= "wasi" and backend ~= "emscripten" and backend ~= "generic" then
         add_files("backend/poll-system-preferences.cc")

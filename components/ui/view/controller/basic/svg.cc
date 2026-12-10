@@ -17,6 +17,22 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kSvgAttribute[]        = "svg";
+constexpr char kContentFitAttribute[] = "content-fit";
+constexpr char kSrcAttribute[]        = "src";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kContain[] = "contain";
+constexpr char kStretch[] = "stretch";
+
+}
 
 /**
  * @brief Construct an empty asset view.
@@ -36,21 +52,21 @@ SvgView::~SvgView() = default;
  * @return True if recognized and valid.
  */
 bool SvgView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "svg") {
+    if (name == kSvgAttribute) {
         return SetSvg(value);
     }
-    if (name == "content-fit") {
-        if (value != "contain" && value != "stretch") {
+    if (name == kContentFitAttribute) {
+        if (value != kContain && value != kStretch) {
             return false;
         }
-        const bool stretch = value == "stretch";
+        const bool stretch = value == kStretch;
         if (stretch_ != stretch) {
             stretch_ = stretch;
             Invalidate();
         }
         return true;
     }
-    return name == "src" ? LoadFile(value) : Element::SetAttribute(name, value);
+    return name == kSrcAttribute ? LoadFile(value) : Element::SetAttribute(name, value);
 }
 
 /**

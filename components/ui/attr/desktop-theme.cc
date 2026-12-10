@@ -316,29 +316,6 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
         {"MarkdownEditor"},
         "DesktopInput");
     style(
-        "DesktopMarkdownWorkspace",
-        {
-            {"gap", "10"},
-            {"editor-background", "@color/code"},
-            {"editor-border-color", "@color/line"},
-            {"editor-corner-radius", "7"},
-            {"editor-text-color", "@color/ink"},
-            {"editor-accent-color", "@color/focus"},
-            {"editor-scrollbar-thumb-color", "@color/scroll-thumb"},
-            {"editor-gutter-background", "@color/shell"},
-            {"editor-gutter-color", "@color/muted"},
-            {"editor-markdown-syntax-color", "@color/markdown-link"},
-            {"editor-markdown-code-color", "@color/markdown-code-ink"},
-            {"preview-background", "@color/panel"},
-            {"preview-text-color", "@color/ink"},
-            {"preview-markdown-link-color", "@color/markdown-link"},
-            {"preview-markdown-code-color", "@color/markdown-code-ink"},
-            {"preview-markdown-code-background", "@color/markdown-code-fill"},
-            {"preview-markdown-marker-color", "@color/muted"},
-            {"preview-markdown-rule-color", "@color/line"},
-        },
-        {"MarkdownWorkspace"});
-    style(
         "DesktopStepper",
         {
             {      "background",      "@color/field"},

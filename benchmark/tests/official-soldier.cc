@@ -61,9 +61,10 @@ std::shared_ptr<const AnimationClip> RequireClip(const ModelAsset& model, std::s
 /**
  * @brief Mark every mesh in the imported character as a shadow caster.
  * @param root Imported scene root whose children remain owned during traversal.
+ * @param meshes Optional destination for the ordered meshes of a freshly imported clone.
  * @return True when the imported character includes at least one skinned caster.
  */
-[[nodiscard]] bool EnableCasterMeshes(Object3D& root) {
+[[nodiscard]] bool EnableCasterMeshes(Object3D& root, std::vector<Mesh*>* meshes = nullptr) {
     std::vector<Object3D*> pending{&root};
     bool                   skinned = false;
     // Visit every descendant, including meshes below the glTF armature root.
@@ -73,12 +74,100 @@ std::shared_ptr<const AnimationClip> RequireClip(const ModelAsset& model, std::s
         if (auto* mesh = dynamic_cast<Mesh*>(node)) {
             mesh->cast_shadow_ = true;
             skinned |= static_cast<bool>(mesh->skin_);
+            if (meshes) {
+                meshes->push_back(mesh);
+            }
         }
         for (const auto& child : node->Children()) {
             pending.push_back(child.get());
         }
     }
     return skinned;
+}
+
+/**
+ * @brief Prepare the common directional light, fog and shadow receiver.
+ * @param scene Destination scene owned by the animation fixture.
+ * @param shadowExtent Half width and height of the original orthographic shadow camera.
+ * @param floorSize Original plane extent in each direction.
+ */
+void ConfigureSoldierStage(Scene& scene, float shadowExtent, float floorSize) {
+    scene.background_ = Gray(0xa0);
+    scene.fog_        = Fog{*scene.background_, 10, 50};
+    scene.SetMsaaSamples(4);
+    scene.shadows_enabled_ = true;
+    scene.shadow_map_size_ = 512;
+
+    const auto sky = std::make_shared<HemisphereLight>(Gray(0xff), Gray(0x8d), 3);
+    sky->position_.Set(0, 20, 0);
+    scene.Add(sky);
+    const auto light = std::make_shared<DirectionalLight>(Gray(0xff), 3);
+    light->position_.Set(-3, 10, -10);
+    light->cast_shadow_        = true;
+    light->shadow_extent_      = shadowExtent;
+    light->shadow_.near_plane_ = 0.1f;
+    light->shadow_.far_plane_  = 40;
+    scene.Add(light);
+
+    // Match the ground's depth policy so it only receives the character's shadow.
+    MeshPhongMaterial floor;
+    floor.color_                = Gray(0xcb);
+    floor.depth_write_override_ = false;
+    const auto ground           = std::make_shared<Mesh>(Geometry::Plane(floorSize, floorSize), floor);
+    ground->rotation_.x_        = -std::numbers::pi_v<float> / 2;
+    ground->receive_shadow_     = true;
+    scene.Add(ground);
+}
+
+/**
+ * @brief Play the default three independent Soldier animations with shared render assets.
+ * @param path Stock Soldier.glb combining idle, run and walk clips.
+ * @param render Consumes the View and the deterministic tick setter.
+ * @return Result of the capture or timing function.
+ */
+auto WithMultipleSoldiers(const std::filesystem::path& path, const auto& render) {
+    Scene scene;
+    ConfigureSoldierStage(scene, 4, 200);
+    PerspectiveCamera camera{45, 1, 1000};
+    camera.position_.Set(2, 3, -6);
+    camera.LookAt(0, 1, 0);
+
+    constexpr std::array<std::string_view, 3> kClips{"Idle", "Run", "Walk"};
+    AnimationMixer mixer;
+    std::vector<Mesh*> originals;
+    for (std::size_t index = 0; index < kClips.size(); ++index) {
+        const auto model = ModelLoader{}.Load(path);
+        std::vector<Mesh*> meshes;
+        if (!model.scene_ || !EnableCasterMeshes(*model.scene_, &meshes)) {
+            throw std::runtime_error("The stock multiple-animation scene needs skinned casters");
+        }
+        if (index == 0) {
+            originals = meshes;
+        } else {
+            if (meshes.size() != originals.size()) {
+                throw std::runtime_error("Copies of Soldier.glb produced different mesh layouts");
+            }
+            // The stock clone shares GPU geometry while preserving each clone's joint bindings.
+            for (std::size_t part = 0; part < meshes.size(); ++part) {
+                meshes[part]->SetGeometry(originals[part]->GetGeometry());
+            }
+        }
+        model.scene_->position_.x_ = static_cast<float>(index) * 2 - 2;
+        scene.Add(model.scene_);
+        mixer.ClipAction(RequireClip(model, kClips[index])).PlayTogether();
+    }
+
+    const SceneView view{scene, camera};
+    unsigned tick = 0;
+    return render(view, [&](unsigned frame) {
+        // A new benchmark round starts at the same pose as the browser after warmup.
+        const auto elapsed = frame > tick ? frame - tick : frame;
+        if (frame <= tick) {
+            mixer.SetTime(0);
+        }
+        mixer.Update(elapsed / 60.0);
+        tick = frame;
+    });
 }
 
 /**
@@ -97,34 +186,9 @@ public:
           idle_(mixer_.ClipAction(RequireClip(model_, "Idle"))),
           walk_(mixer_.ClipAction(walk_clip_)),
           run_(mixer_.ClipAction(RequireClip(model_, "Run"))) {
-        scene_.background_ = Gray(0xa0);
-        scene_.fog_        = Fog{*scene_.background_, 10, 50};
-        scene_.SetMsaaSamples(4);
-        scene_.shadows_enabled_ = true;
-        scene_.shadow_map_size_ = 512;
-
+        ConfigureSoldierStage(scene_, 2, 100);
         camera_.position_.Set(1, 2, -3);
         camera_.LookAt(0, 1, 0);
-
-        const auto sky = std::make_shared<HemisphereLight>(Gray(0xff), Gray(0x8d), 3);
-        sky->position_.Set(0, 20, 0);
-        scene_.Add(sky);
-        const auto light = std::make_shared<DirectionalLight>(Gray(0xff), 3);
-        light->position_.Set(-3, 10, -10);
-        light->cast_shadow_        = true;
-        light->shadow_extent_      = 2;
-        light->shadow_.near_plane_ = 0.1f;
-        light->shadow_.far_plane_  = 40;
-        scene_.Add(light);
-
-        // Match the ground's depth policy so it only receives the character's shadow.
-        MeshPhongMaterial floor;
-        floor.color_                = Gray(0xcb);
-        floor.depth_write_override_ = false;
-        const auto ground           = std::make_shared<Mesh>(Geometry::Plane(100, 100), floor);
-        ground->rotation_.x_        = -std::numbers::pi_v<float> / 2;
-        ground->receive_shadow_     = true;
-        scene_.Add(ground);
 
         // A mesh import without skin bindings cannot serve as an animation performance sample.
         if (!model_.scene_ || !EnableCasterMeshes(*model_.scene_)) {
@@ -255,6 +319,30 @@ void WriteOfficialSoldierSkinStates(
             kOfficialCaptureSize,
             directory / (std::to_string(frame) + ".skin"));
     }
+}
+
+/**
+ * @brief Capture the three independent skeletons at the shared pixel comparison ticks.
+ * @param renderer Backend used to produce the comparison image.
+ * @param asset Original Soldier.glb.
+ * @return RGB sheets in reference tick order.
+ */
+Image CaptureOfficialMultipleSoldiers(Isolated& renderer, const std::filesystem::path& asset) {
+    return WithMultipleSoldiers(asset, [&](const SceneView& view, const auto& pose) {
+        return CaptureOfficialFrames(renderer, view, pose);
+    });
+}
+
+/**
+ * @brief Measure the same mixed animators and shadow pass through GPU completion.
+ * @param options Native backend configuration.
+ * @param asset Original Soldier.glb.
+ */
+void BenchmarkOfficialMultipleSoldiers(
+    const IsolatedOptions& options, const std::filesystem::path& asset) {
+    WithMultipleSoldiers(asset, [&](const SceneView& view, const auto& pose) {
+        BenchmarkOfficialFrames(options, view, pose);
+    });
 }
 
 }  // namespace XOS::Nerion::test

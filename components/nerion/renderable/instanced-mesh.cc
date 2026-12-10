@@ -142,17 +142,8 @@ void InstancedMesh::SetTranslations(std::span<const Vec3> translations, std::siz
     if (data_.use_count() != 1) {
         data_ = std::make_shared<InstanceData>(*data_);
     }
-    for (std::size_t index = 0; index < translations.size(); ++index) {
-        const auto& position = translations[index];
-        auto&       matrix   = data_->instances_[first + index].matrix_;
-        // The fourth column contains the local origin. Keep its homogeneous lane intact.
-        matrix[12] = position.x_;
-        matrix[13] = position.y_;
-        matrix[14] = position.z_;
-    }
-    if (data_->bounds_) {
-        data_->bounds_->InvalidateTranslations(first, translations.size());
-    }
+    Detail::InstanceBoundsIndex::WriteTranslations(
+        data_->instances_, first, translations, data_->bounds_.get());
 }
 
 /**

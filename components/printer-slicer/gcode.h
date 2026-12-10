@@ -7,6 +7,7 @@
 #define PRINTER_SLICER_GCODE_H
 
 #include "printer-slicer.h"
+#include "motion-profile.h"
 
 #include <ostream>
 #include <span>
@@ -81,6 +82,31 @@ struct GcodeOptions {
      * @brief Bed setpoint in degrees Celsius, or zero for an unheated bed.
      */
     unsigned bed_temperature_ = 60;
+    /**
+     * @brief Permit intentional support deposition trapped inside a sealed single-material cavity.
+     */
+    bool allow_enclosed_supports_ = false;
+    /**
+     * @brief Speeds in mm/s and extrusion multipliers for exposed top skin and ironing.
+     */
+    double top_speed_ = 25.0, top_flow_ = 1.0, ironing_speed_ = 15.0, ironing_flow_ = 0.03;
+    /**
+     * @brief Optional part cooling during top finishing, in percent. Negative one leaves fan
+     * control alone.
+     */
+    int top_fan_percent_ = -1;
+    /**
+     * @brief Optimize travel between independent two-point support strokes of the same role.
+     */
+    bool optimize_support_travel_ = true;
+    /**
+     * @brief Target seconds per layer for cooling. Zero disables feed-rate adjustment.
+     */
+    double minimum_layer_seconds_ = 0.0;
+    /**
+     * @brief Lowest fraction of each eligible deposition speed when slowing short layers.
+     */
+    double cooling_speed_floor_ratio_ = 0.2;
 };
 
 /**
@@ -94,6 +120,20 @@ struct GcodeOptions {
 [[nodiscard]] SliceError ValidateGcodePlan(
     std::span<const Layer> layers,
     const GcodeOptions&    options = {}) noexcept;
+
+/**
+ * @brief Estimates Cartesian motion seconds including layer changes, acceleration, travel and
+ * retraction.
+ * @param layers Complete slice.
+ * @param options Export settings used to plan placement, feeds and ordering.
+ * @param motion Calibrated effective machine accelerations and cornering tolerance.
+ * @return Motion seconds or a preflight error. Thermal waits, homing and firmware delays are
+ * excluded.
+ */
+[[nodiscard]] std::variant<double, SliceError> EstimatePrintTime(
+    std::span<const Layer> layers,
+    const GcodeOptions&    options = {},
+    const MotionProfile&   motion  = {}) noexcept;
 
 /**
  * @brief Writes a complete G-code stream after validating paths and machine limits.

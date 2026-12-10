@@ -21,6 +21,63 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kEllipsis[]             = "…";
+constexpr char kConsoleOutputText[]    = "Console output";
+constexpr char kFalse[]                = "false";
+constexpr char kLeft[]                 = "left";
+constexpr char kBlock[]                = "block";
+constexpr char kConsoleCommandText[]   = "Console command";
+constexpr char kScrollbarPrefix[]      = "scrollbar-";
+constexpr char kCrLf[]                 = "\r\n";
+constexpr char kNewline[]              = "\n";
+constexpr char kHorizontalWhitespace[] = " \t";
+constexpr char kSpace[]                = " ";
+
+/**
+ * @brief Default values and palette entries.
+ */
+constexpr char kDefaultPrompt[]              = ">";
+constexpr char kDefaultScrollbarThumbColor[] = "#646f7c";
+constexpr char kDefaultScrollbarTrackColor[] = "#111318";
+constexpr char kDefaultOutlineWidth[]        = "0";
+constexpr char kDefaultTextColor[]           = "#e9edf2";
+constexpr char kDefaultAccentColor[]         = "#86e3a4";
+constexpr char kDefaultPlaceholderColor[]    = "#8d99a9";
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kScrollbarThumbColorAttribute[] = "scrollbar-thumb-color";
+constexpr char kScrollbarTrackColorAttribute[] = "scrollbar-track-color";
+constexpr char kAccessibleNameAttribute[]      = "accessible-name";
+constexpr char kWrapAttribute[]                = "wrap";
+constexpr char kTextAlignAttribute[]           = "text-align";
+constexpr char kOutlineWidthAttribute[]        = "outline-width";
+constexpr char kTextColorAttribute[]           = "text-color";
+constexpr char kAccentColorAttribute[]         = "accent-color";
+constexpr char kPlaceholderColorAttribute[]    = "placeholder-color";
+constexpr char kCaretStyleAttribute[]          = "caret-style";
+constexpr char kFontFamilyAttribute[]          = "font-family";
+constexpr char kFontSizeAttribute[]            = "font-size";
+constexpr char kPromptAttribute[]              = "prompt";
+constexpr char kMaxLinesAttribute[]            = "max-lines";
+constexpr char kHistoryLimitAttribute[]        = "history-limit";
+constexpr char kFollowTailAttribute[]          = "follow-tail";
+constexpr char kOutputColorAttribute[]         = "output-color";
+constexpr char kPromptColorAttribute[]         = "prompt-color";
+constexpr char kInputColorAttribute[]          = "input-color";
+constexpr char kPlaceholderAttribute[]         = "placeholder";
+constexpr char kSmoothScrollingAttribute[]     = "smooth-scrolling";
+constexpr char kScrollbarAttribute[]           = "scrollbar";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kCommandEvent[] = "command";
+
+/**
  * @brief Default desktop monospace family.
  */
 #if defined(__APPLE__)
@@ -84,7 +141,7 @@ void SetOutputRowText(Label& row, std::string_view text) {
     while (end != 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) {
         --end;
     }
-    row.SetText(std::string(text.substr(0, end)) + "…");
+    row.SetText(std::string(text.substr(0, end)) + kEllipsis);
 }
 
 }
@@ -96,7 +153,7 @@ ConsoleView::ConsoleView()
     : ElementGroup(true),
       output_(std::make_shared<ListView>()),
       command_row_(std::make_shared<ElementGroup>()),
-      prompt_(std::make_shared<Label>(">")),
+      prompt_(std::make_shared<Label>(kDefaultPrompt)),
       input_(std::make_shared<Detail::ConsoleInput>()),
       font_family_(kMonospace) {
     SetBackground(kBackground);
@@ -113,9 +170,9 @@ ConsoleView::ConsoleView()
         YGNodeStyleSetMargin(node, YGEdgeLeft, kLeftInset);
         YGNodeStyleSetMargin(node, YGEdgeTop, kVerticalInset);
     });
-    output_->SetAttribute("scrollbar-thumb-color", "#646f7c");
-    output_->SetAttribute("scrollbar-track-color", "#111318");
-    output_->SetAttribute("accessible-name", "Console output");
+    output_->SetAttribute(kScrollbarThumbColorAttribute, kDefaultScrollbarThumbColor);
+    output_->SetAttribute(kScrollbarTrackColorAttribute, kDefaultScrollbarTrackColor);
+    output_->SetAttribute(kAccessibleNameAttribute, kConsoleOutputText);
     output_->SetAccessibleRows(
         [this](std::size_t index) { return std::string(ReadPublishedLine(index)); });
     AddChild(output_);
@@ -131,20 +188,20 @@ ConsoleView::ConsoleView()
         YGNodeStyleSetFlexDirection(node, YGFlexDirectionRow);
         YGNodeStyleSetAlignItems(node, YGAlignCenter);
     });
-    prompt_->SetAttribute("wrap", "false");
-    prompt_->SetAttribute("text-align", "left");
+    prompt_->SetAttribute(kWrapAttribute, kFalse);
+    prompt_->SetAttribute(kTextAlignAttribute, kLeft);
     prompt_->SetClipToOutline(true);
     prompt_->EditLayout([](YGNodeRef node) { YGNodeStyleSetMaxWidthPercent(node, 75); });
     prompt_->SetTextColor(SkColorSetRGB(134, 227, 164));
     command_row_->AddChild(prompt_);
 
     input_->SetBackground(SK_ColorTRANSPARENT);
-    input_->SetAttribute("outline-width", "0");
-    input_->SetAttribute("text-color", "#e9edf2");
-    input_->SetAttribute("accent-color", "#86e3a4");
-    input_->SetAttribute("placeholder-color", "#8d99a9");
-    input_->SetAttribute("caret-style", "block");
-    input_->SetAttribute("accessible-name", "Console command");
+    input_->SetAttribute(kOutlineWidthAttribute, kDefaultOutlineWidth);
+    input_->SetAttribute(kTextColorAttribute, kDefaultTextColor);
+    input_->SetAttribute(kAccentColorAttribute, kDefaultAccentColor);
+    input_->SetAttribute(kPlaceholderColorAttribute, kDefaultPlaceholderColor);
+    input_->SetAttribute(kCaretStyleAttribute, kBlock);
+    input_->SetAttribute(kAccessibleNameAttribute, kConsoleCommandText);
     input_->EditLayout([](YGNodeRef node) {
         YGNodeStyleSetFlexGrow(node, 1);
         YGNodeStyleSetFlexShrink(node, 1);
@@ -159,8 +216,8 @@ ConsoleView::ConsoleView()
     });
     command_row_->AddChild(input_);
     AddChild(command_row_);
-    SetConsoleFont("font-family", font_family_);
-    SetConsoleFont("font-size", font_size_);
+    SetConsoleFont(kFontFamilyAttribute, font_family_);
+    SetConsoleFont(kFontSizeAttribute, font_size_);
 }
 
 /**
@@ -180,22 +237,22 @@ ConsoleView::~ConsoleView() {
  * @return True if the attribute was applied.
  */
 bool ConsoleView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "prompt") {
+    if (name == kPromptAttribute) {
         SetPrompt(value);
         return true;
     }
-    if (name == "max-lines" || name == "history-limit") {
+    if (name == kMaxLinesAttribute || name == kHistoryLimitAttribute) {
         const auto count = ParseCount(value);
         if (!count) {
             return false;
         }
-        if (name == "max-lines") {
+        if (name == kMaxLinesAttribute) {
             return SetScrollbackLimit(*count);
         }
         SetHistoryLimit(*count);
         return true;
     }
-    if (name == "follow-tail") {
+    if (name == kFollowTailAttribute) {
         const auto enabled = Detail::ParseBoolean(value);
         if (!enabled) {
             return false;
@@ -203,10 +260,10 @@ bool ConsoleView::SetAttribute(std::string_view name, std::string_view value) {
         SetFollowTail(*enabled);
         return true;
     }
-    if (name == "font-family" || name == "font-size") {
+    if (name == kFontFamilyAttribute || name == kFontSizeAttribute) {
         return SetConsoleFont(name, value);
     }
-    if (name == "output-color") {
+    if (name == kOutputColorAttribute) {
         const auto color = Detail::ParseColor(value);
         if (!color) {
             return false;
@@ -218,19 +275,21 @@ bool ConsoleView::SetAttribute(std::string_view name, std::string_view value) {
         }
         return true;
     }
-    if (name == "prompt-color") {
-        return prompt_->SetAttribute("text-color", value);
+    if (name == kPromptColorAttribute) {
+        return prompt_->SetAttribute(kTextColorAttribute, value);
     }
-    if (name == "input-color") {
-        return input_->SetAttribute("text-color", value);
+    if (name == kInputColorAttribute) {
+        return input_->SetAttribute(kTextColorAttribute, value);
     }
-    if (name == "placeholder" || name == "placeholder-color" || name == "accent-color") {
+    if (name == kPlaceholderAttribute || name == kPlaceholderColorAttribute ||
+        name == kAccentColorAttribute) {
         return input_->SetAttribute(name, value);
     }
-    if (name == "caret-style") {
+    if (name == kCaretStyleAttribute) {
         return input_->SetAttribute(name, value);
     }
-    if (name == "smooth-scrolling" || name == "scrollbar" || name.starts_with("scrollbar-")) {
+    if (name == kSmoothScrollingAttribute || name == kScrollbarAttribute ||
+        name.starts_with(kScrollbarPrefix)) {
         return output_->SetAttribute(name, value);
     }
     return ElementGroup::SetAttribute(name, value);
@@ -252,7 +311,7 @@ void ConsoleView::AppendOutput(std::string_view text) {
         }
         pending_return_ = false;
 
-        const auto end   = text.find_first_of("\r\n");
+        const auto end   = text.find_first_of(kCrLf);
         const auto chunk = text.substr(0, end);
         if (!line_open_) {
             lines_.emplace_back(chunk);
@@ -278,7 +337,7 @@ void ConsoleView::AppendOutput(std::string_view text) {
  */
 void ConsoleView::AppendLine(std::string_view text) {
     AppendOutput(text);
-    AppendOutput("\n");
+    AppendOutput(kNewline);
 }
 
 /**
@@ -421,7 +480,7 @@ void ConsoleView::SetOnCommand(CommandHandler handler) {
  */
 bool ConsoleView::SubmitCommand() {
     const auto command = GetCommandText();
-    if (command.find_first_not_of(" \t") == std::string::npos) {
+    if (command.find_first_not_of(kHorizontalWhitespace) == std::string::npos) {
         return false;
     }
     // A command listener may remove or replace the root while it handles this event.
@@ -435,12 +494,12 @@ bool ConsoleView::SubmitCommand() {
         }
     }
     if (line_open_) {
-        AppendOutput("\n");
+        AppendOutput(kNewline);
     }
     const auto prompt = prompt_->GetText();
-    AppendLine(prompt.empty() ? command : std::string(prompt) + " " + command);
+    AppendLine(prompt.empty() ? command : std::string(prompt) + kSpace + command);
     ScrollToBottom();
-    if (EmitEvent("command", command) && handler) {
+    if (EmitEvent(kCommandEvent, command) && handler) {
         (*handler)(command);
     }
     return true;
@@ -541,7 +600,7 @@ bool ConsoleView::SetConsoleFont(std::string_view name, std::string_view value) 
         return false;
     }
     prompt_->SetAttribute(name, value);
-    if (name == "font-family") {
+    if (name == kFontFamilyAttribute) {
         font_family_.assign(value);
     } else {
         font_size_.assign(value);
@@ -609,9 +668,9 @@ void ConsoleView::PublishOutput() {
             count,
             [this] {
                 auto row = std::make_shared<Label>();
-                row->SetAttribute("font-family", font_family_);
-                row->SetAttribute("font-size", font_size_);
-                row->SetAttribute("wrap", "false");
+                row->SetAttribute(kFontFamilyAttribute, font_family_);
+                row->SetAttribute(kFontSizeAttribute, font_size_);
+                row->SetAttribute(kWrapAttribute, kFalse);
                 row->SetTextColor(output_color_);
                 row->SetClipToOutline(true);
                 return row;

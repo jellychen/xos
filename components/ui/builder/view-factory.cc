@@ -53,6 +53,10 @@ ViewFactory::ViewFactory() {
 #if !defined(XOS_UI_DISABLE_VIEW_CANVAS)
     Register<CanvasView>("CanvasView");
 #endif
+#if !defined(XOS_UI_DISABLE_VIEW_CANVAS_BOARD)
+    Register<CanvasBoard>("CanvasBoard");
+    Register<CanvasBoard>("canvas-board");
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_CHECK_BOX)
     Register<CheckBox>("CheckBox");
 #endif
@@ -113,14 +117,6 @@ ViewFactory::ViewFactory() {
 #if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_VIEW)
     Register<MarkdownView>("MarkdownView", {
         .after_children_ = {"src", "markdown", "text"},
-        .accepts_children_ = false,
-    });
-#endif
-#if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_WORKSPACE)
-    Register<MarkdownWorkspace>("MarkdownWorkspace", {
-        .after_children_ = {"theme-package", "theme-variant", "mode", "src", "markdown", "text"},
-        .after_configuration_ = {"on-markdown-mode-changed", "on-markdown-theme-changed"},
-        .file_attributes_ = {"theme-package"},
         .accepts_children_ = false,
     });
 #endif
@@ -194,6 +190,9 @@ ViewFactory::ViewFactory() {
     Register<ElementGroup>("ViewGroup");
     Register<Element>("Element");
     Register<ElementGroup>("ElementGroup");
+#if !defined(XOS_UI_DISABLE_VIEW_VIDEO_VIEW)
+    Register<VideoView>("VideoView");
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
     Register<WebView>("WebView", {.accepts_children_ = false, .src_is_file_ = false});
 #endif

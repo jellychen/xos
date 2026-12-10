@@ -139,6 +139,8 @@ bool CheckLayeredBrowser(
             "patch.style = 'position:absolute;left:8px;top:8px;width:48px;height:48px;"
             "background:#e03020;border:0;padding:0'; "
             "patch.onclick = () => document.title = 'layered click'; "
+            "patch.oncontextmenu = event => { event.preventDefault(); "
+            "if (event.button === 2) document.title = 'layered context'; }; "
             "document.body.append(patch); "
             "document.querySelector('input').style.display = 'none'; true")) {
         return false;
@@ -186,7 +188,16 @@ bool CheckLayeredBrowser(
     const auto location = MAKELPARAM(click.x, click.y);
     SendMessageW(native, WM_LBUTTONDOWN, MK_LBUTTON, location);
     SendMessageW(native, WM_LBUTTONUP, 0, location);
-    return PumpUntil(app, [&] { return browser.GetNavigationState().title_ == "layered click"; });
+    if (!PumpUntil(app, [&] { return browser.GetNavigationState().title_ == "layered click"; })) {
+        return false;
+    }
+    auto screen = click;
+    if (!ClientToScreen(native, &screen)) {
+        return false;
+    }
+    SendMessageW(native, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(native),
+                 MAKELPARAM(screen.x, screen.y));
+    return PumpUntil(app, [&] { return browser.GetNavigationState().title_ == "layered context"; });
 }
 #endif
 
@@ -270,6 +281,19 @@ bool CheckNativeWebView(BackendKind kind, bool layered, RenderMode mode) {
                       "document.querySelector('input').value === 'offline'")) {
             return false;
         }
+        phase = "cancel an enqueued source before it can replace the current page";
+        browser->SetHtml("<title>Unexpected navigation</title>");
+        if (browser->SetUrl("https:///missing-host") || !browser->StopLoading() ||
+            !CheckScript(*app, *browser, "document.title === 'UI release fixture'") ||
+            !loaded()) {
+            return false;
+        }
+        // Restore the configured source for the later attachment and reload assertions.
+        browser->SetHtml("<title>UI release fixture</title><input value='offline'>");
+        const auto replay = delegate->finished_;
+        if (!PumpUntil(*app, [&] { return loaded() && delegate->finished_ > replay; })) {
+            return false;
+        }
         phase = "block top-level navigation through the delegate";
         if (!browser->EvaluateJavaScript(
                 "location.href = 'https://blocked.invalid/ui-fixture'", [](auto, auto) {}) ||
@@ -305,6 +329,19 @@ bool CheckNativeWebView(BackendKind kind, bool layered, RenderMode mode) {
                     *app, *browser, "document.querySelector('input').value === 'offlinea'")) {
                 return false;
             }
+        }
+        phase = "forward the scene context gesture to the WPE page";
+        if (!CheckScript(
+                *app,
+                *browser,
+                "document.oncontextmenu = event => { event.preventDefault(); "
+                "if (event.button === 2) document.title = 'context delivered'; }; true")) {
+            return false;
+        }
+        const auto& bounds = browser->GetBounds();
+        host->OnPointer({PointerEvent::Type::CONTEXT_MENU, bounds.centerX(), bounds.centerY()});
+        if (!PumpUntil(*app, [&] { return browser->GetNavigationState().title_ == "context delivered"; })) {
+            return false;
         }
 #endif
 #if defined(_WIN32)

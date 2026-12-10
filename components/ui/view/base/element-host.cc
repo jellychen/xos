@@ -28,20 +28,41 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kPointerMoveEvent[]   = "pointer-move";
+constexpr char kPointerDownEvent[]   = "pointer-down";
+constexpr char kPointerUpEvent[]     = "pointer-up";
+constexpr char kPointerCancelEvent[] = "pointer-cancel";
+constexpr char kScrollEvent[]        = "scroll";
+constexpr char kContextMenuEvent[]   = "context-menu";
+constexpr char kPointerEvent[]       = "pointer";
+constexpr char kFileDropEvent[]      = "file-drop";
+constexpr char kKeyCommandEvent[]    = "key-command";
+constexpr char kTextInputEvent[]     = "text-input";
+constexpr char kBlurEvent[]          = "blur";
+constexpr char kFocusEvent[]         = "focus";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kEmptyFileListJson[] = "[]";
+
+/**
  * @brief Translate a pointer action to the event subscription vocabulary.
  * @param type Portable pointer action.
  * @return Case-sensitive public type name.
  */
 std::string_view GetPointerType(PointerEvent::Type type) {
     switch (type) {
-    case PointerEvent::Type::MOVE:   return "pointer-move";
-    case PointerEvent::Type::DOWN:   return "pointer-down";
-    case PointerEvent::Type::UP:     return "pointer-up";
-    case PointerEvent::Type::CANCEL: return "pointer-cancel";
-    case PointerEvent::Type::SCROLL: return "scroll";
-    case PointerEvent::Type::CONTEXT_MENU: return "context-menu";
+    case PointerEvent::Type::MOVE:         return kPointerMoveEvent;
+    case PointerEvent::Type::DOWN:         return kPointerDownEvent;
+    case PointerEvent::Type::UP:           return kPointerUpEvent;
+    case PointerEvent::Type::CANCEL:       return kPointerCancelEvent;
+    case PointerEvent::Type::SCROLL:       return kScrollEvent;
+    case PointerEvent::Type::CONTEXT_MENU: return kContextMenuEvent;
     }
-    return "pointer";
+    return kPointerEvent;
 }
 
 }
@@ -682,7 +703,7 @@ Element* ElementHost::FindFileDropTarget(SkPoint point) const {
     }
     for (auto* candidate = HitWindow(point); candidate; candidate = candidate->parent_) {
         if (candidate->IsEnabled() && candidate->AcceptsFileDrop() &&
-            candidate->HasEventSubscriber("file-drop")) {
+            candidate->HasEventSubscriber(kFileDropEvent)) {
             return candidate;
         }
     }
@@ -700,7 +721,7 @@ bool ElementHost::OnFileDrop(FileDropEvent event) {
         return false;
     }
     const auto point = event.position_;
-    ViewEvent routed("file-drop", *target, std::move(event));
+    ViewEvent  routed(kFileDropEvent, *target, std::move(event));
     routed.window_pointer_ = point;
     DispatchEvent(routed);
     return !routed.IsDefaultPrevented();
@@ -1016,7 +1037,7 @@ bool ElementHost::OnTextInput(const TextInputEvent& event) {
         return false;
     }
     if (!target->EmitEvent(
-            command ? "key-command" : "text-input",
+            command ? kKeyCommandEvent : kTextInputEvent,
             command ? ViewEvent::Value(event.command_) : ViewEvent::Value{})) {
         return true;
     }
@@ -1107,7 +1128,7 @@ bool ElementHost::HandleClipboard(TextCommand command, const std::shared_ptr<Ele
                 !data.Set(RichStrings::kClipboardDelta, std::as_bytes(std::span(delta))) &&
                 !Clipboard::Write(data)) {
                 if (command == TextCommand::CUT &&
-                    editor->ReplaceWithDelta(first, last - first, "[]")) {
+                    editor->ReplaceWithDelta(first, last - first, kEmptyFileListJson)) {
                     window_->UpdateTextInput();
                 }
                 return true;
@@ -1243,14 +1264,14 @@ bool ElementHost::SetFocus(std::shared_ptr<Element> view) {
     if (previous) {
         previous->SetInteractionFocused(false);
         previous->OnFocusChanged(false);
-        static_cast<void>(previous->EmitEvent("blur"));
+        static_cast<void>(previous->EmitEvent(kBlurEvent));
     }
     // A blur callback can supersede this transition, including by choosing the same view.
     if (view && focus_session_ == session && view->IsEnabled() && GetTransformToWindow(*view)) {
         view->SetInteractionFocused(true);
         view->OnFocusChanged(true);
         if (focus_session_ == session && GetTransformToWindow(*view)) {
-            static_cast<void>(view->EmitEvent("focus"));
+            static_cast<void>(view->EmitEvent(kFocusEvent));
         }
     }
     window_->UpdateTextInput();
@@ -1504,13 +1525,15 @@ Element* ElementHost::Hit(
 /**
  * @brief Resolve the transform shared by painting and window-local coordinate queries.
  * @param view Target needing a local coordinate transform.
- * @return Local-to-window matrix or no value after detach or visibility loss.
+ * @param requirePresented True when the lookup is for a visible hit or scene operation.
+ * @return Local-to-window matrix when the target belongs to this host and meets the visibility rule.
  */
-std::optional<SkMatrix> ElementHost::GetTransformToWindow(const Element& view) const noexcept {
+std::optional<SkMatrix> ElementHost::GetTransformToWindow(
+    const Element& view, bool requirePresented) const noexcept {
     std::optional<SkMatrix> matrix;
     auto                    translation = SkPoint::Make(0, 0);
     for (const Element* current = &view; current; current = current->parent_) {
-        if (!current->IsPresented()) {
+        if (requirePresented && !current->IsPresented()) {
             break;
         }
         const bool root   = current == root_.get();

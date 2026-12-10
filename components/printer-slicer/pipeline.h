@@ -119,11 +119,27 @@ public:
     SliceOptions options_;
 
     /**
+     * @brief Enables or disables the support pass while preserving its configuration and edits.
+     * @param enabled Run support generation on subsequent toolpath slices.
+     */
+    void SetSupportsEnabled(bool enabled) noexcept {
+        options_.generate_supports_ = enabled;
+    }
+
+    /**
+     * @brief Reads the configured support switch.
+     * @return True when support generation is requested.
+     */
+    [[nodiscard]] bool SupportsEnabled() const noexcept {
+        return options_.generate_supports_;
+    }
+
+    /**
      * @brief Enables mixed regional support planning with the current process settings.
      */
     void UseAutomaticSupports() noexcept {
-        options_.generate_supports_ = true;
-        options_.support_pattern_   = SupportPattern::AUTO;
+        options_.support_pattern_ = SupportPattern::AUTO;
+        SetSupportsEnabled(true);
     }
 
     /**

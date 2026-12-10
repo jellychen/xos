@@ -23,6 +23,89 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Localization keys and layout element identifiers.
+ */
+constexpr char kCalendarDateLabelKey[]        = "calendar.date-label";
+constexpr char kCalendarRangePlaceholderKey[] = "calendar.range-placeholder";
+constexpr char kCalendarPlaceholderKey[]      = "calendar.placeholder";
+constexpr char kCalendarRangeLabelKey[]       = "calendar.range-label";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kYear[]                = "year";
+constexpr char kMonth[]               = "month";
+constexpr char kDay[]                 = "day";
+constexpr char kChooseDateRangeText[] = "Choose date range";
+constexpr char kChooseDateText[]      = "Choose date";
+constexpr char kClearGlyph[]          = "×";
+constexpr char kMutedColor[]          = "muted-color";
+constexpr char kRangeColor[]          = "range-color";
+constexpr char kSelectedTextColor[]   = "selected-text-color";
+constexpr char kCalendarPrefix[]      = "calendar-";
+constexpr char kStart[]               = "start";
+constexpr char kEnd[]                 = "end";
+constexpr char kDateRangeSeparator[]  = " – ";
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kPlaceholderAttribute[]       = "placeholder";
+constexpr char kButtonColorAttribute[]       = "button-color";
+constexpr char kTextColorAttribute[]         = "text-color";
+constexpr char kDateAttribute[]              = "date";
+constexpr char kDateRangeAttribute[]         = "date-range";
+constexpr char kMinimumDateAttribute[]       = "minimum-date";
+constexpr char kMaximumDateAttribute[]       = "maximum-date";
+constexpr char kDisabledDatesAttribute[]     = "disabled-dates";
+constexpr char kFirstWeekdayAttribute[]      = "first-weekday";
+constexpr char kCalendarWidthAttribute[]     = "calendar-width";
+constexpr char kCalendarHeightAttribute[]    = "calendar-height";
+constexpr char kCalendarGapAttribute[]       = "calendar-gap";
+constexpr char kEnabledAttribute[]           = "enabled";
+constexpr char kInputReadOnlyAttribute[]     = "input-read-only";
+constexpr char kReadOnlyAttribute[]          = "read-only";
+constexpr char kAllowClearAttribute[]        = "allow-clear";
+constexpr char kClearColorAttribute[]        = "clear-color";
+constexpr char kErrorColorAttribute[]        = "error-color";
+constexpr char kBackgroundAttribute[]        = "background";
+constexpr char kFocusRingColorAttribute[]    = "focus-ring-color";
+constexpr char kIndicatorColorAttribute[]    = "indicator-color";
+constexpr char kPlaceholderColorAttribute[]  = "placeholder-color";
+constexpr char kAccentColorAttribute[]       = "accent-color";
+constexpr char kFontFamilyAttribute[]        = "font-family";
+constexpr char kFontWeightAttribute[]        = "font-weight";
+constexpr char kFontStyleAttribute[]         = "font-style";
+constexpr char kFontSizeAttribute[]          = "font-size";
+constexpr char kTextVerticalAlignAttribute[] = "text-vertical-align";
+constexpr char kSvgIconAttribute[]           = "svg-icon";
+constexpr char kIconSrcAttribute[]           = "icon-src";
+constexpr char kSvgIconSrcAttribute[]        = "svg-icon-src";
+constexpr char kIconSizeAttribute[]          = "icon-size";
+constexpr char kIconGapAttribute[]           = "icon-gap";
+constexpr char kPressedColorAttribute[]      = "pressed-color";
+constexpr char kDisabledColorAttribute[]     = "disabled-color";
+
+/**
+ * @brief Default values and palette entries.
+ */
+constexpr char kDefaultButtonColor[] = "#00000000";
+constexpr char kDefaultTextColor[]   = "#475569";
+constexpr char kBorderWidth[]        = "border-width";
+constexpr char kBorderColor[]        = "border-color";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kDateSelectedEvent[]          = "date-selected";
+constexpr char kClearEvent[]                 = "clear";
+constexpr char kClickEvent[]                 = "click";
+constexpr char kDateRangeInputInvalidEvent[] = "date-range-input-invalid";
+constexpr char kDateInputInvalidEvent[]      = "date-input-invalid";
+constexpr char kDateRangeChangedEvent[]      = "date-range-changed";
+constexpr char kDateChangedEvent[]           = "date-changed";
+
+/**
  * @brief Pointer-operated calendar launcher within the editor's single tab stop.
  */
 class DatePickerButton final : public Button {
@@ -45,11 +128,11 @@ private:
 std::string LocalizedDate(CalendarView::Date date) {
     return LocalizationManager::GetInstance()
         .Format(
-            "calendar.date-label",
+            kCalendarDateLabelKey,
             {
-                { "year",       std::int64_t(int(date.year()))},
-                {"month", std::int64_t(unsigned(date.month()))},
-                {  "day",   std::int64_t(unsigned(date.day()))}
+                { kYear,       std::int64_t(int(date.year()))},
+                {kMonth, std::int64_t(unsigned(date.month()))},
+                {  kDay,   std::int64_t(unsigned(date.day()))}
     })
         .value_or(Detail::FormatCivilDate(date));
 }
@@ -73,9 +156,9 @@ DatePicker::DatePicker(SelectionMode mode)
       calendar_(std::make_shared<CalendarView>()),
       mode_(mode) {
     placeholder_ = LocalizationManager::GetInstance()
-                       .Format(IsRange() ? "calendar.range-placeholder" : "calendar.placeholder")
-                       .value_or(IsRange() ? "Choose date range" : "Choose date");
-    editor_->SetAttribute("placeholder", placeholder_);
+                       .Format(IsRange() ? kCalendarRangePlaceholderKey : kCalendarPlaceholderKey)
+                       .value_or(IsRange() ? kChooseDateRangeText : kChooseDateText);
+    editor_->SetAttribute(kPlaceholderAttribute, placeholder_);
     calendar_->commit_on_activation_ = !IsRange();
     calendar_->EditLayout([](YGNodeRef node) {
         YGNodeStyleSetWidthPercent(node, 100);
@@ -102,10 +185,10 @@ DatePicker::DatePicker(SelectionMode mode)
     };
     trigger_->EditLayout(styleButton);
     clear_->EditLayout(styleButton);
-    trigger_->SetAttribute("button-color", "#00000000");
-    clear_->SetAttribute("button-color", "#00000000");
-    clear_->SetAttribute("text-color", "#475569");
-    clear_->SetText("×");
+    trigger_->SetAttribute(kButtonColorAttribute, kDefaultButtonColor);
+    clear_->SetAttribute(kButtonColorAttribute, kDefaultButtonColor);
+    clear_->SetAttribute(kTextColorAttribute, kDefaultTextColor);
+    clear_->SetText(kClearGlyph);
     clear_->SetVisible(false);
     SetBackground(SK_ColorWHITE);
     SetCornerRadius(6);
@@ -131,28 +214,29 @@ DatePicker::~DatePicker() {
  * @return True for recognized valid input.
  */
 bool DatePicker::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "date" || name == "date-range") {
-        return name == (IsRange() ? "date-range" : "date") && CommitText(value);
+    if (name == kDateAttribute || name == kDateRangeAttribute) {
+        return name == (IsRange() ? kDateRangeAttribute : kDateAttribute) && CommitText(value);
     }
-    if (name == "minimum-date" || name == "maximum-date" || name == "disabled-dates") {
+    if (name == kMinimumDateAttribute || name == kMaximumDateAttribute ||
+        name == kDisabledDatesAttribute) {
         if (!calendar_->SetAttribute(name, value)) {
             return false;
         }
         ValidateSelection();
         return true;
     }
-    if (name == "first-weekday") {
+    if (name == kFirstWeekdayAttribute) {
         return calendar_->SetAttribute(name, value);
     }
-    if (name == "calendar-width" || name == "calendar-height") {
+    if (name == kCalendarWidthAttribute || name == kCalendarHeightAttribute) {
         if (const auto size = Detail::ParseNumber(value)) {
             return SetCalendarSize(
-                name == "calendar-width" ? SkSize::Make(*size, calendar_size_.height())
-                                         : SkSize::Make(calendar_size_.width(), *size));
+                name == kCalendarWidthAttribute ? SkSize::Make(*size, calendar_size_.height())
+                                                : SkSize::Make(calendar_size_.width(), *size));
         }
         return false;
     }
-    if (name == "calendar-gap") {
+    if (name == kCalendarGapAttribute) {
         const auto gap = Detail::ParseNumber(value);
         if (!gap || *gap < 0 || *gap > 64) {
             return false;
@@ -163,39 +247,39 @@ bool DatePicker::SetAttribute(std::string_view name, std::string_view value) {
         }
         return true;
     }
-    if (name == "placeholder") {
+    if (name == kPlaceholderAttribute) {
         placeholder_ = value;
-        editor_->SetAttribute("placeholder", placeholder_);
+        editor_->SetAttribute(kPlaceholderAttribute, placeholder_);
         if (!selected_) {
             caption_ = placeholder_;
         }
         return true;
     }
-    if (name == "enabled") {
+    if (name == kEnabledAttribute) {
         if (const auto enabled = Detail::ParseBoolean(value)) {
             SetEnabled(*enabled);
             return true;
         }
         return false;
     }
-    if (name == "input-read-only" || name == "read-only") {
+    if (name == kInputReadOnlyAttribute || name == kReadOnlyAttribute) {
         if (const auto readOnly = Detail::ParseBoolean(value)) {
             SetInputReadOnly(*readOnly);
             return true;
         }
         return false;
     }
-    if (name == "allow-clear") {
+    if (name == kAllowClearAttribute) {
         if (const auto allowed = Detail::ParseBoolean(value)) {
             SetAllowClear(*allowed);
             return true;
         }
         return false;
     }
-    if (name == "clear-color") {
-        return clear_->SetAttribute("text-color", value);
+    if (name == kClearColorAttribute) {
+        return clear_->SetAttribute(kTextColorAttribute, value);
     }
-    if (name == "error-color") {
+    if (name == kErrorColorAttribute) {
         if (auto color = Detail::ParseColor(value)) {
             error_color_ = *color;
             Invalidate();
@@ -203,23 +287,24 @@ bool DatePicker::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
-    if (name == "button-color") {
-        return ElementGroup::SetAttribute("background", value);
+    if (name == kButtonColorAttribute) {
+        return ElementGroup::SetAttribute(kBackgroundAttribute, value);
     }
-    if (name == "focus-ring-color" || name == "indicator-color") {
+    if (name == kFocusRingColorAttribute || name == kIndicatorColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
-            (name == "focus-ring-color" ? focus_ring_color_ : indicator_color_) = *color;
+            (name == kFocusRingColorAttribute ? focus_ring_color_ : indicator_color_) = *color;
             Invalidate();
             return true;
         }
         return false;
     }
-    if (name == "text-color" || name == "placeholder-color" || name == "accent-color" ||
-        name == "font-family" || name == "font-weight" || name == "font-style" ||
-        name == "font-size" || name == "text-vertical-align") {
+    if (name == kTextColorAttribute || name == kPlaceholderColorAttribute ||
+        name == kAccentColorAttribute || name == kFontFamilyAttribute ||
+        name == kFontWeightAttribute || name == kFontStyleAttribute || name == kFontSizeAttribute ||
+        name == kTextVerticalAlignAttribute) {
         return editor_->SetAttribute(name, value);
     }
-    if (name == "svg-icon" || name == "icon-src" || name == "svg-icon-src") {
+    if (name == kSvgIconAttribute || name == kIconSrcAttribute || name == kSvgIconSrcAttribute) {
         if (!trigger_->SetAttribute(name, value)) {
             return false;
         }
@@ -227,7 +312,7 @@ bool DatePicker::SetAttribute(std::string_view name, std::string_view value) {
         Invalidate();
         return true;
     }
-    if (name == "icon-size") {
+    if (name == kIconSizeAttribute) {
         if (!trigger_->SetAttribute(name, value)) {
             return false;
         }
@@ -235,21 +320,22 @@ bool DatePicker::SetAttribute(std::string_view name, std::string_view value) {
         Invalidate();
         return true;
     }
-    if (name == "icon-gap" || name == "pressed-color" || name == "disabled-color") {
+    if (name == kIconGapAttribute || name == kPressedColorAttribute ||
+        name == kDisabledColorAttribute) {
         return trigger_->SetAttribute(name, value);
     }
     for (const std::string_view property :
-         {"background",
-          "text-color",
-          "muted-color",
-          "accent-color",
-          "range-color",
-          "selected-text-color",
-          "font-size",
-          "font-family",
-          "border-width",
-          "border-color"}) {
-        if (name.starts_with("calendar-") && name.substr(9) == property) {
+         {kBackgroundAttribute,
+          kTextColorAttribute,
+          kMutedColor,
+          kAccentColorAttribute,
+          kRangeColor,
+          kSelectedTextColor,
+          kFontSizeAttribute,
+          kFontFamilyAttribute,
+          kBorderWidth,
+          kBorderColor}) {
+        if (name.starts_with(kCalendarPrefix) && name.substr(9) == property) {
             return calendar_->SetAttribute(property, value);
         }
     }
@@ -406,17 +492,18 @@ bool DatePicker::OpenCalendar() {
         if (owner.expired()) {
             return false;
         }
-        calendar_->AddEventListener("date-selected", EventPhase::TARGET, [owner](ViewEvent& event) {
-            if (auto view = owner.lock()) {
-                auto&       picker = static_cast<DatePicker&>(*view);
-                const auto* text   = std::get_if<std::string>(&event.GetValue());
-                if (picker.IsOpen() && picker.IsEnabled() && text) {
-                    if (const auto date = Detail::ParseCivilDate(*text)) {
-                        picker.ChooseDate(*date);
+        calendar_->AddEventListener(
+            kDateSelectedEvent, EventPhase::TARGET, [owner](ViewEvent& event) {
+                if (auto view = owner.lock()) {
+                    auto&       picker = static_cast<DatePicker&>(*view);
+                    const auto* text   = std::get_if<std::string>(&event.GetValue());
+                    if (picker.IsOpen() && picker.IsEnabled() && text) {
+                        if (const auto date = Detail::ParseCivilDate(*text)) {
+                            picker.ChooseDate(*date);
+                        }
                     }
                 }
-            }
-        });
+            });
         listening_ = true;
     }
     first_choice_.reset();
@@ -503,7 +590,7 @@ void DatePicker::OnLayout() {
             auto& picker = static_cast<DatePicker&>(*retained);
             if (picker.IsEnabled() && picker.allow_clear_ && picker.selected_ &&
                 picker.SetSelection({})) {
-                picker.EmitEvent("clear");
+                picker.EmitEvent(kClearEvent);
             }
         }
     });
@@ -543,7 +630,7 @@ bool DatePicker::ActivateCalendar() {
     if (!IsEnabled()) {
         return false;
     }
-    if (EmitEvent("click")) {
+    if (EmitEvent(kClickEvent)) {
         static_cast<void>(OpenCalendar());
     }
     return true;
@@ -579,7 +666,7 @@ void DatePicker::CommitDraft(bool revertInvalid) {
         Invalidate();
     }
     if (report) {
-        EmitEvent(IsRange() ? "date-range-input-invalid" : "date-input-invalid", text);
+        EmitEvent(IsRange() ? kDateRangeInputInvalidEvent : kDateInputInvalidEvent, text);
     }
 }
 
@@ -653,7 +740,7 @@ bool DatePicker::SetSelection(std::optional<DateRange> value) {
     }
     RefreshCaption();
     if (changed) {
-        EmitEvent(IsRange() ? "date-range-changed" : "date-changed", SerializeSelection());
+        EmitEvent(IsRange() ? kDateRangeChangedEvent : kDateChangedEvent, SerializeSelection());
     }
     return true;
 }
@@ -739,12 +826,12 @@ void DatePicker::RefreshCaption() {
         const auto end = LocalizedDate(selected_->second);
         caption_       = LocalizationManager::GetInstance()
                        .Format(
-                           "calendar.range-label",
+                           kCalendarRangeLabelKey,
                            {
-                               {"start", caption_},
-                               {  "end",      end}
+                               {kStart, caption_},
+                               {  kEnd,      end}
         })
-                       .value_or(caption_ + " – " + end);
+                       .value_or(caption_ + kDateRangeSeparator + end);
     }
     editor_->SetCaption(caption_ == serialized ? std::string_view{} : std::string_view(caption_));
 }

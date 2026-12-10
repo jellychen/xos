@@ -6,9 +6,12 @@
 #include "auto-supports.h"
 
 #include "../../geometry/ring-index.h"
+#include "../../geometry/same-outlines.h"
+#include "../../geometry/extrusion-segments.h"
 #include "../../geometry/scan-line.h"
 #include "../../geometry/segment-distance.h"
 #include "support-route.h"
+#include "support-run.h"
 #include "support-rows.h"
 #include "surface-contacts.h"
 
@@ -43,32 +46,19 @@ struct Choice {
      * @brief Last structure, whose contact count leads to the preceding partition.
      */
     SupportRoute route_{};
-};
 
-/**
- * @brief Returns true only for identical geometric boundaries, allowing a cyclic change of start.
- * @param a First section.
- * @param b Adjacent section.
- * @return True if the deposition shape is unchanged.
- */
-bool SameOutlines(const Layer& a, const Layer& b) {
-    if (a.contours_.size() != b.contours_.size()) {
-        return false;
+    /**
+     * @brief Compares feasible partitions by volume, capacity margin, then stroke count.
+     * @param other Incumbent candidate, possibly infeasible.
+     * @return True if this partition should replace the incumbent.
+     */
+    bool Improves(const Choice& other) const noexcept {
+        return volume_ < other.volume_ - 1e-9 ||
+               (std::abs(volume_ - other.volume_) <= 1e-9 &&
+                (stability_margin_ > other.stability_margin_ ||
+                 (stability_margin_ == other.stability_margin_ && strokes_ < other.strokes_)));
     }
-    for (std::size_t i = 0; i < a.contours_.size(); ++i) {
-        const auto& first  = a.contours_[i].points_;
-        const auto& second = b.contours_[i].points_;
-        if (first.size() != second.size() || a.contours_[i].hole_ != b.contours_[i].hole_) {
-            return false;
-        }
-        const auto start = std::find(second.begin(), second.end(), first.front());
-        if (start == second.end() || !std::equal(start, second.end(), first.begin()) ||
-            !std::equal(second.begin(), start, first.begin() + (second.end() - start))) {
-            return false;
-        }
-    }
-    return true;
-}
+};
 
 /**
  * @brief Finds material on a scan row that exceeds the permitted lateral growth.
@@ -133,9 +123,10 @@ public:
 
     /**
      * @brief Samples each changed outer island on rows along its long axis and plans its supports.
+     * @param tips Mesh minima sorted by local Z.
      * @return Failure or NONE when every requested contact has a route.
      */
-    SliceError Run() {
+    SliceError Run(std::span<const glm::dvec3> tips) {
         for (const auto& edit : options_.support_contact_edits_) {
             if (!edits_.emplace(Key(edit.sampled_), edit.position_).second) {
                 return {ErrorCode::INVALID_OPTIONS, "Duplicate automatic support contact edit."};
@@ -153,12 +144,20 @@ public:
                    glm::length(a.boxes_[1][0] - b.boxes_[1][0]) > 1e-7 ||
                    glm::length(a.boxes_[1][1] - b.boxes_[1][1]) > 1e-7;
         };
+        std::size_t nextTip = 0;
         for (roof_ = 1; roof_ < layers_.size(); ++roof_) {
             if (stop_.stop_requested()) {
                 return {
                     ErrorCode::CANCELLED, "Cancelled while sampling automatic supports.", roof_};
             }
-            if (SameOutlines(layers_[roof_ - 1], layers_[roof_])) {
+            while (nextTip < tips.size() && tips[nextTip].z < layers_[roof_ - 1].sample_z_) {
+                ++nextTip;
+            }
+            const auto firstTip = nextTip;
+            while (nextTip < tips.size() && tips[nextTip].z < layers_[roof_].sample_z_) {
+                ++nextTip;
+            }
+            if (firstTip == nextTip && SameOutlines(layers_[roof_ - 1], layers_[roof_])) {
                 continue;
             }
             sloping_ = advancing(roof_) && ((roof_ > 1 && advancing(roof_ - 1)) ||
@@ -174,6 +173,17 @@ public:
             if (sections_[roof_].edges_.empty()) {
                 continue;
             }
+            cavity_rings_.reset();
+            const auto& lowerRings = layers_[roof_ - 1].contours_;
+            if (options_.cavity_bridge_span_mm_ > 0.0 && options_.detect_bridges_ &&
+                std::ranges::any_of(
+                    lowerRings, [](const Contour& ring) { return ring.sealed_void_; })) {
+                cavity_rings_.emplace(lowerRings);
+                IndexCavityBridges();
+                if (error_.code_ != ErrorCode::NONE) {
+                    return error_;
+                }
+            }
             const auto&              rings = layers_[roof_].contours_;
             std::optional<RingIndex> owners;
             if (std::count_if(rings.begin(), rings.end(), [](const Contour& ring) {
@@ -185,7 +195,11 @@ public:
                 (layers_[roof_].sample_z_ - layers_[roof_ - 1].sample_z_) * gradient;
             for (std::size_t i = 0; i < rings.size(); ++i) {
                 if (!rings[i].hole_) {
-                    SampleIsland(i, owners ? &*owners : nullptr, lateral);
+                    SampleIsland(
+                        i,
+                        owners ? &*owners : nullptr,
+                        lateral,
+                        tips.subspan(firstTip, nextTip - firstTip));
                     if (error_.code_ != ErrorCode::NONE) {
                         return error_;
                     }
@@ -232,8 +246,14 @@ private:
      * @param island Source outer contour index.
      * @param owners Optional index distinguishing nested and adjacent material islands.
      * @param lateral Maximum lateral growth already supported by the lower model.
+     * @param tips Source mesh critical sites first appearing at this sample height.
      */
-    void SampleIsland(std::size_t island, const RingIndex* owners, double lateral) {
+    void SampleIsland(
+        std::size_t                 island,
+        const RingIndex*            owners,
+        double                      lateral,
+        std::span<const glm::dvec3> tips) {
+        runs_.clear();
         direction_        = SupportRowDirection(layers_[roof_].contours_[island]);
         const auto normal = Left(direction_);
         const auto rows   = SupportRowOffsets(
@@ -279,6 +299,343 @@ private:
                 }
             }
         }
+        for (const auto tip : tips) {
+            const glm::dvec2 point(tip);
+            if (!CanContinue()) {
+                return;
+            }
+            if (!Contains(sections_[roof_], point) || Contains(sections_[roof_ - 1], point) ||
+                (owners && owners->FindIsland(point + origin_) != island)) {
+                continue;
+            }
+            if (layers_[top_].top_z_ > layers_[roof_].bottom_z_ - options_.support_z_gap_ + 1e-9) {
+                error_ = {
+                    ErrorCode::SUPPORT_STABILITY_FAILED,
+                    "No support layer fits below this mesh minimum.",
+                    roof_};
+                return;
+            }
+            if (!AddFeatureSite(point)) {
+                return;
+            }
+        }
+        if (runs_.empty()) {
+            CheckIslandBirth(island, owners);
+            if (error_.code_ != ErrorCode::NONE) {
+                return;
+            }
+        }
+        PlanRuns();
+    }
+
+    /**
+     * @brief Detects an isolated first extrusion even when ordinary samples found no overhang.
+     * @param island Current outer contour.
+     * @param owners Optional owner lookup for a multi-island slice.
+     */
+    void CheckIslandBirth(std::size_t island, const RingIndex* owners) {
+        // Material beneath a boundary point proves this is not the birth of a disconnected island.
+        const auto& lower = sections_[roof_ - 1];
+        for (const auto p : layers_[roof_].contours_[island].points_) {
+            if (Contains(lower, p - origin_)) {
+                return;
+            }
+        }
+        std::optional<glm::dvec2> witness;
+        for (const auto& path : layers_[roof_].paths_) {
+            if (IsSupport(path.role_) || path.role_ == PathRole::IRONING) {
+                continue;
+            }
+            const bool floating = VisitExtrusionSegments(
+                path, false, [&](glm::dvec2 a, glm::dvec2 b, double length, double) {
+                    if (!CanContinue()) {
+                        return false;
+                    }
+                    const auto mid = a + (b - a) * 0.5;
+                    if (owners && owners->FindIsland(mid) != island) {
+                        return true;
+                    }
+                    if (!Intersect(
+                             {
+                                 {0.0, length}
+                    },
+                             ScanInside(lower, a - origin_, (b - a) / length))
+                             .empty()) {
+                        return false;
+                    }
+                    if (!witness) {
+                        witness = mid - origin_;
+                    }
+                    return true;
+                });
+            if (!floating) {
+                return;
+            }
+        }
+        if (witness && !BridgedCavitySite(*witness)) {
+            if (layers_[top_].top_z_ > layers_[roof_].bottom_z_ - options_.support_z_gap_ + 1e-9) {
+                error_ = {
+                    ErrorCode::SUPPORT_STABILITY_FAILED,
+                    "No bearing layer fits below an isolated model island.",
+                    roof_};
+                return;
+            }
+            AddFeatureSite(*witness);
+        }
+    }
+
+    /**
+     * @brief Adds an independently detected critical site to a load-sized contact group.
+     * @param point Mesh tip or sharp ridge site in local XY.
+     * @return True on success or when the same site is already required.
+     */
+    bool AddFeatureSite(glm::dvec2 point) {
+        const auto   normal  = Left(direction_);
+        const double y       = glm::dot(normal, point);
+        SupportRun*  nearest = nullptr;
+        double       best    = spacing_ * spacing_;
+        for (auto& run : runs_) {
+            if (std::abs(run.offset_ - y) > spacing_) {
+                continue;
+            }
+            for (const auto site : run.contacts_) {
+                if (!CanContinue()) {
+                    return false;
+                }
+                const auto   delta    = site - point;
+                const double distance = glm::dot(delta, delta);
+                if (distance <= 1e-16) {
+                    return true;
+                }
+                if (distance < best &&
+                    FitsSupportSection(sections_[roof_], {site, point, 1e-8}, 0.0, true)) {
+                    best    = distance;
+                    nearest = &run;
+                }
+            }
+        }
+        if (++contact_count_ > 200000) {
+            error_ = {
+                ErrorCode::RESOURCE_LIMIT, "Automatic support contact limit exceeded.", roof_};
+            return false;
+        }
+        if (nearest) {
+            const auto project = [&](glm::dvec2 site) { return glm::dot(site, direction_); };
+            const auto pos =
+                std::ranges::lower_bound(nearest->contacts_, project(point), {}, project);
+            nearest->contacts_.insert(pos, point);
+        } else {
+            const auto pos = std::ranges::lower_bound(runs_, y, {}, &SupportRun::offset_);
+            runs_.insert(pos, SupportRun{{point}, y, false});
+        }
+        const auto site = point + origin_;
+        layers_[roof_].support_contacts_.push_back(
+            {glm::dvec3(site, layers_[roof_].bottom_z_), site, top_});
+        return true;
+    }
+
+    /**
+     * @brief Groups consecutive nearby rows with overlapping longitudinal contact ranges.
+     * @details A failed group can replay the same sites as shared webs without changing the
+     * sampler.
+     */
+    void PlanRuns() {
+        for (std::size_t first = 0; first < runs_.size();) {
+            std::size_t last = first + 1;
+            while (last < runs_.size()) {
+                const auto&  a        = runs_[last - 1];
+                const auto&  b        = runs_[last];
+                const double distance = b.offset_ - a.offset_;
+                if (distance <= 1e-8 || distance > 1.5 * spacing_ ||
+                    glm::dot(a.contacts_.back() - b.contacts_.front(), direction_) < -1e-8 ||
+                    glm::dot(b.contacts_.back() - a.contacts_.front(), direction_) < -1e-8) {
+                    break;
+                }
+                ++last;
+            }
+
+            slab_axis_ = direction_;
+            for (std::size_t i = first; i < last && error_.code_ == ErrorCode::NONE; ++i) {
+                RouteContacts(runs_[i].contacts_, runs_[i].continuous_);
+            }
+            // Give the opposite edge first choice of ledges when a diagonal footing
+            // from an earlier row reserved the only exit from a later one.
+            if (error_.code_ == ErrorCode::SUPPORT_STABILITY_FAILED && last - first > 1 &&
+                !shelves_.empty()) {
+                occupancy_.Rollback(layers_);
+                error_ = {};
+                for (std::size_t i = last; i > first && error_.code_ == ErrorCode::NONE; --i) {
+                    RouteContacts(runs_[i - 1].contacts_, runs_[i - 1].continuous_);
+                }
+            }
+            if (error_.code_ == ErrorCode::SUPPORT_STABILITY_FAILED) {
+                occupancy_.Rollback(layers_);
+                error_     = {};
+                slab_axis_ = Left(direction_);
+                PlanBands(std::span<const SupportRun>(runs_).subspan(first, last - first));
+            }
+            if (error_.code_ != ErrorCode::NONE) {
+                return;
+            }
+            occupancy_.Commit();
+            first = last;
+        }
+    }
+
+    /**
+     * @brief Finds the least-volume partition among the tested disjoint transverse bands.
+     * @param runs Adjacent rows on the same roof with a common longitudinal direction.
+     */
+    void PlanBands(std::span<const SupportRun> runs) {
+        std::vector<Choice>      best(runs.size() + 1);
+        std::vector<std::size_t> previous(best.size());
+        best.front().volume_ = 0.0;
+        capacity_limited_    = false;
+        for (std::size_t begin = 0; begin < runs.size() && CanContinue(); ++begin) {
+            if (!std::isfinite(best[begin].volume_)) {
+                continue;
+            }
+            std::vector<glm::dvec2> contacts;
+            for (std::size_t end = begin + 1; end <= runs.size() && CanContinue(); ++end) {
+                const auto& row = runs[end - 1].contacts_;
+                contacts.insert(contacts.end(), row.begin(), row.end());
+                const glm::dvec2 slab{
+                    begin ? 0.5 * (runs[begin - 1].offset_ + runs[begin].offset_)
+                          : -std::numeric_limits<double>::infinity(),
+                    end < runs.size() ? 0.5 * (runs[end - 1].offset_ + runs[end].offset_)
+                                      : std::numeric_limits<double>::infinity()};
+                Choice candidate;
+                auto   route = MakeRoute(contacts);
+                // Further rows can only increase the required width of this continuous band.
+                if (route.transverse_span_ > route.MaximumThickness(options_) + 1e-9) {
+                    break;
+                }
+                for (auto it = shelves_.rbegin(); it != shelves_.rend(); ++it) {
+                    if (!CanContinue()) {
+                        return;
+                    }
+                    if (*it <= top_) {
+                        route.bottom_ = *it;
+                        FitBandBase(route, contacts, slab, best[begin], candidate);
+                    }
+                }
+                route.bottom_ = 0;
+                FitBandBase(route, contacts, slab, best[begin], candidate);
+                if (error_.code_ != ErrorCode::NONE) {
+                    return;
+                }
+                if (candidate.Improves(best[end])) {
+                    best[end]     = candidate;
+                    previous[end] = begin;
+                }
+            }
+        }
+        if (error_.code_ != ErrorCode::NONE) {
+            return;
+        }
+        if (!std::isfinite(best.back().volume_)) {
+            error_ =
+                capacity_limited_
+                    ? SliceError{ErrorCode::RESOURCE_LIMIT, "Automatic support path limit exceeded.", top_}
+                    : SliceError{
+                          ErrorCode::SUPPORT_STABILITY_FAILED,
+                          "No admissible support route covers the requested contacts.",
+                          roof_};
+            return;
+        }
+        for (std::size_t end = runs.size(); end && error_.code_ == ErrorCode::NONE;
+             end             = previous[end]) {
+            Emit(best[end].route_);
+        }
+    }
+
+    /**
+     * @brief Verifies every depositing stroke across a sealed opening before substituting bridges.
+     * @details One unanchored or overlong crossing disqualifies the entire cavity on this roof.
+     */
+    void IndexCavityBridges() {
+        const auto& lower = layers_[roof_ - 1];
+        cavity_beads_.assign(lower.contours_.size(), {});
+        std::vector<bool> invalid(lower.contours_.size());
+        for (const auto& path : layers_[roof_].paths_) {
+            if (IsSupport(path.role_) || path.role_ == PathRole::IRONING) {
+                continue;
+            }
+            const bool complete = VisitExtrusionSegments(
+                path, false, [&](glm::dvec2 from, glm::dvec2 to, double length, double width) {
+                    if (!CanContinue()) {
+                        return false;
+                    }
+                    const auto a = from - origin_, unit = (to - from) / length;
+                    const auto backing = Intersect(
+                        {
+                            {0, length}
+                    },
+                        ScanInside(sections_[roof_ - 1], a, unit));
+                    for (const auto gap : Subtract(
+                             {
+                                 {0, length}
+                    },
+                             backing)) {
+                        if (gap.y - gap.x < 1e-8) {
+                            continue;
+                        }
+                        const auto ring =
+                            cavity_rings_->FindContaining(from + unit * (0.5 * (gap.x + gap.y)));
+                        if (ring == kNoContour || !lower.contours_[ring].sealed_void_ ||
+                            invalid[ring]) {
+                            continue;
+                        }
+                        const auto   left = from + unit * gap.x, right = from + unit * gap.y;
+                        const double overlap = std::max(width, options_.bridge_anchor_mm_);
+                        if (path.role_ != PathRole::BRIDGE ||
+                            gap.y - gap.x > options_.cavity_bridge_span_mm_ + 1e-8 ||
+                            gap.x + 1e-8 < overlap || length - gap.y + 1e-8 < overlap ||
+                            !HasDepositedFooting(
+                                lower, left - unit * overlap, left - unit * (width * 0.5)) ||
+                            !HasDepositedFooting(
+                                lower, right + unit * (width * 0.5), right + unit * overlap)) {
+                            invalid[ring] = true;
+                        } else {
+                            cavity_beads_[ring].push_back(
+                                {left - origin_, right - origin_, width * 0.5});
+                        }
+                    }
+                    return true;
+                });
+            if (!complete) {
+                return;
+            }
+        }
+        for (std::size_t i = 0; i < invalid.size(); ++i) {
+            if (invalid[i]) {
+                cavity_beads_[i].clear();
+            }
+        }
+    }
+
+    /**
+     * @brief Tests whether a roof site's actual bridge bead belongs to a fully qualified opening.
+     * @param sample Proposed roof contact in local XY.
+     * @return True for a covered site in a sealed opening with verified bridges and anchors.
+     */
+    bool BridgedCavitySite(glm::dvec2 sample) {
+        if (!cavity_rings_) {
+            return false;
+        }
+        const auto ring = cavity_rings_->FindContaining(sample + origin_);
+        if (ring == kNoContour) {
+            return false;
+        }
+        for (const auto& bead : cavity_beads_[ring]) {
+            if (!CanContinue()) {
+                return false;
+            }
+            if (PointDistanceSquared(sample, bead.a_, bead.b_) <= bead.radius_ * bead.radius_) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -289,13 +646,6 @@ private:
      * @param continuous Whether all contacts must share an uninterrupted roof web.
      */
     void PlanRow(glm::dvec2 start, glm::dvec2 span, double lateral, bool continuous) {
-        if (layers_[top_].top_z_ > layers_[roof_].bottom_z_ - options_.support_z_gap_ + 1e-9) {
-            error_ = {
-                ErrorCode::SUPPORT_STABILITY_FAILED,
-                "No printable support layer fits below this overhang at the requested Z gap.",
-                roof_};
-            return;
-        }
         const auto count = static_cast<std::size_t>(
             std::max(1.0, std::ceil((span.y - span.x) / spacing_ - 1e-12)));
         if (count > 200000 - contact_count_) {
@@ -310,17 +660,24 @@ private:
         for (std::size_t i = 0; i < count; ++i) {
             const auto       sample = start + direction_ * (span.x + (i + 0.5) * cell);
             const glm::dvec3 key(sample + origin_, layers_[roof_].bottom_z_);
-            if (sloping_ && !edits_.contains(Key(key)) &&
-                (surface_.Samples(sample, roof_, spacing_, sections_, layers_, stop_) ||
-                 ModelBacksSlope(sample))) {
+            if (!edits_.contains(Key(key)) &&
+                (BridgedCavitySite(sample) ||
+                 (sloping_ &&
+                  (surface_.Samples(sample, roof_, spacing_, sections_, layers_, stop_) ||
+                   ModelBacksSlope(sample))))) {
                 if (!contacts.empty()) {
-                    RouteContacts(contacts, continuous);
-                    if (error_.code_ != ErrorCode::NONE) {
-                        return;
-                    }
+                    runs_.push_back(
+                        {std::move(contacts), glm::dot(start, Left(direction_)), continuous});
                     contacts.clear();
                 }
                 continue;
+            }
+            if (layers_[top_].top_z_ > layers_[roof_].bottom_z_ - options_.support_z_gap_ + 1e-9) {
+                error_ = {
+                    ErrorCode::SUPPORT_STABILITY_FAILED,
+                    "No printable support layer fits below this overhang at the requested Z gap.",
+                    roof_};
+                return;
             }
             auto point = sample;
             if (auto edit = edits_.find(Key(key)); edit != edits_.end()) {
@@ -345,7 +702,7 @@ private:
         }
 
         if (!contacts.empty()) {
-            RouteContacts(contacts, continuous);
+            runs_.push_back({std::move(contacts), glm::dot(start, Left(direction_)), continuous});
         }
     }
 
@@ -396,6 +753,7 @@ private:
      */
     void RouteContacts(std::span<const glm::dvec2> contacts, bool continuous) {
         const auto count = contacts.size();
+
         // Shortest path on the ordered contacts. Adjacent groups own disjoint longitudinal
         // slabs, so their individually qualified routes can be combined without overlap.
         std::vector<Choice> best(count + 1);
@@ -460,19 +818,11 @@ private:
     }
 
     /**
-     * @brief Evaluates compatible geometries and build-plate or model footings for one group.
-     * @param contacts Ordered local roof contacts in this group.
-     * @param slab Collision-free partition interval along the row.
-     * @param continuous Whether the gap between contacts must also be covered.
-     * @param prefix Accepted cost of earlier contacts.
-     * @param best Lowest cost for this prefix endpoint so far.
+     * @brief Measures the longitudinal and transverse extent of the immutable contact set.
+     * @param contacts Nonempty group in local coordinates.
+     * @return Route with an upright centroid, interface ceiling, and process pitch.
      */
-    void Select(
-        std::span<const glm::dvec2> contacts,
-        glm::dvec2                  slab,
-        bool                        continuous,
-        const Choice&               prefix,
-        Choice&                     best) {
+    SupportRoute MakeRoute(std::span<const glm::dvec2> contacts) const {
         SupportRoute route;
         route.top_                 = top_;
         route.contacts_            = contacts.size();
@@ -495,18 +845,122 @@ private:
         route.center_          = direction_ * mid.x + normal * mid.y;
         route.span_            = high.x - low.x;
         route.transverse_span_ = high.y - low.y;
-        const auto attempt     = [&](SupportForm form, std::size_t base, glm::dvec2 shift) {
+        return route;
+    }
+
+    /**
+     * @brief Evaluates a proposed route at its maximum and gentler printable branch angles.
+     * @param route Shape and footing to evaluate.
+     * @param contacts Required sites.
+     * @param slab Reserved interval along the current partition axis.
+     * @param prefix Cost of preceding groups.
+     * @param best Best qualifying combination for this endpoint.
+     * @return True when the route passes or exceeds an existing solution's volume.
+     */
+    bool TrySlopes(
+        SupportRoute                route,
+        std::span<const glm::dvec2> contacts,
+        glm::dvec2                  slab,
+        const Choice&               prefix,
+        Choice&                     best) {
+        bool feasible = Evaluate(route, contacts, slab, prefix, best);
+        if (contacts.size() > 1 &&
+            (route.form_ == SupportForm::TREE || route.form_ == SupportForm::FAN)) {
+            route.slope_ *= 0.5;
+            feasible |= Evaluate(route, contacts, slab, prefix, best);
+        }
+        return feasible;
+    }
+
+    /**
+     * @brief Fits a continuous web to one or more rows by moving its body under the fixed sites.
+     * @param route Measured contact group with its candidate base layer already selected.
+     * @param contacts Required sites of all participating rows.
+     * @param slab Permitted transverse interval for the complete structure.
+     * @param prefix Cost of preceding bands.
+     * @param best Best qualifying combination for this endpoint.
+     */
+    void FitBandBase(
+        SupportRoute                route,
+        std::span<const glm::dvec2> contacts,
+        glm::dvec2                  slab,
+        const Choice&               prefix,
+        Choice&                     best) {
+        const auto form = contacts.size() == 1 ? SupportForm::TREE : SupportForm::FAN;
+        route.form_     = form;
+        if (!route.Size(options_, layers_)) {
+            route.form_ = SupportForm::RIB;
+            if (!route.Size(options_, layers_)) {
+                return;
+            }
+        }
+        // Shift the head along its stroke or across its bonded lanes. The contact checker
+        // verifies all requested sites against the actual beads after each load-aware sizing.
+        const auto   center = route.center_;
+        const auto   normal = Left(direction_);
+        const double along  = 0.5 * std::max(1.5, static_cast<double>(route.lanes_)) * pitch_;
+        const double across = std::max(
+            0.0,
+            0.5 * ((route.lanes_ - 1) * pitch_ - route.transverse_span_) +
+                0.4 * route.Width(layers_[top_]));
+        const double reach = slope_ * (layers_[top_].top_z_ - layers_[route.bottom_].top_z_);
+        for (const double y : {0.0, -0.5, 0.5, -1.0, 1.0}) {
+            if (y != 0.0 && across == 0.0) {
+                continue;
+            }
+            for (const double x : {0.0, 0.5, -0.5, 1.0, -1.0}) {
+                if (!CanContinue()) {
+                    return;
+                }
+                route.head_offset_ = direction_ * (x * along) + normal * (y * across);
+                route.center_      = center + route.head_offset_;
+                route.base_shift_  = {0.0, 0.0};
+                route.form_        = form;
+                bool upright       = TrySlopes(route, contacts, slab, prefix, best);
+                if (contacts.size() > 1) {
+                    route.form_ = SupportForm::RIB;
+                    upright |= Evaluate(route, contacts, slab, prefix, best);
+                }
+                if (route.bottom_) {
+                    ModelFootings(route, route.bottom_, contacts, slab, prefix, best);
+                } else if (!upright) {
+                    // An intermediate shelf can obstruct an upright base even with a clear roof.
+                    route.form_ = contacts.size() == 1 ? SupportForm::GUSSET : SupportForm::FAN;
+                    for (const double distance : {pitch_, spacing_, 2.0 * spacing_, reach}) {
+                        if (distance > 0.0 && distance <= reach) {
+                            for (const auto axis : {normal, -normal, direction_, -direction_}) {
+                                route.base_shift_ = axis * distance;
+                                TrySlopes(route, contacts, slab, prefix, best);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * @brief Evaluates compatible geometries and build-plate or model footings for one group.
+     * @param contacts Ordered local roof contacts in this group.
+     * @param slab Collision-free partition interval along the row.
+     * @param continuous Whether the gap between contacts must also be covered.
+     * @param prefix Accepted cost of earlier contacts.
+     * @param best Lowest cost for this prefix endpoint so far.
+     */
+    void Select(
+        std::span<const glm::dvec2> contacts,
+        glm::dvec2                  slab,
+        bool                        continuous,
+        const Choice&               prefix,
+        Choice&                     best) {
+        SupportRoute route   = MakeRoute(contacts);
+        const auto   normal  = Left(direction_);
+        const auto   attempt = [&](SupportForm form, std::size_t base, glm::dvec2 shift) {
             route.form_       = form;
             route.bottom_     = base;
             route.base_shift_ = shift;
             route.slope_      = slope_;
-            bool feasible     = Evaluate(route, contacts, slab, prefix, best);
-            // A gentler branch angle may pass with one fewer load-bearing bead.
-            if (contacts.size() > 1 && (form == SupportForm::TREE || form == SupportForm::FAN)) {
-                route.slope_ *= 0.5;
-                feasible |= Evaluate(route, contacts, slab, prefix, best);
-            }
-            return feasible;
+            return TrySlopes(route, contacts, slab, prefix, best);
         };
         const auto straight = [&](std::size_t base) {
             bool feasible = false;
@@ -680,6 +1134,9 @@ private:
         const auto                                 head      = route.Sections(layers_, top_, caps);
         const double                               headWidth = route.Width(layers_[top_]);
         for (const auto point : contacts) {
+            if (!CanContinue()) {
+                return false;
+            }
             bool covered = false;
             for (std::size_t j = 0; j < head && !covered; ++j) {
                 for (std::size_t lane = 0; lane < route.lanes_ && !covered; ++lane) {
@@ -708,8 +1165,8 @@ private:
                 const auto& cap = caps[j];
                 for (std::size_t lane = 0; lane < route.lanes_; ++lane) {
                     const auto   bead = route.Bead(cap, lane, route.Width(layers_[i]));
-                    const double a    = glm::dot(bead.a_, direction_),
-                                 b    = glm::dot(bead.b_, direction_);
+                    const double a    = glm::dot(bead.a_, slab_axis_),
+                                 b    = glm::dot(bead.b_, slab_axis_);
                     if (std::min(a, b) - bead.radius_ < slab.x ||
                         std::max(a, b) + bead.radius_ > slab.y ||
                         !FitsSupportSection(sections_[i], bead, options_.support_xy_gap_, false) ||
@@ -738,12 +1195,10 @@ private:
                 return true;
             }
         }
-        const double margin      = std::min(prefix.stability_margin_, route.stability_margin_);
-        const bool   equalVolume = std::abs(volume - best.volume_) <= 1e-9;
-        if (volume < best.volume_ - 1e-9 ||
-            (equalVolume && (margin > best.stability_margin_ ||
-                             (margin == best.stability_margin_ && strokes < best.strokes_)))) {
-            best = {volume, margin, strokes, route};
+        const Choice candidate{
+            volume, std::min(prefix.stability_margin_, route.stability_margin_), strokes, route};
+        if (candidate.Improves(best)) {
+            best = candidate;
         }
         return true;
     }
@@ -814,6 +1269,23 @@ private:
     std::size_t roof_ = 0, top_ = 0, contact_count_ = 0, work_ = 0;
     glm::dvec2  direction_{1.0, 0.0};
     /**
+     * @brief Axis of the disjoint partitions, longitudinal for individual rows and transverse for
+     * bands.
+     */
+    glm::dvec2 slab_axis_{1.0, 0.0};
+    /**
+     * @brief Required sites on the current island, kept for joint routing after a conflict.
+     */
+    std::vector<SupportRun> runs_;
+    /**
+     * @brief Enclosing lower rings when calibrated bridging is enabled on a sealed cavity.
+     */
+    std::optional<RingIndex> cavity_rings_;
+    /**
+     * @brief Qualified bridge sweeps indexed by the enclosed air region they cross.
+     */
+    std::vector<std::vector<SupportFootprint>> cavity_beads_;
+    /**
      * @brief Records resource exhaustion separately from absence of a stable route.
      */
     bool       capacity_limited_ = false;
@@ -830,14 +1302,16 @@ private:
  * @param options Sampling, load, and placement settings.
  * @param stop Cancellation token.
  * @param layers Destination for contacts and deposited support paths.
+ * @param tips Elevated point minima and hanging ridge samples from the original welded mesh, in local coordinates.
  * @return Failure or NONE.
  */
 SliceError BuildAutoSupports(
-    std::span<const EdgeIndex> sections,
-    glm::dvec2                 origin,
-    const SliceOptions&        options,
-    std::stop_token            stop,
-    std::vector<Layer>&        layers) {
+    std::span<const EdgeIndex>  sections,
+    glm::dvec2                  origin,
+    const SliceOptions&         options,
+    std::stop_token             stop,
+    std::vector<Layer>&         layers,
+    std::span<const glm::dvec3> tips) {
     if (layers.size() < 2 || options.support_density_ == 0.0) {
         return options.support_contact_edits_.empty()
                    ? SliceError{}
@@ -845,7 +1319,7 @@ SliceError BuildAutoSupports(
                          ErrorCode::INVALID_OPTIONS,
                          "No automatic contacts exist for these edits."};
     }
-    return Planner(sections, origin, options, stop, layers).Run();
+    return Planner(sections, origin, options, stop, layers).Run(tips);
 }
 
 }

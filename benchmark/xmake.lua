@@ -109,6 +109,8 @@ if is_plat("macosx", "windows", "linux") then
                   "tests/dense-world-visibility.cc",
                   "tests/reflection-history-fixture.cc", "tests/glass-benchmark.cc",
                   "tests/official-cube.cc", "tests/official-rect-area.cc", "tests/official-soldier.cc",
+                  "tests/official-horse.cc", "tests/official-gltf-instancing.cc",
+                  "tests/official-afterimage.cc", "tests/official-obj.cc",
                   "tests/official-instancing-dynamic.cc", "tests/official-instancing-morph.cc",
                   "tests/official-instancing-performance.cc",
                   "tests/official-transmission.cc", "tests/official-gltf-lamp.cc",

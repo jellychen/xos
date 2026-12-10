@@ -24,6 +24,52 @@ xmake run ui_tests --native
 
 UI 链接的 Common JSON 模块需要 `nlohmann/json.hpp`。可安装 nlohmann/json 开发头文件，或在 `common/json/nlohmann/` 提供单头文件版本。
 
+### VideoView
+
+`--ui_video=y` 启用 `VideoView` 并让 UI 链接原生 AV。默认关闭，`--ui_only=y --ui_video=n` 可以独立构建 UI。启用时可用 `--audio_ffmpeg_root` 指定目标平台的 FFmpeg SDK。
+
+```xml
+<VideoView id="player" width="100%" height="360" src="clip.mp4"
+           autoplay="false" loop="false" muted="false" object-fit="contain"
+           hardware-acceleration="auto" />
+```
+
+`hardware-acceleration="auto"` 或 `"true"` 优先使用目标系统的硬件解码器，初始化失败时用软件解码。`"false"` 或 `"software"` 强制软件解码。`"required"` 要求硬件解码，不可用时通过 `Status().error_` 返回 `UNSUPPORTED`。缺省值为 `auto`。XML 属性顺序任意。运行中修改此属性时，下一次加载媒体采用新设置。`Status().hardware_device_` 可查看实际使用的解码设备，窗口渲染模式由 `WindowOptions::render_mode_` 单独配置。
+
+C++ 可以调用 `OpenFile(path)`、`OpenMemory(std::move(bytes))` 或 `OpenUrl("https://example.com/clip.mp4")`。网络入口接受可通过 HTTP(S) 读取的单文件媒体。借用内存可用 `OpenMemory(span)`，由控件复制一次以保证异步读取期间有效。已有不可变共享缓冲区可用 `Open(AV::MediaSource::Memory(sharedBytes))`，音频和视频共用原始存储。
+
+```cpp
+auto player = std::make_shared<XOS::UI::VideoView>();
+player->OpenFile("clip.mp4");
+player->Play();  // Can be requested while loading.
+player->Seek(std::chrono::seconds(8));
+player->SetVolume(0.65f);
+```
+
+`Pause()`、`Stop()`、`Replay()`、`SetMuted()` 和 `SetLooping()` 可连接到宿主现有按钮。通过 `Status()` 读取加载、缓冲、播放位置、时长和错误。订阅 `playback-changed` 可同步进度条，其事件值为当前秒数。把 `Slider` 的 `drag-started`、值变化和 `drag-ended` 对应到 `BeginScrub()`、`ScrubTo()` 和 `EndScrub()`。拖动中持续显示已解码的画面，待解码队列只保留最新位置。
+
+文件与 HTTP I/O、预读和解码在后台执行。UI 只接收最新完成的帧，由 Skia 保留不可变像素的引用。内存传递无需再次复制整帧。硬件解码产生的 GPU 表面当前仍由 AV 模块转换为 CPU 上的 RGBA8，再交给 UI 渲染。离屏宿主可以调用 `PollPlayback()` 推进状态。
+
+启用后可运行下面的原生播放器示例。它打开本地路径或支持 Range 的 HTTP(S) 地址，并提供进度拖动、暂停、停止、重播和静音。示例默认静音循环播放。
+
+```sh
+xmake run ui_video_demo /path/to/clip.mp4
+```
+
+示例的 `--software` 和 `--hardware` 选择软件或硬件解码，`--cpu` 选择 CPU 窗口，默认请求 GPU 窗口。`--check` 验证实际解码和渲染后端，并测量拖动后提交画面的延迟。Linux 可加 `--x11` 或 `--wayland` 验证指定后端。仅有 CPU 版 Skia SDK 的 macOS 构建可配置 `--ui_macos_metal=n`。
+
+在 macOS、Windows 和 Linux 的实际窗口会话中，用同一段本机支持硬件解码的测试视频分别验证独立组合。Linux 的 X11 和 Wayland 会话分别执行。
+
+```sh
+xmake test 'ui_video_tests/*'
+xmake run ui_video_demo --check --software --cpu clip.mp4
+xmake run ui_video_demo --check --software clip.mp4
+xmake run ui_video_demo --check --hardware --cpu clip.mp4
+xmake run ui_video_demo --check --hardware clip.mp4
+```
+
+`VideoView` 和普通元素共用 Skia 视图树，参与布局、裁剪、透明度和层叠。网络读取等待时保留最后一帧并报告缓冲，加载或播放失败可通过 `Status().error_` 判断原因。
+
 Linux 链接 Xlib、Xlib-xcb、XInput（libXi）、XCB、XCB RandR、XCB Present、XCB Render、EGL、GLESv2、Wayland client、Wayland cursor、Wayland EGL、xkbcommon、Fontconfig、FreeType 和 Expat。Ubuntu 的 UI 构建需要 `libxi-dev`，Linux 的 `ui_tests` 还需要 `libxtst-dev`。通过 `ui_demo --x11` 或 `ui_demo --wayland` 可强制使用指定后端。Windows 可通过 `--ui_expat_root` 使用已有的 Expat SDK。将 `--ui_only=y` 换成 `--ui=y` 可在完整项目内构建 `ui`。
 
 Linux 构建检测到目标的 `glib-2.0` 时，会把默认 GLib 主上下文的描述符和超时纳入 X11、Wayland 原生等待。Wayland 先完成或取消当前读取，再派发 GLib 回调。未提供 GLib 的构建继续使用原生 `poll`。用 `xmake run ui_tests --linux-event-poll` 验证描述符唤醒、超时和回调顺序。
@@ -179,6 +225,16 @@ const bool queued = window->PostWindowMessage({kRefresh, std::string("settings")
 
 `SendWindowMessage` 同步执行 `OnRecvMessage` 并返回处理结果。`PostWindowMessage` 把数据交给应用事件循环，返回是否入队，窗口关闭后跳过尚未投递的消息。两个接口均在同一进程的 UI 线程调用。原生投递可用 `xmake run ui_tests --native-window-messages` 验证。
 
+### UI 线程任务
+
+`Application::Create()` 在 UI 线程建立 Common 的 `EventLooper::Mode::HOST`，也可以复用调用方已经建立的 Host 循环。macOS 由 AppKit 驱动 Common 的 Core Foundation 任务源。Windows 使用 Common 的 Win32 消息泵。Linux 的 X11 和 Wayland 把 Common 任务描述符纳入原生等待。
+
+在 UI 线程取得 `app->GetTaskRunner()` 后，可以把句柄交给工作线程，通过 `TryPost()`、延迟投递或 `Common::PostTaskAndReply()` 把结果交回 UI 线程。队列满时，`TryPost()` 返回 `false`，任务仍由提交方持有，可稍后重试。复用调用方的 Host 循环时，调用方应让循环活到 `Application` 销毁以后。
+
+UI 与工作线程之间通过任务传递数据。工作线程处理独立的数据，窗口和组件只在 UI 任务中访问。回调引用可能先关闭的窗口或组件时，捕获其弱引用并在执行时检查。需要后台计算后接着更新 UI 时，用 `Common::PostTaskAndReply()` 把回复投递到原来的 UI 序列。
+
+用 `xmake run ui_tests --native-task-loop` 验证启动、延迟唤醒、跨线程取消、任务回复和关闭。测试还会填满队列，核对四个工作线程重试后每条任务都按各自的投递顺序执行一次，并检查 UI 定时器和帧提交。Linux 下可追加 `x11` 或 `wayland`。
+
 ## 使用 XML 写界面
 
 `OpenLayoutWindow()` 先读取主题并构建组件树，再打开原生窗口。返回的场景提供 `GetWindow()` 和按 ID 查找的 `Find<T>()`。窗口会保留场景到关闭为止。已有 C++ 组件树可以直接交给 `ElementHost::OpenWindow()`。布局、主题或资源读取失败时，诊断带上对应文件名。
@@ -279,15 +335,22 @@ Markdown 组件使用 UI 模块自带的 C++ 解析器。解析器先识别块�
 
 `MarkdownEditor` 直接编辑 UTF-8 源码，支持高亮、行号、搜索、原生输入法、撤销和重做。`WrapSelection()` 可以把加粗、斜体或链接格式作为一次编辑。`markdown-edited` 事件适合大文档，它只通知已发生编辑。需要完整源码时调用 `GetMarkdown()`。
 
-`MarkdownWorkspace` 把两者放在同一个控件里，`mode="edit|split|read-only"` 分别选择源码、实时分栏或只读预览。切换模式保留同一编辑器和历史。分栏模式会合并短时间内的编辑，由后台解析并排版。旧编辑版本在下一个取消检查点停止。视口宽度变化时复用解析和字形结果，按当前宽度重新换行。应用自行布局时可以用 `MarkdownEditor::SetLivePreview()` 绑定一个独立的 `MarkdownView`。
+纯展示界面可以直接使用 `MarkdownView`。`SetMarkdown()` 在源码或 Markdown 样式变化时更新内容，重复设置同一份源码会复用结果。视口尺寸变化只需按新宽度排版。独立的 `MarkdownEditor` 只负责编辑源码。
+
+需要实时分栏时，用普通容器布置两个组件，并由应用在 UI 线程调用 `editor->SetLivePreview(preview)`。绑定后，提交编辑会触发后台解析和排版，结果通过 Common Task 返回 UI 线程。可以给两个组件分别设置样式，也可以通过容器调整分栏和可见性。
 
 ```xml
-<MarkdownWorkspace id="notes" width="100%" height="440" mode="split"
-    src="notes.md" editor-font-size="13" editor-line-numbers="true"
-    preview-font-size="14" preview-markdown-paragraph-gap="9" />
+<Flex flex-direction="row" width="100%" height="440" gap="12">
+  <MarkdownEditor id="editor" src="notes.md" flex-grow="1" flex-basis="0"
+                  min-width="0" font-size="13" line-numbers="true" />
+  <ScrollView flex-grow="1" flex-basis="0" min-width="0">
+    <MarkdownView id="preview" src="notes.md" padding="16" font-size="14"
+                  markdown-paragraph-gap="9" />
+  </ScrollView>
+</Flex>
 ```
 
-用 `LoadThemeFile()` 载入主题 XML，将它交给 `LayoutOptions::theme_`，或者在 `OpenLayoutWindow()` 的选项中传入主题文件。独立组件可配置 `markdown-syntax-color`、`markdown-link-color`、`markdown-code-color` 和 `markdown-code-background` 等属性。工作区用 `editor-` 和 `preview-` 前缀转发两侧属性。可复制 [`markdown-theme.xml`](../../benchmark/ui/samples/gallery/markdown-theme.xml) 配置独立组件和工作区，也可使用桌面主题的 `DesktopMarkdownWorkspace` 样式作为工作区默认样式。
+用 `LoadThemeFile()` 载入主题 XML，将它交给 `LayoutOptions::theme_`，或者在 `OpenLayoutWindow()` 的选项中传入主题文件。独立组件可配置 `markdown-syntax-color`、`markdown-link-color`、`markdown-code-color` 和 `markdown-code-background` 等属性。可参考 [Markdown 主题样例](../../benchmark/ui/samples/gallery/markdown-theme.xml)。
 
 #### 主题包
 
@@ -300,17 +363,9 @@ Markdown 组件使用 UI 模块自带的 C++ 解析器。解析器先识别块�
 </ThemePackage>
 ```
 
-整个窗口可以用 `LayoutWindowOptions::theme_package_` 和 `theme_variant_` 指定初始样式。Markdown 工作区也可独立指定主题包，通过 `SetThemeVariant()` 在运行时换色，或通过 `SetThemePackage()` 换用另一包。供工作区实时切换的变体应声明 `component="MarkdownWorkspace"`，可配置编辑区与预览区的颜色、字体、行号和段间距。换色保留源码、选区和撤销历史。
+窗口通过 `LayoutWindowOptions::theme_package_` 和 `theme_variant_` 选择初始样式。变体可分别声明 `component="MarkdownEditor"` 和 `component="MarkdownView"`。通过 `ThemeSession::SetVariant()` 切换用资源引用的配色，保留组件、源码及选区。可参考 [Paper and Ink 示例包](../../benchmark/ui/samples/gallery/markdown-theme-pack/theme-package.xml)。
 
-```xml
-<MarkdownWorkspace id="notes" width="100%" height="440" mode="split"
-    src="notes.md" theme-package="markdown-theme-pack" theme-variant="ink"
-    on-markdown-theme-changed="themeChanged" />
-```
-
-可复制 [Paper and Ink 示例包](../../benchmark/ui/samples/gallery/markdown-theme-pack/theme-package.xml)。调试台用 `xmake run ui_gallery --theme-variant ink` 打开深色变体，也可以用工作区上方的主题下拉框切换。
-
-运行 `xmake run ui_gallery --component MarkdownWorkspace` 体验三种模式。使用 `xmake run ui_tests --benchmark-markdown-edit` 测量 50 万字符的单行和多行编辑及 CPU 绘制，使用 `xmake run ui_tests --native-markdown-preview` 验证原生窗口的实时预览。
+调试台用 `xmake run ui_gallery --component MarkdownView --theme-variant ink` 查看阅读组件的深色样式，也可选 `MarkdownEditor`。使用 `xmake run ui_tests --benchmark-markdown-edit` 测量 50 万字符的编辑和 CPU 绘制，使用 `xmake run ui_tests --native-markdown-preview` 验证两个独立组件绑定后的实时预览。
 
 ### 自定义主题与外观
 
@@ -392,17 +447,38 @@ macOS ARM64 Release 上交替应用两套颜色到 5 万个已有元素，绑定
 
 输入框支持 `text-vertical-align="top|center|bottom"`。单行默认以主字体字高居中，多行默认靠上。占位文字和录入值使用同一套基线计算。居中的单行输入框将可见光标放在文本区中央。输入法查询会用当前布局、输入状态和待应用的滚动位置计算光标矩形，与下一帧绘制共用几何结果。内容超过可视区时仍可滚动查看。`placeholder-color` 可覆盖占位文字颜色，`inherit` 恢复默认颜色。
 
-多行源码编辑器使用 `<sublime-editor>`。它提供行号、自动换行、粘贴、原生输入法、撤销和重做。Tab 缩进选区或插入空格，Shift+Tab 减少缩进，Enter 沿用当前行的前导空白。可用 `line-numbers`、`tab-indents`、`tab-width` 和色彩属性配置样式。高亮模式可选 `language="plain|json|cpp"`。在 C++ 中通过 `SublimeEditor::Find()` 循环查找，或用 `GoToLine()` 定位到指定行。
+多行源码编辑器使用 `<sublime-editor>`。它提供行号、自动换行、粘贴、原生输入法、撤销和重做。Tab 缩进选区或插入空格，Shift+Tab 减少缩进，Enter 沿用当前行的前导空白。可用 `line-numbers`、`tab-indents`、`tab-width` 和色彩属性配置样式。高亮模式可选 `language="plain|json|cpp|custom"`。在 C++ 中通过 `SublimeEditor::Find()` 循环查找，或用 `GoToLine()` 定位到指定行。
 
 ```xml
-<sublime-editor id="source" language="json" tab-width="4"
-                flex-grow="1" min-height="0"
-                gutter-background="#151D2A" string-color="#AEE3C1" />
+<sublime-editor id="source" language="custom" tab-width="4" font-size="13"
+                syntax-keywords="def return class if else for in"
+                syntax-types="int float str list"
+                syntax-literals="True False None" syntax-line-comments="#"
+                syntax-functions="true" flex-grow="1" min-height="0" />
+```
+
+自定义模式支持区分大小写的关键字、类型、命名常量、十进制及常用进制数字。单行注释前缀用空格分隔，`syntax-quotes` 可选择单引号、双引号和反引号作为单行字符串定界符，默认启用单引号和双引号。启用 `syntax-functions` 会给后接左括号的普通标识符着色。上例提供 Python 源码的基础词法高亮。C++ 模式还包含跨行注释、原始字符串及预处理指令的专用处理。属性也可在 C++ 中通过 `SetAttribute()` 设置。
+
+源码编辑器从独立 JSON 文件加载配色。每个变体的 `colors` 可覆盖语法色、前景、背景、行号区、光标、选区和滚动条。C++ 和自定义模式还能通过 `keywordColors` 覆盖单个关键字的颜色。省略的颜色使用编辑器默认值，光标和选区也可显式设为 `inherit`。颜色值支持 `#RRGGBB`、`#AARRGGBB` 和 `transparent`。字体、字号和语法规则仍可在布局中配置。
+
+```json
+{
+  "version": 1,
+  "default": "dark",
+  "variants": {
+    "dark": {
+      "colors": { "keyword-color": "#F92672", "background": "#272822" },
+      "keywordColors": { "return": "#FF4C7C" }
+    }
+  }
+}
 ```
 
 行号和垂直滚动条默认打开。可用 `line-numbers="false"` 或 `SetLineNumbersVisible(false)` 隐藏行号。滚动条随视口和文档高度更新，可拖动滑块或点击轨道。可用 `vertical-scrollbar="false"` 关闭，颜色由 `scrollbar-track-color` 和 `scrollbar-thumb-color` 配置。滚轮和触控板默认支持缓动与惯性，可用 `smooth-scrolling="false"` 或 `SetSmoothScrolling(false)` 关闭。
 
-桌面样例用 `xmake run ui_sublime_editor` 打开，默认打开独立的 C++ 编辑器。启动时可追加 `--no-line-numbers` 隐藏行号。默认样式来自样例的 `sublime-editor-theme.xml`，配色参考 VS Code 自带的 Monokai 主题。复制该 XML 并替换资源值后，可通过 `xmake run ui_sublime_editor --theme /path/to/theme.xml` 加载。性能基准使用 `xmake run ui_tests --benchmark-sublime-editor`，追加 `--cpp` 可测量带 C++ 高亮的长文档。 大文档的原生滚轮回归使用 `xmake run ui_tests --native-editor-scroll`，验证惯性、精细位移及禁用惯性，并报告重复滚动时的提交率和绘制耗时。在 30 Hz 的 AppKit Metal 输出上，611,831 字符的 C++ 样例每秒提交 30.04 帧，提交间隔 p95 为 33.63 ms，绘制 p95 为 0.59 ms。
+桌面样例用 `xmake run ui_sublime_editor` 打开，默认载入 C++ 文档和参考 Monokai 的深色主题。用 `--theme /path/to/theme.json` 加载配色文件，用 `--theme-variant light` 选择浅色变体。应用可通过 `SublimeEditorTheme::Load()` 加载一次，并用 `theme.Apply(editor, "light")` 在 UI 线程切换配色。切换保留文档、选区及撤销历史。启动时可追加 `--no-line-numbers` 隐藏行号。 [JSON 主题示例](../../benchmark/ui/samples/sublime-editor-theme.json)
+
+性能基准使用 `xmake run ui_tests --benchmark-sublime-editor`，追加 `--cpp` 可测量带 C++ 高亮的长文档。大文档的原生滚轮回归使用 `xmake run ui_tests --native-editor-scroll`，验证惯性、精细位移及禁用惯性，并报告重复滚动时的提交率和绘制耗时。在 30 Hz 的 AppKit Metal 输出上，611,831 字符的 C++ 样例每秒提交 30.04 帧，提交间隔 p95 为 33.63 ms，绘制 p95 为 0.59 ms。
 
 提交编辑、撤销或重做时，行号和 C++ 跨行高亮从受影响的物理行更新，后续位置按编辑长度差平移。注释或字符串跨过重新扫描的边界时，词法索引重新识别完整上下文。`xmake run ui_tests --benchmark-sublime-editor --cpp --5m` 用 5,078,631 个字符验证这条路径。macOS ARM64 Release 在 2× CPU 绘制下，同机交替对照两轮，插入并绘制中位耗时从 19.00–22.05 ms 降到 1.91–2.12 ms，p95 从 31.96–35.95 ms 降到 6.13–10.80 ms。撤销中位耗时从 20.83–21.03 ms 降到 3.93–4.36 ms。回归核对 CRLF 合并与拆分、Unicode 换行、跨行字符串和注释、撤销及 AppKit 输入法会话。
 
@@ -462,7 +538,7 @@ Skia 元素可用 XML `z-index` 或 C++ `SetZIndex()` 设置同一父容器内�
 
 使用 `src` 加载 HTTP(S) 或 `about:blank`。应用自己的 HTML 可通过 XML `html` 属性或 `WebView::SetHtml()` 加载。`GetStatus()` 返回初始化状态。组件工作台的 **WebView** 样例使用离线网页，可运行 `xmake run ui_gallery --component WebView`。
 
-应用可用 `SetCustomUserAgent()` 或 XML `user-agent` 属性设置后续请求使用的 UA。空字符串恢复原来的 UA 字符串，已经打开的页面可用 `Reload()` 重新请求。`StopLoading()`、`GoBack()`、`GoForward()`、`GetNavigationState()` 和 `GetLoadProgress()` 用于操作与查询。`EvaluateJavaScript()` 在当前顶层页面执行脚本并异步返回 JSON。应用可保留一个 `WebNavigationDelegate` 来允许或拒绝顶层导航，接收开始、成功和失败事件。
+应用可用 `SetCustomUserAgent()` 或 XML `user-agent` 属性设置后续请求使用的 UA。空字符串恢复原来的 UA 字符串，已经打开的页面可用 `Reload()` 重新请求。`StopLoading()` 可取消当前排队或加载中的请求，重新挂接仍会加载最后配置的 `src` 或 `html`。`GoBack()`、`GoForward()`、`GetNavigationState()` 和 `GetLoadProgress()` 用于操作与查询。`EvaluateJavaScript()` 在当前顶层页面执行脚本并异步返回 JSON。应用可保留一个 `WebNavigationDelegate` 来允许或拒绝顶层导航，接收开始、成功和失败事件。
 
 AppKit WebView 默认在 WebKit 的 UA 后追加本机 Safari 版本标识，让识别浏览器的站点发送桌面版页面。显式设置的 `user-agent` 优先，清除后恢复桌面标识。找不到 Safari 版本时使用 WebKit 自带的 UA。Windows 使用 WebView2 的默认 UA。对照 Chrome 时应使用相同的 CSS 视口尺寸、页面缩放和登录状态。macOS WebKit 与 Chrome Blink 的渲染实现有差异，字体、CSS 和站点功能仍可能不同。 [WebKit 的 Safari UA 说明](https://webkit.org/blog/17333/webkit-features-in-safari-26-0/) [Chromium Blink](https://www.chromium.org/blink/)
 
@@ -478,11 +554,11 @@ Win32 layered 窗口通过 WebView2 Composition Controller 把网页挂入窗口
 
 Linux 的 X11 和 Wayland 共用 WPE WebView。构建检测目标系统的 `wpe-webkit-2.0` 和 `wpe-platform-2.0`，两者均需 2.54 或更新版本。页面图像参与普通 Skia 场景绘制，随元素裁剪和透明度一起合成。WPE 提供的共享内存缓冲会在归还前复制为不可变图像。支持的 DMA-BUF 格式通过 EGL 导入，由 Ganesh 在 GPU 上生成场景图像。网页接收主键点击、滚动和 DOM 按键事件。X11 通过 XIM 提交文本，Wayland 的 text-input-v3 可传入组合文本并更新候选框位置。输入法查询会隐藏密码内容。当前支持光标处的普通周边删除，组合期间带显式替换范围的编辑仍待补齐。 [WPE Platform 架构](https://wpewebkit.org/about/architecture.html)
 
-可用 `xmake build ui_wpe_frame_test` 和 `xmake run ui_wpe_frame_test` 验证离线网页帧、旧图像保留、DOM 键盘事件、含 emoji 的输入法组合与提交，以及密码字段的文本隔离。已有桌面会话中运行 `xmake run ui_tests --native-web-view x11` 或 `xmake run ui_tests --native-web-view wayland`，可额外验证对应窗口内的 WebView 和 Skia。X11 测试通过 XTest 验证原生按键送达网页。
+可用 `xmake build ui_wpe_frame_test` 和 `xmake run ui_wpe_frame_test` 验证离线网页帧、旧图像保留、DOM 键盘事件、含 emoji 的输入法组合与提交，以及密码字段的文本隔离。已有桌面会话中运行 `xmake run ui_tests --native-web-view x11` 或 `xmake run ui_tests --native-web-view wayland`，可额外验证对应窗口内的 WebView、Skia 混排及网页右键事件。X11 测试通过 XTest 验证原生按键送达网页。Linux WPE 和 Windows layered 会把未调用 `PreventDefault()` 的 UI 右键事件交给浏览器。
 
 Debian ARM64 和 WPE 2.54.4 已通过离线帧测试，以及 Xvfb 和 Weston 下的原生 WebView 验收。该虚拟机使用软件 Mesa，WPE 页面通过共享内存输出，DMA-BUF 路径仍需要在具备 DRM 渲染节点的机器上做硬件验收。
 
-构建 `ui_tests` 后，用 `xmake install -o /path/to/stage ui_tests` 生成发布目录。把 `/path/to/stage/bin/ui_tests` 或 Windows 的 `ui_tests.exe` 传给 `python3 benchmark/ui/tests/webview-release.py`，在目标桌面检查离线 XML 网页、Skia GPU 提交、导航拦截、UA、JavaScript 和组件重新挂接。Windows 交叉构建可追加 `--layout-only`，校验可执行文件旁的加载器及其 PE 架构。原生运行需要目标系统上的浏览器运行时。
+构建 `ui_tests` 后，用 `xmake install -o /path/to/stage ui_tests` 生成发布目录。把 `/path/to/stage/bin/ui_tests` 或 Windows 的 `ui_tests.exe` 传给 `python3 benchmark/ui/tests/webview-release.py`，在目标桌面检查离线 XML 网页、请求取消、导航拦截、UA、JavaScript 和组件重新挂接。默认要求实际提交 GPU 帧，追加 `--cpu` 可单独验证 CPU 窗口。Windows 交叉构建可追加 `--layout-only`，校验可执行文件旁的加载器及其 PE 架构。原生运行需要目标系统上的浏览器运行时。
 
 Windows 发布目录可追加 `--layered` 验收 CPU 透明窗口，或追加 `--layered-gpu` 验收 GPU 透明窗口。两个用例都需要可见的 Windows 桌面，检查网页色块、透过网页的 Skia 背景、窗口缩放后的实际提交模式和原生窗口点击。Windows x64 和 ARM64 已通过对象交叉编译，原生用例仍需在 Windows 桌面运行。
 
@@ -1125,7 +1201,15 @@ auto bounce = Animate(*panel,
 
 同一基准还覆盖每个目标有三个透明度关键帧的情形。macOS ARM64 Release 测得 50,000 个同时播放的目标耗时 p95 为 1.87 ms，普通双端点动画在同轮测得 1.44 ms。原生播放可单独通过 `xmake run ui_tests --native-animation` 验证。
 
-`CanvasView` 的绘制由内容变更和属性动画触发。框架记录子树内使用帧回调的组件与正在运行的属性动画，空闲子树无需逐元素执行帧更新。动画可以在组件挂载前开始，也可以从动画的完成回调注册后续动画。
+`CanvasView::SetPaintCallback()` 在 UI 线程提供一个借用的 `SkCanvas*`。回调内使用逻辑像素，画布指针只在本次回调内有效。组件根据实际设备像素密度分配离屏层，GPU 窗口在同一个 Skia GPU 上下文中绘制，CPU 窗口使用光栅表面。常规帧直接合成已绘制的图像。内容变化后调用 `RequestDraw()` 重绘整层，也可以用 `RequestDraw(rect)` 更新局部。尺寸、像素密度或渲染设备变化时会重建离屏层。
+
+`CanvasBoard` 支持主动绘制。应用可在 UI 线程的任意业务代码或输入回调中调用 `Draw()`，立即执行绘制函数并记录为 `SkPicture`。提交后组件直接标记内容和脏区，由下一次系统重绘呈现。使用 `Draw(rect, callback)` 可在还没挂接或排版时用显式逻辑范围记录。绘制函数的 `SkCanvas*` 只在本次调用中有效。连续追加会保留之前的绘制命令。整帧更新用 `Replace()` 替换旧命令，`Clear()` 清空画板。
+
+`<CanvasBoard layer-cache="true" />` 默认复用中间层。追加命令只回放新提交的部分，替换内容、像素密度或渲染设备变化会重建缓存。设置 `layer-cache="false"` 或调用 `SetLayerCachingEnabled(false)` 会把同一批命令直接回放到场景，混合模式作用于当前绘制目标。可用 `xmake run ui_gallery --component CanvasBoard` 查看主动绘制和清空。
+
+`CanvasView` 和 `CanvasBoard` 都提供 `GetCanvasMetrics()`，返回 `logical_size_`、取整后的 `physical_size_`，以及横、纵轴每逻辑像素对应的 `pixel_ratio_`。这些值可用于准备渲染参数。应用向 `SkCanvas*` 提交的坐标仍使用逻辑像素。
+
+框架记录子树内使用帧回调的组件与正在运行的属性动画，空闲子树无需逐元素执行帧更新。动画可以在组件挂载前开始，也可以从动画的完成回调注册后续动画。
 
 同一容器只有少数分支需要逐帧更新时，宿主缓存这些分支在子节点中的顺序。分支的活动状态或树结构变化后重建索引，帧回调里挂接、移除或重排组件时仍遵循当前帧的遍历顺序。`xmake run ui_tests --benchmark-frame-dispatch` 在 5 万个同级 `CanvasView` 中推进一个动画，复用已绘制的 32×32 瓦片。macOS ARM64 Release 改动前后各测三轮，稳定帧的 p95 从 94–131 µs 降到 0.67–1.50 µs。计时覆盖宿主调度和缓存绘制，索引首次建立与系统呈现位于测量范围之外。
 

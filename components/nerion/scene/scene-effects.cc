@@ -24,10 +24,10 @@ constexpr auto kHighQualityIndirect = ScreenSpaceIndirectLightOptions{
     .refine_world_diffuse_patches_ = true};
 
 /**
- * @brief Use the denser contact occlusion grid supported by the portable gather.
+ * @brief Resolve close contacts at half resolution with a small normal-axis depth bias.
  */
 constexpr auto kHighQualityOcclusion =
-    ScreenSpaceAmbientOcclusionOptions{.downsample_ = 2, .horizon_visibility_ = true};
+    ScreenSpaceAmbientOcclusionOptions{.bias_ = 0.002f, .downsample_ = 2, .horizon_visibility_ = true};
 
 /**
  * @brief Spend more samples per reflection ray and reconstruct full-resolution edges separately.

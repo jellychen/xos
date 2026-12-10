@@ -10,6 +10,7 @@
 #include "../postprocess/post-effect.h"
 #include "view-filter.h"
 
+#include <any>
 #include <optional>
 #include <cstddef>
 #include <memory>
@@ -163,6 +164,12 @@ public:
      * @brief Whether the compositor emits this view and any descendants.
      */
     bool visible_{true};
+
+    /**
+     * @brief Optional application data. Starts empty and is ignored by the renderer.
+     * @details Assign a copyable value and read it with std::any_cast<T>(&user_data_).
+     */
+    std::any user_data_{};
 
 protected:
 

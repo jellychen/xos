@@ -15,6 +15,20 @@
 #include <cmath>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kRunningAttribute[] = "running";
+constexpr char kColorAttribute[]   = "color";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kRunningChangedEvent[] = "running-changed";
+
+}
 
 /**
  * @brief Update spinner properties or delegate to Element.
@@ -23,14 +37,14 @@ namespace XOS::UI {
  * @return True when recognized and valid.
  */
 bool ActivityIndicator::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "running") {
+    if (name == kRunningAttribute) {
         if (auto running = Detail::ParseBoolean(value)) {
             SetRunning(*running);
             return true;
         }
         return false;
     }
-    if (name == "color") {
+    if (name == kColorAttribute) {
         if (auto color = Detail::ParseColor(value)) {
             color_ = *color;
             Invalidate();
@@ -51,8 +65,8 @@ void ActivityIndicator::SetRunning(bool running) {
         start_.reset();
         SetFrameUpdatesEnabled(running);
         Invalidate();
-        if (HasEventSubscriber("running-changed")) {
-            static_cast<void>(EmitEvent("running-changed", running));
+        if (HasEventSubscriber(kRunningChangedEvent)) {
+            static_cast<void>(EmitEvent(kRunningChangedEvent, running));
         }
     }
 }

@@ -86,7 +86,8 @@ using XOS::UI::Detail::NativeWebView;
     didFailNavigation:(WKNavigation*)navigation
             withError:(NSError*)error {
     static_cast<void>(navigation);
-    [self Report:WebNavigationPhase::FAILED url:view.URL.absoluteString error:error];
+    NSString* failed = error.userInfo[NSURLErrorFailingURLStringErrorKey];
+    [self Report:WebNavigationPhase::FAILED url:failed ?: view.URL.absoluteString error:error];
 }
 
 /**
@@ -99,8 +100,9 @@ using XOS::UI::Detail::NativeWebView;
     didFailProvisionalNavigation:(WKNavigation*)navigation
                        withError:(NSError*)error {
     static_cast<void>(navigation);
+    NSString* failed = error.userInfo[NSURLErrorFailingURLStringErrorKey];
     [self Report:WebNavigationPhase::FAILED
-             url:pending_url_ ?: view.URL.absoluteString
+             url:failed ?: pending_url_ ?: view.URL.absoluteString
            error:error];
 }
 

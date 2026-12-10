@@ -32,6 +32,7 @@ View& View::operator=(View&& other) {
     }
     post_effects_enabled_ = other.post_effects_enabled_;
     visible_              = other.visible_;
+    user_data_            = std::move(other.user_data_);
     backing_key_          = std::move(other.backing_key_);
     bounds_               = other.bounds_;
     filters_              = std::move(other.filters_);

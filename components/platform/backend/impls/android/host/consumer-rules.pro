@@ -19,4 +19,5 @@
     private static byte[] directory(android.content.Context, boolean);
     private static byte[] homeDirectory(android.content.Context);
     private static int intent(android.content.Context, java.lang.String, java.lang.String, boolean, boolean);
+    private static int openFile(android.content.Context, byte[], java.lang.String, boolean);
 }

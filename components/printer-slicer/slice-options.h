@@ -65,7 +65,7 @@ struct SliceOptions {
      */
     bool detect_bridges_ = true;
     /**
-     * @brief Choose a layer hatch direction for anchoring bridges when adjacent sections differ.
+     * @brief Choose a regional hatch direction for anchoring bridges when adjacent sections differ.
      */
     bool auto_bridge_direction_ = true;
     /**
@@ -130,6 +130,24 @@ struct SliceOptions {
      * @brief Maximum units of candidate and layer evaluation in the automatic support search.
      */
     std::size_t max_support_search_steps_ = 25000000;
+    /**
+     * @brief Deposit exposed top fill in monotonic order with the machine's top-surface settings.
+     */
+    bool finish_top_surfaces_ = false;
+    /**
+     * @brief Add a low-flow finishing pass after the last solid skin on exposed regions.
+     */
+    bool iron_top_surfaces_ = false;
+    /**
+     * @brief Verified free bridge span in millimeters for avoiding trapped automatic supports.
+     * Zero keeps explicit support planning. Calibrate using the actual material and cooling.
+     */
+    double cavity_bridge_span_mm_ = 0.0;
+    /**
+     * @brief Bridge overlap on each backing ledge in millimeters. Zero uses the whole anchored
+     * stroke.
+     */
+    double bridge_anchor_mm_ = 0.0;
 };
 
 }

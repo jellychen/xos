@@ -10,6 +10,20 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kCurrentIndexAttribute[] = "current-index";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kCurrentChangedEvent[] = "current-changed";
+constexpr char k1Event[]              = "-1";
+
+}
 
 /**
  * @brief Parse an XML or theme index after the pages have been installed.
@@ -18,7 +32,7 @@ namespace XOS::UI {
  * @return True for a valid property.
  */
 bool StackedView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name != "current-index") {
+    if (name != kCurrentIndexAttribute) {
         return ElementGroup::SetAttribute(name, value);
     }
     if (value.empty()) {
@@ -158,7 +172,8 @@ std::shared_ptr<Element> StackedView::RemoveChild(const Element& child) {
  * @brief Deliver the decimal index of the current page as a component event.
  */
 void StackedView::EmitCurrentChanged() {
-    static_cast<void>(EmitEvent("current-changed", current_ ? std::to_string(*current_) : "-1"));
+    static_cast<void>(
+        EmitEvent(kCurrentChangedEvent, current_ ? std::to_string(*current_) : k1Event));
 }
 
 }

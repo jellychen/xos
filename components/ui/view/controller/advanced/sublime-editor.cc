@@ -5,6 +5,7 @@
 
 #include "sublime-editor.h"
 
+#include "sublime-editor-theme.h"
 #include "attr/attributes.h"
 #include "platform/system-fonts.h"
 #include "platform/unicode.h"
@@ -20,6 +21,61 @@
 
 namespace XOS::UI {
 namespace {
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char     kWhitespaceText[]        = " \t\r\n";
+constexpr char16_t kExponentCharacters[]    = u".eE+-";
+constexpr char     kDocumentLengthLimit[]   = "8388608";
+constexpr char     kTrue[]                  = "true";
+constexpr char     kPlain[]                 = "plain";
+constexpr char     kJson[]                  = "json";
+constexpr char     kCpp[]                   = "cpp";
+constexpr char     kCustom[]                = "custom";
+constexpr char     kSyntaxPrefix[]          = "syntax-";
+constexpr char     kText[]                  = "text";
+constexpr char     kSupportedStringQuotes[] = "\"'`";
+constexpr char16_t kHorizontalWhitespace[]  = u" \t";
+constexpr char16_t kUtf16True[]             = u"true";
+constexpr char16_t kNull[]                  = u"null";
+constexpr char16_t kFalse[]                 = u"false";
+constexpr char16_t kNewline[]               = u"\n";
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kMaxLengthAttribute[]          = "max-length";
+constexpr char kFontFamilyAttribute[]         = "font-family";
+constexpr char kFontSizeAttribute[]           = "font-size";
+constexpr char kVerticalScrollbarAttribute[]  = "vertical-scrollbar";
+constexpr char kLanguageAttribute[]           = "language";
+constexpr char kKeywordColorsAttribute[]      = "keyword-colors";
+constexpr char kTabWidthAttribute[]           = "tab-width";
+constexpr char kLineNumbersAttribute[]        = "line-numbers";
+constexpr char kTabIndentsAttribute[]         = "tab-indents";
+constexpr char kMultilineAttribute[]          = "multiline";
+constexpr char kInputTypeAttribute[]          = "input-type";
+constexpr char kGutterColorAttribute[]        = "gutter-color";
+constexpr char kGutterBackgroundAttribute[]   = "gutter-background";
+constexpr char kStringColorAttribute[]        = "string-color";
+constexpr char kNumberColorAttribute[]        = "number-color";
+constexpr char kLiteralColorAttribute[]       = "literal-color";
+constexpr char kKeywordColorAttribute[]       = "keyword-color";
+constexpr char kTypeColorAttribute[]          = "type-color";
+constexpr char kFunctionColorAttribute[]      = "function-color";
+constexpr char kCommentColorAttribute[]       = "comment-color";
+constexpr char kSyntaxFunctionsAttribute[]    = "syntax-functions";
+constexpr char kSyntaxQuotesAttribute[]       = "syntax-quotes";
+constexpr char kSyntaxKeywordsAttribute[]     = "syntax-keywords";
+constexpr char kSyntaxTypesAttribute[]        = "syntax-types";
+constexpr char kSyntaxLiteralsAttribute[]     = "syntax-literals";
+constexpr char kSyntaxLineCommentsAttribute[] = "syntax-line-comments";
+
+/**
+ * @brief Default values and palette entries.
+ */
+constexpr char kDefaultFontSize[] = "13";
 
 /**
  * @brief Default monospace family available on the desktop.
@@ -68,7 +124,37 @@ bool IsDigit(char16_t codeUnit) noexcept {
 }
 
 /**
- * @brief Scan the current JSON string without carrying malformed quotes across lines.
+ * @brief Recognize source word boundaries without splitting Unicode identifiers.
+ * @param unit UTF-16 code unit in a physical line.
+ * @return True for an identifier code unit.
+ */
+bool IsSourceWord(char16_t unit) noexcept {
+    return IsDigit(unit) || (unit >= u'a' && unit <= u'z') || (unit >= u'A' && unit <= u'Z') ||
+           unit == u'_' || (unit >= 0x80 && kLineBreaks.find(unit) == std::u16string_view::npos);
+}
+
+/**
+ * @brief Visit whitespace-separated entries in declarative syntax configuration.
+ * @param value Borrowed UTF-8 attribute value.
+ * @param visit Returns false when an entry is invalid.
+ * @return True if every entry was accepted.
+ */
+template <typename Visit>
+bool VisitSyntaxEntries(std::string_view value, Visit visit) {
+    constexpr std::string_view kWhitespace = kWhitespaceText;
+    for (auto start = value.find_first_not_of(kWhitespace); start != value.npos;
+         start = value.find_first_not_of(kWhitespace, start)) {
+        const auto end = value.find_first_of(kWhitespace, start);
+        if (!visit(value.substr(start, end - start))) {
+            return false;
+        }
+        start = end;
+    }
+    return true;
+}
+
+/**
+ * @brief Scan a quoted string without carrying malformed quotes across lines.
  * @param text Text of the visible shaping block.
  * @param start Offset of its opening quote.
  * @return First code unit after the string.
@@ -80,7 +166,7 @@ std::size_t ScanString(std::u16string_view text, std::size_t start) noexcept {
         if (kLineBreaks.find(codeUnit) != std::u16string_view::npos) {
             return end;
         }
-        if (!escaped && codeUnit == u'"') {
+        if (!escaped && codeUnit == text[start]) {
             return end + 1;
         }
         escaped = !escaped && codeUnit == u'\\';
@@ -97,9 +183,56 @@ std::size_t ScanString(std::u16string_view text, std::size_t start) noexcept {
 std::size_t ScanNumber(std::u16string_view text, std::size_t start) noexcept {
     auto end = start + 1;
     while (end < text.size() &&
-           (IsDigit(text[end]) ||
-            std::u16string_view(u".eE+-").find(text[end]) != std::u16string_view::npos)) {
+           (IsDigit(text[end]) || std::u16string_view(kExponentCharacters).find(text[end]) !=
+                                      std::u16string_view::npos)) {
         ++end;
+    }
+    return end;
+}
+
+/**
+ * @brief Scan custom decimal, hexadecimal, binary or octal source numbers.
+ * @param text Borrowed text of a shaping block.
+ * @param start Offset of a leading digit or decimal point.
+ * @return First code unit outside the numeric literal.
+ */
+std::size_t ScanSourceNumber(std::u16string_view text, std::size_t start) noexcept {
+    const auto scanDigits = [&](std::size_t at, char16_t maximum, bool hexadecimal = false) {
+        while (at < text.size()) {
+            const auto unit = text[at];
+            if ((unit < u'0' || unit > maximum) && unit != u'_' &&
+                !(hexadecimal && ((unit >= u'a' && unit <= u'f') || (unit >= u'A' && unit <= u'F')))) {
+                break;
+            }
+            ++at;
+        }
+        return at;
+    };
+    if (text[start] == u'0' && text.size() - start > 2) {
+        switch (text[start + 1]) {
+            case u'x':
+            case u'X':
+                return scanDigits(start + 2, u'9', true);
+            case u'o':
+            case u'O':
+                return scanDigits(start + 2, u'7');
+            case u'b':
+            case u'B':
+                return scanDigits(start + 2, u'1');
+        }
+    }
+    auto end = scanDigits(start, u'9');
+    if (end < text.size() && text[end] == u'.') {
+        end = scanDigits(end + 1, u'9');
+    }
+    if (end < text.size() && (text[end] == u'e' || text[end] == u'E')) {
+        auto exponent = end + 1;
+        if (exponent < text.size() && (text[exponent] == u'+' || text[exponent] == u'-')) {
+            ++exponent;
+        }
+        if (exponent < text.size() && IsDigit(text[exponent])) {
+            end = scanDigits(exponent, u'9');
+        }
     }
     return end;
 }
@@ -111,16 +244,11 @@ std::size_t ScanNumber(std::u16string_view text, std::size_t start) noexcept {
  */
 SublimeEditor::SublimeEditor() {
     static_cast<void>(SetMultiline(true));
-    TextField::SetAttribute("max-length", "8388608");
-    TextField::SetAttribute("font-family", kMonospace);
-    TextField::SetAttribute("font-size", "13");
-    TextField::SetAttribute("text-color", "#F8F8F2");
-    TextField::SetAttribute("accent-color", "#B8B687");
-    TextField::SetAttribute("outline-color", "#3B3E35");
-    TextField::SetAttribute("vertical-scrollbar", "true");
-    TextField::SetAttribute("scrollbar-thumb-color", "#77786C");
-    TextField::SetAttribute("scrollbar-track-color", "#272822");
-    SetBackground(0xff272822);
+    TextField::SetAttribute(kMaxLengthAttribute, kDocumentLengthLimit);
+    TextField::SetAttribute(kFontFamilyAttribute, kMonospace);
+    TextField::SetAttribute(kFontSizeAttribute, kDefaultFontSize);
+    TextField::SetAttribute(kVerticalScrollbarAttribute, kTrue);
+    SublimeEditorTheme::ApplyDefaults(*this);
 }
 
 /**
@@ -130,17 +258,28 @@ SublimeEditor::SublimeEditor() {
  * @return True when the attribute is valid and applied.
  */
 bool SublimeEditor::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "language") {
-        if (value != "plain" && value != "json" && value != "cpp") {
+    if (name == kLanguageAttribute) {
+        constexpr std::pair<std::string_view, Language> kLanguages[]{
+            { kPlain,  Language::PLAIN},
+            {  kJson,   Language::JSON},
+            {   kCpp,    Language::CPP},
+            {kCustom, Language::CUSTOM},
+        };
+        const auto match = std::ranges::find_if(
+            kLanguages, [value](const auto& entry) { return entry.first == value; });
+        if (match == std::end(kLanguages)) {
             return false;
         }
-        language_ = value == "cpp"    ? Language::CPP
-                    : value == "json" ? Language::JSON
-                                      : Language::PLAIN;
-        InvalidateTextPresentation();
+        if (language_ != match->second) {
+            language_ = match->second;
+            InvalidateTextPresentation();
+        }
         return true;
     }
-    if (name == "tab-width") {
+    if (name.starts_with(kSyntaxPrefix) || name == kKeywordColorsAttribute) {
+        return SetSyntaxAttribute(name, value);
+    }
+    if (name == kTabWidthAttribute) {
         if (value.empty()) {
             return false;
         }
@@ -153,41 +292,42 @@ bool SublimeEditor::SetAttribute(std::string_view name, std::string_view value) 
         tab_width_ = width;
         return true;
     }
-    if (name == "line-numbers" || name == "tab-indents" || name == "multiline") {
+    if (name == kLineNumbersAttribute || name == kTabIndentsAttribute ||
+        name == kMultilineAttribute) {
         const auto enabled = Detail::ParseBoolean(value);
         if (!enabled) {
             return false;
         }
-        if (name == "multiline") {
+        if (name == kMultilineAttribute) {
             return *enabled && SetMultiline(true);
         }
-        if (name == "line-numbers") {
+        if (name == kLineNumbersAttribute) {
             SetLineNumbersVisible(*enabled);
         } else {
             tab_indents_ = *enabled;
         }
         return true;
     }
-    if (name == "input-type") {
-        return value == "text" && SetInputType(InputType::TEXT);
+    if (name == kInputTypeAttribute) {
+        return value == kText && SetInputType(InputType::TEXT);
     }
-    if (name == "gutter-color" || name == "gutter-background") {
+    if (name == kGutterColorAttribute || name == kGutterBackgroundAttribute) {
         const auto color = Detail::ParseColor(value);
         if (!color) {
             return false;
         }
-        (name == "gutter-color" ? gutter_color_ : gutter_background_) = *color;
+        (name == kGutterColorAttribute ? gutter_color_ : gutter_background_) = *color;
         Invalidate();
         return true;
     }
     constexpr std::pair<std::string_view, SkColor SublimeEditor::*> kTokenColors[]{
-        {  "string-color",   &SublimeEditor::string_color_},
-        {  "number-color",   &SublimeEditor::number_color_},
-        { "literal-color",  &SublimeEditor::literal_color_},
-        { "keyword-color",  &SublimeEditor::keyword_color_},
-        {    "type-color",     &SublimeEditor::type_color_},
-        {"function-color", &SublimeEditor::function_color_},
-        { "comment-color",  &SublimeEditor::comment_color_},
+        {  kStringColorAttribute,   &SublimeEditor::string_color_},
+        {  kNumberColorAttribute,   &SublimeEditor::number_color_},
+        { kLiteralColorAttribute,  &SublimeEditor::literal_color_},
+        { kKeywordColorAttribute,  &SublimeEditor::keyword_color_},
+        {    kTypeColorAttribute,     &SublimeEditor::type_color_},
+        {kFunctionColorAttribute, &SublimeEditor::function_color_},
+        { kCommentColorAttribute,  &SublimeEditor::comment_color_},
     };
     for (const auto& [attribute, target] : kTokenColors) {
         if (name == attribute) {
@@ -195,12 +335,100 @@ bool SublimeEditor::SetAttribute(std::string_view name, std::string_view value) 
             if (!color) {
                 return false;
             }
-            this->*target = *color;
-            InvalidateTextPresentation();
+            if (this->*target != *color) {
+                this->*target = *color;
+                if (language_ != Language::PLAIN) {
+                    InvalidateTextPresentation();
+                }
+            }
             return true;
         }
     }
     return TextField::SetAttribute(name, value);
+}
+
+/**
+ * @brief Check the same whole-word syntax rules used during tokenization.
+ * @param word Keyword from a user palette or a source language profile.
+ * @return True if the word starts with an identifier character and has no separators.
+ */
+bool SublimeEditor::IsSyntaxKeyword(std::u16string_view word) noexcept {
+    return !word.empty() && !IsDigit(word.front()) && std::ranges::all_of(word, IsSourceWord);
+}
+
+/**
+ * @brief Validate and apply external lexical rules without changing document state.
+ * @param name Syntax attribute or exact keyword override.
+ * @param value Borrowed UTF-8 attribute value.
+ * @return True when the attribute is valid and applied.
+ */
+bool SublimeEditor::SetSyntaxAttribute(std::string_view name, std::string_view value) {
+    const auto update = [this](auto& current, auto next, bool active) {
+        if (current != next) {
+            current = std::move(next);
+            if (active) {
+                InvalidateTextPresentation();
+            }
+        }
+        return true;
+    };
+    if (name == kKeywordColorsAttribute) {
+        decltype(keyword_colors_) colors;
+        if (!VisitSyntaxEntries(value, [&](std::string_view entry) {
+                const auto equal = entry.find('=');
+                if (equal == entry.npos || equal == 0) {
+                    return false;
+                }
+                auto       word  = Detail::ToUtf16(entry.substr(0, equal));
+                const auto color = Detail::ParseColor(entry.substr(equal + 1));
+                return IsSyntaxKeyword(word) && color &&
+                       colors.try_emplace(std::move(word), *color).second;
+            })) {
+            return false;
+        }
+        const auto active = language_ == Language::CPP || language_ == Language::CUSTOM;
+        return update(keyword_colors_, std::move(colors), active);
+    }
+    const auto active = language_ == Language::CUSTOM;
+    if (name == kSyntaxFunctionsAttribute) {
+        const auto enabled = Detail::ParseBoolean(value);
+        return enabled && update(syntax_functions_, *enabled, active);
+    }
+    if (name == kSyntaxQuotesAttribute) {
+        if (value.find_first_not_of(kSupportedStringQuotes) != value.npos) {
+            return false;
+        }
+        return update(syntax_quotes_, Detail::ToUtf16(value), active);
+    }
+    constexpr std::pair<std::string_view, std::vector<std::u16string> SublimeEditor::*> kLists[]{
+        {    kSyntaxKeywordsAttribute,      &SublimeEditor::syntax_keywords_},
+        {       kSyntaxTypesAttribute,         &SublimeEditor::syntax_types_},
+        {    kSyntaxLiteralsAttribute,      &SublimeEditor::syntax_literals_},
+        {kSyntaxLineCommentsAttribute, &SublimeEditor::syntax_line_comments_},
+    };
+    for (const auto& [attribute, target] : kLists) {
+        if (name != attribute) {
+            continue;
+        }
+        const bool                  comments = target == &SublimeEditor::syntax_line_comments_;
+        std::vector<std::u16string> entries;
+        if (!VisitSyntaxEntries(value, [&](std::string_view entry) {
+                auto word = Detail::ToUtf16(entry);
+                if (comments ? word.empty() || IsSourceWord(word.front()) ||
+                                   word.find_first_of(kLineBreaks) != word.npos
+                             : !IsSyntaxKeyword(word)) {
+                    return false;
+                }
+                entries.push_back(std::move(word));
+                return true;
+            })) {
+            return false;
+        }
+        std::ranges::sort(entries);
+        entries.erase(std::unique(entries.begin(), entries.end()), entries.end());
+        return update(this->*target, std::move(entries), active);
+    }
+    return false;
 }
 
 /**
@@ -373,8 +601,12 @@ void SublimeEditor::AppendParagraphText(
         return;
     }
 
-    auto plainStart = std::size_t{0};
-    const auto append     = [&](std::size_t start, std::size_t end, SkColor color) {
+    const std::u16string_view source(text);
+    auto       plainStart = std::size_t{0};
+    const auto append = [&](std::size_t start, std::size_t end, SkColor color) {
+        if (color == style.getColor()) {
+            return;
+        }
         if (plainStart < start) {
             builder.addText(text.substr(plainStart, start - plainStart));
         }
@@ -384,6 +616,10 @@ void SublimeEditor::AppendParagraphText(
         builder.addText(text.substr(start, end - start));
         builder.pop();
         plainStart = end;
+    };
+    const auto keywordColor = [&](std::size_t start, std::size_t end) {
+        const auto override = keyword_colors_.find(source.substr(start, end - start));
+        return override == keyword_colors_.end() ? keyword_color_ : override->second;
     };
     if (language_ == Language::CPP) {
         const SkColor colors[]{
@@ -395,8 +631,51 @@ void SublimeEditor::AppendParagraphText(
             comment_color_};
         Detail::VisitCppTokens(
             text, context, [&](std::size_t start, std::size_t end, Detail::CppToken token) {
-                append(start, end, colors[static_cast<std::size_t>(token)]);
+                append(
+                    start,
+                    end,
+                    token == Detail::CppToken::KEYWORD && !keyword_colors_.empty()
+                        ? keywordColor(start, end)
+                        : colors[static_cast<std::size_t>(token)]);
             });
+    } else if (language_ == Language::CUSTOM) {
+        for (auto start = std::size_t{0}; start < source.size();) {
+            const auto unit    = source[start];
+            const bool comment = std::ranges::any_of(
+                syntax_line_comments_, [&](const auto& prefix) {
+                    return source.substr(start).starts_with(prefix);
+                });
+            auto end = start + 1;
+            if (comment) {
+                end = std::min(source.find_first_of(kLineBreaks, start), source.size());
+                append(start, end, comment_color_);
+            } else if (syntax_quotes_.find(unit) != syntax_quotes_.npos) {
+                end = ScanString(source, start);
+                append(start, end, string_color_);
+            } else if (IsDigit(unit) ||
+                       (unit == u'.' && end < source.size() && IsDigit(source[end]))) {
+                end = ScanSourceNumber(source, start);
+                append(start, end, number_color_);
+            } else if (IsSourceWord(unit)) {
+                while (end < source.size() && IsSourceWord(source[end])) {
+                    ++end;
+                }
+                const auto word = source.substr(start, end - start);
+                if (std::ranges::binary_search(syntax_keywords_, word, std::less<>{})) {
+                    append(start, end, keywordColor(start, end));
+                } else if (std::ranges::binary_search(syntax_types_, word, std::less<>{})) {
+                    append(start, end, type_color_);
+                } else if (std::ranges::binary_search(syntax_literals_, word, std::less<>{})) {
+                    append(start, end, literal_color_);
+                } else if (syntax_functions_) {
+                    const auto next = source.find_first_not_of(kHorizontalWhitespace, end);
+                    if (next < source.size() && source[next] == u'(') {
+                        append(start, end, function_color_);
+                    }
+                }
+            }
+            start = end;
+        }
     } else {
         for (auto start = std::size_t{0}; start < text.size();) {
             const auto codeUnit = text[start];
@@ -411,9 +690,9 @@ void SublimeEditor::AppendParagraphText(
                 end   = ScanNumber(text, start);
                 color = number_color_;
             } else if (
-                text.compare(start, 4, u"true") == 0 || text.compare(start, 4, u"null") == 0) {
+                text.compare(start, 4, kUtf16True) == 0 || text.compare(start, 4, kNull) == 0) {
                 end = start + 4;
-            } else if (text.compare(start, 5, u"false") == 0) {
+            } else if (text.compare(start, 5, kFalse) == 0) {
                 end = start + 5;
             }
             if (start == end) {
@@ -609,7 +888,7 @@ bool SublimeEditor::InsertNewline() {
     TextInputEvent edit;
     edit.type_        = TextInputEvent::Type::REPLACE;
     edit.replacement_ = std::minmax(state.anchor_, state.caret_);
-    edit.text_        = u"\n";
+    edit.text_        = kNewline;
     edit.text_.append(text.substr(start, end - start));
     return TextField::OnTextInput(edit);
 }

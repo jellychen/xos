@@ -132,19 +132,6 @@ constexpr GallerySpecimen kCatalog[]{
     {   "MarkdownEditor",        "Text Markdown source editor", R"xml(
       <MarkdownEditor id="sample" width="100%" height="360"
                       src="markdown-example.md" on-markdown-edited="log" />)xml"},
-    {   "MarkdownWorkspace",     "Text Markdown editor live preview split", R"xml(
-      <Flex gap="10" width="100%">
-        <Flex flex-direction="row" gap="5">
-          <Button text="Edit" width="62" on-click="markdown-edit" />
-          <Button text="Read only" width="76" on-click="markdown-preview" />
-          <Button text="Split" width="62" on-click="markdown-split" />
-          <ComboBox id="markdown-pack-picker" width="130" placeholder="Theme pack" items="Paper|Ink"
-                    on-selection-changed="markdown-theme-pack" />
-        </Flex>
-        <MarkdownWorkspace id="sample" width="100%" height="370" mode="split"
-                           src="markdown-example.md"
-                           on-markdown-mode-changed="log" on-markdown-theme-changed="log" />
-      </Flex>)xml"},
     {          "Console",                           "Text terminal input output", R"xml(
       <Console id="sample" width="100%" height="190" prompt="› " placeholder="Enter a command" />)xml"},
     {   "sublime-editor",         "Text source code editing line numbers syntax", R"xml(
@@ -303,6 +290,14 @@ constexpr GallerySpecimen kCatalog[]{
                   autoplay="true" loop="true" />)xml"},
     {       "CanvasView",                                  "Display custom Skia", R"xml(
       <CanvasView id="sample" width="304" height="184" on-pointer-down="log" />)xml"},
+    {      "CanvasBoard",                               "Draw on demand", R"xml(
+      <Flex gap="8">
+        <Flex flex-direction="row" gap="6">
+          <Button text="Draw" on-click="board-draw" />
+          <Button text="Clear" on-click="board-clear" />
+        </Flex>
+        <CanvasBoard id="sample" width="304" height="184" layer-cache="true" />
+      </Flex>)xml"},
     {          "WebView",                               "Display browser native", R"xml(
       <Flex width="100%" gap="10">
         <Button text="Skia button" style="DesktopPrimary" height="27" on-click="log" />

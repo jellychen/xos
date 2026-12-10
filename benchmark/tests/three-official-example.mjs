@@ -42,7 +42,197 @@ function LampOrbit(eye, azimuth) {
     `;
 }
 
+// Both original glTF pages use the same pinned Draco worker and binary.
+const gltfDraco = [{
+    relative: "jsm/libs/draco/gltf/draco_wasm_wrapper.js", mime: "text/javascript",
+    sha256: "8bb2952d2ba7d67e1414f8df819410cb0434a666be53f671fff75f68843d76f6",
+}, {
+    relative: "jsm/libs/draco/gltf/draco_decoder.wasm", mime: "application/wasm",
+    sha256: "a680d927bed9cb864ddbd63521868891af2bfbe755092761b4837487618df8ac",
+}];
+
 const examples = {
+    obj: {
+        name: "webgl_loader_obj",
+        sha256: "76118733c2a7e048e3380801b8a6a4e86fce09cb61c4942ddcf9001b6f5572a7",
+        assets: [
+            {
+                relative: "models/obj/male02/male02.obj", mime: "text/plain",
+                sha256: "6e521dceb9cf5b0d9b375c607364f23c7a9db7d56a135f2a74c2da698b7671b3",
+            },
+            {
+                relative: "models/obj/male02/male02.mtl", mime: "text/plain",
+                sha256: "a1d2f6df681197208221b74e6c32d74207a38fb84119ed55452998ed24b0e8ce",
+            },
+            {
+                relative: "models/obj/male02/01_-_Default1noCulling.JPG", mime: "image/jpeg",
+                sha256: "3259a89133a08c2063a565b3eaaa442ba9b9521117ffdddc88d4ae7079b05803",
+            },
+            {
+                relative: "models/obj/male02/male-02-1noCulling.JPG", mime: "image/jpeg",
+                sha256: "672bbeb356bbe8a1e30790412573e6794fd2adf69ebc38bbdf090ab811141ab3",
+            },
+            {
+                relative: "models/obj/male02/orig_02_-_Defaul1noCulling.JPG", mime: "image/jpeg",
+                sha256: "303095f93c5f72c65a744e4ab47fe967332a69ea4b4206b8cefcae13cf5a2291",
+            },
+        ],
+        addons: ["loaders/MTLLoader.js", "loaders/OBJLoader.js", "controls/OrbitControls.js"],
+        ready: `Boolean(renderer && scene && (() => {
+            let pending = false;
+            scene.traverse(node => {
+                const materials = Array.isArray(node.material) ? node.material : [node.material];
+                pending ||= materials.some(material => material?.map &&
+                    (!material.map.image?.complete || !material.map.image.naturalWidth));
+            });
+            return !pending;
+        })())`,
+        prepare: "",
+        // Keep the original MTL renderer and camera-mounted light while prescribing the orbit.
+        render: `
+            const angle = (frame - 1) * 0.0025;
+            camera.position.set(2.5 * Math.sin(angle), 0, 2.5 * Math.cos(angle));
+            animate();
+        `,
+    },
+    afterimage: {
+        name: "webgl_postprocessing_afterimage",
+        sha256: "756d8a42b4ab624feffa2d6f3a538239033ccf03766410dd8dcf90f6e31796d0",
+        samples: 0,
+        addons: ["libs/lil-gui.module.min.js", "postprocessing/EffectComposer.js",
+            "postprocessing/RenderPass.js", "postprocessing/AfterimagePass.js",
+            "postprocessing/OutputPass.js", "postprocessing/ShaderPass.js",
+            "postprocessing/MaskPass.js", "postprocessing/Pass.js",
+            "shaders/AfterimageShader.js", "shaders/CopyShader.js", "shaders/OutputShader.js"],
+        ready: "Boolean(composer)",
+        prepare: "let nxrTick = 0;",
+        // Replay every tick so the history at each capture matches the original loop.
+        render: `
+            if (frame <= nxrTick) {
+                // Benchmark warmup reuses the renderer as it returns to the first camera tick.
+                nxrTick = 0;
+                mesh.rotation.set(0, 0, 0);
+            }
+            while (nxrTick < frame) {
+                animate();
+                nxrTick++;
+            }
+        `,
+        scale: "composer.setPixelRatio(ratio);",
+    },
+    horse: {
+        name: "webgl_morphtargets_horse",
+        sha256: "7b3cbce8efbebdd90df29f8a4019ce0a203959004b8f5c8b97381acd1c3d840f",
+        samples: 0,
+        assets: [{
+            relative: "models/gltf/Horse.glb", mime: "model/gltf-binary",
+            sha256: "bebaa4a60ba373317e25bf20f049f26ad0f5c86d4731ab67d46eb8c93c920947",
+        }],
+        addons: ["libs/stats.module.js", "loaders/GLTFLoader.js", "utils/BufferGeometryUtils.js",
+            "utils/SkeletonUtils.js"],
+        ready: "Boolean(mixer)",
+        prepare: "",
+        // Keep the stock pose update and substitute deterministic 60 Hz input times.
+        render: `
+            theta = (frame - 1) * 0.1;
+            prevTime = frame * 1000 / 60;
+            mixer.setTime(frame / 60);
+            const clock = Date.now;
+            try {
+                Date.now = () => prevTime;
+                render();
+            } finally {
+                Date.now = clock;
+            }
+        `,
+    },
+    "gltf-instancing": {
+        name: "webgl_loader_gltf_instancing",
+        sha256: "d0a5ccd5df8fb32dc9a17f2aa6ac2c29ac0ddb6b1d472fae90ec66d7f9891296",
+        assets: [royalEsplanade,
+            {
+                relative: "models/gltf/DamagedHelmet/glTF-instancing/DamagedHelmetGpuInstancing.gltf",
+                mime: "model/gltf+json",
+                sha256: "09ccbc68473fe7f32fd65a78f506edf79a4b8306f5cba7097d8d9ef00f5aa070",
+            },
+            {
+                relative: "models/gltf/DamagedHelmet/glTF-instancing/GpuInstancingRotation.bin",
+                mime: "application/octet-stream",
+                sha256: "f4d2726aa7ba9b5721fa1bae96bba6f72c093c98fe0b5bdb962aa9ebe3bc5036",
+            },
+            {
+                relative: "models/gltf/DamagedHelmet/glTF-instancing/GpuInstancingScale.bin",
+                mime: "application/octet-stream",
+                sha256: "db25d49dc1f5006a73862b9871891997a9d3bf9ba19f7fc9268c62d2aba983b2",
+            },
+            {
+                relative: "models/gltf/DamagedHelmet/glTF-instancing/GpuInstancingTranslation.bin",
+                mime: "application/octet-stream",
+                sha256: "8d8eb81f44671e2290a236548431d3f8e2df26183aa2c207166874caf3142ad1",
+            },
+            {
+                relative: "models/gltf/DamagedHelmet/glTF/DamagedHelmet.bin",
+                mime: "application/octet-stream",
+                sha256: "61b33ead6aa3de23f39f02aaf0965bc3988575716a768f45b15d5ea3fb783fdf",
+            },
+            {
+                relative: "models/gltf/DamagedHelmet/glTF/Default_AO.jpg",
+                mime: "image/jpeg",
+                sha256: "7024051b65ed2ead8d24ebc9bd5ea61d4c21639a57b15dab29870668bcc6b90f",
+            },
+            {
+                relative: "models/gltf/DamagedHelmet/glTF/Default_albedo.jpg",
+                mime: "image/jpeg",
+                sha256: "2dc95e87aeb0cd7c8a65ef0eb8b23212388da0534ca379811427a9a8780511f5",
+            },
+            {
+                relative: "models/gltf/DamagedHelmet/glTF/Default_emissive.jpg",
+                mime: "image/jpeg",
+                sha256: "dd0057989f22f93a4ab796d06ebf85a7c12fbfae1d59a86ae8b0c54770dc1159",
+            },
+            {
+                relative: "models/gltf/DamagedHelmet/glTF/Default_metalRoughness.jpg",
+                mime: "image/jpeg",
+                sha256: "0f05e7ffbeaa974f7d2c83436b04109969966d64ab188cbc3a19a265a0a69ae0",
+            },
+            {
+                relative: "models/gltf/DamagedHelmet/glTF/Default_normal.jpg",
+                mime: "image/jpeg",
+                sha256: "f253ba09a90a86ffd8a807dc45d7953111f8b3421e15d7a21d1e915b01dd33c1",
+            },
+        ],
+        addons: ["controls/OrbitControls.js", "loaders/GLTFLoader.js", "loaders/UltraHDRLoader.js",
+            "utils/BufferGeometryUtils.js", "utils/SkeletonUtils.js"],
+        ready: "Boolean(renderer && scene.environment && scene.children.length)",
+        prepare: "",
+        render: `
+            const angle = (frame - 1) * 0.0025;
+            camera.position.set(-0.90 * Math.cos(angle) - 0.89 * Math.sin(angle), 0.41,
+                                -0.89 * Math.cos(angle) + 0.90 * Math.sin(angle));
+            camera.lookAt(0, 0.25, 0);
+            render();
+        `,
+    },
+    "gltf-avif": {
+        name: "webgl_loader_gltf_avif",
+        sha256: "f6b3e0d31c97a7e78333ea7255ca249f112f82e56704ab7680f98a772f6b3f61",
+        assets: [{
+            relative: "models/gltf/AVIFTest/forest_house.glb", mime: "model/gltf-binary",
+            sha256: "d7e567c978c1b266744e20f8418f29e90591e38a2bd6fdb5220c3b9eed91a137",
+        }, ...gltfDraco],
+        addons: ["controls/OrbitControls.js", "loaders/DRACOLoader.js", "loaders/GLTFLoader.js",
+            "utils/BufferGeometryUtils.js", "utils/SkeletonUtils.js"],
+        ready: "Boolean(renderer && scene.children.length)",
+        prepare: "",
+        // Apply the same camera drag to the original scene at each one-based frame.
+        render: `
+            const angle = (frame - 1) * 0.0025;
+            camera.position.set(1.5 * Math.cos(angle) + 9 * Math.sin(angle), 4,
+                                9 * Math.cos(angle) - 1.5 * Math.sin(angle));
+            camera.lookAt(0, 2, 0);
+            render();
+        `,
+    },
     cube: {
         name: "webgl_geometry_cube",
         sha256: "022a3727ba58f70020ab9a48ac27d510e4881426f75db6d5838f044e1ed18430",
@@ -93,13 +283,7 @@ const examples = {
         assets: [royalEsplanade, {
             relative: "models/gltf/IridescentDishWithOlives.glb", mime: "model/gltf-binary",
             sha256: "98a6db7fbc0b90b9807fd57189e8cf71642672ee0301609b0aabcc28c698f29f",
-        }, {
-            relative: "jsm/libs/draco/gltf/draco_wasm_wrapper.js", mime: "text/javascript",
-            sha256: "8bb2952d2ba7d67e1414f8df819410cb0434a666be53f671fff75f68843d76f6",
-        }, {
-            relative: "jsm/libs/draco/gltf/draco_decoder.wasm", mime: "application/wasm",
-            sha256: "a680d927bed9cb864ddbd63521868891af2bfbe755092761b4837487618df8ac",
-        }],
+        }, ...gltfDraco],
         addons: ["controls/OrbitControls.js", "loaders/DRACOLoader.js",
             "loaders/GLTFLoader.js", "loaders/UltraHDRLoader.js",
             "utils/BufferGeometryUtils.js", "utils/SkeletonUtils.js"],
@@ -264,6 +448,28 @@ const examples = {
             animate();
         `,
     },
+    "animation-multiple": {
+        name: "webgl_animation_multiple",
+        sha256: "3cdb9eab9ff00e70a511e8e6b89cb38415e00eca384ddaaa99f83dba1c1167e8",
+        assets: [{
+            relative: "models/gltf/Soldier.glb", mime: "model/gltf-binary",
+            sha256: "dfb230fc1f942f259dd00281a1186953ad602fc5d69067ce63e24b2aa439736b",
+        }],
+        addons: ["libs/lil-gui.module.min.js", "loaders/GLTFLoader.js",
+            "utils/BufferGeometryUtils.js", "utils/SkeletonUtils.js"],
+        ready: "Boolean(renderer && mixers.length === 3)",
+        prepare: "let nxrTick = 0;",
+        render: `
+            if (frame <= nxrTick) {
+                for (const mixer of mixers) mixer.setTime(0);
+                nxrTick = 0;
+            }
+            const delta = (frame - nxrTick) / 60;
+            for (const mixer of mixers) mixer.update(delta);
+            nxrTick = frame;
+            renderer.render(scene, camera);
+        `,
+    },
     soldier: {
         name: "webgl_animation_skinning_blending",
         sha256: "f258936939ce2940dad1f8f21e6a9fba70edea5dd4a7327a51e93c77b113d8f8",
@@ -345,7 +551,7 @@ export function OfficialExampleFrames(kind) {
  * @param {string} kind Key of the example selected by the caller.
  */
 export async function AddOfficialExampleAssets(assets, root, kind) {
-    const { name, sha256, prepare, ready, render, assets: fixtureAssets = [],
+    const { name, sha256, prepare, ready, render, scale = "", assets: fixtureAssets = [],
         deterministicSource, addons = [] } = examples[kind];
     const path = `/examples/${name}.html`;
     const bytes = await readFile(join(root, "examples", name + ".html"));
@@ -364,6 +570,7 @@ export async function AddOfficialExampleAssets(assets, root, kind) {
             revision: THREE.REVISION,
             ready: () => ${ready},
             render: frame => { ${render} },
+            setScale: ratio => { renderer.setPixelRatio(ratio); ${scale} },
             get gl() { return renderer.getContext(); },
             get renderer() { return renderer; },
         };
@@ -428,25 +635,28 @@ async function EnableLinearResolveDiagnostic(page) {
 }
 
 /**
- * @brief Capture the stock 4× MSAA canvas or measure GPU completion for 100 frames.
+ * @brief Capture a stock canvas or measure GPU completion for 100 frames.
  * @param {import("playwright").Page} page Playwright page sharing the reference server.
  * @param {string} kind Key of the example selected by the caller.
  * @param {boolean} benchmark Whether to time the frame sequence instead of copying the canvas.
+ * @param {number} scale Physical pixel ratio used for the untimed spatial reference.
  * @return {Promise<object[]>} Zero captures for timing, or one RGB sheet of the requested poses.
  */
-export async function ReferenceOfficialFrames(page, kind, benchmark) {
-    const { name } = examples[kind];
+export async function ReferenceOfficialFrames(page, kind, benchmark, scale = 1) {
+    const { name, samples = 4 } = examples[kind];
     const frames = OfficialExampleFrames(kind);
     await page.setViewportSize({ width: 640, height: 432 });
     await page.goto(new URL(`/examples/${name}.html`, page.url()).href);
     await page.waitForFunction(() => window.nxrOfficialExample?.ready());
-    await page.evaluate(() => {
-        const { gl, revision } = window.nxrOfficialExample;
+    await page.evaluate(expectedSamples => {
+        const { gl, renderer, revision } = window.nxrOfficialExample;
+        // Some pages start their loop from async loader callbacks after the hook is installed.
+        renderer.setAnimationLoop(null);
         if (revision !== "187" || gl.drawingBufferWidth !== 640 ||
-            gl.drawingBufferHeight !== 432 || gl.getParameter(gl.SAMPLES) !== 4) {
-            throw new Error("Official comparison requires r187 and a 640×432 4× MSAA buffer");
+            gl.drawingBufferHeight !== 432 || gl.getParameter(gl.SAMPLES) !== expectedSamples) {
+            throw new Error(`Expected a 640×432 r187 buffer with ${expectedSamples} MSAA samples`);
         }
-    });
+    }, samples);
     if (kind === "instancing-morph" && process.env.NXR_REFERENCE_MORPH_NO_SHADOWS === "1") {
         console.log("Diagnostic comparison with shadow maps disabled");
     }
@@ -460,10 +670,21 @@ export async function ReferenceOfficialFrames(page, kind, benchmark) {
             const { gl, render } = window.nxrOfficialExample;
             return ProfileCompletedFrames(gl, index => render(index + 1), 7, 100);
         });
-        console.log(`Three.js r187 ${name} (640×432, 4× MSAA)`);
+        console.log(`Three.js r187 ${name} (640×432, ${samples || 1} sample(s))`);
         console.log(`Update to GPU completion p50 ${frameP50.toFixed(6)} ms, p95 `
             + `${frameP95.toFixed(6)} ms (100 frames)`);
         return [];
+    }
+    if (scale !== 1) {
+        await page.evaluate(({ ratio, samples }) => {
+            // Preserve CSS viewport, camera, assets and animation. Only spatial sampling changes.
+            const { gl, setScale } = window.nxrOfficialExample;
+            setScale(ratio);
+            if (gl.drawingBufferWidth !== 640 * ratio || gl.drawingBufferHeight !== 432 * ratio ||
+                gl.getParameter(gl.SAMPLES) !== samples) {
+                throw new Error("Supersampled framebuffer size or MSAA count differs");
+            }
+        }, { ratio: scale, samples });
     }
     const capture = await page.evaluate(frameNumbers => {
         const { gl, render, revision } = window.nxrOfficialExample;

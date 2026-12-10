@@ -11,6 +11,7 @@
 #include "attr/attributes.h"
 #include "platform/application.h"
 #include "platform/unicode.h"
+#include "common/thread/post-task-and-reply.h"
 #include "common/thread/task-thread.h"
 
 #include "modules/skparagraph/include/ParagraphBuilder.h"
@@ -22,6 +23,46 @@
 
 namespace XOS::UI {
 namespace {
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char16_t kHorizontalWhitespace[] = u" \t";
+constexpr char16_t kTildeFence[]           = u"~~~";
+constexpr char16_t kBacktickFence[]        = u"```";
+constexpr char     kTransparent[]          = "transparent";
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kTextColorAttribute[]           = "text-color";
+constexpr char kOutlineColorAttribute[]        = "outline-color";
+constexpr char kAccentColorAttribute[]         = "accent-color";
+constexpr char kScrollbarThumbColorAttribute[] = "scrollbar-thumb-color";
+constexpr char kScrollbarTrackColorAttribute[] = "scrollbar-track-color";
+constexpr char kGutterBackgroundAttribute[]    = "gutter-background";
+constexpr char kGutterColorAttribute[]         = "gutter-color";
+constexpr char kMarkdownAttribute[]            = "markdown";
+constexpr char kTextAttribute[]                = "text";
+constexpr char kSrcAttribute[]                 = "src";
+constexpr char kMarkdownSyntaxColorAttribute[] = "markdown-syntax-color";
+constexpr char kMarkdownCodeColorAttribute[]   = "markdown-code-color";
+constexpr char kLanguageAttribute[]            = "language";
+
+/**
+ * @brief Default values and palette entries.
+ */
+constexpr char kDefaultTextColor[]           = "#25282B";
+constexpr char kDefaultOutlineColor[]        = "#C0C6CB";
+constexpr char kDefaultAccentColor[]         = "#306A96";
+constexpr char kDefaultScrollbarThumbColor[] = "#8F989E";
+constexpr char kDefaultGutterBackground[]    = "#F4F5F6";
+constexpr char kDefaultGutterColor[]         = "#676F76";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kMarkdownEditedEvent[] = "markdown-edited";
 
 using skia::textlayout::ParagraphBuilder;
 using skia::textlayout::TextStyle;
@@ -101,12 +142,13 @@ void AddLine(
     const TextStyle&    plain,
     const TextStyle&    syntax,
     const TextStyle&    code) {
-    const auto start = line.find_first_not_of(u" \t");
+    const auto start = line.find_first_not_of(kHorizontalWhitespace);
     if (start == std::u16string_view::npos) {
         AddStyledText(builder, line, plain);
         return;
     }
-    if (line.substr(start).starts_with(u"~~~") || line.substr(start).starts_with(u"```")) {
+    if (line.substr(start).starts_with(kTildeFence) ||
+        line.substr(start).starts_with(kBacktickFence)) {
         AddStyledText(builder, line, code);
         return;
     }
@@ -154,22 +196,20 @@ void AddLine(
  */
 MarkdownEditor::MarkdownEditor() {
     SetBackground(0xfffcfcfc);
-    TextField::SetAttribute("text-color", "#25282B");
-    TextField::SetAttribute("outline-color", "#C0C6CB");
-    TextField::SetAttribute("accent-color", "#306A96");
-    TextField::SetAttribute("scrollbar-thumb-color", "#8F989E");
-    TextField::SetAttribute("scrollbar-track-color", "transparent");
-    SublimeEditor::SetAttribute("gutter-background", "#F4F5F6");
-    SublimeEditor::SetAttribute("gutter-color", "#676F76");
+    TextField::SetAttribute(kTextColorAttribute, kDefaultTextColor);
+    TextField::SetAttribute(kOutlineColorAttribute, kDefaultOutlineColor);
+    TextField::SetAttribute(kAccentColorAttribute, kDefaultAccentColor);
+    TextField::SetAttribute(kScrollbarThumbColorAttribute, kDefaultScrollbarThumbColor);
+    TextField::SetAttribute(kScrollbarTrackColorAttribute, kTransparent);
+    SublimeEditor::SetAttribute(kGutterBackgroundAttribute, kDefaultGutterBackground);
+    SublimeEditor::SetAttribute(kGutterColorAttribute, kDefaultGutterColor);
 }
 
 /**
  * @brief Release this editor's claim on any running preview.
  */
 MarkdownEditor::~MarkdownEditor() {
-    if (preview_job_) {
-        preview_job_->stop_.request_stop();
-    }
+    DiscardPreview();
 }
 
 /**
@@ -179,27 +219,27 @@ MarkdownEditor::~MarkdownEditor() {
  * @return True when the value was applied.
  */
 bool MarkdownEditor::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "markdown" || name == "text") {
+    if (name == kMarkdownAttribute || name == kTextAttribute) {
         return SetMarkdown(value);
     }
-    if (name == "src") {
+    if (name == kSrcAttribute) {
         return LoadFile(std::filesystem::path(
             std::u8string_view(reinterpret_cast<const char8_t*>(value.data()), value.size())));
     }
-    if (name == "markdown-syntax-color" || name == "markdown-code-color") {
+    if (name == kMarkdownSyntaxColorAttribute || name == kMarkdownCodeColorAttribute) {
         const auto color = Detail::ParseColor(value);
         if (!color) {
             return false;
         }
-        auto& target = name == "markdown-syntax-color" ? syntax_color_ : code_color_;
+        auto& target = name == kMarkdownSyntaxColorAttribute ? syntax_color_ : code_color_;
         if (target != *color) {
             target = *color;
             InvalidateTextPresentation();
         }
         return true;
     }
-    if (name == "language") {
-        return value == "markdown";
+    if (name == kLanguageAttribute) {
+        return value == kMarkdownAttribute;
     }
     return SublimeEditor::SetAttribute(name, value);
 }
@@ -257,37 +297,43 @@ void MarkdownEditor::SetLivePreview(std::shared_ptr<MarkdownView> preview) {
 }
 
 /**
- * @brief Prepare the latest source and the newly selected rendering roles together.
- */
-void MarkdownEditor::RefreshLivePreview() {
-    QueuePreview();
-    SchedulePreview();
-}
-
-/**
  * @brief Coalesce committed changes for a short idle period before taking a snapshot.
  */
 void MarkdownEditor::QueuePreview() noexcept {
     ++preview_generation_;
-    if (preview_job_) {
-        preview_job_->stop_.request_stop();
-    }
+    DiscardPreview();
     preview_due_ = Window::Clock::now() + 75ms;
 }
 
 /**
+ * @brief Cancel unclaimed work and request a running parser to stop at its next checkpoint.
+ */
+void MarkdownEditor::DiscardPreview() noexcept {
+    if (auto job = std::exchange(preview_job_, {}); job && preview_ticket_) {
+        job->stop_.request_stop();
+        preview_ticket_.Cancel();
+    }
+    preview_ticket_ = {};
+}
+
+/**
  * @brief Transfer a snapshot or ready-to-reflow result to the worker.
- * @param job Work still owned exclusively on this thread.
+ * @param preview Target that will publish its logical width from UI layout.
  * @return True once the worker owns the next step.
  */
-bool MarkdownEditor::SubmitPreview(const std::shared_ptr<Detail::MarkdownPreviewJob>& job) {
-    auto* worker = GetMarkdownWorker();
-    if (!worker) {
+bool MarkdownEditor::SubmitPreview(MarkdownView& preview) {
+    auto* const app = GetApplication();
+    auto* const worker = GetMarkdownWorker();
+    if (!app || !worker) {
         return false;
     }
+    using Task = Common::SequencedTaskRunner::Task;
+    const auto job = preview_job_;
     job->wrap_width_.store(job->request_ ? job->request_->width_ : 0.f, std::memory_order_relaxed);
-    const bool wasReady = job->ready_.exchange(false, std::memory_order_relaxed);
-    if (!worker->TryPost([job] {
+    auto result = Common::PostTaskAndReply(
+        worker->GetTaskRunner(),
+        app->GetTaskRunner(),
+        Task([job] {
             try {
                 PrepareMarkdownPreview(*job);
             } catch (...) {
@@ -298,17 +344,22 @@ bool MarkdownEditor::SubmitPreview(const std::shared_ptr<Detail::MarkdownPreview
                 job->runs_.reset();
                 job->layout_.reset();
             }
-            job->ready_.store(true, std::memory_order_release);
-        })) {
-        job->ready_.store(wasReady, std::memory_order_relaxed);
+        }),
+        Task([weak = weak_from_this(), job] {
+            if (const auto editor = weak.lock()) {
+                static_cast<MarkdownEditor&>(*editor).FinishPreview(job);
+            }
+        }));
+    if (!result) {
         return false;
     }
-    preview_job_ = job;
+    preview_ticket_ = std::move(result.GetValue());
+    preview.preview_job_ = job;
     return true;
 }
 
 /**
- * @brief Poll only while a source generation needs to start or a worker result is pending.
+ * @brief Schedule debounce or backpressure retry when no worker reply is outstanding.
  */
 void MarkdownEditor::SchedulePreview() {
     if (preview_finished_ == preview_generation_ || live_preview_.expired()) {
@@ -316,18 +367,16 @@ void MarkdownEditor::SchedulePreview() {
     }
     const auto host = GetElementHost();
     if (preview_host_.lock() != host) {
+        DiscardPreview();
         preview_host_   = host;
         preview_queued_ = false;
     }
-    if (preview_queued_ || !host) {
+    if (preview_queued_ || preview_ticket_ || !host) {
         return;
     }
     if (auto* app = GetApplication()) {
-        const auto delay = preview_job_ ? 16ms
-                                        : std::max(
-                                              1ms,
-                                              std::chrono::ceil<std::chrono::milliseconds>(
-                                                  preview_due_ - Window::Clock::now()));
+        const auto delay = std::max(
+            1ms, std::chrono::ceil<std::chrono::milliseconds>(preview_due_ - Window::Clock::now()));
         const auto weak  = weak_from_this();
         preview_queued_  = app->StartTimer(delay, false, [weak, owner = preview_host_] {
             if (const auto keepAlive = weak.lock()) {
@@ -344,72 +393,87 @@ void MarkdownEditor::SchedulePreview() {
 }
 
 /**
- * @brief Read the completed parse on the UI thread or submit the latest document after idle.
+ * @brief Take or reuse a source snapshot after the debounce deadline.
  */
 void MarkdownEditor::AdvancePreview() {
     const auto preview = live_preview_.lock();
     if (!preview || !GetApplication()) {
         return;
     }
-    if (preview_job_) {
-        if (const auto width = preview->GetContentBounds().width(); width > 0) {
-            preview_job_->wrap_width_.store(width, std::memory_order_relaxed);
+    if (preview_ticket_ || preview_finished_ == preview_generation_) {
+        return;
+    }
+    if (Window::Clock::now() < preview_due_) {
+        SchedulePreview();
+        return;
+    }
+
+    if (!preview_job_ || preview_job_->style_ != preview->style_) {
+        preview_job_ = std::make_shared<Detail::MarkdownPreviewJob>();
+        preview_job_->source_ = GetMarkdown();
+        preview_job_->style_ = preview->style_;
+    }
+    if (preview->IsPreviewCurrent(preview_job_->source_, preview_job_->style_) ||
+        !GetMarkdownWorker()) {
+        preview_job_.reset();
+        preview_finished_ = preview_generation_;
+        return;
+    }
+    if (!preview->images_) {
+        auto current = preview->GetPreviewLayoutRequest();
+        if (preview_job_->layout_ && current.style_ != preview_job_->request_->style_) {
+            preview_job_->layout_.reset();
+        }
+        if (current.width_ > 0) {
+            preview_job_->request_ = std::move(current);
+        }
+    } else {
+        preview_job_->layout_.reset();
+        preview_job_->request_.reset();
+    }
+    if (!SubmitPreview(*preview)) {
+        preview_due_ = Window::Clock::now() + 30ms;
+        SchedulePreview();
+    }
+}
+
+/**
+ * @brief Install a worker reply if its host and document are still current.
+ * @param job Snapshot returned to the UI sequence after exclusive worker preparation.
+ */
+void MarkdownEditor::FinishPreview(const std::shared_ptr<Detail::MarkdownPreviewJob>& job) {
+    if (preview_job_ != job) {
+        return;
+    }
+    preview_ticket_ = {};
+    const auto preview = live_preview_.lock();
+    if (!preview || !GetApplication() || GetElementHost() != preview_host_.lock() ||
+        job->style_ != preview->style_) {
+        preview_job_.reset();
+        SchedulePreview();
+        return;
+    }
+
+    if (job->runs_ && !preview->images_) {
+        auto current = preview->GetPreviewLayoutRequest();
+        if (current.width_ > 0 && (!job->request_ || current != *job->request_)) {
+            // Retry from the completed runs if the viewport changed during preparation.
+            preview_due_ = Window::Clock::now();
+            AdvancePreview();
+            return;
         }
     }
-    if (preview_job_ && preview_job_->ready_.load(std::memory_order_acquire)) {
-        auto finished = std::exchange(preview_job_, {});
-        if (finished->generation_ == preview_generation_ && finished->style_ == preview->style_) {
-            if (finished->runs_ && !preview->images_) {
-                auto current = preview->GetPreviewLayoutRequest();
-                if (current.width_ > 0 && (!finished->request_ || current != *finished->request_)) {
-                    // The source is already parsed. Keep shaping for a width-only change.
-                    std::unique_ptr<Detail::RichTextLayout> oldLayout;
-                    if (finished->layout_ && current.style_ != finished->request_->style_) {
-                        oldLayout = std::move(finished->layout_);
-                    }
-                    const auto previous = std::exchange(finished->request_, std::move(current));
-                    if (!SubmitPreview(finished)) {
-                        finished->request_ = previous;
-                        if (oldLayout) {
-                            finished->layout_ = std::move(oldLayout);
-                        }
-                        preview_job_ = std::move(finished);
-                    }
-                    SchedulePreview();
-                    return;
-                }
-            }
-            preview_finished_ = finished->generation_;
-            if (finished->runs_ &&
-                !preview->IsPreviewCurrent(finished->source_, finished->style_)) {
-                static_cast<void>(preview->Update(
-                    std::move(finished->source_),
-                    std::move(finished->style_),
-                    preview->images_,
-                    std::move(finished->runs_),
-                    std::move(finished->layout_)));
-            }
-        }
+
+    preview_job_.reset();
+    preview_finished_ = preview_generation_;
+    if (job->runs_ && !preview->IsPreviewCurrent(job->source_, job->style_)) {
+        static_cast<void>(preview->Update(
+            std::move(job->source_),
+            std::move(job->style_),
+            preview->images_,
+            std::move(job->runs_),
+            std::move(job->layout_)));
     }
-    if (!preview_job_ && preview_finished_ != preview_generation_ &&
-        Window::Clock::now() >= preview_due_) {
-        auto job         = std::make_shared<Detail::MarkdownPreviewJob>();
-        job->generation_ = preview_generation_;
-        job->source_     = GetMarkdown();
-        job->style_      = preview->style_;
-        if (!preview->images_) {
-            const auto request = preview->GetPreviewLayoutRequest();
-            if (request.width_ > 0) {
-                job->request_ = request;
-            }
-        }
-        if (preview->IsPreviewCurrent(job->source_, job->style_) || !GetMarkdownWorker()) {
-            preview_finished_ = preview_generation_;
-        } else if (!SubmitPreview(job)) {
-            preview_due_ = Window::Clock::now() + 30ms;
-        }
-    }
-    SchedulePreview();
 }
 
 /**
@@ -500,8 +564,8 @@ void MarkdownEditor::OnEditorTextChanged(
         QueuePreview();
         SchedulePreview();
     }
-    if (HasEventSubscriber("markdown-edited")) {
-        static_cast<void>(EmitEvent("markdown-edited"));
+    if (HasEventSubscriber(kMarkdownEditedEvent)) {
+        static_cast<void>(EmitEvent(kMarkdownEditedEvent));
     }
     TextField::OnEditorTextChanged(first, erased, inserted);
 }

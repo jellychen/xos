@@ -16,6 +16,14 @@
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kOptions[] = "Options";
+
+}
 
 /**
  * @brief Borrow the application while a popup owner can still receive native events.
@@ -94,7 +102,7 @@ bool ElementHost::OpenPopup(
             return static_cast<int>(std::clamp(std::ceil(size), 1.f, 16384.f));
         };
         auto popupWindow = window_->application_->OpenWindow({
-            .title_           = "Options",
+            .title_           = kOptions,
             .width_           = initialDimension(placement->size_.width()),
             .height_          = initialDimension(placement->size_.height()),
             .resizable_       = false,

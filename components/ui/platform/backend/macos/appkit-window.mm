@@ -9,7 +9,9 @@
 #include "appkit-clipboard.h"
 #include "appkit-raster-renderer.h"
 #include "borderless-window.h"
+#if defined(NXR_UI_APPKIT_METAL)
 #include "metal-renderer.h"
+#endif
 #include "tool-panel.h"
 
 #include "platform/key-event.h"
@@ -1044,6 +1046,7 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     }
     window_.releasedWhenClosed = NO;
     auto* view                 = [[NXRDesktopView alloc] initWithFrame:window_.contentView.bounds];
+#if defined(NXR_UI_APPKIT_METAL)
     if (GetRequestedRenderMode() == RenderMode::GPU) {
         metal_ = std::make_unique<MetalRenderer>(window_.opaque);
         if (!metal_->IsValid()) {
@@ -1053,6 +1056,9 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     if (!metal_) {
         raster_ = std::make_unique<AppKitRasterRenderer>();
     }
+#else
+    raster_ = std::make_unique<AppKitRasterRenderer>();
+#endif
     view->owner_                = this;
     view.wantsLayer             = YES;
     [view registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
@@ -1069,9 +1075,11 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
                name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
              object:nil];
     OnAppearanceChanged();
+#if defined(NXR_UI_APPKIT_METAL)
     if (metal_) {
         metal_->Attach(view.layer);
     }
+#endif
     window_.delegate                = view;
     window_.acceptsMouseMovedEvents = YES;
     [window_ makeFirstResponder:view];
@@ -1332,10 +1340,12 @@ void AppKitWindow::UpdateNativeTextInput(const TextInputState& state) {
  */
 void AppKitWindow::OnGeometryChanged() noexcept {
     auto* view = content_view_;
+#if defined(NXR_UI_APPKIT_METAL)
     if (metal_) {
         // The compositor may show the old drawable while this resize waits for updateLayer.
         metal_->UpdateGeometry(GetNativeMetrics(), view.bounds);
     }
+#endif
     RequestGeometryFrame();
     [view setNeedsDisplay:YES];
 }
@@ -1618,6 +1628,7 @@ bool AppKitWindow::HasNativeVSync() const noexcept {
  * @return Native Metal surface or retained CPU raster.
  */
 sk_sp<SkSurface> AppKitWindow::AcquireFrameSurface(WindowMetrics metrics) {
+#if defined(NXR_UI_APPKIT_METAL)
     if (metal_) {
         if (metal_->IsValid()) {
             if (auto surface = metal_->Acquire(metrics, content_view_.bounds)) {
@@ -1636,6 +1647,7 @@ sk_sp<SkSurface> AppKitWindow::AcquireFrameSurface(WindowMetrics metrics) {
         raster_ = std::make_unique<AppKitRasterRenderer>();
         metal_.reset();
     }
+#endif
     const bool opaque = window_.opaque;
     if (auto shared = shared_raster_.Acquire(metrics, opaque)) {
         return shared;
@@ -1643,6 +1655,7 @@ sk_sp<SkSurface> AppKitWindow::AcquireFrameSurface(WindowMetrics metrics) {
     return raster_->Acquire(metrics, opaque);
 }
 
+#if defined(NXR_UI_APPKIT_METAL)
 /**
  * @brief Submit a Metal drawable directly or hand CPU pixels to Core Animation.
  * @param surface Completed Skia frame.
@@ -1660,19 +1673,23 @@ bool AppKitWindow::PresentFrameSurface(SkSurface& surface) {
     RetryGeometryFrame();
     return false;
 }
+#endif
 
 /**
  * @brief Release frame references after native submission or an aborted paint.
  */
 void AppKitWindow::FinishFrameSurface() noexcept {
+#if defined(NXR_UI_APPKIT_METAL)
     if (metal_) {
         metal_->Finish();
-    } else {
-        shared_raster_.Finish();
-        raster_->Finish();
+        return;
     }
+#endif
+    shared_raster_.Finish();
+    raster_->Finish();
 }
 
+#if defined(NXR_UI_APPKIT_METAL)
 /**
  * @brief Request a CPU recovery frame after a failed Metal command completes off-thread.
  */
@@ -1682,6 +1699,7 @@ void AppKitWindow::OnMetalSubmissionFailed() noexcept {
         RetryGeometryFrame();
     }
 }
+#endif
 
 /**
  * @brief Restore window opacity once its backing contains the scene at the current size.
@@ -1786,7 +1804,9 @@ void AppKitWindow::DestroyNative() noexcept {
             [parent makeKeyWindow];
         }
     }
+#if defined(NXR_UI_APPKIT_METAL)
     metal_.reset();
+#endif
     raster_.reset();
     content_view_ = nil;
     window_ = nil;

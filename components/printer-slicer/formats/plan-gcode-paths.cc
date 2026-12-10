@@ -4,6 +4,7 @@
  */
 
 #include "plan-gcode-paths.h"
+#include "../geometry/extrusion-segments.h"
 
 #include "../geometry/segment-distance.h"
 
@@ -25,12 +26,17 @@ constexpr std::size_t kWindow = 96;
 /**
  * @brief Tests whether a path is safe to reorder or reverse in a same-role batch.
  * @param path Existing validated extrusion path.
- * @return True for a two-point, uniform, open model infill stroke.
+ * @param options Independent switches for support and model travel.
+ * @return True for an eligible two-point open stroke.
  */
-bool CanReorder(const Toolpath& path) noexcept {
-    return (path.role_ == PathRole::SOLID_FILL || path.role_ == PathRole::SPARSE_FILL) &&
-           !path.closed_ && path.points_.size() == 2 &&
-           glm::length(path.points_[1] - path.points_[0]) >= 1e-5;
+bool CanReorder(const Toolpath& path, const GcodeOptions& options) noexcept {
+    const bool enabled =
+        IsSupport(path.role_)
+            ? options.optimize_support_travel_
+            : (options.optimize_hatch_travel_ &&
+               (path.role_ == PathRole::SOLID_FILL || path.role_ == PathRole::SPARSE_FILL));
+    return enabled && !path.closed_ && path.points_.size() == 2 &&
+           glm::length(path.points_[1] - path.points_[0]) >= kMinExtrusionMove;
 }
 
 /**
@@ -208,6 +214,40 @@ void SolveGreedy(
 }
 
 /**
+ * @brief Finds the cheapest two-endpoint traversal of a given stroke order, preserving its exit.
+ * @param route Ordered strokes; orientation is updated in place.
+ * @param entry Entry XY in model coordinates.
+ * @param cost Exact transition cost, including the exporter's retraction rules.
+ * @return Minimum commanded travel and retraction time for this order.
+ */
+template <typename Cost>
+double OrientStrokes(std::span<GcodePath> route, glm::dvec2 entry, const Cost& cost) {
+    std::array<std::array<bool, 2>, kWindow> predecessor{};
+    std::array<double, 2>                    totals{
+        cost(entry, *route.front().first, false, true),
+        cost(entry, *route.front().first, true, true)};
+    for (std::size_t i = 1; i < route.size(); ++i) {
+        const auto&           previous = *route[i - 1].first;
+        const auto&           next     = *route[i].first;
+        std::array<double, 2> best{};
+        for (bool reverse : {false, true}) {
+            const double forward = totals[0] + cost(previous.points_.back(), next, reverse, false);
+            const double backward =
+                totals[1] + cost(previous.points_.front(), next, reverse, false);
+            predecessor[i][reverse] = backward < forward;
+            best[reverse]           = std::min(forward, backward);
+        }
+        totals = best;
+    }
+    bool reverse = false;
+    for (std::size_t i = route.size(); i-- > 0;) {
+        route[i].second = reverse;
+        reverse         = predecessor[i][reverse];
+    }
+    return totals[0];
+}
+
+/**
  * @brief Compares a proposed route against the original using the exporter retraction policy.
  * @param layer Model boundaries available to the retraction decision.
  * @param paths Strokes of one infill role.
@@ -250,6 +290,18 @@ void AddFillRun(
         SolveExact(paths, position, cost, optimized);
     } else {
         SolveGreedy(paths, position, printed, options, optimized);
+        if (IsSupport(paths.front().role_)) {
+            // Compare the spatial order against the natural sweep, both with optimal directions.
+            const double                   greedyCost = OrientStrokes(optimized, position, cost);
+            std::array<GcodePath, kWindow> sweep{};
+            for (std::size_t i = 0; i < paths.size(); ++i) {
+                sweep[i].first = &paths[i];
+            }
+            const auto original = std::span(sweep).first(paths.size());
+            if (OrientStrokes(original, position, cost) + 1e-9 < greedyCost) {
+                std::ranges::copy(original, optimized.begin());
+            }
+        }
     }
 
     double originalCost  = 0.0;
@@ -310,19 +362,22 @@ std::vector<GcodePath>
 PlanGcodePaths(const Layer& layer, glm::dvec2 position, bool printed, const GcodeOptions& options) {
     std::vector<GcodePath> order;
     order.reserve(layer.paths_.size());
-    bool previousSparse = false;
-    for (const bool supports : {true, false}) {
+    bool       previousSparse = false;
+    const bool hasIroning     = std::ranges::any_of(
+        layer.paths_, [](const Toolpath& path) { return path.role_ == PathRole::IRONING; });
+    for (int pass = 0; pass < (hasIroning ? 3 : 2); ++pass) {
         for (std::size_t i = 0; i < layer.paths_.size();) {
             const auto& path = layer.paths_[i];
             ++i;
-            if ((path.role_ == PathRole::SUPPORT || path.role_ == PathRole::SUPPORT_INTERFACE) !=
-                supports) {
+            const int phase = IsSupport(path.role_) ? 0 : path.role_ == PathRole::IRONING ? 2 : 1;
+            if (phase != pass) {
                 continue;
             }
-            if (options.optimize_hatch_travel_ && CanReorder(path)) {
+            if (CanReorder(path, options)) {
                 const auto first = i - 1;
                 while (i < layer.paths_.size() && i - first < kWindow &&
-                       layer.paths_[i].role_ == path.role_ && CanReorder(layer.paths_[i])) {
+                       layer.paths_[i].role_ == path.role_ &&
+                       CanReorder(layer.paths_[i], options)) {
                     ++i;
                 }
                 AddFillRun(

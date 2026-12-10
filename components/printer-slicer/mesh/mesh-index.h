@@ -49,6 +49,10 @@ struct MeshIndex {
      * @brief Sorted unique local vertex heights.
      */
     std::vector<double> levels_;
+    /**
+     * @brief Elevated point minima and hanging ridge samples, sorted by local Z.
+     */
+    std::vector<glm::dvec3> tips_;
 };
 
 /**
@@ -56,10 +60,12 @@ struct MeshIndex {
  * @param view Input mesh.
  * @param stop Cooperative cancellation.
  * @param mesh Destination for the validated index.
+ * @param contactPitch Spacing for independent mesh feature sampling, or zero to disable.
  * @return Failure information or NONE.
  * @throws std::bad_alloc If indexing storage cannot be allocated.
  */
-[[nodiscard]] SliceError IndexMesh(const MeshView& view, std::stop_token stop, MeshIndex& mesh);
+[[nodiscard]] SliceError
+IndexMesh(const MeshView& view, std::stop_token stop, MeshIndex& mesh, double contactPitch = 0.0);
 
 /**
  * @brief Visits triangles whose open Z interval overlaps the given query.

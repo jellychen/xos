@@ -228,18 +228,34 @@ bool Gallery::SetAppearance(std::optional<bool> dark) {
  * @return True when the preview accepted the variant.
  */
 bool Gallery::SelectMarkdownThemeVariant(std::string_view variant, std::string& error) {
-    const auto workspace = std::dynamic_pointer_cast<MarkdownWorkspace>(target_);
-    if (!workspace) {
-        error = "Select MarkdownWorkspace to use its theme package.";
+    const auto target = target_;
+    const auto* component = dynamic_cast<MarkdownView*>(target.get()) ? "MarkdownView"
+                          : dynamic_cast<MarkdownEditor*>(target.get()) ? "MarkdownEditor"
+                                                                      : nullptr;
+    if (!component) {
+        error = "Select MarkdownView or MarkdownEditor to use the Markdown theme package.";
         return false;
     }
-    const auto current = workspace->GetThemePackage();
-    auto package = current ? current : LoadThemePackage(directory_ / "markdown-theme-pack", error);
-    if (!package || !workspace->SetThemePackage(std::move(package), variant, error)) {
+    const auto package = LoadThemePackage(directory_ / "markdown-theme-pack", error);
+    if (!package) {
         return false;
     }
-    if (const auto picker = Find<ComboBox>("markdown-pack-picker")) {
-        static_cast<void>(picker->SetSelectedIndex(workspace->GetThemeVariant() == "ink" ? 1 : 0));
+    const auto* theme = package->GetTheme(variant);
+    if (!theme) {
+        error = "Unknown Markdown theme variant: " + std::string(variant);
+        return false;
+    }
+    const auto properties = theme->GetAttributes(component);
+    if (!properties || properties->empty()) {
+        error = "Missing Markdown theme for " + std::string(component);
+        return false;
+    }
+    for (const auto& [name, value] : *properties) {
+        const auto resolved = theme->Resolve(value);
+        if (!resolved || !target->SetAttribute(name, *resolved)) {
+            error = "Invalid Markdown theme attribute: " + name;
+            return false;
+        }
     }
     return true;
 }
@@ -604,6 +620,9 @@ bool Gallery::Select(std::size_t index, bool resetSize, std::string& error) {
 bool Gallery::ConfigureSample(Element& target) {
     if (auto* canvas = dynamic_cast<CanvasView*>(&target)) {
         canvas->SetDrawHandler(DrawCanvas);
+    } else if (auto* board = dynamic_cast<CanvasBoard*>(&target)) {
+        const auto bounds = SkRect::MakeWH(304, 184);
+        return board->Replace(bounds, [&](SkCanvas* canvas) { DrawCanvas(*canvas, bounds); });
     } else if (auto* list = dynamic_cast<ListView*>(&target)) {
         std::vector<float> heights(kStressRows);
         for (std::size_t index = 0; index < heights.size(); ++index) {
@@ -674,20 +693,6 @@ void Gallery::Handle(std::string_view action, ViewEvent& event) {
         }
     } else if (action == "resize") {
         ApplySize();
-    } else if (action == "markdown-edit" || action == "markdown-preview" || action == "markdown-split") {
-        auto& workspace = static_cast<MarkdownWorkspace&>(*target_);
-        using Mode = MarkdownWorkspace::Mode;
-        workspace.SetMode(action == "markdown-edit" ? Mode::EDIT
-                          : action == "markdown-preview" ? Mode::READ_ONLY : Mode::SPLIT);
-    } else if (action == "markdown-theme-pack") {
-        const auto index = static_cast<ComboBox&>(event.GetTarget()).GetSelectedIndex();
-        if (index) {
-            std::string error;
-            const auto variant = *index == 0 ? "paper" : "ink";
-            if (!SelectMarkdownThemeVariant(variant, error)) {
-                Log(std::move(error));
-            }
-        }
     } else if (action == "clear-events") {
         messages_.clear();
         UpdateLog();
@@ -705,6 +710,16 @@ void Gallery::Handle(std::string_view action, ViewEvent& event) {
         indicator_running_ = !indicator_running_;
         static_cast<ActivityIndicator&>(*target_).SetRunning(indicator_running_);
         Log(indicator_running_ ? "running · true" : "running · false");
+    } else if (action == "board-draw") {
+        auto& board = static_cast<CanvasBoard&>(*target_);
+        const auto bounds = SkRect::MakeSize(board.GetCanvasMetrics().logical_size_);
+        if (board.Replace(bounds, [&](SkCanvas* canvas) { DrawCanvas(*canvas, bounds); })) {
+            Log("CanvasBoard drawing submitted");
+        }
+    } else if (action == "board-clear") {
+        if (static_cast<CanvasBoard&>(*target_).Clear()) {
+            Log("CanvasBoard cleared");
+        }
     } else {
         Log(DescribeEvent(event, action == "redact"));
     }

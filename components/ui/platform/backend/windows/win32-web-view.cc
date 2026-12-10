@@ -266,7 +266,11 @@ public:
     void Navigate(std::string_view content, bool html) override {
         content_ = ToUtf16(content);
         html_    = html;
-        LoadDocument();
+        if (web_) {
+            LoadDocument();
+        } else {
+            document_pending_ = true;
+        }
     }
 
     /**
@@ -290,6 +294,9 @@ public:
      */
     bool Perform(Command command) override {
         if (!web_) {
+            if (command == Command::STOP) {
+                return std::exchange(document_pending_, false);
+            }
             return false;
         }
         BOOL enabled = FALSE;
@@ -457,7 +464,7 @@ public:
     }
 
     /**
-     * @brief Pass a routed primary pointer or wheel event to the composition controller.
+     * @brief Pass a routed pointer, context-menu gesture or wheel event to WebView2.
      * @param event Logical input relative to the element.
      * @param viewport Untransformed Yoga size in logical pixels.
      * @return True if WebView2 accepted the event.
@@ -469,13 +476,28 @@ public:
         POINT point{
             RoundPixel(event.x_ * viewport_.right / viewport.width()),
             RoundPixel(event.y_ * viewport_.bottom / viewport.height())};
+        auto keys = pressed_ ? COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON
+                             : COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE;
+        if (GetKeyState(VK_SHIFT) < 0) {
+            keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_SHIFT;
+        }
+        if (GetKeyState(VK_CONTROL) < 0) {
+            keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL;
+        }
         UINT32 wheel = 0;
         auto   kind  = COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE;
         switch (event.type_) {
-        case PointerEvent::Type::CONTEXT_MENU: return false;
+        case PointerEvent::Type::CONTEXT_MENU:
+            // The host receives one WM_CONTEXTMENU gesture instead of a right-button pair.
+            return SUCCEEDED(composition_controller_->SendMouseInput(
+                       COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_DOWN,
+                       keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON, 0, point)) &&
+                   SUCCEEDED(composition_controller_->SendMouseInput(
+                       COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP, keys, 0, point));
         case PointerEvent::Type::DOWN:
             kind     = COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN;
             pressed_ = true;
+            keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON;
             break;
         case PointerEvent::Type::CANCEL: point = {-1, -1}; [[fallthrough]];
         case PointerEvent::Type::UP:
@@ -483,6 +505,8 @@ public:
                 return false;
             }
             kind = COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP;
+            keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(
+                keys & ~COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON);
             break;
         case PointerEvent::Type::MOVE: break;
         case PointerEvent::Type::SCROLL:
@@ -493,14 +517,6 @@ public:
                                          : COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL;
             wheel = static_cast<UINT32>(event.scroll_native_units_);
             break;
-        }
-        auto keys = pressed_ ? COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON
-                             : COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE;
-        if (GetKeyState(VK_SHIFT) < 0) {
-            keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_SHIFT;
-        }
-        if (GetKeyState(VK_CONTROL) < 0) {
-            keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL;
         }
         hovering_ = PtInRect(&viewport_, point) != FALSE;
         const bool handled =
@@ -737,7 +753,9 @@ private:
             }
         }
         InstallNavigationEvents();
-        LoadDocument();
+        if (std::exchange(document_pending_, false)) {
+            LoadDocument();
+        }
         Report(true);
     }
 
@@ -824,6 +842,8 @@ private:
         }
         UINT64 id = 0;
         args.get_NavigationId(&id);
+        // Redirects keep the navigation ID. Save the latest destination for failures.
+        loading_url_ = uri;
         if (loading_id_ != id) {
             loading_id_ = id;
             if (observer_) {
@@ -843,6 +863,7 @@ private:
             return;
         }
         loading_id_.reset();
+        auto failedUrl = std::exchange(loading_url_, {});
         if (observer_) {
             BOOL success = FALSE;
             args.get_IsSuccess(&success);
@@ -852,7 +873,7 @@ private:
             }
             observer_(
                 success ? WebNavigationPhase::FINISHED : WebNavigationPhase::FAILED,
-                GetSource(),
+                success ? GetSource() : std::move(failedUrl),
                 success ? std::string{} : "WebView2 error " + std::to_string(error));
         }
     }
@@ -866,8 +887,17 @@ private:
             return false;
         }
         const std::wstring document(content_.begin(), content_.end());
-        return SUCCEEDED(
-            html_ ? web_->NavigateToString(document.c_str()) : web_->Navigate(document.c_str()));
+        const auto result =
+            html_ ? web_->NavigateToString(document.c_str()) : web_->Navigate(document.c_str());
+        if (FAILED(result) && observer_) {
+            try {
+                observer_(WebNavigationPhase::FAILED, html_ ? "about:blank" : ToUtf8(content_),
+                          "WebView2 refused to start navigation (" + std::to_string(result) + ")");
+            } catch (...) {
+                // Application callbacks must not unwind through startup or scene painting.
+            }
+        }
+        return SUCCEEDED(result);
     }
 
     /**
@@ -996,9 +1026,19 @@ private:
     std::optional<UINT64> loading_id_;
 
     /**
+     * @brief Most recent destination of the pending navigation, including redirects.
+     */
+    std::string loading_url_;
+
+    /**
      * @brief Latest page request, held until native initialization completes.
      */
-    std::u16string content_ = u"about:blank";
+    std::u16string content_;
+
+    /**
+     * @brief Source requested before asynchronous WebView2 startup completed.
+     */
+    bool document_pending_ = false;
 
     /**
      * @brief True when the requested document is literal HTML.

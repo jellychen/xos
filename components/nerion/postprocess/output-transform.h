@@ -39,7 +39,9 @@ struct OutputTransform {
      * @details Use with srgb_ to match a WebGL canvas. Render(scene, camera) and
      * RenderToImage(scene, camera, size) support Neutral and ACES filmic with opaque coverage,
      * triangle draws and fog disabled. Both curves can use a linear backdrop for glass over
-     * opaque geometry or an HDR sky. Composited layers and post effects use the linear path.
+     * opaque geometry or an HDR sky. With no tone curve, a private canvas with an opaque
+     * background can blend unlit triangles in display space using ordinary source-over.
+     * Composited transparent layers and post effects use the linear path.
      */
     bool srgb_before_resolve_{};
 

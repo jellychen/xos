@@ -19,6 +19,37 @@ namespace XOS::UI::Detail {
 namespace {
 
 /**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kWhitespace[]                  = " \t\n\r";
+constexpr char kEmailLocalPunctuation[]       = ".!#$%&'*+-/=?^_\x60{|}~";
+constexpr char kHtmlCommentStart[]            = "!--";
+constexpr char kHtmlCommentEnd[]              = "-->";
+constexpr char kCdataStart[]                  = "![CDATA[";
+constexpr char kCdataEnd[]                    = "]]>";
+constexpr char kProcessingInstructionEnd[]    = "?>";
+constexpr char kGreaterThanSign[]             = ">";
+constexpr char kHtmlAngleStops[]              = "<\r\n";
+constexpr char kSingleQuotedHtmlStops[]       = "'<\r\n";
+constexpr char kDoubleQuotedHtmlStops[]       = "\"<\r\n";
+constexpr char kSchemeSeparator[]             = "://";
+constexpr char kWwwPrefix[]                   = "www.";
+constexpr char kInlineDelimiters[]            = "*_~[<\x60\n";
+constexpr char kHorizontalWhitespace[]        = " \t";
+constexpr char kLinkLabelBrackets[]           = "[]";
+constexpr char kAutolinkStops[]               = "<> \t\r\n";
+constexpr char kBareLinkLeadingPunctuation[]  = "(*_~[";
+constexpr char kHttpsPrefix[]                 = "https://";
+constexpr char kHttpPrefix[]                  = "http://";
+constexpr char kUrlAuthorityStops[]           = "/?# \t\r\n<>()";
+constexpr char kBareLinkBrackets[]            = "[]{}";
+constexpr char kBareLinkTrailingPunctuation[] = "?!.,:*_~";
+constexpr char kEscapeScanCharacters[]        = "\\&\0";
+constexpr char kMailtoPrefix[]                = "mailto:";
+constexpr char kEmptyText[]                   = "";
+constexpr char kLinkTitleOpeners[]            = "'\"(";
+
+/**
  * @brief Classify the ASCII punctuation used by backslash escapes and delimiter runs.
  * @param byte Candidate byte.
  * @return True for an ASCII punctuation byte.
@@ -117,7 +148,7 @@ std::size_t ReferenceEnd(std::string_view source) noexcept {
 std::optional<std::pair<std::string_view, std::size_t>> ReadInlineTarget(std::string_view source) {
     auto       remaining = source.substr(1);
     const auto trimLeft  = [](std::string_view text) {
-        const auto first = text.find_first_not_of(" \t\n\r");
+        const auto first = text.find_first_not_of(kWhitespace);
         return first == std::string_view::npos ? text.substr(text.size()) : text.substr(first);
     };
     remaining = trimLeft(remaining);
@@ -158,7 +189,7 @@ bool IsEmail(std::string_view text) noexcept {
     }
     const auto                        local  = text.substr(0, at);
     const auto                        domain = text.substr(at + 1);
-    static constexpr std::string_view kLocal = ".!#$%&'*+-/=?^_\x60{|}~";
+    static constexpr std::string_view kLocal = kEmailLocalPunctuation;
     return std::ranges::all_of(
                local,
                [](char byte) {
@@ -196,11 +227,12 @@ bool HasScheme(std::string_view text) noexcept {
  */
 std::size_t ReadHtmlAngle(std::string_view text) noexcept {
     if (text.starts_with('!') || text.starts_with('?')) {
-        const auto terminator = text.starts_with("!--")        ? std::string_view("-->")
-                                : text.starts_with("![CDATA[") ? std::string_view("]]>")
-                                : text.starts_with('?')        ? std::string_view("?>")
-                                                               : std::string_view(">");
-        const auto boundary   = text.find_first_of("<\r\n");
+        const auto terminator =
+            text.starts_with(kHtmlCommentStart) ? std::string_view(kHtmlCommentEnd)
+            : text.starts_with(kCdataStart)     ? std::string_view(kCdataEnd)
+            : text.starts_with('?')             ? std::string_view(kProcessingInstructionEnd)
+                                                : std::string_view(kGreaterThanSign);
+        const auto boundary   = text.find_first_of(kHtmlAngleStops);
         const auto end        = text.substr(0, boundary).find(terminator);
         return end == std::string_view::npos ? 0 : end + terminator.size();
     }
@@ -230,7 +262,8 @@ std::size_t ReadHtmlAngle(std::string_view text) noexcept {
         }
         if (byte == '\'' || byte == '"') {
             const auto quoted = text.substr(index + 1);
-            const auto end    = quoted.find_first_of(byte == '\'' ? "'<\r\n" : "\"<\r\n");
+            const auto end    = quoted.find_first_of(
+                byte == '\'' ? kSingleQuotedHtmlStops : kDoubleQuotedHtmlStops);
             if (end == std::string_view::npos || quoted[end] != byte) {
                 return 0;
             }
@@ -266,11 +299,11 @@ public:
      */
     void Parse(unsigned depth = 0, bool links = true) {
         const bool hasEmail = links && source_.find('@') != std::string_view::npos;
-        const bool hasWeb   = links && (source_.find("://") != std::string_view::npos ||
-                                      source_.find("www.") != std::string_view::npos);
+        const bool hasWeb   = links && (source_.find(kSchemeSeparator) != std::string_view::npos ||
+                                      source_.find(kWwwPrefix) != std::string_view::npos);
         if (depth >= 32 || (!hasEmail && !hasWeb &&
-                            source_.find_first_of("*_~[<\x60\n") == std::string_view::npos)) {
-            const auto last = source_.find_last_not_of(" \t");
+                            source_.find_first_of(kInlineDelimiters) == std::string_view::npos)) {
+            const auto last = source_.find_last_not_of(kHorizontalWhitespace);
             EmitText(
                 last == std::string_view::npos ? std::string_view{} : source_.substr(0, last + 1));
             return;
@@ -460,7 +493,8 @@ private:
             }
             offset += end + 1;
         }
-        if (label.size() <= 999 && label.find_first_of("[]") == std::string_view::npos) {
+        if (label.size() <= 999 &&
+            label.find_first_of(kLinkLabelBrackets) == std::string_view::npos) {
             const auto reference = references_.find(NormalizeMarkdownReference(label));
             if (reference != references_.end()) {
                 return std::pair(Token{kind, text, reference->second}, offset);
@@ -480,7 +514,7 @@ private:
         bool        links) const {
         const auto suffix = source_.substr(position + 1);
         if (links) {
-            const auto end = suffix.find_first_of("<> \t\r\n");
+            const auto end = suffix.find_first_of(kAutolinkStops);
             if (end != std::string_view::npos && suffix[end] == '>') {
                 const auto value = suffix.substr(0, end);
                 if (HasScheme(value)) {
@@ -507,19 +541,20 @@ private:
         std::size_t position,
         bool        hasEmail) const {
         if (position && !Common::IsAsciiWhitespace(source_[position - 1]) &&
-            std::string_view("(*_~[").find(source_[position - 1]) == std::string_view::npos) {
+            std::string_view(kBareLinkLeadingPunctuation).find(source_[position - 1]) ==
+                std::string_view::npos) {
             return {};
         }
         const auto tail = source_.substr(position);
-        const bool web  = tail.starts_with("www.");
-        const bool url  = web || tail.starts_with("https://") || tail.starts_with("http://");
+        const bool web  = tail.starts_with(kWwwPrefix);
+        const bool url  = web || tail.starts_with(kHttpsPrefix) || tail.starts_with(kHttpPrefix);
         if (!url && (!hasEmail || !Common::IsAsciiAlnum(tail.substr(0, 1)))) {
             return {};
         }
         const std::size_t prefix = web ? 4 : url && tail[4] == 's' ? 8 : 7;
         if (url) {
             const auto authority = tail.substr(prefix);
-            const auto host      = authority.substr(0, authority.find_first_of("/?# \t\r\n<>()"));
+            const auto host      = authority.substr(0, authority.find_first_of(kUrlAuthorityStops));
             if (host.empty() || host.find('.') == std::string_view::npos) {
                 return {};
             }
@@ -541,13 +576,15 @@ private:
                     break;
                 }
                 --parentheses;
-            } else if (!url && std::string_view("[]{}").find(byte) != std::string_view::npos) {
+            } else if (
+                !url && std::string_view(kBareLinkBrackets).find(byte) != std::string_view::npos) {
                 break;
             }
         }
         value = value.substr(0, index);
         while (!value.empty() &&
-               std::string_view("?!.,:*_~").find(value.back()) != std::string_view::npos) {
+               std::string_view(kBareLinkTrailingPunctuation).find(value.back()) !=
+                   std::string_view::npos) {
             value.remove_suffix(1);
         }
         if (url) {
@@ -735,7 +772,7 @@ private:
         if (value.empty()) {
             return;
         }
-        constexpr std::string_view kSpecial{"\\&\0", 3};
+        constexpr std::string_view kSpecial{kEscapeScanCharacters, 3};
         if (value.find_first_of(kSpecial) == std::string_view::npos) {
             sink_.Text(MarkdownTextKind::TEXT, value);
         } else {
@@ -794,9 +831,9 @@ private:
             case Kind::EMAIL:
             case Kind::WEB:   {
                 std::string destination(
-                    token.kind_ == Kind::EMAIL ? "mailto:"
-                    : token.kind_ == Kind::WEB ? "http://"
-                                               : "");
+                    token.kind_ == Kind::EMAIL ? kMailtoPrefix
+                    : token.kind_ == Kind::WEB ? kHttpPrefix
+                                               : kEmptyText);
                 destination.append(token.value_);
                 sink_.EnterSpan(MarkdownSpanKind::LINK, destination);
                 sink_.Text(MarkdownTextKind::TEXT, token.value_);
@@ -947,7 +984,8 @@ std::optional<std::pair<std::string_view, std::size_t>> ReadMarkdownDestination(
  * @return Number of recognized bytes.
  */
 std::optional<std::size_t> ReadMarkdownLinkTitle(std::string_view value) {
-    if (value.empty() || std::string_view("'\"(").find(value.front()) == std::string_view::npos) {
+    if (value.empty() ||
+        std::string_view(kLinkTitleOpeners).find(value.front()) == std::string_view::npos) {
         return {};
     }
     const auto delimiter = value.front() == '(' ? ')' : value.front();

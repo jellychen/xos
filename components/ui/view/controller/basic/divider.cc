@@ -6,6 +6,20 @@
 #include "divider.h"
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kOrientationAttribute[] = "orientation";
+
+/**
+ * @brief Text, formats and tokens used by this implementation.
+ */
+constexpr char kHorizontal[] = "horizontal";
+constexpr char kVertical[]   = "vertical";
+
+}
 
 /**
  * @brief Initialize a readable neutral separator color.
@@ -21,11 +35,11 @@ Divider::Divider() : Element(true, false) {
  * @return True when accepted.
  */
 bool Divider::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "orientation") {
-        if (value != "horizontal" && value != "vertical") {
+    if (name == kOrientationAttribute) {
+        if (value != kHorizontal && value != kVertical) {
             return false;
         }
-        vertical_ = value == "vertical";
+        vertical_ = value == kVertical;
         InvalidateMeasurement();
         return true;
     }

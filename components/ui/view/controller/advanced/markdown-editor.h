@@ -8,6 +8,8 @@
 
 #include "sublime-editor.h"
 
+#include "common/thread/task-ticket.h"
+
 #include <filesystem>
 
 namespace XOS::UI {
@@ -127,17 +129,15 @@ protected:
 
 private:
 
-    friend class MarkdownWorkspace;
-
-    /**
-     * @brief Queue a preview when its theme changes without requiring a source edit.
-     */
-    void RefreshLivePreview();
-
     /**
      * @brief Record a new source generation and coalesce nearby edits.
      */
     void QueuePreview() noexcept;
+
+    /**
+     * @brief Abandon the current snapshot and cancel any unclaimed worker task.
+     */
+    void DiscardPreview() noexcept;
 
     /**
      * @brief Schedule one UI-thread preview step while this editor is hosted.
@@ -145,16 +145,22 @@ private:
     void SchedulePreview();
 
     /**
-     * @brief Start a parser job or publish a ready result if its generation is current.
+     * @brief Capture or retry the latest preview once its debounce deadline has elapsed.
      */
     void AdvancePreview();
 
     /**
      * @brief Submit an initial preview or rewrap a completed result on the worker.
-     * @param job Snapshot exclusively held by the UI until submission succeeds.
+     * @param preview Target that provides the current wrap width.
      * @return True when the worker accepted the job.
      */
-    bool SubmitPreview(const std::shared_ptr<Detail::MarkdownPreviewJob>& job);
+    bool SubmitPreview(MarkdownView& preview);
+
+    /**
+     * @brief Publish a worker reply or rewrap it for a changed viewport.
+     * @param job Completed result transferred back to this UI sequence.
+     */
+    void FinishPreview(const std::shared_ptr<Detail::MarkdownPreviewJob>& job);
 
     /**
      * @brief Ink for heading, list and emphasis syntax.
@@ -172,9 +178,14 @@ private:
     std::weak_ptr<MarkdownView> live_preview_;
 
     /**
-     * @brief At most one in-flight parser result for this source editor.
+     * @brief Latest snapshot, retained during backpressure and while awaiting a reply.
      */
     std::shared_ptr<Detail::MarkdownPreviewJob> preview_job_;
+
+    /**
+     * @brief Worker ticket for the snapshot awaiting a reply, or empty before submission.
+     */
+    Common::TaskTicket preview_ticket_;
 
     /**
      * @brief Monotonic timestamp when the latest source becomes eligible for preview.

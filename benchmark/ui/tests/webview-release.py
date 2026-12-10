@@ -35,6 +35,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("test_binary", type=Path, help="Path to the installed ui_tests binary")
     parser.add_argument("--layout-only", action="store_true", help="Check a Windows build without launching it")
+    parser.add_argument("--cpu", action="store_true", help="Require CPU rendering in an ordinary window")
     presentation = parser.add_mutually_exclusive_group()
     presentation.add_argument("--backend", choices=("x11", "wayland"), help="Select a Linux backend")
     presentation.add_argument("--layered", action="store_true", help="Check the layered Win32 CPU renderer and browser")
@@ -52,13 +53,15 @@ def main() -> int:
                 raise ValueError(f"{loader} does not match the {architecture} executable")
             print(f"WebView2 release layout passed for {architecture}", flush=True)
         if args.layout_only:
-            if args.layered or args.layered_gpu or args.backend:
+            if args.layered or args.layered_gpu or args.backend or args.cpu:
                 raise ValueError("A layout-only check does not launch a desktop presentation")
             if not windows_build:
                 raise ValueError("The layout-only check expects a Windows executable")
             return 0
         if windows_build and os.name != "nt":
             raise ValueError("The native WebView2 test requires a Windows desktop with Evergreen Runtime")
+        if args.cpu and (args.layered or args.layered_gpu):
+            raise ValueError("Use --layered for a layered window with CPU rendering")
         command = [str(binary), "--native-web-view"]
         if args.layered or args.layered_gpu:
             if not windows_build:
@@ -66,6 +69,8 @@ def main() -> int:
             command.append("layered-gpu" if args.layered_gpu else "layered")
         elif args.backend:
             command.append(args.backend)
+        if args.cpu:
+            command.append("--cpu")
         with TemporaryDirectory(prefix="ui-webview-release-") as scratch:
             environment = os.environ.copy()
             if windows_build:

@@ -485,6 +485,66 @@ StartupState ReadStartupEntry(std::string_view body) {
 }
 
 /**
+ * @brief Inspects a size-bounded autostart file and distinguishes absence from a disabled entry.
+ * @param path Eligible user or system autostart entry.
+ * @return The optional registration state or an error reading a present entry.
+ */
+Result<std::optional<StartupState>> StartupEntryState(const Path& path) {
+    constexpr std::size_t kMaxEntrySize = 64 * 1024;
+    const auto            contents      = XOS::Common::ReadFile(path, kMaxEntrySize);
+    if (!contents) {
+        const auto& error = contents.GetError();
+        if (error == std::errc::no_such_file_or_directory) {
+            return std::optional<StartupState>{};
+        }
+        if (error == std::errc::invalid_argument || error == std::errc::is_a_directory) {
+            return Error{ErrorCode::CONFLICT, "The login entry is not an ordinary file"};
+        }
+        return FileError(error);
+    }
+    const auto& bytes = contents.GetValue();
+    if (bytes.empty()) {
+        return std::optional(StartupState::DISABLED);
+    }
+    const std::string_view body(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    if (body.find('\0') != std::string_view::npos) {
+        return Error{ErrorCode::SYSTEM_ERROR, "The login entry contains invalid text"};
+    }
+    return std::optional(ReadStartupEntry(body));
+}
+
+/**
+ * @brief Applies the desktop's configured search order to system-wide autostart records.
+ * @param name Filename shared by user and system login entries for the same application.
+ * @return State of the first system entry, disabled when none exists, or a filesystem error.
+ */
+Result<StartupState> SystemStartupState(const Path& name) {
+    auto search = Environment("XDG_CONFIG_DIRS");
+    if (search.empty()) {
+        search = "/etc/xdg";
+    }
+    while (!search.empty()) {
+        const auto separator = search.find(':');
+        const Path directory(search.substr(0, separator));
+        // XDG ignores relative directory entries. The first existing file has precedence.
+        if (directory.is_absolute()) {
+            auto state = StartupEntryState(directory / "autostart" / name);
+            if (auto* error = std::get_if<Error>(&state)) {
+                return std::move(*error);
+            }
+            if (const auto& entry = std::get<std::optional<StartupState>>(state)) {
+                return *entry;
+            }
+        }
+        if (separator == std::string_view::npos) {
+            break;
+        }
+        search.remove_prefix(separator + 1);
+    }
+    return StartupState::DISABLED;
+}
+
+/**
  * @brief Publishes a complete startup entry atomically using an adjacent temporary file.
  * @param target Destination path for the user’s autostart entry.
  * @param body Serialized content to write or submit.
@@ -720,28 +780,14 @@ public:
         if (file.empty()) {
             return Unavailable("A valid application ID and XDG config directory are required");
         }
-        // Login entries are small configuration records. Opening checks the actual file type.
-        constexpr std::size_t kMaxEntrySize = 64 * 1024;
-        const auto            contents      = XOS::Common::ReadFile(file, kMaxEntrySize);
-        if (!contents) {
-            const auto& error = contents.GetError();
-            if (error == std::errc::no_such_file_or_directory) {
-                return StartupState::DISABLED;
-            }
-            if (error == std::errc::invalid_argument || error == std::errc::is_a_directory) {
-                return Error{ErrorCode::CONFLICT, "The login entry is not an ordinary file"};
-            }
-            return FileError(error);
+        auto state = StartupEntryState(file);
+        if (auto* error = std::get_if<Error>(&state)) {
+            return std::move(*error);
         }
-        const auto& bytes = contents.GetValue();
-        if (bytes.empty()) {
-            return StartupState::DISABLED;
+        if (const auto& personal = std::get<std::optional<StartupState>>(state)) {
+            return *personal;
         }
-        const std::string_view body(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-        if (body.find('\0') != std::string_view::npos) {
-            return Error{ErrorCode::SYSTEM_ERROR, "The login entry contains invalid text"};
-        }
-        return ReadStartupEntry(body);
+        return SystemStartupState(file.filename());
     }
 
     /**
@@ -757,6 +803,17 @@ public:
         }
         std::error_code error;
         if (!enabled) {
+            auto inherited = SystemStartupState(target.filename());
+            if (auto* failure = std::get_if<Error>(&inherited)) {
+                return std::move(*failure);
+            }
+            if (std::get<StartupState>(inherited) == StartupState::REGISTERED) {
+                // Deleting a user entry would expose the system entry. Hide it for this user.
+                return WriteStartupFile(
+                    target,
+                    "[Desktop Entry]\nType=Application\nName=" + options_.application_id_ +
+                        "\nHidden=true\n");
+            }
             // Unlink only the entry itself. A directory at this path belongs to the user.
             if (unlink(target.c_str()) == 0 || errno == ENOENT) {
                 return std::monostate{};

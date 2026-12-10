@@ -6,6 +6,19 @@
 #include "tab-page.h"
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Declarative property names.
+ */
+constexpr char kTitleAttribute[] = "title";
+
+/**
+ * @brief Event names used to route actions through the view tree.
+ */
+constexpr char kTitleChangedEvent[] = "title-changed";
+
+}
 
 /**
  * @brief Set the externally displayed page title.
@@ -14,11 +27,11 @@ namespace XOS::UI {
  * @return True if recognized and applied.
  */
 bool TabPage::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "title") {
+    if (name == kTitleAttribute) {
         if (title_ != value) {
             title_ = value;
             Invalidate();
-            static_cast<void>(EmitEvent("title-changed"));
+            static_cast<void>(EmitEvent(kTitleChangedEvent));
         }
         return true;
     }

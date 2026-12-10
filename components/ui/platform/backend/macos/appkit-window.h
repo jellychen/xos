@@ -254,22 +254,26 @@ private:
      */
     [[nodiscard]] sk_sp<SkSurface> AcquireFrameSurface(WindowMetrics metrics) override;
 
+#if defined(NXR_UI_APPKIT_METAL)
     /**
      * @brief Submit the frame using the configured Metal or CPU path.
      * @param surface Completed Skia frame.
      * @return True when the native presentation accepted the frame.
      */
     [[nodiscard]] bool PresentFrameSurface(SkSurface& surface) override;
+#endif
 
     /**
      * @brief Release the acquired frame, including after a superseded paint.
      */
     void FinishFrameSurface() noexcept override;
 
+#if defined(NXR_UI_APPKIT_METAL)
     /**
      * @brief Retire Metal on the next paint after asynchronous submission failure.
      */
     void OnMetalSubmissionFailed() noexcept;
+#endif
 
     /**
      * @brief Reveal the window after its first frame matches the current native geometry.
@@ -329,10 +333,12 @@ private:
      */
     std::optional<WindowFrameAction> pending_frame_action_;
 
+#if defined(NXR_UI_APPKIT_METAL)
     /**
      * @brief GPU renderer, absent while drawing with the CPU renderer.
      */
     std::unique_ptr<MetalRenderer> metal_;
+#endif
 
     /**
      * @brief CPU renderer owning recyclable AppKit frame buffers.

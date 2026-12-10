@@ -266,6 +266,12 @@ option("ini_only")
     set_description("Configure only the INI component and its tests")
 option_end()
 
+option("include_blob_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the embedded file rule and its tests")
+option_end()
+
 option("toml_only")
     set_default(false)
     set_showmenu(true)
@@ -282,6 +288,12 @@ option("ui")
     set_default("auto")
     set_showmenu(true)
     set_description("Build the native desktop Skia and Yoga UI module")
+option_end()
+
+option("ui_video")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Enable the native VideoView and link the AV component into UI")
 option_end()
 
 option("ui_only")
@@ -318,6 +330,12 @@ option("ui_windows_d3d")
     set_default(false)
     set_showmenu(true)
     set_description("Enable the native Win32 D3D12 fallback with a Skia SDK built with Direct3D")
+option_end()
+
+option("ui_macos_metal")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Enable AppKit Metal rendering with a Skia SDK built with Ganesh Metal")
 option_end()
 
 option("ui_vulkan")
@@ -362,16 +380,28 @@ option("audio_only")
     set_description("Configure only Audio, its dependencies and tests")
 option_end()
 
+option("av")
+    set_default("auto")
+    set_showmenu(true)
+    set_description("Build video playback and audio/video composition")
+option_end()
+
+option("av_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only AV, its dependencies and tests")
+option_end()
+
 option("audio_ffmpeg_root")
     set_default("")
     set_showmenu(true)
-    set_description("Use an existing FFmpeg 6.1 or newer SDK for Audio")
+    set_description("Use an existing FFmpeg 6.1 or newer SDK for Audio and AV")
 option_end()
 
 option("audio_ffmpeg_links")
     set_default("")
     set_showmenu(true)
-    set_description("Additional comma-separated libraries for the external Audio FFmpeg SDK")
+    set_description("Additional comma-separated libraries for the external Audio and AV FFmpeg SDK")
 option_end()
 
 option("capture")
@@ -598,6 +628,7 @@ option_end()
 
 local component_paths = {
     common = "common",
+    audio = "components/av/audio",
     mimalloc = "common/mimalloc",
     timer = "common/timer",
     ["store-db"] = "components/store/db",
@@ -657,6 +688,7 @@ local profiles = {
     {"net_proxy_only", "net-proxy"}, {"lanhello_only", "lanhello"},
     {"memberlist_only", "memberlist"}, {"interpreter_only", "interpreter"},
     {"val_only", "val"}, {"ini_only", "ini"}, {"toml_only", "toml"}, {"timer_only", "timer"},
+    {"include_blob_only", "include-blob"},
     {"net_p2p_only", "net-p2p"}, {"dll_only", "dll"}, {"xcom_only", "xcom", "dll"},
     {"subscriber_only", "subscriber"},
     {"crypto_only", "crypto"}, {"io_only", "io"}, {"local_store_only", "store"},
@@ -664,6 +696,7 @@ local profiles = {
     {"zlib_only", "zlib", "common"}, {"rof_only", "rof", "common", "zlib"},
     {"capture_only", "capture", "common"}, {"ui_only", "ui", "common"},
     {"common_only", "common"}, {"net_only", "net", "common"}, {"audio_only", "audio", "common"},
+    {"av_only", "av", "common"},
 }
 
 for _, profile in ipairs(profiles) do
@@ -674,6 +707,19 @@ for _, profile in ipairs(profiles) do
         end
         for index = 3, #profile do
             if not include_component(profile[index], false) then
+                return
+            end
+        end
+        if name == "ui" and has_config("ui_video") then
+            if get_config("av") == false or get_config("audio") == false or
+               get_config("net") == false then
+                raise("--ui_video=y requires av, audio and net")
+            end
+            if XOS_COMPONENTS["link-probe"] then
+                include_component("link-probe", false)
+            end
+            if not include_component("net", false) or
+               not include_component("audio", false) or not include_component("av", false) then
                 return
             end
         end
@@ -692,14 +738,17 @@ for _, profile in ipairs(profiles) do
             if not include_component("link-probe", false) then
                 return
             end
-        elseif name == "net" or name == "audio" then
+        elseif name == "net" or name == "audio" or name == "av" then
             if name == "net" then
                 set_policy("run.autobuild", true)
             end
             if XOS_COMPONENTS["link-probe"] then
                 include_component("link-probe", name == "net")
             end
-            if name == "audio" and not include_component("net") then
+            if name ~= "net" and not include_component("net", name == "audio") then
+                return
+            end
+            if name == "av" and not include_component("audio") then
                 return
             end
         end
@@ -737,6 +786,13 @@ local zlib_enabled = common_enabled and enabled("zlib")
 local net_enabled = common_enabled and enabled("net")
 local capture_sdk = has_path("capture_ffmpeg_root") or has_path("audio_ffmpeg_root")
 local audio_sdk = has_path("audio_ffmpeg_root")
+local audio_enabled = net_enabled and enabled("audio",
+    audio_sdk or not is_plat("harmony", "appletvos", "applexros", "watchos"))
+local av_enabled = audio_enabled and enabled("av")
+if has_config("ui_video") and enabled("ui", desktop and has_path("skia_root")) and
+   not av_enabled then
+    raise("--ui_video=y requires av, audio and net")
+end
 local mac_node_root = is_arch("arm64") and "/opt/homebrew/opt/node" or "/usr/local/opt/node"
 local has_v8 = not is_plat("macosx") or has_path("interpreter_v8_root") or
     (os.isfile(path.join(mac_node_root, "include/node/v8.h")) and
@@ -763,8 +819,8 @@ local components = {
     {"ui", common_enabled and enabled("ui", desktop and has_path("skia_root"))},
     {"link-probe", enabled("link-probe")},
     {"net", net_enabled},
-    {"audio", net_enabled and enabled("audio",
-        audio_sdk or not is_plat("harmony", "appletvos", "applexros", "watchos"))},
+    {"audio", audio_enabled},
+    {"av", av_enabled},
     {"lanhello", (common_enabled or has_config("lanhello_stub")) and enabled("lanhello")},
     {"store", enabled("store")},
     {"store-db", enabled("store-db")},
@@ -782,6 +838,7 @@ local components = {
     {"net-proxy", enabled("net-proxy")},
     {"val", enabled("val")},
     {"ini", enabled("ini")},
+    {"include-blob", enabled("include-blob")},
     {"toml", enabled("toml")},
     {"service", enabled("service")},
     {"usb", enabled("usb")},
@@ -791,7 +848,6 @@ local components = {
     {"onnx", enabled("onnx")},
     {"clipboard", enabled("clipboard")},
     {"hooker", enabled("hooker")},
-    {"video", enabled("video")},
     {"location", enabled("location")},
 }
 for _, component in ipairs(components) do

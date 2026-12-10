@@ -12,6 +12,8 @@
 #include "../scene/material/custom-blend.h"
 #include "../scene/material/depth-function.h"
 
+#include <any>
+
 namespace XOS::Nerion {
 
 /**
@@ -140,6 +142,45 @@ struct LineMaterial {
      * @details Enable MSAA on the Scene or SceneView for fractional sample coverage.
      */
     bool alpha_to_coverage_{};
+
+    /**
+     * @brief Optional application data. Starts empty and is ignored by the renderer.
+     * @details Assign a copyable value and read it with std::any_cast<T>(&user_data_).
+     */
+    std::any user_data_{};
+
+    /**
+     * @brief Capture the renderable settings without retaining application data.
+     * @return Independent frame settings with an empty user payload.
+     */
+    [[nodiscard]] LineMaterial CopyRenderState() const {
+        return {
+            .color_                 = color_,
+            .opacity_               = opacity_,
+            .width_                 = width_,
+            .dash_size_             = dash_size_,
+            .gap_size_              = gap_size_,
+            .dash_scale_            = dash_scale_,
+            .dash_offset_           = dash_offset_,
+            .dashed_                = dashed_,
+            .world_units_           = world_units_,
+            .vertex_colors_         = vertex_colors_,
+            .transparent_           = transparent_,
+            .depth_write_           = depth_write_,
+            .antialias_             = antialias_,
+            .fog_                   = fog_,
+            .depth_test_            = depth_test_,
+            .blending_              = blending_,
+            .depth_func_            = depth_func_,
+            .color_write_           = color_write_,
+            .polygon_offset_        = polygon_offset_,
+            .polygon_offset_factor_ = polygon_offset_factor_,
+            .polygon_offset_units_  = polygon_offset_units_,
+            .custom_blend_          = custom_blend_,
+            .clipping_              = clipping_,
+            .alpha_to_coverage_     = alpha_to_coverage_,
+        };
+    }
 };
 
 }  // namespace XOS::Nerion
