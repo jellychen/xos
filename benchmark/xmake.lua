@@ -72,20 +72,26 @@ if is_plat("macosx") and (not NXR_FEATURES or NXR_FEATURES.metal) then
     target_end()
 end
 
-if is_plat("macosx", "windows", "mingw") and (not NXR_FEATURES or NXR_FEATURES.gles)
-    and has_config("angle_headers") then
+local gles_headers = get_config("angle_headers") or ""
+local native_egl = is_plat("android") or (is_plat("linux") and
+    (has_config("nerion_system_gles_headers") or get_config("gles_link") == "system"))
+if (native_egl or (is_plat("macosx", "windows", "mingw", "linux") and gles_headers ~= ""))
+    and (not NXR_FEATURES or NXR_FEATURES.gles) then
     target("nerion_host_gles_tests")
         set_kind("binary")
         set_default(false)
         add_deps("nerion")
         add_files("samples/host-texture/gles.cc")
-        add_includedirs(get_config("angle_headers"))
+        if gles_headers ~= "" then
+            add_includedirs(gles_headers)
+        end
     target_end()
 end
 
 local raster_vulkan = get_config("vulkan")
 if is_plat("macosx", "windows", "linux") and (not NXR_FEATURES or NXR_FEATURES.vulkan)
-    and (raster_vulkan == true or raster_vulkan == "y") then
+    and (raster_vulkan == true or raster_vulkan == "y" or
+         (get_config("nerion_backends") or "auto") ~= "auto" and NXR_FEATURES and NXR_FEATURES.vulkan) then
     target("nerion_host_vulkan_tests")
         set_kind("binary")
         set_default(false)
@@ -104,7 +110,30 @@ if is_plat("macosx", "windows", "linux") and (not NXR_FEATURES or NXR_FEATURES.v
     target_end()
 end
 
-if is_plat("macosx", "windows", "linux") then
+if is_plat("windows", "mingw") and NXR_FEATURES and NXR_FEATURES.d3d12 then
+    target("nerion_d3d12_host_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("tests/nerion-d3d12-host.cc")
+        local glm = get_config("glm_root")
+        if glm and glm ~= "" then
+            add_sysincludedirs(path.join(glm, "include"))
+        else
+            add_packages("glm")
+        end
+        add_defines("_WIN32_WINNT=0x0A00")
+        add_syslinks("user32")
+    target_end()
+end
+
+if is_plat("macosx", "windows", "mingw", "linux") then
+    target("nerion_raster_comparison")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("tests/nerion-raster-comparison.cc")
+    target_end()
     target("nerion_headless_tests")
         set_kind("binary")
         set_default(false)

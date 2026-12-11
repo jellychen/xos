@@ -33,6 +33,7 @@ XOS_COMPONENTS = {
     ["net-proxy"]             = true,
     onnx                      = true,
     os                        = true,
+    picasso                   = true,
     platform                  = true,
     ["printer-slicer"]        = true,
     rof                       = true,

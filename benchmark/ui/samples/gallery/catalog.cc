@@ -333,9 +333,10 @@ constexpr GallerySpecimen kCatalog[]{
               height="28" on-click="message" />)xml"},
     {            "Label",                                     "Display TextView", R"xml(
       <Flex gap="12">
-        <Label style="Heading" text="Skia text rendering" />
-        <TextView id="sample" style="Body" width="280" wrap="true"
-                  text="Text wraps to the component width. Adjust the width in the inspector to verify line breaking." />
+        <Label id="sample" style="Body" width="220"
+               text="Single-line text is truncated to fit the available width." />
+        <Label width="220" mode="url" text="https://example.com/documentation" />
+        <Label mode="email" text="Email support" link-target="support@example.com" />
       </Flex>)xml"},
     {          "Divider",                                    "Display separator", R"xml(
       <Flex gap="14">

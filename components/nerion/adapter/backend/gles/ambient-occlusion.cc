@@ -558,15 +558,15 @@ void GlesAmbientOcclusion::Reset() noexcept {
     }
     attachments_.clear();
     for (const auto program : programs_) {
-        api_.gl_delete_program_(program);
+        api_.DeleteProgram(program);
     }
     programs_ = {};
     for (const auto program : indirect_programs_) {
-        api_.gl_delete_program_(program);
+        api_.DeleteProgram(program);
     }
     indirect_programs_ = {};
     for (const auto program : reflection_programs_) {
-        api_.gl_delete_program_(program);
+        api_.DeleteProgram(program);
     }
     reflection_programs_ = {};
     api_.gl_delete_textures_(1, &emitter_texture_);

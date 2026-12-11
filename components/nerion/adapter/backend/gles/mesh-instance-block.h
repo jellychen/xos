@@ -6,7 +6,7 @@
 #ifndef NXR_ADAPTER_GLES_MESH_INSTANCE_BLOCK_H
 #define NXR_ADAPTER_GLES_MESH_INSTANCE_BLOCK_H
 
-#include <GLES3/gl3.h>
+#include "gl.h"
 
 #include <cstddef>
 #include <vector>

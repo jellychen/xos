@@ -6,6 +6,8 @@
 #ifndef NXR_ADAPTER_GLES_ANGLE_DISPLAY_H
 #define NXR_ADAPTER_GLES_ANGLE_DISPLAY_H
 
+#include "extension-token.h"
+
 #include <EGL/egl.h>
 
 #include <array>
@@ -94,26 +96,6 @@ inline constexpr AngleDisplay angleDisplays[]{
     {"Desktop OpenGL", "EGL_ANGLE_platform_angle_opengl", 0x320D},
     {"OpenGL ES", "EGL_ANGLE_platform_angle_opengl", 0x320E},
 };
-
-/**
- * @brief Compare complete EGL or GLES extension tokens separated by spaces.
- * @param extensions Space-delimited extension list provided by the driver.
- * @param name Complete extension name to find.
- * @return Whether the driver advertised that exact extension.
- */
-[[nodiscard]] inline bool HasExtensionToken(std::string_view extensions, std::string_view name) {
-    while (!extensions.empty()) {
-        const auto end = extensions.find(' ');
-        if (extensions.substr(0, end) == name) {
-            return true;
-        }
-        if (end == std::string_view::npos) {
-            break;
-        }
-        extensions.remove_prefix(end + 1);
-    }
-    return false;
-}
 
 }  // namespace XOS::Nerion::Detail
 #endif

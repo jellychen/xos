@@ -1,6 +1,6 @@
 /**
  * @file shader-pass.cc
- * @brief Pack custom shader inputs for the three graphics APIs.
+ * @brief Pack custom shader inputs in the common graphics layout.
  */
 
 #include "shader-pass.h"

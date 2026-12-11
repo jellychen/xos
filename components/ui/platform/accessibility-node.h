@@ -86,6 +86,11 @@ enum class AccessibilityRole {
      * @brief A logical list row, whether or not a row view is currently realized.
      */
     ROW,
+
+    /**
+     * @brief A hyperlink that can open an external destination.
+     */
+    LINK,
 };
 
 /**

@@ -19,3 +19,5 @@ python3 benchmark/run-clean.py -m release --angle_headers="$ANGLE_HEADERS" --vul
 Windows 同样可以运行 `nerion_host_gles_tests`，参数为配套 ANGLE DLL 目录。Windows 和 Linux 可以运行 Vulkan 夹具，构建时启用 `--vulkan=y`。窗口独占呈现使用 [原生 Surface 验收](../surface/README.md)。
 
 `nerion_host_gles_tests` 还会在外部 GL 绘制方修改裁剪、写入掩码、像素缓冲和光栅化状态后，连续两次调用 `AngleContext::ResetContext(renderer)`，然后逐像素检查保留图层合成与重绘。构建时提供启用了 Ganesh GLES 的 Skia SDK 后，同一测试会叠加两个颜色不同的 SkiaView，在每个 painter 中检查 EGL context 和绘制面，并验证 painter 抛出异常后下一帧仍然正确。
+
+Android 和 Linux 在构建 Nerion 时可使用 `--nerion_backends=gles --gles_link=system`，构建目标 `nerion_host_gles_tests`。在目标系统上直接运行这个程序会使用系统 EGL 和 GLES，并检查宿主纹理的像素以及绘制前后的真实上下文绑定。

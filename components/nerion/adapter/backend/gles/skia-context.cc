@@ -28,12 +28,7 @@ sk_sp<const GrGLInterface> AssembleGlesSkiaInterface(GlesApi& api) {
     // Resolve against NXR's loaded provider, which may differ from the host's platform GL.
     const auto get = [](void* user, const char* name) -> GrGLFuncPtr {
         const auto& provider = *static_cast<const GlesApi*>(user);
-        if (provider.gles_) {
-            if (void* address = provider.gles_->Symbol(name)) {
-                return reinterpret_cast<GrGLFuncPtr>(address);
-            }
-        }
-        return reinterpret_cast<GrGLFuncPtr>(provider.egl_get_proc_address_(name));
+        return reinterpret_cast<GrGLFuncPtr>(provider.Resolve(name));
     };
     auto interface = GrGLMakeAssembledGLESInterface(&api, get);
     if (interface && interface->validate()) {
@@ -49,6 +44,14 @@ sk_sp<const GrGLInterface> AssembleGlesSkiaInterface(GlesApi& api) {
  * @throws std::runtime_error When Ganesh cannot create a context for the backend.
  */
 sk_sp<GrDirectContext> CreateGlesSkiaContext(sk_sp<const GrGLInterface> interface) {
+    /*
+     * MakeGL(nullptr) can select the platform's desktop GL provider. Its texture names
+     * do not identify the images in the EGL context borrowed from the window.
+     */
+    if (!interface) {
+        throw std::runtime_error(
+            "Skia Ganesh requires a GLES interface from the current EGL provider");
+    }
     auto context = GrDirectContexts::MakeGL(std::move(interface));
     if (!context) {
         throw std::runtime_error("Creating the Skia GLES context failed");

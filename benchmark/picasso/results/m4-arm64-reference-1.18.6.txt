@@ -1,0 +1,171 @@
+2026-12-11 | Apple M4 | macOS 26.6.2 arm64 | Release | single-threaded CPU image surfaces
+Picasso built with xmake, default optimizations, NEON enabled, --picasso_threads=n.
+Reference 1.18.6 built from local release sources with -O3 and Pixman 0.46.4.
+Both renderers used premultiplied 32-bit pixels on 1280x720 memory surfaces.
+The first three fixtures reuse benchmark/picasso/frame-scene.h and frame-picasso.h.
+Each frame includes clearing, all draws and a surface flush. Comparison runs all 16 animation phases.
+The temporary external harness alternated renderer order within each process and between seven processes.
+Each process times 11 batches and reports the median latency. A frame batch contains 128 frames.
+Primitive timings exclude setup and readback. Cubic operations reuse path definitions and cycle through 16 integer offsets.
+The integer Region cases create a new output in both libraries. The reference copies the left input before modifying it.
+The diagonal runs from (0,0) to (1280,720). The radial is centered at (640,360) with radii 0 and 630.
+Opaque stops are #204090, #e0bc22, and #2177cc at 0, 0.25, and 1.
+Ratio is reference latency / Picasso latency. Ranges include all seven per-process ratios.
+The aggregate sums one frame per scene. It counts neither as a workload nor as an unweighted mean of ratios.
+Maximum per-channel difference uses byte values out of 255. Mean is over all checked channels and pixels.
+Picasso archive SHA-256 3d2634cb30f212abbd70e2de34917d2dfdf71e58cda3cc589e9b4a69ca0f8372
+Reference archive SHA-256 f0444906397d1cc48c75e762f32c54af78f22627d160e5aba1a4ec637d2e0a9b
+Pixman archive SHA-256 c41fa77570725a0628c73b49352d9d485999a969f63ea63c3f349c017727fd54
+
+Full frames
+Dashboard | Picasso 85.8320 us/frame | Reference 129.3020 us/frame | median 1.5050x | range 1.4750-1.5200x | max byte delta 1 | mean 0.000
+Vector view | Picasso 114.4680 us/frame | Reference 1172.7800 us/frame | median 10.2450x | range 10.0730-10.8700x | max byte delta 11 | mean 0.015
+Image grid | Picasso 189.3340 us/frame | Reference 385.2150 us/frame | median 2.0420x | range 2.0340-2.0850x | max byte delta 1 | mean 0.012
+Equal-frame aggregate | Picasso 389.3170 us | Reference 1687.9870 us | median 4.3310x | range 4.2520-4.5100x
+
+Primitive drawing and Region operations
+Translucent integer rectangle, 129x129 | Picasso 1.3983 us/op | Reference 3.9054 us/op | median 2.7940x | range 2.7554-2.8239x | max byte delta 0 | mean 0.0000
+Premultiplied image source-over, 1280x720 | Picasso 127.3915 us/op | Reference 221.3663 us/op | median 1.7425x | range 1.7239-1.7972x | max byte delta 0 | mean 0.0000
+Cubic fill, AA, 16 integer offsets | Picasso 79.5521 us/op | Reference 63.8294 us/op | median 0.7973x | range 0.7918-0.8123x | max byte delta 10 | mean 0.0019
+Cubic fill, AA off, 16 integer offsets | Picasso 25.4401 us/op | Reference 26.1898 us/op | median 1.0352x | range 1.0240-1.0476x | max byte delta 143 | mean 0.0010
+Cubic stroke, AA, 16 integer offsets | Picasso 438.5648 us/op | Reference 102.1953 us/op | median 0.2336x | range 0.2290-0.2404x | max byte delta 11 | mean 0.0031
+Cubic dashed stroke, AA, 16 integer offsets | Picasso 320.8219 us/op | Reference 109.6641 us/op | median 0.3441x | range 0.3395-0.3508x | max byte delta 10 | mean 0.0018
+Opaque linear gradient, horizontal | Picasso 49.1623 us/op | Reference 52.7769 us/op | median 1.0805x | range 1.0659-1.1400x | max byte delta 1 | mean 0.0141
+Opaque linear gradient, diagonal | Picasso 117.0460 us/op | Reference 2212.1502 us/op | median 18.8993x | range 18.4379-19.2570x | max byte delta 1 | mean 0.0029
+Opaque radial gradient, concentric | Picasso 435.0174 us/op | Reference 3468.4488 us/op | median 7.9735x | range 7.3086-8.1993x | max byte delta 1 | mean 0.0011
+Region intersection, 3 by 3 rectangles | Picasso 0.3496 us/op | Reference 0.1283 us/op | median 0.3608x | range 0.3385-0.4126x | equal region coverage
+Region union, 3 by 3 rectangles | Picasso 0.3632 us/op | Reference 0.1223 us/op | median 0.3399x | range 0.3237-0.3629x | equal region coverage
+Region xor, 3 by 3 rectangles | Picasso 0.4455 us/op | Reference 0.3868 us/op | median 0.8727x | range 0.8205-0.8870x | equal region coverage
+
+9 of 15 workloads had median speedup above 1x.
+9 of 15 exceeded 1x in all seven processes.
+6 had median speedup below 1x.
+
+Blur, conic gradients, text, and general path Boolean operations were out of scope for this comparison.
+Raw samples below are sequential independent process results.
+
+Process pair 1
+Dashboard | Picasso 85.075 us/frame | Reference 128.706 us/frame | Reference/Picasso 1.513x | max byte delta 1 | mean 0.000
+Vector view | Picasso 112.328 us/frame | Reference 1148.794 us/frame | Reference/Picasso 10.227x | max byte delta 11 | mean 0.015
+Image grid | Picasso 184.560 us/frame | Reference 376.707 us/frame | Reference/Picasso 2.041x | max byte delta 1 | mean 0.012
+Equal-frame aggregate | Picasso 381.962 us | Reference 1654.207 us | Reference/Picasso 4.331x
+Translucent integer rectangle, 129x129 | Picasso 1.3697 us/op | Reference 3.8125 us/op | Reference/Picasso 2.7835x | max byte delta 0 | mean 0.0000
+Premultiplied image source-over, 1280x720 | Picasso 125.1628 us/op | Reference 215.7674 us/op | Reference/Picasso 1.7239x | max byte delta 0 | mean 0.0000
+Cubic fill, AA, 16 integer offsets | Picasso 78.7468 us/op | Reference 62.5970 us/op | Reference/Picasso 0.7949x | max byte delta 10 | mean 0.0019
+Cubic fill, AA off, 16 integer offsets | Picasso 24.7959 us/op | Reference 25.4440 us/op | Reference/Picasso 1.0261x | max byte delta 143 | mean 0.0010
+Cubic stroke, AA, 16 integer offsets | Picasso 429.2708 us/op | Reference 100.2712 us/op | Reference/Picasso 0.2336x | max byte delta 11 | mean 0.0031
+Cubic dashed stroke, AA, 16 integer offsets | Picasso 309.9105 us/op | Reference 106.6553 us/op | Reference/Picasso 0.3441x | max byte delta 10 | mean 0.0018
+Opaque linear gradient, horizontal | Picasso 35.1632 us/op | Reference 40.0851 us/op | Reference/Picasso 1.1400x | max byte delta 1 | mean 0.0141
+Opaque linear gradient, diagonal | Picasso 115.5035 us/op | Reference 2184.2387 us/op | Reference/Picasso 18.9106x | max byte delta 1 | mean 0.0029
+Opaque radial gradient, concentric | Picasso 418.8151 us/op | Reference 3414.9731 us/op | Reference/Picasso 8.1539x | max byte delta 1 | mean 0.0011
+Region intersection, 3 by 3 rectangles | Picasso 0.3403 us/op | Reference 0.1283 us/op | Reference/Picasso 0.3769x | equal region coverage
+Region union, 3 by 3 rectangles | Picasso 0.3556 us/op | Reference 0.1209 us/op | Reference/Picasso 0.3399x | equal region coverage
+Region xor, 3 by 3 rectangles | Picasso 0.4338 us/op | Reference 0.3821 us/op | Reference/Picasso 0.8807x | equal region coverage
+
+Process pair 2
+Dashboard | Picasso 92.058 us/frame | Reference 135.781 us/frame | Reference/Picasso 1.475x | max byte delta 1 | mean 0.000
+Vector view | Picasso 119.206 us/frame | Reference 1295.804 us/frame | Reference/Picasso 10.870x | max byte delta 11 | mean 0.015
+Image grid | Picasso 197.458 us/frame | Reference 411.795 us/frame | Reference/Picasso 2.085x | max byte delta 1 | mean 0.012
+Equal-frame aggregate | Picasso 408.722 us | Reference 1843.381 us | Reference/Picasso 4.510x
+Translucent integer rectangle, 129x129 | Picasso 1.3885 us/op | Reference 3.8667 us/op | Reference/Picasso 2.7848x | max byte delta 0 | mean 0.0000
+Premultiplied image source-over, 1280x720 | Picasso 126.0425 us/op | Reference 219.6311 us/op | Reference/Picasso 1.7425x | max byte delta 0 | mean 0.0000
+Cubic fill, AA, 16 integer offsets | Picasso 78.6719 us/op | Reference 62.3698 us/op | Reference/Picasso 0.7928x | max byte delta 10 | mean 0.0019
+Cubic fill, AA off, 16 integer offsets | Picasso 25.5534 us/op | Reference 26.1667 us/op | Reference/Picasso 1.0240x | max byte delta 143 | mean 0.0010
+Cubic stroke, AA, 16 integer offsets | Picasso 442.4004 us/op | Reference 105.2021 us/op | Reference/Picasso 0.2378x | max byte delta 11 | mean 0.0031
+Cubic dashed stroke, AA, 16 integer offsets | Picasso 348.4043 us/op | Reference 120.5830 us/op | Reference/Picasso 0.3461x | max byte delta 10 | mean 0.0018
+Opaque linear gradient, horizontal | Picasso 51.5373 us/op | Reference 55.6866 us/op | Reference/Picasso 1.0805x | max byte delta 1 | mean 0.0141
+Opaque linear gradient, diagonal | Picasso 127.2222 us/op | Reference 2345.7109 us/op | Reference/Picasso 18.4379x | max byte delta 1 | mean 0.0029
+Opaque radial gradient, concentric | Picasso 500.6267 us/op | Reference 3658.9002 us/op | Reference/Picasso 7.3086x | max byte delta 1 | mean 0.0011
+Region intersection, 3 by 3 rectangles | Picasso 0.3712 us/op | Reference 0.1288 us/op | Reference/Picasso 0.3469x | equal region coverage
+Region union, 3 by 3 rectangles | Picasso 0.3844 us/op | Reference 0.1289 us/op | Reference/Picasso 0.3353x | equal region coverage
+Region xor, 3 by 3 rectangles | Picasso 0.4704 us/op | Reference 0.4173 us/op | Reference/Picasso 0.8870x | equal region coverage
+
+Process pair 3
+Dashboard | Picasso 101.532 us/frame | Reference 150.468 us/frame | Reference/Picasso 1.482x | max byte delta 1 | mean 0.000
+Vector view | Picasso 125.172 us/frame | Reference 1260.806 us/frame | Reference/Picasso 10.073x | max byte delta 11 | mean 0.015
+Image grid | Picasso 205.525 us/frame | Reference 426.542 us/frame | Reference/Picasso 2.075x | max byte delta 1 | mean 0.012
+Equal-frame aggregate | Picasso 432.229 us | Reference 1837.816 us | Reference/Picasso 4.252x
+Translucent integer rectangle, 129x129 | Picasso 1.4743 us/op | Reference 4.1381 us/op | Reference/Picasso 2.8068x | max byte delta 0 | mean 0.0000
+Premultiplied image source-over, 1280x720 | Picasso 134.7070 us/op | Reference 242.0890 us/op | Reference/Picasso 1.7972x | max byte delta 0 | mean 0.0000
+Cubic fill, AA, 16 integer offsets | Picasso 90.2900 us/op | Reference 71.9889 us/op | Reference/Picasso 0.7973x | max byte delta 10 | mean 0.0019
+Cubic fill, AA off, 16 integer offsets | Picasso 26.8171 us/op | Reference 27.9896 us/op | Reference/Picasso 1.0437x | max byte delta 143 | mean 0.0010
+Cubic stroke, AA, 16 integer offsets | Picasso 470.0238 us/op | Reference 112.9961 us/op | Reference/Picasso 0.2404x | max byte delta 11 | mean 0.0031
+Cubic dashed stroke, AA, 16 integer offsets | Picasso 351.0052 us/op | Reference 123.1449 us/op | Reference/Picasso 0.3508x | max byte delta 10 | mean 0.0018
+Opaque linear gradient, horizontal | Picasso 49.7873 us/op | Reference 53.6493 us/op | Reference/Picasso 1.0776x | max byte delta 1 | mean 0.0141
+Opaque linear gradient, diagonal | Picasso 118.8160 us/op | Reference 2232.5538 us/op | Reference/Picasso 18.7900x | max byte delta 1 | mean 0.0029
+Opaque radial gradient, concentric | Picasso 447.7344 us/op | Reference 3510.9783 us/op | Reference/Picasso 7.8417x | max byte delta 1 | mean 0.0011
+Region intersection, 3 by 3 rectangles | Picasso 0.3507 us/op | Reference 0.1291 us/op | Reference/Picasso 0.3682x | equal region coverage
+Region union, 3 by 3 rectangles | Picasso 0.3632 us/op | Reference 0.1209 us/op | Reference/Picasso 0.3328x | equal region coverage
+Region xor, 3 by 3 rectangles | Picasso 0.4452 us/op | Reference 0.3784 us/op | Reference/Picasso 0.8501x | equal region coverage
+
+Process pair 4
+Dashboard | Picasso 85.675 us/frame | Reference 130.251 us/frame | Reference/Picasso 1.520x | max byte delta 1 | mean 0.000
+Vector view | Picasso 114.278 us/frame | Reference 1168.684 us/frame | Reference/Picasso 10.227x | max byte delta 11 | mean 0.015
+Image grid | Picasso 188.985 us/frame | Reference 385.215 us/frame | Reference/Picasso 2.038x | max byte delta 1 | mean 0.012
+Equal-frame aggregate | Picasso 388.938 us | Reference 1684.149 us | Reference/Picasso 4.330x
+Translucent integer rectangle, 129x129 | Picasso 1.5281 us/op | Reference 4.2946 us/op | Reference/Picasso 2.8104x | max byte delta 0 | mean 0.0000
+Premultiplied image source-over, 1280x720 | Picasso 130.1202 us/op | Reference 228.0022 us/op | Reference/Picasso 1.7522x | max byte delta 0 | mean 0.0000
+Cubic fill, AA, 16 integer offsets | Picasso 79.5521 us/op | Reference 64.6214 us/op | Reference/Picasso 0.8123x | max byte delta 10 | mean 0.0019
+Cubic fill, AA off, 16 integer offsets | Picasso 25.4401 us/op | Reference 26.1898 us/op | Reference/Picasso 1.0295x | max byte delta 143 | mean 0.0010
+Cubic stroke, AA, 16 integer offsets | Picasso 437.4333 us/op | Reference 102.1953 us/op | Reference/Picasso 0.2336x | max byte delta 11 | mean 0.0031
+Cubic dashed stroke, AA, 16 integer offsets | Picasso 320.8219 us/op | Reference 112.3743 us/op | Reference/Picasso 0.3503x | max byte delta 10 | mean 0.0018
+Opaque linear gradient, horizontal | Picasso 35.6719 us/op | Reference 40.4879 us/op | Reference/Picasso 1.1350x | max byte delta 1 | mean 0.0141
+Opaque linear gradient, diagonal | Picasso 115.5009 us/op | Reference 2208.1615 us/op | Reference/Picasso 19.1181x | max byte delta 1 | mean 0.0029
+Opaque radial gradient, concentric | Picasso 423.0165 us/op | Reference 3468.4488 us/op | Reference/Picasso 8.1993x | max byte delta 1 | mean 0.0011
+Region intersection, 3 by 3 rectangles | Picasso 0.3494 us/op | Reference 0.1223 us/op | Reference/Picasso 0.3501x | equal region coverage
+Region union, 3 by 3 rectangles | Picasso 0.3551 us/op | Reference 0.1223 us/op | Reference/Picasso 0.3444x | equal region coverage
+Region xor, 3 by 3 rectangles | Picasso 0.4455 us/op | Reference 0.3898 us/op | Reference/Picasso 0.8750x | equal region coverage
+
+Process pair 5
+Dashboard | Picasso 85.832 us/frame | Reference 128.346 us/frame | Reference/Picasso 1.495x | max byte delta 1 | mean 0.000
+Vector view | Picasso 113.908 us/frame | Reference 1167.969 us/frame | Reference/Picasso 10.254x | max byte delta 11 | mean 0.015
+Image grid | Picasso 191.789 us/frame | Reference 391.673 us/frame | Reference/Picasso 2.042x | max byte delta 1 | mean 0.012
+Equal-frame aggregate | Picasso 391.529 us | Reference 1687.987 us | Reference/Picasso 4.311x
+Translucent integer rectangle, 129x129 | Picasso 1.3983 us/op | Reference 3.9486 us/op | Reference/Picasso 2.8239x | max byte delta 0 | mean 0.0000
+Premultiplied image source-over, 1280x720 | Picasso 127.3915 us/op | Reference 220.6415 us/op | Reference/Picasso 1.7320x | max byte delta 0 | mean 0.0000
+Cubic fill, AA, 16 integer offsets | Picasso 79.3096 us/op | Reference 63.8294 us/op | Reference/Picasso 0.8048x | max byte delta 10 | mean 0.0019
+Cubic fill, AA off, 16 integer offsets | Picasso 25.2604 us/op | Reference 26.1501 us/op | Reference/Picasso 1.0352x | max byte delta 143 | mean 0.0010
+Cubic stroke, AA, 16 integer offsets | Picasso 442.4020 us/op | Reference 101.3053 us/op | Reference/Picasso 0.2290x | max byte delta 11 | mean 0.0031
+Cubic dashed stroke, AA, 16 integer offsets | Picasso 321.7113 us/op | Reference 109.6641 us/op | Reference/Picasso 0.3409x | max byte delta 10 | mean 0.0018
+Opaque linear gradient, horizontal | Picasso 49.1623 us/op | Reference 52.7769 us/op | Reference/Picasso 1.0735x | max byte delta 1 | mean 0.0141
+Opaque linear gradient, diagonal | Picasso 117.1953 us/op | Reference 2214.9106 us/op | Reference/Picasso 18.8993x | max byte delta 1 | mean 0.0029
+Opaque radial gradient, concentric | Picasso 425.1111 us/op | Reference 3453.3003 us/op | Reference/Picasso 8.1233x | max byte delta 1 | mean 0.0011
+Region intersection, 3 by 3 rectangles | Picasso 0.3470 us/op | Reference 0.1432 us/op | Reference/Picasso 0.4126x | equal region coverage
+Region union, 3 by 3 rectangles | Picasso 0.3656 us/op | Reference 0.1327 us/op | Reference/Picasso 0.3629x | equal region coverage
+Region xor, 3 by 3 rectangles | Picasso 0.4478 us/op | Reference 0.3868 us/op | Reference/Picasso 0.8637x | equal region coverage
+
+Process pair 6
+Dashboard | Picasso 85.884 us/frame | Reference 129.302 us/frame | Reference/Picasso 1.506x | max byte delta 1 | mean 0.000
+Vector view | Picasso 114.468 us/frame | Reference 1172.780 us/frame | Reference/Picasso 10.245x | max byte delta 11 | mean 0.015
+Image grid | Picasso 188.478 us/frame | Reference 384.983 us/frame | Reference/Picasso 2.043x | max byte delta 1 | mean 0.012
+Equal-frame aggregate | Picasso 388.830 us | Reference 1687.065 us | Reference/Picasso 4.339x
+Translucent integer rectangle, 129x129 | Picasso 1.3978 us/op | Reference 3.9054 us/op | Reference/Picasso 2.7940x | max byte delta 0 | mean 0.0000
+Premultiplied image source-over, 1280x720 | Picasso 127.3090 us/op | Reference 221.3663 us/op | Reference/Picasso 1.7388x | max byte delta 0 | mean 0.0000
+Cubic fill, AA, 16 integer offsets | Picasso 80.3157 us/op | Reference 63.5957 us/op | Reference/Picasso 0.7918x | max byte delta 10 | mean 0.0019
+Cubic fill, AA off, 16 integer offsets | Picasso 25.5023 us/op | Reference 26.4600 us/op | Reference/Picasso 1.0376x | max byte delta 143 | mean 0.0010
+Cubic stroke, AA, 16 integer offsets | Picasso 438.0413 us/op | Reference 104.4134 us/op | Reference/Picasso 0.2384x | max byte delta 11 | mean 0.0031
+Cubic dashed stroke, AA, 16 integer offsets | Picasso 318.2028 us/op | Reference 109.0410 us/op | Reference/Picasso 0.3427x | max byte delta 10 | mean 0.0018
+Opaque linear gradient, horizontal | Picasso 49.9262 us/op | Reference 53.2170 us/op | Reference/Picasso 1.0659x | max byte delta 1 | mean 0.0141
+Opaque linear gradient, diagonal | Picasso 114.8750 us/op | Reference 2212.1502 us/op | Reference/Picasso 19.2570x | max byte delta 1 | mean 0.0029
+Opaque radial gradient, concentric | Picasso 435.0174 us/op | Reference 3468.6302 us/op | Reference/Picasso 7.9735x | max byte delta 1 | mean 0.0011
+Region intersection, 3 by 3 rectangles | Picasso 0.3496 us/op | Reference 0.1184 us/op | Reference/Picasso 0.3385x | equal region coverage
+Region union, 3 by 3 rectangles | Picasso 0.3661 us/op | Reference 0.1185 us/op | Reference/Picasso 0.3237x | equal region coverage
+Region xor, 3 by 3 rectangles | Picasso 0.4552 us/op | Reference 0.3735 us/op | Reference/Picasso 0.8205x | equal region coverage
+
+Process pair 7
+Dashboard | Picasso 85.445 us/frame | Reference 128.586 us/frame | Reference/Picasso 1.505x | max byte delta 1 | mean 0.000
+Vector view | Picasso 114.538 us/frame | Reference 1179.187 us/frame | Reference/Picasso 10.295x | max byte delta 11 | mean 0.015
+Image grid | Picasso 189.334 us/frame | Reference 385.141 us/frame | Reference/Picasso 2.034x | max byte delta 1 | mean 0.012
+Equal-frame aggregate | Picasso 389.317 us | Reference 1692.914 us | Reference/Picasso 4.348x
+Translucent integer rectangle, 129x129 | Picasso 1.4134 us/op | Reference 3.8945 us/op | Reference/Picasso 2.7554x | max byte delta 0 | mean 0.0000
+Premultiplied image source-over, 1280x720 | Picasso 127.9427 us/op | Reference 224.1493 us/op | Reference/Picasso 1.7520x | max byte delta 0 | mean 0.0000
+Cubic fill, AA, 16 integer offsets | Picasso 80.3701 us/op | Reference 64.1042 us/op | Reference/Picasso 0.7976x | max byte delta 10 | mean 0.0019
+Cubic fill, AA off, 16 integer offsets | Picasso 25.0010 us/op | Reference 26.1914 us/op | Reference/Picasso 1.0476x | max byte delta 143 | mean 0.0010
+Cubic stroke, AA, 16 integer offsets | Picasso 438.5648 us/op | Reference 100.5374 us/op | Reference/Picasso 0.2292x | max byte delta 11 | mean 0.0031
+Cubic dashed stroke, AA, 16 integer offsets | Picasso 320.6960 us/op | Reference 108.8831 us/op | Reference/Picasso 0.3395x | max byte delta 10 | mean 0.0018
+Opaque linear gradient, horizontal | Picasso 41.7587 us/op | Reference 45.5556 us/op | Reference/Picasso 1.0909x | max byte delta 1 | mean 0.0141
+Opaque linear gradient, diagonal | Picasso 117.0460 us/op | Reference 2208.8880 us/op | Reference/Picasso 18.8720x | max byte delta 1 | mean 0.0029
+Opaque radial gradient, concentric | Picasso 443.3976 us/op | Reference 3465.5269 us/op | Reference/Picasso 7.8158x | max byte delta 1 | mean 0.0011
+Region intersection, 3 by 3 rectangles | Picasso 0.3543 us/op | Reference 0.1278 us/op | Reference/Picasso 0.3608x | equal region coverage
+Region union, 3 by 3 rectangles | Picasso 0.3565 us/op | Reference 0.1239 us/op | Reference/Picasso 0.3474x | equal region coverage
+Region xor, 3 by 3 rectangles | Picasso 0.4442 us/op | Reference 0.3876 us/op | Reference/Picasso 0.8727x | equal region coverage

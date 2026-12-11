@@ -33,6 +33,18 @@ public:
     virtual ~Device() = default;
 
     /**
+     * @brief Submission-thread guard shared by all logical renderers using this command stream.
+     */
+    bool submitting_{};
+
+    /**
+     * @brief Whether an exception from the active submission may have touched retained images.
+     * @details The caller initializes this conservatively. A backend can clear it before
+     * reporting a known rejection that occurred before recording or allocating targets.
+     */
+    bool may_have_failed_writes_{true};
+
+    /**
      * @brief Identify the active graphics implementation.
      */
     [[nodiscard]] virtual Backend GetBackend() const noexcept = 0;
@@ -156,6 +168,16 @@ public:
      */
     [[nodiscard]] virtual Image Readback(const Frame& frame, ReadbackProfile* profile = nullptr) = 0;
 };
+
+#if defined(NXR_HAS_D3D12)
+
+/**
+ * @brief Open a native Windows graphics device or retain the host direct queue.
+ * @param options Raster and host-device configuration.
+ * @return Device responsible for all work submitted on this stream.
+ */
+[[nodiscard]] std::unique_ptr<Device> MakeD3D12Device(const IsolatedOptions& options);
+#endif
 
 #if defined(NXR_HAS_METAL)
 

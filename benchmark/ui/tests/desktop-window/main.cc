@@ -85,6 +85,8 @@ int main(int argc, char** argv) {
                 options.renderer_.backend_ = Backend::GLES;
             } else if (arg == "vulkan") {
                 options.renderer_.backend_ = Backend::VULKAN;
+            } else if (arg == "d3d12") {
+                options.renderer_.backend_ = Backend::D3D12;
             } else if (arg.starts_with("--angle-dir=")) {
                 options.renderer_.angle_library_directory_ = arg.substr(12);
             } else if (arg.starts_with("--samba=")) {

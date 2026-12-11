@@ -5,6 +5,10 @@
 
 #include "d3d-layered-renderer.h"
 
+#if defined(XOS_UI_HAS_NERION) && defined(NXR_HAS_D3D12)
+#include "../../../renderer/nerion-host.h"
+#endif
+
 #if defined(NXR_UI_WINDOWS_D3D)
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkSize.h"
@@ -54,6 +58,13 @@ struct D3dLayeredRenderer::State {
      * @brief Skia GPU context that records on the swap chain's command queue.
      */
     sk_sp<GrDirectContext> context_;
+
+#if defined(XOS_UI_HAS_NERION) && defined(NXR_HAS_D3D12)
+    /**
+     * @brief Embedded Nerion views share this window's Direct3D graphics queue.
+     */
+    std::unique_ptr<NerionHost> nerion_;
+#endif
 
     /**
      * @brief Visual-only compositor device for the client background.
@@ -126,6 +137,12 @@ struct D3dLayeredRenderer::State {
             return false;
         }
         context_ = GrDirectContext::MakeDirect3D(backend_);
+#if defined(XOS_UI_HAS_NERION) && defined(NXR_HAS_D3D12)
+        if (context_) {
+            nerion_ = std::make_unique<NerionHost>(
+                *context_, Nerion::IsolatedOptions{.host_ = Nerion::HostGraphics::D3D12(backend_.fQueue.get())});
+        }
+#endif
         return context_ &&
                SUCCEEDED(DCompositionCreateDevice2(
                    nullptr,
@@ -200,6 +217,9 @@ D3dLayeredRenderer::D3dLayeredRenderer(HWND window) : state_(std::make_unique<St
  */
 D3dLayeredRenderer::~D3dLayeredRenderer() {
     Finish();
+#if defined(XOS_UI_HAS_NERION) && defined(NXR_HAS_D3D12)
+    state_->nerion_.reset();
+#endif
     if (state_->context_) {
         state_->context_->releaseResourcesAndAbandonContext();
     }

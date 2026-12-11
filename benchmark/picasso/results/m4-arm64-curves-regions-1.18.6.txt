@@ -1,0 +1,66 @@
+Apple M4 | macOS 26.6.2 arm64 | 2026-12-11
+1280 x 720 premultiplied ARGB, single CPU thread, release, default optimizations, NEON.
+External reference 1.18.6, release with Pixman 0.46.4. Same two static libraries for both comparisons.
+Seven fresh processes per build, local renderer and external reference alternate order over 11 timed batches after one warm-up batch.
+Process launch order for old and new builds alternates. Each table entry is a median over processes.
+Ratios are computed within each process from the median time for each implementation (reference / local).
+Each path batch contains 128 draws. Geometry and paint setup, clearing and readback are outside timing.
+Repeat draws keep geometry fixed while cycling 16 integer translations. Changing draws cycle 32 different prebuilt cubics with the same translations.
+Region operands each contain three input rectangles. Both implementations produce independent outputs. Changing inputs use 32 pairs of opposing translations.
+Region batches contain 8192 operations. Every canonical output rectangle matches the independent reference.
+Picasso workloads are available in picasso_bench --curves-regions (five pure-local timing batches).
+
+Workload | previous us/op | current us/op | reference us/op (paired with current) | median reference/current | min..max across processes
+repeat_fill          |   80.90788 |   29.27800 |   64.41341 |   2.200x | 2.153..2.222x
+repeat_stroke        |  448.26628 |   29.75879 |  104.56998 |   3.536x | 3.460..3.601x
+repeat_dash          |  326.22070 |   20.56445 |  109.08627 |   5.335x | 5.259..5.391x
+changing_fill        |   83.99837 |   58.77864 |   79.87337 |   1.363x | 1.323..1.387x
+changing_stroke      |  489.13281 |  107.54199 |  164.15658 |   1.531x | 1.494..1.542x
+changing_dash        |  390.19791 |  134.15495 |  198.51953 |   1.479x | 1.466..1.502x
+repeat_intersect     |    0.35406 |    0.09769 |    0.13152 |   1.348x | 1.302..1.405x
+repeat_union         |    0.36503 |    0.10411 |    0.12835 |   1.216x | 1.191..1.293x
+repeat_xor           |    0.44082 |    0.18911 |    0.39275 |   2.069x | 2.044..2.102x
+changing_intersect   |    0.33926 |    0.09841 |    0.12894 |   1.315x | 1.263..1.377x
+changing_union       |    0.37547 |    0.10941 |    0.13151 |   1.199x | 1.154..1.235x
+changing_xor         |    0.43886 |    0.19106 |    0.38903 |   2.030x | 1.999..2.064x
+
+Pixel verification on background 0xff182232. Each geometry is rendered once per phase after clearing.
+All 144 benchmark images (530841600 bytes) match the previous build byte for byte. The hashes below cover the corresponding phase groups.
+Geometry cycle | operation | phases | worst reference channel error (0..255) | sum absolute channel error | before/after frame hash
+repeat | fill | 16 | 10 | 113376 | 1310a31387a898b3
+repeat | stroke | 16 | 11 | 185728 | 09047d8e68e39783
+repeat | dash | 16 | 10 | 104688 | bd604b3d430bb1c3
+changing | fill | 32 | 12 | 221970 | bb5dbbaf2e30cd60
+changing | stroke | 32 | 12 | 371251 | b70bd6593dd479ff
+changing | dash | 32 | 32 | 205390 | dd590542baa85476
+
+Additional regression checks
+Fixed seed 984562: 512 paths x 4 placements on 193 x 126 targets, byte identical against the previous library.
+Includes open/closed, clipped and self-intersecting paths, solid/dashed strokes, joins and caps, both AA modes, opacity and both fill rules.
+Release tests passed with the optimized configuration and with optimizations, SIMD and threads disabled.
+AddressSanitizer and UndefinedBehaviorSanitizer tests passed (leak detection disabled).
+Dashboard, vector view and image grid: identical full-frame hashes in a 16-phase cycle.
+Frame sanity check (one process per build; medians of 11 batches, 128 frames per batch):
+Dashboard | previous 83.7900 us/frame | current 85.2572 us/frame | digest b79c1f2aaed2cda2
+Vector view | previous 108.0179 us/frame | current 106.9570 us/frame | digest a9f141bb14bc271b
+Image grid | previous 184.9701 us/frame | current 184.1852 us/frame | digest 636e8b851e85a06e
+
+Archive SHA-256
+Previous library | efe687249accd3ec7c41979cd6aa360cdeb5ab9e82ac0bd16b91ad27c473978c
+Current library | 74e5467e81e9a61922dcafbbb181a460167a3608e79a3500fa5fe1cac0a49547
+Reference 1.18.6 | 5fd84a00b06ac7f8866bc386fc0a0294a8f6e65de47e6faf089ebb79498b5078
+Pixman | c41fa77570725a0628c73b49352d9d485999a969f63ea63c3f349c017727fd54
+
+Raw per-process timing in us/op; each cell contains previous / reference-with-previous / current / reference-with-current.
+repeat_fill | 79.97395 / 63.02702 / 29.40592 / 65.13281 | 81.36654 / 63.55371 / 29.68880 / 65.19271 | 80.02214 / 62.35742 / 28.68945 / 62.70605 | 81.15071 / 64.89453 / 28.79850 / 63.75195 | 80.19303 / 63.22493 / 29.27800 / 63.03092 | 80.90788 / 65.50423 / 28.98600 / 64.41341 | 84.08073 / 67.47135 / 29.47168 / 64.83170
+repeat_stroke | 444.68945 / 104.67936 / 29.55859 / 104.56998 | 448.77767 / 108.25293 / 29.82097 / 106.21387 | 448.26628 / 106.92709 / 29.77539 / 105.29460 | 446.89420 / 109.32389 / 29.75879 / 103.15755 | 445.88151 / 107.02604 / 29.71321 / 102.80762 | 450.25260 / 107.96061 / 29.43750 / 103.53385 | 476.18001 / 112.60352 / 29.77506 / 107.23015
+repeat_dash | 322.82031 / 110.14811 / 20.47201 / 108.55469 | 326.22070 / 111.02377 / 20.74219 / 109.08627 | 324.83463 / 110.20573 / 20.32455 / 107.25813 | 324.47787 / 109.92252 / 20.58268 / 109.84538 | 326.45866 / 109.62434 / 20.16731 / 108.71680 | 330.95378 / 117.94108 / 20.56445 / 109.93164 | 341.90983 / 118.15170 / 20.57584 / 109.77800
+changing_fill | 83.79297 / 81.43359 / 58.52832 / 81.17643 | 83.75977 / 80.67545 / 59.28092 / 80.79199 | 83.99837 / 80.96452 / 58.17318 / 79.62109 | 83.44694 / 80.93587 / 59.55598 / 79.87337 | 84.35222 / 80.09473 / 60.02702 / 79.40788 | 87.98242 / 87.92936 / 58.43099 / 79.50945 | 86.81445 / 83.88444 / 58.77864 / 80.11100
+changing_stroke | 484.74512 / 165.48275 / 107.54199 / 164.89323 | 484.75293 / 169.45248 / 107.20020 / 164.15658 | 487.38119 / 166.44238 / 107.57161 / 165.88737 | 491.38346 / 170.66504 / 108.86523 / 163.89421 | 489.13281 / 167.47135 / 108.99316 / 162.84473 | 521.60970 / 181.48405 / 107.19238 / 164.06315 | 494.36230 / 172.17383 / 107.29427 / 164.28060
+changing_dash | 389.18945 / 204.34538 / 132.18880 / 198.51953 | 387.56088 / 202.30209 / 133.03385 / 196.69661 | 390.19791 / 204.55501 / 134.12109 / 201.32487 | 390.33724 / 204.63639 / 134.62305 / 198.69466 | 387.03516 / 203.77930 / 135.09017 / 198.06966 | 414.02734 / 216.32780 / 134.77637 / 201.00098 | 392.09245 / 205.06966 / 134.15495 / 197.98470
+repeat_intersect | 0.35056 / 0.13445 / 0.09769 / 0.13168 | 0.35406 / 0.13345 / 0.09377 / 0.13081 | 0.34934 / 0.13344 / 0.09889 / 0.12992 | 0.35670 / 0.13269 / 0.09762 / 0.12957 | 0.35048 / 0.13044 / 0.09874 / 0.13640 | 0.36382 / 0.13322 / 0.10101 / 0.13152 | 0.35501 / 0.12850 / 0.09569 / 0.13441
+repeat_union | 0.36238 / 0.13123 / 0.10730 / 0.12794 | 0.36776 / 0.12860 / 0.10273 / 0.12488 | 0.35885 / 0.12653 / 0.10411 / 0.12401 | 0.36636 / 0.13576 / 0.10561 / 0.12846 | 0.36492 / 0.13107 / 0.10365 / 0.13399 | 0.37323 / 0.13821 / 0.10707 / 0.13258 | 0.36503 / 0.13077 / 0.10226 / 0.12835
+repeat_xor | 0.42853 / 0.38717 / 0.18875 / 0.38711 | 0.44045 / 0.38768 / 0.18911 / 0.39352 | 0.43692 / 0.38926 / 0.19127 / 0.40200 | 0.44505 / 0.39487 / 0.19215 / 0.39275 | 0.44082 / 0.40036 / 0.18512 / 0.38749 | 0.45101 / 0.40571 / 0.19036 / 0.39378 | 0.45644 / 0.39368 / 0.18604 / 0.38380
+changing_intersect | 0.33297 / 0.13204 / 0.09701 / 0.12894 | 0.33926 / 0.13544 / 0.09841 / 0.13555 | 0.33428 / 0.13060 / 0.09836 / 0.13384 | 0.34012 / 0.12970 / 0.09997 / 0.12626 | 0.33447 / 0.12967 / 0.09547 / 0.12285 | 0.34223 / 0.13193 / 0.09949 / 0.12818 | 0.35451 / 0.13519 / 0.10026 / 0.13184
+changing_union | 0.37547 / 0.13177 / 0.10886 / 0.13054 | 0.38330 / 0.13655 / 0.10795 / 0.13331 | 0.37769 / 0.13655 / 0.10941 / 0.13010 | 0.37299 / 0.13173 / 0.10972 / 0.13544 | 0.37473 / 0.13141 / 0.10837 / 0.12879 | 0.38376 / 0.14095 / 0.11399 / 0.13151 | 0.37427 / 0.13259 / 0.10972 / 0.13469
+changing_xor | 0.43330 / 0.38636 / 0.18950 / 0.39112 | 0.44086 / 0.39123 / 0.19167 / 0.38903 | 0.43769 / 0.38954 / 0.19037 / 0.39188 | 0.43598 / 0.39219 / 0.19106 / 0.38604 | 0.43886 / 0.38840 / 0.18829 / 0.38218 | 0.46186 / 0.40140 / 0.19172 / 0.39561 | 0.44759 / 0.37571 / 0.19420 / 0.38826

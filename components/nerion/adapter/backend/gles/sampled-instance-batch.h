@@ -6,7 +6,7 @@
 #ifndef NXR_ADAPTER_GLES_SAMPLED_INSTANCE_BATCH_H
 #define NXR_ADAPTER_GLES_SAMPLED_INSTANCE_BATCH_H
 
-#include <GLES3/gl3.h>
+#include "gl.h"
 
 #include <cstddef>
 

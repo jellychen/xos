@@ -23,7 +23,7 @@ enum class Backend {
     METAL,
 
     /**
-     * @brief Use an EGL OpenGL ES 3 context.
+     * @brief Use GLES 3 on a system EGL, native iOS EAGL or ANGLE context.
      */
     GLES,
 
@@ -31,6 +31,11 @@ enum class Backend {
      * @brief Request the Vulkan backend.
      */
     VULKAN,
+
+    /**
+     * @brief Use a native Windows Direct3D 12 graphics queue.
+     */
+    D3D12,
 };
 
 }  // namespace XOS::Nerion

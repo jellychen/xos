@@ -13,7 +13,20 @@ namespace XOS::Nerion::Detail {
  * @details Append after NxrUnit is defined. The backend supplies NXR_BACKDROP_*
  * for texture operations, resource arguments and image row orientation.
  */
-inline constexpr auto kTransmissionShadingFunctions = R"shader(/**
+inline constexpr auto kTransmissionShadingFunctions = R"shader(
+#ifndef NXR_VOLUME_PROJECT
+#define NXR_VOLUME_PROJECT(matrix, point) ((matrix) * (point))
+#endif
+#ifndef NXR_VOLUME_VIEW
+#define NXR_VOLUME_VIEW(field) lighting.field
+#endif
+#ifndef NXR_VOLUME_F2
+#define NXR_VOLUME_F2(value) float2(value)
+#define NXR_VOLUME_F3(value) float3(value)
+#define NXR_VOLUME_F4(value) float4(value)
+#endif
+
+/**
  * @brief Reconstruct one backdrop mip with a separable cubic B-spline.
  * @param uv Projected backdrop coordinates in the compositor's convention.
  * @param mip Integer backdrop level expressed as a floating-point value.
@@ -21,7 +34,7 @@ inline constexpr auto kTransmissionShadingFunctions = R"shader(/**
  */
 float4 NxrRefractionAtLevel(NXR_BACKDROP_PARAMETERS float2 uv, float mip) {
     float2 extent = NXR_BACKDROP_SIZE(mip);
-    float2 pixel = clamp(uv, float2(0.0), float2(1.0)) * extent - 0.5;
+    float2 pixel = clamp(uv, NXR_VOLUME_F2(0.0), NXR_VOLUME_F2(1.0)) * extent - 0.5;
     float2 cell = floor(pixel);
     float2 t = pixel - cell;
 #ifdef NXR_BACKDROP_COMBINE_DIVISIONS
@@ -130,8 +143,8 @@ float3 NxrGlassProjection(NXR_GLASS_VIEW_PARAMETER float3 origin, float3 n, floa
     float3 exitPoint = origin + exitRay;
     float nearest = 1e20;
     for (int axis = 0; axis < 3; ++axis) {
-        float4 lo = lighting.refractionMin[axis];
-        float3 hi = lighting.refractionMax[axis].xyz;
+        float4 lo = NXR_VOLUME_VIEW(refractionMin)[axis];
+        float3 hi = NXR_VOLUME_VIEW(refractionMax)[axis].xyz;
         if (lo.w <= 0.0 || abs(outgoing[axis]) < 1e-5) {
             continue;
         }
@@ -164,10 +177,10 @@ float3 NxrGlassProjection(NXR_GLASS_VIEW_PARAMETER float3 origin, float3 n, floa
  */
 float4 NxrVolumeBackdrop(NXR_BACKDROP_PARAMETERS float3 origin, float3 ray, float4x4 worldToClip,
                          float4 backdropUv, float2 size, float mip) {
-    float4 clip = worldToClip * float4(origin + ray, 1.0);
+    float4 clip = NXR_VOLUME_PROJECT(worldToClip, float4(origin + ray, 1.0));
     // A ray behind the eye has no valid projection. Use the visible entry point instead.
     if (clip.w <= 0.0) {
-        clip = worldToClip * float4(origin, 1.0);
+        clip = NXR_VOLUME_PROJECT(worldToClip, float4(origin, 1.0));
     }
     float2 projected = clip.xy / clip.w * 0.5 + 0.5;
     return NxrRefractionSample(NXR_BACKDROP_ARGUMENTS projected * backdropUv.xy + backdropUv.zw,
@@ -182,8 +195,8 @@ float4 NxrVolumeBackdrop(NXR_BACKDROP_PARAMETERS float3 origin, float3 ray, floa
  */
 float3 NxrVolumeAbsorption(float3 color, float depth) {
     // The distance is measured along the actual wavelength's world-space ray.
-    return depth > 0.0 ? pow(clamp(color, float3(1e-6), float3(1.0)), float3(depth))
-                       : float3(1.0);
+    return depth > 0.0 ? pow(clamp(color, NXR_VOLUME_F3(1e-6), NXR_VOLUME_F3(1.0)), NXR_VOLUME_F3(depth))
+                       : NXR_VOLUME_F3(1.0);
 }
 
 /**
@@ -221,9 +234,9 @@ NxrTransmittedLight NxrTransmitBackdrop(
     bool uniformBackdrop = size.x == 1.0 && size.y == 1.0;
     // Every cubic tap addresses the same texel. Without absorption there is no need to
     // trace the optical ray, even when dispersion would otherwise require three samples.
-    float4 uniformColor = float4(0.0);
+    float4 uniformColor = NXR_VOLUME_F4(0.0);
     if (uniformBackdrop) {
-        uniformColor = NXR_BACKDROP_SAMPLE(float2(0.5), 0.0);
+        uniformColor = NXR_BACKDROP_SAMPLE(NXR_VOLUME_F2(0.5), 0.0);
         if (inverseDistance == 0.0) {
             result.incident = uniformColor;
             if (spread > 0.0) {
@@ -234,7 +247,7 @@ NxrTransmittedLight NxrTransmitBackdrop(
         }
     }
     float curvature = 0.0;
-    if (!uniformBackdrop && lighting.refractionMax[0].w > 0.0) {
+    if (!uniformBackdrop && NXR_VOLUME_VIEW(refractionMax)[0].w > 0.0) {
         float diameter = thickness * (modelScale.x + modelScale.y + modelScale.z) / 3.0;
         // Unequal axis scales invalidate the spherical exit chord in world space.
         float shortest = min(modelScale.x, min(modelScale.y, modelScale.z));
@@ -246,7 +259,7 @@ NxrTransmittedLight NxrTransmitBackdrop(
     if (spread > 0.0) {
         // A uniform backdrop still needs a separate distance for each absorbed wavelength.
         float3 indices = float3(max(1.0, ior - spread), ior, ior + spread);
-        result.incident = float4(0.0);
+        result.incident = NXR_VOLUME_F4(0.0);
         for (int channel = 0; channel < 3; ++channel) {
             float index = indices[channel];
             float3 ray = NxrVolumeRay(view, normal, index, thickness, modelScale);
@@ -274,6 +287,12 @@ NxrTransmittedLight NxrTransmitBackdrop(
     }
     return result;
 }
+
+#undef NXR_VOLUME_PROJECT
+#undef NXR_VOLUME_VIEW
+#undef NXR_VOLUME_F2
+#undef NXR_VOLUME_F3
+#undef NXR_VOLUME_F4
 )shader";
 
 }  // namespace XOS::Nerion::Detail

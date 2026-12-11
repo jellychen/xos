@@ -17,7 +17,8 @@ namespace {
  */
 void ValidateStorage(const ShaderSources& sources) {
     if (sources.gles_.find('\0') != std::string::npos ||
-        sources.metal_.find('\0') != std::string::npos) {
+        sources.metal_.find('\0') != std::string::npos ||
+        sources.d3d12_.find('\0') != std::string::npos) {
         throw std::invalid_argument("NXR shader source contains a NUL");
     }
     const auto& words = sources.vulkan_;
@@ -47,7 +48,8 @@ void ValidateStorage(const ShaderSources& sources) {
  */
 FullscreenShader::FullscreenShader(const ShaderSources& fragment, const ShaderSources& vertex)
     : fragment_(fragment), vertex_(vertex) {
-    if (fragment_.gles_.empty() && fragment_.metal_.empty() && fragment_.vulkan_.empty()) {
+    if (fragment_.gles_.empty() && fragment_.metal_.empty() && fragment_.vulkan_.empty() &&
+        fragment_.d3d12_.empty()) {
         throw std::invalid_argument("NXR fullscreen shader needs a fragment stage");
     }
     ValidateStorage(fragment_);

@@ -245,6 +245,11 @@ target("ui")
         add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0A00", "SK_GL")
         if has_config("ui_windows_d3d") then
             add_defines("SK_GANESH", "SK_DIRECT3D", "NXR_UI_WINDOWS_D3D", {public = true})
+            local nerion_backend = (get_config("nerion_backends") or "auto"):trim():lower()
+            if enabled.nerion_view and nerion_backend == "d3d12" then
+                -- The packaged NerionView can borrow only the explicitly selected device API.
+                add_defines("NXR_UI_D3D12_ONLY")
+            end
             add_syslinks("d3d12", "d3dcompiler", {public = true})
         end
         if enabled.web_view then

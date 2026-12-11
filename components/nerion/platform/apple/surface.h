@@ -13,7 +13,7 @@ namespace XOS::Nerion {
 
 /**
  * @brief Wraps an Apple presentation layer and retains it while the surface is in use.
- * @param layer Pointer to a live CAMetalLayer.
+ * @param layer Pointer to a live CAMetalLayer or a CAEAGLLayer in a native iOS GLES build.
  * @return Surface that retains the layer until its last use.
  */
 [[nodiscard]] Surface AppleLayerSurface(void* layer);

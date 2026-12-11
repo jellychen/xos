@@ -16,6 +16,7 @@
 #include "../../../scene-raster-uniforms.h"
 #include "deformation-shader.h"
 #include "postprocess/fxaa.h"
+#include "../../../../postprocess/post-noise-shading.h"
 #include "postprocess/color-effects.h"
 #include "postprocess/halftone.h"
 #include "postprocess/transition.h"
@@ -296,6 +297,7 @@ inline std::string MetalShaderSource() {
         .append(kWideLineCapShading)
         .append(metalWideLine)
         .append(metalFxaaFragment)
+        .append(kPostNoiseShading)
         .append(metalColorEffects)
         .append(metalHalftone)
         .append(metalBokehFragment)

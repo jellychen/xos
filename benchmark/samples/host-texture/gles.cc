@@ -1,11 +1,12 @@
 /**
  * @file gles.cc
- * @brief Verifies GLES context sharing and host texture output on desktop ANGLE.
+ * @brief Verifies GLES context sharing and host texture output using ANGLE or a system EGL driver.
  */
 
 #include "../../../common/functional/scope-exit.h"
 #include "../../../components/nerion/adapter/backend/gles/api.h"
 #include "../../../components/nerion/adapter/backend/gles/angle-context.h"
+#include "../../../components/nerion/adapter/backend/gles/extension-token.h"
 #include "../../../components/nerion/isolated.h"
 #include "../../../components/nerion/scene/camera/perspective.h"
 #include "../../../components/nerion/scene/mesh.h"
@@ -48,7 +49,7 @@ void VerifyBinding(
  * @param library Directory containing ANGLE's matching EGL and GLES libraries.
  */
 void VerifyHost(const char* library) {
-    Detail::GlesApi api{GlesBinding::DYNAMIC, library};
+    Detail::GlesApi api{GlesBinding::AUTOMATIC, library};
     const auto      platform = reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
         api.egl_get_proc_address_("eglGetPlatformDisplayEXT"));
 
@@ -84,8 +85,16 @@ void VerifyHost(const char* library) {
         return EGL_NO_DISPLAY;
     };
     EGLDisplay display = EGL_NO_DISPLAY;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__linux__)
     display = select(api.egl_get_display_(EGL_DEFAULT_DISPLAY));
+#endif
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (display == EGL_NO_DISPLAY && !*library && platform) {
+        const auto* extensions = api.egl_query_string_(EGL_NO_DISPLAY, EGL_EXTENSIONS);
+        if (extensions && XOS::Nerion::Detail::HasExtensionToken(extensions, "EGL_MESA_platform_surfaceless")) {
+            display = select(platform(0x31DD, nullptr, nullptr));
+        }
+    }
 #endif
     if (display == EGL_NO_DISPLAY) {
         display = platform ? select(platform(kPlatformAngle, nullptr, attributes)) : EGL_NO_DISPLAY;
@@ -163,9 +172,13 @@ void VerifyHost(const char* library) {
         std::array<std::uint8_t, 4> pixel{};
         api.gl_read_pixels_(
             extent.width_ / 2, extent.height_ / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
-        if (api.gl_get_error_() != GL_NO_ERROR || std::abs(int(pixel[0]) - expectedRed) > 1 ||
+        const auto error = api.gl_get_error_();
+        if (error != GL_NO_ERROR || std::abs(int(pixel[0]) - expectedRed) > 1 ||
             pixel[1] || pixel[2] || pixel[3] != 255) {
-            throw std::runtime_error("Host GLES consumer received incorrect scene color");
+            throw std::runtime_error("Expected red " + std::to_string(expectedRed) +
+                ", received RGBA " + std::to_string(pixel[0]) + ", " + std::to_string(pixel[1]) +
+                ", " + std::to_string(pixel[2]) + ", " + std::to_string(pixel[3]) +
+                " with GL error " + std::to_string(error));
         }
     };
 
@@ -184,7 +197,7 @@ void VerifyHost(const char* library) {
         Isolated renderer{
             IsolatedOptions{
                             .angle_library_directory_ = library,
-                            .gles_binding_            = GlesBinding::DYNAMIC,
+                            .gles_binding_            = GlesBinding::AUTOMATIC,
                             .host_                    = HostGraphics::CurrentGles()}
         };
 
@@ -234,7 +247,7 @@ void VerifyStateHandoff(const char* library) {
         extent.height_,
                    {.backend_ = Backend::GLES, .angle_library_directory_ = library}
     };
-    Detail::GlesApi api{GlesBinding::DYNAMIC, library};
+    Detail::GlesApi api{GlesBinding::AUTOMATIC, library};
     api.LoadGles();
     const auto context = api.egl_get_current_context_();
     const auto draw    = api.egl_get_current_surface_(EGL_DRAW);
@@ -340,11 +353,12 @@ void VerifyStateHandoff(const char* library) {
  */
 int main(int argc, char** argv) {
     try {
-        if (argc != 2) {
-            throw std::invalid_argument("Pass the directory containing the ANGLE runtime");
+        if (argc > 2) {
+            throw std::invalid_argument("Pass an optional EGL/GLES driver directory");
         }
-        VerifyHost(argv[1]);
-        VerifyStateHandoff(argv[1]);
+        const char* library = argc == 2 ? argv[1] : "";
+        VerifyHost(library);
+        VerifyStateHandoff(library);
         std::cout << "NERION_HOST_GLES_PASSED\n";
         return EXIT_SUCCESS;
     } catch (const std::exception& error) {

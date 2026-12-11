@@ -3858,7 +3858,7 @@ XOS::Nerion::Image TestSceneMsaa(XOS::Nerion::Isolated& renderer) {
 }
 
 /**
- * @brief Check alpha-to-coverage edges against depth-tested background samples.
+ * @brief Check mesh and point alpha-to-coverage against depth-tested background samples.
  * @param renderer Native device rendering the same four rows as the WebGL reference.
  * @return Hard clip, smoothed clip, textured cutout and PBR cutout at four samples.
  */
@@ -3955,7 +3955,28 @@ XOS::Nerion::Image TestAlphaToCoverage(XOS::Nerion::Isolated& renderer) {
     }
     Expect(fractionalAlpha > 12, "The blended coverage View lost transparent antialiasing");
     renderer.SetTransparentBackground(false);
-    std::cout << "Four-sample clipping and unlit/PBR alpha-to-coverage passed\n";
+
+    /*
+     * An opaque point sprite reads green from its alpha map. Both colors must
+     * contribute to interior pixels when half the samples write point depth.
+     */
+    scene.Remove(*foreground);
+    scene.Add(background);
+    PointsMaterial pointMaterial;
+    pointMaterial.color_             = {1, 0, 0, 1};
+    pointMaterial.size_              = 32;
+    pointMaterial.size_attenuation_  = false;
+    pointMaterial.alpha_to_coverage_ = true;
+    pointMaterial.alpha_map_        = std::make_shared<Texture>(Image{1, 1, {0, 128, 0, 255}});
+    const auto cloud = scene.CreateChild<Points>(
+        std::make_shared<const Geometry>(std::vector<PointVertex>{{{0, 0, 0.4f}}}), pointMaterial);
+    const auto pointColor = ReadPixel(renderer.RenderToImage(view, kSize), 48, 32);
+    Expect(pointColor[0] >= 63 && pointColor[2] >= 63 &&
+               std::abs(pointColor[0] + pointColor[2] - 255) <= 2,
+           "Point sprite alpha did not select multisample color and depth");
+    cloud->material_.alpha_to_coverage_ = false;
+    ExpectPixel(renderer.RenderToImage(view, kSize), 48, 32, {255, 0, 0, 255});
+    std::cout << "Four-sample clipping and mesh/point alpha-to-coverage passed\n";
     return sheet;
 }
 
@@ -3968,14 +3989,25 @@ XOS::Nerion::Image TestAlphaHash(XOS::Nerion::Isolated& renderer) {
     using namespace XOS::Nerion;
     constexpr PixelSize kSize{96, 64};
     Scene               scene;
-    const auto          geometry = Geometry::Plane(4, 3);
+    const auto          plane = Geometry::Plane(4, 3);
+    /*
+     * A compensated position Morph keeps the surface in the same pixel footprint.
+     * Its hash must remain attached to the undeformed mesh coordinates.
+     */
+    constexpr float kMorphShift = 0.5f;
+    MorphTarget shift;
+    shift.positions_.assign(plane->Vertices().size(), Vec3{kMorphShift, 0, 0});
+    const auto geometry = std::make_shared<const Geometry>(
+        std::vector<Vertex>{plane->Vertices().begin(), plane->Vertices().end()},
+        std::vector<std::uint32_t>{plane->Indices().begin(), plane->Indices().end()},
+        std::vector<SkinVertex>{}, std::vector<MorphTarget>{std::move(shift)});
     MeshBasicMaterial   basic{{1, 0, 0, 1}};
     basic.alpha_hash_ = true;
     basic.opacity_    = 0.35f;
     const auto foreground    = std::make_shared<Mesh>(geometry, basic);
     foreground->position_.z_ = 0.4f;
     scene.Add(foreground);
-    const auto background     = std::make_shared<Mesh>(geometry, MeshBasicMaterial{{0, 0, 1, 1}});
+    const auto background     = std::make_shared<Mesh>(plane, MeshBasicMaterial{{0, 0, 1, 1}});
     background->position_.z_  = -0.4f;
     background->render_order_ = 1;
     scene.Add(background);
@@ -4025,9 +4057,21 @@ XOS::Nerion::Image TestAlphaHash(XOS::Nerion::Isolated& renderer) {
         const double coverage  = double(retained) / (kSize.width_ * kSize.height_);
         const double tolerance = row < 3 ? 0.025 : 0.0;
         Expect(std::abs(coverage - kExpected[row]) <= tolerance, "Hashed alpha coverage changed");
+        if (row < 2) {
+            /*
+             * Exercise both unlit and lit deformed vertex entry points against
+             * the rigid result before proceeding to the next material.
+             */
+            foreground->SetMorphWeight(0, 1.0f);
+            foreground->position_.x_ = -kMorphShift;
+            const auto deformed = renderer.RenderToImage(view, kSize);
+            Expect(deformed.pixels_ == image.pixels_, "Morph moved the mesh's authored alpha hash");
+            foreground->SetMorphWeight(0, 0.0f);
+            foreground->position_.x_ = 0.0f;
+        }
         sheet.pixels_.insert(sheet.pixels_.end(), image.pixels_.begin(), image.pixels_.end());
     }
-    std::cout << "Hashed alpha retained opaque depth and expected mesh coverage\n";
+    std::cout << "Hashed alpha retained opaque depth, expected coverage and the Morph noise grid\n";
     return sheet;
 }
 
@@ -5029,12 +5073,14 @@ XOS::Nerion::Image CaptureShaderPass(XOS::Nerion::Isolated& renderer) {
     const ShaderSources fragment{
         kShaderFixtureFragment,
         kShaderFixtureMetalFragment,
-        {std::begin(kShaderFixtureFragmentSpirv), std::end(kShaderFixtureFragmentSpirv)}
+        {std::begin(kShaderFixtureFragmentSpirv), std::end(kShaderFixtureFragmentSpirv)},
+        kShaderFixtureD3d12Fragment
     };
     const ShaderSources vertex{
         kShaderFixtureVertex,
         kShaderFixtureMetalVertex,
-        {std::begin(kShaderFixtureVertexSpirv), std::end(kShaderFixtureVertexSpirv)}
+        {std::begin(kShaderFixtureVertexSpirv), std::end(kShaderFixtureVertexSpirv)},
+        kShaderFixtureD3d12Vertex
     };
     const auto                standard = std::make_shared<const FullscreenShader>(fragment);
     const auto                authored = std::make_shared<const FullscreenShader>(fragment, vertex);
@@ -5104,6 +5150,17 @@ XOS::Nerion::Image CaptureShaderPass(XOS::Nerion::Isolated& renderer) {
     const auto finalStack = renderer.ComposeToImage(view, size);
     Expect(finalStack.pixels_ == chain.pixels_, "Custom frame and View stacks disagreed");
     renderer.SetPostEffects({});
+
+    /*
+     * At an opaque pixel the fixture can pass through the primary RGB using only its
+     * three auxiliary inputs. This checks fallback after the same program used real textures.
+     */
+    ShaderOptions fallback{.program_ = standard};
+    fallback.uniforms_[0] = {0, 1, 0, 0};
+    view.SetPostEffects({PostEffect::Shader(fallback)});
+    const auto defaultTextures = renderer.ComposeToImage(view, size);
+    Expect(ReadPixel(defaultTextures, 16, 15) == ReadPixel(baseline, 16, 15),
+           "A missing auxiliary texture did not sample the primary image");
 
     Scene maskScene;
     auto  leftHalf         = std::make_shared<Mesh>(Geometry::Plane(1, 2), MeshBasicMaterial{});
@@ -12034,7 +12091,7 @@ void TestWideLineDashArea(XOS::Nerion::Isolated& renderer) {
 }
 
 /**
- * @brief Verify pixel coverage, occlusion and compositing with single-sample wide lines.
+ * @brief Verify wide-line coverage, occlusion and compositing at one and four samples.
  * @param renderer Native renderer under regression.
  * @return Linear RGB reference scene for comparison with the supersampled Three.js fixture.
  */
@@ -12227,9 +12284,50 @@ XOS::Nerion::Image TestWideLineAntialias(XOS::Nerion::Isolated& renderer) {
                    "Using one quad changed the analytic dashed coverage");
         }
     }
+
+    /*
+     * Four-sample opaque strokes must write full tint to each surviving sample.
+     * Resolving over blue catches a second attenuation of red before coverage.
+     */
+    Scene coverageScene;
+    coverageScene.SetMsaaSamples(4);
+    LineMaterial coverageStyle;
+    coverageStyle.color_             = {1, 0, 0, 1};
+    coverageStyle.width_             = 5;
+    coverageStyle.alpha_to_coverage_ = true;
+    const std::array coveragePath{
+        PointVertex{{12.25f, 60.25f, 0}}, PointVertex{{116.5f, 36.25f, 0}}};
+    auto coverageStroke = std::make_shared<Line2>(Line2::CreateGeometry(coveragePath), coverageStyle);
+    coverageScene.Add(coverageStroke);
+    renderer.SetClearColor({0, 0, 1, 1});
+    const SceneView coverageView{coverageScene, camera};
+    const auto      coverageImage = renderer.RenderToImage(coverageView, kSize);
+    ExpectPixel(coverageImage, 64, 47, {255, 0, 0, 255});
+    ExpectPixel(coverageImage, 64, 40, {0, 0, 255, 255});
+    unsigned mixedSamples = 0;
+    for (std::size_t byte = 0; byte < coverageImage.pixels_.size(); byte += 4) {
+        const int red  = coverageImage.pixels_[byte];
+        const int blue = coverageImage.pixels_[byte + 2];
+        Expect(std::abs(red + blue - 255) <= 2, "Wide-line coverage darkened the resolved edge");
+        mixedSamples += red > 1 && blue > 1;
+    }
+    Expect(mixedSamples > 30, "Wide-line alpha-to-coverage lost fractional edges");
+
+    /*
+     * Interior samples all see the stroke geometry. Here only alpha-to-coverage
+     * can reveal the blue backdrop, since the material stays in the opaque queue.
+     */
+    coverageStroke->material_.color_.a_ = 0.5f;
+    const auto halfCoverage = ReadPixel(renderer.RenderToImage(coverageView, kSize), 64, 47);
+    Expect(halfCoverage[0] > 32 && halfCoverage[2] > 32 &&
+               std::abs(halfCoverage[0] + halfCoverage[2] - 255) <= 2,
+           "Wide-line alpha did not become a hardware coverage mask");
+    coverageStroke->material_.alpha_to_coverage_ = false;
+    ExpectPixel(renderer.RenderToImage(coverageView, kSize), 64, 47, {255, 0, 0, 255});
+
     TestWideLineCulling(renderer);
     TestWideLineDashArea(renderer);
-    std::cout << "Wide line coverage, joins, endpoint direction, culling, occlusion and alpha passed\n";
+    std::cout << "Wide line coverage, MSAA, joins, culling, occlusion and alpha passed\n";
     return smoothed;
 }
 
@@ -12777,7 +12875,8 @@ XOS::Nerion::Image CaptureToneMapping(XOS::Nerion::Isolated& renderer) {
     custom.program_ = std::make_shared<const FullscreenShader>(ShaderSources{
         kToneMappingFixtureFragment,
         kToneMappingFixtureMetalFragment,
-        {std::begin(kToneMappingFixtureFragmentSpirv), std::end(kToneMappingFixtureFragmentSpirv)}});
+        {std::begin(kToneMappingFixtureFragmentSpirv), std::end(kToneMappingFixtureFragmentSpirv)},
+        kToneMappingFixtureD3d12Fragment});
     custom.uniforms_[0][0] = 0.75f;
     custom.uniforms_[6][3] = 42.0f;
     renderer.SetCustomToneMapping(custom);
@@ -13051,9 +13150,10 @@ XOS::Nerion::Image CapturePostMask(XOS::Nerion::Isolated& renderer, bool frameSt
 /**
  * @brief Check mask replacement, inversion, discarded fragments and frame/View parity.
  * @param renderer Native backend being verified.
+ * @param testPrimitives Whether this capture also exercises point and wide-line coverage.
  * @return Fixture to compare with the Three.js stencil implementation.
  */
-XOS::Nerion::Image TestPostMask(XOS::Nerion::Isolated& renderer) {
+XOS::Nerion::Image TestPostMask(XOS::Nerion::Isolated& renderer, bool testPrimitives = true) {
     using namespace XOS::Nerion;
     auto image = CapturePostMask(renderer, false);
     Expect(
@@ -13089,28 +13189,32 @@ XOS::Nerion::Image TestPostMask(XOS::Nerion::Isolated& renderer) {
             ReadPixel(selective, 26, 7)[3] == 128,
         "Masked Output changed untouched color or alpha across the color conversion");
 
-    // Point and stroke snapshots must keep their own footprints when a mask replaces color.
-    Scene primitives;
-    const auto point = std::make_shared<Points>(
-        std::make_shared<const Geometry>(std::vector<PointVertex>{{{-1, 0, 0}}}));
-    point->material_.size_       = 6;
-    point->material_.opacity_    = 0.5f;
-    point->material_.alpha_test_ = 0.25f;
-    primitives.Add(point);
-    const std::array ends{PointVertex{{0.5f, 0, 0}}, PointVertex{{1.5f, 0, 0}}};
-    LineMaterial     stroke;
-    stroke.width_       = 4;
-    stroke.depth_write_ = false;
-    primitives.Add(std::make_shared<Line2>(Line2::CreateGeometry(ends), stroke));
-    renderer.SetPostEffects({PostEffect::Mask(primitives, camera), PostEffect::OUTPUT, blue});
-    const auto maskedPrimitives = renderer.RenderToImage(view, size);
-    Expect(
-        ReadPixel(maskedPrimitives, 8, 8) == ReadPixel(affected, 8, 8) &&
-            ReadPixel(maskedPrimitives, 8, 6) == ReadPixel(affected, 8, 6) &&
-            ReadPixel(maskedPrimitives, 24, 8) == ReadPixel(affected, 24, 8) &&
-            ReadPixel(maskedPrimitives, 24, 6) == ReadPixel(affected, 24, 6) &&
-            ReadPixel(maskedPrimitives, 16, 8) == ReadPixel(unaffected, 16, 8),
-        "Point or wide stroke lost its raster coverage in a post-process mask");
+    if (testPrimitives) {
+        /*
+         * Point and stroke snapshots must keep their own footprints when a mask replaces color.
+         */
+        Scene primitives;
+        const auto point = std::make_shared<Points>(
+            std::make_shared<const Geometry>(std::vector<PointVertex>{{{-1, 0, 0}}}));
+        point->material_.size_       = 6;
+        point->material_.opacity_    = 0.5f;
+        point->material_.alpha_test_ = 0.25f;
+        primitives.Add(point);
+        const std::array ends{PointVertex{{0.5f, 0, 0}}, PointVertex{{1.5f, 0, 0}}};
+        LineMaterial     stroke;
+        stroke.width_       = 4;
+        stroke.depth_write_ = false;
+        primitives.Add(std::make_shared<Line2>(Line2::CreateGeometry(ends), stroke));
+        renderer.SetPostEffects({PostEffect::Mask(primitives, camera), PostEffect::OUTPUT, blue});
+        const auto maskedPrimitives = renderer.RenderToImage(view, size);
+        Expect(
+            ReadPixel(maskedPrimitives, 8, 8) == ReadPixel(affected, 8, 8) &&
+                ReadPixel(maskedPrimitives, 8, 6) == ReadPixel(affected, 8, 6) &&
+                ReadPixel(maskedPrimitives, 24, 8) == ReadPixel(affected, 24, 8) &&
+                ReadPixel(maskedPrimitives, 24, 6) == ReadPixel(affected, 24, 6) &&
+                ReadPixel(maskedPrimitives, 16, 8) == ReadPixel(unaffected, 16, 8),
+            "Point or wide stroke lost its raster coverage in a post-process mask");
+    }
 
     renderer.SetPostEffects({});
     renderer.SetOutputTransform({});
@@ -13841,6 +13945,7 @@ int main(int argc, char** argv) {
         bool                  denseMorphBench = false;
         bool                  denseMorphProfile = false;
         bool                  drawRange = false;
+        bool                  nativePrimitiveRanges = false;
         bool                  drawRangeBench = false;
         bool                  pointCullingBench = false;
         bool                  pointCapture = false;
@@ -13922,7 +14027,7 @@ int main(int argc, char** argv) {
         std::optional<bool>   afterimageCapture;
         bool                  glitchCapture = false;
         bool                  transitionCapture = false;
-        bool                  maskCapture = false;
+        std::optional<bool>   maskPrimitivesCapture;
         bool                  saveCapture = false;
         bool                  ssaoCapture = false;
         bool                  saoCapture = false;
@@ -14017,7 +14122,9 @@ int main(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
             // Current command-line option.
             const std::string_view argument = argv[i];
-            if (argument == "--backend=metal") {
+            if (argument == "--backend=d3d12") {
+                options.backend_ = XOS::Nerion::Backend::D3D12;
+            } else if (argument == "--backend=metal") {
                 options.backend_ = XOS::Nerion::Backend::METAL;
             } else if (argument == "--backend=gles") {
                 options.backend_ = XOS::Nerion::Backend::GLES;
@@ -14459,6 +14566,8 @@ int main(int argc, char** argv) {
                 denseMorphProfile = true;
             } else if (argument == "--draw-range") {
                 drawRange = true;
+            } else if (argument == "--native-primitive-ranges") {
+                nativePrimitiveRanges = true;
             } else if (argument == "--draw-range-bench") {
                 drawRangeBench = true;
             } else if (argument == "--point-culling-bench") {
@@ -14477,8 +14586,8 @@ int main(int argc, char** argv) {
                 glitchCapture = true;
             } else if (argument == "--transition") {
                 transitionCapture = true;
-            } else if (argument == "--mask") {
-                maskCapture = true;
+            } else if (argument == "--mask" || argument == "--mask-triangles") {
+                maskPrimitivesCapture = argument == "--mask";
             } else if (argument == "--save-pass") {
                 saveCapture = true;
             } else if (argument == "--ssao") {
@@ -14904,9 +15013,9 @@ int main(int argc, char** argv) {
             WritePpm(CaptureSavePass(renderer), output);
             return 0;
         }
-        if (maskCapture) {
+        if (maskPrimitivesCapture) {
             Expect(!output.empty(), "Mask reference capture requires --output=FILE");
-            WritePpm(TestPostMask(renderer), output);
+            WritePpm(TestPostMask(renderer, *maskPrimitivesCapture), output);
             return 0;
         }
         if (transitionCapture) {
@@ -15024,6 +15133,10 @@ int main(int argc, char** argv) {
         }
         if (drawRangeBench) {
             XOS::Nerion::test::BenchmarkDrawRange(renderer);
+            return 0;
+        }
+        if (nativePrimitiveRanges) {
+            XOS::Nerion::test::VerifyNativePrimitiveRanges(renderer);
             return 0;
         }
         if (drawRange) {

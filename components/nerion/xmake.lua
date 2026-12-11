@@ -12,6 +12,27 @@ end
 
 includes("xmake.config.lua")
 local use = NXR_FEATURES
+-- Keep the existing feature defaults unless a packager supplies an explicit allowlist.
+local selection = get_config("nerion_backends") or "auto"
+local explicit_backends = selection ~= "auto"
+local requested = {}
+local selection_error
+if explicit_backends then
+    for token in (selection .. ","):gmatch("(.-),") do
+        local backend = token:trim():lower()
+        if not table.contains({"metal", "gles", "vulkan", "d3d12"}, backend) then
+            selection_error = "Unknown entry '" .. token .. "' in --nerion_backends (metal,gles,vulkan,d3d12)"
+            break
+        elseif not use[backend] then
+            selection_error = backend .. " is disabled in nerion/xmake.config.lua"
+            break
+        end
+        requested[backend] = true
+    end
+    for _, backend in ipairs({"metal", "gles", "vulkan", "d3d12"}) do
+        use[backend] = use[backend] and requested[backend] == true
+    end
+end
 local has_gltf = use.gltf or use.glb
 local tbb_root = get_config("tbb_root")
 local wasi_target = is_plat("wasi") or get_config("target_os") == "wasi" or
@@ -31,8 +52,12 @@ local angle_headers = get_config("angle_headers")
 local has_angle_headers = angle_headers and angle_headers ~= ""
 local gles_link = get_config("gles_link") or "auto"
 if gles_link == "auto" then
-    gles_link = is_plat("android") and "system" or "dynamic"
+    local native_mobile = is_plat("android") or (is_plat("iphoneos") and not has_angle_headers)
+    gles_link = native_mobile and "system" or "dynamic"
 end
+local native_eagl = is_plat("iphoneos") and gles_link == "system"
+local linux_gles = is_plat("linux") and
+    (has_config("nerion_system_gles_headers") or gles_link == "system")
 if nerion_parallel and (not tbb_root or tbb_root == "") and
     not has_config("common_onetbb") and not has_config("ui_onetbb") then
     add_requires("tbb 2022.1.0")
@@ -110,10 +135,35 @@ target("nerion")
         "utils/*.cc", "animation/*.cc", "scene/ibl/*.cc",
         "scene/camera/*.cc", "scene/light/*.cc", "scene/primitive/*.cc", "scene/query/*.cc",
         "scene/material/*.cc", "renderable/*.cc")
-    if use.path_tracing then
-        on_load(function (target)
+    on_load(function (target)
+        if selection_error then
+            raise("%s", selection_error)
+        end
+        if explicit_backends then
+            if requested.d3d12 and not windows_target then
+                raise("D3D12 requires a Windows target")
+            end
+            if requested.metal and not apple_gpu_target then
+                raise("Metal requires an Apple GPU target")
+            end
+            if requested.gles and not (native_eagl or linux_gles or has_angle_headers or is_plat("android")) then
+                raise("GLES needs target EGL/GLES headers, --angle_headers, or the native iOS SDK")
+            end
+            if requested.gles and is_plat("macosx") and gles_link == "system" then
+                raise("macOS requires an EGL/GLES provider such as ANGLE. Native EAGL is available on iOS.")
+            end
+            if requested.vulkan and (get_config("vulkan") == "n" or get_config("vulkan") == false) then
+                raise("--vulkan=n conflicts with vulkan in --nerion_backends")
+            end
+            if requested.vulkan and not (apple_gpu_target or windows_target or is_plat("linux", "android", "bsd")) then
+                raise("The selected platform has no Nerion Vulkan presentation adapter")
+            end
+        end
+        if use.path_tracing then
             target:add("includedirs", path.join(target:autogendir(), "tracer"))
-        end)
+        end
+    end)
+    if use.path_tracing then
         before_build(function (target)
             local available = table.wrap(target:get("defines"))
             local root = path.join(target:scriptdir(), "tracer", "backend")
@@ -347,7 +397,7 @@ target("nerion")
             add_rpathdirs(path.join(oidn_root, "lib"), {public = true})
         end
     end
-    if use.path_tracing and apple_gpu_target then
+    if use.path_tracing and apple_gpu_target and (not explicit_backends or use.metal) then
         add_files("tracer/backend/apple/metal-tracer.mm")
         add_defines("NXR_TRACER_HAS_METAL")
         add_mxflags("-fobjc-arc", {force = true})
@@ -358,6 +408,11 @@ target("nerion")
         add_defines("NXR_HAS_APPLE_LAYER")
         add_mxflags("-fobjc-arc", {force = true})
         add_frameworks("CoreFoundation", "Foundation", "QuartzCore", {public = true})
+    end
+    if windows_target and use.d3d12 then
+        add_defines("NXR_HAS_D3D12", {public = true})
+        add_files("adapter/backend/d3d12/*.cc", {defines = "_WIN32_WINNT=0x0A00"})
+        add_syslinks("d3d12", "dxgi", "d3dcompiler", "dcomp", {public = true})
     end
     if use.metal and apple_gpu_target then
         add_files("adapter/backend/metal/device.mm", "adapter/backend/metal/mesh-stream.mm")
@@ -372,10 +427,10 @@ target("nerion")
             end
         end
     end
-    if use.gles and has_angle_headers and is_plat("linux") then
+    if use.gles and (has_angle_headers or linux_gles) and is_plat("linux") then
         add_files("platform/linux/wayland-egl-window.cc")
     end
-    if use.gles and (has_angle_headers or is_plat("android")) then
+    if use.gles and (native_eagl or linux_gles or has_angle_headers or is_plat("android")) then
         add_headerfiles("(adapter/backend/gles/angle-context.h)", {prefixdir = "nerion"})
         if has_angle_headers then
             add_includedirs(angle_headers)
@@ -385,13 +440,19 @@ target("nerion")
         if is_plat("macosx") then
             add_files("adapter/backend/gles/macos/cgl-window-layer.mm")
             add_defines("NXR_HAS_CGL_WINDOW_LAYER")
+            add_frameworks("CoreGraphics", {public = true})
         end
         if has_skia then
             add_defines("SK_GL")
         else
             remove_files("adapter/backend/gles/skia-context.cc")
         end
-        if gles_link == "system" then
+        if native_eagl then
+            add_defines("NXR_GLES_EAGL", {public = true})
+            add_defines("GLES_SILENCE_DEPRECATION")
+            add_files("adapter/backend/gles/ios/eagl-context.mm")
+            add_frameworks("OpenGLES", {public = true})
+        elseif gles_link == "system" then
             add_defines("NXR_GLES_LINKED")
             add_syslinks("EGL", is_plat("android") and "GLESv3" or "GLESv2", {public = true})
         elseif gles_link == "angle" then
@@ -424,14 +485,14 @@ target("nerion")
         (os.isfile(path.join(library, "libvulkan.dylib")) or
          os.isfile(path.join(library, "libvulkan.so")))))
     local raster_vulkan = use.vulkan and
-        (vulkan_option == true or vulkan_option == "y" or
+        (explicit_backends or vulkan_option == true or vulkan_option == "y" or
          (vulkan_option == "detect" and sdk_available))
     local trace_vulkan_option = get_config("tracer_vulkan")
     local trace_headers = headers
     if trace_headers == "" then
         trace_headers = get_config("nerion_system_vulkan_headers") or ""
     end
-    local trace_vulkan = use.path_tracing and not wasm_target and
+    local trace_vulkan = use.path_tracing and not wasm_target and (not explicit_backends or use.vulkan) and
         trace_vulkan_option ~= false and trace_vulkan_option ~= "n" and
         (trace_vulkan_option == true or trace_vulkan_option == "y" or raster_vulkan or
          os.isfile(path.join(trace_headers, "vulkan", "vulkan.h")) or is_plat("android"))

@@ -1,0 +1,311 @@
+# Picasso
+
+Picasso 是一个 C++20 CPU 矢量光栅器。接入时包含 `components/picasso/picasso.h`。绘制通过 `Canvas`，颜色、渐变、描边、混合、采样和抗锯齿通过每次绘制接收的 `Paint` 设置。
+
+```cpp
+#include "components/picasso/picasso.h"
+
+using namespace XOS::Picasso;
+
+Image image(320, 240);
+auto canvas = Platform::CreateCanvas(image);
+Paint paint;
+paint.SetColor(42, 110, 194);
+paint.SetAntialias(true);
+canvas.DrawRect({16, 16, 96, 48}, paint);
+canvas.SavePng("frame.png");
+```
+
+## 模块
+
+- [core](core/) 提供 `Canvas`、`Paint`、合成和光栅化入口。关闭抗锯齿时使用定点扫描转换，开启时按面积生成 8 位覆盖率。
+- [geometry](geometry/) 包含路径、变换、裁剪、覆盖积分、布尔运算、描边和字形轮廓。布尔结果可继续填充和描边。
+- [images](images/) 管理位图、图像采样、像素格式转换和 PNG 输出。可选使用外部 `stb_image` 加载 PNG、JPEG 等格式。
+- [effect](effect/) 提供高斯模糊、投影、灰度、饱和度、反色和自定义 RGBA 色彩矩阵。模糊支持独立的横纵标准差、透明或钳位边界，以及快速近似和离散高斯两种模式。
+- [opt](opt/) 提供可关闭的 SIMD 实现。纯色合成、图像合成和 RGBA 导入覆盖 SSE2、AVX2、NEON 和 WebAssembly SIMD128。灰度、预乘反色和可精确表示为 1/256 步长的饱和度调整（0 至 16 倍）覆盖 SSE2、NEON 和 WebAssembly SIMD128，精确与快速模糊均有 Arm NEON 路径。纯色填充和 RGB565 显示输出支持 SSE2、NEON 和 WebAssembly SIMD128；RGB565 导入按格式整行解包。精确高斯在定点误差可能影响舍入时保留双精度计算。
+- [platform](platform/) 放置各平台的窗口或显示提交实现。桌面和移动后端只负责把 CPU 像素交给已有窗口。
+
+## 绘制与查询
+
+`canvas.DrawPaint(paint)` 使用纯色、渐变或位图图案填满当前裁剪区。可用 `paint.SetOpacity(128)` 绘制半透明内容。`canvas.DrawMask(mask, origin, paint)` 使用位图的 Alpha 控制画笔覆盖率，支持变换、双线性采样、裁剪和图层。遮罩边界外的 Alpha 为零。对于源入、源出、目标入和目标顶置四种算子，零覆盖源也会影响裁剪区内的目标像素。需要直接初始化整个目标时使用 `canvas.Clear()`。
+
+`Paint::SetOperator` 支持 29 种合成算子，包含 Porter–Duff、加法、饱和加法、正片叠底、滤色、叠加、明暗、颜色减淡与加深、强光、柔光、差值、排除和四种 HSL 模式。公开接口接收预乘 ARGB，带遮罩的宽精度混合在最终存回时量化。
+
+用 `paint.SetImagePattern(image, ImageExtend::REPEAT, imageToUser)` 设置位图图案。设置时复制一次源像素，后续绘制及画笔副本共享快照。支持透明外延、钳位、平铺、镜像平铺，以及最近邻和双线性过滤。
+
+`path.Bounds()` 返回包含曲线极值的局部边界。`path.Contains(point, rule)` 测试填充区域，`path.ContainsStroke(point, style)` 测试描边区域。`a.Combine(b, PathOperation::INTERSECTION)` 返回独立路径，可直接传给 `canvas.Draw()`。一般曲线相交使用给定容差细分。
+
+反复对同一条曲线做布尔运算时，启用缓存的构建可按容差保留一份细分结果。每条路径的细分数组最多保留 8 KiB，首次使用只记录访问，修改命令会使其失效。布尔扫描和结果轮廓仍在每次调用时计算。构造命令数已知的路径时，可用 `path.ReserveCommands(n)` 预留空间。
+
+## 命令录制与回放
+
+`CanvasRecorder` 接收逻辑宽高。用 `GetCanvas()` 借用录制画布，已有的 Canvas 绘制函数可以直接接入。调用 `Replay(destination)` 可立即绘制当前记录。调用 `Finish()` 会把命令和资源转交给可独立保存的 `CanvasPicture`，同时把录制画布重置为空。
+
+```cpp
+CanvasRecorder recorder(320, 240);
+Canvas* drawing = recorder.GetCanvas();
+Paint ink;
+ink.SetColor(42, 110, 194);
+drawing->DrawRect(16, 16, 96, 48, ink);
+auto picture = recorder.Finish();
+
+Image output(640, 480);
+Canvas destination(output);
+destination.Concat({.xx_ = 2, .yy_ = 2});
+picture.Replay(destination);
+```
+
+回放以接收画布当前的矩阵和裁剪为边界，完成后恢复它们。独立图片可以嵌套，同一份图片可以同时回放到不同的目标。路径和画笔在录制时保留，文字保留排版后的矢量轮廓。传入可变 `Image` 时会捕获当时的像素，传入 `ImageSnapshot` 绘图可直接共享只读像素。录制透明图层和背景模糊时保留绘图命令，在回放目标上实际合成。读取录制画布的 `Target()` 或保存 PNG 时才会生成预览像素。图层尚未恢复时，预览显示已提交到根画布的内容，完成的图片在回放末尾会合成仍打开的图层。
+
+## 整数区域与脏区域
+
+`PixelRect{left, top, right, bottom}` 表示左闭右开的整数像素范围，上边包含、下边排除。`Region` 合并重叠区域并保留孔洞。可用 `Union`、`Intersect`、`Subtract`、`Xor` 和 `Combine(other, PathOperation::REVERSE_DIFFERENCE)` 做集合运算，用 `Contains` 和 `Classify` 做命中测试。显示驱动可直接遍历 `Rectangles()` 获取互不重叠的更新范围。
+
+```cpp
+Region dirty(PixelRect{10, 12, 90, 40});
+dirty.Add({55, 22, 126, 48});
+Region visible = path.ToRegion(dirty, FillRule::EVEN_ODD);
+Path outline = visible.ToPath();
+
+canvas.Save();
+canvas.Clip(dirty);
+canvas.Clear(dirty, 0xff101820);
+canvas.DrawRegion(visible, paint);
+canvas.Restore();
+```
+
+`Clear(region, color)` 和 `Clip(region)` 接收根画布的设备像素坐标，在图层内会自动换算原点；局部清除遵守当前裁剪。无区域参数的 `Clear(color)` 初始化整个当前目标。`DrawRegion` 则遵守当前用户变换及 Paint。`Path::ToRegion` 在给定裁剪内使用与关闭抗锯齿绘制相同的二值扫描转换。`Region::ToPath` 追踪外边界和孔洞，可直接用于描边。转换受 Path 的 ±1,048,576 坐标范围约束，转换后的轮廓沿整数像素边缘。
+
+## SVG 绘制
+
+```cpp
+Image image(48, 48);
+auto canvas = Platform::CreateCanvas(image);
+auto icon = SvgDocument::Parse(R"SVG(<svg viewBox="0 0 24 24">
+  <path fill="#146dd1" d="M2 2h20v20H2z"/>
+</svg>)SVG");
+icon.Draw(canvas);
+canvas.SavePng("icon.png");
+```
+
+可重复使用同一份解析结果。`Draw(canvas, rect)` 在画布当前用户坐标中指定放置范围，并保留原有的变换和裁剪。没有 `viewBox` 时，按文档宽高映射到目标矩形。该入口支持 SVG 路径、基本形状、变换、内联样式、文档内形状引用、渐变、裁剪和图层透明度。
+
+目前覆盖常用静态矢量图标。SVG 文本、样式表选择器、内嵌图片、图案、遮罩、滤镜、标记、动画和外部资源仍待实现。`SvgDocument::Parse` 遇到不支持的渲染元素会按构建配置抛出异常或调用错误处理器。
+
+## 离屏图层和变换
+
+```cpp
+Paint effect;
+const GaussianBlur background(6.0, BlurQuality::FAST, BlurEdge::CLAMP);
+const GaussianBlur content(1.25);
+const auto gray = ColorFilter::Grayscale();
+effect.SetBackgroundBlur(&background);
+effect.SetContentBlur(&content);
+effect.SetLayerColorFilter(&gray);
+effect.SetOpacity(224);
+
+canvas.SaveLayer({16, 16, 160, 96}, effect);
+canvas.DrawRect({32, 32, 80, 40}, paint);
+canvas.Restore();
+```
+
+对视频帧或其他持续变化的像素，可以让工作区跨帧复用。相同尺寸和卷积参数的连续调用可复用转置图、扫描行和权重。每个并发调用需要独立工作区，`Release()` 可在界面退出时归还内存。
+
+```cpp
+GaussianBlur blur(2.0, BlurQuality::EXACT);
+BlurWorkspace scratch;
+blur.Apply(source, destination, scratch);
+```
+
+对于固定素材，`ImageSnapshot snapshot(source)` 在创建时复制可见像素。调用 `blur.Apply(snapshot, destination)` 可复用最近一次滤镜结果，命中时仍完整写回目标。也可以用 `auto pixels = blur.Apply(snapshot)` 取得共享只读结果。快照的第二个构造参数按字节限制保留的滤镜像素，默认 4 MiB，传入 0 即关闭保留。
+
+从 RGBA、外部像素布局或编码文件直接建立只读素材，可以使用 `ImageSnapshot::FromRgba`、`FromPixels`、`Decode` 和 `Load`。解码结果直接转入快照。快照按资源身份和完整滤镜参数复用，同一个结果可通过 `blur.Apply(snapshot)` 取得，命中时无需扫描源图或写回画布。
+
+对于应用管理的可变表面，调用 `image.UsePixelNotifications()` 后按像素版本复用滤镜。Canvas 绘制及重新取得可写 `Pixels()`、`Row()` 会使旧版本失效。若通过此前保留的指针或另一个映射写入，写完后须调用 `image.NotifyPixelsChanged()`，再发起下一次过滤。版本匹配只需核对元数据。普通可变图像保留原有裸指针写入语义，缓存命中前核对全部可见像素。连续变化的采样点会跳过缓存建立。
+
+可变图像的默认滤镜像素预算为 8 MiB，按版本复用只保留一张结果图，逐字节核对通常保留一张输入副本。各行完全相同时只保留一行作为参照，每次命中仍检查全部可见像素。`image.SetFilterCacheBudget(0)` 可立即释放并关闭这部分缓存。显式传入 `BlurWorkspace` 会直接过滤当前输入，适合连续处理动态帧。带行尾填充的输入可跨调用复用一张紧密排列的中间图。
+
+在 macOS 和 iOS 上，缓存结果写入至少 1 MiB 的自有像素缓冲区时可按页写时复制。已有像素指针继续有效，修改目标后再过滤会恢复整幅图像。外部映射、行尾填充和小图像使用常规复制。通过 `--picasso_raster_page_copy=n` 可单独关闭页传输。
+
+图层的矩形使用当前变换，并限定最终输出区域。省略矩形时，使用当前裁剪的外接范围。背景模糊在入栈时从父层采样，读取超出输出边界的核覆盖范围。前景模糊和色彩矩阵仅处理图层内容。恢复时应用保存时的裁剪、混合模式和整体透明度。裁剪复杂形状时，光栅器直接把覆盖段交给合成器。调用 `Flush()` 或保存 PNG 前，应恢复所有希望提交到画布的图层。
+
+`canvas.ResetTransform()` 将当前用户坐标到设备坐标的矩阵恢复为单位矩阵。已建立的裁剪仍在原设备位置。在 `Save()` 或 `SaveLayer()` 与 `Restore()` 之间调用，恢复时会取回入栈的矩阵。
+
+启用 `--picasso_glm=y` 后，`FromGlm` 接受 GLM 的列主序 3×3 矩阵以及 4×4 矩阵在 z = 0 平面上的仿射映射。可使用 GLM 组合平移、旋转、缩放和错切，再把结果传给 Canvas。如果矩阵产生随 x 或 y 变化的透视除法，转换返回空值。
+
+```cpp
+const auto matrix = ToGlm({.tx_ = 10, .ty_ = 20}) * ToGlm({.xx_ = 2, .yy_ = 2});
+if (const auto transform = FromGlm(matrix)) {
+    canvas.Concat(*transform);
+}
+```
+
+## 字符串绘制与排版
+
+用字体文件的字节创建 `TrueTypeFont`，同一字体可以跨多次绘制复用 `GlyphCache`。绘制位置是第一行的基线原点。下面的字号、宽度和行高都使用画布的用户坐标单位。
+
+```cpp
+auto font = TrueTypeFont::FromMemory(fontBytes);
+GlyphCache cache(font);
+TextOptions options{
+    .size_ = 18,
+    .max_width_ = 220,
+    .line_height_ = 24,
+    .align_ = TextAlign::LEFT,
+};
+Paint paint;
+paint.SetColor(36, 72, 128);
+const auto text = "设备温度 24 °C";
+const auto block = cache.MeasureText(text, options);
+const Point baseline{12, 8 + block.first_baseline_};
+canvas.DrawText(text, baseline, cache, paint, options);
+```
+
+`FromMemory` 复制输入字节。启用文件系统时也可用 `TrueTypeFont::FromFile(path)` 加载。调用 `font.Metrics(size)` 可取到上升高度、下降深度、行间距和自然行高。`cache.MeasureText` 直接使用字形前进宽度测量，返回最长行的逻辑宽度、总高度、行数以及相对块顶的首末基线。指定宽度时，居中或右对齐以所给宽度为准。
+
+`cache.Layout(text, options)` 返回可复用的布局。通过 `Lines()` 查询每行的 UTF-8 字节区间、起始位置、基线及前进宽度，通过 `canvas.DrawText(*layout, baseline, paint)` 以新位置或画笔绘制。获取实际填充轮廓和实线、虚线描边轮廓可以这样写。
+
+```cpp
+auto layout = cache.Layout(text, options);
+auto letters = layout->ToPath(baseline);
+auto inkBounds = letters.Bounds();
+StrokeStyle style{.width_ = 2, .cap_ = LineCap::ROUND, .join_ = LineJoin::ROUND};
+auto solid = letters.ToStrokePath(style);
+const std::array pattern{4.0, 2.0};
+style.dashes_ = pattern;
+auto dashed = letters.ToStrokePath(style);
+```
+
+布局处理从左向右的 UTF-8 文本，识别换行、空行和四空格制表位。指定最大宽度后优先在空格处折行，连续长词和无空格的中文按 Unicode 码点折行。单个字形超宽时完整保留。可选左对齐、居中、右对齐；省略最大宽度则只在显式换行处换行。复杂文字塑形、双向重排和字体回退尚未实现，调用者应选择覆盖待绘制字符的字体。
+
+## 字体缓存
+
+`GlyphCache` 可分别控制字符映射、归一化轮廓、指定字号的轮廓、最近一次字符串布局和 A8 字模的容量。小字号纯色字符串绘制可以复用字模，字形相交时合并轮廓求覆盖率。缓存借用字体，同一实例应在单个渲染线程使用或由调用者同步。
+
+`cache.Mask(glyph, size, phase, antialias)` 接受精确的基线小数部分，返回可独立持有的只读 A8 字模。`Info()` 含前进宽度和相对基线的像素边界，`Row(y)` 提供覆盖率。默认缓存最多 128 个字模，A8 像素预算 256 KiB，单个字模上限 16,384 像素。超出单图上限时使用矢量轮廓。`cache.Stats()` 返回命中、未命中、淘汰和缓存内 A8 字节数。调用者另行持有的已淘汰字模可继续使用。
+
+```cpp
+GlyphCache cache(font, {.mapping_entries_ = 128, .outline_entries_ = 48, .scaled_entries_ = 32});
+const auto outline = cache.Outline(cache.GlyphIndex(U'A'), 18);
+canvas.Save();
+canvas.Concat({.tx_ = 24, .ty_ = 48});
+canvas.Draw(*outline, paint);
+canvas.Restore();
+```
+
+## 内存和窗口
+
+使用紧密排列的预乘 ARGB32 内存时，`Platform::CreateCanvas(width, height, pixels)` 直接绘制到调用者的缓冲。使用 `Platform::CreateCanvas(PixelBuffer{...})` 可导入带行跨度的缓冲，调用 `Flush()` 将结果写回。支持本机字节序 ARGB32、RGBA/BGRA8888 预乘、RGBA8888 直通 Alpha、RGBX8888、RGB888、RGB565 和 A8。无 Alpha 的格式把预乘颜色输出到黑色底上。内部栅格的首地址按 64 字节对齐，行跨度由宽度决定。`GetInfo()` 提供尺寸、实际行跨度和对齐、栅格格式、输出格式和显示子像素排列。
+
+`Platform::CreateCanvas(surface)` 使用 `WindowSurface` 获取像素尺寸，`Flush()` 提交当前 CPU 帧。已有原生窗口可用 `Platform::CreateCanvas(NativeWindow{...})` 创建。窗口变更尺寸后按新尺寸创建画布。原生适配器包含 macOS AppKit、Windows Win32、Linux X11 和 Wayland、Android、iOS 和 HarmonyOS。Wayland 的宿主负责窗口角色、确认 configure、处理事件并刷新连接。合成器释放缓冲后才能继续复用。通过 `CanPresent()` 可检查是否有空闲缓冲。
+
+嵌入式 Linux、ThreadX、FreeRTOS 和其他有 C++20 运行时的系统，可以通过 `FramebufferSurface` 提供帧缓冲和提交回调。ESP32 另有 `Esp32DisplaySurface`，支持调用者提供 RGB565 DMA 缓冲。若驱动异步传输，回调必须等缓冲可复用后再返回。内存紧张时可以逐块绘制，使用小块 ARGB32 工作缓冲，通过 `Canvas::Concat` 平移坐标，按块提交 RGB565。可用 `--picasso_exceptions=n --picasso_file_io=n` 关闭库内 C++ 异常和文件 API，并通过 `SetFatalErrorHandler()` 接入设备错误处理。 [ESP-IDF C++ 支持](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/cplusplus.html) · [面板 I/O 回调](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/peripherals/lcd/index.html)
+
+### Apple 像素缓冲区
+
+macOS 和 iOS 可以把 CPU 可写的 `kCVPixelFormatType_32BGRA` 缓冲直接传给统一入口。缓冲应存放预乘 BGRA。画布保留原始行跨度，`GetInfo()` 报告实际行字节数。`Image::Row(y)` 返回一行的可见像素。写入只覆盖可见像素，行末填充保留。
+
+```cpp
+{
+    auto canvas = Platform::CreateCanvas(pixelBuffer);
+    canvas.DrawRegion(dirty, paint);
+} // End CPU access before passing this surface to another consumer.
+```
+
+使用 IOSurface 共享存储时，CPU 写入与后续 Metal 或视频消费者可引用同一块存储。Canvas 在整个生命周期内保留并锁定像素缓冲，析构时解锁。`Flush()` 保留映射。调用者需同步访问与 GPU 提交，直接映射当前接受单平面打包 BGRA。原生测试设置 `PICASSO_TEST_IOSURFACE=1` 时，还会通过系统服务分配真实 IOSurface 并检查重新映射后的像素。
+
+## xmake
+
+```sh
+python3 benchmark/run-clean.py --picasso_only=y -m release -- xmake test 'picasso_tests/*'
+```
+
+- `--picasso_native_window=y` 加入目标系统的窗口适配器。Linux 需要所选的 X11 和 Wayland 客户端开发库，可以用 `--picasso_x11=n` 或 `--picasso_wayland=n` 分别关闭。
+- `--picasso_file_io=n` 关闭文件系统 API，保留 `Canvas::EncodePng()` 和启用解码时的 `Image::Decode()`。
+- `--picasso_image_load=y` 由 xmake 提供外部 `stb` 包。也可以加 `--picasso_stb_include=/path/to/include` 使用已有的头文件。
+- `--picasso_esp32_display=y` 构建 ESP32 面板适配器。
+- `--picasso_svg=n` 关闭 SVG 解析与绘制入口。
+- `--picasso_fonts=n` 关闭 TrueType 轮廓解析、字形缓存和字符串排版。
+- `--picasso_core_video=n` 在 Apple 目标上关闭像素缓冲区映射。该开关与窗口后端独立。
+- `--picasso_radial_table_kib=0|4|16|64` 配置每份符合条件的径向渐变最多用于平方距离查表的 KiB 数，默认 64。选择 0 使用同一精度的区间求交，小内存设备可按预算选择。
+- **默认单线程，开启 SIMD**。使用 `--picasso_threads=y` 显式允许库创建渲染工作线程。支持的目标可并行处理大面积填充、像素行或模糊。`--picasso_threads=n` 让这些工作全部在调用线程完成。
+- `--picasso_optimizations=n` 编译单线程标量渲染，关闭库内显式 SIMD、绘制覆盖缓存和并行内核，优先于各分项开关。调用者显式创建的字体缓存仍可使用。
+- `--picasso_parallel_fill=n` 单独关闭 macOS arm64 的并行填充。显式启用线程且使用 NEON 时，大面积纯色写入和重复渐变行可由调用线程和最多三个辅助线程分担。
+- `--picasso_glm=y` 打开 GLM 矩阵转换，可用 `--picasso_glm_include=/path/to/include` 使用已有头文件。
+- `--picasso_coverage_cache=n` 关闭每个 Canvas 的覆盖缓存。默认各保留两份覆盖计划和小位图，并复用最近一次描边展开。每份覆盖计划最多接收 512 条路径命令，保留 4096 个覆盖段。
+- `--picasso_parallel_blur=n` 关闭桌面端大图模糊的并行分带。小图、无异常构建和未启用线程的目标使用串行路径。
+- `--picasso_simd=n` 构建标量版本。各指令集可用 `--picasso_sse2=n`、`--picasso_avx2=n`、`--picasso_neon=n`、`--picasso_sme=n`、`--picasso_wasm=n` 单独关闭。WebAssembly SIMD128 还需要目标编译器启用 `-msimd128`。
+
+## 性能与范围
+
+`picasso_bench` 分别计时曲线细分、交集扫描分带、完整交集、互不相交的交集、路径灰度覆盖、RGB565 显示输出及图像导入、灰度、反色、饱和度和两种模糊。各项均先预热，再报告五组重复测量的中位数。可选的 `picasso_skia_bench` 在同一进程比较两者的 CPU 图像目标，并报告最大单通道像素差异。渐变使用相同颜色和位置。模糊分别测量同一图像重复绘制与每次传入新图像标识的耗时，并保留双方滤镜输出的差异。
+
+```sh
+python3 benchmark/run-clean.py --picasso_only=y -m release \
+  --picasso_bench_skia_root=/path/to/skia \
+  --picasso_bench_skia_libdir=/path/to/skia/libraries \
+  -- xmake run picasso_skia_bench
+```
+
+如需加入路径布尔基准，可用 `--picasso_bench_skia_pathops=builtin` 连接包含 PathOps 的 Skia 库，或用该选项指定独立的 PathOps 静态库。
+
+在 macOS 上配置 `--picasso_bench_skia_text=y` 并向 `picasso_skia_bench` 传入 `--font /path/to/font.ttf`，可用同一份字体比较宽度测量、固定文本和每帧变化的文本。编译两个 CPU 对照目标后，运行 `python3 benchmark/picasso/check-performance.py <可执行文件所在目录> --runs 5 --font /path/to/font.ttf`。任意场景在任意一轮未达 3 倍，程序返回非零。
+
+要对照原生 Metal，把 `--picasso_bench_skia_libdir` 指向同版本、启用 Ganesh 和 Metal 的 Skia 构建目录，加上 `--picasso_bench_skia_metal=y`，运行 `picasso_metal_frame_bench`。测试使用同一组绘制调用和单采样 BGRA8 离屏目标，预热并逐像素核对 16 个相位。计时包括绘制与提交，分别记录逐帧等待 GPU、每三帧等待一次 GPU，以及逐帧等待并读回 CPU 内存。每种模式测 9 批，每批 48 帧，包含最后一次等待。窗口交换、屏幕合成、垂直同步均在计时范围之外。
+
+整帧基准在相同的 1280×720 CPU 内存表面上重绘仪表盘、矢量视图和图片网格。每个场景播放动画周期并报告帧耗时中位数及像素差异。合计耗时按三个场景各一帧计算，单项验收仍以各自的加速比为准。使用上面的 Skia 配置运行 `picasso_frame_bench`。默认逐像素检查全部 16 个动画相位，轮换测量顺序，使用 11 批、每批 128 帧。传入 `--require-dashboard-3x` 仅验收仪表盘相对 Skia CPU 的 3 倍门槛。传入 `--require-10x` 时，任何场景未达到 10 倍均返回非零状态。
+
+### 分配与开销诊断
+
+构建并运行 `picasso_allocation_bench` 可单独统计普通 C++ 堆分配、申请的有效载荷字节和释放次数。计数器仅链接到诊断程序。Apple M4 的 1280×720 Release 测试得到以下单次调用值，初始化图像和输出日志在计数区间之外。
+
+- 三次曲线求交优化前为 64 次、161272 字节。两条输入曲线每次改变时为 7 次、33000 字节。输入复用时为 3 次、25672 字节，三份分配分别存放梯形、边界顶点和返回路径命令。
+- 四色锥形渐变准备一次为 6 次、24440 字节。复用这份画笔绘制矩形时分配和释放均为 0 次。
+- 两轴标准差均为 2 的精确模糊，普通接口由 8 次分配降为 5 次。连续使用同一 `BlurWorkspace` 处理紧密排列的 1280×720 图像时为 0 次。工作区仍持有约 3.73 MB 的扫描及转置缓冲，`Release()` 归还这部分内存。
+- 不可变快照模糊命中后写回整图为 0 次分配。单独计时，写回约 40 微秒，直接复制相同大小的原生图像也约 40 微秒。生成输入快照另约 77 微秒。
+
+逐次记录已有整帧绘制调用时，仪表盘的清屏约 32 微秒、纯色矩形合计约 51 微秒、渐变表头约 11 微秒。图片网格的清屏约 28 微秒、矩形约 47 微秒、图像合成约 102 微秒。逐调用打点会增加耗时，整帧加速比来自另行运行的无打点基准。尝试 NEON 16 像素分通道装载后，图片合成从约 120 增至 178 微秒，正式实现保留打包像素的通道重排。
+
+### 缓存与实测结果
+
+Apple M4，macOS arm64 Release，默认单线程、NEON 开启，1280×720。三方同步整帧仪表盘五轮中位数为 **85.43 微秒**，相对 Skia CPU 为 **1.86×**，相对参考库 1.18.6 为 **1.53×**。全部 16 帧对两者的最大单通道差分别为 0 和 1。下文 40.69 微秒的实测使用显式开启的辅助线程。
+
+2026-12-11，在同一台 Apple M4 上对两个测试程序集各启动五个独立进程，与 Skia m144 CPU 比较。43 项在每轮都超过 1×，其中 34 项每轮达到 3×。精确模糊重复处理普通可变图像的中位数从 0.42× 提高到 1.16×，五轮范围为 1.09–1.21×。独立随机 RGB 输入为 1.26×，经旧指针改写目标像素再逐像素读回为 1.11×。重新计算模糊为 5.00×。缓存路径与本库直接卷积逐像素一致，这些样例与 Skia 默认模糊的最大通道差为 11/255。[五轮分项结果、单次耗时与分配计数](../../benchmark/picasso/results/m4-arm64-single-thread.txt)
+
+以下为页复制和 SIMD 输入核对优化前的同机记录，41 项中有 32 项在五个进程中都达到 3×。
+
+- 96 个矩形的录制为 2.18×，回放为 4.27×（4.19–4.64×），回放图像最大通道差为 0。每次重建并完成录制有 10 次堆申请，共 6400 字节；预热回放有 2 次，共 344 字节，过程中实际执行了裁剪。
+- 复用两条三次曲线求交为 4.54×，两条曲线每次都改变控制点为 2.36×。凸三次曲线与矩形求交为 5.23×，矩形与矩形求交为 1.60×。矩形的五种集合运算在这些样例上像素一致。一般曲线复用样例中，68929 个有覆盖的像素里有 1445 个与 Skia 的覆盖值不同，最大差为 126/255。
+- 斜向线性、同心径向和锥形渐变分别为 14.71×、4.68×、4.20×。每次重建着色器并移动采样位置时分别为 13.09×、3.23×、3.81×。线性渐变与 Skia 的样例逐字节一致，径向和锥形的最大通道差为 1/255。另以 2048 组随机参数将优化输出和本库逐点采样比较，共 7989248 个像素全部相同。
+- 双方每次执行模糊为 5.12×，每次修改像素为 5.14×。重复内容并写回整图时，普通可变图像为 0.42×，像素版本通知为 1.19×，不可变快照为 1.06×。这些样例与 Skia 模糊的最大通道差为 11/255。报告中的只读结果句柄单列，Picasso 取得已缓存结果约 0.01 微秒，该时间没有卷积和整图写回。
+- 仪表盘为 1.86×，矢量视图为 9.83×，图片网格为 2.37×，单独的图片 source-over 合成为 2.49×。以上均使用默认单线程。
+
+录制回归覆盖嵌套图片、目标矩阵和裁剪、背景及内容模糊、未闭合图层、可变像素捕获和带行尾填充的原生目标。另用 Arial 的 192 组文本绘图（字号、亚像素位置、变换和抗锯齿组合）逐像素核对直接绘制与回放，结果一致。1024 组几何输入在本轮优化前后的光栅化摘要一致。
+
+此前默认配置对 Skia CPU 的 31 项基准各跑五个独立进程，**21 项每轮都达到 3×**。仪表盘、矢量视图和图片网格的最终五轮中位数分别为 **1.86×、9.88×、2.24×**。单独的上一组五轮图片网格中位数为 2.37×。三次曲线求交为 0.62×，锥形渐变为 0.35×。同一张图反复做精确模糊为约 0.02×，每次使用新图像标识为 5.18×。当时的可变图像接口每次重新执行模糊。
+
+在同一 Arial TrueType 字体上，最大宽度为 72 和 240 的测量分别为 4.65× 和 5.31×，行数和逻辑宽度与 Skia 对照一致。固定标签为 11.65×，每次改变末位数字的标签为 4.46×。后一场景复用位置、亚像素相位和画笔相同的前缀，重新计算变化处和受其影响的重叠字形。两种文本绘制与 Skia 的最大单通道差为 151/255，双方采用不同的字形光栅实现。
+
+同机直接使用 Skia Ganesh Metal，连续五个独立进程。在仪表盘、矢量视图、图片网格三个场景，Picasso 单线程分别为 **85.6、113.1、184.9** 微秒/帧。Metal 每帧等待完成为 **283.0、623.2、365.6** 微秒/帧。Metal 每三帧等待一次为 **136.7、356.2、176.0** 微秒/帧。Metal 每帧完成并读回内存为 **779.1、1176.7、866.2** 微秒/帧。以上各列均为进程中位数再取中位数。在途模式下图片网格的 GPU 吞吐领先。对 Metal 的最大单通道差分别为 1、73、1（满量程 255），平均差分别为 0.001、0.279、0.011。
+
+`picasso_bench --cache` 额外测量访问 64 MiB 内存后的单次操作。内存扫描在计时区间之外。输出同时给出预热批次的中位数和四分位区间，便于核对亚微秒差异。实际缓存层级及容量取决于设备。复测命令如下。
+
+```sh
+python3 benchmark/run-clean.py --picasso_only=y -m release -- xmake run picasso_bench --cache
+```
+
+在加入并行填充和水平渐变行复用前，2026-12-11 的 macOS arm64 Release 基线独立运行了五轮，每轮整帧基准取五批、每批 64 帧，两端共用场景和尺寸。取五轮加速比的中位数，仪表盘、矢量视图、图片网格相对参考库 1.18.6 分别为 **1.53×、10.21×、2.06×**，三场景各一帧的合计为 **4.36×**。相对 Skia CPU 分别为 **1.88×、9.61×、2.36×**，合计 **4.40×**。矢量视图相对参考库五轮介于 10.10× 和 10.40× 之间。该场景最大单通道像素差相对参考库为 11，相对 Skia CPU 为 54（通道范围 0 至 255）。所有场景均达到 10× 的验收仍未通过。
+
+加入并行填充和渐变行复用后，在同机 macOS arm64 原生 Release 环境，用三个 CPU 渲染器执行相同的 1280×720 仪表盘绘制调用。五次独立进程均衡轮换顺序，每次取 11 批、每批 128 帧的中位数。Picasso 的五次中位数再取中位数为 **40.69 微秒/帧**，相对 Skia CPU 为 **3.86×**（3.84–3.89×），相对参考库 1.18.6 为 **3.19×**（3.12–3.20×）。全部 16 个相位的最大单通道差对 Skia 为 0，对参考库为 1/255。此数包含整帧清除、全部绘制和同步结束。并行填充在调用线程以外最多使用三个辅助线程。
+
+同机三轮独立整帧复测，矢量视图和图片网格相对 Skia CPU 的加速比中位数为 9.93× 和 2.38×，三场景各一帧合计为 5.06×。图片网格最大单通道差为 0，矢量视图为 54/255。`picasso_bench --dirty-dashboard` 单独测量保留上一帧、清除并重画两条选中行的场景。逐像素对照全部 16 个相位后，局部更新为 10.77 微秒/帧。
+
+整数 Region 在两个参考实现上用 200 对随机矩形集合核对了五种布尔运算，1,089,000 项像素查询全部相同。路径转区域另测了自交、孔洞、三次曲线和半像素矩形，两种填充规则下与参考库 1.18.6 的样例全部相同。以 Skia 的二值扫描结果比较，曲线和半像素矩形样例分别有 15 和 72 个边缘像素不同。
+
+对同一组 320×180 输入，模糊按行过滤，每处理最多 8 行就将结果分块转置。双轴共用一张全尺寸中间图像。对比调整缓存访问前后的版本，预热精确模糊中位数从 580.3 降至 557.9 微秒，快速模糊从 370.5 降至 349.1 微秒。64 MiB 扫描后，快速模糊从 374.0 降至 358.0 微秒。
+
+路径布尔运算复用当前和相邻扫描带的水平边数据。重叠曲线交集预热后从 64.7 降至 61.7 微秒，64 MiB 扫描后从 74.3 降至 71.8 微秒。布尔结果只含直线段时，单点命中查询直接遍历路径命令。五轮交替运行的中位数从 2.071 降至 0.678 微秒，旧版范围为 2.025 至 2.111 微秒，新版范围为 0.633 至 0.691 微秒。以上分项耗时来自同机的 Picasso 版本间对照。
+
+路径布尔运算支持并集、交集、差集、反向差集和异或。轴对齐矩形裁剪满足凸控制多边形条件的单轮廓时，保留原有三次 Bézier 的分段。其他拓扑使用线性化轮廓。
+
+字体实现包含未微调的 TrueType 轮廓。复杂文本塑形、LCD 文字子像素渲染、CFF 和系统字体发现仍待实现。绘制源仍缺少网格渐变及回调生成的采样源。文档和表面后端仍缺少 PDF、PostScript、SVG 矢量输出、多目标同步输出、独立子表面及分页。SVG 输入范围见上文。窗口和设备后端的运行验证需要分别记录目标系统、像素格式、驱动以及真机显示结果。

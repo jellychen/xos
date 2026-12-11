@@ -1,0 +1,48 @@
+/**
+ * @file monotone-intersection.h
+ * @brief Linear sweep for intersecting two contours with monotone sides.
+ */
+
+#ifndef XOS_PICASSO_GEOMETRY_MONOTONE_INTERSECTION_H
+#define XOS_PICASSO_GEOMETRY_MONOTONE_INTERSECTION_H
+
+#include "contour.h"
+#include "trapezoid.h"
+
+#include <optional>
+#include <span>
+#include <utility>
+
+namespace XOS::Picasso::Detail {
+
+/**
+ * @brief Indices of the lowest and highest y on a validated pair of monotone chains.
+ */
+using MonotoneRange = std::pair<std::size_t, std::size_t>;
+
+/**
+ * @brief Validates both sides before the contour can enter the ordered intersection sweep.
+ * @param points Closed contour with optional repeated endpoint.
+ * @return Lowest and highest vertex indices, or no value for a more complex contour.
+ */
+[[nodiscard]] std::optional<MonotoneRange> FindMonotoneRange(
+    std::span<const Point> points) noexcept;
+
+/**
+ * @brief Intersects two flattened contours when each scanline has at most two crossings per
+ * contour.
+ * @param a First implicitly closed polyline.
+ * @param b Second implicitly closed polyline.
+ * @param first Validated extent of the first contour.
+ * @param second Validated extent of the second contour.
+ * @return Sorted interior trapezoids.
+ */
+[[nodiscard]] std::vector<Trapezoid> IntersectMonotone(
+    std::span<const Point> a,
+    std::span<const Point> b,
+    MonotoneRange          first,
+    MonotoneRange          second);
+
+}
+
+#endif

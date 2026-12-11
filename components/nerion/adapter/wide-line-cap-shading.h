@@ -9,7 +9,7 @@
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Portable fragment functions shared by the three native line shaders.
+ * @brief Portable fragment functions shared by the native line shaders.
  */
 inline constexpr auto kWideLineCapShading = R"shader(
 // Area of the pixel square on one side of an edge. The two projected extents give a
@@ -198,8 +198,8 @@ float NxrQuadLineCoverage(float2 a, float2 b, float radius, float2 direction, fl
 // use [0, 1] coordinates and are ordered by height, even for a falling edge. Remove the width
 // below zero, add the fully covered plateau, and integrate the remaining trapezoid.
 float2 NxrDashEdgeArea(float2 low, float2 high, float2 width, float inverseSlope) {
-    float2 emptyWidth = clamp(-low * inverseSlope, float2(0.0), width);
-    float2 fullWidth = clamp((high - 1.0) * inverseSlope, float2(0.0), width);
+    float2 emptyWidth = clamp(-low * inverseSlope, float2(0.0, 0.0), width);
+    float2 fullWidth = clamp((high - 1.0) * inverseSlope, float2(0.0, 0.0), width);
     float2 heights = clamp(low, 0.0, 1.0) + clamp(high, 0.0, 1.0);
     return fullWidth + 0.5 * heights * max(width - emptyWidth - fullWidth, 0.0);
 }

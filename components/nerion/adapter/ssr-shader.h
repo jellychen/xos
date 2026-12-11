@@ -15,17 +15,17 @@ inline constexpr auto ssrShaderCore = R"shader(
 float4 NxrSsrTrace(float2 start, int2 extent, float4 projection, float4 camera,
                   float4 ray, float4 settings, bool selective NXR_OCCLUSION_INPUT_PARAMETER) {
     if (ray.x <= 0.0) {
-        return float4(0.0);
+        return float4(0.0, 0.0, 0.0, 0.0);
     }
     float2 resolution = settings.xy;
     float2 centerUv = start / resolution;
     int2 center = NxrSaoPixel(centerUv, extent);
     if (selective && !NxrSsrReceives(center, extent NXR_SSR_MASK_ARGUMENT)) {
-        return float4(0.0);
+        return float4(0.0, 0.0, 0.0, 0.0);
     }
     float centerDepth = NxrOcclusionReadDepth(center, extent NXR_OCCLUSION_DEPTH_ARGUMENT);
     if (centerDepth >= 1.0) {
-        return float4(0.0);
+        return float4(0.0, 0.0, 0.0, 0.0);
     }
 
     // Reconstruct the surface and clip perspective rays that would pass behind the near plane.
@@ -35,7 +35,7 @@ float4 NxrSsrTrace(float2 start, int2 extent, float4 projection, float4 camera,
     float3 incident = parallel ? float3(0.0, 0.0, -1.0) : normalize(origin);
     float facing = dot(-incident, normal);
     if (facing <= 1e-6) {
-        return float4(0.0);
+        return float4(0.0, 0.0, 0.0, 0.0);
     }
     float3 direction = reflect(incident, normal);
     float lengthLimit = ray.y / facing;
@@ -48,7 +48,7 @@ float4 NxrSsrTrace(float2 start, int2 extent, float4 projection, float4 camera,
     float2 span = endPixel - start;
     float pixels = max(abs(span.x), abs(span.y));
     if (pixels <= 1.0) {
-        return float4(0.0);
+        return float4(0.0, 0.0, 0.0, 0.0);
     }
 
     // Step one pixel along the dominant screen axis. Interpolate reciprocal Z for a perspective ray.
@@ -99,7 +99,7 @@ float4 NxrSsrTrace(float2 start, int2 extent, float4 projection, float4 camera,
         float3 color = NxrOcclusionReadColor(pixel, extent NXR_OCCLUSION_COLOR_ARGUMENT).rgb;
         return float4(color, opacity);
     }
-    return float4(0.0);
+    return float4(0.0, 0.0, 0.0, 0.0);
 }
 
 float4 NxrGeometryPost(float2 rasterPoint, int2 extent, float4 projection, float4 camera,
@@ -113,11 +113,11 @@ float4 NxrGeometryPost(float2 rasterPoint, int2 extent, float4 projection, float
     if (camera.w == 8.0) {
         float depth = NxrOcclusionReadDepth(pixel, extent NXR_OCCLUSION_DEPTH_ARGUMENT);
         return depth < 1.0 ? NxrOcclusionReadColor(pixel, extent NXR_OCCLUSION_COLOR_ARGUMENT)
-                           : float4(0.0);
+                           : float4(0.0, 0.0, 0.0, 0.0);
     }
     float value = NxrOcclusionValue(pixel, extent, projection, camera, effect, extra, rotation,
         eye, minimum, maximum NXR_OCCLUSION_INPUT_ARGUMENT);
-    return float4(float3(value), 1.0);
+    return float4(value, value, value, 1.0);
 }
 )shader";
 

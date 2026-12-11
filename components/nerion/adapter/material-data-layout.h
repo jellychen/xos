@@ -55,6 +55,20 @@ public:
     explicit MaterialDataLayout(const MeshStandardParameters* material);
 
     /**
+     * @brief Check whether any texel can contribute thin-film interference.
+     * @param material Authored immutable Standard material.
+     * @return True for positive coverage and potentially nonzero thickness.
+     */
+    [[nodiscard]] static bool UsesFilm(const MeshStandardParameters& material) noexcept;
+
+    /**
+     * @brief Check whether any fiber color channel is visible.
+     * @param material Authored immutable Standard material.
+     * @return True for a positive sheen color component.
+     */
+    [[nodiscard]] static bool UsesSheen(const MeshStandardParameters& material) noexcept;
+
+    /**
      * @brief Return the canonical texture owner for a map, if the material samples it.
      * @param slot Material map slot to retrieve.
      * @return Borrowed source without per-use UV transforms, or null.

@@ -40,7 +40,7 @@ struct HostGraphics {
     void* device_{};
 
     /**
-     * @brief VkQueue or the bridged id<MTLCommandQueue>. GLES uses the current EGL context.
+     * @brief VkQueue or the bridged id<MTLCommandQueue>. GLES uses the current EGL or EAGL context.
      */
     void* queue_{};
 
@@ -48,6 +48,15 @@ struct HostGraphics {
      * @brief Family of the Vulkan graphics queue. Vulkan 1.1 or newer is required.
      */
     std::uint32_t queue_family_{};
+
+    /**
+     * @brief Render using the host's existing Windows direct queue.
+     * @param queue Borrowed ID3D12CommandQueue on a direct graphics queue. The device retains it.
+     * @return Configuration to pass through IsolatedOptions before submitting host textures.
+     */
+    [[nodiscard]] static HostGraphics D3D12(void* queue) noexcept {
+        return {.backend_ = Backend::D3D12, .queue_ = queue};
+    }
 
     /**
      * @brief Use a retained reference to the host Metal command queue and its device.
@@ -59,7 +68,7 @@ struct HostGraphics {
     }
 
     /**
-     * @brief Use the current GLES 3 context, with the EGL provider set in IsolatedOptions.
+     * @brief Use the current GLES 3 context, from the configured EGL provider or native iOS EAGL.
      * @details Keep the context current for creation, submission and destruction. Flush host
      *          renderers before handing over the context and reset their cached GL state after
      *          Nerion changes it. Resume host rendering with its own framebuffer and bindings.

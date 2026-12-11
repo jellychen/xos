@@ -10,12 +10,14 @@
 #include "../../../renderer/canvas-metrics.h"
 
 #include <array>
+#include <functional>
 
 #include "include/core/SkSurface.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
 
 namespace XOS::Nerion {
 class Camera;
+class Isolated;
 class Scene;
 class View;
 }
@@ -55,6 +57,23 @@ public:
      * @param root Owned composition root, or an empty handle to clear the viewport.
      */
     void SetContent(std::shared_ptr<const Nerion::View> root);
+
+    /**
+     * @brief Set up this view's renderer on its first GPU paint and after a device change.
+     * @param setup Callback receiving the actual hosted renderer with default display output.
+     *        Pass an empty callback to restore defaults. Capture long-lived data by value.
+     * @details Replaces the previous setup and requests a repaint. Each installation starts
+     *          with fresh logical state on the same host device. With no explicit content,
+     *          populate renderer.Root() in the callback. The window owns submission.
+     */
+    void ConfigureRenderer(std::function<void(Nerion::Isolated&)> setup);
+
+    /**
+     * @brief Borrow this view's live renderer on the UI thread after its first GPU paint.
+     * @return Renderer or nullptr while uninitialized. Reacquire after clearing content,
+     *         replacing setup or changing hosts. Call Invalidate after editing its settings.
+     */
+    [[nodiscard]] Nerion::Isolated* GetRenderer() const noexcept;
 
     /**
      * @brief Return diagnostics for the most recent failed paint. Invalidate retries it.
@@ -118,6 +137,26 @@ private:
      * @brief Last actionable paint error, empty after a successful draw.
      */
     std::string error_;
+
+    /**
+     * @brief Non-owning renderer access revoked automatically by the native host at teardown.
+     */
+    std::weak_ptr<Nerion::Isolated> renderer_;
+
+    /**
+     * @brief Setup snapshot retained across host changes and callback replacement during paint.
+     */
+    std::shared_ptr<const std::function<void(Nerion::Isolated&)>> setup_;
+
+    /**
+     * @brief Requests a fresh logical renderer on the next paint after setup changes.
+     */
+    bool setup_dirty_ = false;
+
+    /**
+     * @brief Paint the renderer's own DOM when setup was installed without explicit content.
+     */
+    bool use_renderer_root_ = false;
 
     /**
      * @brief Coalesces scene mutations between paints.

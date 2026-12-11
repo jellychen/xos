@@ -3942,6 +3942,103 @@ void CheckSizedListUpdates() {
 }
 
 /**
+ * @brief Check default shaped truncation and the shared hyperlink activation paths.
+ */
+void CheckLabelLinks() {
+    std::string              error;
+    std::vector<std::string> activated;
+    LayoutOptions            options;
+    options.on_event_ = [&](std::string_view action, ViewEvent& event) {
+        Require(action == "open-label", "bind XML link activation to the named action");
+        activated.push_back(std::get<std::string>(event.GetValue()));
+        event.PreventDefault();
+    };
+    auto root = BuildLayoutXml(
+        R"(<Flex>
+            <Label id="plain" width="64" height="24" text="Default shaped text overflow"/>
+            <Label id="web" width="64" height="24" mode="url"
+                   text="https://example.com/a/long/path" on-link-activated="open-label"/>
+            <Label id="mail" width="64" height="24" link-target="dev+ui@example.com"
+                   mode="email" text="Support" on-link-activated="open-label"/>
+        </Flex>)",
+        options,
+        error);
+    Require(root != nullptr, error);
+    const auto window  = std::make_shared<TestWindow>();
+    const auto host    = ElementHost::Attach(window, root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(120, 100));
+    Require(host && surface, "mount XML labels");
+    const auto plain = host->Find<Label>("plain");
+    const auto web   = host->Find<Label>("web");
+    const auto mail  = host->Find<Label>("mail");
+    Require(plain && web && mail, "find the plain, browser and email labels");
+    const auto paintPlain = [&] {
+        surface->getCanvas()->clear(SK_ColorWHITE);
+        host->Draw(*surface->getCanvas(), {120, 100, 1});
+        SkPixmap pixels;
+        Require(surface->peekPixels(&pixels), "read the rasterized label fixture");
+        std::vector<SkColor> row;
+        for (int y = 0; y < 24; ++y) {
+            for (int x = 0; x < 64; ++x) {
+                row.push_back(pixels.getColor(x, y));
+            }
+        }
+        return row;
+    };
+    const auto ellipsized = paintPlain();
+    Require(
+        plain->SetAttribute("text-overflow", "clip") && paintPlain() != ellipsized &&
+            plain->SetAttribute("text-overflow", "ellipsis") && paintPlain() == ellipsized &&
+            plain->GetText() == "Default shaped text overflow",
+        "default one-line overflow paints the ellipsis and preserves the complete caption");
+    const auto node = host->QueryAccessibilityNode(*web, AccessibilityQuery::METADATA);
+    Require(
+        node && node->role_ == AccessibilityRole::LINK && node->name_ == web->GetText(),
+        "expose the hyperlink and its complete caption to accessibility clients");
+    host->OnPointer({PointerEvent::Type::MOVE, 12, 36});
+    Require(window->GetCursor().shape_ == CursorKind::POINTER, "show a pointing hand over a link");
+    host->OnPointer({PointerEvent::Type::DOWN, 12, 36});
+    host->OnPointer({PointerEvent::Type::UP, 100, 36});
+    Require(activated.empty(), "release outside a link without opening it");
+    host->OnPointer({PointerEvent::Type::DOWN, 12, 36});
+    host->OnPointer({PointerEvent::Type::UP, 12, 36});
+    Require(
+        web->RequestFocus() && host->OnTextInput(MakeTextCommand(TextCommand::ENTER)) &&
+            host->PerformAccessibilityAction(*mail, AccessibilityAction::PRESS, {}) &&
+            activated ==
+                std::vector<std::string>{
+                    "https://example.com/a/long/path",
+                    "https://example.com/a/long/path",
+                    "mailto:dev+ui@example.com"},
+        "use the complete normalized destination for pointer, keyboard and native press");
+    web->SetEnabled(false);
+    host->OnPointer({PointerEvent::Type::MOVE, 12, 36});
+    Require(
+        !web->OpenLink() && window->GetCursor().shape_ == CursorKind::ARROW,
+        "disabled links cannot open and inherit the normal cursor");
+    web->SetEnabled(true);
+    web->SetText("file:///tmp/example");
+    Require(web->GetLinkTarget().empty() && !web->RequestFocus(), "an unsupported URI is passive");
+    web->SetText("WWW.example.com/guide");
+    Require(
+        web->GetLinkTarget() == "https://WWW.example.com/guide", "default www addresses to HTTPS");
+    web->SetText("example.com:8443/guide");
+    Require(
+        web->GetLinkTarget() == "https://example.com:8443/guide",
+        "allow bare browser destinations with a port");
+    web->SetText("https://example.com:invalid");
+    Require(web->GetLinkTarget().empty(), "reject a malformed web authority");
+    mail->SetLinkTarget("mailto:dev?ui#test@example.com");
+    Require(
+        mail->GetLinkTarget() == "mailto:dev%3Fui%23test@example.com",
+        "escape email delimiters so the address remains a single recipient");
+    mail->SetLinkTarget("mailto:dev@example.com?bcc=other@example.com");
+    Require(
+        mail->GetLinkTarget().empty() && !mail->OpenLink() && activated.size() == 3,
+        "reject mail headers supplied as part of the address");
+}
+
+/**
  * @brief Verify that semantic changes are coalesced after a successful submission.
  */
 void CheckAccessibilityUpdates() {
@@ -11940,6 +12037,7 @@ int main(int argc, char** argv) {
     XOS::UI::CheckTreeInteraction();
     XOS::UI::CheckTreeMultiInteraction();
     XOS::UI::Require(XOS::UI::CheckTreeView(), "virtualize and edit a million tree nodes");
+    XOS::UI::CheckLabelLinks();
     XOS::UI::CheckAccessibilityUpdates();
     XOS::UI::CheckGeometryDuringSurfaceAllocation();
     XOS::UI::CheckMeasuredList();

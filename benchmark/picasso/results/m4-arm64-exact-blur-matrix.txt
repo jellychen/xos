@@ -1,0 +1,81 @@
+2026-12-12 | Apple M4 | macOS 26.6.2 arm64 | Picasso release | Skia CPU m144 release
+1280 x 720 premultiplied BGRA8. Exact Gaussian, equal sigma on both axes, transparent extension.
+Picasso SIMD on, picasso_accelerate_blur on, picasso_threads off. BLAS set to single-threaded for each accelerated pass.
+Skia uses its normal raster image filter with kDecal and kSrc. Both renderers use CPU surfaces.
+
+Full recomputation over alternating dense frames. Xorshift32 seed 739127, 41 x 77 checkerboard alpha.
+Each benchmark process reuses one Picasso workspace per sigma. Each Skia draw uses a fresh zero-copy image identity.
+Two frame comparisons precede eight warmups per backend. Five batches of four draws alternate renderer order.
+Setup, source wrapping and channel comparisons are outside timing. Old and new binaries ran in alternating processes.
+Times below are medians of three per-process medians. Speed ratios are medians of paired Skia/Picasso ratios.
+
+sigma | Picasso exact ms | Skia ms | Skia/Picasso | min..max ratio | max byte delta vs Skia
+  2 | 6.3409 | 15.4786 | 2.4414x | 2.3866..2.4727x | 9
+  4 | 6.5854 | 15.8047 | 2.4000x | 2.2920..2.4573x | 9
+  8 | 7.2625 | 15.9617 | 2.1978x | 2.1352..2.2600x | 5
+ 16 | 8.6893 | 16.6981 | 1.9220x | 1.8517..1.9536x | 4
+ 32 | 12.2619 | 17.8303 | 1.4541x | 1.4272..1.5219x | 3
+ 64 | 12.1860 | 20.2511 | 1.7067x | 1.6538..1.7206x | 3
+128 | 12.8486 | 25.4232 | 1.9787x | 1.9034..2.0278x | 3
+256 | 13.7234 | 19.5155 | 1.4221x | 1.3743..1.4453x | 4
+
+Original bottlenecks measured with the pre-change static library and matching pre-change workspace header.
+sigma | previous Picasso ms | current Picasso ms | previous/current
+8 | 48.8376 | 7.2625 | 6.7246x
+16 | 107.7171 | 8.6893 | 12.3966x
+
+Full byte comparison of both frames for all eight sigmas against the pre-change library.
+16 images, 14,745,600 pixels, 58,982,400 bytes checked with cmp. Differing bytes: 0.
+Concatenated output SHA-256 f36d5e0e6e62e1103b08bee883bc31a47b65c0d3e29941d0d8f55d9b4214418c
+Pre-change Picasso archive SHA-256 b6347f9d2aeddaa8c71db413d86b8f911b69846f7b9cca608dba85fdabc5cb09
+Current Picasso archive SHA-256 a6f5e9f6bbb0906a5ecb409e7e48602bb39a56dd53824805b3ce86cfc6abd393
+Skia archive SHA-256 78378db62961d087291286448789eaef363c21a53dbe5efebf21684cad4378ee
+
+New regression cases use a separate ordered binary64 reference with axis-wise byte rounding.
+They cover clamp and transparent extension, horizontal/vertical/anisotropic passes, in-place filtering,
+partial bands and tiles, sigma 256, and impulses deliberately within 1e-8 of a half-byte.
+Configuration coverage on macOS arm64 includes release, accelerator disabled, all optimizations disabled,
+worker-enabled, and AddressSanitizer/UndefinedBehaviorSanitizer. iOS arm64 and macOS x86_64 were cross-built.
+
+Reproduction with the same local CPU raster reference configuration
+python3 benchmark/run-clean.py --picasso_only=y -m release --picasso_threads=n --picasso_accelerate_blur=y --picasso_bench_skia_root=/path/to/skia --picasso_bench_skia_libdir=/path/to/skia/out/release -- /bin/sh -c 'xmake build picasso_skia_bench && xmake run picasso_skia_bench --blur-sweep'
+
+Raw process medians (microseconds per complete 2D frame)
+Process pair 1 / pre-change
+Exact blur sigma 8 | Picasso 70639.386 us | Skia 22401.583 us | Skia/Picasso 0.317x | max channel delta 5
+Exact blur sigma 16 | Picasso 152714.188 us | Skia 17298.406 us | Skia/Picasso 0.113x | max channel delta 4
+Process pair 1 / current
+Exact blur sigma 2 | Picasso 6340.927 us | Skia 15679.469 us | Skia/Picasso 2.473x | max channel delta 9
+Exact blur sigma 4 | Picasso 6502.698 us | Skia 15978.823 us | Skia/Picasso 2.457x | max channel delta 9
+Exact blur sigma 8 | Picasso 7208.802 us | Skia 16291.927 us | Skia/Picasso 2.260x | max channel delta 5
+Exact blur sigma 16 | Picasso 8689.271 us | Skia 16975.239 us | Skia/Picasso 1.954x | max channel delta 4
+Exact blur sigma 32 | Picasso 11968.958 us | Skia 18215.781 us | Skia/Picasso 1.522x | max channel delta 3
+Exact blur sigma 64 | Picasso 12186.042 us | Skia 20966.875 us | Skia/Picasso 1.721x | max channel delta 3
+Exact blur sigma 128 | Picasso 12807.562 us | Skia 25971.677 us | Skia/Picasso 2.028x | max channel delta 3
+Exact blur sigma 256 | Picasso 13635.094 us | Skia 19706.552 us | Skia/Picasso 1.445x | max channel delta 4
+
+Process pair 2 / pre-change
+Exact blur sigma 8 | Picasso 48837.552 us | Skia 16171.677 us | Skia/Picasso 0.331x | max channel delta 5
+Exact blur sigma 16 | Picasso 107617.062 us | Skia 16740.354 us | Skia/Picasso 0.156x | max channel delta 4
+Process pair 2 / current
+Exact blur sigma 2 | Picasso 6340.167 us | Skia 15478.625 us | Skia/Picasso 2.441x | max channel delta 9
+Exact blur sigma 4 | Picasso 6585.427 us | Skia 15804.708 us | Skia/Picasso 2.400x | max channel delta 9
+Exact blur sigma 8 | Picasso 7262.521 us | Skia 15961.667 us | Skia/Picasso 2.198x | max channel delta 5
+Exact blur sigma 16 | Picasso 8688.052 us | Skia 16698.073 us | Skia/Picasso 1.922x | max channel delta 4
+Exact blur sigma 32 | Picasso 12261.875 us | Skia 17830.292 us | Skia/Picasso 1.454x | max channel delta 3
+Exact blur sigma 64 | Picasso 12245.240 us | Skia 20251.104 us | Skia/Picasso 1.654x | max channel delta 3
+Exact blur sigma 128 | Picasso 12848.583 us | Skia 25423.209 us | Skia/Picasso 1.979x | max channel delta 3
+Exact blur sigma 256 | Picasso 13723.417 us | Skia 19515.469 us | Skia/Picasso 1.422x | max channel delta 4
+
+Process pair 3 / pre-change
+Exact blur sigma 8 | Picasso 48745.375 us | Skia 15965.188 us | Skia/Picasso 0.328x | max channel delta 5
+Exact blur sigma 16 | Picasso 107717.136 us | Skia 16347.646 us | Skia/Picasso 0.152x | max channel delta 4
+Process pair 3 / current
+Exact blur sigma 2 | Picasso 6380.375 us | Skia 15227.479 us | Skia/Picasso 2.387x | max channel delta 9
+Exact blur sigma 4 | Picasso 6620.927 us | Skia 15175.354 us | Skia/Picasso 2.292x | max channel delta 9
+Exact blur sigma 8 | Picasso 7341.719 us | Skia 15676.229 us | Skia/Picasso 2.135x | max channel delta 5
+Exact blur sigma 16 | Picasso 8769.052 us | Skia 16237.542 us | Skia/Picasso 1.852x | max channel delta 4
+Exact blur sigma 32 | Picasso 12278.386 us | Skia 17523.979 us | Skia/Picasso 1.427x | max channel delta 3
+Exact blur sigma 64 | Picasso 11769.656 us | Skia 20087.364 us | Skia/Picasso 1.707x | max channel delta 3
+Exact blur sigma 128 | Picasso 13026.438 us | Skia 24793.906 us | Skia/Picasso 1.903x | max channel delta 3
+Exact blur sigma 256 | Picasso 14062.562 us | Skia 19325.552 us | Skia/Picasso 1.374x | max channel delta 4

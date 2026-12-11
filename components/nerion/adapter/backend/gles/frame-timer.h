@@ -9,8 +9,6 @@
 #include "api.h"
 #include "../../gpu-frame-times.h"
 
-#include <GLES2/gl2ext.h>
-
 #include <array>
 #include <optional>
 #include <string>
@@ -36,21 +34,21 @@ public:
         if (extensions.find(" GL_EXT_disjoint_timer_query ") == std::string::npos) {
             return false;
         }
-        const auto resolve  = api.egl_get_proc_address_;
-        const auto generate = reinterpret_cast<PFNGLGENQUERIESEXTPROC>(resolve("glGenQueriesEXT"));
-        const auto query    = reinterpret_cast<PFNGLGETQUERYIVEXTPROC>(resolve("glGetQueryivEXT"));
-        remove_ = reinterpret_cast<PFNGLDELETEQUERIESEXTPROC>(resolve("glDeleteQueriesEXT"));
-        begin_  = reinterpret_cast<PFNGLBEGINQUERYEXTPROC>(resolve("glBeginQueryEXT"));
-        end_    = reinterpret_cast<PFNGLENDQUERYEXTPROC>(resolve("glEndQueryEXT"));
+        const auto resolve = [&](const char* name) { return api.Resolve(name); };
+        const auto generate =
+            reinterpret_cast<decltype(&::glGenQueries)>(resolve("glGenQueriesEXT"));
+        const auto query = reinterpret_cast<decltype(&::glGetQueryiv)>(resolve("glGetQueryivEXT"));
+        remove_ = reinterpret_cast<decltype(&::glDeleteQueries)>(resolve("glDeleteQueriesEXT"));
+        begin_  = reinterpret_cast<decltype(&::glBeginQuery)>(resolve("glBeginQueryEXT"));
+        end_    = reinterpret_cast<decltype(&::glEndQuery)>(resolve("glEndQueryEXT"));
         available_ =
-            reinterpret_cast<PFNGLGETQUERYOBJECTUIVEXTPROC>(resolve("glGetQueryObjectuivEXT"));
-        result_ =
-            reinterpret_cast<PFNGLGETQUERYOBJECTUI64VEXTPROC>(resolve("glGetQueryObjectui64vEXT"));
+            reinterpret_cast<decltype(&::glGetQueryObjectuiv)>(resolve("glGetQueryObjectuivEXT"));
+        result_ = reinterpret_cast<QueryResult64>(resolve("glGetQueryObjectui64vEXT"));
         if (!generate || !query || !remove_ || !begin_ || !end_ || !available_ || !result_) {
             return false;
         }
         GLint bits = 0;
-        query(GL_TIME_ELAPSED_EXT, GL_QUERY_COUNTER_BITS_EXT, &bits);
+        query(elapsed_target_, counter_bits_, &bits);
         if (bits <= 0) {
             return false;
         }
@@ -68,7 +66,7 @@ public:
         if (pending_ == queries_.size()) {
             return false;
         }
-        begin_(GL_TIME_ELAPSED_EXT, queries_[(first_ + pending_) % queries_.size()]);
+        begin_(elapsed_target_, queries_[(first_ + pending_) % queries_.size()]);
         return true;
     }
 
@@ -76,7 +74,7 @@ public:
      * @brief End a begun timer and publish it only when frame encoding succeeded.
      */
     void End(bool succeeded) {
-        end_(GL_TIME_ELAPSED_EXT);
+        end_(elapsed_target_);
         pending_ += succeeded;
     }
 
@@ -92,10 +90,11 @@ public:
     /**
      * @brief Report a single completed operation without attributing an older query to it.
      * @param api Entry points for the owning current context.
-     * @return Duration in milliseconds when the latest query is the only pending sample and is ready.
+     * @return Duration in milliseconds when the latest query is the only pending sample and is
+     * ready.
      */
     [[nodiscard]] std::optional<float> TakeSingle(const GlesApi& api) {
-        const bool single = pending_ == 1;
+        const bool single  = pending_ == 1;
         const auto samples = Take(api);
         if (single && pending_ == 0 && samples.size() == 1) {
             return samples.front();
@@ -113,6 +112,19 @@ public:
 private:
 
     /**
+     * @brief EXT_disjoint_timer_query tokens may be missing from the platform's ES3 headers.
+     *        Only use them after checking the extension string and its complete dispatch table.
+     */
+    static constexpr GLenum elapsed_target_  = 0x88BF;
+    static constexpr GLenum counter_bits_    = 0x8864;
+    static constexpr GLenum disjoint_status_ = 0x8FBB;
+
+    /**
+     * @brief Function ABI of glGetQueryObjectui64vEXT for elapsed GPU nanoseconds.
+     */
+    using QueryResult64 = void(GL_APIENTRY*)(GLuint, GLenum, GLuint64*);
+
+    /**
      * @brief Poll finished queries without allocating or waiting on the submission path.
      */
     void Collect(const GlesApi& api) {
@@ -123,16 +135,16 @@ private:
         std::size_t             count = 0;
         while (pending_ != 0) {
             GLuint ready = GL_FALSE;
-            available_(queries_[first_], GL_QUERY_RESULT_AVAILABLE_EXT, &ready);
+            available_(queries_[first_], GL_QUERY_RESULT_AVAILABLE, &ready);
             if (!ready) {
                 break;
             }
-            result_(queries_[first_], GL_QUERY_RESULT_EXT, &durations[count++]);
+            result_(queries_[first_], GL_QUERY_RESULT, &durations[count++]);
             first_ = (first_ + 1) % queries_.size();
             --pending_;
         }
         GLint disjoint = GL_FALSE;
-        api.gl_get_integerv_(GL_GPU_DISJOINT_EXT, &disjoint);
+        api.gl_get_integerv_(disjoint_status_, &disjoint);
         if (disjoint) {
             pending_ = 0;
             return;
@@ -167,27 +179,27 @@ private:
     /**
      * @brief Extension entry point for deleting query names.
      */
-    PFNGLDELETEQUERIESEXTPROC remove_{};
+    decltype(&::glDeleteQueries) remove_{};
 
     /**
      * @brief Extension entry point for starting elapsed-time queries.
      */
-    PFNGLBEGINQUERYEXTPROC begin_{};
+    decltype(&::glBeginQuery) begin_{};
 
     /**
      * @brief Extension entry point for ending elapsed-time queries.
      */
-    PFNGLENDQUERYEXTPROC end_{};
+    decltype(&::glEndQuery) end_{};
 
     /**
      * @brief Extension entry point for checking availability without stalling.
      */
-    PFNGLGETQUERYOBJECTUIVEXTPROC available_{};
+    decltype(&::glGetQueryObjectuiv) available_{};
 
     /**
      * @brief Extension entry point for retrieving a ready nanosecond duration.
      */
-    PFNGLGETQUERYOBJECTUI64VEXTPROC result_{};
+    QueryResult64 result_{};
 };
 
 }  // namespace XOS::Nerion::Detail

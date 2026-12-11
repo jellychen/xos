@@ -84,6 +84,15 @@ public:
     ~Isolated();
 
     /**
+     * @brief Create an independent compositor on this renderer's borrowed host device.
+     * @details Each renderer starts with default output settings and its own View tree and
+     *          histories. Submit serially and destroy all peers before releasing the host GPU.
+     * @return A new logical renderer sharing the graphics queue, pipelines and GPU caches.
+     * @throws std::logic_error Unless called on an idle hosted renderer's submission thread.
+     */
+    [[nodiscard]] std::unique_ptr<Isolated> CreateHostedPeer() const;
+
+    /**
      * @brief Disallows duplicating ownership of the isolated scene and its compositing state.
      */
     Isolated(const Isolated&) = delete;
@@ -495,6 +504,12 @@ public:
 private:
 
     class Impl;
+
+    /**
+     * @brief Adopt a prepared render state without initializing a second native device.
+     * @param host Live renderer state owning the borrowed GPU command stream.
+     */
+    explicit Isolated(Impl& host);
     friend class AngleContext;
     friend class CubeCamera;
 

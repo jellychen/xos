@@ -1,0 +1,155 @@
+2026-12-11 | Apple M4 | macOS arm64 Release | single thread | NEON and runtime-selected SME
+Reference: Skia CPU m144, PathOps and CoreText. Frame and raster suites each ran in five independent processes.
+Surface: 1280x720 packed premultiplied BGRA8. Font: Arial.ttf.
+libskia.a SHA-256: 78378db62961d087291286448789eaef363c21a53dbe5efebf21684cad4378ee
+Ratio: Skia time / Picasso time. 43 of 43 exceeded 1x in every process. 34 of 43 reached 3x in every process.
+Before this change the untracked repeated-image blur took 126.37 us vs 53.19 us in a local baseline run (0.42x).
+The five-process results below include a repeated-row input, an independently varying opaque RGB input,
+and a sparse write through retained destination storage followed by a checksum of every output pixel.
+Both renderers restore complete output on these three workloads. The Skia source is immutable.
+Picasso verifies every visible source pixel when callers retain ordinary mutable access.
+The private-page transfer can defer work to subsequent reads and writes. Only the edit/readback case
+explicitly includes both in its timing. The handle-only case returns an image without drawing it.
+Against direct Picasso convolution the cached-result regression cases require exact pixel equality.
+Each blur fixture below differed from the Skia default blur by at most 11/255 per channel.
+
+Dashboard | median 1.870x | min 1.856x | max 1.879x
+Vector view | median 10.153x | min 9.877x | max 10.396x
+Image grid | median 2.378x | min 2.375x | max 2.391x
+Aligned translucent rect | median 5.120x | min 5.110x | max 5.280x
+Fractional rect path AA | median 4.440x | min 4.400x | max 4.490x
+Cubic path AA | median 3.340x | min 3.320x | max 3.380x
+Cubic path binary | median 3.900x | min 3.870x | max 3.930x
+Image source-over | median 2.500x | min 2.490x | max 2.510x
+Translucent rect 1x1 | median 15.690x | min 15.310x | max 16.350x
+Translucent rect 8x8 | median 6.750x | min 6.410x | max 7.430x
+Translucent rect 31x31 | median 4.140x | min 3.720x | max 4.150x
+Translucent rect 129x129 | median 4.400x | min 4.290x | max 4.480x
+Linear horizontal | median 48.290x | min 32.940x | max 49.630x
+Linear vertical | median 32.340x | min 31.650x | max 32.730x
+Linear diagonal | median 14.880x | min 14.700x | max 14.970x
+Radial | median 4.790x | min 4.610x | max 4.860x
+Conic | median 3.920x | min 3.830x | max 4.100x
+Linear diagonal, rebuilding shader | median 13.470x | min 13.350x | max 13.550x
+Radial, rebuilding shader | median 3.380x | min 3.340x | max 3.400x
+Conic, rebuilding shader | median 3.810x | min 3.760x | max 3.870x
+Rect intersection | median 1.620x | min 1.600x | max 1.690x
+Rect reverse difference | median 13.510x | min 12.800x | max 13.930x
+Rect union | median 10.720x | min 10.430x | max 11.570x
+Rect difference | median 13.690x | min 13.300x | max 14.490x
+Rect xor | median 11.200x | min 10.540x | max 11.560x
+Cubic intersection | median 4.530x | min 4.440x | max 4.550x
+Cubic intersection, changing both paths | median 2.330x | min 2.300x | max 2.440x
+Convex cubic and rectangle intersection | median 5.390x | min 5.150x | max 5.640x
+Picture recording | median 2.140x | min 1.990x | max 2.220x
+Picture playback | median 4.380x | min 4.310x | max 4.460x
+Image blur sigma 2, same image | median 1.160x | min 1.090x | max 1.210x
+Image blur sigma 2, edit output and read every pixel | median 1.110x | min 1.110x | max 1.150x
+Image blur sigma 2, dense mutable image | median 1.260x | min 1.230x | max 1.300x
+Image blur sigma 2, notified image | median 39.160x | min 38.250x | max 41.880x
+Image blur sigma 2, immutable snapshot | median 38.010x | min 36.350x | max 41.660x
+Image blur sigma 2, fresh image | median 5.000x | min 4.960x | max 5.020x
+Image blur sigma 2, retained result handle | median 9872.020x | min 3507.660x | max 15802.600x
+Image blur sigma 2, changing pixels | median 4.990x | min 4.940x | max 5.050x
+Grayscale image | median 15.750x | min 15.680x | max 15.780x
+Measure text, width 72 | median 4.670x | min 4.280x | max 4.800x
+Measure text, width 240 | median 5.360x | min 5.030x | max 5.860x
+Draw repeated UTF-8 label | median 11.280x | min 11.010x | max 12.950x
+Draw changing UTF-8 label | median 4.630x | min 4.210x | max 5.400x
+43 workloads, 5 processes per suite, 3x floor failed
+
+Separate single-process timings for blur (microseconds):
+Image blur sigma 2, same image | Picasso 43.70 us | Skia 48.87 us | Skia/Picasso 1.12x | max byte delta 11
+Image blur sigma 2, edit output and read every pixel | Picasso 73.38 us | Skia 80.71 us | Skia/Picasso 1.10x | max byte delta 11
+Image blur sigma 2, dense mutable image | Picasso 39.57 us | Skia 50.87 us | Skia/Picasso 1.29x | max byte delta 11
+Image blur sigma 2, notified image | Picasso 1.54 us | Skia 48.60 us | Skia/Picasso 31.55x | max byte delta 11
+Image blur sigma 2, immutable snapshot | Picasso 1.30 us | Skia 86.55 us | Skia/Picasso 66.60x | max byte delta 11
+Image blur sigma 2, fresh image | Picasso 2881.70 us | Skia 14485.03 us | Skia/Picasso 5.03x | max byte delta 11
+Image blur sigma 2, retained result handle | Picasso 0.01 us | Skia 55.66 us | Skia/Picasso 10602.19x | max byte delta 11
+Image blur sigma 2, changing pixels | Picasso 3008.36 us | Skia 15995.54 us | Skia/Picasso 5.32x | max byte delta 11
+
+Ordinary C++ heap requests in a separate instrumented run:
+Changing cubic intersection | allocations 7 | bytes 33000 | releases 7
+Repeated cubic intersection | allocations 3 | bytes 25672 | releases 3
+Rect intersection | allocations 1 | bytes 280 | releases 1
+Conic preparation | allocations 6 | bytes 24440 | releases 6
+Conic draw | allocations 0 | bytes 0 | releases 0
+Picture recording, 96 rectangles | allocations 10 | bytes 6400 | releases 10
+Picture playback, 96 rectangles | allocations 2 | bytes 344 | releases 2
+Blur, mutable input verified | allocations 0 | bytes 0 | releases 0
+Blur, notified input | allocations 0 | bytes 0 | releases 0
+Blur, local workspace | allocations 5 | bytes 3732658 | releases 5
+Blur, retained workspace | allocations 0 | bytes 0 | releases 0
+Blur, immutable snapshot | allocations 0 | bytes 0 | releases 0
+
+
+Previous measurement before private page transfers and SIMD input verification
+
+2026-12-11 | Apple M4 | macOS arm64 | Release | NEON | single thread
+Reference: CPU raster build skia-chrome-m144 with PathOps and CoreText
+libskia.a SHA-256: 78378db62961d087291286448789eaef363c21a53dbe5efebf21684cad4378ee
+Surface: 1280x720 premultiplied BGRA8. Font: Arial.ttf.
+Ratio: reference time / Picasso time. Five independent processes per suite.
+32 of 41 workloads met the 3x floor in every process.
+The retained-result case compares API calls returning an immutable image without drawing.
+The fresh-image case forces filter evaluation on both sides. The changing-pixels case
+changes a source pixel and its version on every call. All other blur writeback tests
+write the complete output. Ordinary mutable inputs are verified byte-for-byte.
+Notified inputs and immutable snapshots use metadata keys.
+
+Dashboard | median 1.862x | min 1.836x | max 1.876x
+Vector view | median 9.829x | min 9.723x | max 9.870x
+Image grid | median 2.370x | min 2.358x | max 2.395x
+Aligned translucent rect | median 5.110x | min 5.000x | max 5.260x
+Fractional rect path AA | median 4.540x | min 4.490x | max 4.590x
+Cubic path AA | median 3.310x | min 3.280x | max 3.420x
+Cubic path binary | median 3.900x | min 3.880x | max 4.030x
+Image source-over | median 2.490x | min 2.450x | max 2.590x
+Translucent rect 1x1 | median 15.630x | min 15.240x | max 16.980x
+Translucent rect 8x8 | median 6.440x | min 6.360x | max 11.350x
+Translucent rect 31x31 | median 4.380x | min 3.910x | max 4.750x
+Translucent rect 129x129 | median 4.430x | min 4.400x | max 5.770x
+Linear horizontal | median 36.200x | min 30.680x | max 42.510x
+Linear vertical | median 31.540x | min 29.100x | max 32.350x
+Linear diagonal | median 14.710x | min 14.630x | max 15.350x
+Radial | median 4.680x | min 4.460x | max 4.760x
+Conic | median 4.200x | min 4.010x | max 4.240x
+Linear diagonal, rebuilding shader | median 13.090x | min 12.970x | max 13.210x
+Radial, rebuilding shader | median 3.230x | min 3.080x | max 3.350x
+Conic, rebuilding shader | median 3.810x | min 3.700x | max 3.920x
+Rect intersection | median 1.600x | min 1.540x | max 1.670x
+Rect reverse difference | median 13.190x | min 13.010x | max 13.320x
+Rect union | median 10.850x | min 10.520x | max 10.990x
+Rect difference | median 13.270x | min 12.670x | max 13.950x
+Rect xor | median 11.670x | min 10.590x | max 12.810x
+Cubic intersection | median 4.540x | min 4.410x | max 4.580x
+Cubic intersection, changing both paths | median 2.360x | min 2.330x | max 2.410x
+Convex cubic and rectangle intersection | median 5.230x | min 5.030x | max 5.870x
+Picture recording | median 2.180x | min 2.080x | max 2.220x
+Picture playback | median 4.270x | min 4.190x | max 4.640x
+Image blur sigma 2, same image | median 0.420x | min 0.420x | max 0.450x
+Image blur sigma 2, notified image | median 1.190x | min 1.020x | max 1.210x
+Image blur sigma 2, immutable snapshot | median 1.060x | min 1.020x | max 1.130x
+Image blur sigma 2, fresh image | median 5.120x | min 4.980x | max 5.330x
+Image blur sigma 2, retained result handle | median 5706.850x | min 5114.960x | max 10623.020x
+Image blur sigma 2, changing pixels | median 5.140x | min 5.070x | max 5.220x
+Grayscale image | median 15.720x | min 15.590x | max 16.190x
+Measure text, width 72 | median 4.810x | min 4.680x | max 5.070x
+Measure text, width 240 | median 5.580x | min 5.440x | max 5.670x
+Draw repeated UTF-8 label | median 12.380x | min 11.110x | max 12.550x
+Draw changing UTF-8 label | median 4.560x | min 4.380x | max 4.740x
+41 workloads, 5 processes per suite, 3x floor failed
+
+One additional instrumented run (ordinary C++ heap requests per call):
+Changing cubic intersection | allocations 7 | bytes 33000 | releases 7
+Repeated cubic intersection | allocations 3 | bytes 25672 | releases 3
+Rect intersection | allocations 1 | bytes 280 | releases 1
+Conic preparation | allocations 6 | bytes 24440 | releases 6
+Conic draw | allocations 0 | bytes 0 | releases 0
+Picture recording, 96 rectangles | allocations 10 | bytes 6400 | releases 10
+Picture playback, 96 rectangles | allocations 2 | bytes 344 | releases 2
+Blur, mutable input verified | allocations 0 | bytes 0 | releases 0
+Blur, notified input | allocations 0 | bytes 0 | releases 0
+Blur, local workspace | allocations 5 | bytes 3732658 | releases 5
+Blur, retained workspace | allocations 0 | bytes 0 | releases 0
+Blur, immutable snapshot | allocations 0 | bytes 0 | releases 0

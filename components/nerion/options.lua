@@ -18,17 +18,37 @@ option("stb_root")
     set_description("Use an existing stb installation containing include/stb/stb_image.h")
 option_end()
 
+option("nerion_backends")
+    set_default("auto")
+    set_showmenu(true)
+    set_description("Raster backends to package: auto or a comma-separated list of metal,gles,vulkan,d3d12")
+option_end()
+
 option("angle_headers")
     set_default("")
     set_showmenu(true)
-    set_description("Use the specified ANGLE include directory for the GLES backend")
+    set_description("Optional EGL/GLES headers from ANGLE or a target sysroot")
 option_end()
 
 option("gles_link")
     set_default("auto")
     set_showmenu(true)
     set_values("auto", "dynamic", "system", "angle")
-    set_description("Linked GLES provider. Auto uses Android system EGL/GLES and desktop runtime loading")
+    set_description("GLES provider. Auto uses native Android EGL, iOS EAGL or desktop runtime loading")
+option_end()
+
+-- Ask the target compiler so Linux cross builds inspect the target sysroot as well.
+option("nerion_system_gles_headers")
+    set_showmenu(false)
+    if is_plat("linux") then
+        add_cxxsnippets("system_gles_headers", [[
+            #include <EGL/egl.h>
+            #include <EGL/eglext.h>
+            #include <GLES3/gl3.h>
+            #include <GLES2/gl2ext.h>
+            static_assert(GL_MAJOR_VERSION != 0);
+        ]])
+    end
 option_end()
 
 option("angle_libdir")

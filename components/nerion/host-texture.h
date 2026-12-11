@@ -19,7 +19,8 @@ namespace XOS::Nerion {
  * @details Allocate a 2D single-sample image in the same device or context as the renderer.
  *          Metal expects BGRA8Unorm with RenderTarget and ShaderRead usage. GLES expects RGBA8
  *          level zero and a bottom-left origin. Vulkan expects R8G8B8A8_UNORM with TRANSFER_DST
- *          and SAMPLED usage. Metal and Vulkan use a top-left origin. The configured output
+ *          and SAMPLED usage. D3D12 expects a copyable RGBA8 texture on the host direct queue.
+ *          Metal, Vulkan and D3D12 use a top-left origin. The configured output
  *          transform controls the encoding of the color channels.
  *          Keep the texture alive until both the producer and consumer GPU work completes.
  */
@@ -35,7 +36,7 @@ struct HostTexture {
     PixelSize size_;
 
     /**
-     * @brief Native id<MTLTexture> pointer bits, GLuint texture name or VkImage handle bits.
+     * @brief Native id<MTLTexture> pointer bits, GLuint texture name, VkImage handle bits or ID3D12Resource pointer.
      */
     std::uint64_t handle_{};
 
@@ -53,6 +54,25 @@ struct HostTexture {
      *          Metal command buffers and GLES commands retain their native resource references.
      */
     std::shared_ptr<const void> lifetime_;
+
+    /**
+     * @brief D3D12 resource state at handoff and after the producer returns the texture.
+     * @details Zero represents COMMON. Only the D3D12 host path reads this field.
+     */
+    std::uint32_t d3d12_state_{};
+
+    /**
+     * @brief Supply a Windows GPU destination for rendering on the host direct queue.
+     * @param resource Single-mip, single-sample copyable RGBA8 ID3D12Resource.
+     * @param size Physical texture extent.
+     * @param state D3D12_RESOURCE_STATES bits at handoff. The producer restores this state.
+     * @return Destination for RenderToTexture. Submit subsequent reads on the same queue.
+     */
+    [[nodiscard]] static HostTexture D3D12(
+        const void* resource, PixelSize size, std::uint32_t state = 0) noexcept {
+        return {.backend_ = Backend::D3D12, .size_ = size,
+                .handle_ = reinterpret_cast<std::uintptr_t>(resource), .d3d12_state_ = state};
+    }
 
     /**
      * @brief Wrap a host Metal texture for rendering on its owning command queue.

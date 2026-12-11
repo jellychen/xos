@@ -46,7 +46,10 @@ Backend ParseBackend(std::string_view name) {
     if (name == "vulkan") {
         return Backend::VULKAN;
     }
-    throw std::invalid_argument("Expected metal, gles or vulkan");
+    if (name == "d3d12") {
+        return Backend::D3D12;
+    }
+    throw std::invalid_argument("Expected metal, gles, vulkan or d3d12");
 }
 
 /**

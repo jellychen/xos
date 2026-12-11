@@ -7,7 +7,12 @@
 #include "../../pipeline-lru.h"
 #include "../../clip-shift.h"
 #include "ambient-occlusion.h"
+#if defined(NXR_GLES_EAGL)
+#include "ios/eagl-context.h"
+#include "extension-token.h"
+#else
 #include "angle-display.h"
+#endif
 #include "angle-context.h"
 #if defined(NXR_HAS_CGL_WINDOW_LAYER)
 #include "macos/cgl-window-layer.h"
@@ -181,6 +186,7 @@ bool UsesUniformBackdrop(const DrawPass& pass, bool hdr) noexcept {
             }));
 }
 
+#if !defined(NXR_GLES_EAGL)
 /**
  * @brief Serializes EGL display initialization and termination across devices.
  */
@@ -224,6 +230,8 @@ std::runtime_error EglError(const GlesApi& api, const char* operation) {
 bool LostWindow(EGLint code) noexcept {
     return code == EGL_BAD_SURFACE || code == EGL_BAD_NATIVE_WINDOW;
 }
+
+#endif
 
 /**
  * @brief Renders all logical passes on one physical GLES context owned by the submission thread.
@@ -381,8 +389,11 @@ private:
     /**
      * @brief Finish initializing one EGL display, including its GLES 3 context and pipelines.
      * @param display Native graphics display connection.
+     * @param requireWindow Whether the selected configuration must support a window surface.
      */
-    void InitializeDisplay(EGLDisplay display);
+#if !defined(NXR_GLES_EAGL)
+    void InitializeDisplay(EGLDisplay display, bool requireWindow);
+#endif
 
     /**
      * @brief Initialize renderer objects inside the active GLES 3 context.
@@ -394,6 +405,17 @@ private:
      */
     void Reset() noexcept;
 
+    /**
+     * @brief Bind the existing stream for offscreen FBO work, preserving the window binding.
+     */
+    void RequireCurrent();
+
+    /**
+     * @brief Check that object names belong to the current context during error recovery.
+     */
+    [[nodiscard]] bool IsCurrent() const noexcept;
+
+#if !defined(NXR_GLES_EAGL)
     /**
      * @brief Bind the real context only when the active context or draw surface differs.
      * @param surface Native presentation surface supplied by the host.
@@ -416,6 +438,8 @@ private:
      * @brief Terminate EGL only when the last SDK context releases this display.
      */
     void ReleaseDisplay() noexcept;
+
+#endif
 
     /**
      * @brief Compile one shader and collect the driver log on failure.
@@ -929,6 +953,17 @@ private:
     bool separate_multisample_backdrop_{};
 
     /**
+     * @brief EGL presents framebuffer zero. EAGL presents the layer-backed framebuffer.
+     */
+    GLuint presentation_framebuffer_{};
+
+#if defined(NXR_GLES_EAGL)
+    /**
+     * @brief The native iOS stream owns the layer storage or borrows the host context.
+     */
+    EaglContext eagl_;
+#else
+    /**
      * @brief EGL display shared by this device's surfaces.
      */
     EGLDisplay display_{EGL_NO_DISPLAY};
@@ -995,6 +1030,7 @@ private:
     }
 #endif
 
+#endif
     /**
      * @brief Whether this instance holds an EGL display reference.
      */
@@ -1343,7 +1379,7 @@ private:
     /**
      * @brief Optional GLES render-to-texture entry points for color attachment and depth storage.
      */
-    using AttachMultisampleTexture = void (GL_APIENTRYP)(GLenum, GLenum, GLenum, GLuint, GLint, GLsizei);
+    using AttachMultisampleTexture = void (GL_APIENTRY *)(GLenum, GLenum, GLenum, GLuint, GLint, GLsizei);
     AttachMultisampleTexture attach_multisample_texture_{};
     decltype(&::glRenderbufferStorageMultisample) allocate_implicit_depth_{};
 
@@ -1392,6 +1428,16 @@ private:
  * @brief Build the window/pbuffer configuration and leave the idle drawable current.
  */
 void GlesDevice::Initialize(const Surface* initialSurface) {
+#if defined(NXR_GLES_EAGL)
+    eagl_.Open(borrowed_);
+    initialized_ = true;
+    InitializeGl();
+    driver_name_ = borrowed_ ? "Host EAGL" : "System EAGL";
+    if (const auto* renderer = api_.gl_get_string_(GL_RENDERER)) {
+        driver_name_ += " / ";
+        driver_name_ += reinterpret_cast<const char*>(renderer);
+    }
+#else
     const bool desktopSurface =
         initialSurface && (initialSurface->Kind() == SurfaceKind::X11_WINDOW ||
                            initialSurface->Kind() == SurfaceKind::WAYLAND_SURFACE);
@@ -1455,7 +1501,25 @@ void GlesDevice::Initialize(const Surface* initialSurface) {
 #endif
             display = api_.egl_get_display_(localDisplay);
         }
-        InitializeDisplay(display);
+#if defined(__linux__) && !defined(__ANDROID__)
+        try {
+            InitializeDisplay(display, initialSurface != nullptr);
+        } catch (const std::runtime_error&) {
+            /*
+             * A headless Pi can have no X11 or Wayland server. Retry only display acquisition
+             * failures, and only when Mesa advertises its surfaceless platform.
+             */
+            const auto* platforms = api_.egl_query_string_(EGL_NO_DISPLAY, EGL_EXTENSIONS);
+            if (initialSurface || initialized_ || !platform || !platforms ||
+                !HasExtensionToken(platforms, "EGL_MESA_platform_surfaceless")) {
+                throw;
+            }
+            constexpr EGLenum mesaSurfaceless = 0x31DD;
+            InitializeDisplay(platform(mesaSurfaceless, nullptr, nullptr), false);
+        }
+#else
+        InitializeDisplay(display, initialSurface != nullptr);
+#endif
         captureDriver("System EGL");
         return;
     }
@@ -1484,7 +1548,7 @@ void GlesDevice::Initialize(const Surface* initialSurface) {
                 *end++ = initialSurface->Kind()==SurfaceKind::WAYLAND_SURFACE ? 0x31D8 : 0x31D5;
             }
             *end = EGL_NONE;
-            InitializeDisplay(platformDisplay(anglePlatform, nativeDisplay, requested.data()));
+            InitializeDisplay(platformDisplay(anglePlatform, nativeDisplay, requested.data()), initialSurface != nullptr);
             captureDriver(candidate.name_);
             return;
         } catch (const std::runtime_error& error) {
@@ -1496,13 +1560,16 @@ void GlesDevice::Initialize(const Surface* initialSurface) {
         failures = " No supported hardware backend extensions were advertised.";
     }
     throw std::runtime_error("Could not initialize ANGLE with a GLES 3 context." + failures);
+#endif
 }
 
+#if !defined(NXR_GLES_EAGL)
 /**
  * @brief Finish initializing one EGL display, including its GLES 3 context and pipelines.
  * @param display Native graphics display connection.
+ * @param requireWindow Whether the selected configuration must support a window surface.
  */
-void GlesDevice::InitializeDisplay(EGLDisplay display) {
+void GlesDevice::InitializeDisplay(EGLDisplay display, bool requireWindow) {
     display_ = display;
     if (display_ == EGL_NO_DISPLAY) {
         throw EglError(api_, "Creating the EGL display");
@@ -1563,12 +1630,19 @@ void GlesDevice::InitializeDisplay(EGLDisplay display) {
      * only window configurations while allowing FBO draws with no surface bound.
      */
     config_ = chooseConfig(EGL_WINDOW_BIT | EGL_PBUFFER_BIT);
-    const bool windowOnly = !config_ && surfaceless;
+    bool windowOnly = !config_ && surfaceless;
     if (windowOnly) {
         config_ = chooseConfig(EGL_WINDOW_BIT);
     }
+    if (!config_ && !requireWindow) {
+        /*
+         * A headless Mesa display can expose only pbuffer configurations.
+         */
+        config_ = chooseConfig(EGL_PBUFFER_BIT);
+        windowOnly = false;
+    }
     if (!config_) {
-        throw std::runtime_error("No RGBA8 GLES 3 window configuration matches the native drawable");
+        throw std::runtime_error("No RGBA8 GLES 3 configuration matches the native drawable");
     }
     // Request an OpenGL ES 3 client context.
     const EGLint contextAttributes[]{EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
@@ -1595,6 +1669,8 @@ void GlesDevice::InitializeDisplay(EGLDisplay display) {
     }
     InitializeGl();
 }
+
+#endif
 
 /**
  * @brief Create the renderer's reusable GL state in the current context.
@@ -1631,9 +1707,9 @@ void GlesDevice::InitializeGl() {
     const auto* extensions = reinterpret_cast<const char*>(api_.gl_get_string_(GL_EXTENSIONS));
     if (extensions && HasExtensionToken(extensions, "GL_EXT_multisampled_render_to_texture")) {
         attach_multisample_texture_ = reinterpret_cast<AttachMultisampleTexture>(
-            api_.egl_get_proc_address_("glFramebufferTexture2DMultisampleEXT"));
+            api_.Resolve("glFramebufferTexture2DMultisampleEXT"));
         allocate_implicit_depth_ = reinterpret_cast<decltype(allocate_implicit_depth_)>(
-            api_.egl_get_proc_address_("glRenderbufferStorageMultisampleEXT"));
+            api_.Resolve("glRenderbufferStorageMultisampleEXT"));
     }
     half_float_renderable_ = extensions &&
         (HasExtensionToken(extensions, "GL_EXT_color_buffer_half_float") ||
@@ -1726,6 +1802,7 @@ void GlesDevice::InitializeGl() {
 #endif
 }
 
+#if !defined(NXR_GLES_EAGL)
 /**
  * @brief Share one initialization lease among devices that receive the same EGL display.
  */
@@ -1765,6 +1842,8 @@ void GlesDevice::ReleaseDisplay() noexcept {
     }
 }
 
+#endif
+
 /**
  * @brief Release cached objects while the renderer's own context is current.
  */
@@ -1779,12 +1858,17 @@ void GlesDevice::Reset() noexcept {
     if (!initialized_ && !borrowed_) {
         return;
     }
+#if defined(NXR_GLES_EAGL)
+    {
+        const bool current = eagl_.MakeCurrent();
+#else
     if (borrowed_ || context_ != EGL_NO_CONTEXT) {
         /*
          * The host is responsible for keeping its context current through destruction.
          */
         const bool current = borrowed_ ? api_.egl_get_current_context_() == context_
                                        : api_.egl_make_current_(display_, idle_, idle_, context_);
+#endif
 #if defined(NXR_HAS_SKIA)
         if (!current && skia_) {
             /*
@@ -1855,22 +1939,22 @@ void GlesDevice::Reset() noexcept {
             api_.gl_delete_textures_(1, &shadow_texture_);
             api_.gl_delete_samplers_(1, &shadow_depth_sampler_);
             for (const auto& shadow : shadow_programs_) {
-                api_.gl_delete_program_(shadow.name_);
+                api_.DeleteProgram(shadow.name_);
             }
-            api_.gl_delete_program_(shadow_instances_program_);
+            api_.DeleteProgram(shadow_instances_program_);
             api_.gl_delete_buffers_(shadow_instance_buffers_.size(), shadow_instance_buffers_.data());
             api_.gl_delete_buffers_(1, &palette_buffer_);
             api_.gl_delete_textures_(1, &white_);
             ambient_.Reset();
             for (const auto& program : mesh_programs_) {
-                api_.gl_delete_program_(program.name_);
+                api_.DeleteProgram(program.name_);
             }
             for (const auto& [owner, program] : custom_programs_) {
-                api_.gl_delete_program_(program.name_);
+                api_.DeleteProgram(program.name_);
             }
             lit_programs_.Trim(0, [this](const auto& program) {
                 if (program && program->name_) {
-                    api_.gl_delete_program_(program->name_);
+                    api_.DeleteProgram(program->name_);
                 }
             });
             for (const auto vertex : lit_vertices_) {
@@ -1878,32 +1962,32 @@ void GlesDevice::Reset() noexcept {
                     api_.gl_delete_shader_(vertex);
                 }
             }
-            api_.gl_delete_program_(canvas_program_);
-            api_.gl_delete_program_(composite_program_);
-            api_.gl_delete_program_(output_program_);
-            api_.gl_delete_program_(depth_preview_program_);
-            api_.gl_delete_program_(fxaa_program_);
-            api_.gl_delete_program_(color_effects_program_);
-            api_.gl_delete_program_(bokeh_program_);
-            api_.gl_delete_program_(occlusion_program_);
-            api_.gl_delete_program_(pixelated_program_);
-            api_.gl_delete_program_(outline_program_);
-            api_.gl_delete_program_(transition_program_);
-            api_.gl_delete_program_(unreal_bloom_program_);
-            api_.gl_delete_program_(smaa_weights_program_);
-            api_.gl_delete_program_(lut_program_);
-            api_.gl_delete_program_(halftone_program_);
-            api_.gl_delete_program_(halftone_atlas_program_);
+            api_.DeleteProgram(canvas_program_);
+            api_.DeleteProgram(composite_program_);
+            api_.DeleteProgram(output_program_);
+            api_.DeleteProgram(depth_preview_program_);
+            api_.DeleteProgram(fxaa_program_);
+            api_.DeleteProgram(color_effects_program_);
+            api_.DeleteProgram(bokeh_program_);
+            api_.DeleteProgram(occlusion_program_);
+            api_.DeleteProgram(pixelated_program_);
+            api_.DeleteProgram(outline_program_);
+            api_.DeleteProgram(transition_program_);
+            api_.DeleteProgram(unreal_bloom_program_);
+            api_.DeleteProgram(smaa_weights_program_);
+            api_.DeleteProgram(lut_program_);
+            api_.DeleteProgram(halftone_program_);
+            api_.DeleteProgram(halftone_atlas_program_);
             for (const auto& point : point_programs_) {
                 api_.gl_delete_vertex_arrays_(1, &point.vao_);
-                api_.gl_delete_program_(point.name_);
+                api_.DeleteProgram(point.name_);
             }
             for (const auto& program : wide_line_programs_) {
                 api_.gl_delete_vertex_arrays_(1, &program.vao_);
-                api_.gl_delete_program_(program.name_);
+                api_.DeleteProgram(program.name_);
             }
             api_.gl_delete_vertex_arrays_(1, &gaussian_vao_);
-            api_.gl_delete_program_(gaussian_program_);
+            api_.DeleteProgram(gaussian_program_);
             for (const auto& [owner, name] : lookups_) {
                 api_.gl_delete_textures_(1, &name);
             }
@@ -1912,6 +1996,10 @@ void GlesDevice::Reset() noexcept {
         /*
          * Borrowed native surfaces, contexts and displays stay with the application.
          */
+#if defined(NXR_GLES_EAGL)
+        eagl_.Detach();
+    }
+#else
         if (!borrowed_) {
             if (api_.egl_get_current_context_() == context_) {
                 api_.egl_make_current_(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -1936,6 +2024,7 @@ void GlesDevice::Reset() noexcept {
     idle_          = EGL_NO_SURFACE;
     window_        = EGL_NO_SURFACE;
     window_handle_ = nullptr;
+#endif
     initialized_   = false;
     loaded_        = false;
     host_framebuffer_ = 0;
@@ -2006,6 +2095,46 @@ void GlesDevice::Reset() noexcept {
     canvas_program_ = composite_program_ = output_program_ = depth_preview_program_ = 0;
 }
 
+/**
+ * @brief Keep a hosted context bound across views and all offscreen operations.
+ */
+void GlesDevice::RequireCurrent() {
+#if defined(NXR_GLES_EAGL)
+    if (!eagl_.MakeCurrent()) {
+        throw std::logic_error("The iOS GLES context must be current on the submission thread");
+    }
+#else
+    MakeCurrent(window_ != EGL_NO_SURFACE ? window_ : idle_);
+#endif
+}
+
+/**
+ * @brief Verify the physical binding before touching an incomplete frame's attachments.
+ */
+bool GlesDevice::IsCurrent() const noexcept {
+#if defined(NXR_GLES_EAGL)
+    return eagl_.IsCurrent();
+#else
+    return api_.egl_get_current_context_() == context_;
+#endif
+}
+
+#if defined(NXR_GLES_EAGL)
+/**
+ * @brief Retain the iOS drawable for the next presentation.
+ */
+void GlesDevice::Attach(const Surface& surface) {
+    eagl_.Attach(surface);
+}
+
+/**
+ * @brief Release layer storage while keeping the GLES device available for offscreen work.
+ */
+void GlesDevice::Detach() {
+    eagl_.Detach();
+    presentation_framebuffer_ = 0;
+}
+#else
 /**
  * @brief Bind the real context only when the active context or draw surface differs.
  * @param surface Native presentation surface supplied by the host.
@@ -2152,6 +2281,8 @@ void GlesDevice::Detach() {
 #endif
     }
 }
+
+#endif
 
 /**
  * @brief Compile one shader and collect the driver log on failure.
@@ -2671,7 +2802,7 @@ GlesRenderTarget& GlesDevice::Target(unsigned index, const Frame& frame, bool de
  */
 void GlesDevice::BindTarget(unsigned index, const Frame& frame, bool offscreen, bool depth) {
     if (index == 0 && !offscreen) {
-        api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, 0);
+        api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, presentation_framebuffer_);
         return;
     }
     static_cast<void>(Target(index, frame, depth));
@@ -5637,6 +5768,12 @@ void GlesDevice::TrimLitPrograms() noexcept {
  * @return Whether the frame was rendered or could not be submitted.
  */
 PresentResult GlesDevice::Present(const Frame& frame) {
+#if defined(NXR_GLES_EAGL)
+    if (!eagl_.Prepare(frame.targets_.front().size_)) {
+        return {FrameStatus::SKIPPED};
+    }
+    presentation_framebuffer_ = eagl_.Framebuffer();
+#else
     const auto binding = BindSurface(window_);
     if (LostWindow(binding)) {
         return {FrameStatus::SURFACE_LOST};
@@ -5644,6 +5781,7 @@ PresentResult GlesDevice::Present(const Frame& frame) {
     if (binding != EGL_SUCCESS) {
         throw EglError(binding, "Binding the GLES window");
     }
+#endif
     const bool measured = timer_ && timer_->Begin(api_);
     try {
         Execute(frame, false);
@@ -5656,6 +5794,12 @@ PresentResult GlesDevice::Present(const Frame& frame) {
     if (measured) {
         timer_->End(true);
     }
+#if defined(NXR_GLES_EAGL)
+    if (!eagl_.Present()) {
+        shadow_depth_cache_.Invalidate();
+        return {FrameStatus::SURFACE_LOST, true};
+    }
+#else
     if (!api_.egl_swap_buffers_(display_, window_)) {
         // The swap can surface a context failure after GL reports successful command encoding.
         const auto code = api_.egl_get_error_();
@@ -5665,6 +5809,7 @@ PresentResult GlesDevice::Present(const Frame& frame) {
         }
         throw EglError(code, "Presenting the GLES window");
     }
+#endif
     return {FrameStatus::RENDERED};
 }
 
@@ -5676,7 +5821,7 @@ std::vector<float> GlesDevice::TakeGpuFrameTimes() {
     if (!timer_) {
         return {};
     }
-    MakeCurrent(window_ != EGL_NO_SURFACE ? window_ : idle_);
+    RequireCurrent();
     return timer_->Take(api_);
 }
 
@@ -5685,7 +5830,7 @@ std::vector<float> GlesDevice::TakeGpuFrameTimes() {
  * @param frame Recorded frame and the resources referenced by its passes.
  */
 void GlesDevice::Update(const Frame& frame) {
-    MakeCurrent(window_ != EGL_NO_SURFACE ? window_ : idle_);
+    RequireCurrent();
     Execute(frame, true);
 }
 
@@ -5695,7 +5840,7 @@ void GlesDevice::Update(const Frame& frame) {
  * @param target Host texture name and physical extent.
  */
 void GlesDevice::RenderToTexture(const Frame& frame, const HostTexture& target) {
-    MakeCurrent(EGL_NO_SURFACE);
+    RequireCurrent();
 
     /*
      * Check the opaque handle before narrowing it to a native GLES name.
@@ -5732,7 +5877,7 @@ void GlesDevice::RenderToTexture(const Frame& frame, const HostTexture& target) 
     try {
         Execute(frame, true, direct);
     } catch (...) {
-        if (api_.egl_get_current_context_() == context_) {
+        if (IsCurrent()) {
             api_.gl_bind_framebuffer_(GL_DRAW_FRAMEBUFFER, host_framebuffer_);
             api_.gl_framebuffer_texture2_d_(
                 GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
@@ -5765,7 +5910,7 @@ void GlesDevice::RenderOffscreenAndWait(const Frame& frame, OffscreenCompletionP
     /*
      * Offscreen work binds its own FBO. Keep the current window drawable to avoid an EGL switch.
      */
-    MakeCurrent(window_ != EGL_NO_SURFACE ? window_ : idle_);
+    RequireCurrent();
     if (profile) {
         profile->prepare_ms_ = OffscreenCompletionProfile::Lap(phase);
     }
@@ -5819,7 +5964,7 @@ Image GlesDevice::Readback(const Frame& frame, ReadbackProfile* profile) {
     /*
      * Offscreen work binds its own FBO. Keep the current window drawable to avoid an EGL switch.
      */
-    MakeCurrent(window_ != EGL_NO_SURFACE ? window_ : idle_);
+    RequireCurrent();
     const bool measured = profile && BeginOffscreenGpuTiming();
     try {
         Execute(frame, true);

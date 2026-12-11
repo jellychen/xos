@@ -1,6 +1,6 @@
 /**
  * @file pbr-shading.h
- * @brief Portable BRDF and packed material sampling for the three native shader compilers.
+ * @brief Portable BRDF and packed material sampling for the native shader compilers.
  */
 
 #ifndef NXR_ADAPTER_PBR_SHADING_H
@@ -13,6 +13,9 @@ namespace XOS::Nerion::Detail {
  * @details The backend supplies its texture operations and vector spellings.
  */
 inline constexpr auto kMaterialDataSampling = R"shader(
+#ifndef NXR_DATA_I2
+#define NXR_DATA_I2(value) int2(value)
+#endif
 /**
  * @brief Resolve one integer texel coordinate inside a packed data map.
  * @param index Source texel coordinate on one axis.
@@ -84,18 +87,18 @@ float4 NxrDataTexel(NXR_DATA_PARAMETERS int2 pixel, int2 extent, int offset, int
  * @param shift Log2 of the atlas row width.
  * @param flags Encoded filtering, wrap and color-space settings.
  * @param mip Selected source mip index.
- * @param linear Whether to interpolate between neighboring texels.
+ * @param linearFilter Whether to interpolate between neighboring texels.
  * @return Filtered texel without sampling the surrounding atlas regions.
  */
 float4 NxrDataLevel(NXR_DATA_PARAMETERS float2 uv, int2 extent, int offset,
-                    int shift, int flags, int mip, bool linear) {
+                    int shift, int flags, int mip, bool linearFilter) {
     // Each source owns a contiguous chain of successively smaller mips.
     for (int level = 0; level < mip; ++level) {
         offset += extent.x * extent.y;
-        extent = max(extent / 2, int2(1));
+        extent = max(extent / 2, NXR_DATA_I2(1));
     }
     float2 pixel = uv * float2(extent);
-    if (!linear) {
+    if (!linearFilter) {
         return NxrDataTexel(NXR_DATA_ARGUMENTS int2(floor(pixel)), extent, offset, shift, flags);
     }
     pixel -= 0.5;
@@ -118,7 +121,7 @@ float4 NxrDataLevel(NXR_DATA_PARAMETERS float2 uv, int2 extent, int offset,
  */
 float4 NxrDataSample(NXR_DATA_PARAMETERS float2 uv, float4 region, int shift, int flags) {
     if (shift == 0) {
-#ifdef NXR_DATA_LOD
+#if defined(NXR_DATA_LOD) || defined(NXR_DATA_DIRECT_SAMPLE)
         return NXR_DATA_NATIVE(uv);
 #else
         if (((flags >> 6) & 3) == 0) {
@@ -148,29 +151,29 @@ float4 NxrDataSample(NXR_DATA_PARAMETERS float2 uv, float4 region, int shift, in
         lod = 0.5 * log2(max(major, 1e-20));
 #endif
     }
-#ifndef NXR_DATA_LOD
+#if !defined(NXR_DATA_LOD) && !defined(NXR_DATA_DIRECT_SAMPLE)
     // On devices without LOD queries, use the same footprint for separate and combined mip chains.
     if (shift == 0) {
         return NXR_DATA_NATIVE_LOD(uv, lod);
     }
 #endif
     uv = float2(NxrDataAxis(uv.x, flags & 3), NxrDataAxis(uv.y, (flags >> 2) & 3));
-    bool linear = lod <= 0.0 ? magLinear : minLinear;
+    bool linearFilter = lod <= 0.0 ? magLinear : minLinear;
     if (mipMode == 0 || lod <= 0.0) {
-        return NxrDataLevel(NXR_DATA_ARGUMENTS uv, extent, offset, shift, flags, 0, linear);
+        return NxrDataLevel(NXR_DATA_ARGUMENTS uv, extent, offset, shift, flags, 0, linearFilter);
     }
     float last = floor(log2(float(max(extent.x, extent.y))));
     lod = min(lod, last);
     if (mipMode == 1) {
-        return NxrDataLevel(NXR_DATA_ARGUMENTS uv, extent, offset, shift, flags, int(floor(lod + 0.5)), linear);
+        return NxrDataLevel(NXR_DATA_ARGUMENTS uv, extent, offset, shift, flags, int(floor(lod + 0.5)), linearFilter);
     }
     int mip = int(lod);
-    float4 near = NxrDataLevel(NXR_DATA_ARGUMENTS uv, extent, offset, shift, flags, mip, linear);
+    float4 lower = NxrDataLevel(NXR_DATA_ARGUMENTS uv, extent, offset, shift, flags, mip, linearFilter);
     if (lod == float(mip)) {
-        return near;
+        return lower;
     }
-    float4 far = NxrDataLevel(NXR_DATA_ARGUMENTS uv, extent, offset, shift, flags, mip + 1, linear);
-    return mix(near, far, lod - float(mip));
+    float4 upper = NxrDataLevel(NXR_DATA_ARGUMENTS uv, extent, offset, shift, flags, mip + 1, linearFilter);
+    return mix(lower, upper, lod - float(mip));
 }
 )shader";
 
@@ -179,7 +182,11 @@ float4 NxrDataSample(NXR_DATA_PARAMETERS float2 uv, float4 region, int shift, in
  * @details Append after the geometry helpers. The backend supplies the vector
  * spellings and samples any map inputs before evaluating these functions.
  */
-inline constexpr auto kPbrShadingFunctions = R"shader(/**
+inline constexpr auto kPbrShadingFunctions = R"shader(
+#ifndef NXR_PBR_F3
+#define NXR_PBR_F3(value) float3(value)
+#endif
+/**
  * @brief Fit the directional albedo of the Fujii Oren-Nayar single-scattering term.
  * @param cosine Cosine of the incident or outgoing angle to the normal.
  * @param roughness Diffuse lobe roughness.
@@ -202,7 +209,7 @@ float NxrRoughDiffuseAlbedo(float cosine, float roughness, float normalization) 
 float3 NxrSchlick(float3 f0, float f90, float cosine) {
     // Exponential approximation used by the reference realtime material model.
     float grazing = exp2((-5.55473 * cosine - 6.98316) * cosine);
-    return mix(f0, float3(f90), grazing);
+    return mix(f0, NXR_PBR_F3(f90), grazing);
 }
 
 /**
@@ -241,22 +248,22 @@ float3 NxrThinFilm(float eta, float cosine, float thickness, float3 substrateF0)
     eta = mix(1.0, eta, smoothstep(0.0, 0.03, thickness));
     float filmCosine = sqrt(max(0.0, 1.0 - (1.0 - cosine * cosine) / (eta * eta)));
     float filmRatio = (eta - 1.0) / (eta + 1.0);
-    float surfaceR = NxrSchlick(float3(filmRatio * filmRatio), 1.0, cosine).x;
-    float3 amplitude = sqrt(clamp(substrateF0, float3(0.0), float3(0.9999)));
+    float surfaceR = NxrSchlick(NXR_PBR_F3(filmRatio * filmRatio), 1.0, cosine).x;
+    float3 amplitude = sqrt(clamp(substrateF0, NXR_PBR_F3(0.0), NXR_PBR_F3(0.9999)));
     float3 substrateEta = (1.0 + amplitude) / (1.0 - amplitude);
     float3 ratio = (substrateEta - eta) / (substrateEta + eta);
     float3 substrateR = NxrSchlick(ratio * ratio, 1.0, filmCosine);
     float pathNm = 2.0 * eta * thickness * filmCosine;
     // Each transition from lower to higher index reverses the reflected phase.
-    float3 phase = 3.14159265359 * (1.0 + (1.0 - step(float3(eta), substrateEta)));
-    float pass = 1.0 - surfaceR;
-    float3 cycle = clamp(surfaceR * substrateR, float3(0.00001), float3(0.9999));
+    float3 phase = 3.14159265359 * (1.0 + (1.0 - step(NXR_PBR_F3(eta), substrateEta)));
+    float transmitted = 1.0 - surfaceR;
+    float3 cycle = clamp(surfaceR * substrateR, NXR_PBR_F3(0.00001), NXR_PBR_F3(0.9999));
     float3 root = sqrt(cycle);
-    float3 dc = pass * pass * substrateR / (1.0 - cycle);
-    float3 bounce = dc - pass;
+    float3 dc = transmitted * transmitted * substrateR / (1.0 - cycle);
+    float3 bounce = dc - transmitted;
     float3 harmonics = root * NxrFilmSensitivity(pathNm, phase) +
                        cycle * NxrFilmSensitivity(2.0 * pathNm, 2.0 * phase);
-    return max(float3(0.0), surfaceR + dc + 2.0 * bounce * harmonics);
+    return max(NXR_PBR_F3(0.0), surfaceR + dc + 2.0 * bounce * harmonics);
 }
 
 /**
@@ -283,7 +290,7 @@ float3 NxrFilmF0(float3 fresnel, float nv) {
 float3 NxrFilmMultiScatter(float3 f0, float3 singleScatter, float ess) {
     float3 meanFresnel = f0 + (1.0 - f0) / 21.0;
     return (1.0 - ess) * singleScatter * meanFresnel /
-           max(1.0 - (1.0 - ess) * meanFresnel, float3(1e-6));
+           max(1.0 - (1.0 - ess) * meanFresnel, NXR_PBR_F3(1e-6));
 }
 
 /**

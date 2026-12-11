@@ -19,7 +19,7 @@ float3 NxrSaoPosition(float2 uv, float depth, float4 projection, float4 camera) 
 }
 
 int2 NxrSaoPixel(float2 uv, int2 extent) {
-    return min(int2(clamp(uv, float2(0.0), float2(1.0)) * float2(extent)), extent - 1);
+    return min(int2(clamp(uv, float2(0.0, 0.0), float2(1.0, 1.0)) * float2(extent)), extent - 1);
 }
 
 float NxrSaoValue(int2 pixel, int2 extent, float3 packedNormal, float4 projection,
@@ -34,8 +34,12 @@ float NxrSaoValue(int2 pixel, int2 extent, float3 packedNormal, float4 projectio
     float3 normal = packedNormal * 2.0 - 1.0;
 
     // Use the reference phase at this pixel and visit seven samples across four rings.
+#ifdef NXR_SAO_SEED_PHASE
+    float phase = NXR_SAO_SEED_PHASE(pixel, extent);
+#else
     float phase = dot(uv, float2(12.9898, 78.233));
     phase -= floor(phase / 3.141592653589793) * 3.141592653589793;
+#endif
     float seed = sin(phase) * 43758.5453;
     float angle = (seed - floor(seed)) * 6.283185307179586;
     float2 stride = (spiral.x / 7.0) / float2(extent);
@@ -83,20 +87,20 @@ float NxrSaoBlur(int2 pixel, int2 extent, float4 camera, float4 blur
         ratio *= ratioStep;
         int2 offset = axis * i;
         if (forward) {
-            int2 point = clamp(pixel + offset, int2(0), extent - 1);
-            float z = NxrSsaoEyeZ(NxrOcclusionReadDepth(point, extent NXR_OCCLUSION_DEPTH_ARGUMENT), camera);
+            int2 neighbor = clamp(pixel + offset, int2(0, 0), extent - 1);
+            float z = NxrSsaoEyeZ(NxrOcclusionReadDepth(neighbor, extent NXR_OCCLUSION_DEPTH_ARGUMENT), camera);
             forward = abs(z - centerZ) <= blur.z;
             if (forward) {
-                sum += weight * NxrOcclusionReadColor(point, extent NXR_OCCLUSION_COLOR_ARGUMENT).r;
+                sum += weight * NxrOcclusionReadColor(neighbor, extent NXR_OCCLUSION_COLOR_ARGUMENT).r;
                 weights += weight;
             }
         }
         if (backward) {
-            int2 point = clamp(pixel - offset, int2(0), extent - 1);
-            float z = NxrSsaoEyeZ(NxrOcclusionReadDepth(point, extent NXR_OCCLUSION_DEPTH_ARGUMENT), camera);
+            int2 neighbor = clamp(pixel - offset, int2(0, 0), extent - 1);
+            float z = NxrSsaoEyeZ(NxrOcclusionReadDepth(neighbor, extent NXR_OCCLUSION_DEPTH_ARGUMENT), camera);
             backward = abs(z - centerZ) <= blur.z;
             if (backward) {
-                sum += weight * NxrOcclusionReadColor(point, extent NXR_OCCLUSION_COLOR_ARGUMENT).r;
+                sum += weight * NxrOcclusionReadColor(neighbor, extent NXR_OCCLUSION_COLOR_ARGUMENT).r;
                 weights += weight;
             }
         }

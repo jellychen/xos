@@ -1,6 +1,6 @@
 /**
  * @file tone-mapping-fixture.h
- * @brief Author a luminance-weighted custom output curve for the three native backends.
+ * @brief Author a luminance-weighted custom output curve for the native backends.
  */
 
 #ifndef NXR_BENCHMARK_TONE_MAPPING_FIXTURE_H
@@ -54,6 +54,23 @@ fragment float4 NxrShaderFragment(
     return float4(min(radiance / compression, float3(1.0)) * inputColor.a, inputColor.a);
 }
 )msl";
+
+/**
+ * @brief Apply the shared application curve with HDR exposure read from D3D12 root constants.
+ */
+inline constexpr auto kToneMappingFixtureD3d12Fragment = R"hlsl(
+cbuffer Params : register(b0) { float4 nxrParams[8]; };
+Texture2D tDiffuse : register(t0);
+SamplerState primary : register(s0);
+struct Raster { float4 position : SV_Position; float2 uv : TEXCOORD0; };
+float4 NxrShaderFragment(Raster input) : SV_Target {
+    const float4 inputColor = tDiffuse.Sample(primary, input.uv);
+    float3 radiance = inputColor.a > 0.0 ? inputColor.rgb / inputColor.a : 0.0;
+    radiance = max(radiance * nxrParams[7].w, 0.0);
+    const float compression = 1.0 + nxrParams[1].x * dot(radiance, float3(0.25, 0.5, 0.25));
+    return float4(min(radiance / compression, 1.0) * inputColor.a, inputColor.a);
+}
+)hlsl";
 
 }  // namespace XOS::Nerion::Benchmark
 #endif

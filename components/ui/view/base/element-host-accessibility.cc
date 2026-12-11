@@ -311,6 +311,7 @@ bool ElementHost::PerformAccessibilityAction(
     case AccessibilityAction::FOCUS: return element.RequestFocus();
     case AccessibilityAction::PRESS:
         if (node->role_ == AccessibilityRole::BUTTON ||
+            node->role_ == AccessibilityRole::LINK ||
             node->role_ == AccessibilityRole::CHECK_BOX ||
             node->role_ == AccessibilityRole::RADIO_BUTTON) {
             return element.OnTextInput(MakeTextCommand(TextCommand::ACTIVATE));

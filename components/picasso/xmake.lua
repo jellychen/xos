@@ -1,0 +1,203 @@
+local standalone = os.projectdir() == os.scriptdir()
+if standalone then
+    set_project("xos_picasso")
+    set_xmakever("3.0.0")
+    add_rules("mode.debug", "mode.release")
+    includes("options.lua")
+end
+
+local optimized = has_config("picasso_optimizations")
+local workers = optimized and has_config("picasso_threads")
+local coverage_cache = optimized and has_config("picasso_coverage_cache")
+local stb_include = get_config("picasso_stb_include")
+local use_stb_package = has_config("picasso_image_load") and (not stb_include or stb_include == "")
+if use_stb_package then
+    add_requires("stb")
+end
+
+local glm_include = get_config("picasso_glm_include")
+local use_glm_package = has_config("picasso_glm") and (not glm_include or glm_include == "")
+if use_glm_package then
+    add_requires("glm 1.0.3", {configs = {header_only = true}})
+end
+
+target("picasso")
+    set_kind("static")
+    set_basename("xos_picasso")
+    set_languages("cxx20")
+    set_exceptions(has_config("picasso_exceptions") and "cxx" or "no-cxx")
+    add_includedirs("../..", {public = true})
+    add_files("platform/platform.cc", "core/canvas.cc", "core/canvas-recorder.cc", "core/canvas-picture.cc", "core/canvas-region.cc", "core/canvas-layer.cc", "core/composite.cc", "core/blend-color.cc", "core/framebuffer-surface.cc", "core/failure.cc", "core/gradient.cc", "core/paint.cc", "core/rasterizer.cc",
+        "images/image.cc", "images/image-sampler.cc", "images/pixel-import.cc",
+        "images/pixel-buffer.cc", "images/pixel-export.cc", "images/png.cc",
+        "effect/color-filter.cc", "effect/drop-shadow.cc", "opt/grayscale.cc", "opt/fill.cc", "opt/rgb565.cc", "opt/transpose.cc", "opt/invert.cc", "opt/saturation.cc", "effect/gaussian-blur.cc", "effect/cached-blur.cc",
+        "geometry/affine.cc", "geometry/binary-rasterizer.cc", "geometry/curve-clip.cc", "geometry/coverage.cc", "geometry/flatten.cc", "geometry/gradient-geometry.cc",
+        "geometry/path.cc", "geometry/region.cc", "geometry/pixel-rect.cc", "geometry/path-bounds.cc", "geometry/path-query.cc", "geometry/path-geometry.cc", "geometry/monotone-intersection.cc", "geometry/path-operation.cc", "geometry/path-subdivision.cc", "geometry/raster-bounds.cc", "geometry/rasterize.cc", "geometry/stroke.cc")
+    add_headerfiles("(picasso.h)", "(core/canvas-recorder.h)", "(core/canvas-picture.h)", "(platform/platform.h)", "(images/image.h)", "(images/image-snapshot.h)", "(images/image-filter.h)", "(images/pixel-buffer.h)", "(images/subpixel-order.h)",
+        "(effect/color-filter.h)", "(effect/drop-shadow.h)", "(effect/gaussian-blur.h)", "(effect/blur-workspace.h)",
+        "(core/blend-operator.h)", "(core/canvas.h)", "(core/canvas-info.h)", "(core/gradient.h)", "(core/paint.h)",
+        "(core/framebuffer-surface.h)", "(core/failure.h)", "(core/window-surface.h)",
+        "(geometry/antialias.h)", "(geometry/rect.h)", "(geometry/affine.h)",
+        "(geometry/fill-rule.h)", "(geometry/path-command.h)", "(geometry/raster-bounds.h)", "(geometry/trapezoid.h)",
+        "(geometry/path.h)", "(geometry/region.h)", "(geometry/pixel-rect.h)", "(geometry/path-operation.h)", "(geometry/point.h)",
+        "(geometry/stroke.h)", "(geometry/stroke-style.h)", {prefixdir = "components/picasso"})
+
+    if workers and is_plat("macosx") and has_config("picasso_simd") and has_config("picasso_neon") and has_config("picasso_parallel_fill") then
+        add_defines("XOS_PICASSO_PARALLEL_FILL")
+        add_files("opt/fill-workers.cc")
+    end
+
+    if optimized then
+        add_defines("XOS_PICASSO_POLYGON_GROUPS")
+        add_files("geometry/polygon-groups.cc")
+    end
+
+    if coverage_cache then
+        add_defines("XOS_PICASSO_COVERAGE_CACHE")
+        add_defines("XOS_PICASSO_RADIAL_TABLE_KIB=" .. get_config("picasso_radial_table_kib"))
+        add_files("opt/row-match.cc", "effect/verified-blur.cc", "geometry/coverage-cache.cc", "geometry/stroke-cache.cc", "core/solid-tile-cache.cc", "opt/gradient-runs.cc")
+    end
+
+    if coverage_cache and has_config("picasso_simd") and has_config("picasso_sme") and is_plat("macosx", "iphoneos") then
+        add_files("opt/row-match-sme.cc")
+        add_defines("XOS_PICASSO_SME")
+    end
+
+    if coverage_cache and has_config("picasso_raster_page_copy") and is_plat("macosx", "iphoneos") then
+        add_files("platform/apple/raster-pages.cc")
+        add_defines("XOS_PICASSO_RASTER_PAGE_COPY")
+    end
+
+    if workers and has_config("picasso_parallel_blur") and has_config("picasso_exceptions") and
+        is_plat("macosx", "linux", "bsd", "windows", "mingw") then
+        add_defines("XOS_PICASSO_PARALLEL_BLUR")
+        if is_plat("linux", "bsd") then
+            add_syslinks("pthread", {public = true})
+        end
+    end
+
+    if has_config("picasso_glm") then
+        add_defines("XOS_PICASSO_HAS_GLM=1", {public = true})
+        add_headerfiles("(geometry/glm-transform.h)", {prefixdir = "components/picasso"})
+        if use_glm_package then
+            add_packages("glm", {public = true})
+        else
+            add_sysincludedirs(glm_include, {public = true})
+        end
+    end
+
+    if has_config("picasso_svg") then
+        add_files("geometry/ellipse-arc.cc",
+            "svg/color.cc", "svg/coordinates.cc", "svg/gradient-source.cc",
+            "svg/number-list.cc", "svg/path-data.cc", "svg/shapes.cc", "svg/style.cc",
+            "svg/svg-document.cc", "svg/svg-tree.cc", "svg/xml-node.cc")
+        add_headerfiles("(svg/svg-document.h)", {prefixdir = "components/picasso"})
+        add_defines("XOS_PICASSO_HAS_SVG=1", {public = true})
+    end
+
+    if has_config("picasso_fonts") then
+        if coverage_cache then
+            add_files("core/text-tile.cc")
+        end
+        add_files("core/canvas-text.cc", "font/text-layout.cc", "font/glyph-mask.cc", "font/glyph-cache.cc", "font/true-type-font.cc", "geometry/glyph-outline.cc")
+        add_headerfiles("(font/text-layout.h)", "(font/text-line.h)", "(font/text-metrics.h)", "(font/font-metrics.h)", "(font/text-options.h)", "(font/glyph-cache.h)", "(font/glyph-cache-options.h)", "(font/glyph-mapping.h)", "(font/glyph-cache-stats.h)", "(font/glyph-mask.h)", "(font/true-type-font.h)", {prefixdir = "components/picasso"})
+        add_defines("XOS_PICASSO_HAS_FONTS=1", {public = true})
+    end
+
+    if not has_config("picasso_exceptions") then
+        add_defines("XOS_PICASSO_NO_EXCEPTIONS=1", {public = true})
+    end
+
+    if has_config("picasso_file_io") then
+        add_defines("XOS_PICASSO_HAS_FILE_IO=1", {public = true})
+    end
+
+    if has_config("picasso_esp32_display") then
+        add_files("platform/esp32/esp32-display-surface.cc")
+        add_headerfiles("(platform/esp32/esp32-display-surface.h)", {prefixdir = "components/picasso"})
+        add_defines("XOS_PICASSO_HAS_ESP32_DISPLAY=1", {public = true})
+    end
+
+    if has_config("picasso_image_load") then
+        add_files("images/image-load.cc")
+        add_defines("XOS_PICASSO_HAS_IMAGE_LOAD=1", {public = true})
+        if use_stb_package then
+            add_packages("stb")
+        else
+            add_sysincludedirs(stb_include)
+        end
+    end
+
+    if (is_plat("macosx") or is_plat("iphoneos")) and has_config("picasso_core_video") then
+        add_files("platform/apple/pixel-buffer-canvas.cc")
+        add_defines("XOS_PICASSO_HAS_CORE_VIDEO=1", {public = true})
+        add_frameworks("CoreVideo", "CoreFoundation", {public = true})
+    end
+
+    if has_config("picasso_native_window") then
+        if is_plat("macosx") then
+            add_files("platform/macos/appkit-window-surface.mm", {mxxflags = "-fobjc-arc"})
+            add_headerfiles("(platform/macos/appkit-window-surface.h)", {prefixdir = "components/picasso"})
+            add_defines("XOS_PICASSO_HAS_APPKIT=1", {public = true})
+            add_frameworks("AppKit", "CoreGraphics", "QuartzCore", {public = true})
+        elseif is_plat("iphoneos") then
+            add_files("platform/ios/uikit-window-surface.mm", {mxxflags = "-fobjc-arc"})
+            add_headerfiles("(platform/ios/uikit-window-surface.h)", {prefixdir = "components/picasso"})
+            add_defines("XOS_PICASSO_HAS_UIKIT=1", {public = true})
+            add_frameworks("UIKit", "CoreGraphics", "QuartzCore", {public = true})
+        elseif is_plat("android") then
+            add_files("platform/android/android-window-surface.cc")
+            add_headerfiles("(platform/android/android-window-surface.h)", {prefixdir = "components/picasso"})
+            add_defines("XOS_PICASSO_HAS_ANDROID_WINDOW=1", {public = true})
+            add_syslinks("android", {public = true})
+        elseif is_plat("harmony") then
+            add_files("platform/harmony/harmony-window-surface.cc")
+            add_headerfiles("(platform/harmony/harmony-window-surface.h)", {prefixdir = "components/picasso"})
+            add_defines("XOS_PICASSO_HAS_HARMONY_WINDOW=1", {public = true})
+            add_syslinks("native_window", "native_buffer", {public = true})
+        elseif is_plat("windows", "mingw") then
+            add_files("platform/windows/win32-window-surface.cc")
+            add_headerfiles("(platform/windows/win32-window-surface.h)", {prefixdir = "components/picasso"})
+            add_defines("XOS_PICASSO_HAS_WIN32=1", {public = true})
+            add_syslinks("gdi32", "user32", {public = true})
+        elseif is_plat("linux") then
+            if has_config("picasso_x11") then
+                add_files("platform/linux/x11-window-surface.cc")
+                add_headerfiles("(platform/linux/x11-window-surface.h)", {prefixdir = "components/picasso"})
+                add_defines("XOS_PICASSO_HAS_X11=1", {public = true})
+                add_syslinks("X11", {public = true})
+            end
+            if has_config("picasso_wayland") then
+                add_files("platform/linux/wayland-window-surface.cc")
+                add_headerfiles("(platform/linux/wayland-window-surface.h)", {prefixdir = "components/picasso"})
+                add_defines("XOS_PICASSO_HAS_WAYLAND=1", {public = true})
+                add_syslinks("wayland-client", "rt", {public = true})
+            end
+        end
+    end
+
+    if optimized and has_config("picasso_simd") then
+        add_files("opt/composite-opt.cc")
+        add_defines("XOS_PICASSO_SIMD")
+        for _, isa in ipairs({"sse2", "avx2", "neon", "wasm"}) do
+            if has_config("picasso_" .. isa) then
+                add_files("opt/composite-" .. isa .. ".cc")
+                add_defines("XOS_PICASSO_" .. isa:upper())
+            end
+        end
+        if has_config("picasso_neon") then
+            add_files("opt/box-blur-neon.cc", "opt/gaussian-row-neon.cc")
+            add_defines("XOS_PICASSO_BLUR_NEON")
+            if is_plat("macosx", "iphoneos") and is_arch("arm64", "arm64e", "arm64.*") and has_config("picasso_accelerate_blur") then
+                add_files("opt/gaussian-matrix.cc")
+                add_frameworks("Accelerate", {public = true})
+                add_defines("XOS_PICASSO_GAUSSIAN_MATRIX")
+            end
+        end
+    end
+
+target_end()
+
+if standalone then
+    includes("../../benchmark/picasso/xmake.lua")
+end

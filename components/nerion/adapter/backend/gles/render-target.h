@@ -8,7 +8,7 @@
 
 #include "../../../core/types.h"
 
-#include <GLES3/gl3.h>
+#include "gl.h"
 
 namespace XOS::Nerion::Detail {
 

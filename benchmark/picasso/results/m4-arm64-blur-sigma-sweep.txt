@@ -1,0 +1,58 @@
+2026-12-11 | Apple M4 | macOS 26.6.2 arm64 | CPU raster surfaces | 1280 x 720 premultiplied BGRA8
+Picasso release, default SIMD optimizations, threads disabled. Skia CPU m144 release.
+Picasso archive SHA-256 47c6cac8044213459ac4b8bb1aa432d66e454e8176cec9ff0e45783600c5d22e
+Skia archive SHA-256 78378db62961d087291286448789eaef363c21a53dbe5efebf21684cad4378ee
+
+Full recomputation with two distinct dense images
+Source pixels and destination dimensions match on both sides. Equal sigma on both axes in pixels, transparent border, Skia kDecal and kSrc.
+Two input images prepared outside timing use xorshift32 RGB noise with a 41 x 77 checkerboard in alpha, seed 739127. Both complete inputs are checked.
+Picasso reuses BlurWorkspace with direct Apply(source, destination, workspace). Skia draws fresh zero-copy image identities over the same data. Wrappers are prepared outside timing.
+Three independent processes, each measuring five alternating batches of four full-frame filters, after warmup. Full readback and validation are outside timing.
+Times are medians of per-process medians. Ratio is the median of paired Skia/Picasso timings. A ratio above 1 favors Picasso.
+EXACT uses the sampled Gaussian kernel. FAST uses three moving boxes for sigma >= 2. Both compare against the default Skia image blur.
+
+sigma | Picasso mode | Picasso ms | Skia ms | median ratio | range | maximum channel delta / 255 | mean absolute byte error
+0.5 | EXACT | 3.1075 | 10.3418 | 3.3280x | 3.3102..3.3429x | 1 | 0.00001
+2.0 | EXACT | 5.8788 | 14.4575 | 2.4593x | 2.4516..2.4705x | 9 | 0.98704
+2.0 | FAST | 5.4727 | 14.3749 | 2.6273x | 2.6109..2.6346x | 15 | 1.36500
+8.0 | EXACT | 45.7506 | 15.0711 | 0.3300x | 0.3289..0.3307x | 5 | 0.63059
+8.0 | FAST | 5.6631 | 14.9303 | 2.6364x | 2.6362..2.6655x | 5 | 0.69772
+16.0 | EXACT | 100.3815 | 15.6203 | 0.1557x | 0.1522..0.1558x | 4 | 0.56332
+16.0 | FAST | 5.9223 | 15.5155 | 2.6218x | 2.6019..2.6353x | 6 | 0.94360
+
+Existing renderer benchmark rerun, sigma 2, one process, five timed batches per fixture.
+The existing fresh-image and changing-pixel fixtures use an alpha ramp with identical rows before a one-pixel edit. Dense mutable image is repeated unchanged.
+Image blur sigma 2, same image | Picasso 39.94 us | Skia 52.37 us | Skia/Picasso 1.31x | max byte delta 11
+Image blur sigma 2, edit output and read every pixel | Picasso 68.13 us | Skia 76.87 us | Skia/Picasso 1.13x | max byte delta 11
+Image blur sigma 2, dense mutable image | Picasso 40.79 us | Skia 53.16 us | Skia/Picasso 1.30x | max byte delta 11
+Image blur sigma 2, notified image | Picasso 1.30 us | Skia 47.39 us | Skia/Picasso 36.47x | max byte delta 11
+Image blur sigma 2, immutable snapshot | Picasso 1.04 us | Skia 41.09 us | Skia/Picasso 39.70x | max byte delta 11
+Image blur sigma 2, fresh image | Picasso 2738.68 us | Skia 14417.26 us | Skia/Picasso 5.26x | max byte delta 11
+Image blur sigma 2, retained result handle | Picasso 0.01 us | Skia 55.77 us | Skia/Picasso 10623.00x | max byte delta 11
+Image blur sigma 2, changing pixels | Picasso 2756.77 us | Skia 14336.03 us | Skia/Picasso 5.20x | max byte delta 11
+
+Per-process dense full recomputation results: sigma, mode, Picasso ms, Skia ms, ratio, max byte delta, mean absolute byte error.
+Process 1
+ 0.5 EXACT 3.06193 10.23574 3.34291 1 0.00001
+ 2.0 EXACT 5.86946 14.50038 2.47048 9 0.98704
+ 2.0 FAST 5.47272 14.41865 2.63464 15 1.36500
+ 8.0 EXACT 45.75064 15.09868 0.33002 5 0.63059
+ 8.0 FAST 5.68027 15.14068 2.66549 5 0.69772
+16.0 EXACT 100.38152 15.62487 0.15565 4 0.56332
+16.0 FAST 5.92228 15.60724 2.63534 6 0.94360
+Process 2
+ 0.5 EXACT 3.10751 10.34176 3.32799 1 0.00001
+ 2.0 EXACT 5.87878 14.45754 2.45928 9 0.98704
+ 2.0 FAST 5.50579 14.37491 2.61087 15 1.36500
+ 8.0 EXACT 45.56836 15.07115 0.33074 5 0.63059
+ 8.0 FAST 5.65741 14.91419 2.63622 5 0.69772
+16.0 EXACT 100.23410 15.62027 0.15584 4 0.56332
+16.0 FAST 5.95568 15.49639 2.60195 6 0.94360
+Process 3
+ 0.5 EXACT 3.16466 10.47561 3.31019 1 0.00001
+ 2.0 EXACT 5.89339 14.44799 2.45156 9 0.98704
+ 2.0 FAST 5.46397 14.35578 2.62735 15 1.36500
+ 8.0 EXACT 45.75273 15.04970 0.32894 5 0.63059
+ 8.0 FAST 5.66314 14.93030 2.63640 5 0.69772
+16.0 EXACT 102.59780 15.61784 0.15222 4 0.56332
+16.0 FAST 5.91791 15.51555 2.62180 6 0.94360

@@ -1,0 +1,244 @@
+2026-12-12 | Apple M4 | macOS arm64 release | Picasso single thread | Skia CPU m144
+1280x720 premultiplied BGRA8 raster surfaces, default acceleration, threads disabled.
+PathOps objects from the same Skia build; CoreText enabled with Arial.ttf.
+Ratios use Skia time divided by Picasso time. Above one favors Picasso.
+Medians of paired ratios are computed separately from median elapsed times.
+
+Standard frame/raster suites ran in three independent processes each with alternating suite order.
+Frame aggregate excluded from counts. Includes retained-result handles and repeated draws.
+The four additional stroke cases use the standard raster Compare/Measure harness and seven processes.
+Stroke runs take the median of five alternating batches of 128 draws following eight warmup draws.
+Both targets use opaque white source-over, grayscale AA, width 4, butt cap, miter join and miter limit 4.
+Closed path M80.25,40.5 C(680.5+dx),25 1100,710 300.5,650.25 C5,400 50.5,180.5 80.25,40.5 Z.
+Retained cases reuse the same path at dx=0. Changing cases rebuild a path for each draw; dx=(frame%256)*0.25.
+Both backends reuse their respective paint. Dashes alternate 12 and 6 pixels, phase 0.
+Coverage check uses one draw onto cleared surfaces at dx=0 before timing. Clear and readback are outside timing.
+
+Standard: 43 of 43 above 1x in every process; 34 of 43 at or above 3x in every process.
+Workload | median Picasso us | median Skia us | median paired ratio | ratio range
+Dashboard | 85.229 | 157.064 | 1.8590x | 1.8330..1.8610x
+Vector view | 112.356 | 1115.269 | 9.9070x | 9.9060..9.9260x
+Image grid | 186.438 | 444.734 | 2.3900x | 2.3730..2.3940x
+Aligned translucent rect | 54.920 | 282.490 | 5.1300x | 5.1100..5.2600x
+Fractional rect path AA | 67.820 | 305.020 | 4.5400x | 4.4400..4.6000x
+Cubic path AA | 37.100 | 142.820 | 3.8500x | 3.8200..3.9200x
+Cubic path binary | 26.670 | 106.430 | 3.9600x | 3.9100..4.0300x
+Image source-over | 126.690 | 313.100 | 2.4900x | 2.4700..2.5100x
+Translucent rect 1x1 | 0.010 | 0.210 | 18.8000x | 18.7200..18.8200x
+Translucent rect 8x8 | 0.030 | 0.220 | 6.9900x | 6.4800..7.0100x
+Translucent rect 31x31 | 0.170 | 0.710 | 4.3700x | 4.0600..4.5500x
+Translucent rect 129x129 | 1.410 | 6.130 | 4.3700x | 4.2600..4.4200x
+Linear horizontal | 48.870 | 1620.410 | 33.3500x | 30.9600..33.9500x
+Linear vertical | 54.240 | 1778.000 | 32.4800x | 30.5900..32.9900x
+Linear diagonal | 116.820 | 1768.390 | 15.0500x | 14.7000..15.1600x
+Radial | 450.480 | 2120.000 | 4.7100x | 4.5300..4.8600x
+Conic | 704.250 | 2996.730 | 4.2700x | 4.1400..4.2800x
+Linear diagonal, rebuilding shader | 132.230 | 1760.820 | 13.5000x | 13.2300..13.5300x
+Radial, rebuilding shader | 587.580 | 2099.510 | 3.5700x | 3.4300..3.6400x
+Conic, rebuilding shader | 756.340 | 2993.770 | 3.9700x | 3.8700..3.9900x
+Rect intersection | 0.030 | 0.050 | 1.6800x | 1.6500..1.7300x
+Rect reverse difference | 0.140 | 1.880 | 13.4100x | 12.8500..13.4200x
+Rect union | 0.180 | 2.010 | 10.9100x | 10.8000..11.4400x
+Rect difference | 0.140 | 1.930 | 13.7300x | 13.6200..14.5500x
+Rect xor | 0.200 | 2.260 | 11.5400x | 10.9900..11.7300x
+Cubic intersection | 2.980 | 13.180 | 4.3800x | 4.3600..4.5100x
+Cubic intersection, changing both paths | 6.130 | 14.030 | 2.3100x | 2.2900..2.3400x
+Convex cubic and rectangle intersection | 0.530 | 2.950 | 5.6200x | 5.1100..5.8100x
+Picture recording | 0.700 | 1.490 | 2.2000x | 2.1200..2.2100x
+Picture playback | 22.600 | 99.740 | 4.3400x | 4.2600..4.4100x
+Image blur sigma 2, same image | 43.410 | 50.910 | 1.1700x | 1.1700..1.2500x
+Image blur sigma 2, edit output and read every pixel | 72.330 | 79.170 | 1.0900x | 1.0900..1.1100x
+Image blur sigma 2, dense mutable image | 40.660 | 51.400 | 1.2900x | 1.2600..1.3000x
+Image blur sigma 2, notified image | 1.230 | 48.120 | 37.2000x | 32.7600..41.9500x
+Image blur sigma 2, immutable snapshot | 1.130 | 44.230 | 39.1900x | 39.0800..40.0600x
+Image blur sigma 2, fresh image | 2807.520 | 14455.100 | 5.1400x | 5.0900..5.2400x
+Image blur sigma 2, retained result handle | 0.010 | 55.460 | 10556.5500x | 3549.3400..10730.1400x
+Image blur sigma 2, changing pixels | 2842.460 | 14298.700 | 5.0400x | 5.0300..5.0800x
+Grayscale image | 85.180 | 1354.500 | 15.9900x | 15.7100..16.4400x
+Measure text, width 72 | 0.110 | 0.500 | 4.7400x | 4.6400..4.9000x
+Measure text, width 240 | 0.090 | 0.510 | 5.3100x | 5.2200..5.4400x
+Draw repeated UTF-8 label | 0.880 | 10.650 | 12.0900x | 11.0500..12.3600x
+Draw changing UTF-8 label | 2.060 | 10.680 | 5.1800x | 4.9800..5.3100x
+
+Supplementary stroke draws: 2 of 4 above 1x in every process; 2 of 4 at or above 3x in every process.
+Workload | median Picasso us | median Skia us | median paired ratio | ratio range
+Retained cubic AA solid stroke | 24.573 | 91.139 | 3.7089x | 3.6513..3.7570x
+Changing cubic AA solid stroke | 90.981 | 91.352 | 1.0050x | 0.9810..1.0354x
+Retained cubic AA dashed stroke | 20.756 | 142.334 | 6.8465x | 6.7298..7.0222x
+Changing cubic AA dashed stroke | 184.445 | 164.672 | 0.8923x | 0.8537..0.9914x
+
+Raw benchmark output
+
+Process 1, frames
+Dashboard | Picasso 85.229 us/frame | Skia 158.584 us/frame | Skia/Picasso 1.861x | max byte delta 0 | mean 0.000
+Vector view | Picasso 111.846 us/frame | Skia 1108.022 us/frame | Skia/Picasso 9.907x | max byte delta 54 | mean 0.142
+Image grid | Picasso 184.690 us/frame | Skia 441.446 us/frame | Skia/Picasso 2.390x | max byte delta 0 | mean 0.000
+Equal-frame aggregate | Picasso 381.765 us | Skia 1708.052 us | Skia/Picasso 4.474x
+Process 1, standard
+Aligned translucent rect | Picasso 55.06 us | Skia 282.49 us | Skia/Picasso 5.13x | max byte delta 0
+Fractional rect path AA | Picasso 66.25 us | Skia 305.02 us | Skia/Picasso 4.60x | max byte delta 0
+Cubic path AA | Picasso 37.33 us | Skia 146.19 us | Skia/Picasso 3.92x | max byte delta 34
+Cubic path binary | Picasso 26.88 us | Skia 106.43 us | Skia/Picasso 3.96x | max byte delta 128
+Image source-over | Picasso 125.49 us | Skia 311.91 us | Skia/Picasso 2.49x | max byte delta 0
+Translucent rect 1x1 | Picasso 0.01 us | Skia 0.21 us | Skia/Picasso 18.82x | max byte delta 0
+Translucent rect 8x8 | Picasso 0.03 us | Skia 0.22 us | Skia/Picasso 7.01x | max byte delta 0
+Translucent rect 31x31 | Picasso 0.16 us | Skia 0.71 us | Skia/Picasso 4.55x | max byte delta 0
+Translucent rect 129x129 | Picasso 1.40 us | Skia 6.12 us | Skia/Picasso 4.37x | max byte delta 0
+Linear horizontal | Picasso 47.73 us | Skia 1620.41 us | Skia/Picasso 33.95x | max byte delta 0
+Linear vertical | Picasso 54.24 us | Skia 1761.48 us | Skia/Picasso 32.48x | max byte delta 0
+Linear diagonal | Picasso 116.82 us | Skia 1757.61 us | Skia/Picasso 15.05x | max byte delta 0
+Radial | Picasso 434.03 us | Skia 2110.16 us | Skia/Picasso 4.86x | max byte delta 1
+Conic | Picasso 700.02 us | Skia 2995.79 us | Skia/Picasso 4.28x | max byte delta 1
+Linear diagonal, rebuilding shader | Picasso 132.23 us | Skia 1789.30 us | Skia/Picasso 13.53x | max byte delta 0
+Radial, rebuilding shader | Picasso 576.65 us | Skia 2099.51 us | Skia/Picasso 3.64x | max byte delta 1
+Conic, rebuilding shader | Picasso 756.34 us | Skia 3000.15 us | Skia/Picasso 3.97x | max byte delta 1
+Rect intersection | Picasso 0.03 us | Skia 0.05 us | Skia/Picasso 1.68x | max byte delta 0 | changed coverage pixels 0/22192
+Rect reverse difference | Picasso 0.14 us | Skia 1.88 us | Skia/Picasso 13.41x | max byte delta 0 | changed coverage pixels 0/42208
+Rect union | Picasso 0.18 us | Skia 1.99 us | Skia/Picasso 10.91x | max byte delta 0 | changed coverage pixels 0/114208
+Rect difference | Picasso 0.14 us | Skia 1.93 us | Skia/Picasso 13.62x | max byte delta 0 | changed coverage pixels 0/49808
+Rect xor | Picasso 0.20 us | Skia 2.19 us | Skia/Picasso 10.99x | max byte delta 0 | changed coverage pixels 0/92016
+Cubic intersection | Picasso 3.03 us | Skia 13.20 us | Skia/Picasso 4.36x | max byte delta 126 | changed coverage pixels 1445/68929
+Cubic intersection, changing both paths | Picasso 6.19 us | Skia 14.28 us | Skia/Picasso 2.31x | max byte delta 122 | changed coverage pixels 1526/74293
+Convex cubic and rectangle intersection | Picasso 0.51 us | Skia 2.98 us | Skia/Picasso 5.81x | max byte delta 58 | changed coverage pixels 350/14978
+Picture recording | Picasso 0.65 us | Skia 1.45 us | Skia/Picasso 2.21x
+Picture playback | Picasso 22.60 us | Skia 99.74 us | Skia/Picasso 4.41x | max byte delta 0
+Image blur sigma 2, same image | Picasso 41.67 us | Skia 48.62 us | Skia/Picasso 1.17x | max byte delta 11
+Image blur sigma 2, edit output and read every pixel | Picasso 72.30 us | Skia 79.17 us | Skia/Picasso 1.09x | max byte delta 11
+Image blur sigma 2, dense mutable image | Picasso 40.88 us | Skia 53.12 us | Skia/Picasso 1.30x | max byte delta 11
+Image blur sigma 2, notified image | Picasso 1.23 us | Skia 45.62 us | Skia/Picasso 37.20x | max byte delta 11
+Image blur sigma 2, immutable snapshot | Picasso 1.13 us | Skia 44.12 us | Skia/Picasso 39.08x | max byte delta 11
+Image blur sigma 2, fresh image | Picasso 2757.53 us | Skia 14455.10 us | Skia/Picasso 5.24x | max byte delta 11
+Image blur sigma 2, retained result handle | Picasso 0.01 us | Skia 56.33 us | Skia/Picasso 10730.14x | max byte delta 11
+Image blur sigma 2, changing pixels | Picasso 2812.47 us | Skia 14284.81 us | Skia/Picasso 5.08x | max byte delta 11
+Grayscale image | Picasso 82.25 us | Skia 1351.84 us | Skia/Picasso 16.44x | max byte delta 1
+Measure text, width 72 | Picasso 0.11 us | Skia 0.50 us | Skia/Picasso 4.64x | lines 7/7 | width delta 0.00
+Measure text, width 240 | Picasso 0.09 us | Skia 0.51 us | Skia/Picasso 5.44x | lines 2/2 | width delta 0.00
+Draw repeated UTF-8 label | Picasso 0.87 us | Skia 10.73 us | Skia/Picasso 12.36x | max byte delta 151
+Draw changing UTF-8 label | Picasso 2.06 us | Skia 10.68 us | Skia/Picasso 5.18x | max byte delta 151
+Process 2, frames
+Dashboard | Picasso 84.507 us/frame | Skia 157.064 us/frame | Skia/Picasso 1.859x | max byte delta 0 | mean 0.000
+Vector view | Picasso 112.356 us/frame | Skia 1115.269 us/frame | Skia/Picasso 9.926x | max byte delta 54 | mean 0.142
+Image grid | Picasso 186.438 us/frame | Skia 446.321 us/frame | Skia/Picasso 2.394x | max byte delta 0 | mean 0.000
+Equal-frame aggregate | Picasso 383.301 us | Skia 1718.654 us | Skia/Picasso 4.484x
+Process 2, standard
+Aligned translucent rect | Picasso 54.92 us | Skia 280.47 us | Skia/Picasso 5.11x | max byte delta 0
+Fractional rect path AA | Picasso 68.08 us | Skia 302.12 us | Skia/Picasso 4.44x | max byte delta 0
+Cubic path AA | Picasso 37.00 us | Skia 141.37 us | Skia/Picasso 3.82x | max byte delta 34
+Cubic path binary | Picasso 26.67 us | Skia 104.36 us | Skia/Picasso 3.91x | max byte delta 128
+Image source-over | Picasso 126.94 us | Skia 318.30 us | Skia/Picasso 2.51x | max byte delta 0
+Translucent rect 1x1 | Picasso 0.01 us | Skia 0.21 us | Skia/Picasso 18.80x | max byte delta 0
+Translucent rect 8x8 | Picasso 0.03 us | Skia 0.22 us | Skia/Picasso 6.99x | max byte delta 0
+Translucent rect 31x31 | Picasso 0.17 us | Skia 0.74 us | Skia/Picasso 4.37x | max byte delta 0
+Translucent rect 129x129 | Picasso 1.41 us | Skia 6.25 us | Skia/Picasso 4.42x | max byte delta 0
+Linear horizontal | Picasso 52.27 us | Skia 1618.65 us | Skia/Picasso 30.96x | max byte delta 0
+Linear vertical | Picasso 53.89 us | Skia 1778.00 us | Skia/Picasso 32.99x | max byte delta 0
+Linear diagonal | Picasso 120.75 us | Skia 1774.80 us | Skia/Picasso 14.70x | max byte delta 0
+Radial | Picasso 468.33 us | Skia 2120.00 us | Skia/Picasso 4.53x | max byte delta 1
+Conic | Picasso 704.25 us | Skia 3004.46 us | Skia/Picasso 4.27x | max byte delta 1
+Linear diagonal, rebuilding shader | Picasso 132.55 us | Skia 1753.88 us | Skia/Picasso 13.23x | max byte delta 0
+Radial, rebuilding shader | Picasso 587.58 us | Skia 2100.48 us | Skia/Picasso 3.57x | max byte delta 1
+Conic, rebuilding shader | Picasso 773.18 us | Skia 2993.73 us | Skia/Picasso 3.87x | max byte delta 1
+Rect intersection | Picasso 0.03 us | Skia 0.05 us | Skia/Picasso 1.73x | max byte delta 0 | changed coverage pixels 0/22192
+Rect reverse difference | Picasso 0.15 us | Skia 1.94 us | Skia/Picasso 12.85x | max byte delta 0 | changed coverage pixels 0/42208
+Rect union | Picasso 0.19 us | Skia 2.01 us | Skia/Picasso 10.80x | max byte delta 0 | changed coverage pixels 0/114208
+Rect difference | Picasso 0.14 us | Skia 2.00 us | Skia/Picasso 14.55x | max byte delta 0 | changed coverage pixels 0/49808
+Rect xor | Picasso 0.20 us | Skia 2.32 us | Skia/Picasso 11.54x | max byte delta 0 | changed coverage pixels 0/92016
+Cubic intersection | Picasso 2.98 us | Skia 13.08 us | Skia/Picasso 4.38x | max byte delta 126 | changed coverage pixels 1445/68929
+Cubic intersection, changing both paths | Picasso 5.96 us | Skia 13.96 us | Skia/Picasso 2.34x | max byte delta 122 | changed coverage pixels 1526/74293
+Convex cubic and rectangle intersection | Picasso 0.53 us | Skia 2.95 us | Skia/Picasso 5.62x | max byte delta 58 | changed coverage pixels 350/14978
+Picture recording | Picasso 0.71 us | Skia 1.49 us | Skia/Picasso 2.12x
+Picture playback | Picasso 22.09 us | Skia 95.89 us | Skia/Picasso 4.34x | max byte delta 0
+Image blur sigma 2, same image | Picasso 43.41 us | Skia 50.91 us | Skia/Picasso 1.17x | max byte delta 11
+Image blur sigma 2, edit output and read every pixel | Picasso 72.33 us | Skia 79.11 us | Skia/Picasso 1.09x | max byte delta 11
+Image blur sigma 2, dense mutable image | Picasso 40.66 us | Skia 51.35 us | Skia/Picasso 1.26x | max byte delta 11
+Image blur sigma 2, notified image | Picasso 1.17 us | Skia 49.21 us | Skia/Picasso 41.95x | max byte delta 11
+Image blur sigma 2, immutable snapshot | Picasso 1.10 us | Skia 44.23 us | Skia/Picasso 40.06x | max byte delta 11
+Image blur sigma 2, fresh image | Picasso 2807.52 us | Skia 14429.47 us | Skia/Picasso 5.14x | max byte delta 11
+Image blur sigma 2, retained result handle | Picasso 0.02 us | Skia 55.46 us | Skia/Picasso 3549.34x | max byte delta 11
+Image blur sigma 2, changing pixels | Picasso 2845.05 us | Skia 14298.70 us | Skia/Picasso 5.03x | max byte delta 11
+Grayscale image | Picasso 86.19 us | Skia 1354.50 us | Skia/Picasso 15.71x | max byte delta 1
+Measure text, width 72 | Picasso 0.11 us | Skia 0.51 us | Skia/Picasso 4.74x | lines 7/7 | width delta 0.00
+Measure text, width 240 | Picasso 0.10 us | Skia 0.51 us | Skia/Picasso 5.31x | lines 2/2 | width delta 0.00
+Draw repeated UTF-8 label | Picasso 0.96 us | Skia 10.59 us | Skia/Picasso 11.05x | max byte delta 151
+Draw changing UTF-8 label | Picasso 1.98 us | Skia 10.54 us | Skia/Picasso 5.31x | max byte delta 151
+Process 3, frames
+Dashboard | Picasso 85.652 us/frame | Skia 156.969 us/frame | Skia/Picasso 1.833x | max byte delta 0 | mean 0.000
+Vector view | Picasso 114.966 us/frame | Skia 1138.801 us/frame | Skia/Picasso 9.906x | max byte delta 54 | mean 0.142
+Image grid | Picasso 187.438 us/frame | Skia 444.734 us/frame | Skia/Picasso 2.373x | max byte delta 0 | mean 0.000
+Equal-frame aggregate | Picasso 388.056 us | Skia 1740.504 us | Skia/Picasso 4.485x
+Process 3, standard
+Aligned translucent rect | Picasso 53.95 us | Skia 283.69 us | Skia/Picasso 5.26x | max byte delta 0
+Fractional rect path AA | Picasso 67.82 us | Skia 308.06 us | Skia/Picasso 4.54x | max byte delta 0
+Cubic path AA | Picasso 37.10 us | Skia 142.82 us | Skia/Picasso 3.85x | max byte delta 34
+Cubic path binary | Picasso 26.48 us | Skia 106.84 us | Skia/Picasso 4.03x | max byte delta 128
+Image source-over | Picasso 126.69 us | Skia 313.10 us | Skia/Picasso 2.47x | max byte delta 0
+Translucent rect 1x1 | Picasso 0.01 us | Skia 0.21 us | Skia/Picasso 18.72x | max byte delta 0
+Translucent rect 8x8 | Picasso 0.03 us | Skia 0.20 us | Skia/Picasso 6.48x | max byte delta 0
+Translucent rect 31x31 | Picasso 0.17 us | Skia 0.70 us | Skia/Picasso 4.06x | max byte delta 0
+Translucent rect 129x129 | Picasso 1.44 us | Skia 6.13 us | Skia/Picasso 4.26x | max byte delta 0
+Linear horizontal | Picasso 48.87 us | Skia 1629.57 us | Skia/Picasso 33.35x | max byte delta 0
+Linear vertical | Picasso 58.95 us | Skia 1803.18 us | Skia/Picasso 30.59x | max byte delta 0
+Linear diagonal | Picasso 116.66 us | Skia 1768.39 us | Skia/Picasso 15.16x | max byte delta 0
+Radial | Picasso 450.48 us | Skia 2120.65 us | Skia/Picasso 4.71x | max byte delta 1
+Conic | Picasso 724.49 us | Skia 2996.73 us | Skia/Picasso 4.14x | max byte delta 1
+Linear diagonal, rebuilding shader | Picasso 130.40 us | Skia 1760.82 us | Skia/Picasso 13.50x | max byte delta 0
+Radial, rebuilding shader | Picasso 611.35 us | Skia 2095.41 us | Skia/Picasso 3.43x | max byte delta 1
+Conic, rebuilding shader | Picasso 750.75 us | Skia 2993.77 us | Skia/Picasso 3.99x | max byte delta 1
+Rect intersection | Picasso 0.03 us | Skia 0.05 us | Skia/Picasso 1.65x | max byte delta 0 | changed coverage pixels 0/22192
+Rect reverse difference | Picasso 0.14 us | Skia 1.87 us | Skia/Picasso 13.42x | max byte delta 0 | changed coverage pixels 0/42208
+Rect union | Picasso 0.18 us | Skia 2.04 us | Skia/Picasso 11.44x | max byte delta 0 | changed coverage pixels 0/114208
+Rect difference | Picasso 0.14 us | Skia 1.92 us | Skia/Picasso 13.73x | max byte delta 0 | changed coverage pixels 0/49808
+Rect xor | Picasso 0.19 us | Skia 2.26 us | Skia/Picasso 11.73x | max byte delta 0 | changed coverage pixels 0/92016
+Cubic intersection | Picasso 2.92 us | Skia 13.18 us | Skia/Picasso 4.51x | max byte delta 126 | changed coverage pixels 1445/68929
+Cubic intersection, changing both paths | Picasso 6.13 us | Skia 14.03 us | Skia/Picasso 2.29x | max byte delta 122 | changed coverage pixels 1526/74293
+Convex cubic and rectangle intersection | Picasso 0.57 us | Skia 2.92 us | Skia/Picasso 5.11x | max byte delta 58 | changed coverage pixels 350/14978
+Picture recording | Picasso 0.70 us | Skia 1.54 us | Skia/Picasso 2.20x
+Picture playback | Picasso 23.55 us | Skia 100.40 us | Skia/Picasso 4.26x | max byte delta 0
+Image blur sigma 2, same image | Picasso 43.48 us | Skia 54.26 us | Skia/Picasso 1.25x | max byte delta 11
+Image blur sigma 2, edit output and read every pixel | Picasso 72.89 us | Skia 81.23 us | Skia/Picasso 1.11x | max byte delta 11
+Image blur sigma 2, dense mutable image | Picasso 39.72 us | Skia 51.40 us | Skia/Picasso 1.29x | max byte delta 11
+Image blur sigma 2, notified image | Picasso 1.47 us | Skia 48.12 us | Skia/Picasso 32.76x | max byte delta 11
+Image blur sigma 2, immutable snapshot | Picasso 1.20 us | Skia 47.20 us | Skia/Picasso 39.19x | max byte delta 11
+Image blur sigma 2, fresh image | Picasso 2843.61 us | Skia 14472.86 us | Skia/Picasso 5.09x | max byte delta 11
+Image blur sigma 2, retained result handle | Picasso 0.01 us | Skia 55.42 us | Skia/Picasso 10556.55x | max byte delta 11
+Image blur sigma 2, changing pixels | Picasso 2842.46 us | Skia 14327.36 us | Skia/Picasso 5.04x | max byte delta 11
+Grayscale image | Picasso 85.18 us | Skia 1362.44 us | Skia/Picasso 15.99x | max byte delta 1
+Measure text, width 72 | Picasso 0.10 us | Skia 0.49 us | Skia/Picasso 4.90x | lines 7/7 | width delta 0.00
+Measure text, width 240 | Picasso 0.09 us | Skia 0.49 us | Skia/Picasso 5.22x | lines 2/2 | width delta 0.00
+Draw repeated UTF-8 label | Picasso 0.88 us | Skia 10.65 us | Skia/Picasso 12.09x | max byte delta 151
+Draw changing UTF-8 label | Picasso 2.17 us | Skia 10.79 us | Skia/Picasso 4.98x | max byte delta 151
+Process 1, strokes
+Retained cubic AA solid stroke | Picasso 27.6738 us | Skia 101.044 us | Skia/Picasso 3.65125x | max byte delta 106
+Changing cubic AA solid stroke | Picasso 90.8988 us | Skia 91.3519 us | Skia/Picasso 1.00498x | max byte delta 106
+Retained cubic AA dashed stroke | Picasso 20.7161 us | Skia 141.834 us | Skia/Picasso 6.84654x | max byte delta 127
+Changing cubic AA dashed stroke | Picasso 192.823 us | Skia 164.616 us | Skia/Picasso 0.853714x | max byte delta 127
+Process 2, strokes
+Retained cubic AA solid stroke | Picasso 24.0378 us | Skia 90.3092 us | Skia/Picasso 3.75697x | max byte delta 106
+Changing cubic AA solid stroke | Picasso 91.1914 us | Skia 90.7949 us | Skia/Picasso 0.995652x | max byte delta 106
+Retained cubic AA dashed stroke | Picasso 20.7562 us | Skia 141.118 us | Skia/Picasso 6.79883x | max byte delta 127
+Changing cubic AA dashed stroke | Picasso 184.044 us | Skia 166.15 us | Skia/Picasso 0.902772x | max byte delta 127
+Process 3, strokes
+Retained cubic AA solid stroke | Picasso 24.7161 us | Skia 91.7132 us | Skia/Picasso 3.71066x | max byte delta 106
+Changing cubic AA solid stroke | Picasso 92.9271 us | Skia 91.1579 us | Skia/Picasso 0.980961x | max byte delta 106
+Retained cubic AA dashed stroke | Picasso 20.3343 us | Skia 142.792 us | Skia/Picasso 7.02222x | max byte delta 127
+Changing cubic AA dashed stroke | Picasso 189.229 us | Skia 187.593 us | Skia/Picasso 0.991354x | max byte delta 127
+Process 4, strokes
+Retained cubic AA solid stroke | Picasso 24.5472 us | Skia 91.8587 us | Skia/Picasso 3.74213x | max byte delta 106
+Changing cubic AA solid stroke | Picasso 93.9733 us | Skia 92.8854 us | Skia/Picasso 0.988423x | max byte delta 106
+Retained cubic AA dashed stroke | Picasso 21.1497 us | Skia 142.334 us | Skia/Picasso 6.72982x | max byte delta 127
+Changing cubic AA dashed stroke | Picasso 185.635 us | Skia 164.672 us | Skia/Picasso 0.887073x | max byte delta 127
+Process 5, strokes
+Retained cubic AA solid stroke | Picasso 24.2604 us | Skia 88.7809 us | Skia/Picasso 3.6595x | max byte delta 106
+Changing cubic AA solid stroke | Picasso 90.4492 us | Skia 91.097 us | Skia/Picasso 1.00716x | max byte delta 106
+Retained cubic AA dashed stroke | Picasso 21.1253 us | Skia 144.383 us | Skia/Picasso 6.83462x | max byte delta 127
+Changing cubic AA dashed stroke | Picasso 182.932 us | Skia 164.879 us | Skia/Picasso 0.901311x | max byte delta 127
+Process 6, strokes
+Retained cubic AA solid stroke | Picasso 24.8135 us | Skia 91.0065 us | Skia/Picasso 3.66762x | max byte delta 106
+Changing cubic AA solid stroke | Picasso 88.554 us | Skia 91.6921 us | Skia/Picasso 1.03544x | max byte delta 106
+Retained cubic AA dashed stroke | Picasso 20.7972 us | Skia 142.546 us | Skia/Picasso 6.85407x | max byte delta 127
+Changing cubic AA dashed stroke | Picasso 184.445 us | Skia 164.246 us | Skia/Picasso 0.890487x | max byte delta 127
+Process 7, strokes
+Retained cubic AA solid stroke | Picasso 24.5729 us | Skia 91.1393 us | Skia/Picasso 3.70893x | max byte delta 106
+Changing cubic AA solid stroke | Picasso 90.9808 us | Skia 91.6562 us | Skia/Picasso 1.00742x | max byte delta 106
+Retained cubic AA dashed stroke | Picasso 20.6286 us | Skia 142.254 us | Skia/Picasso 6.89598x | max byte delta 127
+Changing cubic AA dashed stroke | Picasso 182.284 us | Skia 162.657 us | Skia/Picasso 0.892326x | max byte delta 127

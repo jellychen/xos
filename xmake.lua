@@ -9,6 +9,19 @@ includes("common/build-options.lua")
 includes("components/comet/options.lua")
 includes("components/nerion/options.lua")
 includes("components/onnx/options.lua")
+includes("components/picasso/options.lua")
+
+option("picasso")
+    set_default("auto")
+    set_showmenu(true)
+    set_description("Build the portable Picasso CPU rasterizer")
+option_end()
+
+option("picasso_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only Picasso and its verification targets")
+option_end()
 
 option("mimalloc")
     set_default("auto")
@@ -685,6 +698,7 @@ end
 
 -- Single-component builds load just the requested target and its prerequisites.
 local profiles = {
+    {"picasso_only", "picasso"},
     {"mimalloc_only", "mimalloc"}, {"torrent_only", "torrent"},
     {"sensors_only", "sensors"}, {"io_bluetooth_only", "io-bluetooth"},
     {"location_only", "location"}, {"clipboard_only", "clipboard"},
@@ -825,6 +839,7 @@ if get_config("ui_nerion") == true and not XOS_BUILD_UI_NERION then
 end
 
 local components = {
+    {"picasso", enabled("picasso")},
     {"mimalloc", enabled("mimalloc", desktop or is_plat("bsd"))},
     {"common", common_enabled},
     {"comet", enabled("comet", not wasi)},

@@ -112,7 +112,7 @@ float NxrSsaoValue(int2 pixel, int2 extent, float3 packedNormal, float4 projecti
     // its projected tangent removes the magnitude, so only the sixteen sign bits are needed.
     uint tile = uint((pixel.x & 3) + 4 * (pixel.y & 3));
     float signOfNoise = ((0x8a50u >> tile) & 1u) != 0u ? 1.0 : -1.0;
-    float3 tangent = float3(1.0) - normal * dot(float3(1.0), normal);
+    float3 tangent = float3(1.0, 1.0, 1.0) - normal * dot(float3(1.0, 1.0, 1.0), normal);
     if (dot(tangent, tangent) < 1e-8) {
         tangent = cross(normal, float3(1.0, 0.0, 0.0));
     }
@@ -123,15 +123,15 @@ float NxrSsaoValue(int2 pixel, int2 extent, float3 packedNormal, float4 projecti
     for (int i = 0; i < int(sampleSettings.w); ++i) {
         float fraction = float(i) / sampleSettings.w;
         float3 sampleDirection = nxrSsaoDirections[i] * mix(0.1, 1.0, fraction * fraction);
-        float3 point = position + sampleSettings.x * (sampleDirection.x * tangent +
+        float3 probe = position + sampleSettings.x * (sampleDirection.x * tangent +
             sampleDirection.y * bitangent + sampleDirection.z * normal);
-        float w = camera.z > 0.0 ? 1.0 : -point.z;
+        float w = camera.z > 0.0 ? 1.0 : -probe.z;
         if (abs(w) > 1e-6) {
-            float2 location = (projection.xy * point.xy / w + projection.zw) * 0.5 + 0.5;
-            int2 other = min(int2(clamp(location, float2(0.0), float2(1.0)) * float2(extent)),
+            float2 location = (projection.xy * probe.xy / w + projection.zw) * 0.5 + 0.5;
+            int2 other = min(int2(clamp(location, float2(0.0, 0.0), float2(1.0, 1.0)) * float2(extent)),
                 extent - 1);
             float otherDepth = NxrOcclusionReadDepth(other, extent NXR_OCCLUSION_DEPTH_ARGUMENT);
-            float delta = NxrSsaoLinearDepth(point.z, camera) -
+            float delta = NxrSsaoLinearDepth(probe.z, camera) -
                 NxrSsaoLinearDepth(NxrSsaoEyeZ(otherDepth, camera), camera);
             hits += delta > sampleSettings.y && delta < sampleSettings.z ? 1.0 : 0.0;
         }

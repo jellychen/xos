@@ -37,7 +37,8 @@ NSString* ToNativeString(const std::string& value) {
  * @return True for buttons and checkable controls.
  */
 bool CanPress(AccessibilityRole role) {
-    return role == AccessibilityRole::BUTTON || role == AccessibilityRole::CHECK_BOX ||
+    return role == AccessibilityRole::BUTTON || role == AccessibilityRole::LINK ||
+           role == AccessibilityRole::CHECK_BOX ||
            role == AccessibilityRole::RADIO_BUTTON;
 }
 
@@ -154,6 +155,7 @@ bool CanSetText(AccessibilityRole role) {
 - (NSAccessibilityRole)accessibilityRole {
     switch ([self ReadNode].value_or(AccessibilityNode{}).role_) {
     case AccessibilityRole::LABEL:          return NSAccessibilityStaticTextRole;
+    case AccessibilityRole::LINK:           return NSAccessibilityLinkRole;
     case AccessibilityRole::BUTTON:         return NSAccessibilityButtonRole;
     case AccessibilityRole::CHECK_BOX:      return NSAccessibilityCheckBoxRole;
     case AccessibilityRole::RADIO_BUTTON:   return NSAccessibilityRadioButtonRole;

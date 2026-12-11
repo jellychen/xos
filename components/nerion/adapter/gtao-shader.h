@@ -21,9 +21,9 @@ NXR_GTAO_NOISE_BEGIN
     0xae08u, 0xca18u, 0xebc3u, 0x42efu, 0x0c49u
 NXR_GTAO_NOISE_END
 
-float3 NxrGtaoUnit(float3 vector) {
-    float squared = dot(vector, vector);
-    return squared > 0.0 ? vector * inversesqrt(squared) : float3(0.0);
+float3 NxrGtaoUnit(float3 direction) {
+    float squared = dot(direction, direction);
+    return squared > 0.0 ? direction * inversesqrt(squared) : float3(0.0, 0.0, 0.0);
 }
 
 float NxrGtaoHorizon(float3 position, float3 origin, float3 toEye, int2 extent,
@@ -59,7 +59,7 @@ float NxrGtaoValue(int2 pixel, int2 extent, float3 normal, float4 projection,
         // Rotate by the guide camera's quaternion and measure distance outside the world box.
         float3 twist = 2.0 * cross(rotation.xyz, origin);
         float3 world = origin + rotation.w * twist + cross(rotation.xyz, twist) + eye.xyz;
-        distanceToBox = length(max(float3(0.0), max(minimum - world, world - maximum)));
+        distanceToBox = length(max(float3(0.0, 0.0, 0.0), max(minimum - world, world - maximum)));
         if (distanceToBox > radius) {
             return 1.0;
         }
@@ -90,11 +90,11 @@ float NxrGtaoValue(int2 pixel, int2 extent, float3 normal, float4 projection,
                 NxrGtaoHorizon(origin - delta, origin, toEye, extent, projection, camera,
                     search.z NXR_OCCLUSION_DEPTH_ARGUMENT));
             float weight = mix(1.0, 2.0 / float(step + 2), search.w);
-            horizon += max((candidate - horizon) * weight, float2(0.0));
+            horizon += max((candidate - horizon) * weight, float2(0.0, 0.0));
         }
         // Integrate the cosine-weighted remaining arc and project it onto the surface normal.
-        horizon = clamp(horizon, float2(-1.0), float2(1.0));
-        float2 sine = sqrt(max(float2(0.0), 1.0 - horizon * horizon));
+        horizon = clamp(horizon, float2(-1.0, -1.0), float2(1.0, 1.0));
+        float2 sine = sqrt(max(float2(0.0, 0.0), 1.0 - horizon * horizon));
         float2 arc = acos(horizon) - sine * horizon;
         float normalTangent = dot(surface, tangent);
         float normalEye = dot(surface, toEye);

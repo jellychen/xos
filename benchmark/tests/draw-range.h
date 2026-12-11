@@ -22,6 +22,12 @@ namespace XOS::Nerion::test {
 [[nodiscard]] Image VerifyDrawRanges(Isolated& renderer);
 
 /**
+ * @brief Verify point ranges, spatial culling and the closing edge of sliced native line loops.
+ * @param renderer Backend under test.
+ */
+void VerifyNativePrimitiveRanges(Isolated& renderer);
+
+/**
  * @brief Time repeated frames from a retained point stream with a moving workload interval.
  * @param renderer Backend under test.
  */

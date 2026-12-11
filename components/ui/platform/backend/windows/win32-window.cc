@@ -230,6 +230,23 @@ std::optional<std::u16string> GetImeString(HIMC context, DWORD kind) {
     value.resize(static_cast<std::size_t>(copied) / sizeof(char16_t));
     return value;
 }
+
+/**
+ * @brief Select the first hardware candidate that can host the configured Nerion package.
+ * @param mode Window's requested drawing mode.
+ * @return Initial GPU fallback cursor, or END for software drawing.
+ */
+Win32GpuBackend InitialGpuBackend(RenderMode mode) noexcept {
+    if (mode != RenderMode::GPU) {
+        return Win32GpuBackend::END;
+    }
+#if defined(NXR_UI_D3D12_ONLY)
+    return Win32GpuBackend::D3D;
+#else
+    return Win32GpuBackend::ANGLE_VULKAN;
+#endif
+}
+
 }
 
 /**
@@ -240,8 +257,7 @@ Win32Window::Win32Window(const WindowOptions& options)
     : Window(options),
       borderless_(options.borderless_ || options.layered_),
       layered_(options.layered_),
-      next_gpu_backend_(options.render_mode_ == RenderMode::GPU
-                            ? Win32GpuBackend::ANGLE_VULKAN : Win32GpuBackend::END),
+      next_gpu_backend_(InitialGpuBackend(options.render_mode_)),
       resizable_(options.resizable_),
       draggable_window_(options.draggable_),
       min_size_{options.min_width_, options.min_height_},

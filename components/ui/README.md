@@ -50,7 +50,7 @@ badge->SetAnimationLoop({});
 
 宿主自行管理帧循环时，可以提供 GPU 纹理或原生窗口。希望由 Nerion 创建透明窗口并负责显示时钟时，使用 `DesktopWindow`。[宿主接入接口](../nerion/isolated.h) · [自有窗口用法](../../README.md#自有透明窗口)
 
-完整构建同时启用 UI 和 Nerion 时会注册 `NerionView`。单独构建 UI 时传入 `--ui_only=y --ui_nerion=y`，使用 `--ui_nerion=n` 可以关闭接入。Windows 和 Linux 的 GLES 3 路径需为 Nerion 配置 `--angle_headers`，Vulkan 路径需启用 `--ui_vulkan=y --vulkan=y` 并提供对应 SDK。Skia SDK 需支持所选 Ganesh 后端。
+完整构建同时启用 UI 和 Nerion 时会注册 `NerionView`。单独构建 UI 时传入 `--ui_only=y --ui_nerion=y`，使用 `--ui_nerion=n` 可以关闭接入。Windows 使用 ANGLE 时配置 `--angle_headers`，Linux 也可直接使用系统 EGL/GLES 开发头文件，Vulkan 路径需启用 `--ui_vulkan=y --vulkan=y` 并提供对应 SDK。Skia SDK 需支持所选 Ganesh 后端。
 
 ```cpp
 auto viewport = std::make_shared<XOS::UI::NerionView>();
@@ -67,11 +67,33 @@ viewport->SetAnimationLoop([mesh](double seconds) {
 });
 ```
 
+`ConfigureRenderer()` 可以在添加组件前调用。窗口在下次需要绘制这个 View 时，将它的 `XOS::Nerion::Isolated&` 传给回调。更换 GPU 宿主会重放配置。再次调用会替换整份配置，传入 `{}` 恢复默认值。回调使用的长期数据应按值捕获。
+
+```cpp
+#include <nerion/isolated.h>
+
+viewport->ConfigureRenderer([](XOS::Nerion::Isolated& renderer) {
+    renderer.SetOutputTransform({
+        .tone_mapping_ = XOS::Nerion::ToneMapping::ACES_FILMIC,
+        .exposure_ = 1.2f,
+        .srgb_ = true,
+    });
+});
+
+// 首次 GPU 绘制后，在 UI 线程临时调整当前实例。
+if (auto* renderer = viewport->GetRenderer()) {
+    renderer->SetPostEffectsEnabled(false);
+    viewport->Invalidate();
+}
+```
+
+`GetRenderer()` 在首次 GPU 绘制前或宿主销毁后返回 `nullptr`。指针仅供当前 UI 线程临时借用。清空内容、重新配置或切换窗口后应重新获取。调整清屏色时，先用 `SetTransparentBackground(false)` 开启不透明背景。窗口负责提交和呈现。用 `SetScene()` 或 `SetContent()` 指定内容时，组件绘制该场景或树。也可以直接在空组件的配置回调里调用 `renderer.CreateSceneView(scene, camera)`，这时组件绘制 `renderer.Root()`。
+
 XML 可用 `<NerionView id="scene" width="100%" height="320"/>`。使用 `SetContent(viewTree)` 可嵌入包含多个 SceneView、SkiaView 的 Nerion 树，`SetContent({})` 可清空。首次显示、尺寸或像素密度变化、窗口设备更换会自动更新。其他控件变化只需重新合成已有纹理。
 
-嵌入场景与自有窗口默认在合成后将线性 RGB 转为显示用 sRGB，Alpha 保持线性。设备支持时，合成前的颜色使用半精度浮点，保留人物肤色等暗部的层次。
+嵌入场景与自有窗口默认在合成后将线性 RGB 转为显示用 sRGB，Alpha 保持线性。设备支持时，合成前的颜色使用半精度浮点，保留人物肤色等暗部的层次。macOS 上若同时使用桌面 OpenGL 和 ANGLE，构建 Skia 时设置 `skia_use_gl=true` 和 `skia_gl_standard=""`，使 Ganesh 能使用窗口提供的 GLES 接口。
 
-Metal、ANGLE/GLES 3 和 Vulkan 的共享设备路径将结果写入离屏颜色纹理，UI 直接采样。每个窗口共用一个按需创建的 Nerion 渲染器。尚被 UI 或 GPU 使用的纹理由持有者保活，控件缓存至多三个可复用目标。纯 CPU、D3D12 或未注册的宿主无法共享这些纹理，控件保持透明并返回诊断。嵌入模式全程使用 GPU 纹理。初始化或绘制出错时可查看 `GetLastError()`，条件恢复后调用 `Invalidate()` 重试。
+Metal、ANGLE/GLES 3、Vulkan 及启用了 Nerion D3D12 的 Windows Ganesh Direct3D 宿主，将结果写入离屏颜色纹理供 UI 直接采样。D3D12 使用窗口的直接队列，并在提交后恢复 Ganesh 的资源状态。同一窗口的组件共享 GPU 设备、管线缓存和命令队列。每个组件独立保存清屏色、色调映射、后处理堆栈和历史。尚被 UI 或 GPU 使用的纹理由持有者保活，控件缓存至多三个可复用目标。纯 CPU 或未注册的宿主无法共享这些纹理，控件保持透明并返回诊断。嵌入模式全程使用 GPU 纹理。初始化或绘制出错时可查看 `GetLastError()`，条件恢复后调用 `Invalidate()` 重试。
 
 发生绘制错误时，控件会停止自己的动画循环。修复错误后可调用 `SetAnimationLoop()` 重新启动。集成回归目标为 `ui_nerion_tests`。参数 `metal`、`vulkan` 或 `gles /path/to/angle` 验证纹理像素和延后回放，`window` 和 `layered` 测量普通及透明 GPU 窗口中 3D 与 UI 动画的提交节奏。
 
@@ -186,7 +208,7 @@ xmake run ui_chat_demo --locale en-GB --frameless
 
 窗口默认请求 GPU 栅格化。设置 `WindowOptions::render_mode_ = RenderMode::CPU` 时，窗口直接创建 Skia 光栅表面，不初始化 GPU 渲染后端。聊天样例接受 `--renderer cpu` 或 `--renderer gpu`。GPU 模式按平台选择直接呈现路径。
 
-- Windows 依次尝试 ANGLE Vulkan、ANGLE D3D11、原生 Vulkan 和原生 D3D12。将同一架构、同时支持 Vulkan 和 D3D11 的 `libEGL.dll`、`libGLESv2.dll` 放在可执行文件旁。启用原生 Vulkan 需要带 Ganesh Vulkan 的 Skia 和 `--ui_vulkan=y`。启用原生 D3D12 需要带 Ganesh Direct3D 的 Skia 和 `--ui_windows_d3d=y`。
+- Windows 依次尝试 ANGLE Vulkan、ANGLE D3D11、原生 Vulkan 和原生 D3D12。将同一架构、同时支持 Vulkan 和 D3D11 的 `libEGL.dll`、`libGLESv2.dll` 放在可执行文件旁。启用原生 Vulkan 需要带 Ganesh Vulkan 的 Skia 和 `--ui_vulkan=y`。启用原生 D3D12 需要带 Ganesh Direct3D 的 Skia 和 `--ui_windows_d3d=y`。启用 NerionView 且选择 `--nerion_backends=d3d12` 时，GPU 窗口直接选择 D3D12，使宿主和嵌入渲染器可以共享队列。
 - Linux X11 和 Wayland 首先尝试原生 Vulkan，其次是 ANGLE Vulkan。将支持相应显示协议的 ANGLE `libEGL.so` 和 `libGLESv2.so` 放在可执行文件旁的 `angle/` 目录。原生 Vulkan 同样使用 `--ui_vulkan=y`。两者不可用时保留系统 EGL，再回退到 CPU。X11 用 Present MSC 驱动帧回调，Wayland 由 `wl_surface.frame` 驱动。
 - macOS 直接用 Skia Metal 提交纹理。Metal 不可用时使用 CPU。
 
@@ -338,6 +360,19 @@ int main() {
   <Button text="关闭" on-click="close"/>
 </Flex>
 ```
+
+### 标签省略与链接
+
+单行 `Label` 宽度不足时默认显示省略号，`text-overflow="clip"` 可改为裁剪。需要多行时设置 `wrap="true"`。省略只影响绘制，`GetText()` 仍返回完整文本。
+
+```xml
+<Flex gap="8">
+  <Label width="180" mode="url" text="https://example.com/documentation"/>
+  <Label mode="email" text="联系支持" link-target="support@example.com"/>
+</Flex>
+```
+
+`mode="url"` 将 HTTP(S) 地址交给默认浏览器，省略协议的域名按 HTTPS 打开。`mode="email"` 接受单个常规 ASCII 邮箱地址并打开默认邮件客户端的撰写界面。`link-target` 可以指定与显示文字不同的地址，`link-color` 可由主题设置。C++ 对应 `SetMode()`、`SetLinkTarget()` 和 `OpenLink()`。鼠标点击与键盘 Enter 共用 `link-activated` 事件，事件值是完整的目标 URI。调用 `PreventDefault()` 可接管打开行为，系统同步拒绝时会发出 `link-open-failed`。
 
 ### 语言文件和模板
 

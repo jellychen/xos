@@ -1,0 +1,84 @@
+/**
+ * @file textures.h
+ * @brief Share native material image uploads and sampler state by immutable source.
+ */
+
+#ifndef NXR_ADAPTER_D3D12_TEXTURES_H
+#define NXR_ADAPTER_D3D12_TEXTURES_H
+
+#include "frame-slot.h"
+#include "../../../scene/texture.h"
+#include "../../../postprocess/color-lut.h"
+
+#include <map>
+
+namespace XOS::Nerion::Detail::D3D {
+
+/**
+ * @brief Cache sampled textures independently of coordinate transforms and material instances.
+ */
+class Textures final {
+public:
+
+    /**
+     * @brief Reserve descriptor storage for the finite combinations of texture sampling.
+     * @param device Native graphics device.
+     */
+    explicit Textures(ID3D12Device* device);
+
+    /**
+     * @brief Resolve an existing native image or upload its authored mip levels.
+     * @param texture Binding whose source owns the pixels.
+     * @param slot Fence-protected storage for upload and destination references.
+     * @return Sampled image valid through the active submission.
+     */
+    [[nodiscard]] ID3D12Resource* Get(
+        const std::shared_ptr<const Texture>& texture,
+        FrameSlot&                            slot);
+
+    /**
+     * @brief Resolve or upload an immutable native 3D color volume.
+     * @param lookup Authored byte or half-float lattice.
+     * @param slot Submission retaining both staging and sampled resources.
+     * @return Volume kept alive through the submission fence.
+     */
+    [[nodiscard]] ID3D12Resource* GetLookup(
+        const std::shared_ptr<const ColorLut>& lookup,
+        FrameSlot&                             slot);
+
+    /**
+     * @brief Find or write the immutable sampler descriptor for this filtering and wrap policy.
+     * @param sampling Texture sampling configuration.
+     * @return GPU descriptor handle valid until device destruction.
+     */
+    [[nodiscard]] D3D12_GPU_DESCRIPTOR_HANDLE Sampler(const TextureSampling& sampling);
+
+    /**
+     * @brief Release dead image sources or discard uploads from a canceled command list.
+     * @param canceled True when some cached images may not have been submitted.
+     */
+    void Collect(bool canceled = false);
+
+    /**
+     * @brief Native sampler heap bound alongside the current CBV/SRV heap.
+     */
+    ComPtr<ID3D12DescriptorHeap> samplers_;
+
+private:
+
+    /**
+     * @brief Device constructing immutable resources and descriptors.
+     */
+    ID3D12Device* device_;
+    UINT          sampler_step_{};
+
+    /**
+     * @brief Cache entries by sampling values or source image identity.
+     */
+    std::map<TextureSampling, UINT> sampler_slots_;
+    std::map<std::weak_ptr<const Texture>, ComPtr<ID3D12Resource>, std::owner_less<>>  images_;
+    std::map<std::weak_ptr<const ColorLut>, ComPtr<ID3D12Resource>, std::owner_less<>> lookups_;
+};
+
+}  // namespace XOS::Nerion::Detail::D3D
+#endif

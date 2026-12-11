@@ -96,10 +96,11 @@ float4 NxrGlitch(texture2d<float> image, texture2d<float> overlayImage,
     float3 color = float3(NxrStraight(SampleEffectImage(image, warped + offset)).r,
         NxrStraight(center).g, NxrStraight(SampleEffectImage(image, warped - offset)).b);
 
-    // The reference hashes the unwarped pixel center using logical bottom-up coordinates.
-    float2 cells = 2.0 * floor(uv * float2(image.get_width(), image.get_height())) + 1.0;
-    float2 noisePosition = float2(cells.x * random.y, cells.y * random.y * 50.0);
-    float hash = fract(sin(dot(noisePosition, float2(12.9898, 78.233))) * 43758.5453);
+    /*
+     * Seed snow from the unwarped bottom-up pixel so chromatic offsets affect only the source.
+     */
+    const uint2 pixel = uint2(floor(uv * float2(image.get_width(), image.get_height())));
+    const float hash = NxrPostNoise(pixel, random.y);
     float snow = (200.0 * shape.x) * (0.2 * hash);
     float alpha = clamp(center.a + snow, 0.0, 1.0);
     return float4((color + snow) * alpha, alpha);
@@ -337,9 +338,8 @@ float4 NxrColorEffect(texture2d<float> image, texture2d<float> overlayImage,
         color = controls.rgb * NxrColorLuma(color);
     } else if (mode == 14) {
         // The reference grain brightens the existing signal, so black and coverage stay intact.
-        const float pi = 3.14159265;
-        float seed = dot(fract(uv + controls.z), float2(12.9898, 78.233));
-        float noise = fract(sin(seed - floor(seed / pi) * pi) * 43758.5453);
+        const uint2 pixel = uint2(floor(uv * extent));
+        const float noise = NxrPostNoise(pixel, controls.z);
         color *= 1.0 + controls.x * clamp(0.1 + noise, 0.0, 1.0);
         if (controls.y != 0.0) {
             color = float3(NxrColorLuma(color));

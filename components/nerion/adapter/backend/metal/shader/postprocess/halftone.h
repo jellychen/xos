@@ -21,7 +21,13 @@ float4 PrintSample(texture2d<float> image, float2 uv) {
 }
 
 float PrintHash(float2 seed) {
-    return fract(sin(dot(floor(seed), float2(12.9898, 78.233))) * 43758.5453);
+    /*
+     * Derive the sample rotation and cell scatter from the same integer cell
+     * on both native backends. Snap near integer boundaries before hashing:
+     * a tiny rounding error in a rotated basis must not select a second seed.
+     */
+    const int2 cell = int2(floor(seed + 0.000125));
+    return NxrPostNoise(as_type<uint2>(cell), 0.0);
 }
 
 float3 PrintTone(texture2d<float> image, float2 point, float2 inverseExtent, float radius) {
@@ -175,7 +181,8 @@ float PrintCachedCoverage(texture2d<float, access::read> atlas, float2 point, fl
     }
     return min(coverage, 1.0);
 }
-float4 PrintHalftone(texture2d<float> image, texture2d<float, access::read> atlas, float2 uv, float4 grid, float4 plates, float4 style,
+float4 PrintHalftone(texture2d<float> image, texture2d<float, access::read> atlas, float2 uv, float2 point,
+                     float4 grid, float4 plates, float4 style,
                    float4 basisRG, float4 basisBlue, float4 originsRG, float4 originBlue) {
     float4 base = PrintSample(image, uv);
     if (base.a <= 0.0) {
@@ -186,7 +193,6 @@ float4 PrintHalftone(texture2d<float> image, texture2d<float, access::read> atla
     int operation = int(style.z);
     if (style.x != 0.0 || operation != 1) {
         float2 inverseExtent = 1.0 / grid.xy;
-        float2 point = uv * grid.xy;
         int shape = int(style.y);
         float3 marks;
         int blueOffset = int(basisBlue.z);
@@ -242,7 +248,8 @@ fragment float4 HalftoneFragment(
     texture2d<float> image [[texture(0)]],
     texture2d<float, access::read> atlas [[texture(1)]],
     constant float4* p [[buffer(0)]]) {
-    return PrintHalftone(image, atlas, float2(input.uv.x, 1.0 - input.uv.y),
+    const float2 pixel = float2(input.position.x, p[0].y - input.position.y);
+    return PrintHalftone(image, atlas, float2(input.uv.x, 1.0 - input.uv.y), pixel,
                         p[0], p[1], p[2], p[3], p[4], p[5], p[6]);
 }
 )msl";

@@ -99,5 +99,45 @@ vertex Raster NxrShaderVertex(uint id [[vertex_id]], constant float4* params [[b
 }
 )msl";
 
+/**
+ * @brief HLSL fragment covering four textures, independent samplers and transparent discard.
+ */
+inline constexpr auto kShaderFixtureD3d12Fragment = R"hlsl(
+cbuffer Params : register(b0) { float4 nxrParams[8]; };
+Texture2D tDiffuse : register(t0);
+Texture2D tAux0 : register(t1);
+Texture2D tAux1 : register(t2);
+Texture2D tAux2 : register(t3);
+SamplerState primary : register(s0);
+SamplerState first : register(s1);
+SamplerState second : register(s2);
+SamplerState third : register(s3);
+struct Raster { float4 position : SV_Position; float2 uv : TEXCOORD0; };
+float4 NxrShaderFragment(Raster input) : SV_Target {
+    const float2 uv = input.uv;
+    const float4 p = nxrParams[1];
+    if (p.w > 0.5 && uv.x >= 0.875) discard;
+    const float4 base = tDiffuse.Sample(primary, uv + float2(0.0, p.z * nxrParams[0].w));
+    const float3 ink = float3(tAux0.Sample(first, uv).r, tAux1.Sample(second, uv).g,
+                              tAux2.Sample(third, uv).b);
+    return float4(base.bgr * p.x + base.a * ink * p.y, base.a);
+}
+)hlsl";
+
+/**
+ * @brief HLSL vertex stage reading the same b0 controls while leaving raster coverage unchanged.
+ */
+inline constexpr auto kShaderFixtureD3d12Vertex = R"hlsl(
+cbuffer Params : register(b0) { float4 nxrParams[8]; };
+struct Raster { float4 position : SV_Position; float2 uv : TEXCOORD0; };
+Raster NxrShaderVertex(uint id : SV_VertexID) {
+    const float2 corner = float2((id << 1) & 2, id & 2);
+    Raster output;
+    output.position = float4(2.0 * corner.x - 1.0, 1.0 - 2.0 * corner.y, 0.0, 1.0);
+    output.uv = float2(lerp(corner.x, 1.0 - corner.x, nxrParams[2].x), corner.y);
+    return output;
+}
+)hlsl";
+
 }  // namespace XOS::Nerion::Benchmark
 #endif

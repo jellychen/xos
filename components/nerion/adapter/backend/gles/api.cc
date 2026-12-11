@@ -15,6 +15,7 @@
 #include <stdexcept>
 
 namespace XOS::Nerion::Detail {
+#if !defined(NXR_GLES_EAGL)
 namespace {
 
 /**
@@ -50,6 +51,7 @@ std::filesystem::path GlesLibrary(const std::filesystem::path& directory) {
 }
 
 }  // namespace
+#endif
 
 /**
  * @brief Load a library with local symbols and preserve the platform failure diagnostics.
@@ -130,6 +132,20 @@ void* DynamicLibrary::Symbol(const char* name) const noexcept {
  * @param directory Directory kind or location to inspect.
  */
 GlesApi::GlesApi(GlesBinding binding, const std::filesystem::path& directory) {
+#if defined(NXR_GLES_EAGL)
+    if (binding == GlesBinding::DYNAMIC || !directory.empty()) {
+        throw std::invalid_argument("Native iOS GLES uses the linked OpenGLES framework");
+    }
+    /*
+     * Scope optional Ganesh and extension symbols to Apple's provider. Other frameworks
+     * in the host process can export the same GL function names.
+     */
+    Dl_info provider{};
+    if (!dladdr(reinterpret_cast<const void*>(&::glGetString), &provider) || !provider.dli_fname) {
+        throw std::runtime_error("Could not locate the linked Apple OpenGLES framework");
+    }
+    gles_ = std::make_unique<DynamicLibrary>(provider.dli_fname);
+#else
 #if defined(NXR_GLES_LINKED)
     if (binding == GlesBinding::LINKED ||
         (binding == GlesBinding::AUTOMATIC && directory.empty())) {
@@ -138,6 +154,8 @@ GlesApi::GlesApi(GlesBinding binding, const std::filesystem::path& directory) {
         }
 #if defined(NXR_GLES_LINKED_ANGLE)
         angle_platform_ = true;
+#else
+        angle_platform_ = false;
 #endif
 #define NXR_LINK_EGL(function, member) member = &::function;
         NXR_EGL_FUNCTIONS(NXR_LINK_EGL)
@@ -158,12 +176,18 @@ GlesApi::GlesApi(GlesBinding binding, const std::filesystem::path& directory) {
         throw std::runtime_error("Missing EGL entry point " #function);
     NXR_EGL_FUNCTIONS(NXR_LOAD_EGL)
 #undef NXR_LOAD_EGL
+#endif
 }
 
 /**
  * @brief Use direct exports first and query extensions through the active driver when necessary.
  */
 void GlesApi::LoadGles() {
+#if defined(NXR_GLES_EAGL)
+#define NXR_LINK_APPLE(function, member) member = &::function;
+    NXR_GL_FUNCTIONS(NXR_LINK_APPLE)
+#undef NXR_LINK_APPLE
+#else
 #if defined(NXR_GLES_LINKED)
     if (!gles_) {
 #define NXR_LINK_GL(function, member) member = &::function;
@@ -180,6 +204,23 @@ void GlesApi::LoadGles() {
         throw std::runtime_error("Missing GLES entry point " #function);
     NXR_GL_FUNCTIONS(NXR_LOAD_GL)
 #undef NXR_LOAD_GL
+#endif
+}
+
+/**
+ * @brief Keep extension resolution on the provider that owns the active GL objects.
+ */
+void* GlesApi::Resolve(const char* name) const noexcept {
+    if (gles_) {
+        if (auto* symbol = gles_->Symbol(name)) {
+            return symbol;
+        }
+    }
+#if defined(NXR_GLES_EAGL)
+    return nullptr;
+#else
+    return reinterpret_cast<void*>(egl_get_proc_address_(name));
+#endif
 }
 
 }  // namespace XOS::Nerion::Detail

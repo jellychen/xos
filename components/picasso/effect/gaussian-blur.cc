@@ -1,0 +1,472 @@
+/**
+ * @file gaussian-blur.cc
+ * @brief Exact and sliding-box Gaussian filtering of premultiplied image pixels.
+ */
+
+#include "gaussian-blur.h"
+#include "../core/failure.h"
+#include "../opt/gaussian-row.h"
+#include "../opt/transpose.h"
+
+#if defined(XOS_PICASSO_GAUSSIAN_MATRIX)
+#include "../opt/gaussian-matrix.h"
+#endif
+
+#include "box-blur-row.h"
+#include "blur-workspace.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <functional>
+#include <stdexcept>
+#include <vector>
+
+#if defined(XOS_PICASSO_PARALLEL_BLUR)
+#include <exception>
+#include <thread>
+#endif
+
+namespace XOS::Picasso::Detail {
+
+#if !(defined(XOS_PICASSO_BLUR_NEON) && (defined(__ARM_NEON) || defined(__ARM_NEON__)))
+/**
+ * @brief Maintains a moving per-channel sum and rounds the normalized output.
+ * @param source Padded source row.
+ * @param destination Separate destination row of matching length.
+ * @param radius Half width of the box.
+ */
+void BoxBlurRow(
+    std::span<const std::uint32_t> source,
+    std::span<std::uint32_t>       destination,
+    int                            radius) noexcept {
+    const auto              r       = static_cast<std::size_t>(radius);
+    const auto              divisor = static_cast<unsigned>(2 * radius + 1);
+    std::array<unsigned, 4> sums{};
+    /**
+     * @brief Moves the box sum by adding and removing packed channel values.
+     * @param entering Pixel newly covered by the box.
+     * @param leaving Pixel no longer covered by the box.
+     */
+    const auto update = [&sums](std::uint32_t entering, std::uint32_t leaving) {
+        for (unsigned channel = 0; channel < sums.size(); ++channel) {
+            const unsigned shift = channel * 8;
+            sums[channel] += (entering >> shift) & 255;
+            sums[channel] -= (leaving >> shift) & 255;
+        }
+    };
+
+    /*
+     * Start with the nonnegative half of the first window. Each step then
+     * exchanges its endpoints, so the cost per pixel stays constant.
+     */
+    for (std::size_t index = 0; index < std::min(r + 1, source.size()); ++index) {
+        update(source[index], 0);
+    }
+    for (std::size_t index = 0; index < source.size(); ++index) {
+        std::uint32_t pixel = 0;
+        for (unsigned channel = 0; channel < sums.size(); ++channel) {
+            pixel |= ((sums[channel] + radius) / divisor) << (channel * 8);
+        }
+        destination[index] = pixel;
+        update(
+            index + r + 1 < source.size() ? source[index + r + 1] : 0,
+            index >= r ? source[index - r] : 0);
+    }
+}
+#endif
+
+}
+
+namespace XOS::Picasso {
+
+namespace {
+
+/**
+ * @brief Computes symmetric box radii whose variances approximate the chosen Gaussian.
+ * @param sigma Positive standard deviation in pixels.
+ * @return Three radii, some of which may be zero.
+ */
+std::array<int, 3> BoxRadii(double sigma) noexcept {
+    const auto   target = static_cast<int>(std::sqrt(4.0 * sigma * sigma + 1.0));
+    const int    lower  = (target % 2 == 0) ? target - 1 : target;
+    const double switches =
+        (12.0 * sigma * sigma - 3.0 * lower * lower - 12.0 * lower - 9.0) / (-4.0 * lower - 4.0);
+    const int narrow = std::clamp(static_cast<int>(std::lround(switches)), 0, 3);
+    return {
+        (lower - 1) / 2 + (narrow == 0),
+        (lower - 1) / 2 + (narrow <= 1),
+        (lower - 1) / 2 + (narrow <= 2)};
+}
+
+/**
+ * @brief Builds a normalized, discrete Gaussian kernel.
+ * @param sigma Positive standard deviation in pixels.
+ * @param weights Reused output storage from negative radius through positive radius.
+ */
+void MakeWeights(double sigma, std::vector<double>& weights) {
+    const auto radius = static_cast<int>(std::ceil(3.0 * sigma));
+    weights.resize(2 * radius + 1);
+    double sum = 0.0;
+    for (int index = -radius; index <= radius; ++index) {
+        const double distance   = index / sigma;
+        const double weight     = std::exp(-0.5 * distance * distance);
+        weights[index + radius] = weight;
+        sum += weight;
+    }
+    for (double& weight : weights) {
+        weight /= sum;
+    }
+}
+
+/**
+ * @brief Extends a scanline according to the requested blur edge mode.
+ * @param input One nonempty image row.
+ * @param padded Destination with room for the source and equal margins.
+ * @param padding Margin width in pixels.
+ * @param edge Edge behavior.
+ */
+void Pad(
+    std::span<const std::uint32_t> input,
+    std::span<std::uint32_t>       padded,
+    std::size_t                    padding,
+    BlurEdge                       edge) {
+    std::ranges::fill(padded.first(padding), edge == BlurEdge::CLAMP ? input.front() : 0);
+    std::ranges::copy(input, padded.begin() + padding);
+    std::ranges::fill(padded.last(padding), edge == BlurEdge::CLAMP ? input.back() : 0);
+}
+
+/**
+ * @brief Filters a row with a symmetric direct Gaussian kernel.
+ * @param input Padded input containing a full kernel window for each output.
+ * @param output Contiguous filtered output.
+ * @param weights Normalized Gaussian kernel.
+ */
+void GaussianRow(
+    std::span<const std::uint32_t> input,
+    std::span<std::uint32_t>       output,
+    std::span<const double>        weights) noexcept {
+    for (std::size_t x = 0; x < output.size(); ++x) {
+        output[x] = Detail::GaussianPixel(input.subspan(x, weights.size()), weights);
+    }
+}
+
+#if defined(XOS_PICASSO_EXACT_BLUR_NEON)
+/**
+ * @brief Prepares fixed-point weights with a conservative bound on quantization error.
+ * @param weights Normalized double-precision weights.
+ * @param fixed Output weights, cleared if the fixed-point method is unsuitable.
+ * @return Maximum accumulated channel error in units of 1/65536.
+ */
+unsigned PrepareFixedKernel(std::span<const double> weights, std::vector<std::uint16_t>& fixed) {
+    constexpr double kScale = 65536.0;
+    double           error  = 0.0;
+    fixed.clear();
+    fixed.reserve(weights.size());
+    for (const double weight : weights) {
+        const double scaled = weight * kScale;
+        const auto   code   = static_cast<unsigned>(scaled + 0.5);
+        if (code >= 65536) {
+            fixed.clear();
+            return 0;
+        }
+        fixed.push_back(static_cast<std::uint16_t>(code));
+        error += std::abs(scaled - code);
+    }
+
+    /*
+     * Each channel is at most 255. One additional fixed-point unit more
+     * than covers double-precision summation error across the longest kernel.
+     * Wide uncertainty would trigger too many scalar retries.
+     */
+    const auto bound = static_cast<unsigned>(std::ceil(255.0 * error)) + 1;
+    if (bound > 8192) {
+        fixed.clear();
+    }
+    return bound;
+}
+#endif
+
+}
+
+/**
+ * @brief Filters horizontal rows without stride-dependent reads in the inner kernel.
+ * @param input Source raster.
+ * @param output Destination of equal size.
+ * @param width Pixels per row.
+ * @param sigma Standard deviation in pixels.
+ * @param quality Gaussian or box filtering.
+ * @param edge Edge extension.
+ * @param transposeOutput Store filtered rows transposed in bounded bands for the next axis.
+ */
+void BlurWorkspace::FilterRows(
+    std::span<const std::uint32_t> input,
+    std::span<std::uint32_t>       output,
+    std::size_t                    width,
+    double                         sigma,
+    BlurQuality                    quality,
+    BlurEdge                       edge,
+    bool                           transposeOutput) {
+    const bool fast  = quality == BlurQuality::FAST && sigma >= 2.0;
+    const auto radii = fast ? BoxRadii(sigma) : std::array<int, 3>{};
+    if (!fast && (sigma != sigma_ || weights_.empty())) {
+        sigma_ = -1;
+        MakeWeights(sigma, weights_);
+#if defined(XOS_PICASSO_EXACT_BLUR_NEON)
+        error_ = PrepareFixedKernel(weights_, fixed_);
+#endif
+        sigma_ = sigma;
+    }
+#if defined(XOS_PICASSO_GAUSSIAN_MATRIX)
+    if (!fast &&
+        Detail::TryGaussianMatrix(
+            input, output, width, weights_, edge, transposeOutput, matrix_scratch_, padded_)) {
+        return;
+    }
+#endif
+    const auto& weights = weights_;
+    const auto  padding = static_cast<std::size_t>(
+        fast ? radii[0] + radii[1] + radii[2] : static_cast<int>(weights.size() / 2));
+    const auto  rowCount = input.size() / width;
+    std::size_t jobs     = 1;
+#if defined(XOS_PICASSO_PARALLEL_BLUR)
+    constexpr std::size_t kMaxWorkers = 4;
+    /*
+     * Large rasters provide enough independent, contiguous rows to offset
+     * worker startup. Small UI effects stay on the requesting thread.
+     */
+    if (input.size() >= 256 * 1024 && rowCount >= 32 && (fast || weights.size() >= 7)) {
+        const auto hardware = std::thread::hardware_concurrency();
+        jobs                = std::clamp(std::size_t(hardware), std::size_t(1), kMaxWorkers);
+    }
+#endif
+    constexpr std::size_t kBandRows = 8;
+    const auto            bandRows  = std::min(rowCount, kBandRows);
+    bands_.resize(transposeOutput ? width * bandRows * jobs : 0);
+    const auto rowLength = width + 2 * padding;
+    padded_.resize(rowLength * jobs);
+    boxes_.resize(fast ? padded_.size() : 0);
+
+    /**
+     * @brief Processes one disjoint band with private padded and temporary scanlines.
+     * @param job Index of the band and the scratch region reserved for it.
+     */
+    const auto process = [&](std::size_t job) noexcept {
+        auto       local      = std::span(padded_).subspan(job * rowLength, rowLength);
+        auto       temporary  = fast ? std::span(boxes_).subspan(job * rowLength, rowLength)
+                                     : std::span<std::uint32_t>{};
+        const auto rowsPerJob = rowCount / jobs;
+        const auto remainder  = rowCount % jobs;
+        const auto first      = rowsPerJob * job + std::min(job, remainder);
+        const auto last       = first + rowsPerJob + (job < remainder);
+        /*
+         * Padding by the sum of the box radii preserves contributions that
+         * leave and reenter the image between the individual passes.
+         */
+        auto band      = transposeOutput
+                             ? std::span(bands_).subspan(job * width * bandRows, width * bandRows)
+                             : std::span<std::uint32_t>{};
+        auto bandStart = first;
+        for (auto y = first; y < last; ++y) {
+            const auto offset = y * width;
+            Pad(input.subspan(offset, width), local, padding, edge);
+            const auto row = transposeOutput ? band.subspan((y - bandStart) * width, width)
+                                             : output.subspan(offset, width);
+            if (fast) {
+                for (int radius : radii) {
+                    if (radius != 0) {
+                        Detail::BoxBlurRow(local, temporary, radius);
+                        std::swap(local, temporary);
+                    }
+                }
+                std::ranges::copy(local.subspan(padding, width), row.begin());
+            } else {
+#if defined(XOS_PICASSO_EXACT_BLUR_NEON)
+                if (!fixed_.empty()) {
+                    Detail::GaussianRowNeon(local, row, weights, fixed_, error_);
+                } else {
+                    GaussianRow(local, row, weights);
+                }
+#else
+                GaussianRow(local, row, weights);
+#endif
+            }
+            if (transposeOutput && (y + 1 - bandStart == bandRows || y + 1 == last)) {
+                Detail::TransposePixels(
+                    band, width, output.subspan(bandStart), rowCount, width, y + 1 - bandStart);
+                bandStart = y + 1;
+            }
+        }
+    };
+
+#if defined(XOS_PICASSO_PARALLEL_BLUR)
+    std::array<std::thread, kMaxWorkers - 1> workers;
+    std::size_t                              started = 0;
+    try {
+        for (; started + 1 < jobs; ++started) {
+            workers[started] = std::thread(process, started);
+        }
+    } catch (const std::exception&) {
+        /*
+         * A host can reject thread creation under load. The unstarted bands
+         * are still completed in order by the calling thread.
+         */
+    }
+    for (auto job = started; job < jobs; ++job) {
+        process(job);
+    }
+    for (std::size_t job = 0; job < started; ++job) {
+        workers[job].join();
+    }
+#else
+    process(0);
+#endif
+}
+
+/**
+ * @brief Creates an isotropic blur.
+ * @param sigma Standard deviation in pixels.
+ * @param quality Kernel selection.
+ * @param edge Edge extension.
+ */
+GaussianBlur::GaussianBlur(double sigma, BlurQuality quality, BlurEdge edge)
+    : GaussianBlur(sigma, sigma, quality, edge) {
+}
+
+/**
+ * @brief Validates sigma and retains an independent blur width on each axis.
+ * @param sigmaX Horizontal standard deviation in pixels.
+ * @param sigmaY Vertical standard deviation in pixels.
+ * @param quality Kernel selection.
+ * @param edge Edge extension.
+ */
+GaussianBlur::GaussianBlur(double sigmaX, double sigmaY, BlurQuality quality, BlurEdge edge)
+    : sigma_x_(sigmaX), sigma_y_(sigmaY), quality_(quality), edge_(edge) {
+    if (!(sigmaX >= 0.0 && sigmaX <= 256.0 && sigmaY >= 0.0 && sigmaY <= 256.0)) {
+        Detail::Fail<std::invalid_argument>("Picasso blur sigma must be between 0 and 256 pixels");
+    }
+}
+
+/**
+ * @brief Applies the separable filter, allocating work storage before modifying the output.
+ * @param source Input pixels.
+ * @param destination Destination of the same size, including a possible in-place draw.
+ */
+void GaussianBlur::Apply(const Image& source, Image& destination) const {
+    BlurWorkspace workspace;
+#if defined(XOS_PICASSO_COVERAGE_CACHE)
+    if (ApplyVerified(source, destination, workspace)) {
+        return;
+    }
+#endif
+    Apply(source, destination, workspace);
+}
+
+/**
+ * @brief Reuses intermediate images and padded rows while evaluating both axes.
+ * @param source Input raster for this invocation.
+ * @param destination Native target of equal dimensions.
+ * @param workspace Scratch storage exclusively borrowed for this call.
+ */
+void GaussianBlur::Apply(const Image& source, Image& destination, BlurWorkspace& workspace) const {
+    if (source.Width() != destination.Width() || source.Height() != destination.Height()) {
+        Detail::Fail<std::invalid_argument>("Picasso blur source and destination sizes differ");
+    }
+    if (sigma_x_ == 0.0 && sigma_y_ == 0.0) {
+        if (&source != &destination) {
+            source.CopyTo(destination);
+        }
+        return;
+    }
+    if (source.StridePixels() != static_cast<std::size_t>(source.Width()) ||
+        destination.StridePixels() != static_cast<std::size_t>(destination.Width())) {
+        auto& packed = workspace.Packed(source.Width(), source.Height());
+        source.CopyTo(packed);
+        Apply(packed, packed, workspace);
+        packed.CopyTo(destination);
+        return;
+    }
+    const auto input  = source.Pixels();
+    const auto output = destination.Pixels();
+    if (input.empty()) {
+        return;
+    }
+
+    /*
+     * The output is written only after the filtering passes finish. A vertical
+     * pass works on tiled transposed inputs so both blur axes use contiguous rows.
+     */
+    const auto width  = static_cast<std::size_t>(source.Width());
+    const auto height = static_cast<std::size_t>(source.Height());
+    if (sigma_y_ == 0.0) {
+        const std::less<const std::uint32_t*> before;
+        if (input.data() != output.data() && before(input.data(), output.data() + output.size()) &&
+            before(output.data(), input.data() + input.size())) {
+            auto& snapshot = workspace.Packed(source.Width(), source.Height());
+            source.CopyTo(snapshot);
+            workspace.FilterRows(snapshot.Pixels(), output, width, sigma_x_, quality_, edge_);
+        } else {
+            workspace.FilterRows(input, output, width, sigma_x_, quality_, edge_);
+        }
+        return;
+    }
+    /*
+     * Stage the horizontal pass before writing the destination, including for
+     * partially overlapping rasters. Both axes can now read contiguous scanlines.
+     */
+    if (!workspace.transposed_ || workspace.capacity_ < input.size()) {
+        workspace.transposed_ = std::make_unique_for_overwrite<std::uint32_t[]>(input.size());
+        workspace.capacity_   = input.size();
+    }
+    const std::span<std::uint32_t> transposed{workspace.transposed_.get(), input.size()};
+    if (sigma_x_ == 0.0) {
+        Detail::TransposePixels(input, width, transposed, height, width, height);
+    } else {
+        workspace.FilterRows(input, transposed, width, sigma_x_, quality_, edge_, true);
+    }
+#if defined(XOS_PICASSO_GAUSSIAN_MATRIX)
+    /*
+     * A matrix tile writes each output column contiguously during the vertical
+     * pass, saving a full-image transpose.
+     */
+    if (quality_ == BlurQuality::EXACT && sigma_y_ >= 4.0 && height >= 32 && width >= 16) {
+        workspace.FilterRows(transposed, output, height, sigma_y_, quality_, edge_, true);
+        return;
+    }
+#endif
+    workspace.FilterRows(transposed, transposed, height, sigma_y_, quality_, edge_);
+    Detail::TransposePixels(transposed, height, output, width, height, width);
+}
+
+/**
+ * @brief Allocates a destination and writes the filtered image into it.
+ * @param source Input image.
+ * @return Owned output at the original size.
+ */
+std::unique_ptr<Image> GaussianBlur::Apply(const Image& source) const {
+    auto result = std::make_unique<Image>(source.Width(), source.Height());
+    Apply(source, *result);
+    return result;
+}
+
+/**
+ * @brief Computes the margins needed for an equivalent cropped blur.
+ * @return Horizontal and vertical support in pixels.
+ */
+std::pair<int, int> GaussianBlur::PixelSupport() const noexcept {
+    /**
+     * @brief Computes the exact support radius of one configured blur pass.
+     * @param sigma Standard deviation along the axis.
+     * @return Number of pixels needed beyond one output sample.
+     */
+    const auto radius = [this](double sigma) {
+        if (quality_ == BlurQuality::FAST && sigma >= 2.0) {
+            const auto boxes = BoxRadii(sigma);
+            return boxes[0] + boxes[1] + boxes[2];
+        }
+        return static_cast<int>(std::ceil(3.0 * sigma));
+    };
+    return {radius(sigma_x_), radius(sigma_y_)};
+}
+
+}

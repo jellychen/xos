@@ -30,6 +30,7 @@ namespace {
 CONTROLTYPEID ControlType(AccessibilityRole role) noexcept {
     switch (role) {
     case AccessibilityRole::LABEL:          return UIA_TextControlTypeId;
+    case AccessibilityRole::LINK:           return UIA_HyperlinkControlTypeId;
     case AccessibilityRole::BUTTON:         return UIA_ButtonControlTypeId;
     case AccessibilityRole::CHECK_BOX:      return UIA_CheckBoxControlTypeId;
     case AccessibilityRole::RADIO_BUTTON:   return UIA_RadioButtonControlTypeId;
@@ -92,6 +93,7 @@ bool CanSetValue(const AccessibilityNode& node) noexcept {
  */
 bool CanInvoke(const AccessibilityNode& node) noexcept {
     return node.role_ == AccessibilityRole::BUTTON ||
+           node.role_ == AccessibilityRole::LINK ||
            node.role_ == AccessibilityRole::RADIO_BUTTON ||
            (node.role_ == AccessibilityRole::ROW && node.row_pressable_);
 }

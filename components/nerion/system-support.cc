@@ -13,7 +13,7 @@ namespace XOS::Nerion {
  * @return The component's system support level.
  */
 XOS::SystemSupport IsCurrentSystemSupported() noexcept {
-#if defined(NXR_HAS_METAL) || defined(NXR_HAS_GLES) || defined(NXR_HAS_VULKAN)
+#if defined(NXR_HAS_METAL) || defined(NXR_HAS_GLES) || defined(NXR_HAS_VULKAN) || defined(NXR_HAS_D3D12)
     return SystemSupport::SUPPORTED;
 #else
     return SystemSupport::PARTIALLY_SUPPORTED;

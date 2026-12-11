@@ -15,6 +15,9 @@
 #include "include/gpu/ganesh/GrDirectContext.h"
 #include "include/gpu/ganesh/SkSurfaceGanesh.h"
 #include "include/gpu/ganesh/SkImageGanesh.h"
+#if defined(NXR_HAS_D3D12) && defined(SK_DIRECT3D)
+#include "include/gpu/ganesh/d3d/GrD3DBackendContext.h"
+#endif
 #if defined(SK_METAL)
 #include "include/gpu/ganesh/mtl/GrMtlBackendSurface.h"
 #endif
@@ -54,18 +57,45 @@ NerionHost::NerionHost(GrDirectContext& context, Nerion::IsolatedOptions options
  */
 NerionHost::~NerionHost() {
     std::erase(hosts, this);
+    if (renderer_ && options_.host_.backend_ == Nerion::Backend::GLES) {
+        /*
+         * The borrowed EGL context can outlive this host. Releasing the last producer
+         * destroys its GL objects and can change bindings cached by the UI's Ganesh context.
+         */
+        views_.clear();
+        renderer_.reset();
+        context_.resetContext();
+    }
 }
 
 /**
  * @brief Look up the actual tile replay device, even when several windows are painting.
  */
-NerionHost* NerionHost::Find(const GrDirectContext* context) noexcept {
+NerionHost* NerionHost::Find(GrDirectContext::DirectContextID device) noexcept {
     for (auto* host : hosts) {
-        if (&host->context_ == context) {
+        if (host->context_.directContextID() == device) {
             return host;
         }
     }
     return nullptr;
+}
+
+/**
+ * @brief Resolve the widget only within this window's live registry.
+ * @param view Widget requesting access on the submission thread.
+ * @return Weak logical renderer handle, empty before successful setup.
+ */
+std::weak_ptr<Nerion::Isolated> NerionHost::GetRenderer(const NerionView& view) const noexcept {
+    const auto entry = views_.find(&view);
+    return entry == views_.end() ? std::weak_ptr<Nerion::Isolated>{} : entry->second;
+}
+
+/**
+ * @brief Drop only the departing widget's renderer and compositor state.
+ * @param view Widget previously painted on this device.
+ */
+void NerionHost::ReleaseRenderer(const NerionView& view) noexcept {
+    views_.erase(&view);
 }
 
 /**
@@ -84,7 +114,13 @@ sk_sp<SkSurface> NerionHost::MakeSurface(SkISize size) const {
 /**
  * @brief Flush prior consumers, render into a writable texture, and publish its final state.
  */
-sk_sp<SkImage> NerionHost::Draw(const Nerion::View& root, SkSurface& surface, float ratio) {
+sk_sp<SkImage> NerionHost::Draw(
+    const NerionView&                             view,
+    const Nerion::View*                           root,
+    SkSurface&                                    surface,
+    float                                         ratio,
+    const std::function<void(Nerion::Isolated&)>* setup,
+    bool                                          replace) {
     if (drawing_ || context_.abandoned() || surface.recordingContext() != &context_) {
         throw std::runtime_error("NerionView has no available submission context");
     }
@@ -118,12 +154,21 @@ sk_sp<SkImage> NerionHost::Draw(const Nerion::View& root, SkSurface& surface, fl
     });
     if (!renderer_) {
         renderer_ = std::make_unique<Nerion::Isolated>(options_);
+    }
+
+    const auto                        entry = views_.find(&view);
+    std::unique_ptr<Nerion::Isolated> candidate;
+    if (entry == views_.end() || replace) {
         /*
-         * The borrowed Skia image advertises sRGB. Encode the composed linear RGB once
-         * before publishing it. Use floating-point intermediates when renderable so dark
-         * skin does not lose precision before conversion. Alpha stays linear on either path.
+         * Keep the previous renderer available until the replacement has produced a
+         * sampleable frame. Setup and user painters can both fail on the first submission.
          */
-        renderer_->UseDisplayOutput();
+        candidate = renderer_->CreateHostedPeer();
+        candidate->SetTransparentBackground(true);
+        candidate->UseDisplayOutput();
+        if (setup) {
+            (*setup)(*candidate);
+        }
     }
 
     const Nerion::PixelSize size{surface.width(), surface.height()};
@@ -156,10 +201,26 @@ sk_sp<SkImage> NerionHost::Draw(const Nerion::View& root, SkSurface& surface, fl
             &surface, [](const SkSurface* owner) { owner->unref(); });
     }
 #endif
+#if defined(NXR_HAS_D3D12) && defined(SK_DIRECT3D)
+    GrD3DTextureResourceInfo d3d;
+    if (backend == Nerion::Backend::D3D12 && texture.getD3DTextureResourceInfo(&d3d) &&
+        d3d.fResource.get()) {
+        /*
+         * Submit the copy on Ganesh's direct queue and restore its tracked access state.
+         * The producer retains the backing surface independently of the consumer image.
+         */
+        target = Nerion::HostTexture::D3D12(
+            d3d.fResource.get(), size, static_cast<std::uint32_t>(d3d.fResourceState));
+        surface.ref();
+        target.lifetime_ = std::shared_ptr<const SkSurface>(
+            &surface, [](const SkSurface* owner) { owner->unref(); });
+    }
+#endif
     if (!target.handle_) {
         throw std::runtime_error("NerionView could not export a compatible window texture");
     }
-    renderer_->RenderToTexture(root, target, ratio);
+    auto& logical = candidate ? *candidate : *entry->second;
+    logical.RenderToTexture(root ? *root : logical.Root(), target, ratio);
 #if defined(NXR_HAS_VULKAN)
     if (backend == Nerion::Backend::VULKAN) {
         GrBackendTextures::SetVkImageLayout(&texture, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -174,7 +235,7 @@ sk_sp<SkImage> NerionHost::Draw(const Nerion::View& root, SkSurface& surface, fl
      * recorded pictures keep this same texture pinned without copying its pixels.
      */
     surface.ref();
-    return SkImages::BorrowTextureFrom(
+    auto image = SkImages::BorrowTextureFrom(
         &context_,
         texture,
         origin,
@@ -183,8 +244,14 @@ sk_sp<SkImage> NerionHost::Draw(const Nerion::View& root, SkSurface& surface, fl
         info.refColorSpace(),
         [](void* owner) { static_cast<SkSurface*>(owner)->unref(); },
         &surface);
+    if (!image) {
+        throw std::runtime_error("Could not sample the NerionView output");
+    }
+    if (candidate) {
+        views_.insert_or_assign(&view, std::move(candidate));
+    }
+    return image;
 }
-
 }
 
 #endif

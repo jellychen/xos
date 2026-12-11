@@ -11,9 +11,15 @@
 
 #include "include/core/SkSurface.h"
 
-#include <memory>
+#include "include/gpu/ganesh/GrDirectContext.h"
 
-class GrDirectContext;
+#include <functional>
+#include <memory>
+#include <unordered_map>
+
+namespace XOS::UI {
+class NerionView;
+}
 
 namespace XOS::Nerion {
 class Isolated;
@@ -23,7 +29,7 @@ class View;
 namespace XOS::UI::Detail {
 
 /**
- * @brief Owns one lazy Nerion renderer for a native UI device on its submission thread.
+ * @brief Owns per-widget compositors on a single window GPU device and submission thread.
  * @details Destroy before abandoning Ganesh, with the window EGL context current for GLES.
  */
 class NerionHost final {
@@ -45,7 +51,21 @@ public:
     /**
      * @brief Resolve the host for this canvas, including windows nested on the same thread.
      */
-    [[nodiscard]] static NerionHost* Find(const GrDirectContext* context) noexcept;
+    [[nodiscard]] static NerionHost* Find(GrDirectContext::DirectContextID device) noexcept;
+
+    /**
+     * @brief Look up the window-owned logical renderer for a live widget.
+     * @param view Widget whose configuration and compositor histories are isolated.
+     * @return Weak access revoked when the widget or its host releases the renderer.
+     */
+    [[nodiscard]] std::weak_ptr<Nerion::Isolated> GetRenderer(
+        const NerionView& view) const noexcept;
+
+    /**
+     * @brief Release a widget's CPU render state while preserving the host's shared GPU caches.
+     * @param view Widget leaving this host.
+     */
+    void ReleaseRenderer(const NerionView& view) noexcept;
 
     /**
      * @brief Allocate a single-sample surface whose format and origin match the producer.
@@ -55,8 +75,21 @@ public:
     /**
      * @brief Publish the composed tree into this surface and borrow its color texture for UI
      * sampling.
+     * @param view Widget owning the logical renderer.
+     * @param root Widget's explicit content, or null to render its own renderer tree.
+     * @param surface Unleased destination texture on this host.
+     * @param ratio Physical pixels per logical point.
+     * @param setup Optional initializer for a fresh renderer.
+     * @param replace Whether to replace previously configured state.
+     * @return Image retaining the written texture for subsequent UI sampling.
      */
-    [[nodiscard]] sk_sp<SkImage> Draw(const Nerion::View& root, SkSurface& surface, float ratio);
+    [[nodiscard]] sk_sp<SkImage> Draw(
+        const NerionView&                             view,
+        const Nerion::View*                           root,
+        SkSurface&                                    surface,
+        float                                         ratio,
+        const std::function<void(Nerion::Isolated&)>* setup,
+        bool                                          replace);
 
 private:
 
@@ -74,6 +107,11 @@ private:
      * @brief Created on the first embedded draw, shared by the window's views.
      */
     std::unique_ptr<Nerion::Isolated> renderer_;
+
+    /**
+     * @brief Per-widget state released on widget destruction, migration or host teardown.
+     */
+    std::unordered_map<const NerionView*, std::shared_ptr<Nerion::Isolated>> views_;
 
     /**
      * @brief Prevent nested callbacks from reentering the same submission stream.

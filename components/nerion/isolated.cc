@@ -56,6 +56,18 @@ public:
     }
 
     /**
+     * @brief Construct fresh per-view state while sharing device-owned caches and bindings.
+     * @param device Existing hosted GPU device used on this thread.
+     */
+    explicit Impl(const std::shared_ptr<Detail::Device>& device)
+        : device_(device),
+          compositor_(
+              device->MaxSampledTextureExtent(),
+              device->SupportsScreenSpaceAmbientOcclusion()),
+          hosted_(true) {
+    }
+
+    /**
      * @brief Select a device that can initialize the requested output, including an optional
      * window.
      * @param surface Optional native window. A null surface with nonempty size requests a headless
@@ -73,6 +85,13 @@ public:
         ValidateSize(size, ratio);
         if (surface && options.host_.backend_ != Backend::AUTOMATIC) {
             throw std::invalid_argument("An exclusive window requires a renderer-owned device");
+        }
+        /*
+         * A CAEAGLLayer accepts only the native iOS GLES presentation API.
+         */
+        if (surface && surface->Kind() == SurfaceKind::APPLE_EAGL_LAYER &&
+            options.backend_ == Backend::AUTOMATIC) {
+            options.backend_ = Backend::GLES;
         }
         const auto open = [&] {
             auto state = std::make_unique<Impl>(options, surface);
@@ -112,6 +131,9 @@ public:
 #if !defined(NXR_DESKTOP_VULKAN_WSI) && defined(NXR_HAS_VULKAN)
                  Backend::VULKAN,
 #endif
+#if defined(NXR_HAS_D3D12)
+                 Backend::D3D12,
+#endif
                  Backend::AUTOMATIC}) {
             if (candidate == Backend::AUTOMATIC) {
                 break;
@@ -146,7 +168,7 @@ public:
         if (std::this_thread::get_id() != thread_) {
             throw std::logic_error("Isolated must be used on its submission thread");
         }
-        if (submitting_) {
+        if (device_->submitting_) {
             throw std::logic_error("Isolated cannot be called recursively from a view painter");
         }
     }
@@ -220,8 +242,9 @@ public:
      */
     template <class Plan, class Execute>
     auto Submit(Plan&& plan, Execute&& execute) {
-        submitting_ = true;
-        bool began  = false;
+        device_->submitting_             = true;
+        device_->may_have_failed_writes_ = true;
+        bool began                       = false;
         try {
             const auto& frame = std::forward<Plan>(plan)();
             began             = true;
@@ -236,11 +259,11 @@ public:
                 mesh_instance_stats_ = frame.mesh_instance_stats_;
                 compositor_.Finish(true);
             }
-            submitting_ = false;
+            device_->submitting_ = false;
             return result;
         } catch (...) {
-            compositor_.Finish(false, began);
-            submitting_ = false;
+            compositor_.Finish(false, began && device_->may_have_failed_writes_);
+            device_->submitting_ = false;
             throw;
         }
     }
@@ -443,11 +466,6 @@ public:
     const std::thread::id thread_{std::this_thread::get_id()};
 
     /**
-     * @brief True while a backend may be using borrowed views and renderer resources.
-     */
-    bool submitting_{};
-
-    /**
      * @brief Mesh instance counts published only by successful submissions.
      */
     MeshInstanceStats mesh_instance_stats_;
@@ -460,7 +478,7 @@ public:
     /**
      * @brief Owns the backend context and GPU resources.
      */
-    std::unique_ptr<Detail::Device> device_;
+    std::shared_ptr<Detail::Device> device_;
 
     /**
      * @brief Holds and reuses CPU frame plan buffers.
@@ -588,6 +606,25 @@ Isolated::Isolated(
  * @brief Release the privately owned device and compositor in submission order.
  */
 Isolated::~Isolated() = default;
+
+/**
+ * @brief Create a new compositor and retain the common backend for its submissions.
+ * @param host Existing hosted renderer on the current submission thread.
+ */
+Isolated::Isolated(Impl& host) : impl_(std::make_unique<Impl>(host.device_)) {
+}
+
+/**
+ * @brief Allocate per-client state for offscreen rendering on the same host stream.
+ * @return Independent logical renderer sharing this hosted device.
+ */
+std::unique_ptr<Isolated> Isolated::CreateHostedPeer() const {
+    impl_->RequireRenderThread();
+    if (!impl_->hosted_) {
+        throw std::logic_error("Renderer peers require a borrowed host device");
+    }
+    return std::unique_ptr<Isolated>(new Isolated(*impl_));
+}
 
 /**
  * @brief Keep the old handle alive until the backend accepts the new one.

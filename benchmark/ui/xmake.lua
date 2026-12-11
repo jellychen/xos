@@ -217,6 +217,9 @@ if has_views("nerion_view") then
         add_files("tests/nerion/*.cc")
         add_tests("window-clock", {runargs = {"window"}})
         add_tests("layered-clock", {runargs = {"layered"}})
+        if is_plat("windows") and has_config("ui_windows_d3d") and NXR_FEATURES and NXR_FEATURES.d3d12 then
+            add_tests("d3d12-viewport", {runargs = {"d3d12"}})
+        end
         local angle = get_config("angle_headers") or ""
         if angle ~= "" then
             add_sysincludedirs(angle)
@@ -276,5 +279,8 @@ if XOS_BUILD_UI_NERION and is_plat("macosx", "windows", "mingw", "linux") then
         add_deps("nerion_desktop")
         add_files("tests/desktop-window/*.cc")
         add_tests("exclusive-window")
+        if is_plat("windows") and NXR_FEATURES and NXR_FEATURES.d3d12 then
+            add_tests("d3d12-exclusive", {runargs = {"d3d12"}})
+        end
     target_end()
 end

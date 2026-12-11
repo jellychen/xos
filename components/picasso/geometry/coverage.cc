@@ -1,0 +1,381 @@
+/**
+ * @file coverage.cc
+ * @brief Analytic integration of trapezoids against a pixel row.
+ */
+
+#include "coverage.h"
+
+#if defined(XOS_PICASSO_POLYGON_GROUPS)
+#include "polygon-groups.h"
+#endif
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace XOS::Picasso::Detail {
+
+namespace {
+
+/**
+ * @brief Integrates a linear edge's clamped distance from the pixel's left edge.
+ * @param a Edge location relative to the pixel's left boundary at one end.
+ * @param b Edge location relative to the same boundary at the other end.
+ * @return Average clamped distance across the segment.
+ */
+double IntegrateRamp(double a, double b) noexcept {
+    /*
+     * Sort the end values so the integral is a linear ramp over a uniform interval.
+     * Its support inside the pixel uses the trapezoid rule, followed by a unit plateau.
+     */
+    if (a > b) {
+        std::swap(a, b);
+    }
+    if (b <= 0.0 || a >= 1.0) {
+        return a >= 1.0 ? 1.0 : 0.0;
+    }
+    if (a >= 0.0 && b <= 1.0) {
+        return (a + b) * 0.5;
+    }
+    const double low  = std::max(a, 0.0);
+    const double high = std::min(b, 1.0);
+    return ((high - low) * (low + high) * 0.5 + std::max(b - 1.0, 0.0)) / (b - a);
+}
+
+/**
+ * @brief Emits explicit edge areas and any uniform interior between them.
+ * @param span Filled trapezoid intersecting the row.
+ * @param y Row origin.
+ * @param left Left clip edge.
+ * @param right Exclusive right clip edge.
+ * @param write Callback receiving an interval and its integrated pixel area.
+ */
+void VisitAreas(const Trapezoid& span, int y, int left, int right, const auto& write) {
+    /*
+     * Only the columns crossed by an edge need the integral. Every column
+     * fully between both linear edges receives the same vertical coverage.
+     */
+    const double top    = std::max(span.top_, static_cast<double>(y));
+    const double bottom = std::min(span.bottom_, static_cast<double>(y + 1));
+    const double height = bottom - top;
+    if (height <= 0.0) {
+        return;
+    }
+    double leftTop = span.top_left_, rightTop = span.top_right_;
+    double leftBottom = span.bottom_left_, rightBottom = span.bottom_right_;
+    if (top != span.top_) {
+        const double start = (top - span.top_) / (span.bottom_ - span.top_);
+        leftTop            = std::lerp(span.top_left_, span.bottom_left_, start);
+        rightTop           = std::lerp(span.top_right_, span.bottom_right_, start);
+    }
+    if (bottom != span.bottom_) {
+        const double end = (bottom - span.top_) / (span.bottom_ - span.top_);
+        leftBottom       = std::lerp(span.top_left_, span.bottom_left_, end);
+        rightBottom      = std::lerp(span.top_right_, span.bottom_right_, end);
+    }
+    const int begin = std::max(left, static_cast<int>(std::floor(std::min(leftTop, leftBottom))));
+    const int limit = std::min(right, static_cast<int>(std::ceil(std::max(rightTop, rightBottom))));
+    if (begin >= limit) {
+        return;
+    }
+    const int fullBegin =
+        std::clamp(static_cast<int>(std::ceil(std::max(leftTop, leftBottom))), begin, limit);
+    const int fullEnd =
+        std::clamp(static_cast<int>(std::floor(std::min(rightTop, rightBottom))), fullBegin, limit);
+
+    /**
+     * @brief Integrates each pixel crossed by either boundary line.
+     * @param first Inclusive starting column.
+     * @param stop Exclusive ending column.
+     */
+    const auto edges = [&](int first, int stop) {
+        for (int x = first; x < stop; ++x) {
+            const double rightArea = IntegrateRamp(rightTop - x, rightBottom - x);
+            const double leftArea  = IntegrateRamp(leftTop - x, leftBottom - x);
+            write(x, x + 1, height * std::max(0.0, rightArea - leftArea));
+        }
+    };
+    edges(begin, fullBegin);
+    if (fullBegin < fullEnd) {
+        write(fullBegin, fullEnd, height);
+    }
+    edges(fullEnd, limit);
+}
+
+}
+
+/**
+ * @brief Accumulates a trapezoid's coverage with prefix deltas for uniform intervals.
+ * @param span Filled trapezoid intersecting the row.
+ * @param y Row origin.
+ * @param left Origin of the buffers in image pixels.
+ * @param coverage Pixel areas.
+ * @param deltas Coverage changes for uniform runs with one trailing sentinel.
+ * @param touched Bit mask of columns at which coverage may change on this row.
+ */
+void AccumulateRow(
+    const Trapezoid&         span,
+    int                      y,
+    int                      left,
+    std::span<double>        coverage,
+    std::span<double>        deltas,
+    std::span<std::uint64_t> touched) noexcept {
+    VisitAreas(
+        span,
+        y,
+        left,
+        left + static_cast<int>(coverage.size()),
+        [&](int begin, int end, double area) {
+            const auto first = static_cast<unsigned>(begin - left);
+            const auto last  = static_cast<unsigned>(end - left);
+            touched[first / 64] |= std::uint64_t{1} << (first % 64);
+            touched[last / 64] |= std::uint64_t{1} << (last % 64);
+            if (end == begin + 1) {
+                coverage[begin - left] += area;
+            } else {
+                deltas[begin - left] += area;
+                deltas[end - left] -= area;
+            }
+        });
+}
+
+/**
+ * @brief Paints one trapezoid directly when it is the entire contribution to a row.
+ * @param span Filled trapezoid intersecting the row.
+ * @param y Row origin.
+ * @param left Left clip edge.
+ * @param right Exclusive right clip edge.
+ * @param data User data forwarded to the writer.
+ * @param writer Callback receiving visible pixel regions.
+ */
+void EmitTrapezoidRow(
+    const Trapezoid& span,
+    int              y,
+    int              left,
+    int              right,
+    void*            data,
+    CoverageWriter   writer) {
+    VisitAreas(span, y, left, right, [&](int begin, int end, double area) {
+        const unsigned mask = QuantizeCoverage(area);
+        if (mask != 0) {
+            writer(data, {begin, y, end, y + 1}, mask);
+        }
+    });
+}
+
+#if defined(XOS_PICASSO_POLYGON_GROUPS)
+namespace {
+
+/**
+ * @brief Converts a geometric area to a coverage byte away from rounding ties.
+ * @param area Signed-edge or trapezoid integral within the pixel.
+ * @param result Receives the byte for a well-separated value.
+ * @return False near a threshold where another integration order could change the byte.
+ */
+bool StoreCoverage(double area, std::uint8_t& result) noexcept {
+    const double     scaled          = std::clamp(area, 0.0, 1.0) * 255.0;
+    const auto       rounded         = static_cast<unsigned>(scaled + 0.5);
+    constexpr double kRoundingMargin = 1e-6;
+    result                           = static_cast<std::uint8_t>(rounded);
+    return std::abs(scaled - rounded) < 0.5 - kRoundingMargin;
+}
+
+/**
+ * @brief Tests small contours for self-intersection before summing signed edge areas.
+ * @param vertices Between three and eight vertices in traversal order.
+ * @param clockwise Receives the orientation in device coordinates.
+ * @return True when the signed integral equals the area for either fill rule.
+ */
+bool IsSimpleContour(std::span<const PathCommand> vertices, bool& clockwise) noexcept {
+    const auto size = vertices.size();
+
+    /**
+     * @brief Evaluates signed twice-area in a coordinate system local to one edge.
+     * @param a First endpoint.
+     * @param b Second endpoint.
+     * @param p Query point.
+     * @return Positive or negative according to the side of the edge.
+     */
+    const auto side = [](Point a, Point b, Point p) {
+        return (b.x_ - a.x_) * (p.y_ - a.y_) - (b.y_ - a.y_) * (p.x_ - a.x_);
+    };
+    double     area   = 0.0;
+    const auto origin = vertices.front().points_[0];
+    for (std::size_t i = 2; i < size; ++i) {
+        area += side(origin, vertices[i - 1].points_[0], vertices[i].points_[0]);
+    }
+    if (std::abs(area) < 1e-10) {
+        return false;
+    }
+    clockwise = area > 0.0;
+
+    /**
+     * @brief Checks that both endpoints lie strictly on the same side of a line.
+     * @param x Signed twice-area for the first endpoint.
+     * @param y Signed twice-area for the second endpoint.
+     * @return True when the signs agree with clearance for roundoff.
+     */
+    const auto sameSide = [](double x, double y) {
+        return (x > 1e-10 && y > 1e-10) || (x < -1e-10 && y < -1e-10);
+    };
+
+    /*
+     * Nonadjacent edges must not cross or touch. Their bounding boxes reject
+     * most pairs before either orientation predicate is needed.
+     */
+    for (std::size_t i = 0; i < size; ++i) {
+        const auto a = vertices[i].points_[0], b = vertices[i + 1 == size ? 0 : i + 1].points_[0];
+        const auto end = i == 0 ? size - 1 : size;
+        for (std::size_t j = i + 2; j < end; ++j) {
+            const auto c = vertices[j].points_[0],
+                       d = vertices[j + 1 == size ? 0 : j + 1].points_[0];
+            if (std::min(a.x_, b.x_) > std::max(c.x_, d.x_) ||
+                std::min(c.x_, d.x_) > std::max(a.x_, b.x_) ||
+                std::min(a.y_, b.y_) > std::max(c.y_, d.y_) ||
+                std::min(c.y_, d.y_) > std::max(a.y_, b.y_)) {
+                continue;
+            }
+            if (!sameSide(side(a, b, c), side(a, b, d)) &&
+                !sameSide(side(c, d, a), side(c, d, b))) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+}
+
+/**
+ * @brief Integrates each edge of a simple contour once per intersected row.
+ * @param vertices Ordered boundary excluding the close verb.
+ * @param bounds Visible pixel bounds.
+ * @param mask Destination tile with one coverage byte per pixel.
+ * @return True for a simple contour whose bytes can be resolved independently.
+ */
+bool TrySimpleMask(
+    std::span<const PathCommand> vertices,
+    RasterBounds                 bounds,
+    std::span<std::uint8_t>      mask) {
+    constexpr std::size_t kMaxPixels = 192;
+    bool                  clockwise  = false;
+    if (vertices.size() < 3 || vertices.size() > 8 || mask.size() > kMaxPixels ||
+        !IsSimpleContour(vertices, clockwise)) {
+        return false;
+    }
+
+    /*
+     * Integrate the indicator of the polygon using its oriented boundary. Each
+     * nonhorizontal edge adds or subtracts its area to the left of the edge.
+     */
+    std::array<double, kMaxPixels> areas;
+    std::fill_n(areas.begin(), mask.size(), 0.0);
+    const int width    = bounds.right_ - bounds.left_;
+    Point     previous = vertices.back().points_[0];
+    for (const auto& vertex : vertices) {
+        Point top = previous, bottom = vertex.points_[0];
+        previous = bottom;
+        if (top.y_ == bottom.y_) {
+            continue;
+        }
+        const bool downward = top.y_ < bottom.y_;
+        if (!downward) {
+            std::swap(top, bottom);
+        }
+        const double slope = (bottom.x_ - top.x_) / (bottom.y_ - top.y_);
+        if (!std::isfinite(slope)) {
+            return false;
+        }
+        const int first = std::max(bounds.top_, static_cast<int>(std::floor(top.y_)));
+        const int last  = std::min(bounds.bottom_, static_cast<int>(std::ceil(bottom.y_)));
+        if (first >= last) {
+            continue;
+        }
+        double y0 = std::max(top.y_, static_cast<double>(first));
+        double x0 = y0 == top.y_ ? top.x_ : top.x_ + (y0 - top.y_) * slope;
+        for (int y = first; y < last; ++y) {
+            const double y1     = std::min(bottom.y_, static_cast<double>(y + 1));
+            const double x1     = y1 == bottom.y_ ? bottom.x_ : top.x_ + (y1 - top.y_) * slope;
+            const double height = downward == clockwise ? y1 - y0 : y0 - y1;
+            const int    full   = std::clamp(
+                static_cast<int>(std::floor(std::min(x0, x1))), bounds.left_, bounds.right_);
+            const int stop = std::min(static_cast<int>(std::ceil(std::max(x0, x1))), bounds.right_);
+            double*   row  = areas.data() + (y - bounds.top_) * width;
+            for (int x = bounds.left_; x < full; ++x) {
+                row[x - bounds.left_] += height;
+            }
+            for (int x = full; x < stop; ++x) {
+                row[x - bounds.left_] += height * IntegrateRamp(x0 - x, x1 - x);
+            }
+            x0 = x1;
+            y0 = y1;
+        }
+    }
+
+    /*
+     * Independent byte conversion allows the compiler to vectorize both the
+     * mask stores and the check for uncertain boundary pixels.
+     */
+    unsigned uncertain = 0;
+    for (std::size_t i = 0; i < mask.size(); ++i) {
+        uncertain |= !StoreCoverage(areas[i], mask[i]);
+    }
+    return uncertain == 0;
+}
+
+/**
+ * @brief Integrates a compact polygon group into a tightly packed coverage mask.
+ * @param spans Interior trapezoids in ascending band order.
+ * @param bounds Visible bounds, at most kPolygonTileSize pixels on each axis.
+ * @param mask Receives one byte of analytic area per pixel in row-major order.
+ * @return False if changing the integration order could affect byte rounding.
+ */
+bool MakePolygonMask(
+    std::span<const Trapezoid> spans,
+    RasterBounds               bounds,
+    std::span<std::uint8_t>    mask) {
+    const int width = bounds.right_ - bounds.left_;
+    for (int y = bounds.top_; y < bounds.bottom_; ++y) {
+        std::array<double, kPolygonTileSize>     edges;
+        std::array<double, kPolygonTileSize + 1> deltas;
+        std::fill_n(edges.begin(), width, 0.0);
+        std::fill_n(deltas.begin(), width + 1, 0.0);
+        for (const auto& span : spans) {
+            if (span.bottom_ <= y || span.top_ >= y + 1) {
+                continue;
+            }
+
+            /**
+             * @brief Adds an edge integral or a uniform interval to the row.
+             * @param begin First covered column.
+             * @param end Exclusive last column.
+             * @param area Integrated coverage of each pixel in the interval.
+             */
+            VisitAreas(span, y, bounds.left_, bounds.right_, [&](int begin, int end, double area) {
+                if (end == begin + 1) {
+                    edges[begin - bounds.left_] += area;
+                } else {
+                    deltas[begin - bounds.left_] += area;
+                    deltas[end - bounds.left_] -= area;
+                }
+            });
+        }
+
+        /*
+         * Distant contours can subdivide the same edge at additional heights in
+         * the global sweep. Retain that evaluation order near half-byte ties.
+         */
+        double carried = 0.0;
+        for (int x = 0; x < width; ++x) {
+            carried += deltas[x];
+            if (!StoreCoverage(edges[x] + carried, mask[x])) {
+                return false;
+            }
+        }
+        mask = mask.subspan(width);
+    }
+    return true;
+}
+#endif
+
+}

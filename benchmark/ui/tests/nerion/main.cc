@@ -5,10 +5,15 @@
 #include "viewport.h"
 #include "../../../../common/functional/scope-exit.h"
 #include "../../../../components/ui/renderer/nerion-host.h"
+#include "../../../../components/ui/view/controller/ext/nerion-view.h"
 #include "../../../../components/nerion/isolated.h"
 
 #include "include/gpu/ganesh/SkSurfaceGanesh.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
+#if defined(NXR_HAS_D3D12) && defined(SK_DIRECT3D)
+#include "../../../../components/nerion/adapter/backend/d3d12/stream.h"
+#include "include/gpu/ganesh/d3d/GrD3DBackendContext.h"
+#endif
 #if defined(NXR_HAS_GLES)
 #include "../../../../components/nerion/adapter/backend/gles/skia-context.h"
 
@@ -43,16 +48,73 @@ void VerifyDevice(
     GrDirectContext&             gpu,
     XOS::Nerion::IsolatedOptions options,
     const std::filesystem::path& model) {
-    XOS::UI::Detail::NerionHost host(gpu, std::move(options));
-    auto                        surface =
+    auto surface =
         SkSurfaces::RenderTarget(&gpu, skgpu::Budgeted::kNo, SkImageInfo::MakeN32Premul(96, 64));
     if (!surface) {
         throw std::runtime_error("Could not create UI host surface");
     }
-    VerifyViewport(*surface);
-    VerifySambaViewport(*surface, model);
+    int                 setups = 0;
+    XOS::UI::NerionView retained;
+    retained.ConfigureRenderer([&](XOS::Nerion::Isolated&) { ++setups; });
+    retained.SetSize({32, 32});
+    retained.Layout({32, 32});
+    {
+        XOS::UI::Detail::NerionHost host(gpu, options);
+        VerifyViewport(*surface);
+        VerifySambaViewport(*surface, model);
+        retained.Paint(*surface->getCanvas());
+        if (!retained.GetRenderer() || setups != 1) {
+            throw std::runtime_error("Could not configure the retained viewport on its first host");
+        }
+    }
+
+    /*
+     * A host can be replaced on the same Ganesh context while the widget and its last
+     * texture survive. The next ordinary paint must bind a new renderer and replay setup.
+     */
+    if (retained.GetRenderer()) {
+        throw std::runtime_error("Widget still exposes the renderer of its retired host");
+    }
+    {
+        XOS::UI::Detail::NerionHost replacement(gpu, std::move(options));
+        retained.Paint(*surface->getCanvas());
+        if (!retained.GetRenderer() || setups != 2) {
+            throw std::runtime_error("Restored host did not replay the viewport configuration");
+        }
+    }
     gpu.flushAndSubmit(GrSyncCpu::kYes);
 }
+#if defined(NXR_HAS_D3D12) && defined(SK_DIRECT3D)
+/**
+ * @brief Exercise a Ganesh consumer using the same direct queue as the hosted renderer.
+ * @param model Optional model fixture to render after the basic viewport tests.
+ */
+void VerifyD3D12(const std::filesystem::path& model) {
+    using namespace XOS::Nerion;
+    Detail::D3D::Stream native({}, false);
+    GrD3DBackendContext backend;
+    Detail::D3D::Check(
+        native.factory_->EnumAdapterByLuid(
+            native.device_->GetAdapterLuid(),
+            __uuidof(IDXGIAdapter1),
+            reinterpret_cast<void**>(&backend.fAdapter)),
+        "query Skia test adapter");
+    Detail::D3D::Check(
+        native.queue_->GetDevice(
+            __uuidof(ID3D12Device), reinterpret_cast<void**>(&backend.fDevice)),
+        "query Skia test device");
+    Detail::D3D::Check(
+        native.queue_->QueryInterface(
+            __uuidof(ID3D12CommandQueue), reinterpret_cast<void**>(&backend.fQueue)),
+        "retain Skia test queue");
+    auto gpu = GrDirectContext::MakeDirect3D(backend);
+    if (!gpu) {
+        throw std::runtime_error("Ganesh could not open the Direct3D test queue");
+    }
+    VerifyDevice(*gpu, {.host_ = HostGraphics::D3D12(native.queue_.Get())}, model);
+}
+#endif
+
 #if defined(NXR_HAS_GLES)
 /**
  * @brief Supply a real application's single current EGL context before embedding Nerion.
@@ -153,6 +215,10 @@ int main(int argc, char** argv) {
                      native.graphics_queue_,
                      native.graphics_family_)},
                 model);
+#endif
+#if defined(NXR_HAS_D3D12) && defined(SK_DIRECT3D)
+        } else if (mode == "d3d12") {
+            VerifyD3D12(model);
 #endif
 #if defined(NXR_HAS_GLES)
         } else if (mode == "gles") {

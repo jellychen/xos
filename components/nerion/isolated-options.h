@@ -49,7 +49,8 @@ struct IsolatedOptions {
      * @brief Maximum number of compiled forward material variants cached per device.
      * @details A frame can use more variants while recording. The backend trims the cache after
      * recording or submitting the frame. Zero disables reuse across frames. In-flight commands
-     * retain the pipelines they still need.
+     * retain the pipelines they still need. D3D12 applies the same capacity independently to
+     * its authored fullscreen program cache.
      */
     std::size_t forward_pipeline_cache_capacity_{128};
 

@@ -9,9 +9,12 @@
 #include "dynamic-library.h"
 #include "gles-binding.h"
 
+#include "gl.h"
+
+#if !defined(NXR_GLES_EAGL)
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
-#include <GLES3/gl3.h>
+#endif
 
 #include <filesystem>
 #include <memory>
@@ -162,6 +165,23 @@ struct GlesApi final {
     void LoadGles();
 
     /**
+     * @brief Delete a created program during teardown. Unused lazy variants have name zero.
+     * @param program Linked name, or zero when no program was allocated.
+     */
+    void DeleteProgram(GLuint program) const noexcept {
+        if (program) {
+            gl_delete_program_(program);
+        }
+    }
+
+    /**
+     * @brief Resolve optional commands from the same provider as the current context.
+     * @param name Null-terminated GLES or window-system procedure name.
+     * @return Entry point, or null when the provider does not export the command.
+     */
+    [[nodiscard]] void* Resolve(const char* name) const noexcept;
+
+    /**
      * @brief Decide whether this provider should probe ANGLE translation platforms.
      */
     [[nodiscard]] bool AllowsAnglePlatform() const noexcept {
@@ -178,7 +198,9 @@ struct GlesApi final {
      */
     std::unique_ptr<DynamicLibrary> gles_;
 #define NXR_DECLARE(function, member) decltype(&::function) member{};
+#if !defined(NXR_GLES_EAGL)
     NXR_EGL_FUNCTIONS(NXR_DECLARE)
+#endif
     NXR_GL_FUNCTIONS(NXR_DECLARE)
 #undef NXR_DECLARE
 

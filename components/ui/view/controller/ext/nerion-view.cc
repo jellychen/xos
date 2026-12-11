@@ -26,7 +26,9 @@ NerionView::NerionView() : Element(true, false) {
 /**
  * @brief Release cached images before the retained scene is destroyed.
  */
-NerionView::~NerionView() = default;
+NerionView::~NerionView() {
+    ReleaseBacking();
+}
 
 /**
  * @brief Route standalone scenes through the same compositor as layered content.
@@ -45,11 +47,34 @@ void NerionView::SetScene(
  * @param root Replacement composition root, or an empty handle to clear the view.
  */
 void NerionView::SetContent(std::shared_ptr<const Nerion::View> root) {
-    content_ = std::move(root);
+    use_renderer_root_ = false;
+    content_           = std::move(root);
     if (!content_ && !drawing_) {
         ReleaseBacking();
     }
     Invalidate();
+}
+
+/**
+ * @brief Replace the replayable renderer setup and schedule a coalesced repaint.
+ * @param setup Renderer settings to apply on the UI submission thread.
+ */
+void NerionView::ConfigureRenderer(std::function<void(Nerion::Isolated&)> setup) {
+    setup_       = setup ? std::make_shared<const decltype(setup)>(std::move(setup)) : nullptr;
+    setup_dirty_ = true;
+    use_renderer_root_ = !content_ && bool(setup_);
+    if (!content_ && !use_renderer_root_ && !drawing_) {
+        ReleaseBacking();
+    }
+    Invalidate();
+}
+
+/**
+ * @brief Borrow the live per-widget renderer without initializing a graphics device.
+ * @return Renderer owned by the current window, or nullptr when unavailable.
+ */
+Nerion::Isolated* NerionView::GetRenderer() const noexcept {
+    return renderer_.lock().get();
 }
 
 /**
@@ -72,6 +97,10 @@ SkSize NerionView::MeasureContent() const noexcept {
  * @brief Old tile pictures keep their independent image references after a device change.
  */
 void NerionView::ReleaseBacking() noexcept {
+    if (auto* host = Detail::NerionHost::Find(device_)) {
+        host->ReleaseRenderer(*this);
+    }
+    renderer_.reset();
     image_.reset();
     targets_ = {};
 }
@@ -86,7 +115,8 @@ void NerionView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
      * Pin the scene across user callbacks that may replace or clear this element.
      */
     const auto root = content_;
-    if (!root || drawing_) {
+    const bool rendererRoot = use_renderer_root_;
+    if ((!root && !rendererRoot) || drawing_) {
         return;
     }
     auto&      destination = Detail::PaintDeviceTransform::GetTarget(canvas);
@@ -105,6 +135,14 @@ void NerionView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         targets_ = {};
         dirty_   = true;
     }
+    /*
+     * A window may recreate its producer on the same Ganesh context. Its old logical
+     * renderer has been retired, so the next paint must replay this widget's setup.
+     */
+    if (image_ && !dirty_ && renderer_.expired()) {
+        ReleaseBacking();
+        dirty_ = true;
+    }
     dirty_ |= metrics.pixel_ratio_ != metrics_.pixel_ratio_ ||
               metrics.logical_size_ != metrics_.logical_size_;
     device_  = device;
@@ -120,20 +158,25 @@ void NerionView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
          */
         const Common::ScopeExit finish([&]() noexcept {
             drawing_ = false;
-            if (content_ != root) {
+            if (content_ != root || rendererRoot != use_renderer_root_) {
                 image_.reset();
-                if (!content_) {
+                if (!content_ && !use_renderer_root_) {
                     ReleaseBacking();
                 }
             }
         });
+        /*
+         * Keep the previous texture leased until the replacement has been submitted and
+         * published. A rejected submission leaves the last successful image available.
+         */
+        auto previous = std::move(image_);
         try {
-            auto* host = Detail::NerionHost::Find(context);
+            auto* host = Detail::NerionHost::Find(device_);
             image_.reset();
             const auto ratio = metrics.pixel_ratio_.width();
             if (!host) {
                 throw std::runtime_error(
-                    "NerionView requires a shared Metal, GLES 3 or Vulkan GPU window");
+                    "NerionView requires a GPU window with a shared Nerion backend");
             }
 
             /*
@@ -157,18 +200,25 @@ void NerionView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
             if (!*entry) {
                 throw std::runtime_error("Could not allocate the NerionView output texture");
             }
-            image_ = host->Draw(*root, **entry, ratio);
-            if (!image_) {
-                throw std::runtime_error("Could not sample the NerionView output");
+            /*
+             * Keep the active callable alive if it installs a successor while executing.
+             * Only acknowledge this setup after the host has successfully published it.
+             */
+            const auto setup = setup_;
+            image_    = host->Draw(*this, root.get(), **entry, ratio, setup.get(), setup_dirty_);
+            renderer_ = host->GetRenderer(*this);
+            if (setup == setup_) {
+                setup_dirty_ = false;
             }
             error_.clear();
         } catch (const std::exception& error) {
-            if (content_ == root) {
+            if (content_ == root && rendererRoot == use_renderer_root_) {
+                image_ = std::move(previous);
                 error_ = error.what();
                 SetAnimationLoop({});
             }
         }
-        if (content_ != root) {
+        if (content_ != root || rendererRoot != use_renderer_root_) {
             return;
         }
     }

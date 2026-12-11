@@ -93,7 +93,7 @@ inline std::string MetalLitShaderSource() {
 #define NXR_SHADOW_UV_Y(y) (0.5 - (y) * 0.5)
 #define NXR_SHADOW_OFFSET_Y(y) (-(y))
 #define NXR_SHADOW_COMPARE(uv,depth) shadowMap.sample_compare(nxrShadowSampler, uv, depth)
-#define NXR_SHADOW_READ(uv) shadowMap.sample(nxrBlockerSampler, uv, level(0))
+#define NXR_SHADOW_READ(uv) NxrReadBlockerDepth(shadowMap, uv)
 #define NXR_SHADOW_PIXEL float2(input.position.x, shadowData.raster.x - input.position.y)
 #define NXR_SHADOW_MATERIAL_PARAMETERS constant Lighting& lighting, NXR_SHADOW_PARAMETERS
 #define NXR_SHADOW_MATERIAL_ARGUMENTS lighting, NXR_SHADOW_ARGUMENTS
@@ -106,7 +106,15 @@ constant bool nxrHasSubstrateEffects [[function_constant(4)]];
 // Each material model specializes before Metal compiles the render pipeline.
 constant bool nxrPbrMaterial [[function_constant(5)]];
 constexpr sampler nxrShadowSampler(address::clamp_to_edge, filter::linear, compare_func::less_equal);
-constexpr sampler nxrBlockerSampler(address::clamp_to_edge, filter::nearest);
+
+/*
+ * Blocker search only needs the nearest stored depth. An integer load retains the
+ * point-clamp lookup while leaving a sampler available for stacked PBR extensions.
+ */
+float NxrReadBlockerDepth(depth2d<float> shadowMap, float2 uv) {
+    const uint2 extent = uint2(shadowMap.get_width(), shadowMap.get_height());
+    return shadowMap.read(min(uint2(clamp(uv, 0.0, 1.0) * float2(extent)), extent - 1));
+}
 )msl";
     source += "#define NXR_MAX_LIGHTS " + std::to_string(SceneLighting::capacity_) + '\n';
     source += "#define NXR_SHADOW_FACES " + std::to_string(ShadowUniforms::capacity_) + '\n';

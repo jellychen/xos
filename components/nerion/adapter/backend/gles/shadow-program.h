@@ -6,7 +6,7 @@
 #ifndef NXR_ADAPTER_GLES_SHADOW_PROGRAM_H
 #define NXR_ADAPTER_GLES_SHADOW_PROGRAM_H
 
-#include <GLES3/gl3.h>
+#include "gl.h"
 
 namespace XOS::Nerion::Detail {
 

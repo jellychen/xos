@@ -344,11 +344,11 @@ void VerifyNativePointCoverage(Isolated& renderer, const OrthographicCamera& cam
 }
 
 /**
- * @brief Test that both native line strips and culled wide strokes retain a partial range.
+ * @brief Compare selected native strip and loop ranges against shortened vertex streams.
  * @param renderer Device used to compare whole-buffer and physically shortened paths.
  * @param camera Common orthographic camera.
  */
-void VerifyLineRanges(Isolated& renderer, const OrthographicCamera& camera) {
+void VerifyNativeLineRanges(Isolated& renderer, const OrthographicCamera& camera) {
     const std::vector<Vertex> vertices{
         {{-2.5f, -1.0f, 0}}, {{-1.0f, 0.09375f, 0}},
         {{ 1.0f, 0.09375f, 0}}, {{2.5f, 1.0f, 0}}};
@@ -377,7 +377,14 @@ void VerifyLineRanges(Isolated& renderer, const OrthographicCamera& camera) {
     Require(renderer.RenderToImage(SceneView{loopScene, camera}, {96, 64}).pixels_ ==
             renderer.RenderToImage(SceneView{loopReference, camera}, {96, 64}).pixels_,
             "Native line loop did not close across the selected endpoints");
+}
 
+/**
+ * @brief Check that culling wide strokes retains only the requested source interval.
+ * @param renderer Native device that will draw both the shared and shortened stroke.
+ * @param camera Common orthographic camera.
+ */
+void VerifyWideLineRanges(Isolated& renderer, const OrthographicCamera& camera) {
     constexpr auto kPage = Geometry::kWideLineBoundsPageSize;
     const LineSegment hidden{{-75, 1, 0}, {-70, 1, 0}};
     const LineSegment visible{{-1.5f, 0.3f, 0}, {1.5f, 0.3f, 0}};
@@ -438,6 +445,23 @@ void VerifyShadowRange(Isolated& renderer, const OrthographicCamera& camera) {
 }
 
 }  // namespace
+
+/**
+ * @brief Check the point and native line draw ranges independently of other raster primitives.
+ * @param renderer Native backend under test.
+ */
+void VerifyNativePrimitiveRanges(Isolated& renderer) {
+    const auto camera = CameraForRanges();
+    renderer.SetPostEffects({});
+    renderer.SetOutputTransform({});
+    renderer.SetTransparentBackground(false);
+    renderer.SetClearColor({0, 0, 0, 1});
+    VerifyPointRanges(renderer, camera);
+    VerifyNativePointCoverage(renderer, camera);
+    VerifyPointCulling(renderer, camera);
+    VerifyNativeLineRanges(renderer, camera);
+    std::cout << "Point visibility, Morph ranges, clipped strips and loop closure passed\n";
+}
 
 /**
  * @brief Check changing ranges and compare indexed and sequential geometry against a short mesh.
@@ -503,7 +527,8 @@ Image VerifyDrawRanges(Isolated& renderer) {
     VerifyPointRanges(renderer, camera);
     VerifyNativePointCoverage(renderer, camera);
     VerifyPointCulling(renderer, camera);
-    VerifyLineRanges(renderer, camera);
+    VerifyNativeLineRanges(renderer, camera);
+    VerifyWideLineRanges(renderer, camera);
     VerifyShadowRange(renderer, camera);
     std::cout << "Mesh, wireframe, point morph, line and shadow draw ranges passed\n";
     return sheet;

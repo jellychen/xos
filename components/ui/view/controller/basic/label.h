@@ -27,6 +27,26 @@ class Label : public Element {
 public:
 
     /**
+     * @brief Controls whether the label opens a system application.
+     */
+    enum class Mode {
+        /**
+         * @brief Display plain text without external activation.
+         */
+        TEXT,
+
+        /**
+         * @brief Open an HTTP or HTTPS destination in the default browser.
+         */
+        URL,
+
+        /**
+         * @brief Open a compose window in the default email client.
+         */
+        EMAIL,
+    };
+
+    /**
      * @brief Construct a label with the default desktop font.
      * @param text Initial UTF-8 text.
      */
@@ -83,10 +103,41 @@ public:
     void SetTextColor(SkColor color) noexcept;
 
     /**
-     * @brief Show an ellipsis when a single line exceeds its display width.
+     * @brief Configure the ellipsis shown by default on single-line overflow.
      * @param enabled True to truncate the rendered line at a shaped text boundary.
      */
     void SetTextEllipsis(bool enabled) noexcept;
+
+    /**
+     * @brief Set display-only, browser link or email link behavior.
+     * @param mode Interaction mode.
+     */
+    void SetMode(Mode mode);
+
+    /**
+     * @brief Read the configured interaction mode.
+     * @return Display-only, browser link or email link mode.
+     */
+    [[nodiscard]] Mode GetMode() const noexcept;
+
+    /**
+     * @brief Set the destination independently of the displayed caption.
+     * @param target URL or email address. An empty value uses the full label text.
+     */
+    void SetLinkTarget(std::string_view target);
+
+    /**
+     * @brief Read the normalized destination used at activation time.
+     * @return Borrowed URI, empty for plain text or an invalid target.
+     */
+    [[nodiscard]] std::string_view GetLinkTarget() const noexcept;
+
+    /**
+     * @brief Request that the current link open in the system handler.
+     * @return True when the request was submitted. Disabled and invalid links do not activate.
+     * @details Call on the UI thread. The link-activated event may cancel the default action.
+     */
+    bool OpenLink();
 
 protected:
 
@@ -101,6 +152,38 @@ protected:
      * @param node Snapshot receiving the control's public properties.
      */
     void DescribeAccessibility(AccessibilityNode& node) const override;
+
+    /**
+     * @brief Capture and complete a primary click on an enabled link.
+     * @param event Pointer event in label-local coordinates.
+     * @return True when the label handles the gesture.
+     */
+    bool OnPointer(const PointerEvent& event) override;
+
+    /**
+     * @brief Activate a focused link from keyboard or accessibility input.
+     * @param event Portable text input command.
+     * @return True when the link consumes the command.
+     */
+    bool OnTextInput(const TextInputEvent& event) override;
+
+    /**
+     * @brief Include links in the default keyboard traversal order.
+     * @return True when the label can receive keyboard focus by default.
+     */
+    [[nodiscard]] bool AcceptsFocus() const noexcept override;
+
+    /**
+     * @brief Repaint the link's keyboard focus indicator.
+     * @param focused Whether the label now owns focus.
+     */
+    void OnFocusChanged(bool focused) override;
+
+    /**
+     * @brief Show the pointing hand over an enabled link.
+     * @return Pointer for active destinations and the inherited cursor otherwise.
+     */
+    [[nodiscard]] CursorKind GetDefaultCursorKind() const noexcept override;
 
     /**
      * @brief Measure the styled text.
@@ -162,6 +245,13 @@ protected:
 
 private:
 
+    struct Link;
+
+    /**
+     * @brief Resolve the current link target after changes to its mode, caption or override.
+     */
+    void UpdateLink();
+
     /**
      * @brief Shape the current text and lay it out only when its width changes.
      * @param width Logical line width.
@@ -192,6 +282,11 @@ private:
      * @brief Optional caption color while the view is disabled.
      */
     std::optional<SkColor> disabled_text_color_;
+
+    /**
+     * @brief Default ink for active hyperlinks in both desktop appearances.
+     */
+    SkColor link_color_ = SkColorSetRGB(45, 124, 198);
 
     /**
      * @brief Ink used by the cached paragraph.
@@ -226,7 +321,22 @@ private:
     /**
      * @brief True to ellipsize the single-line display without changing its intrinsic width.
      */
-    bool text_ellipsis_ = false;
+    bool text_ellipsis_ = true;
+
+    /**
+     * @brief Current link behavior, defaulting to passive text.
+     */
+    Mode mode_ = Mode::TEXT;
+
+    /**
+     * @brief Lazily allocated destinations for labels configured as links.
+     */
+    std::unique_ptr<Link> link_;
+
+    /**
+     * @brief True between a link's primary pointer press and its release or cancellation.
+     */
+    bool link_pressed_ = false;
 };
 
 }

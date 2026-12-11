@@ -6,6 +6,9 @@
 #include "surface.h"
 
 #import <QuartzCore/CAMetalLayer.h>
+#if defined(NXR_GLES_EAGL)
+#import <QuartzCore/CAEAGLLayer.h>
+#endif
 #import <QuartzCore/CATransaction.h>
 
 #include <stdexcept>
@@ -21,14 +24,20 @@ namespace XOS::Nerion {
 Surface AppleLayerSurface(void* layer) {
     // Untyped host pointer recovered for Objective-C type validation.
     id object = (__bridge id)layer;
-    if (![object isKindOfClass:CAMetalLayer.class]) {
-        throw std::invalid_argument("Expected a CAMetalLayer");
+    auto kind = SurfaceKind::APPLE_LAYER;
+#if defined(NXR_GLES_EAGL)
+    if ([object isKindOfClass:CAEAGLLayer.class]) {
+        kind = SurfaceKind::APPLE_EAGL_LAYER;
+    }
+#endif
+    if (kind == SurfaceKind::APPLE_LAYER && ![object isKindOfClass:CAMetalLayer.class]) {
+        throw std::invalid_argument("Unsupported Apple presentation layer");
     }
     // Retention token that balances exactly one bridge retain.
     std::shared_ptr<void> owner((__bridge_retained void*)object, [](void* value) {
         CFRelease(static_cast<CFTypeRef>(value));
     });
-    return Surface::Retain(SurfaceKind::APPLE_LAYER, std::move(owner));
+    return Surface::Retain(kind, std::move(owner));
 }
 
 }  // namespace XOS::Nerion
@@ -42,7 +51,7 @@ namespace XOS::Nerion::Detail {
  * @param pixelRatio Physical pixels per logical point.
  */
 void ResizeAppleLayer(const Surface& surface, PixelSize extent, float pixelRatio) noexcept {
-    if (surface.Kind() != SurfaceKind::APPLE_LAYER || extent.width_ == 0 || extent.height_ == 0) {
+    if ((surface.Kind() != SurfaceKind::APPLE_LAYER && surface.Kind() != SurfaceKind::APPLE_EAGL_LAYER) || extent.width_ == 0 || extent.height_ == 0) {
         return;
     }
     id object = (__bridge id)surface.NativeHandle();

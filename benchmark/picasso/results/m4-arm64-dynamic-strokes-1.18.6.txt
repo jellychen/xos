@@ -1,0 +1,90 @@
+2026-12-12 | macOS arm64, Apple M4, Release | CPU, one thread | 1280 x 720 premultiplied BGRA8
+Image backend 1.18.6 rebuilt from local release sources with -O3 and Pixman 0.46.4.
+Both memory surfaces use the native image allocator and identical strides. Picasso default acceleration, worker threads off.
+Each of five independent processes runs 32 warmup draws, then nine batches of 96 operations, alternating renderer order.
+Each process takes the median batch time per backend. Reported ratios are medians of paired reference/Picasso times.
+Validation clears each surface to transparent and draws the same phases (0, 7, 63, 127) before timing.
+Error is absolute channel difference out of 255, pooled over four validated full rasters. Clear/readback are outside drawing timings.
+
+Closed cubic M80.25,40.5 C(680.5+dx),25 1100,710 300.5,650.25 C5,400 50.5,180.5 80.25,40.5 Z.
+Changing paths rebuild on every draw with dx = 0.25 * (draw index modulo 256). Geometry construction and drawing are both timed.
+Strokes use white source-over, gray antialiasing, width 4 px, butt cap, miter join/limit 4, zero dash phase.
+The 12/6 and 2/2 cases denote on/off lengths in pixels. Retained dashed strokes preserve the path on both implementations.
+Retained binary fill uses a prebuilt path translated horizontally through 16 integer positions.
+Gradients use opaque stops #204090, #e0bc22 and #2177cc at 0, 0.25 and 1; axes span the full width or height with source replacement.
+Both clear operations alternate between two opaque colors. All persistent paints and gradients are prepared outside timing.
+
+9/10 have median speed above 1x; 7/10 above 1x in all five processes; 2/10 have median speed at least 3x.
+Case | median Picasso us | median reference us | median speed ratio | ratio range | max channel delta | mean absolute channel delta
+Retained binary cubic fill with integer offsets | 22.752 | 25.097 | 1.1031x | 1.0775..1.1241x | 255 | 0.0035970
+Changing binary cubic fill | 23.092 | 26.511 | 1.1539x | 1.1372..1.1705x | 255 | 0.0041504
+Changing AA cubic fill | 50.937 | 69.904 | 1.3649x | 1.3547..1.3849x | 19 | 0.0069602
+Changing AA cubic solid stroke | 89.138 | 149.834 | 1.6762x | 1.6589..1.7154x | 19 | 0.0116032
+Changing AA cubic dashed stroke 12/6 | 182.615 | 295.016 | 1.6283x | 1.6069..1.6303x | 17 | 0.0075477
+Changing AA cubic dashed stroke 2/2 | 751.716 | 605.851 | 0.8064x | 0.8015..0.8109x | 16 | 0.0112432
+Retained AA cubic dashed stroke 12/6 | 20.159 | 157.208 | 7.7983x | 7.6151..7.8947x | 16 | 0.0074816
+Horizontal opaque gradient | 35.416 | 38.598 | 1.0883x | 0.9272..1.1324x | 1 | 0.0140625
+Vertical opaque gradient | 53.779 | 257.930 | 4.7930x | 4.7550..4.9410x | 1 | 0.0006944
+Opaque full-frame clear, alternating colors | 30.810 | 32.845 | 1.0660x | 0.9091..1.1703x | 0 | 0.0000000
+
+Archive SHA-256
+Picasso | c694efed1eabd903be6b8a4f8f056d52b9cb1b62c77f344f725340860f7daaf6
+Reference 1.18.6 | affe3440fc2295ce1115d0a7e4826b15ff2060e6d69815465feda090eaf429fe
+Pixman | c41fa77570725a0628c73b49352d9d485999a969f63ea63c3f349c017727fd54
+
+Per process: case | Picasso us | reference us | ratio | max channel delta | mean absolute channel delta | changed pixels in four frames
+Process 1
+Retained binary cubic fill with integer offsets | 29.7365 | 32.0404 | 1.07747 | 255 | 0.0035970 | 52
+Changing binary cubic fill | 23.2049 | 26.7769 | 1.15394 | 255 | 0.0041504 | 60
+Changing AA cubic fill | 50.8351 | 69.1771 | 1.36081 | 19 | 0.0069602 | 7942
+Changing AA cubic solid stroke | 88.6467 | 147.4484 | 1.66333 | 19 | 0.0116032 | 15250
+Changing AA cubic dashed stroke 12/6 | 182.6155 | 297.3498 | 1.62828 | 17 | 0.0075477 | 12640
+Changing AA cubic dashed stroke 2/2 | 751.8767 | 604.1372 | 0.80351 | 16 | 0.0112432 | 20840
+Retained AA cubic dashed stroke 12/6 | 20.1593 | 157.2083 | 7.79831 | 16 | 0.0074816 | 12584
+Horizontal opaque gradient | 35.9926 | 39.1332 | 1.08726 | 1 | 0.0140625 | 207360
+Vertical opaque gradient | 53.5204 | 257.9297 | 4.81928 | 1 | 0.0006944 | 10240
+Opaque full-frame clear, alternating colors | 30.8099 | 32.8446 | 1.06604 | 0 | 0.0000000 | 0
+Process 2
+Retained binary cubic fill with integer offsets | 22.5799 | 25.0942 | 1.11135 | 255 | 0.0035970 | 52
+Changing binary cubic fill | 23.0920 | 26.5113 | 1.14807 | 255 | 0.0041504 | 60
+Changing AA cubic fill | 51.0326 | 70.6771 | 1.38494 | 19 | 0.0069602 | 7942
+Changing AA cubic solid stroke | 87.3455 | 149.8342 | 1.71542 | 19 | 0.0116032 | 15250
+Changing AA cubic dashed stroke 12/6 | 180.9523 | 295.0156 | 1.63035 | 17 | 0.0075477 | 12640
+Changing AA cubic dashed stroke 2/2 | 747.1502 | 605.8507 | 0.81088 | 16 | 0.0112432 | 20840
+Retained AA cubic dashed stroke 12/6 | 20.2739 | 156.1814 | 7.70358 | 16 | 0.0074816 | 12584
+Horizontal opaque gradient | 47.7799 | 44.3012 | 0.92719 | 1 | 0.0140625 | 207360
+Vertical opaque gradient | 53.9223 | 256.4002 | 4.75499 | 1 | 0.0006944 | 10240
+Opaque full-frame clear, alternating colors | 50.3785 | 50.6202 | 1.00480 | 0 | 0.0000000 | 0
+Process 3
+Retained binary cubic fill with integer offsets | 22.7127 | 24.9779 | 1.09973 | 255 | 0.0035970 | 52
+Changing binary cubic fill | 22.6415 | 26.5022 | 1.17051 | 255 | 0.0041504 | 60
+Changing AA cubic fill | 50.9366 | 69.5213 | 1.36486 | 19 | 0.0069602 | 7942
+Changing AA cubic solid stroke | 89.1384 | 150.9353 | 1.69327 | 19 | 0.0116032 | 15250
+Changing AA cubic dashed stroke 12/6 | 180.4210 | 294.1068 | 1.63011 | 17 | 0.0075477 | 12640
+Changing AA cubic dashed stroke 2/2 | 750.7769 | 605.4019 | 0.80637 | 16 | 0.0112432 | 20840
+Retained AA cubic dashed stroke 12/6 | 20.1146 | 158.3950 | 7.87463 | 16 | 0.0074816 | 12584
+Horizontal opaque gradient | 34.9249 | 38.5977 | 1.10516 | 1 | 0.0140625 | 207360
+Vertical opaque gradient | 54.3030 | 259.8633 | 4.78544 | 1 | 0.0006944 | 10240
+Opaque full-frame clear, alternating colors | 42.1688 | 38.3346 | 0.90908 | 0 | 0.0000000 | 0
+Process 4
+Retained binary cubic fill with integer offsets | 22.7517 | 25.0968 | 1.10307 | 255 | 0.0035970 | 52
+Changing binary cubic fill | 23.4861 | 26.7083 | 1.13720 | 255 | 0.0041504 | 60
+Changing AA cubic fill | 53.0100 | 71.8155 | 1.35475 | 19 | 0.0069602 | 7942
+Changing AA cubic solid stroke | 89.3672 | 148.2556 | 1.65895 | 19 | 0.0116032 | 15250
+Changing AA cubic dashed stroke 12/6 | 182.7721 | 293.6953 | 1.60689 | 17 | 0.0075477 | 12640
+Changing AA cubic dashed stroke 2/2 | 751.7157 | 606.5951 | 0.80695 | 16 | 0.0112432 | 20840
+Retained AA cubic dashed stroke 12/6 | 20.1988 | 153.8147 | 7.61505 | 16 | 0.0074816 | 12584
+Horizontal opaque gradient | 35.4162 | 38.5447 | 1.08833 | 1 | 0.0140625 | 207360
+Vertical opaque gradient | 53.7795 | 257.7639 | 4.79297 | 1 | 0.0006944 | 10240
+Opaque full-frame clear, alternating colors | 26.6471 | 31.1858 | 1.17032 | 0 | 0.0000000 | 0
+Process 5
+Retained binary cubic fill with integer offsets | 22.7565 | 25.5812 | 1.12412 | 255 | 0.0035970 | 52
+Changing binary cubic fill | 22.9145 | 26.4948 | 1.15625 | 255 | 0.0041504 | 60
+Changing AA cubic fill | 50.6124 | 69.9045 | 1.38117 | 19 | 0.0069602 | 7942
+Changing AA cubic solid stroke | 89.8511 | 150.6107 | 1.67622 | 19 | 0.0116032 | 15250
+Changing AA cubic dashed stroke 12/6 | 183.4540 | 296.8316 | 1.61802 | 17 | 0.0075477 | 12640
+Changing AA cubic dashed stroke 2/2 | 757.8438 | 607.3989 | 0.80148 | 16 | 0.0112432 | 20840
+Retained AA cubic dashed stroke 12/6 | 20.0964 | 158.6545 | 7.89469 | 16 | 0.0074816 | 12584
+Horizontal opaque gradient | 33.4761 | 37.9102 | 1.13245 | 1 | 0.0140625 | 207360
+Vertical opaque gradient | 53.6984 | 265.3229 | 4.94099 | 1 | 0.0006944 | 10240
+Opaque full-frame clear, alternating colors | 28.3785 | 32.1914 | 1.13436 | 0 | 0.0000000 | 0

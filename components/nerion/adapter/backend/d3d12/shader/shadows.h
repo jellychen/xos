@@ -1,0 +1,81 @@
+/**
+ * @file shadows.h
+ * @brief Connect native depth comparison and shader bindings to the shared shadow filter.
+ */
+
+#ifndef NXR_ADAPTER_D3D12_SHADER_SHADOWS_H
+#define NXR_ADAPTER_D3D12_SHADER_SHADOWS_H
+
+#include "../../../shadow-lighting.h"
+#include <string>
+#include <string_view>
+
+namespace XOS::Nerion::Detail::D3D {
+
+/**
+ * @brief Bind depth-only fragment entries for clipped and alpha-tested casters.
+ */
+inline constexpr char kShadowMaskShader[] = R"hlsl(
+void ShadowClip(Varying input) {
+    ClipShadowMesh(input.position);
+}
+
+void ShadowMask(Varying input) {
+    ClipShadowMesh(input.position);
+    float alpha = tint.z > 0 ? image.Sample(materialSampler,input.uv).a : 1;
+    clip(tint.a * input.color.a * alpha - coverage.x);
+}
+)hlsl";
+
+/**
+ * @brief Compile one shared sampling algorithm with HLSL syntax and native comparison sampling.
+ * @param source Raster shader text to which the shadow declarations and lookups are appended.
+ */
+inline void AppendShadowSampling(std::string& source) {
+    source.append(R"hlsl(
+#define NXR_MAX_LIGHTS 64
+#define NXR_SHADOW_FACES 24
+#define NXR_SHADOW_PROJECT(matrix, vector) mul(matrix, vector)
+#define NXR_SHADOW_DISK(a,b,c,d,e) {a,b,c,d,e}
+#define NXR_SHADOW_PARAMETERS
+#define NXR_SHADOW_ARGUMENTS
+#define NXR_SHADOW_UV_Y(y) (0.5 - (y) * 0.5)
+#define NXR_SHADOW_OFFSET_Y(y) (-(y))
+#define NXR_SHADOW_COMPARE(uv,depth) shadowMap.SampleCmpLevelZero(shadowSampler, uv, depth)
+#define NXR_SHADOW_READ(uv) shadowMap.SampleLevel(pointClamp, uv, 0)
+#define mix lerp
+#define fract frac
+#define NXR_USE_SHADOWS 1
+Texture2D<float> shadowMap : register(t11);
+SamplerComparisonState shadowSampler : register(s7);
+
+float3 NxrUnit(float3 value) { return value * rsqrt(max(dot(value,value),1e-20)); }
+
+)hlsl");
+    source.append(shadowLightingType);
+    source.append("cbuffer ShadowConstants : register(b3) { ShadowData shadowData; };\n");
+
+    /*
+     * HLSL uses a scalar cast for broadcast. Metal and GLSL spell the same operation as
+     * a vector constructor. Translate just those scalar constructors before compilation.
+     */
+    std::string filters{shadowLightingFunctions};
+    for (const auto scalar : {"0.0", "0.5", "-0.002", "0.002", "shadowData.atlas.w - 0.5"}) {
+        const auto from = "float2(" + std::string{scalar} + ")";
+        const auto to   = "(float2)(" + std::string{scalar} + ")";
+        for (auto i = filters.find(from); i != std::string::npos;
+             i      = filters.find(from, i + to.size())) {
+            filters.replace(i, from.size(), to);
+        }
+    }
+    const std::string_view from = "float3(0.0)";
+    const std::string_view to   = "(float3)0.0";
+    for (auto i = filters.find(from); i != std::string::npos;
+         i      = filters.find(from, i + to.size())) {
+        filters.replace(i, from.size(), to);
+    }
+    source.append(filters).append("#undef mix\n#undef fract\n");
+}
+
+}  // namespace XOS::Nerion::Detail::D3D
+#endif

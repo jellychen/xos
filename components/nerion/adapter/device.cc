@@ -33,6 +33,8 @@ std::unique_ptr<Device> MakeDevice(const IsolatedOptions& options, const Surface
         backend = Backend::GLES;
 #elif defined(NXR_HAS_VULKAN)
         backend = Backend::VULKAN;
+#elif defined(NXR_HAS_D3D12)
+        backend = Backend::D3D12;
 #endif
     }
     switch (backend) {
@@ -53,6 +55,12 @@ std::unique_ptr<Device> MakeDevice(const IsolatedOptions& options, const Surface
         return MakeVulkanDevice(options);
 #else
         throw std::runtime_error("The Vulkan backend is not available in this build");
+#endif
+    case Backend::D3D12:
+#if defined(NXR_HAS_D3D12)
+        return MakeD3D12Device(options);
+#else
+        throw std::runtime_error("The Windows D3D12 backend is not available in this build");
 #endif
     case Backend::AUTOMATIC: throw std::runtime_error("This build has no rendering backend");
     }

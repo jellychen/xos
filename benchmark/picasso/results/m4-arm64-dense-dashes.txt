@@ -1,0 +1,93 @@
+2026-12-12 | Dynamic antialiased cubic strokes | macOS 26.6.2 arm64 | Apple M4
+Release CPU rasterization on one thread, 1280 x 720 premultiplied BGRA8, default Picasso optimizations and NEON enabled.
+The comparison uses image backend 1.18.6 (-O3, Pixman 0.46.4) and the local Skia m144 CPU raster surface.
+All draws use opaque white source-over, gray antialiasing, 4 px width, butt caps, miter joins with limit 4 and zero dash offset.
+The closed path starts at (80.25, 40.5). Its first cubic has controls (680.5 + dx, 25), (1100, 710) and ends at (300.5, 650.25).
+Its second cubic has controls (5, 400), (50.5, 180.5) and ends at the start. dx = 0.25 * (frame index modulo 256).
+Each timed operation rebuilds and draws the path. Paint and surface creation, readback and clearing are outside timing.
+Five process pairs alternate baseline and updated binaries. Each binary measures all three renderers in rotating order,
+with 32 warmups and nine batches of 96 draws per renderer. Times are medians of process medians in microseconds per draw.
+Speedups are medians of paired time ratios. The individual values below include host scheduling variation.
+
+Dash | Before us | After us | Ref 1.18.6 us | Skia CPU us | Before/after | Ref/after (range) | Skia/after (range)
+2/2 | 792.446 | 148.408 | 615.778 | 415.029 | 5.36x | 4.15x (4.06..4.18) | 2.80x (2.75..2.81)
+12/6 | 190.949 | 79.601 | 301.532 | 166.155 | 2.39x | 3.77x (3.75..3.80) | 2.09x (2.03..2.10)
+Solid control | 95.099 | 91.899 | 154.000 | 93.827 | 1.04x | 1.68x (1.67..1.74) | 1.03x (1.02..1.03)
+
+Ordinary C++ heap allocations per draw (four changing shapes, two warmups per sample).
+Each run draws frame 2, 66, 130 or 194 with a retained canvas. Bytes are cumulative requested payload, excluding allocator metadata.
+Dash | Before count | After count | Before bytes | After bytes
+2/2 | 1725 | 160 | 2821376 | 704650
+2/2 | 1744 | 172 | 2848976 | 708412
+2/2 | 1760 | 170 | 2871760 | 712717
+2/2 | 1743 | 101 | 2836352 | 698316
+12/6 | 510 | 39 | 520736 | 175965
+12/6 | 527 | 90 | 604448 | 239851
+12/6 | 512 | 39 | 517824 | 175945
+12/6 | 524 | 67 | 556496 | 187444
+
+Isolated stages in us/op. Values are medians of nine batches of 48 operations.
+Outline includes construction and dashed expansion. Raster receives a prebuilt outline with caching disabled,
+resolves gray coverage and accumulates a checksum without painting. Canvas timings above include compositing.
+Dash | Before outline | After outline | Before raster | After raster
+2/2 | 49.5156 | 36.5425 | 560.2005 | 101.8255
+12/6 | 15.5078 | 9.4913 | 104.1120 | 46.0234
+
+Pixel validation
+Before and after matched byte for byte on 768 complete 1280 x 720 frames (256 control-point positions each for 2/2, 12/6 and solid).
+Another 1920 complete 193 x 126 frames matched byte for byte. Cases included cap and join variants, odd and zero dash entries,
+closed seams, fractional positions, clipping, integer translations, overlapping contours and both fill rules.
+Independent renderer comparisons used the same 256 positions on transparent backgrounds, clearing before each draw.
+White premultiplied pixels have equal R, G, B and A. The following statistics compare alpha across all 235929600 pixels per case.
+Dash | Ref max /255 | Ref MAE /255 | Ref pixels >32 | Skia max /255 | Skia MAE /255 | Skia pixels >32
+2/2 | 255 | 0.0118827 | 9 | 255 | 0.1733086 | 436498
+12/6 | 255 | 0.0076637 | 9 | 255 | 0.0647917 | 103399
+Solid control | 20 | 0.0116696 | 0 | 106 | 0.0955359 | 199391
+For either dash pattern, the nine pixels exceeding 32 levels vs 1.18.6 occur in frames 44 and 134.
+The peak differences in those frames are at (79, 39) and (299, 651) respectively. These differences also occur in the baseline.
+picasso_tests passed on arm64 Release, arm64 Release with picasso_optimizations=n, arm64 ASan+UBSan,
+and a macOS x86_64 Release binary under translation with coverage cache and SIMD disabled.
+
+Repeat the standalone Picasso timing using the repository build wrapper
+python3 benchmark/run-clean.py --picasso_only=y --picasso_threads=n -m release -- /bin/zsh -c 'xmake build picasso_bench && xmake run picasso_bench --dynamic-dashes'
+The standalone benchmark uses the same drawing parameters and reports quartiles over five Picasso-only batches.
+
+Raw process medians (times in us/op)
+Pair | Build | Dash on (0 = solid) | Picasso | Ref 1.18.6 | Skia CPU
+1 | before | 2 | 792.4462 | 614.5677 | 418.1202
+1 | before | 12 | 190.5096 | 300.0126 | 167.7474
+1 | before | 0 | 95.0990 | 153.7179 | 93.5582
+1 | after | 2 | 147.0443 | 613.7457 | 413.1823
+1 | after | 12 | 79.6007 | 299.9410 | 163.9297
+1 | after | 0 | 91.4787 | 154.1263 | 93.3481
+2 | after | 2 | 147.6688 | 612.4501 | 414.2400
+2 | after | 12 | 79.0482 | 298.3724 | 165.3021
+2 | after | 0 | 92.1050 | 153.6237 | 93.8273
+2 | before | 2 | 790.2005 | 614.4444 | 418.9115
+2 | before | 12 | 188.6793 | 300.6345 | 166.5169
+2 | before | 0 | 93.9575 | 152.6367 | 92.4653
+3 | before | 2 | 789.4188 | 614.5486 | 415.0838
+3 | before | 12 | 190.9492 | 300.2682 | 167.5942
+3 | before | 0 | 95.0964 | 155.6198 | 94.9232
+3 | after | 2 | 148.4084 | 615.7778 | 415.0286
+3 | after | 12 | 79.4466 | 301.8420 | 166.1549
+3 | after | 0 | 91.8989 | 153.6992 | 94.7582
+4 | after | 2 | 152.1233 | 617.2140 | 418.0208
+4 | after | 12 | 79.7739 | 301.5321 | 167.2934
+4 | after | 0 | 91.1953 | 154.0000 | 93.7700
+4 | before | 2 | 1252.7726 | 947.6224 | 717.3798
+4 | before | 12 | 292.4041 | 424.4696 | 222.3932
+4 | before | 0 | 103.3993 | 178.0495 | 103.4058
+5 | before | 2 | 878.9028 | 686.3767 | 460.9019
+5 | before | 12 | 209.2170 | 333.2674 | 183.7131
+5 | before | 0 | 102.9779 | 170.7040 | 102.0673
+5 | after | 2 | 163.9436 | 685.4436 | 459.5890
+5 | after | 12 | 89.7339 | 336.2756 | 181.7474
+5 | after | 0 | 98.8776 | 171.8021 | 101.3950
+
+Archive SHA-256
+Before | 1d068a813f23148e5a2d18f3c7948090fe31bc5c4c45ce98be1542514f5d35db
+After | d022107d7da1fac4fa0ed33289e4f389b66d1b3b28cb1b302eb19f365ce9201c
+Ref 1.18.6 | daebb0e8b21fd03d07c5281facf3d7a37afff52cce6336baaec04b820cc8c68b
+Pixman | c41fa77570725a0628c73b49352d9d485999a969f63ea63c3f349c017727fd54
+Skia | 78378db62961d087291286448789eaef363c21a53dbe5efebf21684cad4378ee

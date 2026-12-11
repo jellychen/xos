@@ -37,7 +37,12 @@ enum class SurfaceKind {
     /**
      * @brief Linux Wayland display and wl_surface.
      */
-    WAYLAND_SURFACE
+    WAYLAND_SURFACE,
+
+    /**
+     * @brief CAEAGLLayer for native iOS OpenGL ES presentation.
+     */
+    APPLE_EAGL_LAYER
 };
 
 /**
