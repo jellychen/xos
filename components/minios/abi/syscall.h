@@ -398,6 +398,33 @@ enum class Syscall : uint64_t {
      * @brief Starts a process using the extended spawn attribute record in x5.
      */
     SPAWN_WITH_SCHEDULING,
+    /**
+     * @brief Scatters descriptor input across user buffers.
+     */
+    READV,
+    /**
+     * @brief Gathers descriptor output from user buffers.
+     */
+    WRITEV,
+    EVENTFD,
+    TIMERFD_CREATE,
+    TIMERFD_SETTIME,
+    TIMERFD_GETTIME,
+    EPOLL_CREATE,
+    EPOLL_CTL,
+    EPOLL_PWAIT,
+    EPOLL_PWAIT2,
+    SPLICE,
+    TEE,
+    IO_URING_SETUP,
+    IO_URING_ENTER,
+    MPROTECT,
+    KQUEUE,
+    KEVENT,
+    PRLIMIT,
+    CLOSE_RANGE,
+    MSYNC,
+    CPU_COUNT,
 };
 
 // Positive error values returned negated by syscalls.
@@ -454,9 +481,12 @@ constexpr int kInProgress          = 115;
 constexpr int kWaitNoHang   = 1;
 constexpr int kProtRead     = 1;
 constexpr int kProtWrite    = 2;
+constexpr int kMapShared    = 1;
+constexpr int kMapNoReserve = 0x4000;
 constexpr int kMapPrivate   = 2;
 constexpr int kMapAnonymous = 0x20;
 constexpr int kInet         = 2;
+constexpr int kInet6        = 10;
 constexpr int kStream       = 1;
 constexpr int kTcp          = 6;
 constexpr int kSocketLevel  = 1;

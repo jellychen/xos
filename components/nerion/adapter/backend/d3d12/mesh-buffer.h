@@ -11,13 +11,35 @@
 namespace XOS::Nerion::Detail::D3D {
 
 /**
- * @brief Borrow offsets into one allocation retained until the draw's fence.
+ * @brief Own the immutable mesh streams retained until the draw's fence.
  */
 struct MeshBuffer {
     /**
      * @brief GPU-local mesh data or packed point and Gaussian records.
      */
     ComPtr<ID3D12Resource> resource_;
+
+    /**
+     * @brief Cached view into the mesh allocation, empty for sequential vertices.
+     */
+    D3D12_INDEX_BUFFER_VIEW index_view_{};
+
+    /**
+     * @brief Optional device-local edge list and its input-assembler view.
+     */
+    ComPtr<ID3D12Resource>  edges_;
+    D3D12_INDEX_BUFFER_VIEW edge_view_{};
+
+    /**
+     * @brief Optional depth-only index allocation and its input-assembler view.
+     */
+    ComPtr<ID3D12Resource>  shadow_indices_;
+    D3D12_INDEX_BUFFER_VIEW shadow_view_{};
+
+    /**
+     * @brief Remember attempted construction, including meshes with insufficient vertex reuse.
+     */
+    bool shadow_indices_checked_{};
 
     /**
      * @brief Byte offsets of optional UV, joint influence and Morph streams.

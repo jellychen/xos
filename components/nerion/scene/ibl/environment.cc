@@ -20,6 +20,130 @@
 #include <utility>
 
 namespace XOS::Nerion {
+namespace {
+
+/**
+ * @brief Identify concentrated emitters once, while the linear panorama is CPU accessible.
+ * @param size Dimensions of the top-down equirectangular image.
+ * @param pixels Validated RGB triplets.
+ * @param output Fixed shadow budget, ordered by integrated energy.
+ * @return Number of significant sources. Diffuse skies retain their original shading.
+ */
+unsigned ExtractSources(
+    PixelSize                          size,
+    std::span<const float>             pixels,
+    std::span<Detail::EnvironmentLobe> output) noexcept {
+    /*
+     * Aggregate solid-angle weighted radiance before selecting peaks. This retains
+     * subpixel suns and prevents a bright polar row from dominating by texel count.
+     */
+    constexpr int   columns = 64;
+    constexpr int   rows    = columns / 2;
+    constexpr float pi      = std::numbers::pi_v<float>;
+    constexpr glm::vec3 luma{0.2126f, 0.7152f, 0.0722f};
+    std::array<glm::vec3, columns * rows> flux{};
+    std::array<glm::vec3, columns * rows> moments{};
+    glm::dvec3 integral{};
+    /*
+     * Integrate each row exactly in latitude. Accumulate the actual ray moment
+     * within each cell so narrow emitters do not snap to the coarse grid.
+     */
+    for (int y = 0; y < size.height_; ++y) {
+        const float theta = (y + 0.5f) * pi / size.height_;
+        const float sine  = std::sin(theta);
+        const float area  = 4 * sine * std::sin(0.5f * pi / size.height_) / size.width_;
+        const int   row   = int((y + 0.5) * rows / size.height_);
+        const double step = 2 * std::numbers::pi / size.width_;
+        const double dx   = std::cos(step);
+        const double dz   = std::sin(step);
+        double xRay = -sine * std::cos(0.5 * step);
+        double zRay = -sine * std::sin(0.5 * step);
+        const float yRay = std::cos(theta);
+        /*
+         * A double precision rotation avoids a pair of transcendental operations
+         * per texel without accumulating appreciable longitude drift.
+         */
+        for (int x = 0; x < size.width_; ++x) {
+            const auto i = (std::size_t(y) * size.width_ + x) * 3;
+            const auto cell = row * columns + int((x + 0.5) * columns / size.width_);
+            const auto rgb = glm::min(glm::vec3{pixels[i], pixels[i + 1], pixels[i + 2]},
+                                      glm::vec3{Detail::kHalfEnvironmentMaximum}) * area;
+            const float weight = glm::dot(rgb, luma);
+            flux[cell] += rgb;
+            moments[cell] += glm::vec3{float(xRay), yRay, float(zRay)} * weight;
+            integral += glm::dvec3{rgb};
+            const auto next = dx * xRay - dz * zRay;
+            zRay = dz * xRay + dx * zRay;
+            xRay = next;
+        }
+    }
+    const float total = glm::dot(glm::vec3{integral}, luma);
+    unsigned count = 0;
+    /*
+     * Merge adjacent cells in direction space across the longitude seam and poles.
+     * Ignore low contrast sources whose coverage does not justify another tile.
+     */
+    while (count < output.size() && total > 0) {
+        const auto peak = std::ranges::max_element(flux, {}, [&](glm::vec3 term) {
+            return glm::dot(term, luma);
+        });
+        if (!(glm::dot(*peak, luma) > total * 0.01f)) {
+            break;
+        }
+        const auto center = moments[peak - flux.begin()];
+        const auto magnitude = glm::length(center);
+        /*
+         * Extremely dim subnormal input can underflow when squaring a direction.
+         * Stop before normalization so every iteration either consumes a cell or exits.
+         */
+        if (!(magnitude > 0)) {
+            break;
+        }
+        const auto axis = center / magnitude;
+        glm::vec3 energy{};
+        glm::vec3 moment{};
+        /*
+         * A two-cell cone resolves nearby peaks independently. Remove consumed
+         * cells immediately so overlapping cones cannot subtract energy twice.
+         */
+        for (std::size_t i = 0; i < flux.size(); ++i) {
+            const float power = glm::dot(flux[i], luma);
+            if (flux.begin() + i == peak ||
+                (power > 0 && glm::dot(axis, moments[i]) >= std::cos(2 * pi / rows) * power)) {
+                energy += flux[i];
+                moment += moments[i];
+                flux[i] = {};
+            }
+        }
+        const float power = glm::dot(energy, luma);
+        /*
+         * The mean cosine over a uniform disk is (1 + cos(radius)) / 2.
+         * Reject weak clusters rather than introducing a shadow for sky fill.
+         */
+        if (power >= total * 0.05f) {
+            const float cosine = std::clamp(2 * glm::length(moment) / power - 1, 0.0f, 1.0f);
+            output[count++] = {glm::normalize(moment), energy, std::acos(cosine)};
+        }
+    }
+    std::sort(output.begin(), output.begin() + count, [&](const auto& left, const auto& right) {
+        return glm::dot(left.energy_, luma) > glm::dot(right.energy_, luma);
+    });
+    /*
+     * Convert the residual integral divided by pi into average sky radiance.
+     * Bound each channel separately when a concentrated source dominates.
+     */
+    auto fill = glm::vec3{integral};
+    for (const auto& source : output.first(count)) {
+        fill -= source.energy_;
+    }
+    for (auto& source : output.first(count)) {
+        source.fill_ = glm::max(fill, glm::vec3{}) * 0.25f;
+    }
+    return count;
+}
+
+}  // namespace
+
 
 /**
  * @brief Retain the baked atlases for lazy upload by each device.
@@ -192,8 +316,16 @@ std::shared_ptr<const Environment> Environment::FromEquirectangular(
     auto       detailedSky         = supportsDetailedSky && resolution == Resolution::DETAILED_SKY
                                          ? Detail::BakeDetailedSky(sample, highResolution ? 1024 : 512)
                                          : nullptr;
-    return std::shared_ptr<const Environment>{
+    auto result = std::shared_ptr<Environment>{
         new Environment(std::move(lighting), std::move(detailedSky))};
+    /*
+     * Small probes undersample the angular extent of a source. They still
+     * provide the full prefiltered radiance, with no additional shadow cost.
+     */
+    if (size.width_ >= 64 && size.height_ >= 32) {
+        result->source_count_ = ExtractSources(size, linearRGB, result->sources_);
+    }
+    return result;
 }
 
 }  // namespace XOS::Nerion

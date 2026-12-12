@@ -32,6 +32,15 @@ AnimationHandle::operator bool() const noexcept {
 }
 
 /**
+ * @brief Read the current play state from the timing owner.
+ * @return True when the live track is paused.
+ */
+bool AnimationHandle::IsPaused() const noexcept {
+    const auto target = target_.lock();
+    return target && target->IsAnimationPaused(id_);
+}
+
+/**
  * @brief Freeze the displayed value of a live track.
  * @return True when playback was suspended.
  */

@@ -18,6 +18,8 @@
 #include <sys/resource.h>
 #include <unistd.h>
 #ifdef __APPLE__
+#include <cstdlib>
+#include <mach-o/dyld.h>
 #include <mach/mach.h>
 #endif
 #endif
@@ -39,6 +41,56 @@ using NativePid = int;
 bool IsValidPid(std::int64_t pid) noexcept {
     return pid > 0 && pid <= std::numeric_limits<NativePid>::max();
 }
+
+#if defined(__APPLE__) && defined(NXR_OS_HAS_POSIX)
+/**
+ * @brief Collect details of the current task using APIs available inside Apple app sandboxes.
+ * @param info Snapshot to supplement with the program name, path and memory counters.
+ */
+void ReadAppleTask(ProcessInfo& info) {
+    if (const auto* name = getprogname(); name && *name) {
+        info.name_ = name;
+    }
+    std::uint32_t size = 0;
+    if (_NSGetExecutablePath(nullptr, &size) == -1 && size > 1) {
+        std::string path(size, '\0');
+        if (_NSGetExecutablePath(path.data(), &size) == 0) {
+            path.resize(path.size() - 1);
+            info.executable_ = std::move(path);
+        }
+    }
+
+    task_vm_info_data_t    memory{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&memory), &count) !=
+            KERN_SUCCESS ||
+        count < TASK_VM_INFO_REV0_COUNT) {
+        /* Older kernels may only expose the basic task memory counters. */
+        mach_task_basic_info basic{};
+        count = MACH_TASK_BASIC_INFO_COUNT;
+        if (task_info(
+                mach_task_self(),
+                MACH_TASK_BASIC_INFO,
+                reinterpret_cast<task_info_t>(&basic),
+                &count) == KERN_SUCCESS &&
+            count == MACH_TASK_BASIC_INFO_COUNT) {
+            info.resident_memory_bytes_      = basic.resident_size;
+            info.peak_resident_memory_bytes_ = basic.resident_size_max;
+            info.virtual_memory_bytes_       = basic.virtual_size;
+        }
+        return;
+    }
+    info.resident_memory_bytes_      = memory.resident_size;
+    info.peak_resident_memory_bytes_ = memory.resident_size_peak;
+    info.virtual_memory_bytes_       = memory.virtual_size;
+    if (count >= TASK_VM_INFO_REV1_COUNT) {
+        info.physical_footprint_bytes_ = memory.phys_footprint;
+    }
+    if (count >= TASK_VM_INFO_REV3_COUNT && memory.ledger_phys_footprint_peak >= 0) {
+        info.peak_physical_footprint_bytes_ = memory.ledger_phys_footprint_peak;
+    }
+}
+#endif
 
 }  // namespace
 
@@ -117,18 +169,7 @@ Result<ProcessInfo> GetProcessInfo(std::int64_t pid) {
     }
 #endif
 #ifdef __APPLE__
-    mach_task_basic_info   memory{};
-    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
-    if (task_info(
-            mach_task_self(),
-            MACH_TASK_BASIC_INFO,
-            reinterpret_cast<task_info_t>(&memory),
-            &count) == KERN_SUCCESS &&
-        count == MACH_TASK_BASIC_INFO_COUNT) {
-        info.resident_memory_bytes_      = memory.resident_size;
-        info.peak_resident_memory_bytes_ = memory.resident_size_max;
-        info.virtual_memory_bytes_       = memory.virtual_size;
-    }
+    ReadAppleTask(info);
 #endif
     return Result<ProcessInfo>::Success(std::move(info));
 #else

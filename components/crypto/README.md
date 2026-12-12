@@ -12,11 +12,12 @@ python3 benchmark/run-clean.py --crypto_only=y -m release -- xmake test
 
 根项目可用 `--crypto=y` 启用目标，其他目标通过 `add_deps("crypto")` 链接。
 `--crypto_openssl_root=/path/to/openssl` 指定包含 `include` 和 `lib` 的目标 OpenSSL SDK。
-未指定 SDK 时 xmake 使用包仓库的 `openssl3`。库需要 OpenSSL 3.6 或更新版本及其默认
-provider。发布构建应使用上游仍提供安全修复的版本。
+未指定 SDK 时，xmake 在 Windows、macOS、Linux、Android 和 iOS 的内置目标上使用
+`openssl3` 包。其他原生目标及 `-p cross` 构建探测目标工具链提供的 SDK。
+原生加密需要兼容的 OpenSSL 3.6 或更高版本和支持异常、`std::future` 的 C++20 运行库。
 
 CMake 项目通过 `find_package(XOSCrypto CONFIG REQUIRED)` 和
-`target_link_libraries(app PRIVATE XOS::crypto)` 连接已安装的 SDK。预编译 SDK 要求使用
+`target_link_libraries(app PRIVATE XOS::crypto)` 连接已安装的 SDK。带原生后端的预编译 SDK 要求使用
 同一 OpenSSL 主版本，且次版本不早于构建时使用的版本。
 
 ~~~sh
@@ -27,13 +28,46 @@ ctest --test-dir build/crypto -C Release --output-on-failure
 cmake --install build/crypto --config Release --prefix /path/to/sdk
 ~~~
 
-交叉构建需提供目标 C++ 工具链和对应的 OpenSSL SDK。交叉链接仅能确认可生成目标二进制。
-WASI、浏览器及缺少兼容 OpenSSL SDK 的目标目前没有独立后端。
+## 平台支持与回退
+
+默认模式为 `auto`。xmake 用 `--crypto_backend=auto|openssl|unsupported` 选择后端，
+CMake 用 `-DXOS_CRYPTO_BACKEND=auto|openssl|unsupported`。需要加密能力的发布任务
+建议指定 `openssl`，缺少后端时配置会失败。指定 `unsupported` 可跳过 OpenSSL 依赖。
+
+| 目标系统 | 自动模式 |
+| --- | --- |
+| Windows、macOS、Linux、Android、Wear OS、iOS、iPadOS、watchOS、tvOS、visionOS | 有兼容 SDK 就启用原生后端，否则返回 `UNSUPPORTED` |
+| HarmonyOS/OpenHarmony、FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD、Solaris、AIX、Haiku、Cygwin | 使用目标工具链编译并链接探测程序，失败时返回 `UNSUPPORTED` |
+| Emscripten、WASI、Generic、未识别的系统 | 直接构建无后端版本，返回 `UNSUPPORTED` |
+
+交叉编译时，xmake 通过 `-p cross --target_os=...` 识别目标，CMake 读取工具链的
+`CMAKE_SYSTEM_NAME`。配置过程不会运行目标程序。Wear OS 沿用 Android 工具链，
+iPadOS 沿用 iOS 工具链。交叉编译或链接通过只说明能生成相应的目标文件。
+
+~~~cpp
+#include <crypto/crypto.h>
+
+XOS::SystemSupport CheckCrypto() noexcept {
+    return XOS::Crypto::IsCurrentSystemSupported();
+}
+~~~
+
+调用者先检查 `IsCurrentSystemSupported()`。原生构建也会检查默认 provider，
+启用 FIPS 时检查 FIPS provider。相应 provider 不可用时同样返回
+`XOS::SystemSupport::UNSUPPORTED`。单项算法仍取决于加载的 provider 和编译开关。
+
+无后端 SDK 的 `XOS_CRYPTO_HAS_BACKEND` 和 14 个算法宏均为 `0`，不依赖 OpenSSL 或
+线程库。请在 `#if XOS_CRYPTO_HAS_BACKEND` 或对应算法宏内引用加密接口。此时
+`GetHashes()`、`GetCiphers()`、`GetMacs()`、`GetCurves()` 返回空列表，
+`GetCipherInfo()` 返回空值。无标准库的裸机环境仅提供支持状态查询和编译宏。
+
+### 验证范围
 
 两套测试已在 macOS ARM64、macOS x86_64（Rosetta）、Linux ARM64 虚拟机、Windows x64
 （Wine）、Android ARM64 API 35 模拟器及 tvOS 26 ARM64 模拟器上通过。
 Android 测试程序以 API 24 为最低链接版本。iOS ARM64 模拟器目标完成了编译和链接。
-Windows 实机、iOS 运行和其他目标仍待验证。
+无后端测试已在 Emscripten 和 WASI 上运行，iOS、tvOS、watchOS、visionOS 和
+Generic ARM 裸机目标完成了无后端版本的编译链接。Windows 实机、iOS 运行和其他目标仍待验证。
 
 ## xmake 算法开关
 
@@ -112,6 +146,14 @@ Ed25519、Ed448、X25519 和 X448 等支持原始格式的密钥，可以用 `Ex
 `std::future`。排队任务需持有要处理的数据。
 
 ## 测试和基准
+
+以下命令分别检查平台选择、无后端行为和原生能力。平台选择测试不需要各目标的 SDK。
+
+~~~sh
+xmake lua benchmark/crypto/platform-tests.lua
+python3 benchmark/run-clean.py --crypto_only=y --crypto_backend=unsupported -m release -- xmake test
+python3 benchmark/run-clean.py --crypto_only=y --crypto_backend=openssl -m release -- xmake test
+~~~
 
 `crypto_tests` 运行功能回归测试。另一套 `crypto_provider_tests` 遍历当前 provider
 公布的消息摘要、密码、MAC 和椭圆曲线名称，并测试签名、密钥协商、MODP 组和 KEM。

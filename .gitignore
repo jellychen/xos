@@ -32,6 +32,10 @@ CMakeCache.txt
 # Third-party source and assets supplied locally
 /common/json/nlohmann/*
 !/common/json/nlohmann/LICENSE.MIT
+/components/flexbox-layouter/yoga/*
+!/components/flexbox-layouter/yoga/LICENSE
+/components/interpreter/quickjs/upstream/*
+!/components/interpreter/quickjs/upstream/LICENSE
 /components/toml/vendor/
 /components/nerion/asset/*/vendor/
 /components/nerion/asset/meshopt/indexcodec.cc

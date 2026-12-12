@@ -3,6 +3,9 @@
  * @brief Reads QR metadata, extracts interleaved codewords, and corrects the symbol.
  */
 
+#include "qr-support.h"
+
+#if XOS_BARCODE_HAS_QR
 #include "qr-decode.h"
 
 #include "qr-layout.h"
@@ -335,3 +338,5 @@ std::optional<std::string> DecodeQrGrid(std::span<const std::uint8_t> modules, i
 }
 
 }  // namespace XOS::Barcode::Detail
+
+#endif  // XOS_BARCODE_HAS_QR

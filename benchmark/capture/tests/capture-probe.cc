@@ -8,9 +8,11 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#if !defined(XOS_CAPTURE_STUB)
 #include <thread>
+#endif
 
-#if defined(__APPLE__)
+#if defined(XOS_CAPTURE_APPLE)
 #include <CoreFoundation/CoreFoundation.h>
 #endif
 #if defined(NXR_CAPTURE_ANDROID_PROBE)
@@ -114,6 +116,7 @@ int Run(int argc, char** argv) {
         const auto parsed = std::from_chars(value.data(), value.data() + value.size(), seconds);
         if (parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size() && seconds > 0 && seconds <= 120) {
             std::atomic_bool stop{false};
+#if !defined(XOS_CAPTURE_STUB)
             // The duration includes time spent in the platform picker.
             std::thread timer([&] {
                 const auto end = Clock::now() + std::chrono::seconds(seconds);
@@ -122,9 +125,12 @@ int Run(int argc, char** argv) {
                 }
                 stop.store(true, std::memory_order_relaxed);
             });
+#endif
             auto recorded = RecordWindow(options, argv[3], stop);
+#if !defined(XOS_CAPTURE_STUB)
             stop.store(true, std::memory_order_relaxed);
             timer.join();
+#endif
             return recorded ? 0 : ShowError(recorded.GetError());
         }
     }
@@ -157,7 +163,7 @@ extern "C" JNIEXPORT jint JNICALL Java_org_nxr_capture_benchmark_CaptureActivity
 }
 #else
 int main(int argc, char** argv) {
-#if defined(__APPLE__)
+#if defined(XOS_CAPTURE_APPLE)
     int result = 1;
     std::atomic_bool done{false};
     std::thread worker([&] {

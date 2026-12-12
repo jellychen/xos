@@ -68,4 +68,16 @@ def main(tool: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    packer = Path(sys.argv[1]).resolve()
+    if sys.argv[2:] == ["unsupported"]:
+        assert "Usage:" in run_packer(packer, "--help")
+        with TemporaryDirectory(prefix="rof-unsupported-") as directory:
+            for command in ("pack", "list", "dump"):
+                result = subprocess.run(
+                    [packer, command, "missing"], cwd=directory, capture_output=True,
+                    text=True, timeout=20,
+                )
+                assert result.returncode == 1 and result.stderr.strip() == "rof-pack: unsupported"
+                assert not any(Path(directory).iterdir())
+    else:
+        main(packer)

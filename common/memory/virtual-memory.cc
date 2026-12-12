@@ -129,14 +129,19 @@ Result<VirtualMemory, std::error_code> VirtualMemory::Allocate(std::size_t bytes
         *allocated > static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max())) {
         return Allocation::Failure(std::make_error_code(std::errc::value_too_large));
     }
+    void* address = nullptr;
 #ifdef _WIN32
-    auto* address = VirtualAlloc(nullptr, *allocated, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    address = VirtualAlloc(nullptr, *allocated, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!address) {
         return Allocation::Failure(MemoryError());
     }
+#elif defined(MAP_ANONYMOUS) || defined(MAP_ANON)
+#ifdef MAP_ANONYMOUS
+    constexpr int kAnonymous = MAP_ANONYMOUS;
 #else
-    auto* address =
-        mmap(nullptr, *allocated, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    constexpr int kAnonymous = MAP_ANON;
+#endif
+    address = mmap(nullptr, *allocated, PROT_READ | PROT_WRITE, MAP_PRIVATE | kAnonymous, -1, 0);
     if (address == MAP_FAILED) {
         return Allocation::Failure(MemoryError());
     }
@@ -144,6 +149,8 @@ Result<VirtualMemory, std::error_code> VirtualMemory::Allocate(std::size_t bytes
         munmap(address, *allocated);
         return Allocation::Failure(std::make_error_code(std::errc::not_enough_memory));
     }
+#else
+    return Allocation::Failure(std::make_error_code(std::errc::operation_not_supported));
 #endif
     return Allocation::Success(VirtualMemory(address, bytes, *allocated));
 }

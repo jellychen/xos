@@ -419,9 +419,11 @@ uint64_t InterruptForSignal(Thread& thread, const SignalAction& action) noexcept
 
     const uint64_t call      = thread.frame_.registers_[8];
     const bool     multiplex = thread.process_->compat_abi_
-                                   ? call == static_cast<uint64_t>(CompatCall::PPOLL) ||
+                                   ? call == 22 || call == 441 || call == static_cast<uint64_t>(CompatCall::PPOLL) ||
                                      call == static_cast<uint64_t>(CompatCall::PSELECT6)
-                                   : call == static_cast<uint64_t>(Syscall::POLL) ||
+                                   : call == static_cast<uint64_t>(Syscall::EPOLL_PWAIT) ||
+                                     call == static_cast<uint64_t>(Syscall::EPOLL_PWAIT2) ||
+                                     call == static_cast<uint64_t>(Syscall::POLL) ||
                                      call == static_cast<uint64_t>(Syscall::PPOLL) ||
                                      call == static_cast<uint64_t>(Syscall::PSELECT);
     const bool     restart   = parked == ThreadState::JOIN ||

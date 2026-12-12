@@ -13,6 +13,7 @@
 
 #include <limits>
 #include <memory>
+#include <string>
 
 namespace XOS::Zlib {
 
@@ -90,6 +91,17 @@ public:
         std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max());
 
     /**
+     * @brief Finish directly into a string, preserving embedded null bytes.
+     * @param input Final bytes borrowed for the call.
+     * @param maxOutputLength Maximum returned bytes.
+     * @return The bytes produced by the final operation.
+     * @throws std::exception If finishing fails or the output limit is exceeded.
+     */
+    [[nodiscard]] std::string EndText(
+        Bytes       input           = {},
+        std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max());
+
+    /**
      * @brief Finish the stream into caller-provided byte storage.
      * @param input Final bytes borrowed for the call, possibly empty.
      * @param output Writable storage borrowed for the call. It must not overlap input.
@@ -163,37 +175,57 @@ protected:
 private:
 
     /**
-     * @brief Validate shared settings and initialize the output slab.
+     * @brief Validate shared settings and record the requested slab size.
+     * @param mode Wire format and direction.
      * @param codec Native codec owned by the new stream.
      * @param options Shared buffering and flush settings.
      */
-    ZlibBase(std::unique_ptr<Detail::Codec>&& codec, const StreamOptions& options);
+    ZlibBase(Mode mode, std::unique_ptr<Detail::Codec>&& codec, const StreamOptions& options);
+
+    /**
+     * @brief Allocate a reusable uninitialized slab only when the codec needs one.
+     * @return Storage available for native writes.
+     * @throws std::bad_alloc If the allocation fails.
+     */
+    [[nodiscard]] std::span<std::uint8_t> Scratch();
+
+    /**
+     * @brief Determine an initial allocation for a complete compressed input.
+     * @param input Borrowed input.
+     * @param maxOutputLength Output limit.
+     * @return A bounded size hint, or zero for incremental collection.
+     */
+    [[nodiscard]] std::size_t InitialSize(Bytes input, std::size_t maxOutputLength) const noexcept;
 
     /**
      * @brief Feed input and drain output until the operation settles.
+     * @tparam Output Owned byte vector or string.
      * @param input Bytes borrowed for this operation.
      * @param kind Native flush operation.
      * @param maxOutputLength Maximum bytes that can be returned.
      * @return Bytes emitted by the codec.
      * @throws std::exception If the codec fails, the stream is closed, or the limit is exceeded.
      */
-    [[nodiscard]] Buffer Process(Bytes input, int kind, std::size_t maxOutputLength);
+    template <class Output>
+    [[nodiscard]] Output Collect(Bytes input, int kind, std::size_t maxOutputLength);
 
     /**
      * @brief Run the codec and optionally store its output.
+     * @tparam Output Owned byte vector or string.
      * @param input Input bytes borrowed while processing.
      * @param kind Native flush operation.
      * @param maxOutputLength Maximum bytes that may be produced.
-     * @param collected Optional vector to receive output.
-     * @param destination Optional fixed storage. When provided, maxOutputLength is its size.
+     * @param collected Optional container to receive output beyond the initial span.
+     * @param destination Initial storage for direct codec writes.
      * @return Number of bytes produced. If both destinations are absent, bytes are only counted.
      * @throws std::exception If processing fails or the output limit is exceeded.
      */
+    template <class Output>
     [[nodiscard]] std::size_t Process(
         Bytes                   input,
         int                     kind,
         std::size_t             maxOutputLength,
-        Buffer*                 collected,
+        Output*                 collected,
         std::span<std::uint8_t> destination);
 
     /**
@@ -208,9 +240,15 @@ private:
     std::unique_ptr<Detail::Codec> codec_;
 
     /**
-     * @brief Reusable native output slab.
+     * @brief Reusable slab for incremental output and size measurement.
      */
-    Buffer scratch_;
+    std::unique_ptr<std::uint8_t[]> scratch_;
+
+    /**
+     * @brief Configured slab size and stream direction.
+     */
+    std::size_t chunk_size_;
+    Mode        mode_;
 
     /**
      * @brief Native operations configured for Write, End, and explicit Flush, respectively.

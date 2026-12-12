@@ -7,6 +7,10 @@
 
 #include "backend/system-preferences.h"
 
+#ifdef __APPLE__
+#include "apple-preferences.h"
+#endif
+
 #include "common/functional/scope-exit.h"
 
 #include <algorithm>
@@ -612,3 +616,21 @@ void UpdateSystemTheme(std::optional<SystemTheme> theme) {
 }
 
 }  // namespace XOS::OS
+
+#ifdef __APPLE__
+/**
+ * @brief Forward a SwiftUI color scheme to all C++ subscribers.
+ * @param dark Whether SwiftUI resolved the dark appearance.
+ */
+void XOSUpdateSystemDarkMode(bool dark) {
+    using XOS::OS::SystemTheme;
+    XOS::OS::UpdateSystemTheme(dark ? SystemTheme::DARK : SystemTheme::LIGHT);
+}
+
+/**
+ * @brief Restore the native theme provider after the host releases its override.
+ */
+void XOSResetSystemDarkMode() {
+    XOS::OS::UpdateSystemTheme(std::nullopt);
+}
+#endif

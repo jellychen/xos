@@ -1,10 +1,11 @@
 /**
  * @file interpreter.cc
- * @brief Implements the public API for an isolated desktop V8 environment.
+ * @brief Implements the public API for a persistent JavaScript environment.
  */
 
 #include "interpreter.h"
 
+#include "binding-access.h"
 #include "runtime.h"
 
 #include <fstream>
@@ -19,15 +20,15 @@ Interpreter::Interpreter() : runtime_(std::make_shared<Detail::Runtime>()) {
 }
 
 /**
- * @brief Adopt the new context and its shared V8 heap.
+ * @brief Adopt the new context and its shared heap.
  * @param runtime Runtime for the new global environment.
  */
 Interpreter::Interpreter(std::shared_ptr<Detail::Runtime> runtime) : runtime_(std::move(runtime)) {
 }
 
 /**
- * @brief Create an independent context without allocating a second V8 heap.
- * @return Interpreter sharing this isolate.
+ * @brief Create an independent context without allocating a second engine heap.
+ * @return Interpreter sharing this runtime.
  */
 Interpreter Interpreter::CreateContext() const {
     return Interpreter(runtime_->CreateContext());
@@ -47,7 +48,7 @@ void Interpreter::CollectGarbage() {
 
 /**
  * @brief Read current heap and binding statistics.
- * @return Snapshot of V8 accounting for this interpreter.
+ * @return Snapshot of engine accounting for this interpreter.
  */
 MemoryStats Interpreter::GetMemoryStats() const {
     return runtime_->GetMemoryStats();
@@ -124,7 +125,7 @@ std::pair<std::string, std::string> Interpreter::ReadScriptFile(const std::files
     }
 
     /**
-     * @brief UTF-8 path for V8 even on systems that use wide native paths.
+     * @brief UTF-8 path for the engine even on systems that use wide native paths.
      */
     const auto name = path.u8string();
     return {
@@ -335,7 +336,7 @@ void Interpreter::ExposeObject(std::string_view name, const Value& object) {
 }
 
 /**
- * @brief Forward a typed binding's erased callable to V8.
+ * @brief Forward a typed binding's erased callable to the selected engine.
  * @param name Nonempty unused global property name.
  * @param function Callback moved into the runtime.
  */
@@ -372,3 +373,32 @@ void Interpreter::ExposeClassImpl(
 }
 
 }  // namespace XOS::Interpreter
+
+namespace XOS::Interpreter::Detail {
+
+/**
+ * @brief Check for a global that would collide with an extension.
+ * @param interpreter Current interpreter.
+ * @param name Global property name.
+ * @return True if the global has an own property with this name.
+ */
+bool HasOwnGlobal(Interpreter& interpreter, std::string_view name) {
+    return Runtime::ShareFrom(interpreter)->HasOwnGlobal(name);
+}
+
+/**
+ * @brief Publish logging methods while forwarding their original JS arguments.
+ * @param interpreter Current interpreter.
+ * @param name Global object to extend.
+ * @param methods Names to observe.
+ * @param observer Receives formatted arguments after the original method runs.
+ */
+void ObserveGlobalMethods(
+    Interpreter&                      interpreter,
+    std::string_view                  name,
+    std::span<const std::string_view> methods,
+    BindingObserver                   observer) {
+    Runtime::ShareFrom(interpreter)->ObserveGlobalMethods(name, methods, std::move(observer));
+}
+
+}  // namespace XOS::Interpreter::Detail

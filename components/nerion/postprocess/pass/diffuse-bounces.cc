@@ -41,13 +41,15 @@ glm::vec3 Unit(const glm::vec3& ray) noexcept {
     return lengthSquared > 1e-20f ? ray / std::sqrt(lengthSquared) : glm::vec3{0};
 }
 
+}  // namespace
+
 /**
  * @brief Compute a diffuse form factor from a triangle to a receiving point.
  * @param corners Oriented source vertices expressed relative to the receiver.
  * @param normal Unit normal at the receiver.
  * @return Cosine-weighted solid angle divided by pi.
  */
-float FormFactor(const std::array<glm::vec3, 3>& corners, const glm::vec3& normal) noexcept {
+float DiffuseFormFactor(const std::array<glm::vec3, 3>& corners, const glm::vec3& normal) noexcept {
     std::array<glm::vec3, 4> polygon;
     std::size_t count = 0;
     glm::vec3 previous = corners.back();
@@ -82,6 +84,8 @@ float FormFactor(const std::array<glm::vec3, 3>& corners, const glm::vec3& norma
     return std::clamp(std::abs(glm::dot(normal, sum)) / (2 * std::numbers::pi_v<float>),
                       0.0f, 1.0f);
 }
+
+namespace {
 
 /**
  * @brief Check a bounded ray against one AABB in the visibility hierarchy.
@@ -211,7 +215,7 @@ float Transfer(const glm::vec3& origin, const glm::vec3& normal,
     if (squaredDistance >= radius * radius || (!twoSided && glm::dot(donorNormal, ray) >= 0)) {
         return 0;
     }
-    const float factor = FormFactor({source[0] - origin, source[1] - origin, source[2] - origin},
+    const float factor = DiffuseFormFactor({source[0] - origin, source[1] - origin, source[2] - origin},
                                     normal);
     if (factor < kMinimumTransfer) {
         return 0;

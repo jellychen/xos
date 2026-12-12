@@ -1,26 +1,37 @@
-local http_sdk = get_config("interpreter_civetweb_root")
-local use_sdk = http_sdk and http_sdk ~= ""
-local inspector_headers = get_config("interpreter_inspector_headers")
+local build = XOS_INTERPRETER_TARGET
+local http_sdk = build.civetweb
+local inspector_headers = build.inspector_headers
 
-if not use_sdk then
+if build.inspector and not http_sdk then
     add_requires("civetweb v1.15", {system = false})
 end
 
 target("interpreter_inspector")
     add_files("system-support.cc")
+    add_defines("XOS_INTERPRETER_HAS_INSPECTOR=" .. (build.inspector and "1" or "0"), {public = true})
     add_headerfiles("(system-support.h)", {prefixdir = "components/interpreter/inspector"})
     add_headerfiles("../../../common/types/(system-support.h)", {prefixdir = "common/types"})
     set_kind("static")
-    set_exceptions("cxx")
+    add_includedirs("../../..", {public = true})
     add_deps("interpreter", {public = true})
+    if not build.inspector then
+        target_end()
+        return
+    end
+    set_exceptions("cxx")
     add_headerfiles("(server.h)", "(server-options.h)",
                     {prefixdir = "components/interpreter/inspector"})
-    add_files("server.cc", "session.cc", "transport.cc")
+    add_files("server.cc", "transport.cc")
+    if build.quickjs then
+        add_files("quickjs-session.cc")
+    else
+        add_files("session.cc")
+    end
 
-    if inspector_headers and inspector_headers ~= "" then
+    if inspector_headers then
         add_sysincludedirs(inspector_headers)
     end
-    if use_sdk then
+    if http_sdk then
         add_sysincludedirs(path.join(http_sdk, "include"))
         add_linkdirs(path.join(http_sdk, "lib"), {public = true})
         add_links("civetweb", {public = true})

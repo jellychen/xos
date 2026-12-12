@@ -175,6 +175,10 @@ int main(int argc, char** argv) {
         Require(
             window.GetFrameCount() == 100, "Static window rendered without damage or a request");
         window.SetFrameCallback({});
+        /*
+         * The first frame at the new extent also changes quality on the same native surface.
+         */
+        scene->SetHighQualityRendering();
         Require(window.SetSize(300, 200), "Native resize failed");
         pump([&] { return window.GetFrameCount() > 100 && window.GetSize().first == 300; });
         if (window.GetPosition()) {

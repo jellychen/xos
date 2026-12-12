@@ -4,11 +4,12 @@
  */
 
 #include "dispatch.h"
+#include "thread-model.h"
 
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
 #include <memory>
-#elif !defined(__wasi__)
+#elif XOS_LOCATION_HAS_THREADS
 #include <thread>
 #endif
 
@@ -33,8 +34,10 @@ bool Dispatch(std::function<void()> task) noexcept {
             [](void* data) { (*std::unique_ptr<Task>(static_cast<Task*>(data)))(); },
             owned.release(),
             0);
-#elif defined(__wasi__)
-    // A threadless WASI host can provide an immediate result.
+#elif !XOS_LOCATION_HAS_THREADS
+    /*
+     * Hosts without a scheduler can deliver an immediate result from a custom provider.
+     */
     task();
 #else
     std::thread(std::move(task)).detach();

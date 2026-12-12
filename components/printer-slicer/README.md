@@ -4,25 +4,163 @@
 
 ## 调用
 
-`Slice(triangles)` 返回 `std::vector<Layer>` 或 `SliceError`。一次调用即可生成 G-code。
+包含 [slicer.h](slicer.h) 后，用 `Slicer{}.Gcode(triangles)` 获取完整的 G-code 字符串或 `SliceError`。大模型可以直接写入输出流，避免额外保存完整字符串。默认关闭支撑，设置 `supports_ = true` 即启用分区自动支撑。
+
+```cpp
+#include "components/printer-slicer/slicer.h"
+
+using namespace XOS::PrinterSlicer;
+
+SliceError ExportModel(std::span<const Triangle> triangles, std::ostream& output) {
+    return Slicer{.supports_ = true}.Gcode(triangles, output);
+}
+
+SliceError ExportWithGeometry(const Slicer& slicer, std::span<const Triangle> triangles,
+                              std::ostream& output) {
+    auto result = slicer.Slice(triangles);
+    if (auto* error = std::get_if<SliceError>(&result)) {
+        return *error;
+    }
+    const auto& model = std::get<SlicedModel>(result);
+    return model.WriteGcode(output);
+}
+```
+
+需要几何和指令时调用一次 `slicer.Slice(triangles)`。结果保留本次机型和耗材的数值设置。可直接读取 `model.original_`、`model.layers_[i]`，调用 `model.MeasureSupportMaterial()`、`model.EstimatePrintTime()` 或 `model.WriteGcode(output)`，均不重复切片。之后修改 `slicer.printer_` 不会改变已有结果。默认参数仅供离线试算，真实设备需配置匹配的工艺。只需要逐层走线时可用原有的 `Slice(triangles)`，替换 Pass 时使用 `Pipeline`。
+
+每个 `Triangle` 有三个 `glm::dvec3` 顶点。已有索引网格可传 `MeshView{vertices, indices}`，其中 `indices` 为三元 `uint32_t` 索引。调用期间保持数组有效。坐标单位为毫米，XY 延续输入坐标，最低的有效 Z 放在热床零平面。网格应封闭，坐标完全相同的顶点会自动焊接。相交轮廓、开口网格、非流形边、非法索引和资源用尽会返回带位置的结构化错误。轮廓按奇偶规则解释嵌套，外环逆时针，孔顺时针。仅需几何截面时，把 `generate_toolpaths_` 设为 `false`。
+
+## 换打印机、耗材和工艺
+
+可以把 [PrinterProfile](printer-profile.h) 按值保存在应用配置中。一个机型可对应多台设备，一种材料可对应多卷耗材。更换设备时替换机型预设并填写实际设备 ID，更换料卷时只更新材料和卷号。离线切片允许省略设备 ID 和卷号。
+
+| 配置 | 职责 |
+| --- | --- |
+| [MachineProfile](machine-profile.h) | 机型、已装喷嘴、支持的进丝直径、热床、温度上限、回抽、运动及流量上限 |
+| [FilamentProfile](filament-profile.h) | 材料、标称直径、喷嘴及热床目标温度、材料流量上限、适用机型和最小喷嘴 |
+| [ProcessProfile](process-profile.h) | 线宽、层高、首层高度、适用机型和喷嘴规格 |
+| `device_id_`、`spool_id_` | 一台实体机器和一卷耗材的标识。由应用保存，不嵌入 G-code |
+| [PrintHost](print-host.h) | 由应用绑定的目标服务，核验设备并暂存文件。离线切片不会触发连接 |
+
+在简单入口中将 `slicer.printer_` 替换成选中的配置即可。每次调用都会检查配置。以下示例展示高级管线中的等效用法，数值仅用于演示接口。
 
 ```cpp
 #include "components/printer-slicer/gcode.h"
 
 using namespace XOS::PrinterSlicer;
 
-SliceError ExportModel(std::span<const Triangle> triangles, std::ostream& output) {
+SliceError ExportWithProfile(std::span<const Triangle> triangles, std::ostream& output,
+                             const MachineProfile& machine, const FilamentProfile& filament) {
+    PrinterProfile profile;
+    profile.machine_ = machine;
+    profile.filament_ = filament;
+    profile.process_.compatible_nozzles_mm_ = {0.4, 0.5, 0.6};
+
     Pipeline pipeline;
-    pipeline.options_.layer_height_ = 0.20;
-    pipeline.options_.infill_density_ = 0.18;
+    auto status = pipeline.SetPrinterProfile(profile);
+    if (status.code_ != ErrorCode::NONE) {
+        return status;
+    }
     pipeline.UseAutomaticSupports();
-    GcodeOptions printer;
-    printer.build_size_ = {220, 220, 250};
-    return SliceToGcode(triangles, output, pipeline, printer);
+    return SliceToGcode(triangles, output, pipeline);
 }
 ```
 
-每个 `Triangle` 有三个 `glm::dvec3` 顶点。已有索引网格可传 `MeshView{vertices, indices}`，其中 `indices` 为三元 `uint32_t` 索引。调用期间保持数组有效。坐标单位为毫米，XY 延续输入坐标，最低的有效 Z 放在热床零平面。网格应封闭，坐标完全相同的顶点会自动焊接。相交轮廓、开口网格、非流形边、非法索引和资源用尽会返回带位置的结构化错误。轮廓按奇偶规则解释嵌套，外环逆时针，孔顺时针。仅需几何截面时，把 `generate_toolpaths_` 设为 `false`。
+`SetPrinterProfile` 先检查适用机型、喷嘴、耗材直径、温度、层高和运动参数。校验失败时保留管线原设置。流量取机型上限与材料上限中的较低值。线宽或层高设为零时，初值分别取喷嘴直径的 1.125 倍和 0.5 倍，首层高度为零时跟随常规层高。支撑开关、手工托点和自定义处理器随任务保留。更换机型或材料后需同步选择对应的支撑力学标定。
+
+`SliceToGcode(triangles, output, pipeline)` 使用已应用的设备。显式传入第四个参数会覆盖本次导出的设备设置。对已经切好的层，使用 `WriteGcode(output, layers, profile.Gcode())` 和 `EstimatePrintTime(layers, profile.Gcode(), profile.machine_.motion_)`。热床为圆形时设置 `bed_shape_ = BedShape::CIRCULAR` 并把 X、Y 尺寸均设为直径。固件以中心为原点时启用 `center_origin_`，它与是否将模型居中的 `center_on_bed_` 相互独立。
+
+无热床的机型将 `machine_.max_bed_c_` 和 `filament_.bed_c_` 均设为零，导出时省略所有热床指令。若耗材要求加热平台，管线会拒绝这组配置。有热床的机型仅将 `filament_.bed_c_` 设为零时仍会发送关闭加热的指令。
+
+### 接入打印服务
+
+OrcaSlicer 的 [PresetBundle](https://github.com/OrcaSlicer/OrcaSlicer/blob/main/src/libslic3r/PresetBundle.hpp#L466-L473) 分别管理机型、耗材、工艺和实体打印机。[PhysicalPrinter](https://github.com/OrcaSlicer/OrcaSlicer/blob/main/src/libslic3r/Preset.hpp#L1054-L1075) 可以关联多个预设，[PrintHost](https://github.com/OrcaSlicer/OrcaSlicer/blob/main/src/slic3r/Utils/PrintHost.cpp#L59-L95) 根据打印技术和服务类型选择对应的连接实现。本库参考这一分工，独立实现配置组合和上传接口，无 OrcaSlicer 运行时依赖。预设通过 C++ 值类型提供，当前没有导入 OrcaSlicer JSON 预设或自动发现局域网设备的功能。
+
+例如，两台同型号机器可共用机型预设，各自保存 `device_id_` 和主机连接。更换喷嘴时，保留设备 ID，切换喷嘴规格和匹配的工艺后重新切片。若只把同一台机器的服务从 OctoPrint 换为 Moonraker，更新主机连接及协议即可。新品牌的设备只要能执行这里的单喷头指令并支持已有协议，就可以通过新增机型预设接入。
+
+[HttpPrintHost](hosts/http-print-host.h) 负责生成两种协议的请求参数。应用提供已绑定到指定设备的 HTTP 客户端，负责服务地址、认证、超时和响应解析。识别回调要根据服务响应及设备绑定返回 `PhysicalPrinter`，单凭服务器版本无法确认设备 ID 和喷嘴。上传回调再次核对目标，将 `PrintUpload` 中的文件和两个字段作为 multipart/form-data 提交，校验响应后返回 HTTP 状态码，失败返回 `SliceError`。
+
+| 协议 | 识别请求 | 文件暂存请求 | 附加字段 |
+| --- | --- | --- | --- |
+| [OctoPrint](https://docs.octoprint.org/en/main/api/files.html) | `GET /api/version` | `POST /api/files/local` | `print=false`、`select=false` |
+| [Moonraker](https://moonraker.readthedocs.io/en/latest/external_api/file_manager/) | `GET /server/info` | `POST /server/files/upload` | `print=false`、`root=gcodes` |
+
+```cpp
+#include "components/printer-slicer/hosts/http-print-host.h"
+
+using namespace XOS::PrinterSlicer;
+
+SliceError StageJob(std::span<const Triangle> triangles, const PrinterProfile& profile,
+                    PrintProtocol protocol, std::string filename,
+                    HttpPrintHost::Identify identify, HttpPrintHost::Post post) {
+    HttpPrintHost host(protocol, std::move(filename), std::move(identify), std::move(post));
+    return host.UploadGcode(triangles, profile);
+}
+```
+
+该入口只暂存完整文件，不启动打印。应用应为每个任务指定新文件名，避免覆盖远端同名文件。目标机型、设备 ID、喷嘴直径或相对 E 指令能力不匹配时不会上传。两种协议均要求上传回调确认文件已创建并返回 HTTP 201，普通的 HTTP 200 会被判为未确认。上传失败不自动重试。其他协议可实现 `PrintHost::Probe` 和 `PrintHost::Upload`。当前仅支持单喷头 XYZ 路径及相对 E 的通用 G-code。可参考[离线设备测试](../../benchmark/printer-slicer/printer-profile-tests.cc)。
+
+## 原模型、逐层切片与支撑数据
+
+`SliceModel(triangles, pipeline)` 一次切片返回拥有独立内存的 `SlicedModel` 或 `SliceError`。返回后可以释放输入。只需要走线时可继续用 `Slice`，这一入口只保留层数据。
+
+| 所需数据 | 读取入口 | 内容 |
+| --- | --- | --- |
+| 原模型 | `job.original_.View()` | 原坐标系的顶点和三角索引，保留每个输入面的顺序、绕向和角点位置。完全重合的顶点共用索引，未引用顶点省略。 |
+| 第 i 层模型 | `job.layers_[i].contours_`、`job.layers_[i].ModelPaths()` | 外环、孔洞和零拷贝的模型挤出路径，含用途、逐段线宽和闭合标记。 |
+| 第 i 层支撑 | `job.layers_[i].SupportPaths()`、`job.layers_[i].support_contacts_` | 本层实际沉积的结构与接触面走线，以及本层模型下表面对应的托点和承托层号。 |
+| 三角几何 | `job.ModelMesh(window)`、`job.SupportMesh(window)` | 由层数据按需提取的模型截面实体或支撑走线实体，返回独立顶点和三角索引。 |
+
+设置 `PreviewOptions::first_layer_` 和 `layer_count_ = 1` 即可单独提取一层。切片坐标加上 `original_.bed_z_` 即可把 Z 放回原坐标系。支撑三角几何用多边形逼近每段挤出走线的圆头，接头处的实体可以相交。计算支撑用量用 `MeasureSupportMaterial(job.layers_)`，它沿实际挤出段积分。
+
+每层可保存成一个独立二进制文件，或把模型与支撑写入不同文件。以下函数接收两个已按二进制模式打开的输出流。
+
+```cpp
+SliceError SaveLayerParts(const SlicedModel& job, std::size_t i,
+                          std::ostream& model, std::ostream& support) {
+    auto error = job.WriteLayer(model, i, LayerPart::MODEL);
+    if (error.code_ != ErrorCode::NONE) {
+        return error;
+    }
+    return job.WriteLayer(support, i, LayerPart::SUPPORT);
+}
+```
+
+`job.WriteLayer(stream, i)` 保存完整层和原始走线顺序。`ReadLayer(stream)` 从当前记录起点读出 `LayerRecord` 或 `SliceError`，其中含原层号、类型、三个 Z 高度和所选数据。完整层按层号恢复后可直接导出相同的 G-code。格式使用小端、版本号、长度和 CRC-32，每条记录上限 256 MiB。截断或校验失败返回 `INVALID_LAYER_DATA`，超限返回 `RESOURCE_LIMIT`。二进制流由调用方管理。
+
+## 支撑控制参数
+
+`pipeline.UseAutomaticSupports()` 开启自动混合支撑。需要在多个任务间复用工艺时，用 `SupportProfile::Automatic()` 创建预设，设置允许的落脚位置，再选择性地调整接触层、间距、密度或力学参数。`GetSupportProfile()` 返回当前生效的工艺。`SetSupportsEnabled(false)` 和 `SetSupportsEnabled(true)` 只切换开关。工艺与单个模型的托点编辑分别保存。参数按用途分组并明确长度、角度和载荷单位，参考了 [OrcaSlicer 参数定义](https://github.com/OrcaSlicer/OrcaSlicer/blob/main/src/libslic3r/PrintConfig.cpp) 和 [PrusaSlicer 支撑设置](https://help.prusa3d.com/article/support-material_1698)。
+
+```cpp
+auto support = SupportProfile::Automatic(SupportPlacement::EVERYWHERE);
+support.mechanics_ = SupportMechanics{
+    .modulus_mpa_ = printedModulus,
+    .allowable_stress_mpa_ = allowableStress,
+    .axial_load_per_tip_n_ = axialForce,
+    .lateral_load_per_tip_n_ = lateralForce,
+    .maximum_tip_deflection_mm_ = allowedTipMovement,
+};
+pipeline.SetSupportProfile(support);
+pipeline.support_timing_.gcode_ = printer;
+auto result = SliceModel(triangles, pipeline);
+```
+
+力学求解器位于独立的 [physics](physics) 目录。自动支撑和固定树形支撑共用同一个开关。启用支撑后，可以在同一份材料工艺上切换几何规划和力学规划。
+
+```cpp
+pipeline.SetSupportPhysicsEnabled(false);
+auto geometric = SliceModel(triangles, pipeline);
+
+pipeline.SetSupportPhysicsEnabled(true);
+auto loadChecked = SliceModel(triangles, pipeline);
+```
+
+`SupportPhysicsEnabled()` 读取任务设置，`IsSupportPhysicsAvailable()` 查询当前库的构建能力。默认的 `WHEN_CALIBRATED` 在有材料与载荷工艺时启用求解。显式开启时缺少材料数据会返回 `INVALID_OPTIONS`。关闭后保留标定数据，继续执行托点覆盖、模型净空、落脚与层间搭接检查。构建时也可用 CMake 的 `-DPRINTER_SLICER_ENABLE_PHYSICS=OFF` 或 xmake 的 `--printer_slicer_physics=n` 排除力学求解器。此构建收到力学请求会返回 `PHYSICS_UNAVAILABLE`。
+
+上例的材料属性、托点载荷和允许位移取自目标工艺。配置可通过 `support.Validate(lineWidth)` 预检，切片入口会执行相同校验。非法参数返回对应字段和单位。启用挠度上限后，自动支撑以最弱截面估计悬臂端部受力和偏心端矩的位移，树支撑沿实际枝段长度、分支载荷和管截面刚度限制根至托点的累计位移。应力、屈曲、承托覆盖和层间搭接同时生效。这里采用静态线弹性梁模型。[Purdue ME 323 梁挠度与虚功公式](https://www.purdue.edu/freeform/me323/wp-content/uploads/sites/2/2023/10/Exam2-Equations-_Superposition_Fall-2023_10_27_2023.pdf)
+
+已标定的自动支撑默认使用 `SupportWebSizing::BALANCED`。它固定托点、接触头和已通过检查的路线，对选中构件求可打印的最小芯部截面。存在可收窄的走线时，才按同一设备比较原方案与收窄方案的整件运动时间，含空移、回抽、加速度和短层冷却降速。收窄并且估时持平或缩短时采用新走线。几何任务超出比较机型的打印范围时，两者均无法估时就保留原布局。`SliceToGcode` 使用该次导出传入的设备工艺。若确实要把用料优先于工时，将 `mechanics_->web_sizing_` 设为 `MINIMUM_MATERIAL`，可直接在区域搜索中比较收窄结构。`FULL` 保留全宽芯部，适合做同条件对照。
 
 ## 可插拔管线
 
@@ -98,10 +236,16 @@ pipeline.options_.tree_mechanics_ = TreeSupportMechanics{
     .allowable_stress_mpa_ = allowableStress,
     .axial_load_per_tip_n_ = axialForce,
     .lateral_load_per_tip_n_ = lateralForce,
+    .maximum_radius_mm_ = radiusLimit,
+    .maximum_tip_deflection_mm_ = tipDeflectionLimit,
 };
 ```
 
-托点载荷沿路径汇入热床。空心枝条按轴压、偏载弯曲和局部屈曲选择截面，再用整枝屈曲风险的保守估计分配弯曲刚度。最后检查相邻层的支撑壁搭接、枝条互相干涉和模型间距。给定托点与路由，算法对满足这些模型约束的截面控制用量。超出允许半径、托点无法连到热床或空间不足时，返回 `SUPPORT_STABILITY_FAILED` 及相关层号。
+树支撑按热床上的独立根部求解。先沿枝条汇总载荷，按轴压、偏心弯曲和局部屈曲确定截面下限，再检查整棵树的保守屈曲界。设定 `maximum_tip_deflection_mm_` 后，求解器对每段空心管的弯矩积分，从根部向上累计转角和位移。分叉处的子枝继承主干的转角和位移，长短不同的分枝分别验算。可省略此字段，仅检查强度和屈曲。[梁弯曲的面积矩法](https://www.ce.utexas.edu/prof/williamson/ce329/_private/deflections_new.pdf)
+
+模型净空、允许半径和相邻层壁的搭接要求共同决定每层可用半径。局部受限时，求解器可以在其他层补足刚度。若独立求解得到的相邻管壁重叠，按实际中心距分配可用空间并重新求解一次，再复核全部管壁。沿固定路线搜索可行的渐变截面，无法满足约束时返回 `SUPPORT_STABILITY_FAILED` 及层号。搜索结果不保证所有可能路由中的全局最小用量。
+
+树支撑为 G-code 的五位小数 XY 坐标取整预留余量。导出器在每条连续走线内累计相对进丝量的取整余差，下一段补偿，换走线时清零。该补偿也适用于模型走线，不改变回抽或空移。
 
 此模式采用等效弹性梁。热床附着、层间粘结、支撑面拆除和喷嘴动态冲击的定量验收依赖目标机型上的实打。材料参数应来自同工艺打印试样。载荷以 N 计，材料属性以 MPa 计，默认安全系数为 2。
 
@@ -127,6 +271,32 @@ auto preview = BuildPreviewMesh(layers, {.first_layer_ = 10, .layer_count_ = 1})
 
 发布文件时应在临时文件上完成写入，并在关闭成功后发布成品，避免把 I/O 中断留下的半个文件交给打印机。成品可在目标固件对应的预览器里重新打开，核对层数、薄壁、桥接和支撑。机型、喷嘴、材料及工艺组合的可打印性仍以同一配置下的实打结果验收。
 
+## 跨平台支持
+
+可直接调用切片接口，并检查返回的 `SliceError::code_`。如果要提前决定是否显示切片功能，可调用 `IsCurrentSystemSupported()`。查询只读取当前库的构建能力，不访问设备。
+
+| 目标能力 | 查询结果 | 调用行为 |
+| --- | --- | --- |
+| 核心及线程运行时可用 | `XOS::SystemSupport::SUPPORTED` | 默认并行处理独立切层 |
+| 核心可用，线程不可用或已关闭 | `XOS::SystemSupport::SUPPORTED` | 当前线程顺序处理，保留取消和错误层号 |
+| 核心运行时不满足要求或已关闭 | `XOS::SystemSupport::UNSUPPORTED` | 切片、导出、估时、支撑用量、几何和上传返回 `ErrorCode::UNSUPPORTED`，消息为 `unsupported`，不写流、不调用设备回调 |
+
+CMake 与 xmake 使用同一份[核心检测](runtime-check.cc.in)和[线程检测](thread-check.cc.in)。构建时用目标工具链检查 C++ 异常、双精度表示、浮点十进制格式化和标准库算法。标准线程可用时即使缺少 `std::jthread` 也能并行。使用 `StopSource` 和 `StopToken` 可以跨平台取消，提供标准停止令牌的工具链会直接沿用标准类型。显式关闭可选的力学求解器仍允许普通切片，请求该求解器时保留 `PHYSICS_UNAVAILABLE`。
+
+| 目标系统 | 已完成的本地验证 |
+| --- | --- |
+| macOS | arm64 运行 CMake 和 xmake 测试 |
+| Windows、Linux | x86_64 交叉编译并链接简化接口测试，分别使用 LLVM-MinGW 和 musl |
+| Android、Wear OS | Android NDK API 26 的 arm64-v8a 与 armeabi-v7a 编译和链接。未在手表上运行 |
+| iOS、iPadOS、watchOS、tvOS、visionOS | iPhoneOS、watchOS、AppleTVOS、XROS SDK 静态库交叉编译。iPadOS 共用 iPhoneOS 目标 |
+| FreeBSD、NetBSD、OpenBSD | aarch64 目标静态库编译，尚未在目标系统链接和运行 |
+| Emscripten | 单线程 WebAssembly 在 Node 中运行切片、支撑、几何及导出测试 |
+| WASI | 所测 wasm32-wasi 工具链缺失异常运行时，自动选择 `UNSUPPORTED` 并在 Node WASI 中验证 |
+| Generic | 以 macOS 工具链运行 CMake Generic 的单线程测试，未覆盖裸机 |
+| HarmonyOS/OpenHarmony、DragonFly BSD、其他 BSD、Solaris、AIX、Haiku、Cygwin | 使用相同能力检测，尚无对应 SDK 的本地构建结果 |
+
+所有构建至少需要能编译公开头文件的 C++20 标准库和 GLM。交叉编译可传 `-DPRINTER_SLICER_GLM_INCLUDE=/path/to/include`，该目录应包含 `glm/vec3.hpp`。只支持静态库编译的工具链无法在配置时验证最终链接，需在目标应用中补做链接测试。可用 `-DPRINTER_SLICER_ENABLE_THREADS=OFF` 或 `--printer_slicer_threads=n` 固定串行执行。可用 `-DPRINTER_SLICER_ENABLE_CORE=OFF` 或 `--printer_slicer_core=n` 强制测试不可用分支。参见[简化入口测试](../../benchmark/printer-slicer/simple-api-tests.cc)和[不可用分支测试](../../benchmark/printer-slicer/unsupported-tests.cc)。
+
 ## 验证与对标
 
 ```sh
@@ -137,6 +307,8 @@ ctest --test-dir /tmp/printer-slicer -C Release --output-on-failure
 /tmp/printer-slicer/printer-slicer-benchmark/printer_slicer_benchmark --million
 /tmp/printer-slicer/printer-slicer-benchmark/printer_slicer_auto_support /tmp/printer-slicer
 /tmp/printer-slicer/printer-slicer-benchmark/printer_slicer_auto_support --million
+/tmp/printer-slicer/printer-slicer-benchmark/printer_slicer_auto_support --million-model
+/tmp/printer-slicer/printer-slicer-benchmark/printer_slicer_tree_physics /tmp/printer-slicer
 ```
 
 xmake 可以用 `--printer_slicer_glm_include=/path/to/include` 指向已安装的 GLM。CMake 可通过 `CMAKE_PREFIX_PATH` 指定 GLM 安装前缀。项目提供 macOS、Windows 和 Linux 的跨平台测试矩阵。
@@ -152,7 +324,21 @@ python3 benchmark/printer-slicer/compare-orca.py \
 
 该脚本保留 G-code、有效参考工艺、统计和日志，各算例检查模型层覆盖、必要支撑或桥接、耗材体积和按指令速度积分的运动时间。混合薄壁样件还从双方 G-code 验证各层均有两个岛。对照 OrcaSlicer 2.5.3 的七个样件均通过，耗材体积少约 10.5%–23.9%，指令运动时间少约 3.2%–77.6%。运动时间估算包含线性挤出、空移和回抽，实际打印时间还受加速度、等待、冷却和固件限制影响。
 
+已标定自动支撑的对照使用同一支架的两种高度，每件均保留 42 个托点。全宽与平衡模式使用相同的材料属性、载荷和打印机配置。高支架的支撑由 490.95 降至 459.18 mm³，独立重放 G-code 得到的整件运动时间由 1070.78 降至 1060.25 s。矮支架分别由 111.71 降至 111.41 mm³、311.57 降至 311.52 s。测试还覆盖慢回抽机型下拒绝更慢的收窄方案、挠度边界和超载拒绝。运动时间不含加热等待。
+
+百万面支架含 1,016,400 个三角形、40 层。在 macOS arm64 上使用 Release 构建，三个配置交错执行，预热后各取五次中位数。同一几何支撑工艺的完整切片从改动前的 233 ms 降至 192 ms。用 `--million-model` 保留原网格、运行已标定自动支撑并将托点挠度上限设为 0.3 mm，中位数为 227 ms。计时包括拓扑索引和走线生成。
+
 独立的树支撑回归用两个悬臂验证截面优化、整枝屈曲、接触覆盖和过载拒绝。短悬臂以合成载荷对照库原有树支撑，保留同样的 9 个托点和 171 道支撑壁。支撑体积从 55.67 mm³ 降至 27.24 mm³，整件 G-code 指令运动时间从 126.09 s 降至 119.31 s。
+
+启用力学模块时，`printer_slicer_tree_physics` 还验证不等长分叉、偏心载荷、相邻支柱的不同净空及 6 种最大半径下的可行性边界。传入已有目录后导出三份 G-code。`printer-slicer.motion-replay` 由实际 XY 和 E 指令重建每件的 9 根支柱、149 个支撑层及 1,341 道闭合壁，核对间距、进丝量、估计挠度和整件加减速运动时间。
+
+下表比较本库改动前后同一高悬臂的 G-code 重放。支柱高度为 29.8 mm，线宽 0.45 mm，最大外半径 1.4 mm，合成载荷为每托点轴向 0.1 N、横向 0.015 N，模量 800 MPa，安全系数 2。挠度由导出管径代入静力学模型求得。运动时间包含空移和回抽，不含加热及等待。
+
+| 方案 | 配置挠度上限 | 重算挠度 | 支撑用料 | 整件运动估时 |
+| --- | ---: | ---: | ---: | ---: |
+| 本库原方案 | 0.5000 mm | 0.43852 mm | 458.13 mm³ | 905.54 s |
+| 新版，限制在原方案计算挠度内 | 0.4385 mm | 0.43847 mm | 454.38 mm³ | 903.98 s |
+| 新版，沿用原上限 | 0.5000 mm | 0.49997 mm | 434.29 mm³ | 899.82 s |
 
 自动支撑回归使用一件同时含宽悬挑和细悬边的连体支架。相同参数下，自动模式和本库直线模式都覆盖了指定的 42 个托点，支撑用料分别为 69.75 mm³ 和 172.17 mm³，旧版导出记录的整件指令运动时间分别约为 204 s 和 215 s。带下部台阶的另一变体有 14 层同时包含树形、扇形和斜撑。回归还覆盖五种旋转角度、四种连续斜面、逐点编辑、底脚下方走线中断、临界屈曲载荷和搜索预算。
 
@@ -182,15 +368,28 @@ python3 benchmark/printer-slicer/compare-reference.py \
 该命令确认两边的 STL 字节一致，报告支撑体积、挤出量和指令运动时间的差值。参考侧类型用量取自参考软件统计。两边应采用相同的送料直径和设备工艺，支撑稳固性和表面质量由同机同料打印验证。[Simplify3D 文件与配置说明](https://www.simplify3d.com/resources/articles/working-with-file-types/)
 
 
-### Simplify3D 实际输出对照
+### Simplify3D 4.0.0 的 G-code 对照
 
-公开的 Simplify3D 4.0.0 样本给出了打印工艺和完整 G-code。原始 STL 未随文件提供。本库使用内存中的 20 mm 立方体，匹配 0.5 mm 外墙线宽、0.225 mm 首层、0.25 mm 常规层高、两道壁、三层顶底壳、20% 填充和 15 秒短层冷却目标。样本启用了裙边、回抽抬 Z 和 150% 稀疏填充线宽。两种输出的回抽策略、机床原点和固件行为也有差异。[参考工艺及原始文件](https://gist.github.com/shohei/44251bb84d1cea527c6d0b6e40974d23)
+[公开样本](https://gist.github.com/shohei/44251bb84d1cea527c6d0b6e40974d23) 包含打印工艺和 G-code，未提供原始 STL。本库从内存中的 20 mm 立方体生成切片。双方采用 0.5 mm 喷嘴、1.75 mm ABS、0.5 mm 外墙、0.75 mm 稀疏填充、0.225 mm 首层、0.25 mm 常规层高、两道壁、三层顶底壳、20% 填充和 15 秒短层冷却目标。对照工艺使用中心原点和直径 108 mm 的圆形打印范围。参考输出还有裙边和回抽抬 Z，首层与回抽策略也存在差异。
+
+| 重放指标 | Simplify3D 4.0.0 | 本库此前的对照配置 | 本库当前对照配置 |
+| --- | ---: | ---: | ---: |
+| 各层 XY 外包络 | 20 × 20 mm | 20 × 20 mm | 20 × 20 mm |
+| 层数及最终 Z | 80 层，19.975 mm | 81 层，20 mm | 81 层，20 mm |
+| 本体进丝量 | 1494.84 mm | 1219.12 mm | 1374.09 mm |
+| 整件空移 | 1609.56 mm | 5161.82 mm | 1942.01 mm |
+| 整件运动估时 | 1352.65 s | 1360.92 s | 1321.27 s |
+
+当前对照启用 `continuous_infill_`、`sparse_line_width_ = 0.75` 和 `nearest_wall_start_`。仅在壳层范围内轮廓一致的单个岛上连接稀疏填充线，连接前检查孔洞与外壁净空。顶底皮、桥接区及变化截面保留原有局部分类。连续填充会增加连接段耗材，默认关闭。旧配置使用分离的 0.5 mm 填充线和不同的设备原点。表中的前后差值包含多项参数变化。
+
+[本次重放报告](../../benchmark/printer-slicer/reports/simplify3d-4.0/cube.json) 单列参考裙边的 11.40 mm 进丝量。整件估时按同一组加速度和拐角参数计算，包含空移、回抽及参考裙边，不含加热等待、归零耗时或固件差异。外包络由外墙中心线和标称线宽计算。没有实体打印记录，无法由此判定尺寸精度、表面质量、强度或对其他模型的适用性。该方块也没有支撑。
 
 ```sh
 mkdir -p /tmp/commercial-cube
 /tmp/printer-slicer/printer-slicer-benchmark/printer_slicer_comparison /tmp/commercial-cube --calibration-cube
 python3 benchmark/printer-slicer/compare-calibration-cube.py \
-  --candidate /tmp/commercial-cube/calibration-cube.gcode --reference /path/to/20mm_cube.gcode
+  --candidate /tmp/commercial-cube/calibration-cube.gcode --reference /path/to/20mm_cube.gcode \
+  --write-template /tmp/commercial-cube/measurements.json
 ```
 
-脚本验证参考文件的 SHA-256，按实际挤出分层，以外墙中心线和标称线宽计算 XY 包络。双方各层包络均为 20 × 20 mm。本库输出 81 层至 Z 20.000 mm，参考为 80 层至 Z 19.975 mm。本体进丝量分别为 1219.1 mm 和 1494.8 mm，参考的裙边另用 11.4 mm。整件空移分别为 5161.8 mm 和 1609.6 mm，按相同加速度模型重放分别为 1360.9 s 和 1352.7 s。较宽的连续填充和层间行程策略是可见的输出差异。此样件支持对外轮廓和运动做数值验收。强度、表面质量、支撑拆除和 V6 同工艺对比仍需独立验证。
+`--write-template` 创建绑定两份 G-code 的 SHA-256 的[空白记录](../../benchmark/printer-slicer/reports/simplify3d-4.0/measurements.template.json)，不会覆盖已有文件。实打后填入机型、实体设备 ID、材料、卷号、喷嘴直径、耗材直径、完成情况、实耗时间、用料质量、XYZ 尺寸和表面观察。再将参数换成 `--measurements /tmp/commercial-cube/measurements.json`。程序拒绝文件、设备或料卷不匹配的记录。打印失败保留原记录并标记为未完成。无实测时报告始终为 `not_measured`，导入的结果标记为操作者填报。历史 G-code 仅用于离线对照，实际设备要使用匹配的机型、固件和材料工艺。

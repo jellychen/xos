@@ -8,6 +8,7 @@
 #include "arch/arm64/boot-system.h"
 #include "arch/arm64/virt-topology.h"
 #include "arch/arm64/physical-pages.h"
+#include "arch/arm64/smp.h"
 
 extern "C" {
 extern char __image_start[];
@@ -32,9 +33,12 @@ constexpr uint64_t kUserNeverExecute       = 1ull << 54;
 // Hardware treats this descriptor as invalid. The software bit reserves a SIGBUS page.
 constexpr uint64_t kFilePastEnd = 1ull << 55;
 // A read-only hardware leaf that logically permits private writes.
-constexpr uint64_t kCopyOnWrite  = 1ull << 56;
-constexpr uint64_t kFrameMask    = 0xfffff000;
-constexpr uint64_t kKernelRam    = 0x40000000;
+constexpr uint64_t kCopyOnWrite = 1ull << 56;
+// Software-only attribute retained across fork and protection changes.
+constexpr uint64_t kSharedMapping = 1ull << 57;
+constexpr uint64_t kNoSharedWrite = 1ull << 58;
+constexpr uint64_t kFrameMask     = 0xfffff000;
+constexpr uint64_t kKernelRam     = 0x40000000;
 constexpr uint64_t kBlockSize    = kUserAperture;
 constexpr unsigned kRootShift    = 30;
 constexpr unsigned kExtendedRoot = kExtendedMapStart >> kRootShift;
@@ -48,6 +52,24 @@ alignas(kUserPage) constinit uint64_t g_kernelDevices[kPageEntries]{};
 alignas(kUserPage) constinit uint64_t g_kernelRam[kPageEntries]{};
 alignas(kUserPage) constinit uint64_t g_kernelImage[kPageEntries]{};
 constinit uint16_t g_sharedIdentifier = UINT8_MAX;
+
+/** @brief CPU 0 zero-block size, or zero when DC ZVA is prohibited. */
+constinit size_t g_zeroBlock = 0;
+
+/**
+ * @brief Clears a full aligned frame through its cacheable kernel alias.
+ * @param frame Exclusive physical page, before installing the user mapping.
+ */
+void ClearFrame(uintptr_t frame) noexcept {
+    const size_t block = g_zeroBlock;
+    if (block) {
+        for (uintptr_t cursor = frame; cursor < frame + kUserPage; cursor += block) {
+            asm volatile("dc zva, %0" : : "r"(cursor) : "memory");
+        }
+    } else {
+        __builtin_memset(reinterpret_cast<void*>(frame), 0, kUserPage);
+    }
+}
 
 /**
  * @brief Invalidates the process's non-global translations on every online core.
@@ -67,7 +89,25 @@ void InvalidateSpace(uint16_t identifier) noexcept {
  */
 void InvalidateLeaf(uint16_t identifier, uintptr_t address) noexcept {
     const uint64_t operand = (static_cast<uint64_t>(identifier) << kAsidShift) | (address >> 12);
-    asm volatile("dsb ishst; tlbi vae1is, %0; dsb ish; isb" : : "r"(operand) : "memory");
+    if (CpuCount() == 1) {
+        asm volatile("dsb nshst; tlbi vae1, %0; dsb nsh; isb" : : "r"(operand) : "memory");
+    } else {
+        asm volatile("dsb ishst; tlbi vae1is, %0; dsb ish; isb" : : "r"(operand) : "memory");
+    }
+}
+
+/**
+ * @brief Keeps unrelated translations resident for a single-page mapping change.
+ * @param identifier Process ASID or zero for unpublished staging tables.
+ * @param address First page of the modified range.
+ * @param pages Modified leaf count. Table removal still uses a full ASID invalidation.
+ */
+void InvalidateRange(uint16_t identifier, uintptr_t address, size_t pages) noexcept {
+    if (pages == 1 && identifier != 0) {
+        InvalidateLeaf(identifier, address);
+    } else {
+        InvalidateSpace(identifier);
+    }
 }
 
 /**
@@ -200,6 +240,12 @@ unsigned char* PhysicalByte(uint64_t descriptor, uintptr_t address) noexcept {
  * @brief Creates device, kernel image and RAM mappings before enabling the MMU.
  */
 void InitializeMemory() noexcept {
+    uint64_t zva;
+    asm volatile("mrs %0, dczid_el0" : "=r"(zva));
+    const size_t block = size_t{4} << (zva & 15);
+    if (!(zva & 16) && block <= kUserPage) {
+        g_zeroBlock = block;
+    }
     const auto     image  = reinterpret_cast<uintptr_t>(__image_start);
     const auto     rodata = reinterpret_cast<uintptr_t>(__rodata_start);
     const auto     data   = reinterpret_cast<uintptr_t>(__data_start);
@@ -416,6 +462,7 @@ void AddressSpace::Reset() noexcept {
     Unmap(base_, kPageEntries);
     ReleaseRegion(mapped);
     ReleaseRegion(stacks);
+    mapped_pages_ = 0;
 }
 
 /**
@@ -434,10 +481,11 @@ bool AddressSpace::ShareLeaf(uintptr_t address, uint64_t& descriptor) noexcept {
     }
     if ((descriptor & kValid) != 0) {
         RetainPhysicalPage(descriptor & kFrameMask);
-        if ((descriptor & (kUserAccess | kReadOnly)) == kUserAccess) {
+        if ((descriptor & (kUserAccess | kReadOnly | kSharedMapping)) == kUserAccess) {
             descriptor |= kReadOnly | kCopyOnWrite;
         }
     }
+    ++mapped_pages_;
     *target = descriptor;
     return true;
 }
@@ -490,6 +538,27 @@ bool AddressSpace::ShareFrom(AddressSpace& source) noexcept {
     return complete;
 }
 
+bool AddressSpace::MapSharedFrame(uintptr_t address, uintptr_t frame, MemoryAccess access, bool mayWrite) noexcept {
+    if (mapped_pages_ >= limit_pages_ || !frame || frame % kUserPage || address % kUserPage || !ContainsMapping(address, kUserPage)) {
+        return false;
+    }
+    auto* leaf = EnsureLeaf(address);
+    if (!leaf || *leaf) {
+        return false;
+    }
+    RetainPhysicalPage(frame);
+    ++mapped_pages_;
+    *leaf = frame | UserFlags(access) | kSharedMapping | (mayWrite ? 0 : kNoSharedWrite);
+    asm volatile("dsb ishst; isb" ::: "memory");
+    return true;
+}
+
+uintptr_t AddressSpace::SharedByte(uintptr_t address) const noexcept {
+    const auto* leaf = Leaf(address);
+    constexpr uint64_t mask = kSharedMapping | kValid | kUserAccess;
+    return leaf && (*leaf & mask) == mask ? (*leaf & kFrameMask) | (address % kUserPage) : 0;
+}
+
 /**
  * @brief Resolves a protected write using the existing frame or a fresh private copy.
  * @param address Faulting user virtual address.
@@ -531,6 +600,8 @@ bool AddressSpace::ResolveCopyOnWrite(uintptr_t address) noexcept {
 void AddressSpace::ReplaceWith(AddressSpace& staged) noexcept {
     Reset();
     Initialize(staged.base_);
+    mapped_pages_ = staged.mapped_pages_;
+    staged.mapped_pages_ = 0;
     for (unsigned index = 0; index < kPageEntries; ++index) {
         leaves_[index]        = staged.leaves_[index];
         staged.leaves_[index] = 0;
@@ -548,16 +619,18 @@ void AddressSpace::ReplaceWith(AddressSpace& staged) noexcept {
  * @param pages Requested page count.
  * @param access Requested permission.
  * @param pastEnd Trailing pages beyond the file end, reserved without physical frames.
+ * @param mode Determines write sharing and private backing allocation.
  * @return True if the entire requested interval was allocated or reserved.
  */
 bool AddressSpace::Map(
     uintptr_t    address,
     size_t       pages,
     MemoryAccess access,
-    size_t       pastEnd) noexcept {
+    size_t       pastEnd,
+    Mapping      mode) noexcept {
     const uintptr_t end = RegionEnd(address);
     if (end == 0 || address % kUserPage != 0 || pages == 0 || pages > (end - address) / kUserPage ||
-        pastEnd > pages) {
+        pastEnd > pages || mapped_pages_ >= limit_pages_ || pages > limit_pages_ - mapped_pages_) {
         return false;
     }
     for (size_t index = 0; index < pages; ++index) {
@@ -567,8 +640,16 @@ bool AddressSpace::Map(
         }
     }
 
-    const uint64_t flags       = UserFlags(access);
-    const size_t   backedPages = pages - pastEnd;
+    uint64_t flags = UserFlags(access);
+    if (mode == Mapping::SHARED) {
+        flags |= kSharedMapping;
+    } else if (mode == Mapping::DEFERRED && access == MemoryAccess::READ_WRITE) {
+        flags |= kCopyOnWrite | kReadOnly;
+    }
+    // One zero-filled frame backs untouched leaves of this mapping. It has no hidden
+    // reference, so a final write can reuse it and the last unmap returns the frame.
+    uintptr_t    zero        = 0;
+    const size_t backedPages = pages - pastEnd;
     for (size_t index = 0; index < pages; ++index) {
         uint64_t* slot = EnsureLeaf(address + index * kUserPage);
         if (slot == nullptr) {
@@ -576,7 +657,14 @@ bool AddressSpace::Map(
             return false;
         }
         if (index >= backedPages) {
+            ++mapped_pages_;
             *slot = kFilePastEnd;
+            continue;
+        }
+        if (zero) {
+            RetainPhysicalPage(zero);
+            ++mapped_pages_;
+            *slot = zero | flags;
             continue;
         }
         const uintptr_t frame = ClaimPhysicalPage();
@@ -584,10 +672,16 @@ bool AddressSpace::Map(
             Unmap(address, index + 1);
             return false;
         }
-        __builtin_memset(reinterpret_cast<void*>(frame), 0, kUserPage);
+        ClearFrame(frame);
+        if (mode == Mapping::DEFERRED) {
+            zero = frame;
+        }
+        ++mapped_pages_;
         *slot = frame | flags;
     }
-    InvalidateSpace(identifier_);
+    // Only previously invalid leaves are installed here. Unmap already completed
+    // any required invalidation before reusing their slots and physical pages.
+    asm volatile("dsb ishst; isb" ::: "memory");
     return true;
 }
 
@@ -605,18 +699,35 @@ bool AddressSpace::Protect(uintptr_t address, size_t pages, MemoryAccess access)
     }
     for (size_t index = 0; index < pages; ++index) {
         const uint64_t* slot = Leaf(address + index * kUserPage);
-        if (slot == nullptr || (*slot & kValid) == 0) {
+        if (slot == nullptr || (*slot & kValid) == 0 ||
+            (access == MemoryAccess::READ_WRITE && (*slot & kNoSharedWrite)) ||
+            (access == MemoryAccess::EXECUTE && (*slot & kSharedMapping))) {
             return false;
         }
     }
+    if (access == MemoryAccess::EXECUTE) {
+        // Publish code written through a writable alias before granting instruction fetches.
+        uint64_t ctr;
+        asm volatile("mrs %0, ctr_el0" : "=r"(ctr));
+        const size_t line = size_t{4} << ((ctr >> 16) & 15);
+        for (size_t index = 0; index < pages; ++index) {
+            const uintptr_t frame = *Leaf(address + index * kUserPage) & kFrameMask;
+            for (size_t byte = 0; byte < kUserPage; byte += line) {
+                asm volatile("dc cvau, %0" : : "r"(frame + byte) : "memory");
+            }
+        }
+        asm volatile("dsb ish; ic ialluis; dsb ish; isb" ::: "memory");
+    }
     const uint64_t flags = UserFlags(access);
     for (size_t index = 0; index < pages; ++index) {
-        uint64_t& leaf = *Leaf(address + index * kUserPage);
-        const uintptr_t frame = leaf & kFrameMask;
-        const bool sharedWrite = access == MemoryAccess::READ_WRITE && IsPhysicalPageShared(frame);
-        leaf                   = frame | flags | (sharedWrite ? kCopyOnWrite | kReadOnly : 0);
+        uint64_t&       leaf   = *Leaf(address + index * kUserPage);
+        const uintptr_t frame  = leaf & kFrameMask;
+        const uint64_t  shared = leaf & (kSharedMapping | kNoSharedWrite);
+        const bool      copy =
+            !shared && access == MemoryAccess::READ_WRITE && IsPhysicalPageShared(frame);
+        leaf = frame | flags | shared | (copy ? kCopyOnWrite | kReadOnly : 0);
     }
-    InvalidateSpace(identifier_);
+    InvalidateRange(identifier_, address, pages);
     return true;
 }
 
@@ -677,12 +788,24 @@ void AddressSpace::PruneTables(uintptr_t address, size_t pages) noexcept {
  * @param pages Number of leaves to clear.
  */
 void AddressSpace::Unmap(uintptr_t address, size_t pages) noexcept {
+    if (pages == 1 && address >= base_ && address - base_ < kUserAperture) {
+        uint64_t& slot = leaves_[(address - base_) / kUserPage];
+        const uintptr_t frame = slot & kFrameMask;
+        mapped_pages_ -= slot != 0;
+        slot = 0;
+        InvalidateRange(identifier_, address, 1);
+        if (frame) {
+            ReleasePhysicalPage(frame);
+        }
+        return;
+    }
     for (size_t index = 0; index < pages; ++index) {
         if (uint64_t* slot = Leaf(address + index * kUserPage); slot != nullptr) {
+            mapped_pages_ -= *slot != 0;
             *slot &= ~kValid;
         }
     }
-    InvalidateSpace(identifier_);
+    InvalidateRange(identifier_, address, pages);
     for (size_t index = 0; index < pages; ++index) {
         if (uint64_t* slot = Leaf(address + index * kUserPage); slot != nullptr) {
             if (const uintptr_t frame = *slot & kFrameMask; frame != 0) {
@@ -776,6 +899,14 @@ uintptr_t AddressSpace::FindFree(size_t pages) const noexcept {
  * @return True when all pages were accessible.
  */
 bool AddressSpace::Read(void* output, uintptr_t address, size_t length) const noexcept {
+    if (length && length <= kUserPage - address % kUserPage && RegionEnd(address)) {
+        const uint64_t* slot = Leaf(address);
+        if (!slot || (*slot & (kValid | kUserAccess)) != (kValid | kUserAccess)) {
+            return false;
+        }
+        __builtin_memcpy(output, PhysicalByte(*slot, address), length);
+        return true;
+    }
     if (!Allows(address, length, MemoryAccess::READ_ONLY)) {
         return false;
     }
@@ -828,6 +959,13 @@ bool AddressSpace::Write(
     size_t      length,
     bool        initializing) noexcept {
     if (!initializing) {
+        if (length && length <= kUserPage - address % kUserPage && RegionEnd(address)) {
+            const uint64_t* slot = Leaf(address);
+            if (slot && (*slot & (kValid | kUserAccess | kReadOnly)) == (kValid | kUserAccess)) {
+                __builtin_memcpy(PhysicalByte(*slot, address), input, length);
+                return true;
+            }
+        }
         if (!PrepareWrite(address, length)) {
             return false;
         }
@@ -858,7 +996,7 @@ bool AddressSpace::Write(
  * @return True after copying, or false without changing user memory.
  */
 bool AddressSpace::WriteDirect(uintptr_t address, const void* input, size_t length) const noexcept {
-    if (!CheckAccess(address, length, MemoryAccess::READ_WRITE, false)) {
+    if (!CanWriteDirect(address, length)) {
         return false;
     }
     WriteMapped(address, input, length);
@@ -888,6 +1026,14 @@ void AddressSpace::WriteMapped(uintptr_t address, const void* input, size_t leng
  * @brief Installs this process's user entries alongside the shared kernel mappings.
  */
 void AddressSpace::Activate() const noexcept {
+    // Two runnable threads in the same address space share the installed root.
+    uint64_t current;
+    asm volatile("mrs %0, ttbr0_el1" : "=r"(current));
+    if (current == (reinterpret_cast<uintptr_t>(root_) |
+                    (static_cast<uint64_t>(identifier_) << kAsidShift)) &&
+        identifier_ != g_sharedIdentifier) {
+        return;
+    }
     SelectRoot(root_, identifier_);
 }
 

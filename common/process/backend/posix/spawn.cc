@@ -6,7 +6,9 @@
 #include "native-child.h"
 #include "../../process-state.h"
 
+#if __has_include(<spawn.h>)
 #include <spawn.h>
+#endif
 
 namespace XOS::Common::Detail {
 
@@ -33,6 +35,7 @@ int SpawnNativeChild(
     char* const                  argv[],
     char* const                  environment[],
     const ProcessLaunchSettings* settings) noexcept {
+#if __has_include(<spawn.h>)
     if (settings) {
         return ForkExecChild(child, program, argv, environment, settings);
     }
@@ -42,6 +45,9 @@ int SpawnNativeChild(
         child = spawned;
     }
     return error;
+#else
+    return ForkExecChild(child, program, argv, environment, settings);
+#endif
 }
 
 }  // namespace XOS::Common::Detail

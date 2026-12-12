@@ -10,6 +10,14 @@
 
 #include "user/include/sys/types.h"
 
+#define _SC_OPEN_MAX 4
+#define _SC_PAGESIZE 30
+#define _SC_PAGE_SIZE _SC_PAGESIZE
+#define _SC_IOV_MAX 60
+#define _SC_NPROCESSORS_CONF 83
+#define _SC_NPROCESSORS_ONLN 84
+
+#define CLOSE_RANGE_CLOEXEC 4
 #define STDIN_FILENO 0
 #define STDOUT_FILENO 1
 #define STDERR_FILENO 2
@@ -18,6 +26,17 @@
 #define SEEK_END 2
 
 MINIOS_POSIX_BEGIN
+
+/**
+ * @brief Queries supported runtime limits and CPU topology.
+ * @return Current value, or -1 with EINVAL for an unknown name.
+ */
+long sysconf(int name) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Closes or marks all open descriptors in the inclusive range.
+ */
+int close_range(unsigned first, unsigned last, int flags) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Writes bytes from a user buffer to a descriptor.

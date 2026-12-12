@@ -7,6 +7,7 @@
 #define XOS_IO_BLUETOOTH_BLUETOOTH_H
 
 #include "device.h"
+#include "future.h"
 #include "notification.h"
 #include "result.h"
 #include "service.h"
@@ -15,7 +16,6 @@
 #include "write-mode.h"
 
 #include <chrono>
-#include <future>
 #include <initializer_list>
 #include <memory>
 #include <span>
@@ -35,7 +35,8 @@ class Session;
  * order on one worker thread. Synchronous calls run on the caller's thread. Await an async command
  * before starting a dependent synchronous command. Notification waits remain independent.
  * Admitted async commands retain the session. Ending the session completes pending
- * notification waits with DISCONNECTED.
+ * notification waits with DISCONNECTED. Without a system backend, the default client returns
+ * UNSUPPORTED immediately for every operation. No Bluetooth worker is started in that case.
  */
 class Client {
 public:
@@ -69,7 +70,7 @@ public:
      * @brief Queues a read of the adapter state.
      * @return Future containing the result.
      */
-    [[nodiscard]] std::future<Result<AdapterStatus>> GetStatusAsync() const;
+    [[nodiscard]] Future<Result<AdapterStatus>> GetStatusAsync() const;
 
     /**
      * @brief Scans for nearby Bluetooth LE advertisements.
@@ -84,7 +85,7 @@ public:
      * @param duration Scan duration from 1 ms to 60 seconds.
      * @return Future containing the result.
      */
-    [[nodiscard]] std::future<Result<std::vector<Device>>> ScanAsync(
+    [[nodiscard]] Future<Result<std::vector<Device>>> ScanAsync(
         std::chrono::milliseconds duration = std::chrono::seconds(3)) const;
 
     /**
@@ -103,7 +104,7 @@ public:
      * @param duration Scan window in milliseconds, from 1 ms to 60 seconds.
      * @return Future containing matching devices or a scan failure.
      */
-    [[nodiscard]] std::future<Result<std::vector<Device>>> ScanForServiceAsync(
+    [[nodiscard]] Future<Result<std::vector<Device>>> ScanForServiceAsync(
         std::string_view          serviceUuid,
         std::chrono::milliseconds duration = std::chrono::seconds(3)) const;
 
@@ -119,7 +120,7 @@ public:
      * @param device Scanned device to connect to. The async call copies its ID.
      * @return Future containing the result.
      */
-    [[nodiscard]] std::future<Action> ConnectAsync(const Device& device) const;
+    [[nodiscard]] Future<Action> ConnectAsync(const Device& device) const;
 
     /**
      * @brief Scans for and connects to the only device advertising the given service.
@@ -137,7 +138,7 @@ public:
      * @param duration Scan duration from 1 ms to 60 seconds.
      * @return Future containing the connected device or an error.
      */
-    [[nodiscard]] std::future<Result<Device>> ConnectToServiceAsync(
+    [[nodiscard]] Future<Result<Device>> ConnectToServiceAsync(
         std::string_view          serviceUuid,
         std::chrono::milliseconds duration = std::chrono::seconds(3)) const;
 
@@ -151,7 +152,7 @@ public:
      * @brief Queues a disconnection request.
      * @return Future containing the result.
      */
-    [[nodiscard]] std::future<Action> DisconnectAsync() const;
+    [[nodiscard]] Future<Action> DisconnectAsync() const;
 
     /**
      * @brief Discovers services and characteristics on the connected device.
@@ -163,7 +164,7 @@ public:
      * @brief Queues discovery of the remote GATT tree.
      * @return Future containing the result.
      */
-    [[nodiscard]] std::future<Result<std::vector<Service>>> GetServicesAsync() const;
+    [[nodiscard]] Future<Result<std::vector<Service>>> GetServicesAsync() const;
 
     /**
      * @brief Reads a characteristic by a UUID unique on the connected device.
@@ -177,7 +178,7 @@ public:
      * @param characteristicUuid Characteristic UUID in short or full form.
      * @return Future containing the value or lookup or read error.
      */
-    [[nodiscard]] std::future<Result<Bytes>> ReadAsync(std::string_view characteristicUuid) const;
+    [[nodiscard]] Future<Result<Bytes>> ReadAsync(std::string_view characteristicUuid) const;
 
     /**
      * @brief Reads a remote GATT characteristic.
@@ -195,7 +196,7 @@ public:
      * @param characteristicUuid Characteristic UUID in 16-, 32- or 128-bit form.
      * @return Future containing the result.
      */
-    [[nodiscard]] std::future<Result<Bytes>> ReadAsync(
+    [[nodiscard]] Future<Result<Bytes>> ReadAsync(
         std::string_view serviceUuid,
         std::string_view characteristicUuid) const;
 
@@ -233,7 +234,7 @@ public:
      * @param mode Whether the device must acknowledge the write.
      * @return Future containing the lookup and write result.
      */
-    [[nodiscard]] std::future<Action> WriteAsync(
+    [[nodiscard]] Future<Action> WriteAsync(
         std::string_view              characteristicUuid,
         std::span<const std::uint8_t> value,
         WriteMode                     mode = WriteMode::WITH_RESPONSE) const;
@@ -245,7 +246,7 @@ public:
      * @param mode Whether the device must acknowledge the write.
      * @return Future containing the lookup and write result.
      */
-    [[nodiscard]] std::future<Action> WriteAsync(
+    [[nodiscard]] Future<Action> WriteAsync(
         std::string_view                    characteristicUuid,
         std::initializer_list<std::uint8_t> value,
         WriteMode                           mode = WriteMode::WITH_RESPONSE) const {
@@ -275,7 +276,7 @@ public:
      * @param mode Whether the remote device must acknowledge the write.
      * @return Future containing the result.
      */
-    [[nodiscard]] std::future<Action> WriteAsync(
+    [[nodiscard]] Future<Action> WriteAsync(
         std::string_view              serviceUuid,
         std::string_view              characteristicUuid,
         std::span<const std::uint8_t> value,
@@ -300,7 +301,7 @@ public:
      * @param enabled Whether future notifications should be received.
      * @return Future containing the result.
      */
-    [[nodiscard]] std::future<Action> SetNotificationsAsync(
+    [[nodiscard]] Future<Action> SetNotificationsAsync(
         std::string_view serviceUuid,
         std::string_view characteristicUuid,
         bool             enabled = true) const;
@@ -317,7 +318,7 @@ public:
      * @param characteristicUuid Characteristic UUID in short or full form.
      * @return Future containing the subscription result.
      */
-    [[nodiscard]] std::future<Action> SubscribeAsync(std::string_view characteristicUuid) const;
+    [[nodiscard]] Future<Action> SubscribeAsync(std::string_view characteristicUuid) const;
 
     /**
      * @brief Starts receiving updates from a characteristic.
@@ -337,7 +338,7 @@ public:
      * @param characteristicUuid UUID of the characteristic.
      * @return Future containing the subscription result.
      */
-    [[nodiscard]] std::future<Action> SubscribeAsync(
+    [[nodiscard]] Future<Action> SubscribeAsync(
         std::string_view serviceUuid,
         std::string_view characteristicUuid) const {
         return SetNotificationsAsync(serviceUuid, characteristicUuid, true);
@@ -355,7 +356,7 @@ public:
      * @param characteristicUuid Characteristic UUID in short or full form.
      * @return Future containing the unsubscription result.
      */
-    [[nodiscard]] std::future<Action> UnsubscribeAsync(std::string_view characteristicUuid) const;
+    [[nodiscard]] Future<Action> UnsubscribeAsync(std::string_view characteristicUuid) const;
 
     /**
      * @brief Stops receiving new updates from a characteristic.
@@ -375,7 +376,7 @@ public:
      * @param characteristicUuid UUID of the characteristic.
      * @return Future containing the unsubscription result.
      */
-    [[nodiscard]] std::future<Action> UnsubscribeAsync(
+    [[nodiscard]] Future<Action> UnsubscribeAsync(
         std::string_view serviceUuid,
         std::string_view characteristicUuid) const {
         return SetNotificationsAsync(serviceUuid, characteristicUuid, false);
@@ -394,7 +395,7 @@ public:
      * @param timeout Maximum wait from 0 ms to 60 seconds.
      * @return Future containing the result.
      */
-    [[nodiscard]] std::future<Result<Notification>> WaitForNotificationAsync(
+    [[nodiscard]] Future<Result<Notification>> WaitForNotificationAsync(
         std::chrono::milliseconds timeout = std::chrono::seconds(5)) const;
 
 private:

@@ -488,6 +488,9 @@ void TestPostedLifetimeAndOrder() {
  * @return Zero after all applicable tests pass.
  */
 int main() {
+    Require(
+        XOS::Subscriber::IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED,
+        "The active bus must report supported");
     TestRoutingAndLifetime();
     TestEmptyBusTransitions();
     TestListenerListTransitions();

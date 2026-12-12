@@ -6,14 +6,15 @@
 #include <ipc/ipc.h>
 
 #include <chrono>
+#include <functional>
 #include <iostream>
-#if !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+#if !defined(XOS_IPC_SDK_STUB)
 #include <future>
 #endif
 
 using namespace std::chrono_literals;
 
-#if !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+#if !defined(XOS_IPC_SDK_STUB)
 /**
  * @brief Confirms cancellation after a peer receives a request but withholds its reply.
  * @param endpoint Address in the relocated SDK test's private namespace.
@@ -50,7 +51,6 @@ bool TestCancelledRequest(const XOS::Ipc::Endpoint& endpoint) {
     return !result && ClassifyError(result.GetError().code_) == ErrorKind::CANCELLED &&
            result.GetError().delivery_unknown_;
 }
-#endif
 
 /**
  * @brief Exchanges text through a caller-provided private directory.
@@ -59,7 +59,12 @@ bool TestCancelledRequest(const XOS::Ipc::Endpoint& endpoint) {
  */
 bool TestPrivateEndpoint(const std::filesystem::path& directory) {
     using namespace XOS::Ipc;
-    const auto name     = "sdk." + std::to_string(std::hash<std::filesystem::path>{}(directory));
+
+    /*
+     * Some target standard libraries provide path without a hash specialization for it.
+     */
+    const auto id       = std::hash<std::filesystem::path::string_type>{}(directory.native());
+    const auto name     = "sdk." + std::to_string(id);
     const auto endpoint = Endpoint::Named(name, directory);
     auto       server   = TextServer::StartConcurrent(
         endpoint, [](std::string_view text) { return std::string(text); }, {}, 5s);
@@ -67,8 +72,7 @@ bool TestPrivateEndpoint(const std::filesystem::path& directory) {
         std::cerr << DescribeError(server.GetError()) << ' ' << server.GetError().message() << '\n';
         return false;
     }
-    bool matched = false;
-#if !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    bool                matched   = false;
     auto                silent    = Channel::ConnectWhenReady(endpoint);
     auto                completed = std::make_shared<std::promise<TextReply>>();
     auto                future    = completed->get_future();
@@ -87,20 +91,58 @@ bool TestPrivateEndpoint(const std::filesystem::path& directory) {
     if (silent) {
         silent.GetValue().Close();
     }
-#endif
     server.GetValue().Stop();
     if (!server.GetValue().WaitStopped() || !matched) {
         std::cerr << "The packaged text server did not complete its exchange.\n";
         return false;
     }
-#if !defined(__wasi__) && !defined(__EMSCRIPTEN__)
     if (!TestCancelledRequest(endpoint)) {
         std::cerr << "The packaged SDK did not cancel a pending reply correctly.\n";
         return false;
     }
-#endif
     return true;
 }
+#else
+
+/**
+ * @brief Exercises all entry points without requiring native threads or a runtime directory.
+ * @return True when unsupported operations fail at submission without invoking callbacks.
+ */
+bool TestUnsupported() {
+    using namespace XOS::Ipc;
+
+    /*
+     * A valid name must fail just as promptly as an invalid one on a stub target.
+     */
+    const auto endpoint = Endpoint::Named("sdk.probe");
+    bool       called   = false;
+    const auto handler  = [&](std::string_view) {
+        called = true;
+        return std::string{};
+    };
+    const auto reply       = [&](TextReply) { called = true; };
+    const auto error       = [&](std::error_code) { called = true; };
+    const auto unsupported = [](const auto& result) {
+        return !result && result.GetError() == std::errc::operation_not_supported &&
+               ClassifyError(result.GetError()) == ErrorKind::UNSUPPORTED &&
+               !IsRetryableConnectError(result.GetError());
+    };
+
+    /*
+     * Neither request overload may start a pending exchange or retain the callbacks.
+     */
+    RequestCancellation cancellation;
+    const auto          deadline = XOS::Common::Deadline::After(1s);
+    return unsupported(Listener::Bind(endpoint)) &&
+           unsupported(Channel::Connect(endpoint, deadline)) &&
+           unsupported(Channel::ConnectWhenReady(endpoint, deadline)) &&
+           unsupported(TextServer::Start(endpoint, handler, error)) &&
+           unsupported(TextServer::StartConcurrent(endpoint, handler, error)) &&
+           unsupported(RequestTextAsync(endpoint, "probe", reply)) &&
+           unsupported(RequestTextAsync(endpoint, "probe", reply, deadline, cancellation)) &&
+           !called;
+}
+#endif
 
 /**
  * @brief Verifies the installed public APIs are linked and report the selected backend.
@@ -122,24 +164,23 @@ int main(int argc, char** argv) {
     const auto expected =
         supported ? std::errc::invalid_argument : std::errc::operation_not_supported;
     const auto category = supported ? ErrorKind::INVALID_ADDRESS : ErrorKind::UNSUPPORTED;
-    const auto unavailable =
-        supported ? Result<void>::Success() : RequestTextAsync(invalid, "probe", [](TextReply) {});
-    const bool asyncValid =
-        supported || (!unavailable && unavailable.GetError() == std::errc::operation_not_supported);
-    bool backendValid = argc <= 1;
-    if (argc == 2) {
-        const std::string_view mode(argv[1]);
-        backendValid = mode == "--stub" ? !supported : supported && TestPrivateEndpoint(argv[1]);
-    } else if (argc == 3 && std::string_view(argv[1]) == "--native") {
-        backendValid = supported && TestPrivateEndpoint(argv[2]);
-    }
-    const bool valid = !listener && listener.GetError() == expected && !channel &&
-                       channel.GetError() == expected && !waiting &&
-                       waiting.GetError() == expected &&
-                       ClassifyError(waiting.GetError()) == category &&
-                       !DescribeError(waiting.GetError()).empty() && asyncValid && !server &&
-                       server.GetError() == expected && !concurrent &&
-                       concurrent.GetError() == expected && backendValid;
+#if defined(XOS_IPC_SDK_STUB)
+    const bool backendValid =
+        !supported && IsCurrentSystemSupported() == XOS::SystemSupport::UNSUPPORTED &&
+        (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--stub")) && TestUnsupported();
+#else
+    const bool backendValid =
+        supported && IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED &&
+        (argc == 1 ||
+         (argc == 2 && std::string_view(argv[1]) != "--stub" && TestPrivateEndpoint(argv[1])) ||
+         (argc == 3 && std::string_view(argv[1]) == "--native" && TestPrivateEndpoint(argv[2])));
+#endif
+    const bool valid =
+        !listener && listener.GetError() == expected && !channel &&
+        channel.GetError() == expected && !waiting && waiting.GetError() == expected &&
+        ClassifyError(waiting.GetError()) == category &&
+        !DescribeError(waiting.GetError()).empty() && !server && server.GetError() == expected &&
+        !concurrent && concurrent.GetError() == expected && backendValid;
     std::cout << (valid ? "IPC installed SDK passed\n" : "IPC installed SDK failed\n");
     return valid ? 0 : 1;
 }

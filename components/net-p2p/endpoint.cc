@@ -212,7 +212,7 @@ std::optional<Connection> Endpoint::ConnectFor(
     std::uint16_t             port,
     std::string_view          protocol,
     std::chrono::milliseconds timeout,
-    std::stop_token           stop) {
+    StopToken                 stop) {
     std::optional<Connection> connection;
     if (Detail::RetryUntil(*state_, timeout, stop, [&] {
             if (!connection) {
@@ -234,9 +234,7 @@ std::optional<Connection> Endpoint::ConnectFor(
  * @throws std::runtime_error If acceptance or authentication fails.
  * @throws std::system_error On cancellation or socket errors.
  */
-std::optional<Connection> Endpoint::AcceptFor(
-    std::chrono::milliseconds timeout,
-    std::stop_token           stop) {
+std::optional<Connection> Endpoint::AcceptFor(std::chrono::milliseconds timeout, StopToken stop) {
     std::optional<Connection> connection;
     if (Detail::RetryUntil(*state_, timeout, stop, [&] {
             if (!connection) {

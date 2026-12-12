@@ -12,7 +12,10 @@ namespace XOS::Nerion::Detail::D3D {
  * @brief Native face, band and gutter addressing shared by the lit and sky shaders.
  */
 inline constexpr char kEnvironmentShader[] = R"hlsl(
-Texture2D environmentAtlas : register(t10);
+#ifndef NXR_ENVIRONMENT_REGISTER
+#define NXR_ENVIRONMENT_REGISTER t10
+#endif
+Texture2D environmentAtlas : register(NXR_ENVIRONMENT_REGISTER);
 
 struct EnvLayout {
     float2 extent;
@@ -95,7 +98,7 @@ float3 BoxProjected(float3 ray, float3 receiver, float4 origin, float3 low, floa
     return exitDistance < 3e38 && dot(direction,direction) > 1e-20 ? direction : ray;
 }
 
-float4 SkyFragment(Varying input) : SV_Target {
+NXR_COLOR_RESULT SkyFragment(Varying input) NXR_COLOR_SEMANTIC {
     const float2 ndc = input.uv * float2(2,-2) + float2(-1,1);
     float3 ray = mul(transform,float4(ndc,1,0)).xyz;
     float4 cameraRay = mul(transform,float4(0,0,0,1));
@@ -116,7 +119,7 @@ float4 SkyFragment(Varying input) : SV_Target {
     }
     float3 color = EnvironmentRadiance(ray,coverage.x,tint.yz,AtlasLayout(coverage.yz,tint.w > 0));
     float4 skyColor = float4(color*tint.x,1);
-    return SceneOutput(skyColor);
+    return NXR_COLOR_OUT(SceneOutput(skyColor));
 }
 )hlsl";
 

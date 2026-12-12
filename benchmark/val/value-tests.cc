@@ -1146,6 +1146,10 @@ void TestDecodeRollback() {
  * @return Zero when all checks pass.
  */
 int main() {
+    static_assert(noexcept(XOS::Val::IsCurrentSystemSupported()));
+    Require(
+        XOS::Val::IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED,
+        "Val support query disagrees with the portable implementation");
     TestConversions();
     TestAllocationBudgets();
     TestOwnedText();

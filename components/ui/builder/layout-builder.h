@@ -64,6 +64,13 @@ struct LayoutOptions {
      * @brief Shared runtime palette. When present it supplies the theme and live color collector.
      */
     std::shared_ptr<ThemeSession> theme_session_;
+
+    /**
+     * @brief Connect a named bind-controller attribute to application code after building the tree.
+     * @details Called once per binding, in document order, before the root is returned. Return
+     * false to reject an unknown name or component type. Both arguments are borrowed for the call.
+     */
+    std::function<bool(std::string_view, Element&)> bind_controller_;
 };
 
 /**

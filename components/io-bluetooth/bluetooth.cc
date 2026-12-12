@@ -6,7 +6,6 @@
 #include "bluetooth.h"
 
 #include "backend/completed-future.h"
-#include "backend/native.h"
 #include "backend/session.h"
 #include "backend/uuid.h"
 
@@ -47,7 +46,7 @@ bool IsValidNotificationWait(std::chrono::milliseconds timeout) {
  */
 Result<std::vector<Device>> Scan(Session& session, std::chrono::milliseconds duration) {
     if (!IsValidScanDuration(duration)) {
-        return Error::INVALID_ARGUMENT;
+        return session.InvalidArgument();
     }
     return session.Invoke([&](Backend& backend) { return backend.Scan(duration); });
 }
@@ -60,7 +59,7 @@ Result<std::vector<Device>> Scan(Session& session, std::chrono::milliseconds dur
  */
 Action Connect(Session& session, const std::string& id) {
     if (id.empty()) {
-        return Error::INVALID_ARGUMENT;
+        return session.InvalidArgument();
     }
     return session.Connect(id);
 }
@@ -209,7 +208,7 @@ auto WithCharacteristic(Session& session, const CharacteristicPath& path, F&& op
     -> std::invoke_result_t<F&, Backend&, std::string_view, std::string_view> {
     using Output = std::invoke_result_t<F&, Backend&, std::string_view, std::string_view>;
     if (path.characteristic_uuid_.empty()) {
-        return Error::INVALID_ARGUMENT;
+        return session.InvalidArgument();
     }
     return session.Invoke([&](Backend& backend) -> Output {
         if (!path.service_uuid_.empty()) {
@@ -238,7 +237,7 @@ auto SubmitCharacteristic(
     F&&                             operation) {
     using Output = std::invoke_result_t<F&, Backend&, std::string_view, std::string_view>;
     if (path.characteristic_uuid_.empty()) {
-        return CompletedFuture<Output>(Error::INVALID_ARGUMENT);
+        return CompletedFuture<Output>(session->InvalidArgument());
     }
     return session->Submit(
         [session, path = std::move(path), operation = std::forward<F>(operation)]() mutable {
@@ -263,7 +262,7 @@ auto NotificationState(bool enabled) {
 /**
  * @brief Creates a client using the backend selected by the build.
  */
-Client::Client() : Client(Detail::CreateNativeBackend()) {
+Client::Client() : Client(nullptr) {
 }
 
 /**
@@ -271,8 +270,7 @@ Client::Client() : Client(Detail::CreateNativeBackend()) {
  * @param backend Host implementation, or null to use the default platform implementation.
  */
 Client::Client(std::unique_ptr<Backend> backend)
-    : session_(std::make_shared<Detail::Session>(
-          backend ? std::move(backend) : Detail::CreateNativeBackend())) {
+    : session_(std::make_shared<Detail::Session>(std::move(backend))) {
 }
 
 /**
@@ -292,7 +290,7 @@ Result<AdapterStatus> Client::GetStatus() const {
  * @brief Runs GetStatus on a background thread with owned arguments.
  * @return Future containing the operation result.
  */
-std::future<Result<AdapterStatus>> Client::GetStatusAsync() const {
+Future<Result<AdapterStatus>> Client::GetStatusAsync() const {
     return session_->Submit([session = session_] {
         return session->Invoke([](Backend& backend) { return backend.GetStatus(); });
     });
@@ -312,10 +310,9 @@ Result<std::vector<Device>> Client::Scan(std::chrono::milliseconds duration) con
  * @param duration Scan duration from 1 ms to 60 seconds.
  * @return Future containing the operation result.
  */
-std::future<Result<std::vector<Device>>> Client::ScanAsync(
-    std::chrono::milliseconds duration) const {
+Future<Result<std::vector<Device>>> Client::ScanAsync(std::chrono::milliseconds duration) const {
     if (!Detail::IsValidScanDuration(duration)) {
-        return Detail::CompletedFuture<Result<std::vector<Device>>>(Error::INVALID_ARGUMENT);
+        return Detail::CompletedFuture<Result<std::vector<Device>>>(session_->InvalidArgument());
     }
     return session_->Submit([session = session_, duration] {
         return session->Invoke([&](Backend& backend) { return backend.Scan(duration); });
@@ -333,7 +330,7 @@ Result<std::vector<Device>> Client::ScanForService(
     std::chrono::milliseconds duration) const {
     const auto service = Detail::NormalizeUuid(serviceUuid);
     if (service.empty() || !Detail::IsValidScanDuration(duration)) {
-        return Error::INVALID_ARGUMENT;
+        return session_->InvalidArgument();
     }
     return session_->Invoke(
         [&](Backend& backend) { return Detail::ScanForService(backend, service, duration); });
@@ -345,12 +342,12 @@ Result<std::vector<Device>> Client::ScanForService(
  * @param duration Requested scan window in milliseconds.
  * @return Future for a filtered scan result or portable error.
  */
-std::future<Result<std::vector<Device>>> Client::ScanForServiceAsync(
+Future<Result<std::vector<Device>>> Client::ScanForServiceAsync(
     std::string_view          serviceUuid,
     std::chrono::milliseconds duration) const {
     auto service = Detail::NormalizeUuid(serviceUuid);
     if (service.empty() || !Detail::IsValidScanDuration(duration)) {
-        return Detail::CompletedFuture<Result<std::vector<Device>>>(Error::INVALID_ARGUMENT);
+        return Detail::CompletedFuture<Result<std::vector<Device>>>(session_->InvalidArgument());
     }
     return session_->Submit([session = session_, service = std::move(service), duration] {
         return session->Invoke(
@@ -372,7 +369,10 @@ Action Client::Connect(const Device& device) const {
  * @param device Scanned device to connect to. The async call copies its ID.
  * @return Future containing the operation result.
  */
-std::future<Action> Client::ConnectAsync(const Device& device) const {
+Future<Action> Client::ConnectAsync(const Device& device) const {
+    if (!session_->CanSubmit()) {
+        return Detail::CompletedFuture<Action>(Error::UNSUPPORTED);
+    }
     return session_->Submit(
         [session = session_, id = device.id_] { return Detail::Connect(*session, id); });
 }
@@ -388,7 +388,7 @@ Result<Device> Client::ConnectToService(
     std::chrono::milliseconds duration) const {
     const auto service = Detail::NormalizeUuid(serviceUuid);
     if (service.empty() || !Detail::IsValidScanDuration(duration)) {
-        return Error::INVALID_ARGUMENT;
+        return session_->InvalidArgument();
     }
     return Detail::ConnectToService(*session_, service, duration);
 }
@@ -399,12 +399,12 @@ Result<Device> Client::ConnectToService(
  * @param duration Scan window in milliseconds.
  * @return Future containing the connected device or the failure.
  */
-std::future<Result<Device>> Client::ConnectToServiceAsync(
+Future<Result<Device>> Client::ConnectToServiceAsync(
     std::string_view          serviceUuid,
     std::chrono::milliseconds duration) const {
     auto service = Detail::NormalizeUuid(serviceUuid);
     if (service.empty() || !Detail::IsValidScanDuration(duration)) {
-        return Detail::CompletedFuture<Result<Device>>(Error::INVALID_ARGUMENT);
+        return Detail::CompletedFuture<Result<Device>>(session_->InvalidArgument());
     }
     return session_->Submit([session = session_, service = std::move(service), duration] {
         return Detail::ConnectToService(*session, service, duration);
@@ -423,7 +423,7 @@ Action Client::Disconnect() const {
  * @brief Runs Disconnect on a background thread with owned arguments.
  * @return Future containing the operation result.
  */
-std::future<Action> Client::DisconnectAsync() const {
+Future<Action> Client::DisconnectAsync() const {
     return session_->Submit([session = session_] { return session->Disconnect(); });
 }
 
@@ -439,7 +439,7 @@ Result<std::vector<Service>> Client::GetServices() const {
  * @brief Runs GetServices on a background thread with owned arguments.
  * @return Future containing the operation result.
  */
-std::future<Result<std::vector<Service>>> Client::GetServicesAsync() const {
+Future<Result<std::vector<Service>>> Client::GetServicesAsync() const {
     return session_->Submit([session = session_] {
         return session->Invoke([](Backend& backend) { return backend.GetServices(); });
     });
@@ -460,7 +460,7 @@ Result<Bytes> Client::Read(std::string_view characteristicUuid) const {
  * @param characteristicUuid Characteristic UUID in short or full form.
  * @return Future containing value bytes or an error.
  */
-std::future<Result<Bytes>> Client::ReadAsync(std::string_view characteristicUuid) const {
+Future<Result<Bytes>> Client::ReadAsync(std::string_view characteristicUuid) const {
     return Detail::SubmitCharacteristic(
         session_, Detail::MakeCharacteristicPath(characteristicUuid), &Backend::Read);
 }
@@ -483,7 +483,7 @@ Result<Bytes> Client::Read(std::string_view serviceUuid, std::string_view charac
  * @param characteristicUuid Characteristic UUID in short or full form.
  * @return Future containing value bytes or a read error.
  */
-std::future<Result<Bytes>> Client::ReadAsync(
+Future<Result<Bytes>> Client::ReadAsync(
     std::string_view serviceUuid,
     std::string_view characteristicUuid) const {
     return Detail::SubmitCharacteristic(
@@ -516,10 +516,13 @@ Action Client::Write(
  * @param mode Whether the device must acknowledge the write.
  * @return Future containing the lookup or write result.
  */
-std::future<Action> Client::WriteAsync(
+Future<Action> Client::WriteAsync(
     std::string_view              characteristicUuid,
     std::span<const std::uint8_t> value,
     WriteMode                     mode) const {
+    if (!session_->CanSubmit()) {
+        return Detail::CompletedFuture<Action>(Error::UNSUPPORTED);
+    }
     return Detail::SubmitCharacteristic(
         session_,
         Detail::MakeCharacteristicPath(characteristicUuid),
@@ -558,11 +561,14 @@ Action Client::Write(
  * @param mode Whether the device must acknowledge the write.
  * @return Future containing the write result.
  */
-std::future<Action> Client::WriteAsync(
+Future<Action> Client::WriteAsync(
     std::string_view              serviceUuid,
     std::string_view              characteristicUuid,
     std::span<const std::uint8_t> value,
     WriteMode                     mode) const {
+    if (!session_->CanSubmit()) {
+        return Detail::CompletedFuture<Action>(Error::UNSUPPORTED);
+    }
     return Detail::SubmitCharacteristic(
         session_,
         Detail::MakeCharacteristicPath(serviceUuid, characteristicUuid),
@@ -596,7 +602,7 @@ Action Client::SetNotifications(
  * @param enabled Whether future notifications should be received.
  * @return Future containing the subscription result.
  */
-std::future<Action> Client::SetNotificationsAsync(
+Future<Action> Client::SetNotificationsAsync(
     std::string_view serviceUuid,
     std::string_view characteristicUuid,
     bool             enabled) const {
@@ -623,7 +629,7 @@ Action Client::Subscribe(std::string_view characteristicUuid) const {
  * @param characteristicUuid Characteristic UUID in short or full form.
  * @return Future containing the lookup or subscription result.
  */
-std::future<Action> Client::SubscribeAsync(std::string_view characteristicUuid) const {
+Future<Action> Client::SubscribeAsync(std::string_view characteristicUuid) const {
     return Detail::SubmitCharacteristic(
         session_,
         Detail::MakeCharacteristicPath(characteristicUuid),
@@ -647,7 +653,7 @@ Action Client::Unsubscribe(std::string_view characteristicUuid) const {
  * @param characteristicUuid Characteristic UUID in short or full form.
  * @return Future containing the lookup or unsubscription result.
  */
-std::future<Action> Client::UnsubscribeAsync(std::string_view characteristicUuid) const {
+Future<Action> Client::UnsubscribeAsync(std::string_view characteristicUuid) const {
     return Detail::SubmitCharacteristic(
         session_,
         Detail::MakeCharacteristicPath(characteristicUuid),
@@ -661,7 +667,7 @@ std::future<Action> Client::UnsubscribeAsync(std::string_view characteristicUuid
  */
 Result<Notification> Client::WaitForNotification(std::chrono::milliseconds timeout) const {
     if (!Detail::IsValidNotificationWait(timeout)) {
-        return Error::INVALID_ARGUMENT;
+        return session_->InvalidArgument();
     }
     return session_->WaitForNotification(timeout);
 }
@@ -671,10 +677,10 @@ Result<Notification> Client::WaitForNotification(std::chrono::milliseconds timeo
  * @param timeout Maximum wait from 0 ms to 60 seconds.
  * @return Future containing the operation result.
  */
-std::future<Result<Notification>> Client::WaitForNotificationAsync(
+Future<Result<Notification>> Client::WaitForNotificationAsync(
     std::chrono::milliseconds timeout) const {
     if (!Detail::IsValidNotificationWait(timeout)) {
-        return Detail::CompletedFuture<Result<Notification>>(Error::INVALID_ARGUMENT);
+        return Detail::CompletedFuture<Result<Notification>>(session_->InvalidArgument());
     }
     return session_->WaitForNotificationAsync(timeout);
 }

@@ -9,7 +9,11 @@
 #include <cerrno>
 #include <vector>
 
+#if __has_include(<poll.h>)
 #include <poll.h>
+#else
+#include <sys/poll.h>
+#endif
 
 namespace XOS::Service::Detail {
 namespace {

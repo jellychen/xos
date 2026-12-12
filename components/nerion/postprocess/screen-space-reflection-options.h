@@ -60,8 +60,9 @@ struct ScreenSpaceReflectionOptions {
     /**
      * @brief Reflect bounded, constant diffuse surfaces illuminated outside the View.
      * @details Uses world-space face normals and the scene's ambient and unshadowed punctual
-     * lighting. Scene IBL, area lights and shadow-dependent or textured faces retain the existing
-     * screen fallback. Independent of world-space emitter tracing and diffuse GI.
+     * lighting, plus the projected solid angle of one-sided rectangles. Shadow-dependent
+     * punctual terms, textured faces and scene IBL depend on screen or environment samples.
+     * Independent of world-space emitter tracing and diffuse GI.
      */
     bool world_space_lit_surfaces_{};
 };

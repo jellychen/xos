@@ -90,7 +90,7 @@ void Encoder::DrawWideLines(
      * for the whole stroke so all surviving ranges share the same material and camera data.
      */
     const auto& material = draw.Material();
-    const auto  blend    = material.RasterBlendMode();
+    const auto  blend    = BindMaterialBlend(material, target.format_);
     const bool  coverage = draw.AlphaToCoverage();
     const auto  style    = MakeWideLineUniforms(
         draw, pass, target.size_, frame.lighting_[pass.lighting_], target.samples_ == 1);
@@ -100,20 +100,24 @@ void Encoder::DrawWideLines(
     auto* list = slot_->list_.Get();
     list->SetGraphicsRootConstantBufferView(4, upload.Address());
     list->SetGraphicsRootShaderResourceView(6, buffer->GetGPUVirtualAddress());
-    BindRasterMaterial(frame, PackTextureUv({}, false), draw.raster_material_);
+    BindRasterMaterial(
+        frame,
+        PackTextureUv({}, false),
+        draw.raster_material_,
+        blend.source_scale_ ? &*blend.source_scale_ : nullptr);
     BindTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     BindPipeline(
-        {.program_        = quad ? Program::WIDE_LINE_QUAD : Program::WIDE_LINE,
-         .format_         = target.format_,
-         .samples_        = target.samples_,
-         .blend_          = blend == MaterialBlendMode::ADDITIVE
-                                ? 2u
-                                : unsigned(blend == MaterialBlendMode::NORMAL),
-         .compare_        = material.depth_func_,
-         .depth_test_     = material.depth_test_,
-         .depth_write_    = draw.DepthWrite(),
-         .color_write_    = material.color_write_,
-         .alpha_coverage_ = coverage});
+        {.program_            = quad ? Program::WIDE_LINE_QUAD : Program::WIDE_LINE,
+         .format_             = target.format_,
+         .samples_            = target.samples_,
+         .blend_              = blend.key_,
+         .compare_            = material.depth_func_,
+         .depth_test_         = material.depth_test_,
+         .depth_write_        = draw.DepthWrite(),
+         .color_write_        = material.color_write_,
+         .alpha_coverage_     = coverage,
+         .scale_blend_source_ = bool(blend.source_scale_)},
+        draw.DepthBias());
 
     /*
      * Culling can leave gaps in the immutable stream. Root constants select each

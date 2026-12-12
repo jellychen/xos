@@ -42,8 +42,9 @@ struct VideoPlaybackEvent {
 };
 
 /**
- * @brief Observe playback on the control thread. Async opens report from their worker.
- * @details Inspect state or enqueue work from the callback. Do not mutate the player from inside
+ * @brief Observe playback on the operation thread.
+ * @details Native async opens notify from their worker. Stub opens complete inline.
+ * Inspect state or enqueue work from the callback. Do not mutate the player from inside
  * the callback. Exceptions from observers are isolated from playback.
  */
 using VideoPlaybackCallback = std::function<void(const VideoPlaybackEvent&)>;
@@ -78,6 +79,7 @@ public:
         const std::filesystem::path& path,
         const VideoPlayerOptions&    options = {});
 
+#if XOS_AV_HAS_ASYNC
     /**
      * @brief Open a paused player on a background worker.
      * @param path Local file owned by the task.
@@ -87,6 +89,7 @@ public:
     static std::future<Result<std::unique_ptr<VideoPlayer>>> OpenAsync(
         std::filesystem::path path,
         VideoPlayerOptions    options = {});
+#endif
 
     /**
      * @brief Prepare a paused player backed by a file, memory buffer or HTTP(S) source.
@@ -98,6 +101,7 @@ public:
         const MediaSource&        source,
         const VideoPlayerOptions& options = {});
 
+#if XOS_AV_HAS_ASYNC
     /**
      * @brief Prepare any supported source on a background worker.
      * @param source Source owned by the task.
@@ -107,6 +111,7 @@ public:
     static std::future<Result<std::unique_ptr<VideoPlayer>>> OpenSourceAsync(
         MediaSource        source,
         VideoPlayerOptions options = {});
+#endif
 
     /**
      * @brief Stop playback and close the audio device.
@@ -151,7 +156,11 @@ public:
     Result<> BeginScrub();
 
     /** @brief Decode the frame covering a drag position. Begins scrubbing if needed. */
+#if XOS_AV_HAS_ASYNC
     Result<VideoFramePtr> ScrubTo(MediaTime time, Common::StopToken stop = {});
+#else
+    Result<VideoFramePtr> ScrubTo(MediaTime time);
+#endif
 
     /** @brief Seek precisely and restore the pre-drag play or pause intent. */
     Result<> EndScrub(MediaTime time);

@@ -1550,7 +1550,12 @@ void AppKitWindow::OnDisplayTick(
         if (sender != display_link_ || sender.paused) {
             return;
         }
-        display_link_.paused = YES;
+        // Keep the native clock running across consecutive requests. Pause on the first
+        // idle tick so a long paint does not pay a display-link restart on every frame.
+        if (!std::exchange(display_link_pending_, false)) {
+            display_link_.paused = YES;
+            return;
+        }
     }
     const auto nativeTimeUs =
         nativeTimeSeconds > 0 && std::isfinite(nativeTimeSeconds)
@@ -1679,7 +1684,10 @@ bool AppKitWindow::ArmVSync() {
             if (maximum > 0 && display_link_.preferredFrameRateRange.preferred != maximum) {
                 display_link_.preferredFrameRateRange = CAFrameRateRangeMake(1, maximum, maximum);
             }
-            display_link_.paused = NO;
+            display_link_pending_ = true;
+            if (display_link_.paused) {
+                display_link_.paused = NO;
+            }
             return true;
         }
     }

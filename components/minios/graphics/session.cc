@@ -132,11 +132,11 @@ int ReadInput(Process& caller, const uint64_t* args) noexcept {
 }  // namespace
 
 /**
- * @brief Publishes the boot framebuffer and probes input only in a graphical VM.
+ * @brief Publishes a framebuffer only when the bus has attached a usable input device.
  */
 void InitializeGraphicalSession() noexcept {
     uint32_t* pixels = InitializeRamFramebuffer();
-    if (pixels != nullptr && InitializeVirtioInput()) {
+    if (pixels != nullptr && HasVirtioInput()) {
         g_pixels = pixels;
     }
 }

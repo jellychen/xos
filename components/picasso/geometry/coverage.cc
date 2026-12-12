@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace XOS::Picasso::Detail {
 
@@ -43,36 +44,42 @@ double IntegrateRamp(double a, double b) noexcept {
 }
 
 /**
- * @brief Emits explicit edge areas and any uniform interior between them.
- * @param span Filled trapezoid intersecting the row.
- * @param y Row origin.
- * @param left Left clip edge.
- * @param right Exclusive right clip edge.
- * @param write Callback receiving an interval and its integrated pixel area.
+ * @brief Evaluates both linear boundaries at one shared ordinate.
+ * @param span Filled trapezoid.
+ * @param y Ordinate between its upper and lower endpoints.
+ * @return Left and right intersection abscissas.
  */
-void VisitAreas(const Trapezoid& span, int y, int left, int right, const auto& write) {
-    /*
-     * Only the columns crossed by an edge need the integral. Every column
-     * fully between both linear edges receives the same vertical coverage.
-     */
-    const double top    = std::max(span.top_, static_cast<double>(y));
-    const double bottom = std::min(span.bottom_, static_cast<double>(y + 1));
-    const double height = bottom - top;
-    if (height <= 0.0) {
-        return;
+std::pair<double, double> BoundariesAt(const Trapezoid& span, double y) noexcept {
+    if (y == span.top_) {
+        return {span.top_left_, span.top_right_};
     }
-    double leftTop = span.top_left_, rightTop = span.top_right_;
-    double leftBottom = span.bottom_left_, rightBottom = span.bottom_right_;
-    if (top != span.top_) {
-        const double start = (top - span.top_) / (span.bottom_ - span.top_);
-        leftTop            = std::lerp(span.top_left_, span.bottom_left_, start);
-        rightTop           = std::lerp(span.top_right_, span.bottom_right_, start);
+    if (y == span.bottom_) {
+        return {span.bottom_left_, span.bottom_right_};
     }
-    if (bottom != span.bottom_) {
-        const double end = (bottom - span.top_) / (span.bottom_ - span.top_);
-        leftBottom       = std::lerp(span.top_left_, span.bottom_left_, end);
-        rightBottom      = std::lerp(span.top_right_, span.bottom_right_, end);
-    }
+    const double t = (y - span.top_) / (span.bottom_ - span.top_);
+    return {
+        std::lerp(span.top_left_, span.bottom_left_, t),
+        std::lerp(span.top_right_, span.bottom_right_, t)};
+}
+
+/**
+ * @brief Integrates the two linear boundaries across a pixel row.
+ * @param upper Left and right intersections at the top of the row fragment.
+ * @param lower Left and right intersections at its bottom.
+ * @param height Vertical coverage of the fragment in pixels.
+ * @param left Inclusive clip column.
+ * @param right Exclusive clip column.
+ * @param write Receives covered intervals and the integrated area per pixel.
+ */
+void VisitRowAreas(
+    std::pair<double, double> upper,
+    std::pair<double, double> lower,
+    double                    height,
+    int                       left,
+    int                       right,
+    const auto&               write) {
+    const auto [leftTop, rightTop]       = upper;
+    const auto [leftBottom, rightBottom] = lower;
     const int begin = std::max(left, static_cast<int>(std::floor(std::min(leftTop, leftBottom))));
     const int limit = std::min(right, static_cast<int>(std::ceil(std::max(rightTop, rightBottom))));
     if (begin >= limit) {
@@ -83,23 +90,44 @@ void VisitAreas(const Trapezoid& span, int y, int left, int right, const auto& w
     const int fullEnd =
         std::clamp(static_cast<int>(std::floor(std::min(rightTop, rightBottom))), fullBegin, limit);
 
-    /**
-     * @brief Integrates each pixel crossed by either boundary line.
-     * @param first Inclusive starting column.
-     * @param stop Exclusive ending column.
+    /*
+     * A whole interior column separates the two ramps. On its left the right
+     * integral is exactly one, and on its right the left integral is zero.
      */
-    const auto edges = [&](int first, int stop) {
-        for (int x = first; x < stop; ++x) {
-            const double rightArea = IntegrateRamp(rightTop - x, rightBottom - x);
-            const double leftArea  = IntegrateRamp(leftTop - x, leftBottom - x);
-            write(x, x + 1, height * std::max(0.0, rightArea - leftArea));
-        }
-    };
-    edges(begin, fullBegin);
     if (fullBegin < fullEnd) {
+        for (int x = begin; x < fullBegin; ++x) {
+            write(
+                x, x + 1, height * std::max(0.0, 1.0 - IntegrateRamp(leftTop - x, leftBottom - x)));
+        }
         write(fullBegin, fullEnd, height);
+        for (int x = fullEnd; x < limit; ++x) {
+            write(x, x + 1, height * IntegrateRamp(rightTop - x, rightBottom - x));
+        }
+        return;
     }
-    edges(fullEnd, limit);
+
+    for (int x = begin; x < limit; ++x) {
+        const double rightArea = IntegrateRamp(rightTop - x, rightBottom - x);
+        const double leftArea  = IntegrateRamp(leftTop - x, leftBottom - x);
+        write(x, x + 1, height * std::max(0.0, rightArea - leftArea));
+    }
+}
+
+/**
+ * @brief Emits explicit edge areas and any uniform interior between them.
+ * @param span Filled trapezoid intersecting the row.
+ * @param y Row origin.
+ * @param left Left clip edge.
+ * @param right Exclusive right clip edge.
+ * @param write Callback receiving an interval and its integrated pixel area.
+ */
+void VisitAreas(const Trapezoid& span, int y, int left, int right, const auto& write) {
+    const double top    = std::max(span.top_, static_cast<double>(y));
+    const double bottom = std::min(span.bottom_, static_cast<double>(y + 1));
+    if (top < bottom) {
+        VisitRowAreas(
+            BoundariesAt(span, top), BoundariesAt(span, bottom), bottom - top, left, right, write);
+    }
 }
 
 }
@@ -161,6 +189,41 @@ void EmitTrapezoidRow(
             writer(data, {begin, y, end, y + 1}, mask);
         }
     });
+}
+
+/**
+ * @brief Reuses each pair of boundary intersections as the top of the next scanline.
+ * @param span Only trapezoid contributing to these rows.
+ * @param first First visible row, possibly starting partway down the row.
+ * @param end Exclusive row limit at or above the bottom boundary.
+ * @param left Inclusive clip column.
+ * @param right Exclusive clip column.
+ * @param data Writer context.
+ * @param writer Consumer of disjoint row coverage.
+ */
+void EmitTrapezoidRows(
+    const Trapezoid& span,
+    int              first,
+    int              end,
+    int              left,
+    int              right,
+    void*            data,
+    CoverageWriter   writer) {
+    double top   = std::max(span.top_, static_cast<double>(first));
+    auto   upper = BoundariesAt(span, top);
+    for (int y = first; y < end; ++y) {
+        const double bottom = y + 1;
+        const auto   lower  = BoundariesAt(span, bottom);
+        VisitRowAreas(
+            upper, lower, bottom - top, left, right, [&](int begin, int stop, double area) {
+                const auto mask = QuantizeCoverage(area);
+                if (mask) {
+                    writer(data, {begin, y, stop, y + 1}, mask);
+                }
+            });
+        upper = lower;
+        top   = bottom;
+    }
 }
 
 #if defined(XOS_PICASSO_POLYGON_GROUPS)

@@ -10,6 +10,7 @@
 #include "arch/foreground.h"
 #include "drivers/uart16550.h"
 #include "kernel/alarm.h"
+#include "drivers/platform-bus.h"
 
 extern "C" {
 
@@ -188,7 +189,7 @@ void InitializePlatform() noexcept {
     // The descriptor itself can be discarded once LIDT has copied it.
     const IdtPointer descriptor{sizeof(g_idt) - 1, reinterpret_cast<uintptr_t>(g_idt)};
     asm volatile("lidt %0" : : "m"(descriptor) : "memory");
-    InitializeUart16550(1);
+    BindConsole(kUart16550Driver, {kPlatform16550, kCom1Irq, kCom1, 8, 1});
 
     // Start cascaded PIC initialization, relocate both PICs and select 8086 mode.
     WritePic(kMasterPic, 0x11);
@@ -267,7 +268,7 @@ void DisarmForegroundTimer() noexcept {
 extern "C" void MiniOSPlatformInterrupt() noexcept {
     using namespace XOS::MiniOS::Detail;
 
-    SetUart16550ReceiveInterrupt(false);
+    DispatchConsole();
     WritePort(kMasterPic, kPicEndOfInterrupt);
 }
 

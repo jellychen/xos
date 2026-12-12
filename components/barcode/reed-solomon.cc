@@ -3,6 +3,9 @@
  * @brief Implements QR error correction using syndromes and Berlekamp–Massey.
  */
 
+#include "qr-support.h"
+
+#if XOS_BARCODE_HAS_QR
 #include "reed-solomon.h"
 
 #include <algorithm>
@@ -230,3 +233,5 @@ bool CorrectQrBlock(std::span<std::uint8_t> block, int parity) noexcept {
 }
 
 }  // namespace XOS::Barcode::Detail
+
+#endif  // XOS_BARCODE_HAS_QR

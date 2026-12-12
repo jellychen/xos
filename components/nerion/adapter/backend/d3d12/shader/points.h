@@ -95,7 +95,7 @@ PointVarying PointUnitVertex(uint id : SV_VertexID) {
     return RasterPoint(0u, asuint(coverage.x) + id, false);
 }
 
-float4 PointColor(PointVarying input, float4 color) {
+float4 PointColor(PointVarying input, float4 color, float mappedCoverage) {
     if (clipViewport.z > 0.0 || localClipViewport.z > 0.0)
         ClipSceneProjected(input.center);
     const uint flags = uint(pointUvY.w);
@@ -103,8 +103,8 @@ float4 PointColor(PointVarying input, float4 color) {
      * Shape coverage comes from the sampled alpha map. Scene clipping still
      * evaluates the original point center so both point topologies agree.
      */
-    if (rasterCoverage.x > 0.0) {
-        const float alpha = AlphaCoverage(color.a, pointUvX.w);
+    if (kAlphaToCoverage) {
+        const float alpha = mappedCoverage >= 0.0 ? mappedCoverage : AlphaCoverage(color.a, pointUvX.w);
         clip(alpha > 0.0 ? 1.0 : -1.0);
         return CoverageColor(color.rgb, alpha, input.position, input.center.w, (flags & 16u) != 0);
     }
@@ -115,17 +115,25 @@ float4 PointColor(PointVarying input, float4 color) {
         SceneOutput(premultiplied), input.position, input.center.w, (flags & 16u) != 0);
 }
 
-float4 PointFragment(PointVarying input) : SV_Target {
-    return PointColor(input, input.color);
+NXR_COLOR_RESULT PointFragment(PointVarying input) NXR_COLOR_SEMANTIC {
+    return NXR_COLOR_OUT(ScaleBlendSource(PointColor(input, input.color, -1.0)));
 }
 
-float4 PointMappedFragment(PointVarying input) : SV_Target {
+NXR_COLOR_RESULT PointMappedFragment(PointVarying input) NXR_COLOR_SEMANTIC {
     const float3 uvw = float3(input.uv, 1.0);
     const float2 uv = float2(dot(uvw, pointUvX.xyz), dot(uvw, pointUvY.xyz));
-    float4 color = input.color;
-    if (asuint(coverage.z)) color *= image.Sample(materialSampler, uv);
-    if (asuint(coverage.w)) color.a *= pointAlpha.Sample(pointAlphaSampler, uv).g;
-    return PointColor(input, color);
+    const bool hasColor = asuint(coverage.z) != 0;
+    const bool hasMask = asuint(coverage.w) != 0;
+    float4 texel = hasColor ? image.Sample(materialSampler, uv) : 1.0;
+    if (hasMask) {
+        texel.a *= pointAlpha.Sample(pointAlphaSampler, uv).g;
+    }
+    float mappedCoverage = -1.0;
+    if (kAlphaToCoverage && pointUvX.w > 0.0) {
+        mappedCoverage = MappedAlphaCoverage(uv, input.color.a, texel.a, 1.0, 1.0, pointUvX.w,
+            input.position.xy, hasColor, hasMask, pointAlpha, pointAlphaSampler);
+    }
+    return NXR_COLOR_OUT(ScaleBlendSource(PointColor(input, input.color * texel, mappedCoverage)));
 }
 )hlsl";
 

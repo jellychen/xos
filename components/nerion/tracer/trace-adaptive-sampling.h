@@ -56,6 +56,29 @@ public:
     }
 
     /**
+     * @brief Stop at the first active tile without computing full sampling statistics.
+     */
+    [[nodiscard]] bool AllConverged() const noexcept;
+
+    /**
+     * @brief Test whether every pixel is still in the initial sampling groups.
+     * @param samples Samples completed before this pass.
+     */
+    [[nodiscard]] bool AllActive(unsigned samples) const noexcept {
+        return samples < initial_batch_ * initial_groups_ || samples < min_samples_;
+    }
+
+    /**
+     * @brief Skip tiles already merged by a rectangular dispatch from a preceding row.
+     * @param tile Logical tile in the adaptive grid.
+     * @param end Exclusive end sample of the current pass.
+     * @return True for an active tile still awaiting work in this pass.
+     */
+    [[nodiscard]] bool PendingTile(std::size_t tile, unsigned end) const noexcept {
+        return !tiles_[tile].converged_ && tiles_[tile].samples_ < end;
+    }
+
+    /**
      * @brief Find the next sample count for a convergence check, bounded by the SPP cap.
      * @param samples Current completed sample index, below the cap.
      * @return Next statistical batch boundary.
@@ -104,6 +127,11 @@ public:
     [[nodiscard]] TraceSampling Summary(unsigned samples) const noexcept;
 
 private:
+
+    /**
+     * @brief Require two consecutive successes starting at the fourth group.
+     */
+    static constexpr unsigned initial_groups_ = 5;
 
     /**
      * @brief Track equally sampled pixels in one tile across successive groups.

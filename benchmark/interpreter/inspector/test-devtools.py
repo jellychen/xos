@@ -67,16 +67,21 @@ class Client:
                 assert opcode == 1, f"unexpected WebSocket opcode {opcode}"
                 return json.loads(data)
 
-    def command(self, method: str, **params) -> dict:
-        """Send a CDP command and wait for its response."""
+    def response(self, method: str, **params) -> dict:
+        """Return the matching reply and retain interleaved notifications."""
         self.next_id += 1
         self.send(1, json.dumps({"id": self.next_id, "method": method, "params": params}).encode())
         while True:
             message = self.read()
             if message.get("id") == self.next_id:
-                assert "error" not in message, (method, message)
-                return message.get("result", {})
+                return message
             self.events.append(message)
+
+    def command(self, method: str, **params) -> dict:
+        """Require success and return the command result."""
+        message = self.response(method, **params)
+        assert "error" not in message, (method, message)
+        return message.get("result", {})
 
     def event(self, method: str) -> dict:
         """Wait for a protocol notification with the specified method."""
@@ -136,6 +141,19 @@ def exercise(executable: str) -> None:
     for mode in ("--idle", "--shared-context"):
         with target(executable, mode) as (process, port):
             with contextlib.closing(Client(discover(port))) as client:
+                client.command("Runtime.enable")
+                context = client.event("Runtime.executionContextCreated")["params"]["context"]
+                if context.get("uniqueId") == "quickjs.1" and mode == "--idle":
+                    interrupted = client.command("Runtime.evaluate", expression="while (true) {}")
+                    assert "exceptionDetails" in interrupted, interrupted
+                remote = client.command("Runtime.evaluate", expression="settings", objectGroup="watch")
+                handle = remote["result"]["objectId"]
+                fields = client.command("Runtime.getProperties", objectId=handle, ownProperties=True)
+                assert any(item["name"] == "step" and item["value"]["value"] == 1
+                           for item in fields["result"]), fields
+                client.command("Runtime.releaseObjectGroup", objectGroup="watch")
+                expired = client.response("Runtime.getProperties", objectId=handle, ownProperties=True)
+                assert "error" in expired, expired
                 result = client.command(
                     "Runtime.evaluate",
                     expression="finishIdle(); typeof rootOnly === 'undefined' && host.add(START, 2)",
@@ -157,6 +175,12 @@ def exercise(executable: str) -> None:
                 first = client.event("Debugger.paused")["params"]["callFrames"][0]
                 assert first["location"]["lineNumber"] == 3, first
                 if mode == "--breakpoint":
+                    script = first["location"]["scriptId"]
+                    source = client.command("Debugger.getScriptSource", scriptId=script)
+                    assert "function plusOne(value)" in source["scriptSource"], source
+                    points = client.command("Debugger.getPossibleBreakpoints",
+                                            start={"scriptId": script, "lineNumber": 0})
+                    assert any(item["lineNumber"] == 5 for item in points["locations"]), points
                     value = client.command(
                         "Debugger.evaluateOnCallFrame",
                         callFrameId=first["callFrameId"],
@@ -167,6 +191,14 @@ def exercise(executable: str) -> None:
                     client.command("Debugger.stepInto")
                     stepped = client.event("Debugger.paused")["params"]["callFrames"][0]
                     assert stepped["functionName"] == "plusOne", stepped
+                    scope = stepped["scopeChain"][0]["object"]["objectId"]
+                    locals_ = client.command("Runtime.getProperties", objectId=scope, ownProperties=True)
+                    assert any(item["name"] == "value" and item["value"]["value"] == 40
+                               for item in locals_["result"]), locals_
+                    watch = client.command("Debugger.evaluateOnCallFrame",
+                                           callFrameId=stepped["callFrameId"],
+                                           expression="value + settings.step", returnByValue=True)
+                    assert watch["result"]["value"] == 41, watch
                     client.command("Debugger.stepOver")
                     client.event("Debugger.paused")
                     client.command("Debugger.resume")
@@ -175,6 +207,12 @@ def exercise(executable: str) -> None:
                     assert hit["callFrames"][0]["location"]["lineNumber"] == 5, hit
                     client.command("Debugger.resume")
                 elif mode == "--test":
+                    client.command("Debugger.stepInto")
+                    inner = client.event("Debugger.paused")["params"]["callFrames"]
+                    assert inner[0]["functionName"] == "plusOne", inner
+                    client.command("Debugger.stepOut")
+                    outer = client.event("Debugger.paused")["params"]["callFrames"]
+                    assert len(outer) < len(inner) and outer[0]["location"]["lineNumber"] in (3, 4), outer
                     client.socket.shutdown(socket.SHUT_RDWR)
                 elif mode == "--native-pause":
                     client.command("Debugger.resume")

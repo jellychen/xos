@@ -22,7 +22,9 @@
 #include <unistd.h>
 #endif
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(__CYGWIN__) && !defined(XOS_NET_PROXY_TEST_PORTABLE) && \
+    !defined(XOS_NET_PROXY_TEST_HOST)
+#define XOS_NET_PROXY_TEST_WINDOWS
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -42,6 +44,16 @@ constexpr std::array<std::byte, 20> kPacket{
     std::byte{0},
     std::byte{0},
     std::byte{20}};
+
+/**
+ * @brief Compare packet lengths and contents on SDKs without ranges algorithms.
+ * @param left First packet borrowed for this comparison.
+ * @param right Second packet borrowed for this comparison.
+ * @return True for identical packets.
+ */
+bool EqualPackets(PacketView left, PacketView right) noexcept {
+    return std::equal(left.begin(), left.end(), right.begin(), right.end());
+}
 
 /**
  * @brief Abort the test with a diagnostic when an expectation fails.
@@ -98,7 +110,7 @@ public:
     Result<std::size_t> ReadPacket(std::span<std::byte> buffer, Deadline deadline) noexcept
         override {
         static_cast<void>(deadline);
-#if defined(_WIN32)
+#if defined(XOS_NET_PROXY_TEST_WINDOWS)
         if (readiness_ != -1 &&
             WaitForSingleObject(reinterpret_cast<HANDLE>(readiness_), 0) != WAIT_OBJECT_0) {
             return Result<std::size_t>::Failure(std::make_error_code(std::errc::timed_out));
@@ -107,7 +119,7 @@ public:
         if (buffer.size() < packet_.size()) {
             return Result<std::size_t>::Failure(std::make_error_code(std::errc::message_size));
         }
-        std::ranges::copy(packet_, buffer.begin());
+        std::copy(packet_.begin(), packet_.end(), buffer.begin());
         return Result<std::size_t>::Success(packet_.size());
     }
 
@@ -160,7 +172,7 @@ void TestVirtualNetwork() {
     std::array<std::byte, 64> buffer{};
     const auto                received = network.ReadPacket(buffer, deadline);
     Expect(received && received.GetValue() == kPacket.size(), "wrong packet size");
-    Expect(std::ranges::equal(kPacket, std::span(buffer).first(kPacket.size())), "wrong packets");
+    Expect(EqualPackets(kPacket, std::span(buffer).first(kPacket.size())), "wrong packets");
 
     const auto invalid = network.WritePacket(std::span(kPacket).first<19>(), deadline);
     Expect(!invalid && invalid.GetError() == std::errc::message_size, "invalid packet accepted");
@@ -214,7 +226,7 @@ void TestPacketView() {
     const auto received = network.ReadPacketView(*buffer);
     Expect(
         received && received.GetValue().data() == buffer->data() &&
-            std::ranges::equal(received.GetValue(), *packet),
+            EqualPackets(received.GetValue(), *packet),
         "view did not point to the received IPv6 packet");
     Expect(static_cast<bool>(network.WritePacket(received.GetValue())), "default write failed");
     const auto stats = network.GetTrafficStats();
@@ -247,8 +259,7 @@ void TestPacketBatch() {
     const auto received = network.ReadPackets(slots);
     Expect(received && received.GetValue() == kMaximumPacketBatchSize, "wrong batch size limit");
     for (const auto& slot : std::span(slots).first(received.GetValue())) {
-        Expect(
-            std::ranges::equal(slot.GetPacket(), kPacket), "batch read returned incorrect bytes");
+        Expect(EqualPackets(slot.GetPacket(), kPacket), "batch read returned incorrect bytes");
     }
     Expect(slots.back().GetPacket().empty(), "batch modified a slot beyond its limit");
 
@@ -300,17 +311,84 @@ void TestProxyValidation() {
     Expect(
         !invalidHost && invalidHost.GetError() == std::errc::invalid_argument,
         "proxy accepted an invalid DNS name");
-    static_cast<void>(SystemProxy::IsSupported());
-    static_cast<void>(IsCurrentSystemSupported());
+}
+
+/**
+ * @brief Check each backend independently without applying a real proxy or creating a TUN.
+ */
+void TestPlatformSupport() {
+    /* A host wrapper alone does not imply that the OS exposes a system proxy or TUN. */
+    const bool proxy      = SystemProxy::IsSupported();
+    const bool direct     = VirtualNetwork::IsSupported();
+    const bool descriptor = VirtualNetwork::SupportsDescriptor();
+    const bool events     = AsyncVirtualNetwork::IsSupported();
+    const auto support    = IsCurrentSystemSupported();
+    const auto expected   = proxy && direct ? XOS::SystemSupport::SUPPORTED
+                            : proxy || direct || descriptor ? XOS::SystemSupport::PARTIALLY_SUPPORTED
+                                                            : XOS::SystemSupport::UNSUPPORTED;
+    Expect(support == expected, "system support disagrees with the selected backends");
+#if defined(XOS_NET_PROXY_TEST_PORTABLE)
+    Expect(
+        support == XOS::SystemSupport::UNSUPPORTED && !events,
+        "portable build acquired native capabilities");
+#elif defined(XOS_NET_PROXY_TEST_HOST)
+    Expect(!proxy && !direct && descriptor && events, "host packet capabilities were lost");
+#elif defined(XOS_NET_PROXY_TEST_WINDOWS)
+    Expect(proxy && direct && !descriptor && events, "Windows backend selection failed");
+#elif defined(XOS_NET_PROXY_TEST_POSIX)
+    Expect(descriptor && events, "POSIX descriptor or event support missing");
+#endif
+#if defined(XOS_NET_PROXY_TEST_PORTABLE) || defined(XOS_NET_PROXY_TEST_HOST)
+    /* Only exercise valid endpoints on builds known to have the stub proxy backend. */
+    const auto change = SystemProxy::Apply("127.0.0.1", 8080);
+    Expect(
+        !change && change.GetError() == std::errc::operation_not_supported,
+        "unavailable system proxy returned the wrong error");
+#endif
+    if (!direct) {
+        const auto opened = AsyncVirtualNetwork::Open();
+        Expect(
+            !opened && opened.GetError() == std::errc::operation_not_supported,
+            "unavailable async TUN returned the wrong error");
+    }
+    if (!descriptor) {
+        const auto sync  = VirtualNetwork::AdoptDescriptor(-1);
+        const auto async = AsyncVirtualNetwork::AdoptDescriptor(-1);
+        Expect(
+            !sync && sync.GetError() == std::errc::operation_not_supported && !async &&
+                async.GetError() == std::errc::operation_not_supported,
+            "unavailable descriptor backend attempted to consume a descriptor");
+    }
+
+    /* A missing queue or readiness source must leave the original packet owner usable. */
+    auto device  = VirtualNetwork::Adopt(std::make_unique<TestDevice>(kPacket, events ? -1 : 0));
+    auto channel = AsyncVirtualNetwork::Adopt(std::move(device.GetValue()));
+    Expect(
+        !channel && channel.GetError() == std::errc::operation_not_supported &&
+            device.GetValue().GetName() == "test" && device.GetValue().WritePacket(kPacket) &&
+            device.GetValue().GetTrafficStats().bytes_to_system_ == kPacket.size(),
+        "failed asynchronous adoption lost the packet device or its statistics");
 }
 
 #if defined(XOS_NET_PROXY_TEST_POSIX)
+/**
+ * @brief Create an isolated packet pair with a nonblocking peer on all POSIX test hosts.
+ * @param sockets Receives the descriptor to adopt and the peer retained by the test.
+ */
+void OpenPacketPair(std::array<int, 2>& sockets) {
+    Expect(socketpair(AF_UNIX, SOCK_DGRAM, 0, sockets.data()) == 0, "packet pair failed");
+    const int flags = fcntl(sockets[1], F_GETFL);
+    Expect(
+        flags != -1 && fcntl(sockets[1], F_SETFL, flags | O_NONBLOCK) != -1,
+        "nonblocking peer configuration failed");
+}
+
 /**
  * @brief Exercise split-phase dispatch, independent deadlines, cancellation and fd ownership.
  */
 void TestAsyncDescriptor() {
     std::array<int, 2> sockets{};
-    Expect(socketpair(AF_UNIX, SOCK_DGRAM, 0, sockets.data()) == 0, "async socketpair failed");
+    OpenPacketPair(sockets);
     {
         auto opened = AsyncVirtualNetwork::AdoptDescriptor(sockets[0]);
         Expect(static_cast<bool>(opened), "async descriptor adoption failed");
@@ -329,12 +407,12 @@ void TestAsyncDescriptor() {
             write(sockets[1], kPacket.data(), kPacket.size()) == 20, "async fixture send failed");
         Expect(static_cast<bool>(channel.SubmitWrite(packets)), "async send submission failed");
         Expect(
-            recv(sockets[1], storage.data(), storage.size(), MSG_DONTWAIT) == -1,
+            ::read(sockets[1], storage.data(), storage.size()) == -1,
             "submission sent a packet before dispatch");
         const auto ready = channel.Dispatch();
         Expect(
             ready.read_ && *ready.read_ && ready.read_->GetValue() == 1 &&
-                std::ranges::equal(slots[0].GetPacket(), kPacket) && ready.write_ &&
+                EqualPackets(slots[0].GetPacket(), kPacket) && ready.write_ &&
                 ready.write_->packets_written_ == 1 && !ready.write_->error_,
             "async dispatch did not complete both directions");
 
@@ -363,7 +441,7 @@ void TestAsyncDescriptor() {
             timed.read_ && !*timed.read_ && timed.read_->GetError() == std::errc::timed_out,
             "async read deadline did not expire");
 
-        // A separate process sends to the socket while the parent is in epoll or kqueue.
+        // A separate process sends to the socket while the parent waits for readiness.
         const auto deadline = Deadline::After(std::chrono::milliseconds(750));
         Expect(
             static_cast<bool>(channel.SubmitRead(slots, deadline)), "async wait submission failed");
@@ -398,7 +476,7 @@ void TestAsyncDescriptor() {
  */
 void TestDescriptorBatch() {
     std::array<int, 2> sockets{};
-    Expect(socketpair(AF_UNIX, SOCK_DGRAM, 0, sockets.data()) == 0, "batch socketpair failed");
+    OpenPacketPair(sockets);
     auto reader = VirtualNetwork::AdoptDescriptor(sockets[0]);
     Expect(static_cast<bool>(reader), "batch descriptor adoption failed");
 
@@ -407,7 +485,7 @@ void TestDescriptorBatch() {
     auto invalid = kPacket;
     invalid[0]   = std::byte{0x75};
     std::array<std::byte, 21> oversized{};
-    std::ranges::copy(kPacket, oversized.begin());
+    std::copy(kPacket.begin(), kPacket.end(), oversized.begin());
     auto last = kPacket;
     last[4]   = std::byte{42};
     Expect(
@@ -425,10 +503,10 @@ void TestDescriptorBatch() {
     const auto received = reader.GetValue().ReadPackets(slots);
     Expect(received && received.GetValue() == 4, "datagram batch waited for a full set");
     Expect(
-        std::ranges::equal(slots[0].GetPacket(), first) &&
+        EqualPackets(slots[0].GetPacket(), first) &&
             slots[1].error_ == std::errc::protocol_not_supported && slots[1].GetPacket().empty() &&
             slots[2].error_ == std::errc::message_size && slots[2].GetPacket().empty() &&
-            std::ranges::equal(slots[3].GetPacket(), last),
+            EqualPackets(slots[3].GetPacket(), last),
         "batch hid a datagram error or lost a valid packet");
     const auto stats = reader.GetValue().GetTrafficStats();
     Expect(
@@ -440,10 +518,10 @@ void TestDescriptorBatch() {
     Expect(sent.packets_written_ == 2 && !sent.error_, "two-packet socket write failed");
     std::array<std::byte, 21> wire;
     Expect(
-        recv(sockets[1], wire.data(), wire.size(), MSG_DONTWAIT) == 20 &&
-            std::ranges::equal(std::span(wire).first(20), last) &&
-            recv(sockets[1], wire.data(), wire.size(), MSG_DONTWAIT) == 20 &&
-            std::ranges::equal(std::span(wire).first(20), first),
+        ::read(sockets[1], wire.data(), wire.size()) == 20 &&
+            EqualPackets(std::span(wire).first(20), last) &&
+            ::read(sockets[1], wire.data(), wire.size()) == 20 &&
+            EqualPackets(std::span(wire).first(20), first),
         "batch merged datagrams or changed their order");
 
     // A separate short wait after draining the queue should return a batch-level timeout.
@@ -453,7 +531,8 @@ void TestDescriptorBatch() {
     static_cast<void>(close(sockets[1]));
 }
 
-#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__) && \
+    !defined(XOS_NET_PROXY_TEST_HOST)
 /**
  * @brief Verify that a full Linux send queue reports exactly the datagrams already sent.
  */
@@ -492,7 +571,7 @@ void TestLinuxBatchBackpressure() {
         Expect(read && read.GetValue() == sent.packets_written_, "kernel sent an unexpected count");
         for (std::size_t index = 0; index < read.GetValue(); ++index) {
             Expect(
-                std::ranges::equal(slots[index].GetPacket(), packets[offset + index]),
+                EqualPackets(slots[index].GetPacket(), packets[offset + index]),
                 "send retry duplicated or skipped a packet");
         }
         offset += sent.packets_written_;
@@ -510,7 +589,7 @@ void TestLinuxBatchBackpressure() {
  */
 void TestDescriptor() {
     std::array<int, 2> sockets{};
-    Expect(socketpair(AF_UNIX, SOCK_DGRAM, 0, sockets.data()) == 0, "socketpair failed");
+    OpenPacketPair(sockets);
     {
         auto adopted = VirtualNetwork::AdoptDescriptor(sockets[0]);
         Expect(static_cast<bool>(adopted), "descriptor adoption failed");
@@ -531,7 +610,7 @@ void TestDescriptor() {
         Expect(
             static_cast<bool>(network.WritePacket(kPacket, deadline)), "descriptor write failed");
         Expect(
-            recv(sockets[1], buffer.data(), buffer.size(), MSG_DONTWAIT) == 20,
+            ::read(sockets[1], buffer.data(), buffer.size()) == 20,
             "peer received incorrect bytes");
 
         // The IPv6 payload length claims more bytes than this datagram contains.
@@ -546,7 +625,7 @@ void TestDescriptor() {
 
         // The header claims 20 bytes, but this datagram has an extra byte beyond the buffer.
         std::array<std::byte, 21> oversized{};
-        std::ranges::copy(kPacket, oversized.begin());
+        std::copy(kPacket.begin(), kPacket.end(), oversized.begin());
         Expect(
             write(sockets[1], oversized.data(), oversized.size()) == 21,
             "sending oversized packet failed");
@@ -574,7 +653,8 @@ void TestDescriptor() {
         !brokenPipe && brokenPipe.GetError() == std::errc::wrong_protocol_type, "adopted a pipe");
     Expect(fcntl(sockets[1], F_GETFD) == -1, "rejected pipe descriptor remained open");
 
-#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__) && \
+    !defined(XOS_NET_PROXY_TEST_HOST)
     const int character = open("/dev/null", O_RDWR | O_CLOEXEC);
     Expect(character >= 0, "unable to open character device fixture");
     const auto rejected = VirtualNetwork::AdoptDescriptor(character);
@@ -584,6 +664,7 @@ void TestDescriptor() {
     Expect(fcntl(character, F_GETFD) == -1, "rejected character descriptor remained open");
 #endif
 
+#if defined(SOCK_SEQPACKET)
     // Where Unix sequenced-packet sockets exist, closing the peer must produce an I/O error.
     if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sockets.data()) == 0) {
         auto adopted = VirtualNetwork::AdoptDescriptor(sockets[0], "disconnected");
@@ -600,10 +681,11 @@ void TestDescriptor() {
                 "closed peer recorded a successful send");
         }
     }
+#endif
 }
 #endif
 
-#if defined(_WIN32)
+#if defined(XOS_NET_PROXY_TEST_WINDOWS)
 /**
  * @brief Signal a read event from a native system timer.
  * @param context Borrowed event handle.
@@ -640,7 +722,7 @@ void TestAsyncWindowsEvent() {
         const auto ready = channel.Dispatch(Deadline::After(std::chrono::milliseconds(750)));
         Expect(
             ready.read_ && *ready.read_ && ready.read_->GetValue() == 1 &&
-                std::ranges::equal(slots[0].GetPacket(), kPacket),
+                EqualPackets(slots[0].GetPacket(), kPacket),
             "IOCP event did not dispatch a packet");
     }
     SetThreadpoolTimer(timer, nullptr, 0, 0);
@@ -657,6 +739,7 @@ void TestAsyncWindowsEvent() {
  * @return Zero when the tests pass.
  */
 int main() {
+    TestPlatformSupport();
     TestProxyValidation();
     TestVirtualNetwork();
     TestPacketView();
@@ -664,15 +747,13 @@ int main() {
 #if defined(XOS_NET_PROXY_TEST_POSIX)
     TestDescriptor();
     TestDescriptorBatch();
-#if defined(__APPLE__) || defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || \
-    defined(__OpenBSD__) || defined(__DragonFly__)
     TestAsyncDescriptor();
-#endif
-#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__) && \
+    !defined(XOS_NET_PROXY_TEST_HOST)
     TestLinuxBatchBackpressure();
 #endif
 #endif
-#if defined(_WIN32)
+#if defined(XOS_NET_PROXY_TEST_WINDOWS)
     TestAsyncWindowsEvent();
 #endif
     std::cout << "net-proxy tests passed\n";

@@ -4,8 +4,9 @@
  */
 
 #include "native-directory.h"
+#include "posix-support.h"
 
-#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__unix__)
+#if !defined(_WIN32) && !defined(COMMON_HAS_POSIX_DIRECTORY)
 
 namespace XOS::Common::Detail {
 

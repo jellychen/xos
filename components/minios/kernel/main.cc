@@ -3,6 +3,7 @@
  * @brief Shared kernel entry and fatal CPU exception handling.
  */
 
+#include "compat/linux/platform.h"
 #include "arch/entry.h"
 
 #include "arch/platform.h"
@@ -38,6 +39,7 @@ extern "C" [[noreturn]] void MiniOSMain() noexcept {
 #if defined(MINIOS_HAS_POSIX)
     InitializeProcesses();
 #endif
+    InitializeLinuxDrivers();
     WriteText("MiniOS " MINIOS_ARCH_NAME "\n");
 #if defined(MINIOS_EMBEDDED_SYSTEM)
     const size_t bytes = reinterpret_cast<uintptr_t>(MiniOSEmbeddedRomEnd) -

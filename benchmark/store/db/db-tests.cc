@@ -470,6 +470,9 @@ void TestConcurrentMigration() {
  */
 int main() {
     try {
+        Require(
+            XOS::Db::IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED,
+            "Native SQLite capability missing");
         TestBindingsAndQueries();
         TestErrors();
         TestTransactions();

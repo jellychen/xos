@@ -20,6 +20,27 @@
 
 typedef uint16_t in_port_t;
 
+/** @brief IPv6 address bytes in network order. */
+struct in6_addr {
+    uint8_t s6_addr[16];
+};
+
+#define IN6ADDR_ANY_INIT {{0}}
+#define IN6ADDR_LOOPBACK_INIT {{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1}}
+
+static const struct in6_addr in6addr_any = IN6ADDR_ANY_INIT;
+static const struct in6_addr in6addr_loopback = IN6ADDR_LOOPBACK_INIT;
+
+/** @brief IPv6 socket address with a network-order port and host-order scope identifier. */
+struct sockaddr_in6 {
+    sa_family_t sin6_family;
+    in_port_t sin6_port;
+    uint32_t sin6_flowinfo;
+    struct in6_addr sin6_addr;
+    uint32_t sin6_scope_id;
+};
+MINIOS_POSIX_STATIC_ASSERT(sizeof(struct sockaddr_in6) == 28, "IPv6 socket address layout");
+
 /**
  * @brief POSIX IPv4 socket address layout.
  */

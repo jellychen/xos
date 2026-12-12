@@ -5,6 +5,8 @@
 
 #include "../preview-mesh.h"
 
+#include "support-strokes.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -93,11 +95,6 @@ double XAt(const SweepEdge& edge, double y) noexcept {
 SliceError BuildSlab(const Layer& layer, const PreviewOptions& options, PreviewMesh& mesh) {
     const double lowZ  = layer.bottom_z_;
     const double highZ = layer.top_z_;
-    if (!std::isfinite(lowZ) || !std::isfinite(highZ) || lowZ < 0.0 || !(highZ > lowZ) ||
-        highZ > 2e6) {
-        return {ErrorCode::INVALID_CONTOUR, "Invalid preview layer height."};
-    }
-
     std::vector<SweepEdge> edges;
     std::vector<double>    heights;
     for (const auto& contour : layer.contours_) {
@@ -204,17 +201,15 @@ SliceError BuildSlab(const Layer& layer, const PreviewOptions& options, PreviewM
     return {};
 }
 
-}
-
 /**
  * @brief Builds a selected range of layered meshes for display without reslicing.
  * @param layers Existing layer contours in print order.
  * @param options Window, cancellation, and triangle budget.
+ * @param support Select support strokes instead of model contours.
  * @return Indexed triangles on success, or a structured error.
  */
-PreviewResult BuildPreviewMesh(
-    std::span<const Layer> layers,
-    const PreviewOptions&  options) noexcept {
+PreviewResult
+ExtractMesh(std::span<const Layer> layers, const PreviewOptions& options, bool support) noexcept {
     try {
         if (options.first_layer_ > layers.size() || options.triangle_limit_ == 0 ||
             options.triangle_limit_ > std::numeric_limits<std::uint32_t>::max() / 4u) {
@@ -230,7 +225,16 @@ PreviewResult BuildPreviewMesh(
         mesh.layers_.reserve(count);
         for (std::size_t i = options.first_layer_; i < options.first_layer_ + count; ++i) {
             const auto first  = mesh.indices_.size();
-            auto       status = BuildSlab(layers[i], options, mesh);
+            const auto& layer  = layers[i];
+            if (options.stop_.stop_requested()) {
+                return SliceError{ErrorCode::CANCELLED, "Cancelled during layer extraction.", i};
+            }
+            if (!(layer.bottom_z_ >= 0.0 && layer.top_z_ > layer.bottom_z_ &&
+                  layer.top_z_ <= 2e6)) {
+                return SliceError{ErrorCode::INVALID_CONTOUR, "Invalid preview layer height.", i};
+            }
+            auto status = support ? Detail::AppendSupportStrokes(layer, options, mesh)
+                                  : BuildSlab(layer, options, mesh);
             if (status.code_ != ErrorCode::NONE) {
                 status.index_ = i;
                 return status;
@@ -246,5 +250,29 @@ PreviewResult BuildPreviewMesh(
         return SliceError{ErrorCode::INTERNAL_ERROR, "Unable to tessellate the preview mesh."};
     }
 }
+}
 
+/**
+ * @brief Extracts model section slabs with outward caps and sides.
+ * @param layers Sliced deposition intervals.
+ * @param options Layer selection and output limits.
+ * @return Model geometry or a structured error.
+ */
+PreviewResult BuildPreviewMesh(
+    std::span<const Layer> layers,
+    const PreviewOptions&  options) noexcept {
+    return ExtractMesh(layers, options, false);
+}
+
+/**
+ * @brief Extracts the footprints of the depositing support moves.
+ * @param layers Sliced deposition intervals.
+ * @param options Layer selection and output limits.
+ * @return Support geometry or a structured error.
+ */
+PreviewResult BuildSupportMesh(
+    std::span<const Layer> layers,
+    const PreviewOptions&  options) noexcept {
+    return ExtractMesh(layers, options, true);
+}
 }

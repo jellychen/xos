@@ -10,6 +10,17 @@
 #include <cstdlib>
 #include <utility>
 
+#if TARGET_OS_WATCH
+/**
+ * @brief Check that the watchOS SDK rejects packet tunnels without NetworkExtension.
+ * @return Zero when the bridge reports unsupported.
+ */
+int main() {
+    const auto flow = XOS::NetProxy::AdoptApplePacketFlow(nullptr);
+    return !flow && flow.GetError() == std::errc::operation_not_supported ? EXIT_SUCCESS
+                                                                          : EXIT_FAILURE;
+}
+#else
 #import <Foundation/Foundation.h>
 #import <NetworkExtension/NetworkExtension.h>
 
@@ -50,33 +61,40 @@
 int main() {
     @autoreleasepool {
         using namespace XOS::NetProxy;
-        const auto missing = AdoptApplePacketFlow(nil);
-        if (missing || missing.GetError() != std::errc::invalid_argument) {
-            return EXIT_FAILURE;
+        if (@available(tvOS 17.0, *)) {
+            const auto missing = AdoptApplePacketFlow(nil);
+            if (missing || missing.GetError() != std::errc::invalid_argument) {
+                return EXIT_FAILURE;
+            }
+            auto* fixture = [[NXRPacketFlowFixture alloc] init];
+            auto  flow    = AdoptApplePacketFlow((NEPacketTunnelFlow*)fixture);
+            if (!flow) {
+                return EXIT_FAILURE;
+            }
+            auto channel = AsyncVirtualNetwork::Adopt(std::move(flow).GetValue());
+            if (!channel) {
+                return EXIT_FAILURE;
+            }
+            std::array<std::byte, 20>     buffer;
+            std::array<PacketReadSlot, 1> slots{{{.buffer_ = buffer}}};
+            auto&                         network = channel.GetValue();
+            if (!network.SubmitRead(slots) || network.Dispatch().read_ || !fixture.pendingRead) {
+                return EXIT_FAILURE;
+            }
+            const std::array<unsigned char, 20> data{0x45, 0, 0, 20};
+            NSData* packet = [NSData dataWithBytes:data.data() length:data.size()];
+            fixture.pendingRead(@[ packet ], @[ @2 ]);
+            const auto complete = network.Dispatch();
+            return complete.read_ && *complete.read_ && complete.read_->GetValue() == 1 &&
+                           slots[0].GetPacket().size() == data.size() &&
+                           network.GetTrafficStats().packets_from_system_ == 1
+                       ? EXIT_SUCCESS
+                       : EXIT_FAILURE;
         }
-        auto* fixture = [[NXRPacketFlowFixture alloc] init];
-        auto  flow    = AdoptApplePacketFlow((NEPacketTunnelFlow*)fixture);
-        if (!flow) {
-            return EXIT_FAILURE;
-        }
-        auto channel = AsyncVirtualNetwork::Adopt(std::move(flow).GetValue());
-        if (!channel) {
-            return EXIT_FAILURE;
-        }
-        std::array<std::byte, 20>     buffer;
-        std::array<PacketReadSlot, 1> slots{{{.buffer_ = buffer}}};
-        auto&                         network = channel.GetValue();
-        if (!network.SubmitRead(slots) || network.Dispatch().read_ || !fixture.pendingRead) {
-            return EXIT_FAILURE;
-        }
-        const std::array<unsigned char, 20> data{0x45, 0, 0, 20};
-        NSData* packet = [NSData dataWithBytes:data.data() length:data.size()];
-        fixture.pendingRead(@[ packet ], @[ @2 ]);
-        const auto complete = network.Dispatch();
-        return complete.read_ && *complete.read_ && complete.read_->GetValue() == 1 &&
-                       slots[0].GetPacket().size() == data.size() &&
-                       network.GetTrafficStats().packets_from_system_ == 1
+        const auto unsupported = AdoptApplePacketFlow(nil);
+        return !unsupported && unsupported.GetError() == std::errc::operation_not_supported
                    ? EXIT_SUCCESS
                    : EXIT_FAILURE;
     }
 }
+#endif

@@ -5,25 +5,130 @@
 
 #include "ini.h"
 
-#include <array>
+#include <cmath>
 #include <cstdint>
-#include <cstdio>
+#include <cstdlib>
 #include <functional>
-#include <ios>
 #include <limits>
+#include <locale>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
 #include <vector>
 
-#if defined(_WIN32)
+#if defined(__APPLE__)
+#include <locale.h>
+#endif
+
+#if defined(__cpp_lib_filesystem) && !defined(XOS_INI_NO_FILE_IO)
+#define XOS_INI_HAS_FILE_IO
+#include <array>
+#include <cerrno>
+#include <cstdio>
+#include <system_error>
+
+#if defined(_WIN32) && !defined(__CYGWIN__)
 #include <share.h>
+#endif
+#endif
+
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+#define XOS_INI_HAS_EXCEPTIONS
 #endif
 
 namespace XOS {
 
 namespace {
+
+/**
+ * @brief Compare a boolean token to an all-lowercase ASCII keyword.
+ * @param text Value from the configuration.
+ * @param word Lowercase ASCII letters.
+ * @return True for an exact match ignoring ASCII case.
+ */
+bool MatchesWord(std::string_view text, std::string_view word) noexcept {
+    if (text.size() != word.size()) {
+        return false;
+    }
+    for (std::size_t index = 0; index < word.size(); ++index) {
+        if (text[index] != word[index] && text[index] != word[index] - ('a' - 'A')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Parse a decimal on libraries lacking a floating-point from_chars overload.
+ * @tparam T Floating-point destination.
+ * @param text Nonempty slice ending at whitespace or the snapshot's terminating null.
+ * @return Finite number or std::nullopt for malformed input or a range error.
+ */
+template <typename T>
+std::optional<T> ParsePortableFloat(std::string_view text) noexcept {
+    // Reject hexadecimal, non-finite and whitespace-prefixed forms accepted by C parsers.
+    if (text.find_first_not_of("0123456789-.eE+") != std::string_view::npos) {
+        return std::nullopt;
+    }
+
+    T number = 0;
+#if defined(__APPLE__) || defined(__ANDROID__)
+    // Snapshot values end at whitespace or NUL, so the C parser can read the slice in place.
+    char* end = nullptr;
+#if defined(__APPLE__)
+    static const std::unique_ptr<std::remove_pointer_t<locale_t>, decltype(&freelocale)> locale(
+        newlocale(LC_NUMERIC_MASK, "C", nullptr), &freelocale);
+    if (!locale) {
+        return std::nullopt;
+    }
+    if constexpr (std::is_same_v<T, float>) {
+        number = strtof_l(text.data(), &end, locale.get());
+    } else if constexpr (std::is_same_v<T, double>) {
+        number = strtod_l(text.data(), &end, locale.get());
+    } else {
+        number = strtold_l(text.data(), &end, locale.get());
+    }
+#else
+    // Bionic uses a period as the decimal separator in all locales.
+    if constexpr (std::is_same_v<T, float>) {
+        number = std::strtof(text.data(), &end);
+    } else if constexpr (std::is_same_v<T, double>) {
+        number = std::strtod(text.data(), &end);
+    } else {
+        number = std::strtold(text.data(), &end);
+    }
+#endif
+    if (end != text.data() + text.size()) {
+        return std::nullopt;
+    }
+#else
+    // Keep decimal syntax independent of the process locale on other older standard libraries.
+#if defined(XOS_INI_HAS_EXCEPTIONS)
+    try {
+#endif
+        std::istringstream input{std::string(text)};
+        input.imbue(std::locale::classic());
+        input >> std::noskipws >> number;
+        if (!input.eof() || input.bad() ||
+            (input.fail() && (number == 0 || std::abs(number) > (std::numeric_limits<T>::min)()))) {
+            return std::nullopt;
+        }
+#if defined(XOS_INI_HAS_EXCEPTIONS)
+    } catch (...) {
+        return std::nullopt;
+    }
+#endif
+#endif
+    // Some libraries silently round an out-of-range nonzero mantissa to zero.
+    if (!std::isfinite(number) ||
+        (number == 0 && text.substr(0, text.find_first_of("eE")).find_first_of("123456789") !=
+                            std::string_view::npos)) {
+        return std::nullopt;
+    }
+    return number;
+}
 
 /**
  * @brief Recognize the whitespace removed at INI token boundaries.
@@ -53,10 +158,17 @@ std::string_view Trim(std::string_view text) noexcept {
  * @brief Report a malformed line before any parsed entries are published.
  * @param lineNumber One-based input line number.
  * @param reason Description of the syntax error.
- * @throws std::invalid_argument With the line number and reason.
+ * @return False in exception-free builds to stop parsing without publishing.
+ * @throws std::invalid_argument With the line number and reason when exceptions are enabled.
  */
-[[noreturn]] void ThrowSyntaxError(std::size_t lineNumber, const char* reason) {
+bool SyntaxError(std::size_t lineNumber, const char* reason) {
+#if defined(XOS_INI_HAS_EXCEPTIONS)
     throw std::invalid_argument("INI line " + std::to_string(lineNumber) + ": " + reason);
+#else
+    (void)lineNumber;
+    (void)reason;
+    return false;
+#endif
 }
 
 /**
@@ -84,6 +196,29 @@ std::size_t HashEntry(std::size_t sectionHash, std::string_view key) noexcept {
     return static_cast<std::size_t>(hash ^ (hash >> 31));
 }
 
+#if defined(XOS_INI_HAS_FILE_IO)
+/**
+ * @brief Report unavailable file operations separately from failures for individual paths.
+ * @param path Requested file path.
+ * @param error Error captured immediately after opening or reading.
+ * @return UNSUPPORTED for unavailable operations, or IO_ERROR without exceptions.
+ * @throws std::filesystem::filesystem_error For ordinary file failures with exceptions enabled.
+ */
+Ini::LoadStatus FileError(const std::filesystem::path& path, int error) {
+    const std::error_code code(error, std::generic_category());
+    if (code == std::errc::function_not_supported || code == std::errc::operation_not_supported ||
+        code == std::errc::not_supported) {
+        return Ini::LoadStatus::UNSUPPORTED;
+    }
+#if defined(XOS_INI_HAS_EXCEPTIONS)
+    throw std::filesystem::filesystem_error(
+        "Cannot load INI file", path, code ? code : std::make_error_code(std::errc::io_error));
+#else
+    (void)path;
+    return Ini::LoadStatus::IO_ERROR;
+#endif
+}
+
 /**
  * @brief Open a binary file using the native path representation.
  * @param path Local path with no embedded null bytes.
@@ -92,13 +227,14 @@ std::size_t HashEntry(std::size_t sectionHash, std::string_view key) noexcept {
 std::unique_ptr<std::FILE, decltype(&std::fclose)> OpenBinaryFile(
     const std::filesystem::path& path) noexcept {
     // Preserve wide paths on Windows and allow concurrent access by other file handles.
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(__CYGWIN__)
     auto* file = path.empty() ? nullptr : _wfsopen(path.c_str(), L"rb", _SH_DENYNO);
 #else
     auto* file = std::fopen(path.c_str(), "rb");
 #endif
     return {file, &std::fclose};
 }
+#endif
 
 }  // namespace
 
@@ -111,10 +247,11 @@ public:
     /**
      * @brief Validate text and publish an indexed snapshot when it has keys.
      * @param text Buffer whose ownership is transferred to the snapshot.
-     * @return The parsed configuration, or a null pointer when it has no keys.
+     * @param current Previous snapshot replaced only after successful parsing.
+     * @return LOADED on success, or INVALID_INPUT for malformed text without exceptions.
      * @throws std::invalid_argument If the input contains malformed INI.
      */
-    static std::unique_ptr<const Snapshot> Make(std::string&& text);
+    static LoadStatus Replace(std::string&& text, std::unique_ptr<const Snapshot>& current);
 
     /**
      * @brief Resolve an entry through its combined section and key hash.
@@ -259,10 +396,11 @@ private:
     /**
      * @brief Validate and index each line in source order.
      * @param index Destination table with offsets that fit the input.
-     * @throws std::invalid_argument If a line has invalid syntax or contains a null byte.
+     * @return True on success or false on invalid input in an exception-free build.
+     * @throws std::invalid_argument For invalid syntax or a null byte with exceptions enabled.
      */
     template <typename Offset>
-    void Parse(Index<Offset>& index) {
+    bool Parse(Index<Offset>& index) {
         constexpr std::string_view kUtf8Bom = "\xEF\xBB\xBF";
         std::string_view           remaining(text_);
         if (remaining.starts_with(kUtf8Bom)) {
@@ -282,7 +420,7 @@ private:
             const auto raw       = remaining.substr(0, separator);
             remaining.remove_prefix(raw.size() + (separator != std::string_view::npos));
             if (nullByte != nullptr && nullByte < raw.data() + raw.size()) {
-                ThrowSyntaxError(lineNumber, "unexpected null byte");
+                return SyntaxError(lineNumber, "unexpected null byte");
             }
 
             const auto line = Trim(raw);
@@ -292,11 +430,11 @@ private:
 
             if (line.front() == '[') {
                 if (line.size() < 3 || line.back() != ']') {
-                    ThrowSyntaxError(lineNumber, "expected [section]");
+                    return SyntaxError(lineNumber, "expected [section]");
                 }
                 section = Trim(line.substr(1, line.size() - 2));
                 if (section.empty() || section.find_first_of("[]") != std::string_view::npos) {
-                    ThrowSyntaxError(lineNumber, "invalid section name");
+                    return SyntaxError(lineNumber, "invalid section name");
                 }
                 sectionHash = HashSection(section);
                 continue;
@@ -305,11 +443,11 @@ private:
             // Treat everything after the first equals sign as the value.
             const auto equals = line.find('=');
             if (equals == std::string_view::npos) {
-                ThrowSyntaxError(lineNumber, "expected key=value");
+                return SyntaxError(lineNumber, "expected key=value");
             }
             const auto key = Trim(line.substr(0, equals));
             if (key.empty()) {
-                ThrowSyntaxError(lineNumber, "empty key");
+                return SyntaxError(lineNumber, "empty key");
             }
             Insert(
                 index,
@@ -319,6 +457,7 @@ private:
                 key,
                 Trim(line.substr(equals + 1)));
         }
+        return true;
     }
 
     /**
@@ -335,29 +474,38 @@ private:
 /**
  * @brief Build the index with the smallest offset width that fits the entire input.
  * @param text Complete source buffer transferred to the new configuration.
- * @return Parsed snapshot, or a null pointer when it contains no keys.
- * @throws std::invalid_argument If parsing fails.
+ * @param current Published configuration, preserved on failure.
+ * @return LOADED on success, or INVALID_INPUT for malformed text without exceptions.
+ * @throws std::invalid_argument If parsing fails with exceptions enabled.
  */
-std::unique_ptr<const Ini::Snapshot> Ini::Snapshot::Make(std::string&& text) {
+Ini::LoadStatus Ini::Snapshot::Replace(
+    std::string&&                    text,
+    std::unique_ptr<const Snapshot>& current) {
     if (text.empty()) {
-        return {};
+        current.reset();
+        return LoadStatus::LOADED;
     }
 
     auto snapshot   = std::make_unique<Snapshot>();
     snapshot->text_ = std::move(text);
-    if (snapshot->text_.size() > std::numeric_limits<std::uint32_t>::max()) {
+    if (snapshot->text_.size() > (std::numeric_limits<std::uint32_t>::max)()) {
         snapshot->index_.emplace<WideIndex>();
     }
-    const bool hasKeys = std::visit(
+
+    // Discard an unfinished index on error and release comment-only input on success.
+    return std::visit(
         [&](auto& index) {
-            snapshot->Parse(index);
-            return !index.empty();
+            if (!snapshot->Parse(index)) {
+                return LoadStatus::INVALID_INPUT;
+            }
+            if (index.empty()) {
+                current.reset();
+            } else {
+                current = std::move(snapshot);
+            }
+            return LoadStatus::LOADED;
         },
         snapshot->index_);
-    if (!hasKeys) {
-        return {};
-    }
-    return snapshot;
 }
 
 /**
@@ -385,10 +533,14 @@ std::optional<std::string_view> Ini::Snapshot::Get(std::string_view section, std
 
 /**
  * @brief Report support for the portable INI parser.
- * @return Full support on every build target.
+ * @return Full support with file I/O or partial support for memory-only builds.
  */
 SystemSupport Ini::IsCurrentSystemSupported() noexcept {
+#if defined(XOS_INI_HAS_FILE_IO)
     return SystemSupport::SUPPORTED;
+#else
+    return SystemSupport::PARTIALLY_SUPPORTED;
+#endif
 }
 
 /**
@@ -438,44 +590,117 @@ Ini::~Ini() = default;
 /**
  * @brief Copy the input once and publish its index only after validation.
  * @param text INI input borrowed during the copy.
- * @throws std::invalid_argument If the input is malformed.
+ * @return LOADED on success or INVALID_INPUT for malformed text without exceptions.
+ * @throws std::invalid_argument If the input is malformed and exceptions are enabled.
  */
-void Ini::Load(std::string_view text) {
-    snapshot_ = Snapshot::Make(std::string(text));
+Ini::LoadStatus Ini::Load(std::string_view text) {
+    return Snapshot::Replace(std::string(text), snapshot_);
 }
 
+#if defined(XOS_INI_HAS_FILE_IO)
 /**
- * @brief Read the file into the buffer that will back the published index.
- * @param path Local file path passed to the native file stream.
- * @throws std::invalid_argument If the path contains a null byte or parsing fails.
- * @throws std::filesystem::filesystem_error If opening or reading fails.
+ * @brief Read a local file into the buffer that will back the published index.
+ * @param path Local path passed to the native file stream.
+ * @return Load outcome, including UNSUPPORTED if the runtime lacks file operations.
+ * @throws std::invalid_argument For invalid input with exceptions enabled.
+ * @throws std::filesystem::filesystem_error For file errors with exceptions enabled.
  */
-void Ini::LoadFile(const std::filesystem::path& path) {
+Ini::LoadStatus Ini::LoadFile(const std::filesystem::path& path) {
     if (path.native().find(std::filesystem::path::value_type{}) !=
         std::filesystem::path::string_type::npos) {
+#if defined(XOS_INI_HAS_EXCEPTIONS)
         throw std::invalid_argument("INI file path contains a null byte");
+#else
+        return LoadStatus::INVALID_INPUT;
+#endif
     }
 
+    errno     = 0;
     auto file = OpenBinaryFile(path);
     if (!file) {
-        throw std::filesystem::filesystem_error("Cannot open INI file", path, std::io_errc::stream);
+        return FileError(path, errno);
     }
 
-    // Preserve the final partial block and distinguish EOF from a read failure.
+    // Check errors before appending so a failed read never publishes a partial configuration.
     std::array<char, 16 * 1024> buffer;
     std::string                 text;
-    std::size_t                 read;
-    do {
-        read = std::fread(buffer.data(), 1, buffer.size(), file.get());
+    for (;;) {
+        errno           = 0;
+        const auto read = std::fread(buffer.data(), 1, buffer.size(), file.get());
+        if (read < buffer.size() && std::ferror(file.get()) != 0) {
+            return FileError(path, errno);
+        }
         text.append(buffer.data(), read);
-    } while (read == buffer.size());
-    if (std::ferror(file.get()) != 0) {
-        throw std::filesystem::filesystem_error("Cannot read INI file", path, std::io_errc::stream);
+        if (read < buffer.size()) {
+            break;
+        }
     }
 
     file.reset();
-    snapshot_ = Snapshot::Make(std::move(text));
+    return Snapshot::Replace(std::move(text), snapshot_);
 }
+#else
+/**
+ * @brief Report unavailable file loading without accessing the path or replacing the snapshot.
+ * @param path Ignored path on memory-only targets.
+ * @return UNSUPPORTED.
+ */
+#if defined(__cpp_lib_filesystem)
+Ini::LoadStatus Ini::LoadFile(const std::filesystem::path& path) {
+#else
+Ini::LoadStatus Ini::LoadFile(std::string_view path) {
+#endif
+    (void)path;
+    return LoadStatus::UNSUPPORTED;
+}
+#endif
+
+/**
+ * @brief Interpret common INI boolean spellings without locale-dependent case conversion.
+ * @param text Complete nonempty value.
+ * @return Boolean value, or std::nullopt for unrecognized input.
+ */
+std::optional<bool> Ini::ParseBoolean(std::string_view text) noexcept {
+    if (text == "1" || MatchesWord(text, "true") || MatchesWord(text, "yes") ||
+        MatchesWord(text, "on")) {
+        return true;
+    }
+    if (text == "0" || MatchesWord(text, "false") || MatchesWord(text, "no") ||
+        MatchesWord(text, "off")) {
+        return false;
+    }
+    return std::nullopt;
+}
+
+/**
+ * @brief Use floating-point charconv where available for the selected deployment target.
+ * @tparam T Destination precision.
+ * @param text Nonempty normalized slice from the owned snapshot.
+ * @return Finite value after full consumption, or std::nullopt for syntax or range errors.
+ */
+template <typename T>
+std::optional<T> Ini::ParseFloat(std::string_view text) noexcept {
+#if !defined(__APPLE__) || !defined(_LIBCPP_VERSION) ||             \
+    (defined(_LIBCPP_AVAILABILITY_HAS_FROM_CHARS_FLOATING_POINT) && \
+     _LIBCPP_AVAILABILITY_HAS_FROM_CHARS_FLOATING_POINT)
+    if constexpr (requires(T& value) { std::from_chars(text.data(), text.data(), value); }) {
+        T           number;
+        const auto* end    = text.data() + text.size();
+        const auto  parsed = std::from_chars(text.data(), end, number);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(number)) {
+            return std::nullopt;
+        }
+        return number;
+    } else
+#endif
+    {
+        return ParsePortableFloat<T>(text);
+    }
+}
+
+template std::optional<float>       Ini::ParseFloat<float>(std::string_view) noexcept;
+template std::optional<double>      Ini::ParseFloat<double>(std::string_view) noexcept;
+template std::optional<long double> Ini::ParseFloat<long double>(std::string_view) noexcept;
 
 /**
  * @brief Look up a global key using the unnamed section.

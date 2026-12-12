@@ -7,8 +7,12 @@
 
 #include "composite.h"
 #include "../opt/fill.h"
+#include "../opt/raster-sme.h"
 #include "../opt/fill-workers.h"
 #include "../geometry/rasterize.h"
+#if defined(XOS_PICASSO_SIMD)
+#include "../geometry/path-geometry.h"
+#endif
 
 #if defined(XOS_PICASSO_COVERAGE_CACHE)
 #include "../geometry/coverage-cache.h"
@@ -16,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <numeric>
 #include <vector>
 
@@ -199,6 +204,123 @@ void RasterizeDraw(
     }
     RasterizePath(path, bounds, rule, antialias, tolerance, data, writer, cache);
 }
+
+#if defined(XOS_PICASSO_SIMD)
+/**
+ * @brief Shades a large solid path in scanline order with preweighted source pixels.
+ * @param paint Full-opacity source replacement or opaque source-over paint.
+ * @param path Device-space fill geometry.
+ * @param bounds Destination clip.
+ * @param rule Fill convention.
+ * @param tolerance Permitted curve error.
+ * @param cache Optional reusable geometry cache.
+ * @param translation Integral placement in the destination.
+ */
+void RasterizeAntialiasedSolid(
+    SolidPaint&    paint,
+    const Path&    path,
+    RasterBounds   bounds,
+    FillRule       rule,
+    double         tolerance,
+    CoverageCache* cache,
+    Point          translation) {
+    std::array<std::uint32_t, 256> shades;
+    for (unsigned i = 0; i < shades.size(); ++i) {
+        shades[i] = ScalePixel(paint.color_, i);
+    }
+
+    /**
+     * @brief Finishes the edge pixels and the interior of each scanline together.
+     * @param rect Nonempty visible run.
+     * @param mask Geometric coverage byte.
+     */
+    auto shade = [&](RasterBounds rect, unsigned mask) {
+        if (rect.bottom_ - rect.top_ != 1) {
+            PaintSolid(&paint, rect, mask);
+            return;
+        }
+        auto row = paint.pixels_.subspan(
+            static_cast<std::size_t>(rect.top_) * paint.stride_ + rect.left_,
+            rect.right_ - rect.left_);
+        if (mask == 255) {
+            FillPixels(row, paint.color_);
+            return;
+        }
+        const auto source = shades[mask];
+        for (auto& pixel : row) {
+            pixel = source + ScalePixel(pixel, 255 - mask);
+        }
+    };
+    RasterizeDraw(
+        path,
+        bounds,
+        rule,
+        Antialias::GRAY,
+        tolerance,
+        &shade,
+        [](void* ptr, RasterBounds rect, unsigned mask) {
+            (*static_cast<decltype(shade)*>(ptr))(rect, mask);
+        },
+        cache,
+        translation);
+}
+#endif
+
+#if defined(XOS_PICASSO_CAN_RASTER_SME)
+/**
+ * @brief Buffers wide replacement spans to amortize the switch into streaming mode.
+ * @param paint Pixel address, pitch and final replacement color.
+ * @param path Device-space fill geometry.
+ * @param bounds Destination clip.
+ * @param rule Fill convention.
+ * @param tolerance Permitted curve error in device pixels.
+ * @param cache Optional reusable geometry cache.
+ * @param translation Integer placement in the destination.
+ */
+void RasterizeBinarySolid(
+    SolidPaint&    paint,
+    const Path&    path,
+    RasterBounds   bounds,
+    FillRule       rule,
+    double         tolerance,
+    CoverageCache* cache,
+    Point          translation) {
+    std::array<RasterBounds, 64> runs;
+    std::size_t                  used = 0;
+
+    /**
+     * @brief Writes narrow runs directly and batches disjoint wide replacements.
+     * @param rect Nonempty covered pixel region.
+     * @param mask Geometric coverage byte.
+     */
+    auto collect = [&](RasterBounds rect, unsigned mask) {
+        if (rect.right_ - rect.left_ < 64) {
+            PaintSolid(&paint, rect, mask);
+            return;
+        }
+        runs[used++] = rect;
+        if (used == runs.size()) {
+            FillRunsSme(paint.pixels_.data(), paint.stride_, runs, paint.color_);
+            used = 0;
+        }
+    };
+    RasterizeDraw(
+        path,
+        bounds,
+        rule,
+        Antialias::NONE,
+        tolerance,
+        &collect,
+        [](void* ptr, RasterBounds region, unsigned mask) {
+            (*static_cast<decltype(collect)*>(ptr))(region, mask);
+        },
+        cache,
+        translation);
+    if (used) {
+        FillRunsSme(paint.pixels_.data(), paint.stride_, std::span(runs).first(used), paint.color_);
+    }
+}
+#endif
 
 /**
  * @brief Runs a sampled source through the shared geometry writer without virtual dispatch.
@@ -646,6 +768,30 @@ void RasterFill(
     CoverageCache* cache,
     Point          translation) {
     SolidPaint paint{image, color, operation, opacity};
+#if defined(XOS_PICASSO_SIMD)
+    if (opacity == 255 &&
+        (operation == BlendOperator::SOURCE ||
+         (operation == BlendOperator::SOURCE_OVER && color >> 24 == 255)) &&
+        bounds.right_ - bounds.left_ >= 256 && bounds.bottom_ - bounds.top_ >= 128 &&
+        path.Commands().size() <= 32) {
+        const auto hull = PathControlHull(path);
+        const int  x = static_cast<int>(translation.x_), y = static_cast<int>(translation.y_);
+        const auto visible =
+            bounds.Intersect({hull.left_ + x, hull.top_ + y, hull.right_ + x, hull.bottom_ + y});
+        if (visible.right_ - visible.left_ >= 192 && visible.bottom_ - visible.top_ >= 96) {
+            if (antialias == Antialias::GRAY) {
+                RasterizeAntialiasedSolid(paint, path, bounds, rule, tolerance, cache, translation);
+                return;
+            }
+#if defined(XOS_PICASSO_CAN_RASTER_SME)
+            if (SupportsRasterSme()) {
+                RasterizeBinarySolid(paint, path, bounds, rule, tolerance, cache, translation);
+                return;
+            }
+#endif
+        }
+    }
+#endif
     RasterizeDraw(path, bounds, rule, antialias, tolerance, &paint, PaintSolid, cache, translation);
 }
 

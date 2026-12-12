@@ -28,7 +28,8 @@ constexpr size_t kUdpPayload = 1472;
     Endpoint       source,
     Endpoint       destination,
     const uint8_t* payload,
-    size_t         length) noexcept;
+    size_t         length,
+    bool           ipv6 = false) noexcept;
 
 /**
  * @brief Routes a datagram through loopback or the Ethernet device.

@@ -8,7 +8,10 @@
 
 #include <stdint.h>
 
-#if defined(_WIN32)
+#if defined(__CYGWIN__)
+#define XCOM_CALL
+#define XCOM_EXPORT __declspec(dllexport)
+#elif defined(_WIN32)
 #define XCOM_CALL __cdecl
 #define XCOM_EXPORT __declspec(dllexport)
 #else
@@ -95,6 +98,10 @@ enum XcomStatusCode {
      * @brief The registry has completed shutdown.
      */
     XCOM_SHUTDOWN = -12,
+    /**
+     * @brief The library opened but has no callable XCOM module entry.
+     */
+    XCOM_ENTRY_NOT_FOUND = -13,
 };
 
 #define XCOM_ABI_VERSION 1u

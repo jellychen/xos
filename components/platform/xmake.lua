@@ -1,6 +1,16 @@
 local version = "0.1.0"
-local platform_wasi = get_config("target_os") == "wasi" or
+local target_os = is_plat("cross", "wasm") and get_config("target_os") or nil
+local platform_wasi = is_plat("wasi") or target_os == "wasi" or
     (is_plat("wasm", "cross") and table.contains(table.wrap(get_config("toolchain")), "wasi"))
+local portable = not is_plat("windows", "mingw", "macosx", "linux", "android", "harmony",
+    "iphoneos", "watchos", "appletvos", "applexros")
+local function targets(...)
+    return is_plat(...) or (target_os and table.contains({...}, target_os))
+end
+local bsd = targets("bsd", "freebsd", "netbsd", "openbsd", "dragonfly", "dragonflybsd")
+local solaris = targets("solaris", "sunos")
+local haiku = targets("haiku")
+local xdg = is_plat("linux") or bsd or solaris
 
 if os.projectdir() == os.scriptdir() then
     set_project("nxr_platform")
@@ -8,7 +18,10 @@ if os.projectdir() == os.scriptdir() then
     set_xmakever("3.0.0")
     set_languages("cxx20")
     add_rules("mode.debug", "mode.release")
-    if not platform_wasi then
+    -- The initial option-discovery pass has no platform yet. Keep --abseil_root visible.
+    if not get_config("plat") then
+        includes("../../common/abseil-package.lua")
+    elseif not portable then
         includes("../../common/xmake.lua")
         includes("../../benchmark/common/xmake.lua")
     end
@@ -144,9 +157,30 @@ target("platform_backend")
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
     set_kind(is_plat("android") and "shared" or "static")
     set_languages("cxx20")
-    if platform_wasi then
+    if portable then
+        -- Standalone fallback targets only need the two validators, not Common's event loop.
+        add_defines("NXR_PLATFORM_PORTABLE")
         add_files("../../common/files/file-path-validation.cc", "../../common/strings/utf8.cc")
-        add_cxxflags("-fno-exceptions", {public = true})
+        if platform_wasi then
+            add_cxxflags("-fno-exceptions", {public = true})
+        elseif target_os == "generic" then
+            add_defines("NXR_PLATFORM_GENERIC_ONLY")
+        elseif bsd then
+            add_defines("NXR_PLATFORM_BSD")
+            add_syslinks("pthread", {public = true})
+        elseif solaris then
+            add_defines("__EXTENSIONS__", "_POSIX_PTHREAD_SEMANTICS")
+            add_syslinks("socket", "nsl", "pthread", {public = true})
+        elseif haiku then
+            add_defines("NXR_PLATFORM_HAIKU")
+            add_files("backend/impls/haiku/directories.cc")
+            add_syslinks("be", "network", {public = true})
+        elseif targets("aix") then
+            add_defines("_ALL_SOURCE", "_THREAD_SAFE")
+            add_syslinks("pthread", {public = true})
+        elseif targets("cygwin", "msys") then
+            add_syslinks("pthread", {public = true})
+        end
     else
         add_deps("common")
         add_files("backend/status-signals.cc")
@@ -167,12 +201,12 @@ target("platform_backend")
         end
     end
 
-    if is_plat("windows", "mingw", "linux", "macosx", "bsd", "solaris", "haiku", "android", "harmony") then
+    if xdg or haiku or is_plat("windows", "mingw", "macosx", "android", "harmony") then
         add_defines("NXR_PLATFORM_HAS_DESKTOP_SHORTCUT")
     end
-    if is_plat("linux", "bsd", "solaris") then
+    if xdg then
         add_files("backend/impls/generic/xdg-desktop-shortcut.cc")
-    elseif is_plat("haiku") then
+    elseif haiku then
         add_files("backend/impls/haiku/desktop-shortcut.cc")
     end
     if is_plat("windows", "mingw", "linux", "macosx") then
@@ -189,10 +223,10 @@ target("platform_backend")
     elseif is_plat("windows", "mingw") then
         add_defines("NXR_PLATFORM_HAS_STORAGE_VOLUMES")
     end
-    if is_plat("windows", "mingw", "linux", "macosx", "iphoneos", "watchos", "applexros", "android", "harmony") then
+    if bsd or is_plat("windows", "mingw", "linux", "macosx", "iphoneos", "watchos", "applexros", "android", "harmony") then
         add_defines("NXR_PLATFORM_HAS_SINGLE_INSTANCE")
     end
-    if is_plat("linux", "macosx", "iphoneos", "watchos", "applexros", "android", "harmony") then
+    if bsd or is_plat("linux", "macosx", "iphoneos", "watchos", "applexros", "android", "harmony") then
         add_files("backend/impls/generic/posix-single-instance.cc")
     end
     if is_plat("linux", "macosx") then
@@ -224,6 +258,18 @@ target("platform_backend")
         add_syslinks("dl", "pthread", {public = true})
         add_rules("nxr.platform.linux-tray", "nxr.platform.linux-file-open")
     elseif is_plat("harmony") then
+        includes("@builtin/check")
+        -- API 12 already ships this header. Only newer SDKs declare the inventory and listener.
+        check_cxxsnippets("NXR_PLATFORM_HAS_HARMONY_INPUT_DEVICES", [[
+            #if __has_include(<multimodalinput/oh_input_manager.h>)
+            #include <multimodalinput/oh_input_manager.h>
+            #else
+            #include <input/oh_input_manager.h>
+            #endif
+            using ListInputDevices = decltype(&OH_Input_GetDeviceIds);
+            using ReadInputTags = decltype(&OH_Input_GetCapabilities);
+            using RegisterInputListener = decltype(&OH_Input_RegisterDeviceListener);
+        ]], {languages = "cxx20"})
         add_files("backend/impls/harmonyos/*.cc")
         add_defines("NXR_PLATFORM_HAS_ASYNC_DESKTOP_SHORTCUT_QUERY")
         add_syslinks("dl", "ace_napi.z", {public = true})
@@ -264,7 +310,8 @@ target("platform_backend")
             else
                 add_files("backend/impls/ios/*.mm")
             end
-            add_frameworks("UIKit", "GameController", {public = true})
+            -- Document presentation uses CoreGraphics to position the popover on iPad and visionOS.
+            add_frameworks("UIKit", "CoreGraphics", "GameController", {public = true})
         end
     else
         add_files("backend/impls/generic/backend.cc", "backend/impls/generic/status.cc")

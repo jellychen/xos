@@ -87,6 +87,10 @@ struct Thread {
      * @brief Next context held by a secondary CPU in the boot CPU's lease list.
      */
     Thread* next_lease_;
+    Thread** lease_link_;
+    /** @brief Process-local worker list for address space quiescence. */
+    Thread* next_worker_;
+    Thread** worker_link_;
     /**
      * @brief Logical worker CPU currently holding this context, or zero.
      */
@@ -179,6 +183,8 @@ struct Thread {
      * @brief Restart point for the last blocking SVC.
      */
     ThreadState parked_call_;
+    /** @brief Completed submissions retained while an io_uring_enter wait is retried. */
+    unsigned ring_submitted_;
     /**
      * @brief Original signal mask during sigsuspend.
      */
@@ -196,7 +202,7 @@ struct Thread {
      */
     uintptr_t managed_stack_;
     /**
-     * @brief Private futex address while the wait is parked.
+     * @brief Aligned private address or tagged shared frame offset while parked.
      */
     uintptr_t futex_;
     /**

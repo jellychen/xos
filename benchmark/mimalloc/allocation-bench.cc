@@ -9,9 +9,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
+#include <list>
 #include <map>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -71,6 +74,47 @@ std::uint64_t RunConcurrentAllocations() {
 }
 
 /**
+ * @brief Measures growth and destruction with ordinary push_back calls.
+ * @tparam Sequence Standard container using its default allocator.
+ * @return Checksum of stored values after each growth cycle.
+ */
+template <class Sequence>
+std::uint64_t RunSequenceGrowth() {
+    std::uint64_t checksum = 0;
+    for (std::size_t iteration = 0; iteration < 60'000; ++iteration) {
+        Sequence values;
+        // Vary the final size across growth boundaries and exceed short string storage.
+        const auto count = 96 + iteration % 64;
+        for (std::size_t index = 0; index < count; ++index) {
+            values.push_back(static_cast<typename Sequence::value_type>('a' + index % 26));
+        }
+        for (const auto value : values) {
+            checksum += value;
+        }
+    }
+    return checksum;
+}
+
+/**
+ * @brief Measures node allocation, lookup and destruction with distinct keys.
+ * @tparam Map Standard ordered or unordered map using its default allocator.
+ * @return Checksum of successful lookups.
+ */
+template <class Map>
+std::uint64_t RunMapGrowth() {
+    std::uint64_t checksum = 0;
+    for (std::size_t iteration = 0; iteration < 55'000; ++iteration) {
+        Map values;
+        // The stride is coprime to 128 so every insertion creates a node.
+        for (std::size_t index = 0; index < 64; ++index) {
+            values.emplace((index * 73 + iteration) % 128, index);
+        }
+        checksum += values.at(((iteration % 64) * 73 + iteration) % 128);
+    }
+    return checksum;
+}
+
+/**
  * @brief Builds and destroys containers using their ordinary default allocators.
  * @return Checksum based on vector capacity usage, map lookups and string contents.
  */
@@ -118,5 +162,11 @@ int main() {
     Measure("malloc_1_thread", [] { return RunCAllocations(8'000'000, 1); });
     Measure("malloc_4_threads", RunConcurrentAllocations);
     Measure("stl_containers", RunStlContainers);
+    Measure("vector", RunSequenceGrowth<std::vector<int>>);
+    Measure("string", RunSequenceGrowth<std::string>);
+    Measure("deque", RunSequenceGrowth<std::deque<int>>);
+    Measure("list", RunSequenceGrowth<std::list<int>>);
+    Measure("map", RunMapGrowth<std::map<std::size_t, std::size_t>>);
+    Measure("unordered_map", RunMapGrowth<std::unordered_map<std::size_t, std::size_t>>);
     return 0;
 }

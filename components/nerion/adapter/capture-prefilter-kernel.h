@@ -12,6 +12,10 @@ namespace XOS::Nerion::Detail {
  * @brief Backend-independent ray projection and prefilter math used by fullscreen shaders.
  */
 inline constexpr auto capturePrefilterKernel = R"shader(
+#ifndef NXR_CAPTURE_LOOP
+#define NXR_CAPTURE_LOOP
+#endif
+
 float3 NxrCaptureDirection(int face, float2 uv) {
     float2 p = uv * 2.0 - 1.0;
     if (face == 0) return float3(1.0, -p.y, -p.x);
@@ -71,8 +75,9 @@ float3 NxrSharpPrefilter(NXR_SOURCE, float3 n, float alpha, int base, int last, 
     // A small source cannot resolve the same angular detail as a full-resolution probe.
     uint samples = base <= 32 ? 64u : 256u;
     float lodBias = log2(float(base)) + 0.5 * log2(6.0 / (float(samples) * alpha2)) + 0.5;
-    float3 sum = float3(0);
+    float3 sum = float3(0, 0, 0);
     float weight = 0.0;
+    NXR_CAPTURE_LOOP
     for (uint i = 0u; i < samples; ++i) {
         // Reverse the eight Hammersley index bits to stratify the sample azimuth.
         uint polar = ((i & 0x55u) << 1u) | ((i & 0xaau) >> 1u);
@@ -122,9 +127,11 @@ float4 NxrBroadTexel(NXR_SOURCE, int face, int2 grid, int top, float cosine,
 // on each axis has the same length and solid angle, so compute both once for all six faces.
 // At maximum roughness this kernel converges to Lambert irradiance divided by pi.
 float3 NxrBroadPrefilter(NXR_SOURCE, float3 n, float alpha2, int base, int last) {
-    float4 sum = float4(0);
+    float4 sum = float4(0, 0, 0, 0);
     int top = 2 * (2 * base - 32 + 2 * last);
+    NXR_CAPTURE_LOOP
     for (int y = 0; y < 16; ++y) {
+        NXR_CAPTURE_LOOP
         for (int x = 0; x < 16; ++x) {
             int2 grid = int2(x, y);
             float2 uv = (float2(grid) + 0.5) / 8.0 - 1.0;
@@ -168,6 +175,7 @@ float4 NxrFilterCapture(NXR_SOURCE, int2 pixel, float4 inputInfo,
         }
     }
     // Stop at the end of the selected column and leave its unused area transparent.
+    NXR_CAPTURE_LOOP
     for (; level < endLevel; ++level) {
         size = max(base >> level, bake ? 8 : 16);
         int height = 2 * (size + 2);
@@ -175,7 +183,7 @@ float4 NxrFilterCapture(NXR_SOURCE, int2 pixel, float4 inputInfo,
         pixel.y -= height;
     }
     int stride = size + 2;
-    if (level >= endLevel || pixel.x >= 3 * stride) return float4(0);
+    if (level >= endLevel || pixel.x >= 3 * stride) return float4(0, 0, 0, 0);
     int face = 3 * (pixel.y / stride) + pixel.x / stride;
     float2 grid = (float2(pixel % stride) - 0.5) / float(size);
     float3 ray = NxrCaptureDirection(face, grid);
@@ -185,17 +193,19 @@ float4 NxrFilterCapture(NXR_SOURCE, int2 pixel, float4 inputInfo,
         if (taps == 1) {
             return float4(NxrRawCapture(NXR_IMAGE, ray, rawFace, inputInfo.xy), 1);
         }
-        float3 linear = float3(0);
+        float3 radiance = float3(0, 0, 0);
         // Each linear lookup covers up to four input texels. Place these centers within the
         // output texel's footprint and use the neighboring face whenever a tap crosses an edge.
+        NXR_CAPTURE_LOOP
         for (int y = 0; y < taps; ++y) {
+            NXR_CAPTURE_LOOP
             for (int x = 0; x < taps; ++x) {
                 float2 offset = ((float2(x, y) + 0.5) / float(taps) - 0.5) / float(size);
-                linear += NxrRawCapture(NXR_IMAGE, NxrCaptureDirection(face, grid + offset),
-                                       rawFace, inputInfo.xy);
+                radiance += NxrRawCapture(NXR_IMAGE, NxrCaptureDirection(face, grid + offset),
+                                         rawFace, inputInfo.xy);
             }
         }
-        return float4(linear / float(taps * taps), 1);
+        return float4(radiance / float(taps * taps), 1);
     }
     int sourceBase = int(layoutInfo.x);
     int last = int(layoutInfo.y);

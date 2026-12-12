@@ -6,7 +6,9 @@
 #include "native-arguments.h"
 
 #include "runtime.h"
+#if !XOS_INTERPRETER_HAS_QUICKJS
 #include "value-conversion.h"
+#endif
 
 namespace XOS::Interpreter::Detail {
 
@@ -19,12 +21,22 @@ std::optional<std::int32_t> NativeArguments::ReadInt32(std::size_t index) const 
     /**
      * @brief Borrowed callback and its argument, checked without JavaScript coercion.
      */
+#if XOS_INTERPRETER_HAS_QUICKJS
+    /**
+     * @brief Borrow the tagged argument for a conversion-free integer check.
+     */
+    const auto value = static_cast<const JSValue*>(info_)[index];
+    return JS_VALUE_GET_TAG(value) == JS_TAG_INT
+               ? std::optional<std::int32_t>(JS_VALUE_GET_INT(value))
+               : std::nullopt;
+#else
     const auto& info  = *static_cast<const v8::FunctionCallbackInfo<v8::Value>*>(info_);
     const auto  value = info[static_cast<int>(index)];
     if (value->IsInt32()) {
         return value.As<v8::Int32>()->Value();
     }
     return std::nullopt;
+#endif
 }
 
 /**
@@ -34,11 +46,17 @@ std::optional<std::int32_t> NativeArguments::ReadInt32(std::size_t index) const 
  * @return Transferred value.
  */
 Value NativeArguments::ReadValue(std::size_t index, FieldSelection fields) const {
-    /** @brief Active V8 callback and isolate used to copy the argument on demand. */
+    /**
+     * @brief Active V8 callback and isolate used to copy the argument on demand.
+     */
+#if XOS_INTERPRETER_HAS_QUICKJS
+    return runtime_.FromJs(static_cast<const JSValue*>(info_)[index], fields);
+#else
     const auto& info    = *static_cast<const v8::FunctionCallbackInfo<v8::Value>*>(info_);
     auto*       isolate = info.GetIsolate();
     return FromJavaScript(
         isolate, isolate->GetCurrentContext(), info[static_cast<int>(index)], fields);
+#endif
 }
 
 /**
@@ -62,9 +80,15 @@ const Value& NativeArguments::BorrowValue(std::size_t index, FieldSelection fiel
  * @return Shared native handle to the original JavaScript object.
  */
 std::shared_ptr<ObjectHandle> NativeArguments::ReadHandle(std::size_t index) const {
-    /** @brief V8 call information borrowed until the native callback returns. */
+    /**
+     * @brief V8 call information borrowed until the native callback returns.
+     */
+#if XOS_INTERPRETER_HAS_QUICKJS
+    return runtime_.RetainHandle(static_cast<const JSValue*>(info_)[index]);
+#else
     const auto& info = *static_cast<const v8::FunctionCallbackInfo<v8::Value>*>(info_);
     return runtime_.RetainHandle(info[static_cast<int>(index)]);
+#endif
 }
 
 /**
@@ -75,8 +99,12 @@ std::shared_ptr<ObjectHandle> NativeArguments::ReadHandle(std::size_t index) con
  */
 std::shared_ptr<void> NativeArguments::ReadNativeObject(std::size_t index, const void* nativeType)
     const {
+#if XOS_INTERPRETER_HAS_QUICKJS
+    return runtime_.Unwrap(static_cast<const JSValue*>(info_)[index], nativeType);
+#else
     const auto& info = *static_cast<const v8::FunctionCallbackInfo<v8::Value>*>(info_);
     return runtime_.UnwrapNativeObject(info[static_cast<int>(index)], nativeType);
+#endif
 }
 
 /**

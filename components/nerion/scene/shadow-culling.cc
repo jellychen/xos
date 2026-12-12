@@ -181,6 +181,46 @@ using DoubleBounds = std::array<glm::dvec3, 2>;
 }  // namespace
 
 /**
+ * @brief Fit distant environment shadows to the visible receivers and nearby casters.
+ * @param visible Camera packets before material override.
+ * @param hidden Off-screen packets that could cast onto a visible receiver.
+ * @return World center and bounding radius, or empty when no valid caster is available.
+ */
+[[nodiscard]] std::optional<glm::vec4> EnvironmentShadowBounds(
+    std::span<const Draw> visible,
+    std::span<const Draw> hidden) noexcept {
+    constexpr double infinity = std::numeric_limits<double>::infinity();
+    glm::dvec3 low{infinity};
+    glm::dvec3 high{-infinity};
+    bool caster = false;
+    /*
+     * Reuse the pose-aware shadow bounds. Only draws contributing to the shadow
+     * query participate, so a sky dome cannot reduce the effective resolution.
+     */
+    for (const auto range : {visible, hidden}) {
+        for (const auto& draw : range) {
+            if (!draw.cast_shadow_ && !draw.receive_shadow_) {
+                continue;
+            }
+            const auto local = CasterSampleBounds(draw);
+            const auto world = local ? MapBounds(*local, draw.model_) : std::nullopt;
+            if (world) {
+                low = glm::min(low, (*world)[0]);
+                high = glm::max(high, (*world)[1]);
+                caster |= draw.cast_shadow_;
+            }
+        }
+    }
+    /*
+     * Leave a guard band for the soft filter; the empty case has no finite center.
+     */
+    if (!caster || !(glm::length(high - low) > 1e-7)) {
+        return std::nullopt;
+    }
+    return glm::vec4{glm::vec3{(low + high) * 0.5}, float(glm::length(high - low) * 0.55)};
+}
+
+/**
  * @brief Compute caster visibility once before the backends record multiple atlas faces.
  * @param draws Original camera draw range, including candidate casters.
  * @param plan Multi-face configuration with final matrices and tile size.

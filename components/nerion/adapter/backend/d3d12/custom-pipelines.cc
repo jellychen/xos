@@ -88,7 +88,7 @@ ID3D12PipelineState* CustomPipelines::Get(
                 Compile(fragment, "NxrShaderFragment", "ps_5_0"),
                 {}};
         }
-        auto& pipeline = entry.pipelines_[format == DXGI_FORMAT_R16G16B16A16_FLOAT];
+        auto& pipeline = entry.pipelines_[ColorFormatIndex(format)];
         if (!pipeline) {
             pipeline = Build(entry, format);
         }

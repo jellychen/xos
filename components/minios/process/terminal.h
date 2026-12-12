@@ -6,6 +6,8 @@
 #ifndef MINIOS_PROCESS_TERMINAL_H
 #define MINIOS_PROCESS_TERMINAL_H
 
+#include "process/io-vector.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -48,10 +50,17 @@ void ReceiveTerminalInterrupt() noexcept;
  * @param output Writable user buffer.
  * @param size Requested byte count.
  * @param nonblocking True for a descriptor with O_NONBLOCK.
+ * @param vectors Optional scatter destinations for a terminal read.
+ * @param entries Number of scatter destinations, zero for scalar I/O.
  * @return Bytes copied, EOF, a negative error or the internal I/O wait marker.
  */
-[[nodiscard]] int64_t
-ReadTerminal(Thread& thread, uintptr_t output, size_t size, bool nonblocking) noexcept;
+[[nodiscard]] int64_t ReadTerminal(
+    Thread&         thread,
+    uintptr_t       output,
+    size_t          size,
+    bool            nonblocking,
+    const IoVector* vectors = nullptr,
+    unsigned        entries = 0) noexcept;
 
 /**
  * @brief Sends process bytes through the terminal output discipline.

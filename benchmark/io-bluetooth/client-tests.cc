@@ -3,6 +3,9 @@
  * @brief Exercises the client through a deterministic Bluetooth transport.
  */
 
+#include "unsupported-tests.h"
+
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
 #include "components/io-bluetooth/backend.h"
 #include "components/io-bluetooth/backend/host-reply.h"
 #include "components/io-bluetooth/bluetooth.h"
@@ -512,13 +515,14 @@ void CheckHostReplies() {
 }
 
 }  // namespace
+#endif
 
 /**
  * @brief Runs the hardware-independent Bluetooth regression tests.
  * @return Zero if every assertion passes.
  */
 int main() {
-    static_assert(noexcept(XOS::Bluetooth::IsCurrentSystemSupported()));
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
     Require(ErrorMessage(Error::TIMEOUT) == "Bluetooth operation timed out", "portable error text");
     CheckSession();
     CheckFutureLifetime();
@@ -528,11 +532,21 @@ int main() {
     CheckSimpleCharacteristicCalls();
     CheckCharacteristicLookupErrors();
     CheckHostReplies();
+#endif
+#if defined(XOS_BLUETOOTH_EXPECT_STATUS_ONLY)
+    Require(IsCurrentSystemSupported() == XOS::SystemSupport::PARTIALLY_SUPPORTED, "status only");
+    Client statusOnly;
+    CheckUnsupported(statusOnly.Scan(), "status-only scan");
+    CheckUnsupported(statusOnly.WaitForNotification(), "status-only wait");
+    CheckUnsupported(statusOnly.WaitForNotificationAsync(), "status-only async wait");
+#elif defined(XOS_BLUETOOTH_EXPECT_SUPPORTED)
+    Require(IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED, "native backend");
+#elif defined(XOS_BLUETOOTH_EXPECT_UNSUPPORTED) || defined(XOS_BLUETOOTH_NO_THREADS)
+    CheckUnsupportedClient();
+#else
     if (XOS::Bluetooth::IsCurrentSystemSupported() == XOS::SystemSupport::UNSUPPORTED) {
-        Client client;
-        Require(
-            client.GetStatusAsync().get().GetError() == Error::UNSUPPORTED,
-            "unsupported build returns the correct status error");
+        CheckUnsupportedClient();
     }
+#endif
     return 0;
 }

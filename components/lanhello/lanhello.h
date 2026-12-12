@@ -39,7 +39,7 @@ public:
     Advertiser(std::string_view name, std::uint16_t port);
 
     /**
-     * @brief Stop publishing, send a goodbye when possible and join the worker.
+     * @brief Withdraw this registration and send a goodbye when possible.
      */
     ~Advertiser();
 
@@ -72,7 +72,7 @@ private:
     Advertiser(std::string_view name, std::uint16_t port, bool retryNetwork);
 
     /**
-     * @brief Owns the publication identity and worker.
+     * @brief Owns the publication registered with the shared I/O loop.
      */
     std::unique_ptr<State> state_;
 };

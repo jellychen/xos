@@ -1,12 +1,18 @@
 /**
  * @file system-preferences.mm
- * @brief Reads Apple product information, preferred language and desktop appearance.
+ * @brief Reads Apple product information, preferred language and native appearance.
  */
 
 #include "../system-preferences.h"
 #include "../detail/result.h"
 
 #include <TargetConditionals.h>
+
+#if TARGET_OS_IOS
+#include "../../environment.h"
+
+#include <sys/utsname.h>
+#endif
 
 #import <Foundation/Foundation.h>
 #ifdef NXR_OS_HAS_UIKIT_THEME
@@ -16,7 +22,24 @@
 namespace XOS::OS::Detail {
 namespace {
 
-#if TARGET_OS_OSX
+#if TARGET_OS_IOS
+/**
+ * @brief Identify iPads without calling main-thread-only UIKit from a native worker.
+ * @return True for an iPad running iPadOS, including a simulated iPad.
+ */
+bool IsIPadOS() {
+    if (@available(iOS 13.0, *)) {
+#if TARGET_OS_SIMULATOR
+        const auto model = GetEnv("SIMULATOR_MODEL_IDENTIFIER");
+        return model && model.GetValue() && model.GetValue()->starts_with("iPad");
+#else
+        utsname device{};
+        return uname(&device) == 0 && std::string_view(device.machine).starts_with("iPad");
+#endif
+    }
+    return false;
+}
+#elif TARGET_OS_OSX
 /**
  * @brief Fetch a global user preference from the current preference domain.
  * @param key Global preference identifier.
@@ -46,6 +69,9 @@ Result<std::string> ReadSystemName() {
     return Return::Success("watchOS");
 #elif TARGET_OS_VISION
     return Return::Success("visionOS");
+#elif TARGET_OS_IOS
+    static const bool isTablet = IsIPadOS();
+    return Return::Success(isTablet ? "iPadOS" : "iOS");
 #else
     return Return::Success("iOS");
 #endif
@@ -100,8 +126,8 @@ Result<std::string> ReadSystemLanguage() {
 }
 
 /**
- * @brief Read the desktop's current appearance or leave appearance to the mobile host.
- * @return The explicit desktop theme or an unsupported error.
+ * @brief Read the desktop appearance or the system appearance of the main display.
+ * @return An explicit theme or an unsupported error outside a valid UI context.
  */
 Result<SystemTheme> ReadSystemTheme() {
 #if TARGET_OS_OSX
@@ -117,11 +143,17 @@ Result<SystemTheme> ReadSystemTheme() {
                ? Result<SystemTheme>::Success(dark ? SystemTheme::DARK : SystemTheme::LIGHT)
                : Unsupported<SystemTheme>();
 #elif defined(NXR_OS_HAS_UIKIT_THEME)
-    // UIKit only guarantees the current trait environment within the active UI context.
     @autoreleasepool {
         if (NSThread.isMainThread) {
             if (@available(iOS 12.0, tvOS 10.0, visionOS 1.0, *)) {
-                switch (UITraitCollection.currentTraitCollection.userInterfaceStyle) {
+#if TARGET_OS_VISION
+                /* A visionOS window supplies its own traits without a global screen. */
+                const auto style = UITraitCollection.currentTraitCollection.userInterfaceStyle;
+#else
+                /* Timer callbacks run outside a view's thread-local trait environment. */
+                const auto style = UIScreen.mainScreen.traitCollection.userInterfaceStyle;
+#endif
+                switch (style) {
                 case UIUserInterfaceStyleLight:
                     return Result<SystemTheme>::Success(SystemTheme::LIGHT);
                 case UIUserInterfaceStyleDark:

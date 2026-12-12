@@ -37,22 +37,24 @@ auto future = GPS::GetCurrentPositionAsync();
 ShowPosition(future.Get());                 // Future
 ```
 
-界面代码通常用回调。原生回调可能在工作线程执行，更新界面时切回 UI 线程。浏览器系统定位用异步接口，回调在页面主线程执行。浏览器中的 Future 可在 `IsReady()` 为真时读取，提前调用 `Get()` 会返回 `WOULD_BLOCK`。同步系统定位在浏览器上也会返回 `WOULD_BLOCK`。
+界面代码通常用回调。原生回调可能在工作线程执行，更新界面时切回 UI 线程。浏览器系统定位用异步接口，回调在页面主线程执行。浏览器中的 Future 可在 `IsReady()` 为真时读取，提前调用 `Get()` 会返回 `WOULD_BLOCK`。浏览器提供定位 API 时，同步定位返回 `WOULD_BLOCK`，缺少该 API 时返回 `UNSUPPORTED`。
 
 ## 查看系统、开关和权限
 
 ```cpp
 const auto status = GPS::GetLocationStatus();
 
-if (status.services_ == GPS::LocationServiceStatus::DISABLED) {
+if (status.support_ == XOS::SystemSupport::UNSUPPORTED) {
+    std::cout << "当前系统不支持定位。\n";
+} else if (status.services_ == GPS::LocationServiceStatus::DISABLED) {
     std::cout << "请在系统设置里开启定位。\n";
-}
-if (status.permission_ == GPS::LocationPermissionStatus::DENIED) {
+} else if (status.permission_ == GPS::LocationPermissionStatus::DENIED) {
     std::cout << "请允许这个应用使用定位。\n";
 }
 ```
 
-- `support_` 是当前构建的定位支持级别。只查这项时直接调用 `IsCurrentSystemSupported()`。
+- 只查系统支持时，调用 `GPS::IsCurrentSystemSupported()`。原生后端返回 `SUPPORTED`，只支持异步定位的浏览器返回 `PARTIALLY_SUPPORTED`，没有系统定位后端时返回 `UNSUPPORTED`。
+- 缺少后端时，三种状态查询均可得到 `support_ == XOS::SystemSupport::UNSUPPORTED` 的快照，开关和权限均为 `UNKNOWN`。三种默认定位请求均返回 `GPS::Error::UNSUPPORTED`。仍可显式传入外部 GPS 或宿主数据源。
 - `services_` 是系统定位开关，`permission_` 是应用定位权限。平台无法查询时，相应状态为 `UNKNOWN`。查询不会弹出授权提示。
 - `GetLocationStatusAsync(callback)` 通过回调交付状态，`GetLocationStatusAsync()` 返回 Future。浏览器可通过异步状态查询读取站点权限，设备总开关仍为 `UNKNOWN`。
 
@@ -64,15 +66,15 @@ if (status.permission_ == GPS::LocationPermissionStatus::DENIED) {
 
 ## 各系统接入
 
-- **macOS、iOS、tvOS、watchOS、visionOS** 使用 Core Location。应用应在 `Info.plist` 中配置定位用途说明。macOS 使用 `NSLocationUsageDescription`，前台授权使用 `NSLocationWhenInUseUsageDescription`。沙盒应用需要相应的位置授权配置。可在主线程调用 `GPS::Apple::RequestLocationPermission()`。声明在 `components/location/backend/apple/permission.h`。等待系统授权后再请求坐标。[Apple 定位权限说明](https://developer.apple.com/documentation/corelocation/requesting-authorization-to-use-location-services)
+- **macOS、iOS、iPadOS、tvOS、watchOS、visionOS** 使用 Core Location。应用应在 `Info.plist` 中配置定位用途说明。macOS 使用 `NSLocationUsageDescription`，前台授权使用 `NSLocationWhenInUseUsageDescription`。沙盒应用需要相应的位置授权配置。可在主线程调用 `GPS::Apple::RequestLocationPermission()`。声明在 `components/location/backend/apple/permission.h`。等待系统授权后再请求坐标。[Apple 定位权限说明](https://developer.apple.com/documentation/corelocation/requesting-authorization-to-use-location-services)
 - **Windows** 优先使用 Windows Runtime。应用在前台 UI 线程调用 `Geolocator::RequestAccessAsync()` 获取权限，打包应用应声明 `location` capability。构建未提供 C++/WinRT 头文件时，可以使用存在于 Windows SDK 或 MinGW 中的桌面 Location API。这一路径依赖目标系统仍提供 Win32 定位服务。Windows 将系统关闭和应用拒绝合并报告时，服务开关字段保持为 `UNKNOWN`。[Windows 定位状态说明](https://learn.microsoft.com/en-us/uwp/api/windows.devices.geolocation.positionstatus)
-- **Linux 及提供 GeoClue 2 的 Unix 系统** 使用系统 D-Bus。构建时通过 pkg-config 查找 `gio-2.0`，运行时由 GeoClue 处理定位和授权。把应用的桌面 ID 放进选项即可，例如 `GPS::GetCurrentPosition({.desktop_id_ = "org.example.App"})`。桌面 ID 是已注册的 `.desktop` 文件名去掉后缀。GeoClue 没有统一的系统定位总开关或只读应用授权查询。服务公开可用精度时，模块可以报告服务已启用。
-- **Android** 使用 LocationManager。将 `backend/android/LocationBridge.java` 加入应用，在加载链接了 `location` 的 JNI 动态库后调用 `org.xos.location.LocationBridge.Install(context)`。应用声明并请求 `ACCESS_COARSE_LOCATION`，需要高精度时同时申请 `ACCESS_FINE_LOCATION`。启用代码压缩时应用同目录的 `proguard-rules.pro`。
-- **HarmonyOS** 使用 API 13 及以上的 Location Kit NDK。应用应声明并申请 `ohos.permission.APPROXIMATELY_LOCATION`，需要精确定位时还要申请 `ohos.permission.LOCATION`。较老版本可通过自定义来源接入。
-- **Web** 使用 Emscripten 和浏览器 Geolocation API。宿主页面须运行在安全上下文，并允许站点使用定位。
-- **其他 C++20 目标** 可通过自定义来源获取定位。没有可用的系统后端时，默认定位返回 `UNSUPPORTED`。
+- **Linux、FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD、Solaris、AIX、Haiku、Cygwin** 可通过系统 D-Bus 接入 GeoClue 2。构建时缺少目标平台的 `gio-2.0`，或系统总线确认未注册 GeoClue 时，返回 `UNSUPPORTED`。已注册但尚未启动的服务仍算支持。运行时的服务连接故障和权限问题会单独报告。把应用的桌面 ID 放进选项即可，例如 `GPS::GetCurrentPosition({.desktop_id_ = "org.example.App"})`。桌面 ID 是已注册的 `.desktop` 文件名去掉后缀。GeoClue 没有统一的系统定位总开关或只读应用授权查询。服务公开可用精度时，模块可以报告服务已启用。
+- **Android、Wear OS** 使用 LocationManager。将 `backend/android/LocationBridge.java` 加入应用，在加载链接了 `location` 的 JNI 动态库后调用 `org.xos.location.LocationBridge.Install(context)`。应用声明并请求 `ACCESS_COARSE_LOCATION`，需要高精度时同时申请 `ACCESS_FINE_LOCATION`。启用代码压缩时应用同目录的 `proguard-rules.pro`。
+- **HarmonyOS/OpenHarmony** 使用 API 13 及以上的 Location Kit NDK。缺少 SDK 头文件或运行时必需的接口时返回 `UNSUPPORTED`。应用应声明并申请 `ohos.permission.APPROXIMATELY_LOCATION`，需要精确定位时还要申请 `ohos.permission.LOCATION`。
+- **Emscripten** 使用浏览器 Geolocation API。宿主页面须运行在安全上下文，并允许站点使用定位。
+- **WASI、Generic 和未识别的 C++20 目标** 默认返回 `UNSUPPORTED`。WASI 下自定义来源可以直接交付已有数据。
 
-各系统实现放在 `backend/` 下。Apple 系统各有自己的 SDK 适配目录，共用 `backend/apple` 的定位实现。D-Bus 可用的 Unix 系统复用 GeoClue 后端。组件独立实现，零 Qt 依赖。[Qt Positioning 后端参考](https://doc.qt.io/qt-6/qtpositioning-plugins.html)
+每个系统在 `backend/` 下都有构建入口。交叉编译时用 `-p cross --target_os=<系统名>` 指定目标系统，例如 `--target_os=wearos`、`--target_os=ipados`、`--target_os=openharmony` 或 `--target_os=dragonflybsd`。仍需使用对应的交叉编译工具链。组件独立实现，零 Qt 依赖。[Qt Positioning 后端参考](https://doc.qt.io/qt-6/qtpositioning-plugins.html)
 
 ## 已有 GPS 或宿主定位数据
 
@@ -98,5 +100,5 @@ options.maximum_age_ = std::chrono::seconds(2);
 ## 构建和验证
 
 ```sh
-python3 benchmark/run-clean.py --location_only=y -- xmake test 'location_tests/*'
+python3 benchmark/run-clean.py --location_only=y -- xmake test 'location*tests/*'
 ```

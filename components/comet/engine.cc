@@ -105,8 +105,9 @@ Engine::Engine(const ClientOptions& options, const EventHandler& events)
         (client_.shutdown_timeout_ != 0ms && !ValidDelay(client_.shutdown_timeout_)) ||
         candidates.size() > 32 ||
         (candidates.empty() && !ValidEndpoint(client_.endpoint_, false)) ||
-        !std::ranges::all_of(
-            candidates, [](const Endpoint& item) { return ValidEndpoint(item, false); })) {
+        !std::all_of(candidates.begin(), candidates.end(), [](const Endpoint& item) {
+            return ValidEndpoint(item, false);
+        })) {
         throw std::invalid_argument("invalid Comet client options");
     }
 }
@@ -364,7 +365,7 @@ void Engine::Run() {
         Transition(State::STOPPING);
     }
     if (error) {
-        Notify({.kind_ = Event::Kind::ERROR, .error_ = error, .local_port_ = listen_port_});
+        Notify({.kind_ = Event::Kind::FAILURE, .error_ = error, .local_port_ = listen_port_});
     }
     loop_.Cancel(retry_timer_);
     loop_.Cancel(shutdown_timer_);
@@ -427,7 +428,7 @@ void Engine::Open() {
     }
     if (status != 0) {
         terminal_error_ = UvError(status);
-        Notify({.kind_ = Event::Kind::ERROR, .error_ = terminal_error_});
+        Notify({.kind_ = Event::Kind::FAILURE, .error_ = terminal_error_});
         loop_.Halt();
     } else if (Transition(State::LISTENING)) {
         Notify({.kind_ = Event::Kind::LISTENING, .local_port_ = listen_port_});
@@ -769,19 +770,24 @@ void Engine::Failed(std::uint64_t id, int status) {
     }
     if (id == 0) {
         Notify(
-            {.kind_ = Event::Kind::ERROR, .error_ = UvError(status), .local_port_ = listen_port_});
+            {.kind_ = Event::Kind::FAILURE, .error_ = UvError(status), .local_port_ = listen_port_});
         return;
     }
     const auto found = peers_.find(id);
     if (found == peers_.end()) {
         return;
     }
+    auto failure = UvError(status);
     if (!server_) {
-        if (loop_.DeadlineReached(found->second.timer_) || FallbackAddress(found->second)) {
+        if (loop_.DeadlineReached(found->second.timer_)) {
+            return;
+        }
+        failure = FallbackAddress(found->second, failure);
+        if (!failure) {
             return;
         }
     }
-    Drop(id, UvError(status));
+    Drop(id, failure);
     if (!server_) {
         AdvanceClient();
     }
@@ -845,13 +851,14 @@ void Engine::TimeoutAt(PeerState& peer, std::uint64_t deadline, std::error_code 
             if (IsStopping()) {
                 return;
             }
-            if (!server_ && FallbackAddress(live)) {
+            const auto failure = server_ ? error : FallbackAddress(live, error);
+            if (!failure) {
                 return;
             }
             // An expired candidate can still be waiting on another node's measurements.
             const bool flush = server_ && live.phase_ == PeerState::Phase::PROBE &&
                                !Send(id, Encode(Command::CLOSE, {}));
-            Drop(id, error, flush);
+            Drop(id, failure, flush);
             if (!server_) {
                 AdvanceClient();
             }

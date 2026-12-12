@@ -1,5 +1,25 @@
-local native_downloads = is_plat("watchos") or has_config("net_native_downloads")
+local native_downloads = NET_TARGET.native
 local use = NET_ENABLED
+
+target("net_support_test")
+    set_kind("binary")
+    set_default(false)
+    add_deps("net")
+    add_files("tests/system-support-test.cc")
+    if is_plat("android") then
+        set_runtimes("c++_shared")
+    end
+    if NET_TARGET.query_only then
+        add_defines("NXR_NET_TEST_UNSUPPORTED")
+    elseif NET_TARGET.managed and not native_downloads and (get_config("libcurl_root") or "") == "" then
+        add_defines("NXR_NET_TEST_MANAGED")
+    end
+    add_tests("system_support")
+target_end()
+
+if NET_TARGET.query_only then
+    return
+end
 
 if use.http and use.ping and is_plat("macosx", "linux", "windows", "mingw", "bsd", "android",
     "iphoneos", "watchos", "appletvos", "applexros", "harmony") then
@@ -236,7 +256,7 @@ if is_plat("macosx", "linux", "windows", "mingw", "bsd") then
             target(check)
                 set_kind("phony")
                 set_default(false)
-                add_deps("net_http_api_test", table.unpack(suites))
+                add_deps("net_support_test", "net_http_api_test", table.unpack(suites))
                 if check == "net_release_verify" then
                     add_deps("net_download_test")
                 end
@@ -245,6 +265,7 @@ if is_plat("macosx", "linux", "windows", "mingw", "bsd") then
                 end
                 set_values("net.verification_suites", table.unpack(suites))
                 on_run(function (target)
+                    os.execv(path.absolute(target:dep("net_support_test"):targetfile()), {})
                     local python = os.getenv("NET_TEST_PYTHON") or (is_host("windows") and "python" or "python3")
                     local args = {path.join(target:scriptdir(), "tests", "release-verify.py"),
                                   "--http-api", path.absolute(target:dep("net_http_api_test"):targetfile())}

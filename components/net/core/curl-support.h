@@ -38,6 +38,14 @@ void RequireAsyncDns();
 void ConfigureWorkerSignals();
 
 /**
+ * @brief Check the schemes registered by the linked library.
+ * @param scheme Lowercase protocol name.
+ * @return True if libcurl supports the scheme.
+ * @throws Error If global initialization fails.
+ */
+[[nodiscard]] bool HasCurlProtocol(std::string_view scheme);
+
+/**
  * @brief Verify that the linked libcurl includes a required protocol.
  * @param scheme Lowercase protocol name.
  * @throws Error If the linked libcurl does not support the protocol.

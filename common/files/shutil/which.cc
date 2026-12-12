@@ -4,6 +4,7 @@
  */
 
 #include "shutil.h"
+#include "../posix-support.h"
 #include "detail.h"
 #include "../util.h"
 #include "../../path/detail.h"
@@ -14,7 +15,7 @@
 #ifdef _WIN32
 #include <io.h>
 #include <windows.h>
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
 #include <unistd.h>
 #endif
 
@@ -52,7 +53,7 @@ std::vector<std::string_view> Parts(std::string_view list, char separator) {
 bool Accessible(const NativePath& path, int mode) {
 #ifdef _WIN32
     return _waccess(path.c_str(), mode & ~1) == 0 && !Path::IsDir(path);
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
     return ::access(path.c_str(), mode) == 0 && !Path::IsDir(path);
 #else
     return mode == 0 && Path::Exists(path) && !Path::IsDir(path);

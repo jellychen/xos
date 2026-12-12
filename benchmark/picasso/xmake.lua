@@ -1,3 +1,19 @@
+target("picasso_platform_tests")
+    set_kind("binary")
+    set_default(false)
+    set_languages("cxx20")
+    if not has_config("picasso_exceptions") or get_config("picasso_backend") == "wasi"
+        or get_config("target_os") == "wasi" or is_plat("wasi")
+        or table.contains(table.wrap(get_config("toolchain")), "wasi") then
+        set_exceptions("no-cxx")
+    else
+        set_exceptions("cxx")
+    end
+    add_deps("picasso")
+    add_files("platform-tests.cc")
+    add_tests("picasso_platform", {timeout = 30})
+target_end()
+
 target("picasso_tests")
     set_kind("binary")
     set_default(false)
@@ -5,9 +21,7 @@ target("picasso_tests")
     set_exceptions("cxx")
     add_deps("picasso")
     add_files("picasso-tests.cc", "region-tests.cc", "recorder-tests.cc", "verified-blur-tests.cc")
-    if (is_plat("macosx") or is_plat("iphoneos")) and has_config("picasso_core_video") then
-        add_files("pixel-buffer-tests.cc")
-    end
+    add_files("pixel-buffer-tests.cc")
     add_tests("picasso", {timeout = 30})
 target_end()
 

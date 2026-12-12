@@ -6,7 +6,11 @@
 #include "server.h"
 
 #include "../runtime.h"
+#if XOS_INTERPRETER_HAS_QUICKJS
+#include "quickjs-session.h"
+#else
 #include "session.h"
+#endif
 #include "transport.h"
 
 namespace XOS::Interpreter::Inspector {
@@ -49,7 +53,7 @@ std::uint16_t Server::GetPort() const noexcept {
 }
 
 /**
- * @brief Return the connection URL for this V8 target.
+ * @brief Return the connection URL for this debugging target.
  * @return Full WebSocket URL.
  */
 std::string Server::GetWebSocketUrl() const {

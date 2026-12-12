@@ -6,7 +6,11 @@
 #ifndef XOS_LANHELLO_INTERFACE_H
 #define XOS_LANHELLO_INTERFACE_H
 
-#ifdef _WIN32
+/*
+ * Cygwin and MSYS expose the POSIX socket ABI even when Windows macros are also present.
+ */
+#if defined(_WIN32) && !defined(__CYGWIN__) && !defined(__MSYS__)
+#define XOS_LANHELLO_WINSOCK
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0602
 #endif

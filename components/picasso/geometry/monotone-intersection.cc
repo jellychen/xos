@@ -196,6 +196,57 @@ std::optional<MonotoneRange> FindMonotoneRange(std::span<const Point> points) no
 }
 
 /**
+ * @brief Merges the two ascending chains at their vertex heights.
+ * @param points Single implicitly closed contour.
+ * @param range Indices of its validated minimum and maximum ordinates.
+ * @param spans Empty output storage with optional spare capacity.
+ * @return True on completion, false if the general intersection sweep is needed.
+ */
+bool TessellateMonotone(
+    std::span<const Point>  points,
+    MonotoneRange           range,
+    std::vector<Trapezoid>& spans) {
+    Side         forward(points, range.first, false), backward(points, range.first, true);
+    double       top   = points[range.first].y_;
+    const double limit = points[range.second].y_;
+    spans.reserve(points.size());
+    while (top < limit) {
+        const auto&  a      = forward.Edge();
+        const auto&  b      = backward.Edge();
+        const double bottom = std::min(a.bottom_.y_, b.bottom_.y_);
+        const double ax = a.X(top), bx = b.X(top);
+        const double ay = a.X(bottom), by = b.X(bottom);
+        if ((ax < bx && ay > by) || (ax > bx && ay < by)) {
+            spans.clear();
+            return false;
+        }
+
+        /*
+         * A pair of coincident edges cancels for either fill rule. Use the
+         * general sweep's midpoint test even when rounding collapses a thin slab.
+         */
+        const double middle = std::midpoint(top, bottom);
+        const double am = a.X(middle), bm = b.X(middle);
+        if (am < bm) {
+            spans.push_back({top, bottom, ax, bx, ay, by});
+        } else if (bm < am) {
+            spans.push_back({top, bottom, bx, ax, by, ay});
+        }
+        if (bottom == limit) {
+            break;
+        }
+        if (a.bottom_.y_ == bottom) {
+            forward.Advance();
+        }
+        if (b.bottom_.y_ == bottom) {
+            backward.Advance();
+        }
+        top = bottom;
+    }
+    return true;
+}
+
+/**
  * @brief Advances four edges and splits only the slabs that actually contain a crossing.
  * @param a First contour.
  * @param b Second contour.

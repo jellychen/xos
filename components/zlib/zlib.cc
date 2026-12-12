@@ -1,20 +1,20 @@
 /**
  * @file zlib.cc
- * @brief Implements one-shot codecs, task dispatch, and the zlib checksum.
+ * @brief Implements one-shot codecs and task dispatch.
  */
 
 #include "zlib.h"
 
-#include "common/thread/post-task-and-reply.h"
+#include "codec.h"
+#include "message-codec.h"
 
-#include <algorithm>
+#if defined(XOS_ZLIB_HAS_ASYNC)
+#include "common/thread/post-task-and-reply.h"
+#endif
+
 #include <array>
-#include <limits>
 #include <stdexcept>
 #include <utility>
-
-#include <zlib.h>
-#include <zstd.h>
 
 namespace XOS::Zlib {
 namespace {
@@ -53,10 +53,15 @@ auto WithDecoder(Format format, Operation&& operation) {
     case Format::DEFLATE_RAW: return operation(CreateInflateRaw());
     case Format::BROTLI:      return operation(CreateBrotliDecompress());
     case Format::ZSTD:        return operation(CreateZstdDecompress());
+    case Format::LZ4:
+    case Format::LZ4_BLOCK:
+    case Format::SNAPPY:
+    case Format::LZF:         return operation(Detail::RequireMessageCodec(format));
     }
     throw std::invalid_argument("unknown compression format");
 }
 
+#if defined(XOS_ZLIB_HAS_ASYNC)
 /**
  * @brief Queue the one-shot operation and deliver its output or exception to the owner.
  * @tparam Stream Format-specific stream type.
@@ -77,6 +82,13 @@ Submission RunAsync(
         return Submission::Failure(std::errc::invalid_argument);
     }
 
+    /*
+     * Reject missing backends before copying input or consuming the callback.
+     */
+    if (!Detail::IsModeSupported(Stream::kMode)) {
+        return Submission::Failure(std::errc::operation_not_supported);
+    }
+
     // Transport the exception as data so the scheduler can still publish a failure reply.
     using Outcome = std::pair<std::exception_ptr, Result>;
     Common::OnceCallback<Outcome()> work(
@@ -94,6 +106,7 @@ Submission RunAsync(
     return Common::PostTaskAndReplyWithResult(
         context.worker_, context.origin_.GetTaskRunner(), std::move(work), std::move(reply));
 }
+#endif
 
 /**
  * @brief Associates status names with consecutive values starting at Z_VERSION_ERROR.
@@ -129,6 +142,10 @@ Buffer Compress(Bytes input, Format format) {
     case Format::DEFLATE_RAW: return CreateDeflateRaw().End(input);
     case Format::BROTLI:      return CreateBrotliCompress().End(input);
     case Format::ZSTD:        return CreateZstdCompress().End(input);
+    case Format::LZ4:
+    case Format::LZ4_BLOCK:
+    case Format::SNAPPY:
+    case Format::LZF:         return Detail::RequireMessageCodec(format).encode_(input, false);
     }
     throw std::invalid_argument("unknown compression format");
 }
@@ -147,39 +164,6 @@ Buffer Compress(std::string_view input, Format format) {
 }
 
 /**
- * @brief Read the gzip trailer or Zstandard frame header for a size hint.
- * @param input Borrowed compressed bytes.
- * @param format Wire format of the input.
- * @return The unchecked advertised count, or std::nullopt when unavailable.
- */
-std::optional<std::size_t> EstimateDecompressedSize(Bytes input, Format format) noexcept {
-    if (format == Format::GZIP) {
-        // A minimal gzip member has a ten-byte header, a two-byte empty deflate stream,
-        // and an eight-byte trailer. Check the signature, codec, and reserved flags first.
-        if (input.size() < 20 || input[0] != 0x1f || input[1] != 0x8b || input[2] != 8 ||
-            (input[3] & 0xe0) != 0) {
-            return std::nullopt;
-        }
-
-        // ISIZE is a little-endian byte count for the final member, modulo 2^32.
-        const auto size = input.last<4>();
-        return static_cast<std::uint32_t>(size[0]) | (static_cast<std::uint32_t>(size[1]) << 8) |
-               (static_cast<std::uint32_t>(size[2]) << 16) |
-               (static_cast<std::uint32_t>(size[3]) << 24);
-    }
-
-    if (format == Format::ZSTD && !input.empty()) {
-        // Match the decoder's first-frame semantics. A frame can omit its content size.
-        const auto size = ZSTD_getFrameContentSize(input.data(), input.size());
-        if (size != ZSTD_CONTENTSIZE_UNKNOWN && size != ZSTD_CONTENTSIZE_ERROR &&
-            size <= std::numeric_limits<std::size_t>::max()) {
-            return static_cast<std::size_t>(size);
-        }
-    }
-    return std::nullopt;
-}
-
-/**
  * @brief Decode and count the output with reusable scratch storage.
  * @param input Borrowed compressed bytes.
  * @param format Wire format of the input.
@@ -189,7 +173,7 @@ std::optional<std::size_t> EstimateDecompressedSize(Bytes input, Format format) 
  */
 std::size_t MeasureDecompressedSize(Bytes input, Format format, std::size_t maxOutputLength) {
     return WithDecoder(
-        format, [&](ZlibBase&& stream) { return stream.MeasureEnd(input, maxOutputLength); });
+        format, [&](auto&& stream) { return stream.MeasureEnd(input, maxOutputLength); });
 }
 
 /**
@@ -201,7 +185,7 @@ std::size_t MeasureDecompressedSize(Bytes input, Format format, std::size_t maxO
  * @throws std::exception If decoding fails or the output span is too small.
  */
 std::size_t DecompressInto(Bytes input, std::span<std::uint8_t> output, Format format) {
-    return WithDecoder(format, [&](ZlibBase&& stream) { return stream.EndInto(input, output); });
+    return WithDecoder(format, [&](auto&& stream) { return stream.EndInto(input, output); });
 }
 
 /**
@@ -216,8 +200,7 @@ std::size_t DecompressInto(Bytes input, std::span<std::uint8_t> output, Format f
  * @throws std::bad_alloc If codec state or output storage cannot be allocated.
  */
 Buffer Decompress(Bytes input, Format format, std::size_t maxOutputLength) {
-    return WithDecoder(
-        format, [&](ZlibBase&& stream) { return stream.End(input, maxOutputLength); });
+    return WithDecoder(format, [&](auto&& stream) { return stream.End(input, maxOutputLength); });
 }
 
 /**
@@ -232,9 +215,8 @@ Buffer Decompress(Bytes input, Format format, std::size_t maxOutputLength) {
  * @throws std::bad_alloc If codec state or output storage cannot be allocated.
  */
 std::string DecompressText(Bytes input, Format format, std::size_t maxOutputLength) {
-    // Use the complete byte range so embedded nulls are retained.
-    const auto output = Decompress(input, format, maxOutputLength);
-    return {output.begin(), output.end()};
+    return WithDecoder(
+        format, [&](auto&& stream) { return stream.EndText(input, maxOutputLength); });
 }
 
 /**
@@ -257,19 +239,6 @@ Result DeflateSync(Bytes input, const Options& options) {
 }
 
 /**
- * @brief Run the format-specific stream on the worker pool.
- * @param context Worker pool and reply loop.
- * @param input Bytes copied for background processing.
- * @param callback Completion consumed by the reply.
- * @param options Settings copied during submission.
- * @return Worker ticket or scheduling error.
- */
-Submission
-Deflate(const AsyncContext& context, Bytes input, Completion&& callback, const Options& options) {
-    return RunAsync<Streams::Deflate>(context, input, std::move(callback), options);
-}
-
-/**
  * @brief Build the format-specific stream.
  * @param options Native stream settings.
  * @return Open stream.
@@ -286,19 +255,6 @@ Streams::Inflate CreateInflate(const Options& options) {
  */
 Result InflateSync(Bytes input, const Options& options) {
     return RunSync<Streams::Inflate>(input, options);
-}
-
-/**
- * @brief Run the format-specific stream on the worker pool.
- * @param context Worker pool and reply loop.
- * @param input Bytes copied for background processing.
- * @param callback Completion consumed by the reply.
- * @param options Settings copied during submission.
- * @return Worker ticket or scheduling error.
- */
-Submission
-Inflate(const AsyncContext& context, Bytes input, Completion&& callback, const Options& options) {
-    return RunAsync<Streams::Inflate>(context, input, std::move(callback), options);
 }
 
 /**
@@ -321,19 +277,6 @@ Result GzipSync(Bytes input, const Options& options) {
 }
 
 /**
- * @brief Run the format-specific stream on the worker pool.
- * @param context Worker pool and reply loop.
- * @param input Bytes copied for background processing.
- * @param callback Completion consumed by the reply.
- * @param options Settings copied during submission.
- * @return Worker ticket or scheduling error.
- */
-Submission
-Gzip(const AsyncContext& context, Bytes input, Completion&& callback, const Options& options) {
-    return RunAsync<Streams::Gzip>(context, input, std::move(callback), options);
-}
-
-/**
  * @brief Build the format-specific stream.
  * @param options Native stream settings.
  * @return Open stream.
@@ -350,19 +293,6 @@ Streams::Gunzip CreateGunzip(const Options& options) {
  */
 Result GunzipSync(Bytes input, const Options& options) {
     return RunSync<Streams::Gunzip>(input, options);
-}
-
-/**
- * @brief Run the format-specific stream on the worker pool.
- * @param context Worker pool and reply loop.
- * @param input Bytes copied for background processing.
- * @param callback Completion consumed by the reply.
- * @param options Settings copied during submission.
- * @return Worker ticket or scheduling error.
- */
-Submission
-Gunzip(const AsyncContext& context, Bytes input, Completion&& callback, const Options& options) {
-    return RunAsync<Streams::Gunzip>(context, input, std::move(callback), options);
 }
 
 /**
@@ -385,22 +315,6 @@ Result DeflateRawSync(Bytes input, const Options& options) {
 }
 
 /**
- * @brief Run the format-specific stream on the worker pool.
- * @param context Worker pool and reply loop.
- * @param input Bytes copied for background processing.
- * @param callback Completion consumed by the reply.
- * @param options Settings copied during submission.
- * @return Worker ticket or scheduling error.
- */
-Submission DeflateRaw(
-    const AsyncContext& context,
-    Bytes               input,
-    Completion&&        callback,
-    const Options&      options) {
-    return RunAsync<Streams::DeflateRaw>(context, input, std::move(callback), options);
-}
-
-/**
  * @brief Build the format-specific stream.
  * @param options Native stream settings.
  * @return Open stream.
@@ -417,22 +331,6 @@ Streams::InflateRaw CreateInflateRaw(const Options& options) {
  */
 Result InflateRawSync(Bytes input, const Options& options) {
     return RunSync<Streams::InflateRaw>(input, options);
-}
-
-/**
- * @brief Run the format-specific stream on the worker pool.
- * @param context Worker pool and reply loop.
- * @param input Bytes copied for background processing.
- * @param callback Completion consumed by the reply.
- * @param options Settings copied during submission.
- * @return Worker ticket or scheduling error.
- */
-Submission InflateRaw(
-    const AsyncContext& context,
-    Bytes               input,
-    Completion&&        callback,
-    const Options&      options) {
-    return RunAsync<Streams::InflateRaw>(context, input, std::move(callback), options);
 }
 
 /**
@@ -455,19 +353,6 @@ Result UnzipSync(Bytes input, const Options& options) {
 }
 
 /**
- * @brief Run the format-specific stream on the worker pool.
- * @param context Worker pool and reply loop.
- * @param input Bytes copied for background processing.
- * @param callback Completion consumed by the reply.
- * @param options Settings copied during submission.
- * @return Worker ticket or scheduling error.
- */
-Submission
-Unzip(const AsyncContext& context, Bytes input, Completion&& callback, const Options& options) {
-    return RunAsync<Streams::Unzip>(context, input, std::move(callback), options);
-}
-
-/**
  * @brief Build the format-specific stream.
  * @param options Native stream settings.
  * @return Open stream.
@@ -484,22 +369,6 @@ Streams::BrotliDecompress CreateBrotliDecompress(const BrotliOptions& options) {
  */
 Result BrotliDecompressSync(Bytes input, const BrotliOptions& options) {
     return RunSync<Streams::BrotliDecompress>(input, options);
-}
-
-/**
- * @brief Run the format-specific stream on the worker pool.
- * @param context Worker pool and reply loop.
- * @param input Bytes copied for background processing.
- * @param callback Completion consumed by the reply.
- * @param options Settings copied during submission.
- * @return Worker ticket or scheduling error.
- */
-Submission BrotliDecompress(
-    const AsyncContext&  context,
-    Bytes                input,
-    Completion&&         callback,
-    const BrotliOptions& options) {
-    return RunAsync<Streams::BrotliDecompress>(context, input, std::move(callback), options);
 }
 
 /**
@@ -522,22 +391,6 @@ Result BrotliCompressSync(Bytes input, const BrotliOptions& options) {
 }
 
 /**
- * @brief Run the format-specific stream on the worker pool.
- * @param context Worker pool and reply loop.
- * @param input Bytes copied for background processing.
- * @param callback Completion consumed by the reply.
- * @param options Settings copied during submission.
- * @return Worker ticket or scheduling error.
- */
-Submission BrotliCompress(
-    const AsyncContext&  context,
-    Bytes                input,
-    Completion&&         callback,
-    const BrotliOptions& options) {
-    return RunAsync<Streams::BrotliCompress>(context, input, std::move(callback), options);
-}
-
-/**
  * @brief Build the format-specific stream.
  * @param options Native stream settings.
  * @return Open stream.
@@ -554,22 +407,6 @@ Streams::ZstdCompress CreateZstdCompress(const ZstdOptions& options) {
  */
 Result ZstdCompressSync(Bytes input, const ZstdOptions& options) {
     return RunSync<Streams::ZstdCompress>(input, options);
-}
-
-/**
- * @brief Run the format-specific stream on the worker pool.
- * @param context Worker pool and reply loop.
- * @param input Bytes copied for background processing.
- * @param callback Completion consumed by the reply.
- * @param options Settings copied during submission.
- * @return Worker ticket or scheduling error.
- */
-Submission ZstdCompress(
-    const AsyncContext& context,
-    Bytes               input,
-    Completion&&        callback,
-    const ZstdOptions&  options) {
-    return RunAsync<Streams::ZstdCompress>(context, input, std::move(callback), options);
 }
 
 /**
@@ -592,6 +429,183 @@ Result ZstdDecompressSync(Bytes input, const ZstdOptions& options) {
 }
 
 /**
+ * @brief Map a numeric status to its constant name.
+ * @param status Native zlib status.
+ * @return The static name or an empty view.
+ */
+std::string_view Codes::Name(int status) noexcept {
+    if (status < Constants::kZVersionError || status > Constants::kZNeedDict) {
+        return {};
+    }
+    return kStatusNames[static_cast<std::size_t>(status - Constants::kZVersionError)];
+}
+
+/**
+ * @brief Map a symbolic status name to its numeric status.
+ * @param name Borrowed input name.
+ * @param status Output status assigned only on success.
+ * @return True when the name was recognized.
+ */
+bool Codes::Value(std::string_view name, int& status) noexcept {
+    // Only nine entries were exported by node:zlib, so a linear lookup is sufficient.
+    for (int candidate = Constants::kZVersionError; candidate <= Constants::kZNeedDict;
+         ++candidate) {
+        if (Name(candidate) == name) {
+            status = candidate;
+            return true;
+        }
+    }
+    return false;
+}
+
+#if defined(XOS_ZLIB_HAS_ASYNC)
+
+/**
+ * @brief Run the format-specific stream on the worker pool.
+ * @param context Worker pool and reply loop.
+ * @param input Bytes copied for background processing.
+ * @param callback Completion consumed by the reply.
+ * @param options Settings copied during submission.
+ * @return Worker ticket or scheduling error.
+ */
+Submission
+Deflate(const AsyncContext& context, Bytes input, Completion&& callback, const Options& options) {
+    return RunAsync<Streams::Deflate>(context, input, std::move(callback), options);
+}
+
+/**
+ * @brief Run the format-specific stream on the worker pool.
+ * @param context Worker pool and reply loop.
+ * @param input Bytes copied for background processing.
+ * @param callback Completion consumed by the reply.
+ * @param options Settings copied during submission.
+ * @return Worker ticket or scheduling error.
+ */
+Submission
+Inflate(const AsyncContext& context, Bytes input, Completion&& callback, const Options& options) {
+    return RunAsync<Streams::Inflate>(context, input, std::move(callback), options);
+}
+
+/**
+ * @brief Run the format-specific stream on the worker pool.
+ * @param context Worker pool and reply loop.
+ * @param input Bytes copied for background processing.
+ * @param callback Completion consumed by the reply.
+ * @param options Settings copied during submission.
+ * @return Worker ticket or scheduling error.
+ */
+Submission
+Gzip(const AsyncContext& context, Bytes input, Completion&& callback, const Options& options) {
+    return RunAsync<Streams::Gzip>(context, input, std::move(callback), options);
+}
+
+/**
+ * @brief Run the format-specific stream on the worker pool.
+ * @param context Worker pool and reply loop.
+ * @param input Bytes copied for background processing.
+ * @param callback Completion consumed by the reply.
+ * @param options Settings copied during submission.
+ * @return Worker ticket or scheduling error.
+ */
+Submission
+Gunzip(const AsyncContext& context, Bytes input, Completion&& callback, const Options& options) {
+    return RunAsync<Streams::Gunzip>(context, input, std::move(callback), options);
+}
+
+/**
+ * @brief Run the format-specific stream on the worker pool.
+ * @param context Worker pool and reply loop.
+ * @param input Bytes copied for background processing.
+ * @param callback Completion consumed by the reply.
+ * @param options Settings copied during submission.
+ * @return Worker ticket or scheduling error.
+ */
+Submission DeflateRaw(
+    const AsyncContext& context,
+    Bytes               input,
+    Completion&&        callback,
+    const Options&      options) {
+    return RunAsync<Streams::DeflateRaw>(context, input, std::move(callback), options);
+}
+
+/**
+ * @brief Run the format-specific stream on the worker pool.
+ * @param context Worker pool and reply loop.
+ * @param input Bytes copied for background processing.
+ * @param callback Completion consumed by the reply.
+ * @param options Settings copied during submission.
+ * @return Worker ticket or scheduling error.
+ */
+Submission InflateRaw(
+    const AsyncContext& context,
+    Bytes               input,
+    Completion&&        callback,
+    const Options&      options) {
+    return RunAsync<Streams::InflateRaw>(context, input, std::move(callback), options);
+}
+
+/**
+ * @brief Run the format-specific stream on the worker pool.
+ * @param context Worker pool and reply loop.
+ * @param input Bytes copied for background processing.
+ * @param callback Completion consumed by the reply.
+ * @param options Settings copied during submission.
+ * @return Worker ticket or scheduling error.
+ */
+Submission
+Unzip(const AsyncContext& context, Bytes input, Completion&& callback, const Options& options) {
+    return RunAsync<Streams::Unzip>(context, input, std::move(callback), options);
+}
+
+/**
+ * @brief Run the format-specific stream on the worker pool.
+ * @param context Worker pool and reply loop.
+ * @param input Bytes copied for background processing.
+ * @param callback Completion consumed by the reply.
+ * @param options Settings copied during submission.
+ * @return Worker ticket or scheduling error.
+ */
+Submission BrotliDecompress(
+    const AsyncContext&  context,
+    Bytes                input,
+    Completion&&         callback,
+    const BrotliOptions& options) {
+    return RunAsync<Streams::BrotliDecompress>(context, input, std::move(callback), options);
+}
+
+/**
+ * @brief Run the format-specific stream on the worker pool.
+ * @param context Worker pool and reply loop.
+ * @param input Bytes copied for background processing.
+ * @param callback Completion consumed by the reply.
+ * @param options Settings copied during submission.
+ * @return Worker ticket or scheduling error.
+ */
+Submission BrotliCompress(
+    const AsyncContext&  context,
+    Bytes                input,
+    Completion&&         callback,
+    const BrotliOptions& options) {
+    return RunAsync<Streams::BrotliCompress>(context, input, std::move(callback), options);
+}
+
+/**
+ * @brief Run the format-specific stream on the worker pool.
+ * @param context Worker pool and reply loop.
+ * @param input Bytes copied for background processing.
+ * @param callback Completion consumed by the reply.
+ * @param options Settings copied during submission.
+ * @return Worker ticket or scheduling error.
+ */
+Submission ZstdCompress(
+    const AsyncContext& context,
+    Bytes               input,
+    Completion&&        callback,
+    const ZstdOptions&  options) {
+    return RunAsync<Streams::ZstdCompress>(context, input, std::move(callback), options);
+}
+
+/**
  * @brief Run the format-specific stream on the worker pool.
  * @param context Worker pool and reply loop.
  * @param input Bytes copied for background processing.
@@ -607,68 +621,6 @@ Submission ZstdDecompress(
     return RunAsync<Streams::ZstdDecompress>(context, input, std::move(callback), options);
 }
 
-/**
- * @brief Compute the native checksum over contiguous bytes.
- * @param input Bytes borrowed for the call.
- * @param value Initial CRC-32.
- * @return Updated CRC-32.
- */
-std::uint32_t Crc32(Bytes input, std::uint32_t value) noexcept {
-    // Bound each call to the native unsigned length type.
-    while (!input.empty()) {
-        const auto length = static_cast<uInt>(
-            std::min<std::size_t>(input.size(), std::numeric_limits<uInt>::max()));
-        value = static_cast<std::uint32_t>(crc32(value, input.data(), length));
-        input = input.subspan(length);
-    }
-    return value;
-}
-
-/**
- * @brief Compute the checksum over the supplied UTF-8 code units.
- * @param input UTF-8 text borrowed for the call.
- * @param value Initial CRC-32.
- * @return Updated CRC-32.
- */
-std::uint32_t Crc32(std::string_view input, std::uint32_t value) noexcept {
-    return Crc32(AsBytes(input), value);
-}
-
-/**
- * @brief Report the packed version of the native zlib headers.
- * @return The native ZLIB_VERNUM.
- */
-int Constants::ZlibVersionNumber() noexcept {
-    return ZLIB_VERNUM;
-}
-
-/**
- * @brief Map a numeric status to its constant name.
- * @param status Native zlib status.
- * @return The static name or an empty view.
- */
-std::string_view Codes::Name(int status) noexcept {
-    if (status < Z_VERSION_ERROR || status > Z_NEED_DICT) {
-        return {};
-    }
-    return kStatusNames[static_cast<std::size_t>(status - Z_VERSION_ERROR)];
-}
-
-/**
- * @brief Map a symbolic status name to its numeric status.
- * @param name Borrowed input name.
- * @param status Output status assigned only on success.
- * @return True when the name was recognized.
- */
-bool Codes::Value(std::string_view name, int& status) noexcept {
-    // Only nine entries were exported by node:zlib, so a linear lookup is sufficient.
-    for (int candidate = Z_VERSION_ERROR; candidate <= Z_NEED_DICT; ++candidate) {
-        if (Name(candidate) == name) {
-            status = candidate;
-            return true;
-        }
-    }
-    return false;
-}
+#endif  // XOS_ZLIB_HAS_ASYNC
 
 }  // namespace XOS::Zlib

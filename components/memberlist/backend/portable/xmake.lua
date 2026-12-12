@@ -1,3 +1,3 @@
 target("memberlist")
-    add_files("entropy.cc", "../portable/transport.cc")
+    add_files("entropy.cc", "transport.cc")
 target_end()

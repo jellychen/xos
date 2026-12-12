@@ -162,8 +162,7 @@ Image CaptureDenseWorldVisibility(const IsolatedOptions& options, bool benchmark
     temporal.SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{
         .history_weight_ = 0.95f, .world_diffuse_bounces_ = 3});
     const auto device = Detail::MakeDevice(options);
-    Detail::Compositor compositor{device->MaxSampledTextureExtent(),
-                                  device->SupportsScreenSpaceAmbientOcclusion()};
+    Detail::Compositor compositor{*device};
     const auto render = [&](const SceneView& view, std::size_t* triangles = nullptr) {
         const auto& frame = compositor.Build(view, kExtent, 1, {0, 0, 0, 1});
         if (triangles) {

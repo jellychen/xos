@@ -1,0 +1,34 @@
+{
+  "reference": {
+    "gcode_sha256": "6721fa4c60535e0b29218c6ce7243750206b0c03ef442c9b9632f18b49197497",
+    "model": "",
+    "device_id": "",
+    "material": "",
+    "spool_id": "",
+    "nozzle_mm": null,
+    "filament_mm": null,
+    "completed": null,
+    "elapsed_s": null,
+    "consumed_g": null,
+    "x_mm": null,
+    "y_mm": null,
+    "z_mm": null,
+    "surface_notes": ""
+  },
+  "candidate": {
+    "gcode_sha256": "6ec19bc151e04aafc6bc0e5a2d58cccfdd368e65c220bfee38543bc7f190c02f",
+    "model": "",
+    "device_id": "",
+    "material": "",
+    "spool_id": "",
+    "nozzle_mm": null,
+    "filament_mm": null,
+    "completed": null,
+    "elapsed_s": null,
+    "consumed_g": null,
+    "x_mm": null,
+    "y_mm": null,
+    "z_mm": null,
+    "surface_notes": ""
+  }
+}

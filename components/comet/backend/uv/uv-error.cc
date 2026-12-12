@@ -48,6 +48,8 @@ std::error_code UvError(int status) noexcept {
     case 0:               return {};
     case UV_EOF:          return MakeError(Error::PEER_CLOSED);
     case UV_ECANCELED:    return std::make_error_code(std::errc::operation_canceled);
+    case UV_ENOSYS:
+    case UV_ENOTSUP:      return std::make_error_code(std::errc::operation_not_supported);
     case UV_EINVAL:       return std::make_error_code(std::errc::invalid_argument);
     case UV_ENOBUFS:      return std::make_error_code(std::errc::no_buffer_space);
     case UV_ENOMEM:       return std::make_error_code(std::errc::not_enough_memory);

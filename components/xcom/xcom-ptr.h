@@ -9,6 +9,7 @@
 #include "interface-view.h"
 #include "supports.h"
 
+#include <cstddef>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -57,6 +58,12 @@ public:
     XComPtr() noexcept = default;
 
     /**
+     * @brief Accept nullptr wherever an empty owning pointer is expected.
+     */
+    XComPtr(std::nullptr_t) noexcept {
+    }
+
+    /**
      * @brief Retain the interface and its native image, if any.
      * @param other Pointer to copy.
      */
@@ -100,6 +107,14 @@ public:
      */
     [[nodiscard]] explicit operator bool() const noexcept {
         return value_.ops_ != nullptr;
+    }
+
+    /**
+     * @brief Compare this pointer with nullptr in either operand order.
+     * @return True if the pointer is empty.
+     */
+    [[nodiscard]] bool operator==(std::nullptr_t) const noexcept {
+        return !value_.ops_;
     }
 
     /**
@@ -206,8 +221,8 @@ private:
      * @param value Owned interface from a factory or query, or an empty handle.
      * @param image Shared loader lifetime, empty for static components.
      */
-    XComPtr(XcomInterface value, const std::shared_ptr<const void>& image) noexcept
-        : value_(value), image_(value.ops_ ? image : nullptr) {
+    XComPtr(XcomInterface value, std::shared_ptr<const void> image) noexcept
+        : value_(value), image_(value.ops_ ? std::move(image) : nullptr) {
     }
 
     /**

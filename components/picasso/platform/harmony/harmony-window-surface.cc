@@ -176,7 +176,8 @@ void HarmonyWindowSurface::Present(const Image& image) {
      * Copying is complete, so no producer fence is needed. The acquired fence
      * remains caller-owned and is closed with the request scope.
      */
-    if (OH_NativeWindow_NativeWindowFlushBuffer(frame.window_, frame.buffer_, -1, Region{}) != 0) {
+    if (OH_NativeWindow_NativeWindowFlushBuffer(frame.window_, frame.buffer_, -1, ::Region{}) !=
+        0) {
         Detail::Fail<std::runtime_error>("Picasso could not submit the HarmonyOS native frame");
     }
     frame.buffer_ = nullptr;

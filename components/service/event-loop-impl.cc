@@ -36,6 +36,20 @@ constexpr std::size_t kSendLimit = 2 * 1024 * 1024;
 constexpr unsigned kPortAttempts = 16;
 
 /**
+ * @brief Normalize missing kernel and socket capabilities at the public API boundary.
+ * @param error Backend startup, bind, or queue error.
+ * @return A portable unsupported result or the original operational error.
+ */
+std::error_code TransportError(std::error_code error) noexcept {
+    if (error == std::errc::function_not_supported || error == std::errc::not_supported ||
+        error == std::errc::protocol_not_supported ||
+        error == std::errc::address_family_not_supported) {
+        return std::make_error_code(std::errc::operation_not_supported);
+    }
+    return error;
+}
+
+/**
  * @brief Distinguish listener handles even after an event loop has been destroyed.
  * @return A nonzero identity for the new loop.
  */
@@ -72,7 +86,7 @@ EventLoop::Impl::Impl(std::size_t maxConnections, std::chrono::milliseconds idle
             start_error_ = std::make_error_code(std::errc::operation_not_supported);
         }
     } catch (const std::system_error& error) {
-        start_error_ = error.code();
+        start_error_ = TransportError(error.code());
     }
 }
 
@@ -127,7 +141,7 @@ ListenResult EventLoop::Impl::Listen(
         });
         error = backend_->Bind(bindEndpoint, listener.ntp_.has_value(), tcp, port);
         if (error) {
-            return {0, 0, error};
+            return {0, 0, TransportError(error)};
         }
         if (listener.dns_) {
             error = backend_->Bind({port, address}, true, udp, port);
@@ -135,12 +149,12 @@ ListenResult EventLoop::Impl::Listen(
                 if (error == std::errc::address_in_use || error == std::errc::permission_denied) {
                     continue;
                 }
-                return {0, 0, error};
+                return {0, 0, TransportError(error)};
             }
             listener.udp_ = udp;
             datagrams_.emplace(udp, tcp);
             if ((error = backend_->Read(udp))) {
-                return {0, 0, error};
+                return {0, 0, TransportError(error)};
             }
         }
         if (listener.ntp_) {
@@ -149,7 +163,7 @@ ListenResult EventLoop::Impl::Listen(
         }
         listeners_.emplace(tcp, std::move(listener));
         if ((error = backend_->Read(tcp))) {
-            return {0, 0, error};
+            return {0, 0, TransportError(error)};
         }
         const ListenResult result{tcp, port, {}, loop_id_};
         if (startup_batch_) {
@@ -284,7 +298,7 @@ std::error_code EventLoop::Impl::Poll(std::chrono::milliseconds timeout) {
                                      timeout.count(), 0, INT_MAX))
                                      : 0;
         if (const auto error = backend_->Wait(wait, event)) {
-            return error;
+            return TransportError(error);
         }
         if (event.kind_ == Detail::IoEvent::Kind::NONE) {
             break;

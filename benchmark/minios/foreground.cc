@@ -4,6 +4,8 @@
  */
 
 #include "arch/foreground.h"
+#include "abi/file.h"
+#include "abi/poll.h"
 #include "user/foreground-call.h"
 
 namespace {
@@ -56,6 +58,44 @@ extern "C" [[noreturn]] void _start() noexcept {
         InvokeForeground(static_cast<Syscall>(255), 0, 0, 0) != -kNotImplemented) {
         Exit(9);
     }
+    const auto rom  = reinterpret_cast<uintptr_t>("/bin/shared-data");
+    const auto path = reinterpret_cast<uintptr_t>("/probe");
+    char       bytes[32]{};
+    const auto buffer = reinterpret_cast<uintptr_t>(bytes);
+    if (InvokeForeground(Syscall::OPEN, guard, 0, 0) != -kFault ||
+        InvokeForeground(Syscall::OPEN, rom, kWriteOnly, 0) != -kReadOnlyFs ||
+        InvokeForeground(Syscall::OPEN, rom, kReadOnly, 0) != 3 ||
+        InvokeForeground(Syscall::READ, 3, address, 1) != -kFault ||
+        InvokeForeground(Syscall::READ, 3, buffer, 8) != 8 || bytes[0] != 'r' || bytes[7] != 'y' ||
+        InvokeForeground(Syscall::DUP2, 3, 1023, 0) != 1023 ||
+        InvokeForeground(Syscall::CLOSE, 3, 0, 0) ||
+        InvokeForeground(Syscall::READ, 1023, buffer, 2) != 2 || bytes[0] != ' ' ||
+        bytes[1] != 's') {
+        Exit(10);
+    }
+    if (InvokeForeground(Syscall::OPEN, path, kReadWrite | kCreate | kExclusive, 0600) != 3 ||
+        InvokeForeground(Syscall::WRITE, 3, address, 4) != 4 ||
+        InvokeForeground(Syscall::DUP, 3, 0, 0) != 4 ||
+        InvokeForeground(Syscall::UNLINK, path, 0, 0) ||
+        InvokeForeground(Syscall::OPEN, path, kReadOnly, 0) != -kNoEntry ||
+        InvokeForeground(Syscall::LSEEK, 4, 0, 0) != 0 ||
+        InvokeForeground(Syscall::READ, 3, buffer, 16) != 4 || bytes[0] != 'f' || bytes[3] != 'e' ||
+        InvokeForeground(Syscall::READ, 4, buffer, 1) != 0) {
+        Exit(11);
+    }
+    PollEntry entries[] = {
+        {  -1,  kPollRead, 99},
+        {   1, kPollWrite,  0},
+        {1023,  kPollRead,  0},
+        { 777,          0,  0}
+    };
+    if (InvokeForeground(Syscall::POLL, reinterpret_cast<uintptr_t>(entries), 4, 0) != 3 ||
+        entries[0].result_ || entries[1].result_ != kPollWrite || entries[2].result_ != kPollRead ||
+        entries[3].result_ != kPollInvalid ||
+        InvokeForeground(Syscall::POLL, top - 1, 1, 0) != -kFault) {
+        Exit(12);
+    }
+    // Leave the unlinked file and high ROM alias open for exit cleanup.
     g_zero    = 99;
     g_initial = 17;
     Exit(

@@ -1,6 +1,6 @@
 /**
  * @file platform-apple-target-tests.cc
- * @brief Verifies routing and capability reporting for watchOS, tvOS and visionOS.
+ * @brief Verifies the native backend and capability contract on Apple's mobile targets.
  */
 
 #include <platform/adapter.h>
@@ -41,8 +41,11 @@ int RunPlatformAppleTargetTests() {
 #elif TARGET_OS_TV
     constexpr auto expected_system = OperatingSystem::TVOS;
     constexpr auto expected_name   = "tvOS";
+#elif TARGET_OS_IOS
+    constexpr auto expected_system = OperatingSystem::IOS;
+    constexpr auto expected_name   = "iOS";
 #else
-#error This test requires a watchOS, tvOS or visionOS SDK.
+#error This test requires an Apple mobile SDK.
 #endif
 
     const auto  backend     = CreateBackend();
@@ -56,13 +59,20 @@ int RunPlatformAppleTargetTests() {
     }
 
     if (backend->Query(Capability::FILE_WATCH) != Availability::UNSUPPORTED ||
-        backend->Query(StatusTopic::DISPLAY, StatusOperation::SUBSCRIBE).availability_ !=
+        !IsUnsupported(backend->GetDirectory(Directory::DESKTOP))) {
+        std::cerr << "An unsupported desktop capability was exposed\n";
+        return 1;
+    }
+
+#if TARGET_OS_WATCH || TARGET_OS_TV || TARGET_OS_VISION
+    if (backend->Query(StatusTopic::DISPLAY, StatusOperation::SUBSCRIBE).availability_ !=
             Availability::UNSUPPORTED ||
         !IsUnsupported(backend->GetDisplayStatus()) || !IsUnsupported(backend->SetBrightness(50)) ||
         !IsUnsupported(backend->Subscribe(StatusTopic::DISPLAY, [](const StatusEvent&) {}))) {
         std::cerr << "An unsupported Apple capability was exposed\n";
         return 1;
     }
+#endif
 
 #if TARGET_OS_WATCH
     if (backend->Query(ScheduleCapability::WRITE_CALENDAR) != Availability::UNSUPPORTED ||

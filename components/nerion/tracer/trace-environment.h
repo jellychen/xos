@@ -8,7 +8,8 @@
 
 #include "trace-scene.h"
 
-#include <span>
+#include <utility>
+#include <vector>
 
 namespace XOS::Nerion::Detail {
 
@@ -61,11 +62,11 @@ public:
     }
 
     /**
-     * @brief Borrow the equal-area importance distribution for GPU upload.
+     * @brief Transfer the equal-area importance distribution to a GPU scene.
      * @return Row-major cumulative weight with longitude changing fastest.
      */
-    [[nodiscard]] std::span<const float> Distribution() const noexcept {
-        return cdf_;
+    [[nodiscard]] std::vector<float> TakeDistribution() && noexcept {
+        return std::move(cdf_);
     }
 
 private:

@@ -20,6 +20,11 @@ class Stream final : public ZlibBase {
 public:
 
     /**
+     * @brief Wire format and direction used when checking worker submissions.
+     */
+    static constexpr Mode kMode = CodecMode;
+
+    /**
      * @brief Create an open stream using the selected codec.
      * @param options Codec settings copied as needed by the stream.
      * @throws std::invalid_argument If the codec settings are invalid.

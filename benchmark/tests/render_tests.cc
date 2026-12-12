@@ -34,6 +34,7 @@
 #include "../../components/nerion/asset/gaussian/gaussian-splat-loader.h"
 #include "../../components/nerion/renderable/gaussian-depth-order.h"
 #include "../../components/nerion/renderable/gaussian-projection-cache.h"
+#include "../../components/nerion/utils/write-png.h"
 #include "nerion/asset/obj/obj-loader.h"
 #include "nerion/animation/mixer.h"
 #include "benchmark/samples/desktop/dragon-gallery.h"
@@ -66,6 +67,7 @@
 #include "official-gltf-room.h"
 #include "object-outline-fixture.h"
 #include "official-soldier.h"
+#include "batch-guide-fixture.h"
 #include "rect-area-fixture.h"
 #include "cube-camera-fixture.h"
 #include "dense-world-visibility.h"
@@ -2338,7 +2340,23 @@ XOS::Nerion::Image TestGltfRoughDiffuse(XOS::Nerion::Isolated& renderer, bool en
     const auto normalMapped = capture();
     Expect(ImageByteDifference(image, normalMapped) > 1200, "The normal map did not replace bump");
     combined.bump_scale_ = 0;
-    Expect(capture().pixels_ == normalMapped.pixels_, "Bump was applied over a supplied normal map");
+    Expect(
+        capture().pixels_ == normalMapped.pixels_, "Bump was applied over a supplied normal map");
+
+    /*
+     * MeshNormalMaterial uses its own fragment entry point. Verify that its
+     * output also displays the height gradients without a light contribution.
+     */
+    MeshNormalMaterial normalGuide;
+    normalGuide.bump_map_    = combined.bump_map_;
+    normalGuide.bump_scale_  = 2.4f;
+    scene.override_material_ = std::make_shared<const MeshMaterial>(normalGuide);
+    const auto bumpedNormals = capture();
+    normalGuide.bump_map_.reset();
+    scene.override_material_ = std::make_shared<const MeshMaterial>(normalGuide);
+    Expect(
+        ImageByteDifference(bumpedNormals, capture()) > 1200,
+        "MeshNormalMaterial did not display its bump gradients");
     return image;
 }
 
@@ -2794,8 +2812,9 @@ void TestRetainedViews(XOS::Nerion::Isolated& renderer) {
 /**
  * @brief Blend GPU Skia layers with 3D and verify clip origin, scale, filters and recovery.
  * @param renderer Renderer instance used by the test or capture.
+ * @return Image of the clipped and filtered GPU layers for backend comparison.
  */
-void TestSkiaViews(XOS::Nerion::Isolated& renderer) {
+XOS::Nerion::Image TestSkiaViews(XOS::Nerion::Isolated& renderer) {
     using namespace XOS::Nerion;
     renderer.SetOutputTransform({});
     renderer.SetClearColor({0, 0, 0, 0});
@@ -2887,8 +2906,39 @@ void TestSkiaViews(XOS::Nerion::Isolated& renderer) {
     renderer.SetTransparentBackground(false);
     renderer.SetOutputTransform({});
     std::cout << "GPU Skia View Tree, clipping, filtering, and painter recovery passed\n";
+    return first;
 }
 #endif
+
+/**
+ * @brief Keep subtexel shadow comparisons aligned on the uniformly lit face of a caster.
+ * @param renderer Device used to render the normal-quality mixed-light fixture.
+ */
+void TestShadowFilterAlignment(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    /*
+     * The mixed room from material-light-reference.py preserves the camera, receiver
+     * angles and shadow-texel boundaries that produced isolated dark pixels.
+     */
+    const auto path = std::filesystem::path{NXR_TEXTURE_FIXTURES} / "gltf-shadow-filter-room.glb";
+    Scene      scene;
+    const auto camera = test::LoadMaterialLightRoom(scene, path, true);
+    scene.SetRenderQuality(RenderQuality::NORMAL);
+    renderer.SetOutputTransform({ToneMapping::ACES_FILMIC, 1, true});
+    const auto image = renderer.RenderToImage(SceneView{scene, *camera}, {640, 400});
+    renderer.SetOutputTransform({});
+
+    /*
+     * The crop stays within the lit top face. Allow shading variation across the
+     * face while detecting isolated samples drawn from the wrong shadow quad.
+     */
+    for (int y = 198; y < 204; ++y) {
+        for (int x = 124; x < 178; ++x) {
+            Expect(ReadPixel(image, x, y)[0] >= 60,
+                   "Shadow filtering darkened an isolated pixel on the lit caster");
+        }
+    }
+}
 
 /**
  * @brief Verify isolated lighting, depth, coverage and filter controls for every punctual light.
@@ -3075,6 +3125,20 @@ void TestShadowMaps(XOS::Nerion::Isolated& renderer) {
     Expect(
         ShadowDifference(baked, mappedImage) <= 4,
         "Independent cutout and displacement UVs disagreed with the baked image");
+    /*
+     * Re-express the base color mask as a separate green-channel map with the same UV.
+     * Camera coverage and the displaced caster's shadow should retain the same silhouette.
+     */
+    const auto baseMask = mapped->material_.map_;
+    const auto green = std::make_shared<Texture>(
+        Image{{2, 1}, {255, 0, 255, 255, 0, 255, 0, 0}});
+    auto& alpha = mapped->material_.Standard()->alpha_map_;
+    alpha = Texture::WithCoordinates(green, baseMask->Coordinates());
+    mapped->material_.map_.reset();
+    Expect(ShadowDifference(mappedImage, renderer.RenderToImage(view, size)) <= 4,
+           "Independent green alpha changed the displaced camera or shadow silhouette");
+    mapped->material_.map_ = baseMask;
+    alpha.reset();
     scene.shadows_enabled_ = false;
     Expect(
         ShadowDifference(mappedImage, renderer.RenderToImage(view, size)) > 30,
@@ -3113,6 +3177,7 @@ void TestShadowMaps(XOS::Nerion::Isolated& renderer) {
     Expect(
         renderer.RenderToImage(view, size).pixels_ == emptyMask.pixels_,
         "A fully discarded uniform unlit material cast a shadow");
+    TestShadowFilterAlignment(renderer);
 }
 
 /**
@@ -3443,6 +3508,22 @@ void TestTransmission(
     Expect(withFilm[2] > withFilm[0] + 60 && withFilm[3] == withCoat[3],
            "Packed thin-film maps displaced the transmitted backdrop");
 
+    /*
+     * A coverage image shares the optional material data table with film and anisotropy.
+     * Its green channel must preserve the volume at one and reveal the backdrop at zero.
+     */
+    material->alpha_test_ = 0.5f;
+    material->alpha_map_  = std::make_shared<XOS::Nerion::Texture>(XOS::Nerion::Image{
+        1, 1, {0, 255, 0, 0}
+    });
+    ExpectPixel(renderer.RenderToImage(view, {48, 48}), 24, 24, withFilm);
+    material->alpha_map_ = std::make_shared<XOS::Nerion::Texture>(XOS::Nerion::Image{
+        1, 1, {255, 0, 255, 255}
+    });
+    ExpectPixel(renderer.RenderToImage(view, {48, 48}), 24, 24, {204, 204, 204, 255});
+    material->alpha_map_.reset();
+    material->alpha_test_ = 0;
+
     auto foreground = std::make_shared<XOS::Nerion::Mesh>(
         XOS::Nerion::Geometry::Box(),
         XOS::Nerion::MeshBasicMaterial{
@@ -3698,8 +3779,9 @@ void TestDisplayMsaa(XOS::Nerion::Isolated& renderer) {
 /**
  * @brief Compare four-sample geometry coverage across display and linear HDR output paths.
  * @param renderer Native GPU used to draw the same diagonal edge in each format.
+ * @return Linear resolve encoded as RGBA8 for cross-backend comparison.
  */
-void TestHdrMsaaCoverage(XOS::Nerion::Isolated& renderer) {
+XOS::Nerion::Image TestHdrMsaaCoverage(XOS::Nerion::Isolated& renderer) {
     using namespace XOS::Nerion;
     constexpr PixelSize       kSize{32, 24};
     constexpr Color           kBlack{0, 0, 0, 1};
@@ -3737,6 +3819,7 @@ void TestHdrMsaaCoverage(XOS::Nerion::Isolated& renderer) {
         renderer.ComposeToImage(view, kSize).pixels_ == linear.pixels_,
         "Changing the scene's sample grid discarded the last published image");
     renderer.SetOutputTransform({});
+    return linear;
 }
 
 /**
@@ -3796,7 +3879,7 @@ void TestSharedGeometryEdits(XOS::Nerion::Isolated& renderer) {
 XOS::Nerion::Image TestSceneMsaa(XOS::Nerion::Isolated& renderer) {
     using namespace XOS::Nerion;
     TestDisplayMsaa(renderer);
-    TestHdrMsaaCoverage(renderer);
+    static_cast<void>(TestHdrMsaaCoverage(renderer));
     TestSharedGeometryEdits(renderer);
     constexpr PixelSize size{112, 80};
     renderer.SetOutputTransform({});
@@ -3936,6 +4019,13 @@ XOS::Nerion::Image TestAlphaToCoverage(XOS::Nerion::Isolated& renderer) {
             Expect(
                 std::abs(red + blue - 255) <= 2,
                 "Coverage edge lost background or foreground color");
+            /*
+             * Both textured cutouts have reached full coverage on this side
+             * of the ramp. Their internal triangle boundary must remain invisible.
+             */
+            if (row >= 2 && (i / 4) % kSize.width_ >= 52) {
+                Expect(red == 255, "A triangle edge incorrectly reduced texture alpha coverage");
+            }
             mixed += red > 1 && blue > 1;
         }
         Expect(row == 0 ? mixed == 0 : mixed > 12, "Expected fractional depth samples at the edge");
@@ -3967,15 +4057,36 @@ XOS::Nerion::Image TestAlphaToCoverage(XOS::Nerion::Isolated& renderer) {
     pointMaterial.size_              = 32;
     pointMaterial.size_attenuation_  = false;
     pointMaterial.alpha_to_coverage_ = true;
-    pointMaterial.alpha_map_        = std::make_shared<Texture>(Image{1, 1, {0, 128, 0, 255}});
-    const auto cloud = scene.CreateChild<Points>(
+    pointMaterial.alpha_map_         = std::make_shared<Texture>(Image{
+        1, 1, {0, 128, 0, 255}
+    });
+    const auto cloud                 = scene.CreateChild<Points>(
         std::make_shared<const Geometry>(std::vector<PointVertex>{{{0, 0, 0.4f}}}), pointMaterial);
     const auto pointColor = ReadPixel(renderer.RenderToImage(view, kSize), 48, 32);
-    Expect(pointColor[0] >= 63 && pointColor[2] >= 63 &&
-               std::abs(pointColor[0] + pointColor[2] - 255) <= 2,
-           "Point sprite alpha did not select multisample color and depth");
+    Expect(
+        pointColor[0] >= 63 && pointColor[2] >= 63 &&
+            std::abs(pointColor[0] + pointColor[2] - 255) <= 2,
+        "Point sprite alpha did not select multisample color and depth");
     cloud->material_.alpha_to_coverage_ = false;
     ExpectPixel(renderer.RenderToImage(view, kSize), 48, 32, {255, 0, 0, 255});
+
+    /*
+     * A green alpha ramp crosses both triangles of the sprite. Its fully
+     * covered side must stay opaque across their shared edge.
+     */
+    std::vector<std::uint8_t> pointTexels(16 * 4, 255);
+    for (unsigned x = 0; x < 16; ++x) {
+        pointTexels[x * 4 + 1] = static_cast<std::uint8_t>(17 * x);
+    }
+    cloud->material_.alpha_map_ = std::make_shared<Texture>(Image{16, 1, std::move(pointTexels)});
+    cloud->material_.alpha_to_coverage_ = true;
+    cloud->material_.alpha_test_        = kCutoff;
+    const auto pointRamp                = renderer.RenderToImage(view, kSize);
+    for (unsigned y = 20; y <= 43; ++y) {
+        for (unsigned x = 53; x <= 61; ++x) {
+            ExpectPixel(pointRamp, x, y, {255, 0, 0, 255});
+        }
+    }
     std::cout << "Four-sample clipping and mesh/point alpha-to-coverage passed\n";
     return sheet;
 }
@@ -3983,9 +4094,10 @@ XOS::Nerion::Image TestAlphaToCoverage(XOS::Nerion::Isolated& renderer) {
 /**
  * @brief Verify stochastic mesh coverage and depth on a shared single-sample target.
  * @param renderer Native device under test.
- * @return Coverage sheet for comparison with the same Three.js material cases.
+ * @param normalOutput Select the normal material rows for backend comparison.
+ * @return Normal material rows or the existing Three.js coverage comparison sheet.
  */
-XOS::Nerion::Image TestAlphaHash(XOS::Nerion::Isolated& renderer) {
+XOS::Nerion::Image TestAlphaHash(XOS::Nerion::Isolated& renderer, bool normalOutput = false) {
     using namespace XOS::Nerion;
     constexpr PixelSize kSize{96, 64};
     Scene               scene;
@@ -3995,42 +4107,52 @@ XOS::Nerion::Image TestAlphaHash(XOS::Nerion::Isolated& renderer) {
      * Its hash must remain attached to the undeformed mesh coordinates.
      */
     constexpr float kMorphShift = 0.5f;
-    MorphTarget shift;
+    MorphTarget     shift;
     shift.positions_.assign(plane->Vertices().size(), Vec3{kMorphShift, 0, 0});
     const auto geometry = std::make_shared<const Geometry>(
         std::vector<Vertex>{plane->Vertices().begin(), plane->Vertices().end()},
         std::vector<std::uint32_t>{plane->Indices().begin(), plane->Indices().end()},
-        std::vector<SkinVertex>{}, std::vector<MorphTarget>{std::move(shift)});
-    MeshBasicMaterial   basic{{1, 0, 0, 1}};
-    basic.alpha_hash_ = true;
-    basic.opacity_    = 0.35f;
+        std::vector<SkinVertex>{},
+        std::vector<MorphTarget>{std::move(shift)});
+    MeshBasicMaterial basic{
+        {1, 0, 0, 1}
+    };
+    basic.alpha_hash_        = true;
+    basic.opacity_           = 0.35f;
     const auto foreground    = std::make_shared<Mesh>(geometry, basic);
     foreground->position_.z_ = 0.4f;
     scene.Add(foreground);
-    const auto background     = std::make_shared<Mesh>(plane, MeshBasicMaterial{{0, 0, 1, 1}});
-    background->position_.z_  = -0.4f;
-    background->render_order_ = 1;
+    const auto background = std::make_shared<Mesh>(
+        plane,
+        MeshBasicMaterial{
+            {0, 0, 1, 1}
+    });
+    background->position_.z_              = -0.4f;
+    background->render_order_             = 1;
+    background->material_.allow_override_ = false;
     scene.Add(background);
 
     // Emission gives the lit shader an exact reference color without adding a light.
     MeshStandardMaterial lit;
-    lit.color_      = {0, 0, 0, 1};
-    lit.emissive_   = {1, 0, 0, 1};
-    lit.alpha_hash_ = true;
-    lit.opacity_    = 0.65f;
+    lit.color_        = {0, 0, 0, 1};
+    lit.emissive_     = {1, 0, 0, 1};
+    lit.alpha_hash_   = true;
+    lit.opacity_      = 0.65f;
     auto textured     = basic;
     textured.opacity_ = 1.0f;
-    textured.map_     = std::make_shared<Texture>(Image{1, 1, {255, 255, 255, 128}});
+    textured.map_     = std::make_shared<Texture>(Image{
+        1, 1, {255, 255, 255, 128}
+    });
     auto full         = basic;
     full.opacity_     = 1.0f;
     auto empty        = basic;
     empty.opacity_    = 0.0f;
     // A uniform fade below alpha test must reject all fragments before writing depth.
-    auto masked                = basic;
+    auto masked                 = basic;
     masked.unlit_.alpha_mode_   = MeshBasicOptions::AlphaMode::MASK;
     masked.unlit_.alpha_cutoff_ = 0.4f;
     const std::array<MeshMaterial, 6> materials{basic, lit, textured, full, empty, masked};
-    constexpr std::array<double, 6> kExpected{0.35, 0.65, 128.0 / 255.0, 1, 0, 0};
+    constexpr std::array<double, 6>   kExpected{0.35, 0.65, 128.0 / 255.0, 1, 0, 0};
 
     OrthographicCamera camera{-1.5f, 1.5f, 1, -1, 0.1f, 12};
     // Stay away from exact hash cell boundaries on the orthographic pixel grid.
@@ -4040,7 +4162,10 @@ XOS::Nerion::Image TestAlphaHash(XOS::Nerion::Isolated& renderer) {
     renderer.SetOutputTransform({});
     renderer.SetPostEffects({});
     const SceneView view{scene, camera};
-    Image           sheet{{kSize.width_, kSize.height_ * static_cast<unsigned>(materials.size())}, {}};
+    Image           sheet{
+                  {kSize.width_, kSize.height_ * static_cast<unsigned>(materials.size())},
+                  {}
+    };
     for (std::size_t row = 0; row < materials.size(); ++row) {
         foreground->material_ = materials[row];
         Expect(!foreground->material_.Transparent(), "Hashed mesh entered the transparent queue");
@@ -4071,7 +4196,62 @@ XOS::Nerion::Image TestAlphaHash(XOS::Nerion::Isolated& renderer) {
         }
         sheet.pixels_.insert(sheet.pixels_.end(), image.pixels_.begin(), image.pixels_.end());
     }
-    std::cout << "Hashed alpha retained opaque depth, expected coverage and the Morph noise grid\n";
+
+    /*
+     * The normal program should choose the same depth writers as Basic when opacity
+     * and tint alpha produce the same coverage. Run both normal shader entry points.
+     */
+    MeshNormalMaterial normal;
+    normal.alpha_hash_       = true;
+    normal.opacity_          = 0.7f;
+    normal.color_.a_         = 0.5f;
+    auto mappedNormal        = normal;
+    mappedNormal.normal_map_ = std::make_shared<Texture>(Image{
+        1, 1, {190, 128, 238, 255}
+    });
+    const std::array<MeshMaterial, 2> normalMaterials{normal, mappedNormal};
+
+    /*
+     * Preserve the original Basic and Standard sheet layout for the Three.js comparison.
+     */
+    Image normalSheet{
+        {kSize.width_, kSize.height_ * static_cast<unsigned>(normalMaterials.size())}, {}};
+    for (const auto& material : normalMaterials) {
+        foreground->material_ = material;
+        const auto image      = renderer.RenderToImage(view, kSize);
+
+        /*
+         * A blue pixel has no foreground depth. Visible normals have a nonzero red channel
+         * in both fixtures, regardless of their encoded value or output alpha.
+         */
+        for (std::size_t i = 0; i < image.pixels_.size(); i += 4) {
+            Expect(
+                (image.pixels_[i] > 0) == (sheet.pixels_[i] > 0),
+                "Normal material changed the stochastic depth mask");
+        }
+        foreground->SetMorphWeight(0, 1.0f);
+        foreground->position_.x_ = -kMorphShift;
+        const auto deformed      = renderer.RenderToImage(view, kSize);
+        Expect(deformed.pixels_ == image.pixels_, "Morph moved the normal material's alpha hash");
+        foreground->SetMorphWeight(0, 0.0f);
+        foreground->position_.x_ = 0.0f;
+
+        /*
+         * The override packet must preserve the same mask without replacing the depth probe.
+         */
+        foreground->material_ = full;
+        scene.SetOverrideMaterial(material);
+        Expect(
+            renderer.RenderToImage(view, kSize).pixels_ == image.pixels_,
+            "Scene override changed the normal material's alpha hash");
+        scene.override_material_.reset();
+        normalSheet.pixels_.insert(
+            normalSheet.pixels_.end(), image.pixels_.begin(), image.pixels_.end());
+    }
+    std::cout << "Hashed alpha retained depth, expected coverage and the Morph noise grid\n";
+    if (normalOutput) {
+        return normalSheet;
+    }
     return sheet;
 }
 
@@ -4167,7 +4347,166 @@ XOS::Nerion::Image TestBasicMaps(XOS::Nerion::Isolated& renderer) {
     Expect(std::equal(unlit.pixels_.begin(), unlit.pixels_.end(),
                       sheet.pixels_.begin() + 2 * unlit.pixels_.size()),
            "Direct lighting changed baked unlit shading");
+
+    /*
+     * The native batch must preserve independent AO, light and alpha coordinates as well
+     * as instance tint. Use the same placements as separate commands for the reference.
+     */
+    foreground->visible_ = false;
+    const auto batch = std::make_shared<InstancedMesh>(geometry, cutout, 2);
+    std::array<std::shared_ptr<InstancedMesh>, 2> singles;
+    for (std::size_t index = 0; index < batch->Count(); ++index) {
+        auto model = batch->GetMatrixAt(index);
+        model[0] = model[5] = 0.25f;
+        model[12] = index == 0 ? -0.75f : 0.75f;
+        model[14] = 0.5f;
+        const Vec3 tint = index == 0 ? Vec3{1, 0.5f, 0.75f} : Vec3{0.5f, 1, 0.5f};
+        batch->SetMatrixAt(index, model);
+        batch->SetColorAt(index, tint);
+        singles[index] = std::make_shared<InstancedMesh>(geometry, cutout, 1);
+        singles[index]->SetMatrixAt(0, model);
+        singles[index]->SetColorAt(0, tint);
+        scene.Add(singles[index]);
+    }
+    const auto separate = renderer.RenderToImage(view, kSize);
+    for (const auto& single : singles) {
+        single->visible_ = false;
+    }
+    scene.Add(batch);
+    const auto combined = renderer.RenderToImage(view, kSize);
+    const auto stats    = renderer.LastMeshInstanceStats();
+    Expect(stats.placements_ == 2 && stats.draw_calls_ == 1 &&
+               separate.pixels_ == combined.pixels_,
+           "Batching changed Basic maps, coverage, or instance tint");
     std::cout << "Basic baked light, AO, UV selection and independent alpha passed\n";
+    return sheet;
+}
+
+/**
+ * @brief Verify classic maps and combined Standard coverage, optics and vertex height.
+ * @param renderer Native backend under comparison.
+ * @return Stacked images of Phong, Lambert, glossy Phong and layered Standard.
+ */
+XOS::Nerion::Image TestLitSurfaceMaps(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    constexpr PixelSize                kSize{64, 64};
+    constexpr Pixel                    kClear{0, 0, 0, 0};
+    const auto                         plane = Geometry::Plane(1.5f, 1.5f);
+    std::vector<Geometry::SecondaryUv> alternate;
+    for (const auto& vertex : plane->Vertices()) {
+        /*
+         * Use a reversed channel for Alpha and gloss, and a distinct channel for baked
+         * light. The visible left half depends on selecting the authored UV for each map.
+         */
+        const auto uv = vertex.uv_;
+        alternate.push_back({
+            Vec2{1 - uv.x_, uv.y_},
+            uv, Vec2{}
+        });
+    }
+    const auto geometry = std::make_shared<Geometry>(
+        std::vector<Vertex>{plane->Vertices().begin(), plane->Vertices().end()},
+        std::vector<std::uint32_t>{plane->Indices().begin(), plane->Indices().end()},
+        std::vector<SkinVertex>{},
+        std::vector<MorphTarget>{},
+        std::move(alternate));
+    const auto texture = [](std::vector<std::uint8_t> rgba) {
+        return std::make_shared<Texture>(
+            Image{
+                {2, 1},
+                std::move(rgba)
+        },
+            TextureColorSpace::LINEAR,
+            TextureSampling{TextureSampling::Filter::NEAREST, TextureSampling::Filter::NEAREST});
+    };
+    const auto alpha =
+        Texture::WithCoordinates(texture({255, 0, 255, 255, 255, 255, 255, 0}), {.channel_ = 1});
+    const auto light =
+        Texture::WithCoordinates(texture({128, 64, 32, 255, 32, 64, 128, 255}), {.channel_ = 2});
+    const auto ao = texture({128, 0, 255, 255, 255, 0, 128, 255});
+
+    Scene              scene;
+    const auto         mesh = scene.CreateChild<Mesh>(geometry);
+    OrthographicCamera camera{-1, 1, 1, -1, 0.1f, 12};
+    camera.position_.z_ = 3;
+    renderer.SetTransparentBackground(true);
+    renderer.SetOutputTransform({});
+    renderer.SetPostEffects({});
+    const auto render = [&] { return renderer.RenderToImage(SceneView{scene, camera}, kSize); };
+    Image      sheet{
+             {kSize.width_, 4 * kSize.height_},
+             {}
+    };
+    const auto record = [&](const Image& image) {
+        sheet.pixels_.insert(sheet.pixels_.end(), image.pixels_.begin(), image.pixels_.end());
+    };
+    const auto checkBaked = [&](auto material) {
+        material.light_map_           = light;
+        material.light_map_intensity_ = std::numbers::pi_v<float>;
+        material.ao_map_              = ao;
+        material.alpha_map_           = alpha;
+        material.alpha_test_          = 0.5f;
+        mesh->material_               = material;
+        const auto image              = render();
+        ExpectPixel(image, 16, 32, {64, 32, 16, 255}, 1);
+        ExpectPixel(image, 48, 32, kClear, 0);
+        record(image);
+    };
+    checkBaked(MeshPhongMaterial{});
+    checkBaked(MeshLambertMaterial{});
+
+    /*
+     * A black diffuse surface reveals only direct Phong gloss. Use a red-channel mask
+     * with identical green and alpha on both sides so either incorrect channel is visible.
+     */
+    const auto lamp    = scene.CreateChild<DirectionalLight>(Color{1, 1, 1, 1}, 2);
+    lamp->position_.z_ = 4;
+    MeshPhongMaterial glossy;
+    glossy.color_     = {0, 0, 0, 1};
+    glossy.specular_  = {0.8f, 0.8f, 0.8f, 1};
+    glossy.shininess_ = 8;
+    glossy.specular_map_ =
+        Texture::WithCoordinates(texture({0, 255, 255, 255, 255, 255, 255, 255}), {.channel_ = 1});
+    mesh->material_  = glossy;
+    const auto gloss = render();
+    Expect(ReadPixel(gloss, 16, 32)[0] > 40, "Phong gloss did not follow the red-channel map");
+    ExpectPixel(gloss, 48, 32, {0, 0, 0, 255}, 0);
+    record(gloss);
+
+    /*
+     * Distinct mask and anisotropy sources exercise the packed data path, while vertex
+     * height, clearcoat and coating roughness use their own native bindings.
+     */
+    MeshStandardMaterial layered;
+    layered.alpha_map_               = alpha;
+    layered.alpha_test_              = 0.5f;
+    layered.clearcoat_               = 0.7f;
+    layered.clearcoat_roughness_map_ = ao;
+    layered.anisotropy_              = 0.5f;
+    layered.anisotropy_map_          = texture({255, 128, 255, 255, 128, 255, 255, 255});
+    layered.displacement_map_        = std::make_shared<Texture>(Image{
+               {1, 1},
+               {255, 0, 0, 0}
+    });
+    layered.displacement_scale_      = 0.375f;
+    layered.displacement_bias_       = 0.125f;
+    mesh->material_                  = layered;
+    PerspectiveCamera perspective{45, 0.1f, 12};
+    perspective.position_.z_ = 3;
+    const auto layeredView   = SceneView{scene, perspective};
+    const auto displaced     = renderer.RenderToImage(layeredView, kSize);
+    Expect(ReadPixel(displaced, 24, 32)[3] == 255, "Packed alpha removed the covered half");
+    ExpectPixel(displaced, 40, 32, kClear, 0);
+    record(displaced);
+
+    mesh->material_.Standard()->displacement_map_.reset();
+    const auto undisplaced = renderer.RenderToImage(layeredView, kSize);
+    Expect(undisplaced.pixels_ != displaced.pixels_, "Lit height did not move geometry");
+    mesh->position_.z_    = 0.5f;
+    const auto translated = renderer.RenderToImage(layeredView, kSize);
+    Expect(ShadowDifference(translated, displaced) <= 2,
+           "Lit height changed the optical layers relative to equivalent geometry");
+    std::cout << "Phong and Lambert maps, packed Standard alpha and layered height passed\n";
     return sheet;
 }
 
@@ -4928,7 +5267,7 @@ XOS::Nerion::Image RenderScreenReflections(
 }
 
 /**
- * @brief Verify reflection coverage, roughness, unlit depth, missed rays and glass ordering.
+ * @brief Verify reflection hits, receiver precision, roughness, depth and glass ordering.
  * @param renderer Renderer instance used by the test or capture.
  */
 void TestScreenReflections(XOS::Nerion::Isolated& renderer) {
@@ -4975,6 +5314,22 @@ void TestScreenReflections(XOS::Nerion::Isolated& renderer) {
         }
     }
     Expect(tintedHits > 120, "Glass did not sample the tinted screen reflection");
+
+    /*
+     * The nearly coplanar first depth sample on this floor must not stop the
+     * reflected ray before it reaches the blue panel farther down the screen.
+     */
+    using namespace XOS::Nerion;
+    Scene      grazing;
+    const auto camera = sample::ConfigureIndirectLight(grazing);
+    grazing.SetScreenSpaceReflections(ScreenSpaceReflectionOptions{});
+    renderer.SetOutputTransform({ToneMapping::ACES_FILMIC, 1, true});
+    const auto reflected =
+        ReadPixel(renderer.RenderToImage(SceneView{grazing, camera}, {960, 640}), 612, 464);
+    renderer.SetOutputTransform({});
+    Expect(
+        reflected[2] > reflected[0] + 40 && reflected[3] == 255,
+        "An unresolved initial depth crossing hid the blue panel's reflection");
 }
 
 /**
@@ -5618,17 +5973,92 @@ XOS::Nerion::Image CapturePlanarReflection(XOS::Nerion::Isolated& renderer) {
     }
     Expect(mismatched < 24, "Clipping a View shifted its mirrored projection");
 
-    auto second = std::make_shared<Reflector>(Geometry::Plane(0.35f, 0.8f), mirror->Options());
+    auto secondOptions   = mirror->Options();
+    secondOptions.color_ = {0.15f, 0.35f, 0.85f, 1};
+    auto second          = std::make_shared<Reflector>(Geometry::Plane(0.35f, 0.8f), secondOptions);
     second->position_.Set(1.85f, 1.35f, 0);
     scene.Add(second);
     Detail::Compositor planner;
-    const auto& plan = planner.Build(pair, pairSize, 1, {});
-    const auto receivers = std::ranges::count_if(plan.draws_, [](const Detail::Draw& draw) {
-        return draw.reflection_.has_value();
-    });
-    Expect(receivers == 4 && plan.planar_scratch_.size() == 1,
-           "Coplanar mirrors or sequential Views allocated redundant capture targets");
+    const auto&        plan      = planner.Build(pair, pairSize, 1, {});
+    const auto         receivers = std::ranges::count_if(
+        plan.draws_, [](const Detail::Draw& draw) { return draw.reflection_.has_value(); });
+    Expect(
+        receivers == 4 && plan.planar_scratch_.size() == 1,
+        "Coplanar mirrors or sequential Views allocated redundant capture targets");
     planner.Finish(true);
+    const auto reflectedPair = renderer.RenderToImage(pair, pairSize);
+    Expect(reflectedPair.pixels_ != shared.pixels_, "The second mirror did not draw its tint");
+    Expect(
+        renderer.ComposeToImage(pair, pairSize).pixels_ == reflectedPair.pixels_,
+        "Retained Views lost the shared capture during composition");
+    second->visible_ = false;
+    Expect(
+        renderer.RenderToImage(pair, pairSize).pixels_ == shared.pixels_,
+        "Removing a coplanar mirror changed the remaining reflection");
+
+    if (renderer.SupportsScreenSpaceAmbientOcclusion()) {
+        /*
+         * Two coplanar panels share one capture on opposite sides of the opaque
+         * resolve. Their baked reflection has no ambient-occlusion response.
+         */
+        Scene split;
+        split.background_ = Color{0.24f, 0.59f, 0.76f, 1};
+
+        /*
+         * The planner skips AO without an opaque lit surface. Keep a lit panel
+         * away from both mirror sample points and draw it before the mirrors.
+         */
+        const auto lit =
+            split.CreateChild<Mesh>(Geometry::Plane(0.15f, 0.15f), MeshStandardMaterial{});
+        lit->position_.y_      = 0.55f;
+        lit->render_order_     = -1;
+        const auto       panel = Geometry::Plane(0.75f, 1.4f);
+        ReflectorOptions settings;
+        settings.color_               = {0.81f, 0.28f, 0.66f, 1};
+        settings.samples_             = 1;
+        auto left                     = split.CreateChild<Reflector>(panel, settings);
+        left->position_.x_            = -0.5f;
+        settings.color_.a_            = 0.5f;
+        auto right                    = split.CreateChild<Reflector>(panel, settings);
+        right->position_.x_           = 0.5f;
+        right->material_.transparent_ = true;
+        OrthographicCamera splitCamera{-1, 1, 0.75f, -0.75f, 0.1f, 10};
+        splitCamera.position_.z_ = 3;
+        const SceneView splitView{split, splitCamera};
+        const auto      before = renderer.RenderToImage(splitView, size);
+        split.SetScreenSpaceAmbientOcclusion(ScreenSpaceAmbientOcclusionOptions{});
+
+        /*
+         * Verify that this fixture crosses the full-screen resolve with the same
+         * native capture. Drawing either panel with a different camera can hide the bug.
+         */
+        const auto& splitFrame = planner.Build(splitView, size, 1, {});
+        const auto  main       = std::ranges::find_if(splitFrame.passes_, [](const auto& pass) {
+            const auto* draw = std::get_if<Detail::DrawPass>(&pass);
+            return draw && draw->screen_lighting_.has_value();
+        });
+        Expect(main != splitFrame.passes_.end(), "Expected the opaque screen-lighting resolve");
+        const auto& beauty   = std::get<Detail::DrawPass>(*main);
+        const auto  boundary = beauty.OpaqueEnd();
+        Expect(
+            boundary == beauty.first_ + 2 && beauty.count_ == 3 &&
+                splitFrame.draws_[boundary - 1].reflection_ &&
+                splitFrame.draws_[boundary - 1].reflection_ ==
+                    splitFrame.draws_[boundary].reflection_,
+            "Expected adjacent opaque and translucent mirrors sharing one capture");
+        planner.Finish(true);
+
+        /*
+         * Allow two byte values of rounding when the opaque resolve changes precision.
+         */
+        const auto    after      = renderer.RenderToImage(splitView, size);
+        constexpr int kReceiverX = 96;
+        constexpr int kReceiverY = 48;
+        const auto    expected   = ReadPixel(before, kReceiverX, kReceiverY);
+        Expect(
+            expected != ReadPixel(before, 64, kReceiverY), "The translucent mirror is invisible");
+        ExpectPixel(after, kReceiverX, kReceiverY, expected);
+    }
     return atlas;
 }
 
@@ -5765,6 +6195,12 @@ XOS::Nerion::Image CaptureDepthMirror(XOS::Nerion::Isolated& renderer) {
         plan.planar_scratch_.size() == 1 && plan.planar_depth_.size() == 2,
         "Coplanar depth mirrors did not share their color and depth capture");
     planner.Finish(true);
+    view.SetPostEffects({});
+    const auto both    = renderer.RenderToImage(view, size);
+    coplanar->visible_ = false;
+    const auto one     = renderer.RenderToImage(view, size);
+    Expect(both.pixels_ != one.pixels_ && one.pixels_ == smaller.pixels_,
+           "Sharing the depth capture changed the mirrors' independent opacity");
     Image atlas{
         {size.width_, size.height_ * 6},
         {}
@@ -6038,7 +6474,9 @@ void TestHighQualityRendering(XOS::Nerion::Isolated& renderer) {
             }
         }
         Expect(contacts > 80, "Orthographic horizon AO did not find enough contacts");
+    }
 
+    if (renderer.SupportsScreenSpaceReflections()) {
         auto narrow                         = *scene.ScreenSpaceReflections();
         narrow.prefilter_rough_reflections_ = false;
         SceneView unfiltered{scene, camera};
@@ -6560,6 +6998,24 @@ XOS::Nerion::Image TestSmaa(XOS::Nerion::Isolated& renderer) {
     const auto original = renderer.RenderToImage(view, kSize);
     view.SetPostEffects({PostEffect::SMAA});
     const auto softened = renderer.ComposeToImage(view, kSize);
+
+    /*
+     * The first temporary is dead by the time the last draw writes the
+     * filtered color. Check both compatible formats and the disabled path.
+     */
+    Detail::Compositor planner;
+    const auto& ldr = planner.Build(view, kSize, 1, {}, {}, true, {});
+    Expect(ldr.post_process_scratch_.size() == 2, "SMAA retained a dead edge attachment");
+    planner.Finish(false);
+    view.SetPostEffects({PostEffect::Bloom(0.75f)});
+    const auto& hdr = planner.Build(view, kSize, 1, {}, {.linear_hdr_ = true}, true, {});
+    Expect(hdr.post_process_scratch_.size() == 2, "Bloom retained the first convolution image");
+    planner.Finish(false);
+    view.SetPostEffects({PostEffect::Bloom(0)});
+    const auto& inactive = planner.Build(view, kSize, 1, {}, {}, true, {});
+    Expect(inactive.post_process_scratch_.empty(), "Disabled Bloom allocated a destination");
+    planner.Finish(false);
+    view.SetPostEffects({PostEffect::SMAA});
 
     std::size_t changed = 0;
     // Antialias hundreds of boundary pixels while leaving the broad uniform faces unchanged.
@@ -8929,6 +9385,11 @@ void TestMaterialShadowClipping(XOS::Nerion::Isolated& renderer) {
     // Use deliberately unrelated red and alpha values to verify green-channel shadow coverage.
     auto mappedBasic = maskedBasic;
     mappedBasic.unlit_.alpha_map_ = std::make_shared<Texture>(Image{1, 1, {255, 64, 255, 255}});
+    const auto splitAlpha = std::make_shared<Texture>(
+        Image{2, 1, {255, 0, 255, 255, 255, 255, 255, 255}},
+        TextureColorSpace::LINEAR,
+        TextureSampling{.magnification_ = TextureSampling::Filter::NEAREST,
+                        .minification_ = TextureSampling::Filter::NEAREST});
     MeshStandardMaterial thinLit;
     thinLit.map_          = thinMap;
     thinLit.double_sided_ = true;
@@ -8981,8 +9442,18 @@ void TestMaterialShadowClipping(XOS::Nerion::Isolated& renderer) {
         caster->cast_shadow_ = true;
         Expect(capture().pixels_ == clear.pixels_, "The green alpha map did not cut out the shadow");
         caster->material_.unlit_.alpha_cutoff_ = 0.2f;
-        Expect(ShadowDifference(clear, capture()) > 100,
+        const auto solid = capture();
+        Expect(ShadowDifference(clear, solid) > 100,
                "A passing green alpha map did not cast a shadow");
+        /*
+         * Keep the base UVs fixed and move the alpha lookup onto either clamped edge.
+         * Only the edge with nonzero green should keep the full caster silhouette.
+         */
+        auto& alpha = caster->material_.unlit_.alpha_map_;
+        alpha = Texture::WithCoordinates(splitAlpha, {.offset_ = {-1, 0}});
+        Expect(capture().pixels_ == clear.pixels_, "The caster ignored its independent alpha UV");
+        alpha = Texture::WithCoordinates(splitAlpha, {.offset_ = {1, 0}});
+        Expect(capture().pixels_ == solid.pixels_, "The opaque alpha edge lost shadow coverage");
     }
     std::cout << "Material clipping, opaque and masked shadow silhouettes, directional and point "
                  "atlas passed\n";
@@ -9380,7 +9851,13 @@ void TestMorphColorShadows(XOS::Nerion::Isolated& renderer) {
     const auto render = [&] { return renderer.RenderToImage(view, {128, 128}); };
     const auto clear = render();
     caster->cast_shadow_ = true;
-    for (const auto& material : std::array<MeshMaterial, 2>{cutout, lit}) {
+    /*
+     * The passing green-channel mask stays bound while the source vertex color
+     * becomes transparent. The shadow shader must consume the deformed color.
+     */
+    auto separateAlpha = cutout;
+    separateAlpha.unlit_.alpha_map_ = std::make_shared<Texture>(Image{1, 1, {255, 200, 255, 255}});
+    for (const auto& material : std::array<MeshMaterial, 3>{cutout, lit, separateAlpha}) {
         caster->material_ = material;
         caster->SetMorphWeight(0, 0);
         Expect(ShadowDifference(clear, render()) > 100, "The opaque pose did not cast a shadow");
@@ -9717,16 +10194,19 @@ XOS::Nerion::Image CaptureInstanceMorphs(XOS::Nerion::Isolated& renderer, bool a
         }
         const auto drawn = renderer.RenderToImage(view, kSize);
         const auto stats = renderer.LastMeshInstanceStats();
-        Expect(stats.placements_ == instances->Count() * 2 && stats.draw_calls_ == 2,
-               "Mixed per-slot morphs did not retain one native batch per material group");
+        Expect(
+            stats.placements_ == instances->Count() * 2 && stats.draw_calls_ == 2,
+            "Mixed per-slot morphs did not retain one native batch per material group");
         // Pixel equivalence alone would also pass with the larger native placement records.
-        const auto bases = renderer.GetBackend() == Backend::VULKAN
-                               ? stats.draw_calls_ * sizeof(Detail::RasterInstanceBasis)
-                               : 0;
-        Expect(stats.uploaded_bytes_ + stats.reused_bytes_ ==
-                   stats.placements_ * sizeof(Detail::CompactRasterInstance) + bases,
-               "A shared-basis Morph batch uploaded redundant placement matrices");
-        const auto separated = renderer.RenderToImage(individual, kSize);
+        const auto bases =
+            renderer.GetBackend() == Backend::VULKAN || renderer.GetBackend() == Backend::D3D12
+                ? stats.draw_calls_ * sizeof(Detail::RasterInstanceBasis)
+                : 0;
+        Expect(
+            stats.uploaded_bytes_ + stats.reused_bytes_ ==
+                stats.placements_ * sizeof(Detail::CompactRasterInstance) + bases,
+            "A shared-basis Morph batch uploaded redundant placement matrices");
+        const auto separated  = renderer.RenderToImage(individual, kSize);
         const auto standalone = renderer.LastMeshInstanceStats();
         Expect(standalone.draw_calls_ == standalone.placements_ &&
                    standalone.placements_ == instances->Count() * 2,
@@ -9734,6 +10214,35 @@ XOS::Nerion::Image CaptureInstanceMorphs(XOS::Nerion::Isolated& renderer, bool a
         Expect(drawn.pixels_ == separated.pixels_,
                "Batched morphs changed position, normal, color or cutoff");
         sheet.pixels_.insert(sheet.pixels_.end(), drawn.pixels_.begin(), drawn.pixels_.end());
+    }
+    if (!absolute) {
+        /*
+         * Each sample shares the same positioned and morphed packets. Compare with
+         * separate meshes to catch stale pose bindings or an omitted sample offset.
+         */
+        constexpr unsigned kSamples = 4;
+        SceneView          sampled{scene, camera};
+        SceneView          sampledReference{reference, camera};
+        sampled.SetSsaa(SsaaOptions{kSamples, false});
+        sampledReference.SetSsaa(SsaaOptions{kSamples, false});
+        const auto rendered = renderer.RenderToImage(sampled, kSize);
+        const auto stats    = renderer.LastMeshInstanceStats();
+        Expect(
+            stats.draw_calls_ == 2 * kSamples && stats.placements_ == 2 * kSamples * (kCount - 1) &&
+                rendered.pixels_ == renderer.RenderToImage(sampledReference, kSize).pixels_,
+            "Jittered camera samples changed batched Morph poses or pixel coverage");
+        if (renderer.GetBackend() == Backend::D3D12) {
+            /*
+             * Both material groups can bind the same placements for all later samples.
+             */
+            const auto firstSampleBytes =
+                2 * (sizeof(Detail::RasterInstanceBasis) +
+                     (kCount - 1) * sizeof(Detail::CompactRasterInstance));
+            Expect(
+                stats.uploaded_bytes_ <= firstSampleBytes &&
+                    stats.reused_bytes_ >= (kSamples - 1) * firstSampleBytes,
+                "D3D12 rebuilt the placement buffers in later jittered samples");
+        }
     }
     return sheet;
 }
@@ -9818,43 +10327,68 @@ void TestSunShadowPlans() {
 /**
  * @brief Compare opaque depth batches against individually submitted silhouettes.
  * @param renderer Backend that must preserve rigid, morphed and mirrored depths.
+ * @return Both camera views of the optimized full-range shadow receivers.
  */
-void TestOpaqueShadowInstances(XOS::Nerion::Isolated& renderer) {
+XOS::Nerion::Image TestOpaqueShadowInstances(XOS::Nerion::Isolated& renderer) {
     using namespace XOS::Nerion;
     Scene scene;
     scene.shadows_enabled_ = true;
     scene.shadow_map_size_ = 256;
-    const auto receiver = scene.CreateChild<Mesh>(Geometry::Box(5, 0.1f, 5), MeshStandardMaterial{});
-    receiver->position_.y_ = -0.05f;
+    const auto receiver =
+        scene.CreateChild<Mesh>(Geometry::Box(5, 0.1f, 5), MeshStandardMaterial{});
+    receiver->position_.y_    = -0.05f;
     receiver->receive_shadow_ = true;
-    const auto light = scene.CreateChild<SunLight>(Color{1, 1, 1, 1}, 2);
-    light->cast_shadow_ = true;
+    const auto light          = scene.CreateChild<SunLight>(Color{1, 1, 1, 1}, 2);
+    light->cast_shadow_       = true;
     light->position_.Set(1, 5, 1);
 
-    const auto base = Geometry::Box(0.25f, 0.3f, 0.23f);
-    MorphTarget shift;
-    shift.positions_.assign(base->Vertices().size(), {0.18f, 0, 0.12f});
+    /*
+     * Author duplicate vertices across copies so the full opaque batch warrants an
+     * alternate index buffer. The two poses share base positions and separate when
+     * morphed, so welding based only on the base position changes the shadow.
+     */
+    constexpr std::size_t      kCopies = 8;
+    const auto                 base    = Geometry::Box(0.25f, 0.3f, 0.23f);
+    std::vector<Vertex>        vertices;
+    std::vector<std::uint32_t> indices;
+    MorphTarget                shift;
+    for (std::size_t copy = 0; copy < kCopies; ++copy) {
+        const auto offset = static_cast<std::uint32_t>(vertices.size());
+        const Vec3 delta  = copy % 2 ? Vec3{-0.18f, 0, -0.12f} : Vec3{0.18f, 0, 0.12f};
+        vertices.insert(vertices.end(), base->Vertices().begin(), base->Vertices().end());
+        shift.positions_.insert(shift.positions_.end(), base->Vertices().size(), delta);
+
+        /*
+         * Keep the authored winding and reference each copy's own positional deltas.
+         */
+        for (const auto index : base->Indices()) {
+            indices.push_back(offset + index);
+        }
+    }
     const auto geometry = std::make_shared<const Geometry>(
-        std::vector<Vertex>{base->Vertices().begin(), base->Vertices().end()},
-        std::vector<std::uint32_t>{base->Indices().begin(), base->Indices().end()},
-        std::vector<SkinVertex>{}, std::vector{shift});
+        std::move(vertices), std::move(indices), std::vector<SkinVertex>{}, std::vector{shift});
+    Expect(
+        Detail::MakeShadowIndices(*geometry).size() == geometry->Indices().size(),
+        "Native opaque shadow batches must exercise the alternate index stream");
     constexpr std::size_t kCount = 104;
     const auto batch = scene.CreateChild<InstancedMesh>(geometry, MeshStandardMaterial{}, kCount);
     const auto reference = scene.CreateChild<Group>();
-    batch->cast_shadow_ = true;
-    reference->visible_ = false;
+    batch->cast_shadow_  = true;
+    reference->visible_  = false;
     for (std::size_t index = 0; index < kCount; ++index) {
-        // Both winding runs exceed one 48-instance block. The first slot is rigid so the
-        // batch's delta binding must work even if the leading caster has no Morph records.
+        /*
+         * Both winding runs exceed one 48-instance block. The first slot is rigid so the
+         * batch's delta binding must work even if the leading caster has no Morph records.
+         */
         auto matrix = batch->GetMatrixAt(index);
         matrix[0]   = index < kCount / 2 ? 1 : -1;
         matrix[12]  = (static_cast<float>(index % 13) - 6) * 0.33f;
         matrix[13]  = 1;
         matrix[14]  = (static_cast<float>(index / 13) - 3.5f) * 0.49f;
         batch->SetMatrixAt(index, matrix);
-        const auto control = reference->CreateChild<Mesh>(geometry, MeshStandardMaterial{});
+        const auto control    = reference->CreateChild<Mesh>(geometry, MeshStandardMaterial{});
         control->cast_shadow_ = true;
-        control->matrix_ = matrix;
+        control->matrix_      = matrix;
         if (index % 5 != 0) {
             const auto weight = static_cast<float>(index) / kCount;
             batch->SetMorphAt(index, std::array{weight});
@@ -9862,8 +10396,10 @@ void TestOpaqueShadowInstances(XOS::Nerion::Isolated& renderer) {
         }
     }
 
-    // Both near planes hide the casters. Distinct fitted projections must retain their own
-    // batch offsets through two shadow passes in the same submission.
+    /*
+     * Both near planes hide the casters. Distinct fitted projections must retain their own
+     * batch offsets through two shadow passes in the same submission.
+     */
     OrthographicCamera camera{-2.5f, 2.5f, 2.5f, -2.5f, 5.5f, 20};
     camera.position_.Set(0, 6, 0);
     OrthographicCamera shifted{-2.5f, 2.5f, 2.5f, -2.5f, 5.5f, 20};
@@ -9872,13 +10408,36 @@ void TestOpaqueShadowInstances(XOS::Nerion::Isolated& renderer) {
     ViewGroup root;
     root.Add(SceneView{scene, camera}).SetBounds({0, 0, 128, 128});
     root.Add(SceneView{scene, shifted}).SetBounds({128, 0, 128, 128});
-    const auto render = [&] { return renderer.RenderToImage(root, {256, 128}); };
+    const auto render    = [&] { return renderer.RenderToImage(root, {256, 128}); };
     const auto instanced = render();
-    batch->visible_ = false;
-    const auto clear = render();
-    reference->visible_ = true;
-    Expect(ShadowDifference(clear, instanced) > 500 && render().pixels_ == instanced.pixels_,
-           "Opaque shadow batches changed an individual caster silhouette or lost its depth");
+    batch->visible_      = false;
+    const auto clear     = render();
+    reference->visible_  = true;
+    Expect(
+        ShadowDifference(clear, instanced) > 500 && render().pixels_ == instanced.pixels_,
+        "Opaque shadow batches changed an individual caster silhouette or lost its depth");
+
+    /*
+     * Restrict the same GPU geometry to the first pose group. The original indices are
+     * still required even after the full-range draw populated the alternate index cache.
+     */
+    geometry->SetDrawRange(0, static_cast<std::uint32_t>(base->Indices().size()));
+    const auto partialReference = render();
+    reference->visible_         = false;
+    batch->visible_             = true;
+    Expect(
+        ShadowDifference(instanced, partialReference) > 50 &&
+            render().pixels_ == partialReference.pixels_,
+        "A partial shadow batch must use the authored index range");
+
+    /*
+     * Restoring the full range must reuse the alternate stream with the original poses.
+     */
+    geometry->SetDrawRange(0);
+    Expect(
+        render().pixels_ == instanced.pixels_,
+        "Restoring a full shadow batch changed the original silhouette");
+    return instanced;
 }
 
 /**
@@ -9924,7 +10483,8 @@ void VerifyShadowIndices() {
 
     // Sharing a base position is insufficient when two vertices can deform differently.
     const auto              positions = geometry->Vertices();
-    const auto&             deltas    = geometry->MorphTargets().front().positions_;
+    const auto              morphs    = geometry->MorphTargets();
+    const auto&             deltas    = morphs.front().positions_;
     std::array<unsigned, 4> hits{};
     for (std::size_t i = 0; i < optimized.size(); i += 3) {
         const auto corner = optimized[i];
@@ -9949,6 +10509,42 @@ void VerifyShadowIndices() {
 }
 
 /**
+ * @brief Check dirty records at opposite ends of a batch large enough for worker packing.
+ */
+void VerifyCompactPlacementEdits() {
+    using namespace XOS::Nerion;
+    using namespace XOS::Nerion::Detail;
+
+    /*
+     * Editing one clip column and one tint in different work ranges must yield
+     * a single interval covering both without counting unchanged records as writes.
+     */
+    constexpr std::size_t  kCount = 4097;
+    constexpr std::size_t  kFirst = 3;
+    constexpr std::size_t  kLast  = kCount - 3;
+    const Draw             prototype{.transform_ = Matrix{1}, .model_ = Matrix{1}};
+    std::vector<Draw>      draws(kCount, prototype);
+    std::vector<std::byte> records(kCount * sizeof(CompactRasterInstance));
+    const auto             initial = PackCompactRasterInstanceBatch(draws, records, {}, 0);
+    Expect(
+        initial.written_bytes_ == records.size() && initial.end_changed_ == kCount,
+        "The compact packer did not initialize the full native stream");
+    draws[kFirst].transform_[3].x  = 0.5f;
+    draws[kLast].instance_tint_.x_ = 0.25f;
+    const auto edited              = PackCompactRasterInstanceBatch(draws, records, {}, kCount);
+    Expect(
+        edited.written_bytes_ == 2 * sizeof(glm::vec4) && edited.first_changed_ == kFirst &&
+            edited.end_changed_ == kLast + 1 && edited.first_clip_changed_ == kFirst &&
+            edited.end_clip_changed_ == kFirst + 1 && edited.first_attribute_changed_ == kLast &&
+            edited.end_attribute_changed_ == kLast + 1,
+        "Compact packing lost the changed clip or tint interval");
+    const auto stable = PackCompactRasterInstanceBatch(draws, records, {}, kCount);
+    Expect(
+        !stable.written_bytes_ && !stable.end_changed_,
+        "Unchanged compact placements must leave the native stream untouched");
+}
+
+/**
  * @brief Verify tinted relative and absolute instance morphs, shadows, and the record limit.
  * @param renderer Native backend under test.
  * @return Four reference rows covering two geometry encodings and two visible prefixes.
@@ -9956,13 +10552,14 @@ void VerifyShadowIndices() {
 XOS::Nerion::Image TestInstanceMorphs(XOS::Nerion::Isolated& renderer) {
     TestSunShadowPlans();
     VerifyShadowIndices();
+    VerifyCompactPlacementEdits();
     auto sheet = CaptureInstanceMorphs(renderer, false);
     const auto absolute = CaptureInstanceMorphs(renderer, true);
     sheet.size_.height_ += absolute.size_.height_;
     sheet.pixels_.insert(sheet.pixels_.end(), absolute.pixels_.begin(), absolute.pixels_.end());
     TestInstanceMorphTintCapacity(renderer);
     TestInstanceMorphShadows(renderer);
-    TestOpaqueShadowInstances(renderer);
+    static_cast<void>(TestOpaqueShadowInstances(renderer));
     std::cout << "Tinted instance morphs, native batching, pose capacity and shadow coverage passed\n";
     return sheet;
 }
@@ -10193,18 +10790,20 @@ XOS::Nerion::Image TestCustomBlending(XOS::Nerion::Isolated& renderer) {
         {32, 0, 48, 128}, {0, 32, 0, 128}, {32, 16, 48, 64}, {96, 64, 143, 128},
         {40, 48, 84, 128}, {56, 56, 72, 128}, {56, 40, 84, 128}, {64, 56, 96, 191},
     }};
-    Scene scene;
+    Scene                                    scene;
+    std::array<std::shared_ptr<Mesh>, styles.size()> overlays;
     for (std::size_t index = 0; index < styles.size(); ++index) {
         const auto x = float(2 * int(index % 4) - 3);
         const auto y = index < 4 ? 1.0f : -1.0f;
-        auto base = std::make_shared<Mesh>(backdrop, MeshBasicMaterial{kBackdrop, {}, 0.5f, true});
-        auto front = std::make_shared<Mesh>(foreground,
-                                            MeshBasicMaterial{kForeground, {}, opacity[index], true});
+        auto base  = std::make_shared<Mesh>(backdrop, MeshBasicMaterial{kBackdrop, {}, 0.5f, true});
+        auto front = std::make_shared<Mesh>(
+            foreground, MeshBasicMaterial{kForeground, {}, opacity[index], true});
         base->position_.Set(x, y, 0);
         front->position_.Set(x, y, 0.5f);
-        front->render_order_ = 1;
-        front->material_.blending_ = MaterialBlendMode::CUSTOM;
+        front->render_order_           = 1;
+        front->material_.blending_     = MaterialBlendMode::CUSTOM;
         front->material_.custom_blend_ = styles[index];
+        overlays[index]                = front;
         scene.Add(base);
         scene.Add(front);
     }
@@ -10214,7 +10813,7 @@ XOS::Nerion::Image TestCustomBlending(XOS::Nerion::Isolated& renderer) {
     renderer.SetOutputTransform({});
     renderer.SetPostEffects({});
     const SceneView view{scene, camera};
-    const auto verify = [&](const Image& image) {
+    const auto      verify = [&](const Image& image) {
         for (int index = 0; index < int(kExpected.size()); ++index) {
             ExpectPixel(image, 32 + 64 * (index % 4), 32 + 64 * (index / 4), kExpected[index], 2);
         }
@@ -10223,6 +10822,33 @@ XOS::Nerion::Image TestCustomBlending(XOS::Nerion::Isolated& renderer) {
     verify(image);
     scene.SetMsaaSamples(4);
     verify(renderer.RenderToImage(view, kExtent));
+    /*
+     * A single RGB operation consumes both an independent color and scalar alpha constant.
+     * Use different coverage factors to expose accidental reuse of the RGB constant in alpha.
+     */
+    constexpr Color kMixedConstant{0.125f, 0.25f, 0.5f, 0.75f};
+    overlays[4]->material_.custom_blend_ = {
+        Factor::CONSTANT_COLOR,
+        Factor::ONE_MINUS_CONSTANT_ALPHA,
+        Equation::ADD,
+        Factor::CONSTANT_ALPHA,
+        Factor::ZERO,
+        {},
+        kMixedConstant};
+    overlays[5]->material_.custom_blend_ = {
+        Factor::CONSTANT_ALPHA,
+        Factor::ONE_MINUS_CONSTANT_COLOR,
+        Equation::ADD,
+        Factor::ZERO,
+        Factor::ONE_MINUS_CONSTANT_ALPHA,
+        {},
+        kMixedConstant};
+    for (const auto samples : {1u, 4u}) {
+        scene.SetMsaaSamples(samples);
+        const auto mixed = renderer.RenderToImage(view, kExtent);
+        ExpectPixel(mixed, 32, 96, {16, 24, 60, 96}, 2);
+        ExpectPixel(mixed, 96, 96, {76, 72, 96, 32}, 2);
+    }
     renderer.SetTransparentBackground(false);
     std::cout << "Custom material blend factors, RGBA constants, inherited alpha and MSAA passed\n";
     return image;
@@ -11266,6 +11892,17 @@ XOS::Nerion::Image TestTransmissionBackfaces(XOS::Nerion::Isolated& renderer) {
         const auto withGuides = capture();
         ExpectPixel(withGuides, 28, 24, kRearTint);
         ExpectPixel(withGuides, 42, 24, kBlocker);
+        if (renderer.SupportsScreenSpaceIndirectLight()) {
+            /*
+             * The beauty pass already owns a separate glass backdrop when its
+             * GI gather runs. Both rear tint and foreground depth must survive.
+             */
+            scene.SetScreenSpaceIndirectLight(
+                ScreenSpaceIndirectLightOptions{.mesh_emitters_ = false});
+            const auto withBounce = capture();
+            ExpectPixel(withBounce, 28, 24, kRearTint);
+            ExpectPixel(withBounce, 42, 24, kBlocker);
+        }
     }
     renderer.SetOutputTransform({});
     std::cout << "Double-sided glass capture, opaque depth, MSAA and SSAA passed\n";
@@ -11417,6 +12054,24 @@ XOS::Nerion::Image TestSprites(XOS::Nerion::Isolated& renderer) {
     ExpectPixel(capture(), 64, 48, {64, 128, 0, 192});
     probe->layers_.Set(1);
     ExpectPixel(capture(), 64, 48, {0, 128, 0, 128});
+
+    /*
+     * A sprite can sample either map on its own. The green mask must leave tint RGB intact,
+     * and removing it must restore the base texture's alpha without reusing its UV state.
+     */
+    Scene singleMaps;
+    SpriteMaterial pin;
+    pin.color_ = {1, 0, 0, 1};
+    pin.alpha_map_ = std::make_shared<const Texture>(Image{1, 1, {255, 64, 255, 255}});
+    const auto pinNode = singleMaps.CreateChild<Sprite>(pin);
+    const SceneView mapView{singleMaps, front};
+    ExpectPixel(renderer.RenderToImage(mapView, kSize), 64, 48, {64, 0, 0, 64});
+    pinNode->material_.alpha_test_ = 0.5f;
+    ExpectPixel(renderer.RenderToImage(mapView, kSize), 64, 48, {0, 0, 0, 0});
+    pinNode->material_.alpha_map_.reset();
+    pinNode->material_.alpha_test_ = 0.0f;
+    pinNode->material_.map_ = std::make_shared<const Texture>(Image{1, 1, {128, 255, 0, 128}});
+    ExpectPixel(renderer.RenderToImage(mapView, kSize), 64, 48, {64, 0, 0, 128});
     renderer.SetTransparentBackground(false);
     return sheet;
 }
@@ -11540,6 +12195,54 @@ XOS::Nerion::Image TestMeshDepthMaterial(XOS::Nerion::Isolated& renderer) {
     ExpectPixel(read(orthographicView), 12, 16, {102, 102, 102, 128}, 1);
     front->material_.wireframe_ = true;
     ExpectPixel(read(orthographicView), 11, 18, {0, 0, 0, 0}, 0);
+
+    /*
+     * A perspective capture detects a height edit even with a constant normal color. Moving
+     * the model supplies a control for the equivalent offset from a one-texel height map.
+     */
+    Scene normals;
+    MeshNormalMaterial raised;
+    raised.displacement_map_   = cutout.displacement_map_;
+    raised.displacement_scale_ = 1.125f;
+    raised.displacement_bias_  = -0.125f;
+    const auto normalMesh = normals.CreateChild<Mesh>(quad, raised);
+    const SceneView normalView{normals, perspective};
+    constexpr PixelSize kProbe{128, 96};
+    const auto raisedNormals = renderer.RenderToImage(normalView, kProbe);
+    normalMesh->material_.Normal()->displacement_map_.reset();
+    const auto flatNormals = renderer.RenderToImage(normalView, kProbe);
+    normalMesh->position_.z_ = 1;
+    Expect(raisedNormals.pixels_ != flatNormals.pixels_ &&
+               raisedNormals.pixels_ == renderer.RenderToImage(normalView, kProbe).pixels_,
+           "Normal-only shading did not apply the same vertex displacement as geometry");
+
+    /*
+     * Place the camera's near plane behind the masked caster. Only the directional atlas
+     * can reveal the height change, independently of the camera depth material shader.
+     */
+    Scene shadows;
+    shadows.shadows_enabled_ = true;
+    shadows.shadow_map_size_ = 128;
+    const auto ground = shadows.CreateChild<Mesh>(Geometry::Plane(5, 5), ShadowMaterial{});
+    ground->receive_shadow_ = true;
+    const auto caster = shadows.CreateChild<Mesh>(quad, cutout);
+    caster->cast_shadow_ = true;
+    caster->material_.shadow_side_ = MaterialSide::DOUBLE;
+    caster->position_.z_ = 1;
+    const auto light = shadows.CreateChild<DirectionalLight>();
+    light->position_.Set(3, 0, 5);
+    light->cast_shadow_ = true;
+    light->shadow_extent_ = 3;
+    OrthographicCamera belowCaster{-2.5f, 2.5f, 2.5f, -2.5f, 3.5f, 12};
+    belowCaster.position_.z_ = 4;
+    const SceneView shadowView{shadows, belowCaster};
+    const auto raisedShadow = renderer.RenderToImage(shadowView, kProbe);
+    caster->material_.Depth()->displacement_map_.reset();
+    const auto flatShadow = renderer.RenderToImage(shadowView, kProbe);
+    caster->position_.z_ += 0.125f;
+    Expect(raisedShadow.pixels_ != flatShadow.pixels_ &&
+               raisedShadow.pixels_ == renderer.RenderToImage(shadowView, kProbe).pixels_,
+           "A displaced masked caster did not match its equivalent light-space geometry");
     renderer.SetTransparentBackground(false);
     return sheet;
 }
@@ -11596,6 +12299,27 @@ XOS::Nerion::Image TestShadowMaterial(XOS::Nerion::Isolated& renderer) {
     ExpectPixel(image, 32, 48, {77, 38, 13, 102});
     ExpectPixel(image, 64, 48, {134, 67, 22, 179});
     ExpectPixel(image, 96, 48, {115, 57, 19, 153});
+
+    /*
+     * Place the receiver's local plane through the center of an overlapping shadow
+     * pixel. Its fractional coverage must modulate the tint as well as the sample mask.
+     */
+    scene.SetMsaaSamples(4);
+    scene.local_clipping_enabled_         = true;
+    receiver->material_.alpha_to_coverage_ = true;
+    const auto unclipped = capture();
+    constexpr float kEdge = 2.0f / kSize.width_;
+    receiver->material_.clipping_.SetPlanes(std::array{ClippingPlane{{1, 0, 0}, -kEdge}});
+    const auto        clipped = capture();
+    const std::size_t edge    = (48 * kSize.width_ + 64) * 4;
+    Expect(clipped.pixels_[edge + 3] > 0 &&
+               clipped.pixels_[edge + 3] < unclipped.pixels_[edge + 3] &&
+               clipped.pixels_[edge] < unclipped.pixels_[edge],
+           "Alpha-to-coverage did not soften the local edge of a shadow receiver");
+    ExpectPixel(clipped, 62, 48, {0, 0, 0, 0});
+    scene.SetMsaaSamples(1);
+    scene.local_clipping_enabled_          = false;
+    receiver->material_.alpha_to_coverage_ = false;
 
     // Shadow coverage is independent of the direct irradiance of a casting light.
     left->intensity_ = 8;
@@ -11722,8 +12446,16 @@ XOS::Nerion::Image TestMeshWireframe(XOS::Nerion::Isolated& renderer) {
     const auto capture = [&] { return renderer.RenderToImage(view, kSize); };
     auto image = capture();
     const auto stats = renderer.LastMeshInstanceStats();
-    Expect(stats.placements_ == 2 && stats.draw_calls_ == 1,
-           "Wireframe instances did not use a single native draw");
+    Expect(
+        stats.placements_ == 2 && stats.draw_calls_ == 1,
+        "Wireframe instances did not use a single native draw");
+    /*
+     * An edge has no face derivatives. Flat shading must retain the same lit
+     * Lambert colors as the vertex normals even for an instanced line draw.
+     */
+    lambert.flat_shaded_ = false;
+    instances->SetMaterial(lambert);
+    Expect(capture().pixels_ == image.pixels_, "Flat shading darkened the lit wireframe edges");
     wire->material_.wireframe_ = false;
     Expect(capture().pixels_ != image.pixels_, "Changing wireframe did not change raster topology");
     wire->material_.wireframe_ = true;
@@ -11733,6 +12465,30 @@ XOS::Nerion::Image TestMeshWireframe(XOS::Nerion::Isolated& renderer) {
     skinned->SetMorphWeight(0, 0.5f);
     joint->position_.x_ += 0.28f;
     Expect(capture().pixels_ != image.pixels_, "Wireframe did not follow the skinned joint");
+
+    /*
+     * Use only the second triangle and put one vertex outside the viewport.
+     * The triangle's original edges must clip as independent lines, leaving
+     * no extra edge along the side of the viewport.
+     */
+    const std::vector<Vertex> clippedVertices{
+        {{0.82f, 0.62f, 0}}, {{0.25f, -0.71f, 0}}, {{0.71f, 0.79f, 0}}, {{2.5f, 0.19f, 0}}};
+    const auto selected = std::make_shared<const Geometry>(
+        clippedVertices, std::vector<std::uint32_t>{0, 1, 2, 1, 3, 2});
+    selected->SetDrawRange(3, 3);
+    const auto edges = std::make_shared<const Geometry>(
+        PrimitiveTopology::LINE_SEGMENTS,
+        std::vector<Vertex>{clippedVertices},
+        std::vector<std::uint32_t>{1, 3, 3, 2, 2, 1});
+    Scene           clippedScene;
+    const auto      clippedMesh = clippedScene.CreateChild<Mesh>(selected, posed);
+    const SceneView clippedView{clippedScene, camera};
+    const auto      clippedImage = renderer.RenderToImage(clippedView, kSize);
+    clippedMesh->visible_ = false;
+    clippedScene.CreateChild<Line>(edges, posed);
+    Expect(
+        renderer.RenderToImage(clippedView, kSize).pixels_ == clippedImage.pixels_,
+        "Wireframe clipping or an indexed draw range changed its original edges");
     return image;
 }
 
@@ -13685,6 +14441,39 @@ XOS::Nerion::Image CaptureAfterimage(XOS::Nerion::Isolated& renderer, bool viewE
 }
 
 /**
+ * @brief Capture HDR additive overlap before and after coverage saturates.
+ * @param renderer Backend used for the retained HDR scene and final tone-mapping pass.
+ * @return Reinhard output with uncovered, single-layer, and overlapping pixels.
+ */
+XOS::Nerion::Image CaptureAdditiveOutput(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+
+    /*
+     * Each layer covers three quarters of a pixel. Together their HDR alpha
+     * exceeds one while the framebuffer must keep the full sum of their emitted color.
+     */
+    constexpr PixelSize kSize{32, 16};
+    Scene               scene;
+    OrthographicCamera  camera{-1, 1, 0.5f, -0.5f, 0.1f, 10};
+    camera.position_.z_ = 2;
+    const auto   plane  = Geometry::Plane(1, 0.75f);
+    MeshMaterial material{
+        MeshBasicMaterial{{0.5f, 0.25f, 0.125f, 1}, {}, 0.75f, true}
+    };
+    material.blending_                                     = MaterialBlendMode::ADDITIVE;
+    material.depth_write_override_                         = false;
+    scene.CreateChild<Mesh>(plane, material)->position_.x_ = -0.25f;
+    scene.CreateChild<Mesh>(plane, material)->position_.x_ = 0.25f;
+    renderer.SetPostEffects({});
+    renderer.SetTransparentBackground(true);
+    renderer.SetOutputTransform({ToneMapping::REINHARD, 1, false});
+    auto rendered = renderer.RenderToImage(SceneView{scene, camera}, kSize);
+    renderer.SetTransparentBackground(false);
+    renderer.SetOutputTransform({});
+    return rendered;
+}
+
+/**
  * @brief Verify HDR values, sRGB encoding and alpha survive the final output pass.
  * @param renderer Renderer instance used by the test or capture.
  */
@@ -13756,6 +14545,10 @@ void TestOutputTransform(XOS::Nerion::Isolated& renderer) {
         renderer.SetOutputTransform({curve, 0, true});
         ExpectPixel(renderer.RenderToImage(empty, {4, 4}), 1, 1, {0, 0, 0, 128}, 0);
     }
+    const auto additive = CaptureAdditiveOutput(renderer);
+    ExpectPixel(additive, 1, 8, {0, 0, 0, 0}, 0);
+    ExpectPixel(additive, 8, 8, {64, 38, 21, 191}, 1);
+    ExpectPixel(additive, 16, 8, {109, 70, 40, 255}, 1);
     renderer.SetOutputTransform({});
 }
 
@@ -13864,6 +14657,10 @@ int main(int argc, char** argv) {
         bool cubeEnvironmentLarge = false;
         // Measure warm cube updates with the same fixed browser fixture.
         bool cubeEnvironmentBenchmark = false;
+        /*
+         * Compare queued updates for multiple raw cube and filtered environment Views.
+         */
+        bool cubeViews = false;
         // Capture two viewing positions with and without the local environment box.
         bool environmentBox = false;
         // Measure diffuse history while moving the camera over a fixed world surface.
@@ -13908,8 +14705,21 @@ int main(int argc, char** argv) {
         // Exercise Vulkan enumeration, command completion, and color readback independently.
         bool                  vulkanSmoke = false;
         bool                  highQualityCheck = false;
+        bool                  skiaViews = false;
         std::filesystem::path materialLightRoom;
+        /*
+         * Optional linear panorama shared with the reference scene.
+         */
+        std::filesystem::path materialLightIbl;
+        /*
+         * Keep the native realtime preset and progressive stills independently measurable.
+         */
         bool materialLightHigh = true;
+        bool materialLightTaa  = false;
+        /*
+         * Pair each explicit fixture with its panorama requirement in argument order.
+         */
+        std::vector<std::pair<std::filesystem::path, bool>> lightingCases;
         std::filesystem::path cubeAoRoom;
         bool                  cubeAoOpen = false;
         bool                  fxaaCapture = false;
@@ -13935,12 +14745,21 @@ int main(int argc, char** argv) {
         bool                  materialClipping = false;
         // Capture the four-sample material coverage fixture.
         bool                  alphaToCoverage = false;
-        bool                  alphaHash = false;
+        bool                  alphaHash       = false;
+        bool                  normalAlphaHash = false;
         bool                  basicMaps = false;
+        /*
+         * Capture classic and layered material maps, including their shadow and glass paths.
+         */
+        bool                  litSurfaceMaps = false;
         bool                  sceneOverride = false;
         bool                  materialGroups = false;
         bool                  morphColors = false;
         bool                  instanceMorphs = false;
+        /*
+         * Save the full-range opaque shadow fixture for cross-backend comparison.
+         */
+        bool                  opaqueShadowInstances = false;
         bool                  morphCullingBench = false;
         bool                  denseMorphBench = false;
         bool                  denseMorphProfile = false;
@@ -14017,12 +14836,17 @@ int main(int argc, char** argv) {
         bool                    wideLineAntialiasCapture = false;
         std::optional<bool>     wideLineSpatialCapture;
         bool                    msaaCapture = false;
+        bool                    hdrMsaaCoverage = false;
         bool                    ssaaCapture = false;
         bool                    taaCapture = false;
         bool                    fxaaInput        = false;
         bool                  hdrOutput   = false;
         // Export a contact sheet of the stock tone-mapping curves for browser comparison.
         bool toneMapping = false;
+        /*
+         * Save the additive HDR coverage fixture for cross-backend pixel comparisons.
+         */
+        bool hdrAdditiveOutput = false;
         // Capture the same temporal sequence in the View or the final frame scope.
         std::optional<bool>   afterimageCapture;
         bool                  glitchCapture = false;
@@ -14031,6 +14855,7 @@ int main(int argc, char** argv) {
         bool                  saveCapture = false;
         bool                  ssaoCapture = false;
         bool                  saoCapture = false;
+        bool                  batchGuideCapture = false;
         bool                  gtaoCapture = false;
         bool                  ssrCapture = false;
         bool                  planarCapture      = false;
@@ -14138,13 +14963,28 @@ int main(int argc, char** argv) {
                 Expect(!cubeAoRoom.empty(), "The cube AO comparison requires an exported GLB");
             } else if (argument == "--cube-ao-open") {
                 cubeAoOpen = true;
+            } else if (argument.starts_with("--lighting-case=") ||
+                       argument.starts_with("--lighting-hdr-case=")) {
+                const auto path = argument.substr(argument.find('=') + 1);
+                Expect(!path.empty(), "Each lighting case needs its GLB path");
+                lightingCases.emplace_back(path, argument.starts_with("--lighting-hdr-case="));
+            } else if (argument == "--material-light-taa") {
+                materialLightTaa = true;
             } else if (argument == "--material-light-normal") {
                 materialLightHigh = false;
+            } else if (argument.starts_with("--material-light-ibl=")) {
+                /*
+                 * Require an explicit path so a stale panorama cannot change a black world.
+                 */
+                materialLightIbl = argument.substr(std::string_view{"--material-light-ibl="}.size());
+                Expect(!materialLightIbl.empty(), "The environment requires an HDR path");
             } else if (argument.starts_with("--material-light-room=")) {
                 materialLightRoom = argument.substr(std::string_view{"--material-light-room="}.size());
                 Expect(!materialLightRoom.empty(), "The material-light room requires an exported GLB");
             } else if (argument == "--high-quality-check") {
                 highQualityCheck = true;
+            } else if (argument == "--skia-views") {
+                skiaViews = true;
             } else if (argument.starts_with("--angle-dir=")) {
                 options.angle_library_directory_ = argument.substr(12);
             } else if (argument == "--gles-linked") {
@@ -14280,6 +15120,8 @@ int main(int argc, char** argv) {
                 cubeEnvironmentBenchmark = true;
             } else if (argument == "--cube-environment-large") {
                 cubeEnvironmentLarge = true;
+            } else if (argument == "--cube-views") {
+                cubeViews = true;
             } else if (argument == "--environment-box") {
                 environmentBox = true;
             } else if (argument == "--temporal-gi") {
@@ -14468,6 +15310,8 @@ int main(int argc, char** argv) {
                 wideLineAntialiasCapture = true;
             } else if (argument == "--msaa") {
                 msaaCapture = true;
+            } else if (argument == "--hdr-msaa-coverage") {
+                hdrMsaaCoverage = true;
             } else if (argument == "--ssaa") {
                 ssaaCapture = true;
             } else if (argument == "--taa") {
@@ -14548,8 +15392,12 @@ int main(int argc, char** argv) {
                 alphaToCoverage = true;
             } else if (argument == "--alpha-hash") {
                 alphaHash = true;
+            } else if (argument == "--normal-alpha-hash") {
+                normalAlphaHash = true;
             } else if (argument == "--basic-maps") {
                 basicMaps = true;
+            } else if (argument == "--lit-surface-maps") {
+                litSurfaceMaps = true;
             } else if (argument == "--scene-override") {
                 sceneOverride = true;
             } else if (argument == "--material-groups") {
@@ -14558,6 +15406,8 @@ int main(int argc, char** argv) {
                 morphColors = true;
             } else if (argument == "--instance-morphs") {
                 instanceMorphs = true;
+            } else if (argument == "--opaque-shadow-instances") {
+                opaqueShadowInstances = true;
             } else if (argument == "--morph-culling-bench") {
                 morphCullingBench = true;
             } else if (argument == "--dense-morph-bench") {
@@ -14580,6 +15430,8 @@ int main(int argc, char** argv) {
                 hdrOutput = true;
             } else if (argument == "--tone-mapping") {
                 toneMapping = true;
+            } else if (argument == "--hdr-additive-output") {
+                hdrAdditiveOutput = true;
             } else if (argument == "--afterimage" || argument == "--afterimage-view") {
                 afterimageCapture = argument == "--afterimage-view";
             } else if (argument == "--glitch") {
@@ -14594,6 +15446,8 @@ int main(int argc, char** argv) {
                 ssaoCapture = true;
             } else if (argument == "--sao") {
                 saoCapture = true;
+            } else if (argument == "--batch-guide") {
+                batchGuideCapture = true;
             } else if (argument == "--gtao") {
                 gtaoCapture = true;
             } else if (argument == "--ssr") {
@@ -14936,11 +15790,72 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
+        if (!lightingCases.empty()) {
+            using namespace XOS::Nerion;
+            Expect(!output.empty(), "A lighting sweep requires an output directory");
+            std::filesystem::create_directories(output);
+            const auto suffix = options.backend_ == Backend::METAL ? "-metal.ppm" :
+                                options.backend_ == Backend::GLES ? "-gles.ppm" :
+                                options.backend_ == Backend::VULKAN ? "-vulkan.ppm" :
+                                options.backend_ == Backend::D3D12 ? "-d3d12.ppm" : nullptr;
+            Expect(suffix != nullptr, "Specify an explicit lighting backend");
+            constexpr PixelSize size{640, 400};
+            Isolated renderer{options};
+            renderer.SetOutputTransform({ToneMapping::ACES_FILMIC, 1, true});
+            /*
+             * Keep the device and compiled pipelines warm across all scenes.
+             * Fresh Views isolate temporal state and each pair shares its HDR bake.
+             */
+            for (const auto& [path, hdr] : lightingCases) {
+                auto panorama = path;
+                const auto environment = hdr ? Environment::LoadHdr(panorama.replace_extension(".hdr"))
+                                             : nullptr;
+                for (const bool high : {true, false}) {
+                    /*
+                     * Keep progressive captures separate so a still cannot
+                     * overwrite a realtime result with different sampling.
+                     */
+                    if (materialLightTaa && !high) {
+                        continue;
+                    }
+                    Scene scene;
+                    const auto camera = test::LoadMaterialLightRoom(scene, path, screenShadows, high);
+                    scene.environment_ = environment;
+                    if (materialLightTaa) {
+                        scene.SetTaa(TaaOptions{});
+                    }
+                    const SceneView view{scene, *camera};
+                    /*
+                     * Use the same warmup schedule as a standalone capture.
+                     * A single readback follows the final accumulated sample.
+                     */
+                    const unsigned warmup = materialLightTaa ? 31 : 12;
+                    for (unsigned frame = 0; frame < warmup; ++frame) {
+                        renderer.UpdateView(view, size);
+                    }
+                    const auto mode = materialLightTaa ? "-taa" : (high ? "-high" : "-normal");
+                    const auto file = path.stem().string() + mode + suffix;
+                    WritePpm(renderer.RenderToImage(view, size), output / file);
+                    std::cout << file << std::endl;
+                }
+            }
+            return 0;
+        }
         if (!materialLightRoom.empty()) {
             using namespace XOS::Nerion;
             Scene scene;
-            const auto camera = test::LoadMaterialLightRoom(scene, materialLightRoom, screenShadows);
-            scene.SetHighQualityRendering(materialLightHigh);
+            const auto camera = test::LoadMaterialLightRoom(
+                scene, materialLightRoom, screenShadows, materialLightHigh);
+            /*
+             * Use the same RGBE data and radiometric strength in both quality modes.
+             */
+            if (materialLightTaa) {
+                scene.SetTaa(TaaOptions{});
+            }
+            if (!materialLightIbl.empty()) {
+                scene.environment_ = Environment::LoadHdr(materialLightIbl);
+                scene.environment_intensity_ = 1;
+            }
             const SceneView           view{scene, *camera};
             constexpr PixelSize       kSize{640, 400};
             constexpr OutputTransform kDisplay{ToneMapping::ACES_FILMIC, 1, true};
@@ -14951,7 +15866,12 @@ int main(int argc, char** argv) {
             } else {
                 Isolated renderer{options};
                 renderer.SetOutputTransform(kDisplay);
-                for (unsigned frame = 0; frame < 12; ++frame) {
+                /*
+                 * A still should consume the complete progressive sequence.
+                 * RenderToImage supplies its final sample after 31 updates.
+                 */
+                const unsigned warmup = materialLightTaa ? 31 : 12;
+                for (unsigned frame = 0; frame < warmup; ++frame) {
                     renderer.UpdateView(view, kSize);
                 }
                 WritePpm(renderer.RenderToImage(view, kSize), output);
@@ -14959,6 +15879,31 @@ int main(int argc, char** argv) {
             return 0;
         }
         XOS::Nerion::Isolated renderer(options);
+        if (skiaViews) {
+#if defined(NXR_HAS_SKIA)
+            Expect(renderer.SupportsSkia(), "The selected backend must support GPU Skia Views");
+            const bool direct3D = renderer.GetBackend() == XOS::Nerion::Backend::D3D12;
+            if (direct3D) {
+                /*
+                 * Keep the lit material table resident while Ganesh submits on the same queue.
+                 * The next environment capture must sample a fresh set of core textures.
+                 */
+                static_cast<void>(XOS::Nerion::test::CaptureRectAreaLights(renderer));
+            }
+            const auto comparison = TestSkiaViews(renderer);
+            TestRetainedViews(renderer);
+            TestHdrSkia(renderer);
+            if (direct3D) {
+                static_cast<void>(XOS::Nerion::test::CaptureCubeEnvironment(renderer));
+            }
+            if (!output.empty()) {
+                WritePpm(comparison, output);
+            }
+            return 0;
+#else
+            throw std::logic_error("--skia-views requires a Skia-enabled build");
+#endif
+        }
         if (highQualityCheck) {
             TestHighQualityRendering(renderer);
             TestOffscreenEmission(renderer);
@@ -14990,6 +15935,11 @@ int main(int argc, char** argv) {
         if (ssrCapture) {
             Expect(!output.empty(), "SSR reference capture requires --output=FILE");
             WritePpm(CaptureSsr(renderer), output);
+            return 0;
+        }
+        if (batchGuideCapture) {
+            Expect(!output.empty(), "Batch and GTAO capture requires --output=FILE");
+            WritePpm(XOS::Nerion::test::CaptureBatchGuide(renderer), output);
             return 0;
         }
         if (gtaoCapture) {
@@ -15146,8 +16096,8 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        if (alphaHash) {
-            const auto captured = TestAlphaHash(renderer);
+        if (alphaHash || normalAlphaHash) {
+            const auto captured = TestAlphaHash(renderer, normalAlphaHash);
             if (!output.empty()) {
                 WritePpm(captured, output);
             }
@@ -15159,6 +16109,16 @@ int main(int argc, char** argv) {
                 WritePpm(captured, output);
             }
             TestMaterialShadowClipping(renderer);
+            return 0;
+        }
+        if (litSurfaceMaps) {
+            const auto captured = TestLitSurfaceMaps(renderer);
+            if (!output.empty()) {
+                WritePpm(captured, output);
+            }
+            renderer.SetTransparentBackground(false);
+            TestTransmission(renderer);
+            TestShadowMaps(renderer);
             return 0;
         }
         if (sceneOverride) {
@@ -15184,6 +16144,13 @@ int main(int argc, char** argv) {
         }
         if (instanceMorphs) {
             const auto captured = TestInstanceMorphs(renderer);
+            if (!output.empty()) {
+                WritePpm(captured, output);
+            }
+            return 0;
+        }
+        if (opaqueShadowInstances) {
+            const auto captured = TestOpaqueShadowInstances(renderer);
             if (!output.empty()) {
                 WritePpm(captured, output);
             }
@@ -15444,6 +16411,11 @@ int main(int argc, char** argv) {
             WritePpm(TestSceneMsaa(renderer), output);
             return 0;
         }
+        if (hdrMsaaCoverage) {
+            Expect(!output.empty(), "HDR MSAA coverage capture requires --output=FILE");
+            WritePpm(TestHdrMsaaCoverage(renderer), output);
+            return 0;
+        }
         if (ssaaCapture) {
             Expect(!output.empty(), "SSAA reference capture requires --output=FILE");
             WritePpm(TestSceneSsaa(renderer), output);
@@ -15500,6 +16472,11 @@ int main(int argc, char** argv) {
         if (toneMapping) {
             Expect(!output.empty(), "Tone mapping reference capture requires --output=FILE");
             WritePpm(CaptureToneMapping(renderer), output);
+            return 0;
+        }
+        if (hdrAdditiveOutput) {
+            Expect(!output.empty(), "HDR additive output capture requires --output=FILE");
+            WritePpm(CaptureAdditiveOutput(renderer), output);
             return 0;
         }
         if (fxaaCapture || fxaaViewCapture || fxaaInput || hdrOutput) {
@@ -15867,6 +16844,12 @@ int main(int argc, char** argv) {
             WritePpm(XOS::Nerion::test::CaptureCubeEnvironment(renderer)[*cubeEnvironment], output);
             return 0;
         }
+        if (cubeViews) {
+            Expect(!output.empty(), "The live cube View fixture requires --output=FILE.png");
+            const auto image = XOS::Nerion::test::CaptureCubeViews(renderer);
+            XOS::Nerion::Detail::WritePng(image, output, false);
+            return 0;
+        }
         if (environmentBox) {
             Expect(!output.empty(), "The environment box reference requires --output=FILE");
             WritePpm(XOS::Nerion::test::CaptureEnvironmentBox(renderer), output);
@@ -16090,6 +17073,8 @@ int main(int argc, char** argv) {
         static_cast<void>(TestAlphaToCoverage(renderer));
         static_cast<void>(TestAlphaHash(renderer));
         static_cast<void>(TestBasicMaps(renderer));
+        static_cast<void>(TestLitSurfaceMaps(renderer));
+        renderer.SetTransparentBackground(false);
         static_cast<void>(TestSceneMaterialOverride(renderer));
         static_cast<void>(TestMaterialGroups(renderer));
         static_cast<void>(TestMorphColors(renderer));

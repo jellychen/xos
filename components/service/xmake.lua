@@ -1,13 +1,23 @@
-local target_os = get_config("target_os")
+-- Match the target SDK, never the host OS of a cross build.
+local platform = get_config("plat") or os.host()
+if is_plat("cross", "bsd") then
+    platform = get_config("target_os") or platform
+end
+if is_plat("cross", "wasm") and table.contains(table.wrap(get_config("toolchain")), "wasi") then
+    platform = "wasi"
+end
+platform = platform:lower():gsub("[%s_%-]", "")
 local function targets_os(...)
-    return is_plat(...) or (is_plat("cross") and table.contains({...}, target_os))
+    return table.contains({...}, platform)
 end
 
 local windows = targets_os("windows", "mingw")
-local epoll = targets_os("linux", "android", "harmony")
-local kqueue = targets_os("macosx", "iphoneos", "appletvos", "watchos", "applexros",
-    "bsd", "freebsd", "netbsd", "openbsd", "dragonfly")
-local posix = targets_os("posix", "aix", "solaris", "haiku", "cygwin", "msys", "qnx", "illumos", "hurd")
+local apple = targets_os("macos", "macosx", "ios", "iphoneos", "ipados", "watchos",
+    "tvos", "appletvos", "visionos", "xros", "applexros")
+local epoll = targets_os("linux", "android", "wearos", "harmony", "harmonyos", "ohos", "openharmony")
+local kqueue = apple or targets_os("bsd", "freebsd", "netbsd", "openbsd", "dragonfly", "dragonflybsd")
+local posix = targets_os("posix", "aix", "solaris", "sunos", "haiku", "cygwin", "msys",
+    "qnx", "illumos", "hurd")
 
 local protocols = {"http", "websocket", "dns", "smtp", "ntp", "mqtt", "imap", "pop3", "ssh", "sftp"}
 local selection = get_config("service_protocols") or ""
@@ -28,11 +38,12 @@ local function enabled(protocol)
     return (selection == "" or selected[protocol]) and has_config("service_" .. protocol)
 end
 
-local native = windows or epoll or kqueue or posix
-local apple_security = targets_os("macosx", "iphoneos", "appletvos", "watchos", "applexros")
-local tls = (apple_security or windows) and has_config("service_tls") and
-    (enabled("http") or enabled("websocket") or enabled("smtp") or enabled("imap") or enabled("pop3"))
-local ssh = (apple_security or windows) and (enabled("ssh") or enabled("sftp"))
+local web_or_mail = enabled("http") or enabled("websocket") or enabled("smtp") or
+    enabled("imap") or enabled("pop3")
+local tls = (apple or windows) and has_config("service_tls") and web_or_mail
+local ssh = (apple or windows) and (enabled("ssh") or enabled("sftp"))
+local native = (windows or epoll or kqueue or posix) and
+    (web_or_mail or enabled("dns") or enabled("ntp") or enabled("mqtt") or ssh)
 
 target("service")
     on_load(function ()
@@ -96,7 +107,7 @@ target("service")
     if tls or ssh then
         add_files("identity-bytes.cc")
     end
-    if apple_security and (tls or ssh) then
+    if apple and (tls or ssh) then
         add_files("backend/macos/identity.cc")
         add_frameworks("Security", "CoreFoundation", {public = true})
         add_cxflags("-Wno-deprecated-declarations", {tools = {"clang", "clangxx"}})
@@ -120,7 +131,7 @@ target("service")
         add_files("backend/windows/identity.cc")
         add_syslinks("crypt32", "ncrypt", {public = true})
     end
-    if tls and apple_security then
+    if tls and apple then
         add_files("backend/macos/tls-context.cc", "backend/macos/tls-session.cc")
     elseif tls and windows then
         add_files("backend/windows/tls-context.cc", "backend/windows/tls-session.cc")
@@ -129,7 +140,8 @@ target("service")
         add_files("backend/portable/no-tls.cc")
     end
     if windows then
-        add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX", "_WIN32_WINNT=0x0602")
+        -- The SSH key exchange uses the raw-secret KDF introduced in Windows 8.1.
+        add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX", ssh and "_WIN32_WINNT=0x0603" or "_WIN32_WINNT=0x0602")
         add_syslinks("ws2_32", {public = true})
         add_files("backend/windows/iocp.cc")
     elseif epoll or kqueue or posix then
@@ -141,8 +153,10 @@ target("service")
             add_defines("XOS_SERVICE_NATIVE_READINESS")
             add_files("backend/macos/kqueue.cc")
         end
-        if targets_os("solaris", "illumos") then
+        if targets_os("solaris", "sunos", "illumos") then
             add_syslinks("socket", "nsl", {public = true})
+        elseif targets_os("haiku") then
+            add_syslinks("network", {public = true})
         elseif is_plat("android") then
             set_runtimes("c++_shared")
         end

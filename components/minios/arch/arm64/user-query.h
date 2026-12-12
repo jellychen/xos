@@ -11,6 +11,7 @@
 namespace XOS::MiniOS::Detail {
 
 class AddressSpace;
+struct ResourceLimits;
 
 /**
  * @brief Stable identity copied to a worker with its leased user context.
@@ -25,6 +26,8 @@ struct UserQueryIdentity {
      * @brief True for the Linux AArch64 syscall ABI.
      */
     bool linux_abi_;
+    /** @brief Immutable during a lease, since limit updates quiesce the owning process. */
+    const ResourceLimits* limits_;
 };
 
 /**

@@ -3,7 +3,7 @@
  * @brief Screen and window capture over XCB without relying on FFmpeg's optional X11 device.
  */
 
-#include "../backend.h"
+#include "../pixels.h"
 
 #include <xcb/xcb.h>
 #include <xcb/xcbext.h>
@@ -14,7 +14,6 @@
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
-#include <cstring>
 
 namespace XOS::Capture::Detail {
 namespace {
@@ -129,7 +128,7 @@ public:
             return Result<Sample>::Failure({ErrorCode::UNAVAILABLE, "Could not read the X11 window pixels"});
         }
         const auto* pixels = xcb_get_image_data(picture.get());
-        VideoFrame frame{width, height, Clock::now(), std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height * 4)};
+        auto frame = AllocateFrame(width, height);
         const auto bytes = format->bits_per_pixel / 8;
         const bool little = setup->image_byte_order == XCB_IMAGE_ORDER_LSB_FIRST;
         const bool nativeBgra = little && bytes == 4 && visual->red_mask == 0xff0000 &&
@@ -138,10 +137,7 @@ public:
             const auto* row = pixels + y * stride;
             auto* out = frame.bgra_.data() + static_cast<std::size_t>(y) * width * 4;
             if (nativeBgra) {
-                std::memcpy(out, row, static_cast<std::size_t>(width) * 4);
-                for (int x = 0; x < width; ++x) {
-                    out[x * 4 + 3] = 255;
-                }
+                CopyOpaqueBgra(out, row, width);
                 continue;
             }
             for (int x = 0; x < width; ++x) {

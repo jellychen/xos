@@ -8,6 +8,7 @@
 
 #include "../geometry/segment-distance.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>

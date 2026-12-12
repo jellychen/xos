@@ -10,8 +10,6 @@
 #include "../system-event-worker.h"
 #endif
 
-#include <system_error>
-
 namespace XOS::Platform {
 
 /**
@@ -93,7 +91,7 @@ Result<GlobalInputSubscription> Backend::SubscribeGlobalInput(
 
 #if defined(NXR_PLATFORM_HAS_GLOBAL_INPUT)
     using Worker = Internal::SystemEventWorker<GlobalInputEvent>;
-    try {
+    return Internal::GuardNativeResult([&]() -> Result<GlobalInputSubscription> {
         auto worker = std::make_shared<Worker>(
             std::move(callback), GlobalInputEvent{.kind_ = GlobalInputEventKind::EVENTS_DROPPED});
         auto registration = Internal::ObserveNativeGlobalInput(
@@ -112,9 +110,7 @@ Result<GlobalInputSubscription> Backend::SubscribeGlobalInput(
         worker->Start();
         return GlobalInputSubscription(
             std::get<std::shared_ptr<void>>(std::move(registration)), std::move(worker));
-    } catch (const std::system_error& error) {
-        return Error{ErrorCode::SYSTEM_ERROR, error.what()};
-    }
+    });
 #else
     return Internal::Unsupported();
 #endif

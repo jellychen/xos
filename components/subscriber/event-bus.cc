@@ -4,12 +4,13 @@
  */
 
 #include "event-bus.h"
+
+#if !defined(XOS_SUBSCRIBER_UNSUPPORTED)
 #include "bus-state.h"
 #include "listener.h"
 
 #include <deque>
 #include <exception>
-#include <mutex>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -169,7 +170,7 @@ void EventBus::Close() noexcept {
     const auto                                  state = state_;
     std::unique_ptr<Detail::BusState::Registry> retired;
     {
-        const std::lock_guard lock(state->mutex_);
+        const Detail::Lock lock(state->mutex_);
         state->closed_.store(true);
         state->has_listeners_.store(false);
         retired = std::move(state->registry_);
@@ -201,7 +202,7 @@ Subscription EventBus::Register(
     const std::shared_ptr<Detail::Listener>& listener) {
     // Drop the previous snapshot after the mutex, like any other retained callback storage.
     std::shared_ptr<const Detail::ListenerList::Entries> retired;
-    const std::lock_guard                                lock(state->mutex_);
+    const Detail::Lock                                   lock(state->mutex_);
     if (!state->registry_) {
         return {};
     }
@@ -247,7 +248,7 @@ void EventBus::Dispatch(
     std::shared_ptr<const Detail::ListenerList::Entries> snapshot;
     Detail::ListenerList::Entries                        transient;
     {
-        const std::lock_guard lock(state.mutex_);
+        const Detail::Lock lock(state.mutex_);
         if (!state.registry_) {
             return;
         }
@@ -401,3 +402,4 @@ void EventBus::DrainPosts(
 }
 
 }  // namespace XOS::Subscriber
+#endif

@@ -4,6 +4,7 @@
  */
 
 #include "other-translation-unit.h"
+#include "../../components/include-blob/system-support.h"
 #include "include-blob/AllBytes.h"
 #include "include-blob/Empty.h"
 #include "include-blob/HelloBlob.h"
@@ -19,6 +20,11 @@ using XOS::Assets::AllBytes;
 using XOS::Assets::Empty;
 using XOS::Assets::HelloBlob;
 
+static_assert(noexcept(XOS::IncludeBlob::IsCurrentSystemSupported()));
+static_assert(XOS::IncludeBlob::IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED);
+static_assert(AllBytes.Support() == XOS::SystemSupport::SUPPORTED);
+static_assert(HelloBlob.Support() == XOS::SystemSupport::SUPPORTED);
+static_assert(Empty.Support() == XOS::SystemSupport::SUPPORTED);
 static_assert(AllBytes.Size() == 256);
 static_assert(Empty.IsEmpty());
 static_assert(&XOS::Assets::AllBytes == &XOS::IncludeBlob::Assets::AllBytes);
@@ -43,7 +49,9 @@ static_assert(&XOS::Assets::AllBytes == &XOS::IncludeBlob::Assets::AllBytes);
  * @return Zero on success and one if a check fails.
  */
 int main() {
-    // The fixture contains each possible byte exactly once, in increasing order.
+    /*
+     * The fixture contains each possible byte exactly once, in increasing order.
+     */
     const auto bytes = AllBytes.Bytes();
     for (std::size_t index = 0; index < bytes.size(); ++index) {
         if (!Check(std::to_integer<std::size_t>(bytes[index]) == index, "Wrong embedded byte")) {
@@ -51,7 +59,9 @@ int main() {
         }
     }
 
-    // Both views borrow the storage defined by the same link symbol.
+    /*
+     * Both views borrow the storage defined by the same link symbol.
+     */
     const bool passed =
         Check(AllBytes.Data() == bytes.data(), "Byte accessors use different storage") &&
         Check(
@@ -65,6 +75,7 @@ int main() {
         Check(HelloBlob.Text() == "Hello, blob!", "Text bytes changed") &&
         Check(std::strcmp(HelloBlob.CStr(), "Hello, blob!") == 0, "Text is not NUL terminated") &&
         Check(Empty.Bytes().empty(), "Empty blob contains data") &&
+        Check(Empty.Data() != nullptr, "Empty file marked unavailable") &&
         Check(Empty.CStr()[0] == '\0', "Empty blob sentinel was omitted");
     return passed ? 0 : 1;
 }

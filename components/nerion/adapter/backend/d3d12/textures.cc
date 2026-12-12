@@ -25,11 +25,6 @@ D3D12_TEXTURE_ADDRESS_MODE AddressMode(TextureSampling::Wrap wrap) noexcept {
     }
 }
 
-/**
- * @brief Cover all minification, magnification, mip and independent UV wrapping modes.
- */
-constexpr UINT kSamplerCount = 2 * 2 * 3 * 3 * 3;
-
 }  // namespace
 
 /**
@@ -37,9 +32,11 @@ constexpr UINT kSamplerCount = 2 * 2 * 3 * 3 * 3;
  * @param device Graphics device owning material images.
  */
 Textures::Textures(ID3D12Device* device)
-    : samplers_(DescriptorHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, kSamplerCount, true)),
+    : samplers_(DescriptorHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, sampler_count_, true)),
       device_(device),
-      sampler_step_(device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)) {
+      sampler_step_(device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)),
+      sampler_cpu_(samplers_->GetCPUDescriptorHandleForHeapStart()),
+      sampler_gpu_(samplers_->GetGPUDescriptorHandleForHeapStart()) {
 }
 
 /**
@@ -53,10 +50,16 @@ ID3D12Resource* Textures::Get(const std::shared_ptr<const Texture>& texture, Fra
     auto [entry, created] = images_.try_emplace(source);
     auto& image           = entry->second;
     if (created) {
-        const auto          size      = source->GetImage().size_;
-        const auto          mips      = source->MipImages();
-        const auto          generated = GenerateMipChain(*source);
-        const auto          count     = UINT(std::max(mips.size(), generated.size() + 1));
+        const auto size      = source->GetImage().size_;
+        const auto mips      = source->MipImages();
+        const auto generated = GenerateMipChain(*source);
+        /*
+         * A non-mipmapped texture exposes only its base image. Keeping the
+         * sampler's LOD range open still lets it select the minification filter.
+         */
+        const auto          count = source->Sampling().mipmap_ == TextureSampling::Mipmap::NONE
+                                        ? 1u
+                                        : UINT(std::max(mips.size(), generated.size() + 1));
         D3D12_RESOURCE_DESC desc{};
         desc.Dimension        = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
         desc.Width            = size.width_;
@@ -109,7 +112,7 @@ ID3D12Resource* Textures::Get(const std::shared_ptr<const Texture>& texture, Fra
             list,
             image.Get(),
             D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            kMaterialImageState);
     }
     slot.references_.emplace_back(image);
     return image.Get();
@@ -180,31 +183,40 @@ ID3D12Resource* Textures::GetLookup(
  * @return GPU descriptor handle for the caller's sampler table.
  */
 D3D12_GPU_DESCRIPTOR_HANDLE Textures::Sampler(const TextureSampling& sampling) {
-    const auto [entry, created] = sampler_slots_.try_emplace(sampling, UINT(sampler_slots_.size()));
-    if (created) {
-        using Filter = TextureSampling::Filter;
-        using Mip    = TextureSampling::Mipmap;
+    using Filter = TextureSampling::Filter;
+    using Mip    = TextureSampling::Mipmap;
+
+    /*
+     * Filter bits and the two native wrap modes index an immutable slot directly.
+     * NONE and NEAREST use the same mip filter because NONE images have only level zero.
+     */
+    const bool minLinear = sampling.minification_ == Filter::LINEAR;
+    const bool magLinear = sampling.magnification_ == Filter::LINEAR;
+    const bool mipLinear = sampling.mipmap_ == Mip::LINEAR;
+    const auto wrapU     = AddressMode(sampling.wrap_u_);
+    const auto wrapV     = AddressMode(sampling.wrap_v_);
+    const auto filter    = 4u * minLinear + 2u * magLinear + mipLinear;
+    const auto addressU  = UINT(wrapU) - UINT(D3D12_TEXTURE_ADDRESS_MODE_WRAP);
+    const auto addressV  = UINT(wrapV) - UINT(D3D12_TEXTURE_ADDRESS_MODE_WRAP);
+    const auto index     = (filter * 3u + addressU) * 3u + addressV;
+    const auto offset    = index * sampler_step_;
+    if (!sampler_slots_[index]) {
         D3D12_SAMPLER_DESC desc{};
         desc.Filter = D3D12_ENCODE_BASIC_FILTER(
-            sampling.minification_ == Filter::LINEAR ? D3D12_FILTER_TYPE_LINEAR
-                                                     : D3D12_FILTER_TYPE_POINT,
-            sampling.magnification_ == Filter::LINEAR ? D3D12_FILTER_TYPE_LINEAR
-                                                      : D3D12_FILTER_TYPE_POINT,
-            sampling.mipmap_ == Mip::LINEAR ? D3D12_FILTER_TYPE_LINEAR : D3D12_FILTER_TYPE_POINT,
+            minLinear ? D3D12_FILTER_TYPE_LINEAR : D3D12_FILTER_TYPE_POINT,
+            magLinear ? D3D12_FILTER_TYPE_LINEAR : D3D12_FILTER_TYPE_POINT,
+            mipLinear ? D3D12_FILTER_TYPE_LINEAR : D3D12_FILTER_TYPE_POINT,
             D3D12_FILTER_REDUCTION_TYPE_STANDARD);
-        desc.AddressU       = AddressMode(sampling.wrap_u_);
-        desc.AddressV       = AddressMode(sampling.wrap_v_);
+        desc.AddressU       = wrapU;
+        desc.AddressV       = wrapV;
         desc.AddressW       = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
         desc.MaxAnisotropy  = 1;
         desc.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-        desc.MaxLOD         = sampling.mipmap_ == Mip::NONE ? 0.0f : D3D12_FLOAT32_MAX;
-        auto handle         = samplers_->GetCPUDescriptorHandleForHeapStart();
-        handle.ptr += SIZE_T(entry->second) * sampler_step_;
-        device_->CreateSampler(&desc, handle);
+        desc.MaxLOD         = D3D12_FLOAT32_MAX;
+        device_->CreateSampler(&desc, {sampler_cpu_.ptr + offset});
+        sampler_slots_[index] = true;
     }
-    auto handle = samplers_->GetGPUDescriptorHandleForHeapStart();
-    handle.ptr += UINT64(entry->second) * sampler_step_;
-    return handle;
+    return {sampler_gpu_.ptr + offset};
 }
 
 /**

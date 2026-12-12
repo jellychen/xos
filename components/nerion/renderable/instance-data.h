@@ -77,6 +77,7 @@ public:
 private:
 
     friend class InstancedMesh;
+    friend class BatchedMesh;
     friend class Detail::InstanceCulling;
 
     /**

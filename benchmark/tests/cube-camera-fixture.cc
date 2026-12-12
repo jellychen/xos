@@ -8,6 +8,7 @@
 #include "../../components/nerion/isolated.h"
 #include "../../components/nerion/scene/camera/cube.h"
 #include "../../components/nerion/scene/camera/orthographic.h"
+#include "../../components/nerion/scene/camera/perspective.h"
 #include "../../components/nerion/scene/cube-layout.h"
 #include "../../components/nerion/scene/group.h"
 #include "../../components/nerion/scene/mesh.h"
@@ -124,12 +125,40 @@ std::array<Image, 2> CaptureCubeCamera(Isolated& renderer) {
     renderer.SetClearColor({0, 0, 0, 1});
     const auto render = [&] { return renderer.RenderToImage(view, kSize); };
 
+    /*
+     * An orthographic Basic plane looking along +Z reads the same cube texel as
+     * the classic +Z panel. Before publication it should keep its unlit color.
+     */
+    Scene             basicDisplay;
+    MeshBasicMaterial basic;
+    basic.unlit_.environment_.env_map_ = target->GetTexture();
+    basic.unlit_.environment_.combine_ = MeshEnvironmentParameters::Combine::MIX;
+    basicDisplay.Add(std::make_shared<Mesh>(Geometry::Plane(12, 4), basic));
+    const SceneView basicView{basicDisplay, camera};
+    const auto      basicPixel = [&] {
+        const auto            image   = renderer.RenderToImage(basicView, {4, 4});
+        constexpr std::size_t kCenter = (4 * 2 + 2) * 4;
+        const auto&           bytes   = image.pixels_;
+        return std::array{
+            bytes[kCenter], bytes[kCenter + 1], bytes[kCenter + 2], bytes[kCenter + 3]};
+    };
+    if (basicPixel() != std::array<std::uint8_t, 4>{255, 255, 255, 255}) {
+        throw std::runtime_error("An uncaptured Basic cube changed its unlit fallback");
+    }
+
     // The material can retain the logical texture before it has a published GPU image.
     const auto empty = render();
     probe->Update(renderer, room);
     auto before = render();
     if (empty.pixels_ == before.pixels_) {
         throw std::runtime_error("The first cube camera update did not publish color");
+    }
+    constexpr std::size_t kClassicCenter = (32 * kSize.width_ + 4 * 64 + 32) * 4;
+    const auto            baked          = basicPixel();
+    for (std::size_t channel = 0; channel < baked.size(); ++channel) {
+        if (std::abs(int(baked[channel]) - int(before.pixels_[kClassicCenter + channel])) > 1) {
+            throw std::runtime_error("Basic did not sample the same live +Z face as Lambert");
+        }
     }
     mount->position_.x_ += 0.24f;
     for (auto& mark : marks) {
@@ -182,6 +211,29 @@ std::array<Image, 2> CaptureCubeCamera(Isolated& renderer) {
     const auto hdr = renderer.RenderToImage(SceneView{hdrDisplay, camera}, {4, 4});
     if (std::abs(int(hdr.pixels_[0]) - 128) > 1) {
         throw std::runtime_error("The floating-point cubemap clamped radiance before shading");
+    }
+
+    /*
+     * Interleave the retained LDR and HDR cubes in one View. The last draw must read
+     * the original Basic capture even after the lit draw binds a different image.
+     */
+    Scene      mixed;
+    const auto cards        = Geometry::Plane(4, 4);
+    const auto left         = mixed.CreateChild<Mesh>(cards, basic);
+    const auto middle       = mixed.CreateChild<Mesh>(cards, feedback);
+    const auto right        = mixed.CreateChild<Mesh>(cards, basic);
+    left->position_.x_      = -4;
+    right->position_.x_     = 4;
+    middle->render_order_   = 1;
+    right->render_order_    = 2;
+    const auto interleaved  = renderer.RenderToImage(SceneView{mixed, camera}, {6, 2});
+    const auto currentBasic = basicPixel();
+    for (std::size_t channel = 0; channel < currentBasic.size(); ++channel) {
+        if (std::abs(int(interleaved.pixels_[4 + channel]) - int(currentBasic[channel])) > 1 ||
+            std::abs(int(interleaved.pixels_[12 + channel]) - int(hdr.pixels_[channel])) > 1 ||
+            std::abs(int(interleaved.pixels_[20 + channel]) - int(currentBasic[channel])) > 1) {
+            throw std::runtime_error("Interleaving live material cubes reused the wrong atlas");
+        }
     }
     return {std::move(before), std::move(after)};
 }
@@ -251,11 +303,41 @@ std::array<Image, 2> CaptureCubeEnvironment(Isolated& renderer, bool measure, in
         throw std::runtime_error("Captured PBR radiance did not distinguish specular and diffuse lobes");
     }
 
+    /*
+     * A sky-only View borrows the same published atlas without a lit mesh to
+     * establish the environment binding. Look at the emitting panel directly.
+     */
+    Scene sky;
+    sky.background_environment_ = display.environment_;
+    PerspectiveCamera skyCamera{45, 0.1f, 20};
+    skyCamera.position_ = {};
+    skyCamera.LookAt(0, 0, 1);
+    const SceneView skyView{sky, skyCamera};
+    const auto skyCenter = [&](float blur) {
+        constexpr PixelSize kSkySize{64, 64};
+        constexpr auto      kCenter = (32 * kSkySize.width_ + 32) * 4;
+        sky.background_blurriness_  = blur;
+        const auto skyImage         = renderer.RenderToImage(skyView, kSkySize);
+        return std::array{skyImage.pixels_[kCenter], skyImage.pixels_[kCenter + 2]};
+    };
+    const auto sharpSky = skyCenter(0);
+    const auto broadSky = skyCenter(1);
+    if (sharpSky[0] <= sharpSky[1] + 30 || sharpSky[0] <= broadSky[0] + 20) {
+        throw std::runtime_error(
+            "The live sky did not sample the sharp and rough probe bands (sharp red=" +
+            std::to_string(sharpSky[0]) + ", blue=" + std::to_string(sharpSky[1]) +
+            ", broad red=" + std::to_string(broadSky[0]) + ")");
+    }
+
     panel->material_ = MeshBasicMaterial{{0.21f, 0.63f, 0.94f, 1}};
     probe->Update(renderer, radiance);
     auto updated = render();
     if (channel(updated, 0, 0, 2) <= channel(initial, 0, 0, 2) + 80) {
         throw std::runtime_error("The PBR material sampled an obsolete convolved atlas");
+    }
+    const auto updatedSky = skyCenter(0);
+    if (updatedSky[1] <= updatedSky[0] + 30) {
+        throw std::runtime_error("The live sky sampled an obsolete convolved atlas");
     }
     if (renderer.SupportsScreenSpaceReflections()) {
         // The isolated coplanar cards do not provide a hit. The SSR resolve must keep
@@ -310,6 +392,90 @@ std::array<Image, 2> CaptureCubeEnvironment(Isolated& renderer, bool measure, in
         throw std::runtime_error("Captured HDR radiance was clamped before environment exposure");
     }
     return {std::move(initial), std::move(updated)};
+}
+
+/**
+ * @brief Capture independent raw cubes and convolved skies in the same retained View tree.
+ * @param renderer Device used to render the probes and publish their queued consumers.
+ * @return Frames captured before and after refreshing the left probe.
+ */
+Image CaptureCubeViews(Isolated& renderer) {
+    constexpr PixelSize kSize{96, 96};
+    Scene               warm;
+    Scene               cool;
+    warm.background_       = Color{0.82f, 0.16f, 0.08f, 0.75f};
+    cool.background_       = Color{0.09f, 0.21f, 0.85f, 1};
+    const auto       left  = std::make_shared<CubeRenderTarget>(23, true);
+    const auto       right = std::make_shared<CubeRenderTarget>(32);
+    const CubeCamera leftProbe{0.1f, 10, left};
+    const CubeCamera rightProbe{0.1f, 10, right};
+    Scene            leftSky;
+    Scene            rightSky;
+    Scene            leftCard;
+    Scene            rightCard;
+
+    /*
+     * Both probes publish a raw cube and a filtered environment at different extents.
+     * Each material uses the matching raw atlas without substituting the scene sky.
+     */
+    leftSky.background_environment_  = left->GetEnvironment();
+    rightSky.background_environment_ = right->GetEnvironment();
+    const auto        card           = Geometry::Plane(2.2f, 2.2f);
+    MeshBasicMaterial material;
+    material.unlit_.environment_.combine_ = MeshEnvironmentParameters::Combine::MIX;
+    material.unlit_.environment_.env_map_ = left->GetTexture();
+    leftCard.CreateChild<Mesh>(card, material);
+    material.unlit_.environment_.env_map_ = right->GetTexture();
+    rightCard.CreateChild<Mesh>(card, material);
+
+    PerspectiveCamera  skyCamera{44};
+    OrthographicCamera cardCamera{-1, 1, 1, -1, 0.1f, 10};
+    cardCamera.position_.z_ = 3;
+    ViewGroup root;
+    root.Add(SceneView{leftSky, skyCamera}).SetBounds({0, 0, 48, 48});
+    root.Add(SceneView{rightSky, skyCamera}).SetBounds({48, 0, 48, 48});
+    root.Add(SceneView{leftCard, cardCamera}).SetBounds({0, 48, 48, 48});
+    root.Add(SceneView{rightCard, cardCamera}).SetBounds({48, 48, 48, 48});
+    renderer.SetPostEffects({});
+    renderer.SetOutputTransform({});
+    renderer.SetTransparentBackground(true);
+
+    /*
+     * Submit both probes and the four View paints without waiting for readback. A
+     * later probe update must leave the already submitted View images readable.
+     */
+    leftProbe.Update(renderer, warm);
+    rightProbe.Update(renderer, cool);
+    renderer.UpdateView(root, kSize);
+    warm.background_ = Color{0.12f, 0.76f, 0.19f, 0.75f};
+    leftProbe.Update(renderer, warm);
+    auto       oldFrame = renderer.ComposeToImage(root, kSize);
+    auto       newFrame = renderer.RenderToImage(root, kSize);
+    const auto dominant = [&](const Image& image, int x, int y, unsigned channel) {
+        const auto* pixel = image.pixels_.data() + 4 * (y * kSize.width_ + x);
+        return pixel[channel] > pixel[(channel + 1) % 3] + 30 &&
+               pixel[channel] > pixel[(channel + 2) % 3] + 30 && pixel[3] > 100;
+    };
+
+    /*
+     * The untouched right probe stays blue, while both representations of the left
+     * probe move from red to green only when the Views are painted again.
+     */
+    for (const int y : {24, 72}) {
+        if (!dominant(oldFrame, 24, y, 0) || !dominant(newFrame, 24, y, 1) ||
+            !dominant(oldFrame, 72, y, 2) || !dominant(newFrame, 72, y, 2)) {
+            throw std::runtime_error("An independent cube View sampled an incorrect update");
+        }
+    }
+    leftProbe.Update(renderer, warm);
+    if (renderer.RenderToImage(root, kSize).pixels_ != newFrame.pixels_) {
+        throw std::runtime_error("Recycling a live cube changed the published View pixels");
+    }
+    oldFrame.size_.height_ += newFrame.size_.height_;
+    oldFrame.pixels_.insert(
+        oldFrame.pixels_.end(), newFrame.pixels_.begin(), newFrame.pixels_.end());
+    std::cout << "Queued cube updates preserved separate raw, filtered and retained View images\n";
+    return oldFrame;
 }
 
 /**

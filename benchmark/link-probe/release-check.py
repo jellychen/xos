@@ -13,8 +13,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", type=Path, help="CMake toolchain file for cross builds")
     parser.add_argument("--build-only", action="store_true", help="Build all targets without running tests")
-    parser.add_argument("--require-loopback", action="store_true",
-                        help="Fail if native IPv4 or IPv6 TCP or ICMP loopback is unavailable")
+    coverage = parser.add_mutually_exclusive_group()
+    coverage.add_argument("--require-loopback", action="store_true",
+                          help="Fail if native IPv4 or IPv6 TCP or ICMP loopback is unavailable")
+    coverage.add_argument("--expect-unsupported", action="store_true",
+                          help="Fail if the installed SDK reports or links a native backend")
     parser.add_argument("-D", dest="definitions", action="append", default=[], metavar="NAME=VALUE",
                         help="Additional CMake cache entry")
     args = parser.parse_args()
@@ -48,7 +51,9 @@ def main() -> None:
         packages = list(sdk.rglob("XOSLinkProbeConfig.cmake"))
         if len(packages) != 1:
             raise SystemExit("The installed SDK must contain exactly one XOSLinkProbe package.")
-        build(benchmark / "sdk-consumer", consumer, f"-DXOSLinkProbe_DIR={packages[0].parent}")
+        fallback = "ON" if args.expect_unsupported else "OFF"
+        build(benchmark / "sdk-consumer", consumer, f"-DXOSLinkProbe_DIR={packages[0].parent}",
+              f"-DXOS_LINK_PROBE_EXPECT_UNSUPPORTED={fallback}")
         if not args.build_only:
             # Unsupported targets deliberately register only the installed consumer test.
             native_status = test(producer, "--no-tests=" + ("error" if args.require_loopback else "ignore"))

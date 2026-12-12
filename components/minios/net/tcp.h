@@ -177,6 +177,9 @@ void ReceiveTcp(uint32_t source, uint32_t destination, const uint8_t* packet, si
  */
 [[nodiscard]] uint16_t TcpEvents(TcpStream& stream, uint16_t requested) noexcept;
 
+/** @brief Whether there may be TCP work or pending wakeups. */
+[[nodiscard]] bool HasTcpWork() noexcept;
+
 }  // namespace XOS::MiniOS::Detail
 
 #endif

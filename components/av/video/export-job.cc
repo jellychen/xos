@@ -5,7 +5,8 @@
 
 #include "export-job.h"
 #include "composition.h"
-#include "operation.h"
+
+#if XOS_AV_HAS_ASYNC
 
 #include <chrono>
 #include <utility>
@@ -20,6 +21,13 @@ namespace XOS::AV {
  */
 ExportJob Composition::StartExport(std::filesystem::path output, CompositionSettings settings)
     const {
+#if defined(XOS_AV_STUB)
+    // A completed rejection needs neither a progress counter nor a cancellation relay.
+    return ExportJob(
+        ExportAsync(std::move(output), std::move(settings)).share(),
+        {},
+        Common::StopSource(Common::NoStopState));
+#else
     Common::StopSource stop;
     auto               progress = std::make_shared<std::atomic<double>>(0.0);
     auto               forward  = [stop]() mutable noexcept { stop.request_stop(); };
@@ -38,6 +46,7 @@ ExportJob Composition::StartExport(std::filesystem::path output, CompositionSett
         };
     auto result = ExportAsync(std::move(output), std::move(settings)).share();
     return ExportJob(std::move(result), std::move(progress), std::move(stop));
+#endif
 }
 
 /**
@@ -97,3 +106,5 @@ Result<> ExportJob::Wait() const {
 }
 
 }  // namespace XOS::AV
+
+#endif  // XOS_AV_HAS_ASYNC

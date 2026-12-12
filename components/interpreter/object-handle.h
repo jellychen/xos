@@ -6,6 +6,10 @@
 #ifndef COMPONENTS_INTERPRETER_OBJECT_HANDLE_H
 #define COMPONENTS_INTERPRETER_OBJECT_HANDLE_H
 
+#if defined(XOS_INTERPRETER_HAS_QUICKJS) && XOS_INTERPRETER_HAS_QUICKJS
+#include "quickjs/object-handle.h"
+#else
+
 #include <v8.h>
 
 #include <memory>
@@ -61,5 +65,7 @@ private:
 };
 
 }  // namespace XOS::Interpreter::Detail
+
+#endif  // Engine backend
 
 #endif  // COMPONENTS_INTERPRETER_OBJECT_HANDLE_H

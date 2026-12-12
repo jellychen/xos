@@ -1,3 +1,8 @@
+includes("tests/nerion-support.lua")
+if XOS_NERION_SUPPORT_ONLY then
+    return
+end
+
 local glm_root = get_config("glm_root")
 local glfw_root = get_config("glfw_root")
 local bullet_root = get_config("bullet_root")
@@ -184,7 +189,7 @@ if is_plat("macosx", "windows", "mingw", "linux") then
         add_files("tests/webp-fixture.cc", "tests/avif-fixture.cc", "tests/normal-tangent-fixture.cc",
                   "tests/material-variants-fixture.cc", "tests/animation-blend-fixture.cc",
                   "tests/animation-warp-fixture.cc",
-                  "tests/world-line-benchmark.cc", "tests/rect-area-fixture.cc",
+                  "tests/world-line-benchmark.cc", "tests/rect-area-fixture.cc", "tests/batch-guide-fixture.cc",
                   "tests/asset-lifetime-fixture.cc", "tests/skin-state-fixture.cc",
                   "tests/cube-camera-fixture.cc", "tests/indirect-history-fixture.cc",
                   "tests/dense-world-visibility.cc",
@@ -204,6 +209,12 @@ if is_plat("macosx", "windows", "mingw", "linux") then
         end
         add_defines('NXR_TEXTURE_FIXTURES="' .. path.join(os.scriptdir(), "tests", "assets"):gsub("\\", "/") .. '"')
         add_defines('NXR_DESKTOP_ASSETS="' .. desktop_assets .. '"')
+        local samba_fonts = path.join(os.scriptdir(), "ui", "samples", "design", "dashboard", "assets")
+        add_defines('NXR_SAMBA_FONT_ASSETS="' .. samba_fonts:gsub("\\", "/") .. '"')
+        if is_plat("windows", "mingw") and has_config("skia_d3d12") and
+            NXR_FEATURES and NXR_FEATURES.d3d12 then
+            add_defines("NXR_SAMBA_DIRECTWRITE")
+        end
         add_tests("render")
     target_end()
     target("compositor_bench")

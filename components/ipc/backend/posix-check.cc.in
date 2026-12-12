@@ -1,0 +1,95 @@
+/**
+ * @file posix-check.cc.in
+ * @brief Checks optional Unix IPC capabilities by compiling and linking with the target SDK.
+ */
+
+#include <thread>
+
+#if !defined(__cpp_exceptions) || defined(__wasm__) || defined(XOS_IPC_FORCE_UNSUPPORTED)
+#error Native IPC needs a threaded C++ runtime with exception handling
+#endif
+
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/uio.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#if defined(__sun)
+#include <ucred.h>
+#elif !defined(__CYGWIN__) && !defined(_AIX) && !defined(__HAIKU__)
+#include <sys/param.h>
+#if defined(__APPLE__) || defined(__linux__) ||                                                 \
+    (!defined(BSD) && !defined(__FreeBSD__) && !defined(__NetBSD__) && !defined(__OpenBSD__) && \
+     !defined(__DragonFly__) && !defined(__bsdi__))
+#error Expected a BSD target SDK
+#endif
+#endif
+
+/**
+ * @brief Requires nonblocking local sockets, safe writes, publication locks and peer identity.
+ * @return Link-only probe result. The build never executes this program.
+ */
+int main() {
+    /*
+     * Reference the same system calls as the transport so missing symbols fail at link time.
+     */
+    std::thread worker([] {});
+    worker.join();
+
+    /*
+     * Verify the publication lock and the socket flags required for bounded waits.
+     */
+    const int lock = open("", O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
+        return 1;
+    }
+    const int   stream = socket(AF_UNIX, SOCK_STREAM, 0);
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    pollfd descriptor{stream, POLLIN, 0};
+    if (fcntl(stream, F_SETFL, O_NONBLOCK) < 0 ||
+        bind(stream, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0 ||
+        poll(&descriptor, 1, 0) < 0) {
+        return 1;
+    }
+
+    /*
+     * Never enable the backend if a write to a disconnected peer could terminate the process.
+     */
+    msghdr message{};
+#if defined(MSG_NOSIGNAL)
+    constexpr int kFlags = MSG_NOSIGNAL;
+#else
+    constexpr int kFlags  = 0;
+    const int     enabled = 1;
+    if (setsockopt(stream, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) != 0) {
+        return 1;
+    }
+#endif
+    if (sendmsg(stream, &message, kFlags) < 0) {
+        return 1;
+    }
+
+    /*
+     * Require a kernel-provided peer identity on both ends of the connection.
+     */
+#if defined(__sun)
+    ucred_t* credentials = nullptr;
+    if (getpeerucred(stream, &credentials) != 0) {
+        return 1;
+    }
+    const auto user = ucred_geteuid(credentials);
+    ucred_free(credentials);
+#else
+    uid_t user{};
+    gid_t group{};
+    if (getpeereid(stream, &user, &group) != 0) {
+        return 1;
+    }
+#endif
+    return user == geteuid() ? 0 : 1;
+}

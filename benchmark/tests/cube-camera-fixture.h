@@ -34,6 +34,13 @@ namespace test {
     Isolated& renderer, bool measure = false, int faceSize = 32);
 
 /**
+ * @brief Verify independent live probes and retained Views across successive GPU updates.
+ * @param renderer Device shared by the cube probes and their consumers.
+ * @return Stacked frames of the original and refreshed View images.
+ */
+[[nodiscard]] Image CaptureCubeViews(Isolated& renderer);
+
+/**
  * @brief Compare distant and box-projected reflections through two lateral camera positions.
  * @param renderer Device used to capture and sample the same off-screen room.
  * @return Atlas with distant sampling on top and box projection below.

@@ -378,7 +378,7 @@ bool ElementHost::ContainsClientPoint(SkPoint point) const noexcept {
  */
 Element* ElementHost::HitWindow(
     SkPoint                                point,
-    std::vector<std::shared_ptr<Element>>* path,
+    InputPath* path,
     HitTestMode                            mode) const {
     if (popup_ && !popup_->native_host_ && popup_->frame_.contains(point.x(), point.y())) {
         if (auto* hit = Hit(popup_->content_, point - popup_->offset_, path, mode)) {

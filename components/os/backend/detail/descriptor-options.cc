@@ -15,6 +15,9 @@
 #ifdef NXR_OS_HAS_POSIX
 #include <fcntl.h>
 #include <unistd.h>
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
+#include <sys/syscall.h>
+#endif
 #elif defined(NXR_OS_HAS_WINDOWS_CRT)
 #include "../windows/crt-descriptor.h"
 
@@ -128,7 +131,23 @@ Dup2([[maybe_unused]] int fd, [[maybe_unused]] int destination, [[maybe_unused]]
  */
 Result<void> CloseRange([[maybe_unused]] int first, [[maybe_unused]] int end) {
 #if defined(NXR_OS_HAS_POSIX) || defined(NXR_OS_HAS_WINDOWS_CRT)
-    for (int fd = std::max(0, first); fd < end; ++fd) {
+    first = std::max(0, first);
+    if (first >= end) {
+        return Result<void>::Success();
+    }
+#if defined(NXR_OS_HAS_POSIX) && defined(__linux__) && defined(SYS_close_range) && \
+    !defined(__ANDROID__) && !defined(__OHOS__)
+    /*
+     * The kernel uses an inclusive last descriptor. Older kernels and restricted runtimes
+     * can reject the bulk operation, in which case individual closes retain their semantics.
+     */
+    if (::syscall(
+            SYS_close_range, static_cast<unsigned>(first), static_cast<unsigned>(end - 1), 0U) ==
+        0) {
+        return Result<void>::Success();
+    }
+#endif
+    for (int fd = first; fd < end; ++fd) {
         static_cast<void>(Close(fd));
     }
     return Result<void>::Success();
@@ -254,6 +273,9 @@ Result<void> SetBlocking([[maybe_unused]] int fd, [[maybe_unused]] bool blocking
         return Result<void>::Failure(Detail::ErrnoError());
     }
     const int updated = blocking ? flags & ~O_NONBLOCK : flags | O_NONBLOCK;
+    if (updated == flags) {
+        return Result<void>::Success();
+    }
     return Detail::CheckStatus(
         Detail::RetryInterrupted([=] { return ::fcntl(fd, F_SETFL, updated); }));
 #else

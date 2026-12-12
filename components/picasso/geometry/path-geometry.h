@@ -15,6 +15,8 @@
 
 namespace XOS::Picasso::Detail {
 
+struct CoverageWorkspace;
+
 /**
  * @brief Tests membership in a binary path operation.
  * @param first Whether the point belongs to the first interior.
@@ -63,15 +65,17 @@ IncludesPathRegion(bool first, bool second, PathOperation operation) noexcept {
  * @param firstRule Interior rule for the first operand.
  * @param secondRule Interior rule for the second operand.
  * @param tolerance Cubic flattening tolerance in path units, at least 1/65536.
+ * @param workspace Optional canvas storage for a single-operand fill.
  * @return Nonoverlapping filled trapezoids ordered by increasing top coordinate.
  */
 [[nodiscard]] std::vector<Trapezoid> Tessellate(
-    const Path&   first,
-    const Path*   second,
-    PathOperation operation,
-    FillRule      firstRule,
-    FillRule      secondRule,
-    double        tolerance);
+    const Path&        first,
+    const Path*        second,
+    PathOperation      operation,
+    FillRule           firstRule,
+    FillRule           secondRule,
+    double             tolerance,
+    CoverageWorkspace* workspace = nullptr);
 
 }
 

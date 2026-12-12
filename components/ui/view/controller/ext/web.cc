@@ -31,6 +31,11 @@ constexpr char kHttpsPrefix[]          = "https://";
 constexpr char kHttpPrefix[]           = "http://";
 constexpr char kAuthorityTerminators[] = "/?#\\";
 
+constexpr char kNavigationRequest[]  = "navigation-request";
+constexpr char kNavigationStarted[]  = "navigation-started";
+constexpr char kNavigationFinished[] = "navigation-finished";
+constexpr char kNavigationFailed[]   = "navigation-failed";
+
 }
 
 /**
@@ -348,7 +353,7 @@ void WebView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
 }
 
 /**
- * @brief Forward native navigation callbacks to the current delegate only.
+ * @brief Route native navigation through the view tree and the application delegate.
  */
 void WebView::BindNavigationCallbacks() {
     const auto current = [weak = weak_from_this(), generation = generation_] {
@@ -364,12 +369,33 @@ void WebView::BindNavigationCallbacks() {
             if (!element) {
                 return false;
             }
+            std::string stableUrl;
+            if (element->HasEventSubscriber(kNavigationRequest)) {
+                stableUrl = url;
+                if (!element->EmitEvent(kNavigationRequest, WebNavigationEvent{stableUrl, {}}) ||
+                    current() != element) {
+                    return false;
+                }
+                url = stableUrl;
+            }
             const auto delegate = element->navigation_delegate_.lock();
             return (!delegate || delegate->ShouldNavigate(*element, url)) && current() == element;
         },
         [current](WebNavigationPhase phase, std::string_view url, std::string_view error) {
             if (const auto element = current()) {
-                if (const auto delegate = element->navigation_delegate_.lock()) {
+                const auto name = phase == WebNavigationPhase::STARTED ? kNavigationStarted
+                                : phase == WebNavigationPhase::FINISHED ? kNavigationFinished
+                                                                       : kNavigationFailed;
+                const auto delegate = element->navigation_delegate_.lock();
+                if (element->HasEventSubscriber(name)) {
+                    WebNavigationEvent detail{std::string(url), std::string(error)};
+                    if (delegate) {
+                        delegate->OnNavigation(*element, phase, detail.url_, detail.error_);
+                    }
+                    if (current() == element) {
+                        static_cast<void>(element->EmitEvent(name, std::move(detail)));
+                    }
+                } else if (delegate) {
                     delegate->OnNavigation(*element, phase, url, error);
                 }
             }

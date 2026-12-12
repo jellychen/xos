@@ -21,6 +21,7 @@ std::uint16_t generation_      = 1;
 bool          fail_scan_       = false;
 bool          complete_scan_   = true;
 bool          watch_available_ = true;
+bool          filtered_scan_   = false;
 
 /**
  * @brief A USB identity that can be retained without opening any native device.
@@ -126,7 +127,9 @@ void CheckInventoryChanges() {
     Require(unmonitored && scan_count_ == 7, "Unavailable watch prevented a fresh scan");
     ++generation_;
     auto direct = inventory.Find(0x1209, 5);
-    Require(direct && scan_count_ == 8, "Unavailable watch allowed stale data");
+    Require(
+        direct && scan_count_ == 8 && filtered_scan_,
+        "Unavailable watch should find devices with a direct filtered scan");
 }
 
 }  // namespace
@@ -143,23 +146,25 @@ bool HasNativeBackend() noexcept {
 
 /**
  * @brief Return a device identified by the current generation.
- * @param filter Unused filter because fixtures exercise inventory scans.
+ * @param output Caller-owned result storage.
+ * @param filter Optional VID/PID filter.
  * @param complete Optional result indicating that this scan read all devices.
  * @return Snapshot of the fixture device or the configured transient error.
  */
-Result<std::vector<Device>> Scan([[maybe_unused]] const DeviceFilter* filter, bool* complete) {
+Result<void> Scan(DiscoveryOutput output, const DeviceFilter* filter, bool* complete) {
     ++scan_count_;
+    filtered_scan_ = filter != nullptr;
     if (fail_scan_) {
-        return Result<std::vector<Device>>::Failure({ErrorCode::IO, "Scan fixture USB devices"});
+        return Result<void>::Failure({ErrorCode::IO, "Scan fixture USB devices"});
     }
     if (complete) {
         *complete = complete_scan_;
     }
-    std::vector<Device> devices;
-    devices.push_back(
-        DeviceState::Make(
+    if (!filter || filter->Matches(0x1209, generation_)) {
+        output.Add(DeviceState::Make(
             {.vendor_id_ = 0x1209, .product_id_ = generation_}, std::make_shared<FixtureDevice>()));
-    return Result<std::vector<Device>>::Success(std::move(devices));
+    }
+    return Result<void>::Success();
 }
 
 /**

@@ -48,7 +48,7 @@ public:
 private:
 
     /**
-     * @brief Retained native window handle used for buffer submissions.
+     * @brief Borrowed native window handle kept alive by the host until destruction.
      */
     void* window_;
 

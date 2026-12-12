@@ -1,36 +1,38 @@
-local desktop = is_plat("macosx", "linux", "windows", "mingw", "bsd", "freebsd", "netbsd",
-    "openbsd", "dragonfly", "aix", "solaris", "haiku", "cygwin", "msys")
-local webassembly = is_plat("wasm", "wasi") or (is_plat("cross") and
-    (get_config("target_os") == "wasi" or table.contains(table.wrap(get_config("toolchain")), "wasi")))
-local mobile = is_plat("android", "iphoneos", "appletvos", "applexros", "harmony")
-
-if not desktop and not mobile and not webassembly then
-    return
-end
+-- The library and its tests must agree even if an optional target SDK fails the link probe.
+local build = XOS_LANHELLO_BUILD
+local system = build.platform.system
 
 target("lanhello_tests")
     set_kind("binary")
     set_default(false)
     add_deps("lanhello")
-    if webassembly then
-        set_exceptions("no-cxx")
-        if is_plat("wasm") then
-            set_filename("lanhello_tests.js")
-        else
-            set_filename("lanhello_tests.wasm")
-        end
-        add_files("unsupported-tests.cc")
-    elseif has_config("lanhello_stub") then
-        set_exceptions("cxx")
-        add_files("unsupported-tests.cc")
-    else
-        set_exceptions("cxx")
+    set_exceptions(build.portable and "no-cxx" or "cxx")
+    if build.native then
         add_files("lanhello-tests.cc")
-        if is_plat("windows", "mingw") then
+        if build.platform.windows then
             add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
         end
+    else
+        add_files("unsupported-tests.cc")
+        if system == "emscripten" then
+            set_filename("lanhello_tests.js")
+        elseif system == "wasi" then
+            set_filename("lanhello_tests.wasm")
+        end
     end
-    if desktop then
+    if not is_plat("cross") and (build.platform.windows or build.platform.launch) and
+        system ~= "android" and system ~= "harmony" then
         add_tests("lanhello", {timeout = 10})
     end
 target_end()
+
+if build.native and is_plat("macosx", "linux") then
+    target("lanhello_runtime_tests")
+        set_kind("binary")
+        set_default(false)
+        set_exceptions("cxx")
+        add_deps("lanhello")
+        add_files("runtime-tests.cc")
+        add_tests("runtime", {timeout = 10})
+    target_end()
+end

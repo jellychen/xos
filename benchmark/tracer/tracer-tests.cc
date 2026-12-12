@@ -19,6 +19,7 @@
 #include "components/nerion/scene/scene.h"
 #include "components/nerion/tracer/trace-bsdf.h"
 #include "components/nerion/tracer/trace-device.h"
+#include "components/nerion/tracer/trace-device-scene.h"
 #include "components/nerion/tracer/trace-display.h"
 #include "components/nerion/tracer/trace-exception.h"
 #include "components/nerion/tracer/trace-integrator.h"
@@ -30,6 +31,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <future>
 #include <iostream>
 #include <limits>
@@ -187,6 +189,8 @@ void CheckBackend(TraceBackend backend, const TraceResult& cpu) {
  * @param reference Untiled CPU render from the same scene and sampling seed.
  */
 void CheckCapabilitiesAndProgress(const TraceResult& reference) {
+    using XOS::SystemSupport;
+    Require(GetTraceSupport() == SystemSupport::SUPPORTED, "Compiled tracer reported unsupported");
     const auto capabilities = Tracer::GetCapabilities();
     Require(
         !capabilities.system_name_.empty() && !capabilities.architecture_.empty() &&
@@ -197,6 +201,10 @@ void CheckCapabilitiesAndProgress(const TraceResult& reference) {
         cpu.available_ && cpu.compiled_ && cpu.devices_.size() == 1,
         "CPU device is absent from the inventory");
     for (const auto& backend : capabilities.backends_) {
+        Require(
+            backend.compiled_ == (GetTraceSupport(backend.backend_) == SystemSupport::SUPPORTED) &&
+                (backend.Support() == SystemSupport::SUPPORTED) == !backend.devices_.empty(),
+            "Build and runtime trace support are inconsistent");
         for (const auto& device : backend.devices_) {
             Require(
                 device.backend_ == backend.backend_ && !device.name_.empty(),
@@ -223,6 +231,27 @@ void CheckCapabilitiesAndProgress(const TraceResult& reference) {
  * @brief Verify initialization dispatch, structured index failure and scheduled cancellation.
  */
 void CheckTraceInitialization() {
+    // An absent backend must fail before capturing a scene or dispatching a CPU fallback.
+    constexpr auto kUnknown = static_cast<TraceBackend>(99);
+    const auto     status   = Tracer::CheckBackend(kUnknown);
+    Require(
+        status.Support() == XOS::SystemSupport::UNSUPPORTED && !status.compiled_ &&
+            status.reason_ == "unsupported",
+        "Unsupported backend advertised a device");
+    std::optional<TraceInitialization> unsupported;
+    const auto                         handle = Tracer::InitializeAsync(
+        kUnknown,
+        {},
+        [&](TraceInitialization result) { unsupported = std::move(result); },
+        [](std::function<void()> task) { task(); });
+    Require(
+        !handle.stop_requested() && unsupported && !unsupported->device_ &&
+            unsupported->error_code_ == TraceError::UNSUPPORTED,
+        "Initialization failed to return unsupported");
+    const auto rejected = Render(kUnknown);
+    Require(
+        rejected.error_code_ == TraceError::UNSUPPORTED && rejected.image_.pixels_.empty(),
+        "Render silently replaced an unsupported backend");
     for (const auto index : {0u, 99u}) {
         std::promise<TraceInitialization> promise;
         auto                              finished = promise.get_future();
@@ -377,6 +406,121 @@ TraceResult RenderFixture(
 }
 
 /**
+ * @brief Skip a rejected crossing exactly at the camera without repeatedly hitting it at zero.
+ * @param backend Path integrator to exercise.
+ */
+void CheckZeroDistanceCrossing(TraceBackend backend) {
+    Scene              scene;
+    OrthographicCamera camera{-1, 1, 1, -1, 0, 10};
+    camera.position_.Set(0, 0, 1);
+    const auto        plane = Geometry::Plane(4, 4);
+    MeshBasicMaterial rejected{
+        {1, 0, 0, 1}
+    };
+    rejected.side_ = MaterialSide::BACK;
+    scene.CreateChild<Mesh>(plane, rejected)->position_.Set(0, 0, 1);
+    scene.CreateChild<Mesh>(
+        plane,
+        MeshBasicMaterial{
+            {0, 1, 0, 1}
+    });
+    const TraceOptions options{
+        .size_                    = {2, 2},
+        .samples_per_pixel_       = 1,
+        .max_bounces_             = 0,
+        .backend_                 = backend,
+        .require_gpu_integration_ = backend != TraceBackend::CPU
+    };
+    const auto result = RenderFixture(scene, camera, options);
+    for (const auto& pixel : result.linear_pixels_) {
+        Require(
+            pixel.r_ == 0 && pixel.g_ == 1 && pixel.b_ == 0 && pixel.a_ == 1,
+            "A rejected hit at the ray origin hid the next surface");
+    }
+}
+
+/**
+ * @brief Check a pixel's exact 4x4 stratification and both GPU vertex-color layouts.
+ * @param backend Path integration backend to exercise.
+ */
+void CheckStratifiedCoverage(TraceBackend backend) {
+    Scene              scene;
+    OrthographicCamera camera{-1, 1, 1, -1};
+    camera.position_.Set(0, 0, 3);
+    scene.CreateChild<Mesh>(
+        Geometry::Plane(4, 4),
+        MeshBasicMaterial{
+            {0, 0, 0, 1}
+    });
+    const auto cell    = Geometry::Plane(0.5f, 0.5f);
+    auto       colored = std::make_shared<Geometry>(
+        std::vector<Vertex>{cell->Vertices().begin(), cell->Vertices().end()},
+        std::vector<std::uint32_t>{cell->Indices().begin(), cell->Indices().end()},
+        std::vector<SkinVertex>{},
+        std::vector<MorphTarget>{},
+        std::vector<Geometry::SecondaryUv>{},
+        std::vector<Color>(cell->Vertices().size(), Color{1, 0.5f, 0.25f, 1}));
+    scene
+        .CreateChild<Mesh>(
+            colored,
+            MeshBasicMaterial{
+                {1, 1, 1, 1}
+    })
+        ->position_.Set(-0.75f, 0.75f, 0.5f);
+    TraceOptions options{
+        .size_              = {1, 1},
+        .samples_per_pixel_ = 16,
+        .max_bounces_       = 0,
+        .gpu_batch_size_    = 3,
+        .backend_           = backend
+    };
+    for (const auto seed : {1u, 97531u}) {
+        options.seed_    = seed;
+        const auto pixel = RenderFixture(scene, camera, options).linear_pixels_.front();
+        Require(
+            std::abs(pixel.r_ - 1.f / 16) < 1e-6f && std::abs(pixel.g_ - 0.5f / 16) < 1e-6f &&
+                std::abs(pixel.b_ - 0.25f / 16) < 1e-6f && pixel.a_ == 1,
+            "Subpixel stratification or mixed vertex colors changed the covered area");
+    }
+}
+
+/**
+ * @brief Verify the storage saved by absent vertex colors and shared sky and IBL images.
+ */
+void CheckPackedTraceStorage() {
+    using namespace Detail;
+    Scene scene;
+    scene.CreateChild<Mesh>(Geometry::Plane(4, 4), MeshLambertMaterial{});
+    scene.environment_ = Environment::FromEquirectangular({1, 1}, std::array{2.f, 3.f, 4.f});
+    scene.background_environment_ = scene.environment_;
+    auto            capture       = CaptureTraceScene(scene, OrthographicCamera{}, TraceOptions{});
+    TraceStopSource stop;
+    PrepareTraceGeometry(capture, stop.get_token());
+    std::string_view reason;
+    auto             packed = PackTraceDeviceScene(capture, stop.get_token(), reason);
+    Require(
+        packed && packed->vertices_.size() == capture.vertices_.size() &&
+            packed->faces_[1].w == 0 && packed->environment_ &&
+            packed->sky_ == packed->environment_,
+        "Uncolored geometry or a shared atlas was expanded in the GPU scene");
+    std::vector<std::byte> bytes(PackTraceDeviceStorage(*packed));
+    PackTraceDeviceStorage(*packed, bytes);
+    std::array<std::uint32_t, 12> header{};
+    std::memcpy(header.data(), bytes.data(), sizeof(header));
+    Require(
+        header[6] == header[7] && header[8] == header[10] && header[9] == header[11],
+        "Sky and lighting bindings did not reference the shared atlas");
+    packed->sky_        = std::make_shared<Texture>(Image{
+               {1, 1},
+               {0, 128, 255, 255}
+    });
+    const auto distinct = PackTraceDeviceStorage(*packed);
+    Require(
+        distinct == bytes.size() + packed->sky_->PixelBytes().size(),
+        "Distinct sky storage was aliased with the lighting texture");
+}
+
+/**
  * @brief Check finite HDR, straight alpha and the terminal error for radiance overflow.
  * @param backend Transport backend under test.
  */
@@ -406,6 +550,12 @@ void CheckNumericalRange(TraceBackend backend) {
             "Bright HDR exposure did not produce stable RGBA8 bytes");
     }
 
+    auto filter = options;
+    for (const auto strength : {-1.f, std::numeric_limits<float>::quiet_NaN()}) {
+        filter.filter_glossy_ = strength;
+        const auto rejected   = RenderFixture(scene, camera, filter, TraceError::INVALID_INPUT);
+        Require(rejected.linear_pixels_.empty(), "Invalid glossy filtering produced a frame");
+    }
     scene.background_->r_ = std::numeric_limits<float>::max();
     const auto overflow   = RenderFixture(scene, camera, options, TraceError::NUMERICAL_FAILURE);
     Require(
@@ -776,6 +926,51 @@ void CheckAdaptivePrecision(TraceBackend backend) {
 }
 
 /**
+ * @brief Compare compacted pixels with a dense render including both edges of a narrow stripe.
+ * @param backend Path integration backend.
+ */
+void CheckAdaptivePixelOrder(TraceBackend backend) {
+    Scene scene;
+    scene.background_ = Color{0, 1, 0, 1};
+    const OrthographicCamera camera{-9.5f, 9.5f, 3.5f, -3.5f};
+    scene.CreateChild<Mesh>(
+        Geometry::Plane(8, 10),
+        MeshBasicMaterial{
+            {1, 0, 0, 1}
+    });
+    TraceOptions options{
+        .size_                    = {19, 7},
+        .samples_per_pixel_       = 16,
+        .max_bounces_             = 0,
+        .gpu_batch_size_          = 11,
+        .backend_                 = backend,
+        .require_gpu_integration_ = backend != TraceBackend::CPU
+    };
+    const auto dense               = RenderFixture(scene, camera, options);
+    options.tile_size_             = {1, 1};
+    options.noise_threshold_       = 0.0001f;
+    options.min_samples_per_pixel_ = 4;
+    options.adaptive_batch_spp_    = 1;
+    const auto sparse              = RenderFixture(scene, camera, options);
+    Require(
+        sparse.sampling_.converged_pixels_ == 17 * 7 &&
+            sparse.sampling_.paths_ == 7 * (17 * 5 + 2 * 16),
+        "Subpixel edges did not retain their full sampling interval");
+    Require(
+        sparse.image_.pixels_ == dense.image_.pixels_,
+        "Compaction changed the indexed camera samples or the destination pixel");
+
+    // The last eleven samples fit in a single workgroup for each remaining edge pixel.
+    options.gpu_batch_size_     = 1024;
+    options.adaptive_batch_spp_ = 11;
+    const auto grouped          = RenderFixture(scene, camera, options);
+    Require(
+        grouped.sampling_.paths_ == sparse.sampling_.paths_ &&
+            grouped.image_.pixels_ == sparse.image_.pixels_,
+        "Parallel samples changed the sparse pass or its subpixel coverage");
+}
+
+/**
  * @brief Verify selectable final denoising quality, sampling metadata and coverage preservation.
  * @param backend Transport backend producing the raw HDR image.
  */
@@ -1030,7 +1225,15 @@ void CheckDielectricSampling() {
     Require(
         clear.delta_ && glm::length(clear.direction_ - rough.direction_) > 0.04f,
         "Rough transmission did not spread outside the smooth refraction direction");
+    surface.color_     = {0.25f, 0.64f, 1};
+    const auto enter   = SampleTraceDielectric(surface, view, {0.95f, 0.2f, 0.65f});
     surface.front_     = false;
+    const auto leave   = SampleTraceDielectric(surface, -enter.direction_, {0.95f, 0.2f, 0.65f});
+    Require(
+        std::abs(enter.weight_.r / enter.weight_.b - 0.5f) < 1e-5f &&
+            glm::length(enter.weight_ * leave.weight_ - surface.color_) < 1e-5f,
+        "A closed glass volume must apply its tint across both interfaces");
+    surface.color_     = glm::vec3{1};
     const auto grazing = glm::normalize(glm::vec3{0.9f, 0, 0.3f});
     const auto tir     = SampleTraceDielectric(surface, grazing, {0.95f, 0.2f, 0.65f});
     Require(
@@ -1094,6 +1297,75 @@ void CheckGlassTransport(TraceBackend backend = TraceBackend::CPU) {
 }
 
 /**
+ * @brief Verify that a rough white conductor in a uniform white environment returns unit radiance.
+ * @param backend Integrator used for the white furnace test.
+ */
+void CheckMetalEnergy(TraceBackend backend) {
+    Scene scene;
+    scene.environment_ = Environment::FromEquirectangular({1, 1}, std::array{1.f, 1.f, 1.f});
+    MeshStandardMaterial metal;
+    metal.color_     = {1, 1, 1, 1};
+    metal.metalness_ = 1;
+    metal.roughness_ = 0.8f;
+    scene.CreateChild<Mesh>(Geometry::Plane(4, 4), metal);
+    const OrthographicCamera camera{-0.1f, 0.1f, 0.1f, -0.1f};
+    const TraceOptions       options{
+              .size_                    = {2, 2},
+              .samples_per_pixel_       = 2048,
+              .max_bounces_             = 1,
+              .backend_                 = backend,
+              .require_gpu_integration_ = backend != TraceBackend::CPU
+    };
+    const auto result = RenderFixture(scene, camera, options);
+    for (const auto& pixel : result.linear_pixels_) {
+        Require(
+            std::abs(pixel.r_ - 1) < 0.035f && pixel.r_ == pixel.g_ && pixel.g_ == pixel.b_,
+            "Rough white metal did not conserve energy in the white furnace");
+    }
+}
+
+/**
+ * @brief A tiny diffuse receiver sees the underside of a smooth, off-axis metal reflector.
+ * @param backend Device integrator to use for the indirect highlight.
+ */
+void CheckGlossyFilter(TraceBackend backend) {
+    Scene scene;
+    scene.CreateChild<Mesh>(Geometry::Plane(0.2f, 0.2f), MeshLambertMaterial{});
+    MeshStandardMaterial metal;
+    metal.color_     = {1, 1, 1, 1};
+    metal.metalness_ = 1;
+    metal.roughness_ = 0.02f;
+    metal.side_      = MaterialSide::DOUBLE;
+    auto reflector   = scene.CreateChild<Mesh>(Geometry::Plane(0.8f, 0.8f), metal);
+    reflector->position_.Set(1.1f, 0, 1);
+    auto sun = scene.CreateChild<DirectionalLight>(Color{1, 1, 1, 1}, 4);
+    sun->position_.Set(0, 0, -1);
+    const OrthographicCamera camera{-0.01f, 0.01f, 0.01f, -0.01f};
+    TraceOptions             options{
+                    .size_                    = {1, 1},
+                    .samples_per_pixel_       = 4096,
+                    .max_bounces_             = 1,
+                    .backend_                 = backend,
+                    .require_gpu_integration_ = backend != TraceBackend::CPU
+    };
+    const auto filtered    = RenderFixture(scene, camera, options).linear_pixels_.front();
+    options.filter_glossy_ = 0;
+    const auto raw         = RenderFixture(scene, camera, options).linear_pixels_.front();
+    Require(
+        filtered.r_ > 0.002f && raw.r_ < 0.0001f,
+        "Indirect glossy filtering failed to broaden the highlight after a diffuse bounce");
+    reflector->position_.Set(0, 0, 1);
+    sun->position_.Set(0.2f, 0, 1);
+    options.max_bounces_   = 0;
+    const auto direct      = RenderFixture(scene, camera, options).linear_pixels_.front();
+    options.filter_glossy_ = 1;
+    const auto primary     = RenderFixture(scene, camera, options).linear_pixels_.front();
+    Require(
+        direct.r_ > 0 && direct.r_ == primary.r_,
+        "Glossy filtering changed directly visible light");
+}
+
+/**
  * @brief Verify bright emissive radiance through clear and absorbing closed glass.
  */
 void CheckEmissionThroughGlass() {
@@ -1138,9 +1410,16 @@ void CheckAdaptiveTraceWork() {
     work.Observe(initial * 4, 1ms);
     const auto fast = work.Pixels(4);
     Require(fast > initial && fast * 4 <= options.gpu_batch_size_, "GPU budget did not grow");
+    Require(
+        work.Pixels(1) <= 65536 && work.Samples(work.Pixels(1), 8) > 1,
+        "Timed GPU growth enlarged readback storage instead of batching samples");
     work.Observe(fast * 4, 64ms);
     const auto slow = work.Pixels(4);
-    Require(slow < initial && slow > 0, "Expensive GPU work did not shrink the budget");
+    Require(
+        slow > 0 && slow * work.Samples(slow, 4) < initial * 4,
+        "Expensive GPU work did not shrink the budget");
+    Require(
+        work.Pixels(64) == work.Pixels(1), "A slow device lost parallel pixels to serial samples");
     work.Observe(1, 1ms);
     Require(work.Pixels(4) == slow, "A tiny edge tile increased the next tile budget");
     Require(work.Samples(slow, 1) == 1, "Dispatch exceeded the end sample index");
@@ -1167,6 +1446,143 @@ void CheckAdaptiveTraceWork() {
     TraceGpuWork deep{options};
     deep.Observe(deep.Pixels(1), 30ms);
     Require(deep.Pixels(1) >= 1, "The deep-path budget underflowed");
+}
+
+/**
+ * @brief Merge sparse vertical strips even when the bottom and right edge tiles are cropped.
+ */
+void CheckAdaptiveStrips() {
+    using namespace Detail;
+    const TraceOptions options{
+        .size_                  = {65, 49},
+        .samples_per_pixel_     = 6,
+        .noise_threshold_       = 0.001f,
+        .min_samples_per_pixel_ = 4,
+        .adaptive_batch_spp_    = 1
+    };
+    const auto      capture = CaptureTraceScene(Scene{}, OrthographicCamera{}, options);
+    TraceStopSource stop;
+    unsigned        submissions{};
+    const auto      renderer = [&](std::size_t      origin,
+                              PixelSize        extent,
+                              unsigned         first,
+                              unsigned         end,
+                              std::span<Color> pixels,
+                              TraceGpuWork&,
+                              TraceStopToken) {
+        if (first == 5) {
+            ++submissions;
+            Require(
+                extent.height_ == 49 && ((origin == 16 && extent.width_ == 16) ||
+                                         (origin == 48 && extent.width_ == 17)),
+                "The last pass touched a converged tile");
+        }
+        for (int y = 0; y < extent.height_; ++y) {
+            for (int x = 0; x < extent.width_; ++x) {
+                const auto index  = origin + y * 65 + x;
+                const auto column = index % 65;
+                const bool noisy  = (column >= 16 && column < 32) || column >= 48;
+                auto&      pixel  = pixels[index];
+                pixel.r_ += noisy ? float(first % 2) : 1.f;
+                pixel.a_ += float(end - first);
+            }
+        }
+    };
+    TraceIntegrator integrator{capture, options, {}, false, false, stop.get_token(), renderer};
+    for (unsigned first = 0; first < 6; ++first) {
+        integrator.RenderPass(first, first + 1, stop.get_token());
+    }
+    const auto stats = integrator.Sampling(6);
+    Require(
+        submissions == 2 && stats.paths_ == (32 * 5 + 33 * 6) * 49 &&
+            stats.converged_pixels_ == 32 * 49,
+        "Sparse adaptive strips repeated or lost samples");
+    const auto result = integrator.Finish(stop.get_token());
+    Require(
+        result.front().r_ == 1 && result.back().r_ == 0.5f && result.back().a_ == 1,
+        "A cropped strip did not retain the requested samples");
+}
+
+/**
+ * @brief Verify indexed submissions, retries and cancellation after part of the frame retires.
+ */
+void CheckIndexedTraceWork() {
+    using namespace Detail;
+    constexpr unsigned kWidth = 19, kHeight = 7;
+    TraceOptions       options{
+              .size_                   = {kWidth, kHeight},
+              .samples_per_pixel_      = 7,
+              .gpu_batch_size_         = 32,
+              .tile_size_              = {     1,       1},
+              .gpu_dispatch_target_ms_ = 0,
+              .noise_threshold_        = 0.001f,
+              .min_samples_per_pixel_  = 4,
+              .adaptive_batch_spp_     = 1
+    };
+    const auto capture = CaptureTraceScene(Scene{}, OrthographicCamera{}, options);
+    for (const bool cancel : {false, true}) {
+        TraceStopSource                        stop;
+        std::array<unsigned, kWidth * kHeight> counts{};
+        unsigned                               dense{}, sparse{}, retries{};
+        const auto                             renderer = [&](std::size_t      origin,
+                                  PixelSize        extent,
+                                  unsigned         first,
+                                  unsigned         end,
+                                  std::span<Color> sums,
+                                  TraceGpuWork&    work,
+                                  TraceStopToken) {
+            const auto indices = work.PixelIndices();
+            const auto count = static_cast<unsigned>(extent.width_ * extent.height_);
+            Require(count <= 32 && end == first + 1, "Invalid indexed dispatch range");
+            if (first < 5) {
+                ++dense;
+                Require(indices.empty(), "The dense pass uploaded redundant pixel indices");
+            } else {
+                ++sparse;
+                if (sparse == 1) {
+                    Require(indices.size() == 32, "Sparse pixels were not compacted");
+                    ++retries;
+                    throw TraceException{
+                        TraceError::OUT_OF_MEMORY, "Simulated index buffer failure"};
+                }
+                Require(count <= 16, "A failed sparse dispatch exceeded its retry bound");
+                if (cancel) {
+                    stop.request_stop();
+                    return;
+                }
+            }
+            for (unsigned i = 0; i < count; ++i) {
+                const auto pixel = indices.empty() ? origin + i : indices[i];
+                Require(
+                    pixel < counts.size() && counts[pixel] == first,
+                    "Indexed dispatch duplicated or skipped a sample");
+                ++counts[pixel];
+                sums[pixel].r_ += pixel % 2 ? float(first % 2) : 1.f;
+                sums[pixel].a_ += 1;
+            }
+        };
+        TraceIntegrator integrator{
+            capture, options, {}, false, false, stop.get_token(), renderer, true};
+        for (unsigned sample = 0; sample < 7 && !stop.stop_requested(); ++sample) {
+            integrator.RenderPass(sample, sample + 1, stop.get_token());
+        }
+        Require(dense == 25 && retries == 1, "Incorrect dense batch or sparse retry count");
+        if (cancel) {
+            Require(sparse == 2, "An indexed submission continued after cancellation");
+            continue;
+        }
+        const auto stats  = integrator.Sampling(7);
+        const auto result = integrator.Finish(stop.get_token());
+        Require(
+            stats.paths_ == 67 * 5 + 66 * 7 && stats.converged_pixels_ == 67,
+            "Indexed sample statistics did not match the completed paths");
+        for (std::size_t i = 0; i < counts.size(); ++i) {
+            Require(
+                counts[i] == (i % 2 ? 7 : 5) && result[i].a_ == 1 &&
+                    std::abs(result[i].r_ - (i % 2 ? 3.f / 7 : 1.f)) < 1e-6f,
+                "Retired pixels were not preserved after a sparse retry");
+        }
+    }
 }
 
 /**
@@ -1284,6 +1700,10 @@ void CheckGpuTileRecovery() {
  * @param backend GPU path backend to compare.
  */
 void CheckDeviceIntegration(TraceBackend backend) {
+    CheckZeroDistanceCrossing(backend);
+    CheckStratifiedCoverage(backend);
+    CheckMetalEnergy(backend);
+    CheckGlossyFilter(backend);
     CheckNumericalRange(backend);
     CheckDimLighting(backend);
     CheckStratifiedLights(backend);
@@ -1293,6 +1713,9 @@ void CheckDeviceIntegration(TraceBackend backend) {
     CheckMaterialInventory(backend);
     CheckEnvironmentInventory(backend);
     CheckAdaptivePrecision(backend);
+    if (backend == TraceBackend::METAL_COMPUTE || backend == TraceBackend::METAL_RAY_TRACING) {
+        CheckAdaptivePixelOrder(backend);
+    }
     const auto support = Tracer::CheckBackend(backend);
     Require(!support.devices_.empty(), support.reason_);
     const auto&                       selected = support.devices_.front();
@@ -1636,6 +2059,11 @@ int main(int argc, char** argv) {
         CheckTraceInitialization();
         CheckDefaultTrace();
         CheckTraceDisplayTransfer();
+        CheckPackedTraceStorage();
+        CheckZeroDistanceCrossing(TraceBackend::CPU);
+        CheckStratifiedCoverage(TraceBackend::CPU);
+        CheckMetalEnergy(TraceBackend::CPU);
+        CheckGlossyFilter(TraceBackend::CPU);
         CheckNumericalRange(TraceBackend::CPU);
         CheckDimLighting(TraceBackend::CPU);
         CheckStratifiedLights(TraceBackend::CPU);
@@ -1645,6 +2073,7 @@ int main(int argc, char** argv) {
         CheckMaterialInventory(TraceBackend::CPU);
         CheckEnvironmentInventory(TraceBackend::CPU);
         CheckAdaptivePrecision(TraceBackend::CPU);
+        CheckAdaptivePixelOrder(TraceBackend::CPU);
         CheckPbrLobes();
         CheckMeshEmitter();
         CheckIndirectBounce();
@@ -1652,6 +2081,8 @@ int main(int argc, char** argv) {
         CheckCombinedQueries();
         CheckCooperativeTiling();
         CheckAdaptiveTraceWork();
+        CheckAdaptiveStrips();
+        CheckIndexedTraceWork();
         CheckGpuTileRecovery();
         CheckDielectricSampling();
         CheckGlassTransport();

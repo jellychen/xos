@@ -150,6 +150,20 @@ void OnLocation(Location_Info* info, void* data) {
 #endif
 
 /**
+ * @brief Check the complete Location Kit interface, including devices older than the SDK.
+ * @return True when the shared library exposes every mandatory entry point.
+ */
+bool HasLocationKit() noexcept {
+#if __has_include(<LocationKit/oh_location.h>)
+    const auto& kit = GetKit();
+    return kit.enabled_ && kit.start_ && kit.stop_ && kit.create_ && kit.destroy_ && kit.scene_ &&
+           kit.callback_ && kit.read_;
+#else
+    return false;
+#endif
+}
+
+/**
  * @brief Subscribe for one position and release the native request when it completes.
  * @param options Accuracy and cache preferences.
  * @param deadline End of the total acquisition budget.
@@ -159,13 +173,12 @@ void OnLocation(Location_Info* info, void* data) {
 PositionResult
 GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancellation& stop) {
 #if __has_include(<LocationKit/oh_location.h>)
-    const auto& kit = GetKit();
-    if (!kit.enabled_ || !kit.start_ || !kit.stop_ || !kit.create_ || !kit.destroy_ ||
-        !kit.scene_ || !kit.callback_ || !kit.read_) {
+    if (!HasLocationKit()) {
         return PositionResult::Failure(Error::UNSUPPORTED);
     }
-    bool       enabled = false;
-    const auto state   = kit.enabled_(&enabled);
+    const auto& kit     = GetKit();
+    bool        enabled = false;
+    const auto  state   = kit.enabled_(&enabled);
     if (state != LOCATION_SUCCESS) {
         return PositionResult::Failure(MapError(state));
     }
@@ -223,9 +236,11 @@ GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancel
  */
 void QuerySystemStatus(LocationStatus& status) {
 #if __has_include(<LocationKit/oh_location.h>)
-    const auto& kit     = GetKit();
-    bool        enabled = false;
-    if (kit.enabled_ && kit.enabled_(&enabled) == LOCATION_SUCCESS) {
+    bool       enabled = false;
+    const auto state   = GetKit().enabled_(&enabled);
+    if (state == LOCATION_NOT_SUPPORTED) {
+        status.support_ = SystemSupport::UNSUPPORTED;
+    } else if (state == LOCATION_SUCCESS) {
         status.services_ =
             enabled ? LocationServiceStatus::ENABLED : LocationServiceStatus::DISABLED;
     }

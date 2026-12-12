@@ -3,24 +3,24 @@ if os.projectdir() ~= path.absolute("../..", os.scriptdir()) then
 end
 includes("sdk.lua")
 
-local wasm = is_plat("wasi", "wasm") or (is_plat("cross") and
-    (get_config("target_os") == "wasi" or table.contains(table.wrap(get_config("toolchain")), "wasi")))
+local platform = XOS_DLL_TARGET
 
 target("xcom")
     set_kind("static")
     set_languages("cxx20")
-    set_exceptions(wasm and "no-cxx" or "cxx")
+    set_exceptions(platform.wasm and "no-cxx" or "cxx")
     add_deps("dll", "xcom_sdk")
     add_includedirs("../..", {public = true})
-    add_files("registry.cc", "registry-service.cc")
-    if is_plat("linux", "bsd") then
-        add_syslinks("pthread", {public = true})
-    elseif is_plat("android") then
+    add_files("loader.cc", "registry.cc", "registry-service.cc", "system-support.cc")
+    if platform.mobile then
+        add_cxflags("-fPIC")
+    end
+    if is_plat("android") then
         set_runtimes("c++_shared")
     end
 target_end()
 
-if is_plat("windows", "mingw", "linux", "macosx", "bsd") then
+if platform.tools then
     target("xcom_idl")
         set_kind("binary")
         set_default(false)
@@ -34,6 +34,7 @@ if is_plat("windows", "mingw", "linux", "macosx", "bsd") then
         add_installfiles("../../common/json/nlohmann/(LICENSE.MIT)",
             {prefixdir = "share/xcom/licenses/nlohmann-json"})
         if is_plat("windows", "mingw") then
+            add_defines("NOMINMAX")
             add_syslinks("bcrypt")
         end
         if is_plat("mingw") then

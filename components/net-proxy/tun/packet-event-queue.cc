@@ -10,7 +10,10 @@
 #include <climits>
 #include <utility>
 
-#if defined(_WIN32)
+/* A portable cross build must never acquire the build host's native handles. */
+#if !defined(XOS_NET_PROXY_PORTABLE) && !defined(XOS_NET_PROXY_POLL)
+#if defined(_WIN32) && !defined(__CYGWIN__) && !defined(XOS_NET_PROXY_HOST_DEVICE)
+#define XOS_NET_PROXY_IOCP
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0602
 #endif
@@ -26,7 +29,15 @@
 #define XOS_NET_PROXY_KQUEUE
 #include <fcntl.h>
 #include <sys/event.h>
+#include <sys/time.h>
 #include <unistd.h>
+#elif defined(XOS_NET_PROXY_HOST_DEVICE) || defined(__CYGWIN__) || defined(__OHOS__)
+#define XOS_NET_PROXY_POLL
+#endif
+#endif
+
+#if defined(XOS_NET_PROXY_POLL)
+#include <poll.h>
 #endif
 
 namespace XOS::NetProxy::Detail {
@@ -40,7 +51,7 @@ struct PacketEventQueueState {
      */
     std::intptr_t source_ = -1;
 
-#if defined(_WIN32)
+#if defined(XOS_NET_PROXY_IOCP)
     // The system wait posts the Wintun signal into the completion queue.
     HANDLE   port_  = nullptr;
     PTP_WAIT wait_  = nullptr;
@@ -59,7 +70,7 @@ struct PacketEventQueueState {
 
 namespace {
 
-#if defined(_WIN32)
+#if defined(XOS_NET_PROXY_IOCP)
 /**
  * @brief Forward a system-managed wait notification to the completion port.
  * @param context Borrowed queue retained until all wait callbacks finish.
@@ -70,7 +81,7 @@ void CALLBACK PostReadiness(PTP_CALLBACK_INSTANCE, void* context, PTP_WAIT, TP_W
 }
 #endif
 
-#if defined(_WIN32) || defined(XOS_NET_PROXY_EPOLL)
+#if defined(XOS_NET_PROXY_IOCP) || defined(XOS_NET_PROXY_EPOLL) || defined(XOS_NET_PROXY_POLL)
 /**
  * @brief Round a positive timeout up to the native millisecond resolution.
  * @param deadline Time to stop waiting.
@@ -90,7 +101,7 @@ int Milliseconds(Common::Deadline deadline) noexcept {
  * @brief Close the native event queue and its registration.
  */
 PacketEventQueueState::~PacketEventQueueState() {
-#if defined(_WIN32)
+#if defined(XOS_NET_PROXY_IOCP)
     if (wait_) {
         SetThreadpoolWait(wait_, nullptr, nullptr);
         WaitForThreadpoolWaitCallbacks(wait_, TRUE);
@@ -107,15 +118,37 @@ PacketEventQueueState::~PacketEventQueueState() {
 }
 
 /**
+ * @brief Check whether the selected target has a readiness implementation.
+ * @return False when native events are unavailable.
+ */
+bool PacketEventQueue::IsSupported() noexcept {
+#if defined(XOS_NET_PROXY_IOCP) || defined(XOS_NET_PROXY_EPOLL) || \
+    defined(XOS_NET_PROXY_KQUEUE) || defined(XOS_NET_PROXY_POLL)
+    return true;
+#else
+    return false;
+#endif
+}
+
+/**
  * @brief Allocate the native queue and retain the source identity.
  * @param source Borrowed platform descriptor or event.
  * @return Owned queue or the reason it could not be created.
  */
 Result<std::unique_ptr<PacketEventQueue>> PacketEventQueue::Open(std::intptr_t source) {
     using QueueResult = Result<std::unique_ptr<PacketEventQueue>>;
-    auto state        = std::make_unique<PacketEventQueueState>();
-    state->source_    = source;
-#if defined(_WIN32)
+    if (!IsSupported()) {
+        return QueueResult::Failure(std::make_error_code(std::errc::operation_not_supported));
+    }
+#if !defined(XOS_NET_PROXY_IOCP)
+    /* A packet source uses a signed descriptor on every POSIX readiness backend. */
+    if (source < 0 || source > INT_MAX) {
+        return QueueResult::Failure(std::make_error_code(std::errc::bad_file_descriptor));
+    }
+#endif
+    auto state     = std::make_unique<PacketEventQueueState>();
+    state->source_ = source;
+#if defined(XOS_NET_PROXY_IOCP)
     state->port_ = CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 1);
     if (state->port_) {
         state->wait_ = CreateThreadpoolWait(PostReadiness, state.get(), nullptr);
@@ -134,8 +167,6 @@ Result<std::unique_ptr<PacketEventQueue>> PacketEventQueue::Open(std::intptr_t s
     if (state->queue_ == -1 || fcntl(state->queue_, F_SETFD, FD_CLOEXEC) == -1) {
         return QueueResult::Failure(std::error_code(errno, std::generic_category()));
     }
-#else
-    return QueueResult::Failure(std::make_error_code(std::errc::operation_not_supported));
 #endif
     return QueueResult::Success(
         std::unique_ptr<PacketEventQueue>(new PacketEventQueue(std::move(state))));
@@ -163,7 +194,7 @@ PacketEventQueue::~PacketEventQueue() = default;
  */
 std::error_code PacketEventQueue::Wait(bool read, bool write, Common::Deadline deadline) noexcept {
     auto& state = *state_;
-#if defined(_WIN32)
+#if defined(XOS_NET_PROXY_IOCP)
     static_cast<void>(write);
     if (read && !state.armed_) {
         state.armed_ = true;
@@ -224,6 +255,20 @@ std::error_code PacketEventQueue::Wait(bool read, bool write, Common::Deadline d
         if ((events[index].flags & EV_ERROR) != 0 && events[index].data != 0) {
             return {static_cast<int>(events[index].data), std::generic_category()};
         }
+    }
+    return {};
+#elif defined(XOS_NET_PROXY_POLL)
+    /* Only one descriptor is watched. An interrupted poll is retried by Dispatch with the
+     * original deadline, and a hangup lets the packet operation drain any remaining input.
+     */
+    const auto mask = static_cast<short>((read ? POLLIN : 0) | (write ? POLLOUT : 0));
+    pollfd     event{static_cast<int>(state.source_), mask, 0};
+    const int  count = poll(&event, 1, Milliseconds(deadline));
+    if (count == -1 && errno != EINTR) {
+        return {errno, std::generic_category()};
+    }
+    if (count > 0 && (event.revents & POLLNVAL) != 0) {
+        return std::make_error_code(std::errc::bad_file_descriptor);
     }
     return {};
 #else

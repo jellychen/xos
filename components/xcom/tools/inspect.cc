@@ -3,7 +3,7 @@
  * @brief Loads and validates an XCOM module and prints its registered classes.
  */
 
-#include "../registry.h"
+#include "../loader.h"
 #include "../status.h"
 #include "common/json/codec.h"
 
@@ -76,10 +76,9 @@ int PrintJson(const Id& id, const std::vector<ClassInfo>& classes) {
  * @return Zero after inspection or one on a loader or reporting error.
  */
 int Inspect(const std::filesystem::path& path, bool json) {
-    Registry    registry;
-    Id          id{};
+    Loader      loader;
     std::string diagnostic;
-    const auto  loaded = registry.LoadModule(path, id, &diagnostic);
+    const auto  loaded = loader.Load(path, &diagnostic);
     if (loaded != XCOM_OK) {
         std::fprintf(
             stderr, "XCOM load failed (%s, %d)", StatusName(loaded), static_cast<int>(loaded));
@@ -91,7 +90,7 @@ int Inspect(const std::filesystem::path& path, bool json) {
     }
 
     std::vector<ClassInfo> classes;
-    const auto             enumerated = registry.GetModuleClasses(id, classes);
+    const auto             enumerated = loader.GetClasses(classes);
     if (enumerated != XCOM_OK) {
         std::fprintf(
             stderr,
@@ -100,6 +99,7 @@ int Inspect(const std::filesystem::path& path, bool json) {
             static_cast<int>(enumerated));
         return 1;
     }
+    const auto id = loader.GetModuleId();
     if (json) {
         return PrintJson(id, classes);
     }
@@ -136,7 +136,7 @@ int Run(int argc, Char** argv) {
 }  // namespace
 }  // namespace XOS::Xcom::Tools
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(__CYGWIN__)
 /**
  * @brief Inspect a native module path using Windows Unicode arguments.
  * @param argc Number of arguments.

@@ -64,12 +64,14 @@ public:
      * @param values Explicit endpoints supplied for this clip.
      * @param options Local playback settings.
      * @param position Offset from the origin before the local delay.
+     * @param compile Prepare interpolation for the resolved starting pose.
      */
     void Append(
         const Detail::AnimationPose& base,
         const AnimationValues&       values,
         AnimationOptions             options,
-        std::chrono::milliseconds    position) {
+        std::chrono::milliseconds    position,
+        const auto&                  compile) {
         if (values.HasOpacity() && !base_.opacity_) {
             base_.opacity_ = base.opacity_;
         }
@@ -80,11 +82,11 @@ public:
         const Detail::AnimationTimeline timing(
             Detail::AnimationTween::GetTiming(values, options),
             Window::Clock::time_point{} + position);
-        const Detail::AnimationTween tween(Sample(timing.GetStart()), values, options.easing_);
+        auto tween = compile(Sample(timing.GetStart()));
         if (first_) {
-            additional_.push_back({timing, tween});
+            additional_.push_back({timing, std::move(tween)});
         } else {
-            first_.emplace(timing, tween);
+            first_.emplace(timing, std::move(tween));
         }
         end_ = std::max(end_, timing.GetStart() + options.duration_ * options.iterations_);
     }
@@ -297,11 +299,15 @@ Timeline& Timeline::Add(
         return stagger.interval_ * static_cast<std::chrono::milliseconds::rep>(distance);
     };
     // Keep the input order for equal starts, which also defines the order of repeated targets.
+    if (count > clips_.capacity()) {
+        clips_.reserve(clips_.size() + count);
+    }
+    const auto batch = batches_.size();
+    batches_.push_back({values, options});
     for (std::size_t index = 0; index < count; ++index) {
         clips_.push_back({
             targets[index]->weak_from_this(),
-            values,
-            options,
+            batch,
             at + offset(StaggerDistance(index, count, stagger.origin_)),
         });
     }
@@ -437,9 +443,18 @@ AnimationHandle Timeline::Start(bool autoplay, std::function<void(Element&)> com
     for (const auto& clip : clips_) {
         ordered.push_back(&clip);
     }
-    std::stable_sort(ordered.begin(), ordered.end(), [](const Clip* left, const Clip* right) {
-        return left->position_ + left->options_.delay_ < right->position_ + right->options_.delay_;
-    });
+    const auto start = [&](const Clip* clip) {
+        return clip->position_ + batches_[clip->batch_].options_.delay_;
+    };
+    if (!std::ranges::is_sorted(ordered, {}, start)) {
+        std::ranges::stable_sort(ordered, {}, start);
+    }
+
+    // Consecutive targets of the same keyframed batch often start from the same pose.
+    // Their immutable compiled curves can share storage after the builder is destroyed.
+    std::optional<Detail::AnimationTween> sharedTween;
+    const Detail::TimelineClipSettings*   sharedBatch = nullptr;
+    Detail::AnimationPose                 sharedPose;
 
     std::unordered_map<const Element*, std::size_t> targetIndices;
     std::vector<PlaybackTarget>                     tracks;
@@ -455,7 +470,20 @@ AnimationHandle Timeline::Start(bool autoplay, std::function<void(Element&)> com
         if (inserted) {
             tracks.emplace_back(clip->target_);
         }
-        tracks[entry->second].Append(base, clip->values_, clip->options_, clip->position_);
+        const auto& batch   = batches_[clip->batch_];
+        const auto  compile = [&](const Detail::AnimationPose& pose) {
+            if (batch.values_.keyframes_.GetFrames().empty()) {
+                return Detail::AnimationTween(pose, batch.values_, batch.options_.easing_);
+            }
+            if (sharedBatch != &batch || pose.opacity_ != sharedPose.opacity_ ||
+                pose.transform_ != sharedPose.transform_) {
+                sharedTween.emplace(pose, batch.values_, batch.options_.easing_);
+                sharedBatch = &batch;
+                sharedPose  = pose;
+            }
+            return *sharedTween;
+        };
+        tracks[entry->second].Append(base, batch.values_, batch.options_, clip->position_, compile);
     }
 
     std::vector<std::size_t> active;

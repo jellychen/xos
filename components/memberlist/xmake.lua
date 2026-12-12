@@ -1,9 +1,32 @@
-local os_name = is_plat("cross") and get_config("target_os") or get_config("plat")
+-- Cross builds must never inherit the build host's socket backend.
+local platform = is_plat("cross") and (get_config("target_os") or "generic") or get_config("plat")
+platform = (platform or "generic"):lower():gsub("[%s_%-]", "")
+if is_plat("cross", "wasm") and ((get_config("target_os") or ""):lower() == "wasi" or
+        table.contains(table.wrap(get_config("toolchain")), "wasi")) then
+    platform = "wasi"
+end
+
+local aliases = {
+    mingw = "windows", msys = "cygwin", macosx = "macos", wearos = "android",
+    iphoneos = "ios", iphonesimulator = "ios", ipados = "ios",
+    appletvos = "tvos", appletvsimulator = "tvos",
+    applexros = "visionos", xros = "visionos", xrsimulator = "visionos",
+    harmony = "ohos", harmonyos = "ohos", openharmony = "ohos",
+    dragonflybsd = "dragonfly", sunos = "solaris", wasm = "emscripten",
+}
+platform = aliases[platform] or platform
+local posix = {
+    macos = true, linux = true, android = true, ios = true, tvos = true, visionos = true,
+    ohos = true, bsd = true, freebsd = true, netbsd = true, openbsd = true, dragonfly = true,
+    solaris = true, aix = true, haiku = true, cygwin = true,
+}
+
 target("memberlist")
     set_kind("static")
     set_basename("xos_memberlist")
     set_languages("cxx20")
-    set_exceptions(os_name == "wasi" and "no-cxx" or "cxx")
+    set_values("memberlist.platform", platform)
+    set_exceptions(platform == "wasi" and "no-cxx" or "cxx")
     add_includedirs("..", "../..", {public = true})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
     add_files("*.cc")
@@ -12,17 +35,11 @@ target("memberlist")
         "(node.h)", "(open-result.h)", "(packet.h)", "(result.h)", "(system-support.h)", "(transport.h)", {prefixdir = "memberlist"})
 target_end()
 
-local posix = {
-    linux = true, macosx = true, iphoneos = true, appletvos = true,
-    applexros = true, xros = true, android = true,
-    harmony = true, harmonyos = true, bsd = true, freebsd = true,
-    netbsd = true, openbsd = true, dragonfly = true, haiku = true,
-    aix = true, solaris = true,
-}
-if os_name == "windows" or os_name == "mingw" then
+if platform == "windows" then
     includes("backend/windows/xmake.lua")
-elseif posix[os_name] then
+elseif posix[platform] then
     includes("backend/posix/xmake.lua")
 else
+    -- watchOS, Emscripten, WASI, Generic and unknown targets require host transport.
     includes("backend/portable/xmake.lua")
 end

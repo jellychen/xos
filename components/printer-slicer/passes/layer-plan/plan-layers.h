@@ -24,7 +24,7 @@ namespace XOS::PrinterSlicer::Detail {
 [[nodiscard]] SliceError PlanLayers(
     const MeshIndex&    mesh,
     const SliceOptions& options,
-    std::stop_token     stop,
+    StopToken           stop,
     std::vector<Layer>& layers);
 
 /**

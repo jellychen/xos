@@ -13,10 +13,20 @@
 #include <iterator>
 #include <set>
 #include <mutex>
+#include <shared_mutex>
 #include <utility>
 
 namespace XOS::Rof {
 namespace {
+
+/**
+ * @brief Keep native synchronization private to the backend that owns the mount table.
+ * @return Singleton lock held only during registry access, never during file I/O.
+ */
+std::shared_mutex& RegistryMutex() {
+    static std::shared_mutex mutex;
+    return mutex;
+}
 
 /**
  * @brief Convert a public virtual path to the absolute spelling used by the mount registry.
@@ -132,9 +142,9 @@ Result<FileInfo> GetLocalFileInfo(const XOS::Common::File& file, std::string_vie
     }
     const auto& value = info.GetValue();
     FileInfo    attributes{
-           .name_     = std::string(name),
-           .size_     = static_cast<std::uint64_t>(value.size_),
-           .modified_ = {}};
+        .name_     = std::string(name),
+        .size_     = static_cast<std::uint64_t>(value.size_),
+        .modified_ = {}};
     if (value.last_modified_) {
         attributes.modified_ = std::chrono::floor<std::chrono::milliseconds>(*value.last_modified_);
     }
@@ -210,7 +220,7 @@ FileSystem& FileSystem::Instance() {
 Result<void> FileSystem::Insert(
     std::string_view                     mountPath,
     std::shared_ptr<const Detail::Mount> mount) {
-    const std::unique_lock lock(mutex_);
+    const std::unique_lock lock(RegistryMutex());
     if (!mounts_.try_emplace(std::string(mountPath), std::move(mount)).second) {
         return Result<void>::Failure(std::make_error_code(std::errc::file_exists));
     }
@@ -283,7 +293,7 @@ Result<void> FileSystem::Unmount(const std::filesystem::path& mountPath) {
     // Release any mapping after dropping the lock so unrelated readers may continue.
     decltype(mounts_)::node_type removed;
     {
-        const std::unique_lock lock(mutex_);
+        const std::unique_lock lock(RegistryMutex());
         const auto             it = mounts_.find(key);
         if (it == mounts_.end()) {
             return Result<void>::Failure(
@@ -338,7 +348,7 @@ Result<FileInfo> FileSystem::GetInfo(const std::filesystem::path& path) const {
     std::string_view                     relative;
     std::shared_ptr<const Detail::Mount> mount;
     {
-        const std::shared_lock lock(mutex_);
+        const std::shared_lock lock(RegistryMutex());
         if (IsVirtualDirectory(mounts_, key)) {
             return Result<FileInfo>::Success(VirtualDirectoryInfo(key));
         }
@@ -397,7 +407,7 @@ Result<File> FileSystem::OpenFile(const std::filesystem::path& path) const {
     std::string_view                     relative;
     std::shared_ptr<const Detail::Mount> mount;
     {
-        const std::shared_lock lock(mutex_);
+        const std::shared_lock lock(RegistryMutex());
         if (IsVirtualDirectory(mounts_, key)) {
             return Result<File>::Failure(std::make_error_code(std::errc::is_a_directory));
         }
@@ -465,7 +475,7 @@ Result<std::vector<std::uint8_t>> FileSystem::ReadFile(
  * @return Copy of the mount table with shared ownership of the backing stores.
  */
 Detail::MountTable FileSystem::Snapshot() const {
-    const std::shared_lock lock(mutex_);
+    const std::shared_lock lock(RegistryMutex());
     return mounts_;
 }
 
@@ -513,9 +523,9 @@ Result<std::vector<DirectoryEntry>> FileSystem::ListAt(
     // A missing backing directory can still be a mount ancestor. Other lookup errors propagate.
     if (const auto mount = Find(mounts, path, relative)) {
         const auto* archive = std::get_if<Archive>(&mount->source_);
-        auto        listing = archive
-                                  ? archive->ListAt(relative)
-                                  : ListLocal(std::get<std::filesystem::path>(mount->source_), relative);
+        auto listing = archive
+                           ? archive->ListAt(relative)
+                           : ListLocal(std::get<std::filesystem::path>(mount->source_), relative);
         if (listing) {
             children = std::move(listing).GetValue();
             for (auto& entry : children) {

@@ -10,11 +10,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <functional>
 #include <limits>
+#include <list>
 #include <map>
 #include <new>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -90,7 +93,7 @@ void CheckAllocation() {
  */
 void CheckContainers() {
 #if defined(COMMON_MIMALLOC_OVERRIDES_MALLOC)
-    // These three containers all use their default std::allocator.
+    // Check real heap storage for each container in the allocation benchmark.
     const std::vector<int>           values(256, 7);
     const std::string                label(128, 'x');
     const std::map<int, std::string> nodes{
@@ -99,6 +102,16 @@ void CheckContainers() {
     Check(Alloc::IsHeapAddress(values.data()), "Default std::vector storage bypassed mimalloc");
     Check(Alloc::IsHeapAddress(label.data()), "Default std::string storage bypassed mimalloc");
     Check(Alloc::IsHeapAddress(&*nodes.begin()), "Default std::map node bypassed mimalloc");
+
+    const std::deque<int>              queue(256, 7);
+    const std::list<int>               items{7, 9};
+    const std::unordered_map<int, int> index{
+        {7, 9}
+    };
+    Check(Alloc::IsHeapAddress(&queue.front()), "Default std::deque storage bypassed mimalloc");
+    Check(Alloc::IsHeapAddress(&items.front()), "Default std::list node bypassed mimalloc");
+    Check(
+        Alloc::IsHeapAddress(&*index.begin()), "Default std::unordered_map node bypassed mimalloc");
 #endif
 
     // Exercise the STL adapter even when the target standard library has no PMR support.

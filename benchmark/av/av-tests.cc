@@ -636,7 +636,8 @@ int main(int argc, char** argv) {
         Require(static_cast<bool>(temp), "Could not make the test workspace");
         const auto& directory = temp.GetValue().Path();
         Require(
-            XOS::Video::IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED,
+            XOS::Video::IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED &&
+                XOS::AV::IsCurrentSystemSupported() == XOS::Audio::IsCurrentSystemSupported(),
             "Video system support is missing");
         MakeSources(directory);
         TestPreview(directory / "source.mp4");

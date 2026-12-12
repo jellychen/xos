@@ -17,11 +17,7 @@ namespace XOS::NetP2p {
  * @return True when a native backend is available to try.
  */
 bool Endpoint::IsSupported() noexcept {
-#if defined(XOS_NET_P2P_HAS_QUIC)
-    return true;
-#else
-    return false;
-#endif
+    return IsCurrentSystemSupported() == SystemSupport::SUPPORTED;
 }
 
 /**
@@ -66,7 +62,7 @@ std::optional<Connection> Endpoint::ConnectFor(
     const PeerAddress&        peer,
     std::string_view          protocol,
     std::chrono::milliseconds timeout,
-    std::stop_token           stop) {
+    StopToken                 stop) {
     return ConnectFor(peer.id_, peer.ip_, peer.port_, protocol, timeout, stop);
 }
 

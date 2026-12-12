@@ -5,6 +5,8 @@
 
 #include "../tracer.h"
 
+#include "../trace-platform.h"
+
 #include <stdexcept>
 #include <utility>
 
@@ -14,7 +16,7 @@ namespace {
 /**
  * @brief Reason reported when this build omits the offline renderer.
  */
-constexpr auto kDisabled = "Path tracing is disabled in this Nerion build";
+constexpr auto kDisabled = "unsupported";
 
 /**
  * @brief Deliver a disabled-build notification using the supplied callback scheduler.
@@ -57,7 +59,10 @@ TraceCapabilities Tracer::GetCapabilities() {
     TraceCapabilities capabilities;
     capabilities.preferred_backend_         = TraceBackend::AUTO;
     capabilities.preferred_device_.backend_ = TraceBackend::AUTO;
-    capabilities.backends_.push_back(CheckBackend(TraceBackend::AUTO));
+    capabilities.backends_.reserve(Detail::kTraceBackends.size());
+    for (const auto backend : Detail::kTraceBackends) {
+        capabilities.backends_.push_back(CheckBackend(backend));
+    }
     return capabilities;
 }
 
@@ -98,7 +103,7 @@ TraceStopSource Tracer::InitializeAsync(
             completion(TraceInitialization{.cancelled_ = true});
         } else {
             completion(TraceInitialization{
-                           .error_code_ = TraceError::BACKEND_UNAVAILABLE, .error_ = kDisabled});
+                           .error_code_ = TraceError::UNSUPPORTED, .error_ = kDisabled});
         }
     };
     ScheduleDisabled(std::move(report), schedule);
@@ -145,7 +150,7 @@ TraceStopSource Tracer::RenderAsync(
                 completion(TraceResult{.cancelled_ = true});
             } else {
                 completion(TraceResult{
-                    .error_code_ = TraceError::BACKEND_UNAVAILABLE, .error_ = kDisabled});
+                    .error_code_ = TraceError::UNSUPPORTED, .error_ = kDisabled});
             }
         },
         callbacks.schedule_);

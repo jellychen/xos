@@ -6,6 +6,10 @@
 #ifndef COMPONENTS_INTERPRETER_RUNTIME_H
 #define COMPONENTS_INTERPRETER_RUNTIME_H
 
+#if defined(XOS_INTERPRETER_HAS_QUICKJS) && XOS_INTERPRETER_HAS_QUICKJS
+#include "quickjs/runtime.h"
+#else
+
 #include "interpreter.h"
 #include "native-instance.h"
 #include "registered-class.h"
@@ -132,10 +136,9 @@ public:
     [[nodiscard]] bool HasOwnGlobal(std::string_view name);
 
     /**
-     * @brief Observe raw arguments after a selected global object's original method runs.
+     * @brief Observe formatted arguments after a selected global object's original method runs.
      */
-    using MethodObserver =
-        std::function<void(std::string_view, const v8::FunctionCallbackInfo<v8::Value>&)>;
+    using MethodObserver = std::function<void(std::string_view, std::string_view)>;
 
     /**
      * @brief Publish a replacement for a configurable global object with observed methods.
@@ -594,13 +597,19 @@ private:
      */
     void AttachInstance(v8::Local<v8::Object> receiver, NativeObject&& object, const void* classId);
 
-    /** @brief Shared V8 heap retained until this context has released its handles. */
+    /**
+     * @brief Shared V8 heap retained until this context has released its handles.
+     */
     std::shared_ptr<IsolateState> isolate_state_;
 
-    /** @brief Borrowed isolate pointer used by the runtime's hot paths. */
+    /**
+     * @brief Borrowed isolate pointer used by the runtime's hot paths.
+     */
     v8::Isolate* isolate_ = nullptr;
 
-    /** @brief Microtasks owned by this context and detached before it closes. */
+    /**
+     * @brief Microtasks owned by this context and detached before it closes.
+     */
     std::unique_ptr<v8::MicrotaskQueue> microtasks_;
 
     /**
@@ -658,7 +667,9 @@ private:
      */
     NativeInstance* retired_instances_ = nullptr;
 
-    /** @brief Next context pending cleanup, with a link back for constant-time removal. */
+    /**
+     * @brief Next context pending cleanup, with a link back for constant-time removal.
+     */
     Runtime*  next_collected_ = nullptr;
     Runtime** collected_link_ = nullptr;
 
@@ -674,5 +685,7 @@ private:
 };
 
 }  // namespace XOS::Interpreter::Detail
+
+#endif  // Engine backend
 
 #endif  // COMPONENTS_INTERPRETER_RUNTIME_H

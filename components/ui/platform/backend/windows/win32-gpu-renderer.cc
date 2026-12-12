@@ -6,7 +6,7 @@
 #include "win32-gpu-renderer.h"
 
 #include "angle-renderer.h"
-#include "d3d-layered-renderer.h"
+#include "d3d-renderer.h"
 #include "vulkan-renderer.h"
 
 namespace XOS::UI::Detail {
@@ -122,7 +122,7 @@ CreateWin32GpuRenderer(HWND window, bool layered, Win32GpuBackend& next) {
             break;
         case Win32GpuBackend::D3D:
 #if defined(NXR_UI_WINDOWS_D3D)
-            renderer = std::make_unique<D3dLayeredRenderer>(window);
+            renderer = std::make_unique<D3dRenderer>(window, layered);
 #endif
             break;
         case Win32GpuBackend::END: break;

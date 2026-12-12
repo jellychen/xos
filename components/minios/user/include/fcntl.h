@@ -34,6 +34,21 @@
 #define F_GETFL 3
 #define F_SETFL 4
 #define F_DUPFD_CLOEXEC 1030
+#define F_SETPIPE_SZ 1031
+#define F_GETPIPE_SZ 1032
+
+#define SPLICE_F_MOVE 1
+#define SPLICE_F_NONBLOCK 2
+#define SPLICE_F_MORE 4
+#define SPLICE_F_GIFT 8
+
+/** @brief Moves up to length bytes between pipes. Both offsets must be null. */
+MINIOS_POSIX_EXTERN ssize_t splice(int input, off_t* in_offset, int output, off_t* out_offset,
+                                  size_t length, unsigned flags) MINIOS_POSIX_NOEXCEPT;
+
+/** @brief Duplicates queued bytes into another pipe without consuming the input. */
+MINIOS_POSIX_EXTERN ssize_t tee(int input, int output, size_t length, unsigned flags)
+    MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Opens an existing object or creates a regular file.

@@ -15,7 +15,7 @@ XOS::SystemSupport IsCurrentSystemSupported() noexcept {
 #if defined(XOS_MEMBERLIST_NATIVE)
     return XOS::SystemSupport::SUPPORTED;
 #else
-    return XOS::SystemSupport::PARTIALLY_SUPPORTED;
+    return XOS::SystemSupport::UNSUPPORTED;
 #endif
 }
 

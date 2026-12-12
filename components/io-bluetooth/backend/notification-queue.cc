@@ -8,6 +8,7 @@
 #include "completed-future.h"
 
 #include <algorithm>
+#include <system_error>
 
 namespace XOS::Bluetooth::Detail {
 namespace {

@@ -18,6 +18,7 @@
 #include "macos/cgl-window-layer.h"
 #endif
 #include "../../../isolated.h"
+#include "../../../system-support.h"
 #include "api.h"
 #include "frame-timer.h"
 #include "lit-program.h"
@@ -77,7 +78,7 @@
 #if defined(NXR_HAS_SKIA)
 #include "skia-context.h"
 #endif
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(NXR_DESKTOP_GLES_WSI)
 #include "../../../platform/linux/wayland-egl-window.h"
 #endif
 
@@ -126,7 +127,7 @@ constexpr unsigned kForwardLitLayoutCount = kForwardLitMaterials * 2 * 3;
 /**
  * @brief Each forward layout can omit shadow sampling for meshes that never receive shadows.
  */
-constexpr unsigned kForwardLitProgramCount = 2 * kForwardLitLayoutCount;
+constexpr unsigned kForwardLitProgramCount = 3 * kForwardLitLayoutCount;
 
 /**
  * @brief Shared binding for sparse material clipping blocks.
@@ -822,6 +823,7 @@ private:
      * @param specialize Whether the compiler should remove unused material paths.
      * @param sky Whether the program only evaluates scene background radiance.
      * @param receivesShadows Whether the draw can sample the View's shadow atlas.
+     * @param environmentShadows Include the distant source filter only for active HDR tiles.
      * @return Cached program for subsequent draws with the same shader features.
      */
     [[nodiscard]] const GlesLitProgram& LitProgram(
@@ -832,7 +834,8 @@ private:
         bool                normalOutput    = false,
         bool                specialize      = true,
         bool                sky             = false,
-        bool                receivesShadows = true);
+        bool                receivesShadows = true,
+        bool                environmentShadows = false);
 
     /**
      * @brief Find or link the unlit mesh program for the current framebuffer output layout.
@@ -1017,7 +1020,7 @@ private:
         }
     }
 #endif
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(NXR_DESKTOP_GLES_WSI)
     /**
      * @brief Wayland wrapper outlives the EGLSurface that borrows it.
      */
@@ -1275,6 +1278,11 @@ private:
     GLint occlusion_controls_{};
 
     /**
+     * @brief Imported material images start with the top row, unlike GLES attachments.
+     */
+    GLint external_guide_{};
+
+    /**
      * @brief Lazily linked pixelated resolve and its edge controls.
      */
     GLuint pixelated_program_{};
@@ -1490,7 +1498,7 @@ void GlesDevice::Initialize(const Surface* initialSurface) {
                                nativeDisplay,nullptr);
         } else {
             EGLNativeDisplayType localDisplay = EGL_DEFAULT_DISPLAY;
-#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+#if defined(NXR_DESKTOP_GLES_WSI)
             /*
              * Legacy X11 EGL accepts the actual display connection. Other native EGL ABIs may
              * represent the default display with an integer smaller than a pointer.
@@ -1501,7 +1509,7 @@ void GlesDevice::Initialize(const Surface* initialSurface) {
 #endif
             display = api_.egl_get_display_(localDisplay);
         }
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(NXR_DESKTOP_GLES_WSI)
         try {
             InitializeDisplay(display, initialSurface != nullptr);
         } catch (const std::runtime_error&) {
@@ -2191,30 +2199,25 @@ EGLint GlesDevice::BindSurface(EGLSurface surface) {
  * @param surface Native presentation surface supplied by the host.
  */
 void GlesDevice::Attach(const Surface& surface) {
-    auto* handle = surface.NativeHandle();
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (surface.Kind() != SurfaceKind::WAYLAND_SURFACE && surface.Kind() != SurfaceKind::X11_WINDOW) {
-        throw std::invalid_argument("Linux EGL requires an X11 or Wayland surface");
+    /*
+     * Use the same ABI check for first attachment and surface replacement. An EGL
+     * native window type may be an integer or a pointer depending on the SDK.
+     */
+    if (GetSurfaceSupport(surface.Kind(), Backend::GLES) == SystemSupport::UNSUPPORTED) {
+        throw std::invalid_argument("Incompatible native EGL window");
     }
+    auto* handle = surface.NativeHandle();
+#if defined(NXR_DESKTOP_GLES_WSI)
     if ((display_connection_ && surface.NativeDisplay() != display_connection_) ||
         (surface.Kind() == SurfaceKind::WAYLAND_SURFACE && !display_connection_)) {
         throw std::invalid_argument("Create the EGL renderer with its window's native display");
     }
     if (surface.Kind() == SurfaceKind::X11_WINDOW) handle = reinterpret_cast<void*>(surface.X11Window());
     std::unique_ptr<WaylandEglWindow> next;
-#else
-#if defined(__APPLE__)
-    constexpr auto nativeKind = SurfaceKind::APPLE_LAYER;
-#elif defined(_WIN32)
-    constexpr auto nativeKind = SurfaceKind::WIN32_WINDOW;
-#else
-    constexpr auto nativeKind = SurfaceKind::ANDROID_WINDOW;
-#endif
-    if (surface.Kind() != nativeKind) throw std::invalid_argument("Incompatible native EGL window");
 #endif
     if (handle == window_handle_) return;
     void* drawable=handle;
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(NXR_DESKTOP_GLES_WSI)
     if (surface.Kind() == SurfaceKind::WAYLAND_SURFACE) {
         next=std::make_unique<WaylandEglWindow>(handle);
         drawable=next->Handle();
@@ -2259,7 +2262,7 @@ void GlesDevice::Attach(const Surface& surface) {
 #endif
     window_        = attached;
     window_handle_ = handle;
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(NXR_DESKTOP_GLES_WSI)
     wayland_window_ = std::move(next);
 #endif
 }
@@ -2276,7 +2279,7 @@ void GlesDevice::Detach() {
 #if defined(NXR_HAS_CGL_WINDOW_LAYER)
         cgl_window_.reset();
 #endif
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(NXR_DESKTOP_GLES_WSI)
         wayland_window_.reset();
 #endif
     }
@@ -3770,6 +3773,7 @@ const GlesMeshProgram& GlesDevice::MeshProgram(
  * @param specialize Whether to attempt a material-specific link before the general variant.
  * @param sky Whether the program only evaluates scene background radiance.
  * @param receivesShadows Whether the draw can sample the View's shadow atlas.
+ * @param environmentShadows Include the distant source filter only for active HDR tiles.
  * @return Context-owned program and cached uniform locations.
  */
 const GlesLitProgram& GlesDevice::LitProgram(
@@ -3780,7 +3784,8 @@ const GlesLitProgram& GlesDevice::LitProgram(
     bool                normalOutput,
     bool                specialize,
     bool                sky,
-    bool                receivesShadows) {
+    bool                receivesShadows,
+    bool                environmentShadows) {
     const auto* physical       = material ? material->Standard() : nullptr;
     const bool  clearcoat      = physical && physical->clearcoat_ > 0;
     const bool  pbrOnly        = physical && specialize;
@@ -3804,14 +3809,21 @@ const GlesLitProgram& GlesDevice::LitProgram(
             2 + unsigned(clearcoat) + 2 * unsigned(substrateEffects) + 4 * unsigned(transmission);
     }
     const auto instanceMode = unsigned(instanced) + unsigned(instanceTexture);
+    /*
+     * A full transmission shader plus two finite-light loops can exceed the
+     * ANGLE driver instruction budget. Share one variant per visibility mode,
+     * regardless of the number, pose, intensity or identity of the lights.
+     */
+    const unsigned shadowMode = environmentShadows ? 2u : unsigned(!shadowSampling);
     const auto index =
         normalOutput
             ? kForwardLitProgramCount + instanceMode
             : materialIndex + kForwardLitMaterials * (unsigned(ambientGuides) + 2 * instanceMode) +
-                  kForwardLitLayoutCount * unsigned(!shadowSampling);
+                  kForwardLitLayoutCount * shadowMode;
     // Resolve driver fallbacks by key. Their old program may have been evicted.
     if (rejected_lit_programs_[index]) {
-        return LitProgram(material, ambientGuides, instanced, instanceTexture, normalOutput, false);
+        return LitProgram(material, ambientGuides, instanced, instanceTexture, normalOutput,
+                          false, false, true, environmentShadows);
     }
     auto& entry = lit_programs_.Use(index);
     if (!entry) {
@@ -3834,7 +3846,8 @@ const GlesLitProgram& GlesDevice::LitProgram(
                                                general || substrateEffects,
                                                general || transmission,
                                                shadowSampling,
-                                               ambientGuides);
+                                               ambientGuides,
+                                               environmentShadows);
     try {
         program.name_ =
             normalOutput
@@ -3849,7 +3862,8 @@ const GlesLitProgram& GlesDevice::LitProgram(
         // Some GLES drivers reject particular optimizations after translating the shader. Reuse
         // the general program with the same coating, attachment and instance interface.
         rejected_lit_programs_[index] = true;
-        return LitProgram(material, ambientGuides, instanced, instanceTexture, normalOutput, false);
+        return LitProgram(material, ambientGuides, instanced, instanceTexture, normalOutput,
+                          false, false, true, environmentShadows);
     }
     ++forward_pipeline_builds_;
     if (instanced && !instanceTexture) {
@@ -4755,7 +4769,9 @@ void GlesDevice::DrawScene(
                 normalOutput,
                 true,
                 item.environment_background_,
-                receivesShadows);
+                receivesShadows,
+                receivesShadows && !item.environment_background_ &&
+                    frame.lighting_[pass.lighting_].diffuse_gradient_[1].w > 0);
         }
         const auto*  basic   = lit ? nullptr
                                    : &MeshProgram(
@@ -5177,7 +5193,11 @@ void GlesDevice::Composite(const Frame& frame, const CompositePass& pass, bool o
     api_.gl_blend_func_(GL_ONE, pass.accumulate_ ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
     api_.gl_bind_vertex_array_(vao_);
     api_.gl_use_program_(composite_program_);
-    api_.gl_uniform2f_(filter_location_, pass.grayscale_, pass.opacity_);
+    /*
+     * The GLES source texture advances upward in framebuffer coordinates.
+     */
+    api_.gl_uniform4f_(filter_location_, pass.grayscale_, pass.opacity_,
+                       pass.film_offset_[0], -pass.film_offset_[1]);
     // Fullscreen passes with two inputs may leave unit one active. The compositor samples unit
     // zero.
     api_.gl_active_texture_(GL_TEXTURE0);
@@ -5430,14 +5450,30 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen, const OutputPass* h
         } else if (const auto* depth = std::get_if<DepthPreviewPass>(&pass)) {
             PreviewDepth(frame, *depth);
         } else if (const auto* copy = std::get_if<CopyColorPass>(&pass)) {
-            // Bind the cached destination before selecting the source for the color-only blit.
             const auto extent = frame.targets_[copy->source_].size_;
+            const auto target = frame.targets_[copy->target_].size_;
+            const auto left   = copy->destination_x_;
+            const auto bottom = target.height_ - copy->destination_y_ - extent.height_;
+
+            /*
+             * The plan addresses tiles from the top left. Convert only their
+             * placement to GL coordinates, keeping the source rows in native order.
+             */
             BindTarget(copy->target_, frame, offscreen, false);
-            api_.gl_bind_framebuffer_(GL_READ_FRAMEBUFFER, attachments_[copy->source_]->framebuffer_);
+            api_.gl_bind_framebuffer_(
+                GL_READ_FRAMEBUFFER, attachments_[copy->source_]->framebuffer_);
             api_.gl_disable_(GL_SCISSOR_TEST);
             api_.gl_blit_framebuffer_(
-                0, 0, extent.width_, extent.height_, 0, 0, extent.width_, extent.height_,
-                GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                0,
+                0,
+                extent.width_,
+                extent.height_,
+                left,
+                bottom,
+                left + extent.width_,
+                bottom + extent.height_,
+                GL_COLOR_BUFFER_BIT,
+                GL_NEAREST);
         } else if (const auto* conversion = std::get_if<OutputPass>(&pass)) {
             DrawOutput(
                 frame, *conversion, offscreen, conversion == hostOutput ? host_framebuffer_ : 0);
@@ -5464,6 +5500,7 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen, const OutputPass* h
         } else if (const auto* occlusion = std::get_if<OcclusionPass>(&pass)) {
             if (!occlusion_program_) {
                 occlusion_program_ = Program(glesCompositeVertex, GlesOcclusionSource().c_str());
+                external_guide_ = api_.gl_get_uniform_location_(occlusion_program_, "externalGuide");
                 occlusion_controls_ = api_.gl_get_uniform_location_(occlusion_program_, "parameters[0]");
                 api_.gl_use_program_(occlusion_program_);
                 api_.gl_uniform1i_(api_.gl_get_uniform_location_(occlusion_program_, "sourceImage"), 0);
@@ -5471,19 +5508,27 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen, const OutputPass* h
                 api_.gl_uniform1i_(api_.gl_get_uniform_location_(occlusion_program_, "normalImage"), 2);
                 api_.gl_uniform1i_(api_.gl_get_uniform_location_(occlusion_program_, "selectionImage"), 3);
             }
+            /*
+             * Upload before BeginFullscreen restores texture unit zero for the pass source.
+             */
+            const bool external = bool(occlusion->external_depth_);
+            const auto normals = occlusion->normals_.value_or(occlusion->depth_);
+            const auto depthMap = external ? GetTexture(occlusion->external_depth_)
+                                           : attachments_[occlusion->depth_]->depth_texture_;
+            const auto normalMap = external ? GetTexture(occlusion->external_normals_)
+                                            : attachments_[normals]->color_;
             BeginFullscreen(frame, occlusion->source_, occlusion->target_, offscreen, occlusion_program_);
+            api_.gl_uniform1i_(external_guide_, external);
             api_.gl_active_texture_(GL_TEXTURE1);
             api_.gl_bind_sampler_(1, 0);
-            api_.gl_bind_texture_(GL_TEXTURE_2D, attachments_[occlusion->depth_]->depth_texture_);
-            // The guide's color remains independent of the obscurance input during denoising.
+            api_.gl_bind_texture_(GL_TEXTURE_2D, depthMap);
             api_.gl_active_texture_(GL_TEXTURE2);
             api_.gl_bind_sampler_(2, 0);
-            const auto normals = occlusion->normals_.value_or(occlusion->depth_);
-            api_.gl_bind_texture_(GL_TEXTURE_2D, attachments_[normals]->color_);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, normalMap);
             api_.gl_active_texture_(GL_TEXTURE3);
             api_.gl_bind_sampler_(3, 0);
-            api_.gl_bind_texture_(
-                GL_TEXTURE_2D, attachments_[occlusion->selection_.value_or(normals)]->color_);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, occlusion->selection_
+                ? attachments_[*occlusion->selection_]->color_ : normalMap);
             api_.gl_uniform4fv_(
                 occlusion_controls_, occlusion->controls_.size() / 4, occlusion->controls_.data());
             api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);

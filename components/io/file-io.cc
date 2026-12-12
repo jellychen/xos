@@ -6,6 +6,7 @@
 #include "file-io.h"
 #include "native-platform.h"
 
+#ifndef NXR_IO_GENERIC
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -34,9 +35,11 @@ extern "C" __declspec(dllimport)
 _invalid_parameter_handler __cdecl _set_thread_local_invalid_parameter_handler(
     _invalid_parameter_handler);
 #endif
+#endif
 
 namespace XOS::IO {
 
+#ifndef NXR_IO_GENERIC
 namespace {
 
 #if defined(NXR_IO_WINDOWS_CRT) && (!defined(__MINGW32__) || defined(_UCRT))
@@ -88,11 +91,15 @@ private:
 #endif
 
 /**
- * @brief Read the most recent CRT or POSIX operation error.
- * @return Native errno represented as a portable error code.
+ * @brief Normalize missing system operations while preserving other native failures.
+ * @param error Native status captured at the point of failure.
+ * @return Portable unsupported status or the original error.
  */
-std::error_code GetError() noexcept {
-    return {errno, std::generic_category()};
+std::error_code GetError(std::error_code error = {errno, std::generic_category()}) noexcept {
+    if (IsUnsupported(error)) {
+        return std::make_error_code(std::errc::operation_not_supported);
+    }
+    return error ? error : std::make_error_code(std::errc::io_error);
 }
 
 /**
@@ -126,9 +133,9 @@ std::error_code SetNonInheritable(int descriptor) noexcept {
         return std::make_error_code(std::errc::bad_file_descriptor);
     }
     if (!::SetHandleInformation(reinterpret_cast<HANDLE>(native), HANDLE_FLAG_INHERIT, 0)) {
-        return {static_cast<int>(::GetLastError()), std::system_category()};
+        return GetError({static_cast<int>(::GetLastError()), std::system_category()});
     }
-#elif defined(__wasi__) || defined(__EMSCRIPTEN__)
+#elif defined(NXR_IO_WASM_FILES)
     // WebAssembly descriptors cannot be inherited by an exec'd process.
     static_cast<void>(descriptor);
 #else
@@ -253,6 +260,7 @@ WriteDescriptor(int descriptor, const void* data, std::size_t size, bool sequent
 #endif
 
 }  // namespace
+#endif
 
 /**
  * @brief Store a validated descriptor and its ownership policy.
@@ -288,6 +296,10 @@ FileIO::Open(const std::filesystem::path& path, Mode mode, FileOpener opener) {
         return Return::Failure(std::make_error_code(std::errc::invalid_argument));
     }
 
+#ifdef NXR_IO_GENERIC
+    static_cast<void>(opener);
+    return Return::Failure(std::make_error_code(std::errc::operation_not_supported));
+#else
     const int flags      = GetFlags(mode);
     int       descriptor = -1;
     if (opener) {
@@ -323,6 +335,7 @@ FileIO::Open(const std::filesystem::path& path, Mode mode, FileOpener opener) {
         static_cast<void>(guard.release());
     }
     return stream;
+#endif
 }
 
 /**
@@ -338,6 +351,10 @@ FileIO::FromDescriptor(int descriptor, Mode mode, bool closeDescriptor) {
     if (descriptor < 0 || std::string_view("rwax").find(mode.action_) == std::string_view::npos) {
         return Return::Failure(std::make_error_code(std::errc::invalid_argument));
     }
+#ifdef NXR_IO_GENERIC
+    static_cast<void>(closeDescriptor);
+    return Return::Failure(std::make_error_code(std::errc::operation_not_supported));
+#else
 #ifdef NXR_IO_WINDOWS_CRT
 #if !defined(__MINGW32__) || defined(_UCRT)
     const ScopedInvalidParameter scope;
@@ -373,6 +390,7 @@ FileIO::FromDescriptor(int descriptor, Mode mode, bool closeDescriptor) {
     }
     return Return::Success(
         std::unique_ptr<FileIO>(new FileIO(descriptor, mode, closeDescriptor, seekable)));
+#endif
 }
 
 /**
@@ -414,10 +432,19 @@ Result<bool> FileIO::IsTTY() const {
     if (IsClosed()) {
         return Result<bool>::Failure(Unavailable());
     }
-#ifdef NXR_IO_WINDOWS_CRT
-    return Result<bool>::Success(::_isatty(descriptor_) != 0);
+#ifdef NXR_IO_GENERIC
+    return Result<bool>::Failure(Unavailable());
 #else
-    return Result<bool>::Success(::isatty(descriptor_) != 0);
+    errno = 0;
+#ifdef NXR_IO_WINDOWS_CRT
+    const bool terminal = ::_isatty(descriptor_) != 0;
+#else
+    const bool terminal = ::isatty(descriptor_) != 0;
+#endif
+    if (!terminal && errno != 0 && errno != ENOTTY) {
+        return Result<bool>::Failure(GetError());
+    }
+    return Result<bool>::Success(terminal);
 #endif
 }
 
@@ -435,6 +462,9 @@ Result<int> FileIO::GetDescriptor() const {
  * @return Single native transfer count and status.
  */
 Transfer FileIO::ReadInto(std::span<std::byte> output) {
+#ifdef NXR_IO_GENERIC
+    return BinaryIOBase::ReadInto(output);
+#else
     if (!IsReadable()) {
         return {0, Unavailable()};
     }
@@ -456,6 +486,7 @@ Transfer FileIO::ReadInto(std::span<std::byte> output) {
     } while (count < 0 && errno == EINTR);
 #endif
     return count < 0 ? Transfer{0, GetError()} : Transfer{static_cast<std::size_t>(count), {}};
+#endif
 }
 
 /**
@@ -464,6 +495,9 @@ Transfer FileIO::ReadInto(std::span<std::byte> output) {
  * @return Single native transfer count and status.
  */
 Transfer FileIO::Write(std::span<const std::byte> input) {
+#ifdef NXR_IO_GENERIC
+    return BinaryIOBase::Write(input);
+#else
     if (!IsWritable()) {
         return {0, Unavailable()};
     }
@@ -481,7 +515,7 @@ Transfer FileIO::Write(std::span<const std::byte> input) {
     constexpr auto kLimit = static_cast<std::size_t>(std::numeric_limits<ssize_t>::max());
     ssize_t        count;
     do {
-#if defined(__wasi__) || defined(__EMSCRIPTEN__)
+#ifdef NXR_IO_WASM_FILES
         // The filesystem runtime reports a write error directly, without delivering SIGPIPE.
         count = ::write(descriptor_, input.data(), std::min(input.size(), kLimit));
 #else
@@ -491,6 +525,7 @@ Transfer FileIO::Write(std::span<const std::byte> input) {
     } while (count < 0 && errno == EINTR);
 #endif
     return count < 0 ? Transfer{0, GetError()} : Transfer{static_cast<std::size_t>(count), {}};
+#endif
 }
 
 /**
@@ -500,6 +535,9 @@ Transfer FileIO::Write(std::span<const std::byte> input) {
  * @return Native cursor or a reported error.
  */
 Result<std::int64_t> FileIO::Seek(std::int64_t offset, SeekOrigin origin) {
+#ifdef NXR_IO_GENERIC
+    return IOBase::Seek(offset, origin);
+#else
     if (!IsSeekable()) {
         return Result<std::int64_t>::Failure(Unavailable());
     }
@@ -514,6 +552,7 @@ Result<std::int64_t> FileIO::Seek(std::int64_t offset, SeekOrigin origin) {
     const auto position = SeekDescriptor(descriptor_, offset, nativeOrigin);
     return position < 0 ? Result<std::int64_t>::Failure(GetError())
                         : Result<std::int64_t>::Success(position);
+#endif
 }
 
 /**
@@ -522,8 +561,11 @@ Result<std::int64_t> FileIO::Seek(std::int64_t offset, SeekOrigin origin) {
  * @return The requested length or a stream error.
  */
 Result<std::int64_t> FileIO::Truncate(std::optional<std::int64_t> size) {
+#ifdef NXR_IO_GENERIC
+    return IOBase::Truncate(size);
+#else
     using Return = Result<std::int64_t>;
-    if (!IsWritable()) {
+    if (!IsWritable() || !IsSeekable()) {
         return Return::Failure(Unavailable());
     }
     if (!size) {
@@ -538,7 +580,7 @@ Result<std::int64_t> FileIO::Truncate(std::optional<std::int64_t> size) {
     }
 #ifdef NXR_IO_WINDOWS_CRT
     if (const auto error = ::_chsize_s(descriptor_, *size)) {
-        return Return::Failure(std::error_code(error, std::generic_category()));
+        return Return::Failure(GetError({error, std::generic_category()}));
     }
 #else
     if (!std::in_range<off_t>(*size)) {
@@ -553,6 +595,7 @@ Result<std::int64_t> FileIO::Truncate(std::optional<std::int64_t> size) {
     }
 #endif
     return Return::Success(*size);
+#endif
 }
 
 /**
@@ -564,7 +607,11 @@ std::error_code FileIO::Close() {
         return {};
     }
     MarkClosed();
+#ifdef NXR_IO_GENERIC
+    return {};
+#else
     return owns_descriptor_ && CloseDescriptor(descriptor_) != 0 ? GetError() : std::error_code{};
+#endif
 }
 
 }  // namespace XOS::IO

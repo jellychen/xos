@@ -252,15 +252,16 @@ private:
     /**
      * @brief Try the next resolved address.
      * @param peer Connection attempt.
-     * @return True when an asynchronous connect or authentication started.
+     * @return Success when a connection started, or the last submission error.
      */
-    bool TryAddress(PeerState& peer);
+    std::error_code TryAddress(PeerState& peer);
     /**
      * @brief Close a failed native address before trying another DNS result.
      * @param peer Current connection attempt.
-     * @return True if another address was submitted.
+     * @param failure Error from the previous address.
+     * @return Success if another address was submitted, or the final failure.
      */
-    bool FallbackAddress(PeerState& peer);
+    std::error_code FallbackAddress(PeerState& peer, std::error_code failure);
     /**
      * @brief Select the lowest-RTT verified candidate, or schedule a new round after failure.
      */

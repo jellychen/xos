@@ -15,8 +15,9 @@
 #include "trace-tile-cursor.h"
 #include "../core/color.h"
 
-#include <vector>
+#include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace XOS::Nerion::Detail {
 
@@ -38,6 +39,7 @@ public:
      * @param denoise Whether to accumulate auxiliary denoising guides.
      * @param stop Cancellation of scene preparation or rendering.
      * @param tileRenderer Optional GPU kernel integrating whole paths and returning tile sums.
+     * @param indexedPixels Whether the device accepts a compact list of pixel indices.
      */
     TraceIntegrator(
         const TraceScene&   scene,
@@ -46,7 +48,8 @@ public:
         bool                cpu,
         bool                denoise,
         TraceStopToken      stop,
-        TraceTileRenderer   tileRenderer = {});
+        TraceTileRenderer   tileRenderer  = {},
+        bool                indexedPixels = false);
 
     /**
      * @brief Release accumulated pixels and any cooperative tile scratch buffers.
@@ -106,6 +109,11 @@ public:
     [[nodiscard]] TraceSampling Sampling(unsigned samples) const noexcept;
 
     /**
+     * @brief Return true when adaptive sampling has retired every tile.
+     */
+    [[nodiscard]] bool Converged() const noexcept;
+
+    /**
      * @brief Borrow denoising features after the last sample pass.
      * @return First-hit features, or empty arrays when disabled.
      */
@@ -131,6 +139,38 @@ public:
 private:
 
     /**
+     * @brief Reuse path queues for serial integration and cooperative CPU slices.
+     * @return Scratch owned exclusively by this job's calling thread.
+     */
+    [[nodiscard]] TraceTileScratch& SerialScratch();
+
+    /**
+     * @brief Submit one slice and reduce the work limit after recoverable allocation failures.
+     * @param pixel First linear pixel index.
+     * @param extent Dimensions of the slice in the device output buffer.
+     * @param first Inclusive start sample.
+     * @param end Exclusive end sample.
+     * @param stop Cancellation token for the device submission.
+     * @param indices Optional mapping from the slice to disjoint frame pixels.
+     * @return False if this slice must be retried at a smaller size.
+     */
+    [[nodiscard]] bool SubmitSlice(
+        std::size_t                    pixel,
+        PixelSize                      extent,
+        unsigned                       first,
+        unsigned                       end,
+        TraceStopToken                 stop,
+        std::span<const std::uint32_t> indices = {});
+
+    /**
+     * @brief Submit only active pixels, grouping disjoint adaptive tiles in one dispatch.
+     * @param first Inclusive start sample.
+     * @param end Exclusive end sample.
+     * @param stop Cancellation token checked between slices.
+     */
+    void RenderIndexedPass(unsigned first, unsigned end, TraceStopToken stop);
+
+    /**
      * @brief Owned job inputs and immutable scene borrowed from the render job.
      */
     const TraceScene& scene_;
@@ -146,9 +186,15 @@ private:
      */
     std::vector<Color>                     pixels_;
     TraceGuides                            guides_;
-    std::unique_ptr<TraceTileScratch>      cooperative_scratch_;
+    std::unique_ptr<TraceTileScratch>      serial_scratch_;
     std::unique_ptr<TraceAdaptiveSampling> adaptive_;
     bool                                   cpu_{}, denoise_{};
+
+    /**
+     * @brief Reusable list of active pixels and the device capability that enables gathering.
+     */
+    std::vector<std::uint32_t> active_pixels_;
+    bool                       indexed_pixels_{};
 };
 
 /**

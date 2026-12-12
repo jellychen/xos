@@ -7,6 +7,7 @@
 
 #include "../../adapter/draw-pose.h"
 #include "../../core/parallel-work.h"
+#include "../../renderable/batched-mesh.h"
 #include "../../renderable/instanced-mesh.h"
 #include "../../renderable/line.h"
 #include "../../renderable/line-2.h"
@@ -159,6 +160,16 @@ struct Candidate {
      * @brief World transform measured once when the candidate enters the query.
      */
     glm::mat4 world_;
+
+    /**
+     * @brief Borrow one private shape for a batch query while keeping its public node.
+     */
+    const InstancedMesh* group_{};
+
+    /**
+     * @brief Map compacted draw slots to public batch IDs for the duration of this query.
+     */
+    std::span<const std::size_t> ids_{};
 };
 
 /**
@@ -229,6 +240,14 @@ public:
              dynamic_cast<const Line2*>(&node) || dynamic_cast<const Points*>(&node) ||
              (view_ && dynamic_cast<const Sprite*>(&node)))) {
             candidates_.push_back({&node, owner, world});
+        } else if (const auto* batch = dynamic_cast<const BatchedMesh*>(&node);
+                   batch && caster_.layers_.Test(node.layers_)) {
+            /*
+             * A batch is a single drawable even in a non-recursive pick.
+             */
+            batch->ForEachGroup([&](const InstancedMesh& mesh, auto ids) {
+                candidates_.push_back({&node, owner, world, &mesh, ids});
+            });
         }
         if (recursive) {
             const auto*     lod      = dynamic_cast<const LOD*>(&node);
@@ -456,7 +475,10 @@ private:
                     .normal_       = ToPublic(normal),
                     .barycentric_  = ToPublic({w, u, v}),
                     .face_index_   = offset / 3u,
-                    .instance_id_  = instance};
+                    .instance_id_  = candidate.group_ ? std::nullopt : instance};
+                if (candidate.group_ && instance) {
+                    result.batch_id_ = candidate.ids_[*instance];
+                }
                 if (!alternateUv.empty()) {
                     result.uv1_ = uv(alternateUv[a][0], alternateUv[b][0], alternateUv[c][0]);
                 }
@@ -601,7 +623,7 @@ private:
             const auto& weights = renderable.GetMorphWeights();
             return weights ? weights->ResolvedValues() : std::span<const float>{};
         };
-        if (const auto* mesh = dynamic_cast<const Mesh*>(&node)) {
+        if (const auto* mesh = candidate.group_ ? candidate.group_ : dynamic_cast<const Mesh*>(&node)) {
             Detail::JointPaletteCache captured;
             const auto                pose =
                 mesh->skin_ ? captured.Capture(

@@ -17,9 +17,12 @@ namespace XOS::Nerion::Detail {
  */
 void AppendSmaa(Frame& frame, unsigned source, unsigned target) {
     const auto size = frame.targets_[source].size_;
-    // The mask contains only zeros and ones. Keep the reference's half-float precision for
-    // interpolated area weights without also spending it on the edge image.
-    const auto edges   = AcquireScratch(frame, size, false, std::array{source, target});
+    /*
+     * The blend reads only the weights and original color. Its transient LDR
+     * destination can hold the edge mask until the weight search finishes.
+     * The pool excludes retained images and presentation attachments.
+     */
+    const auto edges   = AcquireScratch(frame, size, false, std::array{source});
     const auto weights = AcquireScratch(frame, size, true, std::array{source, target, edges});
     frame.passes_.emplace_back(PostProcessPass{source, edges, PostEffect::SMAA_EDGES});
     frame.passes_.emplace_back(SmaaWeightsPass{edges, weights});

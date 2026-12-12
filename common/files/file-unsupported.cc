@@ -4,8 +4,30 @@
  */
 
 #include "file-native.h"
+#include "posix-support.h"
 
-#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__unix__)
+#if defined(COMMON_PORTABLE) || (!defined(_WIN32) && !defined(COMMON_HAS_POSIX_FILES))
+
+#ifdef COMMON_PORTABLE
+#include "util.h"
+
+namespace XOS::Common {
+
+/**
+ * @brief Reject atomic replacement when no native file backend is available.
+ * @param path Unused destination.
+ * @param bytes Unused replacement contents.
+ * @return An unsupported-operation error without touching the destination.
+ */
+Result<void, std::error_code> WriteFileAtomically(
+    const std::filesystem::path& /*path*/,
+    std::span<const std::uint8_t> /*bytes*/) {
+    return Result<void, std::error_code>::Failure(
+        std::make_error_code(std::errc::operation_not_supported));
+}
+
+}  // namespace XOS::Common
+#endif
 
 namespace XOS::Common::Detail {
 namespace {

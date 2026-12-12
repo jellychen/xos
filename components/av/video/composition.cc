@@ -70,35 +70,6 @@ void Render(
 }  // namespace
 
 /**
- * @brief Add one cut or overlay to the edit.
- * @param clip Source trim, optional timeline placement and compositing settings.
- * @return This composition.
- */
-Composition& Composition::AddVideo(const VideoClip& clip) {
-    video_.push_back(clip);
-    return *this;
-}
-
-/**
- * @brief Add an audio clip to the mix.
- * @param clip Source, placement, trim and gain.
- * @return This composition.
- */
-Composition& Composition::AddAudio(const AudioClip& clip) {
-    audio_.push_back(clip);
-    return *this;
-}
-
-/**
- * @brief Append a whole file with default placement.
- * @param path Local video file.
- * @return This composition.
- */
-Composition& Composition::Append(const std::filesystem::path& path) {
-    return AddVideo({.path_ = path});
-}
-
-/**
  * @brief Prepare a seekable preview without opening an output file or device.
  * @param settings Decoder, canvas and processing settings.
  * @return Independent prepared timeline or validation error.

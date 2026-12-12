@@ -294,7 +294,8 @@ bool CheckPipe() noexcept {
     }
     const int writer = dup(ends[1]);
     char      bytes[512]{};
-    if (writer < 0 || fcntl(writer, F_SETFL, O_NONBLOCK) != 0 ||
+    if (writer < 0 || fcntl(writer, F_SETPIPE_SZ, 4096) != 4096 ||
+        fcntl(writer, F_SETFL, O_NONBLOCK) != 0 ||
         fcntl(ends[1], F_GETFL) != (O_WRONLY | O_NONBLOCK) || read(ends[0], bytes, 1) != -1 ||
         errno != EAGAIN || close(ends[1]) != 0) {
         return false;

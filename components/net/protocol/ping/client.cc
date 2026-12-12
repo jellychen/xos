@@ -12,7 +12,9 @@
 #endif
 
 #include "common/strings/ascii.h"
+#if !defined(NXR_NET_NO_IP_PING)
 #include <link-probe/async-worker.h>
+#endif
 
 #include <exception>
 #include <mutex>
@@ -31,6 +33,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
+#if !defined(NXR_NET_NO_IP_PING)
 /**
  * @brief Map diagnostic outcomes into the public reachability states.
  * @param status Outcome from the ICMP backend or its scheduler.
@@ -51,6 +54,7 @@ using namespace std::chrono_literals;
     default:                        return PingStatus::UNAVAILABLE;
     }
 }
+#endif
 
 /**
  * @brief Map an HTTP error into the public reachability states.
@@ -102,7 +106,7 @@ void StartIcmp(
     Clock::time_point                           deadline,
     const StopToken&                            stop,
     const std::shared_ptr<Detail::PendingPing>& pending) {
-#if defined(__APPLE__) && TARGET_OS_WATCH
+#if defined(NXR_NET_NO_IP_PING) || (defined(__APPLE__) && TARGET_OS_WATCH)
     static_cast<void>(target);
     static_cast<void>(deadline);
     static_cast<void>(stop);

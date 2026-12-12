@@ -5,7 +5,50 @@
 
 #include <os/os.h>
 
+#ifdef __APPLE__
+#include <os/apple-preferences.h>
+#include <TargetConditionals.h>
+#endif
+
 #include <iostream>
+
+#if defined(__ANDROID__) || (defined(__APPLE__) && !TARGET_OS_OSX)
+#include <algorithm>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+namespace {
+
+/**
+ * @brief Check local attribution without requiring permission to inspect other apps.
+ * @param protocol Transport to bind on a loopback address.
+ * @return True when the current process appears in the visible owner list.
+ */
+bool CheckLocalOwner(XOS::OS::PortProtocol protocol) {
+    namespace Os    = XOS::OS;
+    const auto type = protocol == Os::PortProtocol::TCP ? SOCK_STREAM : SOCK_DGRAM;
+    const auto fd   = socket(AF_INET, type, 0);
+    if (fd < 0) {
+        return false;
+    }
+    sockaddr_in address{};
+    address.sin_family      = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    auto*     local         = reinterpret_cast<sockaddr*>(&address);
+    socklen_t size          = sizeof(address);
+    if (bind(fd, local, size) != 0 || getsockname(fd, local, &size) != 0) {
+        close(fd);
+        return false;
+    }
+    const auto usage = Os::GetPortUsage(ntohs(address.sin_port), protocol);
+    close(fd);
+    return usage && usage.GetValue().occupied_ &&
+           std::ranges::binary_search(usage.GetValue().process_ids_, getpid());
+}
+
+}  // namespace
+#endif
 
 /**
  * @brief Verify the link, backend dispatch, path operations and environment lifetime.
@@ -83,6 +126,59 @@ int main() {
             : (user || !Os::IsUnsupported(user.GetError()))) {
         return 11;
     }
+#if defined(__ANDROID__) || (defined(__APPLE__) && !TARGET_OS_OSX)
+    const auto name    = Os::GetSystemName();
+    const auto version = Os::GetSystemVersion();
+    const auto pid     = Os::GetPid();
+    if (!name || name.GetValue().empty() || !version || version.GetValue().empty() || !pid) {
+        return 12;
+    }
+    const auto current = Os::GetProcessInfo(pid.GetValue());
+    if (!current || current.GetValue().pid_ != pid.GetValue()) {
+        return 13;
+    }
+    Os::UpdateSystemLanguage(std::nullopt);
+#ifdef __APPLE__
+    if (!current.GetValue().name_ || !current.GetValue().executable_ ||
+        !current.GetValue().resident_memory_bytes_ || !current.GetValue().virtual_memory_bytes_ ||
+        !Os::GetSystemLanguage()) {
+        return 14;
+    }
+    XOSUpdateSystemDarkMode(false);
+#else
+    Os::UpdateSystemTheme(Os::SystemTheme::LIGHT);
+#endif
+    int  changes = 0;
+    auto latest  = Os::SystemTheme::LIGHT;
+    auto theme   = Os::SubscribeSystemTheme([&](Os::SystemTheme value) {
+        latest = value;
+        ++changes;
+    });
+    if (!theme) {
+        return 15;
+    }
+#ifdef __APPLE__
+    XOSUpdateSystemDarkMode(true);
+#else
+    Os::UpdateSystemTheme(Os::SystemTheme::DARK);
+#endif
+    Os::UpdateSystemTheme(Os::SystemTheme::DARK);
+    theme.GetValue().Unsubscribe();
+    Os::UpdateSystemTheme(Os::SystemTheme::LIGHT);
+#ifdef __APPLE__
+    XOSResetSystemDarkMode();
+#else
+    Os::UpdateSystemTheme(std::nullopt);
+#endif
+    if (changes != 1 || latest != Os::SystemTheme::DARK) {
+        return 16;
+    }
+    if (!Os::Supports("get_port_owners") || !CheckLocalOwner(Os::PortProtocol::TCP) ||
+        !CheckLocalOwner(Os::PortProtocol::UDP)) {
+        return 17;
+    }
+    std::cout << name.GetValue() << " " << version.GetValue() << "\n";
+#endif
     std::cout << "NXR OS SDK PASS (" << Os::GetBackend() << ")\n";
     return 0;
 }

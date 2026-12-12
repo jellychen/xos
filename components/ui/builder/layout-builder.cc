@@ -24,11 +24,22 @@
 #include <iterator>
 #include <set>
 #include <utility>
+#include <vector>
 
 namespace XOS::UI {
 namespace {
 
 using Detail::XmlElement;
+
+constexpr std::string_view kBindController = "bind-controller";
+
+struct PendingController {
+    /** @brief Source of the binding name and diagnostic. */
+    const XmlElement& source_;
+
+    /** @brief Keeps the target alive if another controller changes the tree during binding. */
+    std::shared_ptr<Element> target_;
+};
 
 /**
  * @brief Format a builder error with the originating XML element.
@@ -165,6 +176,10 @@ bool Apply(
     if (name == "cursor") {
         return view.SetCursorStyle(*resolved, options.directory_);
     }
+    if (name == "src" && definition.src_accepts_http_ &&
+        (resolved->starts_with("http://") || resolved->starts_with("https://"))) {
+        return view.SetAttribute(name, *resolved);
+    }
     if ((name == "src" && definition.src_is_file_) || name == "icon-src" || name == "svg-icon-src" ||
         std::ranges::find(definition.file_attributes_, name) != definition.file_attributes_.end()) {
         if (resolved->empty()) {
@@ -188,6 +203,7 @@ bool Apply(
  * @param options Build options.
  * @param factory Component registry in effect.
  * @param ids Output set of assigned layout identifiers.
+ * @param controllers Deferred application bindings in document order.
  * @param error Output diagnostic on failure.
  * @return Owned detached subtree or null.
  */
@@ -196,6 +212,7 @@ std::shared_ptr<Element> Build(
     const LayoutOptions&                options,
     const ViewFactory&                  factory,
     std::set<std::string, std::less<>>& ids,
+    std::vector<PendingController>&     controllers,
     std::string&                        error) {
     const auto definition = factory.FindDefinition(element.name_);
     auto       view       = definition ? definition->create_() : nullptr;
@@ -214,7 +231,13 @@ std::shared_ptr<Element> Build(
     }
     auto effective = *inherited;
     for (const auto& [name, value] : element.attributes_) {
-        if (name != "style") {
+        if (name == kBindController) {
+            if (!options.bind_controller_ || value.empty()) {
+                error = Error(element, "bind-controller requires a name and a controller resolver");
+                return {};
+            }
+            controllers.push_back({element, view});
+        } else if (name != "style") {
             effective.insert_or_assign(name, value);
         }
     }
@@ -284,7 +307,7 @@ std::shared_ptr<Element> Build(
                 return {};
             }
             for (const auto& child : element.children_) {
-                auto descendant = Build(child, options, factory, ids, error);
+                auto descendant = Build(child, options, factory, ids, controllers, error);
                 if (!descendant) {
                     return {};
                 }
@@ -419,13 +442,25 @@ BuildLayoutXml(std::string_view xml, const LayoutOptions& options, std::string& 
         effective.theme_ = &effective.theme_session_->GetTheme();
         effective.theme_bindings_ = &effective.theme_session_->GetBindings();
     }
-    auto layout = Build(root, effective, effective.factory_ ? *effective.factory_ : kBuiltins, ids, error);
+    std::vector<PendingController> controllers;
+    auto layout = Build(root, effective, effective.factory_ ? *effective.factory_ : kBuiltins,
+                        ids, controllers, error);
     if (layout && !root.attributes_.contains("direction")) {
         if (const auto direction = LocalizationManager::GetInstance().GetDirection()) {
             static_cast<void>(layout->SetAttribute("direction", *direction));
         }
     }
-    if (layout && effective.theme_session_) {
+    if (!layout) {
+        return {};
+    }
+    for (const auto& binding : controllers) {
+        const auto name = Attribute(binding.source_, kBindController);
+        if (!effective.bind_controller_(name, *binding.target_)) {
+            error = Error(binding.source_, "rejected controller '" + std::string(name) + "'");
+            return {};
+        }
+    }
+    if (effective.theme_session_) {
         effective.theme_session_->TrackRoot(layout);
     }
     return layout;

@@ -49,13 +49,16 @@ void RequireAsyncDns() {
     InitializeCurl();
     static const bool checked = [] {
         const auto* version = curl_version_info(CURLVERSION_NOW);
+        if (!version) {
+            throw Error(ErrorKind::UNSUPPORTED, "Cannot query libcurl capabilities");
+        }
 #ifdef NXR_NET_PRODUCTION
         if (version->version_num < 0x081700) {
             throw Error(
-                ErrorKind::TRANSPORT, "Net production builds require libcurl 8.23.0 or newer");
+                ErrorKind::UNSUPPORTED, "Net production builds require libcurl 8.23.0 or newer");
         }
         if (!(version->features & CURL_VERSION_SSL)) {
-            throw Error(ErrorKind::TRANSPORT, "Net production builds require libcurl with TLS");
+            throw Error(ErrorKind::UNSUPPORTED, "Net production builds require libcurl with TLS");
         }
 #if NXR_NET_HAS_HTTP || NXR_NET_HAS_DNS
         RequireProtocol("https");
@@ -65,17 +68,18 @@ void RequireAsyncDns() {
 #endif
 #else
         if (version->version_num < 0x081000) {
-            throw Error(ErrorKind::TRANSPORT, "Net requires libcurl 8.16 or newer");
+            throw Error(ErrorKind::UNSUPPORTED, "Net requires libcurl 8.16 or newer");
         }
 #endif
         if (!(version->features & CURL_VERSION_ASYNCHDNS) || !version->ares) {
             throw Error(
-                ErrorKind::TRANSPORT, "Net requires libcurl built with c-ares for DNS resolution");
+                ErrorKind::UNSUPPORTED,
+                "Net requires libcurl built with c-ares for DNS resolution");
         }
         for (auto* feature = version->feature_names; feature && *feature; ++feature) {
             if (std::string_view(*feature) == "asyn-rr") {
                 throw Error(
-                    ErrorKind::TRANSPORT,
+                    ErrorKind::UNSUPPORTED,
                     "Net requires libcurl to use c-ares for ordinary DNS lookups");
             }
         }
@@ -99,19 +103,35 @@ void ConfigureWorkerSignals() {
 }
 
 /**
- * @brief Check for support for the requested libcurl protocol.
+ * @brief Inspect the protocol list after thread-safe global initialization.
+ * @param scheme Lowercase protocol name.
+ * @return True if the linked library registered the requested protocol.
+ * @throws Error If global initialization fails.
+ */
+bool HasCurlProtocol(std::string_view scheme) {
+    InitializeCurl();
+    const auto* version = curl_version_info(CURLVERSION_NOW);
+    if (!version) {
+        return false;
+    }
+    for (auto* entry = version->protocols; entry && *entry; ++entry) {
+        if (scheme == *entry) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief Reject unavailable protocols before submitting network I/O.
  * @param scheme Lowercase protocol name.
  * @throws Error If the linked libcurl does not support the protocol.
  */
 void RequireProtocol(std::string_view scheme) {
-    InitializeCurl();
-    const auto* version = curl_version_info(CURLVERSION_NOW);
-    for (auto* entry = version->protocols; entry && *entry; ++entry) {
-        if (scheme == *entry) {
-            return;
-        }
+    if (!HasCurlProtocol(scheme)) {
+        throw Error(
+            ErrorKind::UNSUPPORTED, "The linked libcurl does not support " + std::string(scheme));
     }
-    throw Error(ErrorKind::TRANSPORT, "The linked libcurl does not support " + std::string(scheme));
 }
 
 /**
@@ -135,8 +155,12 @@ EasyHandle CreateEasyHandle() {
  */
 void CheckCurl(CURLcode code, const char* message) {
     if (code != CURLE_OK) {
-        const auto kind =
-            code == CURLE_OPERATION_TIMEDOUT ? ErrorKind::TIMEOUT : ErrorKind::TRANSPORT;
+        auto kind = ErrorKind::TRANSPORT;
+        if (code == CURLE_OPERATION_TIMEDOUT) {
+            kind = ErrorKind::TIMEOUT;
+        } else if (code == CURLE_UNSUPPORTED_PROTOCOL || code == CURLE_NOT_BUILT_IN) {
+            kind = ErrorKind::UNSUPPORTED;
+        }
         throw Error(kind, message && *message ? message : curl_easy_strerror(code), code);
     }
 }

@@ -220,10 +220,8 @@ Progress Connection::Close(std::uint64_t code) {
  * @throws std::runtime_error If opening a stream fails.
  * @throws std::system_error On cancellation or socket errors.
  */
-std::optional<Stream> Connection::OpenStreamFor(
-    bool                      unidirectional,
-    std::chrono::milliseconds timeout,
-    std::stop_token           stop) {
+std::optional<Stream>
+Connection::OpenStreamFor(bool unidirectional, std::chrono::milliseconds timeout, StopToken stop) {
     std::optional<Stream> stream;
     Detail::RetryUntil(*state_->listener_, timeout, stop, [&] {
         stream = OpenStream(unidirectional);
@@ -244,7 +242,7 @@ std::optional<Stream> Connection::OpenStreamFor(
  */
 std::optional<Stream> Connection::AcceptStreamFor(
     std::chrono::milliseconds timeout,
-    std::stop_token           stop) {
+    StopToken                 stop) {
     std::optional<Stream> stream;
     Detail::RetryUntil(*state_->listener_, timeout, stop, [&] {
         stream = AcceptStream();
@@ -264,7 +262,7 @@ std::optional<Stream> Connection::AcceptStreamFor(
  * @throws std::system_error On cancellation or socket errors.
  */
 Progress
-Connection::CloseFor(std::uint64_t code, std::chrono::milliseconds timeout, std::stop_token stop) {
+Connection::CloseFor(std::uint64_t code, std::chrono::milliseconds timeout, StopToken stop) {
     const bool closed = Detail::RetryUntil(
         *state_->listener_, timeout, stop, [&] { return Close(code) == Progress::READY; });
     return closed ? Progress::READY : Progress::PENDING;

@@ -67,6 +67,19 @@ template <class Interface>
 using ComPtr = std::unique_ptr<Interface, decltype(&Release)>;
 
 /**
+ * @brief Separate a missing Win32 location implementation from a temporary provider outage.
+ * @param result Failed COM operation.
+ * @return Public location error for the operation.
+ */
+Error MapLegacyError(HRESULT result) noexcept {
+    if (result == REGDB_E_CLASSNOTREG || result == E_NOINTERFACE || result == E_NOTIMPL ||
+        result == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)) {
+        return Error::UNSUPPORTED;
+    }
+    return result == E_ACCESSDENIED ? Error::PERMISSION_DENIED : Error::PROVIDER_UNAVAILABLE;
+}
+
+/**
  * @brief Create a Windows location provider in the caller's COM apartment.
  * @return Owned interface or a capability/permission error.
  */
@@ -80,10 +93,35 @@ Common::Result<ComPtr<ILocation>, Error> OpenLegacyProvider() {
         __uuidof(ILocation),
         reinterpret_cast<void**>(&raw));
     if (FAILED(result)) {
-        return Result::Failure(
-            result == E_ACCESSDENIED ? Error::PERMISSION_DENIED : Error::PROVIDER_UNAVAILABLE);
+        return Result::Failure(MapLegacyError(result));
     }
     return Result::Success(ComPtr<ILocation>(raw, &Release));
+}
+
+/**
+ * @brief Inspect latitude/longitude support before installing a listener.
+ * @param location Borrowed Win32 provider in the current apartment.
+ * @return Snapshot with explicit capability failures distinguished from a pending fix.
+ */
+LocationStatus InspectReport(ILocation& location) {
+    LocationStatus status;
+    status.support_ = SystemSupport::SUPPORTED;
+    LOCATION_REPORT_STATUS reportStatus{};
+    const auto result = location.GetReportStatus(__uuidof(ILatLongReport), &reportStatus);
+    if (SUCCEEDED(result)) {
+        switch (reportStatus) {
+        case REPORT_NOT_SUPPORTED: status.support_ = SystemSupport::UNSUPPORTED; break;
+        case REPORT_ACCESS_DENIED: status.permission_ = LocationPermissionStatus::DENIED; break;
+        case REPORT_INITIALIZING:
+        case REPORT_RUNNING:       status.services_ = LocationServiceStatus::ENABLED; break;
+        default:                   break;
+        }
+    } else if (MapLegacyError(result) == Error::UNSUPPORTED) {
+        status.support_ = SystemSupport::UNSUPPORTED;
+    } else if (result == E_ACCESSDENIED) {
+        status.permission_ = LocationPermissionStatus::DENIED;
+    }
+    return status;
 }
 
 /**
@@ -155,7 +193,14 @@ PositionResult GetLegacyWindowsPosition(
     if (!provider) {
         return PositionResult::Failure(provider.GetError());
     }
-    auto*       location   = provider.GetValue().get();
+    auto*      location = provider.GetValue().get();
+    const auto status   = InspectReport(*location);
+    if (status.support_ == SystemSupport::UNSUPPORTED) {
+        return PositionResult::Failure(Error::UNSUPPORTED);
+    }
+    if (status.permission_ == LocationPermissionStatus::DENIED) {
+        return PositionResult::Failure(Error::PERMISSION_DENIED);
+    }
     const auto& reportType = __uuidof(ILatLongReport);
     const auto  accuracy =
         options.high_accuracy_ ? LOCATION_DESIRED_ACCURACY_HIGH : LOCATION_DESIRED_ACCURACY_DEFAULT;
@@ -168,8 +213,7 @@ PositionResult GetLegacyWindowsPosition(
     }
     const HRESULT registered = location->RegisterForReport(listener.get(), reportType, 0);
     if (FAILED(registered)) {
-        return PositionResult::Failure(
-            registered == E_ACCESSDENIED ? Error::PERMISSION_DENIED : Error::PROVIDER_UNAVAILABLE);
+        return PositionResult::Failure(MapLegacyError(registered));
     }
     const auto unsubscribe = [](ILocation* instance) {
         instance->UnregisterForReport(__uuidof(ILatLongReport));
@@ -181,12 +225,6 @@ PositionResult GetLegacyWindowsPosition(
         ILocationReport*              raw    = nullptr;
         const HRESULT                 result = location->GetReport(reportType, &raw);
         const ComPtr<ILocationReport> report(raw, &Release);
-        if (result == E_ACCESSDENIED) {
-            return PositionResult::Failure(Error::PERMISSION_DENIED);
-        }
-        if (result == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) || result == E_FAIL) {
-            return PositionResult::Failure(Error::PROVIDER_UNAVAILABLE);
-        }
         if (SUCCEEDED(result) && report) {
             const auto fix = ConvertReport(*report);
             if (!fix || IsUsable(fix.GetValue(), earliest)) {
@@ -194,7 +232,7 @@ PositionResult GetLegacyWindowsPosition(
             }
         }
         if (FAILED(result) && result != HRESULT_FROM_WIN32(ERROR_NO_DATA)) {
-            return PositionResult::Failure(Error::PLATFORM_ERROR);
+            return PositionResult::Failure(MapLegacyError(result));
         }
         listener->Wait(std::min(Remaining(deadline), std::chrono::milliseconds(25)));
     }
@@ -219,19 +257,16 @@ void QueryLegacyWindowsStatus(LocationStatus& status) {
     }
     const auto provider = OpenLegacyProvider();
     if (!provider) {
+        if (provider.GetError() == Error::UNSUPPORTED) {
+            status.support_ = SystemSupport::UNSUPPORTED;
+        } else if (provider.GetError() == Error::PERMISSION_DENIED) {
+            status.permission_ = LocationPermissionStatus::DENIED;
+        }
         return;
     }
-    LOCATION_REPORT_STATUS reportStatus{};
-    if (SUCCEEDED(provider.GetValue()->GetReportStatus(__uuidof(ILatLongReport), &reportStatus))) {
-        switch (reportStatus) {
-        case REPORT_ACCESS_DENIED: status.permission_ = LocationPermissionStatus::DENIED; break;
-        case REPORT_INITIALIZING:
-        case REPORT_RUNNING:       status.services_ = LocationServiceStatus::ENABLED; break;
-        default:                   break;
-        }
-    }
+    status = InspectReport(*provider.GetValue());
 #else
-    static_cast<void>(status);
+    status.support_ = SystemSupport::UNSUPPORTED;
 #endif
 }
 

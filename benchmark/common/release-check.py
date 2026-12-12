@@ -11,7 +11,8 @@ import sys
 
 def verify_modules() -> None:
     """Run every registered Common module in its own process."""
-    command = ["xmake", "run", "common_tests"]
+    # Keep Xmake's SDK detection and incremental build messages out of the module inventory.
+    command = ["xmake", "run", "--quiet", "common_tests"]
     modules = subprocess.check_output([*command, "--list-modules"], text=True).splitlines()
     if (not modules or len(set(modules)) != len(modules)
             or any(not re.fullmatch(r"[a-z][a-z-]*", module) for module in modules)):

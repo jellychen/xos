@@ -72,7 +72,12 @@ void ResolveComplete(void* argument, int code, int, ares_addrinfo* result) noexc
         code = ARES_ENODATA;
     }
 
-    const auto status = code == ARES_ETIMEOUT ? Status::TIMEOUT : Status::RESOLUTION_FAILED;
+    auto status = Status::RESOLUTION_FAILED;
+    if (code == ARES_ETIMEOUT) {
+        status = Status::TIMEOUT;
+    } else if (code == ARES_ENOTIMP) {
+        status = Status::UNSUPPORTED;
+    }
     PublishHostResolution(*lookup->resolution_, Result{.status_ = status, .native_error_ = code});
 }
 
@@ -91,6 +96,10 @@ public:
             return;
         }
         initialized_ = true;
+        if (!ares_threadsafety()) {
+            error_ = ARES_ENOTIMP;
+            return;
+        }
         ares_options settings{};
         // Require the real OS dispatcher instead of a caller-thread or polling fallback.
 #if defined(_WIN32)
@@ -131,8 +140,8 @@ public:
         std::string&&                          host,
         const Options&                         options) {
         if (error_ != ARES_SUCCESS) {
-            PublishHostResolution(
-                *resolution, Result{.status_ = Status::SYSTEM_ERROR, .native_error_ = error_});
+            const auto status = error_ == ARES_ENOTIMP ? Status::UNSUPPORTED : Status::SYSTEM_ERROR;
+            PublishHostResolution(*resolution, Result{.status_ = status, .native_error_ = error_});
             return;
         }
 

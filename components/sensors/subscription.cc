@@ -12,7 +12,7 @@
 
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
-#elif !defined(__wasi__)
+#elif !defined(XOS_SENSORS_NO_SCHEDULER)
 #include <thread>
 #endif
 
@@ -94,7 +94,7 @@ struct SubscriptionState {
      */
     std::optional<Error> terminal_error_;
 
-#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+#if !defined(__EMSCRIPTEN__) && !defined(XOS_SENSORS_NO_SCHEDULER)
     /**
      * @brief Owned worker thread. Used only for joining or detaching from the handle.
      */
@@ -109,7 +109,7 @@ namespace {
 using Detail::Clock;
 using Detail::SubscriptionState;
 
-#if !defined(__wasi__)
+#if !defined(XOS_SENSORS_NO_SCHEDULER)
 /**
  * @brief Closes the sensor, delivers a terminal error and publishes completion.
  * @param state Active asynchronous operation.
@@ -212,8 +212,6 @@ bool Tick(SubscriptionState& state) noexcept {
     return false;
 }
 
-#endif
-
 #if defined(__EMSCRIPTEN__)
 /**
  * @brief Progresses a browser operation and reschedules it while samples are needed.
@@ -246,7 +244,6 @@ void UIKitTick(void* context) {
 }
 #endif
 
-#if !defined(__wasi__)
 /**
  * @brief Schedules the operation in the system's supported execution context.
  * @param state State that must outlive the generated callback or thread.
@@ -293,14 +290,22 @@ Result<void> Schedule(const std::shared_ptr<SubscriptionState>& state, bool owne
  * @param kind Requested native sensor kind.
  * @param timeout Optional maximum wait between readings.
  * @param options Session configuration to validate before scheduling.
- * @return True when the request can be scheduled.
+ * @param backend Borrowed provider, which may be supplied by the application.
+ * @return Immediate failure or an empty value when work can be scheduled.
  */
-bool IsValid(
+std::optional<Error> CheckRequest(
     Kind                                     kind,
     std::optional<std::chrono::milliseconds> timeout,
-    const Options&                           options) noexcept {
-    return kind != Kind::CUSTOM && Detail::IsValidConfiguration(kind, options) &&
-           (!timeout || Detail::IsValidTimeout(*timeout));
+    const Options&                           options,
+    const Backend&                           backend) noexcept {
+    if (kind == Kind::CUSTOM || !Detail::IsValidConfiguration(kind, options) ||
+        (timeout && !Detail::IsValidTimeout(*timeout))) {
+        return Error{ErrorCode::INVALID_ARGUMENT};
+    }
+    if (&backend == &SystemBackend() && IsCurrentSystemSupported() == SystemSupport::UNSUPPORTED) {
+        return Error{ErrorCode::UNSUPPORTED_PLATFORM};
+    }
+    return std::nullopt;
 }
 
 }  // namespace
@@ -318,7 +323,7 @@ Subscription::Subscription(std::shared_ptr<Detail::SubscriptionState> state) noe
  */
 Subscription::~Subscription() {
     Stop();
-#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+#if !defined(__EMSCRIPTEN__) && !defined(XOS_SENSORS_NO_SCHEDULER)
     if (state_->worker_.joinable()) {
         if (state_->worker_.get_id() == std::this_thread::get_id()) {
             state_->worker_.detach();
@@ -373,14 +378,15 @@ Result<std::unique_ptr<Subscription>> Subscribe(
     std::optional<std::chrono::milliseconds> timeout,
     const Backend&                           backend) {
     using SubscribeResult = Result<std::unique_ptr<Subscription>>;
-    if (!onReading || !IsValid(kind, timeout, options)) {
+    if (!onReading) {
         return SubscribeResult::Failure({ErrorCode::INVALID_ARGUMENT});
     }
+    if (const auto error = CheckRequest(kind, timeout, options, backend)) {
+        return SubscribeResult::Failure(*error);
+    }
 
-#if defined(__wasi__)
+#if defined(XOS_SENSORS_NO_SCHEDULER)
     static_cast<void>(onError);
-    static_cast<void>(options);
-    static_cast<void>(backend);
     return SubscribeResult::Failure({ErrorCode::UNSUPPORTED_FEATURE});
 #else
     try {
@@ -409,20 +415,23 @@ Result<std::unique_ptr<Subscription>> Subscribe(
  * @return Future resolved with the first reading or a typed error.
  * @throws std::bad_alloc If the returned future cannot be allocated.
  */
-std::future<Result<Reading>> ReadSensorAsync(
+ReadingFuture ReadSensorAsync(
     Kind                      kind,
     std::chrono::milliseconds timeout,
     const Options&            options,
     const Backend&            backend) {
+    const auto error = CheckRequest(kind, timeout, options, backend);
+#if defined(XOS_SENSORS_NO_STD_FUTURE)
+    return ReadingFuture(error.value_or(Error{ErrorCode::UNSUPPORTED_FEATURE}));
+#else
     auto promise = std::make_shared<std::promise<Result<Reading>>>();
     auto future  = promise->get_future();
-    if (!IsValid(kind, timeout, options)) {
-        promise->set_value(Result<Reading>::Failure({ErrorCode::INVALID_ARGUMENT}));
+    if (error) {
+        promise->set_value(Result<Reading>::Failure(*error));
         return future;
     }
 
-#if defined(__wasi__)
-    static_cast<void>(backend);
+#if defined(XOS_SENSORS_NO_SCHEDULER)
     promise->set_value(Result<Reading>::Failure({ErrorCode::UNSUPPORTED_FEATURE}));
 #else
     try {
@@ -445,6 +454,7 @@ std::future<Result<Reading>> ReadSensorAsync(
     }
 #endif
     return future;
+#endif
 }
 
 }  // namespace XOS::Sensors

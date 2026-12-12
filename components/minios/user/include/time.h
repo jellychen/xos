@@ -8,25 +8,18 @@
 
 #include "user/include/features.h"
 
-typedef long time_t;
-typedef int  clockid_t;
+#include "user/include/timespec.h"
+typedef int clockid_t;
 
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
+#define CLOCK_BOOTTIME 7
 #define TIMER_ABSTIME 1
 
-/**
- * @brief POSIX seconds and nanoseconds timestamp.
- */
-struct timespec {
-    /**
-     * @brief Whole seconds.
-     */
-    time_t tv_sec;
-    /**
-     * @brief Fractional nanoseconds.
-     */
-    long tv_nsec;
+/** @brief Repeat interval followed by initial or remaining duration. */
+struct itimerspec {
+    struct timespec it_interval;
+    struct timespec it_value;
 };
 
 MINIOS_POSIX_BEGIN

@@ -1,6 +1,9 @@
 includes("xmake.config.lua")
 
-local native_downloads = is_plat("watchos") or has_config("net_native_downloads")
+local platform = NET_TARGET.platform
+local native_downloads = NET_TARGET.native
+local ssh_root = get_config("libssh2_root") or ""
+local smb_root = get_config("libsmb2_root") or ""
 local media_http_only = (has_config("audio_only") or has_config("av_only") or
     (has_config("ui_only") and has_config("ui_video"))) and
     not has_config("net_only") and
@@ -10,29 +13,24 @@ local legacy_options = {ssh = "net_ssh", smb = "net_smb", capture = "net_capture
 
 -- Benchmark targets consume the same effective settings as the library.
 NET_ENABLED = {}
-local all_enabled = true
 for name, enabled in pairs(NET_PROTOCOLS) do
     local override = legacy_options[name] and get_config(legacy_options[name])
     if type(override) == "boolean" then
         enabled = override
     end
     -- Audio and AV only use the HTTP client and downloader in their standalone builds.
-    NET_ENABLED[name] = enabled == true and (not media_http_only or name == "http") and
+    NET_ENABLED[name] = not NET_TARGET.query_only and enabled == true and
+        (not media_http_only or name == "http") and
+        (name ~= "ssh" or NET_TARGET.managed or ssh_root ~= "") and
+        (name ~= "smb" or NET_TARGET.managed or smb_root ~= "") and
         (not native_downloads or native_features[name] == true) and
-        (name ~= "ping" or not XOS_COMPONENTS or XOS_COMPONENTS["link-probe"])
-    all_enabled = all_enabled and NET_ENABLED[name]
+        (name ~= "ping" or (get_config("link_probe") ~= false and
+            (not XOS_COMPONENTS or XOS_COMPONENTS["link-probe"])))
 end
 local use = NET_ENABLED
 use.capture = use.capture and (use.arp or use.icmp)
 
-local capture_backend = "unsupported"
-if is_plat("linux", "android", "harmony") then
-    capture_backend = "linux"
-elseif is_plat("macosx", "bsd") then
-    capture_backend = "bsd"
-elseif is_plat("windows", "mingw") then
-    capture_backend = "windows"
-end
+local capture_backend = NET_TARGET.capture
 
 local mail = use.smtp or use.imap or use.pop3
 local transfer = use.ftp or use.sftp
@@ -47,13 +45,9 @@ local production = has_config("net_full") or has_config("net_production")
 local curl_root = get_config("libcurl_root")
 local use_external_curl = curl_root and curl_root ~= ""
 local cares_root = get_config("cares_root")
-local ssh_root = get_config("libssh2_root")
-local smb_root = get_config("libsmb2_root")
-local target_roots_required = is_plat("iphoneos", "appletvos", "applexros", "harmony")
-local managed_curl = curl and not use_external_curl and not target_roots_required
-local managed_ssh = use.ssh and not target_roots_required and (not ssh_root or ssh_root == "")
-local managed_smb = use.smb and (not smb_root or smb_root == "") and
-    is_plat("macosx", "linux", "windows", "mingw", "bsd", "android")
+local managed_curl = curl and not use_external_curl and NET_TARGET.managed
+local managed_ssh = use.ssh and NET_TARGET.managed and ssh_root == ""
+local managed_smb = use.smb and NET_TARGET.managed and smb_root == ""
 
 if managed_curl or managed_ssh or managed_smb then
     includes("packages/xmake.lua")
@@ -63,7 +57,7 @@ if managed_curl then
         alias = "nxr_net_curl",
         system = false,
         configs = {
-            http = http_transport or use.websocket,
+            http = http_transport or use.websocket or use.ssh,
             websocket = use.websocket,
             ftp = use.ftp,
             sftp = use.sftp,
@@ -88,43 +82,56 @@ target("net")
     set_kind("static")
     set_languages("cxx20")
     add_includedirs("../..", "..", ".", {public = true})
-    add_deps("common")
-    add_files("system-support.cc", "core/error.cc", "protocol/http/response.cc",
-        "protocol/http/fields.cc")
-    add_headerfiles("(net.h)", "(system-support.h)", "(core/error.h)", "(core/error-kind.h)",
-        "(core/stop-token.h)", "(core/async-callback.h)", "(protocol/http/response.h)", "(protocol/http/headers.h)",
-        {prefixdir = "net"})
+    add_files("system-support.cc")
+    add_headerfiles("(net.h)", "(system-support.h)", "(core/error-kind.h)", {prefixdir = "net"})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
     for name, enabled in pairs(use) do
         add_defines("NXR_NET_HAS_" .. name:upper() .. "=" .. (enabled and "1" or "0"), {public = true})
     end
-    if all_enabled and capture_backend ~= "unsupported" then
-        add_defines("NXR_NET_COMPLETE_PROTOCOL_SET")
+    if NET_TARGET.query_only then
+        target_end()
+        return
+    end
+
+    add_deps("common")
+    add_files("core/error.cc", "protocol/http/response.cc", "protocol/http/fields.cc")
+    add_headerfiles("(core/error.h)", "(core/stop-token.h)", "(core/async-callback.h)",
+        "(protocol/http/response.h)", "(protocol/http/headers.h)", {prefixdir = "net"})
+    if use.capture and capture_backend ~= "unsupported" then
+        add_defines("NXR_NET_LIVE_CAPTURE")
     end
     if production then
         add_defines("NXR_NET_PRODUCTION")
     end
-    if is_plat("windows", "mingw") then
+    if platform.windows then
         add_defines("NOMINMAX")
         if curl or use.ping then
             add_syslinks("ws2_32", {public = true})
         end
+    elseif platform.system == "solaris" then
+        add_syslinks("socket", "nsl", {public = true})
+    elseif platform.system == "haiku" then
+        add_syslinks("network", {public = true})
     elseif is_plat("android") then
         set_runtimes("c++_shared")
     end
-    if is_plat("android", "harmony") then
+    if platform.system == "android" or platform.system == "harmony" then
         -- Mobile applications link this archive into a JNI/N-API shared library.
         add_cxflags("-fPIC")
     end
 
     if http_transport or use.ping or use.websocket or io_reactor then
         add_files("core/callback-pool.cc")
-        if is_plat("linux", "bsd") then
+        if platform.pthread then
             add_syslinks("pthread", {public = true})
         end
     end
     if use.ping then
-        add_deps("link-probe")
+        if platform.system == "watchos" then
+            add_defines("NXR_NET_NO_IP_PING")
+        else
+            add_deps("link-probe")
+        end
         add_files("protocol/ping/*.cc")
         add_headerfiles("(protocol/ping/client.h)", {prefixdir = "net"})
     end
@@ -150,11 +157,12 @@ target("net")
         end
     end
     if curl then
+        add_defines("NXR_NET_CURL")
         add_files("core/curl-support.cc", "core/url.cc")
         add_headerfiles("(core/url.h)", {prefixdir = "net"})
         if use_external_curl then
             -- libc wrapper headers rely on the compiler's default /usr/include order.
-            if not (is_plat("linux", "bsd") and path.absolute(curl_root) == "/usr") then
+            if not (platform.posix and path.absolute(curl_root) == "/usr") then
                 add_sysincludedirs(path.join(curl_root, "include"), {public = true})
                 add_linkdirs(path.join(curl_root, "lib"), {public = true})
             end
@@ -270,7 +278,7 @@ target("net")
     if use.smb then
         add_files("protocol/smb/*.cc")
         add_headerfiles("(protocol/smb/*.h)", {prefixdir = "net"})
-        if is_plat("windows", "mingw") then
+        if platform.windows then
             add_defines("_WINDOWS")
         end
         if managed_smb then
@@ -291,31 +299,6 @@ target("net")
         add_files(path.join("protocol/capture/backend", capture_backend, "live-capture.cc"))
         if capture_backend == "windows" then
             add_syslinks("iphlpapi", {public = true})
-        end
-    end
-
-    if native_downloads then
-        on_load(function (target)
-            assert(target:is_plat("macosx", "iphoneos", "watchos", "appletvos", "applexros"),
-                   "The URLSession HTTP profile requires an Apple target")
-        end)
-    elseif target_roots_required then
-        on_load(function (target)
-            import("core.project.config")
-            if target:values("net.requires_curl") then
-                local root = config.get("libcurl_root")
-                assert(root and root ~= "", "Use --libcurl_root=PATH for the enabled Net protocols")
-            end
-            if target:values("net.requires_ssh") then
-                local root = config.get("libssh2_root")
-                assert(root and root ~= "", "Use --libssh2_root=PATH for the enabled SSH client")
-            end
-        end)
-        if curl then
-            set_values("net.requires_curl", true)
-        end
-        if use.ssh then
-            set_values("net.requires_ssh", true)
         end
     end
 target_end()

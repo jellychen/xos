@@ -6,10 +6,14 @@
 #include "region.h"
 #include "path-geometry.h"
 #include "rasterize.h"
+#include "../core/failure.h"
 
 #include <algorithm>
+#include <array>
+#include <vector>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 
 namespace XOS::Picasso {
 namespace {
@@ -77,93 +81,169 @@ struct BandCursor {
     }
 };
 
+}
+
+namespace Detail {
+
 /**
- * @brief Coalesces adjacent horizontal runs and vertically identical scan bands.
+ * @brief Builds canonical bands in local storage and hands complex output to immutable Region
+ * owners.
  */
-class BandWriter {
+class RegionBuilder {
 public:
 
     /**
-     * @brief Reserves expected output once before starting a binary region sweep.
-     * @param expected Estimated number of output rectangles.
+     * @brief Delays heap allocation until enough runs survive coalescing.
+     * @param expected Reservation hint for the first spill.
      */
-    explicit BandWriter(std::size_t expected = 0) {
-        result_.reserve(expected);
+    explicit RegionBuilder(std::size_t expected = 0) noexcept : expected_(expected) {
     }
 
     /**
-     * @brief Accepts a nonempty span in increasing band and column order.
-     * @param rect Filled interval.
+     * @brief Adds a potentially adjacent span from the binary scan converter.
+     * @param rect Nonempty rectangle in band order.
      */
     void Append(PixelRect rect) {
-        if (current_ < result_.size() && rect.top_ != result_.back().top_) {
+        if (current_ != size_ && rect.top_ != runs_[size_ - 1].top_) {
             Flush();
         }
-        if (current_ < result_.size() && rect.left_ <= result_.back().right_) {
-            result_.back().right_ = std::max(result_.back().right_, rect.right_);
+        if (current_ != size_ && rect.left_ <= runs_[size_ - 1].right_) {
+            runs_[size_ - 1].right_ = std::max(runs_[size_ - 1].right_, rect.right_);
         } else {
-            result_.push_back(rect);
+            AppendRun(rect);
         }
     }
 
     /**
-     * @brief Appends a run already separated from every other run in this band.
-     * @param rect Pixel interval in canonical order.
+     * @brief Appends a horizontally separated interval in canonical column order.
+     * @param rect Final extent of the interval in the current band.
      */
     void AppendRun(PixelRect rect) {
-        result_.push_back(rect);
+        if (size_ == capacity_) {
+            if (capacity_ > std::numeric_limits<std::size_t>::max() / sizeof(PixelRect) / 2) {
+                Fail<std::length_error>("Picasso region rectangle capacity exceeded");
+            }
+            /*
+             * Use the operand estimate for the first heap block. Once the
+             * result exceeds that estimate, grow geometrically.
+             */
+            const auto next    = !storage_ && expected_ > capacity_
+                                     ? std::max(expected_, capacity_ + capacity_ / 2)
+                                     : capacity_ * 2;
+            auto       storage = std::make_shared_for_overwrite<PixelRect[]>(next);
+            std::copy_n(runs_, size_, storage.get());
+            storage_  = std::move(storage);
+            runs_     = storage_.get();
+            capacity_ = next;
+        }
+        runs_[size_++] = rect;
     }
 
     /**
-     * @brief Completes the final band and transfers the canonical rectangles.
-     * @return Normalized region storage.
+     * @brief Coalesces consecutive bands with equal horizontal intervals.
      */
-    std::vector<PixelRect> Finish() {
-        Flush();
-        return std::move(result_);
-    }
-
-    /**
-     * @brief Extends the preceding band when its complete run list matches.
-     */
-    void Flush() {
-        if (current_ == result_.size()) {
+    void Flush() noexcept {
+        if (current_ == size_) {
             return;
         }
-        auto all  = std::span(result_);
-        auto last = all.subspan(previous_, current_ - previous_);
-        auto row  = all.subspan(current_);
-        if (last.size() == row.size() && last.front().bottom_ == row.front().top_ &&
-            std::ranges::equal(last, row, [](PixelRect a, PixelRect b) {
-                return a.left_ == b.left_ && a.right_ == b.right_;
-            })) {
-            for (auto& rect : last) {
-                rect.bottom_ = row.front().bottom_;
+        const auto count = size_ - current_;
+        if (current_ - previous_ == count && runs_[previous_].bottom_ == runs_[current_].top_ &&
+            std::equal(
+                runs_ + previous_,
+                runs_ + current_,
+                runs_ + current_,
+                [](PixelRect a, PixelRect b) {
+                    return a.left_ == b.left_ && a.right_ == b.right_;
+                })) {
+            const auto bottom = runs_[current_].bottom_;
+            for (auto i = previous_; i < current_; ++i) {
+                runs_[i].bottom_ = bottom;
             }
-            result_.resize(current_);
+            size_ = current_;
         } else {
             previous_ = current_;
-            current_  = result_.size();
+            current_  = size_;
         }
+    }
+
+    /**
+     * @brief Transfers the completed run list and its ownership to the result.
+     * @param bounds Known exact bounding box, or empty to derive it from the output.
+     * @return Canonical empty, rectangular or shared region.
+     */
+    Region Finish(PixelRect bounds = {}) {
+        Flush();
+        if (size_ == 0) {
+            return {};
+        }
+        Region region(runs_[0]);
+        if (size_ == 1) {
+            return region;
+        }
+        if (bounds.IsEmpty()) {
+            bounds         = runs_[0];
+            bounds.bottom_ = runs_[size_ - 1].bottom_;
+            for (std::size_t i = 1; i < size_; ++i) {
+                bounds.left_  = std::min(bounds.left_, runs_[i].left_);
+                bounds.right_ = std::max(bounds.right_, runs_[i].right_);
+            }
+        }
+        if (!storage_) {
+            storage_ = std::make_shared_for_overwrite<PixelRect[]>(size_);
+            std::copy_n(runs_, size_, storage_.get());
+        }
+        region.bands_           = std::move(storage_);
+        region.band_rectangles_ = size_;
+        region.bounds_          = bounds;
+        return region;
     }
 
 private:
 
     /**
-     * @brief Complete and pending bands in a single allocation.
+     * @brief Scratch for compact results before ownership is required.
      */
-    std::vector<PixelRect> result_;
+    std::array<PixelRect, 16> local_;
 
     /**
-     * @brief First run of the band being assembled.
+     * @brief Owning array after a spill, transferable without copying pixels.
+     */
+    std::shared_ptr<PixelRect[]> storage_;
+
+    /**
+     * @brief Start of the active buffer.
+     */
+    PixelRect* runs_ = local_.data();
+
+    /**
+     * @brief Number of rectangles currently held.
+     */
+    std::size_t size_ = 0;
+
+    /**
+     * @brief Writable rectangle capacity.
+     */
+    std::size_t capacity_ = local_.size();
+
+    /**
+     * @brief Bounded hint for larger intersections and unions.
+     */
+    std::size_t expected_;
+
+    /**
+     * @brief First rectangle of the band currently being assembled.
      */
     std::size_t current_ = 0;
 
     /**
-     * @brief Offset of the last complete band.
+     * @brief First rectangle of the preceding completed band.
      */
     std::size_t previous_ = 0;
 };
+
+}
+
+namespace {
 
 /**
  * @brief Reads the next entering or leaving edge of a horizontal interval sequence.
@@ -183,17 +263,17 @@ int Edge(std::span<const PixelRect> runs, bool inside) noexcept {
  * @param b Active second band.
  * @param top Inclusive first row.
  * @param bottom Exclusive last row.
- * @param op Membership predicate.
+ * @tparam Operation Membership predicate fixed for the complete sweep.
  * @param writer Canonical band destination.
  */
+template <PathOperation Operation>
 void CombineBand(
     std::span<const PixelRect> a,
     std::span<const PixelRect> b,
     int                        top,
     int                        bottom,
-    PathOperation              op,
-    BandWriter&                writer) {
-    if (op == PathOperation::INTERSECTION) {
+    Detail::RegionBuilder&     writer) {
+    if constexpr (Operation == PathOperation::INTERSECTION) {
         while (!a.empty() && !b.empty()) {
             const auto first  = a.front();
             const auto second = b.front();
@@ -211,7 +291,7 @@ void CombineBand(
         }
         return;
     }
-    if (op == PathOperation::UNION) {
+    if constexpr (Operation == PathOperation::UNION) {
         while (!a.empty() && !b.empty()) {
             auto&      next = a.front().left_ <= b.front().left_ ? a : b;
             const auto run  = next.front();
@@ -235,6 +315,25 @@ void CombineBand(
         }
         return;
     }
+    if constexpr (Operation == PathOperation::DIFFERENCE) {
+        for (const auto span : a) {
+            int left = span.left_;
+            while (!b.empty() && b.front().left_ < span.right_) {
+                if (left < b.front().left_) {
+                    writer.AppendRun({left, top, b.front().left_, bottom});
+                }
+                left = std::max(left, b.front().right_);
+                if (left >= span.right_) {
+                    break;
+                }
+                b = b.subspan(1);
+            }
+            if (left < span.right_) {
+                writer.AppendRun({left, top, span.right_, bottom});
+            }
+        }
+        return;
+    }
     bool inA = false, inB = false, writing = false;
     int  left = 0;
     while (!a.empty() || !b.empty()) {
@@ -252,7 +351,7 @@ void CombineBand(
             }
             inB = !inB;
         }
-        const bool filled = Detail::IncludesPathRegion(inA, inB, op);
+        const bool filled = inA != inB;
         if (filled != writing) {
             if (filled) {
                 left = x;
@@ -261,6 +360,59 @@ void CombineBand(
             }
             writing = filled;
         }
+    }
+}
+
+/**
+ * @brief Intersects only pairs of bands with overlapping row intervals.
+ * @param a Remaining canonical rectangles of the first set.
+ * @param b Remaining canonical rectangles of the second set.
+ * @param writer Destination for vertically coalesced intersections.
+ */
+void IntersectBands(
+    std::span<const PixelRect> a,
+    std::span<const PixelRect> b,
+    Detail::RegionBuilder&     writer) {
+    auto first = FirstBand(a), second = FirstBand(b);
+    while (!first.empty() && !second.empty()) {
+        const int top    = std::max(first.front().top_, second.front().top_);
+        const int bottom = std::min(first.front().bottom_, second.front().bottom_);
+        if (top < bottom) {
+            CombineBand<PathOperation::INTERSECTION>(first, second, top, bottom, writer);
+            writer.Flush();
+        }
+        if (first.front().bottom_ == bottom) {
+            a     = a.subspan(first.size());
+            first = FirstBand(a);
+        }
+        if (second.front().bottom_ == bottom) {
+            b      = b.subspan(second.size());
+            second = FirstBand(b);
+        }
+    }
+}
+
+/**
+ * @brief Walks vertical changes in order, applying a fixed horizontal set operation.
+ * @tparam Operation Union, exclusive-or or ordered difference.
+ * @param left Canonical first operand.
+ * @param right Canonical second operand.
+ * @param writer Destination for completed bands.
+ */
+template <PathOperation Operation>
+void MergeBands(
+    std::span<const PixelRect> left,
+    std::span<const PixelRect> right,
+    Detail::RegionBuilder&     writer) {
+    BandCursor a{left}, b{right};
+    int        y = std::min(a.Next(), b.Next());
+    while (y < std::numeric_limits<int>::max()) {
+        a.Seek(y);
+        b.Seek(y);
+        const int next = std::min(a.Next(), b.Next());
+        CombineBand<Operation>(a.active_, b.active_, y, next, writer);
+        writer.Flush();
+        y = next;
     }
 }
 
@@ -289,32 +441,6 @@ Region::Region(std::span<const PixelRect> rectangles) {
 }
 
 /**
- * @brief Adopts a canonical list and derives its bounds without scanning pixel rows.
- * @param rectangles Sorted nonoverlapping band rectangles.
- * @param bounds Exact bounds already known by the caller, or empty to compute them.
- * @return Empty, inline or shared complex region.
- */
-Region Region::FromBands(std::vector<PixelRect> rectangles, PixelRect bounds) {
-    if (rectangles.empty()) {
-        return {};
-    }
-    Region region(rectangles.front());
-    if (rectangles.size() > 1) {
-        if (bounds.left_ < bounds.right_) {
-            region.bounds_ = bounds;
-        } else {
-            region.bounds_.bottom_ = rectangles.back().bottom_;
-            for (const auto r : rectangles) {
-                region.bounds_.left_  = std::min(region.bounds_.left_, r.left_);
-                region.bounds_.right_ = std::max(region.bounds_.right_, r.right_);
-            }
-        }
-        region.bands_ = std::make_shared<const std::vector<PixelRect>>(std::move(rectangles));
-    }
-    return region;
-}
-
-/**
  * @brief Scan-converts the path to a binary integer pixel set inside a finite clip.
  * @param path Pixel-space geometry. Open contours are implicitly closed.
  * @param clip Allowed pixels, including any disconnected parts and holes.
@@ -323,7 +449,7 @@ Region Region::FromBands(std::vector<PixelRect> rectangles, PixelRect bounds) {
  * @return Filled pixels after intersection with the clip.
  */
 Region Region::FromPath(const Path& path, const Region& clip, FillRule rule, double tolerance) {
-    BandWriter writer;
+    Detail::RegionBuilder writer;
     Detail::RasterizePath(
         path,
         clip.Bounds(),
@@ -332,9 +458,9 @@ Region Region::FromPath(const Path& path, const Region& clip, FillRule rule, dou
         tolerance,
         &writer,
         [](void* target, PixelRect rect, unsigned) {
-            static_cast<BandWriter*>(target)->Append(rect);
+            static_cast<Detail::RegionBuilder*>(target)->Append(rect);
         });
-    auto result = FromBands(writer.Finish());
+    auto result = writer.Finish();
     return clip.IsRect() ? result : result.Combine(clip, PathOperation::INTERSECTION);
 }
 
@@ -396,7 +522,7 @@ PixelRect Region::Bounds() const noexcept {
  */
 std::span<const PixelRect> Region::Rectangles() const noexcept {
     if (bands_) {
-        return *bands_;
+        return {bands_.get(), band_rectangles_};
     }
     return {&bounds_, static_cast<std::size_t>(!IsEmpty())};
 }
@@ -512,8 +638,8 @@ Region Region::Combine(const Region& other, PathOperation operation) const {
         }
         return {};
     }
+    const auto common = bounds_.Intersect(other.bounds_);
     if (operation == PathOperation::INTERSECTION) {
-        const auto common = bounds_.Intersect(other.bounds_);
         if (common.IsEmpty() || (IsRect() && other.IsRect())) {
             return Region(common);
         }
@@ -523,27 +649,42 @@ Region Region::Combine(const Region& other, PathOperation operation) const {
         if (other.IsRect() && common == bounds_) {
             return *this;
         }
+    } else if (operation == PathOperation::UNION) {
+        if (IsRect() && common == other.bounds_) {
+            return *this;
+        }
+        if (other.IsRect() && common == bounds_) {
+            return other;
+        }
+    } else if (
+        operation == PathOperation::DIFFERENCE || operation == PathOperation::REVERSE_DIFFERENCE) {
+        const auto& keep   = operation == PathOperation::DIFFERENCE ? *this : other;
+        const auto& remove = operation == PathOperation::DIFFERENCE ? other : *this;
+        if (common.IsEmpty()) {
+            return keep;
+        }
+        if (remove.IsRect() && common == keep.bounds_) {
+            return {};
+        }
     }
-    BandCursor a{Rectangles()}, b{other.Rectangles()};
-    BandWriter writer(std::min<std::size_t>(4096, a.remaining_.size() + b.remaining_.size()) * 2);
-    int        y = std::min(a.Next(), b.Next());
-    while (y < std::numeric_limits<int>::max()) {
-        a.Seek(y);
-        b.Seek(y);
-        const int next = std::min(a.Next(), b.Next());
-        CombineBand(a.active_, b.active_, y, next, operation, writer);
-        writer.Flush();
-        y = next;
-    }
-    if (operation == PathOperation::UNION) {
-        return FromBands(
-            writer.Finish(),
+    const auto            a = Rectangles(), b = other.Rectangles();
+    Detail::RegionBuilder writer(std::min<std::size_t>(4096, a.size() + b.size()) * 2);
+    switch (operation) {
+    case PathOperation::UNION:
+        MergeBands<PathOperation::UNION>(a, b, writer);
+        return writer.Finish(
             {std::min(bounds_.left_, other.bounds_.left_),
              std::min(bounds_.top_, other.bounds_.top_),
              std::max(bounds_.right_, other.bounds_.right_),
              std::max(bounds_.bottom_, other.bounds_.bottom_)});
+    case PathOperation::INTERSECTION: IntersectBands(a, b, writer); break;
+    case PathOperation::DIFFERENCE:   MergeBands<PathOperation::DIFFERENCE>(a, b, writer); break;
+    case PathOperation::REVERSE_DIFFERENCE:
+        MergeBands<PathOperation::DIFFERENCE>(b, a, writer);
+        break;
+    case PathOperation::XOR: MergeBands<PathOperation::XOR>(a, b, writer); break;
     }
-    return FromBands(writer.Finish());
+    return writer.Finish();
 }
 
 /**
@@ -561,7 +702,7 @@ void Region::Add(PixelRect rectangle) {
  * @return Shifted pixel set.
  */
 Region Region::Translated(int dx, int dy) const {
-    if (dx == 0 && dy == 0) {
+    if ((dx == 0 && dy == 0) || IsEmpty()) {
         return *this;
     }
     const auto shift = [](int value, int delta) {
@@ -570,7 +711,34 @@ Region Region::Translated(int dx, int dy) const {
             std::numeric_limits<int>::min(),
             std::numeric_limits<int>::max()));
     };
-    BandWriter writer;
+    const PixelRect movedBounds{
+        shift(bounds_.left_, dx),
+        shift(bounds_.top_, dy),
+        shift(bounds_.right_, dx),
+        shift(bounds_.bottom_, dy)};
+    if (movedBounds.IsEmpty() || IsRect()) {
+        return Region(movedBounds);
+    }
+    /*
+     * Translation preserves band order and separation when every edge is representable.
+     * The bounding rectangle suffices to prove that all inner additions are safe.
+     */
+    if (std::int64_t(bounds_.left_) + dx == movedBounds.left_ &&
+        std::int64_t(bounds_.top_) + dy == movedBounds.top_ &&
+        std::int64_t(bounds_.right_) + dx == movedBounds.right_ &&
+        std::int64_t(bounds_.bottom_) + dy == movedBounds.bottom_) {
+        Region moved(movedBounds);
+        auto   runs = std::make_shared_for_overwrite<PixelRect[]>(band_rectangles_);
+        std::transform(
+            bands_.get(), bands_.get() + band_rectangles_, runs.get(), [=](PixelRect rect) {
+                return PixelRect{
+                    rect.left_ + dx, rect.top_ + dy, rect.right_ + dx, rect.bottom_ + dy};
+            });
+        moved.bands_           = std::move(runs);
+        moved.band_rectangles_ = band_rectangles_;
+        return moved;
+    }
+    Detail::RegionBuilder writer;
     for (const auto r : Rectangles()) {
         PixelRect moved{
             shift(r.left_, dx), shift(r.top_, dy), shift(r.right_, dx), shift(r.bottom_, dy)};
@@ -578,7 +746,7 @@ Region Region::Translated(int dx, int dy) const {
             writer.Append(moved);
         }
     }
-    return FromBands(writer.Finish());
+    return writer.Finish();
 }
 
 /**

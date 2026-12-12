@@ -6,6 +6,8 @@
 #ifndef XOS_SERVICE_SERVICE_H
 #define XOS_SERVICE_SERVICE_H
 
+#include "system-support.h"
+
 #include <array>
 #include <chrono>
 #include <concepts>
@@ -348,6 +350,13 @@ enum class Protocol {
     SSH,        ///< SSH command service.
     SFTP,       ///< SFTP over SSH.
 };
+
+/**
+ * @brief Check one protocol without opening a socket or creating an event loop.
+ * @param protocol Requested listener, including any transport security requirement.
+ * @return True when the build and system provide this protocol.
+ */
+[[nodiscard]] bool SupportsProtocol(Protocol protocol) noexcept;
 
 /**
  * @brief Dispatches application handlers and native socket operations on one caller-owned thread.

@@ -13,7 +13,11 @@ namespace XOS::Video {
  * @return The component's system support level.
  */
 XOS::SystemSupport IsCurrentSystemSupported() noexcept {
+#if defined(XOS_AV_STUB)
+    return SystemSupport::UNSUPPORTED;
+#else
     return SystemSupport::SUPPORTED;
+#endif
 }
 
 }  // namespace XOS::Video

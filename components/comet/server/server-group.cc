@@ -142,7 +142,7 @@ void ServerGroup::Stop() noexcept {
  * @brief Stop and drain all workers before releasing the public handle.
  */
 void ServerGroup::Join() noexcept {
-    const auto onWorker = std::ranges::any_of(workers_, [](const auto& worker) {
+    const auto onWorker = std::any_of(workers_.begin(), workers_.end(), [](const auto& worker) {
         return worker->worker_.get_id() == std::this_thread::get_id();
     });
     if (onWorker) {

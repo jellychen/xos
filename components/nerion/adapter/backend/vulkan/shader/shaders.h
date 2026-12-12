@@ -250,11 +250,44 @@ void main() {
  */
 inline constexpr auto compositeFragment = R"glsl(#version 450
 layout(set=0,binding=0) uniform sampler2D image;
-layout(push_constant) uniform Filters { float grayscale; float opacity; } filters;
+layout(push_constant) uniform Filters { float grayscale; float opacity; vec2 offset; } filters;
 layout(location=0) in vec2 texcoord;
 layout(location=0) out vec4 outputColor;
 void main() {
-    vec4 color = texture(image, texcoord);
+    vec4 color;
+    vec2 offset = filters.offset;
+    /*
+     * Eevee Film uses a Gaussian fit of the Blackman-Harris reconstruction
+     * filter. A radius of 1.5 pixels limits the gather to a 3 by 3 footprint.
+     * Keep the ordinary composite on its single filtered texture lookup.
+     */
+    if (dot(offset, offset) > 0.0) {
+        ivec2 extent = textureSize(image, 0);
+        ivec2 center = ivec2(texcoord * vec2(extent));
+        float weightSum = 0.0;
+        color = vec4(0.0, 0.0, 0.0, 0.0);
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                vec2 delta = vec2(float(x), float(y)) + offset;
+                float distance2 = dot(delta, delta);
+                if (distance2 < 2.25) {
+                    ivec2 pixel = clamp(center + ivec2(x, y), ivec2(0, 0), extent - ivec2(1, 1));
+                    vec4 tap = texelFetch(image, pixel, 0);
+                    /*
+                     * Use YCoCg luminance to bound the influence of an isolated
+                     * HDR highlight before it enters the linear accumulation.
+                     */
+                    float light = max(0.0, dot(tap.rgb, vec3(0.25, 0.5, 0.25)));
+                    float weight = exp(-0.5 * distance2 / (2.25 * 0.284 * 0.284)) / (4.0 + light);
+                    color += tap * weight;
+                    weightSum += weight;
+                }
+            }
+        }
+        color /= weightSum;
+    } else {
+        color = texture(image, texcoord);
+    }
     float luminance = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
     outputColor = vec4(mix(color.rgb, vec3(luminance), filters.grayscale), color.a) * filters.opacity;
 }

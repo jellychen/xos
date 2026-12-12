@@ -44,9 +44,10 @@ function CaptureFrame(renderer, target, scene, camera) {
 
 /**
  * @brief Render a shared Cycles fixture through the original Three.js WebGL PBR path.
+ * @param {boolean} measure Time completed frames before taking the comparison image.
  * @return Display-referred RGB at the exported camera, exposure and resolution.
  */
-export async function CaptureMaterialLightRoom() {
+export async function CaptureMaterialLightRoom(measure = false) {
     const { RectAreaLightUniformsLib } = await import("three/addons/lights/RectAreaLightUniformsLib.js");
     const { scene, cameras, parser } = await new GLTFLoader().loadAsync("/model.glb");
     if (THREE.REVISION !== "187" || cameras.length !== 1) {
@@ -91,7 +92,16 @@ export async function CaptureMaterialLightRoom() {
     camera.aspect = 640 / 400;
     camera.updateProjectionMatrix();
     try {
-        return [CaptureFrame(renderer, null, scene, camera)];
+        /*
+         * Match BenchmarkOfficialFrames and keep the comparison readback outside the samples.
+         */
+        let timing;
+        if (measure) {
+            const { ProfileCompletedFrames } = await import("/frame-completion.mjs");
+            timing = await ProfileCompletedFrames(renderer.getContext(),
+                () => renderer.render(scene, camera), 7, 100);
+        }
+        return [{ ...CaptureFrame(renderer, null, scene, camera), timing }];
     } finally {
         renderer.dispose();
     }

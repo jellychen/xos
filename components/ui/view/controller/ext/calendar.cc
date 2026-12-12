@@ -128,8 +128,8 @@ std::shared_ptr<ElementGroup> MakeCalendarRow(float weight) {
 std::shared_ptr<Label> MakeCalendarCell(ElementGroup& row, float weight = 1.f) {
     auto label = std::make_shared<Label>();
     label->SetAttribute(kTextAlignAttribute, kCenter);
-    label->SetClipToOutline(true);
-    label->SetCornerRadius(5);
+    // The calendar paints selection and focus behind the passive rectangular text cells.
+    // Its outer clip already contains the grid, including overflow at compact sizes.
     label->EditLayout([=](YGNodeRef node) {
         YGNodeStyleSetFlexBasis(node, 0);
         YGNodeStyleSetFlexGrow(node, weight);

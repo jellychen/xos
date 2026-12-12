@@ -77,6 +77,12 @@ private:
     struct State;
 
     /**
+     * @brief Complete a scan immediately when its discovery object could not start.
+     * @param error Capability error returned by GetResult.
+     */
+    explicit ScanTask(std::error_code error) noexcept;
+
+    /**
      * @brief Launch a scan that excludes the publishing device.
      * @param timeout Scan duration.
      * @param excludeId Local identifier copied into the worker.

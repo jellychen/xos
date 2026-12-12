@@ -43,10 +43,15 @@ uniform highp sampler2D depthImage;
 uniform highp sampler2D normalImage;
 uniform highp sampler2D selectionImage;
 uniform vec4 parameters[8];
+uniform bool externalGuide;
 out vec4 outputColor;
 
+ivec2 NxrGuideTexel(ivec2 pixel, ivec2 extent) {
+    return externalGuide ? ivec2(pixel.x, extent.y - 1 - pixel.y) : pixel;
+}
+
 float NxrOcclusionReadDepth(ivec2 pixel, ivec2 extent) {
-    return texelFetch(depthImage, pixel, 0).r;
+    return texelFetch(depthImage, NxrGuideTexel(pixel, extent), 0).r;
 }
 
 vec4 NxrOcclusionReadColor(ivec2 pixel, ivec2 extent) {
@@ -58,7 +63,7 @@ float NxrOcclusionSampleColor(vec2 uv) {
 }
 
 vec3 NxrOcclusionReadNormal(ivec2 pixel, ivec2 extent) {
-    return texelFetch(normalImage, pixel, 0).rgb * 2.0 - 1.0;
+    return texelFetch(normalImage, NxrGuideTexel(pixel, extent), 0).rgb * 2.0 - 1.0;
 }
 
 bool NxrSsrReceives(ivec2 pixel, ivec2 extent) {

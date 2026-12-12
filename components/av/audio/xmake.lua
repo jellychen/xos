@@ -1,6 +1,5 @@
 local ffmpeg_root = get_config("audio_ffmpeg_root") or ""
-local explicit_audio_sdk = is_plat("harmony", "appletvos", "applexros", "watchos")
-if ffmpeg_root == "" and not explicit_audio_sdk then
+if not XOS_AV_TARGET.stub and ffmpeg_root == "" then
     local capture_enabled = XOS_BUILD_CAPTURE
     if capture_enabled == nil then
         capture_enabled = get_config("capture") == true
@@ -8,10 +7,10 @@ if ffmpeg_root == "" and not explicit_audio_sdk then
     add_requires("ffmpeg >=6.1", {system = false, configs = {
         shared = true, gpl = false, ffmpeg = false, zlib = capture_enabled}})
 end
-if is_plat("android") then
+if not XOS_AV_TARGET.stub and is_plat("android") then
     add_requires("oboe 1.10.0", {system = false, configs = {runtimes = "c++_shared"}})
 end
-if is_plat("bsd") then
+if not XOS_AV_TARGET.stub and is_plat("bsd") then
     option("nxr_audio_openbsd_output")
         set_showmenu(false)
         add_cxxsnippets("openbsd", [[
@@ -24,12 +23,12 @@ end
 
 target("audio")
     add_headerfiles("(system-support.h)", {prefixdir = "components/av/audio"})
-    add_headerfiles("../../../common/types/(system-support.h)", {prefixdir = "common/types"})
+    add_headerfiles("../../../common/types/(system-support.h)", "../../../common/types/(result.h)",
+        {prefixdir = "common/types"})
     set_kind("static")
     set_languages("cxx20")
-    add_deps("net", "common")
     add_includedirs("../../..", {public = true})
-    add_files("*.cc", "platform/audio-output.cc")
+    add_headerfiles("../(async.h)", "../(error.h)", {prefixdir = "components/av"})
     add_headerfiles("(audio.h)", "(audio-buffer.h)", "(audio-bus-id.h)", "(audio-byte-io.h)",
         "(audio-context.h)", "(audio-convert-options.h)",
         "(audio-device-status.h)",
@@ -38,9 +37,34 @@ target("audio")
         "(audio-sample.h)", "(audio-track-info.h)", "(audio-voice-id.h)", "(audio-write-options.h)",
         "(audio-writer.h)", {prefixdir = "components/av/audio"})
 
-    if is_plat("android", "harmony") then
+    if is_plat("windows", "mingw") then
+        add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+    elseif is_plat("android", "harmony") then
         add_cxflags("-fPIC")
     end
+    if XOS_AV_TARGET.stub then
+        add_defines("XOS_AV_STUB", {public = true})
+        add_includedirs("../..", {public = true})
+        add_headerfiles("../../net/(core/stop-token.h)", {prefixdir = "net"})
+        add_headerfiles("../../../common/thread/(stop-*.h)", {prefixdir = "common/thread"})
+        add_files("system-support.cc")
+        if not XOS_AV_TARGET.sync_only then
+            add_files("audio-buffer.cc", "audio-context.cc", "audio-mixer.cc", "audio-stream.cc",
+                "unsupported/*.cc")
+            if NET_TARGET.platform.pthread then
+                add_syslinks("pthread", {public = true})
+            elseif is_plat("android") then
+                set_runtimes("c++_shared")
+            end
+        else
+            add_defines("XOS_AV_SYNC_ONLY", {public = true})
+            add_files("unsupported/audio-context.cc")
+        end
+        target_end()
+        return
+    end
+    add_deps("net", "common")
+    add_files("*.cc", "platform/audio-output.cc")
 
     if ffmpeg_root ~= "" then
         -- Keep /usr/include in the compiler's default order for libc include_next wrappers.
@@ -61,12 +85,8 @@ target("audio")
            os.isfile(path.join(ffmpeg_root, "lib", "libavcodec.a")) then
             add_syslinks("z", {public = true})
         end
-    elseif not explicit_audio_sdk then
-        add_packages("ffmpeg", {public = true})
     else
-        on_load(function ()
-            raise("Configure Audio with --audio_ffmpeg_root=PATH for the target FFmpeg SDK")
-        end)
+        add_packages("ffmpeg", {public = true})
     end
 
     if is_plat("macosx", "iphoneos", "appletvos", "applexros") then
@@ -83,7 +103,6 @@ target("audio")
         add_frameworks("AVFAudio", "Foundation", {public = true})
     elseif is_plat("windows", "mingw") then
         add_files("platform/windows/*.cc")
-        add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
         add_syslinks("winmm", {public = true})
     elseif is_plat("linux") then
         add_files("platform/linux/*.cc")

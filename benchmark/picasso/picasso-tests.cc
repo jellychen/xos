@@ -4,6 +4,8 @@
  */
 
 #include "components/picasso/picasso.h"
+#include "components/picasso/opt/fill.h"
+#include "components/picasso/geometry/rasterize.h"
 #include "components/picasso/geometry/stroke.h"
 #include "components/picasso/geometry/path-operation.h"
 
@@ -26,6 +28,7 @@
 #include <random>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace XOS::Picasso::Benchmark {
@@ -64,6 +67,87 @@ using namespace XOS::Picasso;
 void Require(bool condition, const char* message) {
     if (!condition) {
         throw std::runtime_error(message);
+    }
+}
+
+/**
+ * @brief Checks large strided replacements on unaligned row starts and partial vector tails.
+ */
+void TestStridedRasterWrites() {
+    constexpr int           kHeight = 193;
+    constexpr std::uint32_t kGuard = 0xff125a94, kFill = 0xffa63c18;
+    for (std::size_t width : {63, 64, 65, 255, 256, 257, 511, 512, 513}) {
+        const auto                 stride = width + 7;
+        std::vector<std::uint32_t> words(stride * kHeight + 2, kGuard);
+        std::vector<std::uint32_t> gradient(width);
+        for (std::size_t x = 0; x < width; ++x) {
+            gradient[x] = 0xff000000u | static_cast<std::uint32_t>(x * 317);
+        }
+        auto target = std::span(words).subspan(1, (kHeight - 1) * stride + width);
+        for (bool repeat : {false, true}) {
+            if (repeat) {
+                Detail::RepeatPixelRow(target, stride, gradient, kHeight);
+            } else {
+                Detail::FillPixelRows(target, stride, width, kHeight, kFill);
+            }
+            for (int y = 0; y < kHeight; ++y) {
+                for (std::size_t x = 0; x < stride; ++x) {
+                    const auto expected = x >= width ? kGuard : repeat ? gradient[x] : kFill;
+                    Require(
+                        words[1 + y * stride + x] == expected, "strided fill and gradient padding");
+                }
+            }
+            Require(words.front() == kGuard && words.back() == kGuard, "outer raster guards");
+        }
+    }
+}
+
+/**
+ * @brief Checks full and fractional solid coverage on opaque and translucent sources.
+ */
+void TestWideSolidCoverage() {
+    constexpr int   kWidth = 385, kHeight = 213;
+    const PixelRect bounds{0, 0, kWidth, kHeight};
+    Path            shape;
+    shape.MoveTo({4.5, 7.25});
+    shape.CubicTo({190, -17}, {440, 106}, {311, 195.5});
+    shape.LineTo({53, 201});
+    shape.Close();
+    Image                 image(kWidth, kHeight);
+    Canvas                canvas(image);
+    std::vector<unsigned> masks(kWidth * kHeight);
+    Detail::RasterizePath(
+        shape,
+        bounds,
+        FillRule::WINDING,
+        Antialias::GRAY,
+        0.1,
+        &masks,
+        [](void* data, PixelRect rect, unsigned mask) {
+            auto& values = *static_cast<std::vector<unsigned>*>(data);
+            for (int y = rect.top_; y < rect.bottom_; ++y) {
+                std::fill_n(
+                    values.begin() + y * kWidth + rect.left_, rect.right_ - rect.left_, mask);
+            }
+        });
+    for (auto op : {BlendOperator::SOURCE, BlendOperator::SOURCE_OVER}) {
+        const std::uint32_t     source      = op == BlendOperator::SOURCE ? 0x80642918 : 0xff39878d;
+        constexpr std::uint32_t kBackground = 0xa0484268;
+        Paint                   paint;
+        paint.SetColor(source);
+        paint.SetOperator(op);
+        canvas.Clear(kBackground);
+        canvas.Draw(shape, paint);
+        for (std::size_t i = 0; i < masks.size(); ++i) {
+            std::uint32_t expected = 0;
+            for (unsigned shift = 0; shift < 32; shift += 8) {
+                const auto foreground = (((source >> shift) & 255) * masks[i] + 127) / 255;
+                const auto background =
+                    (((kBackground >> shift) & 255) * (255 - masks[i]) + 127) / 255;
+                expected |= (foreground + background) << shift;
+            }
+            Require(std::as_const(image).Pixels()[i] == expected, "wide solid coverage rounding");
+        }
     }
 }
 
@@ -1548,6 +1632,90 @@ void TestMovingStrokeCoverage() {
 }
 
 /**
+ * @brief Verifies dash visibility and corner coverage close to subpixel phase transitions.
+ */
+void TestDashPhaseAtCubicJoins() {
+    Image                image(1280, 720);
+    Canvas               canvas(image);
+    constexpr std::array longDash{12.0, 6.0}, shortDash{2.0, 2.0};
+    StrokeStyle          style{.width_ = 4.0, .miter_limit_ = 4.0};
+    for (bool dense : {false, true}) {
+        style.dashes_  = dense ? std::span(shortDash) : std::span(longDash);
+        const auto ink = StrokePaint(0xffffffff, style);
+        for (int frame : {44, 134, 219}) {
+            Path path;
+            path.MoveTo({80.25, 40.5});
+            path.CubicTo({680.5 + frame * 0.25, 25}, {1100, 710}, {300.5, 650.25});
+            path.CubicTo({5, 400}, {50.5, 180.5}, {80.25, 40.5});
+            path.Close();
+            canvas.Clear();
+            canvas.Draw(path, ink);
+
+            /**
+             * @brief Compares analytic coverage at a join against an independent subpixel sampler.
+             * @param x Pixel column at the seam or shared cubic endpoint.
+             * @param y Pixel row at the selected join.
+             * @param reference Independent eight-bit coverage.
+             */
+            const auto check = [&](int x, int y, int reference) {
+                const int alpha = static_cast<int>(image.Row(y)[x] >> 24);
+                Require(
+                    std::abs(alpha - reference) <= 20,
+                    "Dash transition keeps the shared corner face");
+            };
+            if (frame == 44) {
+                check(78, 38, 51);
+                check(79, 39, 255);
+                check(79, 40, 255);
+            } else if (frame == 134) {
+                check(300, 650, 76);
+                check(299, 651, 98);
+                check(300, 651, 0);
+            } else {
+                check(300, 650, dense ? 129 : 132);
+                check(299, 651, dense ? 231 : 0);
+                check(300, 651, dense ? 106 : 149);
+            }
+        }
+    }
+}
+
+/**
+ * @brief Checks that zero-length square dashes follow the tangent of a slanted line.
+ */
+void TestSquareDashDots() {
+    Path line;
+    line.MoveTo({12, 12});
+    line.LineTo({27, 32});
+    constexpr std::array dots{0.0, 15.0};
+    StrokeStyle          style{.width_ = 10.0, .cap_ = LineCap::SQUARE, .dashes_ = dots};
+    Image                actual(40, 42), expected(40, 42);
+    Canvas(actual).Draw(line, StrokePaint(0xffffffff, style));
+
+    /*
+     * The 3:4 tangent displaces the leading and trailing faces by (3,4)
+     * and the two sides by (-4,3). The 25-unit line contains two dash dots.
+     */
+    Path squares;
+    for (Point center : {
+             Point{12, 12},
+             Point{21, 24}
+    }) {
+        const std::array corners{
+            Point{center.x_ + 1, center.y_ - 7},
+            Point{center.x_ + 7, center.y_ + 1},
+            Point{center.x_ - 1, center.y_ + 7},
+            Point{center.x_ - 7, center.y_ - 1}
+        };
+        squares.AddPolygon(corners);
+    }
+    Canvas(expected).Draw(squares, FillPaint(0xffffffff));
+    Require(
+        std::ranges::equal(actual.Pixels(), expected.Pixels()),
+        "Square dash dots retain the segment tangent");
+}
+
+/**
  * @brief Checks the dense-dash rasterizer against the global winding sweep on the same geometry.
  */
 void TestDashGroupCoverage() {
@@ -2710,6 +2878,8 @@ int main() {
         TestImagePatterns();
         TestPathQueries();
         XOS::Picasso::Benchmark::TestRegions();
+        TestStridedRasterWrites();
+        TestWideSolidCoverage();
         XOS::Picasso::Benchmark::TestRecorder();
         XOS::Picasso::Benchmark::TestVerifiedBlur();
 #if defined(XOS_PICASSO_HAS_CORE_VIDEO)
@@ -2737,6 +2907,8 @@ int main() {
         TestCoverageReuse();
         TestSparseCoverageColumns();
         TestMovingStrokeCoverage();
+        TestDashPhaseAtCubicJoins();
+        TestSquareDashDots();
         TestDashGroupCoverage();
         TestGaussianRounding();
         TestBlurBands();

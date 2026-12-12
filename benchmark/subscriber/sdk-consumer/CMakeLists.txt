@@ -9,7 +9,17 @@ if(DEFINED XOS_SUBSCRIBER_EXCEPTIONS)
     endif()
 endif()
 
-add_executable(subscriber_consumer ../event-bus-tests.cc)
+if(DEFINED XOS_SUBSCRIBER_EXPECT_UNSUPPORTED AND
+   ((XOS_SUBSCRIBER_EXPECT_UNSUPPORTED AND XOSSubscriber_SUPPORTED) OR
+    (NOT XOS_SUBSCRIBER_EXPECT_UNSUPPORTED AND NOT XOSSubscriber_SUPPORTED)))
+    message(FATAL_ERROR "The installed SDK has an unexpected event bus support level.")
+endif()
+
+if(XOSSubscriber_SUPPORTED)
+    add_executable(subscriber_consumer ../event-bus-tests.cc)
+else()
+    add_executable(subscriber_consumer ../unsupported-tests.cc)
+endif()
 target_link_libraries(subscriber_consumer PRIVATE XOS::Subscriber)
 if(NOT XOSSubscriber_EXCEPTIONS)
     if(MSVC)

@@ -212,7 +212,8 @@ ViewFactory::ViewFactory() {
     Register<Element>("Element");
     Register<ElementGroup>("ElementGroup");
 #if !defined(XOS_UI_DISABLE_VIEW_VIDEO_VIEW)
-    Register<VideoView>("VideoView");
+    Register<VideoView>("VideoView", {.after_configuration_ = {"src"},
+                                      .accepts_children_ = false, .src_accepts_http_ = true});
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
     Register<WebView>("WebView", {.accepts_children_ = false, .src_is_file_ = false});
@@ -269,6 +270,18 @@ std::shared_ptr<const ViewDefinition> ViewFactory::FindDefinition(std::string_vi
 std::shared_ptr<Element> ViewFactory::Create(std::string_view name) const {
     const auto definition = FindDefinition(name);
     return definition ? definition->create_() : nullptr;
+}
+
+/**
+ * @brief Return a stable snapshot of the tag names available to this factory.
+ */
+std::vector<std::string> ViewFactory::GetRegisteredTags() const {
+    std::vector<std::string> tags;
+    tags.reserve(definitions_.size());
+    for (const auto& entry : definitions_) {
+        tags.push_back(entry.first);
+    }
+    return tags;
 }
 
 }

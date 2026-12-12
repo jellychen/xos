@@ -8,6 +8,8 @@
 
 #include "system-support.h"
 #include "subscription.h"
+
+#if !defined(XOS_SUBSCRIBER_UNSUPPORTED)
 #include "typed-listener.h"
 
 #include <cstddef>
@@ -16,9 +18,11 @@
 #include <type_traits>
 #include <typeindex>
 #include <utility>
+#endif
 
 namespace XOS::Subscriber {
 
+#if !defined(XOS_SUBSCRIBER_UNSUPPORTED)
 namespace Detail {
 
 /**
@@ -32,6 +36,7 @@ inline constexpr std::size_t kInlinePostBytes = 32;
 using InlinePostCopy = const void* (*)(void* destination, const void* source) noexcept;
 
 }  // namespace Detail
+#endif
 
 /**
  * @brief Routes each event to the callbacks registered for its exact C++ type.
@@ -41,6 +46,7 @@ using InlinePostCopy = const void* (*)(void* destination, const void* source) no
  *          mutable state shared by those invocations. Use Post() for event chains that should
  *          drain iteratively. Keep a local bus alive when calling it from another thread.
  *          Callback exceptions propagate on builds with C++ exception support.
+ *          Unsupported builds behave like a permanently closed bus and never copy arguments.
  */
 class EventBus final {
 public:
@@ -49,12 +55,20 @@ public:
      * @brief Create an independent bus with no subscriptions.
      * @throws std::bad_alloc If the registry cannot be allocated.
      */
+#if defined(XOS_SUBSCRIBER_UNSUPPORTED)
+    EventBus() = default;
+#else
     EventBus();
+#endif
 
     /**
      * @brief Release this bus and invalidate its remaining subscriptions.
      */
+#if defined(XOS_SUBSCRIBER_UNSUPPORTED)
+    ~EventBus() = default;
+#else
     ~EventBus();
+#endif
 
     /**
      * @brief Forbid copying a bus.
@@ -83,6 +97,34 @@ public:
      */
     void Close() noexcept;
 
+#if defined(XOS_SUBSCRIBER_UNSUPPORTED)
+    /**
+     * @brief Leave the callable untouched when no runtime is available.
+     * @tparam Event Requested payload type.
+     * @tparam Callback Caller-owned callable type.
+     * @return An inactive token.
+     */
+    template <class Event, class Callback>
+    [[nodiscard]] Subscription Subscribe(Callback&&) {
+        return {};
+    }
+
+    /**
+     * @brief Ignore the borrowed event without inspecting its type.
+     * @tparam Event Caller-owned event type.
+     */
+    template <class Event>
+    void Publish(const Event&) const {
+    }
+
+    /**
+     * @brief Ignore the event without copying it or taking ownership.
+     * @tparam Event Caller-owned event type.
+     */
+    template <class Event>
+    void Post(Event&&) const {
+    }
+#else
     /**
      * @brief Register a callback for events of one type.
      * @tparam Event Complete, unqualified event type.
@@ -259,6 +301,7 @@ private:
      * @brief Owns the registry and allows subscription operations to borrow it temporarily.
      */
     const std::shared_ptr<Detail::BusState> state_;
+#endif
 };
 
 }  // namespace XOS::Subscriber

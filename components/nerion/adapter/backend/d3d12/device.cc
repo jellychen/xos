@@ -5,13 +5,35 @@
 
 #include "../../device.h"
 #include "encoder.h"
+#include "skia-context.h"
 #include "window.h"
+#include "../../../../../common/functional/scope-exit.h"
 
+#include <algorithm>
+#include <array>
 #include <cstring>
+#include <optional>
 #include <utility>
 
 namespace XOS::Nerion::Detail {
 namespace {
+
+/**
+ * @brief Map a host pixel layout to its linear view and byte-compatible copy family.
+ * @param format Native resource storage format.
+ * @return Linear RGBA8 or BGRA8 format, or UNKNOWN for an unsupported layout.
+ */
+[[nodiscard]] DXGI_FORMAT OutputFormat(DXGI_FORMAT format) noexcept {
+    switch (format) {
+    case DXGI_FORMAT_R8G8B8A8_UNORM:
+    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+    case DXGI_FORMAT_R8G8B8A8_TYPELESS:   return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case DXGI_FORMAT_B8G8R8A8_UNORM:
+    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+    case DXGI_FORMAT_B8G8R8A8_TYPELESS:   return DXGI_FORMAT_B8G8R8A8_UNORM;
+    default:                              return DXGI_FORMAT_UNKNOWN;
+    }
+}
 
 /**
  * @brief Own the native queue and execute Nerion's frames on the Isolated submission thread.
@@ -66,11 +88,39 @@ public:
     }
 
     /**
+     * @brief Report whether this build includes the native Ganesh Direct3D integration.
+     * @return True when retained Skia View colors can be drawn on the shared GPU queue.
+     */
+    [[nodiscard]] bool SupportsSkia() const noexcept override {
+#if defined(NXR_HAS_D3D12_SKIA)
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    /**
      * @brief Advertise support for drawing geometry buffers for screen-space occlusion.
-     * @return False until the depth reconstruction and occlusion passes are implemented.
+     * @return True for opaque spiral and horizon occlusion using native material guides.
      */
     [[nodiscard]] bool SupportsScreenSpaceAmbientOcclusion() const noexcept override {
-        return false;
+        return true;
+    }
+
+    /**
+     * @brief Report support for opaque diffuse bounce, world emitters and temporal history.
+     * @return True when the D3D12 device can run every diffuse pass.
+     */
+    [[nodiscard]] bool SupportsScreenSpaceIndirectLight() const noexcept override {
+        return true;
+    }
+
+    /**
+     * @brief Advertise native opaque reflections with world visibility and history.
+     * @return True when the specular guide and scene resolves are available.
+     */
+    [[nodiscard]] bool SupportsScreenSpaceReflections() const noexcept override {
+        return true;
     }
 
     /**
@@ -136,7 +186,7 @@ public:
     }
 
     /**
-     * @brief Copy the composited color to the current flip buffer and present it.
+     * @brief Write the composited color to the current flip buffer and present it.
      * @param frame Frame using the swap-chain dimensions.
      * @return Presentation status for Isolated's retained writes.
      */
@@ -162,9 +212,7 @@ public:
             D3D::Check(probe, "test swap-chain visibility");
             occluded_ = false;
         }
-        Submit(frame, [&](D3D::FrameSlot& slot, D3D::Target& output) {
-            CopyOutput(slot, output, buffer);
-        });
+        SubmitOutput(frame, buffer, buffer->GetDesc(), D3D12_RESOURCE_STATE_PRESENT);
         const auto result = window_->chain_->Present(0, 0);
         if (result == DXGI_STATUS_OCCLUDED) {
             occluded_ = true;
@@ -186,30 +234,40 @@ public:
             return;
         }
         const auto images = Admit(frame);
-        Record([&](D3D::FrameSlot& slot) {
+        Record(frame, [&](D3D::FrameSlot& slot) {
             static_cast<void>(encoder_.Record(frame, slot, images, false));
         });
     }
 
     /**
-     * @brief Copy a resolved image into an application-owned GPU texture.
+     * @brief Write the final composition into an application-owned GPU texture.
      * @param frame Plan to render in the host's graphics stream.
      * @param target ID3D12Resource with the specified state on this direct queue.
+     * @throws std::invalid_argument When the native texture does not match the frame or device.
      */
     void RenderToTexture(const Frame& frame, const HostTexture& target) override {
-        auto*                     resource = reinterpret_cast<ID3D12Resource*>(target.handle_);
+        /*
+         * Device and layout checks only inspect the host image. If they reject the
+         * request, every View can still compose its last published attachment.
+         */
+        may_have_failed_writes_ = false;
+        auto* resource = reinterpret_cast<ID3D12Resource*>(target.handle_);
         D3D::ComPtr<ID3D12Device> owner;
         D3D::Check(resource->GetDevice(IID_PPV_ARGS(&owner)), "query host texture device");
         if (owner.Get() != stream_.device_.Get()) {
             throw std::invalid_argument("D3D12 host texture belongs to another device");
         }
-        ValidateOutput(
-            resource->GetDesc(), frame.OutputSize(), frame.targets_[frame.output_target_].hdr_);
-        Submit(frame, [&](D3D::FrameSlot& slot, D3D::Target& output) {
-            slot.host_lease_ = target.lifetime_;
-            CopyOutput(
-                slot, output, resource, static_cast<D3D12_RESOURCE_STATES>(target.d3d12_state_));
-        });
+        const auto shape = resource->GetDesc();
+        ValidateOutput(shape, frame.OutputSize(), frame.targets_[frame.output_target_].hdr_);
+
+        /*
+         * Encoding can replace retained attachments and submit Skia painting.
+         * From here, use the normal submission failure handling.
+         */
+        may_have_failed_writes_ = true;
+        SubmitOutput(
+            frame, resource, shape, static_cast<D3D12_RESOURCE_STATES>(target.d3d12_state_),
+            target.lifetime_);
     }
 
     /**
@@ -218,18 +276,20 @@ public:
      * @param profile Optional submission interval measurements.
      */
     void RenderOffscreenAndWait(const Frame& frame, OffscreenCompletionProfile* profile) override {
-        auto       start = ReadbackProfile::Clock::now();
-        const auto value = Submit(frame, [&](D3D::FrameSlot&, D3D::Target&) {
+        using Clock = ReadbackProfile::Clock;
+
+        auto       start  = profile ? Clock::now() : Clock::time_point{};
+        const auto images = Admit(frame);
+        const auto value  = Record(frame, [&](D3D::FrameSlot& slot) {
             if (profile) {
-                profile->encode_ms_ = OffscreenCompletionProfile::Lap(start);
+                profile->prepare_ms_ = OffscreenCompletionProfile::Lap(start);
             }
-        });
+            static_cast<void>(encoder_.Record(frame, slot, images, true));
+        }, profile, &start);
+        const auto gpu = stream_.Wait(value);
         if (profile) {
-            profile->submit_ms_ = OffscreenCompletionProfile::Lap(start);
-        }
-        stream_.Wait(value);
-        if (profile) {
-            profile->wait_ms_ = OffscreenCompletionProfile::Lap(start);
+            profile->wait_ms_       = OffscreenCompletionProfile::Lap(start);
+            profile->gpu_render_ms_ = gpu;
         }
     }
 
@@ -240,7 +300,9 @@ public:
      * @return Owned top-down premultiplied RGBA8 image.
      */
     [[nodiscard]] Image Readback(const Frame& frame, ReadbackProfile* profile) override {
-        const auto                         start = ReadbackProfile::Clock::now();
+        using Clock = ReadbackProfile::Clock;
+
+        const auto                         start = profile ? Clock::now() : Clock::time_point{};
         const auto                         size  = frame.OutputSize();
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout{};
         D3D::ComPtr<ID3D12Resource>        pixels;
@@ -272,6 +334,9 @@ public:
             destination.pResource       = pixels.Get();
             destination.Type            = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
             destination.PlacedFootprint = layout;
+            if (profile) {
+                stream_.MarkReadbackStart();
+            }
             D3D::Transition(
                 list,
                 source.pResource,
@@ -284,13 +349,8 @@ public:
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
                 D3D12_RESOURCE_STATE_COMMON);
         });
-        const auto submitted = ReadbackProfile::Clock::now();
-        stream_.Wait(value);
-        if (profile) {
-            profile->encode_ms_ =
-                std::chrono::duration<double, std::milli>(submitted - start).count();
-            profile->complete_ms_ = ReadbackProfile::Elapsed(submitted);
-        }
+        const auto submitted = profile ? Clock::now() : Clock::time_point{};
+        const auto gpu       = stream_.Wait(value);
         const auto        rowBytes = std::size_t(size.width_) * 4;
         Image             result{size, std::vector<std::uint8_t>(rowBytes * size.height_)};
         const D3D12_RANGE readRange{
@@ -305,10 +365,114 @@ public:
         }
         const D3D12_RANGE noWrite{0, 0};
         pixels->Unmap(0, &noWrite);
+        if (profile) {
+            profile->encode_ms_ =
+                std::chrono::duration<double, std::milli>(submitted - start).count();
+            profile->gpu_render_ms_ = gpu;
+            profile->complete_ms_   = ReadbackProfile::Elapsed(submitted);
+        }
         return result;
     }
 
 private:
+
+    /**
+     * @brief Queue composition and return an external image in its original access state.
+     * @param frame Shared compositor plan.
+     * @param destination Swap-chain buffer or host-owned image on this queue's device.
+     * @param shape Native flags and format used to select a compatible render-target view.
+     * @param state Incoming and outgoing D3D12 access state.
+     * @param lease Optional host owner to keep alive with the native resource until completion.
+     */
+    void SubmitOutput(
+        const Frame&                       frame,
+        ID3D12Resource*                    destination,
+        const D3D12_RESOURCE_DESC&         shape,
+        D3D12_RESOURCE_STATES              state,
+        const std::shared_ptr<const void>& lease = {}) {
+        const auto  format = OutputFormat(shape.Format);
+        const auto& output = frame.targets_[frame.output_target_];
+        const bool  bgra   = format == DXGI_FORMAT_B8G8R8A8_UNORM;
+        const bool  writable =
+            (shape.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) != 0 &&
+            (shape.Format == format || shape.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS ||
+             shape.Format == DXGI_FORMAT_B8G8R8A8_TYPELESS);
+
+        /*
+         * Keep the established RGBA sample layout on multisampled frames. Copies
+         * within the graph also require that both participating textures retain their
+         * original format. Other transient outputs can render straight into BGRA.
+         */
+        const bool direct =
+            (writable || bgra) && !frame.HasRetainedOutput() && !output.hdr_ &&
+            !output.transmission_backdrop_ &&
+            (!bgra || (output.samples_ == 1 &&
+                       std::ranges::none_of(frame.passes_, [&](const auto& entry) {
+                           const auto* copy = std::get_if<CopyColorPass>(&entry);
+                           return copy && (copy->source_ == frame.output_target_ ||
+                                           copy->target_ == frame.output_target_);
+                       })));
+        const bool exportColor = bgra && !direct;
+        const auto images      = Admit(frame, direct ? format : DXGI_FORMAT_UNKNOWN, exportColor);
+        Record(frame, [&](D3D::FrameSlot& slot) {
+            slot.host_lease_ = lease;
+            if (!direct && !exportColor) {
+                auto* color = encoder_.Record(frame, slot, images, true);
+                CopyOutput(slot, *color, destination, state);
+                return;
+            }
+
+            /*
+             * A writable host image supplies the final color. Copy-only and typed sRGB
+             * images use a reusable linear BGRA staging target with matching byte order.
+             */
+            auto* const device = stream_.device_.Get();
+            auto& cached = writable ? output_attachments_[frame.output_target_ != 0] : bgra_output_;
+            const auto samples     = direct ? output.samples_ : 1u;
+            const bool sampleDepth = direct && output.sample_depth_;
+            if (!cached || cached->size_ != output.size_ || cached->format_ != format ||
+                cached->requested_samples_ != samples || cached->sample_depth_ != sampleDepth) {
+                if (writable) {
+                    cached.emplace(device, output.size_, samples, sampleDepth, format);
+                } else {
+                    cached.emplace(device, output.size_, format, samples, 1u, sampleDepth);
+                }
+            }
+            auto&       attachment = *cached;
+            auto* const list       = slot.list_.Get();
+
+            /*
+             * Lease both the imported and internal allocations through their fence.
+             * Only imported color is unbound so the renderer does not retain host memory.
+             */
+            if (writable) {
+                attachment.BindOutputColor(device, destination);
+                D3D::Transition(list, destination, state, D3D12_RESOURCE_STATE_COMMON);
+            }
+            const XOS::Common::ScopeExit unbind([&]() noexcept {
+                if (writable) {
+                    attachment.color_.Reset();
+                }
+            });
+            slot.references_.emplace_back(attachment.color_);
+
+            /*
+             * Retained View color remains in the graph's RGBA texture. Convert its
+             * channel layout with one typed output draw, without sampling an sRGB view.
+             */
+            if (direct) {
+                static_cast<void>(encoder_.Record(frame, slot, images, true, &attachment));
+            } else {
+                auto* color = encoder_.Record(frame, slot, images, true);
+                encoder_.TransferOutput(*color, attachment);
+            }
+            if (writable) {
+                D3D::Transition(list, destination, D3D12_RESOURCE_STATE_COMMON, state);
+            } else {
+                CopyOutput(slot, attachment, destination, state);
+            }
+        });
+    }
 
     /**
      * @brief Record the graph and any final GPU-only transfer as one asynchronous submission.
@@ -319,7 +483,7 @@ private:
     template <class Finish>
     UINT64 Submit(const Frame& frame, const Finish& finish) {
         const auto images = Admit(frame);
-        return Record([&](D3D::FrameSlot& slot) {
+        return Record(frame, [&](D3D::FrameSlot& slot) {
             auto* output = encoder_.Record(frame, slot, images, true);
             finish(slot, *output);
         });
@@ -328,26 +492,70 @@ private:
     /**
      * @brief Reject unsupported or malformed stages before touching retained GPU images.
      * @param frame Submission to check and prepare.
+     * @param outputFormat Typed native override for the terminal transient target, if any.
+     * @param exportColor Whether the output path samples the graph color in an additional draw.
      * @return Required number of image descriptors.
      */
-    UINT Admit(const Frame& frame) try { return encoder_.CheckPlan(frame); } catch (...) {
+    UINT Admit(
+        const Frame& frame,
+        DXGI_FORMAT  outputFormat = DXGI_FORMAT_UNKNOWN,
+        bool         exportColor  = false) try {
+        return encoder_.CheckPlan(frame, outputFormat, exportColor);
+    } catch (...) {
         may_have_failed_writes_ = false;
         throw;
     }
 
     /**
      * @brief Scope one recording transaction and discard unsubmitted uploads on failure.
+     * @param frame Plan owning the Skia callbacks and targets for this submission.
      * @param encode Writes all ordered native commands for this frame.
+     * @param profile Optional breakdown of encoding and submission, including any Skia painting.
+     * @param start Host timestamp at the beginning of encoding when profiling is requested.
      * @return Completion fence of the successfully queued recording.
      */
     template <class Encode>
-    UINT64 Record(const Encode& encode) {
+    UINT64 Record(
+        [[maybe_unused]] const Frame&       frame,
+        const Encode&                       encode,
+        OffscreenCompletionProfile*         profile = nullptr,
+        ReadbackProfile::Clock::time_point* start   = nullptr) {
         auto& slot = stream_.Begin();
+        bool  sharedWork = false;
         try {
+#if defined(NXR_HAS_D3D12_SKIA)
+            /*
+             * A static HUD may go many frames without repainting. Give Ganesh a
+             * chance to recycle completed command lists before clearing old targets.
+             */
+            if (skia_) {
+                skia_->CollectCompleted();
+            }
+#endif
             encode(slot);
-            return stream_.Submit();
+#if defined(NXR_HAS_D3D12_SKIA)
+            /*
+             * Prepare the compositor first so native validation errors precede any
+             * Ganesh writes. Queue ordering then places Skia before every texture read.
+             */
+            if (!frame.skia_.empty()) {
+                if (!skia_) {
+                    skia_.emplace(stream_);
+                }
+                sharedWork = true;
+                encoder_.PaintSkiaLayers(frame, *skia_);
+            }
+#endif
+            if (profile) {
+                profile->encode_ms_ = OffscreenCompletionProfile::Lap(*start);
+            }
+            const auto value = stream_.Submit();
+            if (profile) {
+                profile->submit_ms_ = OffscreenCompletionProfile::Lap(*start);
+            }
+            return value;
         } catch (...) {
-            stream_.Cancel();
+            stream_.Cancel(sharedWork);
             encoder_.Cancel();
             throw;
         }
@@ -360,18 +568,17 @@ private:
      * @param hdr Whether the output still contains linear floating-point RGB.
      */
     static void ValidateOutput(const D3D12_RESOURCE_DESC& shape, PixelSize size, bool hdr) {
-        const bool compatible = !hdr && (shape.Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
-                                         shape.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
-                                         shape.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS);
+        const bool compatible = !hdr && OutputFormat(shape.Format) != DXGI_FORMAT_UNKNOWN;
         if (shape.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || !compatible ||
             shape.Width != UINT64(size.width_) || shape.Height != UINT(size.height_) ||
             shape.MipLevels != 1 || shape.DepthOrArraySize != 1 || shape.SampleDesc.Count != 1) {
-            throw std::invalid_argument("D3D12 output requires a matching resolved RGBA8 texture");
+            throw std::invalid_argument(
+                "D3D12 output requires a matching resolved RGBA8 or BGRA8 texture");
         }
     }
 
     /**
-     * @brief Record a GPU copy between matching resolved textures and return destination to COMMON.
+     * @brief Copy resolved color and restore the caller's destination state.
      * @param slot Native command list and its lifetime leases.
      * @param output Resolved frame color.
      * @param destination Swap-chain buffer or host image.
@@ -381,7 +588,7 @@ private:
         D3D::FrameSlot&       slot,
         D3D::Target&          output,
         ID3D12Resource*       destination,
-        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON) {
+        D3D12_RESOURCE_STATES state) {
         slot.references_.emplace_back(destination);
         auto* list = slot.list_.Get();
         D3D::Transition(
@@ -403,7 +610,21 @@ private:
      * @brief Device, renderer-local caches, optional HWND and bounded explicit capture buffer.
      */
     D3D::Stream                  stream_;
+#if defined(NXR_HAS_D3D12_SKIA)
+    /**
+     * @brief Renderer-owned Ganesh context, destroyed after the encoder's retained wrappers.
+     */
+    std::optional<D3D::SkiaContext> skia_;
+#endif
     D3D::Encoder                 encoder_;
+    /**
+     * @brief Reuse terminal compositor and scene attachments without retaining host color.
+     */
+    std::array<std::optional<D3D::Target>, 2> output_attachments_;
+    /**
+     * @brief Reusable typed BGRA8 color for host allocations that require a byte copy.
+     */
+    std::optional<D3D::Target> bgra_output_;
     std::unique_ptr<D3D::Window> window_;
     D3D::ComPtr<ID3D12Resource>  readback_;
     bool                         occluded_{};

@@ -451,6 +451,10 @@ VkImageView VulkanTextureCache::Prepare(
             }
         } else if (const auto* mix = std::get_if<TransitionPass>(&operation); mix && mix->mask_) {
             static_cast<void>(retain(mix->mask_));
+        } else if (const auto* ao = std::get_if<OcclusionPass>(&operation);
+                   ao && ao->external_depth_) {
+            static_cast<void>(retain(ao->external_depth_));
+            static_cast<void>(retain(ao->external_normals_));
         } else if (const auto* outline = std::get_if<OutlinePass>(&operation); outline && outline->pattern_) {
             static_cast<void>(retain(outline->pattern_));
         }

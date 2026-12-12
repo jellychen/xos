@@ -9,15 +9,24 @@
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Shared four-slice horizon gather for Metal and GLSL.
+ * @brief Shared four-slice horizon gather in top-down raster coordinates.
  * @details The caller supplies top-left depth access and types via the backend shader prelude.
  * @see Jimenez et al., Practical Realtime Strategies for Accurate Indirect Occlusion, 2016.
  */
 inline constexpr auto horizonOcclusionShading = R"shader(
+#ifndef NXR_AO_WORLD_TRANSFORM
+#define NXR_AO_WORLD_TRANSFORM(matrix, point) ((matrix) * (point))
+#define NXR_AO_COLUMN(matrix, index) ((matrix)[index].xyz)
+#endif
+#ifndef NXR_AO_LOOP
+#define NXR_AO_LOOP
+#endif
+
 // Reconstruct at a pixel center using the backend-independent zero-to-one clip depth.
 float3 NxrAoWorld(int2 pixel, float depth, int2 extent, float4x4 clipToWorld) {
     float2 uv = (float2(pixel) + 0.5) / float2(extent);
-    float4 world = clipToWorld * float4(uv * float2(2, -2) + float2(-1, 1), depth, 1);
+    float4 clipPoint = float4(uv * float2(2, -2) + float2(-1, 1), depth, 1);
+    float4 world = NXR_AO_WORLD_TRANSFORM(clipToWorld, clipPoint);
     return world.xyz / world.w;
 }
 
@@ -32,8 +41,8 @@ float NxrAoArc(float angle, float cosine, float alongEye, float alongSlice) {
 // angular horizon, then contributes the blocked solid angle to the weighted integral.
 float NxrHorizonObscurance(int2 pixel, int2 cell, int2 extent, float3 center, float3 normal,
     float4x4 clipToWorld, float radius, float radiusPixels, float bias NXR_AO_DEPTH_INPUT) {
-    float3 right = clipToWorld[0].xyz / float(extent.x);
-    float3 up = clipToWorld[1].xyz / float(extent.y);
+    float3 right = NXR_AO_COLUMN(clipToWorld, 0) / float(extent.x);
+    float3 up = NXR_AO_COLUMN(clipToWorld, 1) / float(extent.y);
     float3 eyeVector = NxrAoWorld(pixel, 0.0, extent, clipToWorld) - center;
     float3 eye = dot(eyeVector, eyeVector) > 1e-10
         ? normalize(eyeVector) : normalize(cross(right, up));
@@ -46,6 +55,7 @@ float NxrHorizonObscurance(int2 pixel, int2 cell, int2 extent, float3 center, fl
     float total = 0.0;
     float inverseRadiusSquared = 1.0 / (radius * radius);
     float alongEye = max(dot(normal, eye), 0.0);
+    NXR_AO_LOOP
     for (int slice = 0; slice < 4; ++slice) {
         float3 plane = axis.x * right - axis.y * up;
         float3 tangent = normalize(plane - eye * dot(plane, eye));
@@ -60,6 +70,7 @@ float NxrHorizonObscurance(int2 pixel, int2 cell, int2 extent, float3 center, fl
             // Start at the receiver tangent; an empty slice therefore stays exactly open.
             float limitCos = -lateral / projected;
             float horizon = limitCos;
+            NXR_AO_LOOP
             for (int tap = 0; tap < 8; ++tap) {
                 float radial = (float(tap) + 0.65 + 0.1 * float(phase)) * 0.125;
                 int2 q = pixel + int2(round(axis * sign * (1.0 + radiusPixels * radial * radial)));
@@ -81,8 +92,12 @@ float NxrHorizonObscurance(int2 pixel, int2 cell, int2 extent, float3 center, fl
                     continue;
                 }
                 float candidate = dot(delta, eye) / sqrt(distanceSq);
-                // Keep nearby blockers solid and soften the cutoff only near the search boundary.
-                horizon = max(horizon, mix(candidate, limitCos, smoothstep(0.7, 1.0, range)));
+                /*
+                 * Distant silhouettes cover less of the incident hemisphere.
+                 * Fade their angular contribution across the search disk so
+                 * a curved blocker cannot imprint a second hard contact ring.
+                 */
+                horizon = max(horizon, mix(candidate, limitCos, smoothstep(0.10, 1.0, range)));
             }
             float limit = acos(clamp(limitCos, -1.0, 1.0));
             float openArc = NxrAoArc(limit, limitCos, alongEye, lateral);
@@ -116,11 +131,20 @@ float4 NxrAoFilter(int2 cell, int2 extent, int stride, float radius, float radiu
     float3 center = NxrAoWorld(pixel, NXR_AO_READ_DEPTH(pixel), extent, clipToWorld);
     // Keep a contiguous kernel even in the foreground, where spreading a sparse grid
     // across the contact shadow can imprint its sampling pattern on grazing surfaces.
-    float width = clamp(0.12 * radiusPixels / float(stride), 1.0, 2.7);
+    /*
+     * Limit the footprint at grazing angles. Each guide cell there represents
+     * a larger patch of the receiver and a wide filter erases contact detail.
+     */
+    float3 toEye = NxrAoWorld(pixel, 0.0, extent, clipToWorld) - center;
+    float cosine = abs(dot(normal, toEye)) / sqrt(max(dot(toEye, toEye), 1e-10));
+    float width = clamp(0.12 * radiusPixels / float(stride), 1.0, 2.7) *
+        sqrt(clamp(cosine, 0.25, 1.0));
     float falloff = -0.72134752 / (width * width);
     float sum = base.r;
     float total = 1.0;
+    NXR_AO_LOOP
     for (int y = -3; y <= 3; ++y) {
+        NXR_AO_LOOP
         for (int x = -3; x <= 3; ++x) {
             if (x == 0 && y == 0) {
                 continue;

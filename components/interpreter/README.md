@@ -1,8 +1,54 @@
 # Interpreter
 
-`interpreter` 是桌面端 C++20 静态库。构造 `Interpreter` 即可执行 JavaScript，脚本状态会跨调用保留。默认构造会创建独立的 V8 isolate。实例和对象句柄由创建它们的线程使用和释放。
+在编译时选择 V8 或 QuickJS-NG。两个后端共用 C++20 的 `Interpreter`、`Object`、类绑定、异常通知和扩展注册接口，最终只链接一个引擎。默认构造创建独立的运行时，脚本状态会跨调用保留。实例和句柄由创建它们的线程使用和释放。
 
-## 在同一个 isolate 快速创建上下文
+## 快速开始
+
+```sh
+xmake f --interpreter_only=y --interpreter_engine=quickjs --interpreter_inspector=n -m release
+xmake build interpreter interpreter_binding
+xmake test interpreter_tests/bindings interpreter_binding_tests/extensions interpreter_support_tests/support
+```
+
+默认后端为 V8。切换时重新配置 `--interpreter_engine=v8` 并重新编译。宿主目标使用 `add_deps("interpreter_binding")`，只需要核心 API 时使用 `add_deps("interpreter")`。
+
+```cpp
+#include <components/interpreter/interpreter.h>
+
+int main() {
+    using namespace XOS::Interpreter;
+    if (GetBackend() == Backend::UNSUPPORTED) {
+        return 0;
+    }
+#if XOS_INTERPRETER_HAS_QUICKJS || XOS_INTERPRETER_HAS_V8
+    Interpreter js;
+    js.Bind("add", [](int a, int b) { return a + b; });
+    const auto value = js.Evaluate<int>("add(40, 2)");
+    js.CollectGarbage();
+    return value == 42 ? 0 : 1;
+#endif
+}
+```
+
+`XOS::Interpreter::GetBackend()` 和 `Interpreter::GetBackend()` 均可在创建引擎前使用，返回 `Backend::V8`、`Backend::QUICKJS` 或 `Backend::UNSUPPORTED`。已有实例也可调用 `js.GetBackend()`。
+
+## 平台支持
+
+核心库、扩展和独立的 [Inspector](inspector/README.md) 分别提供 `IsCurrentSystemSupported()`。请根据实际构建查询支持情况。
+
+- Windows、macOS、Linux 可选 V8 或内置的 QuickJS-NG v0.15.1。构建内置后端前，从完整工作副本将带有本项目修改的源码复制到 `quickjs/upstream/`。Inspector 另需启用 WebSocket 的 CivetWeb，V8 还需要匹配的 `v8-inspector.h`。[QuickJS-NG 上游版本](https://github.com/quickjs-ng/quickjs/tree/v0.15.1)
+- 使用 `--interpreter_quickjs_root=/path/to/sdk` 可换成匹配的 QuickJS-NG SDK，包含 `include/quickjs.h` 和 `lib/libqjs.a` 或 `lib/qjs.lib`。外部 SDK 缺少内置调试钩子，Inspector 返回 `UNSUPPORTED`。外部 0.15.1 版本的 `Array.prototype.push` 通过通用属性写入保留稀疏数组的空位。内置版本在引擎中修正了该问题，密集数组仍可使用快速路径。
+- Android、Wear OS、iOS、iPadOS、watchOS、tvOS、visionOS、HarmonyOS/OpenHarmony、FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD、Solaris、AIX、Haiku、Cygwin、Emscripten、WASI 和 Generic 默认提供支持查询。目标有 `val` 且显式提供兼容 QuickJS SDK 时，构建系统可选择该 SDK。请在具体目标上验证。
+- 缺少所需后端时返回 `XOS::SystemSupport::UNSUPPORTED`。回退构建允许创建空的 `Interpreter`，调用 `InstallAll()`、`Console::Install()` 和 `Performance::Install()` 查询支持。用上述宏保护脚本执行代码，调试代码用 `XOS_INTERPRETER_HAS_INSPECTOR`。
+
+`--interpreter_stub=y` 可以在桌面平台强制验证回退路径。
+
+```sh
+python3 benchmark/run-clean.py --interpreter_only=y --interpreter_stub=y --interpreter_inspector=y \
+    -- xmake test interpreter_support_tests/support interpreter_binding_tests/extensions
+```
+
+## 在同一个运行时快速创建上下文
 
 ```cpp
 #include <components/interpreter/interpreter.h>
@@ -22,13 +68,62 @@ int main() {
 }
 ```
 
-`CreateContext()` 只创建新的 JS 环境，复用已有 isolate 和堆。三个实例各自维护全局变量、原型、绑定、微任务队列和 JS 对象句柄。要把数据传给另一个 context，可以传普通 C++ 数据或重新绑定同一个原生智能指针。
+`CreateContext()` 只创建新的 JS 环境，复用 V8 isolate 或 QuickJS runtime 及其堆。三个实例各自维护全局变量、原型、绑定和 JS 对象句柄。QuickJS 的同一运行时共用任务队列，正常完成最外层脚本或函数调用后处理待执行的任务。要把数据传给另一个 context，可以传普通 C++ 数据或重新绑定同一个原生智能指针。
 
-共享同一个 isolate 的实例在同一线程上使用和释放，创建它们的实例可以先销毁。最后一个 context 关闭后，解释器释放 isolate。需要不同线程并行执行时，分别默认构造 `Interpreter`。
+共享同一个运行时的实例在同一线程上使用和释放，创建它们的实例可以先销毁。最后一个 context 关闭后，解释器释放运行时。需要不同线程并行执行时，分别默认构造 `Interpreter`。
 
 `CollectGarbage()` 会回收整个共享堆中的不可达对象。context 关闭时会清理其绑定和持久句柄，宿主保存的该 context 的 `Object` 句柄随即失效。宿主持有的原生 `shared_ptr` 仍按共享所有权存活。
 
-`GetMemoryStats()` 的堆数据由这些实例共享，绑定实例数和 C++ 对象句柄数以当前 context 为准。每个 isolate 同时支持一个 Inspector。结束调试后释放 `Inspector::Server`，它会放开对被调试 context 的持有。
+`GetMemoryStats()` 的堆数据由这些实例共享，绑定实例数和 C++ 对象句柄数以当前 context 为准。每个运行时同时支持一个 Inspector。结束调试后释放 `Inspector::Server`，它会放开对被调试 context 的持有。
+
+## QuickJS 字节码
+
+在创建解释器前调用 `XOS::Interpreter::SupportsBytecode()` 或 `Interpreter::SupportsBytecode()`。已有实例可以直接用 `js.SupportsBytecode()`。查询覆盖编译、加载和执行，不分配引擎资源。内置 QuickJS 和兼容的外部 QuickJS SDK 返回 `true`，V8 和无引擎构建返回 `false`。V8 的代码缓存需要配套源码，当前接口只处理能独立加载的脚本字节码。
+
+编译只生成字节码，不执行脚本。`LoadBytecode` 将字节码加载一次，返回可重复调用的 `Object`，适合反复执行。只需执行一次时可用 `RunBytecode`。V8 为下列六个接口返回 `SystemSupport::UNSUPPORTED`，保留输出参数且不读文件。QuickJS 成功返回 `SUPPORTED`，编译、读取或执行出错时抛出异常。
+
+```cpp
+#include <components/interpreter/interpreter.h>
+
+int main() {
+    using namespace XOS::Interpreter;
+    if (!Interpreter::SupportsBytecode()) {
+        return 0;
+    }
+    Interpreter js;
+    Bytecode bytes;
+    if (js.CompileBytecode("globalThis.n = (globalThis.n || 0) + 1", bytes, "counter.js")
+        != XOS::SystemSupport::SUPPORTED) {
+        return 1;
+    }
+    std::optional<Object> program;
+    if (js.LoadBytecode(bytes, program) != XOS::SystemSupport::SUPPORTED) {
+        return 1;
+    }
+    const int first = program->Call<int>();
+    const int second = program->Call<int>();
+    return first == 1 && second == 2 ? 0 : 1;
+}
+```
+
+| 操作 | 内存 | 文件 |
+| --- | --- | --- |
+| 编译脚本 | `js.CompileBytecode(source, bytes, "file.js")` | `js.CompileBytecodeFile("file.js", bytes)` |
+| 加载并保留 | `js.LoadBytecode(bytes, program)` | `js.LoadBytecodeFile("file.qjbc", program)` |
+| 直接执行 | `js.RunBytecode(bytes, &result)` | `js.RunBytecodeFile("file.qjbc", &result)` |
+
+`bytes` 是 `std::vector<std::byte>`，加载和执行也接受 `std::span<const std::byte>`。加载完成可释放输入。可选输出 `result` 为 `Value`，省略时跳过结果转换。每次调用都在当前全局环境执行，重复声明顶层 `let` 或 `const` 会报错。
+
+桌面 QuickJS 构建另提供两个工具。示例脚本可写为 `console.log("answer", 6 * 7)`，默认构建的运行工具会安装 `interpreter_binding`。
+
+```sh
+xmake build qjs_compile qjs_run
+xmake run qjs_compile app.js app.qjbc
+xmake run qjs_run app.qjbc
+xmake install -o build/quickjs-tools qjs_compile qjs_run
+```
+
+**只加载可信来源、相同 QuickJS 版本和兼容构建生成的字节码。** 校验和用于检测损坏，不能证明来源。当前接口面向全局脚本。需要断点或单步时请使用源码。内置 QuickJS 每个上下文缓存最近一次可缓存的全局脚本，源码上限 64 KiB，文件名上限 1024 字节。源码和文件名都相同才会复用，包含反引号或已挂接调试器时跳过缓存。每次执行都会重新产生脚本副作用。
 
 ## 绑定宿主功能
 
@@ -50,7 +145,7 @@ int main() {
 
 ## 启动时挂载扩展
 
-在宿主的 xmake 目标中使用 `add_deps("interpreter_binding")`。创建解释器后、运行应用脚本前，调用 `InstallAll(js)` 注册全部扩展，也可以用 `Console::Install(js)` 和 `Performance::Install(js)` 按需挂载。通过 `CreateContext()` 创建的上下文独立选择扩展。每个上下文中，同一扩展只需挂载一次。
+在宿主的 xmake 目标中使用 `add_deps("interpreter_binding")`。调用 `XOS::InterpreterBinding::IsCurrentSystemSupported()` 可以在创建解释器前查询支持状态。创建解释器后、运行应用脚本前，调用 `InstallAll(js)` 注册全部扩展，也可以用 `Console::Install(js)` 和 `Performance::Install(js)` 按需挂载。注册成功返回 `SUPPORTED`，缺少后端时返回 `UNSUPPORTED`。通过 `CreateContext()` 创建的上下文独立选择扩展，每个扩展在同一上下文中只需挂载一次。
 
 ```cpp
 #include <components/interpreter-binding/interpreter-binding.h>
@@ -58,8 +153,12 @@ int main() {
 
 int main() {
     XOS::Interpreter::Interpreter js;
-    XOS::InterpreterBinding::InstallAll(js);
+    if (XOS::InterpreterBinding::InstallAll(js) == XOS::SystemSupport::UNSUPPORTED) {
+        return 0;
+    }
+#if XOS_INTERPRETER_HAS_V8 || XOS_INTERPRETER_HAS_QUICKJS
     js.Run("console.log('启动耗时', performance.now(), 'ms');");
+#endif
 }
 ```
 
@@ -160,7 +259,7 @@ int main() {
 
 非空实例按类型 `T` 查找当前解释器中的类注册。智能指针使用其元素类型。若同一个 C++ 类型注册了多个 JS 类名，返回值使用最先成功注册的类。类型尚未注册时，调用会抛出可在 JS 中捕获的错误。空智能指针对应 JS 的 `null`。有 `ValueConverter<T>` 或字段映射的按值返回仍沿用原来的数据转换。
 
-每个解释器按 C++ 类型、地址和智能指针的控制块识别同一个实例。返回 `shared_ptr` 时，已有的借用包装会原地获得共享所有权。返回 `weak_ptr` 会沿用已有包装的所有权。V8 回收包装时会移除身份记录，并释放包装持有的原生所有权。`js.Wrap(ptr)` 可直接取得包装的 C++ `Object` 句柄，适合宿主主动保存并重复使用同一 JS 对象。
+每个解释器按 C++ 类型、地址和智能指针的控制块识别同一个实例。返回 `shared_ptr` 时，已有的借用包装会原地获得共享所有权。返回 `weak_ptr` 会沿用已有包装的所有权。引擎回收包装时会移除身份记录，并释放包装持有的原生所有权。`js.Wrap(ptr)` 可直接取得包装的 C++ `Object` 句柄，适合宿主主动保存并重复使用同一 JS 对象。
 
 注册类后，可以直接把智能指针交给 `Bind()`、`Set()` 和对象初始化列表。`Call()` 和 `New()` 的参数也接受 `shared_ptr` 与 `weak_ptr`。所有路径都复用同一份包装。需要转移 `unique_ptr` 所有权时，可以移动给 `Bind()`、`Set()` 或 `Wrap()`。
 
@@ -208,18 +307,18 @@ js.CollectGarbage();
 ```
 
 - JS 仍持有 `element` 时，重复查询得到同一个对象，保留 `===`、原型和附加的 JS 属性。从树中移除节点后，JS 手中的节点仍可调用和重新加入树。
-- JS 和 C++ 的 `Object` 句柄都放开包装后，V8 可回收包装。如果树仍持有原生节点，未来查询可创建新包装，先前包装上的 JS 属性随旧包装一起回收。
-- 树和 JS 都放开节点后，V8 在 GC 时清理包装和缓存记录，释放包装持有的 C++ 引用。原生对象在最后一份 `shared_ptr` 释放时析构。
+- JS 和 C++ 的 `Object` 句柄都放开包装后，引擎可回收包装。如果树仍持有原生节点，未来查询可创建新包装，先前包装上的 JS 属性随旧包装一起回收。
+- 树和 JS 都放开节点后，引擎在 GC 时清理包装和缓存记录，释放包装持有的 C++ 引用。原生对象在最后一份 `shared_ptr` 释放时析构。
 
 DOM 树保存原生智能指针即可。解释器的身份缓存用弱 JS 引用。如果节点又通过宿主的 `Object` 句柄强持有自己的包装，会形成跨语言的强引用环，需在宿主拆除这条反向引用。
 
 #### 性能与复测
 
-共享实例已有存活包装时直接复用，无需创建新的 V8 对象或 GC 记录。首次返回或旧包装已回收时，运行时使用注册类的实例模板和原型创建包装，绕过 `Value` 数据转换。按值返回只需一次共享存储分配，`shared_ptr` 复用已有的控制块，`unique_ptr` 转为共享所有权时需要创建控制块。
+共享实例已有存活包装时直接复用，无需创建新的 JS 对象或 GC 记录。首次返回或旧包装已回收时，运行时使用注册类的实例模板和原型创建包装，绕过 `Value` 数据转换。按值返回只需一次共享存储分配，`shared_ptr` 复用已有的控制块，`unique_ptr` 转为共享所有权时需要创建控制块。
 
 使用 C++ 构造函数的 `BindClass<T, Args...>()` 可以直接登记新实例。应用提供的工厂可能返回已有实例，因此会查询并复用它的包装。
 
-macOS ARM64 Release 低负载实测中，每项预热后采集 7 个样本，每个实例样本执行 20,000 次操作。以下是此前三轮运行的中位耗时范围。
+V8 在 macOS ARM64 Release 低负载实测中，每项预热后采集 7 个样本，每个实例样本执行 20,000 次操作。以下是此前三轮运行的中位耗时范围。
 
 - 回调按值返回原生实例并立刻调用一次方法，**149–160 ns/次**。
 - 在 JS 里用 `new` 创建同类实例并调用同一个方法，**135–170 ns/次**。
@@ -278,7 +377,7 @@ const auto count = counter.CallMethod<int>("add", 5);
 
 `Object` 是 JS 对象的强引用。C++ 可以保存它，用 `Call<T>()` 调用函数，用 `CallMethod<T>()` 调用方法并保留 `this`。`Evaluate<void>()` 和 `Call<void>()` 会执行脚本并跳过结果转换。需要独立的 C++ 数据时，用 `GetValue<T>()` 获取对象快照。
 
-最后一个 C++ 句柄释放后，V8 可以回收 JS 中也已不可达的对象。回调捕获的 C++ 状态和通过 `new` 创建的 C++ 实例在 GC 完成后释放。原生回调捕获 `Object` 会继续持有该 JS 对象。
+最后一个 C++ 句柄释放后，引擎可以回收 JS 中也已不可达的对象。回调捕获的 C++ 状态和通过 `new` 创建的 C++ 实例在 GC 完成后释放。原生回调捕获 `Object` 会继续持有该 JS 对象。
 
 ## JSON 与 C++ 对象转换
 
@@ -293,7 +392,7 @@ auto sizes = panel.Get<std::vector<int>>("sizes");
 
 `ParseJson()` 可在创建解释器前调用，返回 `Value`，支持 JSON 对象、数组和标量。64 位有符号和无符号整数精确保留，小数和带指数的数字读为 `double`。重复键以后一个值为准，非法 JSON 会抛出带字节位置的异常。
 
-`ToObject()` 将 `Value`、C++ 容器或业务结构体转成新的 JS 对象，`GetValue<T>()` 将 JS 对象转回独立的 C++ 数据。`ToJson()` 直接调用 V8 序列化，支持 `toJSON`、属性 getter 和缩进。循环引用、未提供 `toJSON` 转换的 `BigInt` 以及无法生成 JSON 的根对象会抛出异常。
+`ToObject()` 将 `Value`、C++ 容器或业务结构体转成新的 JS 对象，`GetValue<T>()` 将 JS 对象转回独立的 C++ 数据。`ToJson()` 调用当前引擎的 JSON 序列化，支持 `toJSON`、属性 getter 和缩进。循环引用、未提供 `toJSON` 转换的 `BigInt` 以及无法生成 JSON 的根对象会抛出异常。
 
 业务结构体只需登记一次字段，双向转换、`Bind()`、`Call<T>()` 和原生回调都会使用同一份映射。
 
@@ -362,21 +461,53 @@ js.CollectGarbage();
 const auto after = js.GetMemoryStats();
 ```
 
-`CollectGarbage()` 请求 V8 回收当前 isolate 中不可达的对象，包括共享同一堆的其他 context。C++ 仍持有的句柄、JS 全局对象及其他有效 JS 引用都会保留。V8 回收包装对象后，解释器释放它持有的 C++ 实例和回调捕获。宿主另外持有的 `std::shared_ptr` 会按正常共享所有权规则继续存在。
+`CollectGarbage()` 请求引擎回收当前运行时中不可达的对象，包括共享同一堆的其他 context。C++ 仍持有的句柄、JS 全局对象及其他有效 JS 引用都会保留。引擎回收包装对象后，解释器释放它持有的 C++ 实例和回调捕获。宿主另外持有的 `std::shared_ptr` 会按正常共享所有权规则继续存在。
 
-大量临时包装仍可能造成 GC 前的内存峰值。普通执行由 V8 决定何时触发 GC。长脚本持续创建包装时，解释器会在下一次创建包装时释放已被 GC 回收的包装所持有的原生引用。在宿主发起的大批量处理中，可以分批执行脚本，并按需在批次之间调用 `CollectGarbage()`。
+大量临时包装仍可能造成 GC 前的内存峰值。普通执行由引擎决定何时触发 GC。长脚本持续创建包装时，解释器会在下一次创建包装时释放已被 GC 回收的包装所持有的原生引用。在宿主发起的大批量处理中，可以分批执行脚本，并按需在批次之间调用 `CollectGarbage()`。
 
-`GetMemoryStats()` 返回当前 isolate 的堆用量、堆容量和上限、已向 V8 记账的外部内存、V8 原生内存、持久句柄及上下文计数。内存数量以字节为单位。C++ 节点自身及其纹理、缓冲等业务资源按宿主分配器记账。进程级 RSS 由操作系统提供。
+QuickJS 采用引用计数和循环引用回收。内置版本可设置 `--interpreter_quickjs_generational=y` 试用分代循环回收，默认关闭。自动回收优先检查新对象，老对象指向新对象的引用仍计入存活判断。至多连续进行三次局部回收，遇到跨代引用计数降至零、新建的 WeakMap 或堆显著增长时扩大为全堆回收。跨代循环可能延后释放。主动调用 `CollectGarbage()` 始终执行全堆回收并清理调用上下文的脚本缓存。V8 使用自身的 GC 策略。
+
+分代开关只在创建运行时时设置回收策略，解释执行和对象分配共用相同的代码。没有循环的临时对象通常在最后一次引用释放时就能回收。只有自动循环回收实际占用较多时间时，减少扫描范围才可能带来明显收益。设置硬内存上限后，自动回收也会扫描全堆。建议先用业务脚本对比吞吐量、内存峰值和停顿时间，再决定是否开启。
+
+`GetMemoryStats()` 以字节为单位。QuickJS 的 `used_heap_bytes_` 来自引擎内存估算，`total_heap_bytes_` 和 `malloced_bytes_` 来自分配器统计，`heap_limit_bytes_` 为 0 表示未设置限制。V8 单列外部内存、物理内存和持久句柄用量等信息。引擎未提供的字段为 0，不能将各字段简单相加。原生业务资源另由宿主记账，进程 RSS 由操作系统提供。
 
 ## 数据转换和扩展
 
 - 参数、返回值、绑定值和读取结果都可使用布尔值、64 位以内的整数、`float`、`double`、UTF-8 字符串、枚举、`std::optional`、`std::vector`、`std::array`、字符串键的 `std::map` 和 `std::unordered_map`。容器可以嵌套。回调中的 `std::string_view` 只在当次调用内有效。`Value` 复用 `XOS::Val::Value`，适合形状由脚本决定的数据。
 - C++ 容器作为普通 JS 数组或对象发布。JS 的 TypedArray 和 Set 可以读成数组，字符串键的 Map 可以读成对象。JS `null`、`undefined` 和数组空位可读为空的 `optional`。`void` 返回 JS `null`。超出 JS 安全整数范围的 C++ 整数使用 `BigInt`。转换会检查类型和数值范围，拒绝循环引用、超过 64 层的容器及超过 100 万个节点的 JS 值。
 - 为业务类型特化 `XOS::Interpreter::ValueConverter<T>`，可分别提供 `static Value ToValue(const T&)` 和 `static T FromValue(const Value&)`。同一套转换适用于类的构造参数、方法、函数及对象属性。
-- 固定签名先检查实参数量，再按目标 C++ 类型转换。JS Number 能精确表示为 `int32_t` 时可直接传给对应参数。需要可变参数时，声明一个 `std::span<const Value>` 参数即可接收当次调用的全部数据参数。需要保留转换数据时才准备缓冲，短参数列表使用栈空间。传递 `Object` 时直接复用现有 JS 对象。分组绑定只进入一次 V8 上下文。
-- Val 的 `Value::Buffer()`、C++ 字节 span 和 `std::vector<std::byte>` 可发布为 JS `ArrayBuffer`。用 `Bind(name, bytes)` 直接绑定字节 span 或 `std::vector<std::byte>`，会把字节一次复制到 V8 的独立缓冲区。C++ 可将 `ArrayBuffer`、`DataView` 和 8 位无符号 TypedArray 读为独立数据，也可用 `Object` 保留原 JS 对象。
+- 固定签名先检查实参数量，再按目标 C++ 类型转换。JS Number 能精确表示为 `int32_t` 时可直接传给对应参数。需要可变参数时，声明一个 `std::span<const Value>` 参数即可接收当次调用的全部数据参数。需要保留转换数据时才准备缓冲，短参数列表使用栈空间。传递 `Object` 时直接复用现有 JS 对象。分组绑定只进入一次 JS 上下文。
+- Val 的 `Value::Buffer()`、C++ 字节 span 和 `std::vector<std::byte>` 可发布为 JS `ArrayBuffer`。用 `Bind(name, bytes)` 直接绑定字节 span 或 `std::vector<std::byte>`，会把字节一次复制到引擎的独立缓冲区。C++ 可将 `ArrayBuffer`、`DataView` 和 8 位无符号 TypedArray 读为独立数据，也可用 `Object` 保留原 JS 对象。
 - 已准备好的 `std::vector<Value>` 可以用 `Bind(name, std::move(items))` 交给转换层复用数组存储。JS 会持有自己的数组，已有 JS 对象需要共享身份时使用 `Object`。
 - C++ 回调抛出的异常可以在 JS 中捕获。`Evaluate()` 和 `EvaluateObject()` 报告脚本错误时会包含源文件名和行号。
+
+内置 QuickJS 在未设置堆上限时按需缓存 0 到 127 的十进制字符串，另保留最多 128 个短浮点格式化结果，每个最多 32 个字符。命中时会核对数值位模式、精度和格式。小型 BigInt 按长度复用临时存储，最多保留 8 个非空长度各一块。全堆回收开始时释放这些缓存。同一堆的多个上下文共用这部分空间。
+
+## 复测 QuickJS 上游基准
+
+将原版 QuickJS-NG v0.15.1 解压到独立目录。使用 Python 3、CMake 和本机 C 编译器执行以下命令。
+
+```sh
+python3 benchmark/interpreter/quickjs-bench.py /path/to/quickjs-0.15.1 --rounds 3 --report quickjs-bench.csv
+```
+
+脚本用相同 Release 配置构建两套 CLI，执行上游 `api-test` 和 `tests.conf`，交替运行原版 `tests/microbench.js` 默认启用的 57 项。CSV 记录每轮数据、各项中位数及原版耗时除以修改版耗时的比值。另加 `--require-10x` 可要求每一项都达到 10 倍。项目的 `interpreter_bench` 另测绑定、缓存、数组传递和启动耗时，两套成绩分开统计。
+
+要单独看分代回收的影响，加入 `--compare-gc`。脚本会轮换原版、内置默认版和内置分代版的执行顺序，分别记录三组对照。上游校验使用版本自带的本地测试集，未包含完整的 ECMAScript Test262。
+
+```sh
+python3 benchmark/interpreter/quickjs-bench.py /path/to/quickjs-0.15.1 \
+    --rounds 3 --compare-gc --report quickjs.csv
+```
+
+| 文件 | 读法 |
+| --- | --- |
+| `quickjs.csv` | 原版耗时除以内置默认版耗时 |
+| `quickjs-generational.csv` | 原版耗时除以内置分代版耗时 |
+| `quickjs-gc.csv` | 内置默认版耗时除以分代版耗时。大于 1 表示开启分代后更快 |
+| `quickjs-allocations.csv` | 在独立进程中分别保留 1 个和 6 万个对象，记录创建 100 万个循环对象、替换 100 万个短命对象和连续 12 次全堆回收的耗时，单位为毫秒 |
+
+源码来自 [QuickJS-NG v0.15.1](https://github.com/quickjs-ng/quickjs/tree/v0.15.1)，基准会检查原版 `quickjs.c` 和 `tests/microbench.js` 的 SHA-256。内置版保留引擎及其许可证，修改集中在 `quickjs/upstream/quickjs.c` 和 `quickjs/upstream/quickjs-opcode.h`。CLI 对照不启用 Inspector 和宿主绑定。
 
 ## 构建
 
@@ -391,7 +522,7 @@ python3 benchmark/run-clean.py --interpreter_only=y -m release -- xmake test int
 配置好 Release 构建后运行 `xmake build interpreter_bench` 和 `xmake run interpreter_bench`。基准输出双向调用、类方法、实例返回和构造、数组转换和二进制绑定的预热后中位耗时，单位为 `ns/op`。
 
 - macOS 默认选择标准 Homebrew 路径下 `brew install node` 提供的 V8 头文件和共享库。运行脚本直接调用 V8 C++ API。
-- Linux 和 Windows 默认使用 xmake 的 V8 13.5.212.10 静态包。Windows 默认包使用 VS 2022 和 `MT` 运行库，配置时传入 `--runtimes=MT`。
+- Linux 和 Windows 默认使用 xmake 的 V8 13.5.212.10 静态包。ARM64 目标通过 `--interpreter_v8_root` 指定匹配的 SDK，缺少 SDK 时使用回退版本。Windows 默认包使用 VS 2022 和 `MT` 运行库，配置时传入 `--runtimes=MT`。
 - 三个平台均可通过 `--interpreter_v8_root=/path/to/sdk` 使用匹配目标架构的本地 V8 SDK。SDK 包含 `include/v8.h`、`include/libplatform/` 和 `lib/`，启动快照及 ICU 数据应内置到库中，或在构建 V8 时关闭 ICU。默认链接 `v8_monolith`，可用 `--interpreter_v8_libs` 指定逗号分隔的库名，并用 `--interpreter_v8_defines` 提供与该 SDK 一致的 V8 ABI 宏。
 
 链接可选的 `interpreter_inspector` 后，把解释器传给独立的 `Inspector::Server` 即可启动本机调试端口。 [Chrome DevTools 接入说明](inspector/README.md)

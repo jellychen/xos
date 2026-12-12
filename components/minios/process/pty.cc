@@ -5,6 +5,7 @@
 
 #include "process/pty.h"
 
+#include "kernel/frame-allocator.h"
 #include "abi/file.h"
 #include "abi/poll.h"
 #include "abi/syscall.h"
@@ -20,8 +21,7 @@
 
 namespace XOS::MiniOS::Detail {
 
-constexpr unsigned kPtyCount       = 4;
-constexpr size_t   kOutputCapacity = 4096;
+constexpr size_t kOutputCapacity = 4096;
 
 /**
  * @brief One dynamically allocated master/slave pair.
@@ -58,7 +58,13 @@ struct Pty {
     /**
      * @brief Postprocessed terminal output.
      */
-    uint8_t output_[kOutputCapacity];
+    uint8_t* output_;
+    /**
+     * @brief Sorted live device list. Numbers survive a master close while slaves remain.
+     */
+    unsigned number_;
+    Pty*     next_;
+    Pty**    link_;
 };
 
 namespace {
@@ -71,8 +77,9 @@ constexpr unsigned kLargestEcho = 3;
 constexpr unsigned kPtyOpenFlags =
     kAccessMask | kOpenNoCtty | kOpenCloseOnExec | kOpenNonblock | kOpenNoFollow;
 
-constinit Pty         g_devices[kPtyCount]{};
-constinit PtyEndpoint g_slaves[kDescriptorCount]{};
+constinit Pty*                          g_devices{};
+constinit KernelObjectPool<Pty>         g_pairs;
+constinit KernelObjectPool<PtyEndpoint> g_slaves;
 
 /**
  * @brief Compares a pathname against a fixed prefix.
@@ -94,9 +101,9 @@ const char* AfterPrefix(const char* path, const char* prefix) noexcept {
  * @return Device or null when the session has no pseudoterminal.
  */
 Pty* ControllingDevice(unsigned session) noexcept {
-    for (Pty& device : g_devices) {
-        if (session != 0 && device.line_.session_ == session) {
-            return &device;
+    for (auto* device = g_devices; device; device = device->next_) {
+        if (session != 0 && device->line_.session_ == session) {
+            return device;
         }
     }
     return nullptr;
@@ -177,6 +184,15 @@ void ReleaseEndpoint(OpenDescription& description) noexcept {
         Detach(device);
     } else {
         --device.slaves_;
+        g_slaves.Destroy(endpoint);
+    }
+    if (!device.master_.references_ && !device.slaves_) {
+        *device.link_ = device.next_;
+        if (device.next_) {
+            device.next_->link_ = device.link_;
+        }
+        ReleaseKernelFrame(reinterpret_cast<uintptr_t>(device.output_));
+        g_pairs.Destroy(device);
     }
     WakeIo();
 }
@@ -209,23 +225,38 @@ int OpenEndpoint(
  * @return File descriptor or negative error.
  */
 int OpenMaster(Process& process, unsigned flags) noexcept {
-    for (Pty& device : g_devices) {
-        if (device.master_.references_ == 0 && device.slaves_ == 0) {
-            const int fd =
-                OpenEndpoint(process, device, device.master_, DescriptorKind::PTY_MASTER, flags);
-            if (fd >= 0) {
-                InitializeLine(device.line_, true);
-                device.line_.emit_ = Emit;
-                device.line_.sink_ = &device;
-                device.head_       = 0;
-                device.count_      = 0;
-                device.locked_     = true;
-                device.opened_     = false;
-            }
-            return fd;
-        }
+    auto* device = g_pairs.Create();
+    if (!device) {
+        return -kNoMemory;
     }
-    return -kNoSpace;
+    device->output_ = reinterpret_cast<uint8_t*>(ClaimKernelFrame());
+    if (!device->output_) {
+        g_pairs.Destroy(*device);
+        return -kNoMemory;
+    }
+    const int fd =
+        OpenEndpoint(process, *device, device->master_, DescriptorKind::PTY_MASTER, flags);
+    if (fd < 0) {
+        ReleaseKernelFrame(reinterpret_cast<uintptr_t>(device->output_));
+        g_pairs.Destroy(*device);
+        return fd;
+    }
+    InitializeLine(device->line_, true);
+    device->line_.emit_ = Emit;
+    device->line_.sink_ = device;
+    device->locked_     = true;
+    Pty** link          = &g_devices;
+    while (*link && (*link)->number_ == device->number_) {
+        ++device->number_;
+        link = &(*link)->next_;
+    }
+    device->next_ = *link;
+    if (*link) {
+        (*link)->link_ = &device->next_;
+    }
+    device->link_ = link;
+    *link         = device;
+    return fd;
 }
 
 /**
@@ -245,22 +276,22 @@ int OpenSlave(Process& process, Pty* device, unsigned flags) noexcept {
     if (device->locked_) {
         return -kIo;
     }
-    for (PtyEndpoint& endpoint : g_slaves) {
-        if (endpoint.references_ == 0) {
-            const int fd =
-                OpenEndpoint(process, *device, endpoint, DescriptorKind::PTY_SLAVE, flags);
-            if (fd >= 0) {
-                ++device->slaves_;
-                device->opened_ = true;
-                if ((flags & kOpenNoCtty) == 0) {
-                    static_cast<void>(Attach(*device, process));
-                }
-                WakeIo();
-            }
-            return fd;
-        }
+    auto* endpoint = g_slaves.Create();
+    if (!endpoint) {
+        return -kNoMemory;
     }
-    return -kFileLimit;
+    const int fd = OpenEndpoint(process, *device, *endpoint, DescriptorKind::PTY_SLAVE, flags);
+    if (fd < 0) {
+        g_slaves.Destroy(*endpoint);
+        return fd;
+    }
+    ++device->slaves_;
+    device->opened_ = true;
+    if ((flags & kOpenNoCtty) == 0) {
+        static_cast<void>(Attach(*device, process));
+    }
+    WakeIo();
+    return fd;
 }
 
 /**
@@ -334,9 +365,24 @@ bool OpenPtyDevice(Process& process, const char* path, unsigned flags, int& resu
         return true;
     }
     if (const char* id = AfterPrefix(path, "/dev/pts/"); id != nullptr && *id != '\0') {
-        const unsigned index = static_cast<unsigned>(*id - '0');
-        result = index < kPtyCount && id[1] == '\0' ? OpenSlave(process, &g_devices[index], flags)
-                                                    : -kNoEntry;
+        unsigned index = 0;
+        result         = -kNoEntry;
+        if (*id == '0' && id[1]) {
+            return true;
+        }
+        for (; *id; ++id) {
+            const unsigned digit = static_cast<unsigned>(*id - '0');
+            if (digit > 9 || index > (UINT32_MAX - digit) / 10) {
+                return true;
+            }
+            index = index * 10 + digit;
+        }
+        for (Pty* device = g_devices; device && device->number_ <= index; device = device->next_) {
+            if (device->number_ == index) {
+                result = OpenSlave(process, device, flags);
+                break;
+            }
+        }
         return true;
     }
     if (const char* end = AfterPrefix(path, "/dev/tty"); end != nullptr && *end == '\0') {
@@ -352,9 +398,16 @@ bool OpenPtyDevice(Process& process, const char* path, unsigned flags, int& resu
  * @param thread Calling thread and user address space.
  * @param args Descriptor number, user buffer and byte count.
  * @param reading True for read, false for write.
+ * @param vectors Optional scatter destinations for a terminal read.
+ * @param entries Number of scatter destinations, zero for scalar I/O.
  * @return Byte count, negative error or I/O wait marker.
  */
-int64_t TransferPty(Thread& thread, const uint64_t* args, bool reading) noexcept {
+int64_t TransferPty(
+    Thread&         thread,
+    const uint64_t* args,
+    bool            reading,
+    const IoVector* vectors,
+    unsigned        entries) noexcept {
     Process&       process  = *thread.process_;
     const auto&    endpoint = static_cast<const PtyEndpoint&>(*process.descriptors_[args[0]].Get());
     const unsigned access   = endpoint.status_ & kAccessMask;
@@ -373,7 +426,8 @@ int64_t TransferPty(Thread& thread, const uint64_t* args, bool reading) noexcept
         result = reading ? ReadMaster(device, process.space_, args[1], args[2], wait)
                          : WriteMaster(device, process.space_, args[1], args[2], wait);
     } else if (reading) {
-        result = ReadLineInput(device.line_, thread, args[1], args[2], nonblocking, hungUp);
+        result = ReadLineInput(
+            device.line_, thread, args[1], args[2], nonblocking, hungUp, vectors, entries);
     } else {
         result =
             hungUp ? -kIo : WriteLineOutput(device.line_, thread, args[1], args[2], nonblocking);
@@ -425,7 +479,7 @@ int64_t ControlPty(
     if (master) {
         switch (request) {
         case kTtyPtyNumber: {
-            const unsigned number = static_cast<unsigned>(&device - g_devices);
+            const unsigned number = device.number_;
             return process.space_.Write(value, &number, sizeof(number)) ? 0 : -kFault;
         }
         case kTtyPtyLock: {

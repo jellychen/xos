@@ -264,6 +264,11 @@ private:
     mutable std::unique_ptr<skia::textlayout::Paragraph> paragraph_;
 
     /**
+     * @brief Unconstrained dimensions of the current shaped paragraph, shared by layout and icon alignment.
+     */
+    mutable SkSize natural_size_ = SkSize::Make(-1, 0);
+
+    /**
      * @brief Owned UTF-8 label text.
      */
     std::string text_;

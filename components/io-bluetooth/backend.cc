@@ -5,14 +5,19 @@
 
 #include "backend.h"
 
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
 #include "backend/notification-queue.h"
+#endif
 
 namespace XOS::Bluetooth {
 
 /**
  * @brief Allocates the transport's notification queue.
  */
-Backend::Backend() : notifications_(std::make_shared<Detail::NotificationQueue>()) {
+Backend::Backend() {
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
+    notifications_ = std::make_shared<Detail::NotificationQueue>();
+#endif
 }
 
 /**
@@ -89,7 +94,9 @@ Action Backend::SetNotifications(std::string_view, std::string_view, bool) {
  * @brief Starts notification delivery for a new native connection.
  */
 void Backend::BeginNotifications() {
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
     notifications_->Begin();
+#endif
 }
 
 /**
@@ -97,14 +104,20 @@ void Backend::BeginNotifications() {
  * @param notification Incoming event to move into the queue.
  */
 void Backend::PublishNotification(Notification&& notification) {
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
     notifications_->Push(std::move(notification));
+#else
+    static_cast<void>(notification);
+#endif
 }
 
 /**
  * @brief Ends the active notification stream after a native disconnect.
  */
 void Backend::ReportDisconnected() {
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
     notifications_->End();
+#endif
 }
 
 /**

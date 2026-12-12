@@ -1,3 +1,18 @@
+target("audio_support_tests")
+    set_kind("binary")
+    set_default(false)
+    add_deps("audio")
+    add_files("tests/support-tests.cc")
+    if is_plat("android") then
+        set_runtimes("c++_shared")
+    end
+    add_tests("playback", {timeout = 10})
+target_end()
+
+if XOS_AV_TARGET.stub then
+    return
+end
+
 target("audio_playback_smoke")
     set_kind("binary")
     set_default(false)

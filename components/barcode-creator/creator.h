@@ -6,6 +6,8 @@
 #ifndef XOS_COMPONENTS_BARCODE_CREATOR_CREATOR_H
 #define XOS_COMPONENTS_BARCODE_CREATOR_CREATOR_H
 
+#include "system-support.h"
+
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -45,8 +47,9 @@ enum class QrErrorCorrection {
  * @param width Canvas width in pixels.
  * @param height Canvas height in pixels.
  * @param correction Minimum error correction level. It may increase at the same symbol size.
- * @return Owned, tightly packed top-down GRAY8 pixels. Returns std::nullopt when the payload,
- *     correction level, or requested dimensions cannot be encoded.
+ * @return Owned, tightly packed top-down GRAY8 pixels. Returns std::nullopt when unsupported
+ *     or when the payload, correction level, or requested dimensions cannot be encoded.
+ * @see IsCurrentSystemSupported()
  * @throws std::bad_alloc If the pixel buffer cannot be allocated.
  * @details Black is 0 and white is 255. Each module covers a whole number of pixels. The white
  *     quiet zone is at least four modules on every side. Calls can run concurrently.
@@ -80,7 +83,9 @@ enum class QrErrorCorrection {
  * @param height Canvas height in pixels.
  * @param pixels Writable buffer of at least width times height bytes.
  * @param correction Minimum error correction level.
- * @return True when the full top-down GRAY8 image was written. On failure, pixels are unchanged.
+ * @return True when the full top-down GRAY8 image was written. Unsupported builds and invalid
+ *     inputs return false and leave pixels unchanged.
+ * @see IsCurrentSystemSupported()
  * @details Bytes past the image are untouched. Calls can run concurrently on separate buffers.
  */
 [[nodiscard]] bool GenerateQrInto(

@@ -1,6 +1,6 @@
 /**
  * @file interpreter-tests.cc
- * @brief Exercises native bindings and independent V8 interpreters in a single process.
+ * @brief Exercises native bindings and independent JavaScript interpreters in a single process.
  */
 
 #include <components/interpreter/interpreter.h>
@@ -37,9 +37,13 @@ void CheckHostWorkflow();
  * @brief Demonstrates a host type with a custom text representation in JavaScript.
  */
 enum class Theme {
-    /** @brief Dark appearance. */
+    /**
+     * @brief Dark appearance.
+     */
     DARK,
-    /** @brief Light appearance. */
+    /**
+     * @brief Light appearance.
+     */
     LIGHT,
 };
 
@@ -155,10 +159,14 @@ public:
 
 private:
 
-    /** @brief Count held independently by each object. */
+    /**
+     * @brief Count held independently by each object.
+     */
     int count_;
 
-    /** @brief Native instances owned by the single-threaded binding test. */
+    /**
+     * @brief Native instances owned by the single-threaded binding test.
+     */
     static inline int live_ = 0;
 };
 
@@ -179,7 +187,9 @@ void Check(bool condition, std::string_view message) {
  * @param script JavaScript assertion expression.
  */
 void CheckScript(Interpreter& interpreter, std::string_view script) {
-    /** @brief Owned result used to check the exact boolean type. */
+    /**
+     * @brief Owned result used to check the exact boolean type.
+     */
     const auto result = interpreter.Evaluate(script);
     if (result.GetType() != XOS::Val::Type::BOOL || !*result.As<bool>()) {
         throw std::runtime_error("JavaScript assertion failed: " + std::string(script));
@@ -200,7 +210,8 @@ int AddNumbers(int left, int right) {
  * @brief Verify startup can occur concurrently and globals remain independent.
  */
 void CheckParallelStartup() {
-    /** @brief Starts both isolates from separate threads on their first use of the process runtime.
+    /**
+     * @brief Starts both isolates from separate threads on their first use of the process runtime.
      */
     std::latch start(2);
     const auto run = [&start](int seed) {
@@ -214,7 +225,9 @@ void CheckParallelStartup() {
         return interpreter.Evaluate("state").As<int>();
     };
 
-    /** @brief Overlapping interpreter lifetimes on independent threads. */
+    /**
+     * @brief Overlapping interpreter lifetimes on independent threads.
+     */
     auto first  = std::async(std::launch::async, run, 100);
     auto second = std::async(std::launch::async, run, 200);
     Check(first.get() == 110 && second.get() == 210, "parallel isolates shared state");
@@ -224,7 +237,9 @@ void CheckParallelStartup() {
  * @brief Verify same-thread isolates survive creation and destruction in any order.
  */
 void CheckInstanceLifetime() {
-    /** @brief First isolate is destroyed while the second remains in use. */
+    /**
+     * @brief First isolate is destroyed while the second remains in use.
+     */
     auto        first = std::make_unique<Interpreter>();
     Interpreter second;
     first->ExposeConstant("id", 42);
@@ -239,7 +254,9 @@ void CheckInstanceLifetime() {
     first.reset();
     CheckScript(second, "++state === 10");
 
-    /** @brief A newly started runtime receives a fresh context. */
+    /**
+     * @brief A newly started runtime receives a fresh context.
+     */
     Interpreter third;
     CheckScript(third, "typeof state === 'undefined'");
 }
@@ -265,7 +282,9 @@ void CheckSharedContexts() {
             second.GetMemoryStats().native_contexts_ == 3,
         "contexts did not share their V8 heap");
 
-    /** @brief An object from another context cannot carry its bindings into this one. */
+    /**
+     * @brief An object from another context cannot carry its bindings into this one.
+     */
     const auto firstObject = first.NewObject({
         {"value", 42}
     });
@@ -277,7 +296,9 @@ void CheckSharedContexts() {
     }
     Check(rejected, "a JS object crossed a context boundary");
 
-    /** @brief Collect sibling native state even when GC was requested by the root context. */
+    /**
+     * @brief Collect sibling native state even when GC was requested by the root context.
+     */
     std::weak_ptr<Counter> wrapped;
     std::weak_ptr<int>     captured;
     first.BindClass<Counter>("Counter");
@@ -305,7 +326,9 @@ void CheckSharedContexts() {
         wrapped.expired() && captured.expired() && first.GetMemoryStats().native_instances_ == 0,
         "GC did not release a sibling's native instance and callback capture");
 
-    /** @brief Promises execute in their own context and siblings outlive the original runtime. */
+    /**
+     * @brief Promises execute in their own context and siblings outlive the original runtime.
+     */
     first.Run("Promise.resolve(39).then(n => globalThis.promiseValue = n + marker);");
     CheckScript(first, "promiseValue === 41");
     CheckScript(second, "typeof promiseValue === 'undefined'");
@@ -322,7 +345,9 @@ void CheckSharedContexts() {
     Check(rejected, "a retained handle could still access a closed context");
 
     for (int iteration = 0; iteration < 24; ++iteration) {
-        /** @brief Leave a native wrapper rooted in each short-lived sibling until it closes. */
+        /**
+         * @brief Leave a native wrapper rooted in each short-lived sibling until it closes.
+         */
         auto transient = second.CreateContext();
         transient.BindClass<Counter>("Counter");
         transient.Run("globalThis.node = new Counter();");
@@ -343,7 +368,9 @@ void CheckExceptionHandler() {
     interpreter.SetExceptionHandler(
         [&](const ScriptException& error) { reports.push_back(error); });
 
-    /** @brief Each operation must still report the original error to native callers. */
+    /**
+     * @brief Each operation must still report the original error to native callers.
+     */
     const auto failsWith = [](auto&& operation, std::string_view expected) {
         try {
             operation();
@@ -363,7 +390,8 @@ void CheckExceptionHandler() {
     Check(
         reports.size() == 1 && reports.back().message_.find("bad node") != std::string::npos &&
             reports.back().source_name_ == "handlers.js" && reports.back().line_ == 2 &&
-            reports.back().column_ == 3 &&
+            reports.back().column_ ==
+                (interpreter.GetBackend() == XOS::Interpreter::Backend::QUICKJS ? 13 : 3) &&
             reports.back().stack_.find("fail") != std::string::npos &&
             reports.back().stack_.find("handlers.js:2:") != std::string::npos,
         "runtime exception diagnostics were incomplete");
@@ -435,16 +463,22 @@ void CheckExceptionHandler() {
  * @brief Verify typed binding behavior, native lifetimes and error propagation.
  */
 void CheckBindings() {
-    /** @brief Observe the lifetime of a native object published directly by the host. */
+    /**
+     * @brief Observe the lifetime of a native object published directly by the host.
+     */
     std::weak_ptr<Counter> existing;
     {
         Interpreter interpreter;
 
-        /** @brief Shared descriptor for native objects and JavaScript constructors. */
+        /**
+         * @brief Shared descriptor for native objects and JavaScript constructors.
+         */
         Class<Counter> counter;
         counter.Constructor<int>().Method("add", &Counter::Add).Method("get", &Counter::Get);
 
-        /** @brief Existing native object also accessible from JavaScript. */
+        /**
+         * @brief Existing native object also accessible from JavaScript.
+         */
         auto object = std::make_shared<Counter>(10);
         existing    = object;
         interpreter.ExposeConstant("LIMIT", 9);
@@ -526,7 +560,9 @@ void CheckBindings() {
             "catch (e) { return e.message.includes('transfer size'); } return false; })()");
         CheckScript(interpreter, "({get n() { return read({x: [2, 3]}); }}).n.x[1] === 3");
 
-        /** @brief Native script result and key lookup after V8 handles leave their scope. */
+        /**
+         * @brief Native script result and key lookup after V8 handles leave their scope.
+         */
         const auto  result = interpreter.Evaluate("({sum: a.get() + b.get(), ids: [, BIG]})");
         const auto* ids    = result.Find("ids");
         Check(
@@ -535,7 +571,9 @@ void CheckBindings() {
                 ids->At(1)->As<std::uint64_t>() == std::numeric_limits<std::uint64_t>::max(),
             "unexpected evaluated object");
 
-        /** @brief Error includes the user-provided origin and actual line. */
+        /**
+         * @brief Error includes the user-provided origin and actual line.
+         */
         bool reported = false;
         try {
             static_cast<void>(
@@ -547,7 +585,9 @@ void CheckBindings() {
         }
         Check(reported, "script failure did not include the origin and line");
 
-        /** @brief Duplicate globals must fail without replacing the original binding. */
+        /**
+         * @brief Duplicate globals must fail without replacing the original binding.
+         */
         bool rejected = false;
         try {
             interpreter.ExposeConstant("LIMIT", 100);
@@ -565,7 +605,9 @@ void CheckBindings() {
  * @brief Verify short binding registration and modifications to existing JavaScript objects.
  */
 void CheckSimpleBindings() {
-    /** @brief Runtime with a mixed object, two constructors and an existing native instance. */
+    /**
+     * @brief Runtime with a mixed object, two constructors and an existing native instance.
+     */
     Interpreter interpreter;
     auto        counter = std::make_shared<Counter>(10);
     interpreter.Bind("VERSION", "v1")
@@ -602,7 +644,9 @@ void CheckSimpleBindings() {
     CheckScript(interpreter, "shared.add(7) === 17");
     Check(counter->Get() == 17, "short native object binding lost identity");
 
-    /** @brief Handles retained for a global object and a script-created nested object. */
+    /**
+     * @brief Handles retained for a global object and a script-created nested object.
+     */
     auto host   = interpreter.GetObject("host");
     auto nested = interpreter.EvaluateObject("const privateObject = {nested: {}}; privateObject")
                       .GetObject("nested");
@@ -624,7 +668,9 @@ void CheckSimpleBindings() {
         interpreter, "privateObject.nested = {score: 99}; privateObject.nested.score === 99");
     Check(nested.Get<int>("score") == 12, "property replacement changed object identity");
 
-    /** @brief Invalid registrations must leave the target property absent. */
+    /**
+     * @brief Invalid registrations must leave the target property absent.
+     */
     bool rejected = false;
     try {
         host.Bind(
@@ -639,7 +685,9 @@ void CheckSimpleBindings() {
     Check(rejected, "duplicate field accepted");
     CheckScript(interpreter, "typeof host.badGroup === 'undefined' && host.negate(7) === -7");
 
-    /** @brief Object handle retained after its interpreter is destroyed by the host. */
+    /**
+     * @brief Object handle retained after its interpreter is destroyed by the host.
+     */
     auto owner   = std::make_unique<Interpreter>();
     auto expired = owner->EvaluateObject("({saved: true})");
     owner->Bind("closure", [expired] { return expired.Get<bool>("saved"); });
@@ -658,7 +706,9 @@ void CheckSimpleBindings() {
  * @brief Verify typed C++ data, custom converters and dynamic callback arguments.
  */
 void CheckTypedData() {
-    /** @brief Nested data using a string map, vector and optional integer. */
+    /**
+     * @brief Nested data using a string map, vector and optional integer.
+     */
     using Config = std::unordered_map<std::string, std::vector<std::optional<int>>>;
     const Config config{
         {"values", {1, std::nullopt, 4}}
@@ -692,7 +742,10 @@ void CheckTypedData() {
         interpreter.EvaluateAs<std::vector<int>>("new Uint16Array([256, 512])") ==
             std::vector<int>{256, 512},
         "typed array did not convert");
-    /** @brief Binary data uses a view into a buffer with bytes outside the UTF-8 range. */
+
+    /**
+     * @brief Binary data uses a view into a buffer with bytes outside the UTF-8 range.
+     */
     const std::array<std::uint8_t, 4> bytes{0, 0xff, 0x80, 7};
     interpreter.Bind("bytes", std::span(bytes));
     interpreter.Bind("echoBytes", [](std::span<const std::uint8_t> data) { return data; });
@@ -856,7 +909,9 @@ void CheckLargeTransfers() {
  * @brief Verify C++ can retain, pass, inspect and invoke JavaScript object identities.
  */
 void CheckObjectCalls() {
-    /** @brief Function received from JavaScript and retained after the binding returns. */
+    /**
+     * @brief Function received from JavaScript and retained after the binding returns.
+     */
     std::optional<Object> callback;
     Interpreter           interpreter;
     interpreter.Bind("remember", [&](Object function) {
@@ -867,7 +922,9 @@ void CheckObjectCalls() {
     Check(callback && callback->IsCallable(), "JavaScript callback was not retained");
     Check(callback->Call<int>(2) == 42, "retained callback returned an unexpected value");
 
-    /** @brief Object with data, methods, and a method returning a new object. */
+    /**
+     * @brief Object with data, methods, and a method returning a new object.
+     */
     auto object = interpreter.EvaluateObject(
         "({base: 30, add(x) { return this.base + x; }, clone() { return { base: this.base }; }})");
     Check(!object.IsCallable(), "plain object reported itself as callable");
@@ -876,7 +933,9 @@ void CheckObjectCalls() {
         object.CallMethod<Object>("clone").GetValue<std::map<std::string, int>>().at("base") == 30,
         "returned object was not readable");
 
-    /** @brief Function receiving JavaScript objects directly without copying identity. */
+    /**
+     * @brief Function receiving JavaScript objects directly without copying identity.
+     */
     auto same = interpreter.EvaluateObject("(a, b) => a === b");
     Check(same.Call<bool>(object, object), "C++ arguments lost JavaScript object identity");
     Check(
@@ -887,7 +946,9 @@ void CheckObjectCalls() {
         interpreter.EvaluateObject("() => x => x + 2").Call<Object>().Call<int>(40) == 42,
         "returned JavaScript function was not callable");
 
-    /** @brief Test a failed cross-isolate call without opening a foreign V8 handle. */
+    /**
+     * @brief Test a failed cross-isolate call without opening a foreign V8 handle.
+     */
     Interpreter other;
     auto        foreign  = other.EvaluateObject("({})");
     bool        rejected = false;
@@ -903,15 +964,19 @@ void CheckObjectCalls() {
  * @brief Verify explicit collection, native lifetime and per-isolate memory reporting.
  */
 void CheckGarbageCollection() {
-    /** @brief Independent runtimes measured before constructing any native instances. */
+    /**
+     * @brief Independent runtimes measured before constructing any native instances.
+     */
     Interpreter interpreter;
     Interpreter other;
     const auto  baseline = interpreter.GetMemoryStats();
     Check(
-        baseline.heap_limit_bytes_ >= baseline.total_heap_bytes_ &&
+        ((interpreter.GetBackend() == XOS::Interpreter::Backend::QUICKJS &&
+          baseline.heap_limit_bytes_ == 0) ||
+         baseline.heap_limit_bytes_ >= baseline.total_heap_bytes_) &&
             baseline.total_heap_bytes_ >= baseline.used_heap_bytes_ &&
             baseline.native_contexts_ != 0,
-        "V8 returned inconsistent heap statistics");
+        "the interpreter returned inconsistent heap statistics");
 
     interpreter.BindClass<Counter>(
         "Counter",
@@ -920,7 +985,9 @@ void CheckGarbageCollection() {
     });
     std::weak_ptr<int> capture;
     {
-        /** @brief Object retained by C++ with a callback that owns native state. */
+        /**
+         * @brief Object retained by C++ with a callback that owns native state.
+         */
         auto object = interpreter.EvaluateObject("new Counter()");
         auto native = std::make_shared<int>(42);
         capture     = native;
@@ -943,12 +1010,17 @@ void CheckGarbageCollection() {
             Counter::GetLive() == 0 && capture.expired(),
         "explicit GC did not release an unreachable native object and callback");
 
-    /** @brief Binary ArrayBuffer allocation accounted outside the V8 object heap. */
-    auto buffer = interpreter.EvaluateObject("new ArrayBuffer(1024 * 1024)");
+    /**
+     * @brief Binary allocations appear in the backend's memory accounting.
+     */
+    auto       buffer     = interpreter.EvaluateObject("new ArrayBuffer(1024 * 1024)");
+    const auto withBuffer = interpreter.GetMemoryStats();
     Check(
-        interpreter.GetMemoryStats().external_bytes_ >= 1024 * 1024 &&
+        (interpreter.GetBackend() == XOS::Interpreter::Backend::QUICKJS
+             ? withBuffer.total_heap_bytes_ >= collected.total_heap_bytes_ + 1024 * 1024
+             : withBuffer.external_bytes_ >= collected.external_bytes_ + 1024 * 1024) &&
             buffer.Get<int>("byteLength") == 1024 * 1024,
-        "ArrayBuffer allocation was absent from V8 statistics");
+        "ArrayBuffer allocation was absent from memory statistics");
 }
 
 /**
@@ -1082,7 +1154,9 @@ void CheckWrappedInstances() {
  * @brief Pass registered instances directly through global, property and call bindings.
  */
 void CheckDirectNativeBindings() {
-    /** @brief One shared native instance published and passed through several JS entry points. */
+    /**
+     * @brief One shared native instance published and passed through several JS entry points.
+     */
     const auto  native = std::make_shared<Counter>(40);
     Interpreter interpreter;
     interpreter.BindClass<Counter>(
@@ -1117,7 +1191,9 @@ void CheckDirectNativeBindings() {
     )JS");
     CheckScript(interpreter, "next() === 1 && next() === 2");
 
-    /** @brief All typed result paths return native ownership without retaining JS handles. */
+    /**
+     * @brief All typed result paths return native ownership without retaining JS handles.
+     */
     using SharedCounter = std::shared_ptr<Counter>;
     const auto wrapper  = interpreter.Get<Object>("native");
     const auto getter   = interpreter.Evaluate<Object>("() => native");
@@ -1149,7 +1225,9 @@ void CheckDirectNativeBindings() {
     Check(rejected, "typed native readback accepted a fabricated wrapper");
 
     {
-        /** @brief The extracted instance outlives the temporary JS wrapper. */
+        /**
+         * @brief The extracted instance outlives the temporary JS wrapper.
+         */
         const auto extracted = interpreter.Evaluate<SharedCounter>("new Counter()");
         interpreter.CollectGarbage();
         Check(
@@ -1158,7 +1236,9 @@ void CheckDirectNativeBindings() {
             "native readback failed to keep the instance alive independently of its wrapper");
     }
 
-    /** @brief Assign unique ownership without retaining a C++ Object handle. */
+    /**
+     * @brief Assign unique ownership without retaining a C++ Object handle.
+     */
     auto owned = std::make_unique<Counter>(42);
     interpreter.Set("temporary", std::move(owned));
     Check(!owned, "direct native assignment did not transfer unique ownership");
@@ -1175,7 +1255,9 @@ void CheckDirectNativeBindings() {
  * @brief Exercise DOM identity and release native ownership in both C++ and JS orders.
  */
 void CheckSharedInstances() {
-    /** @brief The host owns the node and can receive the original instance back from JS. */
+    /**
+     * @brief The host owns the node and can receive the original instance back from JS.
+     */
     auto                     node   = std::make_shared<Counter>(40);
     std::weak_ptr<Counter>   native = node;
     std::shared_ptr<Counter> saved;
@@ -1220,7 +1302,9 @@ void CheckSharedInstances() {
     saved.reset();
     Check(native.expired(), "native node leaked after both sides released it");
 
-    /** @brief Another node loses both references before the next V8 GC. */
+    /**
+     * @brief Another node loses both references before the next V8 GC.
+     */
     node   = std::make_shared<Counter>(20);
     native = node;
     interpreter.Run("getNode();");
@@ -1272,7 +1356,9 @@ void CheckTemporaryInstances() {
  */
 void CheckNativeTeardown() {
     for (int iteration = 0; iteration < 12; ++iteration) {
-        /** @brief Track the ownership held by each side when the isolate shuts down. */
+        /**
+         * @brief Track the ownership held by each side when the isolate shuts down.
+         */
         std::optional<Object>    retained;
         std::shared_ptr<Counter> extracted;
         std::weak_ptr<Counter>   wrapped;

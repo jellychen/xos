@@ -1,0 +1,16 @@
+/**
+ * @file libdeflate-check.cc.in
+ * @brief Verify the optional whole-buffer encoder using the target SDK.
+ */
+
+#include <libdeflate.h>
+
+/**
+ * @brief Reference all supported DEFLATE wrappers.
+ * @return Combined bounds for the link check.
+ */
+int main() {
+    return static_cast<int>(libdeflate_gzip_compress_bound(nullptr, 1) +
+                            libdeflate_zlib_compress_bound(nullptr, 1) +
+                            libdeflate_deflate_compress_bound(nullptr, 1));
+}

@@ -86,7 +86,7 @@ int LoadElf(
 
     ElfReader elf{};
     Segment plan[8];
-    if (!elf.Open(image, size, 183, true, true) || elf.count_ > sizeof(plan) / sizeof(plan[0])) {
+    if (!elf.Open(image, size, 183, true, true) || elf.count_ > 64) {
         return -kExecFormat;
     }
 
@@ -146,6 +146,10 @@ int LoadElf(
             if (Overlaps(plan[earlier], segment)) {
                 return -kExecFormat;
             }
+        }
+        // TLS, RELRO and unwind metadata do not consume entries in the load plan.
+        if (loaded == sizeof(plan) / sizeof(plan[0])) {
+            return -kExecFormat;
         }
         plan[loaded++] = segment;
         executableEntry |=

@@ -1,0 +1,65 @@
+{
+  "reference_url": "https://gist.github.com/shohei/44251bb84d1cea527c6d0b6e40974d23",
+  "reference": {
+    "sha256": "6721fa4c60535e0b29218c6ce7243750206b0c03ef442c9b9632f18b49197497",
+    "layers": 80,
+    "first_z_mm": 0.225,
+    "last_z_mm": 19.975,
+    "x_envelope_range_mm": [
+      20.0,
+      20.0
+    ],
+    "y_envelope_range_mm": [
+      20.0,
+      20.0
+    ],
+    "body_filament_mm": 1494.835600000017,
+    "skirt_filament_mm": 11.4012,
+    "job_motion": {
+      "extrusion_mm": 24762.77067283413,
+      "travel_mm": 1609.5584757823765,
+      "extrusion_s": 1269.7558748591218,
+      "travel_s": 12.279556505215881,
+      "retract_s": 22.540000000000052,
+      "filament_mm": 1506.236800000017,
+      "acceleration_motion_s": 1352.6547100452965,
+      "command_motion_s": 1304.5754313643376
+    }
+  },
+  "candidate": {
+    "sha256": "6ec19bc151e04aafc6bc0e5a2d58cccfdd368e65c220bfee38543bc7f190c02f",
+    "layers": 81,
+    "first_z_mm": 0.225,
+    "last_z_mm": 20.0,
+    "x_envelope_range_mm": [
+      20.0,
+      20.0
+    ],
+    "y_envelope_range_mm": [
+      20.0,
+      20.0
+    ],
+    "body_filament_mm": 1374.0921690000084,
+    "skirt_filament_mm": 0.0,
+    "job_motion": {
+      "extrusion_mm": 25382.90148682762,
+      "travel_mm": 1942.0072712023396,
+      "extrusion_s": 1197.1222164632038,
+      "travel_s": 13.803631808015624,
+      "retract_s": 43.680000000000135,
+      "filament_mm": 1374.0921690000084,
+      "acceleration_motion_s": 1321.270722057525,
+      "command_motion_s": 1254.6058482712194
+    }
+  },
+  "candidate_minus_reference": {
+    "travel_mm": 332.44879541996306,
+    "acceleration_motion_s": -31.383987987771434,
+    "command_motion_s": -49.96958309311822,
+    "body_filament_mm": -120.74343100000851
+  },
+  "physical_trial": {
+    "status": "not_measured"
+  },
+  "scope": "Nominal 20 mm cube, 0.5 mm external bead. Original source mesh unavailable. XY envelope inferred from commanded centerlines and nominal width. Movement estimates include each complete job and exclude thermal waits and homing. The reference includes a skirt and Z lift. No physical result is inferred."
+}

@@ -58,6 +58,14 @@ enum class FileWriteResult {
  */
 void ListFiles() noexcept;
 
+struct VfsNode;
+
+/** @brief Acquires an independently opened file for the kernel VFS. */
+[[nodiscard]] int OpenRamNode(const char* name, unsigned flags, VfsNode& node) noexcept;
+
+/** @brief Detaches a name and defers page reclamation until the final open closes. */
+[[nodiscard]] int UnlinkRamNode(const char* name) noexcept;
+
 }  // namespace XOS::MiniOS::Detail
 
 #endif

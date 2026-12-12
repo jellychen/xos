@@ -7,7 +7,11 @@
 
 #include "platform/text-input-event.h"
 
+#include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkColorSpace.h"
+#include "include/core/SkImage.h"
+#include "include/core/SkTileMode.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkRRect.h"
 #include "include/core/SkShader.h"
@@ -58,6 +62,25 @@ void DrawGradient(
 }
 
 /**
+ * @brief Build one periodically sampled foreground mask for the alpha grid.
+ * @param color Ink for alternating cells.
+ * @return Immutable shader or null when a tile cannot be allocated.
+ */
+sk_sp<SkShader> MakeCheckerShader(SkColor color) {
+    SkBitmap tile;
+    if (!tile.tryAllocPixels(SkImageInfo::MakeN32Premul(2, 2, SkColorSpace::MakeSRGB()))) {
+        return {};
+    }
+    tile.eraseColor(SK_ColorTRANSPARENT);
+    tile.erase(color, SkIRect::MakeXYWH(0, 0, 1, 1));
+    tile.erase(color, SkIRect::MakeXYWH(1, 1, 1, 1));
+    tile.setImmutable();
+    const auto image = SkImages::RasterFromBitmap(tile);
+    return image ? image->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat,
+                                     SkSamplingOptions(), SkMatrix::Scale(4, 4)) : nullptr;
+}
+
+/**
  * @brief Paint a small checkerboard under transparent colors.
  * @param canvas Destination clipped to the shape.
  * @param bounds Logical checkerboard extent.
@@ -68,6 +91,16 @@ void DrawCheckerboard(SkCanvas& canvas, SkRect bounds, bool dark) {
     SkPaint         paint;
     paint.setColor(dark ? 0xFF56575B : SK_ColorWHITE);
     canvas.drawRect(bounds, paint);
+    static const auto lightMask = MakeCheckerShader(0xFFDDDFE3);
+    static const auto darkMask = MakeCheckerShader(0xFF3D3E42);
+    if (const auto& mask = dark ? darkMask : lightMask) {
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.translate(bounds.left(), bounds.top());
+        paint.setColor(SK_ColorWHITE);
+        paint.setShader(mask);
+        canvas.drawRect(SkRect::MakeWH(bounds.width(), bounds.height()), paint);
+        return;
+    }
     paint.setColor(dark ? 0xFF3D3E42 : 0xFFDDDFE3);
     bool offset = false;
     for (auto y = bounds.top(); y < bounds.bottom(); y += kCell) {
@@ -86,7 +119,7 @@ void DrawCheckerboard(SkCanvas& canvas, SkRect bounds, bool dark) {
  * @param changed Channel update handler.
  */
 ColorPickerSurface::ColorPickerSurface(Kind kind, ChangeHandler changed)
-    : kind_(kind), changed_(std::move(changed)) {
+    : Element(true, false), kind_(kind), changed_(std::move(changed)) {
 }
 
 /**

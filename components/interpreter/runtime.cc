@@ -53,7 +53,9 @@ public:
      * @return Borrowed process-wide V8 platform.
      */
     static v8::Platform* Get() {
-        /** @brief Process-wide platform with lifetime independent of any one interpreter. */
+        /**
+         * @brief Process-wide platform with lifetime independent of any one interpreter.
+         */
         static Platform shared;
         return shared.platform_.get();
     }
@@ -103,25 +105,39 @@ struct ContextScope {
      */
     [[nodiscard]] std::string DescribeError(std::string_view sourceName, const char* fallback);
 
-    /** @brief Runtime kept alive by the parent operation. */
+    /**
+     * @brief Runtime kept alive by the parent operation.
+     */
     Runtime& runtime_;
 
-    /** @brief Acquires access until all inner scopes have exited. */
+    /**
+     * @brief Acquires access until all inner scopes have exited.
+     */
     v8::Locker lock_;
 
-    /** @brief Sets the current isolate on the calling thread. */
+    /**
+     * @brief Sets the current isolate on the calling thread.
+     */
     v8::Isolate::Scope isolate_scope_;
 
-    /** @brief Releases local handles when the operation returns. */
+    /**
+     * @brief Releases local handles when the operation returns.
+     */
     v8::HandleScope handles_;
 
-    /** @brief Context handle borrowed within this scope. */
+    /**
+     * @brief Context handle borrowed within this scope.
+     */
     v8::Local<v8::Context> context_;
 
-    /** @brief Sets the runtime's context as current. */
+    /**
+     * @brief Sets the runtime's context as current.
+     */
     v8::Context::Scope context_scope_;
 
-    /** @brief Retains JavaScript exceptions raised inside the operation. */
+    /**
+     * @brief Retains JavaScript exceptions raised inside the operation.
+     */
     v8::TryCatch errors_;
 };
 
@@ -199,7 +215,9 @@ v8::Local<v8::String> CheckName(
         throw std::invalid_argument("cannot bind properties on a JavaScript Proxy");
     }
 
-    /** @brief Key checked against the target's existing own properties. */
+    /**
+     * @brief Key checked against the target's existing own properties.
+     */
     const auto key = MakeString(isolate, name);
     if (target->HasOwnProperty(context, key).FromMaybe(true)) {
         throw std::invalid_argument("JavaScript binding already exists: " + std::string(name));
@@ -233,7 +251,9 @@ void DefineBinding(
  * @return Stack string, or empty if unavailable or reading it requires JS execution.
  */
 std::string ReadExceptionStack(ContextScope& scope, v8::Isolate* isolate) noexcept {
-    /** @brief Keep any error raised while reading stack separate from the primary exception. */
+    /**
+     * @brief Keep any error raised while reading stack separate from the primary exception.
+     */
     v8::TryCatch                                  stackError(isolate);
     v8::Isolate::DisallowJavascriptExecutionScope disallow(
         isolate, v8::Isolate::DisallowJavascriptExecutionScope::THROW_ON_FAILURE);
@@ -261,7 +281,9 @@ v8::Local<v8::Value> RunScript(
     v8::Local<v8::Context> context,
     std::string_view       script,
     std::string_view       sourceName) {
-    /** @brief Script origin and compiled source held in the current V8 handle scope. */
+    /**
+     * @brief Script origin and compiled source held in the current V8 handle scope.
+     */
     v8::ScriptOrigin origin(MakeString(isolate, sourceName));
     const auto       compiled =
         RequireLocal(v8::Script::Compile(context, MakeString(isolate, script), &origin));
@@ -286,7 +308,9 @@ void DisposeIsolate(v8::Isolate* isolate) {
  * @return Error text compatible with existing C++ callers.
  */
 std::string ContextScope::DescribeError(std::string_view sourceName, const char* fallback) {
-    /** @brief Diagnostic copied while the V8 handles are still alive. */
+    /**
+     * @brief Diagnostic copied while the V8 handles are still alive.
+     */
     auto* const     isolate = runtime_.isolate_;
     const auto      message = errors_.Message();
     ScriptException report{
@@ -305,7 +329,9 @@ std::string ContextScope::DescribeError(std::string_view sourceName, const char*
         }
     }
 
-    /** @brief Maintain the existing source:line: message layout for C++ exceptions. */
+    /**
+     * @brief Maintain the existing source:line: message layout for C++ exceptions.
+     */
     auto diagnostic = report.source_name_;
     if (report.line_ > 0) {
         diagnostic += ":" + std::to_string(report.line_);
@@ -363,7 +389,9 @@ IsolateState::IsolateState() {
     Platform::Get();
     allocator_.reset(v8::ArrayBuffer::Allocator::NewDefaultAllocator());
 
-    /** @brief Creation options binding ArrayBuffer allocation to this runtime. */
+    /**
+     * @brief Creation options binding ArrayBuffer allocation to this runtime.
+     */
     v8::Isolate::CreateParams parameters;
     parameters.array_buffer_allocator = allocator_.get();
     isolate_                          = v8::Isolate::New(parameters);
@@ -391,12 +419,16 @@ Runtime::Runtime() : Runtime(std::make_shared<IsolateState>()) {
  */
 Runtime::Runtime(std::shared_ptr<IsolateState> isolate)
     : isolate_state_(std::move(isolate)), isolate_(isolate_state_->isolate_) {
-    /** @brief Scopes necessary while creating a context. */
+    /**
+     * @brief Scopes necessary while creating a context.
+     */
     v8::Locker         lock(isolate_);
     v8::Isolate::Scope isolateScope(isolate_);
     v8::HandleScope    handles(isolate_);
 
-    /** @brief Separate microtasks keep asynchronous JS local to its context. */
+    /**
+     * @brief Separate microtasks keep asynchronous JS local to its context.
+     */
     microtasks_        = v8::MicrotaskQueue::New(isolate_, v8::MicrotasksPolicy::kAuto);
     const auto context = v8::Context::New(isolate_, nullptr, {}, {}, {}, microtasks_.get());
     if (context.IsEmpty()) {
@@ -439,7 +471,9 @@ std::shared_ptr<Runtime> Runtime::CreateContext() const {
  */
 Runtime::~Runtime() {
     {
-        /** @brief Isolate access while the runtime resets its persistent handles. */
+        /**
+         * @brief Isolate access while the runtime resets its persistent handles.
+         */
         v8::Locker         lock(isolate_);
         v8::Isolate::Scope isolateScope(isolate_);
         v8::HandleScope    handles(isolate_);
@@ -465,7 +499,9 @@ Runtime::~Runtime() {
  * @brief Ask V8 to collect unreachable objects and flush completed release callbacks.
  */
 void Runtime::CollectGarbage() {
-    /** @brief Holds the isolate during collection and processes deferred releases on exit. */
+    /**
+     * @brief Holds the isolate during collection and processes deferred releases on exit.
+     */
     ContextScope scope(*this);
     isolate_->LowMemoryNotification();
 }
@@ -484,11 +520,15 @@ void Runtime::SetExceptionHandler(Interpreter::ExceptionHandler handler) {
  * @return Per-isolate memory snapshot.
  */
 MemoryStats Runtime::GetMemoryStats() const {
-    /** @brief Enters the isolate long enough to query the counters. */
+    /**
+     * @brief Enters the isolate long enough to query the counters.
+     */
     v8::Locker         lock(isolate_);
     v8::Isolate::Scope scope(isolate_);
 
-    /** @brief Counters as reported by the V8 heap. */
+    /**
+     * @brief Counters as reported by the V8 heap.
+     */
     v8::HeapStatistics statistics;
     isolate_->GetHeapStatistics(&statistics);
     return {
@@ -531,7 +571,9 @@ Value Runtime::Evaluate(
     std::string_view sourceName,
     bool             copyResult,
     FieldSelection   fields) {
-    /** @brief Context access and exception capture for compilation, execution and conversion. */
+    /**
+     * @brief Context access and exception capture for compilation, execution and conversion.
+     */
     ContextScope scope(*this);
     try {
         DispatchDebugger();
@@ -553,7 +595,9 @@ Value Runtime::Evaluate(
  * @return Persistent C++ handle to the script result.
  */
 Object Runtime::EvaluateObject(std::string_view script, std::string_view sourceName) {
-    /** @brief Context access and exception capture for compilation and execution. */
+    /**
+     * @brief Context access and exception capture for compilation and execution.
+     */
     ContextScope scope(*this);
     try {
         DispatchDebugger();
@@ -575,7 +619,9 @@ std::shared_ptr<void> Runtime::EvaluateNative(
     std::string_view script,
     std::string_view sourceName,
     const void*      nativeType) {
-    /** @brief Entered isolate and context for script execution and native type validation. */
+    /**
+     * @brief Entered isolate and context for script execution and native type validation.
+     */
     ContextScope scope(*this);
     try {
         DispatchDebugger();
@@ -603,7 +649,9 @@ v8::Local<v8::Object> Runtime::ResolveTarget(
  * @param handle C++ handle whose last owner is releasing it.
  */
 void Runtime::ReleaseHandle(ObjectHandle& handle) noexcept {
-    /** @brief Holds isolate access until the persistent handle is cleared. */
+    /**
+     * @brief Holds isolate access until the persistent handle is cleared.
+     */
     v8::Locker lock(isolate_);
     handle.object_.Reset();
     handles_.erase(&handle);
@@ -616,10 +664,14 @@ void Runtime::ReleaseHandle(ObjectHandle& handle) noexcept {
  * @return Owned C++ handle to the selected JavaScript object.
  */
 Object Runtime::ResolveObject(std::string_view name, const ObjectHandle* target) {
-    /** @brief Enters the context and retains exceptions from property access. */
+    /**
+     * @brief Enters the context and retains exceptions from property access.
+     */
     ContextScope scope(*this);
     try {
-        /** @brief Property selected on the parent object or global object. */
+        /**
+         * @brief Property selected on the parent object or global object.
+         */
         return RetainObject(RequireLocal(ResolveTarget(scope.context_, target)
                                              ->Get(scope.context_, MakeString(isolate_, name))));
     } catch (const std::exception& error) {
@@ -645,6 +697,80 @@ bool Runtime::HasOwnGlobal(std::string_view name) {
     }
     return found;
 }
+
+namespace {
+
+/**
+ * @brief Append UTF-8 bytes directly to the current line, preserving embedded zeroes.
+ * @param isolate Entered V8 isolate.
+ * @param text Converted JavaScript string.
+ * @param message Output line owned by this call.
+ * @throws std::runtime_error If V8 cannot provide a UTF-8 representation.
+ */
+void AppendString(v8::Isolate* isolate, v8::Local<v8::String> text, std::string& message) {
+    /**
+     * @brief UTF-8 storage borrowed until the append completes.
+     */
+    const v8::String::Utf8Value bytes(isolate, text);
+    if (!*bytes) {
+        throw std::runtime_error("could not read JavaScript string");
+    }
+    message.append(*bytes, bytes.length());
+}
+
+/**
+ * @brief Append one JavaScript argument as UTF-8 using JavaScript string conversion.
+ * @param isolate Entered V8 isolate.
+ * @param context Entered V8 context.
+ * @param value Borrowed argument in the current handle scope.
+ * @param message Destination for the converted text.
+ */
+void AppendArgument(
+    v8::Isolate*           isolate,
+    v8::Local<v8::Context> context,
+    v8::Local<v8::Value>   value,
+    std::string&           message) {
+    if (value->IsString()) {
+        AppendString(isolate, value.As<v8::String>(), message);
+        return;
+    }
+    if (value->IsBoolean()) {
+        message += value->IsTrue() ? "true" : "false";
+        return;
+    }
+    if (value->IsNullOrUndefined()) {
+        message += value->IsNull() ? "null" : "undefined";
+        return;
+    }
+    if (value->IsSymbol()) {
+        /**
+         * @brief Description is a string when present, including a valid empty string.
+         */
+        const auto description = value.As<v8::Symbol>()->Description(isolate);
+        message += "Symbol(";
+        if (description->IsString()) {
+            AppendString(isolate, description.As<v8::String>(), message);
+        }
+        message += ')';
+        return;
+    }
+
+    /**
+     * @brief Isolate formatting failures from user-defined string conversion methods.
+     */
+    v8::TryCatch          error(isolate);
+    v8::Local<v8::String> text;
+    if (value->ToString(context).ToLocal(&text)) {
+        AppendString(isolate, text, message);
+    } else if (error.HasTerminated()) {
+        error.ReThrow();
+        throw std::runtime_error("console argument conversion was terminated");
+    } else {
+        message += "<unprintable>";
+    }
+}
+
+}  // namespace
 
 /**
  * @brief Stage method adapters on a shallow copy and publish it as a single binding.
@@ -701,9 +827,15 @@ void Runtime::ObserveGlobalMethods(
                 const CallInfo& info) {
                 if (callable) {
                     /**
-                     * @brief Original arguments passed to V8 without copying their values.
+                     * @brief Keep short argument lists on the stack, including nested log calls.
                      */
-                    std::vector<v8::Local<v8::Value>> arguments(info.Length());
+                    std::array<v8::Local<v8::Value>, 8> inlineArguments;
+                    std::vector<v8::Local<v8::Value>>   largeArguments;
+                    std::span<v8::Local<v8::Value>>     arguments(inlineArguments);
+                    if (static_cast<std::size_t>(info.Length()) > arguments.size()) {
+                        largeArguments.resize(info.Length());
+                        arguments = largeArguments;
+                    }
                     for (int index = 0; index < info.Length(); ++index) {
                         arguments[index] = info[index];
                     }
@@ -713,7 +845,15 @@ void Runtime::ObserveGlobalMethods(
                         info.Length(),
                         arguments.data()));
                 }
-                (*observe)(method, info);
+                // Build one log message after forwarding the original arguments.
+                std::string message;
+                for (int index = 0; index < info.Length(); ++index) {
+                    if (index != 0) {
+                        message += ' ';
+                    }
+                    AppendArgument(isolate_, isolate_->GetCurrentContext(), info[index], message);
+                }
+                (*observe)(method, message);
             });
 
         /**
@@ -759,7 +899,9 @@ std::shared_ptr<ObjectHandle> Runtime::RetainHandle(v8::Local<v8::Value> value) 
         throw std::runtime_error("JavaScript value is not an object");
     }
 
-    /** @brief Strong JavaScript handle with weak ownership of its runtime. */
+    /**
+     * @brief Strong JavaScript handle with weak ownership of its runtime.
+     */
     auto handle =
         std::make_shared<ObjectHandle>(weak_from_this(), isolate_, value.As<v8::Object>());
     handles_.insert(handle.get());
@@ -777,7 +919,9 @@ Value Runtime::ReadProperty(
     std::string_view    name,
     const ObjectHandle* target,
     FieldSelection      fields) {
-    /** @brief Enters the context and retains exceptions from property access. */
+    /**
+     * @brief Enters the context and retains exceptions from property access.
+     */
     ContextScope scope(*this);
     try {
         return FromJavaScript(
@@ -802,7 +946,9 @@ std::shared_ptr<void> Runtime::ReadNative(
     const ObjectHandle*             target,
     std::optional<std::string_view> property,
     const void*                     nativeType) {
-    /** @brief Context preserving errors from property getters and native type validation. */
+    /**
+     * @brief Context preserving errors from property getters and native type validation.
+     */
     ContextScope scope(*this);
     try {
         const auto                 receiver = ResolveTarget(scope.context_, target);
@@ -823,7 +969,9 @@ void Runtime::DrainCollected() {
         return;
     }
 
-    /** @brief Detach pending releases first so destructors can safely reenter the runtime. */
+    /**
+     * @brief Detach pending releases first so destructors can safely reenter the runtime.
+     */
     CallbackList retired;
     retired.splice(retired.end(), retired_callbacks_);
     DrainCollectedInstances();
@@ -833,7 +981,9 @@ void Runtime::DrainCollected() {
  * @brief Release native instances outside V8 GC without waiting for the script to finish.
  */
 void Runtime::DrainCollectedInstances() {
-    /** @brief Detach records before running any destructor that can reenter the runtime. */
+    /**
+     * @brief Detach records before running any destructor that can reenter the runtime.
+     */
     auto* instance = std::exchange(retired_instances_, nullptr);
     while (instance) {
         const auto [first, last] = instances_.equal_range(instance->address_);
@@ -890,7 +1040,9 @@ void Runtime::UnqueueCollected() noexcept {
  * @brief Drain retired resources across contexts without walking live contexts on hot paths.
  */
 void Runtime::DrainIsolateCollected() {
-    /** @brief Shared queue remains valid when a native destructor closes a sibling context. */
+    /**
+     * @brief Shared queue remains valid when a native destructor closes a sibling context.
+     */
     auto& state = *isolate_state_;
     if (state.draining_) {
         return;
@@ -945,7 +1097,9 @@ v8::Local<v8::Object> Runtime::OpenObject(const std::shared_ptr<ObjectHandle>& o
  * @return Owned transfer value.
  */
 Value Runtime::ReadObject(const ObjectHandle& target, FieldSelection fields) {
-    /** @brief Context scope for reading the object's data and any JavaScript getters. */
+    /**
+     * @brief Context scope for reading the object's data and any JavaScript getters.
+     */
     ContextScope scope(*this);
     try {
         return FromJavaScript(isolate_, scope.context_, target.object_.Get(isolate_), fields);
@@ -1017,7 +1171,9 @@ std::string Runtime::StringifyObject(const ObjectHandle& target, unsigned indent
  * @return True if V8 supports calling the object.
  */
 bool Runtime::IsCallable(const ObjectHandle& target) {
-    /** @brief Context scope for accessing the persistent handle. */
+    /**
+     * @brief Context scope for accessing the persistent handle.
+     */
     ContextScope scope(*this);
     return target.object_.Get(isolate_)->IsCallable();
 }
@@ -1037,7 +1193,9 @@ v8::Local<v8::Value> Runtime::InvokeJavaScript(
     std::optional<std::string_view> method,
     std::span<const NativeValue>    arguments,
     bool                            construct) {
-    /** @brief Receiver and callable. A direct function call uses an undefined receiver. */
+    /**
+     * @brief Receiver and callable. A direct function call uses an undefined receiver.
+     */
     const auto           object   = ResolveTarget(context, target);
     v8::Local<v8::Value> callable = object;
     v8::Local<v8::Value> receiver = v8::Undefined(isolate_);
@@ -1055,7 +1213,9 @@ v8::Local<v8::Value> Runtime::InvokeJavaScript(
         throw std::length_error("too many JavaScript call arguments");
     }
 
-    /** @brief Local handle array, using the stack for typical JavaScript calls. */
+    /**
+     * @brief Local handle array, using the stack for typical JavaScript calls.
+     */
     std::array<v8::Local<v8::Value>, 8> inlineArguments;
     std::vector<v8::Local<v8::Value>>   largeArguments;
     std::span<v8::Local<v8::Value>>     values(inlineArguments);
@@ -1089,11 +1249,16 @@ Value Runtime::CallValue(
     std::span<const NativeValue>    arguments,
     bool                            copyResult,
     FieldSelection                  fields) {
-    /** @brief Context scope capturing JavaScript exceptions during lookup and execution. */
+    /**
+     * @brief Context scope capturing JavaScript exceptions during lookup and execution.
+     */
     ContextScope scope(*this);
     try {
         DispatchDebugger();
-        /** @brief Completion data copied before V8 clears its handle scope. */
+
+        /**
+         * @brief Completion data copied before V8 clears its handle scope.
+         */
         const auto result = InvokeJavaScript(scope.context_, target, method, arguments);
         auto       value =
             copyResult ? FromJavaScript(isolate_, scope.context_, result, fields) : Value{};
@@ -1116,11 +1281,16 @@ Object Runtime::CallObject(
     std::optional<std::string_view> method,
     std::span<const NativeValue>    arguments,
     bool                            construct) {
-    /** @brief Context scope capturing JavaScript exceptions during lookup and execution. */
+    /**
+     * @brief Context scope capturing JavaScript exceptions during lookup and execution.
+     */
     ContextScope scope(*this);
     try {
         DispatchDebugger();
-        /** @brief Object result pinned before releasing collected callbacks. */
+
+        /**
+         * @brief Object result pinned before releasing collected callbacks.
+         */
         auto object =
             RetainObject(InvokeJavaScript(scope.context_, target, method, arguments, construct));
         return object;
@@ -1143,7 +1313,9 @@ std::shared_ptr<void> Runtime::CallNative(
     std::optional<std::string_view> method,
     std::span<const NativeValue>    arguments,
     const void*                     nativeType) {
-    /** @brief Context that keeps the JS return value alive until native extraction completes. */
+    /**
+     * @brief Context that keeps the JS return value alive until native extraction completes.
+     */
     ContextScope scope(*this);
     try {
         DispatchDebugger();
@@ -1197,7 +1369,9 @@ void Runtime::PublishValue(
     std::string_view    name,
     const NativeValue&  value,
     const ObjectHandle* target) {
-    /** @brief Current context, destination and validated property key. */
+    /**
+     * @brief Current context, destination and validated property key.
+     */
     ContextScope scope(*this);
     const auto   destination = ResolveTarget(scope.context_, target);
     const auto   key         = CheckName(isolate_, scope.context_, destination, name);
@@ -1217,10 +1391,14 @@ v8::Local<v8::Function> Runtime::MakeFunction(
     v8::Local<v8::String>  name,
     CallbackList&          pending,
     CallbackFunction&&     callback) {
-    /** @brief Stable staging entry that survives splice into the runtime's list. */
+    /**
+     * @brief Stable staging entry that survives splice into the runtime's list.
+     */
     auto entry = pending.insert(pending.end(), std::make_unique<Callback>(std::move(callback)));
 
-    /** @brief JavaScript function dispatching through the stable callback. */
+    /**
+     * @brief JavaScript function dispatching through the stable callback.
+     */
     const auto function = RequireLocal(
         v8::Function::New(
             context,
@@ -1249,7 +1427,9 @@ Runtime::Callback::Callback(CallbackFunction&& function) : function_(std::move(f
  * @param info Collected function's callback record.
  */
 void Runtime::Callback::ResetHandle(const v8::WeakCallbackInfo<Callback>& info) {
-    /** @brief Callback being cleared before the deferred release may run. */
+    /**
+     * @brief Callback being cleared before the deferred release may run.
+     */
     auto* callback = info.GetParameter();
     callback->wrapper_.Reset();
     // A staged callback stays rooted by local handles until it is published.
@@ -1269,12 +1449,16 @@ void Runtime::PublishFunction(
     std::string_view    name,
     NativeFunction&&    function,
     const ObjectHandle* target) {
-    /** @brief Current context, destination and validated property key. */
+    /**
+     * @brief Current context, destination and validated property key.
+     */
     ContextScope scope(*this);
     const auto   destination = ResolveTarget(scope.context_, target);
     const auto   key         = CheckName(isolate_, scope.context_, destination, name);
 
-    /** @brief Staging entry kept only if the property is published successfully. */
+    /**
+     * @brief Staging entry kept only if the property is published successfully.
+     */
     CallbackList pending;
     const auto   native = MakeFunction(
         scope.context_, key, pending, [this, function = std::move(function)](const CallInfo& info) {
@@ -1294,12 +1478,16 @@ void Runtime::PublishBindings(
     std::string_view         name,
     std::span<const Binding> fields,
     const ObjectHandle*      target) {
-    /** @brief Current context, destination and validated property key. */
+    /**
+     * @brief Current context, destination and validated property key.
+     */
     ContextScope scope(*this);
     const auto   destination = ResolveTarget(scope.context_, target);
     const auto   key         = CheckName(isolate_, scope.context_, destination, name);
 
-    /** @brief Callback storage prepared privately before the binding becomes visible. */
+    /**
+     * @brief Callback storage prepared privately before the binding becomes visible.
+     */
     CallbackList pending;
     const auto   object = BuildObject(scope.context_, fields, pending, kBindingAttributes);
     DefineBinding(scope.context_, destination, key, object);
@@ -1331,6 +1519,7 @@ Object Runtime::RetainNativeObject(NativeObject&& object) {
     if (!object.object_) {
         throw std::invalid_argument("cannot wrap an empty C++ instance");
     }
+
     /**
      * @brief Enter this interpreter before creating the wrapper and persistent handle.
      */
@@ -1356,12 +1545,16 @@ v8::Local<v8::Object> Runtime::BuildObject(
      */
     const auto object = v8::Object::New(isolate_);
     for (const auto& field : fields) {
-        /** @brief Field name checked on the newly assembled object. */
+        /**
+         * @brief Field name checked on the newly assembled object.
+         */
         const auto property = CheckName(isolate_, context, object, field.name_);
         if (const auto* data = std::get_if<NativeValue>(&field.item_)) {
             DefineBinding(context, object, property, OpenValue(context, *data), attributes);
         } else {
-            /** @brief V8 function retaining its native callable independently of the descriptor. */
+            /**
+             * @brief V8 function retaining its native callable independently of the descriptor.
+             */
             const auto function = MakeFunction(
                 context,
                 property,
@@ -1389,15 +1582,21 @@ void Runtime::PublishObject(
         throw std::invalid_argument("native object is empty");
     }
 
-    /** @brief Current context and validated global key. */
+    /**
+     * @brief Current context and validated global key.
+     */
     ContextScope scope(*this);
     const auto   key = CheckName(isolate_, scope.context_, scope.context_->Global(), name);
 
-    /** @brief Wrapper and callback storage staged until the global can be published. */
+    /**
+     * @brief Wrapper and callback storage staged until the global can be published.
+     */
     const auto   wrapper = v8::Object::New(isolate_);
     CallbackList pending;
     for (const auto& method : methods) {
-        /** @brief Non-constructible method bound directly to the existing C++ object. */
+        /**
+         * @brief Non-constructible method bound directly to the existing C++ object.
+         */
         const auto methodKey = MakeString(isolate_, method.name_);
         const auto function  = MakeFunction(
             scope.context_,
@@ -1436,11 +1635,15 @@ void Runtime::PublishClass(
         throw std::invalid_argument("native class needs a constructor");
     }
 
-    /** @brief Current context and validated global key. */
+    /**
+     * @brief Current context and validated global key.
+     */
     ContextScope scope(*this);
     const auto   key = CheckName(isolate_, scope.context_, scope.context_->Global(), name);
 
-    /** @brief Staged constructor and methods retained once the class is published. */
+    /**
+     * @brief Staged constructor and methods retained once the class is published.
+     */
     CallbackList pending;
     pending.push_back(std::make_unique<Callback>([this, constructor](const CallInfo& info) {
         if (!info.IsConstructCall()) {
@@ -1457,7 +1660,9 @@ void Runtime::PublishClass(
             info.This(), std::move(object), ReadExternal(info.Data().As<v8::External>()));
     }));
 
-    /** @brief Constructor template with one internal field for the instance pointer. */
+    /**
+     * @brief Constructor template with one internal field for the instance pointer.
+     */
     const auto* classId = pending.back().get();
     const auto  type =
         v8::FunctionTemplate::New(isolate_, Dispatch, MakeExternal(isolate_, pending.back().get()));
@@ -1465,13 +1670,17 @@ void Runtime::PublishClass(
     const auto instance = type->InstanceTemplate();
     instance->SetInternalFieldCount(1);
 
-    /** @brief Signature limiting callbacks to receivers of this registered class. */
+    /**
+     * @brief Signature limiting callbacks to receivers of this registered class.
+     */
     const auto signature = v8::Signature::New(isolate_, type);
     for (const auto& method : methods) {
         pending.push_back(
             std::make_unique<Callback>(
                 [this, classId, invoke = method.invoke_](const CallInfo& info) {
-                    /** @brief Native instance record kept alive by the active receiver. */
+                    /**
+                     * @brief Native instance record kept alive by the active receiver.
+                     */
                     const auto* instance = ReadNativeInstance(info.This());
                     if (!instance || instance->class_id_ != classId) {
                         throw std::invalid_argument("invalid receiver for native method");
@@ -1495,7 +1704,9 @@ void Runtime::PublishClass(
                                 }));
                 }));
 
-        /** @brief Non-constructible prototype method tied to this class. */
+        /**
+         * @brief Non-constructible prototype method tied to this class.
+         */
         const auto function = v8::FunctionTemplate::New(
             isolate_,
             Dispatch,
@@ -1505,6 +1716,7 @@ void Runtime::PublishClass(
             v8::ConstructorBehavior::kThrow);
         type->PrototypeTemplate()->Set(MakeString(isolate_, method.name_), function, v8::DontEnum);
     }
+
     /**
      * @brief Stage the first registration for this native type before publishing the constructor.
      */
@@ -1623,14 +1835,20 @@ std::shared_ptr<void> Runtime::UnwrapNativeObject(
  * @param info Borrowed V8 call information.
  */
 void Runtime::Dispatch(const CallInfo& info) {
-    /** @brief Current isolate and the callback retained by the runtime. */
+    /**
+     * @brief Current isolate and the callback retained by the runtime.
+     */
     auto* isolate  = info.GetIsolate();
     auto* callback = static_cast<Callback*>(ReadExternal(info.Data().As<v8::External>()));
 
-    /** @brief Error returned to JavaScript after the conversion catcher exits. */
+    /**
+     * @brief Error returned to JavaScript after the conversion catcher exits.
+     */
     v8::Local<v8::Value> error;
     {
-        /** @brief Captures exceptions raised by JavaScript during argument or result conversion. */
+        /**
+         * @brief Captures exceptions raised by JavaScript during argument or result conversion.
+         */
         v8::TryCatch conversionError(isolate);
         try {
             callback->function_(info);

@@ -43,7 +43,7 @@ std::filesystem::path GlesLibrary(const std::filesystem::path& directory) {
     return directory / "libGLESv2.dll";
 #elif defined(__APPLE__)
     return directory / "libGLESv2.dylib";
-#elif defined(__ANDROID__)
+#elif defined(__ANDROID__) || defined(NXR_PLATFORM_OHOS)
     return directory / (directory.empty() ? "libGLESv3.so" : "libGLESv2.so");
 #else
     return directory / "libGLESv2.so";
@@ -73,7 +73,7 @@ DynamicLibrary::DynamicLibrary(const std::filesystem::path& file) {
     }
 #else
     handle_ = dlopen(file.c_str(), RTLD_LOCAL | RTLD_NOW);
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(NXR_DESKTOP_GLES_WSI)
     /*
      * A production desktop can have only the SONAME from the runtime package. Keep
      * explicit ANGLE directories paired and never replace them with system libraries.

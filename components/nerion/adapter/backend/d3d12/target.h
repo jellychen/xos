@@ -9,6 +9,10 @@
 #include "graphics.h"
 #include "../../../core/pixel-size.h"
 
+#if defined(NXR_HAS_D3D12_SKIA)
+#include "include/core/SkSurface.h"
+#endif
+
 namespace XOS::Nerion::Detail::D3D {
 
 /**
@@ -46,6 +50,13 @@ struct Target {
     ComPtr<ID3D12Resource>       color_, msaa_, depth_;
     ComPtr<ID3D12DescriptorHeap> colors_, depths_;
 
+#if defined(NXR_HAS_D3D12_SKIA)
+    /**
+     * @brief Ganesh wrapper for the same retained color resource, created only for Skia layers.
+     */
+    sk_sp<SkSurface> skia_surface_;
+#endif
+
     /**
      * @brief Allocate the resolved View color and persistent render-target descriptors.
      * @param device Owning graphics device.
@@ -62,6 +73,23 @@ struct Target {
         UINT          samples,
         UINT          levels      = 1,
         bool          sampleDepth = false);
+
+    /**
+     * @brief Prepare reusable attachments for an imported final output.
+     * @param device Owner of the native texture and descriptor.
+     * @param size Physical extent of the output.
+     * @param samples Requested raster coverage samples before resolving into the host texture.
+     * @param sampleDepth Whether a following pass samples the raster depth.
+     * @param format Linear render-target view of the host's storage format.
+     */
+    Target(ID3D12Device* device, PixelSize size, UINT samples, bool sampleDepth, DXGI_FORMAT format);
+
+    /**
+     * @brief Bind the output color for one recording while keeping its cached scene attachments.
+     * @param device Native device that writes the color descriptor.
+     * @param color Renderable resource whose typed view matches this attachment's color format.
+     */
+    void BindOutputColor(ID3D12Device* device, ID3D12Resource* color);
 
     /**
      * @brief Address an individual mip's render-target descriptor.

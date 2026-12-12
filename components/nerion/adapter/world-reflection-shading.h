@@ -1,6 +1,6 @@
 /**
  * @file world-reflection-shading.h
- * @brief Shared bounded emissive triangle tracing for Metal, GLES and Vulkan reflections.
+ * @brief Shared bounded emissive triangle tracing for native scene reflections.
  */
 
 #ifndef NXR_ADAPTER_WORLD_REFLECTION_SHADING_H
@@ -21,7 +21,15 @@ inline constexpr auto worldReflectionShading = R"shader(
 #define NXR_WORLD_RECORDS
 #define NXR_WORLD_FORWARD
 #define NXR_WORLD_READ(index) NxrReadReflectionEmitter(index)
+#ifdef NXR_HLSL_REFLECTION
+#define NXR_WORLD_ATAN2(y, x) atan2(y, x)
+#else
 #define NXR_WORLD_ATAN2(y, x) atan(y, x)
+#endif
+#endif
+
+#ifndef NXR_REFLECTION_LOOP
+#define NXR_REFLECTION_LOOP
 #endif
 
 struct NxrWorldRadiance {
@@ -45,14 +53,18 @@ bool NxrWorldBoxHit(float3 origin, float3 inverseRay, float3 low, float3 high, f
            min(maximum, min(far.x, min(far.y, far.z)));
 }
 
-float NxrWorldTriangleHit(float3 origin, float3 direction, float maximum,
+/*
+ * Preserve the signed determinant to select front or back radiance without
+ * evaluating a second intersection. Visibility-only callers use X alone.
+ */
+float2 NxrWorldTriangleHit(float3 origin, float3 direction, float maximum,
                          float3 a, float3 b, float3 c, bool doubleSided) {
     float3 ab = b - a;
     float3 ac = c - a;
     float3 p = cross(direction, ac);
     float determinant = dot(ab, p);
     if ((doubleSided ? abs(determinant) : determinant) <= 1e-7) {
-        return 0.0;
+        return float2(0.0, 0.0);
     }
     float3 s = origin - a;
     float3 q = cross(s, ab);
@@ -60,13 +72,25 @@ float NxrWorldTriangleHit(float3 origin, float3 direction, float maximum,
     float u = dot(s, p) * invDet;
     float v = dot(direction, q) * invDet;
     float t = dot(ac, q) * invDet;
-    return u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.001 && t < maximum ? t : 0.0;
+    bool hit = u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.001 && t < maximum;
+    return float2(hit ? t : 0.0, determinant);
+}
+
+/*
+ * Only reflection proxies use the spare lanes. Authored double-sided
+ * emitters share the same radiance on both sides.
+ */
+float3 NxrWorldFaceColor(NXR_WORLD_RECORDS uint first, bool reverseFace) {
+    float4 color = NXR_WORLD_READ(first + 3u);
+    return reverseFace ? float3(NXR_WORLD_READ(first + 1u).w,
+        NXR_WORLD_READ(first + 2u).w, color.w) : color.rgb;
 }
 
 bool NxrWorldBlocked(NXR_WORLD_RECORDS
                      float3 origin, float3 ray, float3 inverseRay, float maximum,
                      uint bounds, uint count) {
     uint geometry = bounds + count * 2u;
+    NXR_REFLECTION_LOOP
     for (uint node = 0u; node < count;) {
         float4 low = NXR_WORLD_READ(bounds + node * 2u);
         float4 high = NXR_WORLD_READ(bounds + node * 2u + 1u);
@@ -81,10 +105,11 @@ bool NxrWorldBlocked(NXR_WORLD_RECORDS
         }
         uint first = geometry + uint(low.w) * 3u;
         uint end = first + uint(high.w) * 3u;
+        NXR_REFLECTION_LOOP
         for (uint index = first; index < end; index += 3u) {
             if (NxrWorldTriangleHit(origin, ray, maximum, NXR_WORLD_READ(index).xyz,
                                     NXR_WORLD_READ(index + 1u).xyz,
-                                    NXR_WORLD_READ(index + 2u).xyz, true) > 0.0) {
+                                    NXR_WORLD_READ(index + 2u).xyz, true).x > 0.0) {
                 return true;
             }
         }
@@ -94,10 +119,10 @@ bool NxrWorldBlocked(NXR_WORLD_RECORDS
 
 float4 NxrTraceWorldEmitter(NXR_WORLD_RECORDS float3 origin, float3 ray, float maximum,
                            float3 lower, float3 upper) {
-    float3 sign = step(float3(0.0), ray) * 2.0 - 1.0;
-    float3 inverseRay = sign / max(abs(ray), float3(1e-6));
+    float3 sign = step(float3(0.0, 0.0, 0.0), ray) * 2.0 - 1.0;
+    float3 inverseRay = sign / max(abs(ray), float3(1e-6, 1e-6, 1e-6));
     if (!NxrWorldBoxHit(origin, inverseRay, lower, upper, maximum)) {
-        return float4(0.0);
+        return float4(0.0, 0.0, 0.0, 0.0);
     }
 
     float4 counts = NXR_WORLD_READ(0u);
@@ -105,23 +130,53 @@ float4 NxrTraceWorldEmitter(NXR_WORLD_RECORDS float3 origin, float3 ray, float m
     uint blockers = uint(counts.y);
     float nearest = maximum;
     uint hitRecord = 0u;
+    bool reverseFace = false;
+    NXR_REFLECTION_LOOP
     for (uint index = uint(counts.w); index < emitters; ++index) {
         uint first = 1u + 4u * index;
         float4 a = NXR_WORLD_READ(first);
-        float t = NxrWorldTriangleHit(origin, ray, nearest, a.xyz,
-            NXR_WORLD_READ(first + 1u).xyz, NXR_WORLD_READ(first + 2u).xyz, a.w > 0.0);
-        if (t > 0.0) {
-            nearest = t;
-            hitRecord = first + 3u;
+        float2 hit = NxrWorldTriangleHit(origin, ray, nearest, a.xyz,
+            NXR_WORLD_READ(first + 1u).xyz, NXR_WORLD_READ(first + 2u).xyz, a.w != 0.0);
+        if (hit.x > 0.0) {
+            nearest = hit.x;
+            hitRecord = first;
+            reverseFace = a.w < 0.0 && hit.y < 0.0;
         }
     }
 
     // Exclude the hit surface from the visibility segment so it does not shadow itself.
     if (hitRecord == 0u || NxrWorldBlocked(NXR_WORLD_FORWARD origin, ray, inverseRay,
                                          nearest - 0.003, 1u + emitters * 4u, blockers)) {
-        return float4(0.0);
+        return float4(0.0, 0.0, 0.0, 0.0);
     }
-    return float4(NXR_WORLD_READ(hitRecord).rgb, nearest);
+    return float4(NxrWorldFaceColor(NXR_WORLD_FORWARD hitRecord, reverseFace), nearest);
+}
+
+/**
+ * @brief Recover the missing fraction of one sampled direction from the nearest lit surface.
+ * @param origin Biased world position of the receiver.
+ * @param ray Same visible-GGX direction used for the screen trace.
+ * @param maximum World-space trace range.
+ * @param lower Minimum bounds of the reflection records.
+ * @param upper Maximum bounds of the reflection records.
+ * @param missing Remaining confidence after the screen trace.
+ * @return Premultiplied radiance, distance and coverage for the offscreen contribution.
+ */
+NxrWorldRadiance NxrFillReflectionRay(NXR_WORLD_RECORDS float3 origin, float3 ray,
+    float maximum, float3 lower, float3 upper, float missing) {
+    NxrWorldRadiance result;
+    result.radiance = float3(0.0, 0.0, 0.0);
+    result.distance = 0.0;
+    result.coverage = 0.0;
+    if (missing > 0.001) {
+        float4 hit = NxrTraceWorldEmitter(NXR_WORLD_FORWARD origin, ray, maximum, lower, upper);
+        if (hit.w > 0.0) {
+            result.coverage = missing * (1.0 - smoothstep(0.8, 1.0, hit.w / maximum));
+            result.radiance = hit.rgb * result.coverage;
+            result.distance = hit.w * result.coverage;
+        }
+    }
+    return result;
 }
 
 // Reject emitters that cannot overlap even the widest nonzero lobe around the reflected ray.
@@ -172,20 +227,20 @@ float2 NxrRoughWorldVisibleTap(NXR_WORLD_RECORDS float3 origin, float3 segment,
                               float maximum, uint blockerBounds, uint blockers) {
     float distance = length(segment);
     if (distance <= 0.004 || distance >= maximum) {
-        return float2(0.0);
+        return float2(0.0, 0.0);
     }
     float3 direction = segment / distance;
     float weight = NxrRoughWorldDensity(direction, ray, normal, alphaSquared, cutoff);
     if (weight <= 0.0) {
-        return float2(0.0);
+        return float2(0.0, 0.0);
     }
     if (blockers > 0u) {
-        float3 sign = step(float3(0.0), direction) * 2.0 - 1.0;
-        float3 inverse = sign / max(abs(direction), float3(1e-6));
+        float3 sign = step(float3(0.0, 0.0, 0.0), direction) * 2.0 - 1.0;
+        float3 inverse = sign / max(abs(direction), float3(1e-6, 1e-6, 1e-6));
         // Stop in front of the sampled triangle so it cannot occlude its own radiance.
         if (NxrWorldBlocked(NXR_WORLD_FORWARD origin, direction, inverse, distance - 0.003,
                             blockerBounds, blockers)) {
-            return float2(0.0);
+            return float2(0.0, 0.0);
         }
     }
     float visible = weight * (1.0 - smoothstep(0.8, 1.0, distance / maximum));
@@ -196,7 +251,7 @@ NxrWorldRadiance NxrRoughWorldReflection(NXR_WORLD_RECORDS
     float3 origin, float3 ray, float3 normal, float roughness, float maximum,
     float3 lower, float3 upper) {
     NxrWorldRadiance result;
-    result.radiance = float3(0.0);
+    result.radiance = float3(0.0, 0.0, 0.0);
     result.coverage = 0.0;
     result.distance = 0.0;
     float alpha = roughness * roughness;
@@ -210,6 +265,7 @@ NxrWorldRadiance NxrRoughWorldReflection(NXR_WORLD_RECORDS
     uint emitters = uint(counts.x);
     uint blockers = uint(counts.y);
     uint blockerBounds = 1u + emitters * 4u;
+    NXR_REFLECTION_LOOP
     for (uint index = uint(counts.w); index < emitters; ++index) {
         uint first = 1u + 4u * index;
         float4 a = NXR_WORLD_READ(first);
@@ -225,7 +281,8 @@ NxrWorldRadiance NxrRoughWorldReflection(NXR_WORLD_RECORDS
         float3 v1 = b - origin;
         float3 v2 = c - origin;
         float3 faceNormal = cross(b - a.xyz, c - a.xyz);
-        if (a.w <= 0.0 && dot(faceNormal, v0) >= 0.0) {
+        bool reverseFace = dot(faceNormal, v0) >= 0.0;
+        if (a.w == 0.0 && reverseFace) {
             continue;
         }
 
@@ -243,7 +300,7 @@ NxrWorldRadiance NxrRoughWorldReflection(NXR_WORLD_RECORDS
         float3 du = (v1 - v0) * 0.25;
         float3 dv = (v2 - v0) * 0.25;
         float3 offset = (du + dv) / 3.0;
-        float2 visible = float2(0.0);
+        float2 visible = float2(0.0, 0.0);
         for (int row = 0; row < 4; ++row) {
             for (int column = 0; column < 4 - row; ++column) {
                 float3 cell = v0 + du * float(column) + dv * float(row);
@@ -260,7 +317,8 @@ NxrWorldRadiance NxrRoughWorldReflection(NXR_WORLD_RECORDS
         }
         float pointArea = angle / 16.0;
         float coverage = visible.x * pointArea;
-        result.radiance += NXR_WORLD_READ(first + 3u).rgb * coverage;
+        result.radiance += NxrWorldFaceColor(NXR_WORLD_FORWARD first,
+            a.w < 0.0 && reverseFace) * coverage;
         result.coverage += coverage;
         result.distance += visible.y * pointArea;
     }
@@ -274,18 +332,21 @@ NxrWorldRadiance NxrRoughWorldReflection(NXR_WORLD_RECORDS
 
 NxrWorldRadiance NxrSampleWorldReflection(NXR_WORLD_RECORDS
     float3 origin, float3 ray, float3 normal, float roughness, float maximum,
-    float4 lower, float4 upper, float worldWeight) {
+    float4 lower, float4 upper, float worldWeight, bool prefiltered) {
     NxrWorldRadiance result;
-    result.radiance = float3(0.0);
+    result.radiance = float3(0.0, 0.0, 0.0);
     result.coverage = 0.0;
     result.distance = 0.0;
     if (lower.w <= 0.0 || worldWeight <= 0.001 || dot(ray, normal) <= 0.0) {
         return result;
     }
 
-    // Keep exact visibility and edge positions for mirrors. Blend into area integration
-    // only as the material moves away from a mirror-like reflectance distribution.
-    float lobe = smoothstep(0.10, 0.32, roughness);
+    /*
+     * The filtered surface path already integrated the GGX directions. Its
+     * residual weight represents only the central mirror ray. Applying the
+     * 16-tap area integral again would blur that ray and duplicate visibility work.
+     */
+    float lobe = prefiltered && upper.w > 0.0 ? 0.0 : smoothstep(0.10, 0.32, roughness);
     if (lobe < 1.0) {
         float4 hit = NxrTraceWorldEmitter(NXR_WORLD_FORWARD origin, ray, maximum,
                                          lower.xyz, upper.xyz);

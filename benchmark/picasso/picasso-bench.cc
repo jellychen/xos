@@ -16,6 +16,7 @@
 #include <iomanip>
 #include <iostream>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -113,6 +114,51 @@ Timing Measure(const auto& draw, int iterations = kIterations) {
             std::chrono::duration<double, std::nano>(Clock::now() - start).count() / iterations;
     }
     return Summarize(samples);
+}
+
+/**
+ * @brief Measures complete raster writes and the cost of reading their output immediately.
+ */
+void MeasureRasterWrites() {
+    Image                image(kWidth, kHeight);
+    Canvas               canvas(image);
+    std::array<Paint, 3> paints;
+    for (int i = 0; i < 3; ++i) {
+        const std::array<ColorStop, 3> stops{
+            {{0, 0xff204090}, {0.25, i == 2 ? 0xff22bce0u : 0xffe0bc22u}, {1, 0xff2177cc}}
+        };
+        const auto end = i == 1 ? Point{0, kHeight} : Point{kWidth, 0};
+        paints[i].SetGradient(Gradient::Linear({}, end, stops));
+        paints[i].SetOperator(BlendOperator::SOURCE);
+    }
+    int frame = 0;
+    Report(
+        "Horizontal gradient",
+        Measure([&] { canvas.DrawRect(0, 0, kWidth, kHeight, paints[0]); }, 96));
+    Report(
+        "Vertical gradient",
+        Measure([&] { canvas.DrawRect(0, 0, kWidth, kHeight, paints[1]); }, 96));
+    Report(
+        "Alternating horizontal gradients",
+        Measure([&] { canvas.DrawRect(0, 0, kWidth, kHeight, paints[2 * (frame++ % 2)]); }, 96));
+
+    /**
+     * @brief Replaces the full image, changing every pixel on successive draws.
+     */
+    const auto clear = [&] { canvas.Clear(frame++ % 2 ? 0xff98245bu : 0xff285bacu); };
+    Report("Alternating clear", Measure(clear, 96));
+    std::uint64_t checksum = 0;
+    Report(
+        "Alternating clear and complete readback",
+        Measure(
+            [&] {
+                clear();
+                for (auto pixel : std::as_const(image).Pixels()) {
+                    checksum += pixel;
+                }
+            },
+            96));
+    std::cout << "Observed pixel sum " << checksum << '\n';
 }
 
 /**
@@ -380,6 +426,10 @@ void MeasureStages(bool withPressure) {
  * @return Process status.
  */
 int main(int argc, char* argv[]) {
+    if (argc == 2 && std::string_view(argv[1]) == "--raster-writes") {
+        MeasureRasterWrites();
+        return EXIT_SUCCESS;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--dynamic-dashes") {
         MeasureDynamicDashes();
         return EXIT_SUCCESS;
@@ -393,7 +443,8 @@ int main(int argc, char* argv[]) {
     }
     const bool withPressure = argc == 2 && std::string_view(argv[1]) == "--cache";
     if (argc != 1 && !withPressure) {
-        std::cerr << "Usage: picasso_bench [--cache | --dirty-dashboard | --curves-regions | --dynamic-dashes]\n";
+        std::cerr << "Usage: picasso_bench [--cache | --dirty-dashboard | --curves-regions | "
+                     "--dynamic-dashes | --raster-writes]\n";
         return EXIT_FAILURE;
     }
     Image image(kWidth, kHeight);

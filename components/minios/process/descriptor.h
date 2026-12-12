@@ -6,13 +6,17 @@
 #ifndef MINIOS_PROCESS_DESCRIPTOR_H
 #define MINIOS_PROCESS_DESCRIPTOR_H
 
+#include "abi/poll.h"
+
 #include <stdint.h>
 
 namespace XOS::MiniOS::Detail {
 
 struct Process;
+struct Watch;
 
-constexpr unsigned kDescriptorCount = 32;
+constexpr unsigned kDefaultDescriptors = 1024;
+constexpr unsigned kDescriptorCount    = 1u << 20;
 
 /**
  * @brief Kernel resource referenced by an open file descriptor.
@@ -58,6 +62,11 @@ enum class DescriptorKind {
      * @brief Unix98 pseudoterminal slave.
      */
     PTY_SLAVE,
+    EVENT,
+    TIMER,
+    EPOLL,
+    RING,
+    KQUEUE,
 };
 
 /**
@@ -80,6 +89,15 @@ struct OpenDescription {
      * @brief Access mode and file status flags shared by all aliases.
      */
     unsigned status_ = 0;
+    /** @brief Weak epoll subscriptions, detached before final release. */
+    struct Watch* observers_ = nullptr;
+    /** @brief Reverse links for descriptor-backed kqueue subscriptions. */
+    struct Knote* notes_ = nullptr;
+
+    /** @brief Checks whether a direct transfer needs to publish readiness changes. */
+    bool Watched() const noexcept {
+        return observers_ || notes_;
+    }
 };
 
 /**
@@ -106,6 +124,10 @@ public:
      */
     void SetFlags(unsigned flags) noexcept;
 
+private:
+
+    friend class DescriptorTable;
+
     /**
      * @brief Installs a resource in an empty slot and acquires a reference.
      * @param description Resource opened or inherited by this slot.
@@ -118,8 +140,6 @@ public:
      * @return True when the resource lost its last reference.
      */
     bool Reset() noexcept;
-
-private:
 
     /**
      * @brief Shared resource, or null.
@@ -182,8 +202,9 @@ private:
  * @brief Initializes descriptors in a new process.
  * @param process New process with an empty descriptor table.
  * @param parent Parent to inherit from, or null to install the console.
+ * @return False after rolling back a failed inheritance allocation.
  */
-void InitializeDescriptors(Process& process, const Process* parent) noexcept;
+[[nodiscard]] bool InitializeDescriptors(Process& process, const Process* parent) noexcept;
 
 /**
  * @brief Drops all process descriptors, optionally restricted to FD_CLOEXEC slots.
@@ -191,6 +212,11 @@ void InitializeDescriptors(Process& process, const Process* parent) noexcept;
  * @param onlyExec True to close only descriptors marked for an exec.
  */
 void CloseDescriptors(Process& process, bool onlyExec = false) noexcept;
+
+/**
+ * @brief Applies close or close-on-exec to an inclusive interval of occupied slots.
+ */
+int CloseRange(Process& process, unsigned first, unsigned last, unsigned flags) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

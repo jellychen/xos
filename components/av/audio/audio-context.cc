@@ -4,11 +4,15 @@
  */
 
 #include "audio-context.h"
+#if !defined(XOS_AV_STUB)
 #include "audio-reader.h"
 #include "audio-voice.h"
 #include "audio-device-control.h"
 #include "audio-stream.h"
+#include "system-support.h"
+#include "unsupported/error.h"
 #include <net/protocol/http/downloader.h>
+#endif
 
 #include <string>
 #include <cmath>
@@ -17,6 +21,99 @@
 #include <utility>
 
 namespace XOS {
+
+#if !defined(XOS_AV_STUB)
+namespace {
+
+/**
+ * @brief Admit a native voice only when the platform can send it to an output device.
+ * @tparam Queue Source-specific operation using the existing asynchronous playback path.
+ * @param queue Invoked once after the capability check, before any worker has been started.
+ * @return The admitted voice or a typed error. Later failures remain on the voice.
+ */
+template <class Queue>
+AV::Result<AudioVoiceId> TryPlayback(Queue queue) {
+    using Result = AV::Result<AudioVoiceId>;
+    using Code   = AV::Error::Code;
+
+    /*
+     * A codec-only build can still render offline with the original Play methods.
+     * Native requests must fail before copying bytes or constructing a Net session.
+     */
+    if (Audio::IsCurrentSystemSupported() != SystemSupport::SUPPORTED) {
+        return Result::Failure({Code::UNSUPPORTED, "Native audio output is unavailable"});
+    }
+    try {
+        /*
+         * Admission can fail independently of the platform when the mixer is full.
+         */
+        const auto voice = queue();
+        if (voice == kInvalidAudioVoice) {
+            return Result::Failure({Code::VOICE_LIMIT, "No free audio voice"});
+        }
+        return Result::Success(voice);
+    } catch (const std::invalid_argument& error) {
+        return Result::Failure({Code::INVALID_ARGUMENT, error.what()});
+    } catch (const std::system_error& error) {
+        const auto code =
+            error.code() == std::errc::operation_not_supported ? Code::UNSUPPORTED : Code::INTERNAL;
+        return Result::Failure({code, error.what()});
+    } catch (const std::exception& error) {
+        return Result::Failure({Code::INTERNAL, error.what()});
+    } catch (...) {
+        return Result::Failure({Code::INTERNAL, "Could not queue audio playback"});
+    }
+}
+
+}  // namespace
+
+/**
+ * @brief Queue file playback after checking the linked backend.
+ * @param path File to open on the worker.
+ * @param options Initial voice settings.
+ * @return Voice identifier or immediate admission error.
+ */
+AV::Result<AudioVoiceId> AudioContext::TryPlayFile(
+    const std::filesystem::path& path,
+    const AudioPlayOptions&      options) {
+    return TryPlayback([&] { return PlayFile(path, options); });
+}
+
+/**
+ * @brief Copy a borrowed source only after the native output check.
+ * @param bytes Encoded data borrowed until return.
+ * @param options Initial voice settings.
+ * @return Voice identifier or immediate admission error.
+ */
+AV::Result<AudioVoiceId> AudioContext::TryPlayMemory(
+    std::span<const std::byte> bytes,
+    const AudioPlayOptions&    options) {
+    return TryPlayback([&] { return PlayMemory(bytes, options); });
+}
+
+/**
+ * @brief Transfer an owned source only after the native output check.
+ * @param bytes Encoded data to move to the worker.
+ * @param options Initial voice settings.
+ * @return Voice identifier or immediate admission error.
+ */
+AV::Result<AudioVoiceId> AudioContext::TryPlayMemory(
+    std::vector<std::byte>&& bytes,
+    const AudioPlayOptions&  options) {
+    return TryPlayback([&] { return PlayMemory(std::move(bytes), options); });
+}
+
+/**
+ * @brief Create the Net session only after the native output check.
+ * @param url Address to open on the worker.
+ * @param options Initial voice settings.
+ * @return Voice identifier or immediate admission error.
+ */
+AV::Result<AudioVoiceId> AudioContext::TryPlayUrl(
+    std::string_view        url,
+    const AudioPlayOptions& options) {
+    return TryPlayback([&] { return PlayUrl(url, options); });
+}
 
 /**
  * @brief Construct an audio context that can be opened or used offline.
@@ -58,6 +155,12 @@ void AudioContext::Stop() noexcept {
  * @return Completion future carrying any startup error.
  */
 std::future<void> AudioContext::StartAsync() {
+    /*
+     * An offline-only build has no device to open or recover on a worker.
+     */
+    if (Audio::IsCurrentSystemSupported() != SystemSupport::SUPPORTED) {
+        return Detail::UnsupportedAudioAsync<void>();
+    }
     if (!device_) {
         device_ = std::make_unique<Detail::AudioDeviceControl>(mixer_);
     }
@@ -238,6 +341,8 @@ AudioVoiceId AudioContext::PlayReader(
         std::make_shared<Detail::AudioStream>(std::move(open), options.loop_, std::move(cancel));
     return mixer_.AddVoice(std::move(voice));
 }
+
+#endif
 
 /**
  * @brief Access the shared mixer for playback commands or offline render.

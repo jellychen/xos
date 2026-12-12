@@ -6,22 +6,39 @@
 #include "substrate-material.h"
 
 #include <algorithm>
+#include <cmath>
 #include <glm/common.hpp>
 
 namespace XOS::Nerion::Detail::D3D {
 
 /**
- * @brief Avoid assembling packed maps for models that have no film or fiber contribution.
+ * @brief Use the core pipeline when the extra reflection and diffuse lobes are inactive.
  * @param material Borrowed immutable Standard parameters, or null.
  * @return True when any of the supported substrate lobes can contribute.
  */
 bool HasSubstrate(const MeshStandardParameters* material) noexcept {
     return material &&
-           (MaterialDataLayout::UsesFilm(*material) || MaterialDataLayout::UsesSheen(*material));
+           (material->alpha_map_ || material->anisotropy_ > 0 || material->diffuse_roughness_ > 0 ||
+            MaterialDataLayout::UsesFilm(*material) || MaterialDataLayout::UsesSheen(*material));
 }
 
 /**
- * @brief Stage active film and sheen data after the ordinary material block.
+ * @brief Estimate descriptor demand without assembling the packed atlas in the preflight.
+ * @param material Borrowed Standard parameters, or null for a classic surface.
+ * @return True when this material adds a native or packed substrate image.
+ */
+bool HasSubstrateMaps(const MeshStandardParameters* material) noexcept {
+    return material &&
+           (material->alpha_map_ || (material->anisotropy_ > 0 && material->anisotropy_map_) ||
+            (material->diffuse_roughness_ > 0 && material->diffuse_roughness_map_) ||
+            ((material->iridescence_map_ || material->iridescence_thickness_map_) &&
+             MaterialDataLayout::UsesFilm(*material)) ||
+            ((material->sheen_color_map_ || material->sheen_roughness_map_) &&
+             MaterialDataLayout::UsesSheen(*material)));
+}
+
+/**
+ * @brief Stage the optional scattering controls after the ordinary material block.
  * @param material Immutable Standard settings.
  * @param layout Packed image metadata borrowed from the current material.
  * @param secondary True if the draw geometry can sample non-primary UVs.
@@ -38,14 +55,32 @@ SubstrateMaterial SubstrateMaterial::Pack(
      */
     result.rows_ = layout.Rows();
     const std::array bindings{
+        &material.anisotropy_map_,
         &material.iridescence_map_,
         &material.iridescence_thickness_map_,
         &material.sheen_color_map_,
-        &material.sheen_roughness_map_};
+        &material.sheen_roughness_map_,
+        &material.diffuse_roughness_map_,
+        &material.alpha_map_};
+    static_assert(bindings.size() == map_count_);
     for (unsigned slot = 0; slot < bindings.size(); ++slot) {
-        if (layout.Source(MaterialDataLayout::FILM + slot)) {
+        if (layout.Source(slot)) {
             result.coordinates_[slot] = PackTextureUv(*bindings[slot], secondary);
         }
+    }
+    /*
+     * Compute the authored angle on the CPU. Leave rough diffuse unclamped
+     * until the shader applies its red-channel multiplier.
+     */
+    if (material.anisotropy_ > 0) {
+        const float strength = std::min(material.anisotropy_, 1.0f);
+        const float rotation = material.anisotropy_rotation_;
+        result.scattering_.x = strength * std::cos(rotation);
+        result.scattering_.y = strength * std::sin(rotation);
+        result.scattering_.z = strength;
+    }
+    if (material.diffuse_roughness_ > 0) {
+        result.scattering_.w = material.diffuse_roughness_;
     }
     if (layout.FilmEnabled()) {
         result.film_ = {

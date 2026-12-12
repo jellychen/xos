@@ -388,6 +388,11 @@ private:
     CADisplayLink* display_link_ = nullptr;
 
     /**
+     * @brief A logical one-shot request awaiting delivery on the current AppKit display link.
+     */
+    bool display_link_pending_ = false;
+
+    /**
      * @brief Screen paired with the active AppKit display link, or nil before binding it.
      */
     NSScreen* display_link_screen_ = nil;

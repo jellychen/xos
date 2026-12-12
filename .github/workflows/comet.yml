@@ -5,7 +5,10 @@ on:
     paths:
       - .github/workflows/comet.yml
       - benchmark/comet/**
+      - benchmark/mimalloc/run-wasi.mjs
       - benchmark/run-clean.py
+      - common/build-options.lua
+      - common/platform.lua
       - common/timer/**
       - common/types/system-support.h
       - components/comet/**
@@ -39,8 +42,55 @@ jobs:
       - uses: xmake-io/github-action-setup-xmake@v1
         with:
           xmake-version: "3.1.0"
-      - name: Test loopback and connection recovery
-        run: python benchmark/run-clean.py --comet_only=y -m release -y -- xmake test -y "comet_*/*"
+      - name: Check platform selection and aliases
+        run: xmake lua benchmark/comet/platform-tests.lua
+      - name: Configure Comet
+        run: xmake f --comet_only=y -m release -y
+      - name: Require native transports
+        run: xmake build -y comet_tests
+      - name: Test loopback and recovery
+        run: xmake test -y "comet_*/*"
+      - name: Check the dependency-free API
+        run: python benchmark/run-clean.py --comet_only=y --comet_stub=y -m release -y -- xmake test -y "comet_unsupported_tests/*"
+      - name: Check Generic and missing SDK fallback
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          python benchmark/run-clean.py --comet_only=y -p cross -a x86_64 --toolchain=clang \
+            --target_os=Generic -m release -y -- xmake test -y "comet_unsupported_tests/*"
+          python benchmark/run-clean.py --comet_only=y --comet_kcp_root="$RUNNER_TEMP/absent" \
+            -m release -y -- xmake test -y "comet_unsupported_tests/*"
+      - name: Link watchOS without socket dependencies
+        if: matrix.os == 'macos-15'
+        run: python benchmark/run-clean.py --comet_only=y -p watchos -a arm64_32 -m release -y -- xmake build -y comet_unsupported_tests
+
+  webassembly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.0"
+      - name: Run the Emscripten API tests
+        run: |
+          emsdk="$RUNNER_TEMP/emsdk"
+          git clone --depth 1 --branch 5.0.0 https://github.com/emscripten-core/emsdk.git "$emsdk"
+          "$emsdk/emsdk" install 5.0.0
+          "$emsdk/emsdk" activate 5.0.0
+          source "$emsdk/emsdk_env.sh"
+          python3 benchmark/run-clean.py --comet_only=y -p wasm -a wasm32 --emsdk="$emsdk" \
+            -m release -y -- xmake test -y "comet_unsupported_tests/*"
+      - name: Run the WASI API tests
+        run: |
+          sdk=wasi-sdk-34.0-x86_64-linux
+          curl -fsSL --retry 3 "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$sdk.tar.gz" \
+            --output "$RUNNER_TEMP/$sdk.tar.gz"
+          echo "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  $RUNNER_TEMP/$sdk.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$sdk.tar.gz" -C "$RUNNER_TEMP"
+          python3 benchmark/run-clean.py --comet_only=y -p cross -a wasm32 --toolchain=wasi \
+            --target_os=WASI --sdk="$RUNNER_TEMP/$sdk" -m release -y -- xmake test -y "comet_unsupported_tests/*"
 
   soak:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.soak }}

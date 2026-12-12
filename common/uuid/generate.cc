@@ -6,6 +6,7 @@
 #include "uuid.h"
 #include "bytes.h"
 #include "../numerics/secure-random.h"
+#include "../synchronization/runtime-mutex.h"
 
 #include <algorithm>
 #include <chrono>
@@ -42,9 +43,9 @@ Word GregorianTime() {
     if (epoch < -kUnixToGregorian || epoch > kMaximum - kUnixToGregorian) {
         return Word::Failure(std::make_error_code(std::errc::value_too_large));
     }
-    static std::mutex     mutex;
-    static std::int64_t   previous = -1;
-    const std::lock_guard lock(mutex);
+    static Detail::RuntimeMutex mutex;
+    static std::int64_t         previous = -1;
+    const std::lock_guard       lock(mutex);
     if (previous == kMaximum) {
         return Word::Failure(std::make_error_code(std::errc::value_too_large));
     }
@@ -137,8 +138,8 @@ Generated Uuid7() {
     // Leave the high counter bit clear when seeding a fresh millisecond.
     const auto           initial       = entropy[0] & ((std::uint64_t{1} << 41) - 1);
     constexpr auto       kCounterLimit = (std::uint64_t{1} << 42) - 1;
-    static std::mutex    mutex;
-    static std::uint64_t time = 0, counter = 0;
+    static Detail::RuntimeMutex mutex;
+    static std::uint64_t        time = 0, counter = 0;
     const auto           clock = static_cast<std::uint64_t>(now);
     std::uint64_t        usedTime, usedCounter;
     {

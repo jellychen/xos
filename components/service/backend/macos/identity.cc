@@ -8,9 +8,23 @@
 
 #include "common/functional/scope-exit.h"
 
+#include <Availability.h>
 #include <Security/Security.h>
 
 namespace XOS::Service::Detail {
+
+/**
+ * @brief Check in-memory import availability before validating TLS credentials.
+ * @return True when the SDK declares the option and the runtime provides it.
+ */
+bool SupportsAppleIdentity() noexcept {
+#if defined(__MAC_15_0)
+    if (__builtin_available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)) {
+        return true;
+    }
+#endif
+    return false;
+}
 
 /**
  * @brief Load the specified identity without writing to the system keychain.
@@ -19,6 +33,7 @@ namespace XOS::Service::Detail {
  * @return Owned identity array on success.
  */
 CFArrayRef LoadAppleIdentity(const TlsOptions& options, std::error_code& error) {
+#if defined(__MAC_15_0)
     if (__builtin_available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)) {
         std::string       storage;
         Common::ScopeExit clear([&]() noexcept { ClearIdentityBytes(storage.data(), storage.size()); });
@@ -94,6 +109,9 @@ CFArrayRef LoadAppleIdentity(const TlsOptions& options, std::error_code& error) 
         releaseCredentials.Release();
         return credentials;
     }
+#else
+    static_cast<void>(options);
+#endif
     error = std::make_error_code(std::errc::operation_not_supported);
     return nullptr;
 }

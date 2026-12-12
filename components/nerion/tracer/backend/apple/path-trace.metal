@@ -12,6 +12,13 @@
 #define NXR_PATH_RECT_LIGHT 1
 #endif
 
+#ifndef NXR_PATH_DISTANT
+#define NXR_PATH_DISTANT 0
+#endif
+#ifndef NXR_PATH_DIFFUSE
+#define NXR_PATH_DIFFUSE 0
+#endif
+
 #if NXR_TRACE_NATIVE
 #define PATH_ACCELERATION primitive_acceleration_structure acceleration
 #define PATH_ACCELERATION_ARGS acceleration
@@ -25,11 +32,6 @@
 constant float kPathPi = 3.14159265358979323846f;
 constant float kPathInfinity = INFINITY;
 constant uint kPathMiss = 0xffffffffu;
-
-struct PathVertex {
-    float4 normal;
-    float4 color;
-};
 
 struct PathFace {
     uint4 verticesAndMaterial;
@@ -63,6 +65,7 @@ struct PathView {
     float4 curvature[5];
     float4 environment;
     float4 sky;
+    float ggx[272];
 };
 
 struct PathDispatch {
@@ -85,6 +88,7 @@ struct PathSurface {
     float ior;
     bool thinWalled;
     bool front;
+    float3 glossScale;
 };
 
 struct PathScatter {
@@ -103,9 +107,18 @@ float PathRandom(thread uint& state) {
     return float(PathPermute(state) >> 8u) * 0x1p-24f;
 }
 
-TraceRay PathCameraRay(constant PathView& view, uint2 dimensions, uint pixel, thread uint& rng) {
-    float x = (float(pixel % dimensions.x) + PathRandom(rng)) / float(dimensions.x);
-    float y = (float(pixel / dimensions.x) + PathRandom(rng)) / float(dimensions.y);
+TraceRay PathCameraRay(constant PathView& view, uint2 dimensions, uint2 coordinate, uint sample, uint2 scramble) {
+    // Evaluate the second Sobol dimension by folding the base-two Pascal matrix.
+    uint row = sample;
+    row ^= (row >> 16u);
+    row ^= (row >> 8u) & 0x00ff00ffu;
+    row ^= (row >> 4u) & 0x0f0f0f0fu;
+    row ^= (row >> 2u) & 0x33333333u;
+    row ^= (row >> 1u) & 0x55555555u;
+    uint cx = reverse_bits(sample * 0x9e3779b9u + scramble.x);
+    uint cy = reverse_bits(row * 0x85ebca6bu + scramble.y);
+    float x = (float(coordinate.x) + float(cx >> 8u) * 0x1p-24f) / float(dimensions.x);
+    float y = (float(coordinate.y) + float(cy >> 8u) * 0x1p-24f) / float(dimensions.y);
     float3 offset = view.rightOrtho.xyz * mix(view.bounds.x, view.bounds.y, x) +
                     view.up.xyz * mix(view.bounds.w, view.bounds.z, y);
     if (view.rightOrtho.w != 0) {
@@ -129,14 +142,15 @@ float3 PathBarycentric(TraceHit hit) {
     return float3(1 - hit.u - hit.v, hit.u, hit.v);
 }
 
-float4 PathVertexColor(const device PathVertex* vertices, uint3 indices, float3 weights) {
-    return vertices[indices.x].color * weights.x + vertices[indices.y].color * weights.y +
-           vertices[indices.z].color * weights.z;
+float4 PathVertexColor(const device float4* vertices, uint3 indices, float3 weights, uint colorBase) {
+    if (colorBase == 0) return float4(1);
+    return vertices[colorBase + indices.x] * weights.x + vertices[colorBase + indices.y] * weights.y +
+           vertices[colorBase + indices.z] * weights.z;
 }
 
 TraceHit PathIntersect(
     TraceRay ray,
-    const device PathVertex* vertices,
+    const device float4* vertices,
     const device PathFace* faces,
     const device PathMaterial* materials,
     thread uint& rng,
@@ -154,19 +168,19 @@ TraceHit PathIntersect(
         if ((side != 0 || front) && (side != 1 || !front)) {
             float cutoff = material.coverageFlagsModel.x;
             bool blend = (flags & 8u) != 0;
-            if (!blend && cutoff <= 0) {
+            if (NXR_PATH_DISTANT != 0 || (!blend && cutoff <= 0)) {
                 return hit;
             }
             float alpha = material.coverageFlagsModel.y *
-                          PathVertexColor(vertices, face.verticesAndMaterial.xyz, PathBarycentric(hit)).a;
+                          PathVertexColor(vertices, face.verticesAndMaterial.xyz, PathBarycentric(hit), face.geometricBits.w).a;
             if (alpha >= cutoff &&
                 (!blend || alpha >= 1 || (alpha > 0 && PathRandom(rng) < alpha))) {
                 return hit;
             }
         }
-        // Distances are nonnegative. Advance by one representable step for older Metal compilers.
+        // Move past either sign of zero even on GPUs that flush subnormal distances to zero.
         uint nearBits = as_type<uint>(max(ray.origin.w, hit.distance)) & 0x7fffffffu;
-        ray.origin.w = as_type<float>(nearBits + 1u);
+        ray.origin.w = as_type<float>(max(nearBits + 1u, 0x00800000u));
     }
     return {ray.direction.w, 0, 0, kPathMiss};
 }
@@ -174,7 +188,7 @@ TraceHit PathIntersect(
 PathSurface PathReadSurface(
     TraceRay ray,
     TraceHit hit,
-    const device PathVertex* vertices,
+    const device float4* vertices,
     const device PathFace* faces,
     const device PathMaterial* materials) {
     PathFace face = faces[hit.primitiveIndex];
@@ -186,9 +200,9 @@ PathSurface PathReadSurface(
     geometric = front ? geometric : -geometric;
     float3 normal = geometric;
     if ((uint(material.coverageFlagsModel.z) & 4u) == 0) {
-        float3 interpolated = vertices[indices.x].normal.xyz * weights.x +
-                              vertices[indices.y].normal.xyz * weights.y +
-                              vertices[indices.z].normal.xyz * weights.z;
+        float3 interpolated = vertices[indices.x].xyz * weights.x +
+                              vertices[indices.y].xyz * weights.y +
+                              vertices[indices.z].xyz * weights.z;
         float norm2 = dot(interpolated, interpolated);
         if (norm2 > 0 && isfinite(norm2)) {
             float3 candidate = (front ? interpolated : -interpolated) * rsqrt(norm2);
@@ -201,21 +215,38 @@ PathSurface PathReadSurface(
         ray.origin.xyz + hit.distance * ray.direction.xyz,
         normal,
         geometric,
-        max(material.colorRoughness.xyz * PathVertexColor(vertices, indices, weights).xyz, 0.0f),
+        max(material.colorRoughness.xyz * PathVertexColor(vertices, indices, weights, face.geometricBits.w).xyz, 0.0f),
         material.specularMetalness.xyz,
         material.colorRoughness.w,
-        material.specularMetalness.w,
+        NXR_PATH_DIFFUSE != 0 ? 0.0f : material.specularMetalness.w,
         uint(material.coverageFlagsModel.w),
         material.absorption.xyz,
         material.transmissionIorThin.x,
         material.transmissionIorThin.y,
         material.transmissionIorThin.z != 0,
-        front
+        front,
+        float3(1)
     };
 }
 
+float3 PathMetalScale(constant PathView& view, PathSurface surface, float cosine) {
+    float x = clamp(16 * surface.roughness - 0.5f, 0.0f, 15.0f);
+    float y = clamp(16 * cosine - 0.5f, 0.0f, 15.0f);
+    uint a = uint(x);
+    uint b = min(a + 1u, 15u);
+    uint top = uint(y) * 16u;
+    uint bottom = min(top + 16u, 240u);
+    float energy = mix(mix(view.ggx[top + a], view.ggx[top + b], x - float(a)),
+                       mix(view.ggx[bottom + a], view.ggx[bottom + b], x - float(a)), y - floor(y));
+    float average = mix(view.ggx[256u + a], view.ggx[256u + b], x - float(a));
+    float3 f0 = min(surface.color, 1.0f);
+    float3 fresnel = f0 + (1 - f0) / 21.0f;
+    float3 multiple = fresnel * average / (1 - fresnel * (1 - average));
+    return 1 + surface.metalness * multiple * (1 / energy - 1);
+}
+
 float PathDiffuseProbability(PathSurface surface) {
-    if (surface.model != 2) {
+    if (NXR_PATH_DIFFUSE != 0 || surface.model != 2) {
         return 1;
     }
     float3 luminance = float3(0.2126f, 0.7152f, 0.0722f);
@@ -224,10 +255,12 @@ float PathDiffuseProbability(PathSurface surface) {
     return diffuse + gloss > 0 ? diffuse / (diffuse + gloss) : 1.0f;
 }
 
-float3 PathGgx(float roughness, float nv, float nl, float nh) {
+float3 PathGgx(float roughness, float nv, float nl, float3 normal, float3 halfVector) {
     float alpha = roughness * roughness;
     float alpha2 = alpha * alpha;
-    float denominator = (1 - nh * nh) + nh * nh * alpha2;
+    // The squared sine retains subpixel highlights when the cosine rounds to one.
+    float3 tangent = cross(normal, halfVector);
+    float denominator = alpha2 + (1 - alpha2) * dot(tangent, tangent);
     float distribution = alpha2 / (kPathPi * denominator * denominator);
     float viewMask = sqrt(nv * nv * (1 - alpha2) + alpha2);
     float lightMask = sqrt(nl * nl * (1 - alpha2) + alpha2);
@@ -243,22 +276,24 @@ float3 PathEvaluateReflection(PathSurface surface, float3 view, float3 light, th
         return float3(0);
     }
     float diffusePdf = nl / kPathPi;
-    if (surface.model != 2) {
+    if (NXR_PATH_DIFFUSE != 0 || surface.model != 2) {
         pdf = diffusePdf;
         return surface.color * diffusePdf;
     }
     float3 halfVector = normalize(view + light);
-    float nh = clamp(dot(surface.normal, halfVector), 0.0f, 1.0f);
     float vh = clamp(dot(view, halfVector), 0.0f, 1.0f);
     float grazing = 1 - vh;
     float grazing2 = grazing * grazing;
     float3 f0 = mix(surface.specular, surface.color, surface.metalness);
     float3 fresnel = f0 + (1 - f0) * (grazing2 * grazing2 * grazing);
-    float3 terms = PathGgx(surface.roughness, nv, nl, nh);
+    float3 terms = PathGgx(surface.roughness, nv, nl, surface.normal, halfVector);
     float probability = PathDiffuseProbability(surface);
     pdf = probability * diffusePdf + (1 - probability) * terms.z;
-    float3 diffuse = (1 - surface.metalness) * (1 - fresnel) * surface.color / kPathPi;
-    return (diffuse + fresnel * terms.x * terms.y) * nl;
+    float grazingView = (1 - min(nv, 1.0f)) * (1 - surface.roughness * surface.roughness);
+    float grazingView2 = grazingView * grazingView;
+    float3 diffuse = (1 - surface.metalness) * (1 - surface.specular) * surface.color *
+                     ((1 - grazingView2 * grazingView2 * grazingView) / kPathPi);
+    return (diffuse + surface.glossScale * fresnel * terms.x * terms.y) * nl;
 }
 
 float3 PathVisibleMicrofacet(
@@ -279,10 +314,10 @@ float3 PathVisibleMicrofacet(
     return tangent * microfacet.x + bitangent * microfacet.y + n * microfacet.z;
 }
 
-float3 PathSampleReflection(PathSurface surface, float3 view, thread uint& rng) {
-    float selector = PathRandom(rng);
-    float azimuth = 2 * kPathPi * PathRandom(rng);
-    float elevation = PathRandom(rng);
+float3 PathSampleReflection(PathSurface surface, float3 view, float3 variates) {
+    float selector = variates.x;
+    float azimuth = 2 * kPathPi * variates.y;
+    float elevation = variates.z;
     float2 disk = float2(cos(azimuth), sin(azimuth)) * sqrt(elevation);
     float3 n = surface.normal;
     float3 axis = abs(n.z) < 0.99f ? float3(0, 0, 1) : float3(1, 0, 0);
@@ -316,7 +351,7 @@ float PathFresnel(float cosine, float eta, bool thinWalled) {
 }
 
 float3 PathDielectricTint(PathSurface surface) {
-    return surface.thinWalled || !surface.front ? surface.color : float3(1);
+    return surface.thinWalled ? surface.color : sqrt(surface.color);
 }
 
 float3 PathEvaluateDielectric(
@@ -344,8 +379,7 @@ float3 PathEvaluateDielectric(
         return float3(0);
     }
     float cosine = abs(nl);
-    float nh = clamp(dot(normal, halfVector), 0.0f, 1.0f);
-    float3 terms = PathGgx(surface.roughness, nv, cosine, nh);
+    float3 terms = PathGgx(surface.roughness, nv, cosine, normal, halfVector);
     float fresnel = PathFresnel(vh, eta, surface.thinWalled);
     float response = terms.x * terms.y * cosine;
     if (reflected) {
@@ -384,10 +418,10 @@ float3 PathEvaluate(PathSurface surface, float3 view, float3 outgoing, thread fl
     return response;
 }
 
-PathScatter PathSampleDielectric(PathSurface surface, float3 view, thread uint& rng) {
-    float selector = PathRandom(rng);
-    float azimuth = 2 * kPathPi * PathRandom(rng);
-    float elevation = PathRandom(rng);
+PathScatter PathSampleDielectric(PathSurface surface, float3 view, float3 variates) {
+    float selector = variates.x;
+    float azimuth = 2 * kPathPi * variates.y;
+    float elevation = variates.z;
     float eta = PathRelativeIor(surface);
     if (eta == 1) {
         return {-view, PathDielectricTint(surface), true};
@@ -421,7 +455,7 @@ PathScatter PathSampleDielectric(PathSurface surface, float3 view, thread uint& 
 }
 
 float3 PathTransmittance(float3 absorption, float distance) {
-    if (!any(absorption > 0)) {
+    if (NXR_PATH_DISTANT != 0 || !any(absorption > 0)) {
         return float3(1);
     }
     return isfinite(distance) ? exp(-absorption * distance) : select(float3(0), float3(1), absorption == 0);
@@ -433,6 +467,7 @@ bool PathCrossesVolume(PathSurface surface, float3 direction) {
 }
 
 float3 PathAmbient(constant PathView& view, float3 normal) {
+    if (NXR_PATH_DISTANT != 0) return float3(0);
     float3 light = view.ambient.xyz;
     if (view.ambient.w >= 1) {
         for (uint index = 0; index < 3; ++index) {
@@ -458,7 +493,7 @@ float3 PathDirect(
     float3 direction = light.position.xyz;
     float distance = kPathInfinity;
     float3 energy = light.energy.xyz;
-    if (rectangle || light.position.w >= 0) {
+    if (NXR_PATH_DISTANT == 0 && (rectangle || light.position.w >= 0)) {
         float3 point = direction;
         float3 halfWidth = float3(0), halfHeight = float3(0);
         if (rectangle) {
@@ -506,7 +541,7 @@ float3 PathDirect(
     }
     float pdf;
     float3 response;
-    if (surface.model == 3 && !rectangle) {
+    if (NXR_PATH_DISTANT == 0 && surface.model == 3 && !rectangle) {
         float coordinate = clamp(0.5f + 0.5f * dot(surface.normal, direction), 0.0f, 1.0f);
         response = surface.color * ((0.7f + 0.3f * smoothstep(
             0.7f - 1e-6f, 0.7f + 1e-6f, coordinate)) / kPathPi);
@@ -552,7 +587,7 @@ float3 PathRadiance(
     texture2d<float, access::read> atlas, float4 metadata, float3 direction, float blur) {
     bool rgbm = metadata.w == 2;
     int base = int(atlas.get_width()) / 3 - 2;
-    if (base <= 0) {
+    if (NXR_PATH_DISTANT != 0 || base <= 0) {
         return PathAtlasTexel(atlas, int2(0), rgbm) * metadata.z;
     }
     float3 ray = float3(
@@ -628,137 +663,6 @@ float PathMisWeight(float sampled, float alternative) {
     return 1 / (1 + ratio * ratio);
 }
 
-float4 IntegrateMetalPath(
-    TraceRay ray,
-    uint maxBounces,
-    uint lightCount,
-    constant PathView& view,
-    const device PathVertex* vertices,
-    const device PathFace* faces,
-    const device PathMaterial* materials,
-    const device PathLight* lights,
-    const device float* environmentCdf,
-    texture2d<float, access::read> environment,
-    texture2d<float, access::read> sky,
-    float primaryLightSample,
-    thread uint& rng,
-    PATH_ACCELERATION) {
-    float3 radiance = float3(0);
-    float3 throughput = float3(1);
-    float3 absorption = float3(0);
-    float etaScale = 1;
-    float coverage = 0;
-    float scatteringPdf = 0;
-    bool hasEnvironment = NXR_PATH_ENVIRONMENT != 0;
-    bool uniformEnvironment = hasEnvironment && environment.get_width() == 1 && environment.get_height() == 1;
-    uint previousEnvironmentChoices = 0;
-    for (uint bounce = 0; bounce <= maxBounces; ++bounce) {
-        TraceHit hit = PathIntersect(ray, vertices, faces, materials, rng, PATH_ACCELERATION_ARGS);
-        if (hit.primitiveIndex == kPathMiss) {
-            if (bounce == 0) {
-                if (NXR_PATH_SKY != 0) {
-                    return float4(PathRadiance(sky, view.sky, ray.direction.xyz, view.up.w), 1);
-                }
-                return float4(view.background.xyz * view.background.w, view.background.w);
-            }
-            if (hasEnvironment) {
-                float weight = scatteringPdf > 0 && previousEnvironmentChoices > 0
-                    ? PathMisWeight(scatteringPdf, PathEnvironmentPdf(environmentCdf, ray.direction.xyz, uniformEnvironment) / float(previousEnvironmentChoices))
-                    : 1.0f;
-                radiance += throughput * PathTransmittance(absorption, ray.direction.w) *
-                            PathRadiance(environment, view.environment, ray.direction.xyz, 0.0f) * weight;
-            }
-            break;
-        }
-        coverage = 1;
-        throughput *= PathTransmittance(absorption, hit.distance);
-        PathSurface surface = PathReadSurface(ray, hit, vertices, faces, materials);
-        if (surface.model == 0) {
-            radiance += throughput * surface.color;
-            break;
-        }
-        bool sampleEnvironment = hasEnvironment &&
-            !(uniformEnvironment && surface.model == 1 && bounce < maxBounces);
-        uint lightChoices = lightCount + uint(sampleEnvironment);
-        previousEnvironmentChoices = sampleEnvironment ? lightChoices : 0;
-        float3 viewDirection = -ray.direction.xyz;
-        radiance += throughput * surface.color * PathAmbient(view, surface.normal) *
-                    ((1 - surface.metalness) * (1 - surface.transmission) / kPathPi);
-        TraceRay shadow{};
-        float3 direct = float3(0);
-        if (lightChoices > 0) {
-            float random = PathRandom(rng);
-            float selector = bounce == 0 ? primaryLightSample : random;
-            uint light = min(uint(selector * float(lightChoices)), lightChoices - 1);
-            if (light < lightCount) {
-                direct = throughput * PathDirect(surface, viewDirection, lights[light], absorption, shadow, rng) *
-                         float(lightChoices);
-            } else {
-                float3 direction = PathSampleEnvironment(environmentCdf, rng, uniformEnvironment);
-                float pdf = PathEnvironmentPdf(environmentCdf, direction, uniformEnvironment);
-                if (pdf > 0) {
-                    float brdfPdf;
-                    float3 response = PathEvaluate(surface, viewDirection, direction, brdfPdf);
-                    float weight = bounce < maxBounces
-                        ? PathMisWeight(pdf / float(lightChoices), brdfPdf) : 1.0f;
-                    float3 medium = PathCrossesVolume(surface, direction)
-                        ? (surface.front ? surface.absorption : float3(0)) : absorption;
-                    direct = throughput * response * PathTransmittance(medium, kPathInfinity) *
-                             PathRadiance(environment, view.environment, direction, 0.0f) *
-                             (weight * float(lightChoices) / pdf);
-                    shadow = PathSpawnRay(surface, direction, kPathInfinity);
-                }
-            }
-        }
-        bool active = bounce < maxBounces;
-        if (active) {
-            bool dielectric = NXR_PATH_TRANSMISSION != 0 && surface.transmission > 0 &&
-                              PathRandom(rng) < surface.transmission;
-            PathScatter scatter = dielectric
-                ? PathSampleDielectric(surface, viewDirection, rng)
-                : PathScatter{PathSampleReflection(surface, viewDirection, rng), float3(1), false};
-            float3 next = scatter.direction;
-            active = dot(next, next) > 0;
-            scatteringPdf = 0;
-            if (active && scatter.delta) {
-                throughput *= scatter.weight;
-            } else if (active) {
-                float pdf;
-                float3 response = PathEvaluate(surface, viewDirection, next, pdf);
-                active = pdf > 0;
-                if (active) {
-                    throughput *= response / pdf;
-                    scatteringPdf = pdf;
-                }
-            }
-            if (active && dielectric && PathCrossesVolume(surface, next)) {
-                absorption = surface.front ? surface.absorption : float3(0);
-                float ior2 = surface.ior * surface.ior;
-                etaScale *= surface.front ? ior2 : 1 / ior2;
-            }
-            if (active) {
-                float peak = max(throughput.x, max(throughput.y, throughput.z));
-                active = peak > 0 && isfinite(peak);
-                if (active && bounce >= 3) {
-                    float survive = clamp(peak * etaScale, 0.05f, 0.95f);
-                    active = PathRandom(rng) < survive;
-                    throughput /= survive;
-                }
-                ray = PathSpawnRay(surface, normalize(next), kPathInfinity);
-            }
-        }
-        if (any(direct != float3(0)) &&
-            PathIntersect(shadow, vertices, faces, materials, rng, PATH_ACCELERATION_ARGS)
-                .primitiveIndex == kPathMiss) {
-            radiance += direct;
-        }
-        if (!active) {
-            break;
-        }
-    }
-    return float4(radiance, coverage);
-}
-
 kernel void IntegratePaths(
     device float4* output [[buffer(0)]],
     constant PathView& view [[buffer(1)]],
@@ -769,34 +673,224 @@ kernel void IntegratePaths(
     const device TracePrimitive* primitives [[buffer(3)]],
 #endif
     constant PathDispatch& dispatch [[buffer(4)]],
-    const device PathVertex* vertices [[buffer(5)]],
+    const device float4* vertices [[buffer(5)]],
     const device PathFace* faces [[buffer(6)]],
     const device PathMaterial* materials [[buffer(7)]],
-    const device PathLight* lights [[buffer(8)]],
+    constant PathLight* lights [[buffer(8)]],
     const device float* environmentCdf [[buffer(9)]],
+    const device uint* pixelIndices [[buffer(10)]],
     texture2d<float, access::read> environment [[texture(0)]],
     texture2d<float, access::read> sky [[texture(1)]],
-    uint index [[thread_position_in_grid]]) {
+    threadgroup float4* partial [[threadgroup(0)]],
+    uint lane [[thread_index_in_threadgroup]],
+    uint group [[threadgroup_position_in_grid]],
+    uint threadIndex [[thread_position_in_grid]]) {
+    const bool split = dispatch.sampling.w == 2;
+    uint index = split ? group : threadIndex;
     if (index >= dispatch.tile.z) {
         return;
     }
 #if !NXR_TRACE_NATIVE
     uint nodeCount = dispatch.tile.w;
 #endif
-    uint pixel = dispatch.tile.x + index % dispatch.tile.y +
-                 (index / dispatch.tile.y) * dispatch.frame.x;
+    // A group of 32 adjacent lanes follows an 8x4 patch for coherent ray traversal.
+    // Skip compact indices, incomplete strips and widths that cannot tile exactly.
+    const uint stride = min(dispatch.tile.y, dispatch.frame.x);
+    if (stride != 0 && (stride & 7u) == 0) {
+        const uint strip = stride * 4u;
+        const uint local = index % strip;
+        const uint start = index - local;
+        if (start + strip <= dispatch.tile.z) {
+            index = start + (local >> 5u) * 8u + (local & 7u) + ((local >> 3u) & 3u) * stride;
+        }
+    }
+    // Zero width selects the compact list of pixels not yet converged.
+    uint pixel = dispatch.tile.y == 0 ? pixelIndices[index] :
+        dispatch.tile.x + index % dispatch.tile.y + (index / dispatch.tile.y) * dispatch.frame.x;
+    const uint2 pixelCoordinate = uint2(pixel % dispatch.frame.x, pixel / dispatch.frame.x);
     float4 sum = dispatch.sampling.w != 0 ? float4(0) : output[index];
     uint pixelSeed = dispatch.frame.z ^ (pixel * 0x9e3779b9u);
-    uint lightOffset = PathPermute(pixelSeed ^ 0xa511e9b3u);
-    for (uint sampleIndex = 0; sampleIndex < dispatch.sampling.y; ++sampleIndex) {
-        uint sample = dispatch.sampling.x + sampleIndex;
-        uint rng = pixelSeed ^ (sample * 0x85ebca6bu);
-        float primaryLightSample = float((lightOffset ^ reverse_bits(sample)) >> 8u) * 0x1p-24f;
-        TraceRay ray = PathCameraRay(view, dispatch.frame.xy, pixel, rng);
-        sum += IntegrateMetalPath(
-            ray, dispatch.frame.w, dispatch.sampling.z, view, vertices, faces,
-            materials, lights, environmentCdf, environment, sky, primaryLightSample, rng,
-            PATH_ACCELERATION_ARGS);
+    uint2 scramble = uint2(PathPermute(pixelSeed ^ 0x68bc21ebu), PathPermute(pixelSeed ^ 0xc2b2ae35u));
+    const uint azimuthOffset = PathPermute(pixelSeed ^ 0x76d83af5u);
+    const uint radiusOffset = PathPermute(pixelSeed ^ 0x1b56c4e9u);
+    const uint lobeOffset = PathPermute(pixelSeed ^ 0xe7037ed1u);
+    // Keep each lane tracing its next sample as soon as its current path terminates.
+    // Only the end of the dispatch waits for the longest chain of bounces.
+    const uint maxBounces = dispatch.frame.w;
+    const uint lightCount = dispatch.sampling.z;
+    uint bounce = 0;
+    uint rng = 0;
+    TraceRay ray{};
+    float3 radiance = float3(0);
+    float3 throughput = float3(1);
+    float3 absorption = float3(0);
+    float etaScale = 1;
+    float coverage = 0;
+    float scatteringPdf = 0;
+    float minimumPdf = view.gradient[0].w;
+    bool hasEnvironment = NXR_PATH_ENVIRONMENT != 0;
+    bool uniformEnvironment = hasEnvironment && (NXR_PATH_DISTANT != 0 || (environment.get_width() == 1 && environment.get_height() == 1));
+    uint previousEnvironmentChoices = 0;
+    const uint sampleCount = split ? 1u : dispatch.sampling.y;
+    const uint firstSample = dispatch.sampling.x + (split ? lane : 0u);
+    for (uint sampleIndex = 0; sampleIndex < sampleCount;) {
+        uint sample = firstSample + sampleIndex;
+        if (bounce == 0) {
+            rng = pixelSeed ^ (sample * 0x85ebca6bu);
+            ray = PathCameraRay(view, dispatch.frame.xy, pixelCoordinate, sample, scramble);
+        }
+        TraceHit hit = PathIntersect(ray, vertices, faces, materials, rng, PATH_ACCELERATION_ARGS);
+        if (hit.primitiveIndex == kPathMiss) {
+            if (bounce == 0) {
+                if (NXR_PATH_SKY != 0) {
+                    radiance = PathRadiance(sky, view.sky, ray.direction.xyz, view.up.w);
+                    coverage = 1;
+                } else {
+                    radiance = view.background.xyz * view.background.w;
+                    coverage = view.background.w;
+                }
+            } else if (hasEnvironment) {
+                float weight = !uniformEnvironment && scatteringPdf > 0 && previousEnvironmentChoices > 0
+                    ? PathMisWeight(scatteringPdf, PathEnvironmentPdf(environmentCdf, ray.direction.xyz, uniformEnvironment) / float(previousEnvironmentChoices))
+                    : 1.0f;
+                radiance += throughput * PathTransmittance(absorption, ray.direction.w) *
+                            PathRadiance(environment, view.environment, ray.direction.xyz, 0.0f) * weight;
+            }
+        } else {
+            coverage = 1;
+            throughput *= PathTransmittance(absorption, hit.distance);
+            PathSurface surface = PathReadSurface(ray, hit, vertices, faces, materials);
+            if (surface.model == 0) {
+                radiance += throughput * surface.color;
+            } else {
+                if (surface.metalness > 0) {
+                    surface.glossScale = PathMetalScale(view, surface, -dot(surface.normal, ray.direction.xyz));
+                }
+                if (NXR_PATH_DIFFUSE == 0 && surface.model == 2 && minimumPdf < view.gradient[0].w) {
+                    float roughnessFloor = sqrt(0.5f * sqrt(1 - minimumPdf / view.gradient[0].w));
+                    surface.roughness = max(surface.roughness, roughnessFloor);
+                }
+                bool sampleEnvironment = hasEnvironment && (!uniformEnvironment || bounce == maxBounces);
+                uint lightChoices = lightCount + uint(sampleEnvironment);
+                previousEnvironmentChoices = sampleEnvironment ? lightChoices : 0;
+                float3 viewDirection = -ray.direction.xyz;
+                radiance += throughput * surface.color * PathAmbient(view, surface.normal) *
+                            ((1 - surface.metalness) * (1 - surface.transmission) / kPathPi);
+                TraceRay shadow{};
+                float3 direct = float3(0);
+                if (lightChoices > 0) {
+                    uint light = 0;
+                    if (lightChoices > 1) {
+                        uint shift = PathPermute(pixelSeed ^ ((bounce + 1u) * 0xa511e9b3u) ^ ((sample >> 4u) * 0x68bc21ebu));
+                        uint lightSequence = reverse_bits(sample ^ (sample >> 1u) ^ (sample >> 2u));
+                        float selector = float((shift ^ lightSequence) >> 8u) * 0x1p-24f;
+                        light = min(uint(selector * float(lightChoices)), lightChoices - 1);
+                    }
+                    if (light < lightCount) {
+                        direct = throughput * PathDirect(surface, viewDirection, lights[light], absorption, shadow, rng) *
+                                 float(lightChoices);
+                    } else {
+                        float3 direction = PathSampleEnvironment(environmentCdf, rng, uniformEnvironment);
+                        float pdf = PathEnvironmentPdf(environmentCdf, direction, uniformEnvironment);
+                        if (pdf > 0) {
+                            float brdfPdf;
+                            float3 response = PathEvaluate(surface, viewDirection, direction, brdfPdf);
+                            float weight = bounce < maxBounces
+                                ? PathMisWeight(pdf / float(lightChoices), brdfPdf) : 1.0f;
+                            float3 medium = PathCrossesVolume(surface, direction)
+                                ? (surface.front ? surface.absorption : float3(0)) : absorption;
+                            direct = throughput * response * PathTransmittance(medium, kPathInfinity) *
+                                     PathRadiance(environment, view.environment, direction, 0.0f) *
+                                     (weight * float(lightChoices) / pdf);
+                            shadow = PathSpawnRay(surface, direction, kPathInfinity);
+                        }
+                    }
+                }
+                bool active = bounce < maxBounces;
+                if (active) {
+                    bool dielectric = NXR_PATH_TRANSMISSION != 0 && surface.transmission > 0 &&
+                                      PathRandom(rng) < surface.transmission;
+                    float3 variates;
+                    if (bounce == 0) {
+                        uint azimuth = azimuthOffset + sample * 0xc13fa9a9u;
+                        uint radius = radiusOffset + sample * 0x91e10da5u;
+                        uint lobe = lobeOffset + sample * 0x9e3779b9u;
+                        variates = float3(float(lobe >> 8u), float(azimuth >> 8u), float(radius >> 8u)) * 5.960464477539063e-8f;
+                    } else {
+                        variates.x = bounce == 1
+                            ? float((PathPermute(pixelSeed ^ 0x94d049bbu) + sample * 0x6a09e667u) >> 8u) * 0x1p-24f
+                            : PathRandom(rng);
+                        variates.y = PathRandom(rng);
+                        variates.z = PathRandom(rng);
+                    }
+                    PathScatter scatter = dielectric
+                        ? PathSampleDielectric(surface, viewDirection, variates)
+                        : PathScatter{PathSampleReflection(surface, viewDirection, variates), float3(1), false};
+                    float3 next = scatter.direction;
+                    active = dot(next, next) > 0;
+                    scatteringPdf = 0;
+                    if (active && scatter.delta) {
+                        throughput *= scatter.weight;
+                    } else if (active) {
+                        float pdf;
+                        float3 response = PathEvaluate(surface, viewDirection, next, pdf);
+                        active = pdf > 0;
+                        if (active) {
+                            throughput *= response / pdf;
+                            scatteringPdf = pdf;
+                            minimumPdf = min(minimumPdf, pdf);
+                        }
+                    }
+                    if (active && dielectric && PathCrossesVolume(surface, next)) {
+                        absorption = surface.front ? surface.absorption : float3(0);
+                        float ior2 = surface.ior * surface.ior;
+                        etaScale *= surface.front ? ior2 : 1 / ior2;
+                    }
+                    if (active) {
+                        float peak = max(throughput.x, max(throughput.y, throughput.z));
+                        active = peak > 0 && isfinite(peak);
+                        if (active && bounce >= 3) {
+                            float survive = clamp(peak * etaScale, 0.05f, 0.95f);
+                            active = PathRandom(rng) < survive;
+                            throughput /= survive;
+                        }
+                        ray = PathSpawnRay(surface, normalize(next), kPathInfinity);
+                    }
+                }
+                if (any(direct != float3(0)) &&
+                    PathIntersect(shadow, vertices, faces, materials, rng, PATH_ACCELERATION_ARGS)
+                        .primitiveIndex == kPathMiss) {
+                    radiance += direct;
+                }
+                if (active) {
+                    ++bounce;
+                    continue;
+                }
+            }
+        }
+        sum += float4(radiance, coverage);
+        ++sampleIndex;
+        bounce = 0;
+        radiance = float3(0);
+        throughput = float3(1);
+        absorption = float3(0);
+        etaScale = 1;
+        coverage = 0;
+        scatteringPdf = 0;
+        minimumPdf = view.gradient[0].w;
+        previousEnvironmentChoices = 0;
+    }
+    if (split) {
+        // All threads in this group share one pixel. Sum in the same order as the
+        // serial path loop so the adaptive error estimate does not depend on occupancy.
+        partial[lane] = sum;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (lane != 0) {
+            return;
+        }
+        for (uint i = 1; i < dispatch.sampling.y; ++i) {
+            sum += partial[i];
+        }
     }
     output[index] = sum;
 }

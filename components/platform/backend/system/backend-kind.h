@@ -37,7 +37,7 @@ enum class OperatingSystem {
      */
     ANDROID_OS,
     /**
-     * @brief Apple iOS.
+     * @brief Apple iOS and iPadOS, which share the iOS backend.
      */
     IOS,
     /**
@@ -104,6 +104,27 @@ enum class OperatingSystem {
      * @brief WebAssembly System Interface runtime.
      */
     WASI,
+    /**
+     * @brief Cygwin's POSIX runtime on Windows.
+     */
+    CYGWIN_OS,
+    /**
+     * @brief BSD without a more specific kernel identifier. BSD itself can be a system macro.
+     */
+    BSD_OS,
+    /**
+     * @brief Portable C++ backend with no recognized native operating system.
+     */
+    GENERIC,
+
+    /**
+     * @name Product names sharing a runtime and the same capability contract
+     */
+    /// @{
+    IPADOS      = IOS,
+    OPENHARMONY = HARMONYOS,
+    SOLARIS     = SUNOS,
+    /// @}
 
     /**
      * @name Source compatibility with earlier enum spellings

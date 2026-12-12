@@ -12,7 +12,7 @@ namespace XOS::Crypto {
 
 /**
  * @brief Query the cryptography capabilities of the current system and build.
- * @details The query does not open devices or request permissions.
+ * @details Checks the compiled backend and the availability of its default or FIPS provider.
  * @return The component's system support level.
  */
 [[nodiscard]] XOS::SystemSupport IsCurrentSystemSupported() noexcept;

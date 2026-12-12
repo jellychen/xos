@@ -1,4 +1,6 @@
-local wasi = is_plat("wasi") or (is_plat("cross") and get_config("target_os") == "wasi")
+local wasi = is_plat("wasi") or (is_plat("cross", "wasm") and
+    ((get_config("target_os") or ""):lower() == "wasi" or
+     table.contains(table.wrap(get_config("toolchain")), "wasi")))
 
 target("memberlist_tests")
     set_kind("binary")

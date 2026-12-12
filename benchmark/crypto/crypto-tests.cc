@@ -495,6 +495,8 @@ void Agreement() {
  * @brief Checks discovery results and scheduling without a runtime pool dependency.
  */
 void Runtime() {
+    static_assert(XOS_CRYPTO_HAS_BACKEND);
+    Require(IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED, "native backend");
     const auto ciphers = GetCiphers();
     const auto hashes  = GetHashes();
 #if XOS_CRYPTO_HAS_CIPHER
@@ -554,7 +556,13 @@ void Numbers() {
  * @brief Runs all native crypto checks and reports the first failure.
  * @return Zero on success.
  */
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--no-provider") {
+        return IsCurrentSystemSupported() == XOS::SystemSupport::UNSUPPORTED &&
+                       GetHashes().empty() && GetCiphers().empty() && GetMacs().empty()
+                   ? 0
+                   : 1;
+    }
     const std::pair<std::string_view, void (*)()> tests[] = {
         {                 "digests and KDFs",                  DigestsAndKdfs                                             },
 #if XOS_CRYPTO_HAS_CIPHER

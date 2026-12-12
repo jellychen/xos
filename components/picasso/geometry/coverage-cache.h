@@ -7,6 +7,7 @@
 #define XOS_PICASSO_GEOMETRY_COVERAGE_CACHE_H
 
 #include "coverage-cache-entry.h"
+#include "coverage-workspace.h"
 
 #include <array>
 
@@ -69,6 +70,11 @@ private:
      * @brief Bounded storage for two command snapshots and their coverage runs.
      */
     std::array<CoverageCacheEntry, 2> entries_;
+
+    /**
+     * @brief Reused scanline storage for uncached draws within the per-canvas width limit.
+     */
+    CoverageWorkspace workspace_;
 
     /**
      * @brief Index of the most recently used cache entry.

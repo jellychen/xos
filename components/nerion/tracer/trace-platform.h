@@ -8,9 +8,23 @@
 
 #include "trace-capabilities.h"
 
+#include <array>
 #include <functional>
 
 namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Automatic priority from native hardware traversal through GPU and CPU BVH traversal.
+ */
+inline constexpr std::array kTraceBackends{
+    TraceBackend::METAL_RAY_TRACING,
+    TraceBackend::VULKAN_RAY_TRACING,
+    TraceBackend::METAL_COMPUTE,
+    TraceBackend::VULKAN_COMPUTE,
+    TraceBackend::CUDA,
+    TraceBackend::DIRECTX_COMPUTE,
+    TraceBackend::WEBGPU_COMPUTE,
+    TraceBackend::CPU};
 
 /**
  * @brief Read platform information without opening graphics APIs.

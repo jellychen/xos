@@ -335,15 +335,15 @@ void TestArrivalDuringCascade(Timer::Backend backend) {
                 immediate && later && timer.Tick(1) == 0,
                 "The new callbacks wait for an outer tick");
         },
-        16);
-    const auto earliest = timer.SetTimeout([&] { calls.push_back(3); }, 19);
-    const auto next     = timer.SetTimeout([&] { calls.push_back(4); }, 19);
+        64);
+    const auto earliest = timer.SetTimeout([&] { calls.push_back(3); }, 67);
+    const auto next     = timer.SetTimeout([&] { calls.push_back(4); }, 67);
     Require(boundary && earliest && next, "The cascade fixture needs three registrations");
 
-    now = 16;
+    now = 64;
     Require(
         timer.Tick(1) == 1 && calls == std::vector<int>{1}, "One step should claim the boundary");
-    now = 19;
+    now = 67;
     for (std::size_t attempts = 0; timer.Size() > 0; ++attempts) {
         Require(attempts < 8, "A partial cascade must make progress");
         if (attempts == 0) {
@@ -355,6 +355,51 @@ void TestArrivalDuringCascade(Timer::Backend backend) {
     Require(
         calls == std::vector<int>{1, 2, 3, 4, 5, 6},
         "Migration must preserve deadline and FIFO order");
+}
+
+/**
+ * @brief Exercise null pointers, function references and both callable storage paths.
+ * @param backend Deadline queue to exercise.
+ */
+void TestCallbackStorage(Timer::Backend backend) {
+    now = 0;
+    Timer timer(backend, ReadTime);
+    void (*empty)() = nullptr;
+    Require(!timer.SetTimeout(empty) && !timer.SetInterval(empty, 1), "Reject null targets");
+    Require(timer.SetTimeout(ReadTime) && timer.Tick() == 1, "Accept a function reference");
+
+    std::size_t value = 0;
+    const auto  counter =
+        timer.SetInterval([&value, count = std::size_t{0}]() mutable { value = ++count; }, 1);
+    for (std::size_t i = 1; i <= 4; ++i) {
+        now = i;
+        Require(timer.Tick() == 1 && value == i, "Rearming must preserve mutable captures");
+    }
+    Require(timer.Cancel(counter), "Cancel the inline callable");
+
+    /**
+     * @brief Require alignment beyond that of the inline callback buffer.
+     */
+    class alignas(64) AlignedTarget {
+    public:
+
+        /**
+         * @brief Record the address used for invocation.
+         */
+        void operator()() const noexcept {
+            *aligned_ = reinterpret_cast<std::uintptr_t>(this) % alignof(AlignedTarget) == 0;
+        }
+
+        /**
+         * @brief Test result written during invocation.
+         */
+        bool* aligned_;
+    };
+
+    bool aligned = false;
+    Require(
+        timer.SetTimeout(AlignedTarget{&aligned}) && timer.Tick() == 1 && aligned,
+        "Indirect storage must preserve extended alignment");
 }
 
 /**
@@ -602,14 +647,14 @@ void TestNextDelay(Timer::Backend backend) {
 void TestNextDelayDuringCascade(Timer::Backend backend) {
     now = 0;
     Timer      timer(backend, ReadTime);
-    const auto stale   = timer.SetTimeout([] {}, 17);
-    const auto later   = timer.SetTimeout([] {}, 19);
-    const auto earlier = timer.SetTimeout([] {}, 18);
+    const auto stale   = timer.SetTimeout([] {}, 65);
+    const auto later   = timer.SetTimeout([] {}, 67);
+    const auto earlier = timer.SetTimeout([] {}, 66);
     const auto distant = timer.SetTimeout([] {}, 256);
     Require(stale && later && earlier && distant, "The cascade fixture requires all registrations");
-    Require(timer.Cancel(stale) && timer.NextDelay() == 18, "Repair a stale coarse-bucket minimum");
+    Require(timer.Cancel(stale) && timer.NextDelay() == 66, "Repair a stale coarse-bucket minimum");
 
-    now = 16;
+    now = 64;
     Require(
         timer.NextDelay() == 2 && timer.Tick(1) == 0,
         "A wheel boundary is not a callback deadline");
@@ -626,7 +671,7 @@ void TestNextDelayDuringCascade(Timer::Backend backend) {
     Require(
         timer.Tick(1) == 1 && timer.NextDelay() == 3,
         "Peeking must not take a timer out of the queue");
-    Require(timer.Cancel(later) && timer.NextDelay() == 240, "Skip to the next nonempty level");
+    Require(timer.Cancel(later) && timer.NextDelay() == 192, "Skip to the next nonempty level");
     Require(
         timer.Cancel(distant) && timer.NextDelay() == Timer::NO_WAKEUP,
         "Last cancellation clears the wait");
@@ -650,6 +695,7 @@ void TestTimerSchedulers() {
         TestDeadlinesAndBudget(backend);
         TestEqualDeadlineReentry(backend);
         TestArrivalDuringCascade(backend);
+        TestCallbackStorage(backend);
         TestCaptureLifecycle(backend);
         TestThrowAfterReplacement(backend);
         TestInterleavedModel(backend);
@@ -657,7 +703,13 @@ void TestTimerSchedulers() {
         TestNextDelayDuringCascade(backend);
     }
 
-    Timer      timer;
+    Timer timer;
+    if (Timer::IsCurrentSystemSupported() == SystemSupport::UNSUPPORTED) {
+        Require(
+            !timer.SetTimeout([] {}) && timer.Tick() == 0 && timer.NextDelay() == Timer::NO_WAKEUP,
+            "Unsupported system timing must leave the default queue inactive");
+        return;
+    }
     bool       invoked = false;
     const auto handle  = timer.SetTimeout([&] { invoked = true; });
     Require(handle && timer.Tick() == 1 && invoked, "System clock should drive zero-delay timers");

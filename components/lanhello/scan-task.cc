@@ -44,6 +44,13 @@ struct ScanTask::State {
 };
 
 /**
+ * @brief Keep an inactive discovery object's error without allocating a promise.
+ * @param error Failure delivered when the result is consumed.
+ */
+ScanTask::ScanTask(std::error_code error) noexcept : immediate_(error) {
+}
+
+/**
  * @brief Create a result future and submit the scan to the shared I/O loop.
  * @param timeout Discovery window.
  * @param excludeId Local instance to omit.

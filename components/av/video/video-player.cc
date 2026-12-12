@@ -5,8 +5,10 @@
 
 #include "video-player.h"
 #include "operation.h"
+#include "playback-notify.h"
 #include "../audio/audio-context.h"
 #include "../audio/audio-reader.h"
+#include "../audio/system-support.h"
 #include <net/protocol/http/downloader.h>
 
 #include <algorithm>
@@ -17,17 +19,7 @@ namespace XOS::AV {
 namespace {
 
 using EventType = VideoPlaybackEvent::Type;
-
-/** @brief Keep observer exceptions out of the playback operation and its result. */
-void Notify(const VideoPlaybackCallback& callback, const VideoPlaybackEvent& event) noexcept {
-    if (callback) {
-        try {
-            callback(event);
-        } catch (...) {
-            // Observers do not participate in playback or affect its result.
-        }
-    }
-}
+using Detail::Notify;
 
 /**
  * @brief Validate volume against the shared audio mixer's range.
@@ -373,6 +365,9 @@ private:
         const auto offset = AudioOffset();
         if (info.audio_duration_ && offset >= *info.audio_duration_) {
             return;
+        }
+        if (!audio_ && Audio::IsCurrentSystemSupported() != SystemSupport::SUPPORTED) {
+            throw Error{Error::Code::UNSUPPORTED, "Native audio output is unavailable"};
         }
         auto started = Detail::Run(Error::Code::AUDIO_DEVICE, [&] {
             if (!audio_) {

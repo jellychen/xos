@@ -18,11 +18,11 @@ namespace XOS::Sensors {
  */
 enum class ErrorCode {
     /**
-     * @brief This build has no native provider for the operating system.
+     * @brief The current build or runtime has no usable system provider.
      */
     UNSUPPORTED_PLATFORM,
     /**
-     * @brief The selected sensor does not provide the requested option.
+     * @brief The sensor or runtime does not provide the requested feature.
      */
     UNSUPPORTED_FEATURE,
     /**

@@ -63,13 +63,16 @@ Result<DeviceSnapshot> DeviceInventory::GetDevices() {
 }
 
 /**
- * @brief Search the cached device records after checking for topology changes.
+ * @brief Search cached records when monitored, or scan for the first match.
  * @param vendorId USB vendor identifier.
  * @param productId USB product identifier.
  * @return Matching device or a discovery or lookup error.
  * @throws std::bad_alloc If discovery must allocate new device records.
  */
 Result<Device> DeviceInventory::Find(std::uint16_t vendorId, std::uint16_t productId) {
+    if (!watch_) {
+        return Detail::FindDevice(vendorId, productId);
+    }
     const auto snapshot = GetDevices();
     if (!snapshot) {
         return Result<Device>::Failure(snapshot.GetError());
@@ -89,7 +92,7 @@ Result<DeviceSnapshot> DeviceInventory::Refresh() {
         watch_ = Detail::WatchDiscovery();
     }
     bool complete = false;
-    auto scanned  = Detail::Scan(nullptr, &complete);
+    auto scanned  = Detail::ListDevices(&complete);
     if (!scanned) {
         return Result<DeviceSnapshot>::Failure(scanned.GetError());
     }

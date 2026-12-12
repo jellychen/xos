@@ -225,7 +225,7 @@ private:
     friend Transfer Detail::MakeNativeValue(T&& value);
 
     /**
-     * @brief Wrap an object already resolved in V8.
+     * @brief Wrap an object already resolved by the engine.
      * @param handle Persistent object handle shared by copies.
      */
     explicit Object(std::shared_ptr<Detail::ObjectHandle>&& handle);
@@ -245,7 +245,9 @@ private:
      */
     template <class R, class... Args>
     R Invoke(std::optional<std::string_view> method, const Args&... arguments) const {
-        /** @brief Call arguments owned until the synchronous invocation returns. */
+        /**
+         * @brief Call arguments owned until the synchronous invocation returns.
+         */
         const std::array<Detail::NativeValue, sizeof...(Args)> values{
             Detail::MakeNativeValue(arguments)...};
         return Detail::ReadScriptResult<R>(

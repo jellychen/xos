@@ -14,6 +14,56 @@
 namespace XOS::Zlib {
 
 /**
+ * @brief Wire formats for whole-buffer compression and decompression.
+ */
+enum class Format {
+    /**
+     * @brief DEFLATE with gzip headers and trailers.
+     */
+    GZIP,
+
+    /**
+     * @brief DEFLATE with a zlib wrapper.
+     */
+    ZLIB,
+
+    /**
+     * @brief Raw DEFLATE bitstream.
+     */
+    DEFLATE_RAW,
+
+    /**
+     * @brief Brotli bitstream.
+     */
+    BROTLI,
+
+    /**
+     * @brief Zstandard frame.
+     */
+    ZSTD,
+
+    /**
+     * @brief Standard LZ4 frame. The encoder includes the length for nonempty messages.
+     */
+    LZ4,
+
+    /**
+     * @brief Raw LZ4 block without a length prefix. The transport supplies message boundaries.
+     */
+    LZ4_BLOCK,
+
+    /**
+     * @brief Raw Snappy block with its standard varint length, without stream framing.
+     */
+    SNAPPY,
+
+    /**
+     * @brief Raw LZF block without a container or length prefix.
+     */
+    LZF,
+};
+
+/**
  * @brief Owns binary input or output bytes.
  */
 using Buffer = std::vector<std::uint8_t>;

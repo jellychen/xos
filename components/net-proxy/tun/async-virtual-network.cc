@@ -21,6 +21,14 @@ constexpr Common::Deadline kNoWait(Common::Deadline::TimePoint::min());
 }  // namespace
 
 /**
+ * @brief Check for a readiness backend without allocating an event queue.
+ * @return True when readiness-driven packet dispatch is compiled in.
+ */
+bool AsyncVirtualNetwork::IsSupported() noexcept {
+    return Detail::PacketEventQueue::IsSupported();
+}
+
+/**
  * @brief Create a network whose packet attempts use the descriptor-backed readiness path.
  * @param options Native interface configuration.
  * @return Owned asynchronous channel or the first setup error.
@@ -43,6 +51,11 @@ Result<AsyncVirtualNetwork> AsyncVirtualNetwork::Open(const NetworkOptions& opti
 Result<AsyncVirtualNetwork> AsyncVirtualNetwork::AdoptDescriptor(
     int              descriptor,
     std::string_view name) {
+    /* A missing event backend must leave the descriptor available for synchronous adoption. */
+    if (!IsSupported()) {
+        return Result<AsyncVirtualNetwork>::Failure(
+            std::make_error_code(std::errc::operation_not_supported));
+    }
     auto network = VirtualNetwork::AdoptDescriptor(descriptor, name);
     return network ? Adopt(std::move(network).GetValue())
                    : Result<AsyncVirtualNetwork>::Failure(network.GetError());

@@ -8,15 +8,12 @@
 #include "../../peripheral-native.h"
 #include "common/functional/scope-exit.h"
 
+#if defined(NXR_PLATFORM_HAS_HARMONY_INPUT_DEVICES)
 #if __has_include(<multimodalinput/oh_input_manager.h>)
 #include <multimodalinput/oh_input_manager.h>
-#define NXR_PLATFORM_HAS_HARMONY_INPUT_HEADERS
-#elif __has_include(<input/oh_input_manager.h>)
+#else
 #include <input/oh_input_manager.h>
-#define NXR_PLATFORM_HAS_HARMONY_INPUT_HEADERS
 #endif
-
-#if defined(NXR_PLATFORM_HAS_HARMONY_INPUT_HEADERS)
 #include <mutex>
 
 namespace XOS::Platform::Internal {
@@ -28,9 +25,22 @@ constexpr std::int32_t kMouse    = 1 << 2;
 constexpr std::int32_t kTouchpad = 1 << 3;
 constexpr std::int32_t kJoystick = 1 << 6;
 
-/** @brief Holds optional InputKit symbols for the lifetime of the process. */
+/**
+ * @brief Opens InputKit by its SDK library name or the earlier header spelling.
+ * @return Process-lifetime library handle, or null when InputKit is unavailable.
+ */
+void* OpenInputLibrary() {
+    if (auto* library = dlopen("libohinput.so", RTLD_LOCAL | RTLD_NOW)) {
+        return library;
+    }
+    return dlopen("liboh_input.so", RTLD_LOCAL | RTLD_NOW);
+}
+
+/**
+ * @brief Holds optional InputKit symbols for the lifetime of the process.
+ */
 struct InputApi {
-    void*                            library_ = dlopen("liboh_input.so", RTLD_LOCAL | RTLD_NOW);
+    void*                            library_ = OpenInputLibrary();
     decltype(&OH_Input_GetDeviceIds) list_ =
         HarmonySymbol<decltype(list_)>(library_, "OH_Input_GetDeviceIds");
     decltype(&OH_Input_CreateDeviceInfo) create_ =
@@ -206,18 +216,28 @@ NativeObservation ObserveHarmonyInputDevices(SignalStatus signal) {
 
 namespace XOS::Platform::Internal {
 
-/** @brief Reports when the SDK has no supported InputKit declarations. */
+/**
+ * @brief Reports that this SDK cannot compile InputKit device enumeration.
+ * @return False when the required declarations are missing.
+ */
 bool HasHarmonyInputReader() {
     return false;
 }
 
-/** @brief Returns unsupported on SDKs without input device capabilities. */
+/**
+ * @brief Supplies the fallback inventory reader on older SDKs.
+ * @return An unsupported operation error.
+ */
 Result<InputDevicesStatus> ReadNativeInputDevices() {
     return Unsupported();
 }
 
-/** @brief Returns an empty observation when input callbacks are unavailable. */
-NativeObservation ObserveHarmonyInputDevices(SignalStatus) {
+/**
+ * @brief Skips native registration on SDKs without input device listeners.
+ * @param signal Worker callback supplied by the subscription.
+ * @return An empty observation.
+ */
+NativeObservation ObserveHarmonyInputDevices([[maybe_unused]] SignalStatus signal) {
     return {};
 }
 

@@ -6,6 +6,7 @@
 #include "hatch-fill.h"
 
 #include "../../geometry/scan-line.h"
+#include "../../geometry/segment-distance.h"
 #include "../../geometry/ring-index.h"
 #include "../../geometry/same-outlines.h"
 
@@ -123,6 +124,143 @@ glm::dvec2 RowBounds(const Bounds& box, glm::dvec2 normal) noexcept {
 }
 
 /**
+ * @brief Tests whether the entire skin window has unchanged polygon boundaries.
+ * @param layers Deposition layers with immutable contours.
+ * @param index Current layer.
+ * @param options Requested top and bottom shell depths.
+ * @return True if the entire layer can be processed as sparse interior.
+ */
+[[nodiscard]] bool
+IsUniformCore(std::span<const Layer> layers, std::size_t index, const SliceOptions& options) {
+    if (!options.continuous_infill_ || options.infill_density_ <= 0.0 ||
+        options.infill_density_ >= 1.0 || index < options.bottom_layers_ ||
+        options.top_layers_ >= layers.size() - index || index == 0) {
+        return false;
+    }
+    /*
+     * Separate islands can have different printable widths. Retain the normal
+     * local classifier so a narrow island never loses its interior to a wider one.
+     */
+    if (std::count_if(
+            layers[index].contours_.begin(),
+            layers[index].contours_.end(),
+            [](const Contour& ring) { return !ring.hole_; }) != 1) {
+        return false;
+    }
+    const auto first = std::min(index - 1, index - options.bottom_layers_);
+    for (std::size_t i = first; i <= index + options.top_layers_; ++i) {
+        if (i != index && !SameOutlines(layers[index], layers[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Checks a proposed interior connector between two eroded scan rows.
+ * @param section Current model index including hole boundaries.
+ * @param a End of preceding row.
+ * @param b Start of next row.
+ * @param clearance Required distance from the original boundaries in mm.
+ * @return True when the complete segment stays in the eroded interior.
+ */
+[[nodiscard]] bool
+CanConnect(const EdgeIndex& section, glm::dvec2 a, glm::dvec2 b, double clearance) {
+    const auto   low   = glm::min(a, b) - glm::dvec2(clearance);
+    const auto   high  = glm::max(a, b) + glm::dvec2(clearance);
+    const double inset = clearance - 1e-8;
+    bool         clear = true;
+    VisitEdges(
+        section,
+        [&](const Bounds& box) {
+            return clear && glm::all(glm::lessThanEqual(low, box[1])) &&
+                   glm::all(glm::lessThanEqual(box[0], high));
+        },
+        [&](const Edge& edge) {
+            if (SegmentDistanceSquared(a, b, edge.a_, edge.b_) < inset * inset) {
+                clear = false;
+            }
+        });
+    return clear;
+}
+
+/**
+ * @brief Sweeps a uniform sparse core with alternating, optionally wider connected strokes.
+ * @param section Model edge hierarchy.
+ * @param index Current layer number for alternating directions.
+ * @param origin Translation from local to input XY.
+ * @param options Wall and sparse row controls.
+ * @param pitch Effective pitch of the regular deposited bead in mm.
+ * @param stop Cooperative cancellation.
+ * @param layer Destination for continuous polylines.
+ * @return NONE or an interrupted or over-budget hatch.
+ */
+[[nodiscard]] SliceError HatchCore(
+    const EdgeIndex&    section,
+    std::size_t         index,
+    glm::dvec2          origin,
+    const SliceOptions& options,
+    double              pitch,
+    StopToken           stop,
+    Layer&              layer) {
+    const double angle = (std::remainder(options.infill_angle_, 180.0) + 90.0 * (index % 2)) *
+                         std::numbers::pi / 180.0;
+    const glm::dvec2 axis{std::cos(angle), std::sin(angle)};
+    const auto       normal = Left(axis);
+    const auto       bounds = RowBounds(section.boxes_[1], normal);
+    const double     width  = std::max(options.line_width_, options.sparse_line_width_);
+    const double     inset  = 0.5 * width + options.wall_count_ * pitch;
+    const double     step   = (pitch + (width - options.line_width_)) / options.infill_density_;
+    const double     half   = std::floor((bounds.y - bounds.x) * 0.5 / step);
+    if (half > static_cast<double>(options.max_paths_per_layer_) * 8.0) {
+        return {ErrorCode::RESOURCE_LIMIT, "Continuous hatch exceeds the row budget.", index};
+    }
+
+    /*
+     * Center a row on the section. Only join consecutive single spans and
+     * reject a connector spanning a large lateral jump or passing a hole.
+     */
+    bool       connected = false;
+    glm::dvec2 previous(0.0);
+    for (auto row = -static_cast<std::int64_t>(half); row <= static_cast<std::int64_t>(half);
+         ++row) {
+        if (stop.stop_requested()) {
+            return {ErrorCode::CANCELLED, "Cancelled during continuous infill.", index};
+        }
+        const auto start = normal * (std::midpoint(bounds.x, bounds.y) + (row ? row * step : 0.0));
+        const auto spans = ScanEroded(section, start, axis, inset);
+        const bool reverse = row % 2 != 0;
+        bool       single  = spans.size() == 1;
+        for (const auto span : spans) {
+            if (span.y - span.x < 1e-5) {
+                single = false;
+                continue;
+            }
+            const auto a = start + axis * (reverse ? span.y : span.x);
+            const auto b = start + axis * (reverse ? span.x : span.y);
+            if (connected && single && glm::length(a - previous) <= 1.6 * step &&
+                CanConnect(section, previous, a, inset)) {
+                auto& points = layer.paths_.back().points_;
+                points.push_back(origin + a);
+                points.push_back(origin + b);
+            } else {
+                if (layer.paths_.size() >= options.max_paths_per_layer_) {
+                    return {
+                        ErrorCode::RESOURCE_LIMIT, "Continuous infill path limit exceeded.", index};
+                }
+                layer.paths_.push_back({
+                    {origin + a, origin + b},
+                    PathRole::SPARSE_FILL, width, false
+                });
+            }
+            previous = b;
+        }
+        connected = single;
+    }
+    return {};
+}
+
+/**
  * @brief Clips an infill row to its assigned bridge region.
  * @param box Local XY limits of the region.
  * @param start Scan origin in local coordinates.
@@ -171,7 +309,7 @@ double ScoreBridges(
     double           clearance,
     double           width,
     double           anchor,
-    std::stop_token  stop) {
+    StopToken        stop) {
     constexpr int kSamples = 12;
     const auto    normal   = Left(direction);
     const auto    bounds   = RowBounds(region, normal);
@@ -216,7 +354,7 @@ glm::dvec2 SelectBridgeDirection(
     double           clearance,
     double           width,
     double           anchor,
-    std::stop_token  stop) {
+    StopToken        stop) {
     if (previous.edges_.empty()) {
         return preferred;
     }
@@ -338,7 +476,7 @@ static SliceError HatchRegion(
     glm::dvec2                 origin,
     const SliceOptions&        options,
     double                     pitch,
-    std::stop_token            stop,
+    StopToken                  stop,
     Layer&                     layer) {
     if (current.edges_.empty() || (options.infill_density_ == 0.0 && options.top_layers_ == 0 &&
                                    options.bottom_layers_ == 0)) {
@@ -514,7 +652,7 @@ static void PartitionOpenings(
  * @param pitch Solid hatch spacing in millimeters.
  * @param stop Cooperative cancellation.
  * @param layer Current islands and output paths.
- * @param lower Prior layer contours, or null at the bed.
+ * @param layers Layer schedule with immutable contours, indexed in bed order.
  * @return Failure or NONE.
  */
 SliceError HatchFill(
@@ -523,13 +661,21 @@ SliceError HatchFill(
     glm::dvec2                 origin,
     const SliceOptions&        options,
     double                     pitch,
-    std::stop_token            stop,
+    StopToken                  stop,
     Layer&                     layer,
-    const Layer*               lower) {
-    const auto& rings   = layer.contours_;
-    const auto& current = sections[layerIndex];
+    std::span<const Layer>     layers) {
+    const Layer* lower   = layerIndex ? &layers[layerIndex - 1] : nullptr;
+    const auto&  rings   = layer.contours_;
+    const auto&  current = sections[layerIndex];
     if (current.edges_.empty()) {
         return {};
+    }
+    if (IsUniformCore(layers, layerIndex, options)) {
+        const auto before = layer.paths_.size();
+        auto       status = HatchCore(current, layerIndex, origin, options, pitch, stop, layer);
+        if (status.code_ != ErrorCode::NONE || before != layer.paths_.size()) {
+            return status;
+        }
     }
     const bool chooseDirection = lower && options.auto_bridge_direction_ &&
                                  options.detect_bridges_ && !SameOutlines(layer, *lower);

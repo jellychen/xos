@@ -545,11 +545,15 @@ CursorKind Label::GetDefaultCursorKind() const noexcept {
  * @return Logical intrinsic size.
  */
 SkSize Label::MeasureContent() const {
+    if (paragraph_ && paragraph_direction_ == GetWritingDirection() && natural_size_.width() >= 0) {
+        return natural_size_;
+    }
     EnsureParagraph(kNaturalTextWidth);
     if (!paragraph_) {
         return SkSize::Make(0, font_.getSize());
     }
-    return SkSize::Make(paragraph_->getLongestLine(), paragraph_->getHeight());
+    natural_size_ = SkSize::Make(paragraph_->getLongestLine(), paragraph_->getHeight());
+    return natural_size_;
 }
 
 /**
@@ -643,6 +647,7 @@ void Label::EnsureParagraph(float width) const {
         }
         return;
     }
+    natural_size_ = SkSize::Make(-1, 0);
     if (text_.empty()) {
         return;
     }

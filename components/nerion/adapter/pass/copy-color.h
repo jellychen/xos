@@ -1,6 +1,6 @@
 /**
  * @file copy-color.h
- * @brief Copy a whole native color image without changing its pixels.
+ * @brief Copy a whole color subresource into a destination region without sampling.
  */
 
 #ifndef NXR_ADAPTER_PASS_COPY_COLOR_H
@@ -9,7 +9,7 @@
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Transfer between distinct, identically sized and formatted color attachments.
+ * @brief Transfer between distinct color attachments of the same format.
  */
 struct CopyColorPass {
     /**
@@ -21,6 +21,12 @@ struct CopyColorPass {
      * @brief Destination in the frame target table.
      */
     unsigned target_;
+
+    /**
+     * @brief Top-left destination offset in physical texels. Zero copies to the image origin.
+     */
+    int destination_x_{};
+    int destination_y_{};
 };
 
 }  // namespace XOS::Nerion::Detail

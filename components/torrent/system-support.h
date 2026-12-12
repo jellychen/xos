@@ -12,7 +12,8 @@ namespace XOS::Torrent {
 
 /**
  * @brief Query the BitTorrent capabilities of the current system and build.
- * @return The component's system support level.
+ * @return SUPPORTED for the native client or UNSUPPORTED for a build without a transport.
+ * @details Does not open sockets or check runtime permissions or network reachability.
  */
 [[nodiscard]] SystemSupport IsCurrentSystemSupported() noexcept;
 

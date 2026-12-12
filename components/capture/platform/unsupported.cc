@@ -3,12 +3,20 @@
  * @brief Returns a typed result on platforms without a capture backend.
  */
 
-#include "../backend.h"
+#include "../capture.h"
 
-namespace XOS::Capture::Detail {
+namespace XOS::Capture {
 
-Result<std::unique_ptr<Stream>> OpenPlatform(const Options&, const OpenControl&) {
+Result<std::unique_ptr<Stream>> Open(const Options&) {
     return Result<std::unique_ptr<Stream>>::Failure({ErrorCode::UNSUPPORTED, "Capture is unavailable on this target"});
 }
 
-}  // namespace XOS::Capture::Detail
+Result<std::unique_ptr<Stream>> Open(const Options& options, const std::atomic_bool&) {
+    return Open(options);
+}
+
+Result<VideoFrame> Screenshot(const Options&, std::chrono::milliseconds) {
+    return Result<VideoFrame>::Failure({ErrorCode::UNSUPPORTED, "Screen capture is unavailable on this target"});
+}
+
+}  // namespace XOS::Capture

@@ -49,10 +49,10 @@ int CountWakeups(const EndpointOptions& options) {
  * @throws std::runtime_error If the wait does not finish through cancellation.
  */
 microseconds MeasureStop(const EndpointOptions& options, milliseconds delay) {
-    Endpoint         endpoint(options);
-    std::atomic_bool starting = false;
-    std::stop_source stop;
-    auto             completed = std::async(std::launch::async, [&] {
+    Endpoint                endpoint(options);
+    std::atomic_bool        starting = false;
+    XOS::NetP2p::StopSource stop;
+    auto                    completed = std::async(std::launch::async, [&] {
         starting.store(true, std::memory_order_release);
         try {
             static_cast<void>(endpoint.AcceptFor(2s, stop.get_token()));

@@ -7,6 +7,7 @@
 #define XOS_LOCATION_REQUEST_FUTURE_H
 
 #include "error.h"
+#include "thread-model.h"
 
 #include "common/types/result.h"
 
@@ -14,7 +15,7 @@
 #include <optional>
 #include <utility>
 
-#if !defined(__wasi__) && (!defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__))
+#if XOS_LOCATION_HAS_THREADS
 #include <condition_variable>
 #include <mutex>
 #endif
@@ -32,7 +33,7 @@ namespace Detail {
  */
 template <class Value>
 struct RequestCompletion {
-#if !defined(__wasi__) && (!defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__))
+#if XOS_LOCATION_HAS_THREADS
     /**
      * @brief Protects publication and wakes native threads waiting for completion.
      */
@@ -58,7 +59,7 @@ template <class Value, class Submit>
 RequestFuture<Value> MakeFuture(Submit submit) {
     const auto completion = std::make_shared<RequestCompletion<Value>>();
     submit([completion](Common::Result<Value, Error> result) {
-#if !defined(__wasi__) && (!defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__))
+#if XOS_LOCATION_HAS_THREADS
         const std::lock_guard lock(completion->mutex_);
 #endif
         // Once published, a result remains immutable for every copy of the future.
@@ -66,7 +67,7 @@ RequestFuture<Value> MakeFuture(Submit submit) {
             return;
         }
         completion->result_.emplace(std::move(result));
-#if !defined(__wasi__) && (!defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__))
+#if XOS_LOCATION_HAS_THREADS
         completion->ready_.notify_all();
 #endif
     });
@@ -92,7 +93,7 @@ public:
         if (!completion_) {
             return false;
         }
-#if !defined(__wasi__) && (!defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__))
+#if XOS_LOCATION_HAS_THREADS
         const std::lock_guard lock(completion_->mutex_);
 #endif
         return completion_->result_.has_value();
@@ -107,10 +108,10 @@ public:
         if (!completion_) {
             return Common::Result<Value, Error>::Failure(Error::INVALID_ARGUMENT);
         }
-#if !defined(__wasi__) && (!defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__))
+#if XOS_LOCATION_HAS_THREADS
         std::unique_lock lock(completion_->mutex_);
 #endif
-#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+#if XOS_LOCATION_CAN_WAIT
         completion_->ready_.wait(lock, [this] { return completion_->result_.has_value(); });
 #else
         if (!completion_->result_) {

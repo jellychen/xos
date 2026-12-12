@@ -15,9 +15,21 @@
 namespace XOS::PrinterSlicer::Detail {
 
 /**
- * @brief Shorter moves are folded into the next depositing move, in millimeters.
+ * @brief Decimal places in machine XYZ commands and the corresponding grid spacing in mm.
  */
-inline constexpr double kMinExtrusionMove = 1e-5;
+inline constexpr int    kPositionDecimals = 5;
+inline constexpr double kPositionStep     = [] {
+    double units = 1.0;
+    for (int i = 0; i < kPositionDecimals; ++i) {
+        units *= 10.0;
+    }
+    return 1.0 / units;
+}();
+
+/**
+ * @brief Fold moves shorter than one grid step into the next depositing move.
+ */
+inline constexpr double kMinExtrusionMove = kPositionStep;
 
 /**
  * @brief Computes the area of a flattened bead with semicircular sides.

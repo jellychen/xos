@@ -68,7 +68,7 @@ EM_JS(void, StartBrowserWatch, (BrowserRequest* request, int timeout, int maximu
 
     try {
         geo = globalThis.navigator?.geolocation;
-        if (!geo) {
+        if (typeof geo?.watchPosition !== 'function' || typeof geo?.clearWatch !== 'function') {
             finish(globalThis.isSecureContext === false ? 1 : 4);
             return;
         }
@@ -248,14 +248,16 @@ void GetBrowserPosition(
  * @param options Unused accuracy and cache options.
  * @param deadline Unused waiting budget.
  * @param stop Unused cancellation handle.
- * @return WOULD_BLOCK so the caller can use callback or promise delivery.
+ * @return WOULD_BLOCK if asynchronous reads are possible, otherwise UNSUPPORTED.
  */
 PositionResult
 GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancellation& stop) {
     static_cast<void>(options);
     static_cast<void>(deadline);
     static_cast<void>(stop);
-    return PositionResult::Failure(Error::WOULD_BLOCK);
+    return PositionResult::Failure(
+        IsCurrentSystemSupported() == SystemSupport::UNSUPPORTED ? Error::UNSUPPORTED
+                                                                 : Error::WOULD_BLOCK);
 }
 
 /**
@@ -263,14 +265,29 @@ GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancel
  * @param status Output snapshot. JavaScript cannot inspect the device's location switch.
  */
 void QuerySystemStatus(LocationStatus& status) {
+    /*
+     * WorkerNavigator lacks the window's geolocation API. Check the window once, keeping
+     * blocked contexts distinct from hosts without a positioning implementation.
+     */
     // clang-format off
-    const int blocked = EM_ASM_INT({
-        const policy = globalThis.document?.permissionsPolicy ?? globalThis.document?.featurePolicy;
-        return globalThis.isSecureContext === false ||
-               (policy?.allowsFeature && !policy.allowsFeature('geolocation')) ? 1 : 0;
+    const int capability = MAIN_THREAD_EM_ASM_INT({
+        try {
+            const policy = globalThis.document?.permissionsPolicy ?? globalThis.document?.featurePolicy;
+            if (globalThis.isSecureContext === false ||
+                (policy?.allowsFeature && !policy.allowsFeature('geolocation'))) {
+                return -1;
+            }
+            const geo = globalThis.navigator?.geolocation;
+            return typeof geo?.watchPosition === 'function' &&
+                   typeof geo?.clearWatch === 'function' ? 1 : 0;
+        } catch {
+            return 0;
+        }
     });
     // clang-format on
-    if (blocked) {
+    if (capability == 0) {
+        status.support_ = SystemSupport::UNSUPPORTED;
+    } else if (capability < 0) {
         status.permission_ = LocationPermissionStatus::DENIED;
     }
 }
@@ -285,7 +302,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void XosLocationBrowserStatus(
     int                     permission) {
     const std::unique_ptr<LocationStatusCallback> owned(callback);
     auto                                          status = GetLocationStatus();
-    if (status.permission_ != LocationPermissionStatus::DENIED) {
+    if (status.support_ != SystemSupport::UNSUPPORTED &&
+        status.permission_ != LocationPermissionStatus::DENIED) {
         switch (permission) {
         case 1:  status.permission_ = LocationPermissionStatus::GRANTED; break;
         case 2:  status.permission_ = LocationPermissionStatus::DENIED; break;
@@ -314,6 +332,16 @@ void QueryBrowserStatus(const LocationStatusCallback& callback) {
             _XosLocationBrowserStatus($0, permission);
         };
         const deadline = setTimeout(() => finish(0), 300);
+        try {
+            const geo = globalThis.navigator?.geolocation;
+            if (typeof geo?.watchPosition !== 'function' || typeof geo?.clearWatch !== 'function') {
+                finish(0);
+                return;
+            }
+        } catch {
+            finish(0);
+            return;
+        }
         Promise.resolve().then(() => globalThis.navigator?.permissions?.query({name: 'geolocation'}))
             .then((result) => {
                 const code = {granted: 1, denied: 2, prompt: 3}[result?.state] ?? 0;

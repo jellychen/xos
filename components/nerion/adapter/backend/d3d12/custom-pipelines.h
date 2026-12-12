@@ -65,7 +65,7 @@ public:
 private:
 
     /**
-     * @brief Retain compiled stages once across both output formats.
+     * @brief Retain compiled stages once across supported output formats.
      */
     struct Entry {
         /**
@@ -74,11 +74,11 @@ private:
         std::weak_ptr<const FullscreenShader> owner_;
 
         /**
-         * @brief Stage bytecode and two lazily created normalized/HDR PSOs.
+         * @brief Stage bytecode and lazily created normalized and HDR PSOs.
          */
-        ComPtr<ID3DBlob>                           vertex_;
-        ComPtr<ID3DBlob>                           fragment_;
-        std::array<ComPtr<ID3D12PipelineState>, 2> pipelines_;
+        ComPtr<ID3DBlob>                                           vertex_;
+        ComPtr<ID3DBlob>                                           fragment_;
+        std::array<ComPtr<ID3D12PipelineState>, kColorFormatCount> pipelines_;
     };
 
     /**

@@ -37,7 +37,7 @@ public:
         double                     spacing,
         std::span<const EdgeIndex> sections,
         std::span<const Layer>     layers,
-        std::stop_token            stop) const;
+        StopToken                  stop) const;
 
     /**
      * @brief Records one physical roof contact for nearby surface samples.

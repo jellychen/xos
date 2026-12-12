@@ -13,6 +13,7 @@
 #include "../../components/nerion/postprocess/pass/emissive-lighting.h"
 #include "../../components/nerion/scene/camera/orthographic.h"
 #include "../../components/nerion/scene/light/directional.h"
+#include "../../components/nerion/scene/light/rect-area.h"
 #include "../../components/nerion/scene/material/basic.h"
 #include "../../components/nerion/scene/material/lambert.h"
 #include "../../components/nerion/scene/mesh.h"
@@ -271,8 +272,7 @@ Image CaptureWorldReflections(const IsolatedOptions& options) {
     };
     const SceneView view{scene, camera};
     const auto device = Detail::MakeDevice(options);
-    Detail::Compositor compositor{device->MaxSampledTextureExtent(),
-                                 device->SupportsScreenSpaceAmbientOcclusion()};
+    Detail::Compositor compositor{*device};
     ScreenSpaceReflectionOptions settings{.max_distance_ = 4, .downsample_ = 2};
     const auto capture = [&] {
         const auto& frame = compositor.Build(view, kRaster, 1, {}, {});
@@ -618,6 +618,39 @@ Image CaptureLitWorldReflections(Isolated& renderer) {
     }
     planner.Finish(false);
 
+    /*
+     * A one-sided rectangle lights the back of the off-camera panel. Compare
+     * each orientation with its own screen-only capture to cancel any direct
+     * highlight from the light on the metal itself.
+     */
+    MeshStandardMaterial panel;
+    panel.color_        = kSurfaceColor;
+    panel.double_sided_ = true;
+    source->SetMaterial(panel);
+    light->intensity_ = 0;
+    donor->visible_   = false;
+    auto area         = scene.CreateChild<RectAreaLight>(kFirstLight, 8.0f, 1.2f, 1.2f);
+    area->position_.Set(2.08f, 0, -0.6f);
+    settings.history_weight_              = 0;
+    settings.prefilter_rough_reflections_ = true;
+    for (const bool facing : {true, false}) {
+        area->LookAt(2.08f, 0, facing ? 1.2f : -2.0f);
+        settings.world_space_lit_surfaces_ = false;
+        scene.SetScreenSpaceReflections(settings);
+        const auto baseline                = capture();
+        settings.world_space_lit_surfaces_ = true;
+        scene.SetScreenSpaceReflections(settings);
+        const auto reflected   = capture();
+        const auto mirrorDelta = average(reflected, 1, 36) - average(baseline, 1, 36);
+        const auto roughDelta  = average(reflected, 1, 107) - average(baseline, 1, 107);
+        if (facing ? mirrorDelta < 12 || roughDelta < 2
+                   : std::abs(mirrorDelta) > 2 || std::abs(roughDelta) > 2) {
+            throw std::runtime_error(
+                "Off-camera rectangle reflection changed by " + std::to_string(mirrorDelta) +
+                " on the mirror and " + std::to_string(roughDelta) + " on rough metal");
+        }
+    }
+
     const std::array<const Image*, 3> views{&screenOnly, &lit, &relit};
     const auto                        rowBytes = 4 * kSize.width_;
     Image                             comparison{
@@ -710,8 +743,7 @@ void BenchmarkHighQualityReflectionRoom(const IsolatedOptions& options, bool sta
     scene.SetHighQualityRendering(true);
     const SceneView    view{scene, camera};
     const auto         device = Detail::MakeDevice(options);
-    Detail::Compositor compositor{
-        device->MaxSampledTextureExtent(), device->SupportsScreenSpaceAmbientOcclusion()};
+    Detail::Compositor compositor{*device};
     const auto render = [&](unsigned frame) {
         const auto start = Detail::ReadbackProfile::Clock::now();
         // Small repeatable offsets distinguish the reprojected moving case from a settled View.

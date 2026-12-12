@@ -4,6 +4,7 @@
  */
 
 #include "io.h"
+#include "native-platform.h"
 
 #include <algorithm>
 #include <array>
@@ -243,8 +244,10 @@ Result<std::unique_ptr<BinaryIOBase>> OpenCode(
     const std::filesystem::path& path,
     CodeOpener                   opener) {
     using Return = Result<std::unique_ptr<BinaryIOBase>>;
-#ifdef __wasi__
-    // WASI libc++ exposes the path storage even when filesystem algorithms are omitted.
+#if defined(__wasi__) || (defined(NXR_IO_GENERIC) && !defined(_WIN32))
+    /*
+     * Keep virtual code hooks usable with path storage alone on minimal runtimes.
+     */
     const bool absolute = path.native().starts_with('/');
 #else
     const bool absolute = path.is_absolute();

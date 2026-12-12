@@ -5,9 +5,11 @@
 
 #include "counter-object.h"
 #include "plain-counter.h"
-#include "components/dll/system-support.h"
+#include "components/xcom/loader.h"
 #include "components/xcom/registry.h"
 #include "components/xcom/registry-sync.h"
+#include "components/xcom/status.h"
+#include "components/xcom/system-support.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -35,6 +37,8 @@ extern "C" uint32_t XCOM_CALL XcomCModuleSize();
  * @return Current counter value.
  */
 extern "C" uint32_t XCOM_CALL XcomCReadCounter(const XcomInterface* value);
+
+XCOM_DECLARE_MODULE(XcomLinkedCounter);
 
 namespace XOS::Xcom::Test {
 
@@ -123,6 +127,19 @@ void TestReferences() {
 void TestIds() {
     static_assert(GetIid<Counter>() == MakeId("9fcc2d0e-22a6-49fb-b85d-2af78e549829"));
     static_assert(GetCid<CounterObject>() == kCounterClass);
+    static_assert(MakeId("00000000-0000-0000-0000-0000000000ff") < kCounterClass);
+
+    /*
+     * Every byte participates in equality and lexicographic ordering, including the high bit.
+     */
+    for (std::size_t index = 0; index < sizeof(Id::bytes_); ++index) {
+        Id lower            = kCounterClass;
+        Id upper            = kCounterClass;
+        lower.bytes_[index] = 0x7f;
+        upper.bytes_[index] = 0x80;
+        Check(
+            lower != upper && lower < upper && upper > lower, "UUID ordering uses unsigned bytes");
+    }
     const auto text = FormatId(kCounterClass);
     Check(ParseId(text.data()) == kCounterClass, "UUID round trips as canonical text");
     Check(
@@ -158,7 +175,7 @@ void TestCppConstruction() {
     Check(SameObject(native, nativeReader), "direct construction keeps native interface identity");
 
     auto       initial = std::make_unique<uint32_t>(41);
-    const auto counter = Make<AdaptedCounter>(std::move(initial));
+    const auto counter = Make<PlainCounter, Counter>(std::move(initial));
     Check(
         !initial && counter && counter->Add(1) == 42,
         "adapt a final class with a move-only constructor");
@@ -175,13 +192,22 @@ void TestCppConstruction() {
     Check(propagated, "local C++ construction propagates the original exception");
 #endif
 
-    constexpr XcomClass kClasses[]{MakeClass<AdaptedCounter>(kCounterClass, kCounterAliases)};
-    Registry            registry;
+    constexpr XcomClass kClasses[]{
+        MakeClass<PlainCounter, Counter>(kCounterClass, kCounterAliases)};
+    static_assert(kClasses[0].create_ == MakeClass<AdaptedCounter>(kCounterClass).create_);
+    Registry registry;
     Check(
         registry.RegisterModule(MakeModule(kCounterModule, kClasses)) == XCOM_OK,
         "register the same ordinary class as a plugin component");
     const auto registered = registry.CreateInstance<Counter>(kCounterAliases[0]);
     Check(registered && registered->Add(2) == 2, "registered adapter has the same typed API");
+
+    XComPtr<Counter> owner = nullptr;
+    Check(owner == nullptr && nullptr == owner, "compare an empty owner with nullptr");
+    owner = counter;
+    Check(owner != nullptr && nullptr != owner, "compare a live owner with nullptr");
+    owner = nullptr;
+    Check(!owner && counter->Read() == 42, "nullptr releases only the assigned reference");
 }
 
 /**
@@ -332,10 +358,10 @@ void TestSynchronizedMethods() {
         registry.RegisterModule(MakeModule(kModule, kClasses)) == XCOM_OK,
         "register locked counter");
 
-    AtomicXComPtr                      slot(registry.CreateInstance<Counter>(kCounterClass));
-    std::array<std::jthread, kWorkers> workers;
+    AtomicXComPtr                     slot(registry.CreateInstance<Counter>(kCounterClass));
+    std::array<std::thread, kWorkers> workers;
     for (auto& worker : workers) {
-        worker = std::jthread([&] {
+        worker = std::thread([&] {
             const auto counter = slot.Load();
             const auto reader  = counter.As<CounterReader>();
             Check(counter && reader, "acquire both locked interfaces");
@@ -370,12 +396,12 @@ void TestAtomicPublication() {
     Check(
         registry.RegisterModule(kCounterDescriptor) == XCOM_OK, "register concurrent slot fixture");
 
-    std::barrier                       start(static_cast<std::ptrdiff_t>(kReaders + kWriters));
-    std::atomic<std::size_t>           activeWriters{kWriters};
-    std::array<std::jthread, kReaders> readers;
-    std::array<std::jthread, kWriters> writers;
+    std::barrier                      start(static_cast<std::ptrdiff_t>(kReaders + kWriters));
+    std::atomic<std::size_t>          activeWriters{kWriters};
+    std::array<std::thread, kReaders> readers;
+    std::array<std::thread, kWriters> writers;
     for (auto& reader : readers) {
-        reader = std::jthread([&] {
+        reader = std::thread([&] {
             start.arrive_and_wait();
             while (activeWriters.load(std::memory_order_acquire) != 0) {
                 if (const auto value = slot.Load()) {
@@ -387,7 +413,7 @@ void TestAtomicPublication() {
         });
     }
     for (auto& writer : writers) {
-        writer = std::jthread([&] {
+        writer = std::thread([&] {
             start.arrive_and_wait();
             for (uint32_t index = 1; index <= kWrites; ++index) {
                 auto value = registry.CreateInstance<Counter>(kCounterClass);
@@ -422,10 +448,10 @@ void TestConcurrency() {
 
     // Release all callers together so they contend for the first construction.
     std::barrier                           start(static_cast<std::ptrdiff_t>(kWorkers));
-    std::array<std::jthread, kWorkers>     threads;
+    std::array<std::thread, kWorkers>      threads;
     std::array<XComPtr<Counter>, kWorkers> services;
     for (std::size_t index = 0; index < kWorkers; ++index) {
-        threads[index] = std::jthread([&, index] {
+        threads[index] = std::thread([&, index] {
             start.arrive_and_wait();
             Check(
                 registry.GetService(kCounterAliases[0], services[index]) == XCOM_OK,
@@ -519,13 +545,13 @@ void TestServiceCycle(bool separateRegistries) {
             firstRegistry.RegisterModule(MakeModule(kModule, kClasses)) == XCOM_OK,
             "register cycle");
     }
-    std::jthread first([&] {
+    std::thread first([&] {
         XComPtr<> service;
         Check(
             cycleRegistries[0]->GetService(kCycleClasses[0], service) == XCOM_SERVICE_CYCLE,
             "cycle fails the first request");
     });
-    std::jthread second([&] {
+    std::thread second([&] {
         XComPtr<> service;
         Check(
             cycleRegistries[1]->GetService(kCycleClasses[1], service) == XCOM_SERVICE_CYCLE,
@@ -574,7 +600,7 @@ void TestConcurrentRemoval() {
         registry.RegisterModule(MakeModule(kModule, kClasses)) == XCOM_OK,
         "register the controlled factory");
     XComPtr<Counter> held;
-    std::jthread     caller([&] {
+    std::thread      caller([&] {
         Check(
             registry.CreateInstance(kCounterClass, held) == XCOM_OK,
             "the already acquired activation completes after removal");
@@ -590,6 +616,105 @@ void TestConcurrentRemoval() {
 }
 
 #endif
+
+/**
+ * @brief Verify failed loads return a capability error only when the backend is absent.
+ */
+void TestLoaderSupport() {
+    /*
+     * A named entry works even on backends that cannot enumerate exports.
+     */
+    const bool native = Registry::SupportsDynamicLoading();
+    Check(Loader::IsSupported() == native, "both plugin APIs use the same backend");
+#ifdef XCOM_EXPECT_LOADER
+    Check(native == (XCOM_EXPECT_LOADER != 0), "loader capabilities match the target");
+#endif
+    const auto expected = native ? SystemSupport::SUPPORTED : SystemSupport::PARTIALLY_SUPPORTED;
+    Check(IsCurrentSystemSupported() == expected, "component support includes linked modules");
+    Check(
+        std::string_view(StatusName(XCOM_UNSUPPORTED)) == "XCOM_UNSUPPORTED",
+        "unsupported has a stable ABI name");
+
+    /*
+     * Preserve separate status codes for a bad path and a missing loader implementation.
+     */
+    Registry    registry;
+    Id          module     = kCounterModule;
+    std::string diagnostic = "old diagnostic";
+    const auto  error      = native ? XCOM_LOAD_FAILED : XCOM_UNSUPPORTED;
+    Loader      loader;
+    Check(
+        loader.Load({}, &diagnostic) == error && !loader.IsLoaded() && !loader.GetModuleEntry() &&
+            !loader.GetFactory(kCounterClass) && loader.GetModuleId() == Id{} &&
+            !diagnostic.empty() && diagnostic != "old diagnostic",
+        "the single-module loader rejects an unavailable image without publishing it");
+    loader.Unload();
+
+    /*
+     * Empty lookups must clear previous outputs on both native and linked-only targets.
+     */
+    std::vector<ClassInfo> classes(1);
+    XComPtr<Counter>       instance;
+    const auto             lookup = native ? XCOM_NOT_FOUND : XCOM_UNSUPPORTED;
+    Check(
+        loader.GetClasses(classes) == lookup && classes.empty() &&
+            loader.CreateInstance(kCounterClass, instance) == lookup && !instance,
+        "detached lookups distinguish unsupported from not found");
+    diagnostic = "old diagnostic";
+    Check(
+        registry.LoadModule({}, module, &diagnostic) == error && module == Id{} &&
+            !diagnostic.empty() && diagnostic != "old diagnostic",
+        "failed load clears output and reports its cause");
+    Check(
+        registry.LoadModule("missing-xcom-module-482d0827", module) == error,
+        "missing image and missing loader are distinct");
+    Check(
+        registry.RegisterModule(XcomLinkedCounter, module) == XCOM_OK && module == kCounterModule,
+        "unavailable image does not affect linked registration");
+    registry.Shutdown();
+    Check(
+        registry.LoadModule({}, module, &diagnostic) == XCOM_SHUTDOWN && module == Id{} &&
+            diagnostic.empty(),
+        "shutdown takes precedence and clears stale output");
+}
+
+/**
+ * @brief Check the same plugin entry contract when the image is linked into the executable.
+ */
+void TestLinkedModule() {
+    Registry registry;
+    Id       module = kCounterModule;
+    Check(
+        registry.RegisterModule(nullptr, module) == XCOM_INVALID_ARGUMENT && module == Id{},
+        "reject missing plugin entry");
+    Check(!XcomLinkedCounter(XCOM_ABI_VERSION + 1), "reject incompatible host ABI");
+    Check(
+        registry.RegisterModule(
+            [](uint32_t) noexcept -> const XcomModule* { return nullptr; }, module) ==
+                XCOM_ABI_MISMATCH &&
+            module == Id{},
+        "reject unsupported linked plugin ABI");
+    Check(
+        registry.RegisterModule(XcomLinkedCounter, module) == XCOM_OK && module == kCounterModule,
+        "register linked plugin");
+    Id duplicate = module;
+    Check(
+        registry.RegisterModule(XcomLinkedCounter, duplicate) == XCOM_ALREADY_REGISTERED &&
+            duplicate == Id{},
+        "clear duplicate linked module identifier");
+    auto counter = registry.CreateInstance<Counter>(kCounterAliases[0]);
+    Check(
+        counter && counter->Add(7) == 7 && XcomCReadCounter(&counter.Borrow()) == 7,
+        "call linked plugin from C and C++");
+    Check(
+        registry.UnregisterModule(module) == XCOM_OK &&
+            !registry.CreateInstance<Counter>(kCounterClass) && counter->Add(2) == 9,
+        "retire linked plugin while retaining an instance");
+    registry.Shutdown();
+    Check(
+        registry.RegisterModule(XcomLinkedCounter, module) == XCOM_SHUTDOWN && module == Id{},
+        "reject linked plugin after shutdown");
+}
 
 /**
  * @brief Load an actual native plugin and exercise handles after the registry releases it.
@@ -646,6 +771,8 @@ int main(int argc, char** argv) {
     TestCppConstruction();
     TestAtomicSlot();
     TestRegistration();
+    TestLinkedModule();
+    TestLoaderSupport();
 #if !XCOM_SINGLE_THREADED
     TestConcurrency();
     TestSynchronizedMethods();
@@ -656,12 +783,6 @@ int main(int argc, char** argv) {
 #endif
     if (argc == 2) {
         TestDynamic(argv[1]);
-    } else if (XOS::Dll::IsCurrentSystemSupported() == XOS::SystemSupport::UNSUPPORTED) {
-        XOS::Xcom::Registry registry;
-        XOS::Xcom::Id       module{};
-        Check(
-            registry.LoadModule("unused", module) == XCOM_UNSUPPORTED,
-            "a build without a native loader reports unsupported");
     }
     Check(CounterObject::live_.load() == 0, "no static instances leaked");
     return 0;

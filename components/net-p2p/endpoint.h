@@ -10,6 +10,7 @@
 #include "connection.h"
 #include "endpoint-options.h"
 #include "peer-address.h"
+#include "stop-token.h"
 
 #include <array>
 #include <chrono>
@@ -17,7 +18,6 @@
 #include <optional>
 #include <string_view>
 #include <system_error>
-#include <stop_token>
 
 namespace XOS::NetP2p {
 
@@ -48,6 +48,7 @@ public:
 
     /**
      * @brief Creates an endpoint and returns network or configuration errors as error codes.
+     * @details This is the only creation API on exception-free toolchains.
      * @param error Cleared on success. Unsupported platforms report
      * std::errc::operation_not_supported.
      * @param options Local address and accepted protocols.
@@ -57,6 +58,7 @@ public:
         std::error_code&       error,
         const EndpointOptions& options = {});
 
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
     /**
      * @brief Generates a new endpoint identity and binds a UDP socket.
      * @param options Local address and inbound protocol preferences.
@@ -75,6 +77,7 @@ public:
      * @throws std::system_error With std::errc::operation_not_supported if QUIC is unavailable.
      */
     Endpoint(const EndpointOptions& options, const SecretKey& secretKey);
+#endif
 
     /**
      * @brief Transfers ownership of the endpoint.
@@ -152,7 +155,7 @@ public:
         const PeerAddress&        peer,
         std::string_view          protocol,
         std::chrono::milliseconds timeout = std::chrono::seconds(5),
-        std::stop_token           stop    = {});
+        StopToken                 stop    = {});
 
     /**
      * @brief Dequeues an incoming QUIC connection.
@@ -180,7 +183,7 @@ public:
         std::uint16_t             port,
         std::string_view          protocol,
         std::chrono::milliseconds timeout,
-        std::stop_token           stop = {});
+        StopToken                 stop = {});
 
     /**
      * @brief Waits for and authenticates one incoming connection.
@@ -193,7 +196,7 @@ public:
      */
     [[nodiscard]] std::optional<Connection> AcceptFor(
         std::chrono::milliseconds timeout = std::chrono::seconds(5),
-        std::stop_token           stop    = {});
+        StopToken                 stop    = {});
 
     /**
      * @brief Requests permanent cancellation for this endpoint and its sessions.

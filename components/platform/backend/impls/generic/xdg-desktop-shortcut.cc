@@ -5,9 +5,14 @@
 
 #include "../../desktop-shortcut-internal.h"
 #include "../../backend-internal.h"
-#include "common/files/temporary-directory.h"
-#include "common/files/util.h"
 #include "xdg-desktop-entry.h"
+#include "xdg-file.h"
+
+#if defined(NXR_PLATFORM_PORTABLE)
+#include <cstdlib>
+#else
+#include "common/files/temporary-directory.h"
+#endif
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -17,6 +22,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <utility>
 
 namespace XOS::Platform::Internal {
 namespace {
@@ -125,14 +131,46 @@ ActionResult WriteLauncher(const Path& executable, std::string_view name, const 
             ErrorCode::INVALID_ARGUMENT, "The target cannot be encoded as a desktop executable"};
     }
 
+    std::string entry = "[Desktop Entry]\nType=Application\nTerminal=false\nName=";
+    entry += name;
+    entry += "\nExec=" + DesktopExec(executable) + "\n";
+#if defined(NXR_PLATFORM_PORTABLE)
+    /*
+     * Stage on the same filesystem so a hard link can publish the complete entry without
+     * replacing a competing launcher. Always remove the staging name, including on errors.
+     */
+    auto temporary = (destination.parent_path() / ".nxr-shortcut-XXXXXX").string();
+    int  fd        = mkstemp(temporary.data());
+    if (fd < 0) {
+        return FileError({errno, std::generic_category()});
+    }
+    Common::ScopeExit cleanup([&]() noexcept {
+        if (fd >= 0) {
+            close(fd);
+        }
+        unlink(temporary.c_str());
+    });
+    std::string_view  remaining(entry);
+    while (!remaining.empty()) {
+        const auto count = write(fd, remaining.data(), remaining.size());
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count <= 0) {
+            return FileError({count == 0 ? EIO : errno, std::generic_category()});
+        }
+        remaining.remove_prefix(static_cast<std::size_t>(count));
+    }
+    if (fchmod(fd, S_IRWXU) != 0 || close(std::exchange(fd, -1)) != 0) {
+        return FileError({errno, std::generic_category()});
+    }
+    const auto error = PublishLauncher(temporary, destination);
+#else
     auto directory = XOS::Common::TemporaryDirectory::Create(destination.parent_path());
     if (!directory) {
         return FileError(directory.GetError());
     }
-    const auto  staged = directory.GetValue().Path() / "launcher.desktop";
-    std::string entry  = "[Desktop Entry]\nType=Application\nTerminal=false\nName=";
-    entry += name;
-    entry += "\nExec=" + DesktopExec(executable) + "\n";
+    const auto staged = directory.GetValue().Path() / "launcher.desktop";
     const auto bytes = std::span(reinterpret_cast<const std::uint8_t*>(entry.data()), entry.size());
     if (const auto saved = XOS::Common::WriteFileAtomically(staged, bytes); !saved) {
         return FileError(saved.GetError());
@@ -144,6 +182,7 @@ ActionResult WriteLauncher(const Path& executable, std::string_view name, const 
     if (!error) {
         error = PublishLauncher(staged, destination);
     }
+#endif
     return error ? ActionResult(DesktopShortcutFileError(error)) : ActionResult(std::monostate{});
 }
 
@@ -193,7 +232,7 @@ Result<bool> ReadNativeDesktopShortcut(const Backend& backend, std::string_view 
         return false;
     }
     constexpr std::size_t kMaximumEntrySize = 256 * 1024;
-    const auto            contents          = XOS::Common::ReadFile(launcher, kMaximumEntrySize);
+    const auto            contents          = ReadXdgFile(launcher, kMaximumEntrySize);
     if (!contents) {
         const auto& error = contents.GetError();
         if (error == std::errc::no_such_file_or_directory) {

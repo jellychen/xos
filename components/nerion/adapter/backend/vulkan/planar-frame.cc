@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 
 namespace XOS::Nerion::Detail {
 
@@ -59,74 +60,99 @@ void VulkanPlanarFrame::Prepare(
     VkDescriptorSetLayout                               layout,
     VkDescriptorSetLayout                               depthLayout) {
     sets_.assign(targets.size(), VK_NULL_HANDLE);
-    std::vector<unsigned> captures;
+    captures_.clear();
     for (const auto& draw : frame.draws_) {
         if (draw.reflection_) {
-            captures.push_back(*draw.reflection_);
+            captures_.push_back(*draw.reflection_);
         }
     }
-    std::ranges::sort(captures);
-    captures.erase(std::ranges::unique(captures).begin(), captures.end());
-    const auto count = static_cast<unsigned>(captures.size());
+    std::ranges::sort(captures_);
+    captures_.erase(std::ranges::unique(captures_).begin(), captures_.end());
+    const auto count = static_cast<unsigned>(captures_.size());
     if (count == 0) {
         return;
     }
-    if (count > capacity_) {
-        const unsigned                   grown = std::bit_ceil(count);
-        const VkDescriptorPoolSize       size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * grown};
-        const VkDescriptorPoolCreateInfo info{
-            .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-            .maxSets       = grown,
-            .poolSizeCount = 1,
-            .pPoolSizes    = &size};
-        VkDescriptorPool pool;
-        CheckVulkan(
-            vkCreateDescriptorPool(device_, &info, nullptr, &pool),
-            "Creating Vulkan mirror descriptor pool");
-        vkDestroyDescriptorPool(device_, pool_, nullptr);
-        pool_     = pool;
-        capacity_ = grown;
-    } else {
-        CheckVulkan(
-            vkResetDescriptorPool(device_, pool_, 0), "Resetting Vulkan mirror descriptors");
+    required_layouts_.clear();
+    required_layouts_.reserve(count);
+    for (const auto target : captures_) {
+        required_layouts_.push_back(frame.targets_[target].sample_depth_ ? depthLayout : layout);
     }
-    std::vector<VkDescriptorSetLayout> layouts;
-    layouts.reserve(count);
-    for (const auto target : captures) {
-        layouts.push_back(frame.targets_[target].sample_depth_ ? depthLayout : layout);
+
+    /*
+     * A signaled slot can keep its native sets when the layout sequence matches.
+     * A resize can replace the attachment views without changing this sequence.
+     */
+    if (required_layouts_ != layouts_) {
+        if (count > capacity_) {
+            const unsigned                   grown = std::bit_ceil(count);
+            const VkDescriptorPoolSize       size{
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * grown};
+            const VkDescriptorPoolCreateInfo info{
+                .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+                .maxSets       = grown,
+                .poolSizeCount = 1,
+                .pPoolSizes    = &size};
+            VkDescriptorPool pool;
+            CheckVulkan(
+                vkCreateDescriptorPool(device_, &info, nullptr, &pool),
+                "Creating Vulkan mirror descriptor pool");
+            vkDestroyDescriptorPool(device_, pool_, nullptr);
+            pool_     = pool;
+            capacity_ = grown;
+        } else {
+            CheckVulkan(
+                vkResetDescriptorPool(device_, pool_, 0), "Resetting Vulkan mirror descriptors");
+        }
+        /*
+         * Publish the new layout only after its sets exist. On failure the next
+         * submission will retry allocation instead of using invalid cached sets.
+         */
+        layouts_.clear();
+        descriptors_.resize(count);
+        const VkDescriptorSetAllocateInfo allocate{
+            .sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool     = pool_,
+            .descriptorSetCount = count,
+            .pSetLayouts        = required_layouts_.data()};
+        CheckVulkan(
+            vkAllocateDescriptorSets(device_, &allocate, descriptors_.data()),
+            "Allocating Vulkan mirror descriptors");
+        layouts_.swap(required_layouts_);
     }
-    std::vector<VkDescriptorSet>      descriptors(count);
-    const VkDescriptorSetAllocateInfo allocate{
-        .sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-        .descriptorPool     = pool_,
-        .descriptorSetCount = count,
-        .pSetLayouts        = layouts.data()};
-    CheckVulkan(
-        vkAllocateDescriptorSets(device_, &allocate, descriptors.data()),
-        "Allocating Vulkan mirror descriptors");
-    for (unsigned i = 0; i < count; ++i) {
-        const unsigned              target = captures[i];
-        const VkDescriptorImageInfo image{
-            sampler_, targets[target]->color_.view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        const VkWriteDescriptorSet write{
+
+    /*
+     * Reserve storage before taking addresses so a depth binding cannot invalidate
+     * a previous color binding. Rebind all views so replaced targets are safe.
+     */
+    image_infos_.clear();
+    writes_.clear();
+    const auto writeCapacity = std::size_t{2} * count;
+    image_infos_.reserve(writeCapacity);
+    writes_.reserve(writeCapacity);
+    const auto queue = [&](VkDescriptorSet set, unsigned binding, VkDescriptorImageInfo image) {
+        image_infos_.push_back(image);
+        writes_.push_back({
             .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            .dstSet          = descriptors[i],
+            .dstSet          = set,
+            .dstBinding      = binding,
             .descriptorCount = 1,
             .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            .pImageInfo      = &image};
-        vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+            .pImageInfo      = &image_infos_.back()});
+    };
+    for (unsigned i = 0; i < count; ++i) {
+        const auto target = captures_[i];
+        const auto set    = descriptors_[i];
+        queue(set, 0, {
+            sampler_, targets[target]->color_.view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
         if (frame.targets_[target].sample_depth_) {
-            const VkDescriptorImageInfo depth{
+            queue(set, 1, {
                 depth_sampler_,
                 targets[target]->Depth().view_,
-                VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-            auto depthWrite       = write;
-            depthWrite.dstBinding = 1;
-            depthWrite.pImageInfo = &depth;
-            vkUpdateDescriptorSets(device_, 1, &depthWrite, 0, nullptr);
+                VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL});
         }
-        sets_[target] = descriptors[i];
+        sets_[target] = set;
     }
+    vkUpdateDescriptorSets(device_, static_cast<unsigned>(writes_.size()), writes_.data(), 0, nullptr);
 }
 
 }  // namespace XOS::Nerion::Detail

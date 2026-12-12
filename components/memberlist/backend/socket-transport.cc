@@ -9,7 +9,7 @@
 #include <array>
 #include <cstring>
 
-#if !defined(_WIN32)
+#if !defined(XOS_MEMBERLIST_WINSOCK)
 #include <poll.h>
 #endif
 
@@ -101,14 +101,14 @@ std::error_code CheckConnect(SocketHandle handle) {
     if (getsockopt(handle, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &length) != 0) {
         return SocketError();
     }
-#if defined(_WIN32)
+#if defined(XOS_MEMBERLIST_WINSOCK)
     return {error, std::system_category()};
 #else
     return {error, std::generic_category()};
 #endif
 }
 
-#if defined(_WIN32)
+#if defined(XOS_MEMBERLIST_WINSOCK)
 /**
  * @brief Native Windows readiness event.
  */
@@ -127,7 +127,7 @@ using Readiness = pollfd;
  * @return True if polling produced at least one ready descriptor.
  */
 bool PollSockets(std::span<Readiness> readiness, int timeout = 0) {
-#if defined(_WIN32)
+#if defined(XOS_MEMBERLIST_WINSOCK)
     return WSAPoll(readiness.data(), static_cast<ULONG>(readiness.size()), timeout) > 0;
 #else
     return poll(readiness.data(), static_cast<nfds_t>(readiness.size()), timeout) > 0;
@@ -143,7 +143,7 @@ bool PollSockets(std::span<Readiness> readiness, int timeout = 0) {
 Socket OpenSocket(std::uint8_t familySize, int type) {
     Socket socketHandle(socket(familySize == 4 ? AF_INET : AF_INET6, type, 0));
     if (socketHandle.IsOpen() && !MakeNonBlocking(socketHandle.Get())) {
-#if defined(_WIN32)
+#if defined(XOS_MEMBERLIST_WINSOCK)
         const auto error = WSAGetLastError();
         socketHandle     = Socket{};
         WSASetLastError(error);
@@ -186,7 +186,7 @@ Socket BindSocket(const Address& address, int type, std::error_code& error) {
             reinterpret_cast<const char*>(&ipv6Only),
             sizeof(ipv6Only));
     }
-#if defined(_WIN32)
+#if defined(XOS_MEMBERLIST_WINSOCK)
     // Windows' SO_REUSEADDR permits unrelated processes to bind this address.
     const int exclusive = 1;
     setsockopt(

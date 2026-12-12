@@ -93,9 +93,9 @@ private:
     [[nodiscard]] std::uint64_t BucketDeadline(unsigned bucket) noexcept;
 
     /**
-     * @brief Timestamp bits used to select one slot at each level.
+     * @brief Six timestamp bits select one of 64 slots using a single occupancy word per level.
      */
-    static constexpr unsigned bits_per_level_ = 4;
+    static constexpr unsigned bits_per_level_ = 6;
 
     /**
      * @brief Number of deadline buckets in each wheel level.
@@ -105,7 +105,7 @@ private:
     /**
      * @brief Number of levels required to index a full 64-bit timestamp.
      */
-    static constexpr unsigned level_count_ = 64 / bits_per_level_;
+    static constexpr unsigned level_count_ = (64 + bits_per_level_ - 1) / bits_per_level_;
 
     /**
      * @brief Mask used to extract the bucket index within a level.
@@ -120,7 +120,7 @@ private:
     /**
      * @brief Entry bucket tag that records membership in the older migrated list.
      */
-    static constexpr unsigned migrated_bit_ = no_bucket_;
+    static constexpr unsigned migrated_bit_ = 1u << 15;
 
     /**
      * @brief Borrowed storage that retains timer entries for all indexed lists.
@@ -160,7 +160,7 @@ private:
     /**
      * @brief Bit mask of occupied slots in each wheel level.
      */
-    std::array<unsigned, level_count_> occupied_{};
+    std::array<std::uint64_t, level_count_> occupied_{};
 
     /**
      * @brief Bit mask with one bit per wheel level containing at least one occupied slot.

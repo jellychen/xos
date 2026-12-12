@@ -229,17 +229,23 @@ constexpr bool IsConstantAlphaFactor(MaterialBlendFactor factor) noexcept {
 /**
  * @brief Supply portable dynamic blend constants, including for a constant alpha RGB factor.
  * @param custom Active material blend settings for this draw, if any.
+ * @param nativeAlpha True for a device that consumes a separate alpha constant in RGB.
  * @return The four native constants, or no value for a preset pipeline.
  */
-std::optional<std::array<float, 4>> VulkanBlendConstant(const MaterialCustomBlend* custom) noexcept {
+std::optional<std::array<float, 4>> VulkanBlendConstant(
+    const MaterialCustomBlend* custom,
+    bool                       nativeAlpha) noexcept {
     if (!custom) {
         return std::nullopt;
     }
     auto constant = MaterialBlendConstant(custom->constant_);
     const auto factors = MaterialBlendFactors(MaterialBlendMode::CUSTOM, custom);
-    // WebGL disallows mixing constant RGB and constant alpha in the RGB factor pair.
-    // Replicate alpha into RGB so Vulkan portability-subset devices need no optional feature.
-    if (IsConstantAlphaFactor(factors.source_rgb_) || IsConstantAlphaFactor(factors.destination_rgb_)) {
+    /*
+     * On devices that use the scalar broadcast path, the RGB factor reads the
+     * constant vector. Native factors can read alpha directly from the RGBA constant.
+     */
+    if (!nativeAlpha && (IsConstantAlphaFactor(factors.source_rgb_) ||
+                         IsConstantAlphaFactor(factors.destination_rgb_))) {
         constant.fill(constant[3]);
     }
     return constant;
@@ -319,7 +325,7 @@ constexpr VkCullModeFlags MeshCullMode(unsigned facing, bool backFaces) noexcept
 
 /**
  * @brief Common triangle state for forward shading and atlas casters.
- * @param device Backend device that owns the affected resources.
+ * @param context Vulkan device and enabled features for graphics pipeline creation.
  * @param vertexShader Compiled vertex shader used by the pipeline.
  * @param fragmentShader Compiled fragment shader for the requested pipeline.
  * @param attributeCount Number of explicit mesh or wide-line inputs. Zero selects all wide-line
@@ -351,7 +357,7 @@ constexpr VkCullModeFlags MeshCullMode(unsigned facing, bool backFaces) noexcept
  * @return The pipeline owned by the caller for the requested raster state.
  */
 VkPipeline CreateMeshRaster(
-    VkDevice                       device,
+    const VulkanContext&           context,
     std::span<const std::uint32_t> vertexShader,
     std::span<const std::uint32_t> fragmentShader,
     unsigned                       attributeCount,
@@ -379,6 +385,7 @@ VkPipeline CreateMeshRaster(
     bool                           normalInput        = false,
     const VkSpecializationInfo*     fragmentSpecialization = nullptr,
     bool                           webGlSamples = false) {
+    const auto device = context.device_;
     std::array<VkShaderModule, 2> modules{};
     VkPipeline                    native{};
     try {
@@ -566,11 +573,16 @@ VkPipeline CreateMeshRaster(
         const auto factors = MaterialBlendFactors(blendMode, custom);
         const auto rgbFactor = [&](MaterialBlendFactor factor) {
             using enum MaterialBlendFactor;
-            if (factor == CONSTANT_ALPHA) {
-                return VK_BLEND_FACTOR_CONSTANT_COLOR;
-            }
-            if (factor == ONE_MINUS_CONSTANT_ALPHA) {
-                return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
+            /*
+             * Broadcast alpha through the color constant only on restricted devices.
+             */
+            if (!context.SupportsConstantAlphaColorBlend()) {
+                if (factor == CONSTANT_ALPHA) {
+                    return VK_BLEND_FACTOR_CONSTANT_COLOR;
+                }
+                if (factor == ONE_MINUS_CONSTANT_ALPHA) {
+                    return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
+                }
             }
             return kFactors[unsigned(factor)];
         };
@@ -1157,7 +1169,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
                     continue;
                 }
                 pipeline = CreateMeshRaster(
-                    context_.device_,
+                    context_,
                     kDepthMirrorVertexSpirv,
                     kDepthMirrorFragmentSpirv,
                     1,
@@ -1194,7 +1206,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
             auto&      pipeline = AttachmentPipeline(gaussian_pipelines_[raster][key], draw);
             if (!pipeline) {
                 pipeline = CreateMeshRaster(
-                    context_.device_,
+                    context_,
                     kGaussianVertexSpirv,
                     kGaussianFragmentSpirv,
                     0,
@@ -1239,7 +1251,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
                 const auto fragment = guideMode ? ShaderWords{kAmbientWideLineFragmentSpirv}
                     : quad ? ShaderWords{kWideLineQuadFragmentSpirv} : ShaderWords{kWideLineFragmentSpirv};
                 pipeline            = CreateMeshRaster(
-                    context_.device_,
+                    context_,
                     vertex,
                     fragment,
                     quad ? 2u : 0u,
@@ -1302,7 +1314,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
                     {kAmbientPointFragmentSpirv, kAmbientMappedPointFragmentSpirv}}};
                 const auto fragment = fragments[guideMode != 0][mapped];
                 pipeline            = CreateMeshRaster(
-                    context_.device_,
+                    context_,
                     vertex,
                     fragment,
                     0,
@@ -1532,7 +1544,7 @@ void VulkanScenePipeline::CreateRaster(
         sizeof(materialFeatures),
         materialFeatures.data()};
     pipeline = CreateMeshRaster(
-        context_.device_,
+        context_,
         vertex,
         fragment,
         lit ? 4u : (textured ? 2u : 1u),
@@ -1664,7 +1676,7 @@ VkRenderPass VulkanScenePipeline::PrepareShadowRaster(
                                                caster.side_ == MaterialSide::BACK);
                 const auto front = caster.mirrored_ ? VK_FRONT_FACE_CLOCKWISE
                                                    : VK_FRONT_FACE_COUNTER_CLOCKWISE;
-                pipeline = CreateMeshRaster(context_.device_, kShadowInstancesVertexSpirv, {}, 1,
+                pipeline = CreateMeshRaster(context_, kShadowInstancesVertexSpirv, {}, 1,
                     deformed_layout_, shadow_pass_, MaterialBlendMode::NONE, true, cull, front, false);
             }
             const auto end = batches[batchIndex].end_caster_;
@@ -1707,7 +1719,7 @@ VkRenderPass VulkanScenePipeline::PrepareShadowRaster(
         const auto front =
             caster.mirrored_ ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
         pipeline = CreateMeshRaster(
-            context_.device_,
+            context_,
             vertex,
             fragment,
             lit ? 4u : (texturedMask ? 2u : 1u),
@@ -2248,7 +2260,8 @@ void VulkanScenePipeline::Draw(
         const bool biased     = bias.Enabled();
         const bool  alphaCoverage =
             target.samples_ != VK_SAMPLE_COUNT_1_BIT && draw.AlphaToCoverage();
-        const auto blendConstant = VulkanBlendConstant(draw.Material().RasterCustomBlend());
+        const auto blendConstant = VulkanBlendConstant(
+            draw.Material().RasterCustomBlend(), context_.SupportsConstantAlphaColorBlend());
         if (draw.reflection_depth_) {
             const auto facing = MeshFacing(draw, splitFaces ? MaterialSide::FRONT : side);
             auto& mirrors = depth_mirror_pipelines_[raster];

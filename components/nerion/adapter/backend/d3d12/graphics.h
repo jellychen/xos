@@ -26,6 +26,22 @@ namespace XOS::Nerion::Detail::D3D {
 using Microsoft::WRL::ComPtr;
 
 /**
+ * @brief Number of typed color formats used by graphics pipeline caches.
+ */
+inline constexpr unsigned kColorFormatCount = 3;
+
+/**
+ * @brief Address the typed format variant without rebuilding the shader stages.
+ * @param format RGBA8, RGBA16F or BGRA8 render-target format.
+ * @return Slot shared by the built-in and authored pipeline caches.
+ */
+[[nodiscard]] constexpr unsigned ColorFormatIndex(DXGI_FORMAT format) noexcept {
+    return format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 1u
+           : format == DXGI_FORMAT_B8G8R8A8_UNORM   ? 2u
+                                                    : 0u;
+}
+
+/**
  * @brief Attach the operation and HRESULT to a failed native call.
  * @param result Native return code.
  * @param operation Diagnostic identifying the failing operation.
@@ -39,31 +55,43 @@ inline void Check(HRESULT result, const char* operation) {
 }
 
 /**
- * @brief Create a committed, single-node resource with the requested initial access.
+ * @brief Request a committed, single-node resource with the requested initial access.
+ * @param device Owning GPU.
+ * @param description Native buffer or texture layout.
+ * @param heap Memory visibility.
+ * @param state First access to the allocation.
+ * @param resource Empty destination receiving a strong reference on success.
+ * @return Native status for a caller that can recover from selected allocation failures.
+ */
+inline HRESULT TryAllocate(
+    ID3D12Device*              device,
+    const D3D12_RESOURCE_DESC& description,
+    D3D12_HEAP_TYPE            heap,
+    D3D12_RESOURCE_STATES      state,
+    ComPtr<ID3D12Resource>&    resource) noexcept {
+    D3D12_HEAP_PROPERTIES properties{};
+    properties.Type             = heap;
+    properties.CreationNodeMask = properties.VisibleNodeMask = 1;
+    return device->CreateCommittedResource(
+        &properties, D3D12_HEAP_FLAG_NONE, &description, state, nullptr, IID_PPV_ARGS(&resource));
+}
+
+/**
+ * @brief Create a required committed resource with the requested initial access.
  * @param device Owning GPU.
  * @param description Native buffer or texture layout.
  * @param heap Memory visibility.
  * @param state First access to the allocation.
  * @return Strong reference to the allocated resource.
+ * @throws std::runtime_error The device could not create the required allocation.
  */
 inline ComPtr<ID3D12Resource> Allocate(
     ID3D12Device*              device,
     const D3D12_RESOURCE_DESC& description,
     D3D12_HEAP_TYPE            heap,
     D3D12_RESOURCE_STATES      state) {
-    D3D12_HEAP_PROPERTIES properties{};
-    properties.Type             = heap;
-    properties.CreationNodeMask = properties.VisibleNodeMask = 1;
     ComPtr<ID3D12Resource> resource;
-    Check(
-        device->CreateCommittedResource(
-            &properties,
-            D3D12_HEAP_FLAG_NONE,
-            &description,
-            state,
-            nullptr,
-            IID_PPV_ARGS(&resource)),
-        "allocate resource");
+    Check(TryAllocate(device, description, heap, state, resource), "allocate resource");
     return resource;
 }
 

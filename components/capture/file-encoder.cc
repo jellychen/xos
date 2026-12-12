@@ -53,8 +53,7 @@ int WriteBytes(void* context, const std::uint8_t* data, int size) {
     return output->Write({data, static_cast<std::size_t>(size)}) ? AVERROR(EIO) : size;
 }
 
-Result<void> Convert(const VideoFrame& source, AVFrame& output, SwsContext*& scaler,
-    std::vector<std::uint8_t>& paddedPixels) {
+Result<void> ConvertRecordingFrame(VideoFrame source, AVFrame& output, SwsContext*& scaler) {
     const auto status = av_frame_make_writable(&output);
     if (status < 0) {
         return CodecError("Allocate video frame", status);
@@ -62,27 +61,25 @@ Result<void> Convert(const VideoFrame& source, AVFrame& output, SwsContext*& sca
     int width = output.width;
     int height = output.height;
     std::uint8_t* destination[4] = {output.data[0], output.data[1], output.data[2], output.data[3]};
-    if (output.format == AV_PIX_FMT_YUV420P) {
-        const auto horizontal = static_cast<std::int64_t>(width) * source.height_;
-        const auto vertical = static_cast<std::int64_t>(height) * source.width_;
-        // Tolerate the initial even-pixel rounding. Larger changes keep the window's aspect ratio.
-        if (horizontal > vertical + 2LL * source.height_) {
-            width = std::max(2, static_cast<int>(vertical / source.height_) & ~1);
-        } else if (vertical > horizontal + 2LL * source.width_) {
-            height = std::max(2, static_cast<int>(horizontal / source.width_) & ~1);
+    const auto horizontal = static_cast<std::int64_t>(width) * source.height_;
+    const auto vertical = static_cast<std::int64_t>(height) * source.width_;
+    // Tolerate the initial even-pixel rounding. Larger changes keep the window's aspect ratio.
+    if (horizontal > vertical + 2LL * source.height_) {
+        width = std::max(2, static_cast<int>(vertical / source.height_) & ~1);
+    } else if (vertical > horizontal + 2LL * source.width_) {
+        height = std::max(2, static_cast<int>(horizontal / source.width_) & ~1);
+    }
+    if (width != output.width || height != output.height) {
+        const std::ptrdiff_t strides[4] = {output.linesize[0], output.linesize[1], output.linesize[2]};
+        if (const auto black = av_image_fill_black(destination, strides, AV_PIX_FMT_YUV420P,
+                AVCOL_RANGE_MPEG, output.width, output.height); black < 0) {
+            return CodecError("Clear recording borders", black);
         }
-        if (width != output.width || height != output.height) {
-            const std::ptrdiff_t strides[4] = {output.linesize[0], output.linesize[1], output.linesize[2]};
-            if (const auto black = av_image_fill_black(destination, strides, AV_PIX_FMT_YUV420P,
-                    AVCOL_RANGE_MPEG, output.width, output.height); black < 0) {
-                return CodecError("Clear recording borders", black);
-            }
-            const int x = ((output.width - width) / 2) & ~1;
-            const int y = ((output.height - height) / 2) & ~1;
-            destination[0] += y * output.linesize[0] + x;
-            destination[1] += (y / 2) * output.linesize[1] + x / 2;
-            destination[2] += (y / 2) * output.linesize[2] + x / 2;
-        }
+        const int x = ((output.width - width) / 2) & ~1;
+        const int y = ((output.height - height) / 2) & ~1;
+        destination[0] += y * output.linesize[0] + x;
+        destination[1] += (y / 2) * output.linesize[1] + x / 2;
+        destination[2] += (y / 2) * output.linesize[2] + x / 2;
     }
     scaler = sws_getCachedContext(scaler, source.width_, source.height_, AV_PIX_FMT_BGRA,
         width, height, static_cast<AVPixelFormat>(output.format), SWS_BILINEAR,
@@ -90,11 +87,9 @@ Result<void> Convert(const VideoFrame& source, AVFrame& output, SwsContext*& sca
     if (!scaler) {
         return CodecError("Create pixel converter", AVERROR(ENOMEM));
     }
-    // The public BGRA frame is tightly packed, including after its last row.
-    paddedPixels.resize(source.bgra_.size() + AV_INPUT_BUFFER_PADDING_SIZE);
-    const auto tail = std::copy(source.bgra_.begin(), source.bgra_.end(), paddedPixels.begin());
-    std::fill(tail, paddedPixels.end(), 0);
-    const std::uint8_t* pixels[4] = {paddedPixels.data()};
+    static_assert(kPixelPadding >= AV_INPUT_BUFFER_PADDING_SIZE);
+    source.bgra_.resize(source.bgra_.size() + AV_INPUT_BUFFER_PADDING_SIZE, 0);
+    const std::uint8_t* pixels[4] = {source.bgra_.data()};
     const int stride[4] = {source.width_ * 4};
     if (sws_scale(scaler, pixels, stride, 0, source.height_, destination, output.linesize) != height) {
         return Result<void>::Failure({ErrorCode::IO_ERROR, "Pixel conversion failed"});
@@ -126,7 +121,7 @@ Result<void> Drain(AVCodecContext& codec, AVFormatContext& mux, AVStream& track,
     return Result<void>::Success();
 }
 
-Result<void> EncodeRecording(Stream& stream, AtomicFileWriter& file, const VideoFrame& first,
+Result<void> EncodeRecording(Stream& stream, AtomicFileWriter& file, VideoFrame first,
     int frameRate, const std::atomic_bool& stop) {
     const AVCodec* encoder = avcodec_find_encoder(AV_CODEC_ID_MPEG4);
     if (!encoder) {
@@ -209,8 +204,7 @@ Result<void> EncodeRecording(Stream& stream, AtomicFileWriter& file, const Video
     SwsContext* scaler = nullptr;
     const auto releaseScaler = [&scaler](void*) { sws_freeContext(scaler); };
     const std::unique_ptr<void, decltype(releaseScaler)> scalerScope(&scaler, releaseScaler);
-    std::vector<std::uint8_t> paddedPixels;
-    auto converted = Convert(first, *frame, scaler, paddedPixels);
+    auto converted = ConvertRecordingFrame(std::move(first), *frame, scaler);
     if (!converted) {
         return converted;
     }
@@ -242,7 +236,7 @@ Result<void> EncodeRecording(Stream& stream, AtomicFileWriter& file, const Video
         if (!encoded) {
             return encoded;
         }
-        auto next = Convert(*image, *frame, scaler, paddedPixels);
+        auto next = ConvertRecordingFrame(std::move(*image), *frame, scaler);
         if (!next) {
             return next;
         }
@@ -270,6 +264,9 @@ Result<void> EncodeRecording(Stream& stream, AtomicFileWriter& file, const Video
 }  // namespace
 
 Result<void> WritePng(const std::filesystem::path& path, const VideoFrame& source) {
+    if (!ValidFrame(source)) {
+        return Result<void>::Failure({ErrorCode::INVALID_ARGUMENT, "Invalid screenshot pixels"});
+    }
     const AVCodec* encoder = avcodec_find_encoder(AV_CODEC_ID_PNG);
     if (!encoder) {
         return Result<void>::Failure({ErrorCode::UNSUPPORTED, "This FFmpeg build lacks the PNG encoder"});
@@ -292,12 +289,16 @@ Result<void> WritePng(const std::filesystem::path& path, const VideoFrame& sourc
     if (status < 0) {
         return CodecError("Initialize PNG encoder", status);
     }
-    SwsContext* scaler = nullptr;
-    std::vector<std::uint8_t> paddedPixels;
-    auto converted = Convert(source, *frame, scaler, paddedPixels);
-    sws_freeContext(scaler);
-    if (!converted) {
-        return converted;
+    // PNG takes RGB24 at the source size. Copy only visible pixels into the
+    // encoder's aligned rows, including when the last source row has no padding.
+    for (int y = 0; y < source.height_; ++y) {
+        const auto* in = source.bgra_.data() + static_cast<std::size_t>(y) * source.width_ * 4;
+        auto* out = frame->data[0] + static_cast<std::size_t>(y) * frame->linesize[0];
+        for (int x = 0; x < source.width_; ++x) {
+            out[x * 3] = in[x * 4 + 2];
+            out[x * 3 + 1] = in[x * 4 + 1];
+            out[x * 3 + 2] = in[x * 4];
+        }
     }
     status = avcodec_send_frame(codec.get(), frame.get());
     if (status >= 0) {
@@ -348,7 +349,7 @@ Result<void> Record(Stream& stream, const std::filesystem::path& path,
         return FileError(output.GetError());
     }
     auto& file = output.GetValue();
-    auto encoded = EncodeRecording(stream, file, *first, frameRate, stop);
+    auto encoded = EncodeRecording(stream, file, std::move(*first), frameRate, stop);
     if (!encoded) {
         return encoded;
     }
@@ -362,3 +363,47 @@ Result<void> Record(Stream& stream, const std::filesystem::path& path,
 }
 
 }  // namespace XOS::Capture::Detail
+
+namespace XOS::Capture {
+namespace {
+
+bool ValidPath(const std::filesystem::path& path) {
+    return path.has_filename() && XOS::Common::IsValidFilePath(path);
+}
+
+}  // namespace
+
+Result<void> SaveScreenshot(const std::filesystem::path& path, const Options& options,
+    std::chrono::milliseconds timeout) {
+    if (!ValidPath(path)) {
+        return Result<void>::Failure({ErrorCode::INVALID_ARGUMENT, "Invalid screenshot destination"});
+    }
+    if (!avcodec_find_encoder(AV_CODEC_ID_PNG)) {
+        return Result<void>::Failure({ErrorCode::UNSUPPORTED, "This FFmpeg build lacks the PNG encoder"});
+    }
+    auto frame = Screenshot(options, timeout);
+    if (!frame) {
+        return Result<void>::Failure(std::move(frame).GetError());
+    }
+    return Detail::WritePng(path, frame.GetValue());
+}
+
+Result<void> RecordWindow(const Options& options, const std::filesystem::path& path,
+    const std::atomic_bool& stop) {
+    if (options.source_ != Source::WINDOW || !ValidPath(path)) {
+        return Result<void>::Failure({ErrorCode::INVALID_ARGUMENT, "Expected a window source and a destination"});
+    }
+    if (stop.load(std::memory_order_relaxed)) {
+        return Result<void>::Failure({ErrorCode::CANCELLED, "Recording cancelled before opening the window"});
+    }
+    if (!avcodec_find_encoder(AV_CODEC_ID_MPEG4) || !av_guess_format("mp4", nullptr, nullptr)) {
+        return Result<void>::Failure({ErrorCode::UNSUPPORTED, "This FFmpeg build lacks MPEG-4 or MP4 output"});
+    }
+    auto stream = Open(options, stop);
+    if (!stream) {
+        return Result<void>::Failure(std::move(stream).GetError());
+    }
+    return Detail::Record(*stream.GetValue(), path, options.frames_per_second_, stop);
+}
+
+}  // namespace XOS::Capture

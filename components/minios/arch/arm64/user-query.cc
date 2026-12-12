@@ -8,7 +8,9 @@
 #include "abi/syscall.h"
 #include "arch/arm64/clock.h"
 #include "arch/arm64/mmu.h"
+#include "arch/arm64/smp.h"
 #include "compat/aarch64/call.h"
+#include "process/resource-limits.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
@@ -63,6 +65,7 @@ bool TryUserQuery(
     Syscall call      = static_cast<Syscall>(registers[8]);
     if (identity.linux_abi_) {
         switch (static_cast<CompatCall>(registers[8])) {
+        case CompatCall::PRLIMIT64: call = Syscall::PRLIMIT; break;
         case CompatCall::GETPID:        call = Syscall::GETPID; break;
         case CompatCall::GETTID:        call = Syscall::GETTID; break;
         case CompatCall::CLOCK_GETTIME: call = Syscall::CLOCK_GETTIME; break;
@@ -71,6 +74,24 @@ bool TryUserQuery(
         }
     }
     switch (call) {
+    case Syscall::CPU_COUNT:
+        registers[0] = registers[0] ? OnlineCpuCount() : CpuCount();
+        return true;
+    case Syscall::PRLIMIT: {
+        if (registers[2] || (registers[0] && registers[0] != identity.process_id_)) {
+            return false;
+        }
+        const rlimit* limit = identity.limits_->Find(registers[1]);
+        if (!limit) {
+            registers[0] = -kInvalid;
+            return true;
+        }
+        if (registers[3] && !space.WriteDirect(registers[3], limit, sizeof(*limit))) {
+            return false;
+        }
+        registers[0] = 0;
+        return true;
+    }
     case Syscall::GETPID: registers[0] = identity.process_id_; return true;
     case Syscall::GETTID: registers[0] = identity.thread_id_; return true;
     case Syscall::CLOCK_GETTIME:

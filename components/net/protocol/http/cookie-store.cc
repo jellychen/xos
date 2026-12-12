@@ -15,9 +15,14 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#if __has_include(<sys/file.h>)
 #include <sys/file.h>
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
+#if !defined(LOCK_EX) || !defined(LOCK_NB) || !defined(O_NOFOLLOW) || !defined(O_CLOEXEC)
+#define NXR_NET_NO_COOKIE_LOCK
+#endif
 #endif
 
 namespace Net::Detail {
@@ -103,6 +108,7 @@ void WriteCookieFile(const std::filesystem::path& path, const std::string& cooki
  * @brief Owns an exclusive OS handle until the persistent client finishes using its jar.
  */
 struct CookieStore::WriterLock {
+#if !defined(NXR_NET_NO_COOKIE_LOCK)
     /**
      * @brief Open the stable sidecar without following links and take an exclusive writer lock.
      * @param path Sidecar path in the cookie store's trusted directory.
@@ -174,6 +180,7 @@ struct CookieStore::WriterLock {
 #else
     int descriptor_ = -1;
 #endif
+#endif
 };
 
 /**
@@ -184,6 +191,13 @@ struct CookieStore::WriterLock {
 CookieStore::CookieStore(std::filesystem::path path) {
     try {
         if (!path.empty()) {
+#if defined(NXR_NET_NO_COOKIE_LOCK)
+            /*
+             * Keep in-memory sessions usable. Never create a journal without
+             * the exclusive writer and no-follow guarantees of this backend.
+             */
+            throw Error(ErrorKind::UNSUPPORTED, "Persistent cookie locking is unavailable");
+#else
             if (!XOS::Common::IsValidFilePath(path) || !path.has_filename() ||
                 path.filename() == "." || path.filename() == "..") {
                 throw Error(ErrorKind::COOKIE_STORAGE, "Invalid cookie jar path");
@@ -193,6 +207,7 @@ CookieStore::CookieStore(std::filesystem::path path) {
             auto sidecar = path_;
             sidecar += ".lock";
             writer_ = std::make_unique<WriterLock>(sidecar);
+#endif
         }
     } catch (const std::filesystem::filesystem_error& error) {
         throw Error(ErrorKind::COOKIE_STORAGE, error.what(), error.code());

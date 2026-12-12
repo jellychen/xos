@@ -7,7 +7,7 @@
 
 #include "attr/attributes.h"
 #include "platform/window-appearance.h"
-#include "view/layout/fit-rect.h"
+#include "renderer/fit-rect.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"

@@ -7,6 +7,9 @@
 #include "result.h"
 
 #ifdef NXR_OS_HAS_POSIX
+#include <array>
+#include <span>
+
 #include <sys/utsname.h>
 #include <unistd.h>
 #endif
@@ -79,22 +82,38 @@ Result<std::int64_t> GetPgrp() noexcept {
  */
 Result<std::vector<std::uint64_t>> GetGroups() {
 #ifdef NXR_OS_HAS_POSIX
-    using Return    = Result<std::vector<std::uint64_t>>;
-    const int count = ::getgroups(0, nullptr);
-    if (count < 0) {
-        return Return::Failure(Detail::ErrnoError());
+    using Return = Result<std::vector<std::uint64_t>>;
+    std::array<gid_t, 32> local;
+    std::vector<gid_t>    storage;
+    std::span<gid_t>      groups(local);
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const int count = ::getgroups(static_cast<int>(groups.size()), groups.data());
+        if (count >= 0 && static_cast<std::size_t>(count) <= groups.size()) {
+            return Return::Success(
+                std::vector<std::uint64_t>(groups.begin(), groups.begin() + count));
+        }
+        if (count < 0 && errno != EINVAL) {
+            return Return::Failure(Detail::ErrnoError());
+        }
+        /*
+         * Another thread may change the group list between the size query and the next read.
+         * A zero size is already a complete snapshot. Otherwise retry with the reported size.
+         */
+        const int needed = ::getgroups(0, nullptr);
+        if (needed < 0) {
+            return Return::Failure(Detail::ErrnoError());
+        }
+        if (needed == 0) {
+            return Return::Success(std::vector<std::uint64_t>{});
+        }
+        if (static_cast<std::size_t>(needed) <= local.size()) {
+            groups = std::span(local).first(static_cast<std::size_t>(needed));
+        } else {
+            storage.resize(static_cast<std::size_t>(needed));
+            groups = storage;
+        }
     }
-    if (count == 0) {
-        return Return::Success(std::vector<std::uint64_t>{});
-    }
-
-    // A concurrent credential change can increase the count between the two calls.
-    std::vector<gid_t> groups(static_cast<std::size_t>(count));
-    const int          copied = ::getgroups(count, groups.data());
-    if (copied < 0) {
-        return Return::Failure(Detail::ErrnoError());
-    }
-    return Return::Success(std::vector<std::uint64_t>(groups.begin(), groups.begin() + copied));
+    return Return::Failure(std::make_error_code(std::errc::resource_unavailable_try_again));
 #else
     return Detail::Unsupported<std::vector<std::uint64_t>>();
 #endif

@@ -674,6 +674,28 @@ Image CaptureIndirectHistory(Isolated& renderer) {
         throw std::runtime_error(
             "ResetPostProcessingHistory kept diffuse samples from another shot");
     }
+    /*
+     * The settled camera sees the same panel and wall on every update. Independent
+     * diffuse directions must change the accumulated wall irradiance by more than
+     * an eight-bit rounding error, even though no geometry or material moved.
+     */
+    for (unsigned sample = 0; sample < 7; ++sample) {
+        renderer.UpdateView(view, kExtent);
+    }
+    const auto settled = renderer.ComposeToImage(view, kExtent);
+    unsigned   refined = 0;
+    for (std::size_t pixel = 0; pixel < settled.pixels_.size(); pixel += 4) {
+        if (std::abs(int(settled.pixels_[pixel]) - int(spatial.front().pixels_[pixel])) > 2) {
+            ++refined;
+        }
+    }
+    if (refined < 32) {
+        throw std::runtime_error("Static-camera GI accumulated duplicate diffuse samples");
+    }
+    renderer.ResetPostProcessingHistory();
+    if (render(kShifts.front()).pixels_ != spatial.front().pixels_) {
+        throw std::runtime_error("Diffuse ray rotation survived a camera history reset");
+    }
     // Changing downsample ladders forces a new atlas even when the same View stays mounted.
     options.downsample_ = 4;
     scene.SetScreenSpaceIndirectLight(options);
@@ -778,8 +800,7 @@ Image BenchmarkIndirectCulling(const IsolatedOptions& options, bool withEmitters
     camera.position_.z_ = 4;
     const SceneView view{scene, camera};
     const auto device = Detail::MakeDevice(options);
-    Detail::Compositor compositor{device->MaxSampledTextureExtent(),
-                                 device->SupportsScreenSpaceAmbientOcclusion()};
+    Detail::Compositor compositor{*device};
     std::array<double, kSamples> planning{};
     std::array<double, kSamples> complete{};
     std::size_t submitted = 0;
@@ -898,8 +919,7 @@ Image CaptureIndirectCameraCulling(const IsolatedOptions& options) {
     camera.position_.z_ = 4;
     const SceneView view{scene, camera};
     const auto device = Detail::MakeDevice(options);
-    Detail::Compositor compositor{device->MaxSampledTextureExtent(),
-                                 device->SupportsScreenSpaceAmbientOcclusion()};
+    Detail::Compositor compositor{*device};
     const auto render = [&](bool prune, bool cast) {
         caster->frustum_culled_  = prune;
         emitter->frustum_culled_ = prune;

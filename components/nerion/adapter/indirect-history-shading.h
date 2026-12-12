@@ -12,6 +12,10 @@ namespace XOS::Nerion::Detail {
  * @brief Merge compatible history after spatial filtering and record next frame's receiver plane.
  */
 inline constexpr auto indirectHistoryKernel = R"shader(
+#ifndef NXR_HISTORY_TRANSFORM
+#define NXR_HISTORY_TRANSFORM(matrix, position) ((matrix) * (position))
+#endif
+
 float4 NxrResolveIndirectHistory(NXR_HISTORY_PARAMETERS int2 outputCell, int2 size,
     int2 extent, int stride, float4x4 clipToWorld, float4x4 previousProjection,
     float4 previousEyeWeight, float3 eye) {
@@ -29,19 +33,19 @@ float4 NxrResolveIndirectHistory(NXR_HISTORY_PARAMETERS int2 outputCell, int2 si
     float3 shadingNormal = NXR_HISTORY_NORMAL(pixel, extent);
     float magnitude = dot(shadingNormal, shadingNormal);
     if (depth >= 1.0 || magnitude <= 0.5) {
-        return guide ? float4(0.0) : current;
+        return guide ? float4(0.0, 0.0, 0.0, 0.0) : current;
     }
     float3 normal = shadingNormal / sqrt(magnitude);
     float2 uv = (float2(pixel) + 0.5) / float2(extent);
     float2 ndc = uv * float2(2.0, -2.0) + float2(-1.0, 1.0);
-    float4 world = clipToWorld * float4(ndc, depth, 1.0);
+    float4 world = NXR_HISTORY_TRANSFORM(clipToWorld, float4(ndc, depth, 1.0));
     float3 position = world.xyz / world.w;
     if (guide) {
         float offset = dot(normal, position - eye);
-        return abs(offset) < 65504.0 ? float4(normal, offset) : float4(0.0);
+        return abs(offset) < 65504.0 ? float4(normal, offset) : float4(0.0, 0.0, 0.0, 0.0);
     }
 
-    float4 clip = previousProjection * float4(position, 1.0);
+    float4 clip = NXR_HISTORY_TRANSFORM(previousProjection, float4(position, 1.0));
     if (!(clip.w > 0.0 && clip.z >= 0.0 && clip.z <= clip.w)) {
         return current;
     }
@@ -56,12 +60,12 @@ float4 NxrResolveIndirectHistory(NXR_HISTORY_PARAMETERS int2 outputCell, int2 si
     float2 fraction = fract(coordinate);
     float3 relative = position - previousEyeWeight.xyz;
     float tolerance = clamp(0.003 * length(relative), 0.006, 0.05);
-    float4 history = float4(0.0);
+    float4 history = float4(0.0, 0.0, 0.0, 0.0);
     // Each bilinear tap has its own guide, so a sky sample or another surface carries no weight.
     for (int y = 0; y < 2; ++y) {
         for (int x = 0; x < 2; ++x) {
             int2 candidate = first + int2(x, y);
-            int2 interior = clamp(candidate, int2(0), size - 1);
+            int2 interior = clamp(candidate, int2(0, 0), size - 1);
             float2 delta = float2(candidate - interior);
             if (dot(delta, delta) > 0.0) {
                 continue;
@@ -89,7 +93,7 @@ float4 NxrResolveIndirectHistory(NXR_HISTORY_PARAMETERS int2 outputCell, int2 si
     for (int tap = 0; tap < 4; ++tap) {
         int side = tap % 2 == 0 ? -1 : 1;
         int2 offset = tap < 2 ? int2(side, 0) : int2(0, side);
-        float4 neighbor = NXR_HISTORY_CURRENT(clamp(cell + offset, int2(0), size - 1), size);
+        float4 neighbor = NXR_HISTORY_CURRENT(clamp(cell + offset, int2(0, 0), size - 1), size);
         if (neighbor.a > 0.0) {
             low = min(low, neighbor.rgb);
             high = max(high, neighbor.rgb);

@@ -6,17 +6,26 @@
 #include "posix-directories.h"
 #include "../../backend-internal.h"
 
-#if (defined(__unix__) || defined(__HAIKU__) || defined(_AIX)) && !defined(__APPLE__) && \
-    !defined(__ANDROID__) && !defined(__OHOS__) && !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+#if !defined(NXR_PLATFORM_GENERIC_ONLY) &&                                            \
+    (defined(__unix__) || defined(__unix) || defined(__CYGWIN__) || defined(__sun) || \
+     defined(__HAIKU__) || defined(_AIX)) &&                                          \
+    !defined(__APPLE__) && !defined(__ANDROID__) && !defined(__OHOS__) &&             \
+    !defined(__EMSCRIPTEN__) && !defined(__wasi__) &&                                 \
+    __has_include(<sys/stat.h>) && __has_include(<fcntl.h>) && __has_include(<unistd.h>)
 #define NXR_PLATFORM_HAS_POSIX_DIRECTORIES
 
-#include "common/files/util.h"
+#include "xdg-file.h"
+#if !defined(NXR_PLATFORM_PORTABLE)
 #include "common/thread/scoped-blocking-call.h"
+#endif
 
 #include <array>
 #include <cerrno>
 #include <cstdlib>
+#if __has_include(<pwd.h>)
 #include <pwd.h>
+#define NXR_PLATFORM_HAS_PASSWD
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -50,8 +59,11 @@ Path PosixHome() {
     if (auto home = AbsoluteEnvironment("HOME"); !home.empty()) {
         return home;
     }
+#if defined(NXR_PLATFORM_HAS_PASSWD)
+#if !defined(NXR_PLATFORM_PORTABLE)
     const XOS::Common::ScopedBlockingCall blocking(XOS::Common::BlockingType::MAY_BLOCK);
-    constexpr std::size_t                 kLimit = 1024 * 1024;
+#endif
+    constexpr std::size_t kLimit = 1024 * 1024;
     for (std::vector<char> buffer(1024); buffer.size() <= kLimit;
          buffer.resize(buffer.size() * 2)) {
         struct passwd  account{};
@@ -65,6 +77,7 @@ Path PosixHome() {
             break;
         }
     }
+#endif
     return {};
 }
 
@@ -137,7 +150,7 @@ Result<std::optional<Path>> ConfiguredDirectory(std::string_view key, const Path
         return std::nullopt;
     }
     constexpr std::size_t kMaxConfigBytes = 64 * 1024;
-    const auto            file = XOS::Common::ReadFile(config / "user-dirs.dirs", kMaxConfigBytes);
+    const auto            file            = ReadXdgFile(config / "user-dirs.dirs", kMaxConfigBytes);
     if (!file) {
         const auto error = file.GetError();
         if (error == std::errc::no_such_file_or_directory || error == std::errc::not_a_directory) {

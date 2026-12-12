@@ -16,11 +16,11 @@
 #endif
 
 /**
- * @brief Unnamed semaphore in writable memory shared by local threads.
+ * @brief Unnamed semaphore in writable memory shared by threads or processes.
  */
 typedef struct {
     /**
-     * @brief Atomic token count in the low word and waiter count in the high word.
+     * @brief Atomic token count, 31-bit waiter count and process-sharing flag.
      */
     uint64_t state_;
 } sem_t;
@@ -30,7 +30,7 @@ MINIOS_POSIX_BEGIN
 /**
  * @brief Initializes an unnamed semaphore.
  * @param semaphore Writable semaphore storage.
- * @param shared Zero for a semaphore private to the calling process.
+ * @param shared Nonzero when the semaphore resides in a process-shared mapping.
  * @param value Initial token count.
  * @return Zero or -1 with errno set.
  */

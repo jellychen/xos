@@ -5,7 +5,7 @@
 
 #include "platform.h"
 
-#ifdef __APPLE__
+#ifdef XOS_DLL_DARWIN_IMAGE
 #include "darwin-image.h"
 #endif
 
@@ -24,7 +24,7 @@ Result<void*> Open(std::filesystem::path& path) {
     }
 
     // Darwin's RTLD_FIRST excludes unrelated dependency symbols from handle lookup.
-#ifdef __APPLE__
+#ifdef XOS_DLL_DARWIN_IMAGE
     auto image = std::make_unique<DarwinImage>();
     image->CaptureFile(path);
     image->handle_ = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
@@ -33,7 +33,11 @@ Result<void*> Open(std::filesystem::path& path) {
         return Result<void*>::Success(image.release());
     }
 #else
-    if (auto* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL)) {
+    int flags = RTLD_NOW;
+#ifdef RTLD_LOCAL
+    flags |= RTLD_LOCAL;
+#endif
+    if (auto* handle = dlopen(path.c_str(), flags)) {
         return Result<void*>::Success(handle);
     }
 #endif
@@ -46,7 +50,7 @@ Result<void*> Open(std::filesystem::path& path) {
  * @param handle Owned non-null loader handle.
  */
 void Close(void* handle) noexcept {
-#ifdef __APPLE__
+#ifdef XOS_DLL_DARWIN_IMAGE
     delete static_cast<DarwinImage*>(handle);
 #else
     dlclose(handle);
@@ -68,7 +72,7 @@ Result<void*> Find(void* handle, const SymbolQuery& symbol) {
             Error{ErrorCode::UNSUPPORTED, "Ordinal lookup requires a PE image"});
     }
 
-#ifdef __APPLE__
+#ifdef XOS_DLL_DARWIN_IMAGE
     if (!symbol.version_.empty()) {
         return Result<void*>::Failure(
             Error{ErrorCode::UNSUPPORTED, "Mach-O exports do not have ELF symbol versions"});
@@ -87,9 +91,8 @@ Result<void*> Find(void* handle, const SymbolQuery& symbol) {
 #else
         // A non-default version cannot be accurately resolved by name alone.
         if (!symbol.is_default_version_) {
-            return Result<void*>::Failure(
-                Error{
-                    ErrorCode::UNSUPPORTED, "The native loader does not support versioned lookup"});
+            return Result<void*>::Failure(Error{
+                ErrorCode::UNSUPPORTED, "The native loader does not support versioned lookup"});
         }
         address = dlsym(handle, symbol.name_.data());
 #endif

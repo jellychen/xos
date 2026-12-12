@@ -1,22 +1,16 @@
 /**
  * @file capture.cc
- * @brief Validate capture requests and expose single-frame and recording helpers.
+ * @brief Validate capture requests and expose live streams and single frames.
  */
 
 #include "capture.h"
 #include "backend.h"
-
-#include "common/files/util.h"
 
 namespace XOS::Capture {
 namespace {
 
 bool IsDisplay(Source source) {
     return source == Source::SCREEN || source == Source::WINDOW;
-}
-
-bool ValidPath(const std::filesystem::path& path) {
-    return path.has_filename() && XOS::Common::IsValidFilePath(path);
 }
 
 Result<std::unique_ptr<Stream>> OpenSource(const Options& options, const std::atomic_bool* cancel) {
@@ -75,33 +69,6 @@ Result<VideoFrame> Screenshot(const Options& options, std::chrono::milliseconds 
         return Result<VideoFrame>::Failure({ErrorCode::IO_ERROR, "The source did not produce a valid image"});
     }
     return Result<VideoFrame>::Success(std::move(*frame));
-}
-
-Result<void> SaveScreenshot(const std::filesystem::path& path, const Options& options,
-    std::chrono::milliseconds timeout) {
-    if (!ValidPath(path)) {
-        return Result<void>::Failure({ErrorCode::INVALID_ARGUMENT, "Invalid screenshot destination"});
-    }
-    auto frame = Screenshot(options, timeout);
-    if (!frame) {
-        return Result<void>::Failure(std::move(frame).GetError());
-    }
-    return Detail::WritePng(path, frame.GetValue());
-}
-
-Result<void> RecordWindow(const Options& options, const std::filesystem::path& path,
-    const std::atomic_bool& stop) {
-    if (options.source_ != Source::WINDOW || !ValidPath(path)) {
-        return Result<void>::Failure({ErrorCode::INVALID_ARGUMENT, "Expected a window source and a destination"});
-    }
-    if (stop.load(std::memory_order_relaxed)) {
-        return Result<void>::Failure({ErrorCode::CANCELLED, "Recording cancelled before opening the window"});
-    }
-    auto stream = Open(options, stop);
-    if (!stream) {
-        return Result<void>::Failure(std::move(stream).GetError());
-    }
-    return Detail::Record(*stream.GetValue(), path, options.frames_per_second_, stop);
 }
 
 }  // namespace XOS::Capture

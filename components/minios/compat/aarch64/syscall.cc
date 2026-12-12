@@ -9,7 +9,6 @@
 #include "abi/time.h"
 #include "fs/file-system.h"
 #include "process/entropy.h"
-#include "process/thread.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
@@ -98,7 +97,7 @@ bool DecodeProtection(uint64_t flags, MemoryAccess& access) noexcept {
 }
 
 /**
- * @brief Handles private anonymous mmap with protection unavailable in the older native ABI.
+ * @brief Handles anonymous mmap with protection unavailable in the older native ABI.
  * @param process Linux process.
  * @param args Six Linux mmap arguments.
  * @return User virtual address or a negative ABI error.
@@ -120,11 +119,17 @@ int64_t MapAnonymous(Process& process, const uint64_t* args) noexcept {
         }
         return process.space_.Protect(address, 1, MemoryAccess::NONE) ? address : -kNoMemory;
     }
-    if (args[3] != anonymous) {
+    using Mapping = AddressSpace::Mapping;
+    Mapping mode = Mapping::PRIVATE;
+    if (args[3] == (kMapShared | kMapAnonymous)) {
+        mode = Mapping::SHARED;
+    } else if (args[3] == (anonymous | kMapNoReserve)) {
+        mode = Mapping::DEFERRED;
+    } else if (args[3] != anonymous) {
         return -kInvalid;
     }
     const uintptr_t address = process.space_.FindFree(pages);
-    if (address == 0 || !process.space_.Map(address, pages, access)) {
+    if (address == 0 || !process.space_.Map(address, pages, access, 0, mode)) {
         return -kNoMemory;
     }
     return address;
@@ -176,7 +181,31 @@ bool TranslateCompatSyscall(
     uint64_t (&args)[6],
     Syscall& native) noexcept {
     switch (number) {
+    case 163:
+    case 164:
+        if (!args[1]) {
+            return false;
+        }
+        args[3] = number == 163 ? args[1] : 0;
+        args[2] = number == 164 ? args[1] : 0;
+        args[1] = args[0];
+        args[0] = 0;
+        native = Syscall::PRLIMIT;
+        break;
+    case 227: native = Syscall::MSYNC; break;
+    case 261: native = Syscall::PRLIMIT; break;
+    case 436: native = Syscall::CLOSE_RANGE; break;
     case 17: native = Syscall::GETCWD; break;
+    case 19: native = Syscall::EVENTFD; break;
+    case 20: native = Syscall::EPOLL_CREATE; break;
+    case 21: native = Syscall::EPOLL_CTL; break;
+    case 22: native = Syscall::EPOLL_PWAIT; break;
+    case 85: native = Syscall::TIMERFD_CREATE; break;
+    case 86: native = Syscall::TIMERFD_SETTIME; break;
+    case 87: native = Syscall::TIMERFD_GETTIME; break;
+    case 425: native = Syscall::IO_URING_SETUP; break;
+    case 426: native = Syscall::IO_URING_ENTER; break;
+    case 441: native = Syscall::EPOLL_PWAIT2; break;
     case 23: native = Syscall::DUP; break;
     case 25: native = Syscall::FCNTL; break;
     case 29:
@@ -207,9 +236,13 @@ bool TranslateCompatSyscall(
     }
     case 57: native = Syscall::CLOSE; break;
     case 59: native = Syscall::PIPE2; break;
+    case 76: native = Syscall::SPLICE; break;
+    case 77: native = Syscall::TEE; break;
     case 62: native = Syscall::LSEEK; break;
     case 63: native = Syscall::READ; break;
     case 64: native = Syscall::WRITE; break;
+    case kLinuxReadv:  native = Syscall::READV; break;
+    case kLinuxWritev: native = Syscall::WRITEV; break;
     case 67: native = Syscall::PREAD; break;
     case 68: native = Syscall::PWRITE; break;
     case 78: native = Syscall::READLINKAT; break;
@@ -258,7 +291,7 @@ bool TranslateCompatSyscall(
     case 215: native = Syscall::MUNMAP; break;
     case 221: native = Syscall::EXECVE; break;
     case 222:
-        if (args[3] != kMapPrivate) {
+        if (args[3] != kMapPrivate && ((args[3] & 3) != kMapShared || (args[3] & kMapAnonymous))) {
             return false;
         }
         native = Syscall::MMAP;
@@ -283,6 +316,8 @@ bool TranslateCompatSyscall(
  */
 int64_t DispatchCompatSyscall(Process& process, uint64_t number, const uint64_t* args) noexcept {
     switch (number) {
+    case 163:
+    case 164: return -kFault;  // Legacy getrlimit/setrlimit require a non-null argument.
     case 24: {  // dup3
         if (args[0] == args[1] || (args[2] != 0 && args[2] != kOpenCloseOnExec)) {
             return -kInvalid;
@@ -323,56 +358,6 @@ int64_t DispatchCompatSyscall(Process& process, uint64_t number, const uint64_t*
     }
     default: return -kNotImplemented;
     }
-}
-
-/**
- * @brief Detects native Linux readv or writev syscall numbers.
- * @param number AArch64 syscall ID.
- * @return True for a vectored operation.
- */
-bool IsCompatVectorIo(uint64_t number) noexcept {
-    return number == kLinuxReadv || number == kLinuxWritev;
-}
-
-/**
- * @brief Copies a small bounded iovec array, then preserves partial completion semantics.
- * @param process Owner of the descriptor and user buffers.
- * @param number Linux readv or writev selector.
- * @param args Descriptor, vector pointer and vector count.
- * @param transfer Shared scalar descriptor dispatcher.
- * @return Completed bytes or error from the first unsuccessful scalar request.
- */
-int64_t CompatVectorIo(
-    Thread&         thread,
-    uint64_t        number,
-    const uint64_t* args,
-    int64_t (*transfer)(Thread&, Syscall, const uint64_t*) noexcept) noexcept {
-    constexpr unsigned maxVectors = 16;
-    uint64_t           vectors[maxVectors][2];
-    if (args[2] > maxVectors) {
-        return -kInvalid;
-    }
-    if (!thread.process_->space_.Read(vectors, args[1], args[2] * sizeof(vectors[0]))) {
-        return -kFault;
-    }
-
-    const Syscall call  = number == kLinuxReadv ? Syscall::READ : Syscall::WRITE;
-    int64_t       total = 0;
-    for (unsigned index = 0; index < args[2]; ++index) {
-        if (vectors[index][1] == 0) {
-            continue;
-        }
-        const uint64_t scalar[] = {args[0], vectors[index][0], vectors[index][1], 0, 0, 0};
-        const int64_t  count    = transfer(thread, call, scalar);
-        if (count < 0) {
-            return total == 0 ? count : total;
-        }
-        total += count;
-        if (static_cast<uint64_t>(count) != scalar[2]) {
-            break;
-        }
-    }
-    return total;
 }
 
 }  // namespace XOS::MiniOS::Detail

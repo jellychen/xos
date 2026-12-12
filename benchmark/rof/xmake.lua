@@ -2,7 +2,12 @@ target("rof_tests")
     set_kind("binary")
     set_default(false)
     add_deps("rof")
-    add_files("tests/rof-tests.cc")
+    if XOS_COMMON_PLATFORM.system == "emscripten" then
+        set_filename("rof_tests.js")
+    elseif XOS_COMMON_PLATFORM.system == "wasi" then
+        set_filename("rof_tests.wasm")
+    end
+    add_files(XOS_ROF_STUB and "tests/unsupported-tests.cc" or "tests/rof-tests.cc")
     if is_plat("iphoneos", "appletvos", "applexros") then
         add_rules("xcode.application")
         set_values("xcode.bundle_identifier", "io.xos.rof-tests")
@@ -15,6 +20,7 @@ target("rof_tests")
 target_end()
 
 if is_plat("macosx", "linux", "windows", "mingw", "bsd") then
+    local mode = XOS_ROF_STUB and "unsupported" or "native"
     target("rof_cli_test")
         set_kind("phony")
         set_default(false)
@@ -23,7 +29,7 @@ if is_plat("macosx", "linux", "windows", "mingw", "bsd") then
         on_test(function (target)
             local python = is_host("windows") and "python" or "python3"
             return os.execv(python, {path.join(target:scriptdir(), "tests", "rof-cli-test.py"),
-                                     path.absolute(target:dep("rof-pack"):targetfile())}) == 0
+                                     path.absolute(target:dep("rof-pack"):targetfile()), mode}) == 0
         end)
     target_end()
 end

@@ -6,8 +6,11 @@
 #ifndef XOS_CRYPTO_X509_CERTIFICATE_H
 #define XOS_CRYPTO_X509_CERTIFICATE_H
 
-#include "certificate-extension.h"
 #include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_BACKEND
+
+#include "certificate-extension.h"
 #include "distinguished-name.h"
 #include "key-object.h"
 
@@ -234,5 +237,7 @@ private:
 };
 
 }  // namespace XOS::Crypto
+
+#endif  // XOS_CRYPTO_HAS_BACKEND
 
 #endif

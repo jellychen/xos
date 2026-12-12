@@ -1,0 +1,16 @@
+/**
+ * @file brotli-check.cc.in
+ * @brief Check both target Brotli libraries and the parameter API.
+ */
+
+#include <brotli/decode.h>
+#include <brotli/encode.h>
+
+/**
+ * @brief Link encoder and decoder calls.
+ * @return Combined status for the link check.
+ */
+int main() {
+    return BrotliEncoderSetParameter(nullptr, BROTLI_PARAM_NDIRECT, 0) +
+           BrotliDecoderSetParameter(nullptr, BROTLI_DECODER_PARAM_LARGE_WINDOW, 0);
+}

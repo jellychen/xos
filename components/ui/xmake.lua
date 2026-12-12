@@ -1,5 +1,14 @@
 if not is_plat("macosx", "windows", "linux") then
-    raise("The UI module requires macOS, Windows, or Linux.")
+    -- Keep startup checks usable without linking a window system or desktop Skia.
+    target("ui")
+        set_kind("static")
+        add_files("system-support.cc")
+        add_includedirs("../..", "..", {public = true})
+        add_headerfiles("(system-support.h)", {prefixdir = "ui"})
+        add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
+        add_defines("XOS_UI_DISABLE_VIEW_VIDEO_VIEW", {public = true})
+    target_end()
+    return
 end
 
 local skia_root = get_config("skia_root")
@@ -132,6 +141,7 @@ target("ui")
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
     set_kind("static")
     add_deps("common")
+    add_deps("flexbox-layouter", {public = true})
     if enabled.nerion_view then
         add_deps("nerion", {public = true})
         local vk_headers = get_config("vulkan_headers") or ""
@@ -139,13 +149,14 @@ target("ui")
         add_defines("XOS_UI_HAS_NERION", {public = true})
     end
     if enabled.video_view then
+        add_defines("XOS_UI_HAS_VIDEO")
         add_deps("av", {public = true})
     end
     if enabled.rich_editor and XOS_BUILD_UI_CLIPBOARD then
         add_deps("clipboard")
         add_defines("XOS_UI_RICH_CLIPBOARD")
     end
-    add_includedirs(".", "..", "view/layout", {public = true})
+    add_includedirs(".", "..", {public = true})
     add_sysincludedirs(skia_root, {public = true})
     add_linkdirs(skia_libdir ~= "" and skia_libdir or path.join(skia_root, "lib"), {public = true})
     local ui_skia_libs = get_config("ui_skia_libs") or ""
@@ -168,12 +179,10 @@ target("ui")
     end
 
     add_files("platform/*.cc", "builder/*.cc|rich-text-xml.cc", "builder/xml/*.cc", "i18n/*.cc", "animation/*.cc",
-        "attr/*.cc", "renderer/*.cc", "renderer/*/*.cc", "view/base/*.cc",
-        "view/layout/yoga/*.cpp", "view/layout/yoga/**/*.cpp")
+        "attr/*.cc", "renderer/*.cc", "renderer/*/*.cc", "view/base/*.cc")
     add_headerfiles("(platform/*.h)", "(builder/*.h)", "(i18n/*.h)", "(animation/*.h)",
         "(attr/*.h)", "(renderer/*.h)", "(renderer/*/*.h)", "(view/views.h)", "(view/base/*.h)",
-        "(view/layout/*.h)", {prefixdir = "ui"})
-    add_headerfiles("view/layout/(yoga/**.h)", "view/layout/(yoga/*.h)")
+        {prefixdir = "ui"})
     for _, file in ipairs(view_files) do
         local stem = "view/" .. file
         if os.isfile(path.join(os.scriptdir(), stem .. ".cc")) then

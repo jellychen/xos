@@ -59,6 +59,11 @@ enum class ErrorKind {
     INVALID_RESPONSE,
 
     /**
+     * @brief The selected backend or linked library cannot provide this operation.
+     */
+    UNSUPPORTED,
+
+    /**
      * @name Source compatibility with earlier enum spellings
      */
     /// @{

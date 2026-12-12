@@ -5,39 +5,28 @@
 
 #include "drivers/virtio-input.h"
 
-#include "arch/arm-common/virt-interrupt.h"
+#include "arch/arm64/mmu.h"
+#include "drivers/dma.h"
+#include "kernel/placement.h"
+#include "drivers/virtio-mmio.h"
 #include "drivers/mmio.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
 
-// QEMU virt MMIO transports and their corresponding GIC interrupt IDs.
-constexpr uintptr_t kTransportBase    = 0x0a000000;
-constexpr unsigned  kTransportStride  = 0x200;
-constexpr unsigned  kTransportCount   = 32;
-constexpr unsigned  kFirstInterrupt   = 48;
-constexpr unsigned  kSupportedDevices = 2;
-constexpr unsigned  kQueueSize        = 64;
+// Keyboard and tablet event rings.
+constexpr unsigned kSupportedDevices = 2;
+constexpr unsigned kQueueSize        = 64;
 
 // MMIO register offsets in bytes.
-constexpr uintptr_t kMagic                = 0x000;
-constexpr uintptr_t kVersion              = 0x004;
-constexpr uintptr_t kDevice               = 0x008;
-constexpr uintptr_t kFeatures             = 0x010;
-constexpr uintptr_t kFeaturesSelect       = 0x014;
-constexpr uintptr_t kDriverFeatures       = 0x020;
-constexpr uintptr_t kDriverFeaturesSelect = 0x024;
-constexpr uintptr_t kQueueSelect          = 0x030;
-constexpr uintptr_t kQueueMax             = 0x034;
-constexpr uintptr_t kQueueCount           = 0x038;
-constexpr uintptr_t kQueueReady           = 0x044;
-constexpr uintptr_t kQueueNotify          = 0x050;
-constexpr uintptr_t kInterruptStatus      = 0x060;
-constexpr uintptr_t kInterruptAck         = 0x064;
-constexpr uintptr_t kStatus               = 0x070;
-constexpr uintptr_t kQueueDescriptors     = 0x080;
-constexpr uintptr_t kQueueAvailable       = 0x090;
-constexpr uintptr_t kQueueUsed            = 0x0a0;
+constexpr uintptr_t kQueueSelect      = 0x030;
+constexpr uintptr_t kQueueMax         = 0x034;
+constexpr uintptr_t kQueueCount       = 0x038;
+constexpr uintptr_t kQueueReady       = 0x044;
+constexpr uintptr_t kQueueNotify      = 0x050;
+constexpr uintptr_t kQueueDescriptors = 0x080;
+constexpr uintptr_t kQueueAvailable   = 0x090;
+constexpr uintptr_t kQueueUsed        = 0x0a0;
 
 /**
  * @brief VirtIO split-queue descriptor with a writable event buffer.
@@ -81,30 +70,15 @@ class InputQueue {
 public:
 
     /**
-     * @brief Negotiates a modern transport and posts writable event buffers to queue 0.
-     * @param base MMIO base address of the selected transport.
-     * @param interrupt Interrupt ID dedicated to this transport.
-     * @return True when the device accepted a populated event queue.
+     * @brief Posts writable event buffers on a negotiated device.
+     * @param device Modern input transport.
+     * @return Whether the ring is operational.
      */
-    bool Initialize(uintptr_t base, unsigned interrupt) noexcept {
-        // ACKNOWLEDGE and DRIVER establish ownership before negotiating VERSION_1.
-        Mmio32(base + kStatus)         = 0;
-        Mmio32(base + kStatus)         = 3;
-        Mmio32(base + kFeaturesSelect) = 1;
-        if ((Mmio32(base + kFeatures) & 1u) == 0) {
-            Mmio32(base + kStatus) = 0x80;
-            return false;
-        }
-
-        Mmio32(base + kDriverFeaturesSelect) = 0;
-        Mmio32(base + kDriverFeatures)       = 0;
-        Mmio32(base + kDriverFeaturesSelect) = 1;
-        Mmio32(base + kDriverFeatures)       = 1;
-        Mmio32(base + kStatus)               = 11;
-        Mmio32(base + kQueueSelect)          = 0;
-        const unsigned capacity              = Mmio32(base + kQueueMax);
-        if ((Mmio32(base + kStatus) & 8u) == 0 || capacity < 32) {
-            Mmio32(base + kStatus) = 0x80;
+    bool Initialize(Device& device) noexcept {
+        const uintptr_t base        = device.Resource().base_;
+        Mmio32(base + kQueueSelect) = 0;
+        const unsigned capacity     = Mmio32(base + kQueueMax);
+        if (capacity < 32) {
             return false;
         }
 
@@ -122,28 +96,10 @@ public:
         WriteAddress(base + kQueueUsed, used_);
         asm volatile("dmb sy" ::: "memory");
         Mmio32(base + kQueueReady) = 1;
-        Mmio32(base + kStatus)     = 15;
         base_                      = base;
-        interrupt_                 = interrupt;
-        EnableVirtInterrupt(interrupt);
+        StartVirtio(device);
         Mmio32(base + kQueueNotify) = 0;
         return true;
-    }
-
-    /**
-     * @brief Tests whether an IRQ belongs to this transport.
-     * @param interrupt Active GIC interrupt ID.
-     * @return True for this initialized queue.
-     */
-    bool OwnsInterrupt(unsigned interrupt) const noexcept {
-        return base_ != 0 && interrupt == interrupt_;
-    }
-
-    /**
-     * @brief Clears the interrupt status after matching the GIC interrupt.
-     */
-    void Acknowledge() const noexcept {
-        Mmio32(base_ + kInterruptAck) = Mmio32(base_ + kInterruptStatus);
     }
 
     /**
@@ -193,10 +149,6 @@ private:
      */
     uintptr_t base_;
     /**
-     * @brief GIC interrupt routed to this transport.
-     */
-    unsigned interrupt_;
-    /**
      * @brief Cursor in the device-written completion ring.
      */
     uint16_t consumed_;
@@ -223,51 +175,68 @@ private:
     volatile InputEvent events_[kQueueSize];
 };
 
-constinit InputQueue g_input[kSupportedDevices]{};
-constinit unsigned   g_next_queue = 0;
+/**
+ * @brief Active input queues and round-robin cursor.
+ */
+constinit InputQueue* g_input[kSupportedDevices]{};
+constinit unsigned    g_next_queue = 0;
+
+/**
+ * @brief Unlinks an input queue after its transport has stopped.
+ * @param device Instance borrowing one physical page.
+ */
+void ReleaseInput(Device& device) noexcept {
+    for (auto& queue : g_input) {
+        if (queue == device.Data()) {
+            queue->~InputQueue();
+            ReleaseDmaFrame(reinterpret_cast<uintptr_t>(queue));
+            queue = nullptr;
+            break;
+        }
+    }
+}
+
+/**
+ * @brief Allocates one independent event ring per attached device.
+ * @param device Keyboard or tablet transport.
+ * @return Whether a free queue could be started.
+ */
+ProbeResult ProbeInput(Device& device) noexcept {
+    static_assert(sizeof(InputQueue) <= kUserPage);
+    for (auto& queue : g_input) {
+        if (queue) {
+            continue;
+        }
+        const uintptr_t page = ClaimDmaFrame();
+        if (!page) {
+            return ProbeResult::DEFER;
+        }
+        if (!device.Manage(ReleaseInput)) {
+            ReleaseDmaFrame(page);
+            return ProbeResult::REJECT;
+        }
+        queue = new (reinterpret_cast<void*>(page)) InputQueue[1]{};
+        device.SetData(queue);
+        return BeginVirtio(device) && queue->Initialize(device) ? ProbeResult::BOUND
+                                                                : ProbeResult::REJECT;
+    }
+    return ProbeResult::REJECT;
+}
 
 }  // namespace
 
 /**
- * @brief Starts up to two modern VirtIO input devices.
- * @return True if at least one device was initialized.
+ * @brief Device ID 18 supports multiple independent event queues.
  */
-bool InitializeVirtioInput() noexcept {
-    unsigned found = 0;
-    for (unsigned slot = 0; slot < kTransportCount && found < kSupportedDevices; ++slot) {
-        const uintptr_t base = kTransportBase + slot * kTransportStride;
-        if (Mmio32(base + kMagic) == 0x74726976 && Mmio32(base + kVersion) == 2 &&
-            Mmio32(base + kDevice) == 18 &&
-            g_input[found].Initialize(base, kFirstInterrupt + slot)) {
-            ++found;
-        }
-    }
-    return found != 0;
-}
+constinit const Driver kVirtioInput{"virtio-input", 18, ProbeInput, nullptr, AcknowledgeVirtio};
 
 /**
- * @brief Clears an active input interrupt at the device.
- * @param interrupt Active GIC interrupt ID.
- * @return True when an input queue matched.
+ * @brief Reports whether any input transport has a live queue.
+ * @return True for at least one attached device.
  */
-bool AcknowledgeVirtioInput(unsigned interrupt) noexcept {
-    for (const InputQueue& queue : g_input) {
-        if (queue.OwnsInterrupt(interrupt)) {
-            queue.Acknowledge();
-            return true;
-        }
-    }
-    return false;
-}
-
-/**
- * @brief Checks IRQ ownership after the platform has acknowledged an IRQ.
- * @param interrupt Active GIC interrupt ID.
- * @return True for an input device.
- */
-bool IsVirtioInputInterrupt(unsigned interrupt) noexcept {
-    for (const InputQueue& queue : g_input) {
-        if (queue.OwnsInterrupt(interrupt)) {
+bool HasVirtioInput() noexcept {
+    for (const auto* queue : g_input) {
+        if (queue) {
             return true;
         }
     }
@@ -283,8 +252,10 @@ bool IsVirtioInputInterrupt(unsigned interrupt) noexcept {
 unsigned ReadVirtioInput(InputEvent* events, unsigned capacity) noexcept {
     unsigned count = 0;
     for (unsigned index = 0; index < kSupportedDevices; ++index) {
-        InputQueue& queue = g_input[(g_next_queue + index) % kSupportedDevices];
-        count += queue.Read(events + count, capacity - count);
+        InputQueue* queue = g_input[(g_next_queue + index) % kSupportedDevices];
+        if (queue && count < capacity) {
+            count += queue->Read(events + count, capacity - count);
+        }
     }
     g_next_queue = (g_next_queue + 1) % kSupportedDevices;
     return count;

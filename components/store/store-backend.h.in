@@ -1,0 +1,8 @@
+/**
+ * @file ${STORE_HEADER}
+ * @brief Reports whether this SDK includes the native storage backend.
+ */
+
+#ifndef ${STORE_FEATURE}
+#define ${STORE_FEATURE} ${STORE_ENABLED}
+#endif

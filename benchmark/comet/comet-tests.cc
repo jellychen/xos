@@ -6,6 +6,7 @@
 #include "comet/protocol/wire.h"
 #include "comet/protocol/parser.h"
 #include "comet/comet.h"
+#include "comet/backend/uv/uv-error.h"
 #include "broadcast-copy-probe.h"
 #include "relay.h"
 
@@ -16,7 +17,6 @@
 #include <cstdlib>
 #include <future>
 #include <mutex>
-#include <source_location>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -64,13 +64,10 @@ public:
      * @brief Wait for the requested event occurrence.
      * @param kind Expected event.
      * @param count One-based occurrence.
-     * @param source Calling source location for failure reporting.
+     * @param line Calling line for failure reporting.
      * @return Copy of the observed event.
      */
-    ObservedEvent Wait(
-        Event::Kind          kind,
-        std::size_t          count  = 1,
-        std::source_location source = std::source_location::current()) {
+    ObservedEvent Wait(Event::Kind kind, std::size_t count = 1, unsigned line = __builtin_LINE()) {
         std::unique_lock     lock(mutex_);
         const ObservedEvent* observed = nullptr;
         const bool           found    = changed_.wait_for(lock, 5s, [&] {
@@ -85,11 +82,7 @@ public:
         });
         if (!found) {
             std::fprintf(
-                stderr,
-                "event %d occurrence %zu missing at line %u; saw:",
-                int(kind),
-                count,
-                source.line());
+                stderr, "event %d occurrence %zu missing at line %u; saw:", int(kind), count, line);
             for (const auto& event : events_) {
                 std::fprintf(
                     stderr,
@@ -114,7 +107,7 @@ public:
         const bool       found = changed_.wait_for(lock, 5s, [&] {
             std::size_t listening = 0;
             for (const auto& event : events_) {
-                if (event.meta_.kind_ == Event::Kind::ERROR) {
+                if (event.meta_.kind_ == Event::Kind::FAILURE) {
                     error = event.meta_.error_;
                     return true;
                 }
@@ -148,11 +141,11 @@ private:
 /**
  * @brief Assert a test condition in release and debug modes.
  * @param condition Expected outcome.
- * @param source Calling source location.
+ * @param line Calling line in this file.
  */
-void Require(bool condition, std::source_location source = std::source_location::current()) {
+void Require(bool condition, unsigned line = __builtin_LINE()) {
     if (!condition) {
-        std::fprintf(stderr, "check failed at %s:%u\n", source.file_name(), source.line());
+        std::fprintf(stderr, "check failed at %s:%u\n", __FILE__, line);
         std::abort();
     }
 }
@@ -227,9 +220,9 @@ void PushAndHeartbeat(TransportProtocol transport) {
     Require(firstEvents.Wait(Event::Kind::BINARY, 2).payload_ == std::string("\0\xff*\0", 4));
     Require(secondEvents.Wait(Event::Kind::BINARY).payload_ == std::string("\0\xff*\0", 4));
 
-    std::array<std::jthread, 4> producers;
+    std::array<std::thread, 4> producers;
     for (auto& producer : producers) {
-        producer = std::jthread([&] {
+        producer = std::thread([&] {
             for (int index = 0; index < 25; ++index) {
                 Require(server.GetOnlineCount() == 2);
                 Require(!server.BroadcastText("parallel"));
@@ -338,10 +331,10 @@ void PacketLimit(TransportProtocol transport, Compression compression) {
  */
 void Candidates(TransportProtocol transport) {
     Events nearEvents, farEvents, clientEvents;
-    Server near(Listener(transport), nearEvents.Handler());
-    Server far(Listener(transport), farEvents.Handler());
-    Require(!near.SetPassphrase("test-key") && !far.SetPassphrase("test-key"));
-    Require(!near.Start() && !far.Start());
+    Server nearServer(Listener(transport), nearEvents.Handler());
+    Server farServer(Listener(transport), farEvents.Handler());
+    Require(!nearServer.SetPassphrase("test-key") && !farServer.SetPassphrase("test-key"));
+    Require(!nearServer.Start() && !farServer.Start());
     const auto nearPort = nearEvents.Wait(Event::Kind::LISTENING).meta_.local_port_;
     const auto farPort  = farEvents.Wait(Event::Kind::LISTENING).meta_.local_port_;
     auto       options  = Dialer(transport, nearPort, "candidate");
@@ -360,7 +353,7 @@ void Candidates(TransportProtocol transport) {
             winner.peer_port_ ==
             (first.round_trip_ < second.round_trip_ ? first : second).peer_port_);
     }
-    Require(near.GetOnlineCount() + far.GetOnlineCount() == 1);
+    Require(nearServer.GetOnlineCount() + farServer.GetOnlineCount() == 1);
 }
 
 /**
@@ -544,7 +537,7 @@ void Shards(TransportProtocol transport) {
     std::atomic<unsigned> calls{0};
     const PushHandler     blocked(Test::BroadcastCopyProbe(entered, released, copies, calls));
     std::error_code       interrupted;
-    std::jthread          producer(
+    std::thread           producer(
         [&] { interrupted = server.BroadcastText("reserved", Compression::LZ4, blocked); });
     Require(copying.wait_for(5s) == std::future_status::ready);
     const auto full = server.BroadcastText("cannot reserve", Compression::LZ4, blocked);
@@ -584,7 +577,7 @@ void ShardBindFailure(TransportProtocol transport) {
         options.endpoint_.shards_ = 2;
         Server group(options, shardEvents.Handler());
         Require(!group.Start());
-        const auto error   = shardEvents.Wait(Event::Kind::ERROR).meta_;
+        const auto error   = shardEvents.Wait(Event::Kind::FAILURE).meta_;
         const auto stopped = shardEvents.Wait(Event::Kind::STOPPED).meta_;
         Require(error.error_ == std::errc::address_in_use);
         if (error.shard_ == 0) {
@@ -1092,6 +1085,8 @@ void StopBudgetIncludesCallback() {
  */
 int main() {
     Require(IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED);
+    Require(Detail::UvError(UV_ENOSYS) == std::errc::operation_not_supported);
+    Require(Detail::UvError(UV_ENOTSUP) == std::errc::operation_not_supported);
     CompactCompression();
     FragmentedFrames();
     CredentialPacketBudget();

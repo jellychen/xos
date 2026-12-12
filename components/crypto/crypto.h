@@ -8,6 +8,9 @@
 
 #include "crypto-features.h"
 #include "system-support.h"
+#include "provider.h"
+
+#if XOS_CRYPTO_HAS_BACKEND
 #include "aead.h"
 #include "async.h"
 #include "certificate.h"
@@ -25,12 +28,12 @@
 #include "key-pair.h"
 #include "pkcs12.h"
 #include "prime.h"
-#include "provider.h"
 #include "random.h"
 #include "rsa.h"
 #include "sign.h"
 #include "signature.h"
 #include "verify.h"
 #include "x509-certificate.h"
+#endif
 
 #endif

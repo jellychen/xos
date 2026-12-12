@@ -73,7 +73,7 @@ void PushPixels(SampleQueue& queue, OH_NativeBuffer* buffer) {
             queue.Fail({ErrorCode::UNSUPPORTED, "Unsupported HarmonyOS capture pixel format"});
             return;
     }
-    VideoFrame frame{width, height, Clock::now(), std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height * 4)};
+    auto frame = AllocateFrame(width, height);
     void* address = nullptr;
     if (format == PixelFormat::NV12 || format == PixelFormat::NV21) {
         OH_NativeBuffer_Planes planes{};

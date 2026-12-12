@@ -13,6 +13,11 @@
 #include "abi/time.h"
 #include "abi/terminal.h"
 #include "user/include/poll.h"
+#include "user/include/sys/epoll.h"
+#include "user/include/sys/io_uring.h"
+#include "user/include/sys/event.h"
+#include "user/include/sys/eventfd.h"
+#include "user/include/sys/timerfd.h"
 #include "user/include/time.h"
 #include "abi/directory.h"
 #include "abi/file.h"
@@ -28,8 +33,10 @@
 #include "user/include/sys/ioctl.h"
 #include "user/include/sys/mman.h"
 #include "user/include/sys/select.h"
+#include "user/include/sys/resource.h"
 #include "user/include/sys/socket.h"
 #include "user/include/sys/stat.h"
+#include "user/include/sys/uio.h"
 #include "user/include/sys/wait.h"
 #include "user/include/unistd.h"
 #include "user/include/termios.h"
@@ -176,6 +183,29 @@ extern "C" [[noreturn]] void _exit(int status) noexcept {
  */
 extern "C" int sched_yield() noexcept {
     return static_cast<int>(PosixResult(Invoke(Syscall::YIELD)));
+}
+
+/** @brief Queries the current calling process and the platform's CPU topology. */
+extern "C" long sysconf(int name) noexcept {
+    switch (name) {
+    case _SC_OPEN_MAX: {
+        rlimit limit;
+        return getrlimit(RLIMIT_NOFILE, &limit) ? -1 : static_cast<long>(limit.rlim_cur);
+    }
+    case _SC_PAGESIZE: return 4096;
+    case _SC_IOV_MAX:  return IOV_MAX;
+    case _SC_NPROCESSORS_CONF:
+    case _SC_NPROCESSORS_ONLN:
+        return PosixResult(Invoke(Syscall::CPU_COUNT, name == _SC_NPROCESSORS_ONLN));
+    default: return PosixResult(-EINVAL);
+    }
+}
+
+/** @brief Reads the scheduler's read-only per-CPU identifier without trapping to EL1. */
+extern "C" int sched_getcpu() noexcept {
+    uint64_t cpu;
+    asm volatile("mrs %0, tpidrro_el0" : "=r"(cpu));
+    return static_cast<int>(cpu);
 }
 
 /**
@@ -507,6 +537,7 @@ extern "C" int pthread_detach(pthread_t thread) noexcept {
  * @param result User pointer value to return to the joiner.
  */
 extern "C" [[noreturn]] void pthread_exit(void* result) noexcept {
+    MiniOSCollectHeap();
     Invoke(Syscall::EXIT_THREAD, reinterpret_cast<uintptr_t>(result));
     __builtin_unreachable();
 }
@@ -782,6 +813,20 @@ mmap(void* address, size_t length, int protection, int flags, int fd, off_t offs
 }
 
 /**
+ * @brief Flushes a mapped interval using the filesystem snapshot operation.
+ */
+extern "C" int msync(void* address, size_t length, int flags) noexcept {
+    return static_cast<int>(PosixResult(Invoke(Syscall::MSYNC,
+        reinterpret_cast<uintptr_t>(address), length, flags)));
+}
+
+/** @brief Updates an existing page range without transferring ownership. */
+extern "C" int mprotect(void* address, size_t length, int protection) noexcept {
+    return static_cast<int>(PosixResult(Invoke(Syscall::MPROTECT,
+                            reinterpret_cast<uintptr_t>(address), length, protection)));
+}
+
+/**
  * @brief Releases private pages.
  * @param address Page-aligned first page.
  * @param length Size in bytes.
@@ -913,6 +958,30 @@ extern "C" int open(const char* path, int flags, ...) noexcept {
  */
 extern "C" ssize_t read(int fd, void* buffer, size_t count) noexcept {
     return PosixResult(Invoke(Syscall::READ, fd, reinterpret_cast<uintptr_t>(buffer), count));
+}
+
+static_assert(sizeof(iovec) == 16 && offsetof(iovec, iov_len) == 8);
+
+/**
+ * @brief Requests one scatter read.
+ * @param fd Open descriptor.
+ * @param vectors User destination array.
+ * @param count Number of entries.
+ * @return Byte count or -1 with errno set.
+ */
+extern "C" ssize_t readv(int fd, const iovec* vectors, int count) noexcept {
+    return PosixResult(Invoke(Syscall::READV, fd, reinterpret_cast<uintptr_t>(vectors), count));
+}
+
+/**
+ * @brief Requests one gather write.
+ * @param fd Open descriptor.
+ * @param vectors User source array.
+ * @param count Number of entries.
+ * @return Byte count or -1 with errno set.
+ */
+extern "C" ssize_t writev(int fd, const iovec* vectors, int count) noexcept {
+    return PosixResult(Invoke(Syscall::WRITEV, fd, reinterpret_cast<uintptr_t>(vectors), count));
 }
 
 /**
@@ -1212,6 +1281,84 @@ extern "C" int pipe(int fds[2]) noexcept {
 }
 
 /**
+ * @brief Exchanges the per-process descriptor limits in one validated system call.
+ */
+extern "C" int prlimit(pid_t pid, int resource, const rlimit* value, rlimit* previous) noexcept {
+    return static_cast<int>(PosixResult(Invoke(Syscall::PRLIMIT, pid, resource,
+        reinterpret_cast<uintptr_t>(value), reinterpret_cast<uintptr_t>(previous))));
+}
+
+/**
+ * @brief Returns the current soft and hard limit pair.
+ */
+extern "C" int getrlimit(int resource, rlimit* value) noexcept {
+    return value ? prlimit(0, resource, nullptr, value) : static_cast<int>(PosixResult(-EFAULT));
+}
+
+/**
+ * @brief Adjusts limits within the inherited maximum.
+ */
+extern "C" int setrlimit(int resource, const rlimit* value) noexcept {
+    return value ? prlimit(0, resource, value, nullptr) : static_cast<int>(PosixResult(-EFAULT));
+}
+
+/**
+ * @brief Closes or marks a sparse range of open descriptors.
+ */
+extern "C" int close_range(unsigned first, unsigned last, int flags) noexcept {
+    return static_cast<int>(PosixResult(Invoke(Syscall::CLOSE_RANGE, first, last, flags)));
+}
+
+/** @brief Opens a descriptor-backed kernel event queue. */
+extern "C" int kqueue(void) noexcept {
+    return static_cast<int>(PosixResult(Invoke(Syscall::KQUEUE)));
+}
+
+/** @brief Applies registration changes and waits for ready events in a single syscall. */
+extern "C" int kevent(int fd, const struct kevent* changes, int count, struct kevent* events,
+                      int capacity, const struct timespec* timeout) noexcept {
+    return static_cast<int>(PosixResult(Invoke(
+        Syscall::KEVENT, fd, reinterpret_cast<uintptr_t>(changes), count,
+        reinterpret_cast<uintptr_t>(events), capacity, reinterpret_cast<uintptr_t>(timeout))));
+}
+
+/** @brief Creates the descriptor and copies negotiated queue geometry. */
+extern "C" int io_uring_setup(unsigned entries, io_uring_params* parameters) noexcept {
+    return static_cast<int>(PosixResult(Invoke(Syscall::IO_URING_SETUP, entries,
+                            reinterpret_cast<uintptr_t>(parameters))));
+}
+
+/** @brief Publishes submissions and optionally waits for a completion threshold. */
+extern "C" int io_uring_enter(int fd, unsigned submit, unsigned minimum, unsigned flags,
+                               const void* mask, unsigned long maskBytes) noexcept {
+    return static_cast<int>(PosixResult(Invoke(Syscall::IO_URING_ENTER, fd, submit, minimum,
+                                 flags, reinterpret_cast<uintptr_t>(mask), maskBytes)));
+}
+
+/** @brief Transfers data directly between kernel pipe buffers. */
+extern "C" ssize_t splice(
+    int      input,
+    off_t*   inOffset,
+    int      output,
+    off_t*   outOffset,
+    size_t   length,
+    unsigned flags) noexcept {
+    return PosixResult(Invoke(
+        Syscall::SPLICE,
+        input,
+        reinterpret_cast<uintptr_t>(inOffset),
+        output,
+        reinterpret_cast<uintptr_t>(outOffset),
+        length,
+        flags));
+}
+
+/** @brief Duplicates pipe contents without advancing the input cursor. */
+extern "C" ssize_t tee(int input, int output, size_t length, unsigned flags) noexcept {
+    return PosixResult(Invoke(Syscall::TEE, input, output, length, flags));
+}
+
+/**
  * @brief Duplicates an open descriptor into the lowest available slot.
  * @param fd Source descriptor.
  * @return New descriptor or -1 with errno set.
@@ -1240,8 +1387,10 @@ extern "C" int fcntl(int fd, int command, ...) noexcept {
     int argument = 0;
     switch (command) {
     case F_GETFD:
+    case F_GETPIPE_SZ:
     case F_GETFL:         break;
     case F_SETFD:
+    case F_SETPIPE_SZ:
     case F_SETFL:
     case F_DUPFD:
     case F_DUPFD_CLOEXEC: {
@@ -2058,6 +2207,8 @@ extern "C" int ioctl(int fd, unsigned long request, ...) noexcept {
     va_list   arguments;
     va_start(arguments, request);
     switch (request) {
+    case EPIOCSPARAMS:
+    case EPIOCGPARAMS: value = reinterpret_cast<uintptr_t>(va_arg(arguments, struct epoll_params*)); break;
     case kTtySetControlling:
     case kTtyPtyPeer:
     case kTcBreak:
@@ -2287,8 +2438,9 @@ int WaitThreadWord(
     const uint32_t* word,
     uint32_t        expected,
     const timespec* deadline,
-    clockid_t       clock) noexcept {
-    const unsigned operation = Abi::kFutexWaitBitset | Abi::kFutexPrivate |
+    clockid_t       clock,
+    bool            shared) noexcept {
+    const unsigned operation = Abi::kFutexWaitBitset | (shared ? 0 : Abi::kFutexPrivate) |
                                (clock == CLOCK_REALTIME ? Abi::kFutexRealtime : 0);
     return static_cast<int>(-Invoke(
         Abi::Syscall::FUTEX,
@@ -2305,11 +2457,11 @@ int WaitThreadWord(
  * @param word Naturally aligned user word.
  * @param count Maximum number of threads to wake.
  */
-void WakeThreadWord(const uint32_t* word, unsigned count) noexcept {
+void WakeThreadWord(const uint32_t* word, unsigned count, bool shared) noexcept {
     static_cast<void>(Invoke(
         Abi::Syscall::FUTEX,
         reinterpret_cast<uintptr_t>(word),
-        Abi::kFutexWake | Abi::kFutexPrivate,
+        Abi::kFutexWake | (shared ? 0 : Abi::kFutexPrivate),
         count));
 }
 
@@ -2380,3 +2532,90 @@ int ReadDisplayInput(
 }
 
 }  // namespace XOS::MiniOS::User
+
+/** @brief Creates a counter or semaphore. */
+extern "C" int eventfd(unsigned initial, int flags) noexcept {
+    return PosixResult(Invoke(Syscall::EVENTFD, initial, flags));
+}
+
+/** @brief Reads one counter record. */
+extern "C" int eventfd_read(int fd, eventfd_t* value) noexcept {
+    return read(fd, value, sizeof(*value)) == sizeof(*value) ? 0 : -1;
+}
+
+/** @brief Writes one counter record. */
+extern "C" int eventfd_write(int fd, eventfd_t value) noexcept {
+    return write(fd, &value, sizeof(value)) == sizeof(value) ? 0 : -1;
+}
+
+/** @brief Opens a clock-backed timer. */
+extern "C" int timerfd_create(int clock, int flags) noexcept {
+    return PosixResult(Invoke(Syscall::TIMERFD_CREATE, clock, flags));
+}
+
+/** @brief Installs a replacement timer. */
+extern "C" int
+timerfd_settime(int fd, int flags, const itimerspec* value, itimerspec* previous) noexcept {
+    return PosixResult(Invoke(
+        Syscall::TIMERFD_SETTIME,
+        fd,
+        flags,
+        reinterpret_cast<uintptr_t>(value),
+        reinterpret_cast<uintptr_t>(previous)));
+}
+
+/** @brief Queries remaining time and repeat interval. */
+extern "C" int timerfd_gettime(int fd, itimerspec* value) noexcept {
+    return PosixResult(Invoke(Syscall::TIMERFD_GETTIME, fd, reinterpret_cast<uintptr_t>(value)));
+}
+
+/** @brief Validates the legacy size hint. */
+extern "C" int epoll_create(int size) noexcept {
+    return size > 0 ? epoll_create1(0) : PosixResult(-EINVAL);
+}
+
+/** @brief Opens a kernel readiness set. */
+extern "C" int epoll_create1(int flags) noexcept {
+    return PosixResult(Invoke(Syscall::EPOLL_CREATE, flags));
+}
+
+/** @brief Updates a readiness subscription. */
+extern "C" int epoll_ctl(int epfd, int operation, int fd, epoll_event* event) noexcept {
+    return PosixResult(
+        Invoke(Syscall::EPOLL_CTL, epfd, operation, fd, reinterpret_cast<uintptr_t>(event)));
+}
+
+/** @brief Performs a millisecond wait with the current signal mask. */
+extern "C" int epoll_wait(int epfd, epoll_event* events, int count, int timeout) noexcept {
+    return epoll_pwait(epfd, events, count, timeout, nullptr);
+}
+
+/** @brief Performs an atomic masked wait. */
+extern "C" int
+epoll_pwait(int epfd, epoll_event* events, int count, int timeout, const sigset_t* mask) noexcept {
+    return PosixResult(Invoke(
+        Syscall::EPOLL_PWAIT,
+        epfd,
+        reinterpret_cast<uintptr_t>(events),
+        count,
+        timeout,
+        reinterpret_cast<uintptr_t>(mask),
+        sizeof(sigset_t)));
+}
+
+/** @brief Performs a high-resolution masked wait. */
+extern "C" int epoll_pwait2(
+    int             epfd,
+    epoll_event*    events,
+    int             count,
+    const timespec* timeout,
+    const sigset_t* mask) noexcept {
+    return PosixResult(Invoke(
+        Syscall::EPOLL_PWAIT2,
+        epfd,
+        reinterpret_cast<uintptr_t>(events),
+        count,
+        reinterpret_cast<uintptr_t>(timeout),
+        reinterpret_cast<uintptr_t>(mask),
+        sizeof(sigset_t)));
+}

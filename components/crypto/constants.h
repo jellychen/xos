@@ -6,6 +6,10 @@
 #ifndef XOS_CRYPTO_CONSTANTS_H
 #define XOS_CRYPTO_CONSTANTS_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_BACKEND
+
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -26,5 +30,7 @@ namespace XOS::Crypto {
 [[nodiscard]] std::string_view DefaultCipherList() noexcept;
 
 }  // namespace XOS::Crypto
+
+#endif  // XOS_CRYPTO_HAS_BACKEND
 
 #endif

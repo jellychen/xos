@@ -1,0 +1,5 @@
+target("location")
+    add_defines("XOS_LOCATION_HARMONY")
+    add_files("../harmony/position.cc")
+    add_syslinks("dl", {public = true})
+target_end()

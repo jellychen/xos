@@ -9,13 +9,13 @@ namespace XOS::Torrent {
 
 /**
  * @brief Report support for the BitTorrent client and its native sockets.
- * @return Full support on targets with Winsock or POSIX sockets.
+ * @return Support for the backend selected by the target build.
  */
 SystemSupport IsCurrentSystemSupported() noexcept {
-#if defined(__wasm__) || defined(__wasi__) || defined(__EMSCRIPTEN__)
-    return SystemSupport::UNSUPPORTED;
-#else
+#if defined(XOS_TORRENT_NATIVE)
     return SystemSupport::SUPPORTED;
+#else
+    return SystemSupport::UNSUPPORTED;
 #endif
 }
 

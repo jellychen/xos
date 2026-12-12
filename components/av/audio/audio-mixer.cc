@@ -315,9 +315,10 @@ bool AudioMixer::Destroy(AudioVoiceId voice) {
             break;
         }
 
-        const auto pending = std::ranges::find_if(completed_progress_, [voice](const auto& entry) {
-            return entry.second.voice_ == voice;
-        });
+        const auto pending = std::find_if(
+            completed_progress_.begin(), completed_progress_.end(), [voice](const auto& entry) {
+                return entry.second.voice_ == voice;
+            });
         if (pending != completed_progress_.end()) {
             discarded = std::move(*pending);
             completed_progress_.erase(pending);

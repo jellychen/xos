@@ -1,4 +1,5 @@
 # Import the archive together with the link dependencies of the installed build.
+set(XOSNetProxy_SYSTEM "@TARGET_SYSTEM@")
 set(XOSNetProxy_WITH_GSETTINGS @USES_GIO@)
 if(TARGET XOS::NetProxy)
     return()

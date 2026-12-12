@@ -52,7 +52,7 @@ public:
     Server(Interpreter& interpreter, const ServerOptions& options);
 
     /**
-     * @brief Detach the V8 session and close the local endpoint.
+     * @brief Detach the debugger session and close the local endpoint.
      * @pre Destroy the server outside script execution and debugger polling.
      */
     ~Server();
@@ -90,10 +90,14 @@ public:
 
 private:
 
-    /** @brief HTTP discovery and WebSocket transport on the loopback interface. */
+    /**
+     * @brief HTTP discovery and WebSocket transport on the loopback interface.
+     */
     std::unique_ptr<Transport> transport_;
 
-    /** @brief V8 session destroyed before its transport. */
+    /**
+     * @brief Debugger session destroyed before its transport.
+     */
     std::unique_ptr<Session> session_;
 };
 

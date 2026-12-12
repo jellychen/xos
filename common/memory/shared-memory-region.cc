@@ -14,6 +14,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include "../files/posix-descriptor.h"
 #include "../files/temporary-directory.h"
 
 #include <algorithm>
@@ -90,11 +91,7 @@ HandleResult DuplicateReader(const SharedMemoryHandle& existing) noexcept {
     return HandleResult::Success(
         SharedMemoryHandle::Adopt(reinterpret_cast<SharedMemoryHandle::Native>(copy)));
 #else
-    // Atomic close-on-exec duplication leaves no inheritance window in a multithreaded process.
-    int copy;
-    do {
-        copy = fcntl(static_cast<int>(existing.Get()), F_DUPFD_CLOEXEC, 0);
-    } while (copy < 0 && errno == EINTR);
+    const auto copy = Detail::DuplicateCloseOnExec(static_cast<int>(existing.Get()), 0);
     return copy < 0 ? HandleResult::Failure(LastError())
                     : HandleResult::Success(SharedMemoryHandle::Adopt(copy));
 #endif
@@ -298,6 +295,8 @@ Result<SharedMemoryRegion, std::error_code> SharedMemoryRegion::CreateImpl(
     }
     return RegionResult::Success(
         SharedMemoryRegion(std::move(reader).GetValue(), std::move(writer), size));
+#elif !defined(O_CLOEXEC)
+    return RegionResult::Failure(std::make_error_code(std::errc::operation_not_supported));
 #else
     const auto length = CheckedCast<off_t>(size);
     if (!length) {

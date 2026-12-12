@@ -75,6 +75,13 @@ Result<Process, std::error_code> Process::LaunchConfigured(
     std::span<const std::string_view>    arguments,
     const Detail::ProcessLaunchSettings* settings) {
     using LaunchResult = Result<Process, std::error_code>;
+#ifdef COMMON_PORTABLE
+    // Some hosted runtimes have filesystem paths but no current directory or absolute().
+    (void)executable;
+    (void)arguments;
+    (void)settings;
+    return LaunchResult::Failure(Detail::CheckProcessLaunch());
+#else
     if (const auto error = Detail::CheckProcessLaunch()) {
         return LaunchResult::Failure(error);
     }
@@ -101,6 +108,7 @@ Result<Process, std::error_code> Process::LaunchConfigured(
         return LaunchResult::Failure(failure);
     }
     return LaunchResult::Success(Process(std::move(state)));
+#endif
 }
 
 /**

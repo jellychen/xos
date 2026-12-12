@@ -25,7 +25,7 @@ std::string_view Utf8Bytes(std::u8string_view path) noexcept {
  * @return Owned native path.
  */
 std::filesystem::path PathFromUtf8(std::string_view path) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(__CYGWIN__)
     // A char8_t source selects UTF-8 rather than the process code page.
     return std::filesystem::path(std::u8string(path.begin(), path.end()));
 #else

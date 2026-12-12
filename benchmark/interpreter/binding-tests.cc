@@ -48,9 +48,11 @@ void CheckConsole() {
     Interpreter::Interpreter interpreter;
     auto                     sibling = interpreter.CreateContext();
     interpreter.Run("const originalTime = globalThis.console.time;");
-    Console::Install(interpreter, [&](std::string_view level, std::string_view message) {
-        lines.emplace_back(level, message);
-    });
+    const auto support =
+        Console::Install(interpreter, [&](std::string_view level, std::string_view message) {
+            lines.emplace_back(level, message);
+        });
+    Check(support == SystemSupport::SUPPORTED, "console support was reported incorrectly");
 
     Check(
         interpreter.Evaluate<bool>(R"js(
@@ -88,6 +90,10 @@ void CheckConsole() {
     Check(duplicateRejected, "duplicate console installation succeeded");
     interpreter.Run("console.log('retained');");
     Check(lines.size() == 6 && lines.back().second == "retained", "console sink was replaced");
+    interpreter.Run(R"js(console.log('log\0', 1, 2, 3, 4, 5, 6, false, true, null, undefined))js");
+    Check(
+        lines.back().second == std::string("log\0", 4) + " 1 2 3 4 5 6 false true null undefined",
+        "console corrupted a long argument list or truncated embedded zeroes");
 }
 
 /**
@@ -99,7 +105,9 @@ void CheckPerformance() {
      */
     Interpreter::Interpreter interpreter;
     auto                     sibling = interpreter.CreateContext();
-    Performance::Install(interpreter);
+    Check(
+        Performance::Install(interpreter) == SystemSupport::SUPPORTED,
+        "performance support was reported incorrectly");
     Check(
         sibling.Evaluate<bool>("typeof performance === 'undefined'"),
         "performance leaked into a sibling context");
@@ -148,9 +156,13 @@ void CheckInstallAll() {
             forwarded = this === originalConsole && value === circular;
         };
     )js");
-    InstallAll(interpreter, [&](std::string_view level, std::string_view message) {
-        logged = level == "log" && message == "[object Object] true";
-    });
+    const auto support =
+        InstallAll(interpreter, [&](std::string_view level, std::string_view message) {
+            logged = level == "log" && message == "[object Object] true";
+        });
+    Check(
+        support == SystemSupport::SUPPORTED && support == IsCurrentSystemSupported(),
+        "extension support did not match the installed backend");
     interpreter.Run("console.log(circular, performance.now() >= 0 && performance.timeOrigin > 0);");
     Check(
         logged && interpreter.Evaluate<bool>("forwarded"), "console did not forward raw arguments");

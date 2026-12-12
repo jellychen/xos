@@ -9,7 +9,6 @@
 #include "archive.h"
 
 #include <map>
-#include <shared_mutex>
 
 namespace XOS::Rof {
 namespace Detail {
@@ -128,6 +127,19 @@ private:
     FileSystem() = default;
 
     /**
+     * @brief Keep the process-wide registry unique.
+     * @param other Registry that cannot be copied.
+     */
+    FileSystem(const FileSystem& other) = delete;
+
+    /**
+     * @brief Prevent replacement of the process-wide registry.
+     * @param other Registry that cannot be assigned.
+     * @return No value because assignment is disabled.
+     */
+    FileSystem& operator=(const FileSystem& other) = delete;
+
+    /**
      * @brief Register a prepared backing store at an unused absolute virtual path.
      * @param mountPath Validated UTF-8 mount point.
      * @param mount Owning handle to the prepared backing store.
@@ -162,11 +174,6 @@ private:
     [[nodiscard]] static Result<std::vector<DirectoryEntry>> ListAt(
         const Detail::MountTable& mounts,
         std::string_view          path);
-
-    /**
-     * @brief Protects only the registry. Filesystem access runs outside the lock.
-     */
-    mutable std::shared_mutex mutex_;
 
     /**
      * @brief Ordered registry with allocation-free prefix lookup from string views.

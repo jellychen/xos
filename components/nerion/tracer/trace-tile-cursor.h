@@ -22,9 +22,9 @@ struct TraceTileCursor {
     std::size_t tile_{}, offset_{};
 
     /**
-     * @brief End tile and dimensions of the dispatch region currently being sliced.
+     * @brief Exclusive end of the first tile row, row count and size of the dispatch region.
      */
-    std::size_t group_end_{};
+    std::size_t group_end_{}, group_rows_{1};
     PixelSize   group_extent_{};
 };
 

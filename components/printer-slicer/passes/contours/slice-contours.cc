@@ -64,7 +64,7 @@ glm::dvec2 Intersect(const MeshIndex& mesh, std::uint32_t edgeIndex, double z) {
  * @return Failure or NONE.
  * @throws std::bad_alloc If the section graph cannot be allocated.
  */
-SliceError SliceContours(const MeshIndex& mesh, std::stop_token stop, Layer& layer) {
+SliceError SliceContours(const MeshIndex& mesh, StopToken stop, Layer& layer) {
     // Insertion order makes cycle visitation independent of hash bucket or worker order.
     std::unordered_map<std::uint32_t, SectionVertex> vertices;
     std::vector<std::uint32_t>                       order;

@@ -113,4 +113,48 @@ WorldOccluderPartitions::Partition WorldOccluderPartitions::Access(const Draw& d
     return {entries_.back().vertices_, entries_.back().corners_};
 }
 
+/**
+ * @brief Reuse exact world positions only if both absolute offset domains still match.
+ * @details Access already checked the geometry generation and the recorded draw range.
+ */
+bool WorldOccluderPartitions::RestoreRigid(
+    const Draw& draw, std::vector<glm::vec4>& nodes, std::vector<glm::vec4>& triangles) const {
+    if (entries_.empty()) {
+        return false;
+    }
+    const auto& entry = entries_.back();
+    if (!entry.placement_ || *entry.placement_ != draw.model_ ||
+        entry.node_base_ != nodes.size() || entry.corner_base_ != triangles.size() ||
+        entry.range_ != draw.NativeRange() || entry.geometry_.lock() != draw.geometry_ ||
+        !draw.Morph().empty() || !draw.Palette().empty()) {
+        return false;
+    }
+    nodes.insert(nodes.end(), entry.nodes_.begin(), entry.nodes_.end());
+    triangles.insert(triangles.end(), entry.triangles_.begin(), entry.triangles_.end());
+    return true;
+}
+
+/**
+ * @brief Publish the new placement only after both copies complete successfully.
+ * @details An allocation failure must not leave old transform metadata on new geometry.
+ */
+void WorldOccluderPartitions::RememberRigid(
+    const Draw& draw, std::span<const glm::vec4> nodes, std::span<const glm::vec4> triangles,
+    std::size_t nodeBase, std::size_t cornerBase) {
+    if (entries_.empty() || nodeBase >= nodes.size() || cornerBase >= triangles.size() ||
+        !draw.Morph().empty() || !draw.Palette().empty()) {
+        return;
+    }
+    auto& entry = entries_.back();
+    if (entry.range_ != draw.NativeRange() || entry.geometry_.lock() != draw.geometry_) {
+        return;
+    }
+    entry.placement_.reset();
+    entry.nodes_.assign(nodes.begin() + nodeBase, nodes.end());
+    entry.triangles_.assign(triangles.begin() + cornerBase, triangles.end());
+    entry.node_base_   = nodeBase;
+    entry.corner_base_ = cornerBase;
+    entry.placement_   = draw.model_;
+}
+
 }  // namespace XOS::Nerion::Detail

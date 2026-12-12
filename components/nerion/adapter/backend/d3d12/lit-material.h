@@ -23,10 +23,20 @@ struct LitMaterial {
     static constexpr unsigned raster_map_count_ = 6;
 
     /**
-     * @brief Normal, properties, occlusion, emission, specular intensity, tint, transmission
-     * and thickness, in binding order.
+     * @brief Fragment map slots preceding the separately addressed vertex height.
      */
     static constexpr unsigned map_count_ = raster_map_count_ + 2;
+
+    /**
+     * @brief The vertex height is appended to the core descriptor tuple and has its own sampler.
+     */
+    static constexpr unsigned height_slot_   = map_count_;
+    static constexpr unsigned binding_count_ = height_slot_ + 1;
+
+    /**
+     * @brief The native table adds one shared lighting descriptor after the material maps.
+     */
+    static constexpr unsigned descriptor_count_ = binding_count_ + 1;
 
     /**
      * @brief Coat strength, roughness and normal maps, in binding order.
@@ -40,7 +50,8 @@ struct LitMaterial {
     Matrix normal_;
 
     /**
-     * @brief Emission and alpha cutoff, and standard roughness, metalness, dielectric F0 and model.
+     * @brief Emission and cutoff, then material factors and model. Classic uses surface X for
+     * baked irradiance gain, while Standard uses it for roughness.
      */
     glm::vec4 emission_;
     glm::vec4 surface_;
@@ -51,12 +62,15 @@ struct LitMaterial {
     glm::vec4 specular_;
 
     /**
-     * @brief Uniform opacity, flat-normal selection and mirrored-model flag.
+     * @brief Uniform opacity, flat-normal selection, winding and transparency.
+     * @details Winding is zero for regular models, positive for mirrored triangles
+     * and negative for mirrored wireframes, whose normals need no face flip.
      */
     glm::vec4 raster_;
 
     /**
-     * @brief Normal XY scale, occlusion strength and object-space normal-map switch.
+     * @brief Normal XY scale or height scale in X, AO strength in Z, and detail mode in W.
+     * @details W selects tangent normal (0), object-space normal (1) or height gradient (2).
      */
     glm::vec4 map_parameters_;
 
@@ -96,9 +110,15 @@ struct LitMaterial {
 static_assert(sizeof(LitMaterial) == 42 * 16);
 
 /**
+ * @brief Size of the constant prefix used by forward draws without optical layers or height.
+ */
+inline constexpr auto kLitRasterBytes =
+    offsetof(LitMaterial, coordinates_) + LitMaterial::raster_map_count_ * sizeof(TextureUv);
+
+/**
  * @brief Borrow the texture bindings from a published lit material without retaining copies.
  */
-using LitMaps = std::array<const std::shared_ptr<const Texture>*, LitMaterial::map_count_>;
+using LitMaps = std::array<const std::shared_ptr<const Texture>*, LitMaterial::binding_count_>;
 
 /**
  * @brief Borrow the optical coating's maps in fragment binding order.
@@ -106,16 +126,24 @@ using LitMaps = std::array<const std::shared_ptr<const Texture>*, LitMaterial::m
 using CoatMaps = std::array<const std::shared_ptr<const Texture>*, LitMaterial::coat_map_count_>;
 
 /**
- * @brief Canonical source identities for the eight shared surface descriptors.
+ * @brief Canonical source identities for the shared surface and vertex image descriptors.
  */
-using CoreImageKey = std::array<std::uintptr_t, LitMaterial::map_count_>;
+using CoreImageKey = std::array<std::uintptr_t, LitMaterial::binding_count_>;
 
 /**
  * @brief Collect the supported core maps in shader binding order.
- * @param material Published surface which has already passed UsesLighting.
+ * @param material Published surface which has already passed UsesForwardSurface.
+ * @param cubeActive Whether a classic cube samples the optional red strength map.
  * @return Borrowed pointers. Null means the slot has no binding.
  */
-LitMaps SurfaceMaps(const MeshMaterial& material) noexcept;
+LitMaps SurfaceMaps(const MeshMaterial& material, bool cubeActive = false) noexcept;
+
+/**
+ * @brief Borrow the surface input occupying the normal texture slot.
+ * @param material Material whose normal map takes priority over its height map.
+ * @return Authored texture handle or the material's empty height handle.
+ */
+const std::shared_ptr<const Texture>& SurfaceDetail(const MeshMaterial& material) noexcept;
 
 /**
  * @brief Get the active coating layer for an authored Standard material.
@@ -141,9 +169,17 @@ CoreImageKey CoreImages(const LitMaps& maps) noexcept;
 /**
  * @brief Select a supported forward material or report why its specific feature is unavailable.
  * @param material Published scene material used to record a mesh.
- * @return True for a supported lit mesh, false for standard unlit basic.
+ * @return True when the mesh needs the complete forward vertex layout.
  */
-bool UsesLighting(const MeshMaterial& material);
+bool UsesForwardSurface(const MeshMaterial& material);
+
+/**
+ * @brief Pack displacement scale, bias and the height image's affine UV rows.
+ * @param surface Material with a nonnull displacement texture.
+ * @param secondary Whether the geometry supplies UV1 through UV3.
+ * @return Three GPU rows in vertex shader order.
+ */
+std::array<glm::vec4, 3> PackVertexHeight(const MeshLitParameters& surface, bool secondary);
 
 /**
  * @brief Pack shader inputs in GPU column order from the resolved scene packet.

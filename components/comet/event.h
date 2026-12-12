@@ -13,6 +13,13 @@
 #include <string_view>
 #include <system_error>
 
+// Keep the original enumerator available without changing the Windows SDK's ERROR macro.
+#ifdef ERROR
+#pragma push_macro("ERROR")
+#undef ERROR
+#define XOS_COMET_RESTORE_ERROR
+#endif
+
 namespace XOS::Comet {
 
 /**
@@ -78,7 +85,8 @@ struct Event {
         /**
          * @brief A listener or event loop reported an error.
          */
-        ERROR,
+        FAILURE,
+        ERROR = FAILURE,
         /**
          * @brief The endpoint has stopped processing network operations.
          */
@@ -141,5 +149,10 @@ struct Event {
 using EventHandler = std::function<void(const Event&)>;
 
 }  // namespace XOS::Comet
+
+#ifdef XOS_COMET_RESTORE_ERROR
+#pragma pop_macro("ERROR")
+#undef XOS_COMET_RESTORE_ERROR
+#endif
 
 #endif

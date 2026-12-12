@@ -36,8 +36,8 @@ public:
 
 /**
  * @brief Enumerate native interface names on the current host.
- * @return Names to pass to Open, or an empty list when live capture is unavailable.
- * @throws Error If enumeration failed.
+ * @return Names to pass to Open, or an empty list when there are no interfaces.
+ * @throws Error If enumeration failed or live capture is unsupported.
  */
 [[nodiscard]] std::vector<std::string> ListCaptureInterfaces();
 

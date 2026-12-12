@@ -26,8 +26,8 @@ public:
      * @param port Port of the application's TCP listener, from 1 through 65535.
      * @throws std::invalid_argument If the name or port is invalid.
      * @throws std::system_error If the identity or worker cannot be created.
-     * @details A build without a multicast backend creates an inactive object whose operations
-     *     report operation_not_supported.
+     * @details A missing backend or unsupported runtime capability creates an inactive object.
+     *     Publication and scanning then report operation_not_supported immediately.
      */
     Discovery(std::string_view name, int port);
 
@@ -81,7 +81,7 @@ public:
 
     /**
      * @brief Read the local publication identifier.
-     * @return Borrowed identifier, or empty if this build has no multicast backend.
+     * @return Borrowed identifier, or empty if the object is inactive.
      */
     [[nodiscard]] std::string_view Id() const noexcept;
 

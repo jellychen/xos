@@ -8,6 +8,7 @@
 
 #include "tile-damage.h"
 
+#include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPicture.h"
@@ -15,13 +16,12 @@
 #include "include/core/SkSurface.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
 
+#include <bitset>
 #include <cstdint>
 #include <functional>
 #include <optional>
 #include <span>
 #include <vector>
-
-class SkCanvas;
 
 namespace XOS::UI::Detail {
 
@@ -61,7 +61,7 @@ public:
 private:
 
     /**
-     * @brief Holds a writable backing and its current immutable image for composition.
+     * @brief Holds a writable backing and pending physical damage for one grid cell.
      */
     struct Tile {
         /**
@@ -70,15 +70,29 @@ private:
         sk_sp<SkSurface> surface_;
 
         /**
-         * @brief Current snapshot, released before the next write to this tile.
+         * @brief Damage to the current snapshot, retained while the tile is offscreen.
          */
-        sk_sp<SkImage> image_;
+        TileDamage damage_;
     };
 
     /**
      * @brief Maximum number of images retained in one physical tile grid.
      */
     static constexpr int max_tiles_ = 256;
+
+    /**
+     * @brief Discard snapshots and mark every grid cell for a full repaint.
+     * @param releaseSurfaces True when the old backing no longer matches or is no longer wanted.
+     */
+    void ResetSnapshots(bool releaseSurfaces) noexcept;
+
+    /**
+     * @brief Composite prepared snapshots in their original paint order.
+     * @param canvas Destination with the grid clip and transform already installed.
+     * @param range Visible half-open rectangle in tile coordinates.
+     * @param columns Total grid columns.
+     */
+    void Composite(SkCanvas& canvas, const SkIRect& range, int columns);
 
     /**
      * @brief Physical size of the cached drawing at the current scale.
@@ -126,9 +140,34 @@ private:
     std::optional<std::uint64_t> damage_revision_;
 
     /**
-     * @brief Pending physical damage for each tile until it is visible or the grid is rebuilt.
+     * @brief Set for cells missing a snapshot or awaiting repaint, including offscreen cells.
      */
-    std::vector<TileDamage> dirty_tiles_;
+    std::bitset<max_tiles_> pending_;
+
+    /**
+     * @brief Snapshot owner and precomputed source and destination rectangles per grid cell.
+     */
+    std::vector<SkCanvas::ImageSetEntry> images_;
+
+    /**
+     * @brief Logical regions passed to one paint callback, with capacity retained across frames.
+     */
+    std::vector<SkRect> recording_regions_;
+
+    /**
+     * @brief Device-space patches captured before application paint can queue more damage.
+     */
+    std::vector<SkIRect> frame_patches_;
+
+    /**
+     * @brief Reusable batch for a GPU viewport spanning noncontiguous rows of the grid.
+     */
+    std::vector<SkCanvas::ImageSetEntry> gpu_batch_;
+
+    /**
+     * @brief Protects an active update if a paint callback draws the same cache again.
+     */
+    bool drawing_ = false;
 
     /**
      * @brief Changed content most recently drawn directly while its stability is unknown.

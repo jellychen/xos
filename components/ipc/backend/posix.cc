@@ -57,11 +57,15 @@ namespace {
 constexpr int kConnectionBacklog = 16;
 
 /**
- * @brief Wraps a POSIX system error.
+ * @brief Converts missing runtime capabilities to the portable unsupported error.
  * @param code Error number from the failed system call.
- * @return POSIX error code.
+ * @return Unsupported or the original POSIX error.
  */
 std::error_code PosixError(int code = errno) noexcept {
+    if (code == EAFNOSUPPORT || code == EPROTONOSUPPORT || code == ENOPROTOOPT || code == ENOSYS ||
+        code == EOPNOTSUPP || code == ENOTSUP) {
+        return std::make_error_code(std::errc::operation_not_supported);
+    }
     return {code, std::generic_category()};
 }
 
@@ -71,7 +75,7 @@ std::error_code PosixError(int code = errno) noexcept {
  */
 Result<std::filesystem::path> DefaultDirectory() {
     using PathResult = Result<std::filesystem::path>;
-#if defined(__ANDROID__) || defined(__OHOS__) || \
+#if defined(__ANDROID__) || defined(__OHOS__) || defined(__OPENHARMONY__) || \
     (defined(__APPLE__) && !TARGET_OS_OSX && !TARGET_OS_MACCATALYST)
     // An application sandbox supplies its own private location to share with its peer.
     return PathResult::Failure(std::make_error_code(std::errc::invalid_argument));
@@ -132,18 +136,19 @@ Result<std::filesystem::path> ResolvePath(const Endpoint& endpoint, bool binding
 
 /**
  * @brief Encodes a previously size-checked path in the platform address.
+ * @tparam SocketAddress Native Unix address layout, optionally including a length byte.
  * @param path Resolved socket path.
  * @return Native address and its length.
  */
-std::pair<sockaddr_un, socklen_t> Address(const std::filesystem::path& path) noexcept {
-    sockaddr_un address{};
+template <class SocketAddress = sockaddr_un>
+std::pair<SocketAddress, socklen_t> Address(const std::filesystem::path& path) noexcept {
+    SocketAddress address{};
     address.sun_family = AF_UNIX;
-    const auto length  = offsetof(sockaddr_un, sun_path) + path.native().size() + 1;
+    const auto length  = offsetof(SocketAddress, sun_path) + path.native().size() + 1;
     std::memcpy(address.sun_path, path.c_str(), path.native().size() + 1);
-#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || \
-    defined(__DragonFly__)
-    address.sun_len = static_cast<decltype(address.sun_len)>(length);
-#endif
+    if constexpr (requires { address.sun_len; }) {
+        address.sun_len = static_cast<decltype(address.sun_len)>(length);
+    }
     return {address, static_cast<socklen_t>(length)};
 }
 
@@ -197,10 +202,6 @@ Result<Descriptor> OpenSocket() {
     Descriptor socket(::socket(AF_UNIX, SOCK_STREAM, 0));
 #endif
     if (socket.Get() < 0) {
-        if (errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT || errno == ENOSYS) {
-            return Result<Descriptor>::Failure(
-                std::make_error_code(std::errc::operation_not_supported));
-        }
         return Result<Descriptor>::Failure(PosixError());
     }
     if (const auto error = ConfigureSocket(socket.Get())) {

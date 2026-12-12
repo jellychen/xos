@@ -4,6 +4,7 @@
  */
 
 #include "../files/large-file-offsets.h"
+#include "../files/posix-support.h"
 
 #include "path.h"
 #include "detail.h"
@@ -16,7 +17,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
 #include <sys/stat.h>
 #endif
 
@@ -151,7 +152,7 @@ Resolution Resolve(std::string_view text, RealPathMode mode) {
     }
     return Resolution::Success(std::move(candidate));
 }
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
 /**
  * @brief Tracks an unresolved path or link target through nested link expansion.
  */
@@ -299,7 +300,7 @@ PathResult<std::string> RealPath(PathView path, RealPathMode mode) {
     const ScopedBlockingCall blocking(BlockingType::MAY_BLOCK);
     try {
         const Text text(path);
-#if defined(_WIN32) || defined(__unix__) || defined(__APPLE__)
+#if defined(_WIN32) || defined(COMMON_HAS_POSIX_FILES)
         return Resolve(text.Get(), mode);
 #else
         static_cast<void>(mode);

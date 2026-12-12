@@ -35,6 +35,7 @@ def WriteArchive(sdk: Path, destination: Path) -> None:
 def Verify(arguments: argparse.Namespace, benchmark: Path, scratch: Path) -> None:
     """Exercise the producer and link a downstream application using only relocated files."""
     project = benchmark.parents[1]
+    Run("xmake", "lua", str(benchmark / "platform-tests.lua"), cwd=project)
     if arguments.build_only:
         Run("xmake", "build", "net-proxy", cwd=project)
     else:

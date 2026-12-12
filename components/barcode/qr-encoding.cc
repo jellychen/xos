@@ -3,6 +3,9 @@
  * @brief Transcodes QR text identically with or without platform conversion APIs.
  */
 
+#include "qr-support.h"
+
+#if XOS_BARCODE_HAS_QR
 #include "qr-encoding.h"
 
 #include <algorithm>
@@ -333,3 +336,5 @@ bool AppendQrBytes(std::string& output, std::span<const std::uint8_t> bytes, int
 }
 
 }  // namespace XOS::Barcode::Detail
+
+#endif  // XOS_BARCODE_HAS_QR

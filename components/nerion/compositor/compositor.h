@@ -27,6 +27,8 @@ class TransitionView;
 
 namespace XOS::Nerion::Detail {
 
+class Device;
+
 /**
  * @brief Retains renderer-local backing images and reuses CPU frame storage between submissions.
  */
@@ -40,8 +42,16 @@ public:
      */
     explicit Compositor(int maximumTextureExtent = 4096, bool screenLightingSupported = true) noexcept
         : maximum_texture_extent_(maximumTextureExtent),
-          screen_lighting_supported_(screenLightingSupported) {
+          ambient_occlusion_supported_(screenLightingSupported),
+          indirect_light_supported_(screenLightingSupported),
+          screen_reflections_supported_(screenLightingSupported) {
     }
+
+    /**
+     * @brief Use the bound device's sampled extent and independent screen lighting support.
+     * @param device Backend that will execute this compositor's passes.
+     */
+    explicit Compositor(const Device& device) noexcept;
 
     /**
      * @brief Retain the custom output curve for subsequent presentation and exports.
@@ -312,9 +322,11 @@ private:
     const int maximum_texture_extent_;
 
     /**
-     * @brief Whether the device can render the screen-lighting guide attachments.
+     * @brief Availability of the ambient, diffuse and specular screen lighting stages.
      */
-    const bool screen_lighting_supported_;
+    const bool ambient_occlusion_supported_;
+    const bool indirect_light_supported_;
+    const bool screen_reflections_supported_;
 
     /**
      * @brief Retained raster geometry for heavily reused instance poses on this renderer.

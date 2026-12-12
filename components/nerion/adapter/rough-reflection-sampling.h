@@ -16,6 +16,28 @@ inline constexpr auto roughReflectionSampling = R"shader(
 #define NXR_ROUGH_REFLECTION_SAMPLES 3
 
 /**
+ * @brief Preserve the energy of broad GGX reflections on strongly specular receivers.
+ * @param roughness Perceptual roughness of the shaded surface.
+ * @param response Integrated specular BRDF response to unit incident radiance.
+ * @param prefiltered Whether the trace actually integrates a distribution of directions.
+ * @return Coverage budget before depth, visibility and screen-edge confidence are applied.
+ */
+float NxrReflectionCoverage(float roughness, float3 response, bool prefiltered) {
+    float narrow = 1.0 - smoothstep(0.28, 0.72, roughness);
+    if (!prefiltered) {
+        return narrow;
+    }
+
+    /*
+     * Roughness spreads energy across the sampled directions. Fading the result
+     * again loses the reflected floor on conductors. Keep the inexpensive cutoff
+     * for weak dielectric reflections and transition continuously as response rises.
+     */
+    float strength = max(response.x, max(response.y, response.z));
+    return mix(narrow, 1.0, smoothstep(0.08, 0.32, strength));
+}
+
+/**
  * @brief Tangent frame and stretched eye direction shared by all rough samples at one pixel.
  */
 struct NxrRoughReflectionLobe {
@@ -101,10 +123,33 @@ float3 NxrRoughReflectionRay(NxrRoughReflectionLobe lobe, float3 incident, float
  * @param roughness Receiver's perceptual roughness.
  * @param towardNormal Cosine between the view and shading normal.
  * @param enabled Whether the View requests rough-reflection prefiltering.
+ * @param proxyOnly Whether misses can sample lit surfaces along the same ray.
  * @return Weight of all neighborhood samples, with zero retaining the exact mirror path.
  */
-float NxrRoughReflectionShare(float roughness, float towardNormal, bool enabled) {
-    return enabled && towardNormal > 1e-4 ? smoothstep(0.20, 0.40, roughness) : 0.0;
+float NxrRoughReflectionShare(float roughness, float towardNormal, bool enabled, bool proxyOnly) {
+    if (!enabled || towardNormal <= 1e-4) {
+        return 0.0;
+    }
+    /*
+     * Lit surfaces can fill narrow rays that leave the screen. Start sampling
+     * above the GGX roughness floor to soften the reflected horizon as well.
+     */
+    return proxyOnly ? smoothstep(0.045, 0.14, roughness) : smoothstep(0.20, 0.40, roughness);
+}
+
+/**
+ * @brief Weight visible GGX directions by the outgoing Smith masking term.
+ * @param cosine Cosine between the sampled direction and the surface normal.
+ * @param alpha Squared perceptual roughness.
+ * @return Relative weight for integration of the incident radiance.
+ */
+float NxrRoughReflectionWeight(float cosine, float alpha) {
+    /*
+     * The response already includes the integrated specular energy. Normalize
+     * over directions above the surface, including those that miss the scene.
+     */
+    float squared = cosine * cosine;
+    return (2.0 * cosine) / (cosine + sqrt(squared + alpha * alpha * (1.0 - squared)));
 }
 )shader";
 

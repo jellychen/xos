@@ -57,6 +57,25 @@ void EmitTrapezoidRow(
     void*            data,
     CoverageWriter   writer);
 
+/**
+ * @brief Emits a consecutive run of rows from a single trapezoid.
+ * @param span Trapezoid with no other contributors over the row range.
+ * @param first First intersected row.
+ * @param end Exclusive row limit no greater than the bottom ordinate.
+ * @param left Inclusive clip column.
+ * @param right Exclusive clip column.
+ * @param data Writer context.
+ * @param writer Consumer of covered pixel runs.
+ */
+void EmitTrapezoidRows(
+    const Trapezoid& span,
+    int              first,
+    int              end,
+    int              left,
+    int              right,
+    void*            data,
+    CoverageWriter   writer);
+
 }
 
 #endif

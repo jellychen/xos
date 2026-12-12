@@ -5,7 +5,9 @@
 
 #include "provider.h"
 
-#include "crypto-features.h"
+#if !XOS_CRYPTO_FREESTANDING
+
+#if XOS_CRYPTO_HAS_BACKEND
 
 // ENGINE is available only for builds that retain the OpenSSL 3 compatibility interface.
 #define OPENSSL_SUPPRESS_DEPRECATED
@@ -20,6 +22,7 @@
 #include <openssl/engine.h>
 #include <openssl/objects.h>
 #include <openssl/provider.h>
+#endif
 
 namespace XOS::Crypto {
 
@@ -249,9 +252,18 @@ GetCipherInfo(std::string_view name, std::optional<int> keyLength, std::optional
  */
 std::optional<CipherInfo>
 GetCipherInfo(int nid, std::optional<int> keyLength, std::optional<int> ivLength) {
+#if XOS_CRYPTO_HAS_CIPHER
     const auto* name = OBJ_nid2sn(nid);
     return nid <= NID_undef || !name ? std::nullopt : GetCipherInfo(name, keyLength, ivLength);
+#else
+    static_cast<void>(nid);
+    static_cast<void>(keyLength);
+    static_cast<void>(ivLength);
+    return {};
+#endif
 }
+
+#if XOS_CRYPTO_HAS_BACKEND
 
 /**
  * @brief Queries OpenSSL's default property selection.
@@ -280,7 +292,7 @@ void SetFips(bool enabled) {
  */
 void SetEngine(std::string_view name, unsigned int flags) {
     const auto checked = Detail::Name(name);
-#if defined(OPENSSL_NO_ENGINE)
+#if defined(OPENSSL_NO_ENGINE) || defined(OPENSSL_NO_DEPRECATED_3_0)
     static_cast<void>(checked);
     static_cast<void>(flags);
     throw std::runtime_error("this OpenSSL build does not support legacy engines");
@@ -302,4 +314,8 @@ std::size_t SecureHeapUsed() noexcept {
     return CRYPTO_secure_used();
 }
 
+#endif  // XOS_CRYPTO_HAS_BACKEND
+
 }  // namespace XOS::Crypto
+
+#endif  // !XOS_CRYPTO_FREESTANDING

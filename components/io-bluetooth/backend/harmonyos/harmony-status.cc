@@ -9,7 +9,7 @@
 #include "harmony-backend.h"
 #endif
 
-#if __has_include(<ConnectivityKit/bluetooth/oh_bluetooth.h>)
+#if defined(XOS_BLUETOOTH_HAS_PARTIAL_BACKEND)
 #include <ConnectivityKit/bluetooth/oh_bluetooth.h>
 #include <dlfcn.h>
 #endif
@@ -17,7 +17,7 @@
 namespace XOS::Bluetooth::Detail {
 namespace {
 
-#if __has_include(<ConnectivityKit/bluetooth/oh_bluetooth.h>)
+#if defined(XOS_BLUETOOTH_HAS_PARTIAL_BACKEND)
 /**
  * @brief Uses the public NDK switch-state API, available starting at API 13.
  */
@@ -83,7 +83,7 @@ private:
  * @return Backend that reports the available adapter status operations.
  */
 std::unique_ptr<Backend> CreateStatusBackend() {
-#if __has_include(<ConnectivityKit/bluetooth/oh_bluetooth.h>)
+#if defined(XOS_BLUETOOTH_HAS_PARTIAL_BACKEND)
     return std::make_unique<HarmonyStatus>();
 #else
     return std::make_unique<Backend>();

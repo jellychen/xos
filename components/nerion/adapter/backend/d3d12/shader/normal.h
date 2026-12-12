@@ -12,15 +12,21 @@ namespace XOS::Nerion::Detail::D3D {
  * @brief Reuse the skinned forward vertex layout and encode material normals as premultiplied RGB.
  */
 inline constexpr char kNormalShader[] = R"hlsl(
-float3 GuideNormal(LitVarying input, float face) {
-    /*
-     * Missing vertex normals and flat materials derive their normal from the triangle.
-     * Screen Y increases downward, so negate the second derivative before crossing.
-     */
-    if (materialRaster.y > 0 || dot(input.normal,input.normal) <= 1e-20)
-        return Unit(cross(ddx(input.world),-ddy(input.world)));
-    return Unit(input.normal)*face;
+#ifdef NXR_ALPHA_HASH
+/*
+ * Hash the original mesh position with tint, vertex alpha and opacity before evaluating
+ * the normal map. The hash selects depth writers independently of the encoded normal.
+ */
+void ClipHashedNormal(LitVarying input, float clipCoverage) {
+    const float alpha = tint.a * input.color.a * clipCoverage;
+    const float cutoff = emission.w;
+    const float coverageAlpha = kAlphaToCoverage ? AlphaCoverage(alpha, cutoff) : alpha;
+    clip(coverageAlpha - AlphaHashThreshold(input.hashPosition));
+    if (!kAlphaToCoverage) {
+        clip(alpha - cutoff);
+    }
 }
+#endif
 
 /*
  * Normal materials resolve their encoded normal at full strength per covered sample.
@@ -28,22 +34,33 @@ float3 GuideNormal(LitVarying input, float face) {
 float4 EncodeViewNormal(float3 normal, float clipCoverage) {
     const float alpha = materialRaster.x * clipCoverage;
     const float3 encoded = Unit(mul(worldToView,float4(normal,0)).xyz)*0.5+0.5;
-    const float storedAlpha = rasterCoverage.x > 0.0 && rasterCoverage.y == 0.0 ? 1.0 : alpha;
-    return float4(encoded * storedAlpha, alpha);
+    const float storedAlpha = kAlphaToCoverage && rasterCoverage.y == 0.0 ? 1.0 : alpha;
+    return ScaleBlendSource(float4(encoded * storedAlpha, alpha));
 }
 
-float4 NormalFragment(LitVarying input, bool front : SV_IsFrontFace) : SV_Target {
+NXR_COLOR_RESULT NormalFragment(LitVarying input, bool front : SV_IsFrontFace) NXR_COLOR_SEMANTIC {
     const float clipCoverage = SceneClipCoverage(input.position);
-    const float face = front == (materialRaster.z == 0) ? 1.0 : -1.0;
-    return EncodeViewNormal(GuideNormal(input,face), clipCoverage);
+#ifdef NXR_ALPHA_HASH
+    ClipHashedNormal(input, clipCoverage);
+#endif
+    const float face = LitFaceSign(front);
+    return NXR_COLOR_OUT(EncodeViewNormal(LitGeometricNormal(input, face, LitFlatNormal(input)), clipCoverage));
 }
 
-float4 NormalMappedFragment(LitVarying input, bool front : SV_IsFrontFace) : SV_Target {
+NXR_COLOR_RESULT NormalMappedFragment(LitVarying input, bool front : SV_IsFrontFace) NXR_COLOR_SEMANTIC {
     const float clipCoverage = SceneClipCoverage(input.position);
-    const float face = front == (materialRaster.z == 0) ? 1.0 : -1.0;
+#ifdef NXR_ALPHA_HASH
+    ClipHashedNormal(input, clipCoverage);
+#endif
+    const float face = LitFaceSign(front);
     const float2 uv = MaterialUv(input,0);
+    const float3 normal = LitGeometricNormal(input, face, LitFlatNormal(input));
+    if (mapParameters.w == 2.0) {
+        return NXR_COLOR_OUT(EncodeViewNormal(BumpMappedNormal(input, normal, face, uv, image, materialSampler),
+                                clipCoverage));
+    }
     const float3 mapped = image.Sample(materialSampler,uv).xyz*2-1;
-    return EncodeViewNormal(ApplyNormalMap(input,GuideNormal(input,face),face,uv,mapped), clipCoverage);
+    return NXR_COLOR_OUT(EncodeViewNormal(ApplyNormalMap(input,normal,face,uv,mapped), clipCoverage));
 }
 )hlsl";
 

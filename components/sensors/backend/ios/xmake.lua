@@ -1,0 +1,6 @@
+includes("../apple/xmake.lua")
+target("sensors")
+    add_defines("XOS_SENSORS_NATIVE", "XOS_SENSORS_UIKIT")
+    add_files("*.mm", {mxxflags = "-fobjc-arc"})
+    add_frameworks("UIKit", {public = true})
+target_end()

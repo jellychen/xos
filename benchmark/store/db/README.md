@@ -51,7 +51,7 @@ const auto matches = notes.Select(XOS::Db::Equal(title, "Write tests"));
 
 ## 构建
 
-默认关闭。在完整工程中用 `xmake f --store_db=y` 加入 SQLite 目标。已有的 LevelDB 目标有自己的开关。只构建 ORM 或运行样例时从仓库根执行。
+在完整工程中用 `xmake f --store_db=y` 加入 SQLite 目标。LevelDB 由 `--local_store` 独立控制。跨平台项目请先查看[平台选择和能力查询](../README.md)。启用原生后端后，可从仓库根单独构建 ORM 并运行样例。
 
 ```sh
 xmake f -y --store_db_only=y
@@ -68,7 +68,7 @@ xmake build -P components/store/db store_db
 
 ## 安装 SDK
 
-从仓库根目录安装 Release 版。安装目录包含 C++ 头文件、ORM 和配套 SQLite 静态库、CMake 导入配置，可整体移动到其他路径。
+从仓库根目录安装 Release 版。安装目录包含 C++ 头文件、静态库和 CMake 导入配置，可整体移动到其他路径。
 
 ```sh
 xmake f -y -m release --store_db_only=y
@@ -83,7 +83,9 @@ find_package(NXRStoreDb 0.1 CONFIG REQUIRED)
 target_link_libraries(my_app PRIVATE NXR::store_db)
 ```
 
-独立安装验收会移动安装目录，并用 CMake 构建、运行样例和验证卸载。
+`NXRStoreDb_BACKEND` 标识安装模式。`bundled` 随 SDK 提供 SQLite 静态库，`system` 通过 CMake 查找目标系统的 SQLite 3.37 或更新版本，`unsupported` 只提供能力查询，无需 SQLite 或线程库。
+
+独立安装验收会移动安装目录，用 CMake 构建并运行样例或能力查询，再验证卸载。
 
 ```sh
 python3 benchmark/run-clean.py -y --store_db_only=y -- python3 benchmark/store/db/sdk/check-sdk.py

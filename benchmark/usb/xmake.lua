@@ -30,7 +30,10 @@ target("usb_list")
     add_files("list.cc")
 target_end()
 
-if is_plat("wasm") and get_config("usb_backend") ~= "none" then
+local target_os = (get_config("target_os") or ""):lower():gsub("[%s_/%-]", "")
+if is_plat("wasm") and target_os ~= "wasi" and
+    not table.contains(table.wrap(get_config("toolchain")), "wasi") and
+    get_config("usb_backend") ~= "none" then
     target("usb_webusb_tests")
         set_kind("binary")
         set_extension(".js")

@@ -33,7 +33,8 @@ bool IsUnsupported(const XOS::Dll::Result<T>& result, std::string_view operation
  */
 int main() {
     const XOS::Dll::Library library;
-    if (XOS::Dll::IsCurrentSystemSupported() != XOS::SystemSupport::UNSUPPORTED) {
+    if (XOS::Dll::SupportsDynamicLoading() || library.IsLoaded() ||
+        XOS::Dll::IsCurrentSystemSupported() != XOS::SystemSupport::UNSUPPORTED) {
         std::cerr << "The no-loader build advertised system support\n";
         return 1;
     }
@@ -43,6 +44,7 @@ int main() {
         IsUnsupported(library.EnumerateExports(), "Enumerate exports") &&
         IsUnsupported(library.GetExportSnapshot(), "Get export snapshot") &&
         IsUnsupported(library.GetAddress(std::string_view{}), "Resolve an empty name") &&
+        IsUnsupported(library.GetAddress(XOS::Dll::Export{}), "Resolve an export record") &&
         IsUnsupported(library.GetFunction<void (*)()>("Run"), "Resolve a function") &&
         IsUnsupported(library.PinFunction<void (*)()>("Run"), "Pin a function") &&
         IsUnsupported(library.CreateObject<int>("Create", "Destroy"), "Create a plugin object");

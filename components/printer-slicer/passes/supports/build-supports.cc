@@ -75,7 +75,7 @@ SliceError BuildRibs(
     std::span<const EdgeIndex> sections,
     glm::dvec2                 origin,
     const SliceOptions&        options,
-    std::stop_token            stop,
+    StopToken                  stop,
     std::vector<Layer>&        layers) {
     if (layers.size() < 2 || options.support_density_ == 0.0) {
         return {};
@@ -230,18 +230,21 @@ SliceError BuildRibs(
  * @param options Support settings.
  * @param stop Cooperative cancellation.
  * @param layers Path destination.
- * @param tips Elevated point minima and hanging ridge samples from the original welded mesh, in local coordinates.
+ * @param timing Machine settings for checking the full and tapered alternatives.
+ * @param tips Elevated point minima and hanging ridge samples from the original welded mesh, in
+ * local coordinates.
  * @return Failure or NONE.
  */
 SliceError BuildSupports(
     std::span<const EdgeIndex>  sections,
     glm::dvec2                  origin,
     const SliceOptions&         options,
-    std::stop_token             stop,
+    StopToken                   stop,
     std::vector<Layer>&         layers,
-    std::span<const glm::dvec3> tips) {
+    std::span<const glm::dvec3> tips,
+    const SupportTiming&        timing) {
     if (options.support_pattern_ == SupportPattern::AUTO) {
-        return BuildAutoSupports(sections, origin, options, stop, layers, tips);
+        return BuildAutoSupports(sections, origin, options, stop, layers, tips, timing);
     }
     if (options.support_pattern_ == SupportPattern::TREE) {
         return BuildTreeSupports(sections, origin, options, stop, layers);
@@ -253,5 +256,4 @@ SliceError BuildSupports(
     }
     return BuildRibs(false, true, sections, origin, options, stop, layers);
 }
-
 }

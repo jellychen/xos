@@ -5,6 +5,8 @@
 
 #include "drivers/pl011.h"
 
+#include "drivers/platform-bus.h"
+
 #include "drivers/mmio.h"
 
 namespace XOS::MiniOS::Detail {
@@ -34,7 +36,7 @@ constexpr uint32_t kReceiveInterrupts = (1u << 4) | (1u << 6);
  * @param base PL011 MMIO base address.
  * @param divisor Rounded baud divisor in units of 1/64.
  */
-void InitializePl011(uintptr_t base, uint32_t divisor) noexcept {
+static void InitializePl011(uintptr_t base, uint32_t divisor) noexcept {
     Mmio32(base + kControl)        = 0;
     Mmio32(base + kInterruptMask)  = 0;
     Mmio32(base + kInterruptClear) = 0x7ff;
@@ -96,5 +98,41 @@ void DrainPl011(uintptr_t base) noexcept {
     while ((Mmio32(base + kFlags) & kTransmitBusy) != 0) {
     }
 }
+
+namespace {
+
+/**
+ * @brief Configures the board UART before the console is published.
+ * @param device Board-provided mapping and baud rate divisor.
+ * @return Success only for a usable divisor and register window.
+ */
+ProbeResult ProbeConsole(Device& device) noexcept {
+    const auto& resource = device.Resource();
+    if (!resource.config_ || resource.config_ > UINT16_MAX || resource.size_ < 0x48) {
+        return ProbeResult::REJECT;
+    }
+    InitializePl011(resource.base_, resource.config_);
+    return ProbeResult::BOUND;
+}
+
+/**
+ * @brief Suppresses further RX interrupts until the consumer rearms reception.
+ * @param device Bound board UART.
+ */
+void MaskConsole(Device& device) noexcept {
+    SetPl011ReceiveInterrupt(device.Resource().base_, false);
+}
+
+}  // namespace
+
+/**
+ * @brief Boot console callbacks shared by every board using this UART.
+ */
+constinit const Driver kPl011Driver{
+    "pl011",
+    kPlatformPl011,
+    ProbeConsole,
+    MaskConsole,
+    MaskConsole};
 
 }  // namespace XOS::MiniOS::Detail

@@ -6,13 +6,13 @@
 #ifndef PRINTER_SLICER_MESH_MESH_INDEX_H
 #define PRINTER_SLICER_MESH_MESH_INDEX_H
 
-#include "../mesh-view.h"
+#include "../original-mesh.h"
 #include "../slice-error.h"
 #include "indexed-face.h"
+#include "../stop-token.h"
 
 #include <algorithm>
 #include <span>
-#include <stop_token>
 #include <vector>
 
 namespace XOS::PrinterSlicer::Detail {
@@ -61,11 +61,16 @@ struct MeshIndex {
  * @param stop Cooperative cancellation.
  * @param mesh Destination for the validated index.
  * @param contactPitch Spacing for independent mesh feature sampling, or zero to disable.
+ * @param original Optional retained source mesh in input coordinates.
  * @return Failure information or NONE.
  * @throws std::bad_alloc If indexing storage cannot be allocated.
  */
-[[nodiscard]] SliceError
-IndexMesh(const MeshView& view, std::stop_token stop, MeshIndex& mesh, double contactPitch = 0.0);
+[[nodiscard]] SliceError IndexMesh(
+    const MeshView& view,
+    StopToken       stop,
+    MeshIndex&      mesh,
+    double          contactPitch = 0.0,
+    OriginalMesh*   original     = nullptr);
 
 /**
  * @brief Visits triangles whose open Z interval overlaps the given query.

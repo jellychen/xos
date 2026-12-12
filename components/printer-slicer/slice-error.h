@@ -76,6 +76,18 @@ enum class ErrorCode {
      * @brief Breakaway support lies inside a sealed void with no exterior removal path.
      */
     ENCLOSED_SUPPORT,
+    /**
+     * @brief A persisted slice record is malformed, corrupt or uses an unsupported version.
+     */
+    INVALID_LAYER_DATA,
+    /**
+     * @brief The caller requested mechanical support sizing in a geometry-only library build.
+     */
+    PHYSICS_UNAVAILABLE,
+    /**
+     * @brief This build or target cannot perform the requested operation.
+     */
+    UNSUPPORTED,
 };
 
 /**
@@ -94,6 +106,14 @@ struct SliceError {
      * @brief Affected triangle, vertex, layer, or handler index where known.
      */
     std::size_t index_ = std::numeric_limits<std::size_t>::max();
+
+    /**
+     * @brief Allows a status check directly in an if statement.
+     * @return True when the operation failed.
+     */
+    [[nodiscard]] explicit constexpr operator bool() const noexcept {
+        return code_ != ErrorCode::NONE;
+    }
 };
 
 }

@@ -6,6 +6,8 @@
 #ifndef NXR_POSTPROCESS_PASS_OCCLUSION_PASS_H
 #define NXR_POSTPROCESS_PASS_OCCLUSION_PASS_H
 
+#include "../../scene/texture.h"
+
 #include <array>
 #include <optional>
 
@@ -44,6 +46,16 @@ struct OcclusionPass {
      * @brief Separate normal image when SSR traces against the retained beauty depth.
      */
     std::optional<unsigned> normals_{};
+
+    /**
+     * @brief Linear device depth supplied by the caller instead of a depth attachment.
+     */
+    std::shared_ptr<const Texture> external_depth_{};
+
+    /**
+     * @brief View-space normals sharing the external depth's pixel grid.
+     */
+    std::shared_ptr<const Texture> external_normals_{};
 };
 
 }  // namespace XOS::Nerion::Detail

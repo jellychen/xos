@@ -6,6 +6,10 @@
 #ifndef XOS_CRYPTO_KEY_OBJECT_H
 #define XOS_CRYPTO_KEY_OBJECT_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_BACKEND
+
 #include "asymmetric-key-details.h"
 #include "bytes.h"
 
@@ -144,5 +148,7 @@ private:
 [[nodiscard]] KeyObject GenerateKeySync(std::string_view type, std::size_t bits);
 
 }  // namespace XOS::Crypto
+
+#endif  // XOS_CRYPTO_HAS_BACKEND
 
 #endif

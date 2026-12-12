@@ -5,8 +5,10 @@
 
 #include "tree-supports.h"
 
+#include "../../geometry/extrusion-segments.h"
 #include "../../geometry/scan-line.h"
-#include "tree-section-load.h"
+#include "../../geometry/segment-distance.h"
+#include "../../physics/tree-load-path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -29,50 +31,36 @@ constexpr std::size_t kUnconnected = std::numeric_limits<std::size_t>::max();
 constexpr std::size_t kMaxBranches = 1024;
 
 /**
- * @brief Models one circular cross-section and its route to the supporting layer below.
+ * @brief Maximum planar displacement of one vertex on the five-decimal command grid.
  */
-struct Branch {
-    /**
-     * @brief Center of a branch in local XY coordinates.
-     */
-    glm::dvec2 center_;
-    /**
-     * @brief Radius to the outside of the supporting bead.
-     */
-    double radius_;
-    /**
-     * @brief Index into the next lower support layer, or the disconnected sentinel.
-     */
-    std::size_t parent_ = kUnconnected;
-    /**
-     * @brief Number of sampled contacts whose loads pass through this section.
-     */
-    std::size_t tip_count_ = 0;
-    /**
-     * @brief Z height of the highest supported contact in millimeters.
-     */
-    double highest_tip_z_ = 0.0;
-    /**
-     * @brief Sum of the supported contacts' heights for the whole-tree buckling estimate.
-     */
-    double contact_height_sum_ = 0.0;
-    /**
-     * @brief Upper bound on the eccentricity of the loads received at this branch.
-     */
-    double tip_offset_ = 0.0;
-    /**
-     * @brief Geometric factor for distributing required bending inertia across the rooted tree.
-     */
-    double buckling_weight_ = 0.0;
-    /**
-     * @brief Index in the bed layer through which the branch transfers its load.
-     */
-    std::size_t root_ = 0;
-    /**
-     * @brief Set after the lower attachment has been verified.
-     */
-    bool anchored_ = false;
-};
+constexpr double kVertexRounding = 0.5 * std::numbers::sqrt2 * kPositionStep;
+
+/**
+ * @brief Measures available space around a proposed tube center outside the solid.
+ * @param section Model boundary index.
+ * @param center Local disk center.
+ * @param radius Maximum search distance including the requested XY gap.
+ * @param testOnly Stop the search at the first boundary inside the disk.
+ * @return Squared distance capped at radius squared, or any smaller witness in test mode.
+ */
+[[nodiscard]] double
+BoundaryDistanceSquared(const EdgeIndex& section, glm::dvec2 center, double radius, bool testOnly) {
+    const double cap     = radius * radius;
+    double       nearest = cap;
+    VisitEdges(
+        section,
+        [&](const Bounds& box) {
+            if (testOnly && nearest < cap) {
+                return false;
+            }
+            const auto delta = glm::clamp(center, box[0], box[1]) - center;
+            return glm::dot(delta, delta) < nearest;
+        },
+        [&](const Edge& edge) {
+            nearest = std::min(nearest, PointDistanceSquared(center, edge.a_, edge.b_));
+        });
+    return nearest;
+}
 
 /**
  * @brief Tests whether a circular branch section clears solid material and all edges.
@@ -81,29 +69,9 @@ struct Branch {
  * @param radius Radius including the requested XY gap.
  * @return True if the expanded footprint lies outside the model.
  */
-bool Clears(const EdgeIndex& section, glm::dvec2 center, double radius) {
-    if (Contains(section, center)) {
-        return false;
-    }
-    bool       clear = true;
-    const auto low   = center - glm::dvec2(radius);
-    const auto high  = center + glm::dvec2(radius);
-    VisitEdges(
-        section,
-        [&](const Bounds& box) {
-            return clear && glm::all(glm::lessThanEqual(low, box[1])) &&
-                   glm::all(glm::lessThanEqual(box[0], high));
-        },
-        [&](const Edge& edge) {
-            const auto   run = edge.b_ - edge.a_;
-            const double t =
-                std::clamp(glm::dot(center - edge.a_, run) / glm::dot(run, run), 0.0, 1.0);
-            const auto delta = center - (edge.a_ + run * t);
-            if (glm::dot(delta, delta) < radius * radius) {
-                clear = false;
-            }
-        });
-    return clear;
+[[nodiscard]] bool Clears(const EdgeIndex& section, glm::dvec2 center, double radius) {
+    return !Contains(section, center) &&
+           BoundaryDistanceSquared(section, center, radius, true) >= radius * radius;
 }
 
 /**
@@ -116,11 +84,11 @@ bool Clears(const EdgeIndex& section, glm::dvec2 center, double radius) {
  * @return Existing or newly appended branch index, or the disconnected sentinel.
  */
 std::size_t PlaceBranch(
-    const EdgeIndex&     section,
-    glm::dvec2           proposed,
-    double               radius,
-    double               gap,
-    std::vector<Branch>& branches) {
+    const EdgeIndex&            section,
+    glm::dvec2                  proposed,
+    double                      radius,
+    double                      gap,
+    std::vector<SupportBranch>& branches) {
     if (!Clears(section, proposed, radius + gap)) {
         return kUnconnected;
     }
@@ -167,7 +135,7 @@ SliceError FindTips(
     std::span<const EdgeIndex>            sections,
     const std::vector<Layer>&             layers,
     const SliceOptions&                   options,
-    std::stop_token                       stop,
+    StopToken                             stop,
     std::vector<std::vector<glm::dvec2>>& tips) {
     const double spacing =
         std::max(4.0 * options.line_width_, options.line_width_ / options.support_density_);
@@ -228,107 +196,57 @@ SliceError FindTips(
 }
 
 /**
- * @brief Reinforces tapered trees when a whole-column elastic bound requires more inertia.
- * @param layers Deposition intervals.
- * @param mechanics Effective material and mechanical assumptions.
- * @param width Nominal shell thickness in millimeters.
- * @param stop Cooperative cancellation.
- * @param tree Anchored sections with valid local radii and accumulated contacts.
- * @return Cancellation or NONE.
+ * @brief Splits the available distance between neighboring tubes before one constrained retry.
+ * @param tree Previously solved branches. Only their radius limits change.
+ * @param stop Cooperative cancellation token.
+ * @return NONE or cancellation before a new solution has been attempted.
  */
-SliceError SizeForTreeBuckling(
-    const std::vector<Layer>&         layers,
-    const TreeSupportMechanics&       mechanics,
-    double                            width,
-    std::stop_token                   stop,
-    std::vector<std::vector<Branch>>& tree) {
-    if (mechanics.axial_load_per_tip_n_ == 0.0) {
-        return {};
-    }
-
-    // For the vertical beam idealization, Cauchy-Schwarz bounds the destabilizing
-    // work from each tip by its load times the integral of (tip Z - Z) / (E I).
-    // Sum contributions for all tips in each rooted tree. Use I >= pi * width *
-    // centerlineRadius^3 to obtain a conservative bound and a closed-form taper.
-    const double loadFactor =
-        mechanics.safety_factor_ * mechanics.axial_load_per_tip_n_ / mechanics.modulus_mpa_ *
-        std::max(
-            1.0, mechanics.effective_length_factor_ * mechanics.effective_length_factor_ * 0.25);
-    const double        inertiaScale = std::numbers::pi * width;
-    std::vector<double> weightedLengths(tree.front().size());
-    std::vector<double> existingUtilization(tree.front().size());
+[[nodiscard]] SliceError LimitNeighborRadii(
+    std::vector<std::vector<SupportBranch>>& tree,
+    StopToken                                stop) {
+    std::vector<SupportBranch*> ordered;
     for (std::size_t i = 0; i < tree.size(); ++i) {
         if (stop.stop_requested()) {
-            return {ErrorCode::CANCELLED, "Cancelled while checking whole-tree buckling.", i};
+            return {ErrorCode::CANCELLED, "Cancelled while spacing neighboring tree supports.", i};
         }
-        const double height = layers[i].top_z_ - layers[i].bottom_z_;
-        const double mid    = layers[i].bottom_z_ + height * 0.5;
-        for (std::size_t j = 0; j < tree[i].size(); ++j) {
-            auto& branch = tree[i][j];
-            if (!branch.anchored_) {
-                continue;
-            }
-            branch.root_ = i == 0 ? j : tree[i - 1][branch.parent_].root_;
-            const double demand =
-                loadFactor * std::max(0.0, branch.contact_height_sum_ - branch.tip_count_ * mid);
-            branch.buckling_weight_ = std::sqrt(std::sqrt(demand));
-            weightedLengths[branch.root_] += height * branch.buckling_weight_;
-            const double radius = branch.radius_ - width * 0.5;
-            existingUtilization[branch.root_] +=
-                height * demand / (inertiaScale * radius * radius * radius);
-        }
-    }
 
-    // The material-minimizing centerline radius is proportional to the fourth
-    // root of local demand, or the already-required radius if that is larger.
-    // The unconstrained expression provides a passing upper bound on the scale.
-    bool needsReinforcement = false;
-    for (std::size_t j = 0; j < weightedLengths.size(); ++j) {
-        const bool overloaded = existingUtilization[j] > 1.0;
-        weightedLengths[j]    = overloaded ? std::cbrt(weightedLengths[j] / inertiaScale) : 0.0;
-        needsReinforcement |= overloaded;
-    }
-    if (!needsReinforcement) {
-        return {};
-    }
-    std::vector<double> lowerScale(weightedLengths.size());
-    std::vector<double> trialScale(weightedLengths.size());
-    for (int step = 0; step < 16; ++step) {
-        if (stop.stop_requested()) {
-            return {ErrorCode::CANCELLED, "Cancelled while minimizing tapered support."};
-        }
-        for (std::size_t j = 0; j < trialScale.size(); ++j) {
-            trialScale[j] = std::midpoint(lowerScale[j], weightedLengths[j]);
-        }
-        std::ranges::fill(existingUtilization, 0.0);
-        for (std::size_t i = 0; i < tree.size(); ++i) {
-            const double height = layers[i].top_z_ - layers[i].bottom_z_;
-            for (const auto& branch : tree[i]) {
-                if (!branch.anchored_ || trialScale[branch.root_] == 0.0) {
-                    continue;
-                }
-                const double weight = branch.buckling_weight_;
-                const double radius =
-                    std::max(branch.radius_ - width * 0.5, trialScale[branch.root_] * weight);
-                const double ratio = weight / radius;
-                existingUtilization[branch.root_] +=
-                    height * weight * ratio * ratio * ratio / inertiaScale;
-            }
-        }
-        for (std::size_t j = 0; j < trialScale.size(); ++j) {
-            auto& bound = existingUtilization[j] > 1.0 ? lowerScale[j] : weightedLengths[j];
-            bound       = trialScale[j];
-        }
-    }
-    for (std::size_t i = 0; i < tree.size(); ++i) {
-        if (stop.stop_requested()) {
-            return {ErrorCode::CANCELLED, "Cancelled while reinforcing tapered support.", i};
-        }
+        /*
+         * Sort by the fixed centers. Shrinking the bounds during the sweep cannot
+         * invalidate their order. The initial maximum bounds all remaining neighbors.
+         */
+        ordered.clear();
+        double largest = 0.0;
         for (auto& branch : tree[i]) {
             if (branch.anchored_) {
-                branch.radius_ = std::max(
-                    branch.radius_,
-                    width * 0.5 + weightedLengths[branch.root_] * branch.buckling_weight_);
+                ordered.push_back(&branch);
+                largest = std::max(largest, branch.radius_limit_);
+            }
+        }
+        std::ranges::sort(
+            ordered, std::less<>{}, [](const SupportBranch* branch) { return branch->center_.x; });
+        for (std::size_t j = 0; j < ordered.size(); ++j) {
+            auto& a = *ordered[j];
+            for (std::size_t k = j + 1; k < ordered.size(); ++k) {
+                auto&      b     = *ordered[k];
+                const auto delta = b.center_ - a.center_;
+                if (delta.x >= a.radius_limit_ + largest + 2.0 * kVertexRounding) {
+                    break;
+                }
+                const double sum = a.radius_limit_ + b.radius_limit_ + 2.0 * kVertexRounding;
+                if (glm::dot(delta, delta) >= sum * sum) {
+                    continue;
+                }
+
+                /*
+                 * Preserve both solved radii wherever they already fit. When they
+                 * conflict, share the space equally unless one tube needs less.
+                 */
+                const double distance = glm::length(delta) - 2.0 * kVertexRounding;
+                const auto   edge     = distance - b.radius_;
+                const double split    = std::clamp(
+                    distance * 0.5, std::min(a.radius_, edge), std::max(a.radius_, edge));
+                a.radius_limit_ = std::min(a.radius_limit_, split);
+                b.radius_limit_ = std::min(b.radius_limit_, distance - split);
             }
         }
     }
@@ -345,129 +263,115 @@ SliceError SizeForTreeBuckling(
  * @return Failure when the modeled load or geometry cannot be satisfied.
  */
 SliceError SizeTree(
-    std::span<const EdgeIndex>        sections,
-    const std::vector<Layer>&         layers,
-    const SliceOptions&               options,
-    std::stop_token                   stop,
-    std::vector<std::vector<Branch>>& tree) {
-    const auto&  mechanics = *options.tree_mechanics_;
+    std::span<const EdgeIndex>               sections,
+    const std::vector<Layer>&                layers,
+    const SliceOptions&                      options,
+    StopToken                                stop,
+    std::vector<std::vector<SupportBranch>>& tree) {
+    auto         mechanics = *options.ActiveSupportMechanics();
     const double width     = options.line_width_;
-    for (std::size_t i = tree.size(); i-- > 0;) {
-        if (stop.stop_requested()) {
-            return {ErrorCode::CANCELLED, "Cancelled while sizing loaded tree sections.", i};
-        }
-        for (auto& branch : tree[i]) {
-            if (!branch.anchored_) {
-                if (branch.tip_count_ != 0) {
-                    return {
-                        ErrorCode::SUPPORT_STABILITY_FAILED,
-                        "A loaded tree branch does not reach the bed.",
-                        i};
-                }
-                continue;
-            }
+    const double core      = 1.2 * width;
 
-            // Loads follow the branch tree, preserving the highest and most eccentric contact.
-            const double height = std::max(
-                layers[i].top_z_ - layers[i].bottom_z_,
-                branch.highest_tip_z_ - layers[i].bottom_z_);
-            const auto radius =
-                RequiredTreeRadius(mechanics, width, height, branch.tip_offset_, branch.tip_count_);
-            if (!radius) {
-                return {
-                    ErrorCode::SUPPORT_STABILITY_FAILED,
-                    "A tree section cannot carry the configured load within the radius limit.",
-                    i};
-            }
-            branch.radius_ = *radius;
-            if (i > 0) {
-                auto&        parent   = tree[i - 1][branch.parent_];
-                const double distance = glm::length(branch.center_ - parent.center_);
-                parent.tip_count_ += branch.tip_count_;
-                parent.contact_height_sum_ += branch.contact_height_sum_;
-                parent.highest_tip_z_ = std::max(parent.highest_tip_z_, branch.highest_tip_z_);
-                parent.tip_offset_    = std::max(parent.tip_offset_, branch.tip_offset_ + distance);
-            }
-        }
-    }
+    /*
+     * A vertex can move inward on export. For centerline radius c the annular
+     * inertia is proportional to c(c² + width²/4). Its fractional loss is bounded
+     * by the cubic loss at the smallest printable c. Reserve that amount in the
+     * internal solve without changing the user's calibrated load factors.
+     */
+    const double center = core - 0.5 * width;
+    mechanics.safety_factor_ *= std::pow(center / (center - kVertexRounding), 3);
+    mechanics.maximum_radius_mm_ = std::max(core, mechanics.maximum_radius_mm_ - kVertexRounding);
+    const double clearance       = options.support_xy_gap_ + 2.0 * kVertexRounding;
+    const double search          = mechanics.maximum_radius_mm_ + clearance;
 
-    const auto buckling = SizeForTreeBuckling(layers, mechanics, width, stop, tree);
-    if (buckling.code_ != ErrorCode::NONE) {
-        return buckling;
-    }
-
-    // Consecutive hollow walls must overlap. On a fixed tree, propagating the
-    // radius lower bounds upward and downward gives the smallest radii satisfying
-    // the pairwise taper limits and the modeled loads.
-    const auto allowedChange = [width](const Branch& child, const Branch& parent) {
-        return 0.85 * width - glm::length(child.center_ - parent.center_);
-    };
-    for (std::size_t i = tree.size(); --i > 0;) {
-        if (stop.stop_requested()) {
-            return {ErrorCode::CANCELLED, "Cancelled while tapering loaded tree sections.", i};
-        }
-        for (const auto& branch : tree[i]) {
-            if (!branch.anchored_) {
-                continue;
-            }
-            auto&        parent = tree[i - 1][branch.parent_];
-            const double change = allowedChange(branch, parent);
-            if (change < 0.0) {
-                return {
-                    ErrorCode::SUPPORT_STABILITY_FAILED,
-                    "Consecutive calibrated tree walls cannot overlap.",
-                    i};
-            }
-            parent.radius_ = std::max(parent.radius_, branch.radius_ - change);
-        }
-    }
-    std::vector<const Branch*> byLeftEdge;
+    /*
+     * Placement has already proved that the core clears the model. Bound reinforcement
+     * by the nearest edge so the solver can move stiffness to less constrained layers.
+     * Round inwards at a tangent and keep the verified minimum printable tube.
+     */
     for (std::size_t i = 0; i < tree.size(); ++i) {
         if (stop.stop_requested()) {
-            return {ErrorCode::CANCELLED, "Cancelled while verifying resized tree geometry.", i};
+            return {ErrorCode::CANCELLED, "Cancelled while measuring tree clearances.", i};
         }
-        byLeftEdge.clear();
         for (auto& branch : tree[i]) {
             if (!branch.anchored_) {
                 continue;
             }
-            if (i > 0) {
-                const auto& parent = tree[i - 1][branch.parent_];
-                branch.radius_ =
-                    std::max(branch.radius_, parent.radius_ - allowedChange(branch, parent));
-            }
-            if (branch.radius_ > mechanics.maximum_radius_mm_ ||
-                !Clears(sections[i], branch.center_, branch.radius_ + options.support_xy_gap_)) {
-                return {
-                    ErrorCode::SUPPORT_STABILITY_FAILED,
-                    "A load-sized tree wall exceeds the radius limit or model clearance.",
-                    i};
-            }
-            byLeftEdge.push_back(&branch);
+            const double squared =
+                BoundaryDistanceSquared(sections[i], branch.center_, search, false);
+            branch.radius_limit_ = squared < search * search
+                                       ? std::max(core, std::sqrt(squared) - clearance)
+                                       : mechanics.maximum_radius_mm_;
         }
+    }
 
-        // Check only pairs whose expanded X intervals overlap.
-        const auto left = [](const Branch* branch) { return branch->center_.x - branch->radius_; };
-        std::ranges::sort(byLeftEdge, std::less<>{}, left);
-        for (std::size_t j = 0; j < byLeftEdge.size(); ++j) {
-            const auto&  branch = *byLeftEdge[j];
-            const double right  = branch.center_.x + branch.radius_;
-            for (std::size_t k = j + 1; k < byLeftEdge.size() && left(byLeftEdge[k]) < right; ++k) {
-                const auto&  other = *byLeftEdge[k];
-                const auto   delta = branch.center_ - other.center_;
-                const double limit = branch.radius_ + other.radius_ - 1e-8;
-                if (glm::dot(delta, delta) < limit * limit) {
+    /*
+     * Allow asymmetric stems their full measured clearance first. Only a detected
+     * collision pays for a second solve with coupled spacing limits.
+     */
+    bool       collision = false;
+    const auto solve     = [&]() -> SliceError {
+        const auto sized = SizeLoadedTree(layers, mechanics, width, stop, tree);
+        if (sized.code_ != ErrorCode::NONE) {
+            return sized;
+        }
+        std::vector<const SupportBranch*> byLeftEdge;
+        for (std::size_t i = 0; i < tree.size(); ++i) {
+            if (stop.stop_requested()) {
+                return {
+                    ErrorCode::CANCELLED, "Cancelled while verifying resized tree geometry.", i};
+            }
+            byLeftEdge.clear();
+            for (auto& branch : tree[i]) {
+                if (!branch.anchored_) {
+                    continue;
+                }
+                if (branch.radius_ > mechanics.maximum_radius_mm_ ||
+                    !Clears(
+                        sections[i], branch.center_, branch.radius_ + options.support_xy_gap_)) {
                     return {
                         ErrorCode::SUPPORT_STABILITY_FAILED,
-                        "Load-sized tree stems overlap in the same layer.",
+                        "A load-sized tree wall exceeds the radius limit or model clearance.",
                         i};
+                }
+                byLeftEdge.push_back(&branch);
+            }
+
+            /*
+             * Check only pairs whose expanded X intervals overlap.
+             */
+            const auto left = [](const SupportBranch* branch) {
+                return branch->center_.x - branch->radius_;
+            };
+            std::ranges::sort(byLeftEdge, std::less<>{}, left);
+            for (std::size_t j = 0; j < byLeftEdge.size(); ++j) {
+                const auto&  branch = *byLeftEdge[j];
+                const double right  = branch.center_.x + branch.radius_;
+                for (std::size_t k = j + 1; k < byLeftEdge.size() && left(byLeftEdge[k]) < right;
+                     ++k) {
+                    const auto&  other = *byLeftEdge[k];
+                    const auto   delta = branch.center_ - other.center_;
+                    const double limit =
+                        branch.radius_ + other.radius_ + 2.0 * kVertexRounding - 1e-8;
+                    if (glm::dot(delta, delta) < limit * limit) {
+                        collision = true;
+                        return {
+                            ErrorCode::SUPPORT_STABILITY_FAILED,
+                            "Load-sized tree stems overlap in the same layer.",
+                            i};
+                    }
                 }
             }
         }
+        return {};
+    };
+    const auto status = solve();
+    if (!collision) {
+        return status;
     }
-    return {};
+    const auto limited = LimitNeighborRadii(tree, stop);
+    return limited.code_ == ErrorCode::NONE ? solve() : limited;
 }
-
 }
 
 /**
@@ -483,7 +387,7 @@ SliceError BuildTreeSupports(
     std::span<const EdgeIndex> sections,
     glm::dvec2                 origin,
     const SliceOptions&        options,
-    std::stop_token            stop,
+    StopToken                  stop,
     std::vector<Layer>&        layers) {
     if (options.support_density_ == 0.0 || layers.size() < 2) {
         return {};
@@ -508,12 +412,12 @@ SliceError BuildTreeSupports(
          {-0.7071, -0.7071},
          }
     };
-    const double                     width      = options.line_width_;
-    const bool                       calibrated = options.tree_mechanics_.has_value();
-    const double                     tipRadius  = width * (calibrated ? 1.2 : 1.6);
-    const double                     gap        = options.support_xy_gap_;
-    std::vector<std::vector<Branch>> tree(layers.size());
-    std::size_t                      nodeCount = 0;
+    const double width      = options.line_width_;
+    const bool   calibrated = options.ActiveSupportMechanics() != nullptr;
+    const double tipRadius  = width * (calibrated ? 1.2 : 1.6);
+    const double gap        = options.support_xy_gap_;
+    std::vector<std::vector<SupportBranch>> tree(layers.size());
+    std::size_t                             nodeCount = 0;
     for (std::size_t i = layers.size(); i-- > 0;) {
         if (stop.stop_requested()) {
             return {ErrorCode::CANCELLED, "Cancelled while routing tree support.", i};
@@ -568,8 +472,6 @@ SliceError BuildTreeSupports(
                         i};
                 }
                 ++here[tip].tip_count_;
-                here[tip].contact_height_sum_ += layers[i].top_z_;
-                here[tip].highest_tip_z_ = layers[i].top_z_;
                 here[tip].tip_offset_ =
                     std::max(here[tip].tip_offset_, glm::length(here[tip].center_ - point));
             }

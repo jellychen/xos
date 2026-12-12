@@ -10,6 +10,7 @@
 #include "../core/parallel-work.h"
 #include "../renderable/gaussian-splats.h"
 #include "../renderable/gaussian-projection-cache.h"
+#include "../renderable/batched-mesh.h"
 #include "../renderable/instanced-mesh.h"
 #include "../renderable/line.h"
 #include "../renderable/line-2.h"
@@ -18,6 +19,7 @@
 #include "../renderable/sprite.h"
 #include "../renderable/sprite-transform.h"
 #include "draw-order.h"
+#include "ibl/environment.h"
 #include "light/ambient.h"
 #include "light/directional.h"
 #include "light/hemisphere.h"
@@ -105,10 +107,13 @@ struct CameraMaterial {
         }
         auto snapshot = material_->CopyRenderState();
         snapshot.opacity_ = material_->Opacity() * opacity;
-        // Auxiliary output shaders and native lines select their own coverage rules.
+        /*
+         * Native lines and the depth, shadow-only and sprite shaders keep their own
+         * coverage rules. Normal materials use the same stochastic mask as lit meshes.
+         */
         snapshot.alpha_hash_ = material_->alpha_hash_ &&
             geometry.Topology() == PrimitiveTopology::TRIANGLES && !material_->Depth() &&
-            !material_->Normal() && !material_->Shadow() && !material_->SpriteSettings();
+            !material_->Shadow() && !material_->SpriteSettings();
         overrides_.emplace_back(std::move(snapshot));
         return static_cast<unsigned>(overrides_.size());
     }
@@ -492,6 +497,71 @@ Matrix ShadowView(glm::vec3 origin, glm::vec3 direction) {
 }
 
 /**
+ * @brief Reserve unused light and atlas slots for directional visibility of HDR emitters.
+ * @param scene Authoring settings and immutable environment.
+ * @param lighting Per-view block with all authored lights already packed.
+ * @param plan Existing atlas shared with punctual lights and rectangles.
+ * @param visible Draws submitted to the color pass.
+ * @param hidden Off-screen shadow casters.
+ */
+void AddEnvironmentShadows(
+    const Scene&          scene,
+    SceneLighting&        lighting,
+    ShadowPlan&           plan,
+    std::span<const Draw> visible,
+    std::span<const Draw> hidden) {
+    /*
+     * Live and local captures may already include occlusion. Do not treat them
+     * as distant lighting or read them back to discover individual sources.
+     */
+    if (!scene.IsHighQualityRenderingEnabled() || !scene.environment_shadows_enabled_ ||
+        !scene.environment_ || !(lighting.environment_.x > 0) || scene.GetEnvironmentBox() ||
+        scene.environment_->ShadowSources().empty() || plan.tile_size_ <= 0) {
+        return;
+    }
+    const auto sphere = EnvironmentShadowBounds(visible, hidden);
+    if (!sphere) {
+        return;
+    }
+    const float radius = sphere->w;
+    const float texel  = 2 * radius / plan.tile_size_;
+    const auto  center = glm::vec3{*sphere};
+    unsigned index = static_cast<unsigned>(lighting.camera_.w);
+    const auto end = SceneLighting::capacity_ - unsigned(lighting.environment_.w);
+    /*
+     * Keep camera.w unchanged. The atlas already includes these sources, so
+     * a second pass through the punctual BRDF would count their energy twice.
+     */
+    for (const auto& source : scene.environment_->ShadowSources()) {
+        if (index >= end || plan.faces_ >= ShadowUniforms::capacity_) {
+            break;
+        }
+        const auto& ray = source.direction_;
+        const auto& env = lighting.environment_;
+        const glm::vec3 direction{
+            env.y * ray.x - env.z * ray.z, ray.y, env.y * ray.z + env.z * ray.x};
+        const LightShadow settings{
+            .bias_ = -0.25f / plan.tile_size_, .normal_bias_ = 0.5f * texel, .radius_ = 24};
+        const auto face = AddShadow(plan, index, settings, 1);
+        /*
+         * Equal depth and lateral spans turn normalized depth separation
+         * directly into a penumbra measured in fractions of a tile.
+         */
+        const auto view = ShadowView({}, -direction) *
+            glm::translate(Matrix{1}, -center - direction * (2 * radius));
+        plan.uniforms_.transforms_[face] =
+            glm::orthoRH_ZO(-radius, radius, -radius, radius, radius, 3 * radius) * view;
+        const float spread = std::tan(source.radius_);
+        plan.uniforms_.cascades_[face] = {spread, spread, 0, 0};
+        lighting.lights_[index] = {direction, source.radius_};
+        lighting.energy_[index] = {source.energy_, 0};
+        lighting.cones_[index]  = {source.fill_, 0};
+        ++lighting.diffuse_gradient_[1].w;
+        ++index;
+    }
+}
+
+/**
  * @brief Append the point light's six cube faces in +X, -X, +Y, -Y, +Z, -Z order.
  * @param plan Compiled pass plan to execute.
  * @param index Index of the selected item or resource.
@@ -669,7 +739,35 @@ void CollectLight(
             }
         }
     } else if (const auto* light = dynamic_cast<const RectAreaLight*>(&node)) {
+        /*
+         * Degenerate or disabled emitters do not occupy a lighting slot.
+         * Only reserve a depth tile after the rectangle was actually packed.
+         */
+        const auto previous = lighting.environment_.w;
         AddRectAreaLight(*light, world, lighting);
+        if (casts && lighting.environment_.w != previous) {
+            /*
+             * Rectangles occupy the end of the shared light table. Align the
+             * shadow camera with the emitting side even under mirrored parents.
+             */
+            const auto index = SceneLighting::capacity_ - unsigned(lighting.environment_.w);
+            const auto face  = AddShadow(*shadows, index, light->shadow_, 1);
+            const auto nearZ = light->shadow_.near_plane_;
+            const auto farZ  = ShadowFarPlane(light->shadow_);
+            const glm::vec3 x{world[0]}, y{world[1]}, center{world[3]};
+            const auto axis = -glm::normalize(glm::cross(glm::normalize(x), glm::normalize(y)));
+            const auto lens = glm::perspectiveRH_ZO(glm::radians(120.0f), 1.0f, nearZ, farZ);
+            shadows->uniforms_.transforms_[face] =
+                lens * glm::lookAtRH(center, center + axis, glm::normalize(y));
+            /*
+             * Perspective depth differences are proportional to the difference
+             * of reciprocal distances. Convert the blocker gap directly to a
+             * projected half extents along the two axes of the emitter.
+             */
+            const float scale = 0.25f * lens[0][0] * ((farZ - nearZ) / farZ) / nearZ;
+            shadows->uniforms_.cascades_[face] = {
+                light->width_ * scale, light->height_ * scale, 0, 0};
+        }
     } else if (const auto* light = dynamic_cast<const AmbientLight*>(&node)) {
         // Ambient lights contribute indirectly and need no punctual light slot.
         const auto tint = light->color_;
@@ -947,8 +1045,11 @@ void Collect(
     // Resolve the transform and opacity for children once, including non-mesh group nodes.
     const Matrix world       = parent * LocalTransform(node);
     const float  nodeOpacity = parentOpacity * node.Opacity();
-    const auto*  mesh        = dynamic_cast<const Mesh*>(&node);
-    if (mesh && match) {
+    /*
+     * A heterogeneous batch owns one instanced range per shape. Keep the public
+     * node as the owner for sorting, layers, shadow flags and selection passes.
+     */
+    const auto recordMesh = [&](const Mesh* mesh) {
         const auto* mirror      = dynamic_cast<const Reflector*>(mesh);
         const auto& source      = mesh->GetGeometry();
         const auto  geometry    = Geometry::Snapshot(source);
@@ -1001,11 +1102,11 @@ void Collect(
             }
             const auto& surface    = replacement ? *replacement : authored;
             const auto& baseBounds = geometry->LocalBounds();
-            const bool  keepCaster = shadows && mesh->cast_shadow_ && opacity > 0;
+            const bool  keepCaster = shadows && node.cast_shadow_ && opacity > 0;
             // The shared-pose projection path only emits camera ranges. Keep it intact for
             // large inherited caster sets, which otherwise need a second placement traversal.
             const bool cull = baseBounds && (!keepCaster || !batchPlacements) &&
-                              CanCullForCamera(*mesh, surface, frustum);
+                              node.frustum_culled_ && CanCullForCamera(*mesh, surface, frustum);
             const auto* commonBounds = &baseBounds;
             if (cull && !depthMirror && !inherited.empty()) {
                 // Resolve the common pose only when this camera group can actually use it.
@@ -1035,8 +1136,7 @@ void Collect(
             const auto packet = [&] {
                 // Freeze common state only when at least one placement survives culling.
                 const bool alphaHash = authored.alpha_hash_ && !authored.Depth() &&
-                                       !authored.Normal() && !authored.Shadow() &&
-                                       !authored.SpriteSettings();
+                                       !authored.Shadow() && !authored.SpriteSettings();
                 const auto& published = sourceMaterial.PublishedSnapshot();
                 // The base material can be used as published when only the draw's placement
                 // changes. Node opacity and overridden raster paths still freeze their own state.
@@ -1076,9 +1176,9 @@ void Collect(
                     .transform_         = Matrix{1},
                     .model_             = Matrix{1},
                     .pose_              = *pose,
-                    .cast_shadow_       = mesh->cast_shadow_ && (coverageOnly || opacity > 0),
-                    .receive_shadow_    = mesh->receive_shadow_,
-                    .object_            = mesh,
+                    .cast_shadow_       = node.cast_shadow_ && (coverageOnly || opacity > 0),
+                    .receive_shadow_    = node.receive_shadow_,
+                    .object_            = &node,
                     .instance_group_    = instanced ? draws.size() + 1 : 0,
                     .reflector_         = mirror,
                     .group_order_       = groupOrder,
@@ -1327,6 +1427,12 @@ void Collect(
                 }
             }
         }
+    };
+    const auto* mesh = dynamic_cast<const Mesh*>(&node);
+    if (mesh && match) {
+        recordMesh(mesh);
+    } else if (const auto* batch = dynamic_cast<const BatchedMesh*>(&node); batch && match) {
+        batch->ForEachGroup([&](const InstancedMesh& mesh, auto) { recordMesh(&mesh); });
     } else if (const auto* cloud = dynamic_cast<const GaussianSplats*>(&node); cloud && match) {
         if (!coverageOnly && nodeOpacity > 0) {
             auto geometry = GaussianProjectionCache::Project(*cloud, lighting.world_to_clip_ * world,
@@ -1571,7 +1677,7 @@ void Collect(
         CollectLight(node, parent, world, lighting, shadows, camera, aspect);
     }
     // Triangle placements stamp their priority when appended so dense draw lists need no revisit.
-    if (!mesh) {
+    if (!mesh && firstDraw < draws.size() && !dynamic_cast<const BatchedMesh*>(&node)) {
         for (auto index = firstDraw; index < draws.size(); ++index) {
             auto& draw = draws[index];
             draw.group_order_ = groupOrder;
@@ -1629,6 +1735,7 @@ void Collect(
  * @param coverageOnly Collect all visible silhouettes with no lights, shadows or blend sort.
  * @param background Optional sky packet prepared by the renderer owning its environment.
  * @param traceCapture Capture world-space packets without raster passes or camera culling.
+ * @param environmentShadows Allow the View to opt out of distant-source shadow maps.
  * @return Camera count and transmission start, without any shadow-only packets.
  */
 SceneDrawRange AppendSceneDraws(
@@ -1649,7 +1756,8 @@ SceneDrawRange AppendSceneDraws(
     LodHistory&                  nextLods,
     bool                         coverageOnly,
     const Draw*                  background,
-    bool                         traceCapture) {
+    bool                         traceCapture,
+    bool                         environmentShadows) {
     if (!coverageOnly && scene.environment_) {
         lighting.environment_ = {
             std::max(0.0f, scene.environment_intensity_),
@@ -1826,6 +1934,12 @@ SceneDrawRange AppendSceneDraws(
 
     // Alpha blending is ordered after all depth writers and remains stable at equivalent depths.
     const auto pass = std::span{draws}.subspan(first);
+    /*
+     * Give authored shadow maps priority when the atlas is nearly full.
+     */
+    if (shadowPlan && validShadowSize && environmentShadows) {
+        AddEnvironmentShadows(scene, lighting, *shadowPlan, pass, shadowOnly);
+    }
     if (shadowPlan && shadowPlan->faces_ != 0 && std::ranges::any_of(pass, [&](const Draw& draw) {
             return draw.receive_shadow_ && cameraMaterial.Surface(draw).ReceivesShadows();
         })) {
@@ -1989,7 +2103,7 @@ std::optional<SceneBounds> SceneBounds::From(const Object3D& root) {
             minimum = glm::min(minimum, point);
             maximum = glm::max(maximum, point);
         };
-        if (const auto* instanced = dynamic_cast<const InstancedMesh*>(node)) {
+        const auto extendInstances = [&](const InstancedMesh* instanced) {
             // Transform the local bound rather than visiting every vertex of each placement.
             const auto& bounds = instanced->GetGeometry()->LocalBounds();
             if (bounds) {
@@ -2008,6 +2122,11 @@ std::optional<SceneBounds> SceneBounds::From(const Object3D& root) {
                     maximum = glm::max(maximum, center + extent);
                 }
             }
+        };
+        if (const auto* instanced = dynamic_cast<const InstancedMesh*>(node)) {
+            extendInstances(instanced);
+        } else if (const auto* batch = dynamic_cast<const BatchedMesh*>(node)) {
+            batch->ForEachGroup([&](const InstancedMesh& mesh, auto) { extendInstances(&mesh); });
         } else if (const auto* mesh = dynamic_cast<const Mesh*>(node)) {
             for (const auto& vertex : mesh->GetGeometry()->Vertices()) {
                 extend(vertex.position_);

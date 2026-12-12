@@ -6,7 +6,8 @@
 #ifndef XOS_IO_BLUETOOTH_BACKEND_COMPLETED_FUTURE_H
 #define XOS_IO_BLUETOOTH_BACKEND_COMPLETED_FUTURE_H
 
-#include <future>
+#include "../future.h"
+
 #include <utility>
 
 namespace XOS::Bluetooth::Detail {
@@ -19,11 +20,15 @@ namespace XOS::Bluetooth::Detail {
  * @return Ready future containing the result.
  */
 template <typename T, typename Value>
-std::future<T> CompletedFuture(Value&& value) {
+Future<T> CompletedFuture(Value&& value) {
+#if defined(XOS_BLUETOOTH_READY_FUTURE)
+    return Future<T>(T(std::forward<Value>(value)));
+#else
     std::promise<T> promise;
     auto            future = promise.get_future();
     promise.set_value(T(std::forward<Value>(value)));
     return future;
+#endif
 }
 
 }  // namespace XOS::Bluetooth::Detail

@@ -88,9 +88,11 @@ bool RunCase(
     pipeline.options_                    = process;
     pipeline.options_.generate_supports_ = supports;
     pipeline.options_.support_pattern_   = pattern;
-    printer.build_size_                  = {200, 200, 200};
-    const auto start                     = std::chrono::steady_clock::now();
-    auto       result                    = Slice(model.View(), pipeline);
+    if (printer.bed_shape_ == BedShape::RECTANGULAR) {
+        printer.build_size_ = {200, 200, 200};
+    }
+    const auto start  = std::chrono::steady_clock::now();
+    auto       result = Slice(model.View(), pipeline);
     if (const auto* error = std::get_if<SliceError>(&result)) {
         std::cerr << name << ": " << error->message_ << '\n';
         return false;
@@ -190,22 +192,39 @@ int main(int argc, char** argv) {
     const auto supportPattern = automatic ? SupportPattern::AUTO : SupportPattern::LINES;
     const std::filesystem::path directory(argv[1]);
     if (cube) {
-        // Shared nominal geometry and settings with the public 20 mm ABS reference.
-        XOS::PrinterSlicer::SliceOptions process;
-        process.line_width_         = 0.5;
-        process.layer_height_       = 0.25;
-        process.first_layer_height_ = 0.225;
+        /*
+         * The archived Simplify3D cube uses a center-origin circular bed and
+         * 150 percent sparse width. No unit or spool identity was recorded.
+         */
+        XOS::PrinterSlicer::PrinterProfile profile;
+        profile.machine_.model_                 = "SeeMeCNC Orion";
+        profile.machine_.nozzle_diameter_mm_    = 0.5;
+        profile.filament_.material_             = "ABS";
+        profile.filament_.nozzle_c_             = 230;
+        profile.filament_.bed_c_                = 100;
+        profile.process_.line_width_mm_         = 0.5;
+        profile.process_.first_layer_height_mm_ = 0.225;
+        auto& printer                           = profile.machine_.gcode_;
+        printer.build_size_                     = {108, 108, 241};
+        printer.bed_shape_                      = XOS::PrinterSlicer::BedShape::CIRCULAR;
+        printer.center_origin_                  = true;
+        printer.z_speed_                        = 20;
+        printer.travel_speed_                   = 150;
+        printer.retraction_                     = 8.4;
+        printer.retract_speed_                  = 60;
+        printer.minimum_layer_seconds_          = 15;
+        printer.cooling_speed_floor_ratio_      = 0.2;
+        XOS::PrinterSlicer::Pipeline pipeline;
+        if (const auto status = pipeline.SetPrinterProfile(profile);
+            status.code_ != XOS::PrinterSlicer::ErrorCode::NONE) {
+            std::cerr << status.message_ << '\n';
+            return EXIT_FAILURE;
+        }
+        auto& process               = pipeline.options_;
         process.infill_density_     = 0.2;
-        XOS::PrinterSlicer::GcodeOptions printer;
-        printer.center_on_bed_         = false;
-        printer.print_speed_           = 50.0;
-        printer.outer_speed_           = 25.0;
-        printer.travel_speed_          = 150.0;
-        printer.retraction_            = 8.4;
-        printer.retract_speed_         = 60.0;
-        printer.nozzle_temperature_    = 230;
-        printer.bed_temperature_       = 100;
-        printer.minimum_layer_seconds_ = 15.0;
+        process.continuous_infill_  = true;
+        process.sparse_line_width_  = 0.75;
+        process.nearest_wall_start_ = true;
         return RunCase(
                    directory,
                    "calibration-cube",
@@ -213,7 +232,7 @@ int main(int argc, char** argv) {
                    false,
                    SupportPattern::LINES,
                    process,
-                   printer)
+                   profile.Gcode())
                    ? EXIT_SUCCESS
                    : EXIT_FAILURE;
     }

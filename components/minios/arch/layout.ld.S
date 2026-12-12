@@ -25,6 +25,10 @@ SECTIONS
     .rodata ALIGN(4096) : {
         __rodata_start = .;
         *(.rodata .rodata.*)
+        . = ALIGN(8);
+        __platform_drivers = .;
+        KEEP(*(.minios.drivers))
+        __platform_drivers_end = .;
     } :rodata
 
     .data ALIGN(4096) : {

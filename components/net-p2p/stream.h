@@ -7,13 +7,13 @@
 #define XOS_NET_P2P_STREAM_H
 
 #include "progress.h"
+#include "stop-token.h"
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
-#include <stop_token>
 #include <vector>
 
 namespace XOS::NetP2p {
@@ -104,7 +104,7 @@ public:
         std::span<std::byte>      output,
         std::size_t&              received,
         std::chrono::milliseconds timeout = std::chrono::seconds(5),
-        std::stop_token           stop    = {});
+        StopToken                 stop    = {});
 
     /**
      * @brief Waits until the transport can queue a prefix of the supplied bytes.
@@ -121,7 +121,7 @@ public:
         std::span<const std::byte> data,
         std::size_t&               written,
         std::chrono::milliseconds  timeout = std::chrono::seconds(5),
-        std::stop_token            stop    = {});
+        StopToken                  stop    = {});
 
     /**
      * @brief Queues the entire input under one shared timeout.
@@ -139,7 +139,7 @@ public:
         std::span<const std::byte> data,
         std::size_t&               written,
         std::chrono::milliseconds  timeout = std::chrono::seconds(5),
-        std::stop_token            stop    = {});
+        StopToken                  stop    = {});
 
     /**
      * @brief Appends bytes through the peer's FIN under one shared timeout.
@@ -157,7 +157,7 @@ public:
         std::vector<std::byte>&   output,
         std::size_t               limit,
         std::chrono::milliseconds timeout = std::chrono::seconds(5),
-        std::stop_token           stop    = {});
+        StopToken                 stop    = {});
 
 private:
 

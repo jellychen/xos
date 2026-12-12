@@ -1,0 +1,12 @@
+option("crypto_openssl_root")
+    set_default("")
+    set_showmenu(true)
+    set_description("Use a target OpenSSL 3.6+ SDK with include and lib directories")
+option_end()
+
+option("crypto_backend")
+    set_default("auto")
+    set_values("auto", "openssl", "unsupported")
+    set_showmenu(true)
+    set_description("Select the Crypto backend or require a working OpenSSL SDK")
+option_end()

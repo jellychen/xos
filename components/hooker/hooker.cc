@@ -83,6 +83,17 @@ Common::Result<std::unique_ptr<Hook>, Error> Hook::Start(const Options& options)
             "Choose valid devices and a queue capacity from 1 to 65536."});
     }
 
+#if defined(NXR_HOOKER_X11)
+    /*
+     * Reject an incompatible session before allocating the event queue or launching a worker.
+     */
+    if (IsCurrentSystemSupported() == SystemSupport::UNSUPPORTED) {
+        return Result::Failure(Error{
+            ErrorCode::UNSUPPORTED,
+            "The Wayland session does not expose a desktop-wide passive input hook."});
+    }
+#endif
+
 #if defined(NXR_HOOKER_NATIVE)
     try {
         auto hook = std::unique_ptr<Hook>(new Hook(std::make_unique<Detail::Session>(options)));

@@ -11,8 +11,9 @@
 namespace XOS::Sensors {
 
 /**
- * @brief Reports the capabilities included in this build without opening any device.
- * @return The integration level, independent of local hardware and permissions.
+ * @brief Checks backend and runtime availability without opening any device.
+ * @return The integration level, or UNSUPPORTED when no system provider can run.
+ * @details Use HasSensor for hardware discovery and CheckSensor for actual access.
  * @see ListSensors
  */
 [[nodiscard]] XOS::SystemSupport IsCurrentSystemSupported() noexcept;

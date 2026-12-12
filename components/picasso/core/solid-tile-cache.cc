@@ -68,6 +68,12 @@ bool SolidTileCache::Draw(
         if (!InPathDomain(entry.bounds_, xOffset, yOffset)) {
             return false;
         }
+        if (antialias == Antialias::NONE && (entry.bounds_.left_ + xOffset < clip.left_ ||
+                                             entry.bounds_.right_ + xOffset > clip.right_ ||
+                                             entry.bounds_.top_ + yOffset < clip.top_ ||
+                                             entry.bounds_.bottom_ + yOffset > clip.bottom_)) {
+            return false;
+        }
         const auto visible = clip.Intersect(
             {entry.content_.left_ + xOffset,
              entry.content_.top_ + yOffset,
@@ -150,6 +156,15 @@ bool SolidTileCache::Draw(
     }
     const auto bounds = PathControlHull(path);
     if (!InPathDomain(bounds, xOffset, yOffset)) {
+        return false;
+    }
+    /*
+     * Binary gap merging projects crossings onto the physical clip edges.
+     * A tile rasterized before that projection is reusable only when fully visible.
+     */
+    if (antialias == Antialias::NONE &&
+        (bounds.left_ + xOffset < clip.left_ || bounds.right_ + xOffset > clip.right_ ||
+         bounds.top_ + yOffset < clip.top_ || bounds.bottom_ + yOffset > clip.bottom_)) {
         return false;
     }
     if (bounds.IsEmpty() ||

@@ -232,6 +232,13 @@ StatusCapability Backend::Query(StatusTopic topic, StatusOperation operation) co
         return {Availability::UNSUPPORTED, std::nullopt};
     }
     const auto availability = [&] {
+        /*
+         * The wall clock is always readable. Time-zone metadata is optional and only
+         * needed when returning an actual snapshot.
+         */
+        if (topic == StatusTopic::CLOCK) {
+            return Availability::AVAILABLE;
+        }
         if (topic == StatusTopic::CLIPBOARD && NativeStatusAdapter().clipboard_availability_) {
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
             try {
@@ -340,9 +347,12 @@ Result<std::optional<bool>> Backend::HasConnectedAudioDevice(AudioDeviceKind kin
         kind != AudioDeviceKind::SPEAKER) {
         return Error{ErrorCode::INVALID_ARGUMENT, "Unknown audio device kind"};
     }
-    const auto result = GetAudioDevices();
-    if (const auto* error = std::get_if<Error>(&result)) {
-        return *error;
+    /*
+     * Endpoint presence is independent of the inventory's presentation order.
+     */
+    auto result = InvokeNative(NativeStatusAdapter().audio_devices_);
+    if (auto* error = std::get_if<Error>(&result)) {
+        return std::move(*error);
     }
     const auto& snapshot = std::get<AudioDevicesStatus>(result);
     bool        unknown  = snapshot.application_scope_;
@@ -402,9 +412,13 @@ Result<std::size_t> Backend::GetCameraCount() const {
  * @return True when at least one camera is visible, or a platform error.
  */
 Result<bool> Backend::HasCamera() const {
-    auto result = GetCameraCount();
-    if (const auto* count = std::get_if<std::size_t>(&result)) {
-        return *count != 0;
+    /*
+     * Repeated IDs still identify a present camera. Counting distinct devices is only
+     * necessary for GetCameraCount().
+     */
+    auto result = InvokeNative(NativeStatusAdapter().cameras_);
+    if (const auto* snapshot = std::get_if<CameraStatus>(&result)) {
+        return !snapshot->device_ids_.empty();
     }
     return std::get<Error>(std::move(result));
 }
@@ -434,9 +448,12 @@ Result<bool> Backend::HasInputDevice(InputDeviceKind kind) const {
     case InputDeviceKind::GAMEPAD:  break;
     default:                        return Error{ErrorCode::INVALID_ARGUMENT, "Unknown input device kind"};
     }
-    auto result = GetInputDevices();
-    if (const auto* error = std::get_if<Error>(&result)) {
-        return *error;
+    /*
+     * A presence query can stop at the first matching role in native enumeration order.
+     */
+    auto result = InvokeNative(NativeStatusAdapter().input_devices_);
+    if (auto* error = std::get_if<Error>(&result)) {
+        return std::move(*error);
     }
     const auto& snapshot  = std::get<InputDevicesStatus>(result);
     const auto& supported = snapshot.supported_kinds_;

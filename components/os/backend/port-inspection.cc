@@ -20,6 +20,13 @@
 #include <fcntl.h>
 #endif
 
+#ifdef NXR_OS_HAS_LOCAL_PORT_OWNERS
+#include <algorithm>
+#include <charconv>
+#include <dirent.h>
+#include <string_view>
+#endif
+
 namespace XOS::OS::Detail {
 #ifdef NXR_OS_HAS_POSIX
 namespace {
@@ -129,6 +136,84 @@ Result<PortUsage> InspectNativePort(std::uint16_t port, PortProtocol protocol, b
 namespace XOS::OS {
 namespace {
 
+#ifdef NXR_OS_HAS_LOCAL_PORT_OWNERS
+/**
+ * @brief Match a local IP endpoint without modifying or taking ownership of the descriptor.
+ * @param descriptor Borrowed descriptor in the calling process.
+ * @param port Local port in network byte order.
+ * @param protocol Requested transport.
+ * @return True for a matching IPv4 or IPv6 socket of the requested transport.
+ */
+bool MatchesSocket(int descriptor, std::uint16_t port, PortProtocol protocol) {
+    sockaddr_storage address{};
+    socklen_t        size = sizeof(address);
+    if (getsockname(descriptor, reinterpret_cast<sockaddr*>(&address), &size) != 0) {
+        return false;
+    }
+    if (address.ss_family == AF_INET && size >= sizeof(sockaddr_in)) {
+        if (reinterpret_cast<const sockaddr_in*>(&address)->sin_port != port) {
+            return false;
+        }
+    } else if (address.ss_family == AF_INET6 && size >= sizeof(sockaddr_in6)) {
+        if (reinterpret_cast<const sockaddr_in6*>(&address)->sin6_port != port) {
+            return false;
+        }
+    } else {
+        return false;
+    }
+
+    int type = 0;
+    size     = sizeof(type);
+#ifdef SO_PROTOCOL
+    const int expected = protocol == PortProtocol::TCP ? IPPROTO_TCP : IPPROTO_UDP;
+    return getsockopt(descriptor, SOL_SOCKET, SO_PROTOCOL, &type, &size) == 0 && type == expected;
+#else
+    const int expected = protocol == PortProtocol::TCP ? SOCK_STREAM : SOCK_DGRAM;
+    return getsockopt(descriptor, SOL_SOCKET, SO_TYPE, &type, &size) == 0 && type == expected;
+#endif
+}
+
+/**
+ * @brief Look for a socket belonging to this app when system socket tables are restricted.
+ * @param port Local port in host byte order.
+ * @param protocol Requested transport.
+ * @return True only for an observed socket belonging to this process.
+ */
+bool OwnsPort(std::uint16_t port, PortProtocol protocol) {
+#ifdef __APPLE__
+    constexpr auto kDescriptors = "/dev/fd";
+#else
+    constexpr auto kDescriptors = "/proc/self/fd";
+#endif
+    const auto networkPort = htons(port);
+    if (auto* directory = opendir(kDescriptors)) {
+        const Common::ScopeExit closeDirectory([&]() noexcept { closedir(directory); });
+        while (const auto* entry = readdir(directory)) {
+            const std::string_view name(entry->d_name);
+            int                    descriptor = 0;
+            const auto parsed = std::from_chars(name.data(), name.data() + name.size(), descriptor);
+            if (parsed.ec == std::errc{} && parsed.ptr == name.data() + name.size() &&
+                descriptor >= 0 && MatchesSocket(descriptor, networkPort, protocol)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /*
+     * Some app sandboxes also deny the descriptor directory. Bound the cost even when the
+     * process has a very high descriptor limit. These observations are always partial.
+     */
+    const auto limit = std::min(1024L, sysconf(_SC_OPEN_MAX));
+    for (int descriptor = 0; descriptor < limit; ++descriptor) {
+        if (MatchesSocket(descriptor, networkPort, protocol)) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 /**
  * @brief Check common port arguments before dispatch.
  * @param port Local port in host byte order.
@@ -154,7 +239,19 @@ Result<PortUsage> InspectPort(std::uint16_t port, PortProtocol protocol, bool in
     const auto            key = static_cast<unsigned>(port) * 2 + (protocol == PortProtocol::UDP);
     const std::lock_guard lock(locks[key % locks.size()]);
 #endif
-    return Detail::InspectNativePort(port, protocol, includeOwners);
+    auto usage = Detail::InspectNativePort(port, protocol, includeOwners);
+#ifdef NXR_OS_HAS_LOCAL_PORT_OWNERS
+    if (includeOwners && usage && usage.GetValue().occupied_ &&
+        !usage.GetValue().owners_complete_) {
+        auto&      owners   = usage.GetValue().process_ids_;
+        const auto pid      = getpid();
+        const auto position = std::ranges::lower_bound(owners, pid);
+        if ((position == owners.end() || *position != pid) && OwnsPort(port, protocol)) {
+            owners.insert(position, pid);
+        }
+    }
+#endif
+    return usage;
 }
 
 }  // namespace

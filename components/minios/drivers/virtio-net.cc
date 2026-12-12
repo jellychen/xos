@@ -5,20 +5,21 @@
 
 #include "drivers/virtio-net.h"
 
-#include "arch/arm-common/virt-interrupt.h"
+#include "arch/arm64/mmu.h"
+#include "drivers/dma.h"
+#include "drivers/virtio-mmio.h"
 #include "drivers/mmio.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
 
-// Arm virt provides 32 MMIO transports at 512-byte intervals and SPIs 16 through 47.
-constexpr uintptr_t kTransport  = 0x0a000000;
-constexpr unsigned  kSlotCount  = 32;
-constexpr unsigned  kFirstIrq   = 48;
-constexpr size_t    kSlots      = 8;
-constexpr size_t    kHeader     = 12;
-constexpr size_t    kFrameLimit = 1514;
-constexpr size_t    kBufferSize = 1536;
+/**
+ * @brief Eight independent frames per direction including modern transport headers.
+ */
+constexpr size_t kSlots      = 8;
+constexpr size_t kHeader     = 12;
+constexpr size_t kFrameLimit = 1514;
+constexpr size_t kBufferSize = 1536;
 
 /**
  * @brief Device-visible split-queue descriptor.
@@ -59,11 +60,21 @@ public:
         if (Mmio32(base + 0x34) < kSlots) {
             return false;
         }
+        /*
+         * Split pages keep the device usable under physical memory fragmentation.
+         * The managed release action owns a partially allocated ring as well.
+         */
+        for (auto& page : pages_) {
+            page = ClaimDmaFrame();
+            if (!page) {
+                return false;
+            }
+        }
         base_   = base;
         number_ = number;
         for (unsigned index = 0; index < kSlots; ++index) {
             descriptors_[index] = {
-                reinterpret_cast<uintptr_t>(&buffers_[index][0]),
+                reinterpret_cast<uintptr_t>(Buffer(index)),
                 kBufferSize,
                 static_cast<uint16_t>(number == 0 ? 2 : 0),
                 0};
@@ -81,6 +92,24 @@ public:
     }
 
     /**
+     * @brief Returns every acquired page, including partial allocations, after DMA stops.
+     */
+    void Release() noexcept {
+        for (auto& page : pages_) {
+            if (page) {
+                ReleaseDmaFrame(page);
+                page = 0;
+            }
+        }
+        for (auto& busy : in_flight_) {
+            busy = false;
+        }
+        consumed_     = 0;
+        available_[1] = 0;
+        used_[0]      = 0;
+    }
+
+    /**
      * @brief Notifies the device of fully published descriptors.
      */
     void Notify() const noexcept {
@@ -92,10 +121,11 @@ public:
      * @brief Recycles RX buffers after dispatching complete frames.
      * @param receive Callback consuming a kernel-owned frame copy.
      */
-    void Receive(void (*receive)(const uint8_t*, size_t) noexcept) noexcept {
+    void Receive(void (*receive)(const uint8_t*, size_t) noexcept, unsigned budget) noexcept {
         const uint16_t published = Published();
         bool           recycle   = false;
-        while (consumed_ != published) {
+        unsigned remaining = budget ? budget : kSlots;
+        while (consumed_ != published && remaining--) {
             const unsigned slot   = consumed_++ % kSlots;
             const uint32_t index  = used_[1 + slot * 2];
             const uint32_t length = used_[2 + slot * 2];
@@ -105,7 +135,7 @@ public:
             if (length >= kHeader && length <= kHeader + kFrameLimit) {
                 uint8_t frame[kFrameLimit];
                 for (size_t byte = kHeader; byte < length; ++byte) {
-                    frame[byte - kHeader] = buffers_[index][byte];
+                    frame[byte - kHeader] = Buffer(index)[byte];
                 }
                 receive(frame, length - kHeader);
             }
@@ -138,13 +168,13 @@ public:
             }
             size_t byte = 0;
             for (; byte < kHeader; ++byte) {
-                buffers_[index][byte] = 0;
+                Buffer(index)[byte] = 0;
             }
             for (; byte < kHeader + length; ++byte) {
-                buffers_[index][byte] = frame[byte - kHeader];
+                Buffer(index)[byte] = frame[byte - kHeader];
             }
             for (; byte < kHeader + 60; ++byte) {
-                buffers_[index][byte] = 0;
+                Buffer(index)[byte] = 0;
             }
             descriptors_[index].count_ = byte;
             in_flight_[index]          = true;
@@ -226,72 +256,64 @@ private:
      */
     alignas(4) volatile uint32_t used_[1 + 2 * kSlots];
     /**
-     * @brief Frame storage.
+     * @brief Pairs of DMA buffers allocated only while a NIC is attached.
      */
-    alignas(16) volatile uint8_t buffers_[kSlots][kBufferSize];
+    uintptr_t pages_[kSlots / 2];
+
+    /**
+     * @brief Locates one frame without requiring physically contiguous pages.
+     * @param index Descriptor ID below kSlots.
+     * @return DMA buffer that never straddles a page.
+     */
+    volatile uint8_t* Buffer(unsigned index) const noexcept {
+        static_assert(kBufferSize * 2 <= kUserPage && kSlots % 2 == 0);
+        return reinterpret_cast<volatile uint8_t*>(pages_[index / 2] + (index % 2) * kBufferSize);
+    }
 };
 
 // NIC identity and its independently owned RX and TX queues.
 constinit uintptr_t   g_nic = 0;
-constinit unsigned    g_irq = 0;
 constinit uint8_t     g_address[6]{};
 constinit PacketQueue g_rx{};
 constinit PacketQueue g_tx{};
 
 /**
- * @brief Negotiates a modern network device and enables both packet queues.
- * @param base Device MMIO base.
- * @param interrupt Dedicated GIC IRQ.
- * @return True when the card is ready for frames.
+ * @brief Reclaims both DMA pools after the managed reset.
+ * @param device Released NIC.
  */
-bool Start(uintptr_t base, unsigned interrupt) noexcept {
-    Mmio32(base + 0x70) = 0;
-    Mmio32(base + 0x70) = 3;
-    Mmio32(base + 0x14) = 0;
-    const uint32_t mac  = 1u << 5;
-    if ((Mmio32(base + 0x10) & mac) == 0) {
-        return false;
-    }
-    Mmio32(base + 0x14) = 1;
-    if ((Mmio32(base + 0x10) & 1) == 0) {
-        return false;
-    }
-    Mmio32(base + 0x24) = 0;
-    Mmio32(base + 0x20) = mac;
-    Mmio32(base + 0x24) = 1;
-    Mmio32(base + 0x20) = 1;
-    Mmio32(base + 0x70) = 11;
-    if ((Mmio32(base + 0x70) & 8) == 0 || !g_rx.Initialize(base, 0) || !g_tx.Initialize(base, 1)) {
-        return false;
-    }
+void ReleaseNetwork(Device&) noexcept {
+    g_nic = 0;
+    g_tx.Release();
+    g_rx.Release();
+}
 
+/**
+ * @brief Claims a NIC that exports a MAC address and two usable queues.
+ * @param device Enumerated network transport.
+ * @return Whether the interface is ready.
+ */
+ProbeResult ProbeNetwork(Device& device) noexcept {
+    const uintptr_t    base = device.Resource().base_;
+    constexpr uint32_t mac  = 1u << 5;
+    if (g_nic || !device.Manage(ReleaseNetwork) || !BeginVirtio(device, mac) ||
+        !g_rx.Initialize(base, 0) || !g_tx.Initialize(base, 1)) {
+        return ProbeResult::REJECT;
+    }
     for (unsigned index = 0; index < sizeof(g_address); ++index) {
         g_address[index] = *reinterpret_cast<volatile uint8_t*>(base + 0x100 + index);
     }
     g_nic = base;
-    g_irq = interrupt;
-    EnableVirtInterrupt(interrupt);
-    Mmio32(base + 0x70) = 15;
+    StartVirtio(device);
     g_rx.Notify();
-    return true;
+    return ProbeResult::BOUND;
 }
 
 }  // namespace
 
 /**
- * @brief Probes modern MMIO transports and claims the first compatible network device.
+ * @brief Device ID 1 identifies an Ethernet adapter.
  */
-void InitializeEthernet() noexcept {
-    for (unsigned slot = 0; slot < kSlotCount; ++slot) {
-        const uintptr_t base = kTransport + 0x200 * slot;
-        if (Mmio32(base) == 0x74726976 && Mmio32(base + 4) == 2 && Mmio32(base + 8) == 1) {
-            if (!Start(base, kFirstIrq + slot)) {
-                Mmio32(base + 0x70) = 0x80;
-            }
-            return;
-        }
-    }
-}
+constinit const Driver kVirtioNet{"virtio-net", 1, ProbeNetwork, nullptr, AcknowledgeVirtio};
 
 /**
  * @brief Returns the ready network interface address, or null.
@@ -301,22 +323,12 @@ const uint8_t* GetEthernetAddress() noexcept {
 }
 
 /**
- * @brief Clears NIC interrupt flags before the GIC IRQ is completed.
- * @param interrupt Current GIC ID.
- */
-void AcknowledgeEthernet(unsigned interrupt) noexcept {
-    if (g_nic != 0 && interrupt == g_irq) {
-        Mmio32(g_nic + 0x64) = Mmio32(g_nic + 0x60);
-    }
-}
-
-/**
  * @brief Receives completed frames in the current foreground context.
  * @param receive Consumer invoked for each complete Ethernet frame.
  */
-void ReceiveEthernet(void (*receive)(const uint8_t*, size_t) noexcept) noexcept {
+void ReceiveEthernet(void (*receive)(const uint8_t*, size_t) noexcept, unsigned budget) noexcept {
     if (g_nic != 0) {
-        g_rx.Receive(receive);
+        g_rx.Receive(receive, budget);
     }
 }
 

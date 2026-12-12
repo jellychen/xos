@@ -774,6 +774,12 @@ private:
     std::unique_ptr<VulkanScreenReflections> screen_reflections_;
 
     /**
+     * @brief Reusable list of depth attachments switched to sampling during a scene pass.
+     * @details Used only while encoding on the submission thread. The GPU holds no reference.
+     */
+    std::vector<unsigned> sampled_depth_sources_;
+
+    /**
      * @brief Whether this logical device's floating-point target features have been checked.
      */
     bool hdr_validated_{};
@@ -1340,6 +1346,8 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
             overlayNeeded |= bool(mix->mask_);
         } else if (const auto* outline = std::get_if<OutlinePass>(&operation)) {
             overlayNeeded |= bool(outline->pattern_);
+        } else if (const auto* ao = std::get_if<OcclusionPass>(&operation)) {
+            overlayNeeded |= bool(ao->external_depth_);
         }
         if (const auto* canvas = std::get_if<CanvasPass>(&operation)) {
             if (!canvas_pipeline_) {
@@ -1579,20 +1587,26 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
                         slot.targets_[pass->depth_]->Depth().view_,
                         VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
                 } else if constexpr (std::is_same_v<Pass, OcclusionPass>) {
-                    const auto& guide       = *slot.targets_[pass->depth_];
-                    const auto  normalIndex = pass->normals_.value_or(pass->depth_);
-                    const auto& normals     = *slot.targets_[normalIndex];
-                    const auto& selection = *slot.targets_[pass->selection_.value_or(normalIndex)];
-                    pipeline->Bind(
-                        sets[index++],
-                        slot.targets_[pass->source_]->color_.view_,
-                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        guide.Depth().view_,
-                        VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
-                        VK_NULL_HANDLE,
-                        normals.color_.view_,
-                        VK_NULL_HANDLE,
-                        selection.color_.view_);
+                    const auto normalIndex = pass->normals_.value_or(pass->depth_);
+                    const auto& source = *slot.targets_[pass->source_];
+                    if (pass->external_depth_) {
+                        const auto& depth = slot.textures_->OverlayAt(
+                            *Texture::ImageSource(pass->external_depth_));
+                        const auto& normal = slot.textures_->OverlayAt(
+                            *Texture::ImageSource(pass->external_normals_));
+                        constexpr auto layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                        pipeline->Bind(sets[index++], source.color_.view_, layout,
+                            depth.image_.view_, layout, depth.sampler_,
+                            normal.image_.view_, normal.sampler_, normal.image_.view_);
+                    } else {
+                        const auto& guide = *slot.targets_[pass->depth_];
+                        const auto& normals = *slot.targets_[normalIndex];
+                        const auto& selection = *slot.targets_[pass->selection_.value_or(normalIndex)];
+                        pipeline->Bind(
+                            sets[index++], source.color_.view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            guide.Depth().view_, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                            VK_NULL_HANDLE, normals.color_.view_, VK_NULL_HANDLE, selection.color_.view_);
+                    }
                 } else if constexpr (std::is_same_v<Pass, RenderPixelatedPass>) {
                     pipeline->Bind(
                         sets[index++],
@@ -1836,11 +1850,15 @@ unsigned VulkanDevice::EncodeScene(
             ColorLayout(slot.commands_, target.image_, layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
             const VkImageSubresourceLayers colorSubresource{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            const VkImageCopy region{
-                .srcSubresource = colorSubresource,
-                .dstSubresource = colorSubresource,
-                .extent = {static_cast<unsigned>(source.size_.width_),
-                           static_cast<unsigned>(source.size_.height_), 1}};
+            const VkImageCopy              region{
+                             .srcSubresource = colorSubresource,
+                             .dstSubresource = colorSubresource,
+                             .dstOffset      = {copy->destination_x_,copy->destination_y_,0                                               },
+                             .extent         = {
+                                                static_cast<unsigned>(source.size_.width_),
+                                                static_cast<unsigned>(source.size_.height_),
+                                                1}
+            };
             vkCmdCopyImage(
                 slot.commands_, source.image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                 target.image_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
@@ -1850,8 +1868,12 @@ unsigned VulkanDevice::EncodeScene(
                 slot.commands_, *canvas, *slot.targets_[canvas->target_], slot.canvas_->buffer_);
         } else if (const auto* draw = std::get_if<DrawPass>(&pass)) {
             using Phase = VulkanScenePipeline::Phase;
-            // A mirror samples the resolved color of an earlier scene pass in this submission.
-            std::vector<unsigned> sampledDepth;
+            /*
+             * A mirror samples resolved attachments from an earlier scene pass. Keep the
+             * capacity between passes and frames so steady-state recording can reuse it.
+             */
+            auto& sampledDepth = sampled_depth_sources_;
+            sampledDepth.clear();
             if (slot.planar_) {
                 for (const auto& item :
                      std::span{frame.draws_}.subspan(draw->first_, draw->count_)) {
@@ -2036,12 +2058,19 @@ unsigned VulkanDevice::EncodeScene(
                 transition(*occlusion->selection_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
             transition(occlusion->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            const auto depth = slot.targets_[occlusion->depth_]->Depth().image_;
-            TransitionDepth(slot.commands_, depth, true);
+            /*
+             * Externally supplied device depth is already a sampled color texture.
+             */
+            const auto depth = occlusion->external_depth_ ? VK_NULL_HANDLE
+                : slot.targets_[occlusion->depth_]->Depth().image_;
+            if (depth) {
+                TransitionDepth(slot.commands_, depth, true);
+            }
             occlusion_->DrawWithControls(slot.commands_, *slot.targets_[occlusion->target_], occlusion->controls_,
                                     slot.occlusion_[occlusionIndex++]);
-            // Retained guides return to the depth attachment layout before their next write.
-            TransitionDepth(slot.commands_, depth, false);
+            if (depth) {
+                TransitionDepth(slot.commands_, depth, false);
+            }
         } else if (const auto* bokeh = std::get_if<BokehPass>(&pass)) {
             transition(bokeh->source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             transition(bokeh->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);

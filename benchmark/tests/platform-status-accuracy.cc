@@ -11,6 +11,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 namespace XOS::Platform::Tests {
 namespace {
@@ -22,6 +23,17 @@ using namespace Internal;
  * @brief Binds a public topic to an initial snapshot and its next observed value.
  */
 struct TopicCase {
+    /**
+     * @brief Owns the expected snapshots for one subscription.
+     * @param name Name printed when an assertion fails.
+     * @param topic Public status topic under test.
+     * @param before Expected initial snapshot.
+     * @param after Expected changed snapshot.
+     */
+    TopicCase(const char* name, StatusTopic topic, StatusValue before, StatusValue after)
+        : name_(name), topic_(topic), before_(std::move(before)), after_(std::move(after)) {
+    }
+
     const char* name_;
     StatusTopic topic_;
     StatusValue before_;

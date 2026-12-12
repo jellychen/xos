@@ -10,6 +10,8 @@
 #include "../../../../components/ui/view/base/element-group.h"
 #include "../../../../components/ui/view/base/element-host.h"
 #include "../../../../components/ui/view/controller/ext/nerion-view.h"
+#include "../../../../common/functional/scope-exit.h"
+#include "../../../../components/nerion/isolated.h"
 #include "../../../../components/nerion/scene/camera/perspective.h"
 #include "../../../../components/nerion/scene/mesh.h"
 #include "../../../../components/nerion/scene/scene.h"
@@ -21,8 +23,11 @@
 
 /**
  * @brief Verify that independent UI and scene loops share ticks across exposure and idle frames.
+ * @param layered True when the window uses per-pixel transparency.
+ * @param requireD3d12 Require D3D12 on every presented frame instead of accepting auto selection.
+ * @param model Optional animated model in place of the primitive scene.
  */
-void VerifyAnimation(bool layered, const std::filesystem::path& model) {
+void VerifyAnimation(bool layered, bool requireD3d12, const std::filesystem::path& model) {
     using namespace XOS;
     using namespace std::chrono_literals;
     auto app = UI::Application::Create();
@@ -60,6 +65,10 @@ void VerifyAnimation(bool layered, const std::filesystem::path& model) {
         throw std::runtime_error("Could not create the animated window");
     }
     const auto host = UI::ElementHost::Attach(window, root);
+    const auto isD3d12 = [&] {
+        const auto* renderer = view->GetRenderer();
+        return renderer && renderer->GetBackend() == Nerion::Backend::D3D12;
+    };
     const auto pump = [&](const auto& done) {
         const auto end = UI::Window::Clock::now() + 8s;
         while (!done() && UI::Window::Clock::now() < end && app->Pump(20ms)) {
@@ -73,6 +82,9 @@ void VerifyAnimation(bool layered, const std::filesystem::path& model) {
     pump([&] { return painted; });
     if (!view->GetLastError().empty() || !window->HasVSync()) {
         throw std::runtime_error("No native scene or display clock: " + view->GetLastError());
+    }
+    if (requireD3d12 && !isD3d12()) {
+        throw std::runtime_error("The window did not select D3D12 for its hosted View");
     }
 
     /*
@@ -89,7 +101,8 @@ void VerifyAnimation(bool layered, const std::filesystem::path& model) {
             return;
         }
         if (!frame.display_paced_ || frame.render_mode_ != UI::RenderMode::GPU ||
-            sceneTimes.size() != uiTimes.size() || sceneTimes.size() != lastSubmitted + 1) {
+            sceneTimes.size() != uiTimes.size() || sceneTimes.size() != lastSubmitted + 1 ||
+            (requireD3d12 && !isD3d12())) {
             throw std::runtime_error(
                 "Animation updates did not correspond to a single paced GPU submission");
         }
@@ -140,6 +153,38 @@ void VerifyAnimation(bool layered, const std::filesystem::path& model) {
     pump([&] { return painted; });
     if (sceneTimes.size() != count || uiTimes.size() != count || !view->GetLastError().empty()) {
         throw std::runtime_error("Stopped animations advanced during ordinary window painting");
+    }
+    /*
+     * After wrapping both flip buffers, resize the native HWND or composition drawable.
+     * A successful resize must preserve the hosted View on the same graphics backend.
+     */
+    if (requireD3d12 || isD3d12()) {
+        /*
+         * Win32 converts the requested logical size to an integer physical extent.
+         * Allow the corresponding fraction of a logical pixel at custom DPI settings.
+         */
+        constexpr int           kWidth  = 352;
+        constexpr int           kHeight = 272;
+        bool                    resized = false;
+        const Common::ScopeExit clearResizeCallback(
+            [&window]() noexcept { window->SetFrameSubmissionCallback({}); });
+        window->SetFrameSubmissionCallback([&](const UI::FrameSubmission& frame) {
+            resized = std::abs(frame.metrics_.GetLogicalWidth() - kWidth) <= 0.5f &&
+                      std::abs(frame.metrics_.GetLogicalHeight() - kHeight) <= 0.5f;
+            if (resized && (frame.render_mode_ != UI::RenderMode::GPU || !isD3d12() ||
+                            !view->GetLastError().empty())) {
+                throw std::runtime_error("Resizing a D3D12 window lost its hosted renderer");
+            }
+        });
+        /*
+         * Submit the high-quality scene for the first time after recreating the drawable.
+         */
+        scene->SetHighQualityRendering();
+        view->Invalidate();
+        if (!window->SetClientSize(kWidth, kHeight)) {
+            throw std::runtime_error("Could not resize the D3D12 window");
+        }
+        pump([&] { return resized; });
     }
     std::vector<double> intervals;
     for (std::size_t index = 1; index < count; ++index) {

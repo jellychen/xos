@@ -5,6 +5,8 @@
 
 #include "drivers/uart16550.h"
 
+#include "drivers/platform-bus.h"
+
 namespace XOS::MiniOS::Detail {
 namespace {
 
@@ -26,7 +28,7 @@ constexpr uint8_t kTransmitReady = 1u << 5;
  * @brief Programs the divisor latch, resets the FIFOs and enables the IRQ output gate.
  * @param divisor Board-specific divider for 115200 baud.
  */
-void InitializeUart16550(uint16_t divisor) noexcept {
+static void InitializeUart16550(uint16_t divisor) noexcept {
     WriteUartRegister(kLineControl, 0x03);
     WriteUartRegister(kInterruptEnable, 0);
     WriteUartRegister(kLineControl, 0x83);
@@ -66,5 +68,41 @@ void WriteUart16550(uint8_t byte) noexcept {
     }
     WriteUartRegister(kData, byte);
 }
+
+namespace {
+
+/**
+ * @brief Configures the board UART before the console is published.
+ * @param device Board-provided mapping and baud rate divisor.
+ * @return Success only for a usable divisor and register window.
+ */
+ProbeResult ProbeConsole(Device& device) noexcept {
+    const auto& resource = device.Resource();
+    if (!resource.config_ || resource.config_ > UINT16_MAX || resource.size_ < 8) {
+        return ProbeResult::REJECT;
+    }
+    InitializeUart16550(static_cast<uint16_t>(resource.config_));
+    return ProbeResult::BOUND;
+}
+
+/**
+ * @brief Suppresses further RX interrupts until the consumer rearms reception.
+ * @param device Bound board UART.
+ */
+void MaskConsole(Device&) noexcept {
+    SetUart16550ReceiveInterrupt(false);
+}
+
+}  // namespace
+
+/**
+ * @brief Boot console callbacks shared by every board using this UART.
+ */
+constinit const Driver kUart16550Driver{
+    "uart16550",
+    kPlatform16550,
+    ProbeConsole,
+    MaskConsole,
+    MaskConsole};
 
 }  // namespace XOS::MiniOS::Detail

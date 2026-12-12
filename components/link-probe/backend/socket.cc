@@ -215,26 +215,36 @@ Sample SocketError(int code) {
     switch (code) {
 #if defined(_WIN32)
     case ERROR_ACCESS_DENIED:
-    case WSAEACCES:           status = Status::PERMISSION_DENIED; break;
+    case WSAEACCES:                  status = Status::PERMISSION_DENIED; break;
     case WSAEAFNOSUPPORT:
     case WSAEPROTONOSUPPORT:
     case WSAESOCKTNOSUPPORT:
+    case WSAENOPROTOOPT:
+    case ERROR_CALL_NOT_IMPLEMENTED:
     case ERROR_NOT_SUPPORTED:
-    case WSAEOPNOTSUPP:       status = Status::UNSUPPORTED; break;
+    case WSAEOPNOTSUPP:              status = Status::UNSUPPORTED; break;
     case WSAEHOSTUNREACH:
     case WSAEHOSTDOWN:
-    case WSAENETUNREACH:      status = Status::UNREACHABLE; break;
-    case WSAETIMEDOUT:        status = Status::TIMEOUT; break;
+    case WSAENETUNREACH:             status = Status::UNREACHABLE; break;
+    case WSAETIMEDOUT:               status = Status::TIMEOUT; break;
 #else
     case EACCES:
-    case EPERM:           status = Status::PERMISSION_DENIED; break;
+    case EPERM:  status = Status::PERMISSION_DENIED; break;
     case EAFNOSUPPORT:
     case EPROTONOSUPPORT:
-    case EOPNOTSUPP:      status = Status::UNSUPPORTED; break;
+    case ENOPROTOOPT:
+    case ENOSYS:
+#if defined(ESOCKTNOSUPPORT) && ESOCKTNOSUPPORT != EOPNOTSUPP
+    case ESOCKTNOSUPPORT:
+#endif
+#if defined(ENOTSUP) && ENOTSUP != EOPNOTSUPP
+    case ENOTSUP:
+#endif
+    case EOPNOTSUPP:   status = Status::UNSUPPORTED; break;
     case EHOSTUNREACH:
     case EHOSTDOWN:
-    case ENETUNREACH:     status = Status::UNREACHABLE; break;
-    case ETIMEDOUT:       status = Status::TIMEOUT; break;
+    case ENETUNREACH:  status = Status::UNREACHABLE; break;
+    case ETIMEDOUT:    status = Status::TIMEOUT; break;
 #endif
     default: break;
     }

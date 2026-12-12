@@ -3,6 +3,10 @@
  * @brief AArch64 process creation, priority scheduling and syscall dispatch.
  */
 
+#include "process/epoll.h"
+#include "process/kqueue.h"
+#include "process/io-ring.h"
+#include "process/event-fd.h"
 #include "process/process.h"
 
 #include "drivers/virtio-input.h"
@@ -33,6 +37,7 @@
 #include "process/ready-queue.h"
 #include "process/signal.h"
 #include "process/startup.h"
+#include "process/subscription-list.h"
 #include "process/task.h"
 #include "process/task-table.h"
 #include "process/terminal.h"
@@ -44,9 +49,7 @@
 #include "kernel/text.h"
 #include "arch/entry.h"
 #include "arch/platform.h"
-#include "drivers/virtio-net.h"
-#include "drivers/virtio-rng.h"
-#include "drivers/virtio-block.h"
+#include "arch/arm64/virt-devices.h"
 #include "fs/file-system.h"
 #include "net/socket.h"
 #include "net/ipv4.h"
@@ -83,6 +86,8 @@ constinit bool g_signalSelectionPending = false;
 
 // Head of the contexts currently lent to secondary CPUs, owned by the boot CPU.
 constinit Thread* g_workerLeases = nullptr;
+// A leased thread's accounted runtime stays constant until collection.
+constinit Thread* g_floorWorker = nullptr;
 
 // Last scheduler deadline published to the timer shared with network events.
 constinit uint64_t g_armedThreadDeadline = 0;
@@ -90,9 +95,6 @@ constinit uint64_t g_armedThreadDeadline = 0;
 // Boot CPU's current ordinary interval and the minimum lag for wakeup preemption.
 constinit uint64_t g_bootRunStart   = 0;
 constinit uint64_t g_wakePreemptLag = 0;
-
-// Rotate across workers even when there are fewer runnable threads than online CPUs.
-constinit unsigned g_lastWorker{};
 
 /**
  * @brief Finds an unused process record and binds a tag when exposing a new slot.
@@ -137,13 +139,15 @@ bool Leased(const Thread& candidate) noexcept {
  * @brief Advances the scheduling floor, including the last accounted time of worker leases.
  */
 void UpdateFairClock() noexcept {
-    uint64_t floor = UINT64_MAX;
-    for (const Thread* thread = g_workerLeases; thread != nullptr; thread = thread->next_lease_) {
-        if (thread->priority_ == 0 && thread->virtual_runtime_ < floor) {
-            floor = thread->virtual_runtime_;
+    if (!g_floorWorker) {
+        for (Thread* thread = g_workerLeases; thread; thread = thread->next_lease_) {
+            if (!thread->priority_ &&
+                (!g_floorWorker || thread->virtual_runtime_ < g_floorWorker->virtual_runtime_)) {
+                g_floorWorker = thread;
+            }
         }
     }
-    AdvanceFairClock(floor);
+    AdvanceFairClock(g_floorWorker ? g_floorWorker->virtual_runtime_ : UINT64_MAX);
 }
 
 /**
@@ -172,17 +176,15 @@ void ResumeBootRuntime(const Thread& thread) noexcept {
  * @brief Copies remotely saved registers into their scheduler slots.
  */
 void CollectWorkers() noexcept {
-    Thread** link = &g_workerLeases;
-    while (*link != nullptr) {
-        Thread&        thread = **link;
-        const unsigned cpu    = thread.leased_cpu_;
+    while (const unsigned cpu = TakeCompletedCpu()) {
         const CpuWork* result = CompletedCpuWork(cpu);
-        if (result == nullptr) {
-            link = &thread.next_lease_;
-            continue;
+        Thread& thread = *result->owner_;
+        UnlinkSubscription<&Thread::next_lease_, &Thread::lease_link_>(thread);
+        UnlinkSubscription<&Thread::next_worker_, &Thread::worker_link_>(thread);
+        if (g_floorWorker == &thread) {
+            g_floorWorker = nullptr;
         }
-        *link                   = thread.next_lease_;
-        thread.frame_           = result->frame_;
+        __builtin_memcpy_inline(&thread.frame_, &result->frame_, sizeof(thread.frame_));
         thread.fpsimd_          = result->fpsimd_;
         thread.remote_trap_     = result->synchronous_;
         thread.remote_syndrome_ = result->syndrome_;
@@ -202,28 +204,18 @@ void CollectWorkers() noexcept {
  * @param process Process whose threads must no longer execute remotely.
  */
 void QuiesceProcess(const Process& process) noexcept {
-    bool borrowed = false;
-    for (const Thread* thread = g_workerLeases; thread != nullptr; thread = thread->next_lease_) {
-        if (thread->process_ == &process) {
-            if (CompletedCpuWork(thread->leased_cpu_) == nullptr) {
-                NotifyCpu(thread->leased_cpu_);
-            }
-            borrowed = true;
+    for (const Thread* thread = process.workers_; thread; thread = thread->next_worker_) {
+        if (!CompletedCpuWork(thread->leased_cpu_)) {
+            RecallCpuWork(thread->leased_cpu_);
         }
     }
-    if (!borrowed) {
-        return;
-    }
-
-    // The worker publishes completion only after it switches to privileged-only mappings.
-    for (const Thread* thread = g_workerLeases; thread != nullptr; thread = thread->next_lease_) {
-        if (thread->process_ == &process) {
-            while (CompletedCpuWork(thread->leased_cpu_) == nullptr) {
-                asm volatile("wfi" ::: "memory");
-            }
+    // A worker publishes its result after leaving user mappings, before sending the wakeup.
+    while (process.workers_) {
+        CollectWorkers();
+        if (process.workers_) {
+            asm volatile("wfi" ::: "memory");
         }
     }
-    CollectWorkers();
 }
 
 /**
@@ -242,7 +234,7 @@ void PreemptLowerPriorityWorker(unsigned priority) noexcept {
         }
     }
     if (lowest != nullptr) {
-        NotifyCpu(lowest->leased_cpu_);
+        RecallCpuWork(lowest->leased_cpu_);
     }
 }
 
@@ -250,7 +242,10 @@ void PreemptLowerPriorityWorker(unsigned priority) noexcept {
  * @brief Dispatches by priority on idle workers and requests preemption when all are busy.
  */
 void StartWorkerSlices() noexcept {
-    unsigned cpu = FindIdleCpu(g_lastWorker);
+    if (CpuCount() == 1) {
+        return;
+    }
+    unsigned cpu = FindIdleCpu();
     for (Thread* candidate = FirstReadyThread(); candidate != nullptr;) {
         Thread& thread = *candidate;
         candidate      = NextReadyThread(thread);
@@ -263,18 +258,23 @@ void StartWorkerSlices() noexcept {
             return;
         }
         SaveMigratingFpsimd(thread.fpsimd_);
-        g_lastWorker       = cpu;
         thread.leased_cpu_ = cpu;
-        thread.next_lease_ = g_workerLeases;
-        g_workerLeases     = &thread;
+        InsertSubscription<&Thread::next_lease_, &Thread::lease_link_>(g_workerLeases, thread);
+        InsertSubscription<&Thread::next_worker_, &Thread::worker_link_>(
+            thread.process_->workers_, thread);
+        if (g_floorWorker && !thread.priority_ &&
+            thread.virtual_runtime_ < g_floorWorker->virtual_runtime_) {
+            g_floorWorker = &thread;
+        }
         RefreshReadyThread(thread);
         QueueCpuWork(
             cpu,
+            thread,
             thread.process_->space_,
             thread.frame_,
             thread.fpsimd_,
-            {thread.process_->id_, thread.id_, thread.process_->compat_abi_});
-        cpu = FindIdleCpu(g_lastWorker);
+            {thread.process_->id_, thread.id_, thread.process_->compat_abi_, &thread.process_->limits_});
+        cpu = FindIdleCpu();
     }
 }
 
@@ -400,7 +400,16 @@ void RefreshDeadlines() noexcept {
             next = NextTimedWaiter();
         }
     }
-    const uint64_t earliest = next == nullptr ? 0 : next->deadline_;
+    uint64_t earliest = next == nullptr ? 0 : next->deadline_;
+    const uint64_t timer = UpdateEventTimers();
+    const uint64_t queueTimer = RefreshKqueues();
+    RefreshRingPolls();
+    if (queueTimer && (!earliest || queueTimer < earliest)) {
+        earliest = queueTimer;
+    }
+    if (timer && (!earliest || timer < earliest)) {
+        earliest = timer;
+    }
     if (earliest != 0 || g_armedThreadDeadline != 0) {
         // An earlier network event may have acknowledged and disarmed the shared timer.
         SetThreadDeadline(earliest);
@@ -593,6 +602,7 @@ void ExitProcess(Process& process, unsigned status) noexcept {
     process.status_ = status;
     process.exited_ = true;
     ReleasePtySession(process.id_);
+    ForgetRingOwner(process);
     CloseDescriptors(process);
     // Switch roots before releasing frames belonging to the outgoing translation table.
     ActivateKernelMemory();
@@ -781,7 +791,7 @@ int ApplyAction(Process& process, const MiniOSSpawnAction& action) noexcept {
     if (action.operation_ == MINIOS_SPAWN_CLOSE) {
         return CloseDescriptor(process, action.fd_);
     }
-    if (action.target_ < 0 || static_cast<unsigned>(action.target_) >= kDescriptorCount) {
+    if (action.target_ < 0 || static_cast<unsigned>(action.target_) >= process.limits_.descriptors_.rlim_cur) {
         return -kBadDescriptor;
     }
     if (action.operation_ == MINIOS_SPAWN_DUP2) {
@@ -868,6 +878,8 @@ int64_t Spawn(
     Thread& thread = *reserved;
     Process& child = *process;
     thread = {};
+    child.limits_ = parent ? parent->limits_ : kInitialLimits;
+    child.space_.SetLimit(child.limits_.address_space_.rlim_cur);
     const int prepared = PrepareProgram(child.space_, thread.frame_, slot, executable, startup);
     if (prepared != 0) {
         return prepared;
@@ -884,7 +896,11 @@ int64_t Spawn(
     if ((flags & MINIOS_SPAWN_SET_GROUP) != 0) {
         child.group_ = attributes->group_ == 0 ? child.id_ : attributes->group_;
     }
-    InitializeDescriptors(child, parent);
+    if (!InitializeDescriptors(child, parent)) {
+        child.id_ = 0;
+        child.space_.Reset();
+        return -kNoMemory;
+    }
     if (actions != nullptr) {
         for (unsigned index = 0; index < actions->count_; ++index) {
             const int status = ApplyAction(child, actions->values_[index]);
@@ -1055,6 +1071,7 @@ int ReplaceProgram(Thread& thread, const uint64_t* args) noexcept {
 
     UserContext frame{};
     const auto  slot     = static_cast<unsigned>(&thread - g_threads.begin());
+    g_exec_stage.SetLimit(process.limits_.address_space_.rlim_cur);
     const int   prepared = PrepareProgram(g_exec_stage, frame, slot, executable, startup);
     if (prepared != 0) {
         return prepared;
@@ -1067,6 +1084,7 @@ int ReplaceProgram(Thread& thread, const uint64_t* args) noexcept {
         }
         peer = next;
     }
+    ForgetRingOwner(process);
     CloseDescriptors(process, true);
     ResumeVforkParent(process);
     ActivateKernelMemory();
@@ -1342,10 +1360,15 @@ void ExitThread(Thread& thread, uintptr_t value) noexcept {
  * @return Allocated address or a negated ABI error.
  */
 int64_t MapMemory(Process& process, const uint64_t* args) noexcept {
-    const bool anonymous = args[3] == (kMapPrivate | kMapAnonymous);
+    if (!(args[3] & kMapAnonymous) && GetDescriptor(process, args[4]) == DescriptorKind::RING) {
+        return MapRing(process, args);
+    }
+    const bool shared = args[3] == (kMapShared | kMapAnonymous);
+    const bool deferred = args[3] == (kMapPrivate | kMapAnonymous | kMapNoReserve);
+    const bool anonymous = shared || deferred || args[3] == (kMapPrivate | kMapAnonymous);
     if (args[1] == 0 || args[1] > kExtendedMapEnd - kExtendedMapStart || args[0] != 0 ||
         (args[2] != kProtRead && args[2] != (kProtRead | kProtWrite)) ||
-        (!anonymous && args[3] != kMapPrivate) ||
+        (!anonymous && args[3] != kMapPrivate && args[3] != kMapShared) ||
         (anonymous && (args[4] != UINT64_MAX || args[5] != 0)) ||
         (!anonymous && (args[5] > INT64_MAX || args[5] % kUserPage != 0))) {
         return -kInvalid;
@@ -1360,6 +1383,10 @@ int64_t MapMemory(Process& process, const uint64_t* args) noexcept {
         const int status   = GetFileMapping(process, args[4], source, fileSize);
         if (status != 0) {
             return status;
+        }
+        if (args[3] == kMapShared) {
+            const auto access = args[2] & kProtWrite ? MemoryAccess::READ_WRITE : MemoryAccess::READ_ONLY;
+            return MapSharedFile(process, args[4], args[5], pages, access);
         }
         const size_t offset    = args[5];
         const size_t available = offset < fileSize ? fileSize - offset : 0;
@@ -1376,7 +1403,9 @@ int64_t MapMemory(Process& process, const uint64_t* args) noexcept {
     const uintptr_t    start = space.FindFree(pages);
     const MemoryAccess access =
         (args[2] & kProtWrite) ? MemoryAccess::READ_WRITE : MemoryAccess::READ_ONLY;
-    if (start == 0 || !space.Map(start, pages, access, pastEnd)) {
+    using Mapping = AddressSpace::Mapping;
+    const auto mode = shared ? Mapping::SHARED : deferred ? Mapping::DEFERRED : Mapping::PRIVATE;
+    if (start == 0 || !space.Map(start, pages, access, pastEnd, mode)) {
         return -kNoMemory;
     }
     if (initialized != 0 && !space.Write(start, source, initialized, true)) {
@@ -1412,6 +1441,10 @@ int64_t DispatchIo(Thread& thread, Syscall call, const uint64_t* args) noexcept 
     Process&   process = *thread.process_;
     const bool reading = call == Syscall::READ;
     switch (GetDescriptor(process, args[0])) {
+    case DescriptorKind::EVENT:
+    case DescriptorKind::TIMER:
+        return TransferEventFd(process, *process.descriptors_[args[0]].Get(), args[1], args[2], reading);
+    case DescriptorKind::EPOLL: return -kInvalid;
     case DescriptorKind::CONSOLE_IN:
         return reading ? ReadTerminal(
                              thread,
@@ -1423,13 +1456,102 @@ int64_t DispatchIo(Thread& thread, Syscall call, const uint64_t* args) noexcept 
         return reading ? -kBadDescriptor : WriteTerminal(thread, args[1], args[2]);
     case DescriptorKind::PTY_MASTER:
     case DescriptorKind::PTY_SLAVE:  return TransferPty(thread, args, reading);
-    case DescriptorKind::PIPE_READ:  return reading ? ReadPipe(process, args) : -kBadDescriptor;
-    case DescriptorKind::PIPE_WRITE: return reading ? -kBadDescriptor : WritePipe(process, args);
+    case DescriptorKind::PIPE_READ:
+    case DescriptorKind::PIPE_WRITE: {
+        auto&          endpoint = *process.descriptors_[args[0]].Get();
+        const IoVector vector{args[1], args[2]};
+        return reading == (endpoint.kind_ == DescriptorKind::PIPE_READ)
+                   ? TransferPipe(process, endpoint, &vector, 1, args[2])
+                   : -kBadDescriptor;
+    }
     case DescriptorKind::SOCKET:
     case DescriptorKind::STREAM:     return DispatchSocket(process, call, args);
     case DescriptorKind::FILE:       return DispatchFile(process, call, args);
     default:                         return -kBadDescriptor;
     }
+}
+
+/**
+ * @brief Snapshots vector metadata once and preserves record and atomic-write boundaries.
+ * @param thread Current I/O owner.
+ * @param call Native or translated READV or WRITEV.
+ * @param args Descriptor, user iovec array and number of entries.
+ * @return Bytes transferred, a negative error, or a wait marker before any progress.
+ */
+int64_t DispatchVectorIo(Thread& thread, Syscall call, const uint64_t* args) noexcept {
+    Process&    process = *thread.process_;
+    Descriptor* slot    = ResolveDescriptor(process, args[0]);
+    if (!slot) {
+        return -kBadDescriptor;
+    }
+    constexpr unsigned limit = 16;
+    if (args[2] > limit || (!args[2] && !process.compat_abi_)) {
+        return -kInvalid;
+    }
+    const unsigned entries = static_cast<unsigned>(args[2]);
+    IoVector       vectors[limit];
+    if (!process.space_.Read(vectors, args[1], entries * sizeof(IoVector))) {
+        return -kFault;
+    }
+    size_t length = 0;
+    for (unsigned i = 0; i < entries; ++i) {
+        if (vectors[i].size_ > INT64_MAX - length) {
+            return -kInvalid;
+        }
+        length += vectors[i].size_;
+    }
+    const bool       reading     = call == Syscall::READV;
+    OpenDescription& description = *slot->Get();
+    if ((description.status_ & kAccessMask) == (reading ? kWriteOnly : kReadOnly)) {
+        return -kBadDescriptor;
+    }
+    if (!length) {
+        return 0;
+    }
+
+    if (description.kind_ == DescriptorKind::PIPE_READ ||
+        description.kind_ == DescriptorKind::PIPE_WRITE) {
+        return reading == (description.kind_ == DescriptorKind::PIPE_READ)
+                   ? TransferPipe(process, description, vectors, entries, length)
+                   : -kBadDescriptor;
+    }
+    if (reading && (description.kind_ == DescriptorKind::EVENT ||
+                    description.kind_ == DescriptorKind::TIMER)) {
+        return TransferEventFd(process, description, 0, length, true, vectors, entries);
+    }
+    if (reading && description.kind_ == DescriptorKind::SOCKET) {
+        return ReadDatagram(process, description, vectors, entries, length);
+    }
+    if (reading && description.kind_ == DescriptorKind::CONSOLE_IN) {
+        return ReadTerminal(
+            thread, 0, length, (description.status_ & kOpenNonblock) != 0, vectors, entries);
+    }
+    if (reading && description.kind_ == DescriptorKind::PTY_SLAVE) {
+        const uint64_t request[] = {args[0], 0, length};
+        return TransferPty(thread, request, true, vectors, entries);
+    }
+
+    /*
+     * CPU 0 serializes the shared offset. Once progress is visible a later wait or
+     * error must return the prefix instead of restarting the entire system call.
+     */
+    const Syscall scalar = reading ? Syscall::READ : Syscall::WRITE;
+    int64_t       total  = 0;
+    for (unsigned i = 0; i < entries; ++i) {
+        if (!vectors[i].size_) {
+            continue;
+        }
+        const uint64_t request[] = {args[0], vectors[i].address_, vectors[i].size_, 0, 0, 0};
+        const int64_t  count     = DispatchIo(thread, scalar, request);
+        if (count < 0) {
+            return total ? total : count;
+        }
+        total += count;
+        if (static_cast<size_t>(count) != vectors[i].size_) {
+            break;
+        }
+    }
+    return total;
 }
 
 /**
@@ -1444,6 +1566,9 @@ int ControlDescriptor(Process& process, const uint64_t* args) noexcept {
         return -kBadDescriptor;
     }
     switch (args[1]) {
+    case kFcntlGetPipeSize:
+    case kFcntlSetPipeSize:
+        return ControlPipeSize(*slot->Get(), args[1] == kFcntlSetPipeSize, args[2]);
     case kFcntlGetFd: return slot->Flags();
     case kFcntlSetFd:
         if ((args[2] & ~static_cast<uint64_t>(kCloseOnExec)) != 0) {
@@ -1456,7 +1581,9 @@ int ControlDescriptor(Process& process, const uint64_t* args) noexcept {
         OpenDescription& description = *slot->Get();
         description.status_          = (description.status_ & ~kMutableStatus) |
                               (static_cast<unsigned>(args[2]) & kMutableStatus);
-        if (WaitQueue* pipe = PipeWaitQueue(description); pipe != nullptr) {
+        if (auto* counter = CounterWaitQueue(description)) {
+            WakeIoWaiters(*counter);
+        } else if (WaitQueue* pipe = PipeWaitQueue(description); pipe != nullptr) {
             WakeIoWaiters(*pipe);
             WakeIoWaiters(MultiplexedIoWaitQueue());
         } else {
@@ -1466,7 +1593,7 @@ int ControlDescriptor(Process& process, const uint64_t* args) noexcept {
     }
     case kFcntlDuplicate:
     case kFcntlDuplicateCloexec:
-        return args[2] >= kDescriptorCount
+        return args[2] >= process.limits_.descriptors_.rlim_cur
                    ? -kInvalid
                    : ClaimDescriptor(
                          process,
@@ -1503,18 +1630,25 @@ int ForkProcess(Thread& parent, Thread& slot, uintptr_t stack = 0) noexcept {
         return -kAgain;
     }
     Process& child = *process;
+    child.limits_ = source.limits_;
+    child.space_.SetLimit(child.limits_.address_space_.rlim_cur);
+    // Descriptor inheritance may allocate frames. Complete it before vfork moves the parent MMU.
+    if (!InitializeDescriptors(child, &source)) {
+        return -kNoMemory;
+    }
     if (stack == 0) {
         if (!child.space_.ShareFrom(source.space_)) {
+            CloseDescriptors(child);
             return -kNoMemory;
         }
     } else {
         // The only parent thread will be parked. Moving the same pages retains memory sharing.
         ActivateKernelMemory();
         child.space_.Initialize(source.space_.UserBase());
+        ForgetRingOwner(source);
         child.space_.ReplaceWith(source.space_);
     }
 
-    InitializeDescriptors(child, &source);
     InitializeSignals(child, &source, false);
     child.id_                = g_nextTaskId++;
     child.group_             = source.group_;
@@ -1852,10 +1986,7 @@ bool DispatchCompatThread(
         }
         result = -kAgain;
         return false;
-    default:
-        result = IsCompatVectorIo(number) ? CompatVectorIo(thread, number, args, DispatchIo)
-                                          : DispatchCompatSyscall(*thread.process_, number, args);
-        return false;
+    default: result = DispatchCompatSyscall(*thread.process_, number, args); return false;
     }
 }
 
@@ -1932,6 +2063,9 @@ int DispatchScheduling(Thread& caller, Syscall call, const uint64_t* args) noexc
             return -kInvalid;
         }
         if (target->priority_ != static_cast<unsigned>(priority)) {
+            if (target->leased_cpu_) {
+                g_floorWorker = nullptr;
+            }
             SetThreadPriority(*target, static_cast<unsigned>(priority));
             ReorderFutexWait(*target);
         }
@@ -1956,11 +2090,27 @@ void ParkDescriptorCall(
     Syscall  call,
     uint64_t number,
     uint64_t fd) noexcept {
-    const bool transfer =
-        native ? (call == Syscall::READ || call == Syscall::WRITE) : IsCompatVectorIo(number);
+    if (native && call == Syscall::DISPLAY_INPUT) {
+        ParkIo(thread, DisplayIoWaitQueue());
+        return;
+    }
+    if (native && call == Syscall::KEVENT) {
+        ParkIo(thread, KqueueWaitQueue(*thread.process_->descriptors_[fd].Get()), fd);
+        return;
+    }
+    if (native && (call == Syscall::EPOLL_PWAIT || call == Syscall::EPOLL_PWAIT2)) {
+        ParkIo(thread, EpollWaitQueue(*thread.process_->descriptors_[fd].Get()), fd);
+        return;
+    }
+    const bool transfer = native && (call == Syscall::READ || call == Syscall::WRITE ||
+                                     call == Syscall::READV || call == Syscall::WRITEV);
     if (transfer) {
         if (Descriptor* slot = ResolveDescriptor(*thread.process_, fd); slot != nullptr) {
-            if (WaitQueue* queue = PipeWaitQueue(*slot->Get()); queue != nullptr) {
+            WaitQueue* queue = PipeWaitQueue(*slot->Get());
+            if (!queue) {
+                queue = CounterWaitQueue(*slot->Get());
+            }
+            if (queue) {
                 ParkIo(thread, *queue, fd);
                 return;
             }
@@ -1968,7 +2118,8 @@ void ParkDescriptorCall(
     }
     const auto compat = static_cast<CompatCall>(number);
     const bool multiplexed =
-        native ? (call == Syscall::POLL || call == Syscall::PPOLL || call == Syscall::PSELECT)
+        native ? (call == Syscall::POLL || call == Syscall::PPOLL || call == Syscall::PSELECT ||
+                  call == Syscall::SPLICE || call == Syscall::TEE || call == Syscall::IO_URING_ENTER)
                : (compat == CompatCall::PPOLL || compat == CompatCall::PSELECT6);
     ParkIo(thread, multiplexed ? MultiplexedIoWaitQueue() : DeviceIoWaitQueue());
 }
@@ -1979,6 +2130,7 @@ void ParkDescriptorCall(
  * @return True if the caller requested a switch or can no longer run.
  */
 bool Dispatch(Thread& thread) noexcept {
+    const bool retry = thread.parked_call_ == ThreadState::IO;
     thread.parked_call_          = ThreadState::FREE;
     uint64_t*      registers     = thread.frame_.registers_;
     const uint64_t number        = registers[8];
@@ -2000,6 +2152,8 @@ bool Dispatch(Thread& thread) noexcept {
         switch (call) {
         case Syscall::WRITE:
         case Syscall::READ:      result = DispatchIo(thread, call, args); break;
+        case Syscall::READV:
+        case Syscall::WRITEV:     result = DispatchVectorIo(thread, call, args); break;
         case Syscall::TERMINAL:  result = ControlTerminal(thread, args); break;
         case Syscall::OPEN:
         case Syscall::LSEEK:
@@ -2107,6 +2261,28 @@ bool Dispatch(Thread& thread) noexcept {
                 return true;
             }
             break;
+        case Syscall::MPROTECT: {
+            if (args[0] % kUserPage || (args[1] && !process.space_.ContainsMapping(args[0], args[1])) ||
+                args[2] > 5) {
+                result = -kInvalid;
+                break;
+            }
+            const auto access = !args[2] ? MemoryAccess::NONE :
+                                args[2] & 4 ? MemoryAccess::EXECUTE :
+                                args[2] & kProtWrite ? MemoryAccess::READ_WRITE : MemoryAccess::READ_ONLY;
+            result = !args[1] || process.space_.Protect(args[0], (args[1] + kUserPage - 1) / kUserPage, access) ? 0 : -kNoMemory;
+            break;
+        }
+        case Syscall::MSYNC:
+            if (args[0] % kUserPage || (args[2] & ~7ull) || (args[2] & 5) == 5) {
+                result = -kInvalid;
+            } else if (args[1] && (!process.space_.ContainsMapping(args[0], args[1]) ||
+                       !process.space_.Allows(args[0], args[1], MemoryAccess::READ_ONLY))) {
+                result = -kNoMemory;
+            } else {
+                result = (args[2] & 4) && args[1] ? SyncFileSystem() : 0;
+            }
+            break;
         case Syscall::MMAP:        result = MapMemory(process, args); break;
         case Syscall::MUNMAP:      result = UnmapMemory(process.space_, args[0], args[1]); break;
         case Syscall::SOCKET:
@@ -2123,6 +2299,14 @@ bool Dispatch(Thread& thread) noexcept {
         case Syscall::GETSOCKNAME:
         case Syscall::GETPEERNAME:
         case Syscall::SHUTDOWN:    result = DispatchSocket(process, call, args); break;
+        case Syscall::EVENTFD:
+        case Syscall::TIMERFD_CREATE:
+        case Syscall::TIMERFD_SETTIME:
+        case Syscall::TIMERFD_GETTIME: result = ControlEventFd(process, call, args); break;
+        case Syscall::EPOLL_CREATE:
+        case Syscall::EPOLL_CTL:
+        case Syscall::EPOLL_PWAIT:
+        case Syscall::EPOLL_PWAIT2: result = DispatchEpoll(thread, call, args); break;
         case Syscall::POLL:
             result = PollDescriptors(thread, args[0], args[1], static_cast<int>(args[2]));
             break;
@@ -2142,6 +2326,12 @@ bool Dispatch(Thread& thread) noexcept {
                 blocked = ThreadState::SLEEP;
             }
             break;
+        case Syscall::KQUEUE: result = CreateKqueue(process); break;
+        case Syscall::KEVENT: result = WaitKqueue(thread, args, retry); break;
+        case Syscall::IO_URING_SETUP: result = CreateRing(process, args[0], args[1]); break;
+        case Syscall::IO_URING_ENTER: result = EnterRing(thread, args, retry); break;
+        case Syscall::SPLICE:
+        case Syscall::TEE: result = SplicePipes(process, args, call == Syscall::TEE); break;
         case Syscall::PIPE2: result = OpenPipe(process, args[0], args[1]); break;
         case Syscall::DUP:
             if (Descriptor* slot = ResolveDescriptor(process, args[0]); slot != nullptr) {
@@ -2155,9 +2345,15 @@ bool Dispatch(Thread& thread) noexcept {
         case Syscall::DISPLAY_ACQUIRE:
         case Syscall::DISPLAY_PRESENT:
         case Syscall::DISPLAY_INPUT:   result = DispatchGraphics(process, call, args); break;
+        case Syscall::PRLIMIT: result = ChangeResourceLimit(process, args); break;
+        case Syscall::CLOSE_RANGE: result = CloseRange(process, args[0], args[1], args[2]); break;
         case Syscall::CLOSE:           result = CloseDescriptor(process, args[0]); break;
         default:                       result = -kNotImplemented; break;
         }
+    }
+    if (process.file_limit_signal_) {
+        process.file_limit_signal_ = false;
+        static_cast<void>(SendSignal(thread, process.id_, thread.id_, kSigFileSize));
     }
     if (result == -kBrokenPipe &&
         ((call != Syscall::SEND && call != Syscall::SENDTO) || (registers[3] & 0x4000) == 0)) {
@@ -2192,6 +2388,26 @@ bool Dispatch(Thread& thread) noexcept {
 }
 
 /**
+ * @brief Keeps sibling CPUs running when scalar I/O cannot change shared mappings.
+ * @details Descriptor state stays on the scheduler CPU. A read requiring copy-on-write
+ * or a write that could raise SIGPIPE falls back to the full process barrier.
+ */
+bool CanKeepWorkers(Process& process, const uint64_t* args) noexcept {
+    const bool read = args[8] == (process.compat_abi_ ? 63 : static_cast<uint64_t>(Syscall::READ));
+    if (!read && args[8] != (process.compat_abi_ ? 64 : static_cast<uint64_t>(Syscall::WRITE))) {
+        return false;
+    }
+    const auto kind = GetDescriptor(process, args[0]);
+    if (read) {
+        return (kind == DescriptorKind::PIPE_READ || kind == DescriptorKind::EVENT ||
+                kind == DescriptorKind::TIMER) && process.space_.CanWriteDirect(args[1], args[2]);
+    }
+    return kind == DescriptorKind::EVENT ||
+           (kind == DescriptorKind::PIPE_WRITE &&
+            !(PipeEvents(*process.descriptors_[args[0]].Get()) & kPollError));
+}
+
+/**
  * @brief Handles an EL0 synchronous exception after installing its context on the boot CPU.
  * @param thread Caller or faulting user thread.
  * @param syndrome ESR_EL1 from the CPU on which the exception happened.
@@ -2203,7 +2419,7 @@ bool HandleUserSynchronous(Thread& thread, uint64_t syndrome, uintptr_t fault) n
     Process&       process        = *thread.process_;
     if (exceptionClass == 0x15 &&
         TryUserQuery(
-            {process.id_, thread.id_, process.compat_abi_}, process.space_, thread.frame_)) {
+            {process.id_, thread.id_, process.compat_abi_, &process.limits_}, process.space_, thread.frame_)) {
         RestoreTemporarySignalMask(thread);
         thread.parked_call_  = ThreadState::FREE;
         thread.wait_signals_ = 0;
@@ -2212,8 +2428,10 @@ bool HandleUserSynchronous(Thread& thread, uint64_t syndrome, uintptr_t fault) n
     }
 
     AccountBootRuntime();
-    // A system call can revoke mappings, replace the image or exit the whole process.
-    QuiesceProcess(process);
+    if (process.workers_ &&
+        (exceptionClass != 0x15 || !CanKeepWorkers(process, thread.frame_.registers_))) {
+        QuiesceProcess(process);
+    }
     if (exceptionClass == 0x15) {
         return Dispatch(thread);
     }
@@ -2261,7 +2479,9 @@ bool HandleUserSynchronous(Thread& thread, uint64_t syndrome, uintptr_t fault) n
  * @return Context with its user mappings installed, or null for the invoking shell.
  */
 const UserContext* Schedule() noexcept {
-    StopTimer();
+    if (g_timerArmed) {
+        StopTimer();
+    }
     AccountBootRuntime();
     RotateReadyThread(g_threads[g_current]);
     for (;;) {
@@ -2307,6 +2527,15 @@ const UserContext* Schedule() noexcept {
 }  // namespace
 
 /**
+ * @brief Ensures that an asynchronous transfer observes a stable user address space.
+ */
+void PrepareRingTransfer(Process& process) noexcept {
+    if (process.workers_) {
+        QuiesceProcess(process);
+    }
+}
+
+/**
  * @brief Enables EL1 translation and routes the virtual timer to the boot CPU.
  */
 void InitializeProcesses() noexcept {
@@ -2341,8 +2570,7 @@ void InitializeProcesses() noexcept {
     const uint64_t ticksPerMillisecond = CounterInterval(1) / 1000;
     InitializeFairScheduling(ticksPerMillisecond * 3);
     g_wakePreemptLag = ticksPerMillisecond;
-    InitializeEntropy();
-    InitializeEthernet();
+    InitializeVirtDevices();
     InitializeFileSystem();
     InitializeGraphicalSession();
     StartSecondaryCpus();
@@ -2427,12 +2655,9 @@ void HandleProcessInterrupt(unsigned interrupt) noexcept {
         ReceiveTerminalInterrupt();
     } else if (interrupt == kDeadlineTimerIrq) {
         AcknowledgeDeadline();
-    } else {
-        AcknowledgeEthernet(interrupt);
-        AcknowledgeBlockDevice(interrupt);
-        AcknowledgeEntropy(interrupt);
-        if (AcknowledgeVirtioInput(interrupt)) {
-            WakeIo();
+    } else if (Device* device = VirtInterruptDevice(interrupt)) {
+        if (device->Dispatch() && device->Owner() == &kVirtioInput) {
+            WakeIoWaiters(DisplayIoWaitQueue());
         }
     }
 }
@@ -2515,7 +2740,7 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
     }
 
     Thread& thread = g_threads[g_current];
-    thread.frame_  = *frame;
+    __builtin_memcpy_inline(&thread.frame_, frame, sizeof(*frame));
     if (irq) {
         AccountBootRuntime();
         const unsigned interrupt = DispatchVirtInterrupt();
@@ -2523,9 +2748,10 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
             WakeIo();
             return Schedule();
         }
+        const Device* device = VirtInterruptDevice(interrupt);
         if (interrupt == kTimer || interrupt == kDeadlineTimerIrq ||
             interrupt == kWorkerInterrupt || interrupt == kVirtConsoleInterrupt ||
-            IsVirtioInputInterrupt(interrupt)) {
+            (device && device->Owner() == &kVirtioInput)) {
             return Schedule();
         }
     } else {

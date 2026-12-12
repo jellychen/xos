@@ -19,6 +19,8 @@ const { values: args } = parseArgs({
         site: { type: "string" },
         "render-tests": { type: "string" },
         "baseline-render-tests": { type: "string" },
+        "d3d12-render-tests": { type: "string" },
+        backends: { type: "string" },
         "browser-report": { type: "string" },
         "angle-dir": { type: "string" },
         example: { type: "string" },
@@ -31,7 +33,7 @@ const { values: args } = parseArgs({
 if (!args.site || !args["render-tests"] || !args["browser-report"] || !args.output) {
     throw new Error("Use --site THREE_R187 --render-tests BINARY --browser-report JSON " +
         "--output JSON [--angle-dir DIRECTORY] [--baseline-render-tests BINARY] " +
-        "[--example ID] [--minimum-speedup RATIO] [--images DIRECTORY] [--pixels-only]");
+        "[--backends metal,gles,vulkan,d3d12] [--d3d12-render-tests FILE] [--example ID] [--minimum-speedup RATIO] [--images DIRECTORY] [--pixels-only]");
 }
 const pixelsOnly = args["pixels-only"] === true;
 const minimumSpeedup = Number(args["minimum-speedup"]);
@@ -128,11 +130,22 @@ if (args.example && (!fixtures.has(args.example) || !byId.has(args.example) ||
     byId.get(args.example).exclusion)) {
     throw new Error("Select an in-scope example with a registered native fixture");
 }
-const backends = ["metal", "gles", "vulkan"];
+const d3d12Binary = args["d3d12-render-tests"] ? resolve(args["d3d12-render-tests"]) : null;
+const supported = ["metal", "gles", "vulkan", "d3d12"];
+const backends = args.backends !== undefined ? args.backends.split(",") :
+    d3d12Binary ? supported : supported.slice(0, 3);
+if (backends.some(name => !supported.includes(name)) || new Set(backends).size !== backends.length ||
+    (d3d12Binary && !backends.includes("d3d12"))) {
+    throw new Error("Choose unique backends from " + supported.join(","));
+}
+// A remote or compatibility runner cannot establish a same-device performance ratio.
+if (d3d12Binary && !pixelsOnly) {
+    throw new Error("Use --pixels-only with a separate D3D12 runner. Time native Windows with --backends d3d12");
+}
 const orders = [
-    ["metal", "gles", "vulkan", "chrome"],
-    ["chrome", "vulkan", "gles", "metal"],
-    ["gles", "chrome", "metal", "vulkan"],
+    [...backends, "chrome"],
+    ["chrome", ...backends.toReversed()],
+    [...backends.slice(1, 2), "chrome", backends[0], ...backends.slice(2)],
 ];
 const profileStages = new Map([
     ["scene update + plan", "scenePlan"], ["prepare", "prepare"], ["encode", "encode"],
@@ -140,7 +153,7 @@ const profileStages = new Map([
 ]);
 const softwareDriver = /SwiftShader|llvmpipe|lavapipe|software rasterizer/i;
 const env = { ...process.env, NXR_REFERENCE_ANGLE: process.env.NXR_REFERENCE_ANGLE ??
-    (process.platform === "darwin" ? "metal" : "swiftshader") };
+    (process.platform === "darwin" ? "metal" : process.platform === "win32" ? "d3d11" : "swiftshader") };
 delete env.NXR_REFERENCE_MORPH_NO_SHADOWS;
 delete env.NXR_REFERENCE_LINEAR_RESOLVE;
 delete env.NXR_REFERENCE_SPATIAL_QUALITY;
@@ -248,15 +261,16 @@ function CompareNativeRuns(baseline, candidate, backend) {
 }
 
 /**
- * @brief Verify all three native paths against an original page and measure complete frames.
+ * @brief Verify the requested native paths against an original page and measure complete frames.
  * @param {{reference: string, native: string, skin?: boolean}} fixture Scene and pose checks.
  * @param {string} id Official manifest entry naming the output directory.
  * @return {Promise<object>} Capture logs, timing rounds and explicit gate results.
  */
 async function VerifyFixture(fixture, id) {
     const driverArgs = args["angle-dir"] ? ["--angle-dir=" + resolve(args["angle-dir"])] : [];
-    const native = (executable, backend, ...extra) => Run(executable,
-        ["--backend=" + backend, ...driverArgs, fixture.native, ...extra]);
+    const native = (executable, backend, ...extra) => Run(
+        backend === "d3d12" && d3d12Binary ? d3d12Binary : executable,
+        ["--backend=" + backend, ...(backend === "gles" ? driverArgs : []), fixture.native, ...extra]);
     const browser = (flag, ...extra) => Run(process.execPath, [comparator, site, flag, ...extra]);
     let skin = null;
     if (fixture.skin) {
@@ -266,6 +280,11 @@ async function VerifyFixture(fixture, id) {
         skin = exported.passed ? Run(process.execPath, [poseComparator, site, directory]) : exported;
     }
     const captures = backends.map(backend => join(scratch, backend + ".ppm"));
+    /*
+     * Reused names must never let a successful process with missing output
+     * receive credit for the previous example's pixels.
+     */
+    await Promise.all(captures.map(path => rm(path, { force: true })));
     const captureRuns = backends.map((backend, i) => native(binary, backend, "--output=" + captures[i]));
     const available = captures.filter((_, i) => captureRuns[i].passed);
     const stock = join(scratch, "three.ppm");
@@ -280,7 +299,7 @@ async function VerifyFixture(fixture, id) {
         const ticks = OfficialExampleFrames(fixture.reference.slice("--official-".length));
         const exported = Run(process.env.NXR_TEST_PYTHON ?? "python3", [
             fileURLToPath(new URL("./write-official-images.py", import.meta.url)), directory,
-            JSON.stringify(ticks), stock, ...available]);
+            JSON.stringify(ticks), stock, "--backends", backends.join(","), ...available]);
         images = exported.passed ? {
             directory: relative(dirname(resolve(args.output)), directory),
             frames: JSON.parse(exported.log),
@@ -291,6 +310,8 @@ async function VerifyFixture(fixture, id) {
         match => { const entry = JSON.parse(match[1]); return [entry.backend, entry]; }));
     const pixelsByBackend = Object.fromEntries(backends.map((backend, i) =>
         [backend, captureRuns[i].passed ? comparisons.get(backend) ?? null : null]));
+    // Require structured per-pose evidence, even when a capture process exits successfully.
+    pixels.passed &&= backends.every(backend => pixelsByBackend[backend]?.passed === true);
     if (pixelsOnly) {
         return { captures: captureRuns, pixels, pixelsByBackend, images, skin };
     }
@@ -321,7 +342,7 @@ async function VerifyFixture(fixture, id) {
         ? browser(fixture.reference, ...baselineCaptures)
         : { passed: false, log: "Baseline native capture failed" }) : null;
 
-    const runs = { chrome: [], metal: [], gles: [], vulkan: [] };
+    const runs = Object.fromEntries(["chrome", ...backends].map(backend => [backend, []]));
     const baselineRuns = baselineBinary ? Object.fromEntries(backends.map(backend => [backend, []])) : null;
     for (const [round, order] of orders.entries()) {
         for (const backend of order) {
@@ -458,15 +479,15 @@ try {
     }
     await mkdir(dirname(resolve(args.output)), { recursive: true });
     await writeFile(args.output, JSON.stringify({
-        revision: "187", manifestSha256, mode: pixelsOnly ? "pixels" : "full",
+        revision: "187", manifestSha256, backends, separateD3d12Runner: !!d3d12Binary, mode: pixelsOnly ? "pixels" : "full",
         minimumSpeedup: pixelsOnly ? null : minimumSpeedup,
         selectedExample: args.example ?? null, summary, results,
     }, null, 2) + "\n");
     if (args.images) {
         const root = resolve(args.images);
         await mkdir(root, { recursive: true });
-        const lines = ["# Three.js r187 与 Nerion 三后端画面对照", "",
-            "每张对照图上排依次为 Three.js、Metal、GLES、Vulkan。下排为各后端相对原图的绝对 RGB 差放大 8 倍。原始 PNG 均保留 640×432 像素。", "",
+        const lines = ["# Three.js r187 与 Nerion 画面对照", "",
+            `每张对照图上排依次为 Three.js、${backends.join("、")}。下排为各后端相对原图的绝对 RGB 差放大 8 倍。原始 PNG 均保留 640×432 像素。`, "",
             "## 已执行原生对照", ""];
         for (const row of scoped.filter(result => result.native)) {
             const links = row.native.images?.frames?.map(frame =>
@@ -486,7 +507,7 @@ try {
         if (!selected.passed) process.exitCode = 1;
     } else {
         const baselineGate = baselineBinary ? " and the native baseline gate" : "";
-        const criteria = pixelsOnly ? "three-backend pixel gate" :
+        const criteria = pixelsOnly ? `${backends.length}-backend pixel gate` :
             `≥${minimumSpeedup}× performance and spatial quality gates${baselineGate}`;
         console.log(`Passed ${passed}/${scoped.length} in-scope examples with the ${criteria}`);
         if (passed !== scoped.length) process.exitCode = 1;

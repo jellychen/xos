@@ -1,24 +1,44 @@
 /**
  * @file zlib.h
  * @brief Declares the native counterpart to the Node.js v26.4.0 zlib module.
- * @details Use Compress and Decompress for whole buffers. Use the format-specific Sync
+ * @details TryCompress, TryDecompress and the Try size and buffer operations are always
+ *          available. Missing formats return std::errc::operation_not_supported. Native
+ *          stream constructors report the same condition through Error::Code() == "unsupported".
+ *          For RPC messages use Format::SNAPPY, Format::LZ4, Format::LZ4_BLOCK or Format::LZF.
+ *          These formats process one complete message per call. The transport must supply
+ *          the exact block boundary. Set a decoded byte limit for incoming messages.
+ *          Use CompressFast to favor encoding speed, DecompressInto to reuse caller storage,
+ *          and DecompressText to produce a string directly. Use the format-specific Sync
  *          functions for codec options or the Create functions for chunked input. The
  *          asynchronous overloads deliver their result on the calling thread's run loop.
  * @code
- * auto compressed = XOS::Zlib::Compress("hello");
- * auto text = XOS::Zlib::DecompressText(compressed);
+ * auto compressed = XOS::Zlib::TryCompress("hello");
+ * if (compressed) {
+ *     auto text = XOS::Zlib::TryDecompressText(compressed.GetValue());
+ * }
  * @endcode
  */
 
 #ifndef NXR_COMPONENTS_ZLIB_ZLIB_H
 #define NXR_COMPONENTS_ZLIB_ZLIB_H
 
+#include "common/types/result.h"
 #include "system-support.h"
-#include "async-context.h"
+#include "types.h"
+
+#if !defined(XOS_ZLIB_PORTABLE_ONLY) && !defined(__wasi__) && \
+    __has_include("components/zlib/streams.h")
+#define XOS_ZLIB_HAS_STREAMS 1
 #include "constants.h"
 #include "error.h"
 #include "result.h"
 #include "streams.h"
+
+#if !defined(XOS_ZLIB_NO_WORKERS) && __has_include("components/zlib/async-context.h")
+#define XOS_ZLIB_HAS_ASYNC 1
+#include "async-context.h"
+#endif
+#endif
 
 #include <cstddef>
 #include <exception>
@@ -26,38 +46,125 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace XOS::Zlib {
 
 /**
- * @brief Wire formats for whole-buffer compression and decompression.
+ * @brief Result of a portable operation. Missing codecs return operation_not_supported.
+ * @tparam T Output type on success.
  */
-enum class Format {
-    /**
-     * @brief DEFLATE with gzip headers and trailers.
-     */
-    GZIP,
+template <class T>
+using CodecResult = Common::Result<T, std::errc>;
 
-    /**
-     * @brief DEFLATE with a zlib wrapper.
-     */
-    ZLIB,
+/**
+ * @brief Compress bytes without throwing, including on targets without codecs.
+ * @param input Borrowed bytes.
+ * @param format Output format.
+ * @return Compressed data or an error.
+ */
+[[nodiscard]] CodecResult<Buffer> TryCompress(Bytes input, Format format = Format::GZIP) noexcept;
 
-    /**
-     * @brief Raw DEFLATE bitstream.
-     */
-    DEFLATE_RAW,
+/**
+ * @brief Compress a string without throwing.
+ * @param input Borrowed string bytes.
+ * @param format Output format.
+ * @return Compressed data or an error.
+ */
+[[nodiscard]] inline CodecResult<Buffer> TryCompress(
+    std::string_view input,
+    Format           format = Format::GZIP) noexcept {
+    return TryCompress(AsBytes(input), format);
+}
 
-    /**
-     * @brief Brotli bitstream.
-     */
-    BROTLI,
+/**
+ * @brief Prefer compression speed over output size without throwing.
+ * @param input Borrowed bytes.
+ * @param format Output format.
+ * @return Compressed bytes or an error, including operation_not_supported.
+ */
+[[nodiscard]] CodecResult<Buffer> TryCompressFast(
+    Bytes  input,
+    Format format = Format::GZIP) noexcept;
 
-    /**
-     * @brief Zstandard frame.
-     */
-    ZSTD,
-};
+/**
+ * @brief Compress string bytes with speed-oriented settings.
+ * @param input Borrowed string bytes.
+ * @param format Output format.
+ * @return Compressed bytes or an error.
+ */
+[[nodiscard]] inline CodecResult<Buffer> TryCompressFast(
+    std::string_view input,
+    Format           format = Format::GZIP) noexcept {
+    return TryCompressFast(AsBytes(input), format);
+}
+
+/**
+ * @brief Decode bytes without throwing.
+ * @param input Compressed bytes.
+ * @param format Input format.
+ * @param maxOutputLength Maximum decoded size.
+ * @return Decoded bytes or an error.
+ */
+[[nodiscard]] CodecResult<Buffer> TryDecompress(
+    Bytes       input,
+    Format      format          = Format::GZIP,
+    std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max()) noexcept;
+
+/**
+ * @brief Decode directly into a string without throwing.
+ * @param input Compressed bytes.
+ * @param format Input format.
+ * @param maxOutputLength Maximum decoded size.
+ * @return Decoded string or an error.
+ */
+[[nodiscard]] CodecResult<std::string> TryDecompressText(
+    Bytes       input,
+    Format      format          = Format::GZIP,
+    std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max()) noexcept;
+
+/**
+ * @brief Read a decoded size hint without decompressing the payload.
+ * @param input Compressed bytes borrowed for the call.
+ * @param format Format of the input, gzip by default.
+ * @return The advertised byte count, or std::nullopt if a hint is unavailable.
+ * @details For gzip, pass one complete member with no trailing bytes. Its trailer records
+ *          the size modulo 4 GiB. For Zstandard, the hint comes from the first frame,
+ *          when that frame advertises its size. Snappy carries a length prefix. LZ4 frames
+ *          may include a content size. Raw LZ4 and LZF require MeasureDecompressedSize.
+ *          The metadata is unchecked and can be
+ *          incorrect or exceed an application limit. Use MeasureDecompressedSize when
+ *          you need the actual output size, including for formats without size metadata.
+ */
+[[nodiscard]] std::optional<std::size_t> EstimateDecompressedSize(
+    Bytes  input,
+    Format format = Format::GZIP) noexcept;
+
+/**
+ * @brief Count decoded bytes without allocating a complete output buffer.
+ * @param input Compressed bytes.
+ * @param format Input format.
+ * @param maxOutputLength Maximum decoded size.
+ * @return Exact size or an error.
+ */
+[[nodiscard]] CodecResult<std::size_t> TryMeasureDecompressedSize(
+    Bytes       input,
+    Format      format          = Format::GZIP,
+    std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max()) noexcept;
+
+/**
+ * @brief Decode into existing storage without throwing.
+ * @param input Compressed bytes.
+ * @param output Destination, left unchanged when the codec is unsupported.
+ * @param format Input format.
+ * @return Bytes written or an error. A short buffer may contain partial output.
+ */
+[[nodiscard]] CodecResult<std::size_t> TryDecompressInto(
+    Bytes                   input,
+    std::span<std::uint8_t> output,
+    Format                  format = Format::GZIP) noexcept;
+
+#if defined(XOS_ZLIB_HAS_STREAMS)
 
 /**
  * @brief Compress a buffer synchronously using the format's default settings.
@@ -82,19 +189,28 @@ enum class Format {
 [[nodiscard]] Buffer Compress(std::string_view input, Format format = Format::GZIP);
 
 /**
- * @brief Read a decoded size hint without decompressing the payload.
- * @param input Compressed bytes borrowed for the call.
- * @param format Format of the input, gzip by default.
- * @return The advertised byte count, or std::nullopt if a hint is unavailable.
- * @details For gzip, pass one complete member with no trailing bytes. Its trailer records
- *          the size modulo 4 GiB. For Zstandard, the hint comes from the first frame,
- *          when that frame advertises its size. The metadata is unchecked and can be
- *          incorrect or exceed an application limit. Use MeasureDecompressedSize when
- *          you need the actual output size, including for formats without size metadata.
+ * @brief Prefer compression speed over output size for a complete buffer.
+ * @details Uses DEFLATE level 1, Brotli quality 0 or Zstandard level 1. Encoded
+ *          bytes may differ between backends but retain the requested wire format.
+ * @param input Borrowed input bytes.
+ * @param format Output format.
+ * @return Compressed bytes.
+ * @throws std::invalid_argument If the format is unknown.
+ * @throws Error If the codec fails or is unavailable.
+ * @throws std::bad_alloc If allocation fails.
  */
-[[nodiscard]] std::optional<std::size_t> EstimateDecompressedSize(
-    Bytes  input,
-    Format format = Format::GZIP) noexcept;
+[[nodiscard]] Buffer CompressFast(Bytes input, Format format = Format::GZIP);
+
+/**
+ * @brief Compress a string using speed-oriented settings.
+ * @param input Borrowed string bytes.
+ * @param format Output format.
+ * @return Compressed bytes.
+ * @throws std::exception If compression or allocation fails.
+ */
+[[nodiscard]] inline Buffer CompressFast(std::string_view input, Format format = Format::GZIP) {
+    return CompressFast(AsBytes(input), format);
+}
 
 /**
  * @brief Count the bytes a whole-buffer decode produces without storing the decoded buffer.
@@ -159,16 +275,6 @@ DecompressInto(Bytes input, std::span<std::uint8_t> output, Format format = Form
     std::size_t maxOutputLength = std::numeric_limits<std::size_t>::max());
 
 /**
- * @brief Receives the codec exception, or a null exception and owned output.
- */
-using Completion = Common::OnceCallback<void(std::exception_ptr, Result)>;
-
-/**
- * @brief Reports whether a one-shot operation was accepted by the task queues.
- */
-using Submission = Common::Result<Common::TaskTicket, std::errc>;
-
-/**
  * @brief Compresses data with a zlib wrapper.
  * @param options Codec settings copied as needed by the stream.
  * @return An open stream.
@@ -183,21 +289,6 @@ using Submission = Common::Result<Common::TaskTicket, std::errc>;
  * @throws std::exception If input, settings, or output size are invalid, or allocation fails.
  */
 [[nodiscard]] Result DeflateSync(Bytes input, const Options& options = {});
-
-/**
- * @brief Compresses data with a zlib wrapper.
- * @param context Worker pool and owner reply loop.
- * @param input Bytes copied before returning.
- * @param callback Completion invoked on the reply loop with an error or result.
- * @param options Codec and result settings copied before returning.
- * @return A worker ticket or the reason submission was rejected.
- * @throws std::bad_alloc If submission data cannot be allocated.
- */
-[[nodiscard]] Submission Deflate(
-    const AsyncContext& context,
-    Bytes               input,
-    Completion&&        callback,
-    const Options&      options = {});
 
 /**
  * @brief Decompresses zlib-wrapped data.
@@ -216,21 +307,6 @@ using Submission = Common::Result<Common::TaskTicket, std::errc>;
 [[nodiscard]] Result InflateSync(Bytes input, const Options& options = {});
 
 /**
- * @brief Decompresses zlib-wrapped data.
- * @param context Worker pool and owner reply loop.
- * @param input Bytes copied before returning.
- * @param callback Completion invoked on the reply loop with an error or result.
- * @param options Codec and result settings copied before returning.
- * @return A worker ticket or the reason submission was rejected.
- * @throws std::bad_alloc If submission data cannot be allocated.
- */
-[[nodiscard]] Submission Inflate(
-    const AsyncContext& context,
-    Bytes               input,
-    Completion&&        callback,
-    const Options&      options = {});
-
-/**
  * @brief Compresses data with a gzip wrapper.
  * @param options Codec settings copied as needed by the stream.
  * @return An open stream.
@@ -245,18 +321,6 @@ using Submission = Common::Result<Common::TaskTicket, std::errc>;
  * @throws std::exception If input, settings, or output size are invalid, or allocation fails.
  */
 [[nodiscard]] Result GzipSync(Bytes input, const Options& options = {});
-
-/**
- * @brief Compresses data with a gzip wrapper.
- * @param context Worker pool and owner reply loop.
- * @param input Bytes copied before returning.
- * @param callback Completion invoked on the reply loop with an error or result.
- * @param options Codec and result settings copied before returning.
- * @return A worker ticket or the reason submission was rejected.
- * @throws std::bad_alloc If submission data cannot be allocated.
- */
-[[nodiscard]] Submission
-Gzip(const AsyncContext& context, Bytes input, Completion&& callback, const Options& options = {});
 
 /**
  * @brief Decompresses gzip members.
@@ -275,21 +339,6 @@ Gzip(const AsyncContext& context, Bytes input, Completion&& callback, const Opti
 [[nodiscard]] Result GunzipSync(Bytes input, const Options& options = {});
 
 /**
- * @brief Decompresses gzip members.
- * @param context Worker pool and owner reply loop.
- * @param input Bytes copied before returning.
- * @param callback Completion invoked on the reply loop with an error or result.
- * @param options Codec and result settings copied before returning.
- * @return A worker ticket or the reason submission was rejected.
- * @throws std::bad_alloc If submission data cannot be allocated.
- */
-[[nodiscard]] Submission Gunzip(
-    const AsyncContext& context,
-    Bytes               input,
-    Completion&&        callback,
-    const Options&      options = {});
-
-/**
  * @brief Compresses raw DEFLATE data.
  * @param options Codec settings copied as needed by the stream.
  * @return An open stream.
@@ -304,21 +353,6 @@ Gzip(const AsyncContext& context, Bytes input, Completion&& callback, const Opti
  * @throws std::exception If input, settings, or output size are invalid, or allocation fails.
  */
 [[nodiscard]] Result DeflateRawSync(Bytes input, const Options& options = {});
-
-/**
- * @brief Compresses raw DEFLATE data.
- * @param context Worker pool and owner reply loop.
- * @param input Bytes copied before returning.
- * @param callback Completion invoked on the reply loop with an error or result.
- * @param options Codec and result settings copied before returning.
- * @return A worker ticket or the reason submission was rejected.
- * @throws std::bad_alloc If submission data cannot be allocated.
- */
-[[nodiscard]] Submission DeflateRaw(
-    const AsyncContext& context,
-    Bytes               input,
-    Completion&&        callback,
-    const Options&      options = {});
 
 /**
  * @brief Decompresses raw DEFLATE data.
@@ -337,21 +371,6 @@ Gzip(const AsyncContext& context, Bytes input, Completion&& callback, const Opti
 [[nodiscard]] Result InflateRawSync(Bytes input, const Options& options = {});
 
 /**
- * @brief Decompresses raw DEFLATE data.
- * @param context Worker pool and owner reply loop.
- * @param input Bytes copied before returning.
- * @param callback Completion invoked on the reply loop with an error or result.
- * @param options Codec and result settings copied before returning.
- * @return A worker ticket or the reason submission was rejected.
- * @throws std::bad_alloc If submission data cannot be allocated.
- */
-[[nodiscard]] Submission InflateRaw(
-    const AsyncContext& context,
-    Bytes               input,
-    Completion&&        callback,
-    const Options&      options = {});
-
-/**
  * @brief Detects and decompresses gzip or zlib-wrapped data.
  * @param options Codec settings copied as needed by the stream.
  * @return An open stream.
@@ -366,18 +385,6 @@ Gzip(const AsyncContext& context, Bytes input, Completion&& callback, const Opti
  * @throws std::exception If input, settings, or output size are invalid, or allocation fails.
  */
 [[nodiscard]] Result UnzipSync(Bytes input, const Options& options = {});
-
-/**
- * @brief Detects and decompresses gzip or zlib-wrapped data.
- * @param context Worker pool and owner reply loop.
- * @param input Bytes copied before returning.
- * @param callback Completion invoked on the reply loop with an error or result.
- * @param options Codec and result settings copied before returning.
- * @return A worker ticket or the reason submission was rejected.
- * @throws std::bad_alloc If submission data cannot be allocated.
- */
-[[nodiscard]] Submission
-Unzip(const AsyncContext& context, Bytes input, Completion&& callback, const Options& options = {});
 
 /**
  * @brief Decompresses Brotli data.
@@ -396,21 +403,6 @@ Unzip(const AsyncContext& context, Bytes input, Completion&& callback, const Opt
 [[nodiscard]] Result BrotliDecompressSync(Bytes input, const BrotliOptions& options = {});
 
 /**
- * @brief Decompresses Brotli data.
- * @param context Worker pool and owner reply loop.
- * @param input Bytes copied before returning.
- * @param callback Completion invoked on the reply loop with an error or result.
- * @param options Codec and result settings copied before returning.
- * @return A worker ticket or the reason submission was rejected.
- * @throws std::bad_alloc If submission data cannot be allocated.
- */
-[[nodiscard]] Submission BrotliDecompress(
-    const AsyncContext&  context,
-    Bytes                input,
-    Completion&&         callback,
-    const BrotliOptions& options = {});
-
-/**
  * @brief Compresses Brotli data.
  * @param options Codec settings copied as needed by the stream.
  * @return An open stream.
@@ -425,21 +417,6 @@ Unzip(const AsyncContext& context, Bytes input, Completion&& callback, const Opt
  * @throws std::exception If input, settings, or output size are invalid, or allocation fails.
  */
 [[nodiscard]] Result BrotliCompressSync(Bytes input, const BrotliOptions& options = {});
-
-/**
- * @brief Compresses Brotli data.
- * @param context Worker pool and owner reply loop.
- * @param input Bytes copied before returning.
- * @param callback Completion invoked on the reply loop with an error or result.
- * @param options Codec and result settings copied before returning.
- * @return A worker ticket or the reason submission was rejected.
- * @throws std::bad_alloc If submission data cannot be allocated.
- */
-[[nodiscard]] Submission BrotliCompress(
-    const AsyncContext&  context,
-    Bytes                input,
-    Completion&&         callback,
-    const BrotliOptions& options = {});
 
 /**
  * @brief Compresses Zstandard data.
@@ -458,21 +435,6 @@ Unzip(const AsyncContext& context, Bytes input, Completion&& callback, const Opt
 [[nodiscard]] Result ZstdCompressSync(Bytes input, const ZstdOptions& options = {});
 
 /**
- * @brief Compresses Zstandard data.
- * @param context Worker pool and owner reply loop.
- * @param input Bytes copied before returning.
- * @param callback Completion invoked on the reply loop with an error or result.
- * @param options Codec and result settings copied before returning.
- * @return A worker ticket or the reason submission was rejected.
- * @throws std::bad_alloc If submission data cannot be allocated.
- */
-[[nodiscard]] Submission ZstdCompress(
-    const AsyncContext& context,
-    Bytes               input,
-    Completion&&        callback,
-    const ZstdOptions&  options = {});
-
-/**
  * @brief Decompresses Zstandard data.
  * @param options Codec settings copied as needed by the stream.
  * @return An open stream.
@@ -489,21 +451,6 @@ Unzip(const AsyncContext& context, Bytes input, Completion&& callback, const Opt
 [[nodiscard]] Result ZstdDecompressSync(Bytes input, const ZstdOptions& options = {});
 
 /**
- * @brief Decompresses Zstandard data.
- * @param context Worker pool and owner reply loop.
- * @param input Bytes copied before returning.
- * @param callback Completion invoked on the reply loop with an error or result.
- * @param options Codec and result settings copied before returning.
- * @return A worker ticket or the reason submission was rejected.
- * @throws std::bad_alloc If submission data cannot be allocated.
- */
-[[nodiscard]] Submission ZstdDecompress(
-    const AsyncContext& context,
-    Bytes               input,
-    Completion&&        callback,
-    const ZstdOptions&  options = {});
-
-/**
  * @brief Update a CRC-32 checksum using the IEEE polynomial.
  * @param input Bytes borrowed for the call.
  * @param value Prior CRC-32, or zero for the first chunk.
@@ -518,6 +465,181 @@ Unzip(const AsyncContext& context, Bytes input, Completion&& callback, const Opt
  * @return Updated checksum.
  */
 [[nodiscard]] std::uint32_t Crc32(std::string_view input, std::uint32_t value = 0) noexcept;
+
+#if defined(XOS_ZLIB_HAS_ASYNC)
+
+/**
+ * @brief Receives the codec exception, or a null exception and owned output.
+ */
+using Completion = Common::OnceCallback<void(std::exception_ptr, Result)>;
+
+/**
+ * @brief Reports whether a one-shot operation was accepted by the task queues.
+ */
+using Submission = Common::Result<Common::TaskTicket, std::errc>;
+
+/**
+ * @brief Compresses data with a zlib wrapper.
+ * @param context Worker pool and owner reply loop.
+ * @param input Bytes copied before returning.
+ * @param callback Completion invoked on the reply loop with an error or result.
+ * @param options Codec and result settings copied before returning.
+ * @return A worker ticket or the reason submission was rejected.
+ * @throws std::bad_alloc If submission data cannot be allocated.
+ */
+[[nodiscard]] Submission Deflate(
+    const AsyncContext& context,
+    Bytes               input,
+    Completion&&        callback,
+    const Options&      options = {});
+
+/**
+ * @brief Decompresses zlib-wrapped data.
+ * @param context Worker pool and owner reply loop.
+ * @param input Bytes copied before returning.
+ * @param callback Completion invoked on the reply loop with an error or result.
+ * @param options Codec and result settings copied before returning.
+ * @return A worker ticket or the reason submission was rejected.
+ * @throws std::bad_alloc If submission data cannot be allocated.
+ */
+[[nodiscard]] Submission Inflate(
+    const AsyncContext& context,
+    Bytes               input,
+    Completion&&        callback,
+    const Options&      options = {});
+
+/**
+ * @brief Compresses data with a gzip wrapper.
+ * @param context Worker pool and owner reply loop.
+ * @param input Bytes copied before returning.
+ * @param callback Completion invoked on the reply loop with an error or result.
+ * @param options Codec and result settings copied before returning.
+ * @return A worker ticket or the reason submission was rejected.
+ * @throws std::bad_alloc If submission data cannot be allocated.
+ */
+[[nodiscard]] Submission
+Gzip(const AsyncContext& context, Bytes input, Completion&& callback, const Options& options = {});
+
+/**
+ * @brief Decompresses gzip members.
+ * @param context Worker pool and owner reply loop.
+ * @param input Bytes copied before returning.
+ * @param callback Completion invoked on the reply loop with an error or result.
+ * @param options Codec and result settings copied before returning.
+ * @return A worker ticket or the reason submission was rejected.
+ * @throws std::bad_alloc If submission data cannot be allocated.
+ */
+[[nodiscard]] Submission Gunzip(
+    const AsyncContext& context,
+    Bytes               input,
+    Completion&&        callback,
+    const Options&      options = {});
+
+/**
+ * @brief Compresses raw DEFLATE data.
+ * @param context Worker pool and owner reply loop.
+ * @param input Bytes copied before returning.
+ * @param callback Completion invoked on the reply loop with an error or result.
+ * @param options Codec and result settings copied before returning.
+ * @return A worker ticket or the reason submission was rejected.
+ * @throws std::bad_alloc If submission data cannot be allocated.
+ */
+[[nodiscard]] Submission DeflateRaw(
+    const AsyncContext& context,
+    Bytes               input,
+    Completion&&        callback,
+    const Options&      options = {});
+
+/**
+ * @brief Decompresses raw DEFLATE data.
+ * @param context Worker pool and owner reply loop.
+ * @param input Bytes copied before returning.
+ * @param callback Completion invoked on the reply loop with an error or result.
+ * @param options Codec and result settings copied before returning.
+ * @return A worker ticket or the reason submission was rejected.
+ * @throws std::bad_alloc If submission data cannot be allocated.
+ */
+[[nodiscard]] Submission InflateRaw(
+    const AsyncContext& context,
+    Bytes               input,
+    Completion&&        callback,
+    const Options&      options = {});
+
+/**
+ * @brief Detects and decompresses gzip or zlib-wrapped data.
+ * @param context Worker pool and owner reply loop.
+ * @param input Bytes copied before returning.
+ * @param callback Completion invoked on the reply loop with an error or result.
+ * @param options Codec and result settings copied before returning.
+ * @return A worker ticket or the reason submission was rejected.
+ * @throws std::bad_alloc If submission data cannot be allocated.
+ */
+[[nodiscard]] Submission
+Unzip(const AsyncContext& context, Bytes input, Completion&& callback, const Options& options = {});
+
+/**
+ * @brief Decompresses Brotli data.
+ * @param context Worker pool and owner reply loop.
+ * @param input Bytes copied before returning.
+ * @param callback Completion invoked on the reply loop with an error or result.
+ * @param options Codec and result settings copied before returning.
+ * @return A worker ticket or the reason submission was rejected.
+ * @throws std::bad_alloc If submission data cannot be allocated.
+ */
+[[nodiscard]] Submission BrotliDecompress(
+    const AsyncContext&  context,
+    Bytes                input,
+    Completion&&         callback,
+    const BrotliOptions& options = {});
+
+/**
+ * @brief Compresses Brotli data.
+ * @param context Worker pool and owner reply loop.
+ * @param input Bytes copied before returning.
+ * @param callback Completion invoked on the reply loop with an error or result.
+ * @param options Codec and result settings copied before returning.
+ * @return A worker ticket or the reason submission was rejected.
+ * @throws std::bad_alloc If submission data cannot be allocated.
+ */
+[[nodiscard]] Submission BrotliCompress(
+    const AsyncContext&  context,
+    Bytes                input,
+    Completion&&         callback,
+    const BrotliOptions& options = {});
+
+/**
+ * @brief Compresses Zstandard data.
+ * @param context Worker pool and owner reply loop.
+ * @param input Bytes copied before returning.
+ * @param callback Completion invoked on the reply loop with an error or result.
+ * @param options Codec and result settings copied before returning.
+ * @return A worker ticket or the reason submission was rejected.
+ * @throws std::bad_alloc If submission data cannot be allocated.
+ */
+[[nodiscard]] Submission ZstdCompress(
+    const AsyncContext& context,
+    Bytes               input,
+    Completion&&        callback,
+    const ZstdOptions&  options = {});
+
+/**
+ * @brief Decompresses Zstandard data.
+ * @param context Worker pool and owner reply loop.
+ * @param input Bytes copied before returning.
+ * @param callback Completion invoked on the reply loop with an error or result.
+ * @param options Codec and result settings copied before returning.
+ * @return A worker ticket or the reason submission was rejected.
+ * @throws std::bad_alloc If submission data cannot be allocated.
+ */
+[[nodiscard]] Submission ZstdDecompress(
+    const AsyncContext& context,
+    Bytes               input,
+    Completion&&        callback,
+    const ZstdOptions&  options = {});
+
+#endif  // XOS_ZLIB_HAS_ASYNC
+
+#endif  // XOS_ZLIB_HAS_STREAMS
 
 }  // namespace XOS::Zlib
 

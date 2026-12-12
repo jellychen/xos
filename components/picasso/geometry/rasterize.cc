@@ -8,6 +8,7 @@
 
 #include "binary-rasterizer.h"
 #include "coverage.h"
+#include "coverage-workspace.h"
 
 #if defined(XOS_PICASSO_COVERAGE_CACHE)
 #include "coverage-cache.h"
@@ -142,23 +143,30 @@ void EmitRectangle(
  * @brief Accumulates analytic coverage for each intersected row and merges runs of equal mask.
  * @param spans Trapezoids in ascending band order.
  * @param bounds Visible pixel region encompassing the trapezoids.
+ * @param workspace Optional scratch owned by the current canvas.
  * @param data User data forwarded to the writer.
  * @param writer Callback that consumes a visible region.
  */
 void EmitGrayCoverage(
     std::span<const Trapezoid> spans,
     RasterBounds               bounds,
+    CoverageWorkspace*         workspace,
     void*                      data,
     CoverageWriter             writer) {
     /*
      * Allocate all scanline buffers before writing pixels. Whole interior areas
      * are represented as a prefix sum, with explicit area only on moving edges.
      */
-    const auto                 count = static_cast<std::size_t>(bounds.right_ - bounds.left_);
-    std::vector<double>        coverage(count);
-    std::vector<double>        deltas(count + 1);
-    std::vector<std::uint64_t> touched(count / 64 + 1);
-    auto                       first = spans.begin();
+    const auto            count = static_cast<std::size_t>(bounds.right_ - bounds.left_);
+    constexpr std::size_t kMaxRetainedWidth = 4096;
+    CoverageWorkspace     local;
+    auto&                 work = workspace && count <= kMaxRetainedWidth ? *workspace : local;
+    work.areas_.assign(count * 2 + 1, 0.0);
+    work.touched_.assign(count / 64 + 1, 0);
+    auto coverage = std::span(work.areas_).first(count);
+    auto deltas   = std::span(work.areas_).subspan(count);
+    auto touched  = std::span(work.touched_);
+    auto first    = spans.begin();
     for (int y = bounds.top_; y < bounds.bottom_; ++y) {
         while (first != spans.end() && first->bottom_ <= y) {
             ++first;
@@ -171,6 +179,18 @@ void EmitGrayCoverage(
             continue;
         }
         if (first + 1 == end) {
+            /*
+             * Walk an uninterrupted band together. The last partial row can
+             * share pixels with the next band and still needs the accumulator.
+             */
+            const double stop =
+                end == spans.end() ? first->bottom_ : std::min(first->bottom_, end->top_);
+            const int limit = std::min(bounds.bottom_, static_cast<int>(std::floor(stop)));
+            if (limit > y + 1) {
+                EmitTrapezoidRows(*first, y, limit, bounds.left_, bounds.right_, data, writer);
+                y = limit - 1;
+                continue;
+            }
             EmitTrapezoidRow(*first, y, bounds.left_, bounds.right_, data, writer);
             continue;
         }
@@ -271,6 +291,7 @@ void RasterizeRectangle(
  * @param data User data forwarded to the writer.
  * @param writer Callback that consumes a visible region.
  * @param cache Optional cache for exact coverage of recently drawn paths.
+ * @param workspace Optional reusable scanline storage for uncached coverage.
  */
 void RasterizePath(
     const Path&                     path,
@@ -280,7 +301,8 @@ void RasterizePath(
     double                          tolerance,
     void*                           data,
     CoverageWriter                  writer,
-    [[maybe_unused]] CoverageCache* cache) {
+    [[maybe_unused]] CoverageCache* cache,
+    CoverageWorkspace*              workspace) {
     /*
      * Preserve path tolerance validation independently of the fast rectangle path.
      */
@@ -311,7 +333,7 @@ void RasterizePath(
 #endif
 
     if (antialias == Antialias::NONE) {
-        RasterizeBinary(path, clip, rule, tolerance, data, writer);
+        RasterizeBinary(path, clip, rule, tolerance, data, writer, workspace);
         return;
     }
 #if defined(XOS_PICASSO_POLYGON_GROUPS)
@@ -319,11 +341,15 @@ void RasterizePath(
         return;
     }
 #endif
-    const auto spans =
-        Tessellate(path, nullptr, PathOperation::UNION, rule, FillRule::WINDING, tolerance);
+    auto spans = Tessellate(
+        path, nullptr, PathOperation::UNION, rule, FillRule::WINDING, tolerance, workspace);
     const auto bounds = ClipTrapezoids(spans, clip);
     if (!bounds.IsEmpty()) {
-        EmitGrayCoverage(spans, bounds, data, writer);
+        EmitGrayCoverage(spans, bounds, workspace, data, writer);
+    }
+    if (workspace && spans.capacity() <= 512) {
+        spans.clear();
+        spans.swap(workspace->spans_);
     }
 }
 

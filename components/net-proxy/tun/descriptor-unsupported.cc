@@ -5,6 +5,20 @@
 
 #include "network-backend.h"
 
+#include "virtual-network.h"
+
+namespace XOS::NetProxy {
+
+/**
+ * @brief Report that this backend never consumes the caller's descriptor.
+ * @return False.
+ */
+bool VirtualNetwork::SupportsDescriptor() noexcept {
+    return false;
+}
+
+}  // namespace XOS::NetProxy
+
 namespace XOS::NetProxy::Detail {
 
 /**

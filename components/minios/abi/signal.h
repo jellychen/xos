@@ -19,6 +19,7 @@ constexpr size_t   kQueuedValueOffset   = 24;
 constexpr int      kSiQueue             = -1;
 constexpr unsigned kSigKill             = 9;
 constexpr unsigned kSigSegv             = 11;
+constexpr unsigned kSigFileSize = 25;
 constexpr unsigned kSigPipe             = 13;
 constexpr unsigned kSigChild            = 17;
 constexpr unsigned kSigContinue         = 18;

@@ -61,6 +61,7 @@
 #include <limits>
 #include <string_view>
 #include <thread>
+#include <typeinfo>
 #include <utility>
 
 namespace XOS::UI {
@@ -1600,6 +1601,53 @@ void CheckBuilder() {
     LayoutOptions options;
     options.theme_    = &*theme;
     options.on_event_ = [&](std::string_view name, ViewEvent&) { received = name; };
+    {
+        ViewFactory registry;
+        const auto tags = registry.GetRegisteredTags();
+        Require(!tags.empty() && std::ranges::is_sorted(tags), "discover the active XML registry");
+        for (const auto& tag : tags) {
+            const auto instance = registry.Create(tag);
+            std::string route;
+            LayoutOptions contract;
+            contract.on_event_ = [&](std::string_view action, ViewEvent&) { route += action; };
+            contract.bind_controller_ = [&](std::string_view name, Element& target) {
+                return name == "install" && target.GetOpacity() == 0.5f && target.GetParent() &&
+                       target.SetOpacity(0.75f);
+            };
+            const auto xml = "<Flex on-capture-probe='C' on-bubble-probe='B'><" + tag +
+                " id='item' opacity='0.5' bind-controller='install' on-probe='T'/></Flex>";
+            const auto tree = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(xml, contract, error));
+            Require(tree != nullptr, tag + " failed XML construction: " + error);
+            const auto item = tree->FindViewById("item");
+            const auto* fromCode = instance.get();
+            const auto* fromXml = item.get();
+            Require(fromCode && fromXml && typeid(*fromCode) == typeid(*fromXml) &&
+                        item->GetOpacity() == 0.75f && item->EmitEvent("probe") && route == "CTB",
+                    tag + " failed the shared C++/XML control and event contract");
+            const auto listener = item->AddEventListener("probe", [&](ViewEvent&) { route += 'L'; });
+            route.clear();
+            Require(listener && item->EmitEvent("probe") && route == "CTLB", tag + " target listener");
+            item->RemoveEventListener(listener);
+            route.clear();
+            Require(item->EmitEvent("probe") && route == "CTB", tag + " listener removal");
+        }
+        int calls = 0;
+        LayoutOptions bindings;
+        bindings.bind_controller_ = [&](std::string_view name, Element& element) {
+            ++calls;
+            const auto* group = dynamic_cast<ElementGroup*>(&element);
+            return name == "accept" && group && group->FindViewById("child");
+        };
+        Require(!BuildLayoutXml("<Flex bind-controller='accept'><Unknown/></Flex>", bindings, error) &&
+                    calls == 0, "invalid descendants must not install application controllers");
+        Require(BuildLayoutXml("<Flex bind-controller='accept'><View id='child'/></Flex>",
+                               bindings, error) && calls == 1, "controllers can inspect completed children");
+        Require(!BuildLayoutXml("<View bind-controller='unknown'/>", bindings, error) &&
+                    error.find("unknown") != std::string::npos, "diagnose rejected controller names");
+        Require(!BuildLayoutXml("<View bind-controller='missing'/>", {}, error) &&
+                    !BuildLayoutXml("<View bind-controller=''/>", bindings, error),
+                "diagnose missing controller configuration");
+    }
     auto root         = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
         R"(
         <Flex width="100%" height="100%" padding="8">
@@ -1688,6 +1736,12 @@ void CheckCustomComponent() {
     Require(
         std::filesystem::path(panel->GetFile()) == options.directory_ / "art.svg",
         "resolve a custom relative path");
+    Require(factory.Register<Detail::BuilderProbe>("MediaProbe", {.src_accepts_http_ = true}),
+            "register a mixed URL and local media source");
+    const auto media = std::dynamic_pointer_cast<Detail::BuilderProbe>(BuildLayoutXml(
+        R"(<MediaProbe src="https://media.example/video.mp4?q=1&amp;x=2"/>)", options, error));
+    Require(media && media->GetFile() == "https://media.example/video.mp4?q=1&x=2",
+            "preserve a media URL when the XML file has a base directory");
     Require(
         panel->SetAttribute("confirm-child", "content") && action == "showPanel",
         "deliver the custom component's runtime event");
@@ -4563,6 +4617,22 @@ void CheckYogaFlexLines() {
     Require(YGNodeLayoutGetLeft(constrained) == 58 && YGNodeLayoutGetLeft(flexible) == 0 &&
                 YGNodeLayoutGetTop(secondLine) == 10,
             "keep right-to-left line placement after a constraint change");
+
+    std::unique_ptr<YGNode, decltype(&YGNodeFreeRecursive)> wide(YGNodeNew(), YGNodeFreeRecursive);
+    YGNodeStyleSetFlexDirection(wide.get(), YGFlexDirectionRow);
+    YGNodeStyleSetFlexWrap(wide.get(), YGWrapWrap);
+    std::array<YGNodeRef, 19> items{};
+    for (auto& item : items) {
+        item = add(wide.get(), 10);
+    }
+    for (const int columns : {8, 9, 19, 10, 7}) {
+        YGNodeCalculateLayout(wide.get(), columns * 40.f, YGUndefined, YGDirectionLTR);
+        for (int index = 0; index < static_cast<int>(items.size()); ++index) {
+            Require(YGNodeLayoutGetLeft(items[index]) == index % columns * 40 &&
+                        YGNodeLayoutGetTop(items[index]) == index / columns * 10,
+                    "preserve every item when consecutive lines cross the inline storage limit");
+        }
+    }
 }
 
 /**
@@ -5118,6 +5188,28 @@ void CheckCanvasLayer(SkCanvas& destination) {
     Require(draws == 4 && density == 1.25f && buffer == SkISize::Make(30, 20) &&
                 pixel(28, 18) == SK_ColorGREEN && pixel(31, 18) == SK_ColorTRANSPARENT,
             "allocate and composite the canvas at a fractional device scale");
+    Require(child->IsLayerCachingEnabled() && !child->SetAttribute("layer-cache", "unknown") &&
+                child->SetAttribute("layer-cache", "false") && !child->IsLayerCachingEnabled(),
+            "opt into shared parent tiles through the canvas attribute");
+    int directDraws = 0;
+    child->SetPaintCallback([&](SkCanvas* paint) {
+        ++directDraws;
+        paint->scale(2, 2);
+        const auto metrics = child->GetCanvasMetrics();
+        Require(metrics.physical_size_ == SkISize::Make(30, 20) &&
+                    metrics.pixel_ratio_ == SkSize::Make(1.25f, 1.25f),
+                "preserve device metrics while painting into the parent tile recorder");
+        paint->drawColor(SK_ColorBLUE);
+    });
+    draw(1.25f);
+    draw(1.25f);
+    Require(directDraws == 1 && pixel(28, 18) == SK_ColorBLUE &&
+                pixel(31, 18) == SK_ColorTRANSPARENT,
+            "reuse a direct canvas through the enclosing tile and preserve its clip");
+    child->SetLayerCachingEnabled(true);
+    draw(1.25f);
+    Require(directDraws == 2 && pixel(28, 18) == SK_ColorBLUE,
+            "restore independent backing after a direct canvas was recorded");
 }
 
 /**
@@ -5811,8 +5903,9 @@ void CheckAnimationInterface() {
     draw();
     Require(
         staged && panel->GetOpacity() == 1 && panel->GetTransform().isIdentity() &&
-            completions == 0 && staged.Play() && staged.Pause() && staged.Complete() && !staged &&
-            !staged.Complete(),
+            completions == 0 && staged.IsPaused() && staged.Play() && !staged.IsPaused() &&
+            staged.Pause() && staged.IsPaused() && staged.Complete() && !staged &&
+            !staged.IsPaused() && !staged.Complete(),
         "stage, play, pause and complete one shared property handle");
     Require(
         panel->GetOpacity() == .5f && panel->GetTransform() == destination && completions == 1,
@@ -11913,9 +12006,10 @@ int main(int argc, char** argv) {
         if (argc > 5 || (size != "20000" && size != "50000") ||
             (renderer != "cpu" && renderer != "gpu") ||
             (scene != "custom" && scene != "fills" && scene != "damage" &&
-             scene != "secondary-damage")) {
+             scene != "secondary-damage" && scene != "shared-tiles" &&
+             scene != "animated-fills" && scene != "independent-fades")) {
             std::cerr << "Usage: ui_tests --benchmark-dense-native [20000|50000] [gpu|cpu] "
-                         "[custom|fills|damage|secondary-damage]\n";
+                         "[custom|fills|damage|secondary-damage|shared-tiles|animated-fills|independent-fades]\n";
             return 1;
         }
         auto app = Application::Create();

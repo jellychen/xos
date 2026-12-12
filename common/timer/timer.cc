@@ -7,7 +7,7 @@
 #include "timer-heap.h"
 #include "timer-wheel.h"
 #include "../functional/scope-exit.h"
-#include "../synchronization/mutex.h"
+#include "../synchronization/runtime-mutex.h"
 
 #include <algorithm>
 #include <atomic>
@@ -20,6 +20,17 @@
 
 namespace XOS::Common {
 namespace {
+
+/*
+ * Some hosted C++ libraries omit steady_clock entirely. A supplied clock still works.
+ */
+#if defined(COMMON_TIMER_NO_STEADY_CLOCK) || defined(_LIBCPP_HAS_NO_MONOTONIC_CLOCK) || \
+    (defined(_LIBCPP_HAS_MONOTONIC_CLOCK) && !_LIBCPP_HAS_MONOTONIC_CLOCK) ||           \
+    (defined(__STDC_HOSTED__) && !__STDC_HOSTED__)
+#define COMMON_TIMER_HAS_STEADY_CLOCK 0
+#else
+#define COMMON_TIMER_HAS_STEADY_CLOCK 1
+#endif
 
 /**
  * @brief Upper bound for both timestamps and queue identifiers.
@@ -75,6 +86,7 @@ struct TimerState {
             return {now, now};
         }
 
+#if COMMON_TIMER_HAS_STEADY_CLOCK
         // Using a local origin keeps elapsed timestamps nonnegative.
         using SystemClock         = std::chrono::steady_clock;
         using Milliseconds        = std::chrono::milliseconds;
@@ -83,6 +95,9 @@ struct TimerState {
         const auto        floor   = std::chrono::duration_cast<Milliseconds>(elapsed).count();
         const auto        ceiling = std::chrono::ceil<Milliseconds>(elapsed).count();
         return {static_cast<std::uint64_t>(floor), static_cast<std::uint64_t>(ceiling)};
+#else
+        return {};
+#endif
     }
 
     /**
@@ -112,15 +127,19 @@ struct TimerState {
     /**
      * @brief Move a detached slot into the selected deadline queue.
      * @param index Slot to enqueue.
+     * @param deadline Absolute deadline in milliseconds.
      */
-    void Enqueue(TimerIndex index) noexcept {
-        storage_[index].order_ = ++last_order_;
+    void Enqueue(TimerIndex index, std::uint64_t deadline) noexcept {
+        auto& entry     = storage_[index];
+        entry.location_ = TimerLocation::QUEUED;
+        ++last_order_;
         if (wheel_) {
+            entry.deadline_ = deadline;
+            entry.order_    = last_order_;
             wheel_->Add(index);
         } else {
-            heap_.Add(index);
+            heap_.Add(index, deadline, last_order_);
         }
-        storage_[index].location_ = TimerLocation::QUEUED;
     }
 
     /**
@@ -141,7 +160,7 @@ struct TimerState {
      * @throws std::bad_alloc If new storage cannot be allocated.
      */
     [[nodiscard]] TimerHandle
-    Schedule(Timer::Callback&& callback, std::uint64_t delay, std::uint64_t interval) {
+    Schedule(TimerCallback&& callback, std::uint64_t delay, std::uint64_t interval) {
         const std::lock_guard lock(mutex_);
         if (!callback || closed_ || id_ == 0 || last_order_ == kMaxValue ||
             (accepting_ && !accepting_(wake_context_))) {
@@ -159,23 +178,11 @@ struct TimerState {
             return {};
         }
 
-        // Reserve for all active timers, including an interval currently in its callback.
-        try {
-            if (!wheel_) {
-                heap_.Reserve(active_ + 1);
-            }
-        } catch (...) {
-            storage_.Release(index);
-            throw;
-        }
-
-        auto& entry                = storage_[index];
-        entry.deadline_            = now + delay;
-        entry.interval_            = interval;
+        storage_.IntervalAt(index) = interval;
         storage_.CallbackAt(index) = std::move(callback);
         ++active_;
-        Enqueue(index);
-        return TimerHandle(id_, index, entry.generation_);
+        Enqueue(index, now + delay);
+        return TimerHandle(id_, index, storage_[index].generation_);
     }
 
     /**
@@ -185,7 +192,7 @@ struct TimerState {
      */
     bool Cancel(TimerHandle handle) noexcept {
         // Declare the callable before the lock so capture destruction can reenter the timer.
-        Timer::Callback       retired;
+        TimerCallback         retired;
         const std::lock_guard lock(mutex_);
         if (closed_ || !Contains(handle)) {
             return false;
@@ -201,7 +208,7 @@ struct TimerState {
             }
         }
 
-        retired = std::exchange(storage_.CallbackAt(index), {});
+        retired = std::move(storage_.CallbackAt(index));
         Release(index);
         return true;
     }
@@ -213,11 +220,11 @@ struct TimerState {
      * @param lock Current scheduler lock, reacquired before returning or throwing.
      * @throws Any exception raised by the callback.
      */
-    void Invoke(TimerIndex index, std::uint64_t repeatBase, std::unique_lock<Mutex>& lock) {
+    void Invoke(TimerIndex index, std::uint64_t repeatBase, std::unique_lock<RuntimeMutex>& lock) {
         auto&      entry    = storage_[index];
-        const auto interval = entry.interval_;
+        const auto interval = storage_.IntervalAt(index);
         const auto handle   = TimerHandle(id_, index, entry.generation_);
-        auto       callback = std::exchange(storage_.CallbackAt(index), {});
+        auto       callback = std::move(storage_.CallbackAt(index));
 
         if (interval == 0) {
             Release(index);
@@ -226,23 +233,26 @@ struct TimerState {
         }
 
         // No slot reference is used while callbacks can cancel it and immediately recycle it.
-        std::exception_ptr failure;
         lock.unlock();
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+        std::exception_ptr failure;
         try {
             callback();
         } catch (...) {
             failure = std::current_exception();
         }
+#else
+        callback();
+#endif
         if (interval == 0) {
-            callback = {};
+            callback.Reset();
         }
         lock.lock();
 
         if (!closed_ && interval != 0 && Contains(handle)) {
             if (interval <= kMaxValue - repeatBase && last_order_ < kMaxValue) {
-                entry.deadline_            = repeatBase + interval;
                 storage_.CallbackAt(index) = std::move(callback);
-                Enqueue(index);
+                Enqueue(index, repeatBase + interval);
             } else {
                 Release(index);
             }
@@ -251,12 +261,14 @@ struct TimerState {
         // Destroy completed or canceled captures without holding the scheduler lock.
         if (callback) {
             lock.unlock();
-            callback = {};
+            callback.Reset();
             lock.lock();
         }
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
         if (failure) {
             std::rethrow_exception(failure);
         }
+#endif
     }
 
     /**
@@ -362,7 +374,7 @@ struct TimerState {
     /**
      * @brief Scheduler lock, slot storage, and deadline backends.
      */
-    Mutex mutex_;
+    RuntimeMutex mutex_;
 
     /**
      * @brief Owns timer slots and callbacks until dispatch, cancellation, or shutdown.
@@ -423,20 +435,38 @@ struct TimerState {
 }  // namespace Detail
 
 /**
+ * @brief Report availability of default monotonic timing on the target runtime.
+ * @return SUPPORTED when steady_clock is usable, or UNSUPPORTED otherwise.
+ */
+SystemSupport Timer::IsCurrentSystemSupported() noexcept {
+#if COMMON_TIMER_HAS_STEADY_CLOCK
+    return std::chrono::steady_clock::is_steady ? SystemSupport::SUPPORTED
+                                                : SystemSupport::UNSUPPORTED;
+#else
+    return SystemSupport::UNSUPPORTED;
+#endif
+}
+
+/**
  * @brief Create a queue with the requested backend and clock.
  * @param backend Data structure used to track deadlines.
  * @param clock Optional clock function returning milliseconds.
  * @throws std::bad_alloc If the scheduler cannot be allocated.
  */
-Timer::Timer(Backend backend, Clock clock)
-    : state_(std::make_shared<Detail::TimerState>(backend, clock)) {
+Timer::Timer(Backend backend, Clock clock) {
+    if (clock || IsCurrentSystemSupported() == SystemSupport::SUPPORTED) {
+        state_ = std::make_shared<Detail::TimerState>(backend, clock);
+    }
 }
 
 /**
  * @brief Stop dispatch and detach the scheduler before destroying callback captures.
  */
 Timer::~Timer() {
-    const auto            state = std::move(state_);
+    const auto state = std::move(state_);
+    if (!state) {
+        return;
+    }
     const std::lock_guard lock(state->mutex_);
     state->closed_ = true;
 }
@@ -459,6 +489,9 @@ void Timer::BindWake(
     void* context,
     void (*notify)(void*, std::uint64_t) noexcept,
     bool (*accepting)(void*) noexcept) noexcept {
+    if (!state_) {
+        return;
+    }
     state_->wake_context_ = context;
     state_->notify_       = notify;
     state_->accepting_    = accepting;
@@ -468,7 +501,10 @@ void Timer::BindWake(
  * @brief Disable future registration and clear the armed native deadline.
  */
 void Timer::Close() noexcept {
-    const auto           state = state_;
+    const auto state = state_;
+    if (!state) {
+        return;
+    }
     Detail::TimerStorage retired;
     {
         const std::lock_guard lock(state->mutex_);
@@ -516,7 +552,7 @@ Timer::Handle Timer::SetInterval(Callback&& callback, std::int64_t intervalMs) {
  */
 Timer::Handle Timer::Schedule(
     const std::shared_ptr<Detail::TimerState>& state,
-    Callback&&                                 callback,
+    Detail::TimerCallback&&                    callback,
     std::int64_t                               delayMs,
     bool                                       repeating) {
     const auto delay =

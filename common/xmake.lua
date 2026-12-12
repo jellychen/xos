@@ -1,22 +1,19 @@
-includes("abseil-package.lua")
-
-local common_apple = is_plat("macosx", "iphoneos", "watchos", "appletvos", "applexros")
-local apple_event_looper_backend = {
-    macosx = "macos", iphoneos = "ios", watchos = "watchos",
-    appletvos = "tvos", applexros = "visionos"
-}
-local common_posix_io = common_apple or is_plat("linux", "bsd", "android", "harmony")
-local common_windows = is_plat("windows", "mingw")
-local process_cross_os = is_plat("cross") and get_config("target_os") or nil
-local function process_targets(...)
-    return is_plat(...) or table.contains({...}, process_cross_os)
+if not xos_common_platform then
+    includes("platform.lua")
 end
+local platform = xos_common_platform(get_config("plat") or os.host(), get_config("target_os"),
+    get_config("toolchain"))
+XOS_COMMON_PLATFORM = platform
+if not platform.portable then
+    includes("abseil-package.lua")
+end
+
 local tbb_root = get_config("tbb_root") or ""
 -- A supplied SDK path selects the installation for enabled modules. Common remains optional
 -- so it does not pull oneTBB into a serial Nerion build through its dependency on Common.
 local common_onetbb = has_config("common_onetbb") or has_config("ui_onetbb")
 
-if common_onetbb and tbb_root == "" then
+if common_onetbb and not platform.portable and tbb_root == "" then
     add_requires("tbb 2022.1.0")
 end
 
@@ -38,6 +35,8 @@ rule("xos.common.sdk")
             SYSTEM_LIBRARIES = interface("syslinks"),
             FRAMEWORKS = interface("frameworks"),
             DEFINES = interface("defines"),
+            PORTABLE = table.contains(table.wrap(target:get("defines")),
+                "COMMON_PORTABLE") and "TRUE" or "FALSE",
             ONETBB = table.contains(table.wrap(target:get("defines")),
                 "COMMON_HAS_ONETBB") and "TRUE" or "FALSE"
         }
@@ -52,6 +51,11 @@ rule("xos.common.sdk")
         end
     end)
 rule_end()
+
+if platform.portable then
+    includes("portable.lua")
+    return
+end
 
 target("common")
     set_kind("static")
@@ -83,8 +87,9 @@ target("common")
         {prefixdir = "share/common/licenses/nlohmann-json"})
     add_headerfiles("(format/format.h)", "(format/fmt/*.h)", {prefixdir = "common"})
     add_installfiles("format/fmt/(LICENSE)", {prefixdir = "share/common/licenses/fmt"})
-    add_headerfiles("(container/*.h)", "(crc/*.h)", "(synchronization/*.h)",
-        {prefixdir = "common"})
+    add_headerfiles("(container/*.h)", "(crc/*.h)", "(synchronization/barrier.h)",
+        "(synchronization/blocking_counter.h)", "(synchronization/mutex.h)",
+        "(synchronization/notification.h)", {prefixdir = "common"})
     add_headerfiles("(random/generator.h)", "(random/random.h)", "(random/state.h)",
         "(random/system-random.h)", {prefixdir = "common"})
     add_headerfiles("(files/filecmp/*.h)", {prefixdir = "common"})
@@ -92,7 +97,7 @@ target("common")
     add_headerfiles("(process/subprocess*.h)", "(process/completed-process.h)", {prefixdir = "common"})
     add_headerfiles("(files/shutil/shutil.h)", "(files/shutil/archive.h)",
         "(files/shutil/disk-usage.h)", "(files/shutil/tree-options.h)", {prefixdir = "common"})
-    add_headerfiles("(time/timer-scheduler.h)", "(timer/timer.h)", "(timer/timer-handle.h)",
+    add_headerfiles("(time/timer-scheduler.h)", "(timer/timer.h)", "(timer/timer-handle.h)", "(timer/timer-callback.h)",
         {prefixdir = "common"})
     add_headerfiles("(threading/parallel.h)", "(threading/parallel-options.h)",
         {prefixdir = "common"})
@@ -100,23 +105,22 @@ target("common")
         "files/filecmp/*.cc", "functional/*.cc", "json/*.cc", "memory/*.cc", "metrics/*.cc",
         "numerics/*.cc", "path/*.cc", "process/*.cc", "random/*.cc", "strings/*.cc", "thread/*.cc",
         "thread/backend/task-event-looper.cc", "threading/*.cc", "time/*.cc", "timer/*.cc", "types/*.cc", "uuid/*.cc")
-    if process_targets("windows", "mingw") then
+    if platform.windows then
         add_files("process/backend/windows/*.cc")
-    elseif process_targets("macosx", "macos", "linux", "bsd", "freebsd", "netbsd",
-            "openbsd", "dragonfly", "android", "harmony", "harmonyos", "ohos") then
+    elseif platform.launch then
         add_files("process/backend/posix/process.cc", "process/backend/posix/pipe.cc",
             "process/backend/posix/fork-exec.cc")
-        if process_targets("macosx", "macos") then
+        if platform.system == "macos" then
             add_files("process/backend/macos/*.cc")
         else
             add_files("process/backend/posix/environment.cc")
         end
-        if process_targets("android") then
+        if platform.system == "android" then
             add_files("process/backend/android/*.cc")
         else
             add_files("process/backend/posix/spawn.cc")
         end
-        if process_targets("linux", "android", "harmony", "harmonyos", "ohos") then
+        if platform.epoll or platform.system == "harmony" then
             add_files("process/backend/linux/*.cc")
         else
             add_files("process/backend/posix/readiness.cc")
@@ -131,14 +135,14 @@ target("common")
         if tbb_root ~= "" then
             local tbb_libdir = path.join(tbb_root, "lib")
             local tbb_lib = "tbb"
-            if common_windows and (os.isfile(path.join(tbb_libdir, "tbb12.lib")) or
+            if platform.windows and (os.isfile(path.join(tbb_libdir, "tbb12.lib")) or
                 os.isfile(path.join(tbb_libdir, "libtbb12.dll.a"))) then
                 tbb_lib = "tbb12"
             end
             add_sysincludedirs(path.join(tbb_root, "include"))
             add_linkdirs(tbb_libdir, {public = true})
             add_links(tbb_lib, {public = true})
-            if common_windows then
+            if platform.windows then
                 add_defines("__TBB_NO_IMPLICIT_LINKAGE")
             else
                 add_rpathdirs(tbb_libdir, {public = true})
@@ -147,25 +151,24 @@ target("common")
             add_packages("tbb", {public = true})
         end
     end
-    if common_apple then
+    if platform.apple then
         add_headerfiles("(thread/backend/apple/run-loop.h)", {prefixdir = "common"})
         add_files("thread/backend/apple/*.mm")
-        local backend = apple_event_looper_backend[get_config("plat") or os.host()]
-        add_files("thread/backend/" .. backend .. "/*.mm")
+        add_files("thread/backend/" .. platform.system .. "/*.mm")
         add_frameworks("CoreFoundation", {public = true})
-        if is_plat("macosx") then
+        if platform.system == "macos" then
             add_frameworks("Foundation", {public = true})
         end
     end
-    if common_posix_io then
+    if platform.posix then
         add_headerfiles("(thread/backend/posix/io-run-loop.h)", {prefixdir = "common"})
         add_files("thread/backend/posix/*.cc")
         add_defines("COMMON_HAS_POSIX_IO_RUN_LOOP", {public = true})
     end
-    if is_plat("linux", "android") then
+    if platform.epoll then
         add_files("thread/backend/linux/*.cc")
     end
-    if common_windows then
+    if platform.windows then
         add_headerfiles("(thread/backend/windows/run-loop.h)", "(thread/backend/windows/io-run-loop.h)",
             "(thread/backend/windows/job-notification.h)",
             {prefixdir = "common"})
@@ -179,18 +182,23 @@ target("common")
         add_defines("COMMON_HAS_WINDOWS_RUN_LOOP", {public = true})
         add_defines("COMMON_HAS_WINDOWS_IO_RUN_LOOP", {public = true})
         add_defines("NOMINMAX")
-    elseif is_plat("linux", "bsd") then
+    elseif platform.pthread then
         add_syslinks("pthread", {public = true})
-    elseif is_plat("android") then
-        set_runtimes("c++_shared")
+    elseif platform.system == "android" then
+        if is_plat("android") then
+            set_runtimes("c++_shared")
+        end
         add_files("thread/backend/android/*.cc")
         add_syslinks("android", "dl", {public = true})
-    elseif is_plat("harmony") then
+    elseif platform.system == "harmony" then
         add_headerfiles("(thread/backend/harmony/event-looper.h)", {prefixdir = "common"})
         add_files("thread/backend/harmony/*.cc")
         add_syslinks("ace_napi.z", {public = true})
     end
-    if is_plat("android", "harmony") then
+    if platform.system == "solaris" then
+        add_syslinks("rt", "socket", {public = true})
+    end
+    if platform.system == "android" or platform.system == "harmony" then
         add_cxflags("-fPIC")
     end
 target_end()

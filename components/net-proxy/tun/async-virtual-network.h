@@ -25,6 +25,12 @@ class AsyncVirtualNetwork final {
 public:
 
     /**
+     * @brief Check whether the build can wait for a device's native readiness source.
+     * @return True when a queue backend is available. The device must also expose readiness.
+     */
+    [[nodiscard]] static bool IsSupported() noexcept;
+
+    /**
      * @brief Open a native TUN with asynchronous event delivery.
      * @param options Native interface settings.
      * @return Owned channel or a native or unsupported error.
@@ -34,7 +40,7 @@ public:
 
     /**
      * @brief Adopt a host-provided packet descriptor.
-     * @param descriptor Owned descriptor transferred to the native backend.
+     * @param descriptor Transferred only on builds supporting both queues and descriptors.
      * @param name Display name copied by the device.
      * @return Owned channel or an adoption or event-queue error.
      * @throws std::bad_alloc If bookkeeping cannot be allocated.

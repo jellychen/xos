@@ -36,7 +36,7 @@ constexpr size_t kIpv4Payload = 1480;
  * @brief Processes pending frames and transport timers.
  * @return Whether a socket operation may now make progress.
  */
-[[nodiscard]] bool PollNetwork() noexcept;
+[[nodiscard]] bool PollNetwork(unsigned budget = 0) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

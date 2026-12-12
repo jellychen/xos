@@ -16,6 +16,19 @@
 
 namespace XOS::Platform::Internal {
 
+/**
+ * @brief Checks a native path without requiring filesystem queries in a WASI guest.
+ * @param path Caller-supplied path.
+ * @return True when the path begins at the native filesystem root.
+ */
+[[nodiscard]] inline bool IsAbsolutePath(const std::filesystem::path& path) noexcept {
+#if defined(__wasi__)
+    return path.native().starts_with('/');
+#else
+    return path.is_absolute();
+#endif
+}
+
 #if defined(__wasi__) || defined(__EMSCRIPTEN__)
 /**
  * @brief Checks whether a guest directory is visible to the WebAssembly process.

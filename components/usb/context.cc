@@ -57,7 +57,7 @@ Result<std::vector<Device>> Context::ListDevices() const {
     if (!discover_devices_) {
         return Result<std::vector<Device>>::Failure({ErrorCode::UNSUPPORTED, "List USB devices"});
     }
-    return Detail::Scan(nullptr);
+    return Detail::ListDevices();
 }
 
 /**
@@ -71,15 +71,7 @@ Result<Device> Context::Find(std::uint16_t vendorId, std::uint16_t productId) co
     if (!discover_devices_) {
         return Result<Device>::Failure({ErrorCode::UNSUPPORTED, "Find USB device"});
     }
-    const Detail::DeviceFilter filter{vendorId, productId};
-    auto                       found = Detail::Scan(&filter);
-    if (!found) {
-        return Result<Device>::Failure(found.GetError());
-    }
-    if (found.GetValue().empty()) {
-        return Result<Device>::Failure({ErrorCode::NOT_FOUND, "Find USB device"});
-    }
-    return Result<Device>::Success(std::move(found.GetValue().front()));
+    return Detail::FindDevice(vendorId, productId);
 }
 
 /**

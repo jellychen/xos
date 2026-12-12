@@ -48,6 +48,11 @@ config_files := $(MAKEFILE_LIST)
 out := $(BUILD)/$(ARCH)
 objects := $(patsubst %.cc,$(out)/%.o,$(wildcard kernel/*.cc))
 objects += $(out)/arch/$(ARCH)/boot.o
+objects += $(out)/drivers/device.o $(out)/drivers/dma.o $(out)/drivers/driver-bus.o $(out)/drivers/platform-bus.o
+objects += $(out)/compat/linux/platform.o $(out)/compat/linux/io.o $(out)/compat/linux/builtins.o
+objects += $(out)/arch/$(platform)/linux-board.o
+linux_drivers := $(if $(filter pc,$(board)),pci-uart,board-reg)
+objects += $(addprefix $(out)/drivers/linux/,$(addsuffix .o,$(linux_drivers)))
 kernel := $(out)/minios.elf
 common_flags := --target=$(triple) -I"$(CURDIR)" $(cpu) $(defines) -DMINIOS_ARCH_NAME=\"$(ARCH)\"
 cxx_flags := -std=c++20 -O2 -g -Wall -Wextra -Werror -ffreestanding -fno-exceptions \
@@ -81,10 +86,10 @@ common_flags += -DMINIOS_EMBEDDED_SYSTEM
 system_capacity := 0x80000
 SYSTEM_IMAGE ?= $(out)/system.img
 embedded_relink := FORCE_EMBEDDED_SYSTEM
-objects += $(out)/fs/rom.o $(out)/fs/embedded-rom.o
+objects += $(out)/fs/rom.o $(out)/fs/vfs.o $(out)/fs/embedded-rom.o
 ifneq ($(user_machine),)
 common_flags += -DMINIOS_FOREGROUND_USER -DMINIOS_USER_MACHINE=$(user_machine)
-objects += $(out)/process/foreground.o $(out)/process/elf-reader.o
+objects += $(out)/process/foreground.o $(out)/process/elf-reader.o $(out)/process/descriptor-table.o
 ifneq ($(filter $(board),virt versatile malta),)
 objects += $(out)/arch/$(platform)/foreground-entry.o $(out)/arch/$(platform)/foreground-memory.o
 endif
@@ -128,9 +133,9 @@ $(out)/fs/embedded-rom.o: fs/embedded-rom.S $(SYSTEM_IMAGE) $(config_files) FORC
 endif
 
 ifeq ($(ARCH),arm64)
-objects += $(patsubst %.cc,$(out)/%.o,$(filter-out process/foreground.cc,$(wildcard process/*.cc)) $(wildcard compat/aarch64/*.cc arch/arm64/*.cc net/*.cc fs/*.cc graphics/*.cc) drivers/virtio-net.cc drivers/virtio-block.cc drivers/virtio-rng.cc drivers/ramfb.cc drivers/virtio-input.cc)
+objects += $(patsubst %.cc,$(out)/%.o,$(filter-out process/foreground.cc,$(wildcard process/*.cc)) $(wildcard compat/aarch64/*.cc arch/arm64/*.cc net/*.cc fs/*.cc graphics/*.cc) $(wildcard drivers/virtio-*.cc) drivers/ramfb.cc)
 objects += $(out)/arch/arm64/user-entry.o $(out)/arch/arm64/fpsimd-entry.o
-user_common := $(out)/user/posix.o $(out)/user/pthread-sync.o $(out)/user/semaphore.o $(out)/kernel/runtime.o
+user_common := $(out)/user/dynamic-loader.o $(out)/user/posix.o $(out)/user/heap.o $(out)/user/pthread-sync.o $(out)/user/semaphore.o $(out)/kernel/runtime.o
 user_programs := sh echo cat wc ls env pwd mkdir mv host desktop
 user_images := $(addprefix $(out)/user/,$(addsuffix .elf,$(user_programs)))
 user_check := $(out)/user/check.elf
@@ -298,6 +303,11 @@ list-archs:
 # Used by the smoke runner so commands and loader options are kept in one place.
 run-command:
 	@echo "$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none -nic none $(serial) -no-reboot $(boot)"
+
+$(out)/drivers/linux/%.o: drivers/linux/%.c $(config_files)
+	@mkdir -p "$(@D)"
+	$(CLANGXX) $(common_flags) -I"$(CURDIR)/compat/linux/include" -x c -std=gnu11 \
+	    $(filter-out -std=c++20 -fno-rtti,$(cxx_flags)) -MMD -MP -c "$<" -o "$@"
 
 $(out)/%.o: %.cc $(config_files)
 	@mkdir -p "$(@D)"

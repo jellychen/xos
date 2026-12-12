@@ -18,6 +18,9 @@ namespace XOS::MiniOS::Detail {
  */
 void InitializeFileSystem() noexcept;
 
+/** @brief Commits pending filesystem changes before fsync or a power transition. */
+[[nodiscard]] int SyncFileSystem() noexcept;
+
 /**
  * @brief Performs a filesystem syscall, including checked user-buffer access.
  * @param process Current process resource owner.
@@ -27,6 +30,18 @@ void InitializeFileSystem() noexcept;
  */
 [[nodiscard]] int64_t
 DispatchFile(Process& process, Abi::Syscall call, const uint64_t* args) noexcept;
+
+/**
+ * @brief Maps a readable file using the shared inode cache.
+ * @param process Caller with a validated file descriptor.
+ * @param fd Open file descriptor.
+ * @param offset Page-aligned file byte offset.
+ * @param pages Reserved virtual page count.
+ * @param access Requested read or read-write access.
+ * @return User address or negative errno.
+ */
+[[nodiscard]] int64_t MapSharedFile(Process& process, unsigned fd, size_t offset,
+                                   size_t pages, MemoryAccess access) noexcept;
 
 /**
  * @brief Borrows readable regular-file bytes for a private mapping.
@@ -94,6 +109,12 @@ OpenForProcess(Process& process, const char* path, unsigned flags, unsigned mode
  */
 [[nodiscard]] int64_t
 ReadLinuxDirectory(Process& process, uint64_t fd, uintptr_t address, size_t capacity) noexcept;
+
+/** @brief Stable identity retained by an open file across rename and unlink. */
+unsigned FileInode(const OpenDescription& file) noexcept;
+
+/** @brief Unread bytes from the current file offset. */
+size_t FileRemaining(const OpenDescription& file) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

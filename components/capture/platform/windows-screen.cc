@@ -3,12 +3,11 @@
  * @brief Windows desktop and window frames through native GDI.
  */
 
-#include "../backend.h"
+#include "../pixels.h"
 
 #include <windows.h>
 
 #include <bit>
-#include <cstring>
 
 namespace XOS::Capture::Detail {
 namespace {
@@ -65,45 +64,73 @@ public:
         if (!source) {
             return Result<Sample>::Failure({ErrorCode::UNAVAILABLE, "The Windows desktop or window DC is unavailable"});
         }
-        const std::unique_ptr<std::remove_pointer_t<HDC>, decltype(&DeleteDC)> destination(
-            CreateCompatibleDC(source.get()), DeleteDC);
-        if (!destination) {
-            return Result<Sample>::Failure({ErrorCode::IO_ERROR, "Could not allocate a capture DC"});
+        if (!surface_ || width != surface_->width_ || height != surface_->height_) {
+            surface_.reset();
+            auto surface = std::make_unique<Surface>();
+            if (!surface->Create(source.get(), width, height)) {
+                return Result<Sample>::Failure({ErrorCode::IO_ERROR, "Could not allocate the Windows capture surface"});
+            }
+            surface_ = std::move(surface);
         }
-        BITMAPINFO info{};
-        info.bmiHeader.biSize = sizeof(info.bmiHeader);
-        info.bmiHeader.biWidth = width;
-        info.bmiHeader.biHeight = -height;
-        info.bmiHeader.biPlanes = 1;
-        info.bmiHeader.biBitCount = 32;
-        info.bmiHeader.biCompression = BI_RGB;
-        void* data = nullptr;
-        const std::unique_ptr<std::remove_pointer_t<HBITMAP>, decltype(&DeleteObject)> bitmap(
-            CreateDIBSection(source.get(), &info, DIB_RGB_COLORS, &data, nullptr, 0), DeleteObject);
-        if (!bitmap || !data) {
-            return Result<Sample>::Failure({ErrorCode::IO_ERROR, "Could not allocate the Windows capture bitmap"});
-        }
-        const auto old = SelectObject(destination.get(), bitmap.get());
-        if (!old || old == HGDI_ERROR) {
-            return Result<Sample>::Failure({ErrorCode::IO_ERROR, "Could not select the Windows capture bitmap"});
-        }
-        const bool copied = BitBlt(destination.get(), 0, 0, width, height, source.get(), x, y,
-            window_ ? SRCCOPY : SRCCOPY | CAPTUREBLT);
-        GdiFlush();
-        SelectObject(destination.get(), old);
-        if (!copied) {
+        if (!BitBlt(surface_->dc_, 0, 0, width, height, source.get(), x, y,
+                window_ ? SRCCOPY : SRCCOPY | CAPTUREBLT) || !GdiFlush()) {
+            surface_.reset();
             return Result<Sample>::Failure({ErrorCode::UNAVAILABLE, "Windows could not copy the capture target"});
         }
-        VideoFrame frame{width, height, Clock::now(), std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height * 4)};
-        std::memcpy(frame.bgra_.data(), data, frame.bgra_.size());
-        for (std::size_t i = 3; i < frame.bgra_.size(); i += 4) {
-            frame.bgra_[i] = 255;
-        }
+        const auto count = static_cast<std::size_t>(width) * height;
+        auto frame = AllocateFrame(width, height);
+        CopyOpaqueBgra(frame.bgra_.data(), static_cast<const std::uint8_t*>(surface_->data_), count);
         next_ = frame.timestamp_ + interval_;
         return Result<Sample>::Success(std::move(frame));
     }
 
 private:
+    // A stream is thread-affine. Keep its DIB selected between reads, but
+    // release the borrowed window DC after each frame.
+    struct Surface {
+        HDC dc_ = nullptr;
+        HBITMAP bitmap_ = nullptr;
+        HGDIOBJ previous_ = nullptr;
+        void* data_ = nullptr;
+        int width_ = 0;
+        int height_ = 0;
+
+        bool Create(HDC source, int width, int height) {
+            dc_ = CreateCompatibleDC(source);
+            if (!dc_) {
+                return false;
+            }
+            BITMAPINFO info{};
+            info.bmiHeader.biSize = sizeof(info.bmiHeader);
+            width_ = width;
+            height_ = height;
+            info.bmiHeader.biWidth = width;
+            info.bmiHeader.biHeight = -height;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB;
+            bitmap_ = CreateDIBSection(source, &info, DIB_RGB_COLORS, &data_, nullptr, 0);
+            if (!bitmap_ || !data_) {
+                return false;
+            }
+            previous_ = SelectObject(dc_, bitmap_);
+            return previous_ && previous_ != HGDI_ERROR;
+        }
+
+        ~Surface() {
+            if (previous_ && previous_ != HGDI_ERROR) {
+                SelectObject(dc_, previous_);
+            }
+            if (dc_) {
+                DeleteDC(dc_);
+            }
+            if (bitmap_) {
+                DeleteObject(bitmap_);
+            }
+        }
+    };
+
+    std::unique_ptr<Surface> surface_;
     HWND window_;
     Clock::duration interval_;
     Clock::time_point next_ = Clock::time_point::min();

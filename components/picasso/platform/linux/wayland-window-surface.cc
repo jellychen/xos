@@ -10,7 +10,9 @@
 
 #include <fcntl.h>
 #include <sys/mman.h>
+#if defined(__linux__)
 #include <sys/syscall.h>
+#endif
 #include <unistd.h>
 
 #include <algorithm>
@@ -79,7 +81,7 @@ void BufferReleased(void* data, wl_buffer* proxy) noexcept {
  * @return Open file descriptor, or -1 if unavailable.
  */
 int OpenSharedMemory() noexcept {
-#if defined(SYS_memfd_create)
+#if defined(__linux__) && defined(SYS_memfd_create)
     constexpr unsigned kCloseOnExec = 1;
     const auto         file         = syscall(SYS_memfd_create, "picasso-wayland", kCloseOnExec);
     if (file >= 0) {
@@ -95,7 +97,11 @@ int OpenSharedMemory() noexcept {
             "/picasso-%ld-%u",
             static_cast<long>(getpid()),
             next.fetch_add(1, std::memory_order_relaxed));
-        const int descriptor = shm_open(name, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        /*
+         * POSIX sets FD_CLOEXEC on shm_open descriptors. Some BSD implementations
+         * reject unrelated open flags in this call.
+         */
+        const int descriptor = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
         if (descriptor >= 0) {
             if (shm_unlink(name) == 0) {
                 return descriptor;

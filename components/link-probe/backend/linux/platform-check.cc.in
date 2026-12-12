@@ -1,0 +1,27 @@
+/**
+ * @file platform-check.cc.in
+ * @brief Check the Linux socket facilities in a HarmonyOS/OpenHarmony SDK.
+ */
+
+#include <sys/epoll.h>
+#include <sys/socket.h>
+#include <time.h>
+
+#include <linux/errqueue.h>
+#include <netinet/in.h>
+#include <netinet/icmp6.h>
+#include <netinet/ip.h>
+#include <netinet/ip_icmp.h>
+
+/**
+ * @brief Compile and link the facilities required by the epoll and ICMP backends.
+ * @return Value referencing the native APIs. The build never runs this program.
+ */
+int main() {
+    sock_extended_err error{};
+    epoll_event       event{};
+    const int         queue = epoll_create1(EPOLL_CLOEXEC);
+    return epoll_wait(queue, &event, 1, 0) + error.ee_origin + SO_EE_ORIGIN_ICMP6 + IP_RECVERR +
+           IPV6_RECVERR + MSG_ERRQUEUE + MSG_DONTWAIT + SOCK_CLOEXEC + ICMP_TIME_EXCEEDED +
+           ICMP6_TIME_EXCEEDED;
+}

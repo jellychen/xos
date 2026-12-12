@@ -10,6 +10,7 @@
 #include "../../pipeline-lru.h"
 
 #include <array>
+#include <unordered_map>
 
 namespace XOS::Nerion::Detail::D3D {
 
@@ -55,6 +56,12 @@ public:
         return mesh_cache_.Size();
     }
 
+    /**
+     * @brief Count resident shader stages independently of the number of PSOs using them.
+     * @return Number of compiled vertex and pixel bytecode blobs in the library.
+     */
+    [[nodiscard]] std::size_t CachedShaderCount() const noexcept;
+
 private:
 
     /**
@@ -69,22 +76,30 @@ private:
      */
     ID3D12Device*                                    device_;
     std::size_t                                      capacity_;
-    PipelineLru<UINT64, ComPtr<ID3D12PipelineState>> mesh_cache_;
+    PipelineLru<PipelineId, ComPtr<ID3D12PipelineState>, PipelineIdHash> mesh_cache_;
 
     /**
      * @brief Shadow casters have a separate bounded cache and cannot evict forward meshes.
      */
-    PipelineLru<UINT64, ComPtr<ID3D12PipelineState>> shadow_cache_;
+    PipelineLru<PipelineId, ComPtr<ID3D12PipelineState>, PipelineIdHash> shadow_cache_;
 
     /**
      * @brief Fixed pass variants indexed by program, color format and accumulation mode.
      */
-    std::array<ComPtr<ID3D12PipelineState>, 6 * (unsigned(Program::OCCLUSION) + 1)> utility_;
+    std::array<
+        ComPtr<ID3D12PipelineState>,
+        3 * kColorFormatCount*(unsigned(Program::OUTPUT_COPY) + 1)>
+        utility_;
 
     /**
-     * @brief Bytecode shared by fixed-state variants, indexed by entry and hash interpolation.
+     * @brief Bytecode shared by fixed-state variants, indexed by entry, coverage and height layout.
      */
-    std::array<std::array<ComPtr<ID3DBlob>, 2>, 80> shaders_;
+    std::array<std::array<ComPtr<ID3DBlob>, 48>, 124> shaders_;
+
+    /**
+     * @brief Compile MRT pixel variants only for materials drawn into the requested guides.
+     */
+    std::unordered_map<unsigned, ComPtr<ID3DBlob>> guide_shaders_;
 };
 
 }  // namespace XOS::Nerion::Detail::D3D

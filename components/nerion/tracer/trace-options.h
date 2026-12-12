@@ -41,8 +41,10 @@ struct TraceOptions {
 
     /**
      * @brief Maximum primary paths or intersection queries per GPU dispatch.
+     * @details Timed device integration starts at up to 65536 paths and grows only after
+     *          measuring completed work. Set a lower ceiling for a shared or constrained GPU.
      */
-    unsigned gpu_batch_size_{65536};
+    unsigned gpu_batch_size_{262144};
 
     /**
      * @brief Reproducible sampling seed, independent of CPU tile scheduling.
@@ -132,6 +134,12 @@ struct TraceOptions {
      * @brief Use first-hit guides on backends that provide them. False filters HDR color alone.
      */
     bool denoise_guides_{true};
+
+    /**
+     * @brief Filter glossy indirect paths after low-density scattering to reduce caustic noise.
+     * @details One uses the Cycles default strength. Zero preserves the authored roughness.
+     */
+    float filter_glossy_{1};
 
     /**
      * @brief Select a device previously returned by the capability probe.

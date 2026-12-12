@@ -3,13 +3,16 @@
  * @brief Serial line editing and commands for the MiniOS console.
  */
 
+#include "compat/linux/platform.h"
 #include "kernel/shell.h"
 
+#include "drivers/platform-bus.h"
 #include "kernel/alarm.h"
 #include "kernel/console.h"
 #include "kernel/page-pool.h"
 #include "kernel/ram-fs.h"
 #include "kernel/text.h"
+#include "kernel/statistics.h"
 #include "arch/platform.h"
 #if defined(MINIOS_EMBEDDED_SYSTEM)
 #include "fs/rom.h"
@@ -21,6 +24,16 @@
 #include "graphics/session.h"
 #include "process/process.h"
 #include "arch/arm64/smp.h"
+#include "arch/arm64/virt-topology.h"
+#include "fs/file-system.h"
+#include "arch/arm64/virt-devices.h"
+#endif
+
+#if defined(__i386__) || defined(__x86_64__)
+extern "C" int MiniOSAuxWrite(const char* text);
+extern "C" int MiniOSAuxRead();
+#else
+extern "C" int MiniOSReadBoard(uint32_t* value);
 #endif
 
 namespace XOS::MiniOS::Detail {
@@ -126,6 +139,26 @@ void RunSleep(const char* argument) noexcept {
 }
 
 /**
+ * @brief Prints each discovered device, including hardware without a driver.
+ * @param name Stable bus name.
+ * @param bus Boot-time inventory.
+ */
+void ListDevices(const char* name, const DriverBus& bus) noexcept {
+    for (const Device* device = bus.First(); device; device = device->Next()) {
+        WriteText(name);
+        WriteCharacter(' ');
+        WriteNumber(device->Resource().id_);
+        WriteText(" irq ");
+        WriteNumber(device->Resource().irq_);
+        WriteCharacter(' ');
+        WriteText(
+            device->Owner() ? device->Owner()->name_
+                            : (device->Deferred() ? "deferred" : "unbound"));
+        WriteCharacter('\n');
+    }
+}
+
+/**
  * @brief Dispatches a complete, bounded command line.
  * @param line Writable, NUL-terminated serial input.
  */
@@ -135,8 +168,14 @@ void RunCommand(char* line) noexcept {
         return;
     }
     if (MatchesText(command, "help")) {
+        WriteText("devices, drivers, driver load NAME, driver unload NAME, driver retry\n");
+#if defined(__i386__) || defined(__x86_64__)
+        WriteText("aux TEXT, aux-read\n");
+#else
+        WriteText("board\n");
+#endif
         WriteText(
-            "help, info, mem, sleep MILLISECONDS, echo [TEXT], ls, write NAME [TEXT], cat NAME, "
+            "help, info, mem, stats, sleep MILLISECONDS, echo [TEXT], ls, write NAME [TEXT], cat NAME, "
             "rm NAME, halt\n");
 #if defined(MINIOS_EMBEDDED_SYSTEM)
         WriteText("romls, romcat NAME\n");
@@ -147,7 +186,16 @@ void RunCommand(char* line) noexcept {
 #if defined(MINIOS_HAS_POSIX)
         WriteText(
             "posix, sh, desktop, cpus, net, tcp, tcp-connect PORT, disk-save, disk-update, "
-            "disk-read\n");
+            "disk-read, poweroff, reboot\n");
+    } else if ((MatchesText(command, "poweroff") || MatchesText(command, "reboot")) && !*line) {
+        const bool restart = MatchesText(command, "reboot");
+        if (SyncFileSystem() != 0) {
+            WriteText("power: disk sync failed\n");
+            return;
+        }
+        WriteText(restart ? "restarting\n" : "powering off\n");
+        RequestSystemPower(restart);
+        WriteText("power: firmware request failed\n");
     } else if (MatchesText(command, "posix") && *line == '\0') {
         RunPosixProgram("/bin/check");
     } else if (MatchesText(command, "sh") && *line == '\0') {
@@ -159,12 +207,8 @@ void RunCommand(char* line) noexcept {
             WriteText("desktop: start MiniOS with --desktop\n");
         }
     } else if (MatchesText(command, "cpus") && *line == '\0') {
-        unsigned online = 0;
-        for (unsigned cpu = 0; cpu < CpuCount(); ++cpu) {
-            online += IsCpuOnline(cpu);
-        }
         WriteText("online cpus ");
-        WriteNumber(online);
+        WriteNumber(OnlineCpuCount());
         WriteCharacter('\n');
     } else if (MatchesText(command, "net") && *line == '\0') {
         RunPosixProgram("/bin/udp-echo");
@@ -206,10 +250,43 @@ void RunCommand(char* line) noexcept {
             RunForegroundProgram(name);
         }
 #endif
+    } else if (MatchesText(command, "drivers") && !*line) {
+        ListLinuxDrivers();
+    } else if (MatchesText(command, "driver")) {
+        const char* operation = TakeWord(line);
+        WriteText(ControlLinuxDriver(operation, line) ? "ok\n" : "driver error\n");
+#if defined(__i386__) || defined(__x86_64__)
+    } else if (MatchesText(command, "aux")) {
+        WriteText(MiniOSAuxWrite(line) ? "unavailable\n" : "ok\n");
+    } else if (MatchesText(command, "aux-read") && !*line) {
+        const int data = MiniOSAuxRead();
+        if (data < 0) {
+            WriteText("unavailable");
+        } else {
+            WriteNumber(data);
+        }
+        WriteCharacter('\n');
+#else
+    } else if (MatchesText(command, "board") && !*line) {
+        uint32_t data;
+        if (MiniOSReadBoard(&data)) {
+            WriteText("unavailable");
+        } else {
+            WriteNumber(data);
+        }
+        WriteCharacter('\n');
+#endif
+    } else if (MatchesText(command, "devices") && *line == '\0') {
+        ListDevices("platform", PlatformBus());
+#if defined(MINIOS_HAS_POSIX)
+        ListDevices("virtio-mmio", VirtDevices());
+#endif
     } else if (MatchesText(command, "info")) {
         WriteText("arch " MINIOS_ARCH_NAME "\n");
     } else if (MatchesText(command, "sleep")) {
         RunSleep(line);
+    } else if (MatchesText(command, "stats")) {
+        PrintStatistics();
     } else if (MatchesText(command, "mem")) {
         WriteText("free pages ");
         WriteNumber(CountFreePages());

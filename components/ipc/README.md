@@ -31,10 +31,21 @@ py -3 benchmark/ipc/try-ipc.py
 
 ## 系统支持
 
-- **Windows 桌面和 Windows Server**使用登录会话内的命名管道。
-- **macOS、Linux、FreeBSD、NetBSD、OpenBSD 和 DragonFly BSD**使用 Unix 域套接字。**Solaris 和 illumos** 的 SDK 提供 `flock` 和 `getpeerucred` 时也启用该后端。两端默认用 `Endpoint::Named("org.example.app")`。
-- **Android、HarmonyOS/OpenHarmony 原生 Linux 目标、iOS/iPadOS、tvOS、watchOS 和 visionOS**也使用 Unix 域套接字。两端要传入同一个应用私有目录。
-- **WASI、Emscripten、Windows Store/UWP 及未接入的目标**返回 `operation_not_supported`。构建 MiniOS 的 Linux ABI 程序时，可显式开启 `XOS_IPC_STUB` 或 `ipc_stub`，因为 MiniOS 内核目前只有 IPv4 socket。
+各系统使用同一套接口。应用可以先用 `XOS::Ipc::IsSupported()` 判断当前构建是否包含原生通信功能，再决定是否显示入口。
+
+| 目标系统 | 通信方式 | 两端如何约定地址 |
+| --- | --- | --- |
+| Windows 桌面、Windows Server | 当前登录会话内的命名管道 | 使用同一个名字 |
+| macOS、Linux、FreeBSD、NetBSD、OpenBSD、DragonFly BSD | Unix 域套接字 | 使用同一个名字 |
+| Android、Wear OS、HarmonyOS/OpenHarmony 的 Linux 原生目标、iOS、iPadOS、watchOS、tvOS、visionOS | Unix 域套接字 | 使用同一个名字和双方均可访问的应用私有目录 |
+| 通用 BSD、Solaris / illumos、AIX、Haiku、Cygwin | 目标 SDK 通过能力检测后使用 Unix 域套接字，否则返回 `UNSUPPORTED` | 优先指定私有目录 |
+| Emscripten、WASI、Generic、Windows Store / UWP、其他未接入目标 | 返回 `UNSUPPORTED` | 无需配置 |
+
+CMake 和 xmake 会检查可选平台是否具备线程、本地套接字、文件锁、对端用户身份校验和防止断连写入触发 `SIGPIPE` 的能力。Cygwin 使用自己的 POSIX 接口。Wear OS 使用 Android 工具链，iPadOS 使用 iOS 工具链。构建需要提供 C++20 标准库，包括 `std::filesystem::path`。
+
+**不支持时可以直接跳过 IPC。** 此时 `IsSupported()` 返回 `false`，`IsCurrentSystemSupported()` 返回 `XOS::SystemSupport::UNSUPPORTED`。监听、连接、启动服务和提交异步请求都会直接返回 `std::errc::operation_not_supported`，无需重试或等待回调。
+
+即使构建包含原生通信功能，运行环境也可能缺少相应能力。用 `ClassifyError(error) == ErrorKind::UNSUPPORTED` 处理这种情况。目录权限不足、地址冲突、超时等错误有各自的分类。为 MiniOS 等仅提供部分 Linux 接口的环境构建时，可以显式开启 `XOS_IPC_STUB` 或 `ipc_stub`。
 
 ## 在应用中使用
 
@@ -192,14 +203,14 @@ python3 benchmark/ipc/release-check.py --output build/ipc-release
 
 脚本先构建并安装 SDK，再把 ZIP 解压到新目录，从解压后的包独立构建下游示例，验证异步收发、取消和慢连接隔离。通过后会在 `build/ipc-release` 下生成带版本和目标信息的 ZIP，以及校验文件 `SHA256SUMS`。重复运行时可指定新的输出目录，已有发行包会保留。
 
-接入方解压与目标系统、架构和 C++ 工具链匹配的 SDK，把解压目录加入 `CMAKE_PREFIX_PATH)，再在项目中加入两行。Windows 使用 Release 配置链接发行包。
+接入方解压与目标系统、架构和 C++ 工具链匹配的 SDK，把解压目录加入 `CMAKE_PREFIX_PATH`，再在项目中加入两行。Windows 使用 Release 配置链接发行包。
 
 ```cmake
 find_package(XOSIpc 0.1 CONFIG REQUIRED)
 target_link_libraries(your_app PRIVATE XOS::Ipc)
 ```
 
-只验证时省略 `--output`。用 `--stub` 验证 `unsupported`；交叉构建可用 `--toolchain` 并配置 `CMAKE_CROSSCOMPILING_EMULATOR`。只有交叉编译环境时，用 `--build-only` 验证安装和下游链接。
+只验证时省略 `--output`。包名和 CMake 变量 `XOSIpc_BACKEND` 会标出实际选择的 `native` 或 `stub`。要求发行包必须支持通信时加 `--expect native`。用 `--expect stub` 检查自动降级，用 `--stub` 强制构建不支持通信的版本。交叉构建可用 `--toolchain` 并配置 `CMAKE_CROSSCOMPILING_EMULATOR`。只有交叉编译环境时，用 `--build-only` 验证安装和下游链接。
 
 ### 本地回归
 

@@ -63,7 +63,19 @@ Discovery::Discovery([[maybe_unused]] std::string_view name, [[maybe_unused]] in
     if (port < 1 || port > std::numeric_limits<std::uint16_t>::max()) {
         throw std::invalid_argument("LanHello: port must be between 1 and 65535");
     }
-    state_ = std::make_unique<State>(name, static_cast<std::uint16_t>(port));
+    try {
+        state_ = std::make_unique<State>(name, static_cast<std::uint16_t>(port));
+    } catch (const std::system_error& failure) {
+        /*
+         * A runtime may expose the SDK declarations but lack a required system primitive.
+         * Only a missing capability produces an inactive object. Preserve other diagnostics.
+         */
+        if (failure.code() != std::errc::operation_not_supported &&
+            failure.code() != std::errc::function_not_supported &&
+            failure.code() != std::errc::not_supported) {
+            throw;
+        }
+    }
 #endif
 }
 
@@ -90,7 +102,7 @@ ScanResult Discovery::TryScan(std::chrono::milliseconds timeout) const {
  * @throws std::system_error If discovery fails or multicast is unsupported.
  */
 std::vector<Device> Discovery::Scan(std::chrono::milliseconds timeout) const {
-    return Discover(timeout, Id());
+    return ScanAsync(timeout).Get();
 }
 #endif
 
@@ -100,6 +112,9 @@ std::vector<Device> Discovery::Scan(std::chrono::milliseconds timeout) const {
  * @return Task completed by the shared I/O loop or an inline result.
  */
 ScanTask Discovery::ScanAsync(std::chrono::milliseconds timeout) const {
+    if (!state_) {
+        return ScanTask(std::make_error_code(std::errc::operation_not_supported));
+    }
     return ScanTask(timeout, Id());
 }
 
@@ -111,7 +126,12 @@ ScanTask Discovery::ScanAsync(std::chrono::milliseconds timeout) const {
  */
 Cancellation Discovery::ScanAsync(ScanCallback callback, std::chrono::milliseconds timeout) const {
     Cancellation cancel;
-    Detail::SubmitScan(timeout, Id(), cancel, std::move(callback), true);
+    if (state_) {
+        Detail::SubmitScan(timeout, Id(), cancel, std::move(callback), true);
+    } else if (callback) {
+        Detail::DeliverScan(
+            callback, {{}, std::make_error_code(std::errc::operation_not_supported)});
+    }
     return cancel;
 }
 

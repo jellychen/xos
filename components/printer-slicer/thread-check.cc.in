@@ -1,0 +1,20 @@
+/**
+ * @file
+ * @brief Probe the optional C++20 worker runtime without starting a target executable.
+ */
+
+#include <thread>
+
+#if defined(__wasi__) || (defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__))
+#error This WebAssembly target uses the serial implementation.
+#endif
+
+/**
+ * @brief Require a working thread constructor and join operation.
+ * @return Zero for the compiler's link test.
+ */
+int main() {
+    std::thread worker([] {});
+    worker.join();
+    return 0;
+}

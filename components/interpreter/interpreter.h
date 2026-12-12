@@ -1,10 +1,15 @@
 /**
  * @file interpreter.h
- * @brief Provides a desktop V8 interpreter with typed C++ bindings.
+ * @brief Provides a JavaScript interpreter with typed C++ bindings.
  */
 
 #ifndef COMPONENTS_INTERPRETER_INTERPRETER_H
 #define COMPONENTS_INTERPRETER_INTERPRETER_H
+
+#if defined(XOS_INTERPRETER_HAS_V8) && !XOS_INTERPRETER_HAS_V8 && \
+    (!defined(XOS_INTERPRETER_HAS_QUICKJS) || !XOS_INTERPRETER_HAS_QUICKJS)
+#include "unsupported/interpreter.h"
+#else
 
 #include "system-support.h"
 #include "class.h"
@@ -16,8 +21,16 @@
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
+#include <optional>
+#include <span>
+#include <vector>
 
 namespace XOS::Interpreter {
+
+/**
+ * @brief Serialized script produced by a compatible QuickJS build.
+ */
+using Bytecode = std::vector<std::byte>;
 
 namespace Detail {
 
@@ -26,7 +39,7 @@ class Runtime;
 }  // namespace Detail
 
 /**
- * @brief Owns a persistent JavaScript global environment on a private or shared V8 heap.
+ * @brief Owns a persistent JavaScript global environment on a private or shared heap.
  * @details Construct each interpreter on the thread that will use and destroy it. Different
  *          interpreters may run on different threads. Calls and native callbacks are synchronous.
  */
@@ -39,13 +52,29 @@ public:
     using ExceptionHandler = std::function<void(const ScriptException&)>;
 
     /**
-     * @brief Start an isolated JavaScript environment, initializing V8 once per process.
+     * @brief Start an isolated JavaScript environment.
      * @throws std::runtime_error If the runtime or context cannot be initialized.
      */
     Interpreter();
 
     /**
-     * @brief Start a new global environment in this interpreter's isolate.
+     * @brief Query the library's compile-time selection without creating an instance.
+     * @return Linked backend or Backend::UNSUPPORTED in an inactive build.
+     */
+    [[nodiscard]] static Backend GetBackend() noexcept {
+        return XOS::Interpreter::GetBackend();
+    }
+
+    /**
+     * @brief Query script bytecode support without initializing the interpreter.
+     * @return True when compilation, loading and execution are all available.
+     */
+    [[nodiscard]] static bool SupportsBytecode() noexcept {
+        return XOS::Interpreter::SupportsBytecode();
+    }
+
+    /**
+     * @brief Start a new global environment in this interpreter's runtime.
      * @details Siblings use the same thread and heap with independent globals, bindings and
      * handles.
      * @return New interpreter that can outlive this interpreter.
@@ -58,13 +87,13 @@ public:
     ~Interpreter();
 
     /**
-     * @brief Request V8 garbage collection on the interpreter's thread.
-     * @details Unreachable native instances and callbacks are released once V8 reports collection.
+     * @brief Trigger collection on the shared heap and drain completed native finalizers.
+     * @details Calls JS_RunGC on QuickJS and LowMemoryNotification on V8.
      */
     void CollectGarbage();
 
     /**
-     * @brief Inspect the current isolate's memory accounting and binding counts.
+     * @brief Inspect the current runtime's memory accounting and binding counts.
      * @return Per-interpreter snapshot, with memory quantities measured in bytes.
      */
     [[nodiscard]] MemoryStats GetMemoryStats() const;
@@ -147,6 +176,74 @@ public:
     void RunFile(const std::filesystem::path& path) {
         EvaluateFile<void>(path);
     }
+
+    /**
+     * @brief Compile a global script without executing it.
+     * @param script UTF-8 JavaScript source.
+     * @param output Owned bytes replaced on success.
+     * @param sourceName Name retained for runtime diagnostics.
+     * @return SUPPORTED on success or UNSUPPORTED on V8.
+     * @throws std::runtime_error For compilation or serialization errors.
+     */
+    [[nodiscard]] SystemSupport CompileBytecode(
+        std::string_view script,
+        Bytecode&        output,
+        std::string_view sourceName = "<script>");
+
+    /**
+     * @brief Compile a source file and preserve its path for diagnostics.
+     * @param path Native path of a UTF-8 script.
+     * @param output Receives the compiled global script on success.
+     * @return SUPPORTED on success or UNSUPPORTED on V8.
+     * @throws std::runtime_error If reading or compilation fails.
+     */
+    [[nodiscard]] SystemSupport CompileBytecodeFile(
+        const std::filesystem::path& path,
+        Bytecode&                    output);
+
+    /**
+     * @brief Load a trusted, version-matched script into this context without running it.
+     * @param bytes Bytecode borrowed for the duration of this call.
+     * @param program Receives a callable script on success. Use program->Call<T>() to run it.
+     * @return SUPPORTED on success or UNSUPPORTED on V8.
+     * @throws std::runtime_error For invalid bytecode.
+     */
+    [[nodiscard]] SystemSupport LoadBytecode(
+        std::span<const std::byte> bytes,
+        std::optional<Object>&     program);
+
+    /**
+     * @brief Load trusted bytecode from a regular file for repeated calls in this context.
+     * @param path Native path of the version-matched script binary.
+     * @param program Receives the retained callable on success.
+     * @return SUPPORTED on success or UNSUPPORTED on V8.
+     * @throws std::runtime_error If reading or decoding fails.
+     */
+    [[nodiscard]] SystemSupport LoadBytecodeFile(
+        const std::filesystem::path& path,
+        std::optional<Object>&       program);
+
+    /**
+     * @brief Load and execute trusted bytecode in one operation.
+     * @param bytes Serialized global script from the same QuickJS version.
+     * @param result Optional output. Omitting it skips conversion of the completion value.
+     * @return SUPPORTED on success or UNSUPPORTED on V8.
+     * @throws std::runtime_error If decoding or execution fails.
+     */
+    [[nodiscard]] SystemSupport RunBytecode(
+        std::span<const std::byte> bytes,
+        Value*                     result = nullptr);
+
+    /**
+     * @brief Load and execute trusted bytecode from a regular file.
+     * @param path Native path of the version-matched script binary.
+     * @param result Optional output. Omit to execute only for side effects.
+     * @return SUPPORTED on success or UNSUPPORTED on V8.
+     * @throws std::runtime_error If reading, decoding or execution fails.
+     */
+    [[nodiscard]] SystemSupport RunBytecodeFile(
+        const std::filesystem::path& path,
+        Value*                       result = nullptr);
 
     /**
      * @brief Run a script with the requested result type using the original typed entry point.
@@ -276,7 +373,7 @@ public:
      * @brief Create an independent JavaScript object, array or buffer from native data.
      * @param data Transfer value borrowed during conversion.
      * @return Handle to the newly created object.
-     * @throws std::runtime_error If the data does not produce an object or exceeds V8 limits.
+     * @throws std::runtime_error If the data does not produce an object or exceeds engine limits.
      */
     [[nodiscard]] Object ToObject(const Value& data);
 
@@ -464,13 +561,13 @@ public:
 private:
 
     /**
-     * @brief Adopt an independently owned context created on an existing isolate.
-     * @param runtime New context and its shared isolate ownership.
+     * @brief Adopt an independently owned context created on an existing runtime.
+     * @param runtime New context and its shared engine ownership.
      */
     explicit Interpreter(std::shared_ptr<Detail::Runtime> runtime);
 
     /**
-     * @brief Allows runtime integrations to share the underlying isolate.
+     * @brief Allows runtime integrations to share the underlying runtime.
      */
     friend class Detail::Runtime;
 
@@ -617,11 +714,13 @@ private:
         std::span<const Detail::NativeMethod> methods);
 
     /**
-     * @brief Owns the isolate, global context and callback storage.
+     * @brief Owns the runtime, global context and callback storage.
      */
     std::shared_ptr<Detail::Runtime> runtime_;
 };
 
 }  // namespace XOS::Interpreter
+
+#endif  // Engine backend
 
 #endif  // COMPONENTS_INTERPRETER_INTERPRETER_H

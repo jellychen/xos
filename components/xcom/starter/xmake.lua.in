@@ -16,7 +16,8 @@ end
 if not sdk or sdk == "" then
     sdk = @XCOM_SDK@
 end
-local sdk_script = path.join(path.absolute(sdk, os.projectdir()), "share/xcom/sdk-import.lua")
+sdk = path.absolute(sdk, os.projectdir())
+local sdk_script = path.join(sdk, "share/xcom/sdk-import.lua")
 if os.isfile(sdk_script) then
     includes(sdk_script)
 else
@@ -33,27 +34,71 @@ else
     target_end()
 end
 
-target("plugin")
-    set_kind("shared")
+option("xcom_static_plugin")
+    set_default("auto")
+    set_values("auto", "y", "n")
+    set_showmenu(true)
+    set_description("Link the plugin into the host")
+option_end()
+
+-- xmake discovers option defaults before the requested target OS is configured.
+local mode = get_config("xcom_static_plugin")
+local linked = mode == "y" or mode == true
+if mode == nil or mode == "auto" then
+    linked = XOS_DLL_TARGET and XOS_DLL_TARGET.static_plugin or false
+end
+if XOS_DLL_TARGET and XOS_DLL_TARGET.wasm then
+    set_exceptions("no-cxx")
+else
     set_exceptions("cxx")
+end
+if is_plat("android") then
+    set_runtimes("c++_shared")
+end
+
+target("interfaces")
+    set_kind("phony")
+    set_policy("build.fence", true)
+    on_build(function (target)
+        local idl = path.join(sdk, "bin", os.host() == "windows" and "xcom_idl.exe" or "xcom_idl")
+        if target:plat() == os.host() and os.isfile(idl) then
+            os.vrunv(idl, {"generate", path.join(os.projectdir(), "counter.xcom")})
+        end
+    end)
+target_end()
+
+target("plugin")
+    set_kind(linked and "static" or "shared")
     set_symbols("hidden")
-    add_deps("xcom_sdk")
+    add_deps("xcom_sdk", "interfaces")
     add_files("plugin.cc")
-    if is_plat("windows", "mingw") then
+    if linked then
+        -- A previous dynamic build can leave a same-name shared library on the link path.
+        set_basename("plugin_linked")
+        add_defines("XCOM_STATIC_MODULE=XcomStarterEntry")
+    elseif is_plat("windows", "mingw") then
         add_files("plugin.def")
     end
 target_end()
 
 target("host")
     set_kind("binary")
-    add_deps("xcom")
-    add_deps("plugin", {inherit = false})
+    add_deps("xcom", "interfaces")
+    add_deps("plugin", {inherit = linked})
     add_files("host.cc")
-    if is_plat("mingw") then
+    if linked then
+        add_defines("XCOM_STATIC_PLUGIN")
+    elseif is_plat("mingw") then
         add_ldflags("-municode", {force = true})
     end
-    on_run(function (target)
-        local plugin = path.absolute(target:dep("plugin"):targetfile())
-        os.execv(path.absolute(target:targetfile()), {plugin})
-    end)
+    if XOS_DLL_TARGET and XOS_DLL_TARGET.name == "emscripten" then
+        set_extension(".js")
+    elseif XOS_DLL_TARGET and XOS_DLL_TARGET.name == "wasi" then
+        set_extension(".wasm")
+    elseif not linked then
+        on_run(function (target)
+            local plugin = path.absolute(target:dep("plugin"):targetfile())
+            os.execv(path.absolute(target:targetfile()), {plugin})
+        end)
+    end
 target_end()

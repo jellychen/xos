@@ -12,8 +12,8 @@ namespace XOS::Val {
 
 /**
  * @brief Query the packed value capabilities of the current system and build.
- * @details The query does not open devices or request permissions.
- * @return The component's system support level.
+ * @details Checks the library build and target representation without allocating.
+ * @return SUPPORTED for portable value transfer with the V1 codec, otherwise UNSUPPORTED.
  */
 [[nodiscard]] XOS::SystemSupport IsCurrentSystemSupported() noexcept;
 

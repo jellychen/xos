@@ -5,6 +5,9 @@
 
 #include "creator.h"
 
+#include "qr-support.h"
+
+#if XOS_BARCODE_CREATOR_HAS_QR
 #include "qr-symbol.h"
 
 #include <algorithm>
@@ -12,8 +15,19 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#endif
 
 namespace XOS::BarcodeCreator {
+
+/**
+ * @brief Reports the encoder selected when building this library.
+ * @return SUPPORTED for the portable implementation, or UNSUPPORTED for the fallback.
+ */
+SystemSupport IsCurrentSystemSupported() noexcept {
+    return XOS_BARCODE_CREATOR_HAS_QR ? SystemSupport::SUPPORTED : SystemSupport::UNSUPPORTED;
+}
+
+#if XOS_BARCODE_CREATOR_HAS_QR
 namespace {
 
 /**
@@ -182,5 +196,43 @@ bool GenerateQrInto(
     Rasterize(symbol, width, height, pixels.data());
     return true;
 }
+
+#else
+
+/**
+ * @brief Rejects generation without allocating an image when no encoder is available.
+ * @param text Ignored payload.
+ * @param width Ignored width.
+ * @param height Ignored height.
+ * @param correction Ignored correction level.
+ * @return An empty optional.
+ */
+std::optional<std::vector<std::uint8_t>> GenerateQr(
+    std::string_view /* text */,
+    int /* width */,
+    int /* height */,
+    QrErrorCorrection /* correction */) {
+    return std::nullopt;
+}
+
+/**
+ * @brief Rejects generation without accessing caller storage when no encoder is available.
+ * @param text Ignored payload.
+ * @param width Ignored width.
+ * @param height Ignored height.
+ * @param pixels Borrowed buffer left untouched.
+ * @param correction Ignored correction level.
+ * @return False.
+ */
+bool GenerateQrInto(
+    std::string_view /* text */,
+    int /* width */,
+    int /* height */,
+    std::span<std::uint8_t> /* pixels */,
+    QrErrorCorrection /* correction */) noexcept {
+    return false;
+}
+
+#endif
 
 }  // namespace XOS::BarcodeCreator

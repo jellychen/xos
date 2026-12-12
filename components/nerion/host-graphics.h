@@ -50,6 +50,12 @@ struct HostGraphics {
     std::uint32_t queue_family_{};
 
     /**
+     * @brief Vulkan portability device enabled independent alpha factors in RGB blending.
+     * @details Core Vulkan devices support these factors without optional feature negotiation.
+     */
+    bool vulkan_constant_alpha_color_blend_{};
+
+    /**
      * @brief Render using the host's existing Windows direct queue.
      * @param queue Borrowed ID3D12CommandQueue on a direct graphics queue. The device retains it.
      * @return Configuration to pass through IsolatedOptions before submitting host textures.
@@ -85,6 +91,8 @@ struct HostGraphics {
      * @param device Native VkDevice.
      * @param queue Native VkQueue used for both producer and consumer submissions.
      * @param queueFamily Graphics family owning the queue.
+     * @param constantAlphaColorBlend True when a portability host enabled the corresponding
+     *        device feature at creation.
      * @return Configuration for GPU texture rendering on the supplied device.
      */
     [[nodiscard]] static HostGraphics Vulkan(
@@ -92,8 +100,10 @@ struct HostGraphics {
         void*         physicalDevice,
         void*         device,
         void*         queue,
-        std::uint32_t queueFamily) noexcept {
-        return {Backend::VULKAN, instance, physicalDevice, device, queue, queueFamily};
+        std::uint32_t queueFamily,
+        bool          constantAlphaColorBlend = false) noexcept {
+        return {Backend::VULKAN, instance, physicalDevice, device, queue, queueFamily,
+                constantAlphaColorBlend};
     }
 };
 

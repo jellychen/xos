@@ -9,11 +9,11 @@
 namespace Net::Detail {
 
 /**
- * @brief Report that the platform has no enumerable live capture interfaces.
- * @return Empty interface list.
+ * @brief Distinguish an absent backend from an empty interface list.
+ * @throws Error Always reports UNSUPPORTED.
  */
 std::vector<std::string> ListCaptureInterfaces() {
-    return {};
+    throw Error(ErrorKind::UNSUPPORTED, "Live capture is unavailable on this platform");
 }
 
 /**
@@ -22,7 +22,7 @@ std::vector<std::string> ListCaptureInterfaces() {
  * @throws Error On every call.
  */
 std::unique_ptr<LiveCapture> OpenLiveCapture(const std::string& name) {
-    throw Error(ErrorKind::TRANSPORT, "Live capture is unavailable on this platform: " + name);
+    throw Error(ErrorKind::UNSUPPORTED, "Live capture is unavailable on this platform: " + name);
 }
 
 }  // namespace Net::Detail

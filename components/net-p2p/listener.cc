@@ -15,14 +15,19 @@
 #include <array>
 #include <cerrno>
 #include <climits>
+#include <cstddef>
 #include <stdexcept>
 #include <system_error>
 
-#ifdef _WIN32
+#if defined(XOS_NET_P2P_WINSOCK)
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <mswsock.h>
+#if __has_include(<mstcpip.h>)
+#include <mstcpip.h>
+#endif
 #else
+#include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <netinet/in.h>
@@ -119,28 +124,48 @@ TlsContext MakeContext(Listener& listener, EVP_PKEY* key) {
 }
 
 /**
- * @brief Extracts a socket error captured by the immediately preceding OpenSSL operation.
+ * @brief Distinguish unavailable socket features from address and permission errors.
+ * @param code Native socket error number, or zero when the backend supplied no details.
  * @return A portable error when the native code has a standard equivalent.
  */
-std::error_code ReadSocketError() noexcept {
-    const auto error = ERR_peek_error();
-    if (!ERR_SYSTEM_ERROR(error)) {
-        return std::make_error_code(std::errc::io_error);
-    }
-    const int code = ERR_GET_REASON(error);
+std::error_code SocketError(int code) noexcept {
     if (code == 0) {
         return std::make_error_code(std::errc::io_error);
     }
-#ifdef _WIN32
+#if defined(XOS_NET_P2P_WINSOCK)
     switch (code) {
-    case WSAEADDRINUSE:    return std::make_error_code(std::errc::address_in_use);
-    case WSAEADDRNOTAVAIL: return std::make_error_code(std::errc::address_not_available);
-    case WSAEACCES:        return std::make_error_code(std::errc::permission_denied);
-    default:               return {code, std::system_category()};
+    case WSAEAFNOSUPPORT:
+    case WSAEPROTONOSUPPORT:
+    case WSAESOCKTNOSUPPORT:
+    case WSAENOPROTOOPT:
+    case WSAEOPNOTSUPP:      return std::make_error_code(std::errc::operation_not_supported);
+    case WSAEADDRINUSE:      return std::make_error_code(std::errc::address_in_use);
+    case WSAEADDRNOTAVAIL:   return std::make_error_code(std::errc::address_not_available);
+    case WSAEACCES:          return std::make_error_code(std::errc::permission_denied);
+    default:                 return {code, std::system_category()};
     }
 #else
+    if (code == EAFNOSUPPORT || code == EPROTONOSUPPORT || code == ENOSYS || code == EOPNOTSUPP ||
+        code == ENOPROTOOPT) {
+        return std::make_error_code(std::errc::operation_not_supported);
+    }
     return {code, std::generic_category()};
 #endif
+}
+
+/**
+ * @brief Read the native socket error before OpenSSL cleanup can overwrite it.
+ * @return The error recorded by the BIO or the thread's last socket error.
+ */
+std::error_code ReadSocketError() noexcept {
+#if defined(XOS_NET_P2P_WINSOCK)
+    const int fallback = WSAGetLastError();
+#else
+    const int fallback = errno;
+#endif
+    const auto error = ERR_peek_error();
+    ERR_clear_error();
+    return SocketError(ERR_SYSTEM_ERROR(error) ? ERR_GET_REASON(error) : fallback);
 }
 
 /**
@@ -153,24 +178,12 @@ std::error_code ReadSocketError() noexcept {
 BIO* BindSocket(const BIO_ADDR* address, int& socket) {
     // Use OpenSSL's socket configuration and Winsock initialization across platforms.
     const int family = BIO_ADDR_family(address);
-    socket           = BIO_socket(family, SOCK_DGRAM, IPPROTO_UDP, 0);
+    ERR_clear_error();
+    socket = BIO_socket(family, SOCK_DGRAM, IPPROTO_UDP, 0);
     if (socket == -1) {
-#ifdef _WIN32
-        const int error = WSAGetLastError();
-        if (error == WSAEAFNOSUPPORT || error == WSAEPROTONOSUPPORT ||
-            error == WSAESOCKTNOSUPPORT || error == WSAEOPNOTSUPP) {
-            throw std::system_error(std::make_error_code(std::errc::operation_not_supported));
-        }
-#else
-        const int error = errno;
-        if (error == EAFNOSUPPORT || error == EPROTONOSUPPORT || error == ENOSYS ||
-            error == EOPNOTSUPP) {
-            throw std::system_error(std::make_error_code(std::errc::operation_not_supported));
-        }
-#endif
-        ThrowQuicError("Create UDP socket");
+        throw std::system_error(ReadSocketError(), "Create UDP socket");
     }
-#ifdef _WIN32
+#if defined(XOS_NET_P2P_WINSOCK)
     // The listener shares its UDP socket among peers. An ICMP error for one
     // destination must not surface as a receive-side reset for the socket.
     const auto native      = static_cast<SOCKET>(static_cast<unsigned int>(socket));
@@ -188,13 +201,14 @@ BIO* BindSocket(const BIO_ADDR* address, int& socket) {
             nullptr) == SOCKET_ERROR) {
         const int error = WSAGetLastError();
         BIO_closesocket(socket);
-        throw std::system_error(error, std::system_category(), "Configure QUIC UDP reset handling");
+        throw std::system_error(SocketError(error), "Configure QUIC UDP reset handling");
     }
 #endif
+#if defined(AF_INET6) && defined(IPV6_V6ONLY) && !defined(OPENSSL_NO_IPV6)
     if (family == AF_INET6) {
         // Avoid platform-dependent handling of IPv4-mapped addresses on an IPv6 listener.
         const int only = 1;
-#ifdef _WIN32
+#if defined(XOS_NET_P2P_WINSOCK)
         if (setsockopt(
                 native,
                 IPPROTO_IPV6,
@@ -203,22 +217,23 @@ BIO* BindSocket(const BIO_ADDR* address, int& socket) {
                 sizeof(only)) != 0) {
             const int error = WSAGetLastError();
             BIO_closesocket(socket);
-            throw std::system_error(error, std::system_category(), "Set IPv6-only UDP socket");
+            throw std::system_error(SocketError(error), "Set IPv6-only UDP socket");
         }
 #else
         if (setsockopt(socket, IPPROTO_IPV6, IPV6_V6ONLY, &only, sizeof(only)) != 0) {
             const int error = errno;
             BIO_closesocket(socket);
-            throw std::system_error(error, std::generic_category(), "Set IPv6-only UDP socket");
+            throw std::system_error(SocketError(error), "Set IPv6-only UDP socket");
         }
 #endif
     }
+#endif
+
     // BIO_bind records the native bind error before any socket cleanup can overwrite it.
     ERR_clear_error();
     if (BIO_bind(socket, address, 0) != 1) {
         const auto error = ReadSocketError();
         BIO_closesocket(socket);
-        ERR_clear_error();
         throw std::system_error(error, "Bind QUIC UDP socket");
     }
     if (BIO_socket_nbio(socket, 1) != 1) {
@@ -241,27 +256,43 @@ BIO* BindSocket(const BIO_ADDR* address, int& socket) {
  * @param port Host-order UDP port.
  * @return Owned OpenSSL socket address.
  * @throws std::invalid_argument If ip cannot be used as a numeric address.
+ * @throws std::system_error If the address family is unavailable.
  * @throws std::runtime_error If OpenSSL cannot create the address.
  */
 BioAddress MakeAddress(std::string_view ip, std::uint16_t port) {
     // Reject embedded nulls and avoid allocating for the bounded address string.
-    std::array<char, INET6_ADDRSTRLEN> text{};
+    constexpr std::size_t              kAddressCapacity = 46;
+    std::array<char, kAddressCapacity> text{};
     if (ip.empty() || ip.size() >= text.size() || ip.find('\0') != ip.npos) {
         throw std::invalid_argument("Expected a numeric IPv4 or unscoped IPv6 address");
     }
     std::copy(ip.begin(), ip.end(), text.begin());
 
-    // Parse using the family-specific address representation used by the operating system.
-    const int family = ip.find(':') != ip.npos ? AF_INET6 : AF_INET;
-    in_addr   ipv4{};
-    in6_addr  ipv6{};
-    void*     raw = family == AF_INET ? static_cast<void*>(&ipv4) : static_cast<void*>(&ipv6);
-    const std::size_t size = family == AF_INET ? sizeof(ipv4) : sizeof(ipv6);
-    if (inet_pton(family, text.data(), raw) != 1) {
+    /*
+     * Keep IPv4 available on SDKs with no IPv6 definitions or IPv6-only socket mode.
+     * The longest unscoped IPv6 address occupies 16 network-order bytes.
+     */
+    int                                                     family = AF_INET;
+    std::size_t                                             size   = sizeof(in_addr);
+    alignas(std::max_align_t) std::array<unsigned char, 16> raw{};
+    if (ip.find(':') != ip.npos) {
+#if defined(AF_INET6) && defined(IPV6_V6ONLY) && !defined(OPENSSL_NO_IPV6)
+        family = AF_INET6;
+        size   = sizeof(in6_addr);
+        static_assert(sizeof(in6_addr) == 16);
+#else
+        throw std::system_error(std::make_error_code(std::errc::operation_not_supported));
+#endif
+    }
+    const int parsed = inet_pton(family, text.data(), raw.data());
+    if (parsed < 0) {
+        throw std::system_error(std::make_error_code(std::errc::operation_not_supported));
+    }
+    if (parsed == 0) {
         throw std::invalid_argument("Expected a numeric IPv4 or unscoped IPv6 address");
     }
     BioAddress address(BIO_ADDR_new());
-    if (!address || BIO_ADDR_rawmake(address.get(), family, raw, size, htons(port)) != 1) {
+    if (!address || BIO_ADDR_rawmake(address.get(), family, raw.data(), size, htons(port)) != 1) {
         ThrowQuicError("Create UDP address");
     }
     return address;
@@ -357,7 +388,7 @@ Listener::Listener(const EndpointOptions& options, KeyHandle&& key) {
  * @throws std::runtime_error If QUIC timer lookup or socket polling fails.
  */
 static void
-WaitForEvents(const Listener& listener, std::chrono::milliseconds maxWait, std::stop_token stop) {
+WaitForEvents(const Listener& listener, std::chrono::milliseconds maxWait, StopToken stop) {
     using namespace std::chrono;
     if (maxWait < milliseconds::zero()) {
         throw std::invalid_argument("Endpoint wait cannot be negative");
@@ -394,7 +425,7 @@ WaitForEvents(const Listener& listener, std::chrono::milliseconds maxWait, std::
     if (SSL_net_write_desired(listener.handle_.get()) != 0) {
         events |= POLLOUT;
     }
-#ifdef _WIN32
+#if defined(XOS_NET_P2P_WINSOCK)
     const auto native = [](int descriptor) {
         return static_cast<SOCKET>(static_cast<unsigned int>(descriptor));
     };
@@ -412,10 +443,11 @@ WaitForEvents(const Listener& listener, std::chrono::milliseconds maxWait, std::
     int error  = 0;
     {
         // Registering with a stopped token invokes the callback immediately.
-        const auto               notify = [&wakeup] { wakeup.Signal(); };
-        const std::stop_callback endpointStop(listener.stop_.get_token(), notify);
-        const std::stop_callback operationStop(stop, notify);
-#ifdef _WIN32
+        const auto                                   notify = [&wakeup] { wakeup.Signal(); };
+        const Common::StopCallback<decltype(notify)> endpointStop(
+            listener.stop_.get_token(), notify);
+        const Common::StopCallback<decltype(notify)> operationStop(stop, notify);
+#if defined(XOS_NET_P2P_WINSOCK)
         result = WSAPoll(descriptors, 2, static_cast<int>(wait.count()));
         if (result == SOCKET_ERROR) {
             error = WSAGetLastError();
@@ -432,7 +464,7 @@ WaitForEvents(const Listener& listener, std::chrono::milliseconds maxWait, std::
     if (listener.stop_.stop_requested() || stop.stop_requested()) {
         wakeup.Drain();
     }
-#ifdef _WIN32
+#if defined(XOS_NET_P2P_WINSOCK)
     if (result == SOCKET_ERROR && error != WSAEINTR) {
         throw std::system_error(error, std::system_category(), "Poll QUIC UDP socket");
     }
@@ -453,7 +485,7 @@ WaitForEvents(const Listener& listener, std::chrono::milliseconds maxWait, std::
  * @param stop Optional operation token.
  * @throws std::system_error If cancellation has been requested.
  */
-void CheckStopped(const Listener& listener, std::stop_token stop) {
+void CheckStopped(const Listener& listener, StopToken stop) {
     if (listener.stop_.stop_requested() || stop.stop_requested()) {
         throw std::system_error(std::make_error_code(std::errc::operation_canceled));
     }
@@ -468,7 +500,7 @@ void CheckStopped(const Listener& listener, std::stop_token stop) {
  * @throws std::system_error If canceled or polling fails.
  * @throws std::runtime_error If QUIC event processing fails.
  */
-void PollListener(Listener& listener, std::chrono::milliseconds maxWait, std::stop_token stop) {
+void PollListener(Listener& listener, std::chrono::milliseconds maxWait, StopToken stop) {
     CheckStopped(listener, stop);
     ERR_clear_error();
     WaitForEvents(listener, maxWait, stop);

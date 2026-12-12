@@ -2,7 +2,12 @@
 
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
+#include "user/include/netinet/in.h"
 #include "user/include/spawn.h"
+#include "user/include/stdlib.h"
+#include "user/include/pthread.h"
+#include <stdint.h>
+#include "user/include/sys/uio.h"
 #include "user/include/sys/mman.h"
 #include "user/include/sys/stat.h"
 #include "user/include/sys/wait.h"
@@ -10,6 +15,161 @@
 
 static const char kAsset[] = "/bin/external-data";
 static const char kProgram[] = "/bin/external";
+
+static unsigned char* blocks[256];
+
+static void* ReturnBlocks(void* argument) {
+    for (unsigned i = (uintptr_t)argument; i < 256; i += 2) {
+        if (blocks[i][63] != i) {
+            _exit(31);
+        }
+        free(blocks[i]);
+    }
+    unsigned char* survivor = malloc(48);
+    if (survivor) {
+        survivor[47] = 42;
+    }
+    return survivor;
+}
+
+static void CheckHeap(void) {
+    /* Cross a slab boundary and publish remote frees from two separate threads. */
+    for (unsigned i = 0; i < 256; ++i) {
+        blocks[i] = malloc(64);
+        if (!blocks[i] || (uintptr_t)blocks[i] % 16) {
+            _exit(30);
+        }
+        blocks[i][63] = i;
+    }
+    pthread_t workers[2];
+    for (unsigned i = 0; i < 2; ++i) {
+        if (pthread_create(&workers[i], 0, ReturnBlocks, (void*)(uintptr_t)i)) {
+            _exit(32);
+        }
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        void* survivor = 0;
+        if (pthread_join(workers[i], &survivor) || !survivor ||
+            ((unsigned char*)survivor)[47] != 42) {
+            _exit(33);
+        }
+        free(survivor);
+    }
+    for (size_t n = 1; n <= 1025; ++n) {
+        unsigned char* data = calloc(n, 1);
+        if (!data || data[0] || data[n - 1]) {
+            _exit(34);
+        }
+        data[n - 1] = 17;
+        free(data);
+    }
+    void* aligned = blocks;
+    errno = EIO;
+    if (posix_memalign(&aligned, 24, 1) != EINVAL || aligned != blocks ||
+        posix_memalign(&aligned, 64, SIZE_MAX) != ENOMEM || aligned != blocks ||
+        posix_memalign(&aligned, 8192, 7) || !aligned || (uintptr_t)aligned % 8192 ||
+        errno != EIO) {
+        _exit(35);
+    }
+    free(aligned);
+    for (size_t alignment = 8; alignment <= 8192; alignment *= 2) {
+        for (size_t bytes = 1; bytes <= 2049; bytes = 2 * bytes + 1) {
+            if (posix_memalign(&aligned, alignment, bytes) || !aligned ||
+                (uintptr_t)aligned % alignment) {
+                _exit(41);
+            }
+            ((unsigned char*)aligned)[bytes - 1] = 42;
+            free(aligned);
+        }
+    }
+    if (aligned_alloc(64, 65) || errno != EINVAL || calloc(SIZE_MAX, 2) || errno != ENOMEM) {
+        _exit(36);
+    }
+    unsigned char* data = aligned_alloc(64, 128);
+    if (!data || (uintptr_t)data % 64) {
+        _exit(37);
+    }
+    data[127] = 42;
+    data = realloc(data, 8193);
+    if (!data || data[127] != 42 || realloc(data, SIZE_MAX) || errno != ENOMEM ||
+        data[127] != 42) {
+        _exit(38);
+    }
+    unsigned char* small = malloc(32);
+    if (!small) {
+        _exit(39);
+    }
+    small[0] = 1;
+    pid_t child = fork();
+    if (!child) {
+        small[0] = 2;
+        free(small);
+        free(data);
+        MiniOSCollectHeap();
+        _exit(0);
+    }
+    int status;
+    if (child < 0 || waitpid(child, &status, 0) != child || status || small[0] != 1) {
+        _exit(40);
+    }
+    MiniOSCollectHeap();
+    free(small);
+    free(data);
+    free(0);
+}
+
+static int CheckVectorIo(void) {
+    static char fill[4096];
+    char left[] = "ab";
+    char right[] = "cde";
+    char first[2] = {0};
+    char last[4] = {0};
+    const struct iovec source[] = {{left, 2}, {0, 0}, {right, 3}};
+    const struct iovec dest[] = {{first, 2}, {last, 4}};
+    const struct iovec bad[] = {{left, 2}, {0, 1}};
+    const struct iovec overflow[] = {{left, 1}, {right, __LONG_MAX__}};
+    int ends[2];
+    if (pipe2(ends, O_NONBLOCK) || fcntl(ends[1], F_SETPIPE_SZ, 4096) != 4096 ||
+        write(ends[1], fill, 4093) != 4093 ||
+        writev(ends[1], source, 3) != -1 || errno != EAGAIN ||
+        read(ends[0], fill, sizeof(fill)) != 4093) {
+        return 20;
+    }
+    /* Leave three bytes before ring wrap. An invalid later range must publish nothing. */
+    if (writev(ends[0], source + 1, 1) != -1 || errno != EBADF ||
+        writev(ends[1], bad, 2) != -1 || errno != EFAULT ||
+        readv(ends[0], dest, 2) != -1 || errno != EAGAIN ||
+        writev(ends[1], source, 3) != 5 || readv(ends[0], bad, 2) != -1 || errno != EFAULT ||
+        readv(ends[0], dest, 2) != 5 || first[1] != 'b' || last[0] != 'c' || last[2] != 'e' ||
+        close(ends[1]) || readv(ends[0], dest, 2) != 0 || close(ends[0])) {
+        return 21;
+    }
+    int file = open("/vector", O_CREAT | O_RDWR | O_TRUNC, 0600);
+    if (file < 0 || writev(file, overflow, 2) != -1 || errno != EINVAL ||
+        readv(file, dest, IOV_MAX + 1) != -1 || errno != EINVAL ||
+        writev(file, source, -1) != -1 || errno != EINVAL ||
+        writev(file, 0, 1) != -1 || errno != EFAULT ||
+        readv(-1, dest, 2) != -1 || errno != EBADF || lseek(file, 0, SEEK_CUR) != 0 ||
+        writev(file, source, 3) != 5 || lseek(file, 0, SEEK_SET) ||
+        readv(file, dest, 2) != 5 || lseek(file, 0, SEEK_CUR) != 5 ||
+        close(file) || unlink("/vector")) {
+        return 22;
+    }
+    /* The first datagram ends exactly at a vector boundary. Never borrow from the next. */
+    int udp = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(43127),
+                                  .sin_addr = {.s_addr = htonl(INADDR_LOOPBACK)}};
+    const struct sockaddr* target = (const struct sockaddr*)&address;
+    if (udp < 0 || bind(udp, target, sizeof(address)) ||
+        sendto(udp, "xy", 2, 0, target, sizeof(address)) != 2 ||
+        sendto(udp, "12345", 5, 0, target, sizeof(address)) != 5 ||
+        readv(udp, dest, 2) != 2 || first[0] != 'x' ||
+        readv(udp, dest, 2) != 5 || first[1] != '2' || last[2] != '5' ||
+        readv(udp, dest, 2) != -1 || errno != EAGAIN || close(udp)) {
+        return 23;
+    }
+    return 0;
+}
 
 static int CheckMappingReuse(void) {
     char* mapping = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -107,6 +267,10 @@ _Noreturn void _start(int argc, char** argv, char** envp) {
     if (argc != 1 || envp[0] == 0 || envp[0][0] != 'P') {
         _exit(7);
     }
+    const int vectors = CheckVectorIo();
+    if (vectors) {
+        _exit(vectors);
+    }
     const int status = CheckMapping();
     if (status != 0) {
         _exit(status);
@@ -116,6 +280,7 @@ _Noreturn void _start(int argc, char** argv, char** envp) {
         _exit(reuse);
     }
 
+    CheckHeap();
     char argument[] = "fault";
     char childName[] = "custom-name";
     char* childArgs[] = {childName, argument, 0};

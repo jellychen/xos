@@ -1,0 +1,38 @@
+/**
+ * @file sqlite-check.cc.in
+ * @brief Require the filesystem, mutex and SQLite entry points used by the ORM.
+ */
+
+#include <filesystem>
+#include <mutex>
+#include <span>
+
+#include <sqlite3.h>
+
+static_assert(SQLITE_VERSION_NUMBER >= 3037000);
+static_assert(__cpp_lib_span >= 202002L);
+
+/**
+ * @brief Link against the target SDK, including optional SQLite features required by the ORM.
+ * @return A SQLite status for this link-only check.
+ */
+int main() {
+    /*
+     * Require the C++20 runtime and the optional SQLite entry points at link time.
+     */
+    std::mutex            mutex;
+    const std::lock_guard lock(mutex);
+    sqlite3*              db        = nullptr;
+    sqlite3_stmt*         statement = nullptr;
+    const auto            file      = std::filesystem::absolute(".").string();
+    sqlite3_open_v2(file.c_str(), &db, SQLITE_OPEN_READONLY, nullptr);
+    sqlite3_db_config(db, SQLITE_DBCONFIG_DQS_DDL, 0, nullptr);
+    sqlite3_set_authorizer(db, nullptr, nullptr);
+    sqlite3_prepare_v3(db, "SELECT 1", -1, SQLITE_PREPARE_PERSISTENT, &statement, nullptr);
+    sqlite3_stmt_isexplain(statement);
+    sqlite3_finalize(statement);
+    sqlite3_changes64(db);
+    sqlite3_db_cacheflush(db);
+    sqlite3_wal_checkpoint_v2(db, "main", SQLITE_CHECKPOINT_FULL, nullptr, nullptr);
+    return sqlite3_close_v2(db);
+}

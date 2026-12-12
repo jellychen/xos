@@ -8,8 +8,10 @@
 
 #include "../../adapter/draw.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -36,6 +38,28 @@ public:
      */
     [[nodiscard]] Partition Access(const Draw& draw);
 
+    /**
+     * @brief Append the last rigid placement of the partition selected by Access.
+     * @param draw Same draw just passed to Access, without active deformation.
+     * @param nodes Packed hierarchy whose branch offsets must match the cached placement.
+     * @param triangles World corners whose triangle offsets must also match.
+     * @return False without modifying either vector when any key differs.
+     */
+    [[nodiscard]] bool RestoreRigid(
+        const Draw& draw, std::vector<glm::vec4>& nodes, std::vector<glm::vec4>& triangles) const;
+
+    /**
+     * @brief Retain one rigid subtree in the selected LRU entry, never the complete scene.
+     * @param draw Rigid draw passed to Access before building the subtree.
+     * @param nodes Scene nodes including the new subtree at the end.
+     * @param triangles Scene corners including the new geometry at the end.
+     * @param nodeBase First vec4 of the new subtree.
+     * @param cornerBase First vec4 of the new triangle range.
+     */
+    void RememberRigid(
+        const Draw& draw, std::span<const glm::vec4> nodes, std::span<const glm::vec4> triangles,
+        std::size_t nodeBase, std::size_t cornerBase);
+
 private:
 
     /**
@@ -61,6 +85,23 @@ private:
          * @brief Spatially ordered triangle corners indexing the compact vertex list.
          */
         std::vector<std::uint32_t> corners_;
+
+        /**
+         * @brief Exact model matrix of a completed rigid subtree. Empty during replacement.
+         */
+        std::optional<Matrix> placement_;
+
+        /**
+         * @brief Prior node and corner offsets in vec4 units for absolute traversal indices.
+         */
+        std::size_t node_base_{};
+        std::size_t corner_base_{};
+
+        /**
+         * @brief Preorder visibility records and transformed vertices for this range only.
+         */
+        std::vector<glm::vec4> nodes_;
+        std::vector<glm::vec4> triangles_;
     };
 
     /**

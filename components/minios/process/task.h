@@ -9,7 +9,8 @@
 #include "abi/signal.h"
 #include "arch/arm64/mmu.h"
 #include "process/signal-queue.h"
-#include "process/descriptor.h"
+#include "process/descriptor-table.h"
+#include "process/resource-limits.h"
 #include "process/wait-queue.h"
 
 namespace XOS::MiniOS::Detail {
@@ -44,6 +45,8 @@ struct Process {
      * @brief Published threads and contexts waiting for any child in a requested group.
      */
     Thread*   threads_;
+    /** @brief Leases borrowing this process's mappings, owned by the boot scheduler. */
+    Thread* workers_;
     WaitQueue child_waiters_;
     /**
      * @brief Parent threads waiting for this specific process to change state.
@@ -68,7 +71,12 @@ struct Process {
     /**
      * @brief Per-process descriptor references and flags.
      */
-    Descriptor descriptors_[kDescriptorCount];
+    DescriptorTable descriptors_;
+    /**
+     * @brief Resource ceilings and pending file-size signal for this syscall.
+     */
+    ResourceLimits limits_;
+    bool file_limit_signal_;
     /**
      * @brief Dispositions shared by all threads.
      */

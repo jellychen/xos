@@ -13,7 +13,8 @@ namespace XOS::NetProxy {
 /**
  * @brief Query the system proxy and virtual network capabilities of the current system and build.
  * @details The query does not open devices or request permissions.
- * @return The component's system support level.
+ * @return SUPPORTED for both direct operations, PARTIALLY_SUPPORTED for one direct operation
+ *         or descriptor adoption alone, and UNSUPPORTED for a portable packet wrapper only.
  */
 [[nodiscard]] XOS::SystemSupport IsCurrentSystemSupported() noexcept;
 

@@ -4,10 +4,11 @@
  */
 
 #include "large-file-offsets.h"
+#include "posix-support.h"
 
 #include "native-directory.h"
 
-#if !defined(_WIN32) && (defined(__APPLE__) || defined(__unix__))
+#if defined(COMMON_HAS_POSIX_DIRECTORY)
 
 #include "../functional/scope-exit.h"
 #include "../numerics/checked-math.h"

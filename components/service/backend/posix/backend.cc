@@ -23,6 +23,20 @@ namespace {
 constexpr std::uintptr_t kWakeId = 1;
 
 /**
+ * @brief Set the optional address length on systems with BSD-style socket layouts.
+ * @param v4 IPv4 bind address.
+ * @param v6 IPv6 bind address.
+ */
+void SetAddressLengths(auto& v4, auto& v6) noexcept {
+    if constexpr (requires { v4.sin_len; }) {
+        v4.sin_len = sizeof(v4);
+    }
+    if constexpr (requires { v6.sin6_len; }) {
+        v6.sin6_len = sizeof(v6);
+    }
+}
+
+/**
  * @brief Select the native queue when available in the current runtime.
  * @return Owned epoll, kqueue or poll queue.
  */
@@ -131,11 +145,7 @@ public:
         if (!ipv4 && inet_pton(AF_INET6, text.c_str(), &v6.sin6_addr) != 1) {
             return std::make_error_code(std::errc::invalid_argument);
         }
-#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || \
-    defined(__DragonFly__)
-        v4.sin_len  = sizeof(v4);
-        v6.sin6_len = sizeof(v6);
-#endif
+        SetAddressLengths(v4, v6);
         auto* address = ipv4 ? reinterpret_cast<sockaddr*>(&v4) : reinterpret_cast<sockaddr*>(&v6);
         auto  size    = static_cast<socklen_t>(ipv4 ? sizeof(v4) : sizeof(v6));
         auto  state   = std::make_unique<SocketState>();
@@ -291,7 +301,8 @@ private:
         if (state.listener_) {
             auto client = std::make_unique<SocketState>();
             bool needsPrepare = true;
-#if defined(__linux__) && (!defined(__ANDROID_API__) || __ANDROID_API__ >= 21)
+#if defined(__linux__) && defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC) && \
+    (!defined(__ANDROID_API__) || __ANDROID_API__ >= 21)
             client->fd_ = accept4(state.fd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
             needsPrepare = client->fd_ < 0 && errno == ENOSYS;
 #endif

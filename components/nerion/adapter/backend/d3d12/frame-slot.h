@@ -25,13 +25,16 @@ struct FrameSlot {
     ComPtr<ID3D12GraphicsCommandList> list_;
 
     /**
-     * @brief Shader-visible descriptors may be overwritten only after this slot retires.
+     * @brief Shader-visible heap, cached handle bases and entry capacity for this slot.
+     * @details The bases change together with the heap, after its previous submission retires.
      */
     ComPtr<ID3D12DescriptorHeap> images_;
+    D3D12_CPU_DESCRIPTOR_HANDLE  image_cpu_{};
+    D3D12_GPU_DESCRIPTOR_HANDLE  image_gpu_{};
     UINT                         image_capacity_{};
 
     /**
-     * @brief Last direct-queue fence value using this slot, or zero for a fresh allocator.
+     * @brief Fence value protecting a submitted slot, or zero before submission and after retirement.
      */
     UINT64 completion_{};
 
@@ -41,9 +44,19 @@ struct FrameSlot {
     bool timing_pending_{};
 
     /**
+     * @brief Rendering and pixel transfer have separate end timestamps in this capture.
+     */
+    bool has_readback_timestamp_{};
+
+    /**
      * @brief Keep allocations, descriptor heaps and evicted pipelines alive through execution.
      */
     std::vector<ComPtr<IUnknown>> references_;
+
+    /**
+     * @brief Hold read leases on reusable mesh streams until this submission retires.
+     */
+    std::vector<std::shared_ptr<UploadPage>> instance_uploads_;
 
     /**
      * @brief Reuse small staging pages. Retire unusually large pages with the frame.
@@ -61,7 +74,7 @@ struct FrameSlot {
     UploadSlice Upload(ID3D12Device* device, std::size_t size, std::size_t alignment);
 
     /**
-     * @brief Retire CPU staging and native references after the fence completes.
+     * @brief Release transient references after queue completion or an unsubmitted cancellation.
      */
     void Recycle();
 

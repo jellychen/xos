@@ -4,8 +4,7 @@
  */
 
 #include "../audio-output.h"
-
-#include <stdexcept>
+#include "../../unsupported/error.h"
 
 #if !defined(NXR_AUDIO_BSD_BACKEND) || (!defined(__FreeBSD__) && !defined(__DragonFly__) && \
                                         !defined(__NetBSD__) && !defined(__OpenBSD__))
@@ -17,12 +16,12 @@ namespace XOS::Detail {
  * @param mixer Mixer that would supply playback samples.
  * @param nativeError Controller slot for runtime device failures.
  * @return A device on supported platforms.
- * @throws std::runtime_error Unconditionally for this backend.
+ * @throws std::system_error Reports operation_not_supported on this backend.
  */
 std::unique_ptr<AudioOutput> AudioOutput::Open(AudioMixer& mixer, std::atomic<int>& nativeError) {
     (void)mixer;
     (void)nativeError;
-    throw std::runtime_error("Native audio output is unavailable for this platform");
+    throw UnsupportedAudio();
 }
 
 }  // namespace XOS::Detail

@@ -95,11 +95,13 @@ void CloseSocket(Socket socketFd) noexcept {
  */
 bool IsProbe(std::span<const std::byte> packet) noexcept {
     return packet.size() == kHeaders + kPayload.size() && packet[0] == std::byte{0x45} &&
-           packet[9] == std::byte{17} && std::ranges::equal(packet.subspan(12, 4), kLocalBytes) &&
-           std::ranges::equal(packet.subspan(16, 4), kPeerBytes) &&
+           packet[9] == std::byte{17} &&
+           std::equal(kLocalBytes.begin(), kLocalBytes.end(), packet.begin() + 12) &&
+           std::equal(kPeerBytes.begin(), kPeerBytes.end(), packet.begin() + 16) &&
            packet[22] == static_cast<std::byte>(kPeerPort >> 8) &&
            packet[23] == static_cast<std::byte>(kPeerPort & 255) &&
-           std::ranges::equal(packet.subspan(kHeaders), std::as_bytes(std::span(kPayload)));
+           std::equal(
+               packet.begin() + kHeaders, packet.end(), std::as_bytes(std::span(kPayload)).begin());
 }
 
 }  // namespace

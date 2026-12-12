@@ -9,8 +9,8 @@ end
 option("os_backend")
     set_default("detect")
     set_showmenu(true)
-    set_values("detect", "generic", "windows", "macos", "ios", "tvos", "watchos", "visionos",
-        "linux", "android", "harmonyos", "bsd", "freebsd", "netbsd", "openbsd", "dragonfly", "solaris",
+    set_values("detect", "generic", "windows", "macos", "ios", "ipados", "tvos", "watchos", "visionos",
+        "linux", "android", "wearos", "harmonyos", "bsd", "freebsd", "netbsd", "openbsd", "dragonfly", "solaris",
         "aix", "haiku", "cygwin", "emscripten", "wasi")
     set_description("OS backend directory (auto selects from the target platform)")
 option_end()
@@ -55,18 +55,19 @@ if backend == "detect" then
             aix = "aix", android = "android", appletvos = "tvos", applexros = "visionos",
             bsd = "bsd", cygwin = "cygwin", dragonfly = "dragonfly", emscripten = "emscripten",
             freebsd = "freebsd", haiku = "haiku", harmony = "harmonyos", harmonyos = "harmonyos",
-            ios = "ios", iphoneos = "ios", linux = "linux", macos = "macos", macosx = "macos",
+            ios = "ios", ipados = "ipados", iphoneos = "ios", linux = "linux", macos = "macos", macosx = "macos",
             mingw = "windows", msys = "cygwin", netbsd = "netbsd", openbsd = "openbsd",
             ohos = "harmonyos", solaris = "solaris", tvos = "tvos", visionos = "visionos",
-            watchos = "watchos", windows = "windows"
+            watchos = "watchos", wearos = "wearos", windows = "windows"
         }
         backend = cross_profiles[target_os] or "generic"
     end
 end
 
 local use_wasi_runtime = backend == "wasi" or (backend == "generic" and wasi_toolchain)
-local apple = backend == "macos" or backend == "ios" or backend == "tvos" or
-    backend == "watchos" or backend == "visionos"
+local android = backend == "android" or backend == "wearos"
+local uikit = backend == "ios" or backend == "ipados" or backend == "tvos" or backend == "visionos"
+local apple = backend == "macos" or backend == "watchos" or uikit
 local desktop_portal = backend == "linux" or backend == "bsd" or backend == "freebsd" or
     backend == "netbsd" or backend == "openbsd" or backend == "dragonfly"
 if (standalone or has_config("os_only")) and not use_wasi_runtime then
@@ -83,6 +84,10 @@ if (standalone or has_config("os_only")) and not use_wasi_runtime then
 end
 
 rule("nxr.os.sdk")
+    before_build(function (target)
+        -- Top-level sources may write their dependency files before any backend directory exists.
+        os.mkdir(target:dependir())
+    end)
     after_install(function (target)
         import("core.base.option")
         if not target:installdir() or option.get("libraries") == false then
@@ -172,11 +177,14 @@ target("os")
         {prefixdir = "common"})
     add_files("system-preferences.cc")
     add_files("process-inspection.cc", "backend/port-inspection.cc")
+    if uikit or backend == "watchos" or android or backend == "harmonyos" then
+        add_defines("NXR_OS_HAS_LOCAL_PORT_OWNERS")
+    end
     if backend == "windows" or backend == "macos" then
         add_files("backend/" .. backend .. "/process-inspection.cc",
             "backend/" .. backend .. "/port-inspection.cc")
         add_defines("NXR_OS_HAS_PROCESS_INVENTORY", "NXR_OS_HAS_PORT_OWNERS")
-    elseif backend == "linux" or backend == "android" or backend == "harmonyos" then
+    elseif backend == "linux" or android or backend == "harmonyos" then
         add_files("backend/linux/process-inspection.cc", "backend/linux/port-inspection.cc",
             "backend/linux/socket-diagnostics.cc")
         add_defines("NXR_OS_HAS_PROCESS_INVENTORY", "NXR_OS_HAS_PORT_OWNERS")
@@ -188,7 +196,7 @@ target("os")
         add_files("backend/apple/system-preferences.mm")
         add_mxflags("-fobjc-arc")
         add_frameworks("CoreFoundation", "Foundation", {public = true})
-        if backend == "ios" or backend == "tvos" or backend == "visionos" then
+        if uikit then
             add_defines("NXR_OS_HAS_UIKIT_THEME")
             add_frameworks("UIKit", {public = true})
         end
@@ -197,6 +205,9 @@ target("os")
         add_syslinks("advapi32", "userenv", {public = true})
     else
         add_files("backend/system-preferences.cc")
+        if android then
+            add_files("backend/android/system-preferences.cc")
+        end
         if desktop_portal then
             add_files("backend/desktop-portal.cc")
             add_rules("nxr.os.desktop-portal")
@@ -205,7 +216,11 @@ target("os")
     if backend ~= "windows" then
         add_files("backend/current-user.cc")
     end
-    if backend ~= "wasi" and backend ~= "emscripten" and backend ~= "generic" then
+    if uikit then
+        add_files("backend/apple/preference-monitor.mm")
+    elseif backend == "watchos" then
+        add_files("backend/watchos/preference-monitor.mm")
+    elseif backend ~= "wasi" and backend ~= "emscripten" and backend ~= "generic" then
         add_files("backend/poll-system-preferences.cc")
     end
     if backend == "harmonyos" then
@@ -258,8 +273,16 @@ target("os")
     if backend == "solaris" then
         add_syslinks("socket", "nsl", {public = true})
     end
+    if backend == "linux" then
+        -- Keep native stat, directory iteration and positioned I/O on the same large-file ABI.
+        add_defines("_FILE_OFFSET_BITS=64")
+    end
     if is_plat("android") then
         set_runtimes("c++_shared")
+    end
+    if android or backend == "harmonyos" then
+        -- Applications link the static SDK into JNI and N-API shared libraries.
+        add_cxflags("-fPIC")
     end
 target_end()
 

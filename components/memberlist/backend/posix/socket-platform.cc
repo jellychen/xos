@@ -8,8 +8,17 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+
+/*
+ * Android introduced getifaddrs at API 24. Older SDKs can still bind an
+ * explicit interface and accept a configured advertisement address.
+ */
+#if __has_include(<ifaddrs.h>) && __has_include(<net/if.h>) && \
+    (!defined(__ANDROID__) || __ANDROID_API__ >= 24)
+#define XOS_MEMBERLIST_HAS_IFADDRS 1
 #include <ifaddrs.h>
 #include <net/if.h>
+#endif
 
 namespace XOS::Memberlist::Detail {
 
@@ -75,7 +84,8 @@ bool IsPending(const std::error_code& error) {
  * @return First usable interface IP, with loopback as fallback.
  */
 Address FindLocalAddress(std::uint8_t size) {
-    Address  result     = Address::Parse(size == 4 ? "127.0.0.1" : "::1", 0);
+    Address result = Address::Parse(size == 4 ? "127.0.0.1" : "::1", 0);
+#if defined(XOS_MEMBERLIST_HAS_IFADDRS)
     ifaddrs* interfaces = nullptr;
     if (getifaddrs(&interfaces) != 0) {
         return result;
@@ -101,6 +111,7 @@ Address FindLocalAddress(std::uint8_t size) {
         }
     }
     freeifaddrs(interfaces);
+#endif
     return result;
 }
 

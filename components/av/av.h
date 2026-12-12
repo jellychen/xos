@@ -7,9 +7,9 @@
 #define XOS_AV_AV_H
 
 #include "audio/audio.h"
-#include "video/composition.h"
+#include "system-support.h"
 #include "video/av-capabilities.h"
-#include "video/system-support.h"
+#include "video/composition.h"
 #include "video/video-player.h"
 
 #endif

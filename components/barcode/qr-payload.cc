@@ -3,6 +3,9 @@
  * @brief Reads length-limited Numeric, Alphanumeric, Byte, Kanji and Hanzi QR segments.
  */
 
+#include "qr-support.h"
+
+#if XOS_BARCODE_HAS_QR
 #include "qr-payload.h"
 
 #include "qr-encoding.h"
@@ -265,3 +268,5 @@ std::optional<std::string> ReadQrPayload(std::span<const std::uint8_t> codewords
 }
 
 }  // namespace XOS::Barcode::Detail
+
+#endif  // XOS_BARCODE_HAS_QR

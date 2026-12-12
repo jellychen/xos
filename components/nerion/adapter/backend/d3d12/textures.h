@@ -10,9 +10,16 @@
 #include "../../../scene/texture.h"
 #include "../../../postprocess/color-lut.h"
 
+#include <array>
 #include <map>
 
 namespace XOS::Nerion::Detail::D3D {
+
+/**
+ * @brief Keep immutable material images readable by both shading stages after their upload.
+ */
+inline constexpr auto kMaterialImageState = static_cast<D3D12_RESOURCE_STATES>(
+    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
 /**
  * @brief Cache sampled textures independently of coordinate transforms and material instances.
@@ -67,15 +74,26 @@ public:
 private:
 
     /**
-     * @brief Device constructing immutable resources and descriptors.
+     * @brief Eight native filter combinations and three independent wrap modes on each axis.
      */
-    ID3D12Device* device_;
-    UINT          sampler_step_{};
+    static constexpr unsigned sampler_count_ = 8 * 3 * 3;
 
     /**
-     * @brief Cache entries by sampling values or source image identity.
+     * @brief Device and permanent descriptor increment and base addresses for the sampler heap.
      */
-    std::map<TextureSampling, UINT> sampler_slots_;
+    ID3D12Device*               device_;
+    UINT                        sampler_step_{};
+    D3D12_CPU_DESCRIPTOR_HANDLE sampler_cpu_{};
+    D3D12_GPU_DESCRIPTOR_HANDLE sampler_gpu_{};
+
+    /**
+     * @brief Descriptors initialized lazily at the index assigned by the native sampler state.
+     */
+    std::array<bool, sampler_count_> sampler_slots_{};
+
+    /**
+     * @brief Reuse native images by their immutable source owner and retire expired entries.
+     */
     std::map<std::weak_ptr<const Texture>, ComPtr<ID3D12Resource>, std::owner_less<>>  images_;
     std::map<std::weak_ptr<const ColorLut>, ComPtr<ID3D12Resource>, std::owner_less<>> lookups_;
 };

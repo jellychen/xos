@@ -63,19 +63,9 @@ std::uint64_t Loop::Now() const noexcept {
 }
 
 /**
- * @brief Add a callback to the wheel without cross-thread locking.
- * @param delay Relative milliseconds.
- * @param callback Owned callback.
- * @return Active slot identity.
- */
-Loop::TimerId Loop::After(std::uint64_t delay, Common::Timer::Callback&& callback) {
-    return At(Now() + delay, std::move(callback));
-}
-
-/**
  * @brief Add an absolute deadline to the worker's wheel.
  */
-Loop::TimerId Loop::At(std::uint64_t deadline, Common::Timer::Callback&& callback) {
+Loop::TimerId Loop::Schedule(std::uint64_t deadline, Common::Detail::TimerCallback&& callback) {
     const auto id = storage_.Acquire();
     if (id == no_timer_) {
         throw std::bad_alloc();
@@ -130,7 +120,7 @@ void Loop::Halt() noexcept {
  * @param onWake Worker callback for queued commands or shutdown.
  * @return First guarded failure.
  */
-std::error_code Loop::Run(Common::Timer::Callback&& onWake) {
+std::error_code Loop::Run(std::function<void()> onWake) {
     on_wake_ = std::move(onWake);
     while (!halted_) {
         Guard([&] {

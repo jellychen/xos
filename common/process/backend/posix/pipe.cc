@@ -5,6 +5,7 @@
 
 #include "pipe-descriptors.h"
 #include "../../process-pipe.h"
+#include "../../../files/posix-descriptor.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -76,7 +77,7 @@ int CreateProcessPipeDescriptors(int (&output)[2]) noexcept {
 #endif
     for (auto& fd : output) {
         if (fd < 3) {
-            const auto relocated = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+            const auto relocated = DuplicateCloseOnExec(fd, 3);
             if (relocated < 0) {
                 return CloseFailedPipe(output);
             }
@@ -121,9 +122,10 @@ ProcessPipePair OpenProcessPipe(bool parentReads) {
  */
 Result<ProcessHandle, std::error_code> OpenProcessNull(bool forReading) {
     using OpenResult = Result<ProcessHandle, std::error_code>;
-    int fd           = open("/dev/null", (forReading ? O_RDONLY : O_WRONLY) | O_CLOEXEC);
+#ifdef O_CLOEXEC
+    int fd = open("/dev/null", (forReading ? O_RDONLY : O_WRONLY) | O_CLOEXEC);
     if (fd >= 0 && fd < 3) {
-        const auto moved = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+        const auto moved = DuplicateCloseOnExec(fd, 3);
         const int  error = errno;
         close(fd);
         if (moved < 0) {
@@ -132,6 +134,10 @@ Result<ProcessHandle, std::error_code> OpenProcessNull(bool forReading) {
         fd = moved;
     }
     return fd < 0 ? OpenResult::Failure({errno, std::generic_category()}) : OpenResult::Success(fd);
+#else
+    static_cast<void>(forReading);
+    return OpenResult::Failure(std::make_error_code(std::errc::operation_not_supported));
+#endif
 }
 
 /**
@@ -144,7 +150,7 @@ Result<ProcessHandle, std::error_code> DuplicateProcessStream(ProcessHandle hand
     if (handle < 0 || handle > std::numeric_limits<int>::max()) {
         return Duplicated::Failure(std::make_error_code(std::errc::bad_file_descriptor));
     }
-    const auto copy = fcntl(static_cast<int>(handle), F_DUPFD_CLOEXEC, 3);
+    const auto copy = DuplicateCloseOnExec(static_cast<int>(handle), 3);
     return copy < 0 ? Duplicated::Failure({errno, std::generic_category()})
                     : Duplicated::Success(copy);
 }

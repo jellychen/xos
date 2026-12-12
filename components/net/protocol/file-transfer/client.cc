@@ -68,7 +68,7 @@ Detail::EasyHandle FileHandle(
     }
     const bool sftp = scheme == "sftp";
     if (!(sftp ? NXR_NET_HAS_SFTP : NXR_NET_HAS_FTP)) {
-        throw Error(ErrorKind::INVALID_REQUEST, "This build does not include " + std::string(scheme));
+        throw Error(ErrorKind::UNSUPPORTED, "This build does not include " + std::string(scheme));
     }
     Detail::RequireProtocol(scheme);
     const auto* protocol = scheme == "sftp" ? "sftp" : scheme == "ftps" ? "ftps" : "ftp";

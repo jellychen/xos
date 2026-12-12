@@ -5,6 +5,7 @@
 
 #include "plan-layers.h"
 
+#include <algorithm>
 #include <cmath>
 #include <numeric>
 
@@ -22,7 +23,7 @@ namespace XOS::PrinterSlicer::Detail {
 SliceError PlanLayers(
     const MeshIndex&    mesh,
     const SliceOptions& options,
-    std::stop_token     stop,
+    StopToken           stop,
     std::vector<Layer>& layers) {
     const double height = mesh.size_.z;
     double       bottom = 0.0;

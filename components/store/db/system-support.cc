@@ -9,11 +9,15 @@ namespace XOS::Db {
 
 /**
  * @brief Report the current system and build's SQLite storage support.
- * @details The linked SQLite implementation provides database operations on its target.
+ * @details The build selects this capability together with the native ORM sources.
  * @return The component's system support level.
  */
 XOS::SystemSupport IsCurrentSystemSupported() noexcept {
+#if XOS_STORE_HAS_SQLITE
     return SystemSupport::SUPPORTED;
+#else
+    return SystemSupport::UNSUPPORTED;
+#endif
 }
 
 }  // namespace XOS::Db

@@ -6,7 +6,7 @@
 #include "drivers/virtio-rng.h"
 
 #include "abi/syscall.h"
-#include "arch/arm-common/virt-interrupt.h"
+#include "drivers/virtio-mmio.h"
 #include "arch/entry.h"
 #include "drivers/mmio.h"
 
@@ -42,11 +42,10 @@ struct EntropyDescriptor {
 static_assert(sizeof(EntropyDescriptor) == 16);
 
 // Only one kernel CPU accesses the queue. The device owns the buffer while a request is live.
-constinit uintptr_t g_port      = 0;
-constinit unsigned  g_interrupt = 0;
-constinit bool      g_failed    = false;
-constinit unsigned  g_cursor    = 0;
-constinit unsigned  g_end       = 0;
+constinit uintptr_t g_port   = 0;
+constinit bool      g_failed = false;
+constinit unsigned  g_cursor = 0;
+constinit unsigned  g_end    = 0;
 alignas(16) constinit EntropyDescriptor g_descriptors[kQueueEntries]{};
 alignas(2) constinit volatile uint16_t g_available[2 + kQueueEntries]{};
 alignas(4) constinit volatile uint32_t g_used[1 + 2 * kQueueEntries]{};
@@ -99,31 +98,36 @@ bool Reap() noexcept {
 }
 
 /**
- * @brief Negotiates a modern entropy device and installs its single queue.
- * @param port VirtIO MMIO base.
- * @param interrupt GIC interrupt ID.
- * @return True when the driver is ready to request data.
+ * @brief Discards unused entropy and resets ring cursors after transport reset.
+ * @param device Released entropy transport.
  */
-bool Start(uintptr_t port, unsigned interrupt) noexcept {
-    Mmio32(port + 0x70) = 0;
-    Mmio32(port + 0x70) = 3;
-    Mmio32(port + 0x14) = 1;
-    if ((Mmio32(port + 0x10) & 1) == 0) {
-        return false;
+void ReleaseEntropy(Device&) noexcept {
+    g_port   = 0;
+    g_failed = false;
+    g_cursor = g_end = 0;
+    g_available[1]   = 0;
+    g_used[0]        = 0;
+    for (auto& byte : g_bytes) {
+        byte = 0;
     }
+}
 
-    Mmio32(port + 0x24) = 0;
-    Mmio32(port + 0x20) = 0;
-    Mmio32(port + 0x24) = 1;
-    Mmio32(port + 0x20) = 1;
-    Mmio32(port + 0x70) = 11;
+/**
+ * @brief Prepares the single writable entropy buffer.
+ * @param device Enumerated entropy transport.
+ * @return Whether the queue is operational.
+ */
+ProbeResult ProbeEntropy(Device& device) noexcept {
+    const uintptr_t port = device.Resource().base_;
+    if (g_port || !device.Manage(ReleaseEntropy) || !BeginVirtio(device)) {
+        return ProbeResult::REJECT;
+    }
     Mmio32(port + 0x30) = 0;
-    if ((Mmio32(port + 0x70) & 8) == 0 || Mmio32(port + 0x34) < kQueueEntries) {
-        return false;
+    if (Mmio32(port + 0x34) < kQueueEntries) {
+        return ProbeResult::REJECT;
     }
 
     g_port              = port;
-    g_interrupt         = interrupt;
     g_descriptors[0]    = {reinterpret_cast<uintptr_t>(g_bytes), kEntropyBytes, 2, 0};
     Mmio32(port + 0x38) = kQueueEntries;
     PublishAddress(0x80, g_descriptors);
@@ -131,29 +135,17 @@ bool Start(uintptr_t port, unsigned interrupt) noexcept {
     PublishAddress(0xa0, g_used);
     asm volatile("dmb sy" ::: "memory");
     Mmio32(port + 0x44) = 1;
-    EnableVirtInterrupt(interrupt);
-    Mmio32(port + 0x70) = 15;
+    StartVirtio(device);
     Request();
-    return true;
+    return ProbeResult::BOUND;
 }
 
 }  // namespace
 
 /**
- * @brief Claims the first compatible entropy device on the QEMU virt transports.
+ * @brief Device ID 4 identifies an entropy transport.
  */
-void InitializeEntropy() noexcept {
-    for (unsigned slot = 0; slot < 32; ++slot) {
-        const uintptr_t port = 0x0a000000 + 0x200 * slot;
-        if (Mmio32(port) != 0x74726976 || Mmio32(port + 4) != 2 || Mmio32(port + 8) != 4) {
-            continue;
-        }
-        if (!Start(port, 48 + slot)) {
-            Mmio32(port + 0x70) = 0x80;
-        }
-        return;
-    }
-}
+constinit const Driver kVirtioRng{"virtio-rng", 4, ProbeEntropy, nullptr, AcknowledgeVirtio};
 
 /**
  * @brief Copies fresh bytes from the device buffer, clearing each consumed byte.
@@ -201,16 +193,6 @@ int ReadEntropy(uint8_t* output, size_t length, bool wait) noexcept {
         }
     }
     return static_cast<int>(copied);
-}
-
-/**
- * @brief Acknowledges a pending entropy queue notification.
- * @param interrupt Active GIC ID.
- */
-void AcknowledgeEntropy(unsigned interrupt) noexcept {
-    if (g_port != 0 && interrupt == g_interrupt) {
-        Mmio32(g_port + 0x64) = Mmio32(g_port + 0x60);
-    }
 }
 
 }  // namespace XOS::MiniOS::Detail

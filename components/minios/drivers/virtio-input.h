@@ -6,25 +6,22 @@
 #ifndef MINIOS_DRIVERS_VIRTIO_INPUT_H
 #define MINIOS_DRIVERS_VIRTIO_INPUT_H
 
+#include "drivers/driver.h"
+
 #include "abi/input-event.h"
 
 namespace XOS::MiniOS::Detail {
 
 /**
- * @brief Finds VirtIO input devices and enables their event queues and interrupts.
+ * @brief Built-in modern VirtIO input driver.
  */
-[[nodiscard]] bool InitializeVirtioInput() noexcept;
+extern const Driver kVirtioInput;
 
 /**
- * @brief Acknowledges a VirtIO input interrupt without touching application state.
- * @param interrupt GIC interrupt ID received from the CPU interface.
+ * @brief Tests for any usable input queue.
+ * @return True when a device can produce events.
  */
-[[nodiscard]] bool AcknowledgeVirtioInput(unsigned interrupt) noexcept;
-
-/**
- * @brief Tests whether an IRQ belongs to an attached input device.
- */
-[[nodiscard]] bool IsVirtioInputInterrupt(unsigned interrupt) noexcept;
+[[nodiscard]] bool HasVirtioInput() noexcept;
 
 /**
  * @brief Reads up to capacity events while safely recycling device descriptors.

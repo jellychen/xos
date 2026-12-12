@@ -8,11 +8,13 @@
 
 #include "layer.h"
 #include "mesh-view.h"
+#include "printer-profile.h"
 #include "slice-error.h"
 #include "slice-options.h"
+#include "support-timing.h"
+#include "stop-token.h"
 
 #include <functional>
-#include <stop_token>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -74,7 +76,7 @@ struct StageContext {
     /**
      * @brief Cooperative cancellation token.
      */
-    std::stop_token stop_;
+    StopToken stop_;
     /**
      * @brief Height of referenced mesh vertices after bed placement, in millimeters.
      */
@@ -119,6 +121,13 @@ public:
     SliceOptions options_;
 
     /**
+     * @brief Applies a reusable nozzle, layer, material and machine configuration.
+     * @param profile Numeric settings to copy. Caller retains the optional identity labels.
+     * @return NONE or a validation error without modifying the pipeline.
+     */
+    [[nodiscard]] SliceError SetPrinterProfile(const PrinterProfile& profile) noexcept;
+
+    /**
      * @brief Enables or disables the support pass while preserving its configuration and edits.
      * @param enabled Run support generation on subsequent toolpath slices.
      */
@@ -140,6 +149,61 @@ public:
     void UseAutomaticSupports() noexcept {
         options_.support_pattern_ = SupportPattern::AUTO;
         SetSupportsEnabled(true);
+    }
+
+    /**
+     * @brief Switches mechanical sizing independently of support generation and saved calibration.
+     * @param enabled Require the mechanical solver on the next support job, or use geometric
+     * sizing.
+     */
+    void SetSupportPhysicsEnabled(bool enabled) noexcept {
+        options_.support_physics_ =
+            enabled ? SupportPhysicsMode::ENABLED : SupportPhysicsMode::DISABLED;
+    }
+
+    /**
+     * @brief Reads the requested mechanical sizing state independently of the support generation
+     * switch.
+     * @return True when explicitly enabled or when the automatic mode has a calibration.
+     */
+    [[nodiscard]] bool SupportPhysicsEnabled() const noexcept {
+        return options_.support_physics_ == SupportPhysicsMode::ENABLED ||
+               options_.ActiveSupportMechanics();
+    }
+
+    /**
+     * @brief Applies a reusable support process profile while retaining this job's contact edits.
+     * @param profile Support settings copied into the built-in options.
+     */
+    void SetSupportProfile(const SupportProfile& profile) noexcept {
+        options_.generate_supports_        = profile.enabled_;
+        options_.support_pattern_          = profile.pattern_;
+        options_.support_placement_        = profile.placement_;
+        options_.support_interface_layers_ = profile.interface_layers_;
+        options_.support_angle_            = profile.overhang_angle_deg_;
+        options_.support_xy_gap_           = profile.xy_gap_mm_;
+        options_.support_z_gap_            = profile.z_gap_mm_;
+        options_.support_density_          = profile.density_;
+        options_.tree_mechanics_           = profile.mechanics_;
+        options_.support_physics_          = profile.physics_;
+    }
+
+    /**
+     * @brief Captures the effective support parameters, including direct option overrides.
+     * @return Independent profile that can be reused for another job.
+     */
+    [[nodiscard]] SupportProfile GetSupportProfile() const noexcept {
+        return {
+            .enabled_            = options_.generate_supports_,
+            .pattern_            = options_.support_pattern_,
+            .placement_          = options_.support_placement_,
+            .interface_layers_   = options_.support_interface_layers_,
+            .overhang_angle_deg_ = options_.support_angle_,
+            .xy_gap_mm_          = options_.support_xy_gap_,
+            .z_gap_mm_           = options_.support_z_gap_,
+            .density_            = options_.support_density_,
+            .mechanics_          = options_.tree_mechanics_,
+            .physics_            = options_.support_physics_};
     }
 
     /**
@@ -172,7 +236,11 @@ public:
     /**
      * @brief Optional job cancellation request, checked throughout the built-in stages.
      */
-    std::stop_token stop_;
+    StopToken stop_;
+    /**
+     * @brief Active machine settings for balanced support timing and default G-code export.
+     */
+    SupportTiming support_timing_{};
 };
 
 }

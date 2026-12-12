@@ -13,7 +13,6 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
-#include <stop_token>
 #include <system_error>
 #include <vector>
 
@@ -74,7 +73,7 @@ public:
     /**
      * @brief Records a cross-thread request to terminate endpoint operations.
      */
-    std::stop_source stop_;
+    StopSource stop_;
 
     /**
      * @brief Interrupts a blocking wait. Constructed only on the event-loop thread.
@@ -94,6 +93,7 @@ public:
  * @param port UDP port in host byte order.
  * @return Owned socket address.
  * @throws std::invalid_argument If the address is invalid.
+ * @throws std::system_error If the requested address family is unavailable.
  * @throws std::runtime_error If the socket address cannot be allocated.
  */
 [[nodiscard]] BioAddress MakeAddress(std::string_view ip, std::uint16_t port);
@@ -119,7 +119,7 @@ void AppendProtocol(std::string_view protocol, std::vector<unsigned char>& encod
  * @param stop Optional operation cancellation token.
  * @throws std::system_error If cancellation was requested.
  */
-void CheckStopped(const Listener& listener, std::stop_token stop = {});
+void CheckStopped(const Listener& listener, StopToken stop = {});
 
 /**
  * @brief Processes socket readiness and protocol deadlines.
@@ -130,7 +130,7 @@ void CheckStopped(const Listener& listener, std::stop_token stop = {});
  * @throws std::system_error If canceled or the socket wait fails.
  * @throws std::runtime_error If QUIC event processing fails.
  */
-void PollListener(Listener& listener, std::chrono::milliseconds maxWait, std::stop_token stop = {});
+void PollListener(Listener& listener, std::chrono::milliseconds maxWait, StopToken stop = {});
 
 /**
  * @brief Indicates what to do after a nonblocking attempt.
@@ -166,7 +166,7 @@ template <typename Operation>
 bool RetryOperation(
     Listener&                 listener,
     std::chrono::milliseconds timeout,
-    std::stop_token           stop,
+    StopToken                 stop,
     Operation                 operation) {
     using namespace std::chrono;
     if (timeout < milliseconds::zero()) {
@@ -210,7 +210,7 @@ template <typename Operation>
 bool RetryUntil(
     Listener&                 listener,
     std::chrono::milliseconds timeout,
-    std::stop_token           stop,
+    StopToken                 stop,
     Operation                 operation) {
     return RetryOperation(listener, timeout, stop, [&] {
         return operation() ? RetryAction::COMPLETE : RetryAction::WAIT;

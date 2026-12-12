@@ -40,7 +40,10 @@ void DeliverStatus(const LocationStatusCallback& callback, LocationStatusResult 
  */
 LocationStatus GetLocationStatus() noexcept {
     LocationStatus status;
-    status.support_ = IsCurrentSystemSupported();
+    status.support_ = Detail::GetBackendSupport();
+    if (status.support_ == SystemSupport::UNSUPPORTED) {
+        return status;
+    }
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
     try {
 #endif
@@ -61,6 +64,14 @@ LocationStatus GetLocationStatus() noexcept {
 bool GetLocationStatusWithCallback(LocationStatusCallback callback) {
     if (!callback) {
         return false;
+    }
+
+    /*
+     * A missing backend needs neither a worker nor a runtime permission query.
+     */
+    if (Detail::GetBackendSupport() == SystemSupport::UNSUPPORTED) {
+        DeliverStatus(callback, LocationStatusResult::Success(LocationStatus{}));
+        return true;
     }
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
     try {

@@ -83,17 +83,34 @@ cluster->SendAsync("alpha", data, [](XOS::Memberlist::Result sent) {
 
 设置 `config.keys_` 启用上游兼容的 AES-GCM。密钥长度为 16、24 或 32 字节，集群成员使用相同密钥。列表首项用于发送，每项都可用于接收。`SetKeys` 原子替换密钥列表，滚动换钥时先让所有节点接受新旧密钥，再切换首项。没有配置密钥时使用上游默认的明文行为。受限宿主可以用 `config.random_bytes_` 提供加密随机数。
 
-互操作基准固定为 HashiCorp memberlist v0.7.0。协议 v1 的旧端口规则要求集群节点监听相同端口。C++ 使用成员事件队列和错误码；Go 的回调、日志和指标接口由各自运行时提供。
+互操作基准固定为 [HashiCorp memberlist v0.7.0](https://github.com/hashicorp/memberlist/releases/tag/v0.7.0)。协议 v1 的旧端口规则要求集群节点监听相同端口。C++ 使用成员事件队列和错误码；Go 的回调、日志和指标接口由各自运行时提供。
 
 ## 平台
 
-- `backend/posix` 供 macOS、iOS、tvOS、Android、Linux 和同类系统共享。`backend/windows` 使用 Winsock。两种后端共用非阻塞套接字传输。
-- watchOS、浏览器 WebAssembly 和当前 WASI 构建使用 `backend/portable`。协议引擎可在注入 `Transport` 后运行。在 Apple Watch 真机上，Apple 禁止普通应用使用 BSD sockets，因此无法直接作为原生 UDP/TCP memberlist 对等节点。可由宿主或伴侣应用提供传输。
-- 单线程 WebAssembly 的网络入口应使用 `Poll()` 和异步方法。同步方法在必须等待宿主处理下一次 I/O 时返回 `operation_would_block`。
-- `IsCurrentSystemSupported()` 在原生 UDP/TCP 后端返回 `XOS::SystemSupport::SUPPORTED`，在需要传输适配器的构建返回 `PARTIALLY_SUPPORTED`。它不检查端口是否可用或应用是否已获网络权限。
-- iOS 及启用本地网络隐私的 macOS 需要允许应用访问局域网。Android 应用需要在 manifest 中声明 `android.permission.INTERNET`。
+只想启动节点时，直接调用 `Open`，检查 `error_` 即可。需要提前禁用界面上的联网功能时，可以查询当前构建的内置 UDP/TCP 能力。查询不会打开套接字、创建线程或申请权限。
 
-[上游发布版本](https://github.com/hashicorp/memberlist/releases/tag/v0.7.0) · [Apple watchOS 网络限制](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos) · [Apple 本地网络隐私](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) · [Android INTERNET 权限](https://developer.android.com/reference/android/Manifest.permission#INTERNET)
+```cpp
+#include <memberlist/memberlist.h>
+
+bool CanStartCluster() noexcept {
+    return XOS::Memberlist::IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED;
+}
+```
+
+| 目标系统 | 后端 | 内置 UDP/TCP |
+| --- | --- | --- |
+| Windows（含 MinGW） | `backend/windows` | Winsock |
+| macOS、iOS、iPadOS、tvOS、visionOS | `backend/posix` | 通过目标 SDK 检查后启用 |
+| Linux、Android、Wear OS、HarmonyOS、OpenHarmony | `backend/posix` | 通过目标 SDK 检查后启用 |
+| FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD | `backend/posix` | 通过目标 SDK 检查后启用 |
+| Solaris、AIX、Haiku、Cygwin | `backend/posix` | 通过目标 SDK 检查后启用 |
+| watchOS、Emscripten、WASI、Generic、未知目标 | `backend/portable` | `UNSUPPORTED` |
+
+- 原生后端可用时返回 `SUPPORTED`。应用没有网络权限、端口被占用等运行时问题由 `Open` 或 `Create` 返回具体错误。
+- 缺少内置网络后端时返回 `UNSUPPORTED`。有效配置下，`Open` 和未注入传输的 `Create` 返回 `std::errc::operation_not_supported`。仍可通过 `Create(config, std::move(transport), error)` 注入宿主传输并调用 `Poll()`。数字 IP 可以直接解析，域名需要宿主解析。
+- 交叉编译时，xmake 按 `-p cross --target_os=<目标系统>` 和目标工具链选择后端。例如 `wearos` 复用 Android，`ipados` 复用 iOS，`ohos`、`harmonyos`、`openharmony` 共用一个实现。POSIX 构建检查非阻塞套接字、`poll`、SIGPIPE 防护和相关链接库。检查失败时自动使用 `portable`。
+- [watchOS 无法使用 BSD sockets 联网](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos)。单线程 WebAssembly 使用异步方法和 `Poll()`，同步等待宿主 I/O 时返回 `operation_would_block`。
+- iOS 和部分 macOS 应用需要[局域网访问权限](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)。Android 和 Wear OS 应用需声明 [INTERNET 权限](https://developer.android.com/reference/android/Manifest.permission#INTERNET)。Android 最低 API 低于 24 的构建或缺少 [`getifaddrs`](https://android.googlesource.com/platform/bionic/+/master/libc/include/ifaddrs.h) 的 SDK 默认发布回环地址，跨设备通信请显式设置 `config.advertise_ = Address::Parse("192.168.1.10", 0)`，将示例 IP 换成本机可达地址。
 
 ## 构建与验证
 

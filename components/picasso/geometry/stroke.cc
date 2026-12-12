@@ -440,11 +440,48 @@ DashState StartDash(const StrokeStyle& style, double period) noexcept {
 }
 
 /**
+ * @brief Checks whether the input centerline can use fixed-grid subdivision for dash lengths.
+ * @param path Original path with validated control points.
+ * @param intervals On and off distances in path units.
+ * @param tolerance Maximum curve error in path units.
+ * @return True for curved centerlines exactly representable on the subpixel lattice.
+ */
+bool CanUseDashGrid(
+    const Path&             path,
+    std::span<const double> intervals,
+    double                  tolerance) noexcept {
+    /*
+     * Fine geometry queries keep the continuous evaluator. Never round original
+     * controls or endpoints to make a path eligible for the grid.
+     */
+    if (tolerance < 1.0 / 16.0 ||
+        std::ranges::any_of(
+            intervals, [](double length) { return length > 0.0 && length < 1.0 / 256.0; })) {
+        return false;
+    }
+    bool hasCurve = false;
+    for (const auto& command : path.Commands()) {
+        const bool cubic = command.verb_ == PathVerb::CUBIC;
+        hasCurve |= cubic;
+        const unsigned count = cubic ? 3 : command.verb_ == PathVerb::CLOSE ? 0 : 1;
+        for (unsigned i = 0; i < count; ++i) {
+            const double x = command.points_[i].x_ * 256.0;
+            const double y = command.points_[i].y_ * 256.0;
+            if (x != std::trunc(x) || y != std::trunc(y)) {
+                return false;
+            }
+        }
+    }
+    return hasCurve;
+}
+
+/**
  * @brief Splits a polyline into visible dash runs, retaining connected joins.
  * @param path Destination outline.
  * @param contour Flattened input centerline.
  * @param style Dash settings.
  * @param period Positive total dash period.
+ * @param fixedGrid Whether lengths use subpixel-grid centerline vertices.
  * @param tolerance Maximum curve approximation error.
  * @param sides Optional reusable miter workspace.
  */
@@ -453,6 +490,7 @@ void StrokeDashes(
     const Detail::Contour&             contour,
     const StrokeStyle&                 style,
     double                             period,
+    bool                               fixedGrid,
     double                             tolerance,
     std::vector<std::array<Point, 2>>* sides) {
     const auto&              points = contour.points_;
@@ -481,7 +519,17 @@ void StrokeDashes(
             const double end     = distance + advance;
             const Point  a       = length == 0.0 ? from : Offset(from, delta, distance / length);
             const Point  b       = end >= length ? to : Offset(from, delta, end / length);
-            if (state.on_) {
+            if (state.on_ && advance == 0.0 && style.cap_ == LineCap::SQUARE && length > 0.0 &&
+                style.dashes_[state.index_] == 0.0) {
+                /*
+                 * The cap pair of a zero-length dash is an oriented square.
+                 * Emit it before duplicate run vertices would discard its tangent.
+                 */
+                const Point  tangent{delta.x_ / length, delta.y_ / length};
+                const double radius = style.width_ * 0.5;
+                AddStrip(
+                    path, Offset(a, tangent, -radius), Offset(a, tangent, radius), tangent, radius);
+            } else if (state.on_) {
                 if (vertices.size() == start) {
                     vertices.push_back(a);
                 }
@@ -489,12 +537,36 @@ void StrokeDashes(
             }
             distance = end;
             state.remaining_ -= advance;
-            if (state.remaining_ == 0.0) {
+            if (state.remaining_ == 0.0 || (fixedGrid && state.remaining_ < 1.0 / 512.0)) {
                 if (vertices.size() != start) {
                     start = vertices.size();
                     ends.push_back(start);
                 }
+                /*
+                 * A transition within half a subpixel belongs to this vertex.
+                 * Carry the distance into the next interval to preserve dash phase.
+                 */
+                const double residual = state.remaining_;
                 NextDash(state, style.dashes_);
+                state.remaining_ += residual;
+                if (fixedGrid && state.on_ && state.remaining_ > 0.0 && distance == length &&
+                    length > 0.0 && style.cap_ == LineCap::BUTT && index + 1 < edgeCount) {
+                    /*
+                     * A newly visible butt dash at a shared vertex starts with
+                     * the incoming face. Preserve its outside corner when the
+                     * next segment changes direction at that same point.
+                     */
+                    const Point next = points[(index + 2) % points.size()];
+                    if (!IsSame(to, next)) {
+                        AddJoin(
+                            path,
+                            to,
+                            Normalize(delta),
+                            Normalize(Difference(to, next)),
+                            style,
+                            tolerance);
+                    }
+                }
             }
         }
     }
@@ -584,9 +656,11 @@ Path Detail::BuildStrokeOutline(
     const StrokeStyle& style,
     double             tolerance,
     bool               mergeMiters) {
-    const double period   = ValidateStyle(style);
-    auto         contours = Detail::FlattenPath(path, tolerance);
-    Path         output;
+    const double         period    = ValidateStyle(style);
+    const bool           fixedGrid = period > 0.0 && CanUseDashGrid(path, style.dashes_, tolerance);
+    std::vector<Contour> contours;
+    FlattenPath(path, tolerance, contours, fixedGrid);
+    Path output;
     if (style.width_ == 0.0) {
         return output;
     }
@@ -596,7 +670,7 @@ Path Detail::BuildStrokeOutline(
         if (period == 0.0) {
             StrokeContour(output, contour.points_, contour.closed_, style, tolerance, sides);
         } else {
-            StrokeDashes(output, contour, style, period, tolerance, sides);
+            StrokeDashes(output, contour, style, period, fixedGrid, tolerance, sides);
         }
     }
     return output;

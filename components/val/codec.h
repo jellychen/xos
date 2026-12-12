@@ -26,6 +26,10 @@ enum class CodecError : std::uint8_t {
     OUTPUT_TOO_SMALL,
     /** @brief Storage for the operation could not be allocated. */
     OUT_OF_MEMORY,
+    /**
+     * @brief This target or build cannot preserve the V1 wire representation.
+     */
+    UNSUPPORTED,
 };
 
 /** @brief Owns the exact byte allocation of an encoded frame. */

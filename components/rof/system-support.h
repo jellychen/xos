@@ -12,7 +12,9 @@ namespace XOS::Rof {
 
 /**
  * @brief Query the read-only archive capabilities of the current system and build.
- * @details The query does not open devices or request permissions.
+ * @details The query performs no I/O. Partial support permits archive reads but lacks native
+ *          directory enumeration for packing and local walks. An unsupported build returns
+ *          std::errc::operation_not_supported from all operations that return a Result.
  * @return The component's system support level.
  */
 [[nodiscard]] XOS::SystemSupport IsCurrentSystemSupported() noexcept;

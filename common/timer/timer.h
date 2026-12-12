@@ -6,7 +6,9 @@
 #ifndef COMMON_TIMER_TIMER_H
 #define COMMON_TIMER_TIMER_H
 
+#include "timer-callback.h"
 #include "timer-handle.h"
+#include "../types/system-support.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -34,7 +36,7 @@ public:
      */
     enum class Backend {
         /**
-         * @brief Indexed binary min-heap, with logarithmic insertion and removal.
+         * @brief Indexed four-way min-heap, with logarithmic insertion and removal.
          */
         HEAP,
         /**
@@ -69,9 +71,19 @@ public:
     using Clock = std::uint64_t (*)() noexcept;
 
     /**
+     * @brief Query whether the build provides a monotonic system clock for timer dispatch.
+     * @return SUPPORTED for a usable system clock, or UNSUPPORTED when a custom clock is required.
+     * @details Define COMMON_TIMER_NO_STEADY_CLOCK when building the library for a host
+     *          whose standard library cannot provide a working monotonic clock.
+     */
+    [[nodiscard]] static SystemSupport IsCurrentSystemSupported() noexcept;
+
+    /**
      * @brief Create an empty timer queue.
      * @param backend Data structure used to track deadlines.
      * @param clock Clock function, or null to use the system monotonic clock.
+     * @details If system timing is unsupported, pass a clock to enable scheduling.
+     *          Without a clock such a queue stays empty and returns invalid handles.
      * @throws std::bad_alloc If the queue cannot be allocated.
      */
     explicit Timer(Backend backend = Backend::HEAP, Clock clock = nullptr);
@@ -128,7 +140,10 @@ public:
     [[nodiscard]] Handle SetTimeout(Callable&& callback, std::int64_t delayMs = 0) {
         const auto state = state_;
         return state ? Schedule(
-                           state, PrepareCallback(std::forward<Callable>(callback)), delayMs, false)
+                           state,
+                           Detail::TimerCallback(std::forward<Callable>(callback)),
+                           delayMs,
+                           false)
                      : Handle{};
     }
 
@@ -155,10 +170,12 @@ public:
             std::is_invocable_v<std::decay_t<Callable>&>)
     [[nodiscard]] Handle SetInterval(Callable&& callback, std::int64_t intervalMs) {
         const auto state = state_;
-        return state
-                   ? Schedule(
-                         state, PrepareCallback(std::forward<Callable>(callback)), intervalMs, true)
-                   : Handle{};
+        return state ? Schedule(
+                           state,
+                           Detail::TimerCallback(std::forward<Callable>(callback)),
+                           intervalMs,
+                           true)
+                     : Handle{};
     }
 
     /**
@@ -230,34 +247,6 @@ private:
     inline static thread_local Timer* current_ = nullptr;
 
     /**
-     * @brief Own a callable so moving it inside the scheduler cannot run user lifecycle hooks.
-     * @tparam Callable Original callable type.
-     * @param callback Callable to copy or move outside the scheduler lock.
-     * @return A prepared callback, empty for a null function pointer or empty Callback.
-     * @throws Any exception raised while constructing the owned callable.
-     */
-    template <class Callable>
-    [[nodiscard]] static Callback PrepareCallback(Callable&& callback) {
-        using Target = std::decay_t<Callable>;
-        if constexpr (
-            std::is_trivially_copy_constructible_v<Target> &&
-            std::is_trivially_move_constructible_v<Target> &&
-            std::is_trivially_destructible_v<Target>) {
-            return Callback(std::forward<Callable>(callback));
-        } else {
-            if constexpr (std::is_same_v<Target, Callback>) {
-                if (!callback) {
-                    return {};
-                }
-            }
-            // Some standard libraries copy a small target when moving a std::function.
-            // For nontrivial targets, those operations must only touch the owning pointer.
-            auto target = std::make_shared<Target>(std::forward<Callable>(callback));
-            return [target = std::move(target)] { std::invoke(*target); };
-        }
-    }
-
-    /**
      * @brief Register a prepared callback with an already retained scheduler.
      * @param state Scheduler retained even if callback construction destroyed its Timer.
      * @param callback Prepared callback to move into the queue.
@@ -268,7 +257,7 @@ private:
      */
     [[nodiscard]] static Handle Schedule(
         const std::shared_ptr<Detail::TimerState>& state,
-        Callback&&                                 callback,
+        Detail::TimerCallback&&                    callback,
         std::int64_t                               delayMs,
         bool                                       repeating);
 

@@ -1,0 +1,5 @@
+includes("../apple/xmake.lua")
+target("sensors")
+    add_defines("XOS_SENSORS_PARTIAL")
+    add_files("../apple/backend.mm", {mxxflags = "-fobjc-arc"})
+target_end()

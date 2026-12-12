@@ -3,8 +3,13 @@
  * @brief Byte queues with inherited endpoints, EOF and atomic small writes.
  */
 
+#include "process/epoll.h"
+#include "process/ready-queue.h"
+#include "process/signal.h"
 #include "process/pipe.h"
+#include "process/pipe-buffer.h"
 
+#include "kernel/frame-allocator.h"
 #include "abi/file.h"
 #include "abi/poll.h"
 #include "abi/syscall.h"
@@ -16,9 +21,7 @@ namespace {
 
 using namespace Abi;
 
-constexpr unsigned kPipes       = 8;
-constexpr size_t   kCapacity    = 4096;
-constexpr size_t   kAtomicWrite = 512;
+constexpr size_t kAtomicWrite = kPageSize;
 
 class Pipe;
 
@@ -67,7 +70,7 @@ public:
     /**
      * @brief Pipe data.
      */
-    uint8_t bytes_[kCapacity];
+    PipeBuffer buffer_;
 
     /**
      * @brief Resets the queue and initializes both unowned endpoints.
@@ -89,7 +92,46 @@ public:
     }
 };
 
-constinit Pipe g_pipes[kPipes]{};
+constinit KernelObjectPool<Pipe> g_pipes;
+
+/** @brief Returns the ring frame and metadata after both endpoints are gone. */
+void DestroyPipe(Pipe& pipe) noexcept {
+    pipe.buffer_.Release();
+    g_pipes.Destroy(pipe);
+}
+
+/**
+ * @brief Completes a waiting scalar read directly when a small write fits in full.
+ * @details Leased mappings must already be writable. Other address spaces, observers, vectors,
+ * signals and invalid buffers retain the ordinary queue and syscall retry path.
+ */
+bool HandOff(Process& process, Pipe& pipe, const IoVector& source, size_t count) noexcept {
+    Thread* reader = pipe.reader_.waiters_.first_;
+    if (!reader || reader->process_ != &process || reader->wait_next_ || count > kAtomicWrite ||
+        pipe.reader_.Watched() || pipe.writer_.Watched() || MultiplexedIoWaitQueue().first_ ||
+        DisplayIoWaitQueue().first_ || reader->parked_call_ != ThreadState::IO ||
+        DeliverableSignals(*reader)) {
+        return false;
+    }
+    auto&              registers  = reader->frame_.registers_;
+    constexpr uint64_t kLinuxRead = 63;
+    if (registers[8] != (process.compat_abi_ ? kLinuxRead : static_cast<uint64_t>(Syscall::READ)) ||
+        !process.descriptors_.Contains(registers[0]) ||
+        process.descriptors_[registers[0]].Get() != &pipe.reader_ || registers[2] < count) {
+        return false;
+    }
+    // Stage in unused ring space so overlapping caller buffers remain valid.
+    if (!process.space_.Read(pipe.buffer_.At(0), source.address_, count) ||
+        !(process.workers_ ? process.space_.WriteDirect(registers[1], pipe.buffer_.At(0), count)
+                           : process.space_.Write(registers[1], pipe.buffer_.At(0), count))) {
+        return false;
+    }
+    SetThreadState(*reader, ThreadState::RUNNABLE);
+    registers[0] = count;
+    reader->frame_.pc_ += 4;
+    reader->parked_call_ = ThreadState::FREE;
+    return true;
+}
 
 /**
  * @brief Wakes the opposite endpoint and pollers after the final close.
@@ -99,8 +141,15 @@ void ReleasePipeEnd(OpenDescription& description) noexcept {
     Pipe&    pipe = *static_cast<PipeEnd&>(description).pipe_;
     PipeEnd& opposite =
         description.kind_ == DescriptorKind::PIPE_READ ? pipe.writer_ : pipe.reader_;
+    NotifyReadiness(opposite, kPollHangup | kPollError);
     WakeIoWaiters(opposite.waiters_);
+    if (description.kind_ == DescriptorKind::PIPE_WRITE) {
+        WakeIoWaiters(DisplayIoWaitQueue());
+    }
     WakeIoWaiters(MultiplexedIoWaitQueue());
+    if (!opposite.references_) {
+        DestroyPipe(pipe);
+    }
 }
 
 }  // namespace
@@ -121,93 +170,264 @@ int OpenPipe(Process& process, uintptr_t output, unsigned flags) noexcept {
         return -kFault;
     }
     const unsigned slotFlags = (flags & kOpenCloseOnExec) != 0 ? kCloseOnExec : 0;
-    for (Pipe& pipe : g_pipes) {
-        if (pipe.reader_.references_ != 0 || pipe.writer_.references_ != 0) {
-            continue;
-        }
-        pipe.Initialize(flags);
-        descriptors[0] = ClaimDescriptor(process, pipe.reader_, slotFlags);
-        if (descriptors[0] < 0) {
-            return descriptors[0];
-        }
-        descriptors[1] = ClaimDescriptor(process, pipe.writer_, slotFlags);
-        if (descriptors[1] < 0) {
-            process.descriptors_[descriptors[0]].Reset();
-            return descriptors[1];
-        }
-        static_cast<void>(process.space_.WriteDirect(output, descriptors, sizeof(descriptors)));
-        return 0;
+    Pipe*          pipe      = g_pipes.Create();
+    if (!pipe) {
+        return -kNoMemory;
     }
-    return -kFileLimit;
+    if (!pipe->buffer_.Initialize(PipeBuffer::kDefault)) {
+        g_pipes.Destroy(*pipe);
+        return -kNoMemory;
+    }
+    pipe->Initialize(flags);
+    descriptors[0] = ClaimDescriptor(process, pipe->reader_, slotFlags);
+    if (descriptors[0] < 0) {
+        DestroyPipe(*pipe);
+        return descriptors[0];
+    }
+    descriptors[1] = ClaimDescriptor(process, pipe->writer_, slotFlags);
+    if (descriptors[1] < 0) {
+        // Closing the only published endpoint releases both allocations.
+        process.descriptors_.Reset(descriptors[0]);
+        return descriptors[1];
+    }
+    static_cast<void>(process.space_.WriteDirect(output, descriptors, sizeof(descriptors)));
+    return 0;
 }
 
 /**
- * @brief Consumes queued bytes only after the complete destination range is validated.
- * @param process Caller and destination memory owner.
- * @param args Saved read registers.
- * @return Received count, EOF, negative error or kWaitForIo.
+ * @brief Reserves space for the whole request before publishing a single ring update.
+ * @param process Calling address space.
+ * @param endpoint Read or write description selected by the descriptor dispatcher.
+ * @param vectors Stable kernel copy of all ranges.
+ * @param entries Range count.
+ * @param length Total transfer size used for PIPE_BUF atomicity.
+ * @return Progress in bytes, EOF, an error or a scheduler wait marker.
  */
-int ReadPipe(Process& process, const uint64_t* args) noexcept {
-    Pipe& pipe = *static_cast<PipeEnd*>(process.descriptors_[args[0]].Get())->pipe_;
-    if (args[2] == 0) {
+int TransferPipe(
+    Process&         process,
+    OpenDescription& endpoint,
+    const IoVector*  vectors,
+    unsigned         entries,
+    size_t           length) noexcept {
+    if (!length) {
         return 0;
     }
-    if (pipe.count_ == 0) {
-        if (pipe.writer_.references_ == 0) {
-            return 0;
-        }
-        return (pipe.reader_.status_ & kOpenNonblock) != 0 ? -kAgain : kWaitForIo;
-    }
-    const size_t count = args[2] < pipe.count_ ? args[2] : pipe.count_;
-    if (!process.space_.PrepareWrite(args[1], count)) {
-        return -kFault;
-    }
-    const size_t first = count < kCapacity - pipe.head_ ? count : kCapacity - pipe.head_;
-    static_cast<void>(process.space_.WriteDirect(args[1], pipe.bytes_ + pipe.head_, first));
-    static_cast<void>(process.space_.WriteDirect(args[1] + first, pipe.bytes_, count - first));
-    const bool wasWritable = kCapacity - pipe.count_ >= kAtomicWrite;
-    pipe.head_             = (pipe.head_ + count) % kCapacity;
-    pipe.count_ -= count;
-    WakeIoWaiters(pipe.writer_.waiters_);
-    if (!wasWritable && kCapacity - pipe.count_ >= kAtomicWrite) {
-        WakeIoWaiters(MultiplexedIoWaitQueue());
-    }
-    return static_cast<int>(count);
-}
-
-/**
- * @brief Publishes bytes atomically for requests at or below PIPE_BUF.
- * @param process Caller and source memory owner.
- * @param args Saved write registers.
- * @return Written count, negative error or kWaitForIo.
- */
-int WritePipe(Process& process, const uint64_t* args) noexcept {
-    Pipe& pipe = *static_cast<PipeEnd*>(process.descriptors_[args[0]].Get())->pipe_;
-    if (args[2] == 0) {
+    Pipe&        pipe      = *static_cast<PipeEnd&>(endpoint).pipe_;
+    const bool   reading   = endpoint.kind_ == DescriptorKind::PIPE_READ;
+    const size_t available = reading ? pipe.count_ : pipe.buffer_.Capacity() - pipe.count_;
+    if (reading && !available && !pipe.writer_.references_) {
         return 0;
     }
-    if (pipe.reader_.references_ == 0) {
+    if (!reading && !pipe.reader_.references_) {
         return -kBrokenPipe;
     }
-    const size_t free = kCapacity - pipe.count_;
-    if (free == 0 || (args[2] <= kAtomicWrite && args[2] > free)) {
-        return (pipe.writer_.status_ & kOpenNonblock) != 0 ? -kAgain : kWaitForIo;
+    if (!available || (!reading && length <= kAtomicWrite && length > available)) {
+        return (endpoint.status_ & kOpenNonblock) ? -kAgain : kWaitForIo;
     }
-    const size_t count = args[2] < free ? args[2] : free;
-    if (!process.space_.Allows(args[1], count, MemoryAccess::READ_ONLY)) {
-        return -kFault;
+
+    /*
+     * Resolve all destinations first. A bad later range must not consume pipe bytes
+     * or expose a partial atomic write to a concurrent reader.
+     */
+    const size_t count = length < available ? length : available;
+    if (!reading && !pipe.count_ && entries == 1 && HandOff(process, pipe, vectors[0], count)) {
+        return static_cast<int>(count);
     }
-    const size_t tail  = (pipe.head_ + pipe.count_) % kCapacity;
-    const size_t first = count < kCapacity - tail ? count : kCapacity - tail;
-    static_cast<void>(process.space_.Read(pipe.bytes_ + tail, args[1], first));
-    static_cast<void>(process.space_.Read(pipe.bytes_, args[1] + first, count - first));
-    const bool wasReadable = pipe.count_ != 0;
-    pipe.count_ += count;
-    WakeIoWaiters(pipe.reader_.waiters_);
-    if (!wasReadable) {
+    size_t remaining = count;
+    // Writer data stays private in unused ring bytes until the final counter
+    // update. Read() validates each source as it copies, including wrapped chunks.
+    for (unsigned i = 0; reading && i < entries && remaining; ++i) {
+        const size_t part = vectors[i].size_ < remaining ? vectors[i].size_ : remaining;
+        if (!process.space_.PrepareWrite(vectors[i].address_, part)) {
+            return -kFault;
+        }
+        remaining -= part;
+    }
+
+    size_t cursor =
+        reading ? pipe.head_ : (pipe.head_ + pipe.count_) & (pipe.buffer_.Capacity() - 1);
+    if (!reading && !pipe.buffer_.Reserve(cursor, count)) {
+        return -kNoMemory;
+    }
+    remaining = count;
+    for (unsigned i = 0; i < entries && remaining; ++i) {
+        size_t    part    = vectors[i].size_ < remaining ? vectors[i].size_ : remaining;
+        uintptr_t address = vectors[i].address_;
+        remaining -= part;
+        while (part) {
+            const size_t room  = kPageSize - cursor % kPageSize;
+            const size_t chunk = part < room ? part : room;
+            if (reading) {
+                static_cast<void>(
+                    process.space_.WriteDirect(address, pipe.buffer_.At(cursor), chunk));
+            } else if (!process.space_.Read(pipe.buffer_.At(cursor), address, chunk)) {
+                return -kFault;
+            }
+            address += chunk;
+            cursor = (cursor + chunk) & (pipe.buffer_.Capacity() - 1);
+            part -= chunk;
+        }
+    }
+    const bool ready = reading ? (pipe.buffer_.Capacity() - pipe.count_ < kAtomicWrite &&
+                                  pipe.buffer_.Capacity() - pipe.count_ + count >= kAtomicWrite)
+                               : !pipe.count_;
+    if (reading) {
+        pipe.head_ = cursor;
+        pipe.count_ -= count;
+        if (!pipe.count_ && pipe.buffer_.Capacity() > kPageSize) {
+            pipe.head_ = 0;
+            pipe.buffer_.Trim();
+        }
+        WakeIoWaiters(pipe.writer_.waiters_);
+    } else {
+        pipe.count_ += count;
+        WakeIoWaiters(pipe.reader_.waiters_);
+    }
+    const bool watched = pipe.reader_.Watched() || pipe.writer_.Watched();
+    if (watched) {
+        NotifyReadiness(pipe.reader_, reading ? 0 : kPollReadMask);
+        NotifyReadiness(pipe.writer_, reading ? kPollWriteMask : 0);
+    }
+    // A blocked splice can consume less than the ordinary POLLOUT threshold.
+    if (ready || watched || (reading && MultiplexedIoWaitQueue().first_)) {
+        if (!reading) {
+            WakeIoWaiters(DisplayIoWaitQueue());
+        }
         WakeIoWaiters(MultiplexedIoWaitQueue());
     }
     return static_cast<int>(count);
+}
+
+/**
+ * @brief Exchanges complete rings without copying, or copies partial and wrapped prefixes.
+ * @param process Owner of both pipe descriptors.
+ * @param args Native or Linux AArch64 splice or tee registers.
+ * @param duplicate True for tee, which leaves input ownership and position unchanged.
+ * @return Progress, EOF, error or a scheduler wait marker.
+ */
+int SplicePipes(Process& process, const uint64_t* args, bool duplicate) noexcept {
+    const size_t   length = args[duplicate ? 2 : 4];
+    const unsigned flags  = args[duplicate ? 3 : 5];
+    if (!length) {
+        return 0;
+    }
+    if (flags & ~15u) {
+        return -kInvalid;
+    }
+    auto* source      = ResolveDescriptor(process, args[0]);
+    auto* destination = ResolveDescriptor(process, args[duplicate ? 1 : 2]);
+    if (!source || !destination) {
+        return -kBadDescriptor;
+    }
+    if (source->Get()->kind_ != DescriptorKind::PIPE_READ ||
+        destination->Get()->kind_ != DescriptorKind::PIPE_WRITE) {
+        return -kInvalid;
+    }
+    if (!duplicate && (args[1] || args[3])) {
+        return -kIllegalSeek;
+    }
+    auto& input  = *static_cast<PipeEnd*>(source->Get())->pipe_;
+    auto& output = *static_cast<PipeEnd*>(destination->Get())->pipe_;
+    if (&input == &output) {
+        return -kInvalid;
+    }
+    if (!output.reader_.references_) {
+        return -kBrokenPipe;
+    }
+    if (!input.count_ && !input.writer_.references_) {
+        return 0;
+    }
+    const size_t room = output.buffer_.Capacity() - output.count_;
+    if (!input.count_ || !room) {
+        const bool nonblock =
+            (flags & 2) || ((input.reader_.status_ | output.writer_.status_) & kOpenNonblock);
+        return nonblock ? -kAgain : kWaitForIo;
+    }
+    size_t count = length < input.count_ ? length : input.count_;
+    if (count > room) {
+        count = room;
+    }
+    if (!duplicate && !output.count_ && count == input.count_ &&
+        output.buffer_.Capacity() == input.buffer_.Capacity()) {
+        output.buffer_.Swap(input.buffer_);
+        output.head_ = input.head_;
+    } else if (!output.buffer_.Transfer(
+                   input.buffer_,
+                   input.head_,
+                   (output.head_ + output.count_) & (output.buffer_.Capacity() - 1),
+                   count,
+                   !duplicate)) {
+        return -kNoMemory;
+    }
+    output.count_ += count;
+    if (!duplicate) {
+        input.head_ = (input.head_ + count) & (input.buffer_.Capacity() - 1);
+        input.count_ -= count;
+        if (!input.count_) {
+            input.head_ = 0;
+            input.buffer_.Trim();
+        }
+        WakeIoWaiters(input.writer_.waiters_);
+        NotifyReadiness(input.reader_, 0);
+        NotifyReadiness(input.writer_, kPollWriteMask);
+    }
+    WakeIoWaiters(output.reader_.waiters_);
+    NotifyReadiness(output.reader_, kPollReadMask);
+    NotifyReadiness(output.writer_, 0);
+    WakeIoWaiters(DisplayIoWaitQueue());
+    WakeIoWaiters(MultiplexedIoWaitQueue());
+    return static_cast<int>(count);
+}
+
+/**
+ * @brief Rounds capacity to a power-of-two page count and preserves unread bytes on resize.
+ */
+int ControlPipeSize(OpenDescription& file, bool resize, uint64_t bytes) noexcept {
+    if (file.kind_ != DescriptorKind::PIPE_READ && file.kind_ != DescriptorKind::PIPE_WRITE) {
+        return -kBadDescriptor;
+    }
+    auto& pipe = *static_cast<PipeEnd&>(file).pipe_;
+    if (!resize) {
+        return pipe.buffer_.Capacity();
+    }
+    if (bytes > INT32_MAX) {
+        return -kInvalid;
+    }
+    if (bytes > PipeBuffer::kMaximum) {
+        return -kPermission;
+    }
+    size_t capacity = kPageSize;
+    while (capacity < bytes) {
+        capacity *= 2;
+    }
+    if (capacity < pipe.count_) {
+        return -kBusy;
+    }
+    if (capacity == pipe.buffer_.Capacity()) {
+        return capacity;
+    }
+    PipeBuffer fresh{};
+    if (!fresh.Initialize(capacity)) {
+        return -kNoMemory;
+    }
+    if (!fresh.Transfer(pipe.buffer_, pipe.head_, 0, pipe.count_, true)) {
+        fresh.Release();
+        return -kNoMemory;
+    }
+    pipe.buffer_.Swap(fresh);
+    fresh.Release();
+    pipe.head_ = 0;
+    WakeIoWaiters(pipe.writer_.waiters_);
+    WakeIoWaiters(MultiplexedIoWaitQueue());
+    NotifyReadiness(pipe.writer_, kPollWriteMask);
+    return capacity;
+}
+
+size_t PipeAvailable(const OpenDescription& file) noexcept {
+    const auto count = static_cast<const PipeEnd&>(file).pipe_->count_;
+    return file.kind_ == DescriptorKind::PIPE_READ
+               ? count
+               : static_cast<const PipeEnd&>(file).pipe_->buffer_.Capacity() - count;
 }
 
 /**
@@ -224,7 +444,7 @@ uint16_t PipeEvents(const OpenDescription& description) noexcept {
     if (pipe.reader_.references_ == 0) {
         return kPollError;
     }
-    return kCapacity - pipe.count_ >= kAtomicWrite ? kPollWriteMask : 0;
+    return pipe.buffer_.Capacity() - pipe.count_ >= kAtomicWrite ? kPollWriteMask : 0;
 }
 
 /**

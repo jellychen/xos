@@ -158,6 +158,18 @@ void CheckFiles() {
     }
     const auto entries = Os::ListDir(root);
     Check(entries && entries.GetValue() == std::vector<std::string>{"directory"}, "List names");
+    const auto empty = Os::ListDir(child);
+    Check(empty && empty.GetValue().empty(), "Skip dot entries in an empty directory");
+    const auto badPath = Os::ListDir(std::string("path\0suffix", 11));
+    Check(!badPath && badPath.GetError() == std::errc::invalid_argument, "Reject embedded NUL");
+    const auto nested = child / std::filesystem::path(u8"\u76ee\u5f55");
+    Check(static_cast<bool>(Os::MkDir(nested)), "Create a Unicode directory");
+    const auto nestedNames = Os::ListDir(child);
+    Check(
+        nestedNames &&
+            nestedNames.GetValue() == std::vector<std::string>{"\xE7\x9B\xAE\xE5\xBD\x95"},
+        "List only the nested entry name in UTF-8");
+    Check(static_cast<bool>(Os::RmDir(nested)), "Remove the nested directory");
     Check(!Os::Unlink(child) && Os::Path::IsDir(child), "Unlink must reject a directory");
     Check(static_cast<bool>(Os::Rename(child, root / "renamed")), "Rename a directory");
     Check(static_cast<bool>(Os::RmDir(root / "renamed")), "Remove the empty directory");
@@ -195,6 +207,11 @@ void CheckFiles() {
     Check(seek && seek.GetValue() == 0, "Seek to the start");
     const auto read = Os::Read(fd, kBytes.size() + 5);
     Check(read && std::ranges::equal(read.GetValue(), kBytes), "Short read preserves binary bytes");
+#ifdef __linux__
+    constexpr std::int64_t kLargeOffset = 5LL << 30;
+    const auto             positioned   = Os::LSeek(fd, kLargeOffset, SEEK_SET);
+    Check(positioned && positioned.GetValue() == kLargeOffset, "Seek beyond a 32-bit file offset");
+#endif
     Check(static_cast<bool>(Os::Close(fd)), "Close the descriptor");
     Check(!Os::Read(fd, 1), "Closed descriptor fails");
     Check(!Os::RmDir(root / "file"), "rmdir rejects a file");
@@ -229,12 +246,14 @@ void CheckPipes() {
     }
     Check(static_cast<bool>(ends), "Create a pipe");
     const auto [reader, writer] = ends.GetValue();
+    Check(static_cast<bool>(Os::CloseRange(reader, reader)), "Empty descriptor range is a no-op");
     const auto inheritable      = Os::GetInheritable(reader);
     Check(inheritable && !inheritable.GetValue(), "Pipe reader is non-inheritable");
     constexpr std::array kData{std::byte{0x41}, std::byte{0}, std::byte{0x42}};
     const auto           written = Os::Write(writer, kData);
     Check(written && written.GetValue() == kData.size(), "Write to pipe");
-    Check(static_cast<bool>(Os::Close(writer)), "Close pipe writer");
+    Check(static_cast<bool>(Os::CloseRange(writer, writer + 1)), "Close just the pipe writer");
+    Check(!Os::GetInheritable(writer), "The first descriptor in the range was closed");
     std::array<std::byte, kData.size()> output{};
     const auto                          count = Os::ReadInto(reader, output);
     Check(count && count.GetValue() == output.size() && output == kData, "Read pipe into buffer");

@@ -4,7 +4,6 @@
  */
 
 #include <service/service.h>
-#include <service/system-support.h>
 
 #include <array>
 #include <chrono>
@@ -58,30 +57,37 @@ bool CheckListeners(XOS::Service::EventLoop& loop) {
         Protocol::POP3S, Protocol::SSH, Protocol::SFTP,
     };
     for (const auto protocol : plain) {
-        if (!loop.Supports(protocol)) {
+        if (!SupportsProtocol(protocol) || !loop.Supports(protocol)) {
             return false;
         }
     }
     bool allSecure = true;
     for (const auto protocol : secure) {
+        if (SupportsProtocol(protocol) != loop.Supports(protocol)) {
+            return false;
+        }
         allSecure &= loop.Supports(protocol);
     }
+    // An unavailable protocol takes precedence over missing handlers or credentials.
+    const auto setupError = [&](Protocol protocol) {
+        return loop.Supports(protocol) ? invalid : std::make_error_code(std::errc::operation_not_supported);
+    };
     const auto expected = allSecure ? XOS::SystemSupport::SUPPORTED
                                     : XOS::SystemSupport::PARTIALLY_SUPPORTED;
     return IsCurrentSystemSupported() == expected &&
            loop.ListenHttp({}, {}).error_ == invalid &&
-           loop.ListenHttps({}, {}, {}).error_ == invalid &&
+           loop.ListenHttps({}, {}, {}).error_ == setupError(Protocol::HTTPS) &&
            loop.ListenWebSocket({}, {}).error_ == invalid &&
-           loop.ListenWss({}, {}, {}).error_ == invalid &&
+           loop.ListenWss({}, {}, {}).error_ == setupError(Protocol::WSS) &&
            loop.ListenDns({}, {}).error_ == invalid &&
            loop.ListenSmtp({}, {}).error_ == invalid &&
-           loop.ListenSmtps({}, {}, {}).error_ == invalid &&
+           loop.ListenSmtps({}, {}, {}).error_ == setupError(Protocol::SMTPS) &&
            loop.ListenImap({}, {}).error_ == invalid &&
-           loop.ListenImaps({}, {}, {}).error_ == invalid &&
+           loop.ListenImaps({}, {}, {}).error_ == setupError(Protocol::IMAPS) &&
            loop.ListenPop3({}, {}).error_ == invalid &&
-           loop.ListenPop3s({}, {}, {}).error_ == invalid &&
-           (!loop.Supports(Protocol::SSH) || loop.ListenSsh({}, {}, {}, {}).error_ == invalid) &&
-           (!loop.Supports(Protocol::SFTP) || loop.ListenSftp({}, {}, {}, {}).error_ == invalid) &&
+           loop.ListenPop3s({}, {}, {}).error_ == setupError(Protocol::POP3S) &&
+           loop.ListenSsh({}, {}, {}, {}).error_ == setupError(Protocol::SSH) &&
+           loop.ListenSftp({}, {}, {}, {}).error_ == setupError(Protocol::SFTP) &&
            loop.ListenNtp({0, ""}).error_ == invalid &&
            loop.ListenMqtt({0, "invalid-ip"}).error_ == invalid &&
            ServeHttp({}, {}) == invalid;

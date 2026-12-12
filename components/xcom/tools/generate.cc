@@ -182,6 +182,40 @@ void WriteCppMethod(std::ostream& out, const Method& method) {
 }
 
 /**
+ * @brief Generate a typed call expression so C++ resolves overloaded implementation methods.
+ * @param out Output stream inside the generated view.
+ * @param name Interface name used for diagnostics and to distinguish helper names.
+ * @param method Validated ABI method.
+ */
+void WriteCppBinding(std::ostream& out, std::string_view name, const Method& method) {
+    std::string call = "self." + method.name_ + "(";
+    out << "\n    /**\n     * @brief Dispatch " << method.name_
+        << " using the declared ABI arguments.\n"
+        << "     * @tparam Impl Concrete C++ implementation.\n"
+        << "     * @param self Live implementation borrowed for this call.\n";
+    for (const auto& arg : method.parameters_) {
+        out << "     * @param " << arg.name_ << " Argument supplied by the caller.\n";
+    }
+    if (method.result_ != "void") {
+        out << "     * @return Result returned by the implementation.\n";
+    }
+    out << "     */\n    template <class Impl>\n"
+        << "    static decltype(auto) Invoke" << method.name_ << "On" << name << "(Impl& self";
+    for (const auto& arg : method.parameters_) {
+        out << ", " << arg.type_ << ' ' << arg.name_;
+        if (call.back() != '(') {
+            call += ", ";
+        }
+        call += "std::move(" + arg.name_ + ")";
+    }
+    call += ')';
+    out << ") noexcept {\n"
+        << "        static_assert(noexcept(" << call << "), \"" << name << "::" << method.name_
+        << " must be noexcept\");\n"
+        << "        return " << call << ";\n    }\n";
+}
+
+/**
  * @brief Render the C++ borrower and compiler-generated member bindings.
  * @param spec Validated interface specification.
  * @param name Generated C++ header filename.
@@ -203,10 +237,19 @@ void WriteCppMethod(std::ostream& out, const Method& method) {
         "Defines the C++ interface view and binding.",
         guard + "_H",
         {abi, "components/xcom/interface-view.h", "components/xcom/id.h"});
-    out << "namespace " << spec.scope_ << " {\n\n"
+    out << "#include <utility>\n\n"
+        << "namespace " << spec.scope_ << " {\n\n"
         << "/**\n * @brief Typed borrower for the native interface.\n */\n"
         << "class " << spec.name_ << " : public ::XOS::Xcom::InterfaceView<" << spec.name_
-        << "> {\npublic:\n\n"
+        << "> {\n";
+    if (!spec.methods_.empty()) {
+        out << "private:\n";
+        for (const auto& method : spec.methods_) {
+            WriteCppBinding(out, spec.name_, method);
+        }
+        out << '\n';
+    }
+    out << "public:\n\n"
         << "    /**\n     * @brief Complete ABI operation table.\n     */\n"
         << "    using VTable = " << table << ";\n\n"
         << "    /**\n     * @brief Stable IID shared by host and component.\n     */\n"
@@ -218,7 +261,8 @@ void WriteCppMethod(std::ostream& out, const Method& method) {
         << "    static constexpr VTable table_{\n"
         << "        Object::Operations(),\n";
     for (const auto& method : spec.methods_) {
-        out << "        &Object::template Bind<&Implementation::" << method.name_ << ">,\n";
+        out << "        &Object::template Bind<&Invoke" << method.name_ << "On" << spec.name_
+            << "<Implementation>>,\n";
     }
     out << "    };\n";
     for (const auto& method : spec.methods_) {

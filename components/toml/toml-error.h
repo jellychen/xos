@@ -41,6 +41,10 @@ public:
          * @brief A configured value has the wrong type or lies outside the requested range.
          */
         INVALID_VALUE,
+        /**
+         * @brief The target or runtime has no file loading capability.
+         */
+        UNSUPPORTED,
     };
 
     /**

@@ -6,9 +6,11 @@
 #include <lanhello/browse-cache.h>
 #include <lanhello/dns-wire.h>
 #include <lanhello/lanhello.h>
+#include <lanhello/network-error.h>
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <iostream>
@@ -19,7 +21,7 @@
 #include <thread>
 #include <utility>
 
-#ifndef _WIN32
+#ifndef XOS_LANHELLO_WINSOCK
 #include <arpa/inet.h>
 #endif
 
@@ -285,6 +287,30 @@ void TestWire() {
  * @brief Check immediate deadlines, cancellation and failure delivery without network access.
  */
 void TestInputs() {
+    Require(
+        IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED && IsSupported(),
+        "Native capability queries must agree");
+#ifdef XOS_LANHELLO_WINSOCK
+    constexpr int kMissing = WSAEOPNOTSUPP;
+    constexpr int kDenied  = WSAEACCES;
+#else
+    constexpr int kMissing = ENOTSUP;
+    constexpr int kDenied  = EACCES;
+#endif
+    Require(
+        Detail::NetworkError(kMissing) == std::errc::operation_not_supported &&
+            Detail::NetworkError(kDenied) == std::errc::permission_denied,
+        "Missing networking support and permission errors must remain distinct");
+
+    std::error_code failure;
+    Detail::RecordNetworkFailure(failure, Detail::NetworkError(kMissing));
+    Require(failure == std::errc::operation_not_supported, "No address family was available");
+    Detail::RecordNetworkFailure(failure, Detail::NetworkError(kDenied));
+    Detail::RecordNetworkFailure(failure, Detail::NetworkError(kMissing));
+    Require(
+        failure == std::errc::permission_denied,
+        "An unsupported family must not hide a working family's permission error");
+
     Require(Discover(0ms).empty(), "Zero timeout should return immediately");
     Require(DiscoverAsync(0ms).get().empty(), "Async zero timeout should return immediately");
 
@@ -591,7 +617,7 @@ void RunPeer(std::string_view name) {
  */
 int main(int argc, char** argv) {
     try {
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
         // Numeric address formatting in the wire tests uses Winsock.
         WSADATA winsock{};
         Require(WSAStartup(MAKEWORD(2, 2), &winsock) == 0, "Could not start Winsock");
@@ -606,7 +632,7 @@ int main(int argc, char** argv) {
                 std::cout << "LanHello multicast integration checks passed\n";
             }
         }
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
         WSACleanup();
 #endif
     } catch (const std::exception& error) {

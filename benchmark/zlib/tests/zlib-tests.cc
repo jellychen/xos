@@ -91,7 +91,7 @@ void TestWholeBuffer() {
  * @brief Check metadata estimates, bounded counting, and preallocated output.
  */
 void TestDecompressedSize() {
-    // Use input spanning several scratch slabs to exercise copying at nonzero offsets.
+    // Exercise direct writes and incremental growth across several slab boundaries.
     const auto input = Sample();
     for (const auto format :
          {Format::GZIP, Format::ZLIB, Format::DEFLATE_RAW, Format::BROTLI, Format::ZSTD}) {
@@ -139,6 +139,64 @@ void TestDecompressedSize() {
     const auto zstd                                   = ZstdCompressSync(input, options).buffer_;
     Require(!EstimateDecompressedSize(zstd, Format::ZSTD), "Zstandard content size is optional");
     Require(MeasureDecompressedSize(zstd, Format::ZSTD) == input.size(), "measure unknown frame");
+}
+
+/**
+ * @brief Check direct destinations, exact limits and inaccurate metadata.
+ * @throws std::runtime_error If a codec loses bytes or writes beyond its destination.
+ */
+void TestDirectOutput() {
+    const auto input = Sample();
+    for (const auto format :
+         {Format::GZIP, Format::ZLIB, Format::DEFLATE_RAW, Format::BROTLI, Format::ZSTD}) {
+        const auto encoded = CompressFast(input, format);
+        Buffer     guarded(input.size() + 2, 0xa5);
+        auto       exact = std::span(guarded).subspan(1, input.size());
+        Require(DecompressInto(encoded, exact, format) == input.size(), "exact destination");
+        Require(std::ranges::equal(exact, input), "fast compression round trip");
+        Require(guarded.front() == 0xa5 && guarded.back() == 0xa5, "exact destination guards");
+        const auto text = DecompressText(encoded, format);
+        Require(std::ranges::equal(AsBytes(text), input), "binary string round trip");
+
+        /*
+         * A short buffer can receive a partial result but must never spill into its suffix.
+         */
+        exact.back()       = 0x7b;
+        const auto limited = TryDecompressInto(encoded, exact.first(input.size() - 1), format);
+        Require(!limited && limited.GetError() == std::errc::no_buffer_space, "short destination");
+        Require(exact.back() == 0x7b && guarded.back() == 0xa5, "short destination guards");
+        RequireError<std::length_error>(
+            [&] { (void)DecompressInto(encoded, {}, format); }, "empty destination");
+        const auto empty = CompressFast("", format);
+        Require(DecompressInto(empty, {}, format) == 0, "empty output at exact limit");
+    }
+
+    /*
+     * The final gzip member can advertise less than the combined size. Empty
+     * members and padding must remain valid after the last writable byte.
+     */
+    auto joined = Compress(input);
+    Append(joined, Compress("!"));
+    auto expected = input;
+    expected.push_back('!');
+    Require(Decompress(joined) == expected, "undersized metadata grows the buffer");
+    Require(std::ranges::equal(AsBytes(DecompressText(joined)), expected), "multi-member string");
+    Append(joined, Compress(""));
+    Buffer destination(expected.size());
+    Require(DecompressInto(joined, destination) == expected.size(), "empty final member");
+    Require(destination == expected, "concatenated output");
+    joined.insert(joined.end(), {0, 0xff, 0xff, 0xff, 0xff});
+    Require(Decompress(joined, Format::GZIP, expected.size()) == expected, "untrusted size hint");
+    auto damaged = Compress(input);
+    damaged[damaged.size() - 8] ^= 1;
+    RequireError<Error>([&] { (void)DecompressInto(damaged, destination); }, "checksum failure");
+
+    auto       encoder = CreateGzip();
+    Buffer     compressed(input.size() + 256);
+    const auto count = encoder.EndInto(input, compressed);
+    Require(Decompress(Bytes(compressed).first(count)) == input, "direct encoder");
+    encoder.Reset();
+    Require(Decompress(encoder.End(input)) == input, "reuse after direct write");
 }
 
 /**
@@ -312,6 +370,7 @@ void TestCodecs() {
         "bidirectional status mapping");
 }
 
+#if defined(XOS_ZLIB_HAS_ASYNC)
 /**
  * @brief Verify that asynchronous success and error callbacks execute on the origin thread.
  */
@@ -345,6 +404,7 @@ void TestAsync() {
     origin.Run();
     Require(encoded && failed, "async success and failure delivery");
 }
+#endif
 
 /**
  * @brief Read an interoperability fixture as bytes.
@@ -379,6 +439,7 @@ void TestNode(const std::filesystem::path& directory) {
         const auto encoded = Read(directory / (name + ".node"));
         Require(Decompress(encoded, format, expected.size()) == expected, "decode Node.js data");
         Write(directory / (name + ".cpp"), Compress(expected, format));
+        Write(directory / (name + ".fast"), CompressFast(expected, format));
     };
     check("deflate", Format::ZLIB);
     check("raw", Format::DEFLATE_RAW);
@@ -399,8 +460,11 @@ int main(int argc, char** argv) {
     try {
         TestWholeBuffer();
         TestDecompressedSize();
+        TestDirectOutput();
         TestCodecs();
+#if defined(XOS_ZLIB_HAS_ASYNC)
         TestAsync();
+#endif
         if (argc > 1) {
             TestNode(argv[1]);
         }

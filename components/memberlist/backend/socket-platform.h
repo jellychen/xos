@@ -8,7 +8,8 @@
 
 #include "../address.h"
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(__CYGWIN__)
+#define XOS_MEMBERLIST_WINSOCK 1
 #include "windows/socket-platform.h"
 #else
 #include "posix/socket-platform.h"

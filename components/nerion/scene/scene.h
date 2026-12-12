@@ -250,6 +250,7 @@ public:
      */
     void SetPostEffects(const std::vector<PostEffect>& effects) {
         effects_ = effects;
+        automatic_edge_filter_ = false;
     }
 
     /**
@@ -334,6 +335,13 @@ public:
     float environment_intensity_{1};
 
     /**
+     * @brief Allow concentrated HDR sources to cast soft shadows in high quality mode.
+     * @details Set false to keep the full prefiltered sky without extra shadow tiles.
+     * Scene and mesh shadow flags still apply. Live and box-projected probes are excluded.
+     */
+    bool environment_shadows_enabled_{true};
+
+    /**
      * @brief Panorama rotation about world Y, in radians.
      */
     float environment_rotation_{};
@@ -364,6 +372,13 @@ public:
      * lighting, automatic object contours and geometry sampling have separate controls.
      */
     bool post_effects_enabled_{true};
+
+    /**
+     * @brief Apply one edge filter to opaque high-quality Views without another AA policy.
+     * @details Set false for raw coverage. Assigning a Scene stack disables this default,
+     * including an explicitly empty stack. Set true to restore it after clearing the stack.
+     */
+    bool automatic_edge_filter_{true};
 
     /**
      * @brief Enable the automatic Object3D Sobel contours in this scene.

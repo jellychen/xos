@@ -426,8 +426,19 @@ void TestSharedWorker() {
  */
 void TestOpen() {
     auto node = Gossip::Memberlist::Open("simple-open", {}, 0);
-    if (Gossip::IsCurrentSystemSupported() != XOS::SystemSupport::SUPPORTED) {
+    if (Gossip::IsCurrentSystemSupported() == XOS::SystemSupport::UNSUPPORTED) {
         Check(!node && node.error_ == std::errc::operation_not_supported);
+
+        /*
+         * Neither overload may invoke the host resolver or create a worker
+         * when the target has no built-in socket transport.
+         */
+        std::error_code error;
+        Check(!Gossip::Memberlist::Create("unsupported", error));
+        Check(error == std::errc::operation_not_supported);
+        Check(Gossip::Resolve("seed.invalid", 7946, error).empty());
+        Check(error == std::errc::operation_not_supported);
+        Check(Gossip::Resolve("127.0.0.1", 7946, error).size() == 1 && !error);
         return;
     }
     Check(node && node->NumMembers() == 1 && node->LocalNode().address_.port_ != 0);
@@ -443,7 +454,8 @@ void TestNative(std::string_view host) {
     auto            config = TestConfig("native-alpha");
     config.bind_           = Gossip::Address::Parse(host, 0);
     auto first             = Gossip::Memberlist::Create(config, error);
-    if (!first && error == std::errc::operation_not_supported) {
+    if (Gossip::IsCurrentSystemSupported() == XOS::SystemSupport::UNSUPPORTED) {
+        Check(!first && error == std::errc::operation_not_supported);
         return;
     }
     Check(first && !error);
@@ -491,9 +503,9 @@ void TestNative(std::string_view host) {
  */
 int main() {
     const auto support = Gossip::IsCurrentSystemSupported();
-    Check(
-        support == XOS::SystemSupport::SUPPORTED ||
-        support == XOS::SystemSupport::PARTIALLY_SUPPORTED);
+    Check(support == XOS::SystemSupport::SUPPORTED || support == XOS::SystemSupport::UNSUPPORTED);
+    std::cout << "Native UDP/TCP "
+              << (support == XOS::SystemSupport::SUPPORTED ? "SUPPORTED" : "UNSUPPORTED") << '\n';
     TestEncryption();
     TestVirtualTransport();
     TestSharedWorker();

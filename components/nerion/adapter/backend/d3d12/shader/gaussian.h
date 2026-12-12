@@ -37,7 +37,7 @@ GaussianVarying GaussianVertex(uint id : SV_VertexID, uint instance : SV_Instanc
     return result;
 }
 
-float4 GaussianFragment(GaussianVarying input) : SV_Target {
+NXR_COLOR_RESULT GaussianFragment(GaussianVarying input) NXR_COLOR_SEMANTIC {
     /*
      * Ellipses receive scene clipping and opaque occlusion. Their fractional
      * coverage never changes the depth seen by later splats.
@@ -50,7 +50,7 @@ float4 GaussianFragment(GaussianVarying input) : SV_Target {
     const float radiusSquared = dot(input.local, input.local);
     const float alpha = min(0.99, input.color.a * exp(-4.5 * radiusSquared));
     clip(float2(1.0 - radiusSquared, alpha - 1.0 / 255.0));
-    return float4(input.color.rgb * alpha, alpha);
+    return NXR_COLOR_OUT(float4(input.color.rgb * alpha, alpha));
 }
 )hlsl";
 

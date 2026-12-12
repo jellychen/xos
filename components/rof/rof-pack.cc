@@ -4,12 +4,15 @@
  */
 
 #include "rof.h"
+#ifndef XOS_ROF_UNSUPPORTED
 #include "path.h"
+#endif
 
 #include <exception>
 #include <iostream>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -28,12 +31,47 @@ void PrintUsage(std::ostream& output) {
               "  rof-pack dump <archive.rof> [<new-directory>]\n";
 }
 
+#ifdef XOS_ROF_UNSUPPORTED
+/**
+ * @brief Keep help available without resolving any native path on unsupported systems.
+ * @tparam Char Native command-line character type.
+ * @param argc Argument count including the program name.
+ * @param argv Native command-line arguments.
+ * @return Zero for help, two for missing arguments or one for an unsupported operation.
+ */
+template <class Char>
+int Run(int argc, Char** argv) {
+    if (argc < 2) {
+        PrintUsage(std::cerr);
+        return 2;
+    }
+
+    /*
+     * Some WASI runtimes expose path storage but omit filesystem comparisons.
+     */
+    const std::basic_string_view<Char> command(argv[1]);
+#if defined(_WIN32) && !defined(__CYGWIN__)
+    if (command == L"--help" || command == L"-h") {
+#else
+    if (command == "--help" || command == "-h") {
+#endif
+        PrintUsage(std::cout);
+        return 0;
+    }
+    std::cerr << "rof-pack: unsupported\n";
+    return 1;
+}
+#else
 /**
  * @brief Report an I/O or archive failure to the caller.
  * @param error Error reported by the library or native filesystem.
  * @return Process exit status for an operation failure.
  */
 int ReportError(std::error_code error) {
+    if (error == std::errc::operation_not_supported) {
+        std::cerr << "rof-pack: unsupported\n";
+        return 1;
+    }
     std::cerr << "rof-pack: " << error.message() << '\n';
     return 1;
 }
@@ -213,6 +251,8 @@ int Run(int argc, Char** argv) {
     return status;
 }
 
+#endif
+
 }  // namespace
 
 /**
@@ -221,15 +261,19 @@ int Run(int argc, Char** argv) {
  * @param argv Native argument strings.
  * @return Process exit status.
  */
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(__CYGWIN__)
 int wmain(int argc, wchar_t** argv) {
 #else
 int main(int argc, char** argv) {
 #endif
+#ifdef XOS_ROF_UNSUPPORTED
+    return Run(argc, argv);
+#else
     try {
         return Run(argc, argv);
     } catch (const std::exception& error) {
         std::cerr << "rof-pack: " << error.what() << '\n';
         return 1;
     }
+#endif
 }

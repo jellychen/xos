@@ -4,8 +4,12 @@
  */
 
 #include "audio-stream.h"
+#if defined(XOS_AV_STUB)
+#include "unsupported/error.h"
+#else
 #include "audio-reader.h"
 #include <net/core/error.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -38,9 +42,13 @@ AudioStream::~AudioStream() {
  * @brief Begin decoding on a worker with the source settings captured independently.
  */
 void AudioStream::Start() {
+#if defined(XOS_AV_STUB)
+    throw UnsupportedAudio();
+#else
     worker_ = std::thread([this, open = std::move(open_), loop = loop_, cancel = cancel_] {
         Run(open, loop, cancel);
     });
+#endif
 }
 
 /**
@@ -186,6 +194,7 @@ std::exception_ptr AudioStream::Error() const noexcept {
     return WorkerDone() ? error_ : std::exception_ptr{};
 }
 
+#if !defined(XOS_AV_STUB)
 /**
  * @brief Decode asynchronously and report errors to the control thread.
  * @param open Source reader factory.
@@ -346,5 +355,7 @@ void AudioStream::Decode(AudioReader& reader, Net::StopToken stop, bool loop) {
         }
     }
 }
+
+#endif
 
 }  // namespace XOS::Detail

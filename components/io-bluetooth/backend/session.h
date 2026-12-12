@@ -7,11 +7,19 @@
 #define XOS_IO_BLUETOOTH_BACKEND_SESSION_H
 
 #include "../backend.h"
+#include "../system-support.h"
+#include "completed-future.h"
+
+#include <functional>
+#include <type_traits>
+
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
 #include "notification-queue.h"
 #include "operation-queue.h"
 
-#include <functional>
 #include <mutex>
+#include <optional>
+#endif
 
 namespace XOS::Bluetooth::Detail {
 
@@ -23,15 +31,34 @@ public:
 
     /**
      * @brief Takes ownership of the transport.
-     * @param backend Non-null implementation for this session.
+     * @param backend Host implementation, or null to select the system backend.
      */
-    explicit Session(std::unique_ptr<Backend>&& backend) : backend_(std::move(backend)) {
-    }
+    explicit Session(std::unique_ptr<Backend>&& backend);
 
     /**
      * @brief Ends any remaining notification waits before releasing the transport.
      */
     ~Session();
+
+    /**
+     * @brief Gives unavailable transports priority over argument validation.
+     * @return UNSUPPORTED without a transport, otherwise INVALID_ARGUMENT.
+     */
+    [[nodiscard]] Error InvalidArgument() const noexcept {
+        return backend_ ? Error::INVALID_ARGUMENT : Error::UNSUPPORTED;
+    }
+
+    /**
+     * @brief Checks for a command worker before copying potentially large caller inputs.
+     * @return Whether asynchronous commands are supported by this session.
+     */
+    [[nodiscard]] bool CanSubmit() const noexcept {
+#if defined(XOS_BLUETOOTH_NO_THREADS)
+        return false;
+#else
+        return operations_.has_value();
+#endif
+    }
 
     /**
      * @brief Submits a session operation in asynchronous FIFO order.
@@ -40,8 +67,15 @@ public:
      * @return Future containing the operation result.
      */
     template <typename F>
-    [[nodiscard]] auto Submit(F&& operation) {
-        return operations_.Submit(std::forward<F>(operation));
+    [[nodiscard]] auto Submit(F&& operation) -> Future<std::invoke_result_t<F&>> {
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
+        if (CanSubmit()) {
+            return operations_->Submit(std::forward<F>(operation));
+        }
+#else
+        static_cast<void>(operation);
+#endif
+        return CompletedFuture<std::invoke_result_t<F&>>(Error::UNSUPPORTED);
     }
 
     /**
@@ -53,7 +87,13 @@ public:
      */
     template <typename F>
     [[nodiscard]] auto Invoke(F&& operation) -> std::invoke_result_t<F, Backend&> {
+        if (!backend_) {
+            return Error::UNSUPPORTED;
+        }
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
         const std::lock_guard lock(mutex_);
+#endif
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
         try {
             return std::invoke(std::forward<F>(operation), *backend_);
         } catch (const std::bad_alloc&) {
@@ -61,6 +101,9 @@ public:
         } catch (...) {
             return Error::SYSTEM_ERROR;
         }
+#else
+        return std::invoke(std::forward<F>(operation), *backend_);
+#endif
     }
 
     /**
@@ -88,23 +131,29 @@ public:
      * @param timeout Maximum wait in milliseconds.
      * @return Future containing the notification or an error.
      */
-    [[nodiscard]] std::future<Result<Notification>> WaitForNotificationAsync(
+    [[nodiscard]] Future<Result<Notification>> WaitForNotificationAsync(
         std::chrono::milliseconds timeout);
 
 private:
 
     /**
+     * @brief Capabilities of the selected transport, independent of current radio state.
+     */
+    const XOS::SystemSupport support_;
+    /**
+     * @brief Native or injected transport, empty when the build has no system backend.
+     */
+    const std::unique_ptr<Backend> backend_;
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
+    /**
      * @brief Serializes access to operations of the native backend.
      */
     std::mutex mutex_;
     /**
-     * @brief Owned native or host-provided Bluetooth transport.
+     * @brief Allocated only for sessions with a usable transport.
      */
-    std::unique_ptr<Backend> backend_;
-    /**
-     * @brief Orders asynchronous commands and reuses one worker per session.
-     */
-    OperationQueue operations_;
+    std::optional<OperationQueue> operations_;
+#endif
 };
 
 }  // namespace XOS::Bluetooth::Detail

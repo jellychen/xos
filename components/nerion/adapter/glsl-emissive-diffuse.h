@@ -1,6 +1,6 @@
 /**
  * @file glsl-emissive-diffuse.h
- * @brief Shared world-space diffuse form factors for GLES and Vulkan.
+ * @brief World-space diffuse form factors for the portable screen GI kernel.
  */
 
 #ifndef NXR_ADAPTER_GLSL_EMISSIVE_DIFFUSE_H
@@ -13,20 +13,30 @@ namespace XOS::Nerion::Detail {
  */
 inline constexpr auto glslEmissiveDiffuse = R"glsl(
 #ifdef NXR_GI_GATHER
+#ifndef NXR_EMISSIVE_ANGLE
+#define NXR_EMISSIVE_ANGLE(y, x) atan(y, x)
+#endif
+#ifndef NXR_EMISSIVE_LOOP
+#define NXR_EMISSIVE_LOOP
+#endif
+
 vec3 EmissiveUnit(vec3 v) {
     float squared = dot(v, v);
-    return squared > 1e-20 ? v * inversesqrt(squared) : vec3(0.0);
+    return squared > 1e-20 ? v * inversesqrt(squared) : vec3(0.0, 0.0, 0.0);
 }
 
 vec3 EmissiveEdge(vec3 a, vec3 b) {
     vec3 edge = cross(a, b);
     float sine = length(edge);
-    return edge * (atan(sine, dot(a, b)) / max(sine, 1e-7));
+    return edge * (NXR_EMISSIVE_ANGLE(sine, dot(a, b)) / max(sine, 1e-7));
 }
 
 float EmissiveFormFactor(vec3 a, vec3 b, vec3 c, vec3 normal) {
     // Clip inscribed directions before normalizing, so lights can cross the receiver's horizon.
-    vec3 vertices[3] = vec3[3](a, b, c);
+    vec3 vertices[3];
+    vertices[0] = a;
+    vertices[1] = b;
+    vertices[2] = c;
     vec3 polygon[4];
     uint count = 0u;
     vec3 previous = c;
@@ -46,7 +56,7 @@ float EmissiveFormFactor(vec3 a, vec3 b, vec3 c, vec3 normal) {
     if (count < 3u) {
         return 0.0;
     }
-    vec3 sum = vec3(0.0);
+    vec3 sum = vec3(0.0, 0.0, 0.0);
     for (uint i = 0u; i < count; ++i) {
         sum += EmissiveEdge(polygon[i], polygon[(i + 1u) % count]);
     }
@@ -71,12 +81,14 @@ bool EmissiveHitsTriangle(vec3 origin, vec3 direction, float distance, vec3 a, v
     return u >= 0.0 && v >= 0.0 && u + v <= 1.0 && hit > 0.001 && hit < distance - 0.003;
 }
 
-float EmissiveVisibility(vec3 origin, vec3 point,
+float EmissiveVisibility(vec3 origin, vec3 endpoint,
     uint bounds, uint geometry, uint count) {
-    vec3 delta = point - origin;
+    vec3 delta = endpoint - origin;
     float distance = length(delta);
     vec3 direction = delta / max(distance, 1e-6);
-    vec3 invDirection = 1.0 / (max(abs(direction), vec3(1e-6)) * mix(vec3(-1.0), vec3(1.0), greaterThanEqual(direction, vec3(0.0))));
+    vec3 directionSign = 2.0 * step(0.0, direction) - 1.0;
+    vec3 invDirection = 1.0 / (max(abs(direction), vec3(1e-6, 1e-6, 1e-6)) * directionSign);
+    NXR_EMISSIVE_LOOP
     for (uint i = 0u; i < count;) {
         vec4 lo = ReadEmitter(bounds + i * 2u);
         vec4 hi = ReadEmitter(bounds + i * 2u + 1u);
@@ -98,9 +110,10 @@ float EmissiveVisibility(vec3 origin, vec3 point,
         }
         uint begin = uint(lo.w) * 3u;
         uint finish = begin + uint(hi.w) * 3u;
-        for (uint triangle = begin; triangle < finish; triangle += 3u) {
-            if (EmissiveHitsTriangle(origin, direction, distance, ReadEmitter(geometry + triangle).xyz,
-                ReadEmitter(geometry + triangle + 1u).xyz, ReadEmitter(geometry + triangle + 2u).xyz)) {
+        NXR_EMISSIVE_LOOP
+        for (uint record = begin; record < finish; record += 3u) {
+            if (EmissiveHitsTriangle(origin, direction, distance, ReadEmitter(geometry + record).xyz,
+                ReadEmitter(geometry + record + 1u).xyz, ReadEmitter(geometry + record + 2u).xyz)) {
                 return 0.0;
             }
         }
@@ -115,9 +128,10 @@ vec3 EmissiveIrradiance(vec3 world, vec3 normal, float radius) {
     // Reflection-only radiance follows the diffuse prefix before the shared blockers.
     uint bounds = 1u + uint(counts.x) * 4u;
     uint geometry = bounds + blockers * 2u;
-    vec3 irradiance = vec3(0.0);
+    vec3 irradiance = vec3(0.0, 0.0, 0.0);
     // A world-space normal offset keeps both receivers and planar emitters clear of self hits.
     vec3 origin = world + normal * 0.006;
+    NXR_EMISSIVE_LOOP
     for (uint i = 0u; i < emitters; ++i) {
         uint base = 1u + i * 4u;
         vec4 a = ReadEmitter(base);

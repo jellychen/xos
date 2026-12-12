@@ -10,6 +10,7 @@
 #include "support-contact.h"
 #include "toolpath.h"
 
+#include <ranges>
 #include <vector>
 
 namespace XOS::PrinterSlicer {
@@ -46,6 +47,24 @@ struct Layer {
      * @brief Automatic support contacts on this model underside, in input XY.
      */
     std::vector<SupportContact> support_contacts_{};
+
+    /**
+     * @brief Borrows only model extrusion in deposition order without copying the layer.
+     * @return Filtered range valid while this layer's paths remain alive and unchanged.
+     */
+    [[nodiscard]] auto ModelPaths() const& noexcept {
+        return paths_ |
+               std::views::filter([](const Toolpath& path) { return !IsSupport(path.role_); });
+    }
+
+    /**
+     * @brief Borrows structural and interface support extrusion together.
+     * @return Filtered range valid while this layer's paths remain alive and unchanged.
+     */
+    [[nodiscard]] auto SupportPaths() const& noexcept {
+        return paths_ |
+               std::views::filter([](const Toolpath& path) { return IsSupport(path.role_); });
+    }
 };
 
 }

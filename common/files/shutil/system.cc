@@ -4,6 +4,7 @@
  */
 
 #include "shutil.h"
+#include "../posix-support.h"
 #include "detail.h"
 #include "../util.h"
 #include "../../path/detail.h"
@@ -19,7 +20,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
 #include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
@@ -48,7 +49,7 @@ unsigned Dimension(const char* name) {
     return result.ec == std::errc{} && result.ptr == text.data() + text.size() ? value : 0;
 }
 
-#if !defined(_WIN32) && (defined(__unix__) || defined(__APPLE__))
+#if defined(COMMON_HAS_POSIX_FILES) && defined(AT_FDCWD) && defined(AT_SYMLINK_NOFOLLOW)
 #if defined(__ANDROID__) && __ANDROID_API__ < 24
 /**
  * @brief Adapt Bionic's thread-local group lookup for API 21–23 build targets.
@@ -174,7 +175,7 @@ Path::PathResult<DiskUsageInfo> DiskUsage(Path::PathView path) {
  */
 std::error_code
 Chown(Path::PathView path, const Account& user, const Account& group, bool followSymlinks) {
-#if !defined(_WIN32) && (defined(__unix__) || defined(__APPLE__))
+#if defined(COMMON_HAS_POSIX_FILES) && defined(AT_FDCWD) && defined(AT_SYMLINK_NOFOLLOW)
     const ScopedBlockingCall blocking(BlockingType::MAY_BLOCK);
     if (std::holds_alternative<std::monostate>(user) &&
         std::holds_alternative<std::monostate>(group)) {
@@ -234,7 +235,7 @@ std::pair<unsigned, unsigned> GetTerminalSize(std::pair<unsigned, unsigned> fall
         fallback.first  = static_cast<unsigned>(info.srWindow.Right - info.srWindow.Left + 1);
         fallback.second = static_cast<unsigned>(info.srWindow.Bottom - info.srWindow.Top + 1);
     }
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
     struct winsize size{};
     if ((!columns || !lines) && ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0) {
         fallback.first  = size.ws_col ? size.ws_col : fallback.first;

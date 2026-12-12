@@ -47,7 +47,7 @@ bool IsAsciiAlphanumeric(char character) noexcept {
  */
 bool IsHost(std::string_view host) noexcept {
     if (host.find(':') != std::string_view::npos) {
-        return std::ranges::all_of(host, [](char character) {
+        return std::all_of(host.begin(), host.end(), [](char character) {
             return std::string_view("0123456789abcdefABCDEF:.").find(character) !=
                    std::string_view::npos;
         });
@@ -61,7 +61,8 @@ bool IsHost(std::string_view host) noexcept {
         const auto separator = host.find('.');
         const auto label     = host.substr(0, separator);
         if (label.empty() || label.size() > 63 || !IsAsciiAlphanumeric(label.front()) ||
-            !IsAsciiAlphanumeric(label.back()) || !std::ranges::all_of(label, [](char character) {
+            !IsAsciiAlphanumeric(label.back()) ||
+            !std::all_of(label.begin(), label.end(), [](char character) {
                 return IsAsciiAlphanumeric(character) || character == '-';
             })) {
             return false;
@@ -90,9 +91,9 @@ bool IsValid(const ProxyOptions& options) noexcept {
     }
 
     // Each entry is one native bypass rule. The Windows delimiter is a semicolon.
-    return std::ranges::all_of(options.bypass_, [](const std::string& rule) {
+    return std::all_of(options.bypass_.begin(), options.bypass_.end(), [](const std::string& rule) {
         return !rule.empty() && rule.size() <= kMaximumHostLength &&
-               std::ranges::all_of(rule, [](char character) {
+               std::all_of(rule.begin(), rule.end(), [](char character) {
                    return IsAsciiAlphanumeric(character) ||
                           std::string_view("-._:*<>").find(character) != std::string_view::npos;
                });

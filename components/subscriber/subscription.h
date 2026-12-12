@@ -6,8 +6,11 @@
 #ifndef XOS_SUBSCRIBER_SUBSCRIPTION_H
 #define XOS_SUBSCRIBER_SUBSCRIPTION_H
 
+#if !defined(XOS_SUBSCRIBER_UNSUPPORTED)
+#include "synchronization.h"
+
 #include <memory>
-#include <mutex>
+#endif
 
 namespace XOS::Subscriber {
 
@@ -63,6 +66,7 @@ public:
      */
     [[nodiscard]] bool IsActive() const noexcept;
 
+#if !defined(XOS_SUBSCRIBER_UNSUPPORTED)
 private:
 
     friend class EventBus;
@@ -76,12 +80,13 @@ private:
     /**
      * @brief Guards transfers and observations of the registration identified by this token.
      */
-    mutable std::mutex mutex_;
+    mutable Detail::Mutex mutex_;
 
     /**
      * @brief Identity of the registration, valid while retained by the bus or a publisher.
      */
     std::weak_ptr<Detail::Listener> listener_;
+#endif
 };
 
 }  // namespace XOS::Subscriber

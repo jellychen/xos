@@ -43,7 +43,7 @@ bool SurfaceContacts::Samples(
     double                     spacing,
     std::span<const EdgeIndex> sections,
     std::span<const Layer>     layers,
-    std::stop_token            stop) const {
+    StopToken                  stop) const {
     const auto   cell   = Cell(point, spacing);
     const double radius = 0.8 * spacing;
     for (int y = -1; y <= 1; ++y) {

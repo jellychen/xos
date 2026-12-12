@@ -30,6 +30,8 @@
 #endif
 #if defined(__APPLE__)
 #include "include/ports/SkFontMgr_mac_ct.h"
+#elif defined(NXR_SAMBA_DIRECTWRITE)
+#include "include/ports/SkTypeface_win.h"
 #endif
 
 #include <algorithm>
@@ -37,6 +39,7 @@
 #include <cmath>
 #include <filesystem>
 #include <stdexcept>
+#include <vector>
 
 namespace XOS::Nerion::sample {
 
@@ -107,7 +110,14 @@ inline void PaintSambaStage(SkCanvas& canvas, Vec2 extent) {
 }
 
 /**
- * @brief Draw a text run using a system typeface when available on the desktop host.
+ * @brief Fill outlines from a shared font fixture so the sample compares the same glyphs.
+ * @param canvas GPU layer being painted.
+ * @param text UTF-8 label from the showcase.
+ * @param x Left origin in logical pixels.
+ * @param y Baseline in logical pixels.
+ * @param size Font height in logical pixels.
+ * @param color Fill color for the glyph outlines.
+ * @param heading Select the bold face.
  */
 inline void PaintSambaText(
     SkCanvas&        canvas,
@@ -117,15 +127,40 @@ inline void PaintSambaText(
     float            size,
     SkColor          color,
     bool             heading = false) {
+#if defined(__APPLE__) || defined(NXR_SAMBA_DIRECTWRITE)
 #if defined(__APPLE__)
-    static const auto fonts   = SkFontMgr_New_CoreText(nullptr);
-    static const auto display = fonts->matchFamilyStyle("Helvetica Neue", SkFontStyle::Bold());
-    static const auto body    = fonts->matchFamilyStyle("Helvetica Neue", SkFontStyle::Normal());
-    SkFont            font(heading ? display : body, size);
-    font.setEdging(SkFont::Edging::kAntiAlias);
+    static const auto fonts = SkFontMgr_New_CoreText(nullptr);
+#else
+    static const auto fonts = SkFontMgr_New_DirectWrite();
+#endif
+    /*
+     * Use the same shipped font on both hosts and fill glyph outlines with Skia.
+     * This keeps the comparison independent of each platform's text rasterizer.
+     */
+    static const auto display =
+        fonts ? fonts->makeFromFile(NXR_SAMBA_FONT_ASSETS "/Inter-Bold.ttf") : nullptr;
+    static const auto body =
+        fonts ? fonts->makeFromFile(NXR_SAMBA_FONT_ASSETS "/Inter-Regular.ttf") : nullptr;
+    const auto& face = heading ? display : body;
+    if (!face) {
+        throw std::runtime_error("The Samba showcase could not load the bundled Inter font");
+    }
+    SkFont font(face, size);
+    font.setHinting(SkFontHinting::kNone);
+    std::vector<SkGlyphID> glyphs(text.size());
+    glyphs.resize(font.textToGlyphs(text.data(), text.size(), SkTextEncoding::kUTF8, glyphs));
+    std::vector<SkPoint> positions(glyphs.size());
+    font.getPos(glyphs, positions, {x, y});
+    SkPathBuilder outline;
+    for (std::size_t index = 0; index < glyphs.size(); ++index) {
+        if (const auto path = font.getPath(glyphs[index])) {
+            outline.addPath(*path, positions[index].x(), positions[index].y());
+        }
+    }
     SkPaint paint;
     paint.setColor(color);
-    canvas.drawSimpleText(text.data(), text.size(), SkTextEncoding::kUTF8, x, y, font, paint);
+    paint.setAntiAlias(true);
+    canvas.drawPath(outline.detach(), paint);
 #endif
 }
 

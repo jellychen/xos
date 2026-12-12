@@ -4,11 +4,12 @@
  */
 
 #include "io-wakeup.h"
+#include "network-error.h"
 
 #include <array>
 #include <cerrno>
 
-#ifndef _WIN32
+#ifndef XOS_LANHELLO_WINSOCK
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -20,7 +21,7 @@ namespace XOS::LanHello::Detail {
  * @throws std::system_error If no such channel can be created.
  */
 IoWakeup::IoWakeup() {
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
     EnsureWinsock();
     for (const int family : {AF_INET, AF_INET6}) {
         sockaddr_storage endpoint{};
@@ -53,20 +54,18 @@ IoWakeup::IoWakeup() {
         closesocket(handle);
         WSASetLastError(error);
     }
-    throw std::system_error(
-        WSAGetLastError(), std::system_category(), "LanHello: open wake socket");
+    throw std::system_error(NetworkError(WSAGetLastError()), "LanHello: open wake socket");
 #else
     int handles[2];
     if (pipe(handles) != 0) {
-        throw std::system_error(errno, std::generic_category(), "LanHello: open wake pipe");
+        throw std::system_error(NetworkError(errno), "LanHello: open wake pipe");
     }
     for (const int handle : handles) {
         if (fcntl(handle, F_SETFL, O_NONBLOCK) < 0 || fcntl(handle, F_SETFD, FD_CLOEXEC) < 0) {
             const int error = errno;
             close(handles[0]);
             close(handles[1]);
-            throw std::system_error(
-                error, std::generic_category(), "LanHello: configure wake pipe");
+            throw std::system_error(NetworkError(error), "LanHello: configure wake pipe");
         }
     }
     reader_ = handles[0];
@@ -78,7 +77,7 @@ IoWakeup::IoWakeup() {
  * @brief Release the native notification channel.
  */
 IoWakeup::~IoWakeup() {
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
     closesocket(reader_);
 #else
     close(writer_);
@@ -99,7 +98,7 @@ SocketHandle IoWakeup::Handle() const noexcept {
  */
 void IoWakeup::Signal() const noexcept {
     constexpr char kByte = 0;
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
     while (send(writer_, &kByte, 1, 0) < 0 && WSAGetLastError() == WSAEINTR) {
     }
 #else
@@ -115,7 +114,7 @@ void IoWakeup::Drain() const noexcept {
     std::array<char, 256> bytes;
     // Keep the drain bounded if other threads continue to post while the loop wakes.
     for (unsigned pass = 0; pass < 16; ++pass) {
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
         const auto count = recv(reader_, bytes.data(), static_cast<int>(bytes.size()), 0);
         if (count < 0 && WSAGetLastError() != WSAEINTR) {
 #else

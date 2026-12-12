@@ -182,8 +182,10 @@ struct FileWatchSubscription::State {
             if (source) {
                 return source;
             }
-        } catch (const std::system_error&) {
-            // Snapshot sampling remains usable after a registration failure.
+        } catch (...) {
+            /*
+             * Native registration is optional. Keep sampling and retry the provider later.
+             */
         }
         // A provider can queue a callback before reporting a failed registration.
         RetireSource();
@@ -413,9 +415,11 @@ struct FileWatchSubscription::State {
                 continue;
             }
 
-            after.reserve(previous.size());
-            auto current = ReadFileSnapshot(
-                root, options.recursive_, after, maxSnapshotEntries, stop_.get_token());
+            auto current = GuardNativeResult([&] {
+                after.reserve(previous.size());
+                return ReadFileSnapshot(
+                    root, options.recursive_, after, maxSnapshotEntries, stop_.get_token());
+            });
             if (stop_.stop_requested()) {
                 return;
             }
@@ -581,26 +585,26 @@ Result<FileWatchSubscription> Backend::WatchFilesWithLimit(
             ErrorCode::INVALID_ARGUMENT,
             "A valid watch path, callback and positive interval are required"};
     }
-    std::error_code error;
-    auto            root = fs::absolute(path, error);
-    if (error) {
-        return FileError(error);
-    }
-    while (!root.has_filename() && root != root.root_path()) {
-        root = root.parent_path();
-    }
-    FileSnapshot baseline;
-    auto         initial = ReadFileSnapshot(root, options.recursive_, baseline, maxSnapshotEntries);
-    if (auto* failure = std::get_if<Error>(&initial)) {
-        return std::move(*failure);
-    }
-    if (baseline.empty() && !fs::is_directory(root.parent_path(), error)) {
-        return error ? FileError(error)
-                     : Unavailable("The parent directory of the watch path is unavailable");
-    }
+    return GuardNativeResult([&]() -> Result<FileWatchSubscription> {
+        std::error_code error;
+        auto            root = fs::absolute(path, error);
+        if (error) {
+            return FileError(error);
+        }
+        while (!root.has_filename() && root != root.root_path()) {
+            root = root.parent_path();
+        }
+        FileSnapshot baseline;
+        auto initial = ReadFileSnapshot(root, options.recursive_, baseline, maxSnapshotEntries);
+        if (auto* failure = std::get_if<Error>(&initial)) {
+            return std::move(*failure);
+        }
+        if (baseline.empty() && !fs::is_directory(root.parent_path(), error)) {
+            return error ? FileError(error)
+                         : Unavailable("The parent directory of the watch path is unavailable");
+        }
 
-    auto state = std::make_shared<FileWatchSubscription::State>();
-    try {
+        auto state = std::make_shared<FileWatchSubscription::State>();
         std::thread([state,
                      root = std::move(root),
                      options,
@@ -615,10 +619,8 @@ Result<FileWatchSubscription> Backend::WatchFilesWithLimit(
                 callback,
                 std::weak_ptr(state));
         }).detach();
-    } catch (const std::system_error& failure) {
-        return Error{ErrorCode::SYSTEM_ERROR, failure.what()};
-    }
-    return FileWatchSubscription(std::move(state));
+        return FileWatchSubscription(std::move(state));
+    });
 #else
     return Internal::Unsupported();
 #endif

@@ -6,15 +6,17 @@
 #ifndef MINIOS_DRIVERS_VIRTIO_NET_H
 #define MINIOS_DRIVERS_VIRTIO_NET_H
 
+#include "drivers/driver.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
 namespace XOS::MiniOS::Detail {
 
 /**
- * @brief Finds and starts the first supported VirtIO-MMIO Ethernet device.
+ * @brief Built-in modern VirtIO net driver.
  */
-void InitializeEthernet() noexcept;
+extern const Driver kVirtioNet;
 
 /**
  * @brief Returns the interface MAC bytes, or null when no NIC is available.
@@ -22,16 +24,10 @@ void InitializeEthernet() noexcept;
 [[nodiscard]] const uint8_t* GetEthernetAddress() noexcept;
 
 /**
- * @brief Acknowledges the NIC when the indicated IRQ belongs to it.
- * @param interrupt Active GIC ID.
- */
-void AcknowledgeEthernet(unsigned interrupt) noexcept;
-
-/**
  * @brief Drains RX frames into a foreground consumer.
  * @param receive Consumer called with each received frame and its length.
  */
-void ReceiveEthernet(void (*receive)(const uint8_t*, size_t) noexcept) noexcept;
+void ReceiveEthernet(void (*receive)(const uint8_t*, size_t) noexcept, unsigned budget) noexcept;
 
 /**
  * @brief Queues a raw frame for transmission.

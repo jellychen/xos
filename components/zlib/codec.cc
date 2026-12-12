@@ -5,9 +5,37 @@
 
 #include "codec.h"
 
+#include "system-support.h"
+
 #include <stdexcept>
 
 namespace XOS::Zlib::Detail {
+
+/**
+ * @brief Check format switches for stream creation and worker submission.
+ * @param mode Wire format and direction.
+ * @return Whether the required wire format is available.
+ */
+bool IsModeSupported(Mode mode) noexcept {
+    switch (mode) {
+    case Mode::DEFLATE:
+    case Mode::INFLATE: return GetFormatSupport(Format::ZLIB) == SystemSupport::SUPPORTED;
+    case Mode::GZIP:
+    case Mode::GUNZIP:  return GetFormatSupport(Format::GZIP) == SystemSupport::SUPPORTED;
+    case Mode::DEFLATE_RAW:
+    case Mode::INFLATE_RAW:
+        return GetFormatSupport(Format::DEFLATE_RAW) == SystemSupport::SUPPORTED;
+    case Mode::UNZIP:
+        return GetFormatSupport(Format::GZIP) == SystemSupport::SUPPORTED ||
+               GetFormatSupport(Format::ZLIB) == SystemSupport::SUPPORTED;
+    case Mode::BROTLI_COMPRESS:
+    case Mode::BROTLI_DECOMPRESS:
+        return GetFormatSupport(Format::BROTLI) == SystemSupport::SUPPORTED;
+    case Mode::ZSTD_COMPRESS:
+    case Mode::ZSTD_DECOMPRESS: return GetFormatSupport(Format::ZSTD) == SystemSupport::SUPPORTED;
+    }
+    return false;
+}
 
 /**
  * @brief Record the flush operation values for a codec family.

@@ -3,6 +3,9 @@
  * @brief Builds QR function patterns and scores all eight data masks using packed lines.
  */
 
+#include "qr-support.h"
+
+#if XOS_BARCODE_CREATOR_HAS_QR
 #include "qr-symbol.h"
 
 #include <algorithm>
@@ -642,3 +645,5 @@ void BuildQrSymbol(const QrCodewords& words, QrSymbol& symbol) noexcept {
 }
 
 }  // namespace XOS::BarcodeCreator::Detail
+
+#endif  // XOS_BARCODE_CREATOR_HAS_QR

@@ -6,17 +6,24 @@
 #ifndef NXR_COMPONENTS_AUDIO_AUDIO_CONTEXT_H
 #define NXR_COMPONENTS_AUDIO_AUDIO_CONTEXT_H
 
+#include "../async.h"
+#include "../error.h"
+#include "audio-play-options.h"
+#include "audio-voice-id.h"
+
+#if XOS_AV_HAS_ASYNC
 #include "audio-device-status.h"
 #include "audio-mixer.h"
-#include "common/thread/stop-token.h"
+#endif
 
+#include <cstddef>
+#include <filesystem>
 #include <functional>
-
-#include <future>
+#include <memory>
 #include <optional>
 #include <span>
-#include <vector>
 #include <string_view>
+#include <vector>
 
 namespace Net {
 
@@ -43,11 +50,54 @@ class AudioDeviceControl;
 /**
  * @brief Owns an audio mixer and optionally plays its mix on the default output device.
  * @details Manage the context and its device on one control thread. The mixer may receive
- * control calls from other threads while the context remains alive.
+ * control calls from other threads while the context remains alive. TryPlay calls are
+ * available even on threadless targets, where they return AV::Error::Code::UNSUPPORTED.
  */
 class AudioContext final {
 public:
 
+    /**
+     * @brief Queue a file for native playback without throwing on an unavailable backend.
+     * @param path Local source copied on admission.
+     * @param options Initial voice settings.
+     * @return A voice or an admission error. StartAsync opens the device separately.
+     * @details Use Status on the returned voice to observe later I/O and decode errors.
+     */
+    [[nodiscard]] AV::Result<AudioVoiceId> TryPlayFile(
+        const std::filesystem::path& path,
+        const AudioPlayOptions&      options = {});
+
+    /**
+     * @brief Queue borrowed encoded bytes for native playback.
+     * @param bytes Input copied only when a native backend is present.
+     * @param options Initial voice settings.
+     * @return A voice or an admission error, including UNSUPPORTED without native output.
+     */
+    [[nodiscard]] AV::Result<AudioVoiceId> TryPlayMemory(
+        std::span<const std::byte> bytes,
+        const AudioPlayOptions&    options = {});
+
+    /**
+     * @brief Queue owned encoded bytes without copying their storage.
+     * @param bytes Input left untouched if native playback is unsupported.
+     * @param options Initial voice settings.
+     * @return A voice or an admission error, including UNSUPPORTED without native output.
+     */
+    [[nodiscard]] AV::Result<AudioVoiceId> TryPlayMemory(
+        std::vector<std::byte>&& bytes,
+        const AudioPlayOptions&  options = {});
+
+    /**
+     * @brief Queue an HTTP(S) source for native playback through Net.
+     * @param url Absolute address copied on admission.
+     * @param options Initial voice settings.
+     * @return A voice or an admission error, including UNSUPPORTED before any network I/O.
+     */
+    [[nodiscard]] AV::Result<AudioVoiceId> TryPlayUrl(
+        std::string_view        url,
+        const AudioPlayOptions& options = {});
+
+#if XOS_AV_HAS_ASYNC
     /**
      * @brief Create a mixer with the output device initially closed.
      * @param maxVoices Maximum simultaneous playing or paused voices.
@@ -288,6 +338,15 @@ private:
      * @brief Prevents recursive progress dispatch on the context owner thread.
      */
     bool dispatching_progress_{false};
+#else
+    /**
+     * @brief Construct a threadless context without a device, network session or mixer.
+     * @param maxVoices Ignored because this target cannot admit voices.
+     */
+    explicit AudioContext(std::size_t maxVoices = 64) noexcept {
+        (void)maxVoices;
+    }
+#endif
 };
 
 }  // namespace XOS

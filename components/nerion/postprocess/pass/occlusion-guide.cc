@@ -23,6 +23,7 @@ namespace XOS::Nerion::Detail {
  * @param previous Optional compatible native image from an earlier update.
  * @param ssrDepth Optional separate beauty depth at the same centered projection.
  * @param ambientGuide Whether ambient effects need a second normal texture with all meshes.
+ * @param projectionOnly Skip the attachment when the stack supplies its own maps.
  * @return Guide whose storage is published with the updated View.
  */
 OcclusionGuide AppendOcclusionGuide(
@@ -33,23 +34,26 @@ OcclusionGuide AppendOcclusionGuide(
     ClipScale             viewport,
     const OcclusionGuide* previous,
     const FrameTarget*    ssrDepth,
-    bool                  ambientGuide) {
+    bool                  ambientGuide,
+    bool                  projectionOnly) {
     const auto  size  = draw.clip_.Size();
-    const bool  reuse = previous && previous->target_.size_ == size;
-    FrameTarget guide{
-        .size_         = size,
-        .image_        = reuse ? previous->target_.image_ : std::make_shared<const std::byte>(),
-        .hdr_          = true,
-        .initialized_  = reuse,
-        .sample_depth_ = !ssrDepth || ambientGuide};
-    const auto index = static_cast<unsigned>(frame.targets_.size());
-    frame.targets_.push_back(guide);
-
-    // The reference background for the normal target is sRGB 0x7777ff, converted to linear.
+    const bool  reuse = previous && previous->target_.image_ && previous->target_.size_ == size;
+    FrameTarget guide{.size_ = size};
+    /*
+     * The reference background is sRGB 0x7777ff, converted to linear.
+     */
     constexpr float background = 0.18447499f;
     constexpr Color clear{background, background, 1, 1};
-    AppendNormalGuide(frame, draw, index, clear, ssrDepth && !ambientGuide);
-    guide.initialized_ = true;
+    if (!projectionOnly) {
+        guide.image_        = reuse ? previous->target_.image_ : std::make_shared<const std::byte>();
+        guide.hdr_          = true;
+        guide.initialized_  = reuse;
+        guide.sample_depth_ = !ssrDepth || ambientGuide;
+        const auto index    = static_cast<unsigned>(frame.targets_.size());
+        frame.targets_.push_back(guide);
+        AppendNormalGuide(frame, draw, index, clear, ssrDepth && !ambientGuide);
+        guide.initialized_ = true;
+    }
     std::optional<FrameTarget> ssrNormals;
     if (ssrDepth && ambientGuide) {
         // AO keeps its original geometric surface. SSR uses the second override without mirrors.

@@ -594,8 +594,10 @@ bool CheckNativeDensePaint(
     constexpr int kWarmup   = 12;
     const bool    show      = scene == "show";
     const bool    secondary = scene == "secondary-damage";
-    const bool    damage    = show || secondary || scene == "damage";
-    const bool    custom    = scene != "fills";
+    const bool    damage    = show || secondary || scene == "damage" || scene == "shared-tiles";
+    const bool    independent = scene == "independent-fades";
+    const bool    animated  = independent || scene == "animated-fills";
+    const bool    custom    = scene != "fills" && !animated;
     const auto    rows      = extended ? 250 : kDefaultRows;
     const auto    cells     = static_cast<std::size_t>(kColumns * rows);
     const auto    viewport = SkSize::Make(kWidth, kHeight);
@@ -619,6 +621,10 @@ bool CheckNativeDensePaint(
     std::size_t                 dirtyDraws = 0;
     std::shared_ptr<CanvasView> dirty;
     std::vector<CanvasView*>    demoCells;
+    std::vector<Element*>       animationTargets;
+    if (animated) {
+        animationTargets.reserve(cells);
+    }
     int                         highlighted = (rows / 2) * kColumns + kColumns / 2;
     if (show || (custom && !damage)) {
         demoCells.reserve(cells);
@@ -635,6 +641,9 @@ bool CheckNativeDensePaint(
             std::shared_ptr<Element> cell;
             if (custom) {
                 auto view = std::make_shared<CanvasView>();
+                if (show || scene == "shared-tiles") {
+                    view->SetLayerCachingEnabled(false);
+                }
                 if (show) {
                     const int                        index = row * kColumns + column;
                     constexpr std::array<SkColor, 4> palette{
@@ -667,6 +676,9 @@ bool CheckNativeDensePaint(
             } else {
                 cell = std::make_shared<Element>();
                 cell->SetBackground((row + column) % 2 == 0 ? SK_ColorRED : SK_ColorBLUE);
+                if (animated) {
+                    animationTargets.push_back(cell.get());
+                }
             }
             Place(
                 *cell,
@@ -705,6 +717,25 @@ bool CheckNativeDensePaint(
         return true;
     }
 
+    AnimationHandle playback;
+    std::array<float, 3> previousOpacity{1, 1, 1};
+    if (animated) {
+        host->SetDrawTimingEnabled(true);
+        if (independent) {
+            for (std::size_t index = 0; index < animationTargets.size(); ++index) {
+                const auto duration = 30s + std::chrono::seconds(index % 19);
+                if (!animationTargets[index]->AnimateOpacity(.2f, duration, Easing{})) {
+                    return false;
+                }
+            }
+        } else {
+            playback = Animate(*root, animationTargets, {.opacity_ = .2f},
+                               {.duration_ = 60s, .easing_ = Easing{}});
+            if (!playback) {
+                return false;
+            }
+        }
+    }
     // A second window can take focus while leaving the measured drawable visible.
     std::shared_ptr<Window> peer;
     if (secondary) {
@@ -722,6 +753,8 @@ bool CheckNativeDensePaint(
     }
 
     std::array<double, kFrames>              drawing{};
+    std::array<double, kFrames>              sampling{};
+    std::array<double, kFrames>              painting{};
     std::array<double, kFrames>              submission{};
     std::array<double, kFrames>              work{};
     std::array<double, kFrames>              intervals{};
@@ -770,6 +803,24 @@ bool CheckNativeDensePaint(
                 app.Quit();
                 return;
             }
+            if (animated) {
+                const auto* timing = host->GetLastDrawTiming();
+                const std::array opacity{
+                    animationTargets.front()->GetOpacity(),
+                    animationTargets[cells / 2]->GetOpacity(),
+                    animationTargets.back()->GetOpacity()};
+                if (!timing || opacity[0] >= previousOpacity[0] || opacity[1] >= previousOpacity[1] ||
+                    opacity[2] >= previousOpacity[2] ||
+                    (!independent && (opacity[0] != opacity[1] || opacity[0] != opacity[2]))) {
+                    output << "Dense animation missed a sample or target.\n";
+                    failed = true;
+                    app.Quit();
+                    return;
+                }
+                previousOpacity = opacity;
+                sampling[sample] = Millis(timing->frame_update_);
+                painting[sample] = Millis(timing->paint_);
+            }
             drawing[sample]    = Millis(frame.draw_finished_ - frame.draw_started_);
             submission[sample] = Millis(frame.submitted_ - frame.draw_finished_);
             work[sample]       = Millis(frame.submitted_ - frame.draw_started_);
@@ -789,7 +840,7 @@ bool CheckNativeDensePaint(
             for (auto* view : demoCells) {
                 view->RequestDraw();
             }
-            if (demoCells.empty()) {
+            if (demoCells.empty() && !animated) {
                 window->RequestFrame();
             }
         }
@@ -812,7 +863,9 @@ bool CheckNativeDensePaint(
     const auto hz   = metrics.refresh_hz_ > 0 ? metrics.refresh_hz_ : 60.0;
     const auto rate = 1000.0 * kFrames / std::accumulate(intervals.begin(), intervals.end(), 0.0);
     output << std::fixed << std::setprecision(2) << cells
-           << (damage   ? " visible elements with one dirty view, "
+           << (independent ? " visible elements with independent fade tracks, "
+               : animated ? " visible elements animating opacity, "
+               : damage ? " visible elements with one dirty view, "
                : custom ? " changing visible elements, "
                         : " visible solid elements, ")
            << (mode == RenderMode::GPU ? "GPU" : "CPU") << ", " << metrics.pixel_width_ << 'x'
@@ -827,6 +880,10 @@ bool CheckNativeDensePaint(
         std::ranges::sort(drawCounts);
         output << "Draw callbacks per frame  p50 " << drawCounts[kFrames / 2] << "  p95 "
                << drawCounts[kFrames * 95 / 100 - 1] << "  max " << drawCounts.back() << '\n';
+    }
+    if (animated) {
+        ReportNativeSamples(output, "Animation sampling", sampling, 1000.0 / hz);
+        ReportNativeSamples(output, "Scene painting", painting, 1000.0 / hz);
     }
     ReportNativeSamples(output, "Frame preparation and drawing", drawing, 1000.0 / hz);
     ReportNativeSamples(output, "Native submission", submission, 1000.0 / hz);
@@ -869,12 +926,16 @@ bool CheckNativeSolidRects(SkCanvas& canvas) {
         });
         SkPaint paint;
         paint.setColor(color);
+        paint.setAlphaf(paint.getAlphaf() * element->GetOpacity());
         expected.drawRect(bounds, paint);
         return root.AddChild(std::move(element));
     };
-    const auto fill = [&](SkRect bounds, SkColor color) {
+    const auto fill = [&](SkRect bounds, SkColor color, float opacity = 1.f) {
         auto element = std::make_shared<Element>();
         element->SetBackground(color);
+        if (!element->SetOpacity(opacity)) {
+            return false;
+        }
         return draw(std::move(element), bounds, color);
     };
     for (int row = 0; row < 28; ++row) {
@@ -906,6 +967,14 @@ bool CheckNativeSolidRects(SkCanvas& canvas) {
     if (!fill(SkRect::MakeXYWH(100, 100, 3, 3), SK_ColorBLACK) ||
         !fill(SkRect::MakeXYWH(2, 2, 15, 12), 0x800060c0)) {
         return false;
+    }
+    for (float opacity : {.37f, .5f, 0.f, .83f}) {
+        for (int column = 0; column < 16; ++column) {
+            if (!fill(SkRect::MakeXYWH(column + 5, 18, 7, 5),
+                      column % 2 ? 0xffc57927 : 0xff214d9a, opacity)) {
+                return false;
+            }
+        }
     }
     bool paintedOffscreen = false;
     auto offscreen        = std::make_shared<CanvasView>();
@@ -1010,6 +1079,71 @@ bool CheckClippedTileViewport(SkCanvas& canvas) {
     ++revision;
     return compare(0) && recordings == 5 && compare(0) && recordings == 6 && compare(0) &&
            recordings == 6 && clipped;
+}
+
+/**
+ * @brief Compare a strided GPU batch or raster viewport with direct drawing across revisions.
+ * @param canvas Native device supplying the surfaces used for both drawing paths.
+ * @return True when a full refresh, offscreen damage and backend switches preserve pixels.
+ */
+bool CheckTileBatchRefresh(SkCanvas& canvas) {
+    const auto info = SkImageInfo::MakeN32Premul(1024, 1024);
+    const auto target = canvas.makeSurface(info);
+    const auto reference = canvas.makeSurface(info);
+    const auto raster = SkSurfaces::Raster(info);
+    if (!target || !reference || !raster) {
+        return false;
+    }
+    const auto bounds = SkRect::MakeIWH(info.width(), info.height());
+    const auto viewport = SkRect::MakeXYWH(128, 256, 512, 512);
+    const auto marker = SkRect::MakeXYWH(17, 11, 24, 40);
+    Detail::TileCache cache;
+    SkColor background = SK_ColorBLUE;
+    SkColor accent = SK_ColorRED;
+    const auto draw = [&](SkCanvas& drawing) {
+        drawing.drawColor(background);
+        SkPaint paint;
+        paint.setColor(accent);
+        drawing.drawRect(marker, paint);
+        for (int row = 0; row < 8; ++row) {
+            for (int col = 0; col < 8; ++col) {
+                paint.setColor(SkColorSetRGB(29 * col, 31 * row, 17));
+                drawing.drawRect(SkRect::MakeXYWH(128 * col + 5, 128 * row + 7, 11, 10), paint);
+            }
+        }
+    };
+    std::vector<SkColor> actual(info.width() * info.height());
+    std::vector<SkColor> expected(actual.size());
+    const auto compare = [&](SkSurface& surface, const SkRect& clip, std::uint64_t revision) {
+        auto& cached = *surface.getCanvas();
+        auto& direct = *reference->getCanvas();
+        SkAutoCanvasRestore restoreCached(&cached, true);
+        SkAutoCanvasRestore restoreDirect(&direct, true);
+        for (auto* destination : {&cached, &direct}) {
+            destination->clear(SK_ColorTRANSPARENT);
+            destination->clipRect(clip);
+        }
+        if (!cache.Draw(cached, bounds, revision, [&](SkCanvas& recorder, auto) {
+                draw(recorder);
+            })) {
+            return false;
+        }
+        draw(direct);
+        return surface.readPixels(info, actual.data(), info.minRowBytes(), 0, 0) &&
+               reference->readPixels(info, expected.data(), info.minRowBytes(), 0, 0) &&
+               actual == expected;
+    };
+    if (!compare(*target, bounds, 1) || !compare(*target, viewport, 1)) {
+        return false;
+    }
+    background = SK_ColorYELLOW;
+    if (!compare(*target, viewport, 2) || !compare(*target, bounds, 2)) {
+        return false;
+    }
+    accent = SK_ColorGREEN;
+    cache.InvalidateRegion(marker, 3);
+    return compare(*target, viewport, 3) && compare(*target, bounds, 3) &&
+           compare(*raster, viewport, 3) && compare(*target, bounds, 3);
 }
 
 /**
@@ -1267,7 +1401,7 @@ bool CheckTileDamageAndScale(SkCanvas& canvas) {
     colors[0] = SK_ColorCYAN;
     cache.InvalidateRegion(regions[0], ++revision);
     return compare(2.f, 6.5f, 8.75f) && missing == 0 && CheckClippedTileViewport(canvas) &&
-           CheckTileClipEdges(canvas) && CheckSeparateTileDamage(canvas);
+           CheckTileClipEdges(canvas) && CheckSeparateTileDamage(canvas) && CheckTileBatchRefresh(canvas);
 }
 
 namespace {
@@ -1357,7 +1491,7 @@ bool CheckTilePaint(std::ostream& output) {
     }
     auto& canvas = *surface->getCanvas();
     const auto bounds = SkRect::MakeWH(kTileExtent, kTileExtent);
-    for (const auto mode : {"direct", "warm tiles", "changing content"}) {
+    for (const auto mode : {"direct", "warm tiles", "changing content", "reused grid, full revision"}) {
         Detail::TileCache cache;
         int recordings = 0;
         const auto paint = [&](SkCanvas& drawing, std::span<const SkRect>) {
@@ -1373,6 +1507,11 @@ bool CheckTilePaint(std::ostream& output) {
         const std::string_view path = mode;
         std::array<double, kFrames> times{};
         for (int frame = 0; frame < kFrames; ++frame) {
+            // Confirm reuse of the previous revision outside the timed full-refresh interval.
+            if (path == "reused grid, full revision" && frame > 0 &&
+                !cache.Draw(canvas, bounds, frame - 1, paint)) {
+                return false;
+            }
             const auto begin = Window::Clock::now();
             canvas.clear(SK_ColorTRANSPARENT);
             if (path == "direct") {

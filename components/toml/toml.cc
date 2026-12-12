@@ -3,14 +3,31 @@
  * @brief Loads TOML documents and instantiates the bundled parser.
  */
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+// Older visionOS deployment targets expose declarations for unavailable float charconv.
+#if TARGET_OS_VISION && __ENVIRONMENT_OS_VERSION_MIN_REQUIRED__ < 260000
+#define TOML_FLOAT_CHARCONV 0
+#endif
+#endif
+
 #define TOML_IMPLEMENTATION
 #include "toml.h"
 
 #include <algorithm>
 #include <array>
-#include <fstream>
+#include <cerrno>
+#include <cmath>
+#include <cstdio>
+#include <locale>
+#include <memory>
+#include <sstream>
 #include <string>
 #include <system_error>
+
+#if defined(_WIN32) && !defined(__CYGWIN__) && !defined(XOS_TOML_NO_FILE_IO)
+#include <share.h>
+#endif
 
 namespace XOS {
 
@@ -25,6 +42,7 @@ struct LookupState {
     std::size_t       indices_  = 0;                      // Array indices read from the path.
 };
 
+#if TOML_EXCEPTIONS
 /**
  * @brief Format the source for a configuration diagnostic.
  * @param source Source region with the optional file path and start position.
@@ -40,42 +58,49 @@ std::string FormatSource(const toml::source_region& source, bool includePosition
     return location;
 }
 
+#endif
+
+#if !defined(XOS_TOML_NO_FILE_IO)
 /**
- * @brief Parse a complete document and translate parser diagnostics.
- * @param text UTF-8 TOML text borrowed during parsing.
- * @param source UTF-8 file name, or an empty view for in-memory text.
- * @return The document and its source metadata.
- * @throws TomlError If the document is malformed.
+ * @brief Identify a runtime without the requested file operation.
+ * @param error Error captured immediately after opening or reading a file.
+ * @return True for unavailable operations, false for ordinary file errors.
  */
-toml::table ParseDocument(std::string_view text, std::string_view source = {}) {
-    try {
-        return toml::parse(text, source);
-    } catch (const toml::parse_error& error) {
-        throw TomlError(
-            TomlError::Kind::SYNTAX,
-            FormatSource(error.source()) + ": " + std::string(error.description()));
-    }
+bool IsUnsupported(int error) noexcept {
+    const std::error_code code(error, std::generic_category());
+    return code == std::errc::function_not_supported ||
+           code == std::errc::operation_not_supported || code == std::errc::not_supported;
 }
+#endif
 
 }  // namespace
 
 /**
- * @brief Report support for the bundled TOML parser.
- * @return Full support on every build target.
+ * @brief Report the capabilities compiled into the library.
+ * @return Full support with a filesystem, partial support with memory loading only.
  */
 SystemSupport Toml::IsCurrentSystemSupported() noexcept {
+#if defined(XOS_TOML_NO_FILE_IO)
+    return SystemSupport::PARTIALLY_SUPPORTED;
+#else
     return SystemSupport::SUPPORTED;
+#endif
 }
 
 /**
  * @brief Construct a configuration by reading a file.
  * @param path Path to the TOML file.
- * @return The parsed configuration.
- * @throws TomlError If loading fails.
+ * @return The configuration with its load status.
+ * @throws TomlError If loading fails with exceptions enabled.
  */
-Toml Toml::FromFile(const std::filesystem::path& path) {
+Toml Toml::FromFile(const FilePath& path) {
     Toml config;
     config.LoadFile(path);
+#if TOML_EXCEPTIONS
+    if (config.Status() == LoadStatus::UNSUPPORTED) {
+        throw TomlError(TomlError::Kind::UNSUPPORTED, "TOML file loading: unsupported");
+    }
+#endif
     return config;
 }
 
@@ -94,46 +119,199 @@ Toml Toml::Parse(std::string_view text) {
 /**
  * @brief Publish a parsed document only after successful validation.
  * @param text UTF-8 TOML text borrowed during parsing.
- * @throws TomlError If the document is malformed.
+ * @param source UTF-8 file name or an empty view for memory input.
+ * @return The load status, retaining the previous table on failure.
+ * @throws TomlError For syntax errors with exceptions enabled.
  */
-void Toml::Load(std::string_view text) {
-    root_ = ParseDocument(text);
+Toml::LoadStatus Toml::Replace(std::string_view text, std::string_view source) {
+#if TOML_EXCEPTIONS
+    try {
+        root_ = toml::parse(text, source);
+    } catch (const toml::parse_error& error) {
+        status_ = LoadStatus::INVALID_INPUT;
+        throw TomlError(
+            TomlError::Kind::SYNTAX,
+            FormatSource(error.source()) + ": " + std::string(error.description()));
+    }
+#else
+    auto result = toml::parse(text, source);
+    if (!result) {
+        status_ = LoadStatus::INVALID_INPUT;
+        return status_;
+    }
+    root_ = std::move(result).table();
+#endif
+    status_ = LoadStatus::LOADED;
+    return status_;
 }
 
 /**
- * @brief Parse a local TOML file and keep the source path in parse diagnostics.
- * @param path Local file path.
- * @throws TomlError If opening, reading or parsing fails.
+ * @brief Load a document from memory.
+ * @param text UTF-8 TOML text borrowed during parsing.
+ * @return The load status.
+ * @throws TomlError For syntax errors with exceptions enabled.
  */
-void Toml::LoadFile(const std::filesystem::path& path) {
-    // Reject embedded nulls before the native file API can truncate the path.
-    if (path.native().find(std::filesystem::path::value_type{}) !=
-        std::filesystem::path::string_type::npos) {
+Toml::LoadStatus Toml::Load(std::string_view text) {
+    return Replace(text, {});
+}
+
+/**
+ * @brief Parse a local file, keeping its path in parse diagnostics.
+ * @param path Local file path, ignored on memory-only builds.
+ * @return LOADED, UNSUPPORTED or a failure status in exception-free builds.
+ * @throws TomlError For invalid input or file errors with exceptions enabled.
+ */
+Toml::LoadStatus Toml::LoadFile(const FilePath& path) {
+#if defined(XOS_TOML_NO_FILE_IO)
+    (void)path;
+    status_ = LoadStatus::UNSUPPORTED;
+    return status_;
+#else
+#if defined(__cpp_lib_filesystem)
+    const auto& native = path.native();
+#else
+    const std::string native(path);
+#endif
+    if (std::find(native.begin(), native.end(), FilePath::value_type{}) != native.end()) {
+        status_ = LoadStatus::INVALID_INPUT;
+#if TOML_EXCEPTIONS
         throw TomlError(TomlError::Kind::FILE, "TOML file path contains a null byte");
+#else
+        return status_;
+#endif
     }
 
-    const auto             utf8Path = path.u8string();
-    const std::string_view source(reinterpret_cast<const char*>(utf8Path.data()), utf8Path.size());
-    std::ifstream          file(path, std::ios::binary);
-    if (!file) {
-        throw TomlError(TomlError::Kind::FILE, std::string(source) + ": cannot open TOML file");
+#if defined(_WIN32) && !defined(__CYGWIN__) && defined(__cpp_lib_filesystem)
+    // Windows file APIs accept native wide paths. TOML diagnostics use UTF-8.
+    const auto             utf8 = path.u8string();
+    const std::string_view source(reinterpret_cast<const char*>(utf8.data()), utf8.size());
+    errno        = 0;
+    auto* handle = native.empty() ? nullptr : _wfsopen(native.c_str(), L"rb", _SH_DENYNO);
+#else
+    const std::string_view source(native);
+    errno        = 0;
+    auto* handle = std::fopen(native.c_str(), "rb");
+#endif
+    const std::unique_ptr<std::FILE, decltype(&std::fclose)> file(handle, &std::fclose);
+    std::string                                              text;
+    if (file) {
+        // The C stream reports directory reads and short reads separately from clean EOF.
+        std::array<char, 16 * 1024> buffer;
+        for (;;) {
+            errno            = 0;
+            const auto count = std::fread(buffer.data(), 1, buffer.size(), file.get());
+            if (count < buffer.size() && std::ferror(file.get())) {
+                break;
+            }
+            text.append(buffer.data(), count);
+            if (count < buffer.size()) {
+                return Replace(text, source);
+            }
+        }
     }
 
-    // Read through the native path and pass contiguous bytes to the parser.
-    std::array<char, 16 * 1024> buffer;
-    std::string                 text;
-    while (file) {
-        file.read(buffer.data(), buffer.size());
-        text.append(buffer.data(), static_cast<std::size_t>(file.gcount()));
+    const int error = errno;
+    if (IsUnsupported(error)) {
+        status_ = LoadStatus::UNSUPPORTED;
+        return status_;
     }
-    // Some file streams report EOF for a directory as they would for an empty file.
-    std::error_code statusError;
-    if (file.bad() || !file.eof() ||
-        (text.empty() && std::filesystem::is_directory(path, statusError))) {
-        throw TomlError(TomlError::Kind::FILE, std::string(source) + ": cannot read TOML file");
-    }
+    status_ = LoadStatus::IO_ERROR;
+#if TOML_EXCEPTIONS
+    throw TomlError(
+        TomlError::Kind::FILE,
+        std::string(source) + (file ? ": cannot read TOML file" : ": cannot open TOML file"));
+#else
+    return status_;
+#endif
+#endif
+}
 
-    root_ = ParseDocument(text, source);
+/**
+ * @brief Accept common configuration spellings without changing the process locale.
+ * @param text Unmodified TOML string.
+ * @return A boolean or std::nullopt for an unrecognized spelling.
+ */
+std::optional<bool> Toml::ParseBoolean(std::string_view text) noexcept {
+    // The longest accepted token is "false".
+    std::array<char, 5> buffer;
+    if (text.size() > buffer.size()) {
+        return std::nullopt;
+    }
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char ch = text[i];
+        buffer[i]     = ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + ('a' - 'A')) : ch;
+    }
+    const std::string_view word(buffer.data(), text.size());
+    if (word == "true" || word == "yes" || word == "on" || word == "1") {
+        return true;
+    }
+    if (word == "false" || word == "no" || word == "off" || word == "0") {
+        return false;
+    }
+    return std::nullopt;
+}
+
+/**
+ * @brief Consume an entire finite decimal using the destination precision.
+ * @tparam T Floating-point destination type.
+ * @param text Nonempty token with an optional minus sign.
+ * @return The number, or std::nullopt for syntax and range errors.
+ */
+template <typename T>
+std::optional<T> Toml::ParseFloat(std::string_view text) {
+    T value{};
+#if TOML_FLOAT_CHARCONV
+    if constexpr (requires { std::from_chars(text.data(), text.data(), value); }) {
+        const auto* end    = text.data() + text.size();
+        const auto  result = std::from_chars(text.data(), end, value);
+        if (result.ec != std::errc{} || result.ptr != end) {
+            return std::nullopt;
+        }
+    } else
+#endif
+    {
+        // Older C++ libraries lack floating-point charconv. Keep the decimal separator fixed.
+        if (text.find_first_not_of("0123456789-.eE+") != std::string_view::npos) {
+            return std::nullopt;
+        }
+        std::istringstream input{std::string(text)};
+        input.imbue(std::locale::classic());
+        input >> std::noskipws >> value;
+        if (input.fail() || !input.eof()) {
+            return std::nullopt;
+        }
+        // Some stream implementations silently round underflow to zero.
+        if (value == 0 && text.substr(0, text.find_first_of("eE")).find_first_of("123456789") !=
+                              std::string_view::npos) {
+            return std::nullopt;
+        }
+    }
+    return std::isfinite(value) ? std::optional<T>(value) : std::nullopt;
+}
+
+template std::optional<float>       Toml::ParseFloat<float>(std::string_view);
+template std::optional<double>      Toml::ParseFloat<double>(std::string_view);
+template std::optional<long double> Toml::ParseFloat<long double>(std::string_view);
+
+/**
+ * @brief Format scalar values with the parser's locale-independent TOML formatting.
+ * @param node Non-string scalar.
+ * @return Owned TOML representation.
+ */
+std::string Toml::ScalarText(const toml::node& node) {
+    if (const auto* flag = node.as_boolean()) {
+        return flag->get() ? "true" : "false";
+    }
+    if (const auto* integer = node.as_integer()) {
+        return std::to_string(integer->get());
+    }
+    std::ostringstream output;
+    node.visit([&](const auto& value) {
+        if constexpr (requires { value.get(); }) {
+            toml::impl::print_to_stream(output, value.get());
+        }
+    });
+    return std::move(output).str();
 }
 
 /**
@@ -158,7 +336,11 @@ const toml::node* Toml::LookupNested(std::string_view path, std::size_t separato
         }
         table = node->as_table();
         if (!table) {
+#if TOML_EXCEPTIONS
             ThrowInvalidValue(path, *node, toml::node_type::table);
+#else
+            return nullptr;
+#endif
         }
         remaining.remove_prefix(separator + 1);
         separator = remaining.find('.');
@@ -211,14 +393,19 @@ const toml::node* Toml::LookupIndexed(std::string_view path) const {
                                                                path.begin(), path.end(), ']')))) {
         return state.node_;
     }
+#if TOML_EXCEPTIONS
     if (state.expected_ != toml::node_type::none) {
         ThrowInvalidValue(path, *state.node_, state.expected_);
     }
     throw TomlError(
         TomlError::Kind::INVALID_PATH,
         FormatSource(root_.source(), false) + ": invalid key path '" + std::string(path) + "'");
+#else
+    return nullptr;
+#endif
 }
 
+#if TOML_EXCEPTIONS
 /**
  * @brief Describe a malformed setting without including its value in the diagnostic.
  * @param path Configuration key requested by the caller.
@@ -254,5 +441,7 @@ void Toml::ThrowMissingKey(std::string_view path) const {
         TomlError::Kind::MISSING_KEY,
         FormatSource(root_.source(), false) + ": missing required key '" + std::string(path) + "'");
 }
+
+#endif
 
 }  // namespace XOS

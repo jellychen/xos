@@ -9,6 +9,8 @@
 #include "../../geometry/segment-distance.h"
 #include "../../geometry/scan-line.h"
 
+#include <algorithm>
+
 namespace XOS::PrinterSlicer::Detail {
 
 /**

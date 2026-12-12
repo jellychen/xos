@@ -153,7 +153,7 @@ EM_JS(int, ReadBrowserTheme, (), {
 Result<std::string> ReadSystemName() {
     using Return = Result<std::string>;
 #if defined(__ANDROID__) && defined(NXR_OS_HAS_POSIX)
-    return Return::Success("Android");
+    return Return::Success(IsAndroidWatch() ? "Wear OS" : "Android");
 #elif defined(__OHOS__) && defined(NXR_OS_HAS_POSIX)
     if (const auto* name = ReadHarmonyDeviceInfo("OH_GetDistributionOSName"); name && *name) {
         return Return::Success(name);
@@ -207,12 +207,17 @@ Result<std::string> ReadSystemVersion() {
 }
 
 /**
- * @brief Read the browser language or resolve the environment's message locale.
+ * @brief Read the native display language or resolve the environment's message locale.
  * @return Language tag or an unsupported error.
  */
 Result<std::string> ReadSystemLanguage() {
     using Return = Result<std::string>;
-#if defined(__EMSCRIPTEN__)
+#if defined(__ANDROID__) && defined(NXR_OS_HAS_POSIX)
+    auto language = ReadAndroidLanguage();
+    if (language || !IsUnsupported(language.GetError())) {
+        return language;
+    }
+#elif defined(__EMSCRIPTEN__)
     std::array<char, 64> local{};
     const auto           length = ReadBrowserLanguage(local.data(), static_cast<int>(local.size()));
     if (length > 0) {
@@ -283,11 +288,13 @@ Result<std::string> ReadSystemLanguage() {
 }
 
 /**
- * @brief Query the display preference exposed by the portal or browser.
+ * @brief Query the display preference exposed by the native platform or browser.
  * @return Light, dark, or an unavailable preference.
  */
 Result<SystemTheme> ReadSystemTheme() {
-#if defined(NXR_OS_HAS_DESKTOP_PORTAL)
+#if defined(__ANDROID__) && defined(NXR_OS_HAS_POSIX)
+    return ReadAndroidTheme();
+#elif defined(NXR_OS_HAS_DESKTOP_PORTAL)
     return ReadDesktopPortalTheme();
 #elif defined(__EMSCRIPTEN__)
     const auto theme = ReadBrowserTheme();
@@ -299,3 +306,11 @@ Result<SystemTheme> ReadSystemTheme() {
 }
 
 }  // namespace XOS::OS::Detail
+
+#if defined(__ANDROID__) && !defined(NXR_OS_HAS_POSIX)
+/**
+ * @brief The generic backend uses host updates without accessing a Java VM.
+ */
+void XOS::OS::SetAndroidJavaVM(JavaVM*) noexcept {
+}
+#endif

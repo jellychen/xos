@@ -10,6 +10,7 @@
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <utility>
 #if defined(XOS_PICASSO_HAS_APPKIT)
 #include <thread>
 #endif
@@ -108,6 +109,116 @@ void TestIntegerSets() {
         edges.Combine(corner, PathOperation::DIFFERENCE).Classify(corner.Bounds()) ==
             RegionOverlap::OUTSIDE,
         "extreme coordinate sweep");
+}
+
+/**
+ * @brief Checks fixed-grid curves, viewport clipping and both fill rules against frozen masks.
+ */
+void TestBinaryCurveMasks() {
+    constexpr int                          kWidth = 97, kHeight = 83;
+    constexpr std::array<std::uint64_t, 6> kExpected{
+        0x02bda8c0e4b6019c,
+        0x9f36209b8fb1467d,
+        0x90946a27a4ac5ba5,
+        0x8afab967a9607abd,
+        0x695912bfeeed6340,
+        0x521ab459a16dc05d};
+    std::array<std::uint64_t, 6> digests;
+    digests.fill(14695981039346656037ULL);
+    std::mt19937 random(982351);
+    Image        image(kWidth, kHeight);
+    Canvas       canvas(image);
+    Paint        paint;
+    paint.SetColor(0xffffffff);
+    paint.SetAntialias(false);
+
+    /**
+     * @brief Samples a 24.8 control point, including points outside each viewport edge.
+     * @return Next deterministic point in drawing order.
+     */
+    const auto point = [&] {
+        return Point{
+            (static_cast<int>(random() % 32000) - 5400) / 256.0,
+            (static_cast<int>(random() % 29000) - 5200) / 256.0};
+    };
+    for (int trial = 0; trial < 96; ++trial) {
+        Path path;
+        for (int contour = 0; contour < 1 + trial % 3; ++contour) {
+            path.MoveTo(point());
+            for (int k = 0; k < 1 + (trial + contour) % 4; ++k) {
+                const auto first = point(), second = point(), end = point();
+                path.CubicTo(first, second, end);
+            }
+            if ((trial + contour) % 2) {
+                path.Close();
+            }
+        }
+        for (std::size_t phase = 0; phase < digests.size(); ++phase) {
+            constexpr std::array<Point, 3> kPlacements{
+                Point{},
+                Point{-11, 7},
+                Point{13, -17}
+            };
+            paint.SetFillRule(phase < 3 ? FillRule::WINDING : FillRule::EVEN_ODD);
+            canvas.Clear();
+            canvas.Draw(path, kPlacements[phase % 3], paint);
+            for (auto pixel : std::as_const(image).Pixels()) {
+                digests[phase] = (digests[phase] ^ (pixel != 0)) * 1099511628211ULL;
+            }
+        }
+    }
+    Check(digests == kExpected, "binary curve masks at translated viewport edges");
+
+    /*
+     * The implicit closing edge is only seven subpixels high and starts at
+     * a half-pixel ordinate. Its extrapolation must stop at the polygon bounds.
+     */
+    Path shallow;
+    shallow.MoveTo({49.64453125, 40.52734375});
+    shallow.CubicTo({68.5859375, 23.62890625}, {46.6875, 55.234375}, {22.20703125, 40.5});
+    for (int offset : {0, 5, -4}) {
+        canvas.Clear();
+        canvas.Draw(shallow, {double(offset), 0}, paint);
+        const auto row = std::as_const(image).Row(40);
+        for (int x = 0; x < kWidth; ++x) {
+            Check(
+                (row[x] != 0) == (x == 50 + offset),
+                "subpixel closing edge stays within polygon bounds");
+        }
+    }
+}
+
+/**
+ * @brief Checks spilled canonical bands, shared ownership and saturation during translation.
+ */
+void TestRegionBandStorage() {
+    constexpr int             kMax = std::numeric_limits<int>::max();
+    std::array<PixelRect, 83> bars;
+    for (int i = 0; i < static_cast<int>(bars.size()); ++i) {
+        bars[i] = {kMax - 250 + 3 * i, -11, kMax - 249 + 3 * i, 37};
+    }
+    const Region stripes(bars);
+    const auto   shared    = stripes;
+    const auto   shifted   = shared.Translated(-51, 13);
+    const auto   saturated = shared.Translated(25, 7);
+    const Region cut(PixelRect{kMax - 250, 4, kMax, 5});
+    const auto   halves = stripes.Subtract(cut);
+    Check(
+        halves.Rectangles().size() == bars.size() * 2 && shifted.Rectangles().size() == bars.size(),
+        "large bands preserve all separated runs");
+    for (int i = 0; i < static_cast<int>(bars.size()); ++i) {
+        const int x = bars[i].left_;
+        Check(
+            shifted.Contains(x - 51, 2) && !halves.Contains(x, 4) && halves.Contains(x, 5) &&
+                stripes.Contains(x, 4),
+            "translated and shared band ownership");
+        if (x < kMax - 25) {
+            Check(saturated.Contains(x + 25, -4), "representable translated stripe");
+        }
+    }
+    Check(
+        saturated.Rectangles().size() == 75 && saturated.Rectangles().back().right_ == kMax - 2,
+        "saturating translation removes collapsed intervals");
 }
 
 /**
@@ -212,6 +323,8 @@ void TestRegionCanvas() {
  */
 void TestRegions() {
     TestIntegerSets();
+    TestBinaryCurveMasks();
+    TestRegionBandStorage();
     TestRegionCanvas();
 #if defined(XOS_PICASSO_HAS_APPKIT)
     /*

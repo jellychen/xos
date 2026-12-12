@@ -229,8 +229,9 @@ public:
                 continue;
             }
             const auto suffix = std::span(results).first(packets.size()).subspan(index + 1);
-            if (!std::ranges::all_of(
-                    suffix, [](int completion) { return completion == -ECANCELED; })) {
+            if (!std::all_of(suffix.begin(), suffix.end(), [](int completion) {
+                    return completion == -ECANCELED;
+                })) {
                 write_uncertain_ = true;
                 return {index, std::make_error_code(std::errc::state_not_recoverable)};
             }

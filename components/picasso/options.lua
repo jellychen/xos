@@ -1,3 +1,16 @@
+XOS_PICASSO_TARGETS = {
+    "windows", "macos", "linux", "android", "wearos", "ios", "ipados", "watchos", "tvos",
+    "visionos", "harmonyos", "openharmony", "freebsd", "netbsd", "openbsd", "dragonfly",
+    "bsd", "solaris", "aix", "haiku", "cygwin", "emscripten", "wasi", "generic"
+}
+
+option("picasso_backend")
+    set_default("detect")
+    set_values("detect", table.unpack(XOS_PICASSO_TARGETS))
+    set_showmenu(true)
+    set_description("Select Picasso's target OS profile or detect it from the target toolchain")
+option_end()
+
 option("picasso_optimizations")
     set_default(true)
     set_showmenu(true)
@@ -25,7 +38,7 @@ option_end()
 option("picasso_sme")
     set_default(true)
     set_showmenu(true)
-    set_description("Enable runtime-dispatched Arm SME raster comparisons on Apple CPUs")
+    set_description("Enable runtime-dispatched Arm SME raster fills, row copies and comparisons on Apple CPUs")
 option_end()
 
 option("picasso_raster_page_copy")
@@ -102,15 +115,15 @@ option("picasso_native_window")
 option_end()
 
 option("picasso_x11")
-    set_default(true)
+    set_default("auto")
     set_showmenu(true)
-    set_description("Include X11 when building Linux native window adapters")
+    set_description("Include X11 (auto, y, n). Auto enables it on Unix desktops except Cygwin.")
 option_end()
 
 option("picasso_wayland")
     set_default(true)
     set_showmenu(true)
-    set_description("Include Wayland when building Linux native window adapters")
+    set_description("Include Wayland shared-memory presentation on Linux and BSD")
 option_end()
 
 option("picasso_exceptions")
@@ -120,9 +133,9 @@ option("picasso_exceptions")
 option_end()
 
 option("picasso_file_io")
-    set_default(true)
+    set_default("auto")
     set_showmenu(true)
-    set_description("Expose file-backed font and image APIs on targets with a filesystem")
+    set_description("Enable file-backed font and image APIs (auto, y, n). Auto excludes WASI.")
 option_end()
 
 option("picasso_esp32_display")

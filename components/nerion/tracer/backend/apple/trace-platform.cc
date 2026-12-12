@@ -22,6 +22,8 @@ void ReadTracePlatformIdentity(TraceCapabilities& capabilities) {
     capabilities.system_name_ = "watchOS";
 #elif TARGET_OS_TV
     capabilities.system_name_ = "tvOS";
+#elif defined(NXR_TRACER_IPADOS)
+    capabilities.system_name_ = "iPadOS";
 #elif TARGET_OS_IOS
     capabilities.system_name_ = "iOS";
 #else

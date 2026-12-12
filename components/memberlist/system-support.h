@@ -13,7 +13,7 @@ namespace XOS::Memberlist {
 /**
  * @brief Reports the networking capabilities of the selected backend.
  * @details This query opens no sockets and asks for no system permissions.
- * @return SUPPORTED for native UDP/TCP, or PARTIALLY_SUPPORTED when a transport is needed.
+ * @return SUPPORTED for native UDP/TCP, or UNSUPPORTED when a transport is needed.
  */
 [[nodiscard]] XOS::SystemSupport IsCurrentSystemSupported() noexcept;
 

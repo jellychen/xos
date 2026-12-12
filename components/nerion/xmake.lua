@@ -7,7 +7,65 @@ if standalone then
     add_rules("mode.debug", "mode.release")
     includes("../../common/build-options.lua")
     includes("options.lua")
+    includes("../../common/platform.lua")
+end
+
+-- Resolve the cross target before adding any host SDKs, libraries or rendering dependencies.
+local platform = XOS_COMMON_PLATFORM or xos_common_platform(get_config("plat") or os.host(),
+    get_config("target_os"), get_config("toolchain"))
+local system = platform.system
+local wasi_target = system == "wasi"
+local wasm_target = system == "emscripten" or wasi_target
+-- The first standalone option scan runs before is_plat() knows the host. Use
+-- the normalized target so full builds expose their SDK options on a clean checkout.
+local apple_gpu_target = platform.apple and system ~= "watchos"
+local windows_target = platform.windows
+local desktop_wsi = table.contains({"linux", "bsd", "freebsd", "netbsd", "openbsd", "dragonfly",
+    "solaris"}, system)
+local ohos_target = system == "harmony"
+local android_target = system == "android"
+local raster_target = windows_target or apple_gpu_target or desktop_wsi or android_target or ohos_target
+
+rule("xos.nerion.dependencies")
+    before_build(function (target)
+        -- The first top-level source can save its dependency file before any subdirectory exists.
+        os.mkdir(target:dependir())
+    end)
+rule_end()
+
+-- CPU scene and tracer consumers can explicitly retain the full library on non-raster systems.
+local support_only = get_config("nerion_support_only")
+XOS_NERION_SUPPORT_ONLY = support_only == true or support_only == "y" or
+    (not raster_target and (support_only == nil or support_only == "auto"))
+if XOS_NERION_SUPPORT_ONLY then
+    target("nerion")
+        set_kind("static")
+        add_rules("xos.nerion.dependencies")
+        add_files("system-support.cc", "tracer/trace-support.cc")
+        add_defines("NXR_DISABLE_PATH_TRACING")
+        add_headerfiles("(tracer/trace-backend.h)", "(tracer/trace-support.h)", {prefixdir = "nerion"})
+        add_includedirs("../..", "..", {public = true})
+        add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
+        add_headerfiles("(system-support.h)", "(platform/surface-kind.h)",
+            "(adapter/backend/backend.h)", {prefixdir = "nerion"})
+    target_end()
+    if standalone then
+        includes("../../benchmark/tests/nerion-support.lua")
+    end
+    return
+end
+
+if standalone then
     includes("../../common/xmake.lua")
+end
+
+-- The UI-only profile includes Nerion before resolving its view list. The embedded
+-- renderer has no dependent views, so its configured switch also resolves that profile.
+local desktop_shell = not standalone and XOS_BUILD_UI_NERION and is_plat("macosx", "linux", "windows")
+local ui_views = XOS_UI_ENABLED_VIEWS
+if desktop_shell and has_config("ui_only") and not ui_views then
+    includes("../ui/xmake.config.lua")
+    ui_views = XOS_UI_VIEWS
 end
 
 includes("xmake.config.lua")
@@ -35,29 +93,25 @@ if explicit_backends then
 end
 local has_gltf = use.gltf or use.glb
 local tbb_root = get_config("tbb_root")
-local wasi_target = is_plat("wasi") or get_config("target_os") == "wasi" or
-    table.contains(table.wrap(get_config("toolchain")), "wasi")
-local wasm_target = is_plat("wasm") or wasi_target
 local nerion_parallel = use.parallel and has_config("nerion_parallel") and not wasm_target
-local apple_gpu_target = is_plat("macosx", "iphoneos", "appletvos", "applexros")
-local apple_target = apple_gpu_target or is_plat("watchos")
-local windows_target = is_plat("windows", "mingw")
 local glm_root = get_config("glm_root")
 local stb_root = get_config("stb_root")
 local skia_root = get_config("skia_root")
-local has_skia = use.skia and skia_root and skia_root ~= ""
+local has_skia = raster_target and use.skia and skia_root and skia_root ~= ""
 local bullet_root = get_config("bullet_root")
 local has_bullet = use.bullet and (has_config("bullet") or (bullet_root and bullet_root ~= ""))
 local angle_headers = get_config("angle_headers")
 local has_angle_headers = angle_headers and angle_headers ~= ""
 local gles_link = get_config("gles_link") or "auto"
 if gles_link == "auto" then
-    local native_mobile = is_plat("android") or (is_plat("iphoneos") and not has_angle_headers)
+    local native_mobile = android_target or ohos_target or (is_plat("iphoneos") and not has_angle_headers)
     gles_link = native_mobile and "system" or "dynamic"
 end
 local native_eagl = is_plat("iphoneos") and gles_link == "system"
-local linux_gles = is_plat("linux") and
+local desktop_gles = desktop_wsi and
     (has_config("nerion_system_gles_headers") or gles_link == "system")
+local gles_available = raster_target and
+    (native_eagl or desktop_gles or has_angle_headers or android_target or ohos_target)
 if nerion_parallel and (not tbb_root or tbb_root == "") and
     not has_config("common_onetbb") and not has_config("ui_onetbb") then
     add_requires("tbb 2022.1.0")
@@ -73,17 +127,38 @@ if has_bullet and (not bullet_root or bullet_root == "") then
 end
 
 target("nerion")
+    add_rules("xos.nerion.dependencies")
     add_files("system-support.cc")
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
     set_kind("static")
     set_languages("c11", "cxx20")
     add_deps("common")
-    if is_plat("android") then
+    if android_target then
         -- The host links this archive into a JNI or NativeActivity shared library.
         add_cxflags("-fPIC")
         add_files("platform/android/surface.cc")
         add_headerfiles("(platform/android/surface.h)", {prefixdir = "nerion"})
         add_syslinks("android", {public = true})
+    end
+    if ohos_target then
+        add_defines("NXR_PLATFORM_OHOS", "OHOS_PLATFORM")
+    end
+    -- Only advertise integrations built by the parent UI project.
+    if desktop_shell and ui_views then
+        add_defines("NXR_HAS_DESKTOP_WINDOW")
+        if ui_views.nerion_view then
+            if is_plat("macosx") and has_config("ui_macos_metal") then
+                add_defines("NXR_UI_HOST_METAL")
+            elseif is_plat("linux", "windows") then
+                add_defines("NXR_UI_HOST_GLES")
+                if has_config("ui_vulkan") then
+                    add_defines("NXR_UI_HOST_VULKAN")
+                end
+                if windows_target and has_config("ui_windows_d3d") then
+                    add_defines("NXR_UI_HOST_D3D12")
+                end
+            end
+        end
     end
     add_installfiles("postprocess/pass/smaa-license.txt", "postprocess/pass/three-license.txt",
         "adapter/rect-area-ltc-license.txt",
@@ -97,6 +172,7 @@ target("nerion")
         {prefixdir = "share/nerion/licenses"})
     add_includedirs("../..", "..", {public = true})
     add_headerfiles("(*.h)", "(tracer/tracer.h)", "(tracer/trace-options.h)",
+        "(tracer/trace-support.h)", "(tracer/trace-denoise-quality.h)", "(tracer/trace-sampling.h)",
         "(tracer/trace-backend.h)", "(tracer/trace-result.h)", "(tracer/trace-backend-support.h)",
         "(tracer/trace-device-info.h)", "(tracer/trace-capabilities.h)", "(tracer/trace-cancellation.h)",
         "(tracer/trace-callbacks.h)", "(tracer/trace-progress.h)", "(tracer/trace-error.h)", "(tracer/trace-initialization.h)", "(core/*.h)", "(core/spatial/*.h)", "(view/*.h)",
@@ -111,7 +187,7 @@ target("nerion")
         "(scene/layers.h)", "(scene/lod.h)", "(scene/lod-level.h)",
         "(scene/morph-channel.h)", "(scene/morph-target.h)", "(scene/morph-weights.h)",
         "(scene/material/*.h)", "(scene/ibl/environment.h)",
-        "(scene/ibl/environment-box.h)",
+        "(scene/ibl/environment-box.h)", "(scene/ibl/environment-lobe.h)",
         "(scene/object-3d.h)",
         "(scene/object-outline.h)",
         "(scene/light/*.h)", "(scene/camera/*.h)", "(scene/scene.h)", "(scene/scene-bounds.h)",
@@ -146,7 +222,7 @@ target("nerion")
             if requested.metal and not apple_gpu_target then
                 raise("Metal requires an Apple GPU target")
             end
-            if requested.gles and not (native_eagl or linux_gles or has_angle_headers or is_plat("android")) then
+            if requested.gles and not gles_available then
                 raise("GLES needs target EGL/GLES headers, --angle_headers, or the native iOS SDK")
             end
             if requested.gles and is_plat("macosx") and gles_link == "system" then
@@ -155,7 +231,7 @@ target("nerion")
             if requested.vulkan and (get_config("vulkan") == "n" or get_config("vulkan") == false) then
                 raise("--vulkan=n conflicts with vulkan in --nerion_backends")
             end
-            if requested.vulkan and not (apple_gpu_target or windows_target or is_plat("linux", "android", "bsd")) then
+            if requested.vulkan and not raster_target then
                 raise("The selected platform has no Nerion Vulkan presentation adapter")
             end
         end
@@ -198,6 +274,13 @@ target("nerion")
             end
         end)
         add_files("tracer/*.cc")
+        -- iPadOS and Wear OS use the iOS and Android ABIs respectively.
+        local trace_os = (get_config("target_os") or ""):lower():gsub("[%s_/%-]", "")
+        if system == "ios" and trace_os == "ipados" then
+            add_defines("NXR_TRACER_IPADOS")
+        elseif android_target and trace_os == "wearos" then
+            add_defines("NXR_TRACER_WEAR_OS")
+        end
         if wasm_target then
             add_files("tracer/backend/webassembly/trace-platform.cc")
             if not wasi_target then
@@ -210,15 +293,15 @@ target("nerion")
                 add_ldflags("-sASYNCIFY", "-sASYNCIFY_STACK_SIZE=131072",
                     {force = true, public = true})
             end
-        elseif apple_target then
+        elseif platform.apple then
             add_files("tracer/backend/apple/trace-platform.cc")
-        elseif windows_target then
+        elseif platform.windows then
             add_files("tracer/backend/windows/trace-platform.cc")
         else
             add_files("tracer/backend/posix/trace-platform.cc")
         end
     else
-        add_files("tracer/disabled/*.cc")
+        add_files("tracer/trace-support.cc", "tracer/disabled/*.cc")
     end
     for _, format in ipairs({"fbx", "obj", "gaussian"}) do
         if use[format] then
@@ -322,6 +405,9 @@ target("nerion")
         add_linkdirs(skia_libdir ~= "" and skia_libdir or path.join(skia_root, "lib"), {public = true})
         add_links(get_config("skia_libs"):split(","), {public = true})
         add_files("adapter/skia/*.cc")
+        if windows_target then
+            add_syslinks("dwrite", "gdi32", "ole32", "usp10", "uuid", {public = true})
+        end
     end
     if nerion_parallel then
         add_defines("NXR_NERION_PARALLEL")
@@ -413,6 +499,9 @@ target("nerion")
         add_defines("NXR_HAS_D3D12", {public = true})
         add_files("adapter/backend/d3d12/*.cc", {defines = "_WIN32_WINNT=0x0A00"})
         add_syslinks("d3d12", "dxgi", "d3dcompiler", "dcomp", {public = true})
+        if has_skia and has_config("skia_d3d12") then
+            add_defines("NXR_HAS_D3D12_SKIA", "SK_DIRECT3D")
+        end
     end
     if use.metal and apple_gpu_target then
         add_files("adapter/backend/metal/device.mm", "adapter/backend/metal/mesh-stream.mm")
@@ -427,10 +516,11 @@ target("nerion")
             end
         end
     end
-    if use.gles and (has_angle_headers or linux_gles) and is_plat("linux") then
+    if use.gles and gles_available and desktop_wsi then
+        add_defines("NXR_DESKTOP_GLES_WSI")
         add_files("platform/linux/wayland-egl-window.cc")
     end
-    if use.gles and (native_eagl or linux_gles or has_angle_headers or is_plat("android")) then
+    if use.gles and gles_available then
         add_headerfiles("(adapter/backend/gles/angle-context.h)", {prefixdir = "nerion"})
         if has_angle_headers then
             add_includedirs(angle_headers)
@@ -454,7 +544,7 @@ target("nerion")
             add_frameworks("OpenGLES", {public = true})
         elseif gles_link == "system" then
             add_defines("NXR_GLES_LINKED")
-            add_syslinks("EGL", is_plat("android") and "GLESv3" or "GLESv2", {public = true})
+            add_syslinks("EGL", (android_target or ohos_target) and "GLESv3" or "GLESv2", {public = true})
         elseif gles_link == "angle" then
             add_defines("NXR_GLES_LINKED", "NXR_GLES_LINKED_ANGLE", "KHRONOS_STATIC")
             local directory = get_config("angle_libdir")
@@ -466,11 +556,12 @@ target("nerion")
             end
             add_links(get_config("angle_libs"):split(","), {public = true})
         end
-        if is_plat("android", "linux") then
+        if android_target or ohos_target or system == "linux" or system == "solaris" then
             add_syslinks("dl", {public = true})
         end
     end
-    local sdk = os.getenv("VULKAN_SDK") or ""
+    -- Never borrow a build host's loader when the target uses its own system SDK.
+    local sdk = is_plat(os.host()) and (os.getenv("VULKAN_SDK") or "") or ""
     local headers = get_config("vulkan_headers") or ""
     local library = get_config("vulkan_libdir") or ""
     if headers == "" and sdk ~= "" then
@@ -484,7 +575,7 @@ target("nerion")
         os.isfile(path.join(headers, "vulkan", "vulkan.h")) and (windows_target or (library ~= "" and
         (os.isfile(path.join(library, "libvulkan.dylib")) or
          os.isfile(path.join(library, "libvulkan.so")))))
-    local raster_vulkan = use.vulkan and
+    local raster_vulkan = raster_target and use.vulkan and
         (explicit_backends or vulkan_option == true or vulkan_option == "y" or
          (vulkan_option == "detect" and sdk_available))
     local trace_vulkan_option = get_config("tracer_vulkan")
@@ -495,7 +586,7 @@ target("nerion")
     local trace_vulkan = use.path_tracing and not wasm_target and (not explicit_backends or use.vulkan) and
         trace_vulkan_option ~= false and trace_vulkan_option ~= "n" and
         (trace_vulkan_option == true or trace_vulkan_option == "y" or raster_vulkan or
-         os.isfile(path.join(trace_headers, "vulkan", "vulkan.h")) or is_plat("android"))
+         os.isfile(path.join(trace_headers, "vulkan", "vulkan.h")) or android_target)
     if trace_vulkan or raster_vulkan then
         -- GCC's standard C++ wrappers use include_next to reach the compiler's system headers.
         if headers ~= "" and not (is_plat(os.host()) and headers == "/usr/include") then
@@ -518,7 +609,7 @@ target("nerion")
         add_defines("NXR_TRACER_HAS_VULKAN")
         add_files("tracer/backend/vulkan/vulkan-tracer.cc", "tracer/backend/vulkan/vulkan-trace-buffer.cc",
             "tracer/backend/vulkan/vulkan-trace-api.cc")
-        if is_plat("linux", "android", "harmony") then
+        if android_target or ohos_target or system == "linux" or system == "solaris" then
             add_syslinks("dl", {public = true})
         end
     end
@@ -536,10 +627,13 @@ target("nerion")
         elseif windows_target then
             add_files("platform/windows/vulkan-surface.cc", "platform/windows/vulkan-loader.cc")
             add_defines("NOMINMAX")
-        elseif is_plat("android") then
+        elseif ohos_target then
+            add_files("platform/ohos/vulkan-surface.cc")
+            add_defines("VK_USE_PLATFORM_OHOS")
+        elseif android_target then
             add_files("platform/android/vulkan-surface.cc")
             add_defines("VK_USE_PLATFORM_ANDROID_KHR")
-        elseif is_plat("linux", "bsd") then
+        elseif desktop_wsi then
             add_files("platform/linux/vulkan-surface.cc")
             add_defines("NXR_DESKTOP_VULKAN_WSI")
         else

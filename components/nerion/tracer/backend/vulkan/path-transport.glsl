@@ -7,11 +7,6 @@ const float kPathInfinity = 3.0e38f;
 #endif
 const uint kPathMiss = 0xffffffffu;
 
-struct PathVertex {
-    vec4 normal;
-    vec4 color;
-};
-
 struct PathFace {
     uvec4 verticesAndMaterial;
     uvec4 geometricBits;
@@ -60,6 +55,7 @@ struct PathSurface {
     float ior;
     bool thinWalled;
     bool front;
+    vec3 glossScale;
 };
 
 struct PathScatter {
@@ -98,9 +94,8 @@ PathView PathLoadView() {
     return view;
 }
 
-PathVertex PathLoadVertex(uint index) {
-    uint start = sceneWords[1] + 8u * index;
-    return PathVertex(PathReadVector(start), PathReadVector(start + 4u));
+vec4 PathLoadAttribute(uint index) {
+    return PathReadVector(sceneWords[1] + 4u * index);
 }
 
 PathFace PathLoadFace(uint index) {
@@ -139,9 +134,18 @@ float PathRandom(inout uint state) {
     return float(PathPermute(state) >> 8u) * 5.960464477539063e-8f;
 }
 
-TraceRay PathCameraRay(PathView view, uvec2 dimensions, uint pixel, inout uint rng) {
-    float x = (float(pixel % dimensions.x) + PathRandom(rng)) / float(dimensions.x);
-    float y = (float(pixel / dimensions.x) + PathRandom(rng)) / float(dimensions.y);
+TraceRay PathCameraRay(PathView view, uvec2 dimensions, uint pixel, uint absoluteSample, uvec2 scramble) {
+    // Evaluate the second Sobol dimension by folding the base-two Pascal matrix.
+    uint row = absoluteSample;
+    row ^= (row >> 16u);
+    row ^= (row >> 8u) & 0x00ff00ffu;
+    row ^= (row >> 4u) & 0x0f0f0f0fu;
+    row ^= (row >> 2u) & 0x33333333u;
+    row ^= (row >> 1u) & 0x55555555u;
+    uint cx = bitfieldReverse(absoluteSample * 0x9e3779b9u + scramble.x);
+    uint cy = bitfieldReverse(row * 0x85ebca6bu + scramble.y);
+    float x = (float(pixel % dimensions.x) + float(cx >> 8u) * 5.960464477539063e-8f) / float(dimensions.x);
+    float y = (float(pixel / dimensions.x) + float(cy >> 8u) * 5.960464477539063e-8f) / float(dimensions.y);
     vec3 offset = view.rightOrtho.xyz * mix(view.bounds.x, view.bounds.y, x) +
                     view.up.xyz * mix(view.bounds.w, view.bounds.z, y);
     if (view.rightOrtho.w != 0) {
@@ -165,9 +169,13 @@ vec3 PathBarycentric(TraceHit hit) {
     return vec3(1 - hit.u - hit.v, hit.u, hit.v);
 }
 
-vec4 PathVertexColor(uvec3 indices, vec3 weights) {
-    return PathLoadVertex(indices.x).color * weights.x + PathLoadVertex(indices.y).color * weights.y +
-           PathLoadVertex(indices.z).color * weights.z;
+vec4 PathVertexColor(uvec3 indices, vec3 weights, uint colorBase) {
+    if (colorBase == 0u) {
+        return vec4(1);
+    }
+    return PathLoadAttribute(colorBase + indices.x) * weights.x +
+           PathLoadAttribute(colorBase + indices.y) * weights.y +
+           PathLoadAttribute(colorBase + indices.z) * weights.z;
 }
 
 TraceHit PathIntersect(
@@ -190,13 +198,15 @@ TraceHit PathIntersect(
                 return hit;
             }
             float alpha = material.coverageFlagsModel.y *
-                          PathVertexColor(face.verticesAndMaterial.xyz, PathBarycentric(hit)).a;
+                          PathVertexColor(face.verticesAndMaterial.xyz, PathBarycentric(hit), face.geometricBits.w).a;
             if (alpha >= cutoff &&
                 (!blend || alpha >= 1 || (alpha > 0 && PathRandom(rng) < alpha))) {
                 return hit;
             }
         }
-        ray.origin.w = uintBitsToFloat(floatBitsToUint(max(ray.origin.w, hit.distance)) + 1u);
+        // Move past either sign of zero even on GPUs that flush subnormal distances to zero.
+        uint nearBits = floatBitsToUint(max(ray.origin.w, hit.distance)) & 0x7fffffffu;
+        ray.origin.w = uintBitsToFloat(max(nearBits + 1u, 0x00800000u));
     }
     return TraceHit(ray.direction.w, 0, 0, kPathMiss);
 }
@@ -213,9 +223,9 @@ PathSurface PathReadSurface(
     geometric = front ? geometric : -geometric;
     vec3 normal = geometric;
     if ((uint(material.coverageFlagsModel.z) & 4u) == 0) {
-        vec3 interpolated = PathLoadVertex(indices.x).normal.xyz * weights.x +
-                              PathLoadVertex(indices.y).normal.xyz * weights.y +
-                              PathLoadVertex(indices.z).normal.xyz * weights.z;
+        vec3 interpolated = PathLoadAttribute(indices.x).xyz * weights.x +
+                              PathLoadAttribute(indices.y).xyz * weights.y +
+                              PathLoadAttribute(indices.z).xyz * weights.z;
         float norm2 = dot(interpolated, interpolated);
         if (norm2 > 0 && PathIsFinite(norm2)) {
             vec3 candidate = (front ? interpolated : -interpolated) * inversesqrt(norm2);
@@ -228,7 +238,7 @@ PathSurface PathReadSurface(
         ray.origin.xyz + hit.distance * ray.direction.xyz,
         normal,
         geometric,
-        max(material.colorRoughness.xyz * PathVertexColor(indices, weights).xyz, 0.0f),
+        max(material.colorRoughness.xyz * PathVertexColor(indices, weights, face.geometricBits.w).xyz, 0.0f),
         material.specularMetalness.xyz,
         material.colorRoughness.w,
         material.specularMetalness.w,
@@ -237,8 +247,29 @@ PathSurface PathReadSurface(
         material.transmissionIorThin.x,
         material.transmissionIorThin.y,
         material.transmissionIorThin.z != 0,
-        front
+        front,
+        vec3(1)
     );
+}
+
+float PathGgxEnergy(uint index) {
+    return uintBitsToFloat(sceneWords[sceneWords[0] + 68u + index]);
+}
+
+vec3 PathMetalScale(PathSurface surface, float cosine) {
+    float x = clamp(16 * surface.roughness - 0.5f, 0.0f, 15.0f);
+    float y = clamp(16 * cosine - 0.5f, 0.0f, 15.0f);
+    uint a = uint(x);
+    uint b = min(a + 1u, 15u);
+    uint top = uint(y) * 16u;
+    uint bottom = min(top + 16u, 240u);
+    float energy = mix(mix(PathGgxEnergy(top + a), PathGgxEnergy(top + b), x - float(a)),
+                       mix(PathGgxEnergy(bottom + a), PathGgxEnergy(bottom + b), x - float(a)), y - floor(y));
+    float average = mix(PathGgxEnergy(256u + a), PathGgxEnergy(256u + b), x - float(a));
+    vec3 f0 = min(surface.color, 1.0f);
+    vec3 fresnel = f0 + (1 - f0) / 21.0f;
+    vec3 multiple = fresnel * average / (1 - fresnel * (1 - average));
+    return vec3(1) + surface.metalness * multiple * (1.0f / energy - 1);
 }
 
 float PathDiffuseProbability(PathSurface surface) {
@@ -251,10 +282,12 @@ float PathDiffuseProbability(PathSurface surface) {
     return diffuse + gloss > 0 ? diffuse / (diffuse + gloss) : 1.0f;
 }
 
-vec3 PathGgx(float roughness, float nv, float nl, float nh) {
+vec3 PathGgx(float roughness, float nv, float nl, vec3 normal, vec3 halfVector) {
     float alpha = roughness * roughness;
     float alpha2 = alpha * alpha;
-    float denominator = (1 - nh * nh) + nh * nh * alpha2;
+    // The squared sine retains subpixel highlights when the cosine rounds to one.
+    vec3 tangent = cross(normal, halfVector);
+    float denominator = alpha2 + (1 - alpha2) * dot(tangent, tangent);
     float distribution = alpha2 / (kPathPi * denominator * denominator);
     float viewMask = sqrt(nv * nv * (1 - alpha2) + alpha2);
     float lightMask = sqrt(nl * nl * (1 - alpha2) + alpha2);
@@ -275,17 +308,19 @@ vec3 PathEvaluateReflection(PathSurface surface, vec3 view, vec3 light, out floa
         return surface.color * diffusePdf;
     }
     vec3 halfVector = normalize(view + light);
-    float nh = clamp(dot(surface.normal, halfVector), 0.0f, 1.0f);
     float vh = clamp(dot(view, halfVector), 0.0f, 1.0f);
     float grazing = 1 - vh;
     float grazing2 = grazing * grazing;
     vec3 f0 = mix(surface.specular, surface.color, surface.metalness);
     vec3 fresnel = f0 + (1 - f0) * (grazing2 * grazing2 * grazing);
-    vec3 terms = PathGgx(surface.roughness, nv, nl, nh);
+    vec3 terms = PathGgx(surface.roughness, nv, nl, surface.normal, halfVector);
     float probability = PathDiffuseProbability(surface);
     pdf = probability * diffusePdf + (1 - probability) * terms.z;
-    vec3 diffuse = (1 - surface.metalness) * (1 - fresnel) * surface.color / kPathPi;
-    return (diffuse + fresnel * terms.x * terms.y) * nl;
+    float grazingView = (1 - min(nv, 1.0f)) * (1 - surface.roughness * surface.roughness);
+    float grazingView2 = grazingView * grazingView;
+    vec3 diffuse = (1 - surface.metalness) * (1 - surface.specular) * surface.color *
+                     ((1 - grazingView2 * grazingView2 * grazingView) / kPathPi);
+    return (diffuse + surface.glossScale * fresnel * terms.x * terms.y) * nl;
 }
 
 vec3 PathVisibleMicrofacet(
@@ -306,10 +341,10 @@ vec3 PathVisibleMicrofacet(
     return tangent * microfacet.x + bitangent * microfacet.y + n * microfacet.z;
 }
 
-vec3 PathSampleReflection(PathSurface surface, vec3 view, inout uint rng) {
-    float selector = PathRandom(rng);
-    float azimuth = 2 * kPathPi * PathRandom(rng);
-    float elevation = PathRandom(rng);
+vec3 PathSampleReflection(PathSurface surface, vec3 view, vec3 variates) {
+    float selector = variates.x;
+    float azimuth = 2 * kPathPi * variates.y;
+    float elevation = variates.z;
     vec2 disk = vec2(cos(azimuth), sin(azimuth)) * sqrt(elevation);
     vec3 n = surface.normal;
     vec3 axis = abs(n.z) < 0.99f ? vec3(0, 0, 1) : vec3(1, 0, 0);
@@ -343,7 +378,7 @@ float PathFresnel(float cosine, float eta, bool thinWalled) {
 }
 
 vec3 PathDielectricTint(PathSurface surface) {
-    return surface.thinWalled || !surface.front ? surface.color : vec3(1);
+    return surface.thinWalled ? surface.color : sqrt(surface.color);
 }
 
 vec3 PathEvaluateDielectric(
@@ -371,8 +406,7 @@ vec3 PathEvaluateDielectric(
         return vec3(0);
     }
     float cosine = abs(nl);
-    float nh = clamp(dot(normal, halfVector), 0.0f, 1.0f);
-    vec3 terms = PathGgx(surface.roughness, nv, cosine, nh);
+    vec3 terms = PathGgx(surface.roughness, nv, cosine, normal, halfVector);
     float fresnel = PathFresnel(vh, eta, surface.thinWalled);
     float response = terms.x * terms.y * cosine;
     if (reflected) {
@@ -411,10 +445,10 @@ vec3 PathEvaluate(PathSurface surface, vec3 view, vec3 outgoing, out float pdf) 
     return response;
 }
 
-PathScatter PathSampleDielectric(PathSurface surface, vec3 view, inout uint rng) {
-    float selector = PathRandom(rng);
-    float azimuth = 2 * kPathPi * PathRandom(rng);
-    float elevation = PathRandom(rng);
+PathScatter PathSampleDielectric(PathSurface surface, vec3 view, vec3 variates) {
+    float selector = variates.x;
+    float azimuth = 2 * kPathPi * variates.y;
+    float elevation = variates.z;
     float eta = PathRelativeIor(surface);
     if (eta == 1) {
         return PathScatter(-view, PathDielectricTint(surface), true);
@@ -666,7 +700,9 @@ vec4 IntegrateVulkanPath(
     uint maxBounces,
     uint lightCount,
     PathView view,
-    float primaryLightSample,
+    uint pixelSeed,
+    uint absoluteSample,
+    vec3 primaryScatter,
     inout uint rng) {
     vec3 radiance = vec3(0);
     vec3 throughput = vec3(1);
@@ -674,6 +710,7 @@ vec4 IntegrateVulkanPath(
     float etaScale = 1;
     float coverage = 0;
     float scatteringPdf = 0;
+    float minimumPdf = view.gradient[0].w;
     bool hasEnvironment = kPathEnvironment;
     bool uniformEnvironment = hasEnvironment && sceneWords[8] == 1u && sceneWords[9] == 1u;
     uint previousEnvironmentChoices = 0;
@@ -702,8 +739,14 @@ vec4 IntegrateVulkanPath(
             radiance += throughput * surface.color;
             break;
         }
-        bool sampleEnvironment = hasEnvironment &&
-            !(uniformEnvironment && surface.model == 1 && bounce < maxBounces);
+        if (surface.metalness > 0) {
+            surface.glossScale = PathMetalScale(surface, -dot(surface.normal, ray.direction.xyz));
+        }
+        if (surface.model == 2u && minimumPdf < view.gradient[0].w) {
+            float roughnessFloor = sqrt(0.5f * sqrt(1 - minimumPdf / view.gradient[0].w));
+            surface.roughness = max(surface.roughness, roughnessFloor);
+        }
+        bool sampleEnvironment = hasEnvironment && (!uniformEnvironment || bounce == maxBounces);
         uint lightChoices = lightCount + uint(sampleEnvironment);
         previousEnvironmentChoices = sampleEnvironment ? lightChoices : 0;
         vec3 viewDirection = -ray.direction.xyz;
@@ -712,9 +755,13 @@ vec4 IntegrateVulkanPath(
         TraceRay shadow;
         vec3 direct = vec3(0);
         if (lightChoices > 0) {
-            float random = PathRandom(rng);
-            float selector = bounce == 0u ? primaryLightSample : random;
-            uint light = min(uint(selector * float(lightChoices)), lightChoices - 1u);
+            uint light = 0;
+            if (lightChoices > 1) {
+                uint shift = PathPermute(pixelSeed ^ ((bounce + 1u) * 0xa511e9b3u) ^ ((absoluteSample >> 4u) * 0x68bc21ebu));
+                uint lightSequence = bitfieldReverse(absoluteSample ^ (absoluteSample >> 1u) ^ (absoluteSample >> 2u));
+                float selector = float((shift ^ lightSequence) >> 8u) * 5.960464477539063e-8f;
+                light = min(uint(selector * float(lightChoices)), lightChoices - 1u);
+            }
             if (light < lightCount) {
                 direct = throughput * PathDirect(surface, viewDirection, PathLoadLight(light), absorption, shadow, rng) *
                          float(lightChoices);
@@ -739,9 +786,17 @@ vec4 IntegrateVulkanPath(
         if (continues) {
             bool dielectric = kPathTransmission && surface.transmission > 0 &&
                               PathRandom(rng) < surface.transmission;
+            vec3 variates = primaryScatter;
+            if (bounce > 0) {
+                variates.x = bounce == 1
+                    ? float((PathPermute(pixelSeed ^ 0x94d049bbu) + absoluteSample * 0x6a09e667u) >> 8u) * 5.960464477539063e-8f
+                    : PathRandom(rng);
+                variates.y = PathRandom(rng);
+                variates.z = PathRandom(rng);
+            }
             PathScatter scatter = dielectric
-                ? PathSampleDielectric(surface, viewDirection, rng)
-                : PathScatter(PathSampleReflection(surface, viewDirection, rng), vec3(1), false);
+                ? PathSampleDielectric(surface, viewDirection, variates)
+                : PathScatter(PathSampleReflection(surface, viewDirection, variates), vec3(1), false);
             vec3 next = scatter.direction;
             continues = dot(next, next) > 0;
             scatteringPdf = 0;
@@ -754,6 +809,7 @@ vec4 IntegrateVulkanPath(
                 if (continues) {
                     throughput *= response / pdf;
                     scatteringPdf = pdf;
+                    minimumPdf = min(minimumPdf, pdf);
                 }
             }
             if (continues && dielectric && PathCrossesVolume(surface, next)) {

@@ -6,17 +6,23 @@
 #include "../../network-interface-native.h"
 #include "../../backend-internal.h"
 
-#if !defined(__wasi__) && !defined(__EMSCRIPTEN__) && __has_include(<ifaddrs.h>) && \
-    __has_include(<net/if.h>) && __has_include(<arpa/inet.h>)
+#if !defined(NXR_PLATFORM_GENERIC_ONLY) && !defined(__wasi__) && !defined(__EMSCRIPTEN__) && \
+    __has_include(<ifaddrs.h>) && __has_include(<net/if.h>) && __has_include(<arpa/inet.h>) && \
+    __has_include(<netinet/in.h>) && __has_include(<sys/socket.h>)
 #define NXR_PLATFORM_HAS_GETIFADDRS
 
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 
 #if defined(__linux__)
 #include <netpacket/packet.h>
-#elif __has_include(<net/if_dl.h>)
+#elif __has_include(<net/if_dl.h>) && (defined(__APPLE__) || defined(__FreeBSD__) || \
+    defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || defined(__HAIKU__))
+#define NXR_PLATFORM_HAS_LINK_ADDRESS
 #include <net/if_dl.h>
 #endif
 
@@ -71,7 +77,8 @@ ReadPrefix(const sockaddr* mask, int family, std::size_t offset, std::size_t wid
         return std::nullopt;
     }
     const auto* bytes = reinterpret_cast<const unsigned char*>(mask);
-#if defined(AF_LINK) && !defined(__linux__)
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || \
+    defined(__DragonFly__) || defined(__HAIKU__)
     // Omitted trailing bytes in a compact mask are zero.
     const std::size_t size      = mask->sa_len;
     const auto        available = size > offset ? std::min(width, size - offset) : 0;
@@ -132,7 +139,7 @@ std::optional<std::string> ReadMacAddress(const sockaddr& address) {
             return FormatMacAddress({link.sll_addr, link.sll_halen});
         }
     }
-#elif defined(AF_LINK)
+#elif defined(AF_LINK) && defined(NXR_PLATFORM_HAS_LINK_ADDRESS)
     if (address.sa_family == AF_LINK) {
         const auto& link   = reinterpret_cast<const sockaddr_dl&>(address);
         const auto  offset = offsetof(sockaddr_dl, sdl_data) + link.sdl_nlen;

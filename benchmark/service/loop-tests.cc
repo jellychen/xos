@@ -88,6 +88,11 @@ std::error_code Error(std::errc code) {
 }
 
 void TestBackendStartup() {
+    startError = Error(std::errc::function_not_supported);
+    EventLoop unavailable;
+    Check(!unavailable.IsSupported() && unavailable.Run() == std::errc::operation_not_supported &&
+              unavailable.ListenNtp({}).error_ == std::errc::operation_not_supported,
+          "normalize a missing kernel operation");
     startError = Error(std::errc::too_many_files_open);
     EventLoop loop;
     Check(!loop.IsSupported() && !loop.Supports(Protocol::HTTP), "backend failed to initialize");
@@ -188,6 +193,10 @@ void TestTcpRecovery() {
 
 void TestUdpRecovery() {
     EventLoop loop;
+    transport->udp_bind_error_ = Error(std::errc::protocol_not_supported);
+    Check(loop.ListenNtp({}).error_ == std::errc::operation_not_supported &&
+              transport->bound_.empty(),
+          "a missing UDP transport reports unsupported and leaves no sockets");
     transport->udp_bind_error_ = Error(std::errc::address_in_use);
     const auto listener        = loop.ListenDns({}, [](const DnsQuestion&) {
         DnsReply response;

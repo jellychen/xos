@@ -173,7 +173,34 @@ void CheckSnapshotMove() {
 EM_JS(void, SetFixtureVisible, (int visible), {
     globalThis.xosUsbFixtureVisible = Boolean(visible);
 });
+
+/**
+ * @brief Hide and restore WebUSB in the Node.js fixture.
+ */
+EM_JS(void, SetWebUsbAvailable, (int available), {
+    if (available) {
+        navigator.usb = globalThis.xosUsbFixtureApi;
+        delete globalThis.xosUsbFixtureApi;
+    } else {
+        globalThis.xosUsbFixtureApi = navigator.usb;
+        delete navigator.usb;
+    }
+});
 // clang-format on
+
+/**
+ * @brief Distinguish a browser without WebUSB from one with no authorized devices.
+ */
+void CheckWebUsbUnavailable() {
+    SetWebUsbAvailable(0);
+    const auto devices = ListDevices();
+    const auto opened  = OpenDevice(0x1209, 1);
+    SetWebUsbAvailable(1);
+    Require(
+        !devices && devices.GetError().code_ == ErrorCode::UNSUPPORTED && !opened &&
+            opened.GetError().code_ == ErrorCode::UNSUPPORTED,
+        "A browser without WebUSB must report UNSUPPORTED");
+}
 
 /**
  * @brief Verify that a cacheless backend sees disconnects and reconnects on its next query.
@@ -311,6 +338,7 @@ int main() {
         CheckInventory();
         CheckSnapshotMove();
 #if defined(__EMSCRIPTEN__)
+        CheckWebUsbUnavailable();
         CheckInventoryWithoutNotifications();
         CheckWebUsbTransfers();
 #endif
@@ -318,10 +346,15 @@ int main() {
         Require(
             IsCurrentSystemSupported() == XOS::SystemSupport::UNSUPPORTED,
             "Stub should report unsupported host access");
-        const auto unavailable = ListDevices();
+        const auto unsupported = [](const auto& result) {
+            return !result && result.GetError().code_ == ErrorCode::UNSUPPORTED;
+        };
         Require(
-            !unavailable && unavailable.GetError().code_ == ErrorCode::UNSUPPORTED,
-            "A build without a backend must report UNSUPPORTED");
+            unsupported(ListDevices()) && unsupported(Context::Create()) &&
+                unsupported(Context::CreateForSystemDevice()) &&
+                unsupported(DeviceInventory::Create()) && unsupported(OpenDevice(0x1209, 1)) &&
+                unsupported(OpenDevice(0x1209, 1, 0)) && unsupported(OpenSystemDevice(0)),
+            "USB entry points must report UNSUPPORTED when there is no backend");
     }
     return 0;
 }

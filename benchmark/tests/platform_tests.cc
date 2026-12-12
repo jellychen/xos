@@ -4,6 +4,7 @@
  */
 
 #include "platform/adapter.h"
+#include "platform/backend/impls/generic/kernel.h"
 #include "platform/backend/system-event-worker.h"
 #include "../../common/files/temporary-directory.h"
 #include "../../common/functional/scope-exit.h"
@@ -61,6 +62,30 @@ bool IsLoginStartupTestBundle();
 namespace {
 
 using namespace XOS::Platform;
+
+/*
+ * Validate the kernel spellings on every desktop build. The installed SDK tests also check
+ * the selected backend against the target compiler on the native systems.
+ */
+static_assert(OperatingSystem::IPADOS == OperatingSystem::IOS);
+static_assert(OperatingSystem::OPENHARMONY == OperatingSystem::HARMONYOS);
+static_assert(Internal::IdentifyKernel("Linux") == OperatingSystem::LINUX);
+static_assert(Internal::IdentifyKernel("FreeBSD") == OperatingSystem::FREEBSD);
+static_assert(Internal::IdentifyKernel("OpenBSD") == OperatingSystem::OPENBSD);
+static_assert(Internal::IdentifyKernel("NetBSD") == OperatingSystem::NETBSD);
+static_assert(Internal::IdentifyKernel("DragonFly") == OperatingSystem::DRAGONFLY_BSD);
+static_assert(Internal::IdentifyKernel("DragonFly BSD") == OperatingSystem::DRAGONFLY_BSD);
+static_assert(Internal::IdentifyKernel("BSD") == OperatingSystem::BSD_OS);
+static_assert(Internal::IdentifyKernel("4.4BSD") == OperatingSystem::BSD_OS);
+static_assert(Internal::IdentifyKernel("SunOS") == OperatingSystem::SOLARIS);
+static_assert(Internal::IdentifyKernel("Solaris") == OperatingSystem::SUNOS);
+static_assert(Internal::IdentifyKernel("AIX") == OperatingSystem::AIX);
+static_assert(Internal::IdentifyKernel("Haiku") == OperatingSystem::HAIKU);
+static_assert(Internal::IdentifyKernel("QNX") == OperatingSystem::QNX);
+static_assert(Internal::IdentifyKernel("CYGWIN_NT-10.0-22631") == OperatingSystem::CYGWIN_OS);
+static_assert(Internal::IdentifyKernel("CYGWIN_NT") == OperatingSystem::GENERIC);
+static_assert(Internal::IdentifyKernel("NotBSD") == OperatingSystem::GENERIC);
+static_assert(Internal::IdentifyKernel("") == OperatingSystem::GENERIC);
 
 /**
  * @brief Fails the test when a prescribed condition does not hold.
@@ -578,8 +603,8 @@ void CheckSingleInstance(const std::filesystem::path& temp) {
     Require(static_cast<bool>(root), "Could not create an isolated single-instance directory");
     ContractBackend first;
     ContractBackend second;
-    first.data_  = root.GetValue().Path() / "application";
-    second.data_ = first.data_;
+    first.data_          = root.GetValue().Path() / "application";
+    second.data_         = first.data_;
     const auto truncated = root.GetValue().Path() / "truncated";
     auto       invalid   = truncated.native();
     invalid.push_back(std::filesystem::path::value_type{});
@@ -587,7 +612,7 @@ void CheckSingleInstance(const std::filesystem::path& temp) {
     ExpectError(
         first.AcquireSingleInstance(std::filesystem::path(invalid)), ErrorCode::INVALID_ARGUMENT);
     Require(!std::filesystem::exists(truncated), "Invalid lock path created a truncated directory");
-    auto lock    = Value(first.AcquireSingleInstance());
+    auto lock = Value(first.AcquireSingleInstance());
     Require(lock.Active(), "The first application instance did not acquire its lock");
     ExpectError(second.AcquireSingleInstance(), ErrorCode::CONFLICT);
     auto moved = std::move(lock);
@@ -1160,7 +1185,8 @@ void CheckLinuxLoginStartup(const std::filesystem::path& temp) {
 
     Require(setenv("XDG_CONFIG_HOME", pattern.c_str(), 1) == 0, "Could not set test config path");
     const auto systemConfig = cleanup.directory_ / "system-config";
-    Require(setenv("XDG_CONFIG_DIRS", systemConfig.c_str(), 1) == 0, "Could not isolate system config");
+    Require(
+        setenv("XDG_CONFIG_DIRS", systemConfig.c_str(), 1) == 0, "Could not isolate system config");
     const auto executable = cleanup.directory_ / "App with space and 50%";
     std::filesystem::create_symlink("/proc/self/exe", executable);
     auto platform = CreateBackend({"org.nxr.test", executable});

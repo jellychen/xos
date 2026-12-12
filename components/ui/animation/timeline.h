@@ -7,6 +7,7 @@
 #define NXR_UI_ANIMATION_TIMELINE_PLAYBACK_H
 
 #include "animate.h"
+#include "timeline-clip-settings.h"
 
 #include <concepts>
 #include <map>
@@ -188,14 +189,9 @@ private:
         std::weak_ptr<Element> target_;
 
         /**
-         * @brief Explicit endpoints for each property assigned to this clip.
+         * @brief Index of the batch supplying this target's values and local timing.
          */
-        AnimationValues values_;
-
-        /**
-         * @brief Local timing used to sample the clip on the shared timeline.
-         */
-        AnimationOptions options_;
+        std::size_t batch_;
 
         /**
          * @brief Clip's absolute position before applying its own delay.
@@ -212,6 +208,11 @@ private:
      * @brief Staged clips in insertion order.
      */
     std::vector<Clip> clips_;
+
+    /**
+     * @brief Immutable clip settings stored once per nonempty Add call.
+     */
+    std::vector<Detail::TimelineClipSettings> batches_;
 
     /**
      * @brief End of the last staged clip.

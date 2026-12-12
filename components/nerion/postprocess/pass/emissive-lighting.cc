@@ -270,12 +270,13 @@ bool IsFiniteTriangle(const std::array<glm::vec3, 3>& points) noexcept {
  * @brief Add complete dense draw ranges as small spatial leaves, using their current poses.
  * @param opaque Draw list before camera-only pruning.
  * @param partitions Owner of cached triangle order and compact vertex remaps.
- * @param bounds Leaf bounds and triangle spans for the combined scene hierarchy.
+ * @param nodes Packed subtrees. A miss can skip an entire dense mesh in one test.
  * @param triangles World-space triangle corners appended in leaf order.
  */
 void AppendDenseOccluders(std::span<const Draw> opaque, WorldOccluderPartitions& partitions,
-                          std::vector<OccluderBounds>& bounds, std::vector<glm::vec4>& triangles) {
-    std::vector<glm::vec3> projected;
+                          std::vector<glm::vec4>& nodes, std::vector<glm::vec4>& triangles) {
+    std::vector<glm::vec3>      projected;
+    std::vector<OccluderBounds> bounds;
     for (std::size_t index = 0; index < opaque.size();) {
         const auto& draw = opaque[index];
         const auto count = TriangleCount(draw);
@@ -291,6 +292,19 @@ void AppendDenseOccluders(std::span<const Draw> opaque, WorldOccluderPartitions&
         const auto morphs = draw.Morph().empty() ? PositionMorphs{}
                                                : DecodePositionMorphs(*draw.geometry_, draw.Morph());
         const bool rigid = palette.empty() && morphs.empty();
+        /*
+         * Reuse rigid geometry after checking coverage and the triangle budget.
+         * Animated vertices always need bounds rebuilt from their current pose.
+         */
+        if (rigid && partitions.RestoreRigid(draw, nodes, triangles)) {
+            ++index;
+            continue;
+        }
+        const auto nodeBase   = nodes.size();
+        const auto cornerBase = triangles.size();
+        bounds.clear();
+        bounds.reserve((count + kDenseLeafTriangles - 1) / kDenseLeafTriangles);
+        triangles.reserve(cornerBase + corners.size());
         projected.clear();
         projected.reserve(vertices.size());
         for (const auto vertex : vertices) {
@@ -324,6 +338,17 @@ void AppendDenseOccluders(std::span<const Draw> opaque, WorldOccluderPartitions&
             if (packedCount) {
                 bounds.push_back({glm::vec4{low, static_cast<float>(begin)},
                                   glm::vec4{high, static_cast<float>(packedCount)}});
+            }
+        }
+        /*
+         * Do not mix large room planes into the mesh's internal branches.
+         * Local bounds let rays outside this mesh skip all of its triangles.
+         */
+        if (!bounds.empty()) {
+            nodes.reserve(nodeBase + 4 * bounds.size() - 2);
+            PackVisibilityTree(bounds, nodes);
+            if (rigid) {
+                partitions.RememberRigid(draw, nodes, triangles, nodeBase, cornerBase);
             }
         }
         ++index;
@@ -377,6 +402,7 @@ std::optional<glm::vec3> DiffuseReflectance(const Draw& draw, bool includeBlack 
  * @param reflectance Linear Lambertian surface response without the reciprocal of pi.
  * @param lighting View's ambient and punctual light block.
  * @param shadows Active atlas for a shadow-receiving material, or null when it ignores shadows.
+ * @param rectangles Number of packed area lights supported by this surface's forward shader.
  * @return Linear outgoing RGB, or empty when the face needs shadow sampling.
  */
 std::optional<glm::vec3> EvaluateReflectionRadiance(
@@ -384,7 +410,8 @@ std::optional<glm::vec3> EvaluateReflectionRadiance(
     const glm::vec3&     normal,
     const glm::vec3&     reflectance,
     const SceneLighting& lighting,
-    const ShadowPlan*    shadows) noexcept {
+    const ShadowPlan*    shadows,
+    unsigned             rectangles) noexcept {
     glm::vec3 irradiance{lighting.ambient_};
     if (lighting.ambient_.w > 0) {
         for (glm::length_t axis = 0; axis < 3; ++axis) {
@@ -400,6 +427,30 @@ std::optional<glm::vec3> EvaluateReflectionRadiance(
             for (std::size_t i = 0; i < weights.size(); ++i) {
                 irradiance += glm::vec3{lighting.diffuse_curvature_[i]} * weights[i];
             }
+        }
+    }
+
+    /*
+     * CPU fallback faces have no access to the GPU depth atlas. Estimate their
+     * incident area light from the one-sided solid angle. Screen hits retain
+     * the filtered shadow. The form factor already includes Lambert's 1/pi.
+     */
+    glm::vec3 area{0};
+    for (unsigned offset = 0; offset < rectangles; ++offset) {
+        const auto  index     = SceneLighting::capacity_ - 1 - offset;
+        const auto& placement = lighting.lights_[index];
+        const auto& energy    = lighting.energy_[index];
+        const auto& axis      = lighting.cones_[index];
+        const auto  center    = glm::vec3{placement} - world;
+        const auto  width     = glm::vec3{placement.w, energy.w, axis.w};
+        const auto  height    = glm::vec3{axis};
+        if (glm::dot(glm::cross(width, height), center) > 0) {
+            const auto a = center - width - height;
+            const auto b = center + width - height;
+            const auto c = center + width + height;
+            const auto d = center - width + height;
+            area += glm::vec3{energy} *
+                    (DiffuseFormFactor({a, b, c}, normal) + DiffuseFormFactor({a, c, d}, normal));
         }
     }
 
@@ -434,16 +485,22 @@ std::optional<glm::vec3> EvaluateReflectionRadiance(
         const auto weight = std::max(0.0f, glm::dot(normal, direction)) * attenuation;
         const auto tint   = glm::vec3{energy};
         if (weight > 0 && glm::dot(tint, tint) > 0) {
-            // An atlas-dependent face cannot be represented by one constant light value.
+            /*
+             * A shadowed point has unknown visibility off screen. Its uncertainty
+             * must not discard the independently known rectangular illumination.
+             */
             if (shadows && shadows->uniforms_.lights_[index].x != 0) {
-                return std::nullopt;
+                if (glm::dot(area, area) == 0) {
+                    return std::nullopt;
+                }
+                continue;
             }
             irradiance += tint * weight;
         }
     }
 
     const auto result =
-        glm::max(irradiance * reflectance / std::numbers::pi_v<float>, glm::vec3{0});
+        glm::max((irradiance / std::numbers::pi_v<float> + area) * reflectance, glm::vec3{0});
     return std::isfinite(result.x) && std::isfinite(result.y) && std::isfinite(result.z)
                ? std::optional{result}
                : std::nullopt;
@@ -461,11 +518,12 @@ void AppendLitReflectionSurfaces(
     const WorldReflectionLighting& lighting,
     std::size_t                    budget,
     std::vector<glm::vec4>&        records) {
+    const float packed     = lighting.lighting_->environment_.w;
+    const auto  rectangles = static_cast<unsigned>(packed < 0 ? -packed - 1 : packed);
     for (std::size_t index = 0; index < opaque.size() && records.size() / 4 < budget;) {
         const auto& draw        = opaque[index];
         const auto& material    = draw.Material();
         const auto  side        = material.Side();
-        const auto  sides       = side == MaterialSide::DOUBLE ? 2u : 1u;
         const auto  count       = TriangleCount(draw);
         const auto  reflectance = DiffuseReflectance(draw, true);
         const auto* surface     = material.Surface();
@@ -479,7 +537,7 @@ void AppendLitReflectionSurfaces(
                           standard->diffuse_roughness_ != 0 || standard->iridescence_ != 0 ||
                           standard->sheen_color_.r_ != 0 || standard->sheen_color_.g_ != 0 ||
                           standard->sheen_color_.b_ != 0));
-        if (!reflectance || count == 0 || count > (budget - records.size() / 4) / sides || mapped ||
+        if (!reflectance || count == 0 || count > budget - records.size() / 4 || mapped ||
             !RigidOpaque(draw, surface) || !HasOpaqueVisibilityCoverage(draw) ||
             EmitterRadiance(material, EmitterSurface(material))) {
             // All placements in a certified run share this material and triangle count.
@@ -487,8 +545,10 @@ void AppendLitReflectionSurfaces(
             continue;
         }
 
-        // Each side receives a different cosine-weighted light value. Separate windings
-        // let the existing triangle tracer select the correct hemisphere without a new layout.
+        /*
+         * Store one triangle for both hemispheres. The unused W components
+         * carry the reverse radiance, so a ray needs only one intersection.
+         */
         const bool  mirrored = glm::determinant(glm::mat3{draw.model_}) < 0;
         const bool  reverse  = mirrored != (side == MaterialSide::BACK);
         const auto* shadowPlan =
@@ -505,21 +565,28 @@ void AppendLitReflectionSurfaces(
             }
             const auto normal = direction / std::sqrt(squared);
             const auto center = (points[0] + points[1] + points[2]) / 3.0f;
-            for (unsigned face = 0; face < sides; ++face) {
-                const auto radiance = EvaluateReflectionRadiance(
-                    center,
-                    face == 0 ? normal : -normal,
-                    *reflectance,
-                    *lighting.lighting_,
-                    shadowPlan);
-                if (radiance) {
-                    records.emplace_back(points[0], 0);
-                    records.emplace_back(points[1], 0);
-                    records.emplace_back(points[2], 0);
-                    records.emplace_back(*radiance, 0);
-                }
+            const auto evaluate = [&](const glm::vec3& direction) {
+                return EvaluateReflectionRadiance(
+                    center, direction, *reflectance, *lighting.lighting_,
+                    shadowPlan, standard ? rectangles : 0);
+            };
+            const auto front = evaluate(normal);
+            const auto back  = side == MaterialSide::DOUBLE ? evaluate(-normal) : std::nullopt;
+            if (!front && !back) {
+                continue;
+            }
+            /*
+             * A shadow-dependent face can be unknown. Keep the opposite
+             * face one-sided rather than synthesizing black on the missing side.
+             */
+            if (!front) {
                 std::swap(points[1], points[2]);
             }
+            const auto paired = front && back;
+            records.emplace_back(points[0], paired ? -1.0f : 0.0f);
+            records.emplace_back(points[1], paired ? back->r : 0.0f);
+            records.emplace_back(points[2], paired ? back->g : 0.0f);
+            records.emplace_back(front ? *front : *back, paired ? back->b : 0.0f);
         }
         ++index;
     }
@@ -758,7 +825,6 @@ EmissiveLighting::EmissiveLighting(
         }
         ++index;
     }
-    AppendDenseOccluders(opaque.subspan(std::min(index, firstDense)), partitions, bounds, triangles);
     // Small scenes avoid the cost of building and visiting branch nodes. The same shader
     // consumes their flat leaves and the hierarchy used for larger visibility lists.
     std::vector<glm::vec4> nodes;
@@ -771,6 +837,7 @@ EmissiveLighting::EmissiveLighting(
             nodes.insert(nodes.end(), leaf.begin(), leaf.end());
         }
     }
+    AppendDenseOccluders(opaque.subspan(std::min(index, firstDense)), partitions, nodes, triangles);
     if (!patches.empty()) {
         AppendDiffuseBounces(
             emission,
@@ -795,7 +862,7 @@ EmissiveLighting::EmissiveLighting(
         }
         bounds_ = {
             glm::vec4{ low, 1},
-            glm::vec4{high, 0}
+            glm::vec4{high, firstReflection == diffuseCount ? 1.0f : 0.0f}
         };
     }
     // Triangle spans are relative to the triangle block, independent of the order of leaves.

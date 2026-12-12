@@ -1,3 +1,14 @@
+if not is_plat("macosx", "windows", "linux") then
+    target("ui_video_support_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("ui")
+        add_files("tests/video-unsupported.cc")
+        add_tests("support")
+    target_end()
+    return
+end
+
 local function has_views(...)
     for _, name in ipairs({...}) do
         if not XOS_UI_ENABLED_VIEWS[name] then
@@ -88,6 +99,16 @@ if has_views("button", "text_field", "web_view") then
 end
 
 if all_views then
+    target("ui_component_costs")
+        set_kind("binary")
+        set_default(false)
+        add_deps("ui")
+        add_files("tests/component-costs.cc", "samples/gallery/catalog.cc",
+            "samples/gallery/chart-specimens.cc", "samples/gallery/gallery.cc")
+        add_defines('NXR_UI_GALLERY_DIRECTORY="' ..
+            path.join(os.scriptdir(), "samples", "gallery"):gsub("\\", "/") .. '"')
+    target_end()
+
     target("ui_gallery")
         set_kind("binary")
         set_default(false)
@@ -219,6 +240,10 @@ if has_views("nerion_view") then
         add_tests("layered-clock", {runargs = {"layered"}})
         if is_plat("windows") and has_config("ui_windows_d3d") and NXR_FEATURES and NXR_FEATURES.d3d12 then
             add_tests("d3d12-viewport", {runargs = {"d3d12"}})
+            if (get_config("nerion_backends") or "auto"):trim():lower() == "d3d12" then
+                add_tests("d3d12-window", {runargs = {"d3d12-window"}})
+                add_tests("d3d12-layered", {runargs = {"d3d12-layered"}})
+            end
         end
         local angle = get_config("angle_headers") or ""
         if angle ~= "" then
@@ -238,7 +263,16 @@ if has_views("nerion_view") then
     target_end()
 end
 
-if has_views("video_view") then
+if has_views("video_view") and XOS_AV_TARGET.stub then
+    target("ui_video_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("ui", "av")
+        add_defines("XOS_TEST_VIDEO_VIEW")
+        add_files("tests/video-unsupported.cc")
+        add_tests("unsupported", {timeout = 10})
+    target_end()
+elseif has_views("video_view") then
     target("ui_video_tests")
         set_kind("binary")
         set_default(false)
@@ -263,7 +297,7 @@ if has_views("video_view") then
     target_end()
 end
 
-if has_views("video_view", "button", "label", "slider") then
+if not XOS_AV_TARGET.stub and has_views("video_view", "button", "label", "slider") then
     target("ui_video_demo")
         set_kind("binary")
         set_default(false)

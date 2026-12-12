@@ -4,6 +4,7 @@
  */
 
 #include "sensor.h"
+#include "thread-model.h"
 #include "validation.h"
 
 #include <algorithm>
@@ -13,10 +14,10 @@
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
-#elif !defined(__wasi__)
-#include <thread>
-#else
+#elif defined(__wasi__)
 #include <poll.h>
+#elif !defined(XOS_SENSORS_NO_THREADS)
+#include <thread>
 #endif
 
 namespace XOS::Sensors {
@@ -173,14 +174,20 @@ void RemapAxes(Sample& sample, int angle) noexcept {
 /**
  * @brief Yields the caller while waiting for a provider to produce a sample.
  * @param duration Positive wait time in milliseconds.
+ * @return False if the target provides no blocking primitive.
  */
-void Wait(std::chrono::milliseconds duration) {
+bool Wait(std::chrono::milliseconds duration) {
 #ifdef __EMSCRIPTEN__
     emscripten_sleep(static_cast<unsigned>(duration.count()));
+    return true;
 #elif defined(__wasi__)
-    poll(nullptr, 0, static_cast<int>(duration.count()));
-#else
+    return poll(nullptr, 0, static_cast<int>(duration.count())) >= 0;
+#elif !defined(XOS_SENSORS_NO_THREADS)
     std::this_thread::sleep_for(duration);
+    return true;
+#else
+    static_cast<void>(duration);
+    return false;
 #endif
 }
 
@@ -637,9 +644,14 @@ Result<Reading> Sensor::Read(std::chrono::milliseconds timeout) {
             break;
         }
 
-        // Briefly yield so native and browser providers can deliver new samples.
-        Wait(std::min(
-            std::chrono::ceil<std::chrono::milliseconds>(remaining), std::chrono::milliseconds(5)));
+        /*
+         * Bound idle polling and avoid spinning on targets without a wait primitive.
+         */
+        if (!Wait(std::min(
+                std::chrono::ceil<std::chrono::milliseconds>(remaining),
+                std::chrono::milliseconds(5)))) {
+            return Result<Reading>::Failure({ErrorCode::UNSUPPORTED_FEATURE});
+        }
     }
     return Result<Reading>::Failure(lastError);
 }

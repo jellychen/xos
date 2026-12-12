@@ -15,7 +15,38 @@ rule("include-blob")
     end)
 
     on_config(function (target)
+        import("core.cache.detectcache")
         import("core.project.project")
+        import("core.tool.compiler")
+
+        -- Check the target assembler once per set of flags, without executing target code.
+        local function detect_backend()
+            local format
+            if target:is_plat("macosx", "iphoneos", "watchos", "appletvos", "applexros") then
+                format = "macho"
+            elseif target:is_plat("linux", "android", "bsd") then
+                format = "elf"
+            end
+            if not format or not target:has_tool("as", "clang", "gcc") then
+                return "cpp"
+            end
+
+            local probe = path.join(moduleDir, "check-incbin.S")
+            local opt = {target = target, sourcekind = "as",
+                         configs = {defines = {"XOS_INCLUDE_BLOB_" .. format:upper()}}}
+            local key = compiler.compcmd(probe, "probe.o", opt) .. os.mtime(probe)
+            local backend = detectcache:get2("include-blob", key)
+            if not backend then
+                local object = os.tmpfile() .. ".o"
+                backend = try {function ()
+                    compiler.compile(probe, object, opt)
+                    return format
+                end} or "cpp"
+                os.tryrm(object)
+                detectcache:set2("include-blob", key, backend)
+            end
+            return backend
+        end
 
         local root = path.join(target:autogendir(), "rules", "include-blob")
         target:add("includedirs", root, path.join(moduleDir, "../.."))
@@ -34,6 +65,7 @@ rule("include-blob")
         if not batch then
             return
         end
+        local native
         for _, input in ipairs(batch.sourcefiles) do
             local config = target:fileconfig(input)
             local name = config.blob
@@ -59,13 +91,8 @@ rule("include-blob")
 
             local backend = "cpp"
             if not config.blob_portable then
-                if target:is_plat("macosx", "iphoneos", "watchos", "appletvos", "applexros") and
-                   target:has_tool("as", "clang", "gcc") then
-                    backend = "macho"
-                elseif target:is_plat("linux", "android", "bsd") and
-                       target:has_tool("as", "clang", "gcc") then
-                    backend = "elf"
-                end
+                native = native or detect_backend()
+                backend = native
             end
 
             local stem = path.join(root, "include-blob", name)
@@ -103,11 +130,17 @@ rule("include-blob")
         local python = find_tool("python3") or find_tool("python")
         assert(python, "include-blob: Python 3.8 or later is required on the build host")
         batchcmds:show_progress(opt.progress, "embedding %s", input)
-        batchcmds:vrunv(python.program, {
+        local args = {
             path(generator), path(path.absolute(input)), "--name", asset.name,
             "--output-dir", path(asset.root),
             "--backend", asset.backend, "--alignment", asset.alignment, "--scope", asset.scope
-        })
+        }
+        -- Probe pointer width only for inputs large enough to exceed a 32-bit array limit.
+        if asset.backend == "cpp" and os.filesize(input) >= 0x7fffffff and
+           tonumber(target:check_sizeof("void*") or "") == 4 then
+            table.insert(args, "--target-32bit")
+        end
+        batchcmds:vrunv(python.program, args)
         batchcmds:add_depfiles(input, generator)
         batchcmds:add_depvalues(asset.backend, asset.alignment, asset.scope)
         batchcmds:set_depcache(target:dependfile(asset.source))
@@ -124,6 +157,10 @@ rule("include-blob")
         batchcmds:show_progress(opt.progress, "compiling embedded %s", input)
         batchcmds:compile(asset.source, asset.object, {sourcekind = kind})
         batchcmds:add_depfiles(asset.source)
+        if kind == "cxx" then
+            batchcmds:add_depfiles(path.join(moduleDir, "system-support.h"),
+                                   path.join(moduleDir, "../../common/types/system-support.h"))
+        end
         batchcmds:add_depvalues(tool:program(), table.concat(args, "\n"))
         batchcmds:set_depcache(target:dependfile(asset.object))
         batchcmds:set_depmtime(os.mtime(asset.object))

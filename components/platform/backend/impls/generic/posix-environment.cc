@@ -8,7 +8,7 @@
 
 #include <cstdlib>
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) && defined(NXR_PLATFORM_HAS_POSIX_ENVIRONMENT)
 #include <crt_externs.h>
 #elif defined(NXR_PLATFORM_HAS_POSIX_ENVIRONMENT)
 // POSIX exposes the process environment as a null-terminated array.

@@ -39,7 +39,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y dbus-x11 libglib2.0-dev libgdk-pixbuf-2.0-dev \
-            libxcb-xfixes0-dev libxcb-xinput-dev libxcb-xtest0-dev xauth xvfb
+            libxcb-xfixes0-dev libxcb-xinput-dev libxcb-xtest0-dev xauth xclip xvfb
       - name: Build Common's Abseil dependency
         shell: bash
         run: |
@@ -70,11 +70,24 @@ jobs:
           path: ${{ runner.temp }}/platform-sdk
           if-no-files-found: error
 
-  android-sdk:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+  apple-device-sdk:
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: iphoneos, sdk: iphoneos, system: iOS, arch: arm64, minimum: "15.0"}
+          - {platform: watchos, sdk: watchos, system: watchOS, arch: arm64_32, minimum: "9.0"}
+          - {platform: watchos, sdk: watchos, system: watchOS, arch: arm64, minimum: "10.0"}
+          - {platform: appletvos, sdk: appletvos, system: tvOS, arch: arm64, minimum: "15.0"}
+          - {platform: applexros, sdk: xros, system: visionOS, arch: arm64, minimum: "1.0"}
     env:
-      PLATFORM_NDK_VERSION: 28.2.13676358
+      PLATFORM: ${{ matrix.platform }}
+      TARGET_SDK: ${{ matrix.sdk }}
+      TARGET_SYSTEM: ${{ matrix.system }}
+      TARGET_ARCH: ${{ matrix.arch }}
+      TARGET_MINIMUM: ${{ matrix.minimum }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -82,29 +95,148 @@ jobs:
       - uses: xmake-io/github-action-setup-xmake@v1
         with:
           xmake-version: "3.1.0"
-      - name: Install the Android NDK
-        run: sdkmanager "ndk;$PLATFORM_NDK_VERSION"
+      - name: Build and link the installed Apple device SDK
+        shell: bash
+        run: |
+          sysroot=$(xcrun --sdk "$TARGET_SDK" --show-sdk-path)
+          target=("-DCMAKE_SYSTEM_NAME=$TARGET_SYSTEM" "-DCMAKE_OSX_SYSROOT=$sysroot"
+                  "-DCMAKE_OSX_ARCHITECTURES=$TARGET_ARCH" "-DCMAKE_OSX_DEPLOYMENT_TARGET=$TARGET_MINIMUM"
+                  -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY)
+          git clone --depth 1 --branch 20260817.0 https://github.com/abseil/abseil-cpp.git "$RUNNER_TEMP/abseil-src"
+          cmake -S "$RUNNER_TEMP/abseil-src" -B "$RUNNER_TEMP/abseil-build" -G Ninja "${target[@]}" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20 -DABSL_ENABLE_INSTALL=ON \
+            "-DCMAKE_INSTALL_PREFIX=$RUNNER_TEMP/abseil"
+          cmake --build "$RUNNER_TEMP/abseil-build" --parallel 4
+          cmake --install "$RUNNER_TEMP/abseil-build"
+          python3 benchmark/run-clean.py -P components/platform -p "$PLATFORM" -a "$TARGET_ARCH" -m release \
+            "--target_minver=$TARGET_MINIMUM" "--abseil_root=$RUNNER_TEMP/abseil" -- \
+            python3 benchmark/platform/verify-installed-sdk.py --link-only \
+            "--sdk-output=$RUNNER_TEMP/platform-sdk" "--cmake-arg=-Dabsl_DIR=$RUNNER_TEMP/abseil/lib/cmake/absl" \
+            "${target[@]/#/--cmake-arg=}"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: platform-sdk-${{ matrix.system }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/platform-sdk
+          if-no-files-found: error
+
+  android-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a, x86_64, x86]
+    env:
+      PLATFORM_NDK_VERSION: 28.2.13676358
+      TARGET_ABI: ${{ matrix.abi }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.0"
+      - name: Install Android SDK and NDK tools
+        run: sdkmanager "ndk;$PLATFORM_NDK_VERSION" "platforms;android-35" "build-tools;35.0.0"
       - name: Verify cross-linked Android SDK
         run: |
           ndk="$ANDROID_HOME/ndk/$PLATFORM_NDK_VERSION"
           toolchain="$ndk/build/cmake/android.toolchain.cmake"
           git clone --depth 1 --branch 20260817.0 https://github.com/abseil/abseil-cpp.git "$RUNNER_TEMP/abseil-src"
           cmake -S "$RUNNER_TEMP/abseil-src" -B "$RUNNER_TEMP/abseil-build" \
-            -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=21 \
+            -DCMAKE_TOOLCHAIN_FILE="$toolchain" "-DANDROID_ABI=$TARGET_ABI" -DANDROID_PLATFORM=21 \
             -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/abseil" -DABSL_ENABLE_INSTALL=ON \
             -DABSL_PROPAGATE_CXX_STD=ON -DCMAKE_CXX_STANDARD=20
           cmake --build "$RUNNER_TEMP/abseil-build" --parallel 4
           cmake --install "$RUNNER_TEMP/abseil-build"
-          python3 benchmark/run-clean.py -P components/platform -p android -a arm64-v8a -m release \
+          python3 benchmark/run-clean.py -P components/platform -p android -a "$TARGET_ABI" -m release \
             "--ndk=$ndk" --ndk_sdkver=21 "--abseil_root=$RUNNER_TEMP/abseil" -- \
             python3 benchmark/platform/verify-installed-sdk.py --link-only \
             "--sdk-output=$RUNNER_TEMP/platform-sdk" \
-            "--cmake-arg=-DCMAKE_TOOLCHAIN_FILE=$toolchain" --cmake-arg=-DANDROID_ABI=arm64-v8a \
+            "--cmake-arg=-DCMAKE_TOOLCHAIN_FILE=$toolchain" "--cmake-arg=-DANDROID_ABI=$TARGET_ABI" \
             --cmake-arg=-DANDROID_PLATFORM=21 --cmake-arg=-DANDROID_STL=c++_shared
+          ANDROID_NDK_HOME="$ndk" sh benchmark/platform/verify-android-sdk.sh \
+            "$RUNNER_TEMP/platform-sdk" --build-only "$TARGET_ABI"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: github.event_name == 'workflow_dispatch'
         with:
-          name: platform-sdk-android-arm64-v8a
+          name: platform-sdk-android-${{ matrix.abi }}
+          path: ${{ runner.temp }}/platform-sdk
+          if-no-files-found: error
+
+  portable-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.0"
+      - name: Run the generic C++ SDK without native OS providers
+        run: |
+          python3 benchmark/run-clean.py -P components/platform -m release -p cross -a x86_64 \
+            --toolchain=clang --target_os=generic -- \
+            python3 benchmark/platform/verify-installed-sdk.py --cmake-arg=-DPLATFORM_SDK_EXPECT_GENERIC=ON
+      - name: Run the Emscripten SDK and guest directory tests with Node
+        run: |
+          emsdk="$RUNNER_TEMP/emsdk"
+          git clone --depth 1 --branch 5.0.0 https://github.com/emscripten-core/emsdk.git "$emsdk"
+          "$emsdk/emsdk" install 5.0.0
+          "$emsdk/emsdk" activate 5.0.0
+          source "$emsdk/emsdk_env.sh"
+          python3 benchmark/run-clean.py -P components/platform -m release -p wasm -a wasm32 \
+            "--emsdk=$emsdk" -- python3 benchmark/platform/verify-installed-sdk.py \
+            "--cmake-arg=-DCMAKE_TOOLCHAIN_FILE=$emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" \
+            --cmake-arg=-DCMAKE_CROSSCOMPILING_EMULATOR=node
+
+  freebsd-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Build, relocate and exercise the SDK in FreeBSD
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: '14.4'
+          prepare: pkg install -y devel/xmake-io cmake ninja git python3
+          run: |
+            export XMAKE_ROOT=y
+            python3 benchmark/run-clean.py -P components/platform -p bsd -m release -- \
+              python3 benchmark/platform/verify-installed-sdk.py
+
+  wasi-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.0"
+      - name: Run the WASI Preview 1 consumer with restricted directory access
+        shell: bash
+        run: |
+          sdk=wasi-sdk-34.0-x86_64-linux
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$sdk.tar.gz" \
+            --output "$RUNNER_TEMP/$sdk.tar.gz"
+          sha256sum --check <<< "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  $RUNNER_TEMP/$sdk.tar.gz"
+          tar -xzf "$RUNNER_TEMP/$sdk.tar.gz" -C "$RUNNER_TEMP"
+          python3 benchmark/run-clean.py -P components/platform -m release -p cross -a wasm32 \
+            --toolchain=wasi --target_os=wasi "--sdk=$RUNNER_TEMP/$sdk" -- \
+            python3 benchmark/platform/verify-installed-sdk.py "--sdk-output=$RUNNER_TEMP/platform-sdk" \
+            "--cmake-arg=-DCMAKE_TOOLCHAIN_FILE=$RUNNER_TEMP/$sdk/share/cmake/wasi-sdk-p1.cmake" \
+            "--cmake-arg=-DCMAKE_CROSSCOMPILING_EMULATOR=node;$PWD/benchmark/platform/verify-wasi-sdk.cjs"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: platform-sdk-wasi-wasm32
           path: ${{ runner.temp }}/platform-sdk
           if-no-files-found: error

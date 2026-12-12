@@ -83,23 +83,23 @@ bool HasNativeBackend() noexcept {
 
 /**
  * @brief Enumerate devices already authorized for the current browser origin.
+ * @param output Caller-owned result storage.
  * @param filter Optional USB identifier pair for first-match discovery.
  * @param complete Optional output indicating whether enumeration completed without skipped records.
- * @return Browser-visible references or the discovery error.
+ * @return Success or the platform discovery error.
  */
-Result<std::vector<Device>> Scan(const DeviceFilter* filter, bool* complete) {
+Result<void> Scan(DiscoveryOutput output, const DeviceFilter* filter, bool* complete) {
     if (complete) {
         *complete = true;
     }
 
     auto scanned = ListWebDevices();
     if (!scanned) {
-        return Result<std::vector<Device>>::Failure(scanned.GetError());
+        return Result<void>::Failure(scanned.GetError());
     }
-    std::vector<Device> devices;
-    const auto&         browserDevices = scanned.GetValue();
-    const auto          count          = browserDevices["length"].as<unsigned int>();
-    devices.reserve(filter ? 1 : count);
+    const auto& browserDevices = scanned.GetValue();
+    const auto  count          = browserDevices["length"].as<unsigned int>();
+    output.Reserve(count);
     for (unsigned int index = 0; index < count; ++index) {
         auto       device  = browserDevices[index];
         const auto vendor  = device["vendorId"].as<std::uint16_t>();
@@ -119,12 +119,12 @@ Result<std::vector<Device>> Scan(const DeviceFilter* filter, bool* complete) {
             .device_protocol_     = device["deviceProtocol"].as<std::uint8_t>(),
             .configuration_count_ = device["configurations"]["length"].as<std::uint8_t>(),
         };
-        devices.push_back(DeviceState::Make(info, std::make_shared<WebDevice>(std::move(device))));
+        output.Add(DeviceState::Make(info, std::make_shared<WebDevice>(std::move(device))));
         if (filter) {
             break;
         }
     }
-    return Result<std::vector<Device>>::Success(std::move(devices));
+    return Result<void>::Success();
 }
 
 /**

@@ -7,10 +7,11 @@
 #define XOS_AV_VIDEO_EXPORT_JOB_H
 
 #include "../error.h"
-#include "common/thread/stop-token.h"
+#include "../async.h"
+
+#if XOS_AV_HAS_ASYNC
 
 #include <atomic>
-#include <future>
 #include <memory>
 #include <optional>
 
@@ -68,5 +69,7 @@ private:
 };
 
 }  // namespace XOS::AV
+
+#endif  // XOS_AV_HAS_ASYNC
 
 #endif

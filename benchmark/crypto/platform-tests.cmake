@@ -1,0 +1,21 @@
+# Exercise target selection without finding a host SDK or needing a cross compiler.
+cmake_minimum_required(VERSION 3.21)
+set(CMAKE_DISABLE_FIND_PACKAGE_OpenSSL ON)
+set(CMAKE_DISABLE_FIND_PACKAGE_Threads ON)
+set(native_targets Windows macOS Linux Android "Wear OS" iOS iPadOS watchOS tvOS visionOS
+    "HarmonyOS/OpenHarmony" FreeBSD NetBSD OpenBSD "DragonFly BSD" BSD Solaris AIX Haiku Cygwin
+    Darwin OHOS OpenHarmony SunOS DragonFly)
+set(portable_targets Emscripten WASI Generic unknown)
+foreach(CMAKE_SYSTEM_NAME IN LISTS native_targets portable_targets)
+    include("${CMAKE_CURRENT_LIST_DIR}/../../components/crypto/cmake/Backend.cmake")
+    if(XOS_CRYPTO_HAS_BACKEND)
+        message(FATAL_ERROR "Unexpected backend without an SDK for ${CMAKE_SYSTEM_NAME}")
+    endif()
+    if(CMAKE_SYSTEM_NAME IN_LIST native_targets)
+        if(NOT crypto_system IN_LIST crypto_native_systems)
+            message(FATAL_ERROR "Missing native target ${CMAKE_SYSTEM_NAME}")
+        endif()
+    elseif(crypto_system IN_LIST crypto_native_systems)
+        message(FATAL_ERROR "Unexpected native target ${CMAKE_SYSTEM_NAME}")
+    endif()
+endforeach()

@@ -15,9 +15,8 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
-def package_name(metadata: Path, backend: str) -> str:
+def package_name(fields: dict[str, str]) -> str:
     """Name the package from the CMake target rather than the machine running this script."""
-    fields = dict(line.split("=", 1) for line in metadata.read_text(encoding="utf-8").splitlines())
     target = fields["compiler_target"]
     identity = [
         fields["version"],
@@ -26,7 +25,7 @@ def package_name(metadata: Path, backend: str) -> str:
         fields["compiler"],
         fields["compiler_version"],
         fields["configuration"],
-        backend,
+        fields["flavor"],
     ]
     return "XOSIpc-" + "-".join(re.sub(r"[^a-zA-Z0-9._+-]+", "+", part) for part in identity)
 
@@ -66,7 +65,6 @@ def check(args: argparse.Namespace, work: Path, socket_dir: Path) -> None:
     def run(*command: str) -> None:
         subprocess.run(command, cwd=work, check=True)
 
-    backend = "stub" if args.stub else "native"
     run("cmake", "-S", str(source), "-B", str(producer), *config,
         f"-DXOS_IPC_STUB={'ON' if args.stub else 'OFF'}")
     run("cmake", "--build", str(producer), "--config", "Release")
@@ -74,7 +72,12 @@ def check(args: argparse.Namespace, work: Path, socket_dir: Path) -> None:
     metadata = list(installed.rglob("xos/ipc/sdk.txt"))
     if len(metadata) != 1:
         raise RuntimeError("The installed SDK must contain exactly one target metadata file.")
-    archive = work / (package_name(metadata[0], backend) + ".zip")
+    fields = dict(line.split("=", 1) for line in metadata[0].read_text(encoding="utf-8").splitlines())
+    backend = fields.get("flavor")
+    expected = "stub" if args.stub else args.expect
+    if backend not in ("native", "stub") or (expected and backend != expected):
+        raise RuntimeError(f"Unexpected IPC backend {backend!r} for {fields['system']}.")
+    archive = work / (package_name(fields) + ".zip")
     with ZipFile(archive, "w", ZIP_DEFLATED) as bundle:
         for file in sorted(installed.rglob("*")):
             if file.is_file():
@@ -88,7 +91,7 @@ def check(args: argparse.Namespace, work: Path, socket_dir: Path) -> None:
         raise RuntimeError("The extracted SDK must contain exactly one CMake package.")
     consumer_source = work / "downstream source"
     shutil.copytree(benchmark / "sdk-consumer", consumer_source)
-    test_args = "--stub" if args.stub else f"--native;{socket_dir}"
+    test_args = "--stub" if backend == "stub" else f"--native;{socket_dir}"
     run("cmake", "-S", str(consumer_source), "-B", str(consumer), *config,
         f"-DXOS_IPC_SDK_DIR={packages[0].parent}", f"-DXOS_IPC_TEST_ARGS={test_args}")
     run("cmake", "--build", str(consumer), "--config", "Release")
@@ -113,6 +116,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="Directory for runtime-verified release packages")
     parser.add_argument("--stub", action="store_true", help="Verify the explicit unsupported SDK")
+    parser.add_argument("--expect", choices=("native", "stub"),
+                        help="Require the automatically selected backend to match")
     parser.add_argument("--build-only", action="store_true", help="Skip runtime on cross builds")
     parser.add_argument("--toolchain", type=Path, help="CMake toolchain file")
     parser.add_argument("--generator", help="CMake generator, such as Ninja")
@@ -120,6 +125,8 @@ def main() -> int:
     parser.add_argument("-D", dest="definitions", action="append", default=[],
                         metavar="NAME=VALUE", help="Additional CMake cache entry")
     args = parser.parse_args()
+    if args.stub and args.expect == "native":
+        parser.error("--stub is incompatible with --expect native")
     if args.build_only and args.output:
         parser.error("--output requires a successful runtime check")
     try:

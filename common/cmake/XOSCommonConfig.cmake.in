@@ -6,7 +6,13 @@ get_filename_component(_xos_common_include "@INCLUDE_DIR@" ABSOLUTE
     BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 get_filename_component(_xos_common_lib "../.." ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 set(_xos_common_archive "${_xos_common_lib}/@ARCHIVE@")
-foreach(_xos_common_file IN ITEMS "${_xos_common_archive}"
+set(XOSCommon_PORTABLE @PORTABLE@)
+set(_xos_common_required "${_xos_common_archive}"
+    "${_xos_common_include}/common/timer/timer.h"
+    "${_xos_common_include}/common/path/path.h"
+    "${_xos_common_include}/common/types/result.h")
+if(NOT XOSCommon_PORTABLE)
+    list(APPEND _xos_common_required
         "${_xos_common_include}/common/container/inlined-vector.h"
         "${_xos_common_include}/common/crc/crc32c.h"
         "${_xos_common_include}/common/thread/event-looper.h"
@@ -14,6 +20,8 @@ foreach(_xos_common_file IN ITEMS "${_xos_common_archive}"
         "${_xos_common_include}/common/numerics/int128.h"
         "${_xos_common_include}/common/synchronization/mutex.h"
         "${_xos_common_include}/common/types/span.h")
+endif()
+foreach(_xos_common_file IN LISTS _xos_common_required)
     if(NOT EXISTS "${_xos_common_file}")
         set(XOSCommon_FOUND FALSE)
         set(XOSCommon_NOT_FOUND_MESSAGE "Incomplete Common SDK. Missing ${_xos_common_file}")
@@ -22,22 +30,24 @@ foreach(_xos_common_file IN ITEMS "${_xos_common_archive}"
 endforeach()
 
 set(_xos_common_links "@SYSTEM_LIBRARIES@")
-include(CMakeFindDependencyMacro)
-find_dependency(absl 20260817 EXACT CONFIG)
-list(APPEND _xos_common_links
-    absl::any_invocable absl::btree absl::chunked_queue absl::cleanup absl::cord absl::crc32c
-    absl::fixed_array absl::flat_hash_map absl::flat_hash_set absl::function_ref
-    absl::inlined_vector absl::int128 absl::linked_hash_map absl::linked_hash_set
-    absl::node_hash_map absl::node_hash_set absl::random_random absl::source_location
-    absl::span absl::statusor absl::str_format absl::strings absl::synchronization absl::time)
-if("pthread" IN_LIST _xos_common_links)
-    find_dependency(Threads)
-    list(REMOVE_ITEM _xos_common_links pthread)
-    list(APPEND _xos_common_links Threads::Threads)
-endif()
-if(@ONETBB@)
-    find_dependency(TBB CONFIG COMPONENTS tbb)
-    list(APPEND _xos_common_links TBB::tbb)
+if(NOT XOSCommon_PORTABLE)
+    include(CMakeFindDependencyMacro)
+    find_dependency(absl 20260817 EXACT CONFIG)
+    list(APPEND _xos_common_links
+        absl::any_invocable absl::btree absl::chunked_queue absl::cleanup absl::cord absl::crc32c
+        absl::fixed_array absl::flat_hash_map absl::flat_hash_set absl::function_ref
+        absl::inlined_vector absl::int128 absl::linked_hash_map absl::linked_hash_set
+        absl::node_hash_map absl::node_hash_set absl::random_random absl::source_location
+        absl::span absl::statusor absl::str_format absl::strings absl::synchronization absl::time)
+    if("pthread" IN_LIST _xos_common_links)
+        find_dependency(Threads)
+        list(REMOVE_ITEM _xos_common_links pthread)
+        list(APPEND _xos_common_links Threads::Threads)
+    endif()
+    if(@ONETBB@)
+        find_dependency(TBB CONFIG COMPONENTS tbb)
+        list(APPEND _xos_common_links TBB::tbb)
+    endif()
 endif()
 
 add_library(XOS::Common STATIC IMPORTED)
@@ -48,6 +58,13 @@ set_target_properties(XOS::Common PROPERTIES
     INTERFACE_COMPILE_DEFINITIONS "@DEFINES@"
     INTERFACE_LINK_LIBRARIES "${_xos_common_links}")
 
+if(XOSCommon_PORTABLE AND EMSCRIPTEN)
+    target_compile_options(XOS::Common INTERFACE -fexceptions)
+    target_link_options(XOS::Common INTERFACE -fexceptions)
+elseif(XOSCommon_PORTABLE AND CMAKE_SYSTEM_NAME STREQUAL "WASI")
+    target_compile_options(XOS::Common INTERFACE -fno-exceptions)
+endif()
+
 set(_xos_common_frameworks "@FRAMEWORKS@")
 foreach(_xos_common_framework IN LISTS _xos_common_frameworks)
     target_link_options(XOS::Common INTERFACE "SHELL:-framework ${_xos_common_framework}")
@@ -57,6 +74,7 @@ unset(_xos_common_include)
 unset(_xos_common_lib)
 unset(_xos_common_archive)
 unset(_xos_common_file)
+unset(_xos_common_required)
 unset(_xos_common_links)
 unset(_xos_common_frameworks)
 unset(_xos_common_framework)

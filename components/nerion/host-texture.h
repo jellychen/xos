@@ -19,7 +19,8 @@ namespace XOS::Nerion {
  * @details Allocate a 2D single-sample image in the same device or context as the renderer.
  *          Metal expects BGRA8Unorm with RenderTarget and ShaderRead usage. GLES expects RGBA8
  *          level zero and a bottom-left origin. Vulkan expects R8G8B8A8_UNORM with TRANSFER_DST
- *          and SAMPLED usage. D3D12 expects a copyable RGBA8 texture on the host direct queue.
+ *          and SAMPLED usage. D3D12 accepts copyable RGBA8 and BGRA8 textures on the host direct
+ *          queue, including the UNORM, SRGB and typeless forms of those layouts.
  *          Metal, Vulkan and D3D12 use a top-left origin. The configured output
  *          transform controls the encoding of the color channels.
  *          Keep the texture alive until both the producer and consumer GPU work completes.
@@ -49,9 +50,9 @@ struct HostTexture {
     bool sampleable_{};
 
     /**
-     * @brief Optional backing owner held through Vulkan submission completion.
-     * @details Supply this when the host may discard a VkImage before its producer fence signals.
-     *          Metal command buffers and GLES commands retain their native resource references.
+     * @brief Optional backing owner held through Vulkan or D3D12 submission completion.
+     * @details Use this to pin a Vulkan image owner or an application's D3D12 backing object
+     *          while its texture is in flight. Metal and GLES retain their native resources.
      */
     std::shared_ptr<const void> lifetime_;
 
@@ -63,7 +64,7 @@ struct HostTexture {
 
     /**
      * @brief Supply a Windows GPU destination for rendering on the host direct queue.
-     * @param resource Single-mip, single-sample copyable RGBA8 ID3D12Resource.
+     * @param resource Single-mip, single-sample copyable RGBA8 or BGRA8 ID3D12Resource.
      * @param size Physical texture extent.
      * @param state D3D12_RESOURCE_STATES bits at handoff. The producer restores this state.
      * @return Destination for RenderToTexture. Submit subsequent reads on the same queue.

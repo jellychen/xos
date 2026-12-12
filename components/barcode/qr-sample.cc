@@ -3,6 +3,9 @@
  * @brief Fits affine and projective sampling grids to QR finder and alignment centers.
  */
 
+#include "qr-support.h"
+
+#if XOS_BARCODE_HAS_QR
 #include "qr-sample.h"
 
 #include "qr-decode.h"
@@ -373,3 +376,5 @@ std::optional<std::string> SampleQr(
 }
 
 }  // namespace XOS::Barcode::Detail
+
+#endif  // XOS_BARCODE_HAS_QR

@@ -10,6 +10,26 @@
 
 namespace XOS::OS::Detail {
 
+#if defined(__ANDROID__) && defined(NXR_OS_HAS_POSIX)
+/**
+ * @brief Check the current Android configuration for the watch device type.
+ * @return True for a watch or a dedicated Wear OS build.
+ */
+[[nodiscard]] bool IsAndroidWatch();
+
+/**
+ * @brief Read the system's first configured locale through Android Resources.
+ * @return BCP 47 language tag or an error.
+ */
+[[nodiscard]] Result<std::string> ReadAndroidLanguage();
+
+/**
+ * @brief Read the resolved night mode from Android Resources.
+ * @return Explicit appearance or an error.
+ */
+[[nodiscard]] Result<SystemTheme> ReadAndroidTheme();
+#endif
+
 /**
  * @brief Read the native product or runtime name.
  * @return Owned name or an error.

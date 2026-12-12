@@ -633,8 +633,8 @@ Backend::Subscribe(StatusTopic topic, StatusCallback callback, SubscribeOptions 
     if (!SupportsStatusTopic(topic)) {
         return Unsupported();
     }
-    auto state = std::make_shared<StatusSubscription::State>(std::move(callback));
-    try {
+    return GuardNativeResult([&]() -> Result<StatusSubscription> {
+        auto state = std::make_shared<StatusSubscription::State>(std::move(callback));
         std::thread([state, topic, options] {
             try {
                 state->Run(topic, options, std::weak_ptr<StatusSubscription::State>(state));
@@ -643,10 +643,8 @@ Backend::Subscribe(StatusTopic topic, StatusCallback callback, SubscribeOptions 
             }
             state->Finish();
         }).detach();
-    } catch (const std::system_error& error) {
-        return Error{ErrorCode::SYSTEM_ERROR, error.what()};
-    }
-    return StatusSubscription(std::move(state));
+        return StatusSubscription(std::move(state));
+    });
 #else
     (void)topic;
     return Unsupported();

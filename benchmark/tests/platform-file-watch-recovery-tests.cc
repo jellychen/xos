@@ -15,6 +15,7 @@
 #include <future>
 #include <iostream>
 #include <memory>
+#include <new>
 #include <optional>
 #include <stdexcept>
 #include <stop_token>
@@ -39,6 +40,12 @@ bool                       testCancellation = false;
 std::promise<SignalStatus> cancelRegistration;
 std::promise<void>         closingRegistration;
 std::shared_future<void>   releaseRegistration;
+
+/*
+ * The fallback test fails its first native registration and observes the retry separately.
+ */
+bool               failFirstRegistration = false;
+std::promise<void> failedRegistration, recoveredRegistration;
 
 /**
  * @brief Simulates a native token whose stop callback signals and whose cleanup takes time.
@@ -159,15 +166,16 @@ void CheckCancellationDrain() {
     releaseRegistration = release.get_future().share();
 
     // The fixture releases its first wake only after the callback can see its owning handle.
-    watch.emplace(std::get<FileWatchSubscription>(backend.WatchFiles(
-        file,
-        [&, capture = std::move(capture)](const FileEvent& event) {
-            if (event.kind_ == FileEventKind::CREATED && event.path_ == file) {
-                (void)capture;
-                cancelFromCallback.set_value(watch->CancelAndWait(3s));
-            }
-        },
-        {.interval_ = std::chrono::milliseconds::max()})));
+    watch.emplace(
+        std::get<FileWatchSubscription>(backend.WatchFiles(
+            file,
+            [&, capture = std::move(capture)](const FileEvent& event) {
+                if (event.kind_ == FileEventKind::CREATED && event.path_ == file) {
+                    (void)capture;
+                    cancelFromCallback.set_value(watch->CancelAndWait(3s));
+                }
+            },
+            {.interval_ = std::chrono::milliseconds::max()})));
     Require(registered.wait_for(3s) == std::future_status::ready, "Missing native watch");
     auto wake = registered.get();
     std::ofstream(file) << "created";
@@ -188,6 +196,35 @@ void CheckCancellationDrain() {
     Require(completed.CancelAndWait(0ms), "A completed watch should stay drained after a move");
 }
 
+/**
+ * @brief Verifies that a failed native allocation preserves sampling and later registration.
+ */
+void CheckSetupRecovery() {
+    auto temporary = XOS::Common::TemporaryDirectory::Create();
+    Require(static_cast<bool>(temporary), "Could not create the private watch directory");
+    const auto         file = temporary.GetValue().Path() / "sampled";
+    const TestBackend  backend;
+    std::promise<void> created;
+    auto               delivered = created.get_future();
+    auto               failed    = failedRegistration.get_future();
+    auto               recovered = recoveredRegistration.get_future();
+    auto               watch     = std::get<FileWatchSubscription>(backend.WatchFiles(
+        file,
+        [&](const FileEvent& event) {
+            if (event.kind_ == FileEventKind::CREATED && event.path_ == file) {
+                created.set_value();
+            }
+        },
+        {.interval_ = 25ms}));
+    Require(failed.wait_for(3s) == std::future_status::ready, "The failing provider was not used");
+    std::ofstream(file) << "sampled";
+    Require(
+        delivered.wait_for(3s) == std::future_status::ready, "Sampling stopped after setup failed");
+    Require(
+        recovered.wait_for(8s) == std::future_status::ready, "Native registration never recovered");
+    Require(watch.CancelAndWait(3s), "The recovered watch did not drain");
+}
+
 }  // namespace
 
 /**
@@ -205,6 +242,14 @@ std::shared_ptr<void> XOS::Platform::Internal::ObserveFileChanges(
     [[maybe_unused]] std::size_t     maxEntries,
     SignalStatus                     signal,
     std::stop_token                  stop) {
+    if (failFirstRegistration) {
+        if (++registrations == 1) {
+            failedRegistration.set_value();
+            throw std::bad_alloc();
+        }
+        recoveredRegistration.set_value();
+        return std::make_shared<int>(1);
+    }
     if (testCancellation) {
         auto token = std::make_shared<CancelRegistration>(signal, stop);
         cancelRegistration.set_value(std::move(signal));
@@ -228,8 +273,11 @@ std::shared_ptr<void> XOS::Platform::Internal::ObserveFileChanges(
  */
 int main(int argc, char* argv[]) {
     try {
-        testCancellation = argc == 2 && std::string_view(argv[1]) == "--cancel-drain";
-        if (testCancellation) {
+        testCancellation      = argc == 2 && std::string_view(argv[1]) == "--cancel-drain";
+        failFirstRegistration = argc == 2 && std::string_view(argv[1]) == "--setup-recovery";
+        if (failFirstRegistration) {
+            CheckSetupRecovery();
+        } else if (testCancellation) {
             CheckCancellationDrain();
         } else {
             CheckRetiredSource();

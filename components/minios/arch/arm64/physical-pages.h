@@ -49,6 +49,12 @@ void RetainPhysicalPage(uintptr_t page) noexcept;
 [[nodiscard]] bool IsPhysicalPageShared(uintptr_t page) noexcept;
 
 /**
+ * @brief Optional callback when a shared frame returns to its sole cache owner.
+ * @details CPU 0 serializes both frame accounting and cache detachment.
+ */
+inline constinit void (*g_exclusiveFrameHook)(uintptr_t) noexcept = nullptr;
+
+/**
  * @brief Drops an owner after invalidating its hardware mapping and recycles the last reference.
  * @param page Owned physical frame address.
  */

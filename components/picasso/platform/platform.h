@@ -9,18 +9,29 @@
 #include "../core/canvas.h"
 #include "../core/framebuffer-surface.h"
 
+#include <string_view>
+
 #if defined(XOS_PICASSO_HAS_CORE_VIDEO)
 struct __CVBuffer;
 #endif
 
 namespace XOS::Picasso {
 
+/*
+ * Preserve the original enumerator spellings even when an SDK supplies
+ * command-line macros of the same name. New code can use the qualified names.
+ */
+#pragma push_macro("WIN32")
+#pragma push_macro("ANDROID")
+#undef WIN32
+#undef ANDROID
+
 /**
  * @brief Selects a native window protocol without exposing SDK types to the raster API.
  */
 enum class WindowSystem {
     /**
-     * @brief Uses the current platform or the supplied Linux handle shape.
+     * @brief Selects a host callback, a display protocol or the target's native view.
      */
     AUTOMATIC,
 
@@ -30,14 +41,14 @@ enum class WindowSystem {
     APPKIT,
 
     /**
-     * @brief UIKit view on iOS.
+     * @brief UIKit view on iOS, iPadOS, tvOS or visionOS.
      */
     UIKIT,
 
     /**
      * @brief Win32 client window.
      */
-    WIN32,
+    WIN32_WINDOW,
 
     /**
      * @brief X11 drawable and connection.
@@ -50,15 +61,48 @@ enum class WindowSystem {
     WAYLAND,
 
     /**
-     * @brief Android ANativeWindow.
+     * @brief Android or Wear OS ANativeWindow.
      */
-    ANDROID,
+    ANDROID_NATIVE,
 
     /**
-     * @brief HarmonyOS OHNativeWindow.
+     * @brief HarmonyOS or OpenHarmony OHNativeWindow.
      */
     HARMONY,
+
+    /**
+     * @brief WatchKit image receiving frames on watchOS.
+     */
+    WATCHKIT,
+
+    /**
+     * @brief Haiku Interface Kit view.
+     */
+    HAIKU_VIEW,
+
+    /**
+     * @brief HTML canvas selected in the Emscripten browser runtime.
+     */
+    WEB_CANVAS,
+
+    /**
+     * @brief Synchronous host presentation of the canvas's native pixels.
+     */
+    HOST,
+
+    /**
+     * @brief Compatible spelling for clients without the WIN32 macro.
+     */
+    WIN32 = WIN32_WINDOW,
+
+    /**
+     * @brief Compatible spelling for clients without the ANDROID macro.
+     */
+    ANDROID = ANDROID_NATIVE,
 };
+
+#pragma pop_macro("ANDROID")
+#pragma pop_macro("WIN32")
 
 /**
  * @brief Carrier for the native handles already created and configured by the application.
@@ -70,7 +114,7 @@ struct NativeWindow {
     WindowSystem system_ = WindowSystem::AUTOMATIC;
 
     /**
-     * @brief Borrowed native surface or window handle for the selected protocol.
+     * @brief Borrowed native view, window or opaque context for a host callback.
      */
     void* surface_ = nullptr;
 
@@ -85,12 +129,12 @@ struct NativeWindow {
     unsigned long id_ = 0;
 
     /**
-     * @brief Host-configured drawable width in pixels for Wayland and HarmonyOS.
+     * @brief Pixel width for Wayland, HarmonyOS, WatchKit and host presentation.
      */
     int width_ = 0;
 
     /**
-     * @brief Host-configured drawable height in pixels for Wayland and HarmonyOS.
+     * @brief Pixel height for Wayland, HarmonyOS, WatchKit and host presentation.
      */
     int height_ = 0;
 
@@ -98,6 +142,16 @@ struct NativeWindow {
      * @brief Integer Wayland buffer scale, with one as the default.
      */
     int scale_ = 1;
+
+    /**
+     * @brief Browser canvas CSS selector, copied on creation. Defaults to #canvas.
+     */
+    const char* selector_ = nullptr;
+
+    /**
+     * @brief Receives surface_ and the borrowed raster on Flush. Finish reading before returning.
+     */
+    void (*present_)(void* context, const Image& image) = nullptr;
 };
 
 /**
@@ -105,6 +159,19 @@ struct NativeWindow {
  */
 class Platform {
 public:
+
+    /**
+     * @brief Queries the target selected when the renderer was built.
+     * @return Stable lowercase backend identifier with static lifetime.
+     */
+    [[nodiscard]] static std::string_view TargetName() noexcept;
+
+    /**
+     * @brief Checks which display protocols the linked renderer can construct.
+     * @param system Explicit window protocol or AUTOMATIC for a built-in window adapter.
+     * @return True when compiled in. HOST is always available with a submission callback.
+     */
+    [[nodiscard]] static bool Supports(WindowSystem system) noexcept;
 
     /**
      * @brief Draws into a caller-owned native image.

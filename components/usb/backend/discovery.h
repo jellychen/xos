@@ -8,6 +8,7 @@
 
 #include "../device.h"
 #include "connection.h"
+#include "discovery-output.h"
 
 namespace XOS::Usb::Detail {
 
@@ -73,13 +74,27 @@ public:
 
 /**
  * @brief Enumerate USB devices visible through the system.
+ * @param output Caller-owned result storage.
  * @param filter Optional VID/PID filter. Stops after the first match when set.
  * @param complete Optional output. False when transient discovery errors made the list partial.
- * @return Device references or a discovery error.
+ * @return Success or the discovery error.
  */
-[[nodiscard]] Result<std::vector<Device>> Scan(
-    const DeviceFilter* filter,
-    bool*               complete = nullptr);
+[[nodiscard]] Result<void> Scan(DiscoveryOutput output, const DeviceFilter* filter, bool* complete);
+
+/**
+ * @brief Collect all visible devices into a list.
+ * @param complete Optional output for a partial list.
+ * @return Enumerated devices or the OS error.
+ */
+[[nodiscard]] Result<std::vector<Device>> ListDevices(bool* complete = nullptr);
+
+/**
+ * @brief Find the first matching device without allocating a result list.
+ * @param vendorId USB vendor identifier.
+ * @param productId USB product identifier.
+ * @return Matched device, NOT_FOUND, or the discovery error.
+ */
+[[nodiscard]] Result<Device> FindDevice(std::uint16_t vendorId, std::uint16_t productId);
 
 /**
  * @brief Open a platform-authorized descriptor without enumeration.

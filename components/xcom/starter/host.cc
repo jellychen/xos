@@ -11,6 +11,10 @@
 #include <filesystem>
 #include <string>
 
+#if defined(XCOM_STATIC_PLUGIN)
+XCOM_DECLARE_MODULE(XcomStarterEntry);
+#endif
+
 namespace {
 
 /**
@@ -25,7 +29,12 @@ int Run(const std::filesystem::path& library) {
     Registry    registry;
     Id          module{};
     std::string diagnostic;
-    auto        status = registry.LoadModule(library, module, &diagnostic);
+#if defined(XCOM_STATIC_PLUGIN)
+    static_cast<void>(library);
+    auto status = registry.RegisterModule(XcomStarterEntry, module);
+#else
+    auto status = registry.LoadModule(library, module, &diagnostic);
+#endif
     if (status != XCOM_OK) {
         std::fprintf(stderr, "Load failed (%s) %s\n", StatusName(status), diagnostic.c_str());
         return 1;
@@ -55,7 +64,16 @@ int Run(const std::filesystem::path& library) {
 
 }  // namespace
 
-#if defined(_WIN32)
+#if defined(XCOM_STATIC_PLUGIN)
+/**
+ * @brief Run the host with the plugin linked into the executable.
+ * @return Process exit status.
+ */
+int main() {
+    return Run({});
+}
+#else
+#if defined(_WIN32) && !defined(__CYGWIN__)
 /**
  * @brief Run the host with a native Windows path.
  * @param argc Number of command-line arguments.
@@ -78,3 +96,4 @@ int main(int argc, char** argv) {
     }
     return Run(argv[1]);
 }
+#endif

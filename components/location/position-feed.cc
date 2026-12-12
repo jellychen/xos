@@ -7,13 +7,14 @@
 
 #include "backend/backend.h"
 #include "nmea.h"
+#include "thread-model.h"
 
 #include <algorithm>
 
-#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+#if XOS_LOCATION_CAN_WAIT
 #include <condition_variable>
 #endif
-#if !defined(__wasi__) && (!defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__))
+#if XOS_LOCATION_HAS_THREADS
 #include <mutex>
 #endif
 
@@ -23,13 +24,13 @@ namespace XOS::Location::Detail {
  * @brief Stores the newest external fix and native waiter synchronization.
  */
 struct FeedState {
-#if !defined(__wasi__) && (!defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__))
+#if XOS_LOCATION_HAS_THREADS
     /**
      * @brief Guards fixes shared by native callers and browser pthreads.
      */
     std::mutex mutex_;
 #endif
-#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+#if XOS_LOCATION_CAN_WAIT
     /**
      * @brief Wakes native readers on receipt of a fix.
      */
@@ -77,7 +78,7 @@ bool StoreFix(Detail::FeedState* state, const Position& position, bool combine) 
         !Detail::IsPlausibleTimestamp(position.timestamp_)) {
         return false;
     }
-#if !defined(__wasi__) && (!defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__))
+#if XOS_LOCATION_HAS_THREADS
     const std::lock_guard lock(state->mutex_);
 #endif
     // A wall clock correction can invalidate a fix that was valid when published.
@@ -94,7 +95,7 @@ bool StoreFix(Detail::FeedState* state, const Position& position, bool combine) 
         }
     }
     state->latest_ = updated;
-#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+#if XOS_LOCATION_CAN_WAIT
     state->updated_.notify_all();
 #endif
     return true;
@@ -143,7 +144,7 @@ PositionProvider PositionFeed::MakeProvider() const {
             return PositionResult::Failure(Error::PROVIDER_UNAVAILABLE);
         }
         const auto earliest = Detail::EarliestFix(options, deadline);
-#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+#if XOS_LOCATION_CAN_WAIT
         std::unique_lock lock(state->mutex_);
         // A short wait bounds cancellation latency even if the source stops publishing.
         while (!stop.IsCancelled() &&
@@ -155,7 +156,7 @@ PositionProvider PositionFeed::MakeProvider() const {
             state->updated_.wait_for(lock, wait);
         }
 #else
-#if defined(__EMSCRIPTEN_PTHREADS__)
+#if XOS_LOCATION_HAS_THREADS
         const std::lock_guard lock(state->mutex_);
 #endif
         if (!state->latest_ || !Detail::IsUsable(*state->latest_, earliest)) {

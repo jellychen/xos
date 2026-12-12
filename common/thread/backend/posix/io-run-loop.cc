@@ -7,6 +7,7 @@
 #include "io-poller.h"
 #include "../../sequence-token.h"
 #include "../../../diagnostics/check.h"
+#include "../../../files/posix-descriptor.h"
 #include "../../../functional/scope-exit.h"
 
 #include <atomic>
@@ -17,7 +18,6 @@
 #include <stdexcept>
 #include <utility>
 
-#include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
 
@@ -323,9 +323,7 @@ PosixIoRunLoop::Watch(int descriptor, Interest interest, WatchMode mode, WatchCa
         return WatchResult::Failure(std::make_error_code(std::errc::no_buffer_space));
     }
     auto registration = std::make_shared<DescriptorWatch>();
-    do {
-        registration->descriptor_ = fcntl(descriptor, F_DUPFD_CLOEXEC, 0);
-    } while (registration->descriptor_ == -1 && errno == EINTR);
+    registration->descriptor_ = Detail::DuplicateCloseOnExec(descriptor, 0);
     if (registration->descriptor_ == -1) {
         return WatchResult::Failure(std::error_code(errno, std::generic_category()));
     }

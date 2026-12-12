@@ -15,6 +15,12 @@
 namespace XOS::Service::Detail {
 
 /**
+ * @brief Check whether the SDK and system support in-memory PKCS#12 import.
+ * @return True if the TLS backend can import server identities.
+ */
+[[nodiscard]] bool SupportsAppleIdentity() noexcept;
+
+/**
  * @brief Import a PKCS#12 identity without adding it to the user's keychain.
  * @param options Bundle path and password.
  * @param error Output setup error.

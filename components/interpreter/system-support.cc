@@ -8,16 +8,34 @@
 namespace XOS::Interpreter {
 
 /**
+ * @brief Identify the backend actually linked into this library.
+ * @return Configured backend, or Backend::UNSUPPORTED in an inactive build.
+ */
+Backend GetBackend() noexcept {
+#if XOS_INTERPRETER_HAS_QUICKJS
+    return Backend::QUICKJS;
+#elif XOS_INTERPRETER_HAS_V8
+    return Backend::V8;
+#else
+    return Backend::UNSUPPORTED;
+#endif
+}
+
+/**
+ * @brief Check bytecode support without allocating a context or invoking an engine.
+ * @return True for the bundled and external QuickJS implementations.
+ */
+bool SupportsBytecode() noexcept {
+    return GetBackend() == Backend::QUICKJS;
+}
+
+/**
  * @brief Report the current system and build's JavaScript interpreter support.
- * @details The V8 backend is built for desktop macOS, Linux and Windows.
  * @return The component's system support level.
  */
 XOS::SystemSupport IsCurrentSystemSupported() noexcept {
-#if defined(XOS_INTERPRETER_DESKTOP)
-    return SystemSupport::SUPPORTED;
-#else
-    return SystemSupport::UNSUPPORTED;
-#endif
+    return GetBackend() == Backend::UNSUPPORTED ? SystemSupport::UNSUPPORTED
+                                                : SystemSupport::SUPPORTED;
 }
 
 }  // namespace XOS::Interpreter

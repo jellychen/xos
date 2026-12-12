@@ -400,6 +400,9 @@ void TestLifecycle(const fs::path& root) {
  */
 int main() {
     try {
+        Require(
+            IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED,
+            "Native torrent backend was not reported by the public header");
         const Workspace      workspace;
         const Detail::Digest expected = {
             static_cast<char>(0xa9),

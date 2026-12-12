@@ -142,7 +142,7 @@ Progress Stream::ReadFor(
     std::span<std::byte>      output,
     std::size_t&              received,
     std::chrono::milliseconds timeout,
-    std::stop_token           stop) {
+    StopToken                 stop) {
     received    = 0;
     auto result = Progress::PENDING;
     Detail::RetryUntil(*state_->session_->listener_, timeout, stop, [&] {
@@ -167,7 +167,7 @@ Progress Stream::WriteFor(
     std::span<const std::byte> data,
     std::size_t&               written,
     std::chrono::milliseconds  timeout,
-    std::stop_token            stop) {
+    StopToken                  stop) {
     written     = 0;
     auto result = Progress::PENDING;
     Detail::RetryUntil(*state_->session_->listener_, timeout, stop, [&] {
@@ -192,7 +192,7 @@ Progress Stream::WriteAllFor(
     std::span<const std::byte> data,
     std::size_t&               written,
     std::chrono::milliseconds  timeout,
-    std::stop_token            stop) {
+    StopToken                  stop) {
     written             = 0;
     const bool complete = Detail::RetryOperation(*state_->session_->listener_, timeout, stop, [&] {
         std::size_t count = 0;
@@ -222,7 +222,7 @@ Progress Stream::ReadToEndFor(
     std::vector<std::byte>&   output,
     std::size_t               limit,
     std::chrono::milliseconds timeout,
-    std::stop_token           stop) {
+    StopToken                 stop) {
     limit = std::min(limit, output.max_size());
     if (output.size() > limit) {
         throw std::length_error("Existing output exceeds the QUIC stream receive limit");

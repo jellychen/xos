@@ -11,9 +11,10 @@
 namespace XOS::IO {
 
 /**
- * @brief Query the stream I/O capabilities of the current system and build.
- * @details The query does not open devices or request permissions.
- * @return The component's system support level.
+ * @brief Query the file and descriptor backend without opening files or requesting permissions.
+ * @details Memory streams, buffering, and codecs are available independently of this status.
+ * @return SUPPORTED for native files, PARTIALLY_SUPPORTED for runtime-provided WebAssembly
+ *         files, or UNSUPPORTED when no file backend is available.
  */
 [[nodiscard]] XOS::SystemSupport IsCurrentSystemSupported() noexcept;
 

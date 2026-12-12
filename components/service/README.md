@@ -93,7 +93,7 @@ TCP 接受连接、UDP 收发、TLS 握手和协议读写由同一个事件循�
 
 `{端口}` 和 `{端口, "localhost"}` 都绑定 IPv4 回环 `127.0.0.1`，无需查 DNS。传 `{0}` 可以让系统分配端口，通过 `result.port_` 读取实际端口。`{8080, "::1"}` 和 `{8080, "[::1]"}` 均可绑定 IPv6 回环，`{8080, "0.0.0.0"}` 绑定所有本机 IPv4 地址。以下示例均使用回环地址。
 
-可以用 `loop.Supports(Protocol::HTTPS)` 等接口检查协议是否已编译且有对应后端。端口占用和身份文件错误通过 `ListenResult::error_` 返回。传入 `SetErrorHandler()` 的回调可以收集运行错误。单个会话失败只会关闭该会话，监听器暂时无法接收时会间隔重试，事件队列故障通过 `Run()` 返回。
+可以用 `SupportsProtocol(Protocol::HTTPS)` 在创建事件循环前检查协议，也可以用 `loop.Supports(Protocol::HTTPS)` 确认当前循环已初始化。端口占用和身份文件错误通过 `ListenResult::error_` 返回。传入 `SetErrorHandler()` 的回调可以收集运行错误。单个会话失败只会关闭该会话，监听器暂时无法接收时会间隔重试，事件队列故障通过 `Run()` 返回。
 
 UDP 错误回调使用对应的 `ListenResult::id_`，TCP 会话错误使用会话 ID。已升级的 WebSocket 会话因处理回调抛出异常而关闭时，库会发送 `WebSocketEvent::CLOSE`，应用可以用它清理会话状态。
 
@@ -491,8 +491,42 @@ xmake build service
 
 ## 平台和协议范围
 
-- Windows 原生套接字使用 IOCP，Linux、Android 和 HarmonyOS 使用 epoll，Apple 和 BSD 目标使用 kqueue。运行环境没有提供或禁止创建 epoll 或 kqueue 时，服务会改用 `poll`。其他已列入构建的 POSIX 平台直接使用 `poll`。通用交叉工具链通过 `--target_os` 声明目标操作系统，具备 BSD 套接字和 `poll` 的其他系统可指定 `--target_os=posix`。
-- TLS 1.2 在 macOS 15+、iOS/iPadOS 和 tvOS 18+、watchOS 11+、visionOS 2+ 使用 Apple Security，在 Windows 使用 Schannel。SSH 和 SFTP 在这些 Apple 目标使用 Apple Security，在 Windows 8.1 及以上使用 CNG。Apple 移动和嵌入式目标的监听受系统权限和前后台策略限制。缺少加密后端的 Linux、Android 等构建，以及缺少入站套接字的 Wasm 运行时，会在对应监听调用中返回 `operation_not_supported`。
+只需包含 `<service/service.h>`。`IsCurrentSystemSupported()` 按当前系统及编译选项检查全部 15 种监听方式，返回 `XOS::SystemSupport::SUPPORTED`、`PARTIALLY_SUPPORTED` 或 `UNSUPPORTED`。只使用一种协议时直接查该协议即可。
+
+```cpp
+#include <service/service.h>
+#include <iostream>
+
+int main() {
+    using namespace XOS::Service;
+    if (!SupportsProtocol(Protocol::HTTPS)) {
+        std::cerr << "HTTPS unsupported\n";
+        return 1;
+    }
+    EventLoop loop;
+    const auto server = loop.ListenHttps(
+        {8443}, {"localhost.p12", "demo-password"},
+        [](const HttpRequest&) { return HttpResponse::Text("Hello!"); });
+    if (!server) {
+        std::cerr << server.error_.message() << '\n';
+        return 1;
+    }
+    return loop.Run() ? 1 : 0;
+}
+```
+
+不支持或已裁剪的协议在 `Listen…()` 中返回 `std::errc::operation_not_supported`，可以直接比较 `server.error_`。端口冲突、权限不足和凭据错误会返回各自的错误码。系统权限及前后台策略仍会影响实际监听。
+
+- Windows 使用 IOCP，TLS 1.2 使用 Schannel。启用 SSH 或 SFTP 时需要 Windows 8.1 及以上的 CNG。
+- macOS、iOS、iPadOS、watchOS、tvOS、visionOS 使用 kqueue。TLS 1.2 和 PKCS#12 内存导入需要支持该接口的 SDK，以及 macOS 15、iOS/iPadOS 18、watchOS 11、tvOS 18、visionOS 2 或更新系统。SSH 和 SFTP 也可以用 PEM 主机密钥。
+- Linux、Android、Wear OS、HarmonyOS 和 OpenHarmony 使用 epoll。FreeBSD、NetBSD、OpenBSD、DragonFly BSD 和通用 BSD 使用 kqueue。缺少对应头文件或系统不允许创建队列时回退到 `poll`。
+- Solaris、AIX、Haiku 和 Cygwin 使用 `poll`。这些系统和上述非 Apple 的 POSIX 目标支持 HTTP、WebSocket、DNS、NTP、MQTT、SMTP、IMAP 和 POP3。缺少原生加密后端时，TLS、SSH 和 SFTP 返回不支持。
+- Emscripten、WASI、Generic、未识别的交叉目标，以及裁剪后没有可用协议的构建使用无套接字实现。此时 `IsCurrentSystemSupported()` 返回 `UNSUPPORTED`，`loop.IsSupported()` 返回 `false`，监听和运行接口返回 `operation_not_supported`。
+
+优先使用 xmake 的平台名，例如 Android 和 Wear OS 选 `-p android`，iOS 和 iPadOS 选 `-p iphoneos`，OpenHarmony 选 `-p harmony`。通用交叉编译使用 `-p cross --target_os=目标系统` 并配置匹配的工具链和 SDK。系统名可用 `wearos`、`ipados`、`harmonyos`、`openharmony`、`ohos`、`dragonflybsd` 等。其他具备 BSD 套接字和 `poll` 的系统可以显式选择 `--target_os=posix`。
+
+### 协议和资源限制
+
 - HTTP 默认在响应后关闭连接。返回 `keep_alive_ = true` 的 HTTP/1.1 响应可以复用连接，客户端的 `Connection: close` 优先。支持分块请求体和 `100 Continue`。DNS 提供非递归的单问题应答。邮件服务提供 SMTP 接收及 IMAP/POP3 只读访问。NTP 使用宿主系统时钟。MQTT 支持清理会话、通配订阅、取消订阅、入站 QoS 0/1 和出站 QoS 0。SSH 支持密码认证和由应用处理的 exec，SFTP v3 支持列目录和下载。
 - 默认最多保留 1024 个 TCP 会话，空闲超时 60 秒。分段发送时，每次成功发送都会刷新空闲计时。HTTP 请求体和 WebSocket 单条消息上限为 1 MiB。SMTP 单封 10 MiB，最多 100 个收件人。MQTT 支持最长 65,535 字节的主题过滤器。每个会话最多保存 128 条订阅，过滤器文本合计最多 64 KiB，取消订阅后可重新使用释放的额度。
 

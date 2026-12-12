@@ -197,13 +197,54 @@ canvas.Restore();
 
 使用紧密排列的预乘 ARGB32 内存时，`Platform::CreateCanvas(width, height, pixels)` 直接绘制到调用者的缓冲。使用 `Platform::CreateCanvas(PixelBuffer{...})` 可导入带行跨度的缓冲，调用 `Flush()` 将结果写回。支持本机字节序 ARGB32、RGBA/BGRA8888 预乘、RGBA8888 直通 Alpha、RGBX8888、RGB888、RGB565 和 A8。无 Alpha 的格式把预乘颜色输出到黑色底上。内部栅格的首地址按 64 字节对齐，行跨度由宽度决定。`GetInfo()` 提供尺寸、实际行跨度和对齐、栅格格式、输出格式和显示子像素排列。
 
-`Platform::CreateCanvas(surface)` 使用 `WindowSurface` 获取像素尺寸，`Flush()` 提交当前 CPU 帧。已有原生窗口可用 `Platform::CreateCanvas(NativeWindow{...})` 创建。窗口变更尺寸后按新尺寸创建画布。原生适配器包含 macOS AppKit、Windows Win32、Linux X11 和 Wayland、Android、iOS 和 HarmonyOS。Wayland 的宿主负责窗口角色、确认 configure、处理事件并刷新连接。合成器释放缓冲后才能继续复用。通过 `CanPresent()` 可检查是否有空闲缓冲。
+`Platform::CreateCanvas(surface)` 使用 `WindowSurface` 获取像素尺寸，`Flush()` 提交当前 CPU 帧。已有原生窗口可通过 `Platform::CreateCanvas(NativeWindow{...})` 接入。宿主负责窗口、事件循环和显示线程，窗口尺寸变化后按新尺寸重建画布。
+
+### 选择目标系统
+
+所有目标默认提供内存、帧缓冲和宿主回调入口，Apple 目标另有独立的 Core Video 开关。各系统的配置位于 `platform/<目标名>/profile.lua`，使用相同协议的系统共享适配器。启用 `--picasso_native_window=y` 后，xmake 按目标工具链选择窗口适配器。`Platform::TargetName()` 返回当前库的目标名，`Platform::Supports(WindowSystem::X11)` 等查询反映编译时能力，实际连接和窗口仍由应用提供。
+
+| 系统 | `--picasso_backend` | 原生窗口或宿主输入 |
+| --- | --- | --- |
+| Windows | `windows` | `surface_` 传入 HWND |
+| macOS | `macos` | 主线程传入 NSView |
+| Linux | `linux` | X11 或 Wayland |
+| Android、Wear OS | `android`、`wearos` | `surface_` 传入 ANativeWindow |
+| iOS、iPadOS、tvOS、visionOS | `ios`、`ipados`、`tvos`、`visionos` | 主线程传入 UIView |
+| watchOS | `watchos` | 主线程传入 WKInterfaceImage 和像素宽高 |
+| HarmonyOS、OpenHarmony | `harmonyos`、`openharmony` | 已配置 CPU 写入的 OHNativeWindow 和像素宽高 |
+| FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD | `freebsd`、`netbsd`、`openbsd`、`dragonfly`、`bsd` | X11 或 Wayland |
+| Solaris、AIX | `solaris`、`aix` | X11 TrueColor 窗口 |
+| Haiku | `haiku` | 在持有窗口 looper 锁时传入 BView |
+| Cygwin | `cygwin` | 默认使用 HWND，启用 `--picasso_x11=y` 后也可使用 Cygwin/X |
+| Emscripten | `emscripten` | `selector_` 传入 CSS 选择器，默认取模块画布或 `#canvas`，使用 Canvas 2D |
+| WASI、Generic | `wasi`、`generic` | 直接内存、帧缓冲或 `present_` 宿主回调 |
+
+默认配置 `detect` 根据 xmake 的目标平台识别系统。同一 SDK 覆盖多个系统时，用 `-p iphoneos --picasso_backend=ipados` 或 `-p android --picasso_backend=wearos` 指定实际目标。通用交叉工具链用 `-p cross --target_os=freebsd` 等参数指定目标。选择配置时仍需准备匹配的编译器、系统头文件和链接库。未知目标回退到 `generic`。
+
+除 X11 和浏览器外，窗口对象通过 `surface_` 传入。Apple 视图使用 `(__bridge void*)view`，视图由宿主持有。所有显式指定的宽高均为设备像素，写入 `width_` 和 `height_`。
+
+- X11 使用 `display_` 传入 Display 指针，`id_` 传入窗口 ID。非零 ID 在自动选择时优先匹配 X11。
+- Wayland 使用 `display_` 传入 wl_shm，`surface_` 传入 wl_surface，另填像素宽高和整数 `scale_`。宿主负责窗口角色、确认 configure、处理事件并刷新连接。合成器释放缓冲后才能复用，`WaylandWindowSurface::CanPresent()` 可检查空闲缓冲。
+- 所有平台均支持 `present_`。自动选择时，回调优先于原生句柄。回调同步借用栅格，异步使用时应在返回前复制所需数据。
+
+```cpp
+NativeWindow output;
+output.surface_ = driver;
+output.width_ = 320;
+output.height_ = 240;
+output.present_ = [](void* context, const Image& frame) {
+    static_cast<DisplayDriver*>(context)->Submit(frame);
+};
+auto canvas = Platform::CreateCanvas(output);
+canvas.Clear(0xff18324au);
+canvas.Flush();
+```
 
 嵌入式 Linux、ThreadX、FreeRTOS 和其他有 C++20 运行时的系统，可以通过 `FramebufferSurface` 提供帧缓冲和提交回调。ESP32 另有 `Esp32DisplaySurface`，支持调用者提供 RGB565 DMA 缓冲。若驱动异步传输，回调必须等缓冲可复用后再返回。内存紧张时可以逐块绘制，使用小块 ARGB32 工作缓冲，通过 `Canvas::Concat` 平移坐标，按块提交 RGB565。可用 `--picasso_exceptions=n --picasso_file_io=n` 关闭库内 C++ 异常和文件 API，并通过 `SetFatalErrorHandler()` 接入设备错误处理。 [ESP-IDF C++ 支持](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/cplusplus.html) · [面板 I/O 回调](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/peripherals/lcd/index.html)
 
 ### Apple 像素缓冲区
 
-macOS 和 iOS 可以把 CPU 可写的 `kCVPixelFormatType_32BGRA` 缓冲直接传给统一入口。缓冲应存放预乘 BGRA。画布保留原始行跨度，`GetInfo()` 报告实际行字节数。`Image::Row(y)` 返回一行的可见像素。写入只覆盖可见像素，行末填充保留。
+启用 Core Video 的 Apple 目标可以把 CPU 可写的 `kCVPixelFormatType_32BGRA` 缓冲直接传给统一入口。缓冲应存放预乘 BGRA。画布保留原始行跨度，`GetInfo()` 报告实际行字节数。`Image::Row(y)` 返回一行的可见像素。写入只覆盖可见像素，行末填充保留。
 
 ```cpp
 {
@@ -216,12 +257,16 @@ macOS 和 iOS 可以把 CPU 可写的 `kCVPixelFormatType_32BGRA` 缓冲直接�
 
 ## xmake
 
+第一条命令在独立配置中检查平台识别、协议选择和开关组合，不需要为每个系统安装 SDK。后两条命令构建并运行当前目标的渲染测试和平台测试。交叉编译时可单独构建 `picasso_platform_tests` 并在目标运行时执行。浏览器下还会回读 Canvas 2D 的实际像素。
+
 ```sh
+python3 benchmark/picasso/check-platforms.py
 python3 benchmark/run-clean.py --picasso_only=y -m release -- xmake test 'picasso_tests/*'
+python3 benchmark/run-clean.py --picasso_only=y -m release --picasso_native_window=y -- xmake test 'picasso_platform_tests/*'
 ```
 
-- `--picasso_native_window=y` 加入目标系统的窗口适配器。Linux 需要所选的 X11 和 Wayland 客户端开发库，可以用 `--picasso_x11=n` 或 `--picasso_wayland=n` 分别关闭。
-- `--picasso_file_io=n` 关闭文件系统 API，保留 `Canvas::EncodePng()` 和启用解码时的 `Image::Decode()`。
+- `--picasso_native_window=y` 加入目标系统的窗口适配器。Unix 目标需要所选协议的客户端开发库，可用 `--picasso_x11=n` 或 `--picasso_wayland=n` 分别关闭。
+- `--picasso_file_io=n` 关闭文件系统 API，保留 `Canvas::EncodePng()` 和启用解码时的 `Image::Decode()`。WASI 默认关闭文件 API 和 C++ 异常。若工具链支持文件流和文件系统，可显式启用 `--picasso_file_io=y`，并由宿主授予目录访问权限。
 - `--picasso_image_load=y` 由 xmake 提供外部 `stb` 包。也可以加 `--picasso_stb_include=/path/to/include` 使用已有的头文件。
 - `--picasso_esp32_display=y` 构建 ESP32 面板适配器。
 - `--picasso_svg=n` 关闭 SVG 解析与绘制入口。
@@ -234,7 +279,7 @@ python3 benchmark/run-clean.py --picasso_only=y -m release -- xmake test 'picass
 - `--picasso_glm=y` 打开 GLM 矩阵转换，可用 `--picasso_glm_include=/path/to/include` 使用已有头文件。
 - `--picasso_coverage_cache=n` 关闭每个 Canvas 的覆盖缓存。默认各保留两份覆盖计划和小位图，并复用最近一次描边展开。每份覆盖计划最多接收 512 条路径命令，保留 4096 个覆盖段。
 - `--picasso_parallel_blur=n` 关闭桌面端大图模糊的并行分带。小图、无异常构建和未启用线程的目标使用串行路径。
-- `--picasso_simd=n` 构建标量版本。各指令集可用 `--picasso_sse2=n`、`--picasso_avx2=n`、`--picasso_neon=n`、`--picasso_sme=n`、`--picasso_wasm=n` 单独关闭。WebAssembly SIMD128 还需要目标编译器启用 `-msimd128`。
+- `--picasso_simd=n` 构建标量版本。各指令集可用 `--picasso_sse2=n`、`--picasso_avx2=n`、`--picasso_neon=n`、`--picasso_sme=n`、`--picasso_wasm=n` 单独关闭。Emscripten 和 WASI 在启用 WebAssembly SIMD 时自动加入 `-msimd128`。不支持 SIMD128 的运行时请关闭 `picasso_wasm`。
 
 ## 性能与范围
 

@@ -6,11 +6,11 @@
 #ifndef XOS_AV_VIDEO_COMPOSITION_PREVIEW_H
 #define XOS_AV_VIDEO_COMPOSITION_PREVIEW_H
 
+#include "../async.h"
 #include "../error.h"
 #include "video-frame.h"
 #include "../audio/audio-format.h"
 
-#include <future>
 #include <memory>
 #include <span>
 
@@ -48,6 +48,7 @@ public:
      */
     Result<VideoFramePtr> FrameAt(MediaTime time);
 
+#if XOS_AV_HAS_ASYNC
     /**
      * @brief Request a preview frame without blocking the caller on decoding.
      * @param time Nonnegative time on the timeline.
@@ -57,6 +58,7 @@ public:
      * Callback captures used for asynchronous rendering must remain valid until the callback exits.
      */
     std::future<Result<VideoFramePtr>> FrameAtAsync(MediaTime time);
+#endif
 
     /**
      * @brief Cancel outstanding asynchronous picture requests without blocking on decode.

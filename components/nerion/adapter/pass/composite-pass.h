@@ -9,6 +9,7 @@
 #include "../pixel-rect.h"
 #include "../../core/color.h"
 
+#include <array>
 #include <optional>
 
 namespace XOS::Nerion::Detail {
@@ -57,6 +58,13 @@ struct CompositePass {
      * @details Straight alpha in target color space, as for a separate ClearPass.
      */
     std::optional<Color> clear_{};
+
+    /**
+     * @brief Sample location relative to a pixel center, measured right and down.
+     * @details Zero selects the ordinary composite. A jittered high-quality
+     * sample reconstructs the camera footprint before additive accumulation.
+     */
+    std::array<float, 2> film_offset_{};
 };
 
 }  // namespace XOS::Nerion::Detail

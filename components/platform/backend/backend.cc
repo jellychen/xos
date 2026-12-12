@@ -141,7 +141,7 @@ Error Internal::FileError(const std::error_code& code) {
  * @return The visible absolute directory or its access or availability error.
  */
 Result<std::filesystem::path> Internal::CheckGuestDirectory(std::filesystem::path path) {
-    if (!path.is_absolute()) {
+    if (!Internal::IsAbsolutePath(path)) {
         return Internal::Unavailable("An absolute guest directory path is required");
     }
     struct stat info{};
@@ -317,7 +317,7 @@ Result<StorageInfo> Backend::GetStorageInfo(const std::filesystem::path& path) c
     StorageInfo info{.total_bytes_ = space.capacity, .available_bytes_ = space.available};
     if (space.free != static_cast<std::uintmax_t>(-1)) {
         info.free_bytes_ = space.free;
-#if !defined(_WIN32)
+#if !defined(_WIN32) || defined(__CYGWIN__)
         // Win32 can report caller quota for capacity and volume-wide space for free bytes.
         if (space.free <= space.capacity) {
             info.used_bytes_ = space.capacity - space.free;

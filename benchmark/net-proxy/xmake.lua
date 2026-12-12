@@ -1,20 +1,33 @@
-if not is_plat("macosx", "linux", "windows", "mingw", "bsd", "freebsd", "openbsd",
-               "netbsd", "dragonfly") then
-    return
-end
+local platform = XOS_NET_PROXY_TARGET
+local system = platform.system
+local desktop = system == "macos" or system == "windows" or platform.gsettings or platform.poll
 
 target("net_proxy_tests")
     set_kind("binary")
     set_languages("cxx20")
-    set_exceptions("cxx")
+    if system ~= "wasi" then
+        set_exceptions("cxx")
+    end
+    if system == "wasi" or system == "emscripten" then
+        set_extension(system == "wasi" and ".wasm" or ".js")
+    end
     set_default(false)
     add_deps("net-proxy")
     add_files("net-proxy-tests.cc")
-    if is_plat("macosx", "linux", "bsd", "freebsd", "openbsd", "netbsd", "dragonfly") then
+    if platform.portable then
+        add_defines("XOS_NET_PROXY_TEST_PORTABLE")
+    elseif platform.descriptor and desktop then
         add_defines("XOS_NET_PROXY_TEST_POSIX")
+    end
+    if platform.descriptor and not platform.gsettings and system ~= "macos" then
+        add_defines("XOS_NET_PROXY_TEST_HOST")
     end
     add_tests("net_proxy", {timeout = 15})
 target_end()
+
+if not desktop or is_plat("cross") then
+    return
+end
 
 target("net_proxy_packet_bench")
     set_kind("binary")

@@ -1,6 +1,6 @@
 /**
  * @file timer-heap.h
- * @brief Declares an indexed binary min-heap for pending timers.
+ * @brief Declares an indexed four-way min-heap backed by the existing timer pages.
  */
 
 #ifndef COMMON_TIMER_TIMER_HEAP_H
@@ -8,45 +8,41 @@
 
 #include "timer-storage.h"
 
-#include <deque>
 #include <optional>
 
 namespace XOS::Common::Detail {
 
 /**
- * @brief Tracks slots in deadline order with direct removal by slot index.
+ * @brief Compares adjacent heap keys and tracks a reverse position for every live handle.
+ * @details Each acquired slot also reserves one heap position. A position stores its key
+ *          and the corresponding slot index independently of that slot's lifecycle data.
  */
 class TimerHeap final {
 public:
 
     /**
-     * @brief Bind the heap to its stable slot storage.
+     * @brief Bind the heap to the scheduler's pages.
      * @param storage Slot storage that outlives the heap.
      */
-    explicit TimerHeap(const TimerStorage& storage);
+    explicit TimerHeap(const TimerStorage& storage) noexcept;
 
     /**
-     * @brief Reserve a position for a new registration, including its future interval rearms.
-     * @param count Registrations that can need a heap position at the same time.
-     * @throws std::bad_alloc If the segmented heap cannot grow.
+     * @brief Insert a new deadline in an already allocated position.
+     * @param index Detached slot to enqueue.
+     * @param deadline Absolute deadline in milliseconds.
+     * @param order Insertion order for resolving equal deadlines.
      */
-    void Reserve(std::size_t count);
+    void Add(TimerIndex index, std::uint64_t deadline, std::uint64_t order) noexcept;
 
     /**
-     * @brief Queue a detached slot using a reserved position.
-     * @param index Slot to queue.
-     */
-    void Add(TimerIndex index) noexcept;
-
-    /**
-     * @brief Remove a slot using its recorded heap position.
+     * @brief Remove a slot using its reverse position.
      * @param index Slot queued in this heap.
      */
     void Remove(TimerIndex index) noexcept;
 
     /**
-     * @brief Read the next deadline without removing an entry.
-     * @return Earliest absolute deadline in milliseconds, or std::nullopt when empty.
+     * @brief Read the earliest deadline without removing the entry.
+     * @return Absolute deadline in milliseconds, or std::nullopt when empty.
      */
     [[nodiscard]] std::optional<std::uint64_t> NextDeadline() const noexcept;
 
@@ -61,31 +57,77 @@ public:
 private:
 
     /**
-     * @brief Fill a position by moving earlier entries down until the new slot fits.
-     * @param position Heap position available for placement.
-     * @param index Timer slot to place.
+     * @brief Ordering data carried across positions while restoring heap order.
      */
-    void SiftUp(TimerIndex position, TimerIndex index) noexcept;
+    struct Node {
+        /**
+         * @brief Absolute millisecond deadline.
+         */
+        std::uint64_t deadline_;
+
+        /**
+         * @brief Enqueue order among equal deadlines.
+         */
+        std::uint64_t order_;
+
+        /**
+         * @brief Stable handle slot for the callback.
+         */
+        TimerIndex index_;
+
+        /**
+         * @brief Compare a pair of nodes in dispatch order.
+         * @param other Node to compare with.
+         * @return True when this node precedes the other.
+         */
+        [[nodiscard]] bool operator<(const Node& other) const noexcept {
+            if (deadline_ != other.deadline_) {
+                return deadline_ < other.deadline_;
+            }
+            return order_ < other.order_;
+        }
+    };
 
     /**
-     * @brief Fill a position by moving earlier children up until the new slot fits.
-     * @param position Heap position available for placement.
-     * @param index Timer slot to place.
+     * @brief Read a heap position without following the slot index.
+     * @param position Occupied position in the dense heap.
+     * @return Ordering key and the corresponding slot index.
      */
-    void SiftDown(TimerIndex position, TimerIndex index) noexcept;
+    [[nodiscard]] Node Read(TimerIndex position) const noexcept;
 
     /**
-     * @brief Borrowed slots, reserved positions, and the number of occupied positions.
+     * @brief Write a heap position and its reverse index.
+     * @param position Destination position.
+     * @param node Node to place.
+     */
+    void Place(TimerIndex position, const Node& node) noexcept;
+
+    /**
+     * @brief Fill a gap by moving later parents down.
+     * @param position Open heap position.
+     * @param node Node to place.
+     */
+    void SiftUp(TimerIndex position, const Node& node) noexcept;
+
+    /**
+     * @brief Fill a gap by moving earlier children up.
+     * @param position Open heap position.
+     * @param node Node to place.
+     */
+    void SiftDown(TimerIndex position, const Node& node) noexcept;
+
+    /**
+     * @brief Branching factor that groups four consecutive keys for each comparison.
+     */
+    static constexpr TimerIndex arity_ = 4;
+
+    /**
+     * @brief Borrowed storage for both positions and slots.
      */
     const TimerStorage& storage_;
 
     /**
-     * @brief Indexed storage for heap entries, with positions mirrored in timer metadata.
-     */
-    std::deque<TimerIndex> entries_;
-
-    /**
-     * @brief Number of live heap entries.
+     * @brief Number of occupied positions.
      */
     TimerIndex size_ = 0;
 };

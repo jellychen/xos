@@ -105,6 +105,14 @@ public:
     }
 
     /**
+     * @brief Report whether the RGB blend equation can read the native constant alpha.
+     * @return True for core Vulkan or when a portability device enabled the feature.
+     */
+    [[nodiscard]] bool SupportsConstantAlphaColorBlend() const noexcept {
+        return constant_alpha_color_blend_;
+    }
+
+    /**
      * @brief Instance from which this device and any presentation surfaces are created.
      */
     VkInstance instance_{VK_NULL_HANDLE};
@@ -165,6 +173,11 @@ private:
      * @brief Whether custom four-sample locations and compatible depth images are supported.
      */
     bool webgl_msaa_{};
+
+    /**
+     * @brief Native RGB blend factors can consume constant alpha on this logical device.
+     */
+    bool constant_alpha_color_blend_{};
 };
 
 /**

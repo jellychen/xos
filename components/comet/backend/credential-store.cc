@@ -48,9 +48,9 @@ std::error_code CredentialStore::Set(std::string_view token, std::uint64_t durat
         auto [entry, inserted] = entries_.try_emplace(std::string(token), Common::Detail::kNoTimer);
         try {
             // Construct the callback before acquiring a wheel slot so allocation can roll back.
-            const auto*             key    = std::addressof(entry->first);
-            Common::Timer::Callback expire = [this, key] { entries_.erase(*key); };
-            const auto              index  = storage_.Acquire();
+            const auto*                   key = std::addressof(entry->first);
+            Common::Detail::TimerCallback expire([this, key] { entries_.erase(*key); });
+            const auto                    index = storage_.Acquire();
             if (index == Common::Detail::kNoTimer) {
                 entries_.erase(entry);
                 return std::make_error_code(std::errc::no_buffer_space);

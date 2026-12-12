@@ -8,6 +8,15 @@
 #include <algorithm>
 
 namespace XOS::Nerion::Detail::D3D {
+namespace {
+
+/**
+ * @brief Keep main and inset optical captures resident while bounding unused GPU scratch.
+ */
+constexpr std::size_t kRecentBackdropExtents = 2;
+static_assert(maxFramebufferExtent <= 0xffff);
+
+}  // namespace
 
 /**
  * @brief Allocate the bounded backdrop lazily and retire replacements with the consuming frame.
@@ -50,15 +59,37 @@ Target& Encoder::UniformBackdrop(DXGI_FORMAT format, const Color& color) {
  * @param clip Source-local rectangle sampled by the forward pass.
  * @param reuseSource True when only this draw samples the existing full-view auxiliary image.
  * @param resolveMsaa True when the active source can resolve straight into the full-view pyramid.
+ * @param scratch Cache for independent snapshots such as SSR. Null uses the glass cache.
  * @return Image containing the requested crop with all mips ready for sampling.
  */
 Target& Encoder::CaptureBackdrop(
     Target&          source,
     const PixelRect& clip,
     bool             reuseSource,
-    bool             resolveMsaa) {
-    auto* list   = slot_->list_.Get();
-    auto& target = reuseSource ? source : PrepareBackdrop(backdrop_, clip.Size(), source.format_);
+    bool             resolveMsaa,
+    BackdropCache*   scratch) {
+    auto* list    = slot_->list_.Get();
+    auto* capture = &source;
+
+    /*
+     * The planner can donate an auxiliary pyramid. Otherwise key private scratch
+     * by the physical crop and typed color format, keeping SSR independent of glass.
+     */
+    if (!reuseSource) {
+        auto&      cache  = scratch ? *scratch : transmission_backdrops_;
+        const auto extent = clip.Size();
+        const auto key    = (std::uint64_t(source.format_) << 32) |
+                            (std::uint64_t(extent.width_) << 16) | std::uint64_t(extent.height_);
+        auto& entry = cache.Use(key);
+
+        /*
+         * Earlier commands retain both resources through their fence. Evict idle
+         * entries before allocating so a resize does not keep old pyramids resident.
+         */
+        cache.Trim(kRecentBackdropExtents, [](std::unique_ptr<Target>&) noexcept {});
+        capture = &PrepareBackdrop(entry, extent, source.format_);
+    }
+    auto& target = *capture;
     auto* image  = target.color_.Get();
     if (resolveMsaa) {
         /*
@@ -103,7 +134,7 @@ Target& Encoder::CaptureBackdrop(
      * Restore each mip to COMMON before the whole image is transitioned for glass draws.
      */
     BindPipeline({.program_ = Program::DOWNSAMPLE, .format_ = target.format_});
-    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    BindTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     auto extent = target.size_;
     for (UINT mip = 1; mip < target.levels_; ++mip) {
         extent = {std::max(1, extent.width_ / 2), std::max(1, extent.height_ / 2)};

@@ -54,7 +54,11 @@ bool NxrDepthMaterialCovers(NXR_BASE_ALPHA_PARAMETERS float2 uv, float2 alphaUv,
 float4 NxrDepthMaterialColor(float2 clipZW, int packing, float opacity) {
     float depth = clamp(clipZW.x / clipZW.y, 0.0, 1.0);
     if (packing == 1) {
-        return float4(float3((1.0 - depth) * opacity), opacity);
+        /*
+         * ESSL 3.00 requires a constant initializer for a local const declaration.
+         */
+        float value = (1.0 - depth) * opacity;
+        return float4(value, value, value, opacity);
     }
     // Keep both endpoints exactly representable without carrying beyond the most significant byte.
     if (depth == 0.0 || depth == 1.0) {

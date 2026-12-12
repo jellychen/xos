@@ -16,9 +16,6 @@ namespace {
 
 using Detail::WireTag;
 
-/** @brief The wire format uses the IEEE 754 binary64 layout. */
-static_assert(sizeof(double) == sizeof(std::uint64_t) && std::numeric_limits<double>::is_iec559);
-
 /**
  * @brief Encode to storage or count bytes using the same traversal.
  * @tparam Write True to emit bytes after the frame has been sized.
@@ -160,7 +157,7 @@ private:
         case Type::UINT64: return Tag(value, WireTag::UINT64) && Word(*value.As<std::uint64_t>());
         case Type::DOUBLE:
             return Tag(value, WireTag::DOUBLE) &&
-                   Word(std::bit_cast<std::uint64_t>(*value.As<double>()));
+                   Word(Detail::WireNumberCast<std::uint64_t>(*value.As<double>()));
         case Type::STRING: {
             const auto text = *value.GetString();
             return Tag(value, WireTag::STRING) && Length(text.size()) &&
@@ -209,6 +206,9 @@ private:
  * @return Full encoded size or no value on size or depth failure.
  */
 std::optional<std::size_t> SerializedSize(const Value& value) noexcept {
+    if constexpr (!Detail::kWireSupported) {
+        return std::nullopt;
+    }
     Encoder<false> measure;
     return measure.Frame(value) ? std::optional(measure.Size()) : std::nullopt;
 }
@@ -222,6 +222,10 @@ std::optional<std::size_t> SerializedSize(const Value& value) noexcept {
  */
 std::optional<std::size_t>
 SerializeInto(const Value& value, std::span<std::uint8_t> output, CodecError* error) noexcept {
+    if constexpr (!Detail::kWireSupported) {
+        Detail::SetCodecError(error, CodecError::UNSUPPORTED);
+        return std::nullopt;
+    }
     const auto size = SerializedSize(value);
     if (!size || *size > output.size()) {
         Detail::SetCodecError(
@@ -241,6 +245,10 @@ SerializeInto(const Value& value, std::span<std::uint8_t> output, CodecError* er
  * @return Owned frame or no value on size, depth or allocation failure.
  */
 std::optional<EncodedFrame> Serialize(const Value& value, CodecError* error) noexcept {
+    if constexpr (!Detail::kWireSupported) {
+        Detail::SetCodecError(error, CodecError::UNSUPPORTED);
+        return std::nullopt;
+    }
     const auto size = SerializedSize(value);
     if (!size) {
         Detail::SetCodecError(error, CodecError::LIMIT_EXCEEDED);
@@ -264,6 +272,9 @@ std::optional<EncodedFrame> Serialize(const Value& value, CodecError* error) noe
  * @return Frame segments or no value on a type mismatch.
  */
 std::optional<BufferFrame> SerializeBufferParts(const Value& value) noexcept {
+    if constexpr (!Detail::kWireSupported) {
+        return std::nullopt;
+    }
     const auto bytes = value.GetBuffer();
     if (!bytes) {
         return std::nullopt;

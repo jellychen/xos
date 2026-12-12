@@ -54,8 +54,11 @@ UploadSlice FrameSlot::Upload(ID3D12Device* device, std::size_t size, std::size_
  * @brief Retire one completed frame's transient state before it records again.
  */
 void FrameSlot::Recycle() {
+    completion_             = 0;
+    timing_pending_         = false;
+    has_readback_timestamp_ = false;
     references_.clear();
-    host_lease_.reset();
+    instance_uploads_.clear();
     if (uploads_.size() > kRetainedPages) {
         uploads_.erase(uploads_.begin() + kRetainedPages, uploads_.end());
     }
@@ -63,6 +66,11 @@ void FrameSlot::Recycle() {
     for (auto& page : uploads_) {
         page.used_ = 0;
     }
+
+    /*
+     * A backing owner can run application cleanup. Publish the idle slot first.
+     */
+    host_lease_.reset();
 }
 
 }  // namespace XOS::Nerion::Detail::D3D

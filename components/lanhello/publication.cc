@@ -6,6 +6,7 @@
 #include "publication.h"
 #include "dns-wire.h"
 #include "io-wakeup.h"
+#include "network-error.h"
 #include "transport.h"
 
 #include <new>
@@ -92,13 +93,13 @@ void Publication::Report(std::error_code error, bool retired) {
  */
 std::error_code Publication::Send(const std::vector<Transport>& sockets, bool goodbye)
     const noexcept {
-    std::error_code error = std::make_error_code(std::errc::network_unreachable);
-    bool            sent  = false;
+    std::error_code error;
+    bool            sent = false;
     try {
         for (const auto& socket : sockets) {
             for (const auto& link : socket.Interfaces()) {
                 if (const auto status = socket.Send(link, MakeAnswer(device_, link, goodbye))) {
-                    error = status;
+                    RecordNetworkFailure(error, status);
                 } else {
                     sent = true;
                 }
@@ -107,7 +108,10 @@ std::error_code Publication::Send(const std::vector<Transport>& sockets, bool go
     } catch (const std::bad_alloc&) {
         error = std::make_error_code(std::errc::not_enough_memory);
     }
-    return sent ? std::error_code{} : error;
+    if (sent) {
+        return {};
+    }
+    return error ? error : std::make_error_code(std::errc::network_unreachable);
 }
 
 }  // namespace XOS::LanHello::Detail

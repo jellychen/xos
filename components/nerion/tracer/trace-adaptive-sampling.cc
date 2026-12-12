@@ -95,7 +95,7 @@ TraceAdaptiveSampling::TraceAdaptiveSampling(const TraceOptions& options)
  * @return Next group boundary, including the final partial group at the cap.
  */
 unsigned TraceAdaptiveSampling::NextCheck(unsigned samples) const noexcept {
-    const auto initialEnd = initial_batch_ * 5;
+    const auto initialEnd = initial_batch_ * initial_groups_;
     const auto untilCheck = samples < initialEnd
                                 ? initial_batch_ - samples % initial_batch_
                                 : batch_limit_ - (samples - initialEnd) % batch_limit_;
@@ -124,7 +124,7 @@ void TraceAdaptiveSampling::Merge(
         1.0 / samples,
         double(state.samples_) * added / samples,
         double(threshold_) * threshold_ * (state.groups_ - 1) * samples};
-    bool withinTarget = samples >= min_samples_ && state.groups_ >= 4;
+    bool withinTarget = samples >= min_samples_ && state.groups_ >= initial_groups_ - 1;
     for (int y = 0; y < extent.height_; ++y) {
         const auto first = origin + static_cast<std::size_t>(y) * frame_.width_;
         for (auto i = first; i < first + extent.width_; ++i) {
@@ -150,11 +150,23 @@ void TraceAdaptiveSampling::Merge(
  * @return Number of samples traced at the pixel.
  */
 unsigned TraceAdaptiveSampling::Samples(std::size_t pixel, unsigned samples) const noexcept {
-    const auto  columns = (frame_.width_ + tile_size_.width_ - 1) / tile_size_.width_;
-    const auto  x       = pixel % frame_.width_ / tile_size_.width_;
-    const auto  y       = pixel / frame_.width_ / tile_size_.height_;
-    const auto& tile    = tiles_[y * columns + x];
+    auto index = pixel;
+    if (tiles_.size() != batch_.size()) {
+        const auto x = pixel % frame_.width_ / tile_size_.width_;
+        const auto y = pixel / frame_.width_ / tile_size_.height_;
+        index        = y * plan_.Columns() + x;
+    }
+    const auto& tile = tiles_[index];
     return tile.converged_ ? tile.samples_ : samples;
+}
+
+/**
+ * @brief Check for an unfinished tile before building a full statistical summary.
+ * @return True when all pixels have passed their convergence checks.
+ */
+bool TraceAdaptiveSampling::AllConverged() const noexcept {
+    return std::all_of(
+        tiles_.begin(), tiles_.end(), [](const Tile& tile) { return tile.converged_; });
 }
 
 /**

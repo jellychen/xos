@@ -122,11 +122,22 @@ std::optional<std::chrono::nanoseconds> TickDuration(std::optional<std::uint64_t
     if (!ticks || rate <= 0) {
         return std::nullopt;
     }
-    const auto value = static_cast<long double>(*ticks) * 1'000'000'000 / rate;
-    if (value >= std::numeric_limits<std::int64_t>::max()) {
+    /*
+     * Split before scaling so 32-bit Android never rounds large counters through double.
+     */
+    constexpr std::uint64_t kScale = 1'000'000'000;
+    constexpr std::uint64_t kMax   = std::chrono::nanoseconds::max().count();
+    const auto              hz     = static_cast<std::uint64_t>(rate);
+    const auto              whole  = *ticks / hz;
+    const auto              part   = *ticks % hz;
+    if (whole > kMax / kScale || part > UINT64_MAX / kScale) {
         return std::nullopt;
     }
-    return std::chrono::nanoseconds(static_cast<std::int64_t>(value));
+    const auto value = whole * kScale + part * kScale / hz;
+    if (value > kMax) {
+        return std::nullopt;
+    }
+    return std::chrono::nanoseconds(value);
 }
 
 /**

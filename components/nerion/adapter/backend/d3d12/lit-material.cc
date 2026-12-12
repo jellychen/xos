@@ -1,6 +1,6 @@
 /**
  * @file lit-material.cc
- * @brief Translate published Standard, Phong and Lambert factors to D3D12 shader inputs.
+ * @brief Translate published forward material factors to D3D12 shader inputs.
  */
 
 #include "lit-material.h"
@@ -9,63 +9,75 @@
 namespace XOS::Nerion::Detail::D3D {
 
 /**
- * @brief Check that the selected lit material only uses the implemented surface inputs.
+ * @brief Check that the selected material only uses implemented forward surface inputs.
  * @param material Material as published by the scene.
- * @return Whether the forward shader needs surface lighting.
+ * @return Whether the draw uses the forward geometry and material bindings.
  */
-bool UsesLighting(const MeshMaterial& material) {
-    const auto* standard = material.Standard();
-    const auto* phong    = material.Phong();
-    const auto* lambert  = material.Lambert();
-    if (material.Shadow()) {
-        /*
-         * Shadow receivers use the lit vertex layout and the shadow atlas, but their
-         * fragment color comes entirely from shadow coverage.
-         */
-        return true;
-    }
-    if (!standard && !phong && !lambert) {
+bool UsesForwardSurface(const MeshMaterial& material) {
+    /*
+     * Matcap and transparent shadow receivers share the deformed surface layout.
+     * Their pixel shaders evaluate baked shading or occlusion respectively.
+     */
+    if (!material.Lit() && !material.Matcap() && !material.Shadow()) {
         if (material.UsesSurfaceShader()) {
             throw std::runtime_error("D3D12 does not yet implement this material model");
         }
         return false;
     }
 
-    /*
-     * These features need extra texture bindings, optical lobes or an auxiliary image pass.
-     * Reject them before command recording until their native implementation is available.
-     */
-    const auto& surface     = material.ForwardSurface();
-    const auto* environment = material.EnvironmentParameters();
-    if (surface.bump_map_ || surface.displacement_map_ || material.AlphaMap() ||
-        (environment && environment->env_map_) ||
-        (standard && (standard->anisotropy_ != 0 || standard->diffuse_roughness_ != 0 ||
-                      standard->diffuse_roughness_map_)) ||
-        (phong && (phong->specular_map_ || phong->light_map_ || phong->ao_map_)) ||
-        (lambert && (lambert->specular_map_ || lambert->light_map_ || lambert->ao_map_))) {
-        throw std::runtime_error(
-            "D3D12 does not yet implement the requested surface maps or optical lobes");
-    }
     return true;
 }
 
 /**
- * @brief Borrow normal and emissive maps for common lit materials and PBR maps for Standard.
+ * @brief Use the same texture binding for normal and bump shading.
+ * @param material Immutable forward shading inputs.
+ * @return Material-owned map. The height map is used only in the absence of normal data.
+ */
+const std::shared_ptr<const Texture>& SurfaceDetail(const MeshMaterial& material) noexcept {
+    const auto& surface = material.ForwardSurface();
+    return surface.normal_map_ ? surface.normal_map_ : surface.bump_map_;
+}
+
+/**
+ * @brief Gather forward images with shared slots for mutually exclusive surface models.
  * @param material Render state consumed by the current draw.
+ * @param cubeActive Whether the Lambert shader needs to sample its cube strength.
  * @return Borrowed map pointers in the same order as the fragment shader.
  */
-LitMaps SurfaceMaps(const MeshMaterial& material) noexcept {
+LitMaps SurfaceMaps(const MeshMaterial& material, bool cubeActive) noexcept {
     const auto& surface  = material.ForwardSurface();
     const auto* standard = material.Standard();
+    const auto* phong    = material.Phong();
+    const auto* diffuse  = material.Diffuse();
+    const auto* toon     = material.Toon();
+    const auto* matcap   = material.Matcap();
+    const auto* ao       = standard                                     ? &standard->ao_map_
+                           : phong && phong->ao_map_intensity_ != 0     ? &phong->ao_map_
+                           : diffuse && diffuse->ao_map_intensity_ != 0 ? &diffuse->ao_map_
+                                                                        : nullptr;
+    const auto* light    = phong && phong->light_map_intensity_ != 0       ? &phong->light_map_
+                           : diffuse && diffuse->light_map_intensity_ != 0 ? &diffuse->light_map_
+                                                                           : nullptr;
+    /*
+     * The property slot has one meaning per shader family. A Matcap image uses disk
+     * coordinates, and Toon addresses its ramp by light angle instead of mesh UV.
+     */
+    const auto* properties = standard                ? &standard->metallic_roughness_map_
+                             : phong                 ? &phong->specular_map_
+                             : toon                  ? &toon->gradient_map_
+                             : matcap                ? &matcap->matcap_
+                             : diffuse && cubeActive ? &diffuse->specular_map_
+                                                     : nullptr;
     return {
-        &surface.normal_map_,
-        standard ? &standard->metallic_roughness_map_ : nullptr,
-        standard ? &standard->ao_map_ : nullptr,
+        &SurfaceDetail(material),
+        properties,
+        ao,
         &surface.emissive_map_,
-        standard ? &standard->specular_intensity_map_ : nullptr,
-        standard ? &standard->specular_color_map_ : nullptr,
+        standard ? &standard->specular_intensity_map_ : light,
+        standard ? &standard->specular_color_map_ : &material.AlphaMap(),
         material.Transmissive() ? &standard->transmission_map_ : nullptr,
-        material.Transmissive() ? &standard->thickness_map_ : nullptr};
+        material.Transmissive() ? &standard->thickness_map_ : nullptr,
+        &surface.displacement_map_};
 }
 
 /**
@@ -106,6 +118,20 @@ CoreImageKey CoreImages(const LitMaps& maps) noexcept {
 }
 
 /**
+ * @brief Resolve the authored height transform using the geometry's available channels.
+ * @param surface Surface responsible for the displacement scale, bias and source image.
+ * @param secondary Whether any secondary UV channels are present.
+ * @return Scale and bias followed by the two rows used for the vertex texture lookup.
+ */
+std::array<glm::vec4, 3> PackVertexHeight(const MeshLitParameters& surface, bool secondary) {
+    const auto uv = PackTextureUv(surface.displacement_map_, secondary);
+    return {
+        glm::vec4{surface.displacement_scale_, surface.displacement_bias_, 0, 0},
+        uv[0], uv[1]
+    };
+}
+
+/**
  * @brief Extract the same scalar factors the Metal forward shader reads.
  * @param draw Current scene draw and published material.
  * @param mirrored True if the model swaps front and rear faces.
@@ -122,22 +148,28 @@ LitMaterial PackLighting(
     const auto& lit      = material.ForwardSurface();
     const auto  emissive =
         glm::vec3{lit.emissive_.r_, lit.emissive_.g_, lit.emissive_.b_} * lit.emissive_intensity_;
+    /*
+     * Mirrored edges still reverse the tangent basis, but lines have no back face.
+     */
+    const bool  wireframe = draw.Wireframe();
+    const float winding   = mirrored ? (wireframe ? -1.0f : 1.0f) : 0.0f;
     LitMaterial result{
         .model_    = draw.model_,
         .normal_   = RasterNormalMatrix(draw.model_),
         .emission_ = {emissive, lit.alpha_test_},
         .surface_  = {0, 0, 0, 0},
         .specular_ = {0, 0, 0, 0},
-        .raster_   = {material.Opacity(), 0, float(mirrored), float(material.transparent_)}
+        .raster_   = {material.Opacity(), 0, winding, float(material.transparent_)}
     };
     const auto* standard   = material.Standard();
+    const bool  bump       = !lit.normal_map_ && bool(lit.bump_map_);
     result.map_parameters_ = {
-        lit.normal_scale_.x_,
+        bump ? lit.bump_scale_ : lit.normal_scale_.x_,
         lit.normal_scale_.y_,
         standard ? std::clamp(standard->ao_map_intensity_, 0.0f, 1.0f) : 0.0f,
-        float(lit.normal_map_space_ == NormalMapSpace::OBJECT)};
+        bump ? 2.0f : float(lit.normal_map_space_ == NormalMapSpace::OBJECT)};
     const bool secondary = !draw.geometry_->SecondaryUvs().empty();
-    for (unsigned slot = 0; slot < maps.size(); ++slot) {
+    for (unsigned slot = 0; slot < LitMaterial::map_count_; ++slot) {
         if (maps[slot] && *maps[slot]) {
             result.maps_[slot]        = 1;
             result.coordinates_[slot] = PackTextureUv(*maps[slot], secondary);
@@ -191,13 +223,26 @@ LitMaterial PackLighting(
         }
     } else if (const auto* phong = material.Phong()) {
         const auto& tint  = phong->specular_;
+        result.surface_.x = phong->light_map_intensity_;
         result.surface_.w = 2;
         result.specular_  = {tint.r_, tint.g_, tint.b_, std::max(0.0001f, phong->shininess_)};
         result.raster_.y  = float(phong->flat_shaded_);
-    } else if (const auto* lambert = material.Lambert()) {
-        result.raster_.y = float(lambert->flat_shaded_);
+        result.map_parameters_.z = phong->ao_map_intensity_;
+    } else if (const auto* diffuse = material.Diffuse()) {
+        result.surface_.x        = diffuse->light_map_intensity_;
+        result.raster_.y         = float(diffuse->flat_shaded_);
+        result.map_parameters_.z = diffuse->ao_map_intensity_;
+    } else if (const auto* matcap = material.Matcap()) {
+        result.raster_.y = float(matcap->flat_shaded_);
     } else if (const auto* normal = material.Normal()) {
         result.raster_.y = float(normal->flat_shaded_);
+    }
+    /*
+     * Flat face derivatives need a filled polygon. Use the original interpolated
+     * vertex normals for the wireframe, like the shared forward material path.
+     */
+    if (wireframe) {
+        result.raster_.y = 0.0f;
     }
     return result;
 }

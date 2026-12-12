@@ -10,7 +10,27 @@ xmake build net-proxy
 python3 benchmark/run-clean.py --net_proxy_only=y -- xmake test net_proxy_tests/net_proxy
 ```
 
-仓库内用 `add_deps("net-proxy")`。也可以用 `xmake f -P components/net-proxy` 独立配置，随后构建或安装 `net-proxy`。公共头为 `<net-proxy/net-proxy.h>`，命名空间是 `XOS::NetProxy`。
+仓库内用 `add_deps("net-proxy")`。从仓库根目录独立构建时，配置和构建都指定组件目录，避免 Xmake 向上查找整个项目。公共头为 `<net-proxy/net-proxy.h>`，命名空间是 `XOS::NetProxy`。
+
+```sh
+xmake f -P "$PWD/components/net-proxy" -m release
+xmake build -P "$PWD/components/net-proxy" net-proxy
+```
+
+## 先判断能用的功能
+
+调用具体操作即可处理错误。参数有效但目标平台没有相应后端时，检查 `result.GetError() == std::errc::operation_not_supported`。参数错误、权限不足、缺少驱动、设备断开和超时有各自的错误码。
+
+| 想做什么 | 调用前可查询 | 执行操作 |
+| --- | --- | --- |
+| 修改系统代理 | `SystemProxy::IsSupported()` | `SystemProxy::Apply(host, port)` |
+| 直接创建网卡 | `VirtualNetwork::IsSupported()` | `VirtualNetwork::Open(options)` |
+| 接管宿主提供的包描述符 | `VirtualNetwork::SupportsDescriptor()` | `VirtualNetwork::AdoptDescriptor(fd)` |
+| 等待异步收发事件 | `AsyncVirtualNetwork::IsSupported()` | `AsyncVirtualNetwork::Adopt(std::move(network))` |
+
+`IsCurrentSystemSupported()` 返回 `XOS::SystemSupport`。可直接设置代理且可直接建卡时为 `SUPPORTED`。仅支持其中一项或仅能接管宿主描述符时为 `PARTIALLY_SUPPORTED`。没有这些能力时为 `UNSUPPORTED`。查询不会申请 VPN 权限、加载驱动或打开网卡。自定义 `PacketDevice` 在所有构建中都可以使用同步收发和流量统计。
+
+异步接管要求设备能提供就绪通知。若 `AsyncVirtualNetwork::Adopt()` 失败，原来的 `network` 仍归调用方所有。直接传入 fd 时，先检查描述符支持，异步接管还应检查事件支持。缺少对应后端时 fd 仍归调用方所有。进入支持的描述符后端后，即便验证失败也会释放所接管的 fd，调用方不要再次关闭。
 
 ## 安装与下游项目
 
@@ -65,7 +85,7 @@ auto ReadNextPacket(XOS::NetProxy::AsyncVirtualNetwork& network) {
 - Linux 使用 epoll。Android 和提供 epoll 的 HarmonyOS SDK 可接管 VPN fd。异步通路通过非阻塞描述符收发，原有等待完成的 `io_uring` 批量通路仍属于兼容接口。
 - Apple 和 BSD 使用 kqueue。Apple Packet Tunnel 的 SDK 回调负责唤醒事件队列。先调用 `AdoptApplePacketFlow()`，再把返回的网卡交给 `AsyncVirtualNetwork::Adopt()`。
 - Windows 把 Wintun 的原生接收通知转入 IOCP。Wintun 的发送接口没有可写事件，发送环满时返回 `no_buffer_space`。 [Wintun API](https://github.com/WireGuard/wintun/blob/master/README.md) · [Windows IOCP](https://learn.microsoft.com/en-us/windows/desktop/FileIO/i-o-completion-ports)
-- 不提供以上原生队列的构建返回 `operation_not_supported`。原有 `VirtualNetwork` 方法继续提供带截止时间的同步调用，系统代理设置仍使用系统配置 API。
+- Solaris、AIX、Haiku 和 Cygwin 使用 `poll`。其他已支持描述符的 POSIX 目标缺少 epoll 或 kqueue 头文件时也使用 `poll`。无原生事件后端的构建返回 `operation_not_supported`。
 
 ## 系统代理
 
@@ -183,6 +203,24 @@ Linux 数据报套接字使用 `recvmmsg` 和 `sendmmsg` 批量收发。Apple Pa
 
 ## 平台接入
 
+下表列出构建时选择的后端。`不支持` 对应 `operation_not_supported`。宿主须先在系统允许的范围内获得包接口，接管描述符本身不会申请 VPN 权限。
+
+| 目标系统 | 系统代理 | 直接建卡 | 宿主接入和异步等待 |
+| --- | --- | --- | --- |
+| Windows | WinINet | Wintun | Wintun 事件经 IOCP 分发，不支持 POSIX fd |
+| macOS | SystemConfiguration | 不支持 | Packet Tunnel 或包 fd，kqueue |
+| Linux | 可选 GNOME GSettings | Linux TUN | 包 fd，epoll |
+| Android、Wear OS | 不支持 | 不支持 | 宿主提供包 fd，epoll |
+| iOS、iPadOS、visionOS | 不支持 | 不支持 | Packet Tunnel 或包 fd，kqueue |
+| tvOS | 不支持 | 不支持 | tvOS 17 起可接入 Packet Tunnel，也可使用包 fd |
+| watchOS | 不支持 | 不支持 | 仅支持宿主包 fd，Apple Packet Tunnel 返回不支持 |
+| HarmonyOS/OpenHarmony | 不支持 | 不支持 | 宿主提供包 fd，epoll 或 poll |
+| FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD | 可选 GNOME GSettings | 不支持 | 包 fd，kqueue 或 poll |
+| Solaris、AIX、Haiku、Cygwin | 不支持 | 不支持 | 包 fd，poll |
+| Emscripten、WASI、Generic 和未知目标 | 不支持 | 不支持 | 不支持原生 fd 和事件队列，可传入自定义包设备 |
+
+使用 Xmake 交叉编译时，`-p cross --target_os=...` 指定目标系统，并配套使用目标 SDK 和编译器。Wear OS 共用 Android 工具链，iPadOS 共用 iPhoneOS 工具链。可使用 `wearos`、`ipados`、`openharmony`、`dragonflybsd` 等名称。对未知系统使用 Generic。安装的 CMake 包通过 `XOSNetProxy_SYSTEM` 提供归一化后的目标名。
+
 - **macOS**。系统代理使用当前主网络服务。虚拟网卡由签名的 Packet Tunnel Provider 配置，Objective-C++ 宿主包含 `<net-proxy/tun/apple-packet-flow.h>`，用 `AdoptApplePacketFlow(self.packetFlow)` 接管包收发。相同桥接也可用于 iOS、tvOS 和 visionOS 的受支持扩展。 [SystemConfiguration](https://developer.apple.com/documentation/systemconfiguration/scnetworkconfiguration) · [Network Extension](https://developer.apple.com/documentation/networkextension/nepackettunnelflow)
 - **Windows**。系统代理使用当前用户的 WinINet 默认连接配置。服务若使用 WinHTTP，按服务自身的代理配置管理。虚拟网卡创建 Wintun 适配器，驱动和接口配置需要相应权限。 [WinINet 与 WinHTTP](https://learn.microsoft.com/en-us/windows/win32/winhttp/setting-wininet-proxy-configurations-in-winhttp) · [Wintun](https://www.wintun.net/)
 - **Linux**。有 GIO 和 GNOME 代理 schema 时使用 GSettings。在配置有 TUN 的系统上，通过 `/dev/net/tun` 打开非持久接口，接口配置需网络管理权限。BSD 桌面可按同样条件使用 GSettings。 [GSettings](https://docs.gtk.org/gio/class.Settings.html) · [Linux TUN](https://docs.kernel.org/networking/tuntap.html)
@@ -208,11 +246,12 @@ Windows、Android、iOS 和 HarmonyOS 的宿主验收程序及配置见 [原生�
 ### 发行前复核
 
 ```sh
+xmake lua benchmark/net-proxy/platform-tests.lua
 python3 benchmark/net-proxy/release-check.py
 python3 benchmark/net-proxy/release-check.py --archive build/net-proxy-release/sdk.zip
 ```
 
-脚本在临时目录构建、运行回归、安装并迁移 SDK，用独立 CMake 项目重新编译和运行，再验证卸载。启用了 GSettings 的原生构建还会用 `glib-compile-schemas` 创建内存测试配置，验证 IPv6 代理、精确恢复、外部修改冲突和不兼容 schema。发行带 GNOME 代理的包时可加 `--require-gsettings`，要求这组测试必须运行。`--archive` 在运行验证通过后生成 ZIP 并输出 SHA-256。交叉构建可以指定 `--build-only`、相应的 `--xmake-arg` 和 `--cmake-toolchain`，结果只覆盖构建、安装和链接。
+第一条命令只检查平台选择规则。发行检查也会运行这些用例，并在临时目录构建、运行回归、安装并迁移 SDK，用独立 CMake 项目重新编译和运行，再验证卸载。启用了 GSettings 的原生构建还会用 `glib-compile-schemas` 创建内存测试配置，验证 IPv6 代理、精确恢复、外部修改冲突和不兼容 schema。发行带 GNOME 代理的包时可加 `--require-gsettings`，要求这组测试必须运行。`--archive` 在运行验证通过后生成 ZIP 并输出 SHA-256。交叉构建可以指定 `--build-only`、相应的 `--xmake-arg` 和 `--cmake-toolchain`，结果只覆盖平台选择、构建、安装和链接。
 
 ## 收发性能
 

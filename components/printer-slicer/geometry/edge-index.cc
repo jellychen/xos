@@ -157,7 +157,7 @@ bool Contains(const EdgeIndex& index, glm::dvec2 point, std::size_t ignoredRing)
  * @return Failure or NONE.
  * @throws std::bad_alloc If index or validation storage cannot be allocated.
  */
-SliceError IndexContours(Layer& layer, glm::dvec2 origin, std::stop_token stop, EdgeIndex& index) {
+SliceError IndexContours(Layer& layer, glm::dvec2 origin, StopToken stop, EdgeIndex& index) {
     // Keep signed areas so orientation and net area can be evaluated after nesting.
     std::vector<long double> areas;
     areas.reserve(layer.contours_.size());

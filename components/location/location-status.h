@@ -59,9 +59,9 @@ enum class LocationPermissionStatus {
  */
 struct LocationStatus {
     /**
-     * @brief Positioning capabilities compiled into this target.
+     * @brief Support for system positioning, independent of external GPS feeds.
      */
-    XOS::SystemSupport support_ = XOS::SystemSupport::PARTIALLY_SUPPORTED;
+    XOS::SystemSupport support_ = XOS::SystemSupport::UNSUPPORTED;
 
     /**
      * @brief Runtime status of the system location switch.

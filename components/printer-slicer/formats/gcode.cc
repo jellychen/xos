@@ -10,6 +10,7 @@
 #include "../geometry/ring-index.h"
 #include "../geometry/extrusion-segments.h"
 #include "plan-gcode-paths.h"
+#include "slice-for-gcode.h"
 #include "motion-time.h"
 #include "support-contact-check.h"
 
@@ -25,17 +26,18 @@
 
 namespace XOS::PrinterSlicer {
 
-namespace {
-
 /**
  * @brief Checks settings against finite positive process and serialization limits.
- * @param options Machine and process values.
  * @return True when the requested profile is representable.
  */
-bool ValidProfile(const GcodeOptions& options) {
-    const auto& size = options.build_size_;
+bool GcodeOptions::IsValid() const noexcept {
+    const auto& options = *this;
+    const auto& size    = options.build_size_;
     return glm::all(glm::greaterThan(size, glm::dvec3(0.0))) &&
            glm::all(glm::lessThanEqual(size, glm::dvec3(1e6))) &&
+           (options.bed_shape_ == BedShape::RECTANGULAR ||
+            (options.bed_shape_ == BedShape::CIRCULAR && size.x == size.y)) &&
+           options.z_speed_ >= 0.01 && options.z_speed_ <= 1000.0 &&
            std::isfinite(options.xy_shift_.x) && std::isfinite(options.xy_shift_.y) &&
            options.filament_diameter_ >= 0.5 && options.filament_diameter_ <= 4.0 &&
            options.max_flow_ >= 0.01 && options.max_flow_ <= 1000.0 &&
@@ -53,23 +55,34 @@ bool ValidProfile(const GcodeOptions& options) {
            options.retract_speed_ <= 200.0 && options.minimum_layer_seconds_ >= 0.0 &&
            options.minimum_layer_seconds_ <= 3600.0 && options.cooling_speed_floor_ratio_ >= 0.1 &&
            options.cooling_speed_floor_ratio_ <= 1.0 && options.nozzle_temperature_ > 0 &&
-           options.nozzle_temperature_ <= 500 && options.bed_temperature_ <= 150;
+           options.nozzle_temperature_ <= 500 && options.bed_temperature_ <= 150 &&
+           (options.has_heated_bed_ || options.bed_temperature_ == 0);
 }
+
+namespace {
 
 /**
  * @brief Verifies that every deposited bead can be placed on the requested machine.
  * @param layers Sliced deposition intervals and paths.
  * @param options Machine layout and placement settings.
+ * @param stop Optional replay cancellation token.
  * @param shift Receives the translation to use when exporting.
  * @return Failure or NONE before writing to the stream.
  */
-SliceError Place(std::span<const Layer> layers, const GcodeOptions& options, glm::dvec2& shift) {
+SliceError Place(
+    std::span<const Layer> layers,
+    const GcodeOptions&    options,
+    glm::dvec2&            shift,
+    StopToken              stop) {
     glm::dvec2 low(std::numeric_limits<double>::infinity());
     glm::dvec2 high(-std::numeric_limits<double>::infinity());
     double     previous = 0.0;
     // An internal gap needs matching roof contacts on the last depositing layer.
     std::size_t firstEmpty = layers.size();
     for (std::size_t i = 0; i < layers.size(); ++i) {
+        if (stop.stop_requested()) {
+            return {ErrorCode::CANCELLED, "Cancelled during G-code preflight.", i};
+        }
         const auto&  layer  = layers[i];
         const double height = layer.top_z_ - layer.bottom_z_;
         if (layer.bottom_z_ != previous || !(height >= Detail::kMinExtrusionMove) ||
@@ -203,15 +216,40 @@ SliceError Place(std::span<const Layer> layers, const GcodeOptions& options, glm
     if (!std::isfinite(low.x)) {
         return {ErrorCode::INVALID_TOOLPATH, "No extrusion paths to export."};
     }
-    const auto bed = glm::dvec2(options.build_size_);
-    shift          = options.xy_shift_;
+    /*
+     * Place the complete bead envelope in machine coordinates. Center-origin
+     * printers must retain negative coordinates through validation and formatting.
+     */
+    const auto bed    = glm::dvec2(options.build_size_);
+    const auto center = options.center_origin_ ? glm::dvec2(0.0) : bed * 0.5;
+    shift             = options.xy_shift_;
     if (options.center_on_bed_) {
-        shift += (bed - low - high) * 0.5;
+        shift += center - (low + high) * 0.5;
     }
-    if (!glm::all(glm::greaterThanEqual(low + shift, glm::dvec2(-1e-8))) ||
-        !glm::all(glm::lessThanEqual(high + shift, bed + glm::dvec2(1e-8)))) {
+    if (!glm::all(glm::greaterThanEqual(low + shift, center - bed * 0.5 - 1e-8)) ||
+        !glm::all(glm::lessThanEqual(high + shift, center + bed * 0.5 + 1e-8))) {
         return {
             ErrorCode::INVALID_OPTIONS, "Extrusions do not fit inside the configured build area."};
+    }
+    if (options.bed_shape_ == BedShape::CIRCULAR) {
+        /*
+         * The disk is convex. Containing the endpoint disks covers every
+         * straight segment, including the widest incident variable-width bead.
+         */
+        for (std::size_t i = 0; i < layers.size(); ++i) {
+            if (stop.stop_requested()) {
+                return {ErrorCode::CANCELLED, "Cancelled during circular bed placement.", i};
+            }
+            for (const auto& path : layers[i].paths_) {
+                for (std::size_t j = 0; j < path.points_.size(); ++j) {
+                    const auto   delta = path.points_[j] + shift - center;
+                    const double room  = 0.5 * (bed.x - Detail::WidthAtPoint(path, j));
+                    if (room < 0.0 || glm::dot(delta, delta) > (room + 1e-8) * (room + 1e-8)) {
+                        return {ErrorCode::INVALID_OPTIONS, "Extrusion exceeds circular bed.", i};
+                    }
+                }
+            }
+        }
     }
     return {};
 }
@@ -221,15 +259,19 @@ SliceError Place(std::span<const Layer> layers, const GcodeOptions& options, glm
  * @param layers Finished deposition plan.
  * @param options Cartesian profile used for this export.
  * @param shift Receives the final XY translation.
+ * @param stop Optional replay cancellation token.
  * @return Failure or NONE without emitting machine commands.
  */
-SliceError
-Prepare(std::span<const Layer> layers, const GcodeOptions& options, glm::dvec2& shift) noexcept {
-    if (!ValidProfile(options)) {
+SliceError Prepare(
+    std::span<const Layer> layers,
+    const GcodeOptions&    options,
+    glm::dvec2&            shift,
+    StopToken              stop = {}) noexcept {
+    if (!options.IsValid()) {
         return {ErrorCode::INVALID_OPTIONS, "Invalid G-code machine profile."};
     }
     try {
-        return Place(layers, options, shift);
+        return Place(layers, options, shift, stop);
     } catch (const std::bad_alloc&) {
         return {ErrorCode::RESOURCE_LIMIT, "Unable to allocate G-code preflight data."};
     } catch (const std::length_error&) {
@@ -264,12 +306,12 @@ void Append(std::string& buffer, double value, int precision) {
  */
 void AppendMove(std::string& buffer, glm::dvec2 point, double speed, double filament) {
     buffer += filament > 0.0 ? "G1 X" : "G0 X";
-    Append(buffer, std::max(0.0, point.x), 5);
+    Append(buffer, point.x, Detail::kPositionDecimals);
     buffer += " Y";
-    Append(buffer, std::max(0.0, point.y), 5);
+    Append(buffer, point.y, Detail::kPositionDecimals);
     if (filament > 0.0) {
         buffer += " E";
-        Append(buffer, filament, 7);
+        Append(buffer, filament, filament < 1e-7 ? 12 : 7);
     }
     buffer += " F";
     const double feed = speed * 60.0;
@@ -414,6 +456,7 @@ SliceError ValidateGcodePlan(std::span<const Layer> layers, const GcodeOptions& 
  * @param output Caller-owned stream, or null for timing only.
  * @param layers Paths generated by a completed slice.
  * @param options Machine settings.
+ * @param stop Optional replay cancellation token.
  * @param motion Optional receiver of moves used to predict motion time.
  * @return Failure or NONE.
  */
@@ -421,19 +464,22 @@ static SliceError ProcessGcode(
     std::ostream*          output,
     std::span<const Layer> layers,
     const GcodeOptions&    options,
-    Detail::MotionTime*    motion) noexcept {
+    Detail::MotionTime*    motion,
+    StopToken              stop = {}) noexcept {
     try {
         glm::dvec2 shift(0.0);
-        const auto placement = Prepare(layers, options, shift);
+        const auto placement = Prepare(layers, options, shift, stop);
         if (placement.code_ != ErrorCode::NONE) {
             return placement;
         }
 
         // Absolute millimeter coordinates and relative filament mode are set explicitly.
-        std::string buffer = "; XOS Printer Slicer\nG21\nG90\nM83\nM140 S";
+        std::string buffer = "; XOS Printer Slicer\nG21\nG90\nM83\n";
         buffer.reserve(32768);
-        buffer += std::to_string(options.bed_temperature_);
-        buffer += "\nM104 S" + std::to_string(options.nozzle_temperature_) + "\nG28\n";
+        if (options.has_heated_bed_) {
+            buffer += "M140 S" + std::to_string(options.bed_temperature_) + "\n";
+        }
+        buffer += "M104 S" + std::to_string(options.nozzle_temperature_) + "\nG28\n";
         if (options.bed_temperature_ != 0) {
             buffer += "M190 S" + std::to_string(options.bed_temperature_) + "\n";
         }
@@ -445,6 +491,9 @@ static SliceError ProcessGcode(
         bool         finishingFan = false;
         double       previousZ    = 0.0;
         for (std::size_t i = 0; i < layers.size(); ++i) {
+            if (stop.stop_requested()) {
+                return {ErrorCode::CANCELLED, "Cancelled during motion planning.", i};
+            }
             const auto& layer = layers[i];
             if (layer.paths_.empty()) {
                 continue;
@@ -452,31 +501,34 @@ static SliceError ProcessGcode(
             if (motion) {
                 motion->Add(
                     {0, 0, layer.top_z_ - previousZ, 0},
-                    std::min(options.travel_speed_, 15.0),
+                    std::min(options.travel_speed_, options.z_speed_),
                     true);
             }
             buffer += "; LAYER " + std::to_string(i) + "\nG0 Z";
-            Append(buffer, layer.top_z_, 5);
+            Append(buffer, layer.top_z_, Detail::kPositionDecimals);
             buffer += " F";
-            Append(buffer, std::min(options.travel_speed_, 15.0) * 60.0, 1);
+            Append(buffer, std::min(options.travel_speed_, options.z_speed_) * 60.0, 1);
             buffer += '\n';
 
             const double height = layer.top_z_ - layer.bottom_z_;
             const auto   order  = Detail::PlanGcodePaths(layer, position - shift, printed, options);
-            const double scale =
-                options.minimum_layer_seconds_ > 0.0
-                    ? CoolingScale(
-                          layer,
-                          order,
-                          position - shift,
-                          printed,
-                          i == 0,
-                          (layer.top_z_ - previousZ) / std::min(options.travel_speed_, 15.0),
-                          options)
-                    : 1.0;
+            const double scale  = options.minimum_layer_seconds_ > 0.0
+                                      ? CoolingScale(
+                                           layer,
+                                           order,
+                                           position - shift,
+                                           printed,
+                                           i == 0,
+                                           (layer.top_z_ - previousZ) /
+                                               std::min(options.travel_speed_, options.z_speed_),
+                                           options)
+                                      : 1.0;
             previousZ           = layer.top_z_;
             bool previousSparse = false;
             for (const auto& [entry, reverse] : order) {
+                if (stop.stop_requested()) {
+                    return {ErrorCode::CANCELLED, "Cancelled during motion replay.", i};
+                }
                 const auto& path   = *entry;
                 const auto  first  = (reverse ? path.points_.back() : path.points_.front()) + shift;
                 const bool  sparse = path.role_ == PathRole::SPARSE_FILL;
@@ -520,6 +572,13 @@ static SliceError ProcessGcode(
                                   std::to_string((options.top_fan_percent_ * 255 + 50) / 100) + "\n"
                             : "M107\n";
                 }
+
+                /*
+                 * A closed tube repeats many equal strokes. Carry the E rounding
+                 * remainder within this path so identical chords do not accumulate
+                 * a systematic extrusion bias. Never transfer it to another path.
+                 */
+                double     filamentRemainder = 0.0;
                 const auto uniform = BeadRate(path.role_, i == 0, height, path.width_, options);
                 const auto emitted = Detail::VisitExtrusionSegments(
                     path, reverse, [&](glm::dvec2, glm::dvec2 end, double distance, double width) {
@@ -540,7 +599,13 @@ static SliceError ProcessGcode(
                         }
                         position = end + shift;
                         if (output) {
-                            AppendMove(buffer, position, speed, distance * area / filamentArea);
+                            double filament = distance * area / filamentArea;
+                            if (filament >= 1e-7) {
+                                const double target = filament + filamentRemainder;
+                                filament            = std::max(1.0, std::round(target * 1e7)) / 1e7;
+                                filamentRemainder   = target - filament;
+                            }
+                            AppendMove(buffer, position, speed, filament);
                         }
                         printed = true;
                         if (buffer.size() >= 32768) {
@@ -558,7 +623,10 @@ static SliceError ProcessGcode(
                 }
             }
         }
-        buffer += "M107\nM104 S0\nM140 S0\n";
+        buffer += "M107\nM104 S0\n";
+        if (options.has_heated_bed_) {
+            buffer += "M140 S0\n";
+        }
         if (output && !output->write(buffer.data(), static_cast<std::streamsize>(buffer.size()))) {
             return {ErrorCode::IO_ERROR, "Failed finishing G-code stream."};
         }
@@ -595,17 +663,31 @@ std::variant<double, SliceError> EstimatePrintTime(
     std::span<const Layer> layers,
     const GcodeOptions&    options,
     const MotionProfile&   motion) noexcept {
-    for (const double a :
-         {motion.print_acceleration_, motion.travel_acceleration_, motion.retract_acceleration_}) {
-        if (!(a > 0.0 && a <= 1e7)) {
-            return SliceError{ErrorCode::INVALID_OPTIONS, "Invalid motion acceleration."};
-        }
+    return EstimatePrintTime(layers, options, motion, {});
+}
+
+/**
+ * @brief Replays the exporter's moves with cooperative job cancellation.
+ * @param layers Complete job to time.
+ * @param options Printer and material process.
+ * @param motion Machine accelerations and cornering behavior.
+ * @param stop Optional cancellation request.
+ * @return Motion seconds or a structured error.
+ */
+std::variant<double, SliceError> EstimatePrintTime(
+    std::span<const Layer> layers,
+    const GcodeOptions&    options,
+    const MotionProfile&   motion,
+    StopToken              stop) noexcept {
+    if (!motion.IsValid()) {
+        return SliceError{
+            ErrorCode::INVALID_OPTIONS, "Invalid motion acceleration or junction deviation."};
     }
-    if (!(motion.junction_deviation_ >= 0.0 && motion.junction_deviation_ <= 100.0)) {
-        return SliceError{ErrorCode::INVALID_OPTIONS, "Invalid motion junction deviation."};
+    if (stop.stop_requested()) {
+        return SliceError{ErrorCode::CANCELLED, "Cancelled before motion replay."};
     }
     Detail::MotionTime estimator(motion);
-    const auto         error = ProcessGcode(nullptr, layers, options, &estimator);
+    const auto         error = ProcessGcode(nullptr, layers, options, &estimator, stop);
     if (error.code_ != ErrorCode::NONE) {
         return error;
     }
@@ -629,7 +711,7 @@ SliceError SliceToGcode(
     std::ostream&       output,
     const Pipeline&     pipeline,
     const GcodeOptions& options) noexcept {
-    auto result = Slice(mesh, pipeline);
+    auto result = Detail::SliceForGcode(mesh, pipeline, options);
     if (const auto* error = std::get_if<SliceError>(&result)) {
         return *error;
     }

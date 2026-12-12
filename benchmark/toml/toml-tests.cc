@@ -116,6 +116,8 @@ name = "second"
     Require(config.Get("missing", std::string("owned")) == "owned", "Owning string default lost");
     Require(config.Get("server.host", "local").empty(), "An empty string is a configured value");
     Require(config.Require<int>("server.port") == 8080, "Required nested integer lookup failed");
+    Require(
+        config.Require<std::string>("server.port") == "8080", "Required scalar formatting failed");
     Require(config.Get("server.enabled", true) == false, "False is a configured value");
     Require(config.Get<double>("server.timeout") == 2.5, "Floating-point lookup failed");
     Require(config.Get("server.limits.connections", 0) == 32, "Inline table lookup failed");
@@ -200,6 +202,14 @@ void TestLoads() {
     const auto absent =
         ExpectError<Error>([&] { config.LoadFile(fixture.path_ / "missing.toml"); });
     Require(absent.Code() == Error::Kind::FILE, "A missing file must report a file error");
+    Require(config.Status() == XOS::Toml::LoadStatus::IO_ERROR, "A missing file lost its status");
+    auto invalid = file.native();
+    invalid.push_back(std::filesystem::path::value_type{});
+    const auto invalidPath = ExpectError<Error>([&] { config.LoadFile(invalid); });
+    Require(
+        invalidPath.Code() == Error::Kind::FILE &&
+            config.Status() == XOS::Toml::LoadStatus::INVALID_INPUT,
+        "A path with an embedded null byte was accepted");
     const auto directory = ExpectError<Error>([&] { config.LoadFile(fixture.path_); });
     Require(directory.Code() == Error::Kind::FILE, "A directory must report a file error");
     const auto text = ExpectError<Error>([&] { config.Load("name = ["); });
@@ -221,12 +231,10 @@ void TestLoads() {
 }  // namespace
 
 /**
- * @brief Run the TOML component tests.
- * @return Zero if all checks pass.
+ * @brief Run the exception and local file tests from the shared test entry point.
  */
-int main() {
+void TestDesktopToml() {
     TestLookups();
     TestLookupErrors();
     TestLoads();
-    return 0;
 }

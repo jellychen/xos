@@ -53,6 +53,12 @@ public:
     [[nodiscard]] static bool IsSupported() noexcept;
 
     /**
+     * @brief Check whether a host may transfer a packet descriptor to this build.
+     * @return True when AdoptDescriptor() accepts ownership, including on validation failure.
+     */
+    [[nodiscard]] static bool SupportsDescriptor() noexcept;
+
+    /**
      * @brief Open a native interface with the given name, MTU and connected subnet.
      * @param options Interface configuration, borrowed for this call.
      * @return Owned interface, or a validation, permission, driver or native error.

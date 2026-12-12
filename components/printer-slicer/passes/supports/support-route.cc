@@ -5,6 +5,8 @@
 
 #include "support-route.h"
 
+#include "../../physics/web-section-load.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -14,19 +16,17 @@ namespace XOS::PrinterSlicer::Detail {
 namespace {
 
 /**
- * @brief Returns the minimum stroke length along the base of a supported web.
+ * @brief Returns the longitudinal material reserved by the selected support form.
  * @param route Candidate with its current number of bead lanes.
- * @return Core length in millimeters, excluding rounded extrusion ends.
+ * @return Length added to the printable core in millimeters.
  */
-double BaseLength(const SupportRoute& route) noexcept {
-    const double core = std::max(1.5, static_cast<double>(route.lanes_)) * route.pitch_;
+double BaseExtension(const SupportRoute& route) noexcept {
     if (route.form_ == SupportForm::RIB) {
-        return core + route.span_;
+        return route.span_;
     }
     // A fan keeps a wider load-bearing root than the individual twigs of a fork.
-    return route.form_ == SupportForm::FAN ? core + 0.25 * route.span_ : core;
+    return route.form_ == SupportForm::FAN ? 0.25 * route.span_ : 0.0;
 }
-
 }
 
 /**
@@ -35,17 +35,21 @@ double BaseLength(const SupportRoute& route) noexcept {
  * @return Width limit in millimeters.
  */
 double SupportRoute::MaximumThickness(const SliceOptions& options) const noexcept {
-    return options.tree_mechanics_ ? 2.0 * options.tree_mechanics_->maximum_radius_mm_
-                                   : 64.0 * pitch_;
+    const auto* mechanics = options.ActiveSupportMechanics();
+    return mechanics ? 2.0 * mechanics->maximum_radius_mm_ : 64.0 * pitch_;
 }
 
 /**
  * @brief Tests printable lane counts in increasing material order.
  * @param options Optional calibrated load case and process limits.
  * @param layers Ordered print intervals.
+ * @param taperSelected Explicitly compute a compact alternate for an accepted route.
  * @return True after finding a passing number of bonded lanes.
  */
-bool SupportRoute::Size(const SliceOptions& options, std::span<const Layer> layers) noexcept {
+bool SupportRoute::Size(
+    const SliceOptions&    options,
+    std::span<const Layer> layers,
+    bool                   taperSelected) noexcept {
     const double height    = layers[top_].top_z_ - layers[bottom_].bottom_z_;
     const double available = layers[top_].top_z_ - layers[bottom_].top_z_;
     const double shift     = glm::length(base_shift_);
@@ -60,8 +64,23 @@ bool SupportRoute::Size(const SliceOptions& options, std::span<const Layer> laye
     }
     const double cosine       = 1.0 / std::hypot(1.0, lean);
     const double length       = height / cosine;
-    const auto&  mechanics    = options.tree_mechanics_;
+    const auto*    mechanics    = options.ActiveSupportMechanics();
     const double maxThickness = MaximumThickness(options);
+    const double   extension    = BaseExtension(*this);
+    WebSectionLoad load;
+    if (mechanics) {
+        const auto foot         = base_shift_ + head_offset_;
+        const auto eccentricity = [&](glm::dvec2 axis, double span) {
+            return 0.5 * span +
+                   std::max(std::abs(glm::dot(foot, axis)), std::abs(glm::dot(head_offset_, axis)));
+        };
+        load = WebSectionLoad::FromContacts(
+            *mechanics,
+            contacts_,
+            length,
+            eccentricity(direction_, span_),
+            eccentricity(Left(direction_), transverse_span_));
+    }
     for (lanes_ = 1; lanes_ <= 64; ++lanes_) {
         const double web = lanes_ * pitch_;
         if (web + options.line_width_ - pitch_ > maxThickness + 1e-9) {
@@ -71,7 +90,9 @@ bool SupportRoute::Size(const SliceOptions& options, std::span<const Layer> laye
         if ((lanes_ - 1) * pitch_ + Width(layers[top_]) < transverse_span_) {
             continue;
         }
-        const double a = BaseLength(*this) * cosine;
+        core_length_            = std::max(1.5, static_cast<double>(lanes_)) * pitch_;
+        const double fullLength = core_length_;
+        const double a          = (core_length_ + extension) * cosine;
         const double b = web * cosine;
         if (!mechanics) {
             // Without measured properties use a geometric height-to-thickness limit.
@@ -82,33 +103,24 @@ bool SupportRoute::Size(const SliceOptions& options, std::span<const Layer> laye
             continue;
         }
 
-        // Each branch must carry the full factored contact load on its weakest section.
-        // Rectangular-beam stress includes eccentric loading about both principal axes.
-        const double force       = contacts_ * mechanics->axial_load_per_tip_n_;
-        const double side        = contacts_ * mechanics->lateral_load_per_tip_n_ * length;
-        const auto   footOffset  = base_shift_ + head_offset_;
-        const double crossOffset = std::max(
-            std::abs(glm::dot(footOffset, Left(direction_))),
-            std::abs(glm::dot(head_offset_, Left(direction_))));
-        const double alongOffset = std::max(
-            std::abs(glm::dot(footOffset, direction_)),
-            std::abs(glm::dot(head_offset_, direction_)));
-        const double mx        = side + force * (0.5 * transverse_span_ + crossOffset);
-        const double my        = side + force * (0.5 * span_ + alongOffset);
-        const double stress    = (force + 6.0 * (mx / b + my / a)) / (a * b);
-        const double inertia   = a * b * std::min(a * a, b * b) / 12.0;
-        const double effective = length * mechanics->effective_length_factor_;
-        // Using the minimum rigidity over the entire load path also bounds a tapered fork.
-        const double critical = std::numbers::pi * std::numbers::pi * mechanics->modulus_mpa_ *
-                                inertia / (effective * effective);
-        const double stressMargin =
-            mechanics->allowable_stress_mpa_ / (stress * mechanics->safety_factor_);
-        const double bucklingMargin = force > 0.0 ? critical / (force * mechanics->safety_factor_)
-                                                  : std::numeric_limits<double>::infinity();
-        stability_margin_           = std::min(stressMargin, bucklingMargin);
-        if (stability_margin_ >= 1.0) {
-            return true;
+        stability_margin_ = load.Margin(a, b);
+        if (!(stability_margin_ >= 1.0)) {
+            continue;
         }
+        if (taperSelected || mechanics->web_sizing_ == SupportWebSizing::MINIMUM_MATERIAL) {
+            const double requiredLength = load.MinimumLength(b);
+            core_length_                = std::clamp(
+                requiredLength / cosine - extension + 1e-10,
+                std::min(options.line_width_, fullLength),
+                fullLength);
+            const double compactMargin = load.Margin((core_length_ + extension) * cosine, b);
+            if (compactMargin >= 1.0) {
+                stability_margin_ = compactMargin;
+            } else {
+                core_length_ = fullLength;
+            }
+        }
+        return true;
     }
     return false;
 }
@@ -161,18 +173,21 @@ std::size_t SupportRoute::Sections(
     const double core = std::max(1.5, static_cast<double>(lanes_)) * pitch_;
     if (form_ != SupportForm::TREE || contacts_ == 1) {
         const double topLength = core + span_;
-        const double length    = std::max(BaseLength(*this), topLength - 2.0 * travel);
+        const double length =
+            std::max(core_length_ + BaseExtension(*this), topLength - 2.0 * travel);
         sections[0]            = make(-0.5 * length, 0.5 * length);
         return 1;
     }
 
     // Union touching bead ends before emitting a fork junction, so the joint
     // stays solid and the shared trunk is extruded once on each lane.
+    // Twig translation spends the overlap allowance first. Narrow the trunk only after convergence.
+    const double trunk = std::max(core_length_, core - 2.0 * std::max(0.0, travel - 0.5 * span_));
     std::size_t count = 0;
     for (std::size_t i = 0; i < contacts_; ++i) {
         const double tip    = span_ * (static_cast<double>(i) / (contacts_ - 1) - 0.5);
         const double offset = std::copysign(std::max(0.0, std::abs(tip) - travel), tip);
-        const auto   next   = make(offset - 0.5 * core, offset + 0.5 * core);
+        const auto   next   = make(offset - 0.5 * trunk, offset + 0.5 * trunk);
         if (count && glm::dot(next.a_ - sections[count - 1].b_, direction_) <= width) {
             sections[count - 1].b_ = next.b_;
         } else {

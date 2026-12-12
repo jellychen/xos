@@ -6,6 +6,7 @@
 #include "mesh-index.h"
 #include "sample-ridges.h"
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -75,11 +76,16 @@ double BuildIntervals(MeshIndex& mesh, std::size_t first, std::size_t last, std:
  * @param stop Cooperative cancellation.
  * @param mesh Validated output index.
  * @param contactPitch Spacing for independent mesh feature sampling, or zero to disable.
+ * @param original Optional retained source mesh in input coordinates.
  * @return Structured error or NONE.
  * @throws std::bad_alloc If storage cannot be allocated.
  */
-SliceError
-IndexMesh(const MeshView& view, std::stop_token stop, MeshIndex& mesh, double contactPitch) {
+SliceError IndexMesh(
+    const MeshView& view,
+    StopToken       stop,
+    MeshIndex&      mesh,
+    double          contactPitch,
+    OriginalMesh*   original) {
     // Keep edge and position indices representable on all supported word sizes.
     constexpr auto   kInvalid           = std::numeric_limits<std::uint32_t>::max();
     constexpr double kMaximumCoordinate = 1e6;
@@ -101,6 +107,11 @@ IndexMesh(const MeshView& view, std::stop_token stop, MeshIndex& mesh, double co
     std::vector<std::uint32_t>                remap(view.vertices_.size(), kInvalid);
     std::vector<std::array<std::uint32_t, 3>> triangles;
     triangles.reserve(count);
+    // A connected closed triangular shell typically has F/2 + 2 distinct vertices.
+    const auto expectedVertices =
+        direct ? count / 2 + 2 : std::min(view.vertices_.size(), count / 2 + 2);
+    welded.reserve(expectedVertices);
+    mesh.vertices_.reserve(expectedVertices);
     glm::dvec3 low(kMaximumCoordinate);
     glm::dvec3 high(-kMaximumCoordinate);
     for (std::size_t i = 0; i < count; ++i) {
@@ -143,6 +154,10 @@ IndexMesh(const MeshView& view, std::stop_token stop, MeshIndex& mesh, double co
     if (glm::any(glm::lessThanEqual(mesh.size_, glm::dvec3(0.0)))) {
         return {ErrorCode::INVALID_MESH, "The mesh has zero extent on an axis."};
     }
+    if (original) {
+        original->vertices_ = mesh.vertices_;
+        original->bed_z_    = low.z;
+    }
     mesh.levels_.reserve(mesh.vertices_.size());
     for (auto& position : mesh.vertices_) {
         position -= low;
@@ -156,6 +171,11 @@ IndexMesh(const MeshView& view, std::stop_token stop, MeshIndex& mesh, double co
     std::unordered_map<std::uint64_t, std::uint32_t> edgeIndices;
     std::vector<std::size_t>                         firstUse;
     std::vector<std::uint32_t>                       parents(count);
+    // Every edge on a closed triangular manifold has two incident faces.
+    const auto expectedEdges = count + count / 2;
+    edgeIndices.reserve(expectedEdges);
+    firstUse.reserve(expectedEdges);
+    mesh.edges_.reserve(expectedEdges);
     std::iota(parents.begin(), parents.end(), 0u);
     const auto root = [&](std::uint32_t i) {
         while (parents[i] != i) {
@@ -251,7 +271,9 @@ IndexMesh(const MeshView& view, std::stop_token stop, MeshIndex& mesh, double co
     });
     mesh.maximum_z_.resize(mesh.faces_.size() + 2);
     BuildIntervals(mesh, 0, mesh.faces_.size(), 1);
+    if (original) {
+        original->triangles_ = std::move(triangles);
+    }
     return {};
 }
-
 }

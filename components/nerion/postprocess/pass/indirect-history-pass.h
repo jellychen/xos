@@ -36,6 +36,11 @@ struct IndirectHistoryPass {
      * @brief World position of the previous camera and effective history blend weight.
      */
     glm::vec4 previous_eye_weight_{};
+
+    /**
+     * @brief Rotation in turns shared by all diffuse rays in this View update.
+     */
+    float ray_rotation_{};
 };
 
 }  // namespace XOS::Nerion::Detail

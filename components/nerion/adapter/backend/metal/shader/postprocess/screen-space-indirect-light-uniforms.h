@@ -30,7 +30,7 @@ struct ScreenSpaceIndirectLightUniforms {
     glm::vec4 resolve_;
 
     /**
-     * @brief Selects orthographic projection in X. Other lanes preserve alignment.
+     * @brief Orthographic flag in X and temporal diffuse ray rotation in turns in Y.
      */
     glm::vec4 projection_;
 };

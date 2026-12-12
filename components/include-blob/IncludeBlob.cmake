@@ -2,10 +2,23 @@ include_guard(DIRECTORY)
 
 option(XOS_INCLUDE_BLOB_PORTABLE "Use only standard C++ to embed files" OFF)
 
-# Enable assembly only on known object formats when the toolchain provides a GNU-style assembler.
+# Probe by compiling only. Cross builds must never run a target executable on the host.
+function(_xos_blob_check_assembler format)
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+    string(TOUPPER "${format}" format_key)
+    try_compile(_xos_blob_can_embed "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/include-blob-check"
+        SOURCES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/check-incbin.S"
+        COMPILE_DEFINITIONS "-DXOS_INCLUDE_BLOB_${format_key}")
+    if(_xos_blob_can_embed)
+        set(_xos_blob_backend "${format}" PARENT_SCOPE)
+    endif()
+endfunction()
+
+set(_xos_blob_backend cpp)
 if(NOT XOS_INCLUDE_BLOB_PORTABLE AND NOT MSVC AND
    CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" AND
-   (APPLE OR CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android|FreeBSD|NetBSD|OpenBSD|DragonFly)$"))
+   (NOT CMAKE_CROSSCOMPILING OR APPLE OR ANDROID OR CMAKE_ASM_COMPILER) AND
+   (APPLE OR CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android|FreeBSD|NetBSD|OpenBSD|DragonFly|BSD)$"))
     include(CheckLanguage)
     if(NOT DEFINED CMAKE_ASM_COMPILER_TARGET AND CMAKE_CXX_COMPILER_TARGET)
         set(CMAKE_ASM_COMPILER_TARGET "${CMAKE_CXX_COMPILER_TARGET}")
@@ -13,6 +26,11 @@ if(NOT XOS_INCLUDE_BLOB_PORTABLE AND NOT MSVC AND
     check_language(ASM)
     if(CMAKE_ASM_COMPILER)
         enable_language(ASM)
+        if(APPLE)
+            _xos_blob_check_assembler(macho)
+        else()
+            _xos_blob_check_assembler(elf)
+        endif()
     endif()
 endif()
 
@@ -66,17 +84,12 @@ function(xos_include_blob target input)
         set(blob_ALIGNMENT 64)
     endif()
 
-    set(backend cpp)
-    set(extension cc)
-    if(NOT blob_PORTABLE AND NOT XOS_INCLUDE_BLOB_PORTABLE AND NOT MSVC AND
-       CMAKE_ASM_COMPILER_LOADED AND CMAKE_ASM_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
-        if(APPLE)
-            set(backend macho)
-            set(extension S)
-        elseif(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android|FreeBSD|NetBSD|OpenBSD|DragonFly)$")
-            set(backend elf)
-            set(extension S)
-        endif()
+    if(blob_PORTABLE OR XOS_INCLUDE_BLOB_PORTABLE OR NOT _xos_blob_backend MATCHES "^(macho|elf)$")
+        set(backend cpp)
+        set(extension cc)
+    else()
+        set(backend "${_xos_blob_backend}")
+        set(extension S)
     endif()
 
     get_filename_component(input "${input}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -87,14 +100,18 @@ function(xos_include_blob target input)
     set(header "${stem}.h")
     set(scope "${PROJECT_NAME}::${target}")
     set(settings "${stem}.settings")
+    set(size_option "")
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+        set(size_option --target-32bit)
+    endif()
     file(GENERATE OUTPUT "${settings}"
-        CONTENT "${backend}\n${blob_ALIGNMENT}\n${scope}\n${input}\n")
+        CONTENT "${backend}\n${blob_ALIGNMENT}\n${scope}\n${input}\n${size_option}\n")
 
     add_custom_command(
         OUTPUT "${source}" "${header}"
         COMMAND Python3::Interpreter "${generator}" "${input}" --name "${name}"
                 --output-dir "${directory}" --backend "${backend}"
-                --alignment "${blob_ALIGNMENT}" --scope "${scope}"
+                --alignment "${blob_ALIGNMENT}" --scope "${scope}" ${size_option}
         DEPENDS "${input}" "${generator}" "${settings}"
         VERBATIM)
     set_source_files_properties("${source}" PROPERTIES

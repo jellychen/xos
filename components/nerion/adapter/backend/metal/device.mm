@@ -1099,7 +1099,7 @@ private:
     /**
      * @brief Gather pipeline by output format, shared between Views and diagnostics.
      */
-    std::array<id<MTLRenderPipelineState>, 2> occlusion_{};
+    std::array<id<MTLRenderPipelineState>, 4> occlusion_{};
 
     /**
      * @brief Cached low-resolution edge resolve for each destination color format.
@@ -2284,7 +2284,8 @@ void MetalDevice::ResolveScreenDiffuse(
         glm::inverse(lighting.world_to_clip_),
         {screenLighting.near_plane_,          screenLighting.far_plane_,            radius, tolerance},
         {                  strength, horizon ? -pixelScale : pixelScale, float(downsample),         0},
-        { lighting.eye_direction_.w,                                  0,                 0,         0}
+        { lighting.eye_direction_.w,
+          screenLighting.history_ ? screenLighting.history_->ray_rotation_ : 0.0f, 0, 0}
     };
 
     // Round up so the last row and column of odd-sized Views have a gather sample.
@@ -3891,14 +3892,14 @@ void MetalDevice::Encode(
             const auto extent = frame.targets_[copy->source_].size_;
             auto encoder = [commands blitCommandEncoder];
             [encoder copyFromTexture:ColorTexture(copy->source_, frame, output)
-                          sourceSlice:0
-                          sourceLevel:0
-                         sourceOrigin:MTLOriginMake(0, 0, 0)
-                           sourceSize:MTLSizeMake(extent.width_, extent.height_, 1)
-                            toTexture:ColorTexture(copy->target_, frame, output)
-                     destinationSlice:0
-                     destinationLevel:0
-                    destinationOrigin:MTLOriginMake(0, 0, 0)];
+                         sourceSlice:0
+                         sourceLevel:0
+                        sourceOrigin:MTLOriginMake(0, 0, 0)
+                          sourceSize:MTLSizeMake(extent.width_, extent.height_, 1)
+                           toTexture:ColorTexture(copy->target_, frame, output)
+                    destinationSlice:0
+                    destinationLevel:0
+                   destinationOrigin:MTLOriginMake(copy->destination_x_, copy->destination_y_, 0)];
             [encoder endEncoding];
         } else if (const auto* conversion = std::get_if<OutputPass>(&pass)) {
             const bool hdr = frame.targets_[conversion->target_].hdr_;
@@ -3941,21 +3942,29 @@ void MetalDevice::Encode(
                 DepthTexture(bokeh->depth_, frame));
         } else if (const auto* occlusion = std::get_if<OcclusionPass>(&pass)) {
             const bool hdr = frame.targets_[occlusion->target_].hdr_;
-            auto& pipeline = occlusion_[hdr];
+            const bool external = bool(occlusion->external_depth_);
+            auto& pipeline = occlusion_[unsigned(hdr) + 2 * unsigned(external)];
             if (!pipeline) {
                 pipeline = Pipeline(
-                    Function(@"CompositeVertex"), Function(@"OcclusionFragment"), false, false,
+                    Function(@"CompositeVertex"),
+                    Function(external ? @"ExternalOcclusionFragment" : @"OcclusionFragment"), false, false,
                     hdr ? MTLPixelFormatRGBA16Float : colorFormat);
             }
             auto encoder = BeginFullscreen(
                 commands, ColorTexture(occlusion->target_, frame, output), pipeline,
                 occlusion->controls_);
             [encoder setFragmentTexture:ColorTexture(occlusion->source_, frame, output) atIndex:0];
-            [encoder setFragmentTexture:DepthTexture(occlusion->depth_, frame) atIndex:1];
             const auto normals = occlusion->normals_.value_or(occlusion->depth_);
-            [encoder setFragmentTexture:ColorTexture(normals, frame, output) atIndex:2];
-            const auto selection = occlusion->selection_.value_or(normals);
-            [encoder setFragmentTexture:ColorTexture(selection, frame, output) atIndex:3];
+            const auto depthMap = external ? MaterialTexture(occlusion->external_depth_)
+                                           : DepthTexture(occlusion->depth_, frame);
+            const auto normalMap = external ? MaterialTexture(occlusion->external_normals_)
+                                            : ColorTexture(normals, frame, output);
+            const auto mask = occlusion->selection_
+                                  ? ColorTexture(*occlusion->selection_, frame, output)
+                                  : normalMap;
+            [encoder setFragmentTexture:depthMap atIndex:1];
+            [encoder setFragmentTexture:normalMap atIndex:2];
+            [encoder setFragmentTexture:mask atIndex:3];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             [encoder endEncoding];
         } else if (const auto* outline = std::get_if<OutlinePass>(&pass)) {
@@ -4182,7 +4191,9 @@ void MetalDevice::Encode(
             [encoder setRenderPipelineState:pipeline];
             [encoder setFragmentTexture:source atIndex:0];
             // Grayscale and opacity constants passed in one shader argument.
-            const float filters[]{composite.grayscale_, composite.opacity_};
+            const float filters[]{
+                composite.grayscale_, composite.opacity_,
+                composite.film_offset_[0], composite.film_offset_[1]};
             [encoder setFragmentBytes:filters length:sizeof(filters) atIndex:0];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             [encoder endEncoding];

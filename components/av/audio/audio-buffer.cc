@@ -5,7 +5,11 @@
 
 #include "audio-buffer.h"
 #include "audio-reader.h"
+#if defined(XOS_AV_STUB)
+#include "unsupported/error.h"
+#else
 #include "audio-task.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -61,8 +65,14 @@ std::shared_ptr<const AudioBuffer> AudioBuffer::DecodeFile(
 std::future<std::shared_ptr<const AudioBuffer>> AudioBuffer::DecodeFileAsync(
     std::filesystem::path path,
     std::size_t           maxFrames) {
+#if defined(XOS_AV_STUB)
+    (void)path;
+    (void)maxFrames;
+    return Detail::UnsupportedAudioAsync<std::shared_ptr<const AudioBuffer>>();
+#else
     return Detail::RunAudioTask(
         [path = std::move(path), maxFrames] { return DecodeFile(path, maxFrames); });
+#endif
 }
 
 /**

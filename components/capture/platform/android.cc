@@ -194,7 +194,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_nxr_capture_CaptureBridge_nativeRgba(
     if (!pixels) {
         return;
     }
-    VideoFrame frame{width, height, Clock::now(), std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height * 4)};
+    auto frame = AllocateFrame(width, height);
     if (ConvertPixels(frame, PixelFormat::RGBA, {pixels}, {stride})) {
         queue->Push(std::move(frame));
     }
@@ -215,20 +215,10 @@ extern "C" JNIEXPORT void JNICALL Java_org_nxr_capture_CaptureBridge_nativeYuv(
     if (!y || !u || !v) {
         return;
     }
-    // Android can return U and V as overlapping views of one interleaved plane.
-    const auto planeSize = static_cast<std::size_t>(halfWidth) * halfHeight;
-    std::vector<std::uint8_t> packed(planeSize * 2);
-    for (int row = 0; row < halfHeight; ++row) {
-        for (int col = 0; col < halfWidth; ++col) {
-            const auto index = static_cast<std::size_t>(row) * halfWidth + col;
-            packed[index] = u[static_cast<std::size_t>(row) * blueStride + col * blueStep];
-            packed[planeSize + index] = v[static_cast<std::size_t>(row) * redStride + col * redStep];
-        }
-    }
-    const std::array<const std::uint8_t*, 4> planes = {y, packed.data(), packed.data() + planeSize};
-    const std::array<int, 4> strides = {lumaStride, halfWidth, halfWidth};
-    VideoFrame frame{width, height, Clock::now(), std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height * 4)};
-    if (ConvertPixels(frame, PixelFormat::I420, planes, strides)) {
+    // Read even overlapping U/V views directly while the Image is still locked.
+    auto frame = AllocateFrame(width, height);
+    if (ConvertPixels(frame, PixelFormat::I420, {y, u, v}, {lumaStride, blueStride, redStride},
+            false, blueStep, redStep)) {
         queue->Push(std::move(frame));
     }
 }

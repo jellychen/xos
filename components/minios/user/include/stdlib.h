@@ -1,6 +1,6 @@
 /**
  * @file stdlib.h
- * @brief POSIX pseudoterminal allocation functions.
+ * @brief Native heap and POSIX pseudoterminal allocation functions.
  */
 
 #ifndef MINIOS_USER_STDLIB_H
@@ -9,6 +9,61 @@
 #include <stddef.h>
 
 #include "user/include/features.h"
+
+MINIOS_POSIX_BEGIN
+
+/**
+ * @brief Allocates storage aligned for any fundamental type.
+ * @param size Requested bytes.
+ * @return Owned memory or null with ENOMEM.
+ */
+void* malloc(size_t size) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Allocates a zero-filled array, checking the product for overflow.
+ * @param count Number of elements.
+ * @param size Bytes per element.
+ * @return Owned memory or null with ENOMEM.
+ */
+void* calloc(size_t count, size_t size) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Resizes storage while preserving the old block on allocation failure.
+ * @param pointer Original storage or null.
+ * @param size New byte count, zero to release a non-null pointer.
+ * @return Current storage or null.
+ */
+void* realloc(void* pointer, size_t size) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Releases storage allocated by any native thread in this process.
+ * @param pointer Owned storage or null.
+ */
+void free(void* pointer) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Allocates an aligned block without changing errno.
+ * @param result Updated on success only.
+ * @param alignment Power-of-two multiple of pointer size.
+ * @param size Requested bytes.
+ * @return Zero or a positive error number.
+ */
+int posix_memalign(void** result, size_t alignment, size_t size) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Allocates storage with a specified alignment.
+ * @param alignment Positive power of two.
+ * @param size Whole multiple of alignment.
+ * @return Owned memory or null with errno set.
+ */
+void* aligned_alloc(size_t alignment, size_t size) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Trims this thread's page cache without invalidating live allocations.
+ */
+void MiniOSCollectHeap(void) MINIOS_POSIX_NOEXCEPT;
+
+MINIOS_POSIX_END
 
 /**
  * @brief Opens a fresh pseudoterminal master.

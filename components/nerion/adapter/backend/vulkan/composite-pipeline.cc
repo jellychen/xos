@@ -172,7 +172,8 @@ VulkanCompositePipeline::VulkanCompositePipeline(VkDevice device, Mode mode)
         const bool twoVectors =
             mode == Mode::COLOR_EFFECT || mode == Mode::BOKEH || mode == Mode::LUT;
         const bool oneVector =
-            mode == Mode::OUTPUT || mode == Mode::TRANSITION || mode == Mode::PIXELATED;
+            mode == Mode::OUTPUT || mode == Mode::TRANSITION || mode == Mode::PIXELATED ||
+            mode == Mode::COMPOSITE || mode == Mode::ACCUMULATE;
         auto floats = twoVectors ? 8u : (oneVector ? 4u : 2u);
         if (mode == Mode::CUSTOM_SHADER) {
             floats = 32u;
@@ -538,7 +539,8 @@ void VulkanCompositePipeline::Draw(
     const CompositePass&     pass,
     const VulkanSceneTarget& target,
     VkDescriptorSet          set) const {
-    const std::array filters{pass.grayscale_, pass.opacity_};
+    const std::array filters{
+        pass.grayscale_, pass.opacity_, pass.film_offset_[0], pass.film_offset_[1]};
     DrawQuad(commands, pass.destination_, pass.clip_, target, set, filters,
              pass.clear_ ? &*pass.clear_ : nullptr);
 }

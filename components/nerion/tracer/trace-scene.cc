@@ -10,6 +10,7 @@
 
 #include "../adapter/morph-deltas.h"
 #include "../renderable/reflector.h"
+#include "../scene/ibl/specular-integration.h"
 #include "../scene/lod-history.h"
 #include "../scene/transforms.h"
 
@@ -22,6 +23,29 @@
 
 namespace XOS::Nerion::Detail {
 namespace {
+
+/**
+ * @brief Decode Nerion's two integrated Schlick coefficients for unit reflectance.
+ * @return Row-major directional energy and its hemispherical average for each roughness.
+ */
+const TraceGgxTable& GgxEnergy() {
+    static const auto table = [] {
+        TraceGgxTable result{};
+        const auto&   pixels = SpecularIntegration()->GetImage().pixels_;
+        for (unsigned row = 0; row < 16; ++row) {
+            const float weight = (2 * row + 1) / 256.0f;
+            for (unsigned column = 0; column < 16; ++column) {
+                const auto i   = (row * 16 + column) * 4;
+                const auto sum = (pixels[i] + pixels[i + 2]) * 255 + pixels[i + 1] + pixels[i + 3];
+                const auto energy                        = std::clamp(sum / 65025.0f, 1e-6f, 1.0f);
+                result[row * 4 + column / 4][column % 4] = energy;
+                result[64 + column / 4][column % 4] += energy * weight;
+            }
+        }
+        return result;
+    }();
+    return table;
+}
 
 /**
  * @brief Convert Nerion's authored vector to the renderer's math format.
@@ -54,9 +78,14 @@ Matrix TraceVertexModel(const Draw& draw, const SkinVertex* skin) {
  * @brief Append one mesh draw's triangle range and the attributes it references.
  * @param scene Worker-owned geometry buffers and draw packets.
  * @param drawIndex Stable index into the captured draw packets.
+ * @param positions Reusable world-space position scratch for the current draw.
  * @param stop Cancellation token checked during large geometry uploads.
  */
-void AppendTraceTriangles(TraceScene& scene, std::uint32_t drawIndex, TraceStopToken stop) {
+void AppendTraceTriangles(
+    TraceScene&             scene,
+    std::uint32_t           drawIndex,
+    std::vector<glm::vec4>& positions,
+    TraceStopToken          stop) {
     const auto& draw   = scene.draws_[drawIndex];
     const auto& source = *draw.geometry_;
     if (source.Topology() != PrimitiveTopology::TRIANGLES || draw.Wireframe() ||
@@ -86,7 +115,7 @@ void AppendTraceTriangles(TraceScene& scene, std::uint32_t drawIndex, TraceStopT
     const bool      skinned     = !skin.empty() && !draw.Palette().empty();
     const auto  rigidNormal = determinant != 0 ? glm::inverseTranspose(rigidAxes) : glm::mat3{0};
     const auto* surface     = draw.Material().Surface();
-    std::vector<glm::vec4> positions(vertices.size());
+    positions.resize(vertices.size());
     scene.vertices_.resize(first + vertices.size());
     for (std::size_t i = 0; i < vertices.size(); ++i) {
         if ((i & 1023u) == 0 && stop.stop_requested()) {
@@ -188,6 +217,7 @@ CaptureTraceScene(const Scene& scene, const Camera& camera, const TraceOptions& 
     captured.near_         = camera.NearPlane();
     captured.far_          = camera.FarPlane();
     captured.orthographic_ = camera.IsOrthographic();
+    captured.filter_glossy_ = options.filter_glossy_;
     const auto planes      = scene.ClippingPlanes();
     captured.planes_.assign(planes.begin(), planes.end());
     captured.local_clipping_ = scene.local_clipping_enabled_;
@@ -281,8 +311,13 @@ void PrepareTraceGeometry(TraceScene& scene, TraceStopToken stop) {
     if (scene.draws_.size() >= TraceHit::miss_) {
         throw std::length_error("Trace scene exceeds the draw index range");
     }
+    std::vector<glm::vec4> positions;
     for (std::uint32_t draw = 0; draw < scene.draws_.size() && !stop.stop_requested(); ++draw) {
-        AppendTraceTriangles(scene, draw, stop);
+        const auto* standard = scene.draws_[draw].Material().Standard();
+        if (!scene.ggx_ && standard && standard->metalness_ > 0) {
+            scene.ggx_ = &GgxEnergy();
+        }
+        AppendTraceTriangles(scene, draw, positions, stop);
     }
 }
 

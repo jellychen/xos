@@ -18,6 +18,13 @@ option("stb_root")
     set_description("Use an existing stb installation containing include/stb/stb_image.h")
 option_end()
 
+option("nerion_support_only")
+    set_default("auto")
+    set_showmenu(true)
+    set_values("auto", "y", "n")
+    set_description("Build the dependency-free support API. Auto selects it on non-raster targets.")
+option_end()
+
 option("nerion_backends")
     set_default("auto")
     set_showmenu(true)
@@ -34,13 +41,13 @@ option("gles_link")
     set_default("auto")
     set_showmenu(true)
     set_values("auto", "dynamic", "system", "angle")
-    set_description("GLES provider. Auto uses native Android EGL, iOS EAGL or desktop runtime loading")
+    set_description("GLES provider. Auto uses Android or OHOS EGL, iOS EAGL or desktop runtime loading")
 option_end()
 
 -- Ask the target compiler so Linux cross builds inspect the target sysroot as well.
 option("nerion_system_gles_headers")
     set_showmenu(false)
-    if is_plat("linux") then
+    if is_plat("cross", "linux", "bsd", "freebsd", "netbsd", "openbsd", "dragonfly", "solaris") then
         add_cxxsnippets("system_gles_headers", [[
             #include <EGL/egl.h>
             #include <EGL/eglext.h>
@@ -118,6 +125,12 @@ option("skia_root")
     set_default("")
     set_showmenu(true)
     set_description("Enable SkiaView with an existing Skia Ganesh SDK containing include/core/SkCanvas.h")
+option_end()
+
+option("skia_d3d12")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Enable D3D12 SkiaView with a Skia SDK built with Ganesh Direct3D")
 option_end()
 
 option("skia_libdir")

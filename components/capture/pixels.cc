@@ -5,35 +5,114 @@
 
 #include "pixels.h"
 
-extern "C" {
-#include <libavutil/frame.h>
-#include <libavutil/imgutils.h>
-#include <libswscale/swscale.h>
-}
+#include <limits>
 
-#include <cstring>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 namespace XOS::Capture::Detail {
+namespace {
+
+// BT.601 and BT.709 inverse matrices in Q13. Y is biased by 16 for video range.
+// Each chroma sample belongs to a 2x2 block, including incomplete edge blocks.
+struct Matrix {
+    int y, bu, gu, gv, rv;
+};
+constexpr Matrix k601[] = {{9539, 16525, -3209, -6660, 13075}, {8192, 14516, -2819, -5850, 11485}};
+constexpr Matrix k709[] = {{9539, 17305, -1747, -4366, 14686}, {8192, 15201, -1535, -3835, 12901}};
+
+bool ValidPlane(const std::uint8_t* plane, int stride, int rows, std::int64_t rowBytes) {
+    return plane && stride >= rowBytes &&
+        static_cast<std::uint64_t>(rows - 1) * stride + rowBytes <= std::numeric_limits<std::size_t>::max();
+}
+
+// Keep six fractional bits in the channel sums, matching NEON's rounded multiply.
+inline int Scale(int value, int coefficient) {
+    return (value * coefficient + 64) >> 7;
+}
+
+inline std::uint8_t Channel(int value) {
+    return static_cast<std::uint8_t>(std::clamp((value + 32) >> 6, 0, 255));
+}
+
+#if defined(__ARM_NEON)
+inline int16x8_t Center(uint8x8_t values) {
+    return vreinterpretq_s16_u16(vshll_n_u8(veor_u8(values, vdup_n_u8(128)), 8));
+}
+
+inline uint8x16_t Combine(int16x8_t even, int16x8_t odd, int16x8_t color) {
+    const auto low = vqrshrun_n_s16(vqaddq_s16(even, color), 6);
+    const auto high = vqrshrun_n_s16(vqaddq_s16(odd, color), 6);
+    const auto pair = vzip_u8(low, high);
+    return vcombine_u8(pair.val[0], pair.val[1]);
+}
+#endif
+
+void ConvertRow(std::uint8_t* dest, int width, const std::uint8_t* y, const std::uint8_t* u,
+    const std::uint8_t* v, int uStep, int vStep, const Matrix& m, int bias) {
+    int x = 0;
+#if defined(__ARM_NEON)
+    if (uStep == vStep && uStep <= 2) {
+        // A stepped plane may end on its last useful byte. Leave the final group
+        // to the bounded scalar loop if a 16-byte load would read the next byte.
+        const int limit = width - (uStep == 2 ? 1 : 0);
+        for (; x + 16 <= limit; x += 16) {
+            const auto blue = Center(uStep == 1 ? vld1_u8(u + x / 2) : vld2_u8(u + x).val[0]);
+            const auto red = Center(vStep == 1 ? vld1_u8(v + x / 2) : vld2_u8(v + x).val[0]);
+            const auto luma = vld2_u8(y + x);
+            const auto even = vaddq_s16(vqrdmulhq_n_s16(Center(luma.val[0]), m.y), vdupq_n_s16(bias));
+            const auto odd = vaddq_s16(vqrdmulhq_n_s16(Center(luma.val[1]), m.y), vdupq_n_s16(bias));
+            const auto green = vaddq_s16(vqrdmulhq_n_s16(blue, m.gu), vqrdmulhq_n_s16(red, m.gv));
+            uint8x16x4_t bgra;
+            bgra.val[0] = Combine(even, odd, vqrdmulhq_n_s16(blue, m.bu));
+            bgra.val[1] = Combine(even, odd, green);
+            bgra.val[2] = Combine(even, odd, vqrdmulhq_n_s16(red, m.rv));
+            bgra.val[3] = vdupq_n_u8(255);
+            vst4q_u8(dest + x * 4, bgra);
+        }
+    }
+#endif
+    for (; x < width; x += 2) {
+        const int blue = u[(x / 2) * uStep] - 128;
+        const int red = v[(x / 2) * vStep] - 128;
+        const int b = Scale(blue, m.bu) + bias;
+        const int g = Scale(blue, m.gu) + Scale(red, m.gv) + bias;
+        const int r = Scale(red, m.rv) + bias;
+        const auto store = [&](int col) {
+            const int luma = Scale(y[col] - 128, m.y);
+            dest[col * 4] = Channel(luma + b);
+            dest[col * 4 + 1] = Channel(luma + g);
+            dest[col * 4 + 2] = Channel(luma + r);
+            dest[col * 4 + 3] = 255;
+        };
+        store(x);
+        if (x + 1 < width) {
+            store(x + 1);
+        }
+    }
+}
+
+}  // namespace
 
 bool ConvertPixels(VideoFrame& frame, PixelFormat format,
     const std::array<const std::uint8_t*, 4>& planes, const std::array<int, 4>& strides,
-    bool fullRange) {
+    bool fullRange, int uStep, int vStep) {
     if (!ValidFrame(frame)) {
         return false;
     }
+    const int width = frame.width_;
+    const int height = frame.height_;
+    const int rowBytes = width * 4;
     if (format == PixelFormat::BGRA || format == PixelFormat::RGBA) {
-        const int rowBytes = frame.width_ * 4;
-        if (!planes[0] || strides[0] < rowBytes) {
+        if (!ValidPlane(planes[0], strides[0], height, rowBytes)) {
             return false;
         }
-        for (int row = 0; row < frame.height_; ++row) {
+        for (int row = 0; row < height; ++row) {
             const auto* source = planes[0] + static_cast<std::size_t>(row) * strides[0];
             auto* target = frame.bgra_.data() + static_cast<std::size_t>(row) * rowBytes;
             if (format == PixelFormat::BGRA) {
-                std::memcpy(target, source, rowBytes);
-                for (int col = 3; col < rowBytes; col += 4) {
-                    target[col] = 255;
-                }
+                CopyOpaqueBgra(target, source, width);
             } else {
                 for (int col = 0; col < rowBytes; col += 4) {
                     target[col] = source[col + 2];
@@ -45,54 +124,34 @@ bool ConvertPixels(VideoFrame& frame, PixelFormat format,
         }
         return true;
     }
-    AVPixelFormat source = AV_PIX_FMT_NONE;
-    switch (format) {
-        case PixelFormat::NV12: source = AV_PIX_FMT_NV12; break;
-        case PixelFormat::NV21: source = AV_PIX_FMT_NV21; break;
-        case PixelFormat::I420: source = AV_PIX_FMT_YUV420P; break;
-        default: return false;
-    }
-    int rowBytes[4]{};
-    if (av_image_fill_linesizes(rowBytes, source, frame.width_) < 0) {
+    if (!ValidPlane(planes[0], strides[0], height, width)) {
         return false;
     }
-    for (std::size_t plane = 0; plane < planes.size(); ++plane) {
-        if (rowBytes[plane] && (!planes[plane] || strides[plane] < rowBytes[plane])) {
+    const int cols = (width + 1) / 2;
+    const int rows = (height + 1) / 2;
+    const auto* u = planes[1];
+    const auto* v = planes[2];
+    int vStride = strides[2];
+    if (format == PixelFormat::NV12 || format == PixelFormat::NV21) {
+        if (!ValidPlane(u, strides[1], rows, cols * 2)) {
             return false;
         }
-    }
-    // Native buffers can end at the last pixel. FFmpeg's SIMD converters require padded input.
-    const auto freeFrame = [](AVFrame* image) { av_frame_free(&image); };
-    const std::unique_ptr<AVFrame, decltype(freeFrame)> input(av_frame_alloc(), freeFrame);
-    if (!input) {
+        v = u + 1;
+        if (format == PixelFormat::NV21) {
+            std::swap(u, v);
+        }
+        uStep = vStep = 2;
+        vStride = strides[1];
+    } else if (format != PixelFormat::I420 || uStep < 1 || vStep < 1 ||
+        !ValidPlane(u, strides[1], rows, std::int64_t(cols - 1) * uStep + 1) ||
+        !ValidPlane(v, vStride, rows, std::int64_t(cols - 1) * vStep + 1)) {
         return false;
     }
-    input->format = source;
-    input->width = frame.width_;
-    input->height = frame.height_;
-    if (av_frame_get_buffer(input.get(), 0) < 0) {
-        return false;
-    }
-    auto nativePlanes = planes;
-    av_image_copy(input->data, input->linesize, nativePlanes.data(), strides.data(), source, frame.width_, frame.height_);
-    std::unique_ptr<SwsContext, decltype(&sws_freeContext)> scaler(
-        sws_getContext(frame.width_, frame.height_, source, frame.width_, frame.height_,
-            AV_PIX_FMT_BGRA, SWS_FAST_BILINEAR, nullptr, nullptr, nullptr), sws_freeContext);
-    if (!scaler) {
-        return false;
-    }
-    const int* matrix = sws_getCoefficients(frame.width_ >= 1280 ? SWS_CS_ITU709 : SWS_CS_ITU601);
-    if (sws_setColorspaceDetails(scaler.get(), matrix, fullRange, matrix, 1, 0, 1 << 16, 1 << 16) < 0) {
-        return false;
-    }
-    const std::uint8_t* paddedPlanes[4] = {input->data[0], input->data[1], input->data[2], input->data[3]};
-    std::uint8_t* output[4] = {frame.bgra_.data()};
-    const int outputStride[4] = {frame.width_ * 4};
-    if (sws_scale(scaler.get(), paddedPlanes, input->linesize, 0, frame.height_, output, outputStride) != frame.height_) {
-        return false;
-    }
-    for (std::size_t i = 3; i < frame.bgra_.size(); i += 4) {
-        frame.bgra_[i] = 255;
+    const auto& matrix = (width >= 1280 ? k709 : k601)[fullRange];
+    const int bias = Scale(fullRange ? 128 : 112, matrix.y);
+    for (std::size_t row = 0; row < static_cast<std::size_t>(height); ++row) {
+        ConvertRow(frame.bgra_.data() + row * rowBytes, width, planes[0] + row * strides[0],
+            u + row / 2 * strides[1], v + row / 2 * vStride, uStep, vStep, matrix, bias);
     }
     return true;
 }

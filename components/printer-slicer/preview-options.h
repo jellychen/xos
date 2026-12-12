@@ -6,9 +6,10 @@
 #ifndef PRINTER_SLICER_PREVIEW_OPTIONS_H
 #define PRINTER_SLICER_PREVIEW_OPTIONS_H
 
+#include "stop-token.h"
+
 #include <cstddef>
 #include <limits>
-#include <stop_token>
 
 namespace XOS::PrinterSlicer {
 
@@ -31,7 +32,7 @@ struct PreviewOptions {
     /**
      * @brief Cooperative cancellation request checked during tessellation.
      */
-    std::stop_token stop_;
+    StopToken stop_;
 };
 
 }

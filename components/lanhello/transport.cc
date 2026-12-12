@@ -9,6 +9,7 @@
 
 #include "transport.h"
 #include "io-wakeup.h"
+#include "network-error.h"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +19,7 @@
 #include <system_error>
 #include <utility>
 
-#ifndef _WIN32
+#ifndef XOS_LANHELLO_WINSOCK
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -35,7 +36,7 @@ constexpr unsigned    kPort         = 5353;
 constexpr std::size_t kPacketLimit  = 9000;
 constexpr unsigned    kReceiveBatch = 8;
 
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
 using PollDescriptor = WSAPOLLFD;
 using AddressLength  = int;
 
@@ -53,7 +54,7 @@ public:
         WSADATA    data{};
         const auto status = WSAStartup(MAKEWORD(2, 2), &data);
         if (status != 0) {
-            throw std::system_error(status, std::system_category(), "LanHello: WSAStartup");
+            throw std::system_error(NetworkError(status), "LanHello: WSAStartup");
         }
     }
 
@@ -70,47 +71,14 @@ using AddressLength  = socklen_t;
 #endif
 
 /**
- * @brief Translate socket errors that callers handle uniformly across platforms.
- * @param code Native socket error value.
- * @return Portable error when available, or the original system error.
- */
-std::error_code SocketError(int code) noexcept {
-#ifdef _WIN32
-    switch (code) {
-    case WSAEOPNOTSUPP:
-    case WSAEAFNOSUPPORT:
-    case WSAEPROTONOSUPPORT:
-    case WSAESOCKTNOSUPPORT:
-    case WSAENOPROTOOPT:     return std::make_error_code(std::errc::operation_not_supported);
-    case WSAEACCES:          return std::make_error_code(std::errc::permission_denied);
-    case WSAEADDRINUSE:      return std::make_error_code(std::errc::address_in_use);
-    case WSAEADDRNOTAVAIL:   return std::make_error_code(std::errc::address_not_available);
-    case WSAENETDOWN:        return std::make_error_code(std::errc::network_down);
-    case WSAENETUNREACH:     return std::make_error_code(std::errc::network_unreachable);
-    case WSAEHOSTUNREACH:    return std::make_error_code(std::errc::host_unreachable);
-    case WSAENOTSOCK:        return std::make_error_code(std::errc::bad_file_descriptor);
-    default:                 return {code, std::system_category()};
-    }
-#else
-    const std::error_code error(code, std::generic_category());
-    if (error == std::errc::address_family_not_supported ||
-        error == std::errc::protocol_not_supported || error == std::errc::no_protocol_option ||
-        error == std::errc::function_not_supported) {
-        return std::make_error_code(std::errc::operation_not_supported);
-    }
-    return error;
-#endif
-}
-
-/**
  * @brief Retrieve the error from the last operation on this thread.
  * @return Translated socket error.
  */
 std::error_code SocketError() noexcept {
-#ifdef _WIN32
-    return SocketError(WSAGetLastError());
+#ifdef XOS_LANHELLO_WINSOCK
+    return NetworkError(WSAGetLastError());
 #else
-    return SocketError(errno);
+    return NetworkError(errno);
 #endif
 }
 
@@ -120,7 +88,7 @@ std::error_code SocketError() noexcept {
  */
 void Close(SocketHandle handle) noexcept {
     if (handle != kInvalidSocket) {
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
         closesocket(handle);
 #else
         close(handle);
@@ -171,12 +139,12 @@ bool Configure(SocketHandle handle, int family) noexcept {
     if (!SetOption(handle, SOL_SOCKET, SO_REUSEADDR, 1)) {
         return false;
     }
-#if defined(SO_REUSEPORT) && !defined(_WIN32)
+#if defined(SO_REUSEPORT) && !defined(XOS_LANHELLO_WINSOCK)
     // Some stacks also need SO_REUSEPORT to coexist with their system responder.
     // A kernel without that optional setting can still share multicast through SO_REUSEADDR.
     SetOption(handle, SOL_SOCKET, SO_REUSEPORT, 1);
 #endif
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
     u_long nonblocking = 1;
     if (ioctlsocket(handle, FIONBIO, &nonblocking) != 0) {
         return false;
@@ -188,7 +156,7 @@ bool Configure(SocketHandle handle, int family) noexcept {
 #endif
     if (family == AF_INET) {
         // POSIX requires byte values for these two IPv4 multicast options on BSD.
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
         using MulticastOption = DWORD;
 #else
         using MulticastOption = unsigned char;
@@ -242,7 +210,7 @@ bool SendTo(SocketHandle handle, const T& destination, std::string_view packet) 
 
 }  // namespace
 
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
 /**
  * @brief Initialize Winsock for both multicast and reactor notification sockets.
  * @throws std::system_error If the platform library cannot start.
@@ -274,12 +242,6 @@ std::vector<Transport> Transport::Open(const std::vector<Interface>& interfaces)
 bool Transport::Restore(std::vector<Transport>& sockets, const std::vector<Interface>& interfaces) {
     std::error_code error;
     bool            restored = false;
-    const auto      remember = [&](std::error_code status) {
-        // A disabled address family should not mask a real failure in another family.
-        if (!error || status != std::errc::operation_not_supported) {
-            error = status;
-        }
-    };
     for (const auto family : {AF_INET, AF_INET6}) {
         const auto belongs = [family](const Interface& link) {
             return link.address_.ss_family == family;
@@ -297,7 +259,7 @@ bool Transport::Restore(std::vector<Transport>& sockets, const std::vector<Inter
                     continue;
                 }
                 if (const auto status = socket.Join(link)) {
-                    remember(status);
+                    RecordNetworkFailure(error, status);
                 } else {
                     restored = true;
                 }
@@ -318,7 +280,7 @@ bool Transport::Restore(std::vector<Transport>& sockets, const std::vector<Inter
                 sockets.push_back(std::move(socket));
             }
         } catch (const std::system_error& failure) {
-            remember(failure.code());
+            RecordNetworkFailure(error, failure.code());
         }
     }
     if (sockets.empty()) {
@@ -354,7 +316,7 @@ std::error_code Transport::Receive(
         descriptors[descriptorCount].events = POLLIN;
         ++descriptorCount;
     }
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
     const auto ready = WSAPoll(
         descriptors.data(), static_cast<ULONG>(descriptorCount), static_cast<int>(wait.count()));
 #else
@@ -363,7 +325,7 @@ std::error_code Transport::Receive(
 #endif
     if (ready < 0) {
         const auto error = SocketError();
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
         if (error.value() == WSAEINTR) {
 #else
         if (error.value() == EINTR) {
@@ -387,9 +349,7 @@ std::error_code Transport::Receive(
     std::error_code error;
     for (std::size_t i = 0; i < sockets.size(); ++i) {
         if (const auto failure = sockets[i].ReadReady(descriptors[i].revents, receive)) {
-            if (!error || failure != std::errc::operation_not_supported) {
-                error = failure;
-            }
+            RecordNetworkFailure(error, failure);
             Close(std::exchange(sockets[i].handle_, kInvalidSocket));
         }
     }
@@ -420,13 +380,13 @@ std::error_code Transport::ReadReady(
         if (status != 0) {
             return SocketError();
         }
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
         // An ICMP port-unreachable can surface as a reset on a working UDP socket.
         if (cause == WSAECONNRESET && (events & POLLHUP) == 0) {
             return {};
         }
 #endif
-        return cause != 0 ? SocketError(cause) : std::make_error_code(std::errc::io_error);
+        return cause != 0 ? NetworkError(cause) : std::make_error_code(std::errc::io_error);
     }
     if ((events & POLLIN) == 0) {
         return {};
@@ -439,7 +399,7 @@ std::error_code Transport::ReadReady(
         const auto       count = ReadDatagram(bytes, source, scope);
         if (count < 0) {
             const auto error = SocketError();
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
             if (error.value() == WSAEWOULDBLOCK || error.value() == WSAEINTR ||
                 error.value() == WSAEMSGSIZE || error.value() == WSAECONNRESET) {
 #else
@@ -486,7 +446,7 @@ std::error_code Transport::ReadReady(
  */
 Transport::Transport(Transport&& other) noexcept
     : handle_(std::exchange(other.handle_, kInvalidSocket)),
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
       receive_message_(other.receive_message_),
 #else
       packet_info_(other.packet_info_),
@@ -502,7 +462,7 @@ Transport::Transport(Transport&& other) noexcept
 Transport& Transport::operator=(Transport&& other) noexcept {
     if (this != &other) {
         Close(std::exchange(handle_, std::exchange(other.handle_, kInvalidSocket)));
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
         receive_message_ = other.receive_message_;
 #else
         packet_info_ = other.packet_info_;
@@ -562,7 +522,7 @@ std::error_code Transport::Send(const Interface& link, std::string_view packet) 
  * @throws std::system_error If opening or configuring fails.
  */
 Transport::Transport(int family) {
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
     EnsureWinsock();
     handle_ = WSASocketW(family, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0, WSA_FLAG_NO_HANDLE_INHERIT);
 #else
@@ -575,7 +535,7 @@ Transport::Transport(int family) {
     }
 
     if (family == AF_INET6) {
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
         if (SetOption(handle_, IPPROTO_IPV6, IPV6_PKTINFO, DWORD{1})) {
             GUID  extension = WSAID_WSARECVMSG;
             DWORD written   = 0;
@@ -592,7 +552,7 @@ Transport::Transport(int family) {
                 receive_message_ = nullptr;
             }
         }
-#elif defined(IPV6_RECVPKTINFO)
+#elif defined(IPV6_RECVPKTINFO) && defined(IPV6_PKTINFO)
         packet_info_ = SetOption(handle_, IPPROTO_IPV6, IPV6_RECVPKTINFO, 1);
 #endif
     }
@@ -611,7 +571,7 @@ std::ptrdiff_t Transport::ReadDatagram(
     unsigned&         scope) const noexcept {
     // A global IPv6 source has no zone in sockaddr_in6. Link-local records in the
     // same response still need the local receiving interface index.
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
     if (receive_message_) {
         alignas(WSACMSGHDR) std::array<char, WSA_CMSG_SPACE(sizeof(IN6_PKTINFO))> control;
         WSABUF payload{static_cast<ULONG>(buffer.size()), buffer.data()};
@@ -635,7 +595,7 @@ std::ptrdiff_t Transport::ReadDatagram(
         }
         return count;
     }
-#elif defined(IPV6_RECVPKTINFO)
+#elif defined(IPV6_RECVPKTINFO) && defined(IPV6_PKTINFO)
     if (packet_info_) {
         alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(in6_pktinfo))> control;
         iovec  payload{buffer.data(), buffer.size()};

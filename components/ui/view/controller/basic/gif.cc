@@ -7,7 +7,7 @@
 
 #include "attr/attributes.h"
 #include "renderer/gif-animation.h"
-#include "view/layout/fit-rect.h"
+#include "renderer/fit-rect.h"
 #include "common/files/util.h"
 
 #include "include/core/SkCanvas.h"

@@ -55,8 +55,8 @@ Result<DesktopShortcutResult> Backend::CreateDesktopShortcut(
     if (!ValidShortcutName(options.name_)) {
         return Error{ErrorCode::INVALID_ARGUMENT, "A valid desktop shortcut name is required"};
     }
-    if (!options.target_.empty() &&
-        (!options.target_.is_absolute() || !XOS::Common::IsValidFilePath(options.target_))) {
+    if (!options.target_.empty() && (!Internal::IsAbsolutePath(options.target_) ||
+                                     !XOS::Common::IsValidFilePath(options.target_))) {
         return Error{ErrorCode::INVALID_ARGUMENT, "The shortcut target must be an absolute path"};
     }
 #if defined(NXR_PLATFORM_HAS_DESKTOP_SHORTCUT)
@@ -127,7 +127,6 @@ void CompleteDesktopShortcutPresence(
 Availability QueryNativeDesktopShortcutPresence(const Backend& backend) {
     return QueryNativeDesktopShortcut(backend);
 }
-#endif
 
 /**
  * @brief Reads the candidate type while preserving broken shortcut links.
@@ -180,6 +179,7 @@ Result<std::filesystem::file_status> CheckShortcutTarget(const std::filesystem::
     }
     return status;
 }
+#endif
 
 /**
  * @brief Recognizes a preexisting entry as a conflict.

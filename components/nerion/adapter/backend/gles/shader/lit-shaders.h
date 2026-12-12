@@ -13,6 +13,7 @@
 #include "../../../matcap-shading.h"
 #include "../../../toon-shading.h"
 #include "../../../punctual-light-shading.h"
+#include "../../../environment-shadow-shading.h"
 #include "../../../rect-area-shading.h"
 #include "../../../pbr-shading.h"
 #include "../../../transmission-shading.h"
@@ -138,6 +139,7 @@ void main() {
  * @param substrateEffects Whether optional lobes below clearcoat may contribute.
  * @param transmission Whether the material samples the opaque backdrop.
  * @param shadowSampling Whether the program can sample the View's shadow atlas.
+ * @param environmentShadows Whether the packed light list includes distant HDR sources.
  * @param ambientGuides Whether to write the opaque normal and ambient radiance targets.
  * @return GLSL ES source with the selected sampler interface.
  */
@@ -148,7 +150,8 @@ inline std::string GlesLitFragment(
     bool substrateEffects,
     bool transmission,
     bool shadowSampling,
-    bool ambientGuides) {
+    bool ambientGuides,
+    bool environmentShadows) {
     // GLSL spellings of the shader operations shared with Metal.
     std::string source = "#version 300 es\n#extension GL_EXT_texture_query_lod : enable\n";
     if (clearcoat) {
@@ -295,12 +298,14 @@ layout(location=2) out uvec4 guideResponse;
         .append(punctualLightShading)
         .append(glslRectAreaTables)
         .append(rectAreaShading)
-        .append(rectAreaContribution)
         .append(glslEnvironmentRadiance)
         .append(basicCubeShading)
         .append(environmentBoxShading)
         .append(glslScreenResponse)
         .append(shadowLightingFunctions)
+        .append(rectAreaContribution)
+        .append(environmentShadows ? "#define NXR_ENVIRONMENT_SHADOWS 1\n" : "")
+        .append(environmentShadows ? environmentShadowShading : "")
         .append(kShadowMaterialShading)
         .append(kDepthMaterialShading)
         .append(kSpriteShading)

@@ -32,7 +32,9 @@ try {
     execFileSync('xmake', ['build', 'zlib_tests'], { stdio: 'inherit' });
     execFileSync('xmake', ['run', 'zlib_tests', directory], { stdio: 'inherit', timeout: 30_000 });
     for (const [format, , decompress] of formats) {
-        assert.deepEqual(decompress(fs.readFileSync(path.join(directory, format + '.cpp'))), input, format);
+        for (const suffix of ['.cpp', '.fast']) {
+            assert.deepEqual(decompress(fs.readFileSync(path.join(directory, format + suffix))), input, format);
+        }
     }
     console.log(`Bidirectional node:zlib interoperability passed (${process.version}).`);
 } finally {

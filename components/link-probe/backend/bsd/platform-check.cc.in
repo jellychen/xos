@@ -1,0 +1,26 @@
+/**
+ * @file platform-check.cc.in
+ * @brief Checks whether an explicitly selected BSD-compatible SDK provides kqueue and ICMP.
+ */
+
+#include <sys/types.h>
+#include <sys/event.h>
+#include <sys/socket.h>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <netinet/ip.h>
+#include <netinet/ip_icmp.h>
+#include <netinet/icmp6.h>
+
+/**
+ * @brief Require the socket and event declarations used by the backend.
+ * @return A value referencing the native functions so the build probe also checks linkage.
+ */
+int main() {
+    struct kevent event{};
+    EV_SET(&event, 0, EVFILT_READ, EV_ADD, 0, 0, static_cast<decltype(event.udata)>(0));
+    sockaddr_in6 address{};
+    return kevent(kqueue(), &event, 1, nullptr, 0, nullptr) +
+           inet_pton(AF_INET6, "::1", &address.sin6_addr) + ICMP_TIMXCEED + ICMP6_TIME_EXCEEDED;
+}

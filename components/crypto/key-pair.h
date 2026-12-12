@@ -6,6 +6,10 @@
 #ifndef XOS_CRYPTO_KEY_PAIR_H
 #define XOS_CRYPTO_KEY_PAIR_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_BACKEND
+
 #include "key-gen-options.h"
 #include "key-object.h"
 
@@ -28,5 +32,7 @@ struct KeyPair {
 [[nodiscard]] KeyPair GenerateKeyPairSync(std::string_view type, const KeyGenOptions& options = {});
 
 }  // namespace XOS::Crypto
+
+#endif  // XOS_CRYPTO_HAS_BACKEND
 
 #endif

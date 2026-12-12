@@ -85,7 +85,7 @@ SliceError TraceThinRing(
     const EdgeIndex&    section,
     glm::dvec2          origin,
     const SliceOptions& options,
-    std::stop_token     stop,
+    StopToken           stop,
     const Contour&      hole,
     const Contour&      outer,
     Layer&              layer) {
@@ -210,7 +210,7 @@ SliceError TraceThinRings(
     const EdgeIndex&    section,
     glm::dvec2          origin,
     const SliceOptions& options,
-    std::stop_token     stop,
+    StopToken           stop,
     Layer&              layer,
     std::vector<bool>&  recovered) {
     const auto& contours = layer.contours_;

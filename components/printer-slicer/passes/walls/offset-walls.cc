@@ -10,6 +10,7 @@
 
 #include "../../geometry/scan-line.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <unordered_map>
@@ -141,7 +142,7 @@ SliceError Stitch(
     double                       width,
     PathRole                     role,
     std::size_t                  limit,
-    std::stop_token              stop,
+    StopToken                    stop,
     Layer&                       layer) {
     // Index starts and ends separately so open paths can grow in both directions.
     std::array<std::unordered_multimap<std::uint64_t, std::size_t>, 2> positions;
@@ -431,7 +432,7 @@ SliceError AddThinWalls(
     const EdgeIndex&         index,
     glm::dvec2               origin,
     const SliceOptions&      options,
-    std::stop_token          stop,
+    StopToken                stop,
     const std::vector<bool>& recovered,
     Layer&                   layer) {
     const double width  = options.line_width_;
@@ -526,7 +527,7 @@ SliceError BuildWalls(
     glm::dvec2          origin,
     const SliceOptions& options,
     double              pitch,
-    std::stop_token     stop,
+    StopToken           stop,
     Layer&              layer) {
     std::vector<Fragment> fragments;
     const double          width = options.line_width_;

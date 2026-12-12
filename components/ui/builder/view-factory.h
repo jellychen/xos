@@ -52,6 +52,9 @@ struct ViewDefinition {
      * @brief Resolve src relative to the layout directory when it names a local asset.
      */
     bool src_is_file_ = true;
+
+    /** @brief Preserve HTTP(S) sources for components that also load local files. */
+    bool src_accepts_http_ = false;
 };
 
 /**
@@ -113,6 +116,12 @@ public:
      * @return Owned detached view, or null for an unknown tag or failed constructor.
      */
     [[nodiscard]] std::shared_ptr<Element> Create(std::string_view name) const;
+
+    /**
+     * @brief Enumerate enabled XML tags, including aliases and application registrations.
+     * @return Owned snapshot in case-sensitive alphabetical order.
+     */
+    [[nodiscard]] std::vector<std::string> GetRegisteredTags() const;
 
 private:
 

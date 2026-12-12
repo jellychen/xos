@@ -27,14 +27,15 @@ float4 WideLineColor(float4 position, float4 color, float edgeCoverage, float cl
      * Replacing draws with hardware alpha-to-coverage store straight RGB in
      * surviving samples. Blended draws use premultiplied RGB.
      */
-    const bool sampleCoverage = rasterCoverage.x > 0.0;
+    const bool sampleCoverage = kAlphaToCoverage;
     const uint flags = uint(lineRaster.w);
     const float alpha = edgeCoverage * clipCoverage *
         (((flags & 8u) || sampleCoverage) ? saturate(color.a) : 1.0);
     const bool noFog = (flags & 64u) != 0;
     const float eyeDepth = 1.0 / position.w;
-    return sampleCoverage ? CoverageColor(color.rgb, alpha, position, eyeDepth, noFog)
+    const float4 source = sampleCoverage ? CoverageColor(color.rgb, alpha, position, eyeDepth, noFog)
         : ApplySceneFog(SceneOutput(float4(color.rgb * alpha, alpha)), position, eyeDepth, noFog);
+    return ScaleBlendSource(source);
 }
 )hlsl";
 

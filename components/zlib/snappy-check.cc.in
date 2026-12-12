@@ -1,0 +1,15 @@
+/**
+ * @file snappy-check.cc.in
+ * @brief Verify the target's raw Snappy C API.
+ */
+
+#include <snappy-c.h>
+
+/**
+ * @brief Link the block encoder and validator.
+ * @return Combined values from the link check.
+ */
+int main() {
+    return static_cast<int>(snappy_max_compressed_length(1)) +
+           snappy_validate_compressed_buffer("", 0);
+}

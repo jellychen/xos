@@ -9,10 +9,10 @@
 #include "../layer.h"
 #include "../slice-error.h"
 #include "edge.h"
+#include "../stop-token.h"
 
 #include <array>
 #include <limits>
-#include <stop_token>
 #include <vector>
 
 #include <glm/common.hpp>
@@ -129,7 +129,7 @@ void VisitEdges(const EdgeIndex& index, const Predicate& intersects, const Visit
  * @throws std::bad_alloc If indexing or normalization storage cannot be allocated.
  */
 [[nodiscard]] SliceError
-IndexContours(Layer& layer, glm::dvec2 origin, std::stop_token stop, EdgeIndex& index);
+IndexContours(Layer& layer, glm::dvec2 origin, StopToken stop, EdgeIndex& index);
 
 }
 

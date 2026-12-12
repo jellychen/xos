@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <future>
@@ -438,6 +439,15 @@ int main(int argc, char** argv) {
     const bool requireLoopback = argc == 2 && std::string_view(argv[1]) == "--require-loopback";
     Require(argc == 1 || requireLoopback, "Usage: link_probe_tests [--require-loopback]");
     Require(IsSupported(), "Missing native test backend");
+#if defined(_WIN32)
+    constexpr int kMissingOption = WSAENOPROTOOPT;
+#else
+    constexpr int kMissingOption = ENOPROTOOPT;
+#endif
+    const auto missing = Detail::SocketError(kMissingOption);
+    Require(
+        missing.status_ == Status::UNSUPPORTED && missing.native_error_ == kMissingOption,
+        "A missing socket option must preserve its native error and report unsupported");
     Require(Run("").status_ == Status::INVALID_ARGUMENT, "Empty host accepted");
     Require(
         Run(std::string_view("x\0y", 3)).status_ == Status::INVALID_ARGUMENT,

@@ -6,6 +6,8 @@
 #ifndef NXR_COMPONENTS_BARCODE_BARCODE_H
 #define NXR_COMPONENTS_BARCODE_BARCODE_H
 
+#include "system-support.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -42,7 +44,8 @@ enum class PixelFormat {
  * @param format Pixel layout. The default reads grayscale or a camera's Y plane.
  * @param rowBytes Byte distance between rows. Zero means tightly packed rows.
  * @return An owned UTF-8 string, or the original bytes for a symbol explicitly marked binary.
- *     Returns std::nullopt for invalid input or when no QR code can be decoded.
+ *     Returns std::nullopt for unsupported builds, invalid input or a failed scan.
+ * @see IsCurrentSystemSupported()
  * @throws std::bad_alloc If the image or result cannot be allocated.
  * @details Calls can run concurrently. An empty decoded payload is an engaged optional.
  */

@@ -4,6 +4,7 @@
  */
 
 #include "large-file-offsets.h"
+#include "posix-support.h"
 
 #include "mapped-file-native.h"
 #include "../functional/scope-exit.h"
@@ -13,7 +14,7 @@
 
 #if defined(_WIN32)
 #include <windows.h>
-#elif defined(__APPLE__) || defined(__unix__)
+#elif defined(COMMON_HAS_POSIX_FILES)
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -45,7 +46,7 @@ std::error_code ViewError(DWORD code) noexcept {
     default:                     return {static_cast<int>(code), std::system_category()};
     }
 }
-#elif defined(__APPLE__) || defined(__unix__)
+#elif defined(COMMON_HAS_POSIX_FILES)
 /**
  * @brief Retry an interruptible native operation and preserve its failure status.
  * @param operation Syscall wrapper using the C negative-result convention.
@@ -117,7 +118,7 @@ std::size_t FileMappingAlignment() noexcept {
     SYSTEM_INFO info{};
     GetSystemInfo(&info);
     return info.dwAllocationGranularity;
-#elif defined(__APPLE__) || defined(__unix__)
+#elif defined(COMMON_HAS_POSIX_FILES)
     const auto page = sysconf(_SC_PAGESIZE);
     return page > 0 ? static_cast<std::size_t>(page) : 0;
 #else
@@ -190,7 +191,7 @@ View MapNativeFile(
     std::int64_t       offset,
     std::size_t        size,
     MappedFile::Access access) noexcept {
-#if defined(_WIN32) || defined(__APPLE__) || defined(__unix__)
+#if defined(_WIN32) || defined(COMMON_HAS_POSIX_FILES)
     using Access = MappedFile::Access;
 #endif
 #if defined(_WIN32)
@@ -217,7 +218,7 @@ View MapNativeFile(
         static_cast<DWORD>(position),
         size);
     return address ? View::Success(address) : View::Failure(ViewError(GetLastError()));
-#elif defined(__APPLE__) || defined(__unix__)
+#elif defined(COMMON_HAS_POSIX_FILES)
     static_assert(sizeof(off_t) >= sizeof(std::int64_t));
     const bool writable = access != Access::READ_ONLY;
     const bool shared   = writable && access != Access::READ_WRITE_COPY;
@@ -258,7 +259,7 @@ void UnmapNativeFile(void* address, std::size_t size) noexcept {
 #if defined(_WIN32)
     static_cast<void>(size);
     UnmapViewOfFile(address);
-#elif defined(__APPLE__) || defined(__unix__)
+#elif defined(COMMON_HAS_POSIX_FILES)
     munmap(address, size);
 #else
     static_cast<void>(address);
@@ -275,7 +276,7 @@ void UnmapNativeFile(void* address, std::size_t size) noexcept {
 std::error_code FlushNativeFileView(void* address, std::size_t size) noexcept {
 #if defined(_WIN32)
     return FlushViewOfFile(address, size) ? std::error_code{} : ViewError(GetLastError());
-#elif defined(__APPLE__) || defined(__unix__)
+#elif defined(COMMON_HAS_POSIX_FILES)
     if (RetryInterrupted([&] { return msync(address, size, MS_SYNC); }) == 0) {
         return {};
     }

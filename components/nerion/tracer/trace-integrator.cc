@@ -24,6 +24,9 @@
 #include <mutex>
 #include <numbers>
 #include <numeric>
+#if defined(NXR_NERION_PARALLEL)
+#include <oneapi/tbb/enumerable_thread_specific.h>
+#endif
 #if !NXR_TRACER_COOPERATIVE
 #include <thread>
 #endif
@@ -35,6 +38,11 @@ namespace {
  * @brief GPU pixel tile size and a smaller independent CPU scheduling unit.
  */
 constexpr std::size_t kGpuTile = 8192, kCpuTile = 256;
+
+/**
+ * @brief Limit simultaneously resident host path states when the GPU only traces intersections.
+ */
+constexpr std::size_t kHostQueryPaths = 65536;
 
 /**
  * @brief Retain the transport state for one sample while its rays are batched.
@@ -72,15 +80,16 @@ struct TracePath {
     std::uint32_t random_{};
 
     /**
-     * @brief Progressively stratified choice of the first visible surface's direct light.
+     * @brief Absolute sample and per-pixel scramble independent of tile and dispatch boundaries.
      */
-    float primary_light_sample_{};
+    std::uint32_t sample_{}, pixel_seed_{};
 
     /**
      * @brief Number of scattering events and preceding directional density for MIS.
      */
     unsigned bounces_{};
     float    scattering_pdf_{};
+    float    minimum_pdf_{std::numeric_limits<float>::infinity()};
 
     /**
      * @brief Light selection at the preceding scatter, retained for emitter and environment MIS.
@@ -125,17 +134,54 @@ glm::vec3 RandomTriple(std::uint32_t& state) noexcept {
 }
 
 /**
- * @brief Generate a jittered primary ray respecting the camera depth interval.
+ * @brief Rotate a low-discrepancy sequence on the first scattering disk and lobe selector.
+ * @param path Sampling coordinates and evolving RNG for later scattering events.
+ * @return Lobe, azimuth and squared radius in the unit cube.
+ */
+glm::vec3 ScatterVariates(TracePath& path) noexcept {
+    if (path.bounces_ > 1) {
+        return RandomTriple(path.random_);
+    }
+    const auto coordinate = [&](unsigned salt, unsigned increment) {
+        const auto bits = Permute(path.pixel_seed_ ^ salt) + path.sample_ * increment;
+        return float(bits >> 8u) * 0x1p-24f;
+    };
+    if (path.bounces_ == 1) {
+        return {coordinate(0x94d049bbu, 0x6a09e667u), Random(path.random_), Random(path.random_)};
+    }
+    // R2 increments stratify the two angular coordinates jointly.
+    return {
+        coordinate(0xe7037ed1u, 0x9e3779b9u),
+        coordinate(0x76d83af5u, 0xc13fa9a9u),
+        coordinate(0x1b56c4e9u, 0x91e10da5u)};
+}
+
+/**
+ * @brief Generate a scrambled Sobol primary ray respecting the camera depth interval.
  * @param scene Captured camera and crop bounds.
  * @param size Output image dimensions.
  * @param pixel Pixel offset in top-down row-major order.
- * @param state Path PRNG state.
+ * @param sample Absolute sample index.
+ * @param pixelSeed Scramble shared by all samples of this pixel.
  * @return Primary world ray.
  */
-TraceRay
-CameraRay(const TraceScene& scene, PixelSize size, unsigned pixel, std::uint32_t& state) noexcept {
-    const auto x      = (static_cast<float>(pixel % size.width_) + Random(state)) / size.width_;
-    const auto y      = (static_cast<float>(pixel / size.width_) + Random(state)) / size.height_;
+TraceRay CameraRay(
+    const TraceScene& scene,
+    PixelSize         size,
+    unsigned          pixel,
+    unsigned          sample,
+    std::uint32_t     pixelSeed) noexcept {
+    // Fold the base-two Pascal matrix, then scramble both dimensions with odd multipliers.
+    auto row = sample;
+    row ^= row >> 16u;
+    row ^= (row >> 8u) & 0x00ff00ffu;
+    row ^= (row >> 4u) & 0x0f0f0f0fu;
+    row ^= (row >> 2u) & 0x33333333u;
+    row ^= (row >> 1u) & 0x55555555u;
+    const auto cx = glm::bitfieldReverse(sample * 0x9e3779b9u + Permute(pixelSeed ^ 0x68bc21ebu));
+    const auto cy = glm::bitfieldReverse(row * 0x85ebca6bu + Permute(pixelSeed ^ 0xc2b2ae35u));
+    const auto x  = (float(pixel % size.width_) + float(cx >> 8u) * 0x1p-24f) / size.width_;
+    const auto y  = (float(pixel / size.width_) + float(cy >> 8u) * 0x1p-24f) / size.height_;
     const auto offset = scene.right_ * glm::mix(scene.bounds_[0], scene.bounds_[1], x) +
                         scene.up_ * glm::mix(scene.bounds_[3], scene.bounds_[2], y);
     if (scene.orthographic_) {
@@ -275,10 +321,9 @@ void SampleDirect(
     path.light_triangle_ = TraceHit::miss_;
     const auto& lights   = scene.lighting_;
     const auto  punctual = static_cast<unsigned>(lights.camera_.w);
-    // For a constant sky, the cosine BSDF already importance-samples Lambertian irradiance.
+    // A continuing BSDF path already samples a constant sky, including glossy transmission.
     const auto sampleEnvironment =
-        environment.Available() &&
-        !(canBounce && surface.diffuse_only_ && !surface.toon_ && environment.Uniform());
+        environment.Available() && (!environment.Uniform() || !canBounce);
     const auto count = LightCount(lights, sampleEnvironment, emitters);
     if (canBounce) {
         path.previous_light_count_     = count;
@@ -287,10 +332,18 @@ void SampleDirect(
     if (!count) {
         return;
     }
-    const auto random = Random(path.random_);
-    const auto selector =
-        !path.bounces_ && !surface.shadow_catcher_ ? path.primary_light_sample_ : random;
-    const auto index = std::min(static_cast<unsigned>(selector * count), count - 1);
+    unsigned index{};
+    if (count > 1) {
+        // Rotate each group independently so the light choice cannot lock to one subpixel.
+        const auto shift = Permute(
+            path.pixel_seed_ ^ ((path.bounces_ + 1u) * 0xa511e9b3u) ^
+            ((path.sample_ >> 4u) * 0x68bc21ebu));
+        const auto sequence =
+            glm::bitfieldReverse(path.sample_ ^ (path.sample_ >> 1u) ^ (path.sample_ >> 2u));
+        const auto selector = surface.shadow_catcher_ ? Random(path.random_)
+                                                      : float((shift ^ sequence) >> 8u) * 0x1p-24f;
+        index               = std::min(static_cast<unsigned>(selector * count), count - 1);
+    }
     glm::vec3  direction{}, energy{};
     float      distance      = std::numeric_limits<float>::infinity();
     float      solidAnglePdf = 0;
@@ -400,6 +453,17 @@ void SampleDirect(
 }
 
 /**
+ * @brief Advance beyond a rejected crossing even when the thread flushes subnormals to zero.
+ * @param ray Query whose far endpoint must remain fixed.
+ * @param distance Rejected hit along the original ray.
+ */
+void AdvanceTraceMinimum(TraceRay& ray, float distance) noexcept {
+    const auto next =
+        std::nextafter(std::max(ray.origin_.w, distance), std::numeric_limits<float>::infinity());
+    ray.origin_.w = std::max(next, std::numeric_limits<float>::min());
+}
+
+/**
  * @brief Advance the query interval through rejected coverage, or return an accepted crossing.
  * @param scene Prepared scene geometry.
  * @param path PRNG state for independent coverage sampling per candidate.
@@ -421,8 +485,7 @@ bool AcceptTraceHit(
         return true;
     }
     // Increase only the minimum distance. Rejected cutouts must preserve the original endpoint.
-    ray.origin_.w = std::nextafter(
-        std::max(ray.origin_.w, hit.distance_), std::numeric_limits<float>::infinity());
+    AdvanceTraceMinimum(ray, hit.distance_);
     return false;
 }
 
@@ -478,7 +541,7 @@ void AdvancePath(
     const TraceHit&         hit,
     unsigned                maxBounces,
     TracePath&              path) noexcept {
-    const auto surface = EvaluateTraceSurface(scene, path.ray_, hit);
+    auto surface = EvaluateTraceSurface(scene, path.ray_, hit);
     if (surface.shadow_catcher_) {
         // A shadow receiver is a camera matte. Let a clear ray continue behind its plane.
         auto probe          = surface;
@@ -486,7 +549,7 @@ void AdvancePath(
         probe.diffuse_only_ = true;
         SampleDirect(
             scene, environment, emitters, probe, -glm::vec3{path.ray_.direction_}, false, path);
-        path.ray_.origin_.w = std::nextafter(hit.distance_, std::numeric_limits<float>::infinity());
+        AdvanceTraceMinimum(path.ray_, hit.distance_);
         path.active_        = path.ray_.origin_.w < path.ray_.direction_.w;
         path.shadow_catcher_ = glm::any(glm::notEqual(path.direct_, glm::vec3{0}));
         if (path.shadow_catcher_) {
@@ -514,6 +577,13 @@ void AdvancePath(
     if (surface.unlit_) {
         return;
     }
+    if (!surface.diffuse_only_ && path.minimum_pdf_ < scene.filter_glossy_) {
+        // The filter limits GGX alpha. Material roughness is its square root.
+        const auto floor =
+            std::sqrt(0.5f * std::sqrt(1 - path.minimum_pdf_ / scene.filter_glossy_));
+        surface.roughness_      = std::max(surface.roughness_, floor);
+        surface.coat_roughness_ = std::max(surface.coat_roughness_, floor);
+    }
     const auto view       = -glm::vec3{path.ray_.direction_};
     const auto reflected  = 1 - surface.transmission_;
     const auto irradiance = AmbientIrradiance(scene.lighting_, surface.normal_) *
@@ -527,7 +597,7 @@ void AdvancePath(
 
     const auto dielectric =
         surface.transmission_ > 0 && Random(path.random_) < surface.transmission_;
-    const auto random = RandomTriple(path.random_);
+    const auto random = ScatterVariates(path);
     const auto sample =
         dielectric ? SampleTraceDielectric(surface, view, random)
                    : TraceScatterSample{.direction_ = SampleTraceReflection(surface, view, random)};
@@ -546,6 +616,7 @@ void AdvancePath(
         }
         path.throughput_ *= response / pdf;
         path.scattering_pdf_ = pdf;
+        path.minimum_pdf_    = std::min(path.minimum_pdf_, pdf);
     }
     if (dielectric && !surface.thin_walled_ && glm::dot(surface.geometric_, outgoing) < 0) {
         path.absorption_ = surface.front_ ? surface.absorption_ : glm::vec3{0};
@@ -741,7 +812,6 @@ void IntegrateTile(
             auto layer = static_cast<unsigned>(begin / tilePixels);
             auto local = begin % tilePixels;
             while (begin < end) {
-                const auto sequence = glm::bitfieldReverse(sample + layer);
                 const auto seed     = (sample + layer) * 0x85ebca6bu;
                 const auto finish   = begin + std::min(end - begin, tilePixels - local);
                 for (; begin < finish; ++begin, ++local) {
@@ -749,11 +819,10 @@ void IntegrateTile(
                     const auto pixel     = static_cast<unsigned>(locations[local]);
                     path                 = {};
                     const auto pixelSeed = options.seed_ ^ (pixel * 0x9e3779b9u);
-                    // A per-pixel scramble keeps each sample uniform while preserving strata.
-                    const auto light           = Permute(pixelSeed ^ 0xa511e9b3u) ^ sequence;
-                    path.primary_light_sample_ = static_cast<float>(light >> 8u) * 0x1p-24f;
-                    path.random_               = seed ^ pixelSeed;
-                    path.ray_     = CameraRay(scene, options.size_, pixel, path.random_);
+                    path.sample_         = sample + layer;
+                    path.pixel_seed_     = pixelSeed;
+                    path.random_         = seed ^ pixelSeed;
+                    path.ray_     = CameraRay(scene, options.size_, pixel, path.sample_, pixelSeed);
                     active[begin] = static_cast<unsigned>(begin);
                 }
                 local = 0;
@@ -903,6 +972,7 @@ void IntegrateTile(
  * @param denoise Whether OIDN guide data is required.
  * @param stop Current render cancellation token.
  * @param tileRenderer Optional device kernel that integrates complete paths.
+ * @param indexedPixels Whether the device can combine disjoint tiles in one submission.
  */
 TraceIntegrator::TraceIntegrator(
     const TraceScene&   scene,
@@ -911,7 +981,8 @@ TraceIntegrator::TraceIntegrator(
     bool                cpu,
     bool                denoise,
     TraceStopToken      stop,
-    TraceTileRenderer   tileRenderer)
+    TraceTileRenderer   tileRenderer,
+    bool                indexedPixels)
     : scene_(scene),
       options_(options),
       query_(std::move(query)),
@@ -920,7 +991,8 @@ TraceIntegrator::TraceIntegrator(
       environment_(tile_renderer_ ? TraceEnvironment{} : TraceEnvironment{scene, stop}),
       emitters_(tile_renderer_ ? TraceEmitters{} : TraceEmitters{scene, stop}),
       cpu_(cpu),
-      denoise_(denoise) {
+      denoise_(denoise),
+      indexed_pixels_(indexedPixels) {
     if (stop.stop_requested()) {
         return;
     }
@@ -938,12 +1010,155 @@ TraceIntegrator::TraceIntegrator(
 TraceIntegrator::~TraceIntegrator() = default;
 
 /**
+ * @brief Test for early termination without summing the entire frame.
+ * @return True for an adaptive image with no active tiles remaining.
+ */
+bool TraceIntegrator::Converged() const noexcept {
+    return adaptive_ && adaptive_->AllConverged();
+}
+
+/**
+ * @brief Allocate serial path queues on first use and retain their capacity between passes.
+ * @return Job-owned scratch for the unshared CPU execution path.
+ */
+TraceTileScratch& TraceIntegrator::SerialScratch() {
+    if (!serial_scratch_) {
+        serial_scratch_ = std::make_unique<TraceTileScratch>();
+    }
+    return *serial_scratch_;
+}
+
+/**
  * @brief Bound a sampling pass independently of the preview cadence.
  * @param samples Completed sample index.
  * @return Next convergence check or the configured SPP cap.
  */
 unsigned TraceIntegrator::NextCheck(unsigned samples) const noexcept {
     return adaptive_ ? adaptive_->NextCheck(samples) : options_.samples_per_pixel_;
+}
+
+/**
+ * @brief Submit a dense or indexed output slice, retrying only uncommitted work.
+ * @param pixel First linear frame index.
+ * @param extent Shape of the output slice.
+ * @param first Inclusive start sample.
+ * @param end Exclusive end sample.
+ * @param stop Cancellation between device submissions.
+ * @param indices Frame indices borrowed until the synchronous submission returns.
+ * @return False if the caller must retry the same range using a smaller slice.
+ */
+bool TraceIntegrator::SubmitSlice(
+    std::size_t                    pixel,
+    PixelSize                      extent,
+    unsigned                       first,
+    unsigned                       end,
+    TraceStopToken                 stop,
+    std::span<const std::uint32_t> indices) {
+    const auto destination = adaptive_ ? adaptive_->Batch() : std::span{pixels_};
+    gpu_work_.SetPixelIndices(indices);
+    try {
+        tile_renderer_(pixel, extent, first, end, destination, gpu_work_, stop);
+    } catch (const TraceException& failure) {
+        gpu_work_.SetPixelIndices({});
+        const auto count = static_cast<unsigned>(extent.width_) * extent.height_;
+        if ((failure.code_ == TraceError::OUT_OF_MEMORY ||
+             failure.code_ == TraceError::RESOURCE_LIMIT) &&
+            gpu_work_.ReducePixelLimit(count)) {
+            return false;
+        }
+        throw;
+    } catch (...) {
+        gpu_work_.SetPixelIndices({});
+        throw;
+    }
+    gpu_work_.SetPixelIndices({});
+    return true;
+}
+
+/**
+ * @brief Gather active adaptive tiles without allocating a full frame of pixel indices.
+ * @param first Inclusive start sample.
+ * @param end Exclusive end sample.
+ * @param stop Cancellation between submissions and statistical updates.
+ */
+void TraceIntegrator::RenderIndexedPass(unsigned first, unsigned end, TraceStopToken stop) {
+    const auto& plan  = adaptive_->Plan();
+    const auto  width = static_cast<unsigned>(options_.size_.width_);
+    const auto  batch = adaptive_->Batch();
+    const bool  dense = adaptive_->AllActive(first);
+    for (std::size_t origin = 0; dense && origin < batch.size() && !stop.stop_requested();) {
+        const auto count =
+            std::min<std::size_t>(batch.size() - origin, gpu_work_.Pixels(end - first));
+        if (SubmitSlice(origin, {static_cast<int>(count), 1}, first, end, stop)) {
+            origin += count;
+        }
+    }
+    std::size_t tile = dense ? plan.Count() : 0;
+    unsigned    offset{};
+    while (tile < plan.Count() && !stop.stop_requested()) {
+        const auto limit = gpu_work_.Pixels(end - first);
+        active_pixels_.clear();
+        active_pixels_.reserve(std::min<std::size_t>(limit, batch.size()));
+        while (tile < plan.Count() && active_pixels_.size() < limit) {
+            if ((tile & 4095u) == 0 && stop.stop_requested()) {
+                return;
+            }
+            if (!adaptive_->Converged(tile)) {
+                const auto [origin, extent] = plan.At(tile);
+                const auto columns          = static_cast<unsigned>(extent.width_);
+                const auto count            = columns * extent.height_;
+                if (count == 1) {
+                    active_pixels_.push_back(static_cast<std::uint32_t>(origin));
+                } else {
+                    while (offset < count && active_pixels_.size() < limit) {
+                        active_pixels_.push_back(
+                            static_cast<std::uint32_t>(origin) + (offset / columns) * width +
+                            offset % columns);
+                        ++offset;
+                    }
+                    if (offset < count) {
+                        break;
+                    }
+                    offset = 0;
+                }
+            }
+            ++tile;
+        }
+        std::span<const std::uint32_t> remaining{active_pixels_};
+        while (!remaining.empty() && !stop.stop_requested()) {
+            const auto count =
+                std::min<std::size_t>(remaining.size(), gpu_work_.Pixels(end - first));
+            const auto slice = remaining.first(count);
+            // Only singleton tiles guarantee that adjacent tile IDs follow pixel order.
+            const bool contiguous = options_.tile_size_.width_ == 1 &&
+                                    options_.tile_size_.height_ == 1 &&
+                                    slice.back() - slice.front() == count - 1;
+            if (SubmitSlice(
+                    slice.front(),
+                    {static_cast<int>(count), 1},
+                    first,
+                    end,
+                    stop,
+                    contiguous ? slice.first(0) : slice)) {
+                remaining = remaining.subspan(count);
+            }
+        }
+    }
+    if (stop.stop_requested() || !adaptive_->CheckDue(end)) {
+        return;
+    }
+    const auto merge = [&](std::size_t begin, std::size_t last) {
+        for (auto index = begin; index < last && !stop.stop_requested(); ++index) {
+            if (!adaptive_->Converged(index)) {
+                adaptive_->Merge(index, end, pixels_);
+            }
+        }
+    };
+    if (kParallelWorkEnabled && plan.Count() >= 256) {
+        ParallelForRanges(std::size_t{}, plan.Count(), 128, merge);
+    } else {
+        merge(0, plan.Count());
+    }
 }
 
 /**
@@ -954,6 +1169,10 @@ unsigned TraceIntegrator::NextCheck(unsigned samples) const noexcept {
  */
 void TraceIntegrator::RenderPass(unsigned first, unsigned end, TraceStopToken stop) {
     if (tile_renderer_) {
+        if (adaptive_ && indexed_pixels_) {
+            RenderIndexedPass(first, end, stop);
+            return;
+        }
         TraceTileCursor cursor;
         while (!stop.stop_requested() && !RenderCooperativeTile(cursor, first, end, stop)) {
             // The next slice takes its dimensions from the latest completed submissions.
@@ -964,8 +1183,8 @@ void TraceIntegrator::RenderPass(unsigned first, unsigned end, TraceStopToken st
     const auto configured = options_.tile_size_;
     const auto area = static_cast<std::size_t>(std::min(configured.width_, dimensions.width_)) *
                       std::min(configured.height_, dimensions.height_);
-    const auto batch =
-        cpu_ ? std::max(kCpuTile, area) : static_cast<std::size_t>(options_.gpu_batch_size_);
+    const auto queryLimit = std::min<std::size_t>(options_.gpu_batch_size_, kHostQueryPaths);
+    const auto batch      = std::max(area, cpu_ ? kCpuTile : queryLimit);
     const auto plan =
         adaptive_
             ? adaptive_->Plan()
@@ -1001,16 +1220,19 @@ void TraceIntegrator::RenderPass(unsigned first, unsigned end, TraceStopToken st
 
 #if !NXR_TRACER_COOPERATIVE
     if (cpu_ && tiles > 1 && (!options_.cpu_threads_ || options_.cpu_threads_ > 1)) {
-        if (kParallelWorkEnabled && !options_.cpu_threads_) {
-            // Use the persistent Nerion host pool for repeated progressive passes.
+#if defined(NXR_NERION_PARALLEL)
+        if (!options_.cpu_threads_) {
+            // Work stealing can give one thread several ranges. Reuse its queues for the pass.
+            oneapi::tbb::enumerable_thread_specific<TraceTileScratch> workers;
             ParallelForRanges(std::size_t{}, tiles, 4, [&](std::size_t begin, std::size_t finish) {
-                TraceTileScratch scratch;
+                auto& scratch = workers.local();
                 for (auto index = begin; index < finish && !stop.stop_requested(); ++index) {
                     renderTile(index, scratch, stop);
                 }
             });
             return;
         }
+#endif
         const auto               requested = options_.cpu_threads_
                                                  ? options_.cpu_threads_
                                                  : std::max(std::thread::hardware_concurrency(), 1u);
@@ -1057,7 +1279,7 @@ void TraceIntegrator::RenderPass(unsigned first, unsigned end, TraceStopToken st
     }
 #endif
 
-    TraceTileScratch scratch;
+    auto& scratch = SerialScratch();
     for (std::size_t index = 0; index < tiles && !stop.stop_requested(); ++index) {
         renderTile(index, scratch, stop);
     }
@@ -1084,7 +1306,7 @@ bool TraceIntegrator::RenderCooperativeTile(
     const auto limit = tile_renderer_ ? std::size_t{gpu_work_.Pixels(end - first)} : logicalLimit;
     const auto plan  = adaptive_ ? adaptive_->Plan()
                                  : TraceTilePlan{options_.size_, options_.tile_size_, logicalLimit};
-    while (adaptive_ && cursor.tile_ < plan.Count() && adaptive_->Converged(cursor.tile_)) {
+    while (adaptive_ && cursor.tile_ < plan.Count() && !adaptive_->PendingTile(cursor.tile_, end)) {
         ++cursor.tile_;
     }
     if (cursor.tile_ >= plan.Count()) {
@@ -1097,30 +1319,33 @@ bool TraceIntegrator::RenderCooperativeTile(
     if (!cursor.offset_) {
         auto tile     = firstTile;
         auto groupEnd = cursor.tile_ + 1;
+        cursor.group_rows_ = 1;
         if (adaptive_ && tile_renderer_ && !options_.tile_size_.width_) {
             const auto frameWidth     = static_cast<std::size_t>(options_.size_.width_);
             const auto remainingWidth = frameWidth - origin % frameWidth;
             while (groupEnd < plan.Count() &&
                    static_cast<std::size_t>(tile.width_) < remainingWidth &&
-                   !adaptive_->Converged(groupEnd)) {
+                   adaptive_->PendingTile(groupEnd, end)) {
                 tile.width_ += plan.At(groupEnd).second.width_;
                 ++groupEnd;
             }
-            // Full active bands share GPU dispatches vertically as well. The work controller
-            // still limits each submitted slice, even when the entire frame is active.
-            if (static_cast<std::size_t>(tile.width_) == frameWidth) {
-                const auto columns = groupEnd - cursor.tile_;
-                while (columns <= plan.Count() - groupEnd) {
-                    const auto rowEnd = groupEnd + columns;
-                    auto       next   = groupEnd;
-                    while (next < rowEnd && !adaptive_->Converged(next)) {
+            // A completed statistical group records its sample count at merge. Reuse that
+            // marker to coalesce partial rows without allocating a second activity mask.
+            // At preview boundaries only full rows can advance the cursor unambiguously.
+            const auto columns = plan.Columns();
+            if (adaptive_->CheckDue(end) || groupEnd - cursor.tile_ == columns) {
+                for (auto rowEnd = groupEnd; columns <= plan.Count() - rowEnd;) {
+                    rowEnd += columns;
+                    const auto rowStart = rowEnd - (groupEnd - cursor.tile_);
+                    auto       next     = rowStart;
+                    while (next < rowEnd && adaptive_->PendingTile(next, end)) {
                         ++next;
                     }
                     if (next != rowEnd) {
                         break;
                     }
-                    tile.height_ += plan.At(groupEnd).second.height_;
-                    groupEnd = rowEnd;
+                    tile.height_ += plan.At(rowStart).second.height_;
+                    ++cursor.group_rows_;
                 }
             }
         }
@@ -1136,23 +1361,12 @@ bool TraceIntegrator::RenderCooperativeTile(
         static_cast<int>(std::min(limit, width - x)),
         x == 0 && width <= limit ? static_cast<int>(std::min(limit / width, tile.height_ - y)) : 1};
     const auto count       = static_cast<unsigned>(extent.width_) * extent.height_;
-    const auto destination = adaptive_ ? adaptive_->Batch() : std::span{pixels_};
     if (tile_renderer_) {
-        try {
-            tile_renderer_(pixel, extent, first, end, destination, gpu_work_, stop);
-        } catch (const TraceException& failure) {
-            if ((failure.code_ == TraceError::OUT_OF_MEMORY ||
-                 failure.code_ == TraceError::RESOURCE_LIMIT) &&
-                gpu_work_.ReducePixelLimit(count)) {
-                // Keep the tile cursor and sample interval until a smaller slice commits.
-                return false;
-            }
-            throw;
+        if (!SubmitSlice(pixel, extent, first, end, stop)) {
+            return false;
         }
     } else {
-        if (!cooperative_scratch_) {
-            cooperative_scratch_ = std::make_unique<TraceTileScratch>();
-        }
+        const auto destination = adaptive_ ? adaptive_->Batch() : std::span{pixels_};
         IntegrateTile(
             scene_,
             environment_,
@@ -1163,11 +1377,11 @@ bool TraceIntegrator::RenderCooperativeTile(
             extent,
             destination,
             denoise_ ? &guides_ : nullptr,
-            cpu_ ? kCpuTile : options_.gpu_batch_size_,
+            cpu_ ? kCpuTile : std::max<std::size_t>(count, std::min(hardLimit, kHostQueryPaths)),
             !cpu_,
             first,
             end,
-            *cooperative_scratch_,
+            SerialScratch(),
             stop);
     }
     if (stop.stop_requested()) {
@@ -1176,11 +1390,17 @@ bool TraceIntegrator::RenderCooperativeTile(
     cursor.offset_ += count;
     if (cursor.offset_ == width * tile.height_) {
         if (adaptive_ && adaptive_->CheckDue(end)) {
-            for (auto index = cursor.tile_; index < cursor.group_end_; ++index) {
-                adaptive_->Merge(index, end, pixels_);
+            for (std::size_t row = 0; row < cursor.group_rows_; ++row) {
+                for (auto index = cursor.tile_; index < cursor.group_end_; ++index) {
+                    adaptive_->Merge(index + row * plan.Columns(), end, pixels_);
+                }
             }
         }
-        cursor.tile_   = cursor.group_end_;
+        if (cursor.group_end_ - cursor.tile_ == plan.Columns()) {
+            cursor.tile_ += cursor.group_rows_ * plan.Columns();
+        } else {
+            cursor.tile_ = cursor.group_end_;
+        }
         cursor.offset_ = 0;
     }
     return cursor.tile_ == plan.Count();

@@ -26,6 +26,23 @@ constexpr uint32_t kLinuxAbi     = 2;
 constinit RomFile  g_files[kMaximumFiles]{};
 constinit unsigned g_file_count = 0;
 
+// Zero is empty. Indices are stored plus one so files retain their on-disk directory order.
+constexpr unsigned kBuckets = kMaximumFiles * 2;
+constinit uint16_t g_index[kBuckets]{};
+
+/** @brief Locates the exact basename or the first unused bucket in this immutable mount. */
+unsigned Bucket(const char* name) noexcept {
+    uint32_t hash = 2166136261u;
+    for (const char* c = name; *c; ++c) {
+        hash = (hash ^ static_cast<unsigned char>(*c)) * 16777619u;
+    }
+    unsigned slot = hash % kBuckets;
+    while (g_index[slot] && !MatchesText(name, g_files[g_index[slot] - 1].name_)) {
+        slot = (slot + 1) % kBuckets;
+    }
+    return slot;
+}
+
 /**
  * @brief Decodes a 32-bit little-endian field without an alignment requirement.
  * @param field First readable byte of the field.
@@ -57,10 +74,9 @@ bool HasHeader(const unsigned char* image, size_t capacity) noexcept {
 /**
  * @brief Checks that a record contains a valid basename and no duplicate entries.
  * @param name Fixed-width name field within the checked record.
- * @param count Number of previously validated records.
  * @return True when the file name can be exposed in /bin.
  */
-bool IsValidName(const char* name, unsigned count) noexcept {
+bool IsValidName(const char* name) noexcept {
     size_t length = 0;
     while (length < kNameBytes && name[length] != '\0') {
         if (name[length++] == '/') {
@@ -69,11 +85,6 @@ bool IsValidName(const char* name, unsigned count) noexcept {
     }
     if (length == 0 || length == kNameBytes || MatchesText(name, ".") || MatchesText(name, "..")) {
         return false;
-    }
-    for (unsigned earlier = 0; earlier < count; ++earlier) {
-        if (MatchesText(name, g_files[earlier].name_)) {
-            return false;
-        }
     }
     return true;
 }
@@ -96,6 +107,7 @@ size_t RomFile::Size() const noexcept {
  */
 bool MountRomFiles(const unsigned char* image, size_t capacity) noexcept {
     g_file_count = 0;
+    __builtin_memset(g_index, 0, sizeof(g_index));
     if (!HasHeader(image, capacity)) {
         return false;
     }
@@ -116,14 +128,19 @@ bool MountRomFiles(const unsigned char* image, size_t capacity) noexcept {
         const size_t         length = Read32(record + kNameBytes + 4);
         const uint32_t       launch = Read32(record + kNameBytes + 8);
         const uint32_t       flags  = Read32(record + kNameBytes + 12);
-        if (!IsValidName(name, index) || offset < dataStart || offset > size ||
-            length > size - offset || launch > static_cast<unsigned>(Abi::Program::EXTERNAL) ||
+        if (!IsValidName(name) || offset < dataStart || offset > size || length > size - offset ||
+            launch > static_cast<unsigned>(Abi::Program::EXTERNAL) ||
             (flags & ~(kExecutable | kLinuxAbi)) != 0 ||
             ((flags & kLinuxAbi) != 0 &&
              ((flags & kExecutable) == 0 ||
               launch != static_cast<unsigned>(Abi::Program::EXTERNAL)))) {
             return false;
         }
+        const unsigned bucket = Bucket(name);
+        if (g_index[bucket]) {
+            return false;
+        }
+        g_index[bucket]            = index + 1;
         const unsigned char* bytes = image + offset;
         g_files[index]             = {
             name,
@@ -152,12 +169,7 @@ const RomFile* GetRomFile(unsigned index) noexcept {
  * @return Directory index or -1.
  */
 int FindRomFile(const char* name) noexcept {
-    for (unsigned index = 0; index < g_file_count; ++index) {
-        if (MatchesText(g_files[index].name_, name)) {
-            return static_cast<int>(index);
-        }
-    }
-    return -1;
+    return g_file_count ? static_cast<int>(g_index[Bucket(name)]) - 1 : -1;
 }
 
 }  // namespace XOS::MiniOS::Detail

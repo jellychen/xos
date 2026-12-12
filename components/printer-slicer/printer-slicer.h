@@ -7,7 +7,9 @@
 #define PRINTER_SLICER_PRINTER_SLICER_H
 
 #include "pipeline.h"
+#include "sliced-model.h"
 #include "support-material.h"
+#include "system-support.h"
 
 #include <variant>
 #include <vector>
@@ -37,6 +39,27 @@ using SliceResult = std::variant<std::vector<Layer>, SliceError>;
     std::span<const Triangle> triangles,
     const Pipeline&           pipeline = {}) noexcept;
 
+/**
+ * @brief Runs the pipeline once and retains a welded copy of the original geometry.
+ * @param mesh Borrowed indexed or direct triangles in millimeters.
+ * @param pipeline Optional configuration and interceptors.
+ * @return Independently owned geometry and layer data, or a structured failure.
+ */
+[[nodiscard]] std::variant<SlicedModel, SliceError> SliceModel(
+    const MeshView& mesh,
+    const Pipeline& pipeline = {}) noexcept;
+
+/**
+ * @brief Retains original and sliced geometry from a contiguous triangle array.
+ * @param triangles Borrowed faces in input coordinates.
+ * @param pipeline Optional configuration and interceptors.
+ * @return Independently owned model or a structured failure.
+ */
+[[nodiscard]] inline std::variant<SlicedModel, SliceError> SliceModel(
+    std::span<const Triangle> triangles,
+    const Pipeline&           pipeline = {}) noexcept {
+    return SliceModel(MeshView{.faces_ = triangles}, pipeline);
+}
 }
 
 #endif

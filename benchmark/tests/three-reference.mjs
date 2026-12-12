@@ -33,6 +33,7 @@ const hdrBackground = args[0] === "--hdr-background";
 const hdrEnvironmentBenchmark = hdrBackground || args[0] === "--hdr-environment-atlas";
 const glassBenchmarkLighting = args[0] === "--frosted-glass-lit-bench";
 const glassBenchmark = args[0] === "--frosted-glass-bench" || glassBenchmarkLighting;
+const materialLightBenchmark = args[0] === "--material-light-room-bench";
 const official = ParseOfficialExampleFlag(args[0]);
 const officialKind = official?.kind;
 const officialBenchmark = Boolean(official?.benchmark);
@@ -65,7 +66,7 @@ const fixture = officialKind ? "official-" + officialKind :
     args[0] === "--gltf-punctual" ? "gltf-punctual" :
     args[0] === "--gltf-cameras" ? "gltf-cameras" :
     args[0] === "--gltf-instancing" ? "gltf-instancing" :
-    args[0] === "--material-light-room" ? "material-light-room" :
+    materialLightBenchmark || args[0] === "--material-light-room" ? "material-light-room" :
     args[0] === "--gltf-variants" ? "gltf-variants" :
     args[0] === "--animation-blend" ? "animation-blend" :
     args[0] === "--animation-additive" ? "animation-additive" :
@@ -196,10 +197,13 @@ const compareSkinState = process.env.NXR_COMPARE_SKIN_STATE === "1";
 if (compareSkinState && (!["model", "draco"].includes(fixture) || !captureFiles.length)) {
     throw new Error("NXR_COMPARE_SKIN_STATE requires --model or --draco and the native capture paths");
 }
-// Keep the portable software baseline by default and allow a matched macOS GPU reference.
+/*
+ * Keep the portable software baseline for standalone comparisons.
+ * Verify hardware selections against the browser renderer before accepting pixels.
+ */
 const referenceAngle = process.env.NXR_REFERENCE_ANGLE ?? "swiftshader";
-if (referenceAngle !== "swiftshader" && referenceAngle !== "metal") {
-    throw new Error("NXR_REFERENCE_ANGLE must be swiftshader or metal");
+if (!["swiftshader", "metal", "d3d11"].includes(referenceAngle)) {
+    throw new Error("NXR_REFERENCE_ANGLE must be swiftshader, metal or d3d11");
 }
 const saoPixelCenter = args[0] === "--sao" && referenceAngle === "metal";
 const stockSao = fixture === "sao" && !saoPixelCenter;
@@ -216,10 +220,11 @@ if (hdrEnvironmentBenchmark && (!threeDirectory || !args[1])) {
 }
 
 if (!threeDirectory || (!wideLinesBenchmark && !drawRangeBenchmark && !morphCullingBenchmark &&
-        !denseMorphBenchmark && !cubeEnvironmentBenchmark && !glassBenchmark && !officialBenchmark && !hdrEnvironmentBenchmark &&
+        !denseMorphBenchmark && !cubeEnvironmentBenchmark && !glassBenchmark && !officialBenchmark &&
+        !hdrEnvironmentBenchmark && !materialLightBenchmark &&
         captureFiles.length === 0 && !referenceOutput) ||
     ((modelCapture || objCapture) && !args[1])) {
-    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--official-cube | --official-cube-bench | --official-rect-area | --official-rect-area-bench | --official-instancing-dynamic | --official-instancing-dynamic-bench | --official-instancing-morph | --official-instancing-morph-bench | --official-instancing-performance | --official-instancing-performance-bench | --official-transmission | --official-transmission-bench | --official-soldier | --official-soldier-bench | --srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --basic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --rect-area-light | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --gltf-variants FILE.gltf | --animation-blend FILE.gltf | --animation-additive FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --cube-camera | --cube-environment | --cube-environment-bench | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --clipping-planes | --material-clipping | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --wide-lines-world-cull-bench[=64] | --wide-lines-gpu-bench | --wide-lines-gpu-bench-dashed | --msaa | --alpha-to-coverage | --alpha-hash | --basic-maps | --scene-override | --material-groups | --morph-colors | --instance-morphs | --dense-morph-bench | --dense-morph-profile | --draw-range | --draw-range-bench | --point-culling-bench | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --frosted-glass-bench | --frosted-glass-lit-bench | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
+    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--official-cube | --official-cube-bench | --official-rect-area | --official-rect-area-bench | --official-instancing-dynamic | --official-instancing-dynamic-bench | --official-instancing-morph | --official-instancing-morph-bench | --official-instancing-performance | --official-instancing-performance-bench | --official-transmission | --official-transmission-bench | --official-soldier | --official-soldier-bench | --srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --basic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --rect-area-light | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --gltf-variants FILE.gltf | --animation-blend FILE.gltf | --animation-additive FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --cube-camera | --cube-environment | --cube-environment-bench | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --clipping-planes | --material-clipping | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --wide-lines-world-cull-bench[=64] | --wide-lines-gpu-bench | --wide-lines-gpu-bench-dashed | --msaa | --alpha-to-coverage | --alpha-hash | --basic-maps | --scene-override | --material-groups | --morph-colors | --instance-morphs | --dense-morph-bench | --dense-morph-profile | --draw-range | --draw-range-bench | --point-culling-bench | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --frosted-glass-bench | --frosted-glass-lit-bench | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb | --material-light-room FILE.glb | --material-light-room-bench FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
 }
 
 // GitHub's r187 binaries are pinned by hash so a substituted asset cannot alter the baseline.
@@ -341,7 +346,7 @@ const assets = new Map([
     }],
 ]);
 const profileCompletedFrames =
-    glassBenchmark || officialBenchmark || hdrEnvironmentBenchmark || denseMorphProfile;
+    glassBenchmark || officialBenchmark || hdrEnvironmentBenchmark || denseMorphProfile || materialLightBenchmark;
 if (profileCompletedFrames) {
     assets.set("/frame-completion.mjs", {
         mime: "text/javascript",
@@ -1143,10 +1148,17 @@ async function ReferenceFrames(page) {
         }, { scene: fixture, input, saoPixelCenter, stockGtao, stockSsr })];
     }
     if (fixtureCaptures.has(fixture)) {
+        const setting = fixture === "material-light-room" ? materialLightBenchmark :
+            fixture === "draco" ? compareSkinState : khronosCorrection;
         const frames = await page.evaluate(async ({ capture, setting }) => {
             const scenes = await import("/model-scene.mjs");
             return scenes[capture](setting);
-        }, { capture: fixtureCaptures.get(fixture), setting: fixture === "draco" ? compareSkinState : khronosCorrection });
+        }, { capture: fixtureCaptures.get(fixture), setting });
+        if (materialLightBenchmark) {
+            const { frameP50, frameP95 } = frames[0].timing;
+            console.log(`Update to GPU completion p50 ${frameP50.toFixed(3)} ms, p95 `
+                + `${frameP95.toFixed(3)} ms (100 frames)`);
+        }
         if (khronosUv) {
             console.log("Reference UV rotation: Khronos matrix applied to Three.js r187");
         }
@@ -1226,8 +1238,10 @@ try {
         gl?.getExtension("WEBGL_lose_context")?.loseContext();
         return renderer;
     });
-    const expectedDriver = referenceAngle === "metal" ? /ANGLE Metal Renderer/i : /SwiftShader/i;
-    if (!expectedDriver.test(driver)) {
+    const expectedDriver = referenceAngle === "metal" ? /ANGLE Metal Renderer/i :
+        referenceAngle === "d3d11" ? /Direct3D11|D3D11/i : /SwiftShader/i;
+    if (!expectedDriver.test(driver) ||
+        (referenceAngle === "d3d11" && /WARP|Basic Render Driver|SwiftShader/i.test(driver))) {
         throw new Error(`Requested WebGL ${referenceAngle}, observed ${driver || "no identifiable renderer"}`);
     }
     console.log("Reference WebGL renderer: " + driver);

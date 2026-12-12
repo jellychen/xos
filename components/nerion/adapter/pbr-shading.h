@@ -385,7 +385,29 @@ float NxrAnisotropicGGX(float2 alpha, float2 view, float2 light, float2 halfway,
 /**
  * @brief Evaluate reflected energy from the backend's filtered DFG coefficients.
  */
-inline constexpr auto kPbrEnvironmentAlbedo = R"shader(/**
+inline constexpr auto kPbrEnvironmentAlbedo = R"shader(
+/**
+ * @brief Filter an authored GGX lobe over the current pixel.
+ * @param value Texture-modulated perceptual roughness.
+ * @param footprint Largest normal change across the pixel.
+ * @param highQuality Use slope-space filtering for the high-quality preset.
+ * @return Filtered perceptual roughness in the supported range.
+ */
+float NxrFilteredRoughness(float value, float footprint, bool highQuality) {
+    float authored = max(value, 0.045);
+    if (!highQuality) {
+        return min(authored + footprint, 1.0);
+    }
+
+    /*
+     * A unit-width box filter has variance 1/12. Add the pixel footprint
+     * to the squared GGX slope width before converting back to roughness.
+     */
+    float slope = authored * authored;
+    return sqrt(sqrt(min(1.0, slope * slope + footprint * footprint / 12.0)));
+}
+
+/**
  * @brief Combine single and multiple scattering for environment lighting.
  * @param f0 Reflectance at normal incidence.
  * @param f90 Reflectance at grazing incidence.

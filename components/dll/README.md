@@ -1,8 +1,21 @@
 # 动态库加载
 
-`dll` 是 C++20 静态组件，提供 `XOS::Dll::Library`，支持 Windows DLL、Linux ELF `.so` 和 Apple 平台的 Mach-O 动态库。xmake 使用 `add_deps("dll")` 接入，公开头文件为 `<components/dll/library.h>`。
+`dll` 是 C++20 静态组件，提供 `XOS::Dll::Library`。xmake 使用 `add_deps("dll")` 接入，公开头文件为 `<components/dll/library.h>`。
 
-平台加载器和导出解析位于 `backend/`。加载前可调用 `XOS::Dll::IsCurrentSystemSupported()` 查询当前构建是否支持加载和导出枚举。
+只需加载库并按名称查询符号时，调用 `XOS::Dll::SupportsDynamicLoading()`。需要枚举导出时，调用 `XOS::Dll::IsCurrentSystemSupported()` 查询整体支持程度。
+
+| 目标系统 | 加载和按名查询 | 导出枚举 |
+| --- | --- | --- |
+| Windows | Win32 | PE，支持序号 |
+| Linux | POSIX | ELF，需要目标 SDK 提供 `dlinfo`、`RTLD_DI_LINKMAP` 和 `dl_iterate_phdr` |
+| macOS、iOS、iPadOS、watchOS、tvOS、visionOS | dyld | Mach-O，需要系统切片检查 API 和可验证的文件 |
+| Android、Wear OS、HarmonyOS/OpenHarmony | POSIX | `UNSUPPORTED` |
+| FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD、Solaris、AIX、Haiku、Cygwin | POSIX | `UNSUPPORTED` |
+| Emscripten、WASI、Generic、未知目标 | `UNSUPPORTED` | `UNSUPPORTED` |
+
+xmake 在配置时检查目标 SDK 的 POSIX 加载接口。无法使用加载器时，整体状态为 `UNSUPPORTED`。能加载但缺少枚举能力时，状态为 `PARTIALLY_SUPPORTED`，可继续调用 `GetFunction()`、`PinFunction()` 和 `CreateObject()`。两者均可用时状态为 `SUPPORTED`。具体库仍须符合目标系统的加载限制。
+
+iPadOS 使用 `-p iphoneos`，Wear OS 使用 `-p android`，OpenHarmony 使用 `-p harmony`。使用 `-p cross` 时通过 `--target_os` 指定目标，例如 `freebsd`、`dragonfly`、`aix`、`wasi` 或 `generic`，并配置对应工具链。
 
 ```cpp
 #include <components/dll/library.h>
@@ -56,7 +69,7 @@ Windows 后端检查加载后的 PE 标头，以确保返回的是 DLL 句柄。
 
 每次加载独立缓存成功解析的导出表。`GetExportSnapshot()` 共享不可修改的导出记录，适合重复读取。调用者可在 `Unload()` 后继续读取已取得的快照，快照只持有元数据。需要修改结果时，`EnumerateExports()` 提供独立的副本。Mach-O 缓存命中时仍检查所持文件的修改时间和大小。
 
-Android、HarmonyOS、BSD、Solaris 和 AIX 使用 POSIX 加载器提供加载、符号查询和卸载，导出枚举返回 `ErrorCode::UNSUPPORTED`。没有原生加载后端的构建（例如 WASI）在加载、枚举、查询符号和创建对象时直接返回该状态。受支持的操作遇到文件缺失、符号缺失或库未加载时返回 `ErrorCode::FAILED`。调用失败后用 `GetError().code_` 判断状态，用 `GetError().message_` 记录诊断。
+没有原生加载后端时，加载、枚举、查询符号和创建对象均返回 `ErrorCode::UNSUPPORTED`。受支持的操作遇到文件缺失、符号缺失或库未加载时返回 `ErrorCode::FAILED`。调用失败后用 `GetError().code_` 判断状态，用 `GetError().message_` 记录诊断。
 
 ```sh
 python3 benchmark/run-clean.py --dll_only=y -- xmake test

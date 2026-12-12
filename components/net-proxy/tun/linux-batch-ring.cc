@@ -21,7 +21,7 @@
 #endif
 
 #if defined(IORING_SETUP_SUBMIT_ALL) && defined(SYS_io_uring_setup) && \
-    defined(SYS_io_uring_register) && defined(SYS_io_uring_enter)
+    defined(SYS_io_uring_register) && defined(SYS_io_uring_enter) && defined(__cpp_lib_atomic_ref)
 #define XOS_NET_PROXY_HAVE_TUN_RING
 #endif
 
@@ -262,7 +262,9 @@ std::error_code LinuxBatchRing::Submit(
             cqHead.store(head + count, std::memory_order_release);
             if ((results.front() == -EINVAL || results.front() == -EOPNOTSUPP ||
                  results.front() == -ENOSYS) &&
-                std::ranges::all_of(results, [](int completion) { return completion < 0; })) {
+                std::all_of(results.begin(), results.end(), [](int completion) {
+                    return completion < 0;
+                })) {
                 state_.reset();
                 return std::make_error_code(std::errc::operation_not_supported);
             }

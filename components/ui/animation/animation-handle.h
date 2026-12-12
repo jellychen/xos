@@ -38,6 +38,12 @@ public:
     [[nodiscard]] explicit operator bool() const noexcept;
 
     /**
+     * @brief Query the live play state without sampling the animation.
+     * @return True for a prepared or paused track. Empty and retired handles return false.
+     */
+    [[nodiscard]] bool IsPaused() const noexcept;
+
+    /**
      * @brief Suspend playback at its current value.
      * @return True when the track changed to paused.
      */

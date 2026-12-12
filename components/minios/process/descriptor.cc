@@ -4,12 +4,17 @@
  */
 
 #include "process/descriptor.h"
+#include "process/epoll.h"
+#include "process/kqueue.h"
+#include "process/event-fd.h"
 
+#include "kernel/statistics.h"
 #include "abi/file.h"
 #include "abi/syscall.h"
 #include "process/io-wait.h"
 #include "process/pipe.h"
 #include "process/task.h"
+#include "user/include/sys/resource.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
@@ -22,70 +27,37 @@ constinit OpenDescription g_output{DescriptorKind::CONSOLE_OUT, 0, nullptr, Abi:
  * @brief Releases a slot and wakes direct pipe callers using that specific descriptor.
  * @param process Owner of the descriptor slot.
  * @param fd Slot index within the descriptor table.
+ * @param replacement Optional description that must replace the old slot atomically.
  * @return True if a generic resource lost its last descriptor.
  */
-bool ReleaseDescriptor(Process& process, unsigned fd) noexcept {
+bool ReleaseDescriptor(
+    Process&         process,
+    unsigned         fd,
+    OpenDescription* replacement = nullptr) noexcept {
     Descriptor&      slot        = process.descriptors_[fd];
     OpenDescription* description = slot.Get();
-    WaitQueue*     pipe        = description == nullptr ? nullptr : PipeWaitQueue(*description);
-    if (pipe != nullptr) {
-        WakeIoWaiters(*pipe, &process, fd);
+    WaitQueue*       pipe        = description == nullptr ? nullptr : PipeWaitQueue(*description);
+    if (description && description->notes_) {
+        ForgetKqueueSource(*description, &process, fd);
     }
-    return slot.Reset() && pipe == nullptr;
+    if (description && description->kind_ == DescriptorKind::KQUEUE) {
+        WakeIoWaiters(KqueueWaitQueue(*description), &process, fd);
+    }
+    if (description && description->kind_ == DescriptorKind::EPOLL) {
+        WakeIoWaiters(EpollWaitQueue(*description), &process, fd);
+    }
+    if (pipe) {
+        WakeIoWaiters(*pipe, &process, fd);
+    } else if (description) {
+        if (auto* queue = CounterWaitQueue(*description)) {
+            WakeIoWaiters(*queue, &process, fd);
+        }
+    }
+    const bool generic = pipe == nullptr;
+    return process.descriptors_.Reset(fd, replacement) && generic;
 }
 
 }  // namespace
-
-/**
- * @brief Returns the shared description, or null for an empty slot.
- */
-OpenDescription* Descriptor::Get() const noexcept {
-    return description_;
-}
-
-/**
- * @brief Returns the flags of this descriptor only.
- */
-unsigned Descriptor::Flags() const noexcept {
-    return flags_;
-}
-
-/**
- * @brief Sets slot-specific flags without changing the shared resource.
- * @param flags Supported descriptor flags.
- */
-void Descriptor::SetFlags(unsigned flags) noexcept {
-    flags_ = flags;
-}
-
-/**
- * @brief Installs an acquired reference in this empty slot.
- * @param description Open description to retain.
- * @param flags Per-descriptor flags.
- */
-void Descriptor::Attach(OpenDescription& description, unsigned flags) noexcept {
-    ++description.references_;
-    description_ = &description;
-    flags_       = flags;
-}
-
-/**
- * @brief Releases the stored reference when present.
- * @return True when the description lost its final reference.
- */
-bool Descriptor::Reset() noexcept {
-    if (description_ == nullptr) {
-        return false;
-    }
-    OpenDescription& description = *description_;
-    description_                 = nullptr;
-    flags_                       = 0;
-    const bool last = --description.references_ == 0;
-    if (last && description.release_ != nullptr) {
-        description.release_(description);
-    }
-    return last;
-}
 
 /**
  * @brief Checks that the descriptor number names a populated slot.
@@ -94,7 +66,7 @@ bool Descriptor::Reset() noexcept {
  * @return Borrowed slot or null.
  */
 Descriptor* ResolveDescriptor(Process& process, uint64_t fd) noexcept {
-    if (fd >= kDescriptorCount || process.descriptors_[fd].Get() == nullptr) {
+    if (!process.descriptors_.Contains(fd)) {
         return nullptr;
     }
     return &process.descriptors_[fd];
@@ -108,7 +80,7 @@ Descriptor* ResolveDescriptor(Process& process, uint64_t fd) noexcept {
  */
 DescriptorKind GetDescriptor(const Process& process, uint64_t fd) noexcept {
     const OpenDescription* description =
-        fd < kDescriptorCount ? process.descriptors_[fd].Get() : nullptr;
+        process.descriptors_.Contains(fd) ? process.descriptors_[fd].Get() : nullptr;
     return description == nullptr ? DescriptorKind::FREE : description->kind_;
 }
 
@@ -125,14 +97,13 @@ int ClaimDescriptor(
     OpenDescription& description,
     unsigned         flags,
     unsigned         minimum) noexcept {
-    for (unsigned index = minimum; index < kDescriptorCount; ++index) {
-        Descriptor& slot = process.descriptors_[index];
-        if (slot.Get() == nullptr) {
-            slot.Attach(description, flags);
-            return static_cast<int>(index);
-        }
+    const unsigned index = process.descriptors_.Find(minimum, false);
+    if (index >= process.limits_.descriptors_.rlim_cur) {
+        ++g_descriptorUsage.failures_;
+        return -Abi::kFileLimit;
     }
-    return -Abi::kFileLimit;
+    return process.descriptors_.Install(index, description, flags) ? static_cast<int>(index)
+                                                                   : -Abi::kNoMemory;
 }
 
 /**
@@ -162,14 +133,17 @@ int CloseDescriptor(Process& process, uint64_t fd) noexcept {
  */
 int CopyDescriptor(Process& process, uint64_t source, uint64_t target) noexcept {
     Descriptor* existing = ResolveDescriptor(process, source);
-    if (existing == nullptr || target >= kDescriptorCount) {
+    if (existing == nullptr || (target != source && target >= process.limits_.descriptors_.rlim_cur)) {
         return -Abi::kBadDescriptor;
     }
     if (source != target) {
         OpenDescription& description = *existing->Get();
-        Descriptor&      slot        = process.descriptors_[target];
-        const bool       last        = ReleaseDescriptor(process, target);
-        slot.Attach(description, 0);
+        bool             last        = false;
+        if (process.descriptors_.Contains(target)) {
+            last = ReleaseDescriptor(process, target, &description);
+        } else if (!process.descriptors_.Install(target, description, 0)) {
+            return -Abi::kNoMemory;
+        }
         if (last) {
             WakeIo();
         } else {
@@ -184,7 +158,7 @@ int CopyDescriptor(Process& process, uint64_t source, uint64_t target) noexcept 
  * @param process New process with no open descriptors.
  * @param parent Parent process, or null on kernel launch.
  */
-void InitializeDescriptors(Process& process, const Process* parent) noexcept {
+bool InitializeDescriptors(Process& process, const Process* parent) noexcept {
     if (parent == nullptr) {
         if (g_input.references_ == 0) {
             g_input.status_ = Abi::kReadOnly;
@@ -192,17 +166,20 @@ void InitializeDescriptors(Process& process, const Process* parent) noexcept {
         if (g_output.references_ == 0) {
             g_output.status_ = Abi::kWriteOnly;
         }
-        process.descriptors_[0].Attach(g_input, 0);
-        process.descriptors_[1].Attach(g_output, 0);
-        process.descriptors_[2].Attach(g_output, 0);
-        return;
+        return process.descriptors_.Install(0, g_input, 0) &&
+               process.descriptors_.Install(1, g_output, 0) &&
+               process.descriptors_.Install(2, g_output, 0);
     }
-    for (unsigned index = 0; index < kDescriptorCount; ++index) {
-        const Descriptor& source = parent->descriptors_[index];
-        if (OpenDescription* description = source.Get(); description != nullptr) {
-            process.descriptors_[index].Attach(*description, source.Flags());
+    const auto& original = parent->descriptors_;
+    for (unsigned fd = original.Find(0, true); fd < kDescriptorCount;
+         fd          = original.Find(fd + 1, true)) {
+        const Descriptor& slot = original[fd];
+        if (!process.descriptors_.Install(fd, *slot.Get(), slot.Flags())) {
+            CloseDescriptors(process);
+            return false;
         }
     }
+    return true;
 }
 
 /**
@@ -211,9 +188,10 @@ void InitializeDescriptors(Process& process, const Process* parent) noexcept {
  * @param onlyExec True to preserve descriptors without FD_CLOEXEC.
  */
 void CloseDescriptors(Process& process, bool onlyExec) noexcept {
-    bool closed = false;
-    bool last   = false;
-    for (unsigned fd = 0; fd < kDescriptorCount; ++fd) {
+    bool  closed = false;
+    bool  last   = false;
+    auto& table  = process.descriptors_;
+    for (unsigned fd = table.Find(0, true); fd < kDescriptorCount; fd = table.Find(fd + 1, true)) {
         Descriptor& slot = process.descriptors_[fd];
         if (slot.Get() != nullptr && (!onlyExec || (slot.Flags() & Abi::kCloseOnExec) != 0)) {
             closed = true;
@@ -225,6 +203,37 @@ void CloseDescriptors(Process& process, bool onlyExec) noexcept {
     } else if (closed) {
         WakeIo(&process);
     }
+}
+
+/**
+ * @brief Visits allocated slots only and batches the generic wakeup after closing them.
+ * @param process Descriptor table owner.
+ * @param first First included number.
+ * @param last Last included number, possibly UINT_MAX.
+ * @param flags Zero to close or CLOSE_RANGE_CLOEXEC to mark.
+ * @return Zero or a negative errno.
+ */
+int CloseRange(Process& process, unsigned first, unsigned last, unsigned flags) noexcept {
+    constexpr unsigned kMark = 4;
+    if (first > last || (flags & ~kMark)) {
+        return -Abi::kInvalid;
+    }
+    bool  closed = false;
+    bool  global = false;
+    auto& table  = process.descriptors_;
+    for (unsigned fd = table.Find(first, true); fd < kDescriptorCount && fd <= last;
+         fd          = table.Find(fd + 1, true)) {
+        if (flags & kMark) {
+            table[fd].SetFlags(Abi::kCloseOnExec);
+        } else {
+            global |= ReleaseDescriptor(process, fd);
+            closed = true;
+        }
+    }
+    if (closed) {
+        WakeIo(global ? nullptr : &process);
+    }
+    return 0;
 }
 
 }  // namespace XOS::MiniOS::Detail

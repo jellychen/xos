@@ -1,0 +1,60 @@
+/**
+ * @file native-check.cc.in
+ * @brief Checks the target SDK for the runtime and socket operations used by a session.
+ */
+
+#include "socket-platform.h"
+
+#include <filesystem>
+#include <future>
+#include <thread>
+#include <vector>
+
+#if defined(__wasm__) || defined(__EMSCRIPTEN__) || defined(__wasi__)
+#error Native peer connections are unavailable on this target.
+#endif
+#if defined(__ENVIRONMENT_WATCH_OS_VERSION_MIN_REQUIRED__)
+#error watchOS does not support networking with BSD sockets.
+#endif
+#if !defined(__cpp_exceptions) && !defined(_CPPUNWIND)
+#error The native backend needs C++ exceptions.
+#endif
+#if !defined(XOS_TORRENT_WINSOCK) && !defined(MSG_NOSIGNAL) && !defined(SO_NOSIGPIPE)
+#error Peer disconnects must not send SIGPIPE to the host application.
+#endif
+
+/**
+ * @brief Forces references to the target libraries. This probe is never executed.
+ * @return A value retaining the required symbols at link time.
+ */
+int main() {
+    /*
+     * Exercise the same C++20 library features used by the transfer and upload workers.
+     */
+    std::vector<std::thread> workers;
+    std::erase_if(workers, [](const std::thread& worker) { return !worker.joinable(); });
+    auto ready = std::async(std::launch::async, [] {
+        return std::filesystem::exists(std::filesystem::path(u8".")) ? 1 : 0;
+    });
+
+    /*
+     * Check both address families and the nonblocking readiness API.
+     */
+    addrinfo* addresses = nullptr;
+    int       status    = getaddrinfo("::1", "0", nullptr, &addresses);
+    if (addresses) {
+        freeaddrinfo(addresses);
+    }
+    const auto handle = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+#ifdef XOS_TORRENT_WINSOCK
+    WSAPOLLFD event{handle, POLLIN, 0};
+    status += WSAPoll(&event, 1, 0);
+    status += closesocket(handle);
+#else
+    pollfd event{handle, POLLIN, 0};
+    status += fcntl(handle, F_SETFL, O_NONBLOCK);
+    status += poll(&event, 1, 0);
+    status += close(handle);
+#endif
+    return status + ready.get() + TCP_NODELAY + AI_NUMERICHOST;
+}

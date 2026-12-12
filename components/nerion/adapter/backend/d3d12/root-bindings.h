@@ -9,6 +9,11 @@
 namespace XOS::Nerion::Detail::D3D {
 
 /**
+ * @brief Reuse the skin and instance root SRV for fullscreen world-light records.
+ */
+inline constexpr unsigned kWorldLightRecordsRoot = 6;
+
+/**
  * @brief Size of the draw constants and offset of the coverage block.
  */
 inline constexpr unsigned kDrawRootWords = 24;
@@ -44,6 +49,11 @@ inline constexpr unsigned kSurfaceTextureRegister = 12;
 inline constexpr unsigned kSurfaceSamplerRegister = 8;
 
 /**
+ * @brief Reuse the first volume sampler on non-transmissive Basic and classic cube programs.
+ */
+inline constexpr unsigned kMaterialCubeSamplerRoot = kSurfaceSamplerRoot + 6;
+
+/**
  * @brief Independent clearcoat bindings and one sampled image for packed extension maps.
  */
 inline constexpr unsigned kClearcoatImageRoot   = 24;
@@ -62,6 +72,19 @@ inline constexpr unsigned kClearcoatSamplerRegister = 3;
  */
 inline constexpr unsigned kSubstrateTextureRegister = 24;
 inline constexpr unsigned kSubstrateSamplerRegister = 6;
+
+/**
+ * @brief Lit vertex height follows the core SRV tuple and has a vertex-only sampler.
+ * @details Sampler register 8 is also used by a pixel-only core binding.
+ */
+inline constexpr unsigned kLitHeightSamplerRoot     = 32;
+inline constexpr unsigned kLitHeightTextureRegister = 25;
+inline constexpr unsigned kLitHeightSamplerRegister = 8;
+
+/**
+ * @brief Immutable rectangular-light LUT at the end of the shared core image table.
+ */
+inline constexpr unsigned kRectAreaTextureRegister = 26;
 
 }  // namespace XOS::Nerion::Detail::D3D
 #endif

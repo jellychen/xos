@@ -4,6 +4,9 @@
  */
 
 #include "user/include/errno.h"
+#include "user/include/sched.h"
+#include "user/include/stdlib.h"
+#include "user/include/sys/resource.h"
 #include "user/include/pthread.h"
 #include "user/include/time.h"
 #include "user/include/unistd.h"
@@ -12,8 +15,7 @@
 
 enum {
     kLimit    = 4,
-    kRounds   = 64,
-    kVirtCpus = 512
+    kRounds   = 64
 };
 
 // Main and workers synchronize without entering the kernel during the parallel phase.
@@ -23,7 +25,8 @@ static unsigned response[kLimit];
 static unsigned cpu_id[kLimit];
 
 // The coverage phase records which logical CPUs have executed either pthread.
-static unsigned visited[kVirtCpus];
+static unsigned* visited;
+static unsigned configured;
 static unsigned stop_scanning;
 static unsigned query_done;
 static pid_t query_pid;
@@ -90,10 +93,10 @@ static void* Worker(void* cookie) {
  */
 static unsigned ReadCount(const char* text) {
     unsigned count = 0;
-    while (*text >= '0' && *text <= '9' && count <= kVirtCpus) {
+    while (*text >= '0' && *text <= '9' && count <= (UINT32_MAX - 9) / 10) {
         count = count * 10 + (unsigned)(*text++ - '0');
     }
-    return *text == '\0' && count <= kVirtCpus ? count : 0;
+    return *text == '\0' ? count : 0;
 }
 
 /**
@@ -101,7 +104,7 @@ static unsigned ReadCount(const char* text) {
  */
 static void MarkCpu(void) {
     const unsigned cpu = ReadCpu();
-    if (cpu < kVirtCpus) {
+    if (cpu < configured) {
         __atomic_store_n(&visited[cpu], 1, __ATOMIC_RELAXED);
     }
 }
@@ -125,7 +128,12 @@ static void* ScanWorker(void* cookie) {
  */
 static _Noreturn void ScanCpus(unsigned count) {
     pthread_t worker;
-    if (count < 2 || pthread_create(&worker, 0, ScanWorker, 0) != 0) {
+    configured = (unsigned)sysconf(_SC_NPROCESSORS_CONF);
+    if (count < 2 || count != configured || sysconf(_SC_NPROCESSORS_ONLN) != count) {
+        _exit(15);
+    }
+    visited = calloc(count, sizeof(*visited));
+    if (!visited || pthread_create(&worker, 0, ScanWorker, 0) != 0) {
         _exit(9);
     }
     uint64_t frequency;
@@ -144,6 +152,7 @@ static _Noreturn void ScanCpus(unsigned count) {
     if (pthread_join(worker, 0) != 0) {
         _exit(11);
     }
+    free(visited);
     static const char passed[] = "smp: user instructions ran on every configured CPU\n";
     (void)write(STDOUT_FILENO, passed, sizeof(passed) - 1);
     _exit(0);
@@ -172,7 +181,7 @@ static int CheckWorkerQueries(pthread_t expected) {
     const uint64_t deadline = ReadTicks() + frequency / 4;
     do {
         const unsigned cpu = ReadCpu();
-        if (cpu == 0) {
+        if (cpu == 0 || sched_getcpu() != (int)cpu) {
             continue;
         }
         struct timespec now;
@@ -184,11 +193,17 @@ static int CheckWorkerQueries(pthread_t expected) {
         const int       clock_local      = ReadCpu() == cpu;
         const int       resolution_ok    = clock_getres(CLOCK_MONOTONIC, 0);
         const int       resolution_local = ReadCpu() == cpu;
+        struct rlimit files;
+        const int limit_ok = getrlimit(RLIMIT_NOFILE, &files);
+        const int limit_local = ReadCpu() == cpu;
+        if (limit_ok || files.rlim_cur != 1024 || files.rlim_max != 1048576) {
+            return 0;
+        }
         if (pid != query_pid || tid != expected || clock_ok != 0 || now.tv_nsec < 0 ||
             now.tv_nsec >= 1000000000 || resolution_ok != 0) {
             return 0;
         }
-        if (pid_local && tid_local && clock_local && resolution_local) {
+        if (pid_local && tid_local && clock_local && resolution_local && limit_local) {
             const int invalid       = clock_gettime(-1, &now);
             const int invalid_error = errno;
             const int inaccessible = clock_gettime(CLOCK_MONOTONIC, (struct timespec*)(uintptr_t)1);
@@ -240,6 +255,61 @@ static _Noreturn void CheckLocalQueries(void) {
     _exit(0);
 }
 
+static unsigned epoch;
+static unsigned acknowledged;
+
+/** @brief Confirms that each completed limit exchange is visible to every worker. */
+static void* ObserveLimits(void* cookie) {
+    for (unsigned round = 1; round <= 8; ++round) {
+        while (__atomic_load_n(&epoch, __ATOMIC_ACQUIRE) != round) {
+        }
+        const int cpu = sched_getcpu();
+        struct rlimit limit;
+        if (cpu < 0 || cpu >= sysconf(_SC_NPROCESSORS_ONLN) ||
+            getrlimit(RLIMIT_NOFILE, &limit) || limit.rlim_max != 1048576 ||
+            limit.rlim_cur != 1024 + round || sysconf(_SC_OPEN_MAX) != 1024 + round) {
+            _exit(16);
+        }
+        __atomic_fetch_add(&acknowledged, 1u, __ATOMIC_RELEASE);
+    }
+    return cookie;
+}
+
+/** @brief Exercises repeated process-wide recalls and concurrent mailbox completions. */
+static _Noreturn void CheckManyWorkers(unsigned count) {
+    if (count < 2 || count != sysconf(_SC_NPROCESSORS_ONLN)) {
+        _exit(17);
+    }
+    pthread_t* workers = calloc(count, sizeof(*workers));
+    if (!workers) {
+        _exit(18);
+    }
+    for (unsigned i = 1; i < count; ++i) {
+        if (pthread_create(&workers[i], 0, ObserveLimits, &workers[i])) {
+            _exit(19);
+        }
+    }
+    for (unsigned round = 1; round <= 8; ++round) {
+        struct rlimit limit = {1024 + round, 1048576};
+        if (setrlimit(RLIMIT_NOFILE, &limit)) {
+            _exit(20);
+        }
+        __atomic_store_n(&epoch, round, __ATOMIC_RELEASE);
+        while (__atomic_load_n(&acknowledged, __ATOMIC_ACQUIRE) != round * (count - 1)) {
+        }
+    }
+    for (unsigned i = 1; i < count; ++i) {
+        void* result = 0;
+        if (pthread_join(workers[i], &result) || result != &workers[i]) {
+            _exit(21);
+        }
+    }
+    free(workers);
+    static const char passed[] = "smp: concurrent limit exchanges OK\n";
+    (void)write(STDOUT_FILENO, passed, sizeof(passed) - 1);
+    _exit(0);
+}
+
 /**
  * @brief Runs a multi-core handoff on normal pthreads built independently of the kernel.
  * @param argc Number of arguments.
@@ -247,6 +317,9 @@ static _Noreturn void CheckLocalQueries(void) {
  * @param envp Environment supplied by the loader.
  */
 _Noreturn void _start(int argc, char** argv, char** envp) {
+    if (argc == 3 && argv[1][0] == 'm') {
+        CheckManyWorkers(ReadCount(argv[2]));
+    }
     if (argc == 3 && argv[1][0] == 's') {
         ScanCpus(ReadCount(argv[2]));
     }

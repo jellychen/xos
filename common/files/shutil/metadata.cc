@@ -4,6 +4,7 @@
  */
 
 #include "../large-file-offsets.h"
+#include "../posix-support.h"
 
 #include "shutil.h"
 #include "detail.h"
@@ -16,7 +17,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
 #include <fcntl.h>
 #include <sys/stat.h>
 #if defined(__linux__) && !defined(__OHOS__)
@@ -73,12 +74,15 @@ CopyMetadata(const NativePath& from, const NativePath& to, bool follow, bool tim
         std::filesystem::permissions(to, status.permissions(), error);
     }
     return error;
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
     struct stat info{};
     if ((follow ? ::stat(from.c_str(), &info) : ::lstat(from.c_str(), &info)) != 0) {
         return {errno, std::generic_category()};
     }
     if (times) {
+#if !defined(AT_FDCWD) || !defined(AT_SYMLINK_NOFOLLOW)
+        return std::make_error_code(std::errc::operation_not_supported);
+#else
 #if defined(__APPLE__) || defined(__NetBSD__)
         const timespec values[]{info.st_atimespec, info.st_mtimespec};
 #else
@@ -88,6 +92,7 @@ CopyMetadata(const NativePath& from, const NativePath& to, bool follow, bool tim
             (follow || (errno != ENOTSUP && errno != ENOSYS))) {
             return {errno, std::generic_category()};
         }
+#endif
 #if defined(__linux__) && !defined(__OHOS__)
         // Some filesystems and security namespaces disallow reading or setting attributes.
         // Copy available values before making the destination read-only.

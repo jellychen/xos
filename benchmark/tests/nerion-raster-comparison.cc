@@ -9,6 +9,7 @@
 #include "../../components/nerion/isolated.h"
 #include "../../components/nerion/postprocess/post-capture.h"
 #include "../../components/nerion/postprocess/fullscreen-shader.h"
+#include "../../components/nerion/renderable/line.h"
 #include "../../components/nerion/utils/write-png.h"
 #include "../../components/nerion/scene/camera/orthographic.h"
 #include "../../components/nerion/scene/camera/perspective.h"
@@ -698,6 +699,65 @@ void CapturePostEffects(
 }
 
 /**
+ * @brief Check clipped transparent layers and temporal history in a retained View tree.
+ * @param backend Native device used for color and alpha comparison.
+ * @param outputPath Destination for the frame composed from retained layers.
+ */
+void CaptureClippedViews(Backend backend, const std::filesystem::path& outputPath) {
+    constexpr PixelSize kSize{80, 56};
+    Canvas2D            red;
+    Canvas2D            blue;
+    Canvas2D            green;
+    Canvas2D            yellow;
+    red.FillRect({0, 0, 24, 24}, {1, 0, 0, 0.5f});
+    blue.FillRect({0, 0, 32, 24}, {0, 0, 1, 0.5f});
+    green.FillRect({0, 0, 30, 22}, {0, 1, 0, 0.5f});
+    yellow.FillRect({0, 0, 24, 18}, {1, 1, 0, 0.5f});
+
+    /*
+     * The red layer crosses the root's left clip. The isolated group's child
+     * extends beyond its parent, so its color must be clipped before compositing.
+     */
+    ViewGroup root;
+    auto&     trail = root.Add(CanvasView{red});
+    trail.SetBounds({-5, 4, 24, 24});
+    trail.SetPostEffects({PostEffect::Afterimage(0.5f)});
+    root.Add(CanvasView{blue}).SetBounds({12, 9, 32, 24});
+    root.Add(CanvasView{green}).SetBounds({28, 5, 30, 22});
+    auto& nested = root.Add(ViewGroup{});
+    nested.SetBounds({47, 26, 20, 17});
+    nested.SetFilters({ViewFilter::Opacity(0.5f)});
+    nested.Add(CanvasView{yellow}).SetBounds({-4, 2, 24, 18});
+    nested.Add(CanvasView{blue}).SetBounds({9, 5, 32, 24});
+
+    Isolated renderer{
+        kSize.width_, kSize.height_, {.backend_ = backend, .transparent_background_ = true}
+    };
+    renderer.SetOutputTransform({});
+    const auto initial = renderer.RenderToImage(root, kSize);
+    const auto close   = [](int actual, int expected) { return std::abs(actual - expected) <= 1; };
+    Require(
+        close(Channel(initial, 16, 12, 0), 64) && close(Channel(initial, 16, 12, 2), 128) &&
+            close(Channel(initial, 16, 12, 3), 191),
+        "The clipped layers lost source-over ordering");
+
+    /*
+     * Paint the scene without red, then let composition advance only its
+     * Afterimage. Pixels below the nested clip and beyond the red edge stay empty.
+     */
+    red = {};
+    renderer.UpdateView(root, kSize);
+    const auto retained = renderer.ComposeToImage(root, kSize);
+    Require(
+        close(Channel(retained, 2, 8, 0), 64) && close(Channel(retained, 2, 8, 3), 64) &&
+            Channel(retained, 22, 6, 3) == 0 && Channel(retained, 60, 44, 3) == 0 &&
+            Channel(retained, 57, 36, 3) > 80,
+        "Retained composition leaked a layer into its neighbor or outside its clip");
+    Detail::WritePng(retained, outputPath, false);
+    std::cout << "Clipped transparent Views, retained layers and Afterimage passed\n";
+}
+
+/**
  * @brief Compare volume transmission with an opaque, rear-layer or clear-only backdrop.
  * @param backend Native raster device under test.
  * @param outputPath Destination for the glass frame.
@@ -837,6 +897,75 @@ void CaptureGlass(
 }
 
 /**
+ * @brief Verify two differently sized Views can reuse their optical pyramids across frames.
+ * @param backend Native raster device used by the fixture.
+ * @param outputPath Destination PNG file.
+ */
+void CaptureGlassViews(Backend backend, const std::filesystem::path& outputPath) {
+    Scene              scene;
+    OrthographicCamera camera{-1.5f, 1.5f, 1, -1, 0.1f, 10};
+    camera.position_.z_                   = 3;
+    scene.background_                     = Color{0.03f, 0.05f, 0.20f, 0.65f};
+    scene.transmission_backfaces_enabled_ = false;
+
+    /*
+     * The opaque line ends the background, then the optical pyramid and glass switch
+     * the input assembler to triangles. The colored geometry makes refraction measurable.
+     */
+    scene
+        .CreateChild<Mesh>(
+            Geometry::Box(0.5f, 1.5f, 0.2f),
+            MeshBasicMaterial{
+                {0.1f, 0.8f, 0.2f, 1}
+    })
+        ->position_.Set(-0.38f, 0, -0.8f);
+    const auto line = std::make_shared<Geometry>(
+        PrimitiveTopology::LINE_SEGMENTS,
+        std::vector<Vertex>{
+            {.position_ = {-1, 0, -0.7f}},
+            {.position_ = {1, 0, -0.7f}},
+        });
+    scene.CreateChild<Line>(line)->position_.y_ = -0.45f;
+    MeshStandardMaterial glass;
+    glass.transmission_ = 0.75f;
+    glass.roughness_    = 0.35f;
+    glass.thickness_    = 0.25f;
+    const auto sphere   = scene.CreateChild<Mesh>(Geometry::Sphere(0.72f, 28, 16), glass);
+
+    /*
+     * Distinct extents require independent chains. Repeated paints must use
+     * each View's own backdrop and leave earlier composites intact.
+     */
+    Isolated renderer{
+        192, 112, {.backend_ = backend, .transparent_background_ = true}
+    };
+    renderer.SetOutputTransform({.tone_mapping_ = ToneMapping::ACES_FILMIC, .srgb_ = true});
+    renderer.Add(SceneView{scene, camera}).SetBounds({0, 0, 112, 112});
+    renderer.Add(SceneView{scene, camera}).SetBounds({112, 8, 80, 72});
+    const auto first = renderer.RenderToImage();
+    Require(
+        renderer.RenderToImage().pixels_ == first.pixels_, "Glass View reuse changed its pixels");
+
+    /*
+     * Verify that switching off transmission changes the sphere's center in
+     * both Views. Restore the glass so the exported frame exercises both chains.
+     */
+    auto opaque          = glass;
+    opaque.transmission_ = 0;
+    sphere->SetMaterial(opaque);
+    const auto solid = renderer.RenderToImage();
+    Require(
+        Channel(first, 56, 56, 2) > Channel(solid, 56, 56, 2) + 8 &&
+            Channel(first, 152, 44, 2) > Channel(solid, 152, 44, 2) + 8,
+        "Both glass Views must sample their own optical backdrop");
+    sphere->SetMaterial(glass);
+    Require(
+        renderer.RenderToImage().pixels_ == first.pixels_, "Glass View repaint changed its pixels");
+    renderer.SavePng(outputPath);
+    std::cout << "Differently sized glass Views preserved their independent optical captures\n";
+}
+
+/**
  * @brief Test Michelle's complete skin, authored optical texture and perspective studio view.
  * @param backend Native raster backend used for this capture.
  * @param modelPath Official Michelle asset containing the SambaDance clip.
@@ -947,11 +1076,12 @@ int main(int argc, char** argv) try {
     Require(
         argc >= 2 && argc <= 4,
         "Expected metal|d3d12 [output.png] [--lit|--animated|--maps|--ibl-light|--ibl|"
-        "--shadows|--fog|--fog-ortho|--clipping|--transparency|--glass[-rear|-uniform|-msaa|-"
+        "--shadows|--fog|--fog-ortho|--clipping|--transparency|--glass[-rear|-uniform|-msaa|-views|-"
         "dispersion]|"
         "--local-clip|--local-clip-shadows|--clearcoat|--clearcoat-glass|--substrate|\n"
         "--substrate-glass|--post-color|--post-bloom|--post-unreal-bloom|--post-history|"
-        "--post-texture|--post-cube|--post-film|--post-glitch|--depth-preview|--mesh-outline|--"
+        "--post-texture|--post-cube|--post-film|--post-glitch|--post-clipped-views|"
+        "--depth-preview|--mesh-outline|--"
         "mesh-outline-smaa|--"
         "model=path|--model-"
         "ibl=path|--"
@@ -990,6 +1120,10 @@ int main(int argc, char** argv) try {
         CaptureDepthPreview(backend, argv[2]);
         return 0;
     }
+    if (scenario == "--post-clipped-views") {
+        CaptureClippedViews(backend, argv[2]);
+        return 0;
+    }
     if (scenario.starts_with("--post-")) {
         CapturePostEffects(backend, argv[2], scenario);
         return 0;
@@ -1004,6 +1138,10 @@ int main(int argc, char** argv) try {
     }
     if (scenario == "--local-clip") {
         CaptureLocalClipping(backend, argv[2]);
+        return 0;
+    }
+    if (scenario == "--glass-views") {
+        CaptureGlassViews(backend, argv[2]);
         return 0;
     }
     if (scenario == "--glass" || scenario == "--glass-rear" || scenario == "--glass-uniform" ||
@@ -1392,6 +1530,14 @@ int main(int argc, char** argv) try {
             "Disabling environment lighting or shadows did not change the frame");
         scene.environment_intensity_ = intensity;
         scene.shadows_enabled_       = shadows;
+
+        /*
+         * Editing the scene does not republish its retained View. Render the
+         * restored atlas before testing that failed submissions preserve it.
+         */
+        Require(
+            renderer.RenderToImage().pixels_ == image.pixels_,
+            "Restoring environment lighting or shadows did not recover the reference frame");
     }
     if (localShadow) {
         /*

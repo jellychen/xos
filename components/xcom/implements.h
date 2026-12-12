@@ -13,7 +13,6 @@
 #include <cstddef>
 #include <exception>
 #include <functional>
-#include <limits>
 #include <new>
 #include <tuple>
 #include <type_traits>
@@ -246,7 +245,7 @@ private:
     static uint32_t XCOM_CALL Retain(void* object) noexcept {
         auto&      refs     = static_cast<Object*>(object)->references_;
         const auto previous = refs.fetch_add(1, std::memory_order_relaxed);
-        if (previous == 0 || previous == std::numeric_limits<uint32_t>::max()) {
+        if (previous == 0 || previous == UINT32_MAX) {
             std::terminate();
         }
         return previous + 1;

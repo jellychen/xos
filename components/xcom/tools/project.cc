@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 namespace XOS::Xcom::Tools {
 
@@ -74,7 +75,7 @@ constexpr std::string_view kShare = "share/xcom";
     // A PATH invocation may pass just the basename as argv[0].
     const auto* path = std::getenv("PATH");
     if (!executable.has_parent_path() && path) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(__CYGWIN__)
         constexpr char kSeparator = ';';
 #else
         constexpr char kSeparator = ':';
@@ -118,6 +119,21 @@ constexpr std::string_view kShare = "share/xcom";
         }
     }
     return literal + '"';
+}
+
+/**
+ * @brief Protect a generated SDK path from CMake variable and escape processing.
+ * @param root Canonical SDK path.
+ * @return Bracket argument with a delimiter that cannot occur inside this path.
+ */
+[[nodiscard]] std::string CMakeLiteral(const std::filesystem::path& root) {
+    const auto        path = root.generic_u8string();
+    const std::string value(reinterpret_cast<const char*>(path.data()), path.size());
+    std::string       separator = "=";
+    while (value.find("]" + separator) != std::string::npos) {
+        separator += '=';
+    }
+    return "[" + separator + "[" + value + "]" + separator + "]";
 }
 
 /**
@@ -253,10 +269,23 @@ void InitProject(
             "XCOM_STARTER_COUNTER_IMPL_H",
             "XCOM_STARTER_" + guardSuffix + "_COUNTER_IMPL_H"));
     std::filesystem::copy_file(starter / "plugin.def", staging / "plugin.def");
-    std::filesystem::copy_file(starter / "CMakeLists.txt", staging / "CMakeLists.txt");
+    auto cmake = ReadText(starter / "CMakeLists.txt");
+    auto xmake = ReadText(starter / "xmake.lua.in");
+    for (auto* text : {&cmake, &xmake}) {
+        if (text->find("XcomStarterEntry") != std::string::npos) {
+            *text = FillTemplate(std::move(*text), "XcomStarterEntry", scope + "Entry");
+        }
+    }
+    /*
+     * Older SDK templates already rely on the consumer's CMAKE_PREFIX_PATH.
+     */
+    if (cmake.find("@XCOM_SDK@") != std::string::npos) {
+        cmake = FillTemplate(std::move(cmake), "@XCOM_SDK@", CMakeLiteral(root));
+    }
+    WriteText(staging / "CMakeLists.txt", cmake);
     WriteText(
         staging / "xmake.lua",
-        FillTemplate(ReadText(starter / "xmake.lua.in"), "@XCOM_SDK@", LuaLiteral(PathText(root))));
+        FillTemplate(std::move(xmake), "@XCOM_SDK@", LuaLiteral(PathText(root))));
     WriteComponentFiles(staging, moduleId, scope, guardSuffix);
 
     if (std::filesystem::exists(std::filesystem::symlink_status(project))) {

@@ -6,6 +6,10 @@
 #ifndef XOS_CRYPTO_JWK_H
 #define XOS_CRYPTO_JWK_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_BACKEND
+
 #include "key-object.h"
 
 #include <map>
@@ -32,5 +36,7 @@ using Jwk = std::map<std::string, std::string, std::less<>>;
 [[nodiscard]] Jwk ExportJwk(const KeyObject& key);
 
 }  // namespace XOS::Crypto
+
+#endif  // XOS_CRYPTO_HAS_BACKEND
 
 #endif

@@ -68,7 +68,7 @@ struct ScreenReflectionUniforms {
     glm::vec4 eye_{};
 
     /**
-     * @brief World emitter bounds, with an enable flag on the minimum's W lane.
+     * @brief World bounds with an enable flag in minimum W and a proxy-only flag in maximum W.
      */
     std::array<glm::vec4, 2> emitter_bounds_{};
 

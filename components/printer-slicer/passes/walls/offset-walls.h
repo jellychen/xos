@@ -26,7 +26,7 @@ namespace XOS::PrinterSlicer::Detail {
     glm::dvec2          origin,
     const SliceOptions& options,
     double              pitch,
-    std::stop_token     stop,
+    StopToken           stop,
     Layer&              layer);
 
 }

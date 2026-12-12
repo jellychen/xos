@@ -1,14 +1,22 @@
-includes("../abseil-package.lua")
+if not xos_common_platform then
+    includes("../platform.lua")
+end
+local platform = xos_common_platform(get_config("plat") or os.host(), get_config("target_os"),
+    get_config("toolchain"))
 
 target("timer")
     set_kind("static")
     set_basename("xos_timer")
-    set_exceptions("cxx")
     add_includedirs("../..", {public = true})
-    add_packages("xos_abseil", {public = true})
-    add_headerfiles("(timer.h)", "(timer-handle.h)", {prefixdir = "common/timer"})
+    if platform.portable then
+        xos_common_portable_runtime(platform.system)
+    else
+        set_exceptions("cxx")
+    end
+    add_headerfiles("../types/(system-support.h)", {prefixdir = "common/types"})
+    add_headerfiles("(timer.h)", "(timer-handle.h)", "(timer-callback.h)", {prefixdir = "common/timer"})
     add_files("timer.cc", "timer-heap.cc", "timer-wheel.cc")
-    if is_plat("linux") then
+    if platform.pthread then
         add_syslinks("pthread", {public = true})
     end
 target_end()

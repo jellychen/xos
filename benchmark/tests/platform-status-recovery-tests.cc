@@ -33,10 +33,11 @@ std::atomic<unsigned> attachAttempts{0};
 std::promise<void>    firstRetry;
 
 // The recovery tests inject transient read failures and extreme wall-clock adjustments.
-unsigned          failedPowerReads = 0;
-bool              exhaustPowerReads = false;
-std::atomic<bool> clockAtMaximum{false};
-bool              powerUnsupported = false;
+unsigned              failedPowerReads  = 0;
+bool                  exhaustPowerReads = false;
+std::atomic<bool>     clockAtMaximum{false};
+std::atomic<unsigned> clockReads{0};
+bool                  powerUnsupported = false;
 
 // The drain test controls when the native registration may finish its teardown.
 bool                     waitDuringUnregister = false;
@@ -110,6 +111,7 @@ bool SupportsTestStatus(StatusTopic topic) {
  */
 void ReadExtremeClock(ClockStatus& clock) {
     using Time = std::chrono::system_clock::time_point;
+    ++clockReads;
     clock.utc_ = clockAtMaximum ? Time::max() : Time::min();
 }
 
@@ -289,8 +291,21 @@ void Require(bool condition, const char* message) {
 void CheckUnsupportedStatus() {
     powerUnsupported = true;
     const TestBackend backend;
-    const auto        read  = backend.Query(StatusTopic::POWER, StatusOperation::READ);
-    const auto        watch = backend.Query(StatusTopic::POWER, StatusOperation::SUBSCRIBE);
+    /*
+     * Read and subscription capability checks must leave optional clock metadata untouched.
+     * A subsequent snapshot still obtains it from the provider.
+     */
+    Require(
+        backend.Query(StatusTopic::CLOCK, StatusOperation::READ).availability_ ==
+                Availability::AVAILABLE &&
+            backend.Query(StatusTopic::CLOCK, StatusOperation::SUBSCRIBE).availability_ ==
+                Availability::AVAILABLE &&
+            clockReads == 0,
+        "A clock capability check read native metadata");
+    (void)backend.GetClockStatus();
+    Require(clockReads == 1, "The clock snapshot skipped its native metadata provider");
+    const auto read  = backend.Query(StatusTopic::POWER, StatusOperation::READ);
+    const auto watch = backend.Query(StatusTopic::POWER, StatusOperation::SUBSCRIBE);
     Require(
         read.availability_ == Availability::UNSUPPORTED &&
             watch.availability_ == Availability::UNSUPPORTED && !watch.observation_,
@@ -344,9 +359,9 @@ void CheckUnsupportedStatus() {
  */
 void CheckReadRecovery(bool exhaust = false) {
     using namespace std::chrono_literals;
-    failedPowerReads = 2;
+    failedPowerReads  = 2;
     exhaustPowerReads = exhaust;
-    nativeAvailable  = true;
+    nativeAvailable   = true;
     const TestBackend         backend;
     std::promise<StatusEvent> failed, recovered;
     auto                      first        = failed.get_future();
@@ -423,13 +438,14 @@ void CheckCancellationDrain() {
     auto                              capture   = std::make_shared<int>(1);
     const std::weak_ptr<int>          retained  = capture;
 
-    subscription.emplace(std::get<StatusSubscription>(backend.Subscribe(
-        StatusTopic::POWER,
-        [&, capture](const StatusEvent&) {
-            start.wait();
-            callbackResult.set_value(subscription->CancelAndWait(5s));
-        },
-        {.interval_ = std::chrono::milliseconds::max()})));
+    subscription.emplace(
+        std::get<StatusSubscription>(backend.Subscribe(
+            StatusTopic::POWER,
+            [&, capture](const StatusEvent&) {
+                start.wait();
+                callbackResult.set_value(subscription->CancelAndWait(5s));
+            },
+            {.interval_ = std::chrono::milliseconds::max()})));
     capture.reset();
     published.set_value();
 
@@ -548,18 +564,19 @@ void CheckCrossCancellation() {
         desktopStopped.wait();
         desktopDone.set_value();
     });
-    subscription.emplace(std::get<StatusSubscription>(backend.Subscribe(
-        StatusTopic::POWER,
-        [&, captures](const StatusEvent&) {
-            ++calls;
-            start.wait();
-            statusEntered.set_value();
-            desktopReady.wait();
-            worker->Stop(registration);
-            desktopCancelled.set_value();
-            statusDone.set_value();
-        },
-        {.interval_ = std::chrono::milliseconds::max()})));
+    subscription.emplace(
+        std::get<StatusSubscription>(backend.Subscribe(
+            StatusTopic::POWER,
+            [&, captures](const StatusEvent&) {
+                ++calls;
+                start.wait();
+                statusEntered.set_value();
+                desktopReady.wait();
+                worker->Stop(registration);
+                desktopCancelled.set_value();
+                statusDone.set_value();
+            },
+            {.interval_ = std::chrono::milliseconds::max()})));
     captures.reset();
     worker->Start();
     worker->Send(true);
@@ -673,24 +690,25 @@ void CheckReentrantSubscriptionReplacement() {
     });
 
     const SubscribeOptions options{.interval_ = std::chrono::milliseconds::max()};
-    watch.emplace(std::get<StatusSubscription>(backend.Subscribe(
-        StatusTopic::POWER,
-        [&, capture = std::move(capture)](const StatusEvent&) {
-            publishedHandle.wait();
-            auto next = backend.Subscribe(
-                StatusTopic::CLOCK,
-                [&](const StatusEvent& event) {
-                    snapshot.set_value(
-                        event.reason_ == StatusEventReason::INITIAL &&
-                        std::holds_alternative<StatusValue>(event.current_));
-                },
-                options);
-            if (auto* subscription = std::get_if<StatusSubscription>(&next)) {
-                *watch = std::move(*subscription);
-            }
-            replaced.set_value(!std::holds_alternative<Error>(next));
-        },
-        options)));
+    watch.emplace(
+        std::get<StatusSubscription>(backend.Subscribe(
+            StatusTopic::POWER,
+            [&, capture = std::move(capture)](const StatusEvent&) {
+                publishedHandle.wait();
+                auto next = backend.Subscribe(
+                    StatusTopic::CLOCK,
+                    [&](const StatusEvent& event) {
+                        snapshot.set_value(
+                            event.reason_ == StatusEventReason::INITIAL &&
+                            std::holds_alternative<StatusValue>(event.current_));
+                    },
+                    options);
+                if (auto* subscription = std::get_if<StatusSubscription>(&next)) {
+                    *watch = std::move(*subscription);
+                }
+                replaced.set_value(!std::holds_alternative<Error>(next));
+            },
+            options)));
     published.set_value();
 
     if (handleReplaced.wait_for(3s) != std::future_status::ready) {

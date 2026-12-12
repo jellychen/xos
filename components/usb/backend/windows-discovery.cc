@@ -230,11 +230,12 @@ bool HasNativeBackend() noexcept {
 
 /**
  * @brief Enumerate present USB PnP nodes, excluding duplicate composite interface children.
+ * @param output Caller-owned result storage.
  * @param filter Optional vendor and product IDs for first-match discovery.
  * @param complete Optional output indicating whether enumeration completed without skipped records.
- * @return USB devices or a SetupAPI error.
+ * @return Success or the platform discovery error.
  */
-Result<std::vector<Device>> Scan(const DeviceFilter* filter, bool* complete) {
+Result<void> Scan(DiscoveryOutput output, const DeviceFilter* filter, bool* complete) {
     if (complete) {
         *complete = true;
     }
@@ -245,16 +246,15 @@ Result<std::vector<Device>> Scan(const DeviceFilter* filter, bool* complete) {
     if (infos.get() == INVALID_HANDLE_VALUE) {
         const auto error = WindowsError(GetLastError(), "List USB devices");
         infos.release();
-        return Result<std::vector<Device>>::Failure(error);
+        return Result<void>::Failure(error);
     }
-    std::vector<Device> devices;
     for (DWORD index = 0;; ++index) {
         SP_DEVINFO_DATA entry{};
         entry.cbSize = sizeof(entry);
         if (!SetupDiEnumDeviceInfo(infos.get(), index, &entry)) {
             const auto code = GetLastError();
             if (code != ERROR_NO_MORE_ITEMS) {
-                return Result<std::vector<Device>>::Failure(WindowsError(code, "List USB devices"));
+                return Result<void>::Failure(WindowsError(code, "List USB devices"));
             }
             break;
         }
@@ -278,13 +278,12 @@ Result<std::vector<Device>> Scan(const DeviceFilter* filter, bool* complete) {
             continue;
         }
         DeviceInfo info{.vendor_id_ = *vendor, .product_id_ = *product};
-        devices.push_back(
-            DeviceState::Make(info, std::make_shared<WindowsDevice>(std::wstring(id))));
+        output.Add(DeviceState::Make(info, std::make_shared<WindowsDevice>(std::wstring(id))));
         if (filter) {
             break;
         }
     }
-    return Result<std::vector<Device>>::Success(std::move(devices));
+    return Result<void>::Success();
 }
 
 }  // namespace XOS::Usb::Detail

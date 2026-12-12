@@ -8,6 +8,7 @@
 
 #include "core/curl-support.h"
 
+#include <exception>
 #include <list>
 #include <mutex>
 #include <thread>

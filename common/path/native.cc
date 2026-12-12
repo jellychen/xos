@@ -4,6 +4,7 @@
  */
 
 #include "../files/large-file-offsets.h"
+#include "../files/posix-support.h"
 
 #include "path.h"
 #include "detail.h"
@@ -18,7 +19,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <winioctl.h>
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -173,7 +174,7 @@ DWORD ReparseTag(PathView path) {
         return 0;
     }
 }
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
 /**
  * @brief Convert a POSIX timestamp to fractional Unix seconds.
  * @param time Timestamp returned by stat.
@@ -227,7 +228,7 @@ PathResult<FileStat> ReadHandle(std::intptr_t handle) {
         return PathResult<FileStat>::Failure(std::make_error_code(std::errc::bad_file_descriptor));
     }
     return Snapshot(reinterpret_cast<HANDLE>(handle));
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
     struct stat info{};
     if (handle < 0 || handle > std::numeric_limits<int>::max()) {
         return PathResult<FileStat>::Failure(std::make_error_code(std::errc::bad_file_descriptor));
@@ -292,7 +293,7 @@ PathResult<FileStat> Stat(PathView path) {
         }
         const ScopeExit close([handle]() noexcept { CloseHandle(handle); });
         return Snapshot(handle);
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
         struct stat info{};
         if (::stat(native.c_str(), &info) != 0) {
             return Return::Failure(std::error_code(errno, std::generic_category()));
@@ -374,7 +375,7 @@ bool Exists(std::intptr_t handle) {
     DWORD flags = 0;
     return handle != 0 && handle != -1 &&
            GetHandleInformation(reinterpret_cast<HANDLE>(handle), &flags) != 0;
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
     return handle >= 0 && handle <= std::numeric_limits<int>::max() &&
            fcntl(static_cast<int>(handle), F_GETFD) != -1;
 #else
@@ -473,7 +474,7 @@ bool IsMount(PathView path) {
         const auto normalized = EncodeNative(NativePath(std::move(volume)));
         return NormCase(spelling.substr(0, spelling.find_last_not_of(kSeparators) + 1)) ==
                NormCase(normalized.substr(0, normalized.find_last_not_of(kSeparators) + 1));
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
         auto spelling = native.native();
         // Query the final entry without a trailing slash that could force symlink resolution.
         const auto last = spelling.find_last_not_of('/');

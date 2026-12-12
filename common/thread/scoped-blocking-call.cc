@@ -4,6 +4,24 @@
  */
 
 #include "scoped-blocking-call.h"
+#ifdef COMMON_PORTABLE
+
+namespace XOS::Common {
+
+/**
+ * @brief Accept blocking annotations on targets without worker groups.
+ * @param type Unused blocking severity.
+ */
+ScopedBlockingCall::ScopedBlockingCall(BlockingType /*type*/) noexcept {}
+
+/**
+ * @brief End an annotation without any worker state to restore.
+ */
+ScopedBlockingCall::~ScopedBlockingCall() = default;
+
+}  // namespace XOS::Common
+
+#else
 #include "task-worker-context.h"
 #include "task-runner.h"
 #include "../diagnostics/check.h"
@@ -38,3 +56,5 @@ ScopedBlockingCall::~ScopedBlockingCall() {
 }
 
 }  // namespace XOS::Common
+
+#endif  // COMMON_PORTABLE

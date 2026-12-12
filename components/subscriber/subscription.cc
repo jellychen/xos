@@ -4,10 +4,11 @@
  */
 
 #include "subscription.h"
+
+#if !defined(XOS_SUBSCRIBER_UNSUPPORTED)
 #include "bus-state.h"
 #include "listener.h"
 
-#include <mutex>
 #include <utility>
 
 namespace XOS::Subscriber {
@@ -26,7 +27,7 @@ void RemoveListener(const std::shared_ptr<Detail::Listener>& listener) noexcept 
 
     // The snapshot may retain the listener. Release it outside the registry lock.
     std::shared_ptr<const Detail::ListenerList::Entries> retired;
-    const std::lock_guard                                lock(state->mutex_);
+    const Detail::Lock                                   lock(state->mutex_);
     if (!state->registry_) {
         // Closing the bus can take the registry after cancellation deactivates the listener.
         return;
@@ -68,7 +69,7 @@ Subscription::~Subscription() {
  * @param other Token supplying the registration.
  */
 Subscription::Subscription(Subscription&& other) noexcept {
-    const std::lock_guard lock(other.mutex_);
+    const Detail::Lock lock(other.mutex_);
     listener_ = std::move(other.listener_);
 }
 
@@ -86,7 +87,7 @@ Subscription& Subscription::operator=(Subscription&& other) noexcept {
     std::shared_ptr<Detail::Listener> previous;
     bool                              removePrevious;
     {
-        const std::scoped_lock lock(mutex_, other.mutex_);
+        const Detail::PairLock lock(mutex_, other.mutex_);
         previous       = listener_.lock();
         removePrevious = previous && previous->active_.exchange(false);
         listener_      = std::move(other.listener_);
@@ -104,7 +105,7 @@ void Subscription::Unsubscribe() const noexcept {
     // Deactivate under the token lock, so a concurrent transfer sees the cancelled registration.
     std::shared_ptr<Detail::Listener> listener;
     {
-        const std::lock_guard lock(mutex_);
+        const Detail::Lock lock(mutex_);
         listener = listener_.lock();
         if (!listener || !listener->active_.exchange(false)) {
             return;
@@ -121,7 +122,7 @@ bool Subscription::IsActive() const noexcept {
     // Release pins after the token lock, in case a concurrent close has dropped its ownership.
     std::shared_ptr<Detail::Listener> listener;
     std::shared_ptr<Detail::BusState> state;
-    const std::lock_guard             lock(mutex_);
+    const Detail::Lock                lock(mutex_);
     listener = listener_.lock();
     if (!listener || !listener->active_.load()) {
         return false;
@@ -131,3 +132,4 @@ bool Subscription::IsActive() const noexcept {
 }
 
 }  // namespace XOS::Subscriber
+#endif

@@ -10,10 +10,17 @@
 
 #include "user/include/sys/types.h"
 
+#define PROT_NONE 0
 #define PROT_READ 1
+#define PROT_EXEC 4
 #define PROT_WRITE 2
+#define MAP_SHARED 1
 #define MAP_PRIVATE 2
+#define MAP_NORESERVE 0x4000
 #define MAP_ANONYMOUS 0x20
+#define MS_ASYNC 1
+#define MS_INVALIDATE 2
+#define MS_SYNC 4
 #define MAP_FAILED ((void*)-1)
 
 MINIOS_POSIX_BEGIN
@@ -23,7 +30,9 @@ MINIOS_POSIX_BEGIN
  * @param address Null to let the kernel choose the address.
  * @param length Positive length in bytes, rounded up to a page.
  * @param protection PROT_READ, optionally with PROT_WRITE.
- * @param flags MAP_PRIVATE, with MAP_ANONYMOUS for anonymous pages.
+ * @param flags MAP_PRIVATE or MAP_SHARED for anonymous pages. Private anonymous mappings
+ * may use MAP_NORESERVE to defer physical allocation until a page is written.
+ * MAP_SHARED on mutable files aliases the inode cache across opens and fork.
  * @param fd Readable regular-file descriptor, or -1 for anonymous pages.
  * @param offset Nonnegative page-aligned file offset, or zero for anonymous pages.
  * @return Mapping address or MAP_FAILED with errno set.
@@ -32,12 +41,20 @@ void* mmap(void* address, size_t length, int protection, int flags, int fd, off_
     MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Unmaps private pages.
+ * @brief Unmaps pages from the calling process.
  * @param address Page-aligned first page.
  * @param length Positive length in bytes, rounded up to a page.
  * @return Zero or -1 with errno set.
  */
 int munmap(void* address, size_t length) MINIOS_POSIX_NOEXCEPT;
+
+/** @brief Updates permissions on a mapped interval. Simultaneous write and execute is rejected. */
+int mprotect(void* address, size_t length, int protection) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Synchronizes dirty shared file pages with the backing filesystem.
+ */
+int msync(void* address, size_t length, int flags) MINIOS_POSIX_NOEXCEPT;
 
 MINIOS_POSIX_END
 

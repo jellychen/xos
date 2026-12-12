@@ -10,6 +10,35 @@
 
 namespace XOS::Picasso::Detail {
 
+#if defined(XOS_PICASSO_COVERAGE_CACHE)
+namespace {
+
+/*
+ * Single-thread libc++ builds omit the shared pointer atomic operations.
+ * The worker switch alone says nothing about concurrent application readers.
+ */
+#if defined(_LIBCPP_HAS_NO_THREADS) || (defined(_LIBCPP_HAS_THREADS) && !_LIBCPP_HAS_THREADS)
+#define XOS_PICASSO_SINGLE_THREAD_LIBCXX
+#endif
+
+/**
+ * @brief Publishes a completed subdivision or a first-use marker to subsequent readers.
+ * @param slot Cache entry belonging to the immutable path.
+ * @param value Shared ownership transferred into the cache.
+ */
+void PublishSubdivision(
+    std::shared_ptr<const PathSubdivision>& slot,
+    std::shared_ptr<const PathSubdivision>  value) {
+#if defined(XOS_PICASSO_SINGLE_THREAD_LIBCXX)
+    slot = std::move(value);
+#else
+    std::atomic_store_explicit(&slot, std::move(value), std::memory_order_release);
+#endif
+}
+
+}
+#endif
+
 /**
  * @brief Computes adaptive polylines and shares a small result across subsequent reads.
  * @param path Source path which invalidates retained data whenever a command changes.
@@ -24,7 +53,11 @@ std::span<const Contour> PathSubdivision::Get(
     std::shared_ptr<const PathSubdivision>& owner,
     std::vector<Contour>&                   scratch) {
 #if defined(XOS_PICASSO_COVERAGE_CACHE)
+#if defined(XOS_PICASSO_SINGLE_THREAD_LIBCXX)
+    owner = path.subdivision_;
+#else
     owner = std::atomic_load_explicit(&path.subdivision_, std::memory_order_acquire);
+#endif
     if (owner && tolerance > 0 && owner->tolerance_ == tolerance) {
         return owner->contours_;
     }
@@ -50,15 +83,14 @@ std::span<const Contour> PathSubdivision::Get(
             static const PathSubdivision           marker{-1.0, {}, {}};
             std::shared_ptr<const PathSubdivision> seen(
                 std::shared_ptr<const PathSubdivision>{}, &marker);
-            std::atomic_store_explicit(
-                &path.subdivision_, std::move(seen), std::memory_order_release);
+            PublishSubdivision(path.subdivision_, std::move(seen));
             return scratch;
         }
         const auto range =
             scratch.size() == 1 ? FindMonotoneRange(scratch.front().points_) : std::nullopt;
         owner = std::make_shared<PathSubdivision>(
             PathSubdivision{tolerance, std::move(scratch), range});
-        std::atomic_store_explicit(&path.subdivision_, owner, std::memory_order_release);
+        PublishSubdivision(path.subdivision_, owner);
         return owner->contours_;
     }
 #endif

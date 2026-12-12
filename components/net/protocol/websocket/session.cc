@@ -6,6 +6,7 @@
 #include "session.h"
 #include "core/error.h"
 #include "protocol/http/curl-headers.h"
+#include "common/strings/ascii.h"
 
 #include <algorithm>
 #include <array>
@@ -117,14 +118,12 @@ WebSocketSession::WebSocketSession(
     if (url.find('\0') != std::string_view::npos) {
         throw std::invalid_argument("WebSocket URL contains a null byte");
     }
-    const auto* version           = curl_version_info(CURLVERSION_NOW);
-    bool        supportsWebsocket = false;
-    for (auto* protocol = version->protocols; protocol && *protocol; ++protocol) {
-        supportsWebsocket |= std::string_view(*protocol) == "ws";
-    }
-    if (!supportsWebsocket) {
-        throw Error(ErrorKind::TRANSPORT, "The linked libcurl does not support WebSocket");
-    }
+    /*
+     * Check the selected scheme before opening the transport. External SDKs can
+     * provide plain WebSocket without the TLS variant.
+     */
+    const auto scheme = url.substr(0, url.find(':'));
+    RequireProtocol(XOS::Common::EqualsIgnoreAsciiCase(scheme, "wss") ? "wss" : "ws");
     const bool asynchronous = static_cast<bool>(reactor);
     if (!asynchronous) {
         read_poll_.reset(curl_multi_init());

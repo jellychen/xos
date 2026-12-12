@@ -8,15 +8,33 @@
 
 #include "../scene/scene-bounds.h"
 
+#include <memory>
 #include <optional>
 
 namespace XOS::Nerion {
+
+class Texture;
 
 /**
  * @brief Configure the ground-truth horizon integral and depth-aware Poisson filter.
  * @see PostEffect::Gtao
  */
 struct GtaoOptions {
+    /**
+     * @brief Supply matching top-down linear maps instead of rendering a geometry guide.
+     * @param depth Red contains device depth from zero at near to one at far.
+     * @param normal RGB encodes view-space normal times 0.5 plus 0.5, with opaque alpha.
+     * @details Both maps must match the View raster and camera. Pass two null pointers
+     * to restore automatic geometry. Configure before constructing PostEffect::Gtao.
+     */
+    GtaoOptions& SetGBuffer(
+        const std::shared_ptr<const Texture>& depth,
+        const std::shared_ptr<const Texture>& normal) noexcept {
+        depth_texture_  = depth;
+        normal_texture_ = normal;
+        return *this;
+    }
+
     /**
      * @brief Select a composited or diagnostic output for this position in the stack.
      */
@@ -139,6 +157,16 @@ struct GtaoOptions {
     [[nodiscard]] bool Enabled() const noexcept {
         return output_ != Output::OFF && (output_ != Output::COMPOSITE || blend_intensity_ > 0);
     }
+
+    /**
+     * @brief Optional immutable depth image, preferably RGBA16F.
+     */
+    std::shared_ptr<const Texture> depth_texture_;
+
+    /**
+     * @brief Optional immutable view-space normal image paired with depth_texture_.
+     */
+    std::shared_ptr<const Texture> normal_texture_;
 };
 
 }  // namespace XOS::Nerion

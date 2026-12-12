@@ -4,9 +4,6 @@
  */
 
 #include <components/capture/async-stream.h>
-#if defined(__APPLE__)
-#include <components/capture/pixels.h>
-#endif
 
 #include <common/files/temporary-directory.h>
 #include <common/files/util.h>
@@ -84,6 +81,35 @@ private:
     int reads_ = 0;
 };
 
+bool InspectPng(const std::vector<std::uint8_t>& bytes, const VideoFrame& expected) {
+    const auto* decoder = avcodec_find_decoder(AV_CODEC_ID_PNG);
+    const auto freeCodec = [](AVCodecContext* p) { avcodec_free_context(&p); };
+    const auto freePacket = [](AVPacket* p) { av_packet_free(&p); };
+    const auto freeFrame = [](AVFrame* p) { av_frame_free(&p); };
+    std::unique_ptr<AVCodecContext, decltype(freeCodec)> codec(avcodec_alloc_context3(decoder), freeCodec);
+    std::unique_ptr<AVPacket, decltype(freePacket)> packet(av_packet_alloc(), freePacket);
+    std::unique_ptr<AVFrame, decltype(freeFrame)> frame(av_frame_alloc(), freeFrame);
+    if (!decoder || !codec || !packet || !frame || avcodec_open2(codec.get(), decoder, nullptr) < 0 ||
+        av_new_packet(packet.get(), static_cast<int>(bytes.size())) < 0) {
+        return false;
+    }
+    std::copy(bytes.begin(), bytes.end(), packet->data);
+    if (avcodec_send_packet(codec.get(), packet.get()) < 0 || avcodec_receive_frame(codec.get(), frame.get()) < 0 ||
+        frame->format != AV_PIX_FMT_RGB24 || frame->width != expected.width_ || frame->height != expected.height_) {
+        return false;
+    }
+    for (int y = 0; y < frame->height; ++y) {
+        const auto* row = frame->data[0] + y * frame->linesize[0];
+        for (int x = 0; x < frame->width; ++x) {
+            const auto* bgra = expected.bgra_.data() + (y * frame->width + x) * 4;
+            if (row[x * 3] != bgra[2] || row[x * 3 + 1] != bgra[1] || row[x * 3 + 2] != bgra[0]) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool InspectMp4(const std::filesystem::path& path, bool staticWindow) {
     AVFormatContext* raw = nullptr;
     const auto utf8 = path.u8string();
@@ -145,53 +171,11 @@ bool Check(bool pass, const char* message) {
     return pass;
 }
 
-#if defined(__APPLE__)
-bool TestNativePixels() {
-    using Detail::ConvertPixels;
-    using Detail::PixelFormat;
-
-    // The last row ends at its last pixel, as with an Android Image plane.
-    const std::array<std::uint8_t, 11> y{126, 126, 126, 0, 126, 126, 126, 0, 126, 126, 126};
-    const std::array<std::uint8_t, 5> u{96, 96, 0, 96, 96};
-    const std::array<std::uint8_t, 5> v{160, 160, 0, 160, 160};
-    const std::array<std::uint8_t, 10> uv{96, 160, 96, 160, 0, 0, 96, 160, 96, 160};
-    const std::array<std::uint8_t, 10> vu{160, 96, 160, 96, 0, 0, 160, 96, 160, 96};
-    auto planar = Image(3, 3);
-    auto nv12 = Image(3, 3);
-    auto nv21 = Image(3, 3);
-    if (!ConvertPixels(planar, PixelFormat::I420, {y.data(), u.data(), v.data()}, {4, 3, 3}) ||
-        !ConvertPixels(nv12, PixelFormat::NV12, {y.data(), uv.data()}, {4, 6}) ||
-        !ConvertPixels(nv21, PixelFormat::NV21, {y.data(), vu.data()}, {4, 6}) ||
-        ConvertPixels(nv21, PixelFormat::NV21, {y.data(), vu.data()}, {4, 3})) {
-        return false;
-    }
-    for (std::size_t i = 0; i < planar.bgra_.size(); i += 4) {
-        for (std::size_t channel = 0; channel < 3; ++channel) {
-            const auto value = planar.bgra_[i + channel];
-            if (std::abs(value - nv12.bgra_[i + channel]) > 2 || std::abs(value - nv21.bgra_[i + channel]) > 2) {
-                return false;
-            }
-        }
-        if (planar.bgra_[i + 2] <= planar.bgra_[i] ||
-            planar.bgra_[i + 3] != 255 || nv12.bgra_[i + 3] != 255 || nv21.bgra_[i + 3] != 255) {
-            return false;
-        }
-    }
-    const std::array<std::uint8_t, 12> rgba{1, 2, 3, 4, 0, 0, 0, 0, 5, 6, 7, 8};
-    auto packed = Image(1, 2);
-    return ConvertPixels(packed, PixelFormat::RGBA, {rgba.data()}, {8}) &&
-        packed.bgra_ == std::vector<std::uint8_t>{3, 2, 1, 255, 7, 6, 5, 255};
-}
-#endif
-
 }  // namespace
 
 int main(int argc, char** argv) {
     const auto bad = Screenshot(Options{.source_ = Source::CAMERA});
     bool pass = Check(!bad && bad.GetError().code_ == ErrorCode::INVALID_ARGUMENT, "Camera accepted as screenshot source");
-#if defined(__APPLE__)
-    pass &= Check(TestNativePixels(), "Native pixel conversion failed with odd dimensions or exact-sized rows");
-#endif
     const auto badRate = Open(Options{.frames_per_second_ = 0});
     pass &= Check(!badRate && badRate.GetError().code_ == ErrorCode::INVALID_ARGUMENT, "Invalid rate accepted");
     const auto badTimeout = Open(Options{.open_timeout_ = 0ms});
@@ -239,6 +223,7 @@ int main(int argc, char** argv) {
     auto pngBytes = XOS::Common::ReadFile(png, 1024 * 1024);
     pass &= Check(pngBytes && pngBytes.GetValue().size() > signature.size() &&
         std::equal(signature.begin(), signature.end(), pngBytes.GetValue().begin()), "Invalid PNG output");
+    pass &= Check(pngBytes && InspectPng(pngBytes.GetValue(), Image()), "PNG changed image data or channel order");
 
     std::atomic_bool stop{false};
     VideoSource source(stop, false);

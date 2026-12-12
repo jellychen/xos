@@ -15,7 +15,7 @@ def ReadSheet(path, count):
         return image.copy()
 
 
-def WriteFrames(folder, ticks, stock, paths):
+def WriteFrames(folder, ticks, stock, paths, backends=("metal", "gles", "vulkan")):
     """Compare every available backend independently to the original WebGL frame."""
     folder.mkdir(parents=True, exist_ok=True)
     sheets = {"three": ReadSheet(stock, len(ticks))}
@@ -24,14 +24,14 @@ def WriteFrames(folder, ticks, stock, paths):
     for index, tick in enumerate(ticks):
         prefix = f"frame-{tick}"
         bounds = (0, 432 * index, 640, 432 * (index + 1))
-        preview = Image.new("RGB", (1280, 494), "#18202b")
+        preview = Image.new("RGB", (320 * (1 + len(backends)), 494), "#18202b")
         labels = ImageDraw.Draw(preview)
         row = {"frame": tick, "comparison": f"{prefix}.png", "backends": {}}
         reference = sheets["three"].crop(bounds)
-        for column, name in enumerate(("three", "metal", "gles", "vulkan")):
+        for column, name in enumerate(("three", *backends)):
             x = column * 320
             labels.text((x + 8, 7), {"three": "Three.js r187", "metal": "Metal",
-                        "gles": "GLES / ANGLE", "vulkan": "Vulkan"}[name], fill="white")
+                        "gles": "GLES / ANGLE", "vulkan": "Vulkan", "d3d12": "D3D12"}[name], fill="white")
             if name not in sheets:
                 labels.text((x + 8, 32), "No capture", fill="white")
                 continue
@@ -63,5 +63,9 @@ def WriteFrames(folder, ticks, stock, paths):
 
 if __name__ == "__main__":
     destination, frames, reference, *samples = sys.argv[1:]
+    selected = ("metal", "gles", "vulkan")
+    if samples[:1] == ["--backends"]:
+        selected = samples[1].split(",")
+        samples = samples[2:]
     print(json.dumps(WriteFrames(Path(destination), json.loads(frames), Path(reference),
-                                 [Path(path) for path in samples])))
+                                 [Path(path) for path in samples], selected)))

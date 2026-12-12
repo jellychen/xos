@@ -4,11 +4,13 @@
  */
 
 #include "large-file-offsets.h"
+#include "posix-support.h"
 
 #include "file-native.h"
 
-#if !defined(_WIN32) && (defined(__APPLE__) || defined(__unix__))
+#if defined(COMMON_HAS_POSIX_FILES)
 
+#include "posix-descriptor.h"
 #include "../functional/scope-exit.h"
 #include "../numerics/checked-math.h"
 
@@ -143,7 +145,8 @@ Result<File::Native, std::error_code> OpenRegularFile(
     FileOpenOptions              options,
     [[maybe_unused]] bool        shareWrite) noexcept {
     using Opened = Result<File::Native, std::error_code>;
-    int flags    = O_CLOEXEC | O_NONBLOCK | O_NOCTTY;
+#if defined(O_CLOEXEC) && defined(O_NOCTTY)
+    int flags = O_CLOEXEC | O_NONBLOCK | O_NOCTTY;
     switch (options.access_) {
     case FileAccess::READ:       flags |= O_RDONLY; break;
     case FileAccess::WRITE:      flags |= O_WRONLY; break;
@@ -158,7 +161,11 @@ Result<File::Native, std::error_code> OpenRegularFile(
         flags |= O_CREAT;
     }
     if (options.no_follow_) {
+#ifdef O_NOFOLLOW
         flags |= O_NOFOLLOW;
+#else
+        return Opened::Failure(std::make_error_code(std::errc::operation_not_supported));
+#endif
     }
 
     const auto descriptor = RetryInterrupted([&] { return open(path.c_str(), flags, 0600); });
@@ -185,6 +192,11 @@ Result<File::Native, std::error_code> OpenRegularFile(
     }
     closeOnFailure.Release();
     return Opened::Success(descriptor);
+#else
+    static_cast<void>(path);
+    static_cast<void>(options);
+    return Opened::Failure(std::make_error_code(std::errc::operation_not_supported));
+#endif
 }
 
 /**
@@ -203,8 +215,7 @@ std::error_code CloseNativeFile(File::Native handle) noexcept {
  */
 Result<File::Native, std::error_code> DuplicateNativeFile(File::Native handle) noexcept {
     using Duplicated = Result<File::Native, std::error_code>;
-    const auto descriptor =
-        RetryInterrupted([handle] { return fcntl(static_cast<int>(handle), F_DUPFD_CLOEXEC, 0); });
+    const auto descriptor = DuplicateCloseOnExec(static_cast<int>(handle), 0);
     return descriptor >= 0 ? Duplicated::Success(descriptor) : Duplicated::Failure(LastFileError());
 }
 

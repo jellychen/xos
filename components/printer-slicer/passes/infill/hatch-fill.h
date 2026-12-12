@@ -22,7 +22,7 @@ namespace XOS::PrinterSlicer::Detail {
  * @param pitch Pitch between adjacent solid beads in millimeters.
  * @param stop Cooperative cancellation.
  * @param layer Destination after any wall paths.
- * @param lower Previous slice, or null on the first layer.
+ * @param layers Layer schedule with immutable contours, indexed in bed order.
  * @return Failure or NONE.
  */
 [[nodiscard]] SliceError HatchFill(
@@ -31,9 +31,9 @@ namespace XOS::PrinterSlicer::Detail {
     glm::dvec2                 origin,
     const SliceOptions&        options,
     double                     pitch,
-    std::stop_token            stop,
+    StopToken                  stop,
     Layer&                     layer,
-    const Layer*               lower = nullptr);
+    std::span<const Layer>     layers);
 
 }
 

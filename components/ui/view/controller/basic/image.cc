@@ -6,7 +6,7 @@
 #include "image.h"
 
 #include "renderer/image-asset.h"
-#include "view/layout/fit-rect.h"
+#include "renderer/fit-rect.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"

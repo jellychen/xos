@@ -43,6 +43,8 @@ public:
 
     /**
      * @brief Waits until the payload is verified and ready to seed.
+     * @details On unsupported builds without exceptions this returns immediately. Check
+     *          GetProgress().error_code_ for operation_not_supported.
      * @throws std::exception The transfer failed or was canceled before completion.
      */
     void Wait() const;
@@ -50,7 +52,8 @@ public:
     /**
      * @brief Waits up to a duration for the same result as Wait.
      * @param timeout Maximum wait. A zero duration checks availability immediately.
-     * @return True on completion or false on timeout. A timeout leaves the transfer running.
+     * @return True on success, false on timeout or on unsupported builds without exceptions.
+     *         A timeout leaves the transfer running.
      * @throws std::exception The transfer failed or was canceled before completion.
      */
     [[nodiscard]] bool WaitFor(std::chrono::milliseconds timeout) const;

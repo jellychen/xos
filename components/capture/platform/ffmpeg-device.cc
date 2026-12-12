@@ -1,9 +1,10 @@
 /**
  * @file ffmpeg-device.cc
- * @brief Native device demuxers for Windows, Linux, and BSD.
+ * @brief Native device demuxers for Windows and Unix desktops.
  */
 
-#include "../backend.h"
+#include "ffmpeg-device.h"
+#include "../pixels.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -14,21 +15,13 @@ extern "C" {
 }
 
 #include <algorithm>
-#include <charconv>
-#include <cstdlib>
+#include <cmath>
+#include <string_view>
 #include <thread>
 
 namespace XOS::Capture::Detail {
 
-#if !defined(_WIN32)
-Result<std::unique_ptr<Stream>> OpenWayland(const Options& options, const OpenControl& control);
-Result<std::unique_ptr<Stream>> OpenPulseInput(const std::string& device);
-#endif
-#if defined(NXR_CAPTURE_HAS_X11)
-Result<std::unique_ptr<Stream>> OpenX11(const Options& options, const char* display, std::uint32_t window);
-#endif
-#if defined(_WIN32)
-Result<std::unique_ptr<Stream>> OpenWindowsDisplay(const Options& options, std::uintptr_t window);
+#if defined(_WIN32) && !defined(__CYGWIN__)
 std::string DefaultWindowsInput(bool camera);
 #endif
 
@@ -49,6 +42,7 @@ class DeviceStream final : public Stream {
 public:
     ~DeviceStream() override {
         swr_free(&resampler_);
+        av_channel_layout_uninit(&audio_layout_);
         sws_freeContext(scaler_);
         av_packet_free(&packet_);
         av_frame_free(&frame_);
@@ -145,14 +139,21 @@ private:
         if (!ValidDimensions(frame_->width, frame_->height)) {
             return Result<Sample>::Failure({ErrorCode::IO_ERROR, "The device reported invalid video dimensions"});
         }
+        if ((frame_->format == AV_PIX_FMT_BGRA || frame_->format == AV_PIX_FMT_BGR0) &&
+            frame_->linesize[0] >= frame_->width * 4) {
+            auto result = AllocateFrame(frame_->width, frame_->height);
+            if (!ConvertPixels(result, PixelFormat::BGRA, {frame_->data[0]}, {frame_->linesize[0]})) {
+                return Result<Sample>::Failure({ErrorCode::IO_ERROR, "Invalid device pixel layout"});
+            }
+            return Result<Sample>::Success(std::move(result));
+        }
         scaler_ = sws_getCachedContext(scaler_, frame_->width, frame_->height,
             static_cast<AVPixelFormat>(frame_->format), frame_->width, frame_->height, AV_PIX_FMT_BGRA,
             SWS_BILINEAR, nullptr, nullptr, nullptr);
         if (!scaler_) {
             return Result<Sample>::Failure({ErrorCode::UNSUPPORTED, "Unsupported FFmpeg device pixel format"});
         }
-        VideoFrame result{frame_->width, frame_->height, Clock::now(),
-            std::vector<std::uint8_t>(static_cast<std::size_t>(frame_->width) * frame_->height * 4)};
+        auto result = AllocateFrame(frame_->width, frame_->height);
         std::uint8_t* destination[4] = {result.bgra_.data()};
         const int stride[4] = {result.width_ * 4};
         if (sws_scale(scaler_, frame_->data, frame_->linesize, 0, frame_->height,
@@ -165,6 +166,37 @@ private:
         return Result<Sample>::Success(std::move(result));
     }
 
+    int ConfigureAudio() {
+        if (resampler_ && audio_rate_ == frame_->sample_rate && audio_format_ == frame_->format &&
+            av_channel_layout_compare(&audio_layout_, &frame_->ch_layout) == 0) {
+            return 0;
+        }
+        swr_free(&resampler_);
+        av_channel_layout_uninit(&audio_layout_);
+        int status = av_channel_layout_copy(&audio_layout_, &frame_->ch_layout);
+        if (status < 0) {
+            return status;
+        }
+        AVChannelLayout fallback{};
+        auto* layout = &audio_layout_;
+        if (layout->order == AV_CHANNEL_ORDER_UNSPEC) {
+            av_channel_layout_default(&fallback, layout->nb_channels);
+            layout = &fallback;
+        }
+        audio_rate_ = frame_->sample_rate;
+        audio_format_ = frame_->format;
+        status = swr_alloc_set_opts2(&resampler_, layout, AV_SAMPLE_FMT_FLT, audio_rate_,
+            layout, static_cast<AVSampleFormat>(audio_format_), audio_rate_, 0, nullptr);
+        av_channel_layout_uninit(&fallback);
+        if (status >= 0) {
+            status = swr_init(resampler_);
+        }
+        if (status < 0) {
+            swr_free(&resampler_);
+        }
+        return status;
+    }
+
     Result<Sample> ConvertAudio() {
         const auto channels = frame_->ch_layout.nb_channels;
         const auto rate = frame_->sample_rate;
@@ -172,18 +204,7 @@ private:
             frame_->nb_samples < 1 || frame_->nb_samples > rate) {
             return Result<Sample>::Failure({ErrorCode::IO_ERROR, "The microphone reported invalid PCM parameters"});
         }
-        AVChannelLayout layout{};
-        if (frame_->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC) {
-            av_channel_layout_default(&layout, channels);
-        } else if (av_channel_layout_copy(&layout, &frame_->ch_layout) < 0) {
-            return Result<Sample>::Failure({ErrorCode::IO_ERROR, "Could not copy the microphone channel layout"});
-        }
-        auto status = swr_alloc_set_opts2(&resampler_, &layout, AV_SAMPLE_FMT_FLT, rate,
-            &layout, static_cast<AVSampleFormat>(frame_->format), rate, 0, nullptr);
-        av_channel_layout_uninit(&layout);
-        if (status >= 0) {
-            status = swr_init(resampler_);
-        }
+        auto status = ConfigureAudio();
         if (status < 0) {
             return Result<Sample>::Failure(DeviceError(status, "Configure PCM conversion"));
         }
@@ -193,11 +214,12 @@ private:
         status = swr_convert(resampler_, &data, frame_->nb_samples,
             const_cast<const std::uint8_t**>(frame_->extended_data), frame_->nb_samples);
         if (status < 0) {
+            swr_free(&resampler_);
             return Result<Sample>::Failure(DeviceError(status, "Convert microphone PCM"));
         }
         result.samples_.resize(static_cast<std::size_t>(status) * channels);
         for (auto& value : result.samples_) {
-            value = std::clamp(value, -1.0f, 1.0f);
+            value = std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) : 0.0f;
         }
         return Result<Sample>::Success(std::move(result));
     }
@@ -208,33 +230,37 @@ private:
     AVPacket* packet_ = av_packet_alloc();
     SwsContext* scaler_ = nullptr;
     SwrContext* resampler_ = nullptr;
+    AVChannelLayout audio_layout_{};
+    int audio_rate_ = 0;
+    int audio_format_ = AV_SAMPLE_FMT_NONE;
     Clock::time_point deadline_;
     const std::atomic_bool* open_cancel_ = nullptr;
     int track_ = -1;
 };
 
-std::uint64_t ParseWindow(std::string_view id) {
-    unsigned int base = 10;
-    if (id.starts_with("0x") || id.starts_with("0X")) {
-        id.remove_prefix(2);
-        base = 16;
-    }
-    std::uint64_t number = 0;
-    const auto result = std::from_chars(id.data(), id.data() + id.size(), number, base);
-    return result.ec == std::errc{} && result.ptr == id.data() + id.size() ? number : 0;
+const AVInputFormat* FindInput(const char* name) {
+    static const bool registered = [] { avdevice_register_all(); return true; }();
+    (void)registered;
+    return av_find_input_format(name);
 }
 
+}  // namespace
 
-OpenResult OpenDevice(const char* name, std::string device, AVMediaType media,
-    const Options& source, const OpenControl& control, std::uint64_t window = 0) {
+bool HasDeviceInput(const char* name) noexcept {
+    return FindInput(name) != nullptr;
+}
+
+OpenResult OpenDevice(const char* name, std::string device, const Options& source,
+    const OpenControl& control, std::uint64_t window) {
     if (auto error = control.Interruption()) {
         return OpenResult::Failure(std::move(*error));
     }
-    const auto* format = av_find_input_format(name);
+    const auto media = source.source_ == Source::MICROPHONE ? AVMEDIA_TYPE_AUDIO : AVMEDIA_TYPE_VIDEO;
+    const auto* format = FindInput(name);
     if (!format) {
         return OpenResult::Failure({ErrorCode::UNSUPPORTED, std::string("FFmpeg lacks the capture input ") + name});
     }
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(__CYGWIN__)
     if (std::string_view(name) == "dshow") {
         if (device.empty()) {
             device = DefaultWindowsInput(media == AVMEDIA_TYPE_VIDEO);
@@ -257,87 +283,6 @@ OpenResult OpenDevice(const char* name, std::string device, AVMediaType media,
     auto started = stream->Start(*format, device, options, media, control);
     av_dict_free(&options);
     return started ? OpenResult::Success(std::move(stream)) : OpenResult::Failure(std::move(started).GetError());
-}
-
-}  // namespace
-
-Result<std::unique_ptr<Stream>> OpenPlatform(const Options& options, const OpenControl& control) {
-    static const bool registered = [] { avdevice_register_all(); return true; }();
-    (void)registered;
-#if defined(_WIN32)
-    if (options.source_ == Source::CAMERA || options.source_ == Source::MICROPHONE) {
-        return OpenDevice("dshow", options.id_,
-            options.source_ == Source::CAMERA ? AVMEDIA_TYPE_VIDEO : AVMEDIA_TYPE_AUDIO, options, control);
-    }
-    if (options.source_ == Source::WINDOW) {
-        const auto window = ParseWindow(options.id_);
-        if (!window || window > UINTPTR_MAX) {
-            return OpenResult::Failure({ErrorCode::INVALID_ARGUMENT, "Window capture requires a valid HWND"});
-        }
-        return OpenWindowsDisplay(options, static_cast<std::uintptr_t>(window));
-    }
-    if (!options.id_.empty()) {
-        return OpenResult::Failure({ErrorCode::INVALID_ARGUMENT, "Windows screen capture uses an empty desktop ID"});
-    }
-    return OpenWindowsDisplay(options, 0);
-#else
-    if (options.source_ == Source::CAMERA) {
-        // Exclude arbitrary file paths. These inputs are OS camera devices.
-        const auto id = options.id_.empty() ? "/dev/video0" : options.id_;
-        if (!id.starts_with("/dev/video") || id.size() <= 10 ||
-            !std::all_of(id.begin() + 10, id.end(), [](char c) { return c >= '0' && c <= '9'; })) {
-            return OpenResult::Failure({ErrorCode::INVALID_ARGUMENT, "Expected a /dev/videoN camera device"});
-        }
-        return OpenDevice("v4l2", id, AVMEDIA_TYPE_VIDEO, options, control);
-    }
-    if (options.source_ == Source::MICROPHONE) {
-        if (options.id_.starts_with("pulse:")) {
-            return OpenPulseInput(options.id_.substr(6));
-        }
-#if defined(__linux__)
-        auto alsa = OpenDevice("alsa", options.id_.empty() ? "default" : options.id_, AVMEDIA_TYPE_AUDIO, options, control);
-        if (alsa || !options.id_.empty() || alsa.GetError().code_ == ErrorCode::PERMISSION_DENIED) {
-            return alsa;
-        }
-        if (auto error = control.Interruption()) {
-            return OpenResult::Failure(std::move(*error));
-        }
-        auto pulse = OpenPulseInput("");
-        if (pulse || pulse.GetError().code_ != ErrorCode::UNSUPPORTED) {
-            return pulse;
-        }
-        return alsa;
-#else
-        if (av_find_input_format("sndio")) {
-            return OpenDevice("sndio", options.id_.empty() ? "default" : options.id_, AVMEDIA_TYPE_AUDIO, options, control);
-        }
-        return OpenDevice("oss", options.id_.empty() ? "/dev/dsp" : options.id_, AVMEDIA_TYPE_AUDIO, options, control);
-#endif
-    }
-    const auto* session = std::getenv("XDG_SESSION_TYPE");
-    const auto* wayland = std::getenv("WAYLAND_DISPLAY");
-    const auto* socket = std::getenv("WAYLAND_SOCKET");
-    if ((session && std::string_view(session) == "wayland") || (wayland && *wayland) || (socket && *socket)) {
-        return OpenWayland(options, control);
-    }
-    const auto* display = std::getenv("DISPLAY");
-    if (!display || !*display) {
-        return OpenResult::Failure({ErrorCode::UNAVAILABLE, "There is no X11 display in the current session"});
-    }
-    std::uint64_t window = 0;
-    if (options.source_ == Source::WINDOW) {
-        window = ParseWindow(options.id_);
-        if (!window || window > UINT32_MAX) {
-            return OpenResult::Failure({ErrorCode::INVALID_ARGUMENT, "Window capture requires an X11 window ID"});
-        }
-    }
-    const auto device = options.source_ == Source::SCREEN && !options.id_.empty() ? options.id_ : display;
-#if defined(NXR_CAPTURE_HAS_X11)
-    return OpenX11(options, device.c_str(), static_cast<std::uint32_t>(window));
-#else
-    return OpenDevice("x11grab", device, AVMEDIA_TYPE_VIDEO, options, control, window);
-#endif
-#endif
 }
 
 }  // namespace XOS::Capture::Detail

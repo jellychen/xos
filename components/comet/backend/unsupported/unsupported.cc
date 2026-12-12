@@ -1,6 +1,6 @@
 /**
  * @file unsupported.cc
- * @brief Provides a portable API on targets without native TCP and UDP sockets.
+ * @brief Keeps the full API inert when the native transports or their dependencies are unavailable.
  */
 
 #include "../../comet.h"

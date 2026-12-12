@@ -7,6 +7,8 @@ on:
       - benchmark/mimalloc/**
       - benchmark/run-clean.py
       - common/mimalloc/**
+      - common/platform.lua
+      - common/build-options.lua
       - xmake.config.lua
       - xmake.lua
   workflow_dispatch:
@@ -32,8 +34,23 @@ jobs:
       - uses: xmake-io/github-action-setup-xmake@v1
         with:
           xmake-version: "3.1.0"
+      - name: Check native and cross-target selection
+        run: xmake lua benchmark/mimalloc/platform-tests.lua
       - name: Run allocation ownership and API checks
         run: python benchmark/run-clean.py --mimalloc_only=y --mimalloc_override=required -m release -y -- xmake test
+      - name: Check explicit allocation without overriding the runtime
+        run: python benchmark/run-clean.py --mimalloc_only=y --mimalloc_override=off -m release -y -- xmake test
+      - name: Run the generic POSIX configuration with a host-compatible toolchain
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          flags=(--mimalloc_only=y -p cross -a x86_64 --toolchain=clang --target_os=generic -m release -y)
+          python benchmark/run-clean.py "${flags[@]}" -- xmake run mimalloc_tests
+          if python benchmark/run-clean.py "${flags[@]}" --mimalloc_override=required \
+              -- xmake build mimalloc_tests > "$RUNNER_TEMP/required.log" 2>&1; then
+            echo "Generic accepted a required allocation override"
+            exit 1
+          fi
+          grep -F 'cannot replace the standard allocator on Generic' "$RUNNER_TEMP/required.log"
 
   freebsd:
     runs-on: ubuntu-24.04
@@ -50,6 +67,50 @@ jobs:
           run: |
             export XMAKE_ROOT=y
             python3 benchmark/run-clean.py --mimalloc_only=y --mimalloc_override=required -m release -y -- xmake test
+
+  unix-ports:
+    runs-on: ${{ matrix.os == 'cygwin' && 'windows-2025' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [netbsd, openbsd, dragonfly, solaris, cygwin]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Prepare verified upstream sources for the guest
+        shell: bash
+        run: |
+          curl -fsSL --retry 3 https://codeload.github.com/microsoft/mimalloc/tar.gz/refs/tags/v3.7.2 -o mimalloc.tar.gz
+          echo '17dc88504eeb6afd06608fb3ee9ded73e1b482a8a606fbccf195a0fd3200b7eb  mimalloc.tar.gz' | sha256sum -c -
+          tar -xzf mimalloc.tar.gz
+      - uses: vmactions/netbsd-vm@v1
+        if: matrix.os == 'netbsd'
+        with:
+          run: sh benchmark/mimalloc/unix-tests.sh mimalloc-3.7.2
+      - uses: vmactions/openbsd-vm@v1
+        if: matrix.os == 'openbsd'
+        with:
+          run: sh benchmark/mimalloc/unix-tests.sh mimalloc-3.7.2
+      - uses: vmactions/dragonflybsd-vm@v1
+        if: matrix.os == 'dragonfly'
+        with:
+          run: sh benchmark/mimalloc/unix-tests.sh mimalloc-3.7.2
+      - uses: vmactions/solaris-vm@v1
+        if: matrix.os == 'solaris'
+        with:
+          release: '11.4-gcc-14'
+          run: CC=gcc CXX=g++ sh benchmark/mimalloc/unix-tests.sh mimalloc-3.7.2
+      - uses: cygwin/cygwin-install-action@v6
+        if: matrix.os == 'cygwin'
+        with:
+          packages: gcc-core gcc-g++ binutils
+      - name: Run tests against the Cygwin runtime
+        if: matrix.os == 'cygwin'
+        shell: pwsh
+        run: |
+          & 'D:\cygwin\bin\bash.exe' -ec 'export PATH=/usr/bin:$PATH; CC=gcc CXX=g++ sh benchmark/mimalloc/unix-tests.sh mimalloc-3.7.2'
 
   apple-mobile:
     runs-on: macos-26
@@ -92,6 +153,32 @@ jobs:
             python3 benchmark/run-clean.py --mimalloc_only=y -p android -a "$abi" \
               "--ndk=$ANDROID_HOME/ndk/$NDK_VERSION" --ndk_sdkver=21 -m release -y \
               -- xmake build mimalloc_tests
+          done
+
+  openharmony:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: '3.1.0'
+      - name: Install the OpenHarmony native SDK
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 --output ohsdk.tar.gz \
+            'https://repo.huaweicloud.com/openharmony/os/5.0.0-Release/L2-SDK-MAC-M1-PUBLIC.tar.gz'
+          echo '55251a081bb4a18c42a7f6c482f34e8c38ce0a3b95cef9dd8548019c25e9dc87  ohsdk.tar.gz' | shasum -a 256 -c -
+          sdk_zip=sdk/packages/ohos-sdk/darwin/native-darwin-arm64-5.0.0.71-Release.zip
+          tar -xzf ohsdk.tar.gz "$sdk_zip"
+          unzip -q "$sdk_zip"
+      - name: Link the API and container tests for each OpenHarmony ABI
+        run: |
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            python3 benchmark/run-clean.py --mimalloc_only=y -p harmony -a "$abi" \
+              --toolchain=hdk "--sdk=$RUNNER_TEMP/native" -m release -y -- xmake build mimalloc_tests
           done
 
   webassembly:

@@ -11,6 +11,7 @@
 #include "user/include/sys/types.h"
 
 #define AF_INET 2
+#define AF_INET6 10
 #define SOL_SOCKET 1
 #define SO_REUSEADDR 2
 #define SO_TYPE 3

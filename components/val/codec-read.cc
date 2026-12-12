@@ -20,9 +20,6 @@ namespace XOS::Val::Detail {
 /** @brief Largest object supported by Val's packed index. */
 constexpr std::size_t kMaxObjectMembers = std::size_t{1} << 30;
 
-/** @brief The wire format uses the IEEE 754 binary64 layout. */
-static_assert(sizeof(double) == sizeof(std::uint64_t) && std::numeric_limits<double>::is_iec559);
-
 /**
  * @brief Reads a complete frame while bounding every advance by the remaining input.
  */
@@ -246,7 +243,7 @@ private:
             return std::nullopt;
         case WireTag::DOUBLE:
             if (const auto word = Word()) {
-                const auto number = std::bit_cast<double>(*word);
+                const auto number = WireNumberCast<double>(*word);
                 if (std::isfinite(number)) {
                     return Value(number);
                 }
@@ -400,6 +397,10 @@ namespace XOS::Val {
  * @return Value or no value on failure.
  */
 std::optional<Value> Deserialize(std::span<const std::uint8_t> input, CodecError* error) noexcept {
+    if constexpr (!Detail::kWireSupported) {
+        Detail::SetCodecError(error, CodecError::UNSUPPORTED);
+        return std::nullopt;
+    }
     Detail::Decoder decoder(input);
     auto            value = decoder.Frame();
     Detail::SetCodecError(error, value ? CodecError::NONE : decoder.Error());
@@ -415,6 +416,10 @@ std::optional<Value> Deserialize(std::span<const std::uint8_t> input, CodecError
 std::optional<Value> DeserializeOwned(
     std::vector<std::uint8_t>&& input,
     CodecError*                 error) noexcept {
+    if constexpr (!Detail::kWireSupported) {
+        Detail::SetCodecError(error, CodecError::UNSUPPORTED);
+        return std::nullopt;
+    }
     Detail::Decoder decoder(input);
     auto            value = decoder.OwnedFrame(input);
     Detail::SetCodecError(error, value ? CodecError::NONE : decoder.Error());
@@ -428,6 +433,9 @@ std::optional<Value> DeserializeOwned(
  */
 std::optional<std::span<const std::uint8_t>> DeserializeBufferView(
     std::span<const std::uint8_t> input) noexcept {
+    if constexpr (!Detail::kWireSupported) {
+        return std::nullopt;
+    }
     return Detail::Decoder(input).BufferView();
 }
 

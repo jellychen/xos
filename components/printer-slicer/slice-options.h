@@ -7,8 +7,7 @@
 #define PRINTER_SLICER_SLICE_OPTIONS_H
 
 #include "support-contact.h"
-#include "support-mode.h"
-#include "tree-support-mechanics.h"
+#include "support-profile.h"
 
 #include <cstddef>
 #include <optional>
@@ -71,11 +70,11 @@ struct SliceOptions {
     /**
      * @brief Whether to generate the selected support structures below overhangs.
      */
-    bool generate_supports_ = false;
+    bool generate_supports_ = SupportProfile{}.enabled_;
     /**
      * @brief Support geometry used beneath detected overhangs.
      */
-    SupportPattern support_pattern_ = SupportPattern::LINES;
+    SupportPattern support_pattern_ = SupportProfile{}.pattern_;
     /**
      * @brief Optional calibrated stiffness, strength, and loads for tree and automatic supports.
      */
@@ -83,29 +82,29 @@ struct SliceOptions {
     /**
      * @brief Permitted landing points for rectilinear and automatic supports.
      */
-    SupportPlacement support_placement_ = SupportPlacement::BUILD_PLATE;
+    SupportPlacement support_placement_ = SupportProfile{}.placement_;
     /**
      * @brief Upper contact layers. Rectilinear modes print dense ribs and automatic routes retain
      * their tips.
      */
-    std::size_t support_interface_layers_ = 2;
+    std::size_t support_interface_layers_ = SupportProfile{}.interface_layers_;
     /**
      * @brief Most shallow unsupported surface angle above horizontal, in degrees.
      */
-    double support_angle_ = 45.0;
+    double support_angle_ = SupportProfile{}.overhang_angle_deg_;
     /**
      * @brief Separation between model and support in XY, in millimeters.
      */
-    double support_xy_gap_ = 0.35;
+    double support_xy_gap_ = SupportProfile{}.xy_gap_mm_;
     /**
      * @brief Minimum clearance below an overhang, in millimeters.
      */
-    double support_z_gap_ = 0.20;
+    double support_z_gap_ = SupportProfile{}.z_gap_mm_;
     /**
      * @brief Support density. Automatic sampling uses at least four line widths between nominal
      * sites.
      */
-    double support_density_ = 0.25;
+    double support_density_ = SupportProfile{}.density_;
     /**
      * @brief Whether to run the toolpath stage after producing contours.
      */
@@ -148,6 +147,35 @@ struct SliceOptions {
      * stroke.
      */
     double bridge_anchor_mm_ = 0.0;
+    /**
+     * @brief Independent mechanical analysis preference for tree and automatic support.
+     */
+    SupportPhysicsMode support_physics_ = SupportPhysicsMode::WHEN_CALIBRATED;
+
+    /**
+     * @brief Connect adjacent sparse rows in uniform cores when the swept bead clears all walls.
+     */
+    bool continuous_infill_ = false;
+
+    /**
+     * @brief Optional continuous infill width in mm. Zero follows the nominal bead.
+     */
+    double sparse_line_width_ = 0.0;
+
+    /**
+     * @brief Start closed perimeter loops at the vertex nearest the previous model extrusion.
+     */
+    bool nearest_wall_start_ = false;
+
+    /**
+     * @brief Selects the material profile used by built-in solvers after configuration validation.
+     * @return Borrowed calibration, or null for geometry-only support sizing.
+     */
+    [[nodiscard]] const SupportMechanics* ActiveSupportMechanics() const noexcept {
+        return support_physics_ != SupportPhysicsMode::DISABLED && tree_mechanics_
+                   ? &*tree_mechanics_
+                   : nullptr;
+    }
 };
 
 }

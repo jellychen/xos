@@ -7,6 +7,7 @@
 #include "browse-cache.h"
 #include "dns-wire.h"
 #include "io-wakeup.h"
+#include "network-error.h"
 #include "publication.h"
 #include "transport.h"
 #include "common/time/deadline.h"
@@ -52,18 +53,21 @@ Clock::time_point ScanDeadline(std::chrono::milliseconds timeout) {
  * @return Empty status when at least one send succeeds.
  */
 std::error_code Send(const std::vector<Transport>& sockets, std::string_view question) {
-    std::error_code error = std::make_error_code(std::errc::network_unreachable);
-    bool            sent  = false;
+    std::error_code error;
+    bool            sent = false;
     for (const auto& socket : sockets) {
         for (const auto& link : socket.Interfaces()) {
             if (const auto status = socket.Send(link, question)) {
-                error = status;
+                RecordNetworkFailure(error, status);
             } else {
                 sent = true;
             }
         }
     }
-    return sent ? std::error_code{} : error;
+    if (sent) {
+        return {};
+    }
+    return error ? error : std::make_error_code(std::errc::network_unreachable);
 }
 
 }  // namespace
@@ -226,17 +230,18 @@ private:
     }
 
     /**
-     * @brief Apply cancellation and deadlines before receiving another packet.
+     * @brief Finish canceled, expired or unsupported requests before receiving another packet.
      * @param now Time sampled on the I/O thread.
      * @param networkError Last unresolved transport failure.
      * @return Earliest deadline remaining in the active list.
      */
     Clock::time_point FinishDue(Clock::time_point now, std::error_code networkError) {
-        auto deadline = Clock::time_point::max();
+        auto       deadline    = Clock::time_point::max();
+        const bool unsupported = networkError && networkError == std::errc::operation_not_supported;
         for (auto current = active_.begin(); current != active_.end();) {
             const auto request  = current++;
             const bool canceled = request->cancellation_.IsCanceled();
-            if (!canceled && now < request->deadline_) {
+            if (!canceled && !unsupported && now < request->deadline_) {
                 deadline = std::min(deadline, request->deadline_);
                 continue;
             }
@@ -300,7 +305,8 @@ private:
                         : (networkError ? networkError
                                         : std::make_error_code(std::errc::network_unreachable));
                 if (starting && error &&
-                    (!publication.retry_network_ || error == std::errc::not_enough_memory)) {
+                    (!publication.retry_network_ || error == std::errc::not_enough_memory ||
+                     error == std::errc::operation_not_supported)) {
                     publication.Report(error, true);
                     publications_.erase(position);
                     continue;
@@ -440,6 +446,15 @@ private:
                 if (!active_.empty() && !sockets.empty() && ready >= queryAt) {
                     networkError = Send(sockets, query);
                     if (networkError) {
+                        if (networkError == std::errc::operation_not_supported) {
+                            /*
+                             * A later scan can retry without inheriting this failed send.
+                             */
+                            static_cast<void>(FinishDue(ready, networkError));
+                            networkError.clear();
+                            continue;
+                        }
+
                         // A failed browse send must not close sockets used by publications.
                         queryAt = ready + kNetworkRetry;
                     } else {
@@ -481,11 +496,6 @@ private:
                 const auto failedAt = Clock::now();
                 refresh = failedAt + (active_.empty() ? kNetworkRefresh : kNetworkRetry);
                 RefreshPublications(failedAt);
-                if (networkError == std::errc::operation_not_supported) {
-                    while (!active_.empty()) {
-                        Complete(active_.begin(), {{}, networkError});
-                    }
-                }
             }
         }
     }

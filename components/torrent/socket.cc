@@ -5,6 +5,8 @@
 
 #include "socket.h"
 
+#include "socket-platform.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <memory>
@@ -12,27 +14,11 @@
 #include <system_error>
 #include <utility>
 
-#ifdef _WIN32
-#ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0600
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#endif
-
 namespace XOS::Torrent::Detail {
 
 namespace {
 
-#ifdef _WIN32
+#ifdef XOS_TORRENT_WINSOCK
 using Handle            = SOCKET;
 using Size              = int;
 using Event             = WSAPOLLFD;
@@ -56,7 +42,7 @@ constexpr auto kIoTimeout = 15s;
  * @brief Returns the last platform socket error.
  */
 int LastError() {
-#ifdef _WIN32
+#ifdef XOS_TORRENT_WINSOCK
     return WSAGetLastError();
 #else
     return errno;
@@ -67,7 +53,7 @@ int LastError() {
  * @brief Recognizes a socket operation that can be retried after readiness.
  */
 bool IsPending(int error) {
-#ifdef _WIN32
+#ifdef XOS_TORRENT_WINSOCK
     return error == WSAEWOULDBLOCK || error == WSAEINPROGRESS || error == WSAEINTR;
 #else
     return error == EAGAIN || error == EWOULDBLOCK || error == EINPROGRESS || error == EINTR;
@@ -86,7 +72,7 @@ bool IsPending(int error) {
  */
 void Close(Handle handle) noexcept {
     if (handle != kInvalid) {
-#ifdef _WIN32
+#ifdef XOS_TORRENT_WINSOCK
         closesocket(handle);
 #else
         close(handle);
@@ -98,7 +84,7 @@ void Close(Handle handle) noexcept {
  * @brief Initializes Winsock once when required by the platform.
  */
 void Initialize() {
-#ifdef _WIN32
+#ifdef XOS_TORRENT_WINSOCK
     static const int necessary = [] {
         WSADATA data{};
         return WSAStartup(MAKEWORD(2, 2), &data);
@@ -115,7 +101,7 @@ void Initialize() {
  * @param tcp Whether this is a TCP connection rather than a listener or datagram socket.
  */
 void Configure(Handle socket, bool tcp = false) {
-#ifdef _WIN32
+#ifdef XOS_TORRENT_WINSOCK
     unsigned long enabled = 1;
     if (ioctlsocket(socket, FIONBIO, &enabled) != 0) {
         Fail("Set socket nonblocking");
@@ -126,9 +112,11 @@ void Configure(Handle socket, bool tcp = false) {
         Fail("Set socket nonblocking");
     }
     fcntl(socket, F_SETFD, FD_CLOEXEC);
-#ifdef SO_NOSIGPIPE
+#if defined(SO_NOSIGPIPE) && !defined(MSG_NOSIGNAL)
     const int enabled = 1;
-    setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled));
+    if (setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) != 0) {
+        Fail("Disable socket SIGPIPE");
+    }
 #endif
 #endif
     if (tcp) {
@@ -160,7 +148,7 @@ bool Wait(Handle socket, short events, StopSignal stop, Clock::time_point deadli
         }
         Event      event{socket, events, 0};
         const auto interval = static_cast<int>(std::min(remaining, 100ms).count());
-#ifdef _WIN32
+#ifdef XOS_TORRENT_WINSOCK
         const auto ready = WSAPoll(&event, 1, interval);
 #else
         const auto ready = poll(&event, 1, interval);
@@ -238,10 +226,36 @@ Socket& Socket::operator=(Socket&& other) noexcept {
  */
 Socket Socket::Listen(const Peer& endpoint) {
     if (endpoint.address_.empty()) {
+        /*
+         * Keep a usable IPv6 listener if IPv4 is disabled on this machine.
+         */
+        Socket listener;
         try {
-            return Listen({"::", endpoint.port_});
-        } catch (const std::exception&) {
+            listener = Listen({"::", endpoint.port_});
+        } catch (const std::runtime_error&) {
             return Listen({"0.0.0.0", endpoint.port_});
+        }
+#ifdef IPV6_V6ONLY
+        /*
+         * Some kernels force IPv6-only sockets even when the option is declared.
+         * Check the effective mode before relying on a single dual-stack wildcard.
+         */
+        int  only = 1;
+        Size size = sizeof(only);
+        if (getsockopt(
+                static_cast<Handle>(listener.handle_),
+                IPPROTO_IPV6,
+                IPV6_V6ONLY,
+                reinterpret_cast<char*>(&only),
+                &size) == 0 &&
+            only == 0) {
+            return listener;
+        }
+#endif
+        try {
+            return Listen({"0.0.0.0", endpoint.port_});
+        } catch (const std::runtime_error&) {
+            return listener;
         }
     }
     const auto addresses = Resolve(endpoint, SOCK_STREAM, AI_NUMERICHOST);
@@ -253,6 +267,7 @@ Socket Socket::Listen(const Peer& endpoint) {
         }
         Socket socket(static_cast<std::uintptr_t>(socketHandle));
         Configure(socketHandle);
+#ifdef IPV6_V6ONLY
         if (address->ai_family == AF_INET6 && endpoint.address_ == "::") {
             const int dualStack = 0;
             setsockopt(
@@ -262,6 +277,7 @@ Socket Socket::Listen(const Peer& endpoint) {
                 reinterpret_cast<const char*>(&dualStack),
                 sizeof(dualStack));
         }
+#endif
         if (bind(socketHandle, address->ai_addr, static_cast<Size>(address->ai_addrlen)) == 0 &&
             listen(socketHandle, SOMAXCONN) == 0) {
             return socket;

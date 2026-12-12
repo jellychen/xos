@@ -7,6 +7,9 @@
 #define NXR_COMPONENTS_STORE_KV_H
 
 #include "system-support.h"
+
+#if !defined(XOS_STORE_HAS_LEVELDB) || XOS_STORE_HAS_LEVELDB
+
 #include <cstddef>
 #include <filesystem>
 #include <memory>
@@ -121,5 +124,7 @@ private:
 };
 
 }  // namespace XOS
+
+#endif  // LevelDB API
 
 #endif

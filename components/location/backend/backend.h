@@ -17,6 +17,20 @@ namespace XOS::Location::Detail {
 using Deadline = std::chrono::steady_clock::time_point;
 
 /**
+ * @brief Check the selected backend before dispatching work or probing the device.
+ * @return The backend's capabilities before checking runtime service registration.
+ */
+[[nodiscard]] SystemSupport GetBackendSupport() noexcept;
+
+#if defined(XOS_LOCATION_HARMONY)
+/**
+ * @brief Check the optional Location Kit runtime without calling into a location service.
+ * @return True if every mandatory entry point is present.
+ */
+[[nodiscard]] bool HasLocationKit() noexcept;
+#endif
+
+/**
  * @brief Acquire one position through the selected system backend.
  * @param options Request preferences.
  * @param deadline Latest acceptable completion time.

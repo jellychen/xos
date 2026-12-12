@@ -293,6 +293,20 @@ bool HasVirtPsci() noexcept {
     return g_method != PsciMethod::UNAVAILABLE;
 }
 
+void RequestSystemPower(bool restart) noexcept {
+    if (!HasVirtPsci()) {
+        return;
+    }
+    constexpr uint32_t kSystemOff = 0x84000008;
+    constexpr uint32_t kSystemReset = 0x84000009;
+    register uint64_t function asm("x0") = restart ? kSystemReset : kSystemOff;
+    if (g_method == PsciMethod::HVC) {
+        asm volatile("dsb sy; hvc #0" : "+r"(function) : : "x1", "x2", "x3", "memory");
+    } else {
+        asm volatile("dsb sy; smc #0" : "+r"(function) : : "x1", "x2", "x3", "memory");
+    }
+}
+
 /**
  * @brief Invokes PSCI CPU_ON using the selected conduit.
  * @param affinity Target processor address.

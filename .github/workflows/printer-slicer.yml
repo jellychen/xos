@@ -6,6 +6,8 @@ on:
       - .github/workflows/printer-slicer.yml
       - benchmark/printer-slicer/**
       - components/printer-slicer/**
+      - common/types/system-support.h
+      - common/platform.lua
       - xmake.config.lua
       - xmake.lua
   workflow_dispatch:
@@ -43,5 +45,42 @@ jobs:
         run: |
           cmake -S components/printer-slicer -B "$RUNNER_TEMP/printer-slicer" \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/printer-slicer-glm"
+          grep -q '^PRINTER_SLICER_HAS_RUNTIME:INTERNAL=1' "$RUNNER_TEMP/printer-slicer/CMakeCache.txt"
           cmake --build "$RUNNER_TEMP/printer-slicer" --config Release --parallel 4
           ctest --test-dir "$RUNNER_TEMP/printer-slicer" -C Release --output-on-failure
+      - name: Verify unsupported API without printer or file side effects
+        run: |
+          cmake -S components/printer-slicer -B "$RUNNER_TEMP/slicer-unsupported" \
+            -DCMAKE_BUILD_TYPE=Release -DPRINTER_SLICER_ENABLE_CORE=OFF \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/printer-slicer-glm"
+          cmake --build "$RUNNER_TEMP/slicer-unsupported" --config Release --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/slicer-unsupported" -C Release --output-on-failure
+      - name: Build Apple device libraries
+        if: matrix.os == 'macos-15'
+        run: |
+          for platform in iOS watchOS tvOS visionOS; do
+            case "$platform" in
+              iOS) sdk=iphoneos; arch=arm64; minimum=17.0 ;;
+              watchOS) sdk=watchos; arch=arm64_32; minimum=11.0 ;;
+              tvOS) sdk=appletvos; arch=arm64; minimum=17.0 ;;
+              visionOS) sdk=xros; arch=arm64; minimum=2.0 ;;
+            esac
+            out="$RUNNER_TEMP/slicer-$platform"
+            cmake -S components/printer-slicer -B "$out" -DBUILD_TESTING=OFF \
+              -DCMAKE_SYSTEM_NAME="$platform" -DCMAKE_OSX_ARCHITECTURES="$arch" \
+              -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET="$minimum" \
+              -DPRINTER_SLICER_GLM_INCLUDE="$RUNNER_TEMP/printer-slicer-glm/include"
+            grep -q '^PRINTER_SLICER_HAS_RUNTIME:INTERNAL=1' "$out/CMakeCache.txt"
+            cmake --build "$out" --parallel 4
+          done
+      - name: Link Android and Wear OS consumers
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          for abi in arm64-v8a armeabi-v7a; do
+            out="$RUNNER_TEMP/slicer-$abi"
+            cmake -S components/printer-slicer -B "$out" \
+              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
+              -DPRINTER_SLICER_GLM_INCLUDE="$RUNNER_TEMP/printer-slicer-glm/include"
+            cmake --build "$out" --target printer_slicer_simple --parallel 4
+          done

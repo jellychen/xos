@@ -37,23 +37,88 @@ struct Varying {
 #ifdef NXR_ALPHA_HASH
     float3 hashPosition : TEXCOORD8;
 #endif
+#ifdef NXR_INSTANCED
+    nointerpolation float3 instanceTint : TEXCOORD9;
+#endif
+#ifdef NXR_BASIC_MAPS
+    float4 basicExtra : TEXCOORD10;
+    float2 basicOcclusion : TEXCOORD11;
+#endif
+#ifdef NXR_BASIC_CUBE
+    float3 cubeRay : TEXCOORD12;
+    float3 cubeBack : TEXCOORD13;
+    float2 cubeStrengthUv : TEXCOORD14;
+#endif
 };
 
 Varying MeshVertex(float3 position : POSITION, float4 color : COLOR, float2 uv : TEXCOORD,
                    float2 uv1 : TEXCOORD1, float2 uv2 : TEXCOORD2, float2 uv3 : TEXCOORD3,
-                   uint index : SV_VertexID) {
+#ifdef NXR_BASIC_CUBE
+                   float3 vertexNormal : NORMAL,
+#endif
+                   uint index : SV_VertexID
+#ifdef NXR_INSTANCED
+                   , uint instance : SV_InstanceID
+#endif
+                   ) {
     Varying result;
     result.color = coverage.y > 0.0 ? color : 1.0;
+#ifdef NXR_BASIC_CUBE
+    float3 normal = vertexNormal;
+#elif defined(NXR_DEFORM)
+    float3 normal = 0;
+#endif
 #ifdef NXR_ALPHA_HASH
     result.hashPosition = position;
 #endif
+#ifdef NXR_INSTANCED
+    const bool compact = coverage.z != 0.0;
+    const uint offset = InstanceOffset(instance, compact);
 #ifdef NXR_DEFORM
-    float3 normal = 0, tangent = 0;
+    float3 tangent = 0;
+    const uint2 morph = InstanceMorph(offset, compact);
+    MorphVertex(index, morph.x, morph.y, position, normal, tangent, result.color);
+#endif
+    result.position = InstanceClip(offset, compact, float4(position, 1),
+                                   float2(transform[0][0], transform[1][0]));
+    result.instanceTint = InstanceTint(offset, compact);
+#else
+#ifdef NXR_DEFORM
+    float3 tangent = 0;
     Deform(index,coverage.zw,position,normal,tangent,result.color);
 #endif
     result.position = mul(transform, float4(position, 1));
+#endif
     result.eyeDepth = result.position.w;
     result.uv = TextureUv(float4(uv,uv1),float4(uv2,uv3),baseUvX,baseUvY);
+#ifdef NXR_BASIC_MAPS
+    const float4 uv01 = float4(uv, uv1);
+    const float4 uv23 = float4(uv2, uv3);
+    result.basicExtra = float4(TextureUv(uv01, uv23, basicAlphaX, basicAlphaY),
+                                TextureUv(uv01, uv23, basicLightX, basicLightY));
+    result.basicOcclusion = TextureUv(uv01, uv23, basicAoX, basicAoY);
+#endif
+#ifdef NXR_BASIC_CUBE
+    /*
+     * Drive the environment with the deformed world-space normal. Coarse Basic
+     * meshes interpolate these vertex rays rather than shading a ray per fragment.
+     */
+#ifdef NXR_INSTANCED
+    const float4x4 cubeModel = InstanceModel(offset, compact);
+    const float4x4 cubeNormal = InstanceNormal(offset, compact);
+#else
+    const float4x4 cubeModel = basicCubeModel;
+    const float4x4 cubeNormal = basicCubeNormal;
+#endif
+    const float3 world = mul(cubeModel, float4(position, 1.0)).xyz;
+    const float3 frameNormal = mul(cubeNormal, float4(normal, 0.0)).xyz;
+    const float3 worldNormal = frameNormal * rsqrt(max(dot(frameNormal, frameNormal), 1e-20));
+    const float3 incident = NxrBasicCubeIncident(world, basicCubeEye);
+    result.cubeRay = NxrBasicCubeRay(incident, worldNormal, basicCube.controls);
+    result.cubeBack = (int(basicCube.controls.w) & 9) == 9
+        ? refract(incident, -worldNormal, basicCube.controls.y) : 0.0;
+    result.cubeStrengthUv = TextureUv(uv01, uv23, basicCubeStrengthX, basicCubeStrengthY);
+#endif
     return result;
 }
 
@@ -66,6 +131,18 @@ Varying CanvasVertex(uint index : SV_VertexID, float4 bounds : POSITION, float4 
     result.eyeDepth = 0;
 #ifdef NXR_ALPHA_HASH
     result.hashPosition = 0;
+#endif
+#ifdef NXR_INSTANCED
+    result.instanceTint = 1;
+#endif
+#ifdef NXR_BASIC_MAPS
+    result.basicExtra = 0;
+    result.basicOcclusion = 0;
+#endif
+#ifdef NXR_BASIC_CUBE
+    result.cubeRay = 0;
+    result.cubeBack = 0;
+    result.cubeStrengthUv = 0;
 #endif
     return result;
 }
@@ -83,11 +160,58 @@ Varying ScreenVertex(uint index : SV_VertexID) {
 #ifdef NXR_ALPHA_HASH
     result.hashPosition = 0;
 #endif
+#ifdef NXR_INSTANCED
+    result.instanceTint = 1;
+#endif
+#ifdef NXR_BASIC_MAPS
+    result.basicExtra = 0;
+    result.basicOcclusion = 0;
+#endif
+#ifdef NXR_BASIC_CUBE
+    result.cubeRay = 0;
+    result.cubeBack = 0;
+    result.cubeStrengthUv = 0;
+#endif
     return result;
 }
 
 float4 CompositeFragment(Varying input) : SV_Target {
-    float4 color = image.Sample(linearClamp, input.uv);
+    float4 color;
+    float2 offset = tint.zw;
+    /*
+     * Eevee Film uses a Gaussian fit of the Blackman-Harris reconstruction
+     * filter. A radius of 1.5 pixels limits the gather to a 3 by 3 footprint.
+     * Keep the ordinary composite on its single filtered texture lookup.
+     */
+    if (dot(offset, offset) > 0.0) {
+        uint w, h;
+        image.GetDimensions(w, h);
+        int2 extent = int2(w, h);
+        int2 center = int2(input.uv * float2(extent));
+        float weightSum = 0.0;
+        color = float4(0.0, 0.0, 0.0, 0.0);
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                float2 delta = float2(float(x), float(y)) + offset;
+                float distance2 = dot(delta, delta);
+                if (distance2 < 2.25) {
+                    int2 pixel = clamp(center + int2(x, y), int2(0, 0), extent - int2(1, 1));
+                    float4 tap = image.Load(int3(pixel, 0));
+                    /*
+                     * Use YCoCg luminance to bound the influence of an isolated
+                     * HDR highlight before it enters the linear accumulation.
+                     */
+                    float light = max(0.0, dot(tap.rgb, float3(0.25, 0.5, 0.25)));
+                    float weight = exp(-0.5 * distance2 / (2.25 * 0.284 * 0.284)) / (4.0 + light);
+                    color += tap * weight;
+                    weightSum += weight;
+                }
+            }
+        }
+        color /= weightSum;
+    } else {
+        color = image.Sample(linearClamp, input.uv);
+    }
     float luminance = dot(color.rgb, float3(0.2126, 0.7152, 0.0722));
     color.rgb = lerp(color.rgb, luminance.xxx, tint.x);
     return color * tint.y;
@@ -124,19 +248,32 @@ float3 Agx(float3 color) {
     return mul(toSrgb,pow(max(mul(outset,y),0),2.2));
 }
 
-float3 Neutral(float3 color) {
-    float x = min(color.r,min(color.g,color.b));
-    color -= x < 0.08 ? x - 6.25*x*x : 0.04;
-    float peak = max(color.r,max(color.g,color.b));
-    if (peak < 0.76) return color;
-    float compressed = 1 - 0.24*0.24/(peak + 0.24 - 0.76);
-    color *= compressed / peak;
-    return lerp(color,compressed.xxx,1 - 1/(0.15*(peak-compressed)+1));
+/*
+ * Preserve all three channels on the same arithmetic path at the shoulder.
+ * A zero peak needs a finite denominator even when both sides are evaluated.
+ */
+float3 Neutral(float3 exposed) {
+    const float darkest = min(exposed.r, min(exposed.g, exposed.b));
+    const float offset = darkest < 0.08 ? darkest * (1.0 - 6.25 * darkest) : 0.04;
+    const float3 color = exposed - offset;
+    const float peak = max(color.r, max(color.g, color.b));
+    const float shoulder = 0.76;
+    const float range = 1.0 - shoulder;
+    const float compressed = 1.0 - range * range / (max(peak - shoulder, 0.0) + range);
+    const float chroma = 1.0 / (1.0 + 0.15 * max(peak - compressed, 0.0));
+    const float3 mapped = lerp(compressed.xxx, color * (compressed / max(peak, shoulder)), chroma);
+    return peak < shoulder ? color : mapped;
 }
 
 float4 OutputColor(float4 color, float4 encoding) {
-    if (color.a <= 0) return 0;
-    float3 rgb = max(color.rgb / color.a, 0);
+    /*
+     * Floating-point additive passes can accumulate coverage above one.
+     * Limit coverage before unpremultiplying so the output curve sees the
+     * accumulated radiance at full opacity.
+     */
+    const float alpha = saturate(color.a);
+    if (alpha <= 0) return 0;
+    float3 rgb = max(color.rgb / alpha, 0);
     if (encoding.w > 0) {
         rgb = lerp(rgb/12.92,pow((rgb+0.055)/1.055,2.4),step(0.04045,rgb));
     } else {
@@ -152,7 +289,7 @@ float4 OutputColor(float4 color, float4 encoding) {
         rgb = saturate(rgb);
         if (encoding.z > 0) rgb = lerp(12.92*rgb,1.055*pow(rgb,1.0/2.4)-0.055,step(0.0031308,rgb));
     }
-    return float4(rgb*color.a,color.a);
+    return float4(rgb*alpha,alpha);
 }
 
 float4 SceneOutput(float4 color) {
@@ -176,28 +313,92 @@ float4 CoverageColor(float3 rgb, float alpha, float4 position, float eyeDepth, b
 }
 
 /*
+ * A derivative of the sampled alpha can read an unshaded helper at a triangle
+ * edge. Derive the UV steps from the interpolants and sample both neighbors
+ * explicitly, only where the initial coverage reports a fractional result.
+ */
+float MappedAlphaCoverage(float2 uv, float2 alphaUv, float vertexAlpha, float mapAlpha,
+                          float opacity, float clipCoverage, float cutoff, float2 rasterPosition,
+                          bool colorAlpha, bool greenAlpha, Texture2D alphaTexture,
+                          SamplerState alphaSampler) {
+    const float alpha = mapAlpha * vertexAlpha * opacity * clipCoverage;
+    const float initial = AlphaCoverage(alpha, cutoff);
+    const float2 dx = ddx_fine(uv);
+    const float2 dy = ddy_fine(uv);
+    const float2 alphaDx = ddx_fine(alphaUv);
+    const float2 alphaDy = ddy_fine(alphaUv);
+    const float2 colorStep = float2(ddx_fine(vertexAlpha), ddy_fine(vertexAlpha));
+    const float2 clipStep = float2(ddx_fine(clipCoverage), ddy_fine(clipCoverage));
+    [branch]
+    if (initial <= 0.0 || initial >= 1.0) {
+        return initial;
+    }
+
+    const float2 lane = 1.0 - 2.0 * float2(uint2(rasterPosition) & 1u);
+    const float2 right = uv + lane.x * dx;
+    const float2 down = uv + lane.y * dy;
+    float2 sampledAlpha = 1.0;
+    if (colorAlpha) {
+        sampledAlpha = float2(image.SampleGrad(materialSampler, right, dx, dy).a,
+                              image.SampleGrad(materialSampler, down, dx, dy).a);
+    }
+    if (greenAlpha) {
+        const float2 nextX = alphaUv + lane.x * alphaDx;
+        const float2 nextY = alphaUv + lane.y * alphaDy;
+        sampledAlpha *= float2(alphaTexture.SampleGrad(alphaSampler, nextX, alphaDx, alphaDy).g,
+                               alphaTexture.SampleGrad(alphaSampler, nextY, alphaDx, alphaDy).g);
+    }
+    const float2 adjacent = sampledAlpha * (vertexAlpha + lane * colorStep) *
+        opacity * saturate(clipCoverage + lane * clipStep);
+    const float2 difference = abs(adjacent - alpha);
+    return ResolveAlphaCoverage(alpha, cutoff, difference.x + difference.y);
+}
+
+/*
+ * Point sprites use the same generated coordinates for both coverage images.
+ */
+float MappedAlphaCoverage(float2 uv, float vertexAlpha, float mapAlpha, float opacity,
+                          float clipCoverage, float cutoff, float2 rasterPosition,
+                          bool colorAlpha, bool greenAlpha, Texture2D alphaTexture,
+                          SamplerState alphaSampler) {
+    return MappedAlphaCoverage(uv, uv, vertexAlpha, mapAlpha, opacity, clipCoverage,
+        cutoff, rasterPosition, colorAlpha, greenAlpha, alphaTexture, alphaSampler);
+}
+
+/*
+ * The base texture already occupies the common shader binding on every mesh.
+ */
+float MappedAlphaCoverage(float2 uv, float vertexAlpha, float mapAlpha, float opacity,
+                          float clipCoverage, float cutoff, float2 rasterPosition) {
+    return MappedAlphaCoverage(uv, vertexAlpha, mapAlpha, opacity, clipCoverage, cutoff,
+                               rasterPosition, true, false, image, materialSampler);
+}
+
+/*
  * Keep the source mesh coordinates for the stochastic test. Morph and skin
  * change the rasterized silhouette without moving the noise grid relative to the mesh.
  */
-float4 MeshColor(float4 texel, Varying input, float clipCoverage) {
+float4 MeshColor(float4 texel, Varying input, float clipCoverage, float mappedCoverage) {
     const float cutoff = coverage.x;
+#ifdef NXR_INSTANCED
+    const float3 rgb = texel.rgb * input.instanceTint;
+#else
     const float3 rgb = texel.rgb * tint.rgb;
+#endif
     const bool noFog = baseUvY.w > 0.0;
 #ifdef NXR_ALPHA_HASH
-    {
-        float alpha = texel.a * tint.a * clipCoverage;
-        if (rasterCoverage.x > 0.0) {
-            alpha = AlphaCoverage(alpha, cutoff);
-        } else {
-            clip(alpha - cutoff);
-        }
-        clip(alpha - AlphaHashThreshold(input.hashPosition));
-        const float storedAlpha = rasterCoverage.y > 0.0 ? alpha : 1.0;
-        return CoverageColor(rgb, storedAlpha, input.position, input.eyeDepth, noFog);
+    float alpha = texel.a * tint.a * clipCoverage;
+    if (kAlphaToCoverage) {
+        alpha = mappedCoverage >= 0.0 ? mappedCoverage : AlphaCoverage(alpha, cutoff);
+    } else {
+        clip(alpha - cutoff);
     }
+    clip(alpha - AlphaHashThreshold(input.hashPosition));
+    const float storedAlpha = rasterCoverage.y > 0.0 ? alpha : 1.0;
+    return CoverageColor(rgb, storedAlpha, input.position, input.eyeDepth, noFog);
 #else
-    if (rasterCoverage.x > 0.0) {
-        const float alpha = AlphaCoverage(
+    if (kAlphaToCoverage) {
+        const float alpha = mappedCoverage >= 0.0 ? mappedCoverage : AlphaCoverage(
             tint.a * clipCoverage * (cutoff == -1.0 ? 1.0 : texel.a), cutoff);
         clip(alpha > 0.0 ? 1.0 : -1.0);
         return CoverageColor(rgb, alpha, input.position, input.eyeDepth, noFog);
@@ -211,17 +412,32 @@ float4 MeshColor(float4 texel, Varying input, float clipCoverage) {
 #endif
 }
 
-float4 MeshFragment(Varying input) : SV_Target {
-    return MeshColor(input.color, input, SceneClipCoverage(input.position));
+NXR_COLOR_RESULT MeshFragment(Varying input) NXR_COLOR_SEMANTIC {
+    return NXR_COLOR_OUT(ScaleBlendSource(MeshColor(input.color, input, SceneClipCoverage(input.position), -1.0)));
 }
 
-float4 MappedFragment(Varying input) : SV_Target {
+NXR_COLOR_RESULT MappedFragment(Varying input) NXR_COLOR_SEMANTIC {
     const float clipCoverage = SceneClipCoverage(input.position);
-    return MeshColor(image.Sample(materialSampler,input.uv) * input.color, input, clipCoverage);
+    const float4 texel = image.Sample(materialSampler,input.uv);
+    float mappedCoverage = -1.0;
+    if (kAlphaToCoverage && coverage.x > 0.0) {
+        mappedCoverage = MappedAlphaCoverage(input.uv, input.color.a, texel.a, tint.a,
+                                             clipCoverage, coverage.x, input.position.xy);
+    }
+    return NXR_COLOR_OUT(ScaleBlendSource(MeshColor(texel * input.color, input, clipCoverage, mappedCoverage)));
 }
 
 float4 OutputFragment(Varying input) : SV_Target {
     return OutputColor(image.Sample(pointClamp, input.uv), tint);
+}
+)hlsl";
+
+/**
+ * @brief Transfer the native resolved texel, preserving premultiplied color and alpha.
+ */
+inline constexpr char kOutputCopyShader[] = R"hlsl(
+float4 OutputCopyFragment(Varying input) : SV_Target {
+    return image.Load(int3(int2(input.position.xy), 0));
 }
 )hlsl";
 

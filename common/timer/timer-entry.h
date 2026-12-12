@@ -6,8 +6,7 @@
 #ifndef COMMON_TIMER_TIMER_ENTRY_H
 #define COMMON_TIMER_TIMER_ENTRY_H
 
-#include "timer.h"
-
+#include <cstdint>
 #include <limits>
 
 namespace XOS::Common::Detail {
@@ -41,7 +40,9 @@ enum class TimerLocation : std::uint8_t {
 };
 
 /**
- * @brief Holds hot scheduling metadata separately from owned callback storage.
+ * @brief Holds hot scheduling data in 32 bytes on common 32-bit and 64-bit targets.
+ * @details The wheel indexes all fields by slot. The heap indexes deadline, order and next_
+ *          by heap position. The remaining fields always belong to the stable handle slot.
  */
 struct TimerEntry {
     /**
@@ -55,22 +56,17 @@ struct TimerEntry {
     std::uint64_t order_ = 0;
 
     /**
-     * @brief Repeat interval in milliseconds. Zero identifies a one-shot timer.
-     */
-    std::uint64_t interval_ = 0;
-
-    /**
      * @brief Slot generation identifying the current registration.
      */
     std::uint32_t generation_ = 0;
 
     /**
-     * @brief Previous list entry or heap position, and next list entry or free slot.
+     * @brief Previous wheel entry, heap position, or next free slot.
      */
     TimerIndex previous_ = kNoTimer;
 
     /**
-     * @brief Index of the next entry in the current intrusive list.
+     * @brief Next wheel entry or the slot occupying this heap position.
      */
     TimerIndex next_ = kNoTimer;
 

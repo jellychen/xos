@@ -529,21 +529,23 @@ void TestBindConflict() {
 void TestCancellation() {
     Endpoint server({"127.0.0.1", 0, {std::string(kProtocol)}});
     Check(!server.AcceptFor(5ms), "An idle endpoint did not time out");
-    std::stop_source operation;
-    std::jthread     stopOperation([&] {
+    StopSource operation;
+    auto       stopOperation = std::async(std::launch::async, [&] {
         std::this_thread::sleep_for(20ms);
         operation.request_stop();
     });
-    const auto       start = std::chrono::steady_clock::now();
+    const auto start         = std::chrono::steady_clock::now();
     CheckCanceled([&] { static_cast<void>(server.AcceptFor(5s, operation.get_token())); });
+    stopOperation.get();
     Check(std::chrono::steady_clock::now() - start < 1s, "Canceled operation did not wake");
     Check(!server.AcceptFor(0ms), "Operation cancellation stopped the whole endpoint");
 
-    std::jthread stopEndpoint([&] {
+    auto stopEndpoint = std::async(std::launch::async, [&] {
         std::this_thread::sleep_for(20ms);
         server.RequestStop();
     });
     CheckCanceled([&] { static_cast<void>(server.AcceptFor(5s)); });
+    stopEndpoint.get();
     CheckCanceled([&] { server.Poll(); });
     CheckCanceled([&] { static_cast<void>(server.Accept()); });
 }
@@ -823,7 +825,17 @@ int main(int argc, char** argv) {
         }
         TestEndpointId();
         TestDirect("127.0.0.1");
-        TestDirect("::1");
+        /*
+         * An IPv4-only SDK must keep all IPv4 functionality and explain the missing family.
+         */
+        std::error_code error;
+        const bool      ipv6 = Endpoint::Bind(error, {"::1", 0, {}}).has_value();
+        if (ipv6) {
+            TestDirect("::1");
+        } else {
+            Check(error == std::errc::operation_not_supported, "Unexpected IPv6 bind error");
+            std::cout << "IPv6 unavailable on this target\n";
+        }
         TestRejection(true);
         TestRejection(false);
         TestSynchronous();
@@ -837,7 +849,7 @@ int main(int argc, char** argv) {
         TestAsyncAddress();
         TestConcurrentConnections();
         TestScheduledDeadlines();
-        std::cout << "QUIC IPv4, IPv6, synchronous I/O and cancellation tests passed\n";
+        std::cout << "QUIC direct, synchronous I/O and cancellation tests passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

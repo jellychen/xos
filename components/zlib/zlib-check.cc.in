@@ -1,0 +1,15 @@
+/**
+ * @file zlib-check.cc.in
+ * @brief Check the target's zlib stream and reset APIs.
+ */
+
+#include <zlib.h>
+
+/**
+ * @brief Link the stream entry points required by the component.
+ * @return Combined status for the link check.
+ */
+int main() {
+    z_stream stream{};
+    return deflateInit(&stream, Z_DEFAULT_COMPRESSION) + inflateReset2(&stream, 15);
+}

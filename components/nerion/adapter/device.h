@@ -80,6 +80,22 @@ public:
     [[nodiscard]] virtual bool SupportsScreenSpaceAmbientOcclusion() const noexcept = 0;
 
     /**
+     * @brief Report whether this device can trace and resolve scene diffuse bounce lighting.
+     * @return True when the scene irradiance and optional history paths are available.
+     */
+    [[nodiscard]] virtual bool SupportsScreenSpaceIndirectLight() const noexcept {
+        return SupportsScreenSpaceAmbientOcclusion();
+    }
+
+    /**
+     * @brief Report whether this device can trace and resolve scene specular reflections.
+     * @return True when the opaque reflection and optional history paths are available.
+     */
+    [[nodiscard]] virtual bool SupportsScreenSpaceReflections() const noexcept {
+        return SupportsScreenSpaceAmbientOcclusion();
+    }
+
+    /**
      * @brief Whether the active device can blend into and filter RGBA16F scene textures.
      */
     [[nodiscard]] virtual bool SupportsHdrComposition() const noexcept {

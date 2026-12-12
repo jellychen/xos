@@ -2,6 +2,35 @@
 
 `XOS::Torrent` 是 C++20 实现的 BitTorrent 客户端。协议编解码、Peer 连接、分片调度、校验和文件映射由本模块实现。运行时使用 C++ 标准库和系统套接字。Apple 平台使用系统 CommonCrypto 加速 v1 分片校验。
 
+## 平台支持
+
+应用可以在创建客户端前决定是否显示下载入口。查询不会打开端口、启动线程或访问文件。
+
+```cpp
+#include <torrent/torrent.h>
+
+const bool canDownload =
+    XOS::Torrent::IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED;
+```
+
+| 目标系统 | 构建策略 |
+| --- | --- |
+| Windows（MSVC、MinGW） | 检测 Winsock 及 C++ 运行库 |
+| macOS、iOS、iPadOS、tvOS、visionOS | 检测系统套接字和 C++ 运行库 |
+| Linux、Android、Wear OS、HarmonyOS/OpenHarmony | 检测 POSIX 套接字和 C++ 运行库 |
+| FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD、Solaris、AIX、Haiku、Cygwin | 检测 POSIX 接口和对应的系统链接库 |
+| watchOS、Emscripten、WASI、Generic、未知目标 | 返回 `XOS::SystemSupport::UNSUPPORTED` |
+
+CMake 和 xmake 根据目标平台选择实现。原生实现需要线程、C++ 异常、文件系统、非阻塞套接字和对应的轮询接口。检测失败时自动使用不支持网络传输的实现。公共接口仍需提供 `std::filesystem::path` 等类型的 C++20 标准库。watchOS 的 [BSD 套接字限制](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos) 不允许这个后端联网。
+
+在 `UNSUPPORTED` 构建上，`Client` 不创建会话，`ListenPort()` 返回 `0`。两类来源和两种下载方式都不会访问磁盘或网络。
+
+- `DownloadAsync()` 立即返回已结束的任务，`GetProgress()` 给出 `Phase::FAILED`、`std::errc::operation_not_supported` 和错误文本 `"unsupported"`。取消任务不会覆盖错误。
+- 启用异常时，`Download()`、`Wait()` 和 `WaitFor()` 立即抛出带相同错误码的 `std::system_error`。
+- 禁用异常时（包括本模块的 Emscripten 和 WASI 构建），`Download()` 返回失败任务，`Wait()` 立即返回，`WaitFor()` 返回 `false`。用 `GetProgress().error_code_` 读取原因。
+
+`SUPPORTED` 说明当前构建包含原生实现。应用仍需有联网权限和可写目录。端口冲突、权限不足和临时断网会按实际的运行时错误处理。
+
 ## 下载
 
 ```cpp
@@ -73,11 +102,15 @@ cmake --build /tmp/xos-torrent --config Release
 ctest --test-dir /tmp/xos-torrent -C Release --output-on-failure
 ```
 
-CMake 子项目向调用者提供 `XOS::torrent` 目标。套接字后端使用 POSIX 或 Winsock。回环测试需要绑定本机端口。浏览器和只提供 HTTP/WebSocket 的沙箱需要原生代理才能连接 BitTorrent TCP/UDP Peer。
+CMake 子项目向调用者提供 `XOS::torrent` 目标。原生回环测试需要绑定本机端口。不支持网络传输时，CMake 改为运行 `torrent_unsupported`，xmake 对应 `torrent_tests/unsupported`。下面的命令用本机 Clang 验证 Generic 分支。
+
+```sh
+python3 benchmark/run-clean.py --torrent_only=y -p cross --target_os=Generic --toolchain=clang -m release -- xmake test torrent_tests/unsupported
+```
 
 ## 性能与弱网复现
 
-独立构建会生成 `torrent_bench`。下面的基准使用 Python 标准库启动本地 Peer，并逐字节核对下载结果。
+原生构建开启测试后会生成 `torrent_bench`。下面的基准使用 Python 标准库启动本地 Peer，并逐字节核对下载结果。
 
 ```sh
 python3 benchmark/torrent/loopback-bench.py /tmp/xos-torrent/torrent_bench --mib 32 --delay-ms 40

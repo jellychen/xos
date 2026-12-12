@@ -31,6 +31,7 @@ struct TraceSurface {
      */
     float     roughness_{1}, metalness_{}, coat_{}, coat_roughness_{};
     glm::vec3 coat_normal_{};
+    glm::vec3 gloss_scale_{1};
 
     /**
      * @brief Artist-authored baked diffuse contribution, ambient occlusion, and toon ramp.

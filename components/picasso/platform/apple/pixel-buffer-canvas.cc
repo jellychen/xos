@@ -1,6 +1,6 @@
 /**
  * @file pixel-buffer-canvas.cc
- * @brief Direct CPU-write mappings for Core Video buffers on macOS and iOS.
+ * @brief Direct CPU-write mappings for Apple Core Video buffers.
  */
 
 #include "../platform.h"

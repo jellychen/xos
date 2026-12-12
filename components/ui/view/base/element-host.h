@@ -332,6 +332,11 @@ public:
 private:
 
     /**
+     * @brief Dispatch-local retained path with inline storage for shallow trees.
+     */
+    class InputPath;
+
+    /**
      * @brief Identifies which source can continue the current scroll sequence.
      */
     enum class ScrollSequence {
@@ -487,7 +492,7 @@ private:
      */
     Element* HitWindow(
         SkPoint point,
-        std::vector<std::shared_ptr<Element>>* path = nullptr,
+        InputPath* path = nullptr,
         HitTestMode mode = HitTestMode::INPUT) const;
 
     /**
@@ -642,7 +647,7 @@ private:
     static Element* Hit(
         const std::shared_ptr<Element>&        view,
         SkPoint                                point,
-        std::vector<std::shared_ptr<Element>>* path,
+        InputPath* path,
         HitTestMode                            mode);
 
     /**

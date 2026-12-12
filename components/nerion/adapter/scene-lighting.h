@@ -91,6 +91,8 @@ struct alignas(16) SceneLighting {
     /**
      * @brief Combined linear coefficients for the world normal's X, Y and Z.
      * @details Hemisphere lights and probes contribute to the same diffuse polynomial.
+     * The first vector's W selects high-quality roughness filtering and broad scattering.
+     * The second W counts shadow-only HDR entries immediately after the punctual range.
      */
     std::array<glm::vec4, 3> diffuse_gradient_{};
 

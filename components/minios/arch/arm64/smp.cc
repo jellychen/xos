@@ -45,6 +45,8 @@ enum class Phase : unsigned {
      * @brief The boot CPU has published work and must retain the address space.
      */
     QUEUED,
+    /** @brief This specific lease must leave user mode before the next dispatch. */
+    RECALL,
     /**
      * @brief The worker returned to kernel mappings and published its results.
      */
@@ -54,7 +56,7 @@ enum class Phase : unsigned {
 /**
  * @brief Boot data, interrupt routing, and an independent stack and mailbox for one CPU.
  */
-struct Cpu {
+struct alignas(64) Cpu {
     /**
      * @brief Aligned stack pointer read by the assembly entry before it can use a stack.
      */
@@ -63,6 +65,12 @@ struct Cpu {
      * @brief Dense CPU index read by the assembly entry next to the stack pointer.
      */
     unsigned index_;
+    /** @brief Intrusive link on the startup stack, then the scheduler's idle FIFO. */
+    unsigned next_idle_;
+    /** @brief Dispatched time slices, owned by the boot scheduler. */
+    unsigned slices_;
+    /** @brief Local system calls completed without returning the slice. */
+    unsigned queries_;
     /**
      * @brief Hardware address passed to PSCI and interrupt affinity routing.
      */
@@ -79,6 +87,9 @@ struct Cpu {
      * @brief Release/acquire state governing ownership of the mailbox.
      */
     unsigned phase_;
+    /** @brief One-based bucket and chain indices for MPIDR lookup during GIC setup. */
+    unsigned affinity_head_;
+    unsigned affinity_next_;
     /**
      * @brief Registers and exception details exchanged with the scheduler.
      */
@@ -96,8 +107,49 @@ static_assert(sizeof(Cpu) <= MINIOS_CPU_STATE_BYTES);
 // The boot CPU owns topology construction before publishing it to the workers.
 constinit Cpu*     g_cpus{};
 constinit unsigned g_cpuCount = 1;
+constinit unsigned g_onlineCount = 1;
 constinit unsigned g_nextCpu  = 1;
 constinit uint64_t g_bootAffinity{};
+
+// Workers publish themselves once. Only the boot scheduler mutates the idle FIFO.
+constinit unsigned g_arrivals{};
+// A CPU cannot become idle again before the boot CPU removes its completion.
+alignas(64) constinit unsigned g_completed{};
+alignas(64) constinit unsigned g_collecting{};
+
+/**
+ * @brief Publishes a CPU on a multi-producer stack using its inactive idle link.
+ * @return True if this CPU started a new batch and must signal the consumer.
+ */
+bool PublishCpu(unsigned& queue, unsigned cpu) noexcept {
+    unsigned head = __atomic_load_n(&queue, __ATOMIC_RELAXED);
+    do {
+        g_cpus[cpu].next_idle_ = head;
+    } while (!__atomic_compare_exchange_n(
+        &queue, &head, cpu, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED));
+    return head == 0;
+}
+constinit unsigned g_idleHead{};
+constinit unsigned g_idleTail{};
+
+/** @brief Returns one idle CPU to the end of the round-robin queue. */
+void AddIdleCpu(unsigned cpu) noexcept {
+    g_cpus[cpu].next_idle_ = 0;
+    if (g_idleTail) {
+        g_cpus[g_idleTail].next_idle_ = cpu;
+    } else {
+        g_idleHead = cpu;
+    }
+    g_idleTail = cpu;
+}
+
+/**
+ * @brief Mixes all four affinity bytes into the boot-time CPU index.
+ */
+Cpu& AffinityBucket(uint64_t affinity) noexcept {
+    const uint64_t mixed = (affinity ^ (affinity >> 16) ^ (affinity >> 32)) * 0x9e3779b97f4a7c15ull;
+    return g_cpus[(mixed >> 32) % g_cpuCount];
+}
 
 /**
  * @brief Counts secondary CPU nodes without tying the allocation to an Aff0 field width.
@@ -126,15 +178,15 @@ void AddCpu(uint64_t affinity) noexcept {
  * @return True to run the queued slice, or false if it was interrupted before entering EL0.
  */
 bool WaitForSlice(const Cpu& cpu) noexcept {
-    bool interrupted = false;
-    while (__atomic_load_n(&cpu.phase_, __ATOMIC_ACQUIRE) != static_cast<unsigned>(Phase::QUEUED)) {
-        // With IRQs masked, a pending interrupt wakes WFI without entering the kernel vector.
+    for (;;) {
+        const auto phase = static_cast<Phase>(__atomic_load_n(&cpu.phase_, __ATOMIC_ACQUIRE));
+        if (phase == Phase::QUEUED || phase == Phase::RECALL) {
+            return phase == Phase::QUEUED;
+        }
+        // A late SGI from an old slice is only a wakeup, never a new recall request.
         asm volatile("wfi" ::: "memory");
-        const unsigned token = BeginVirtInterrupt();
-        EndVirtInterrupt(token);
-        interrupted = (token & 0x3ff) == kWorkerInterrupt;
+        EndVirtInterrupt(BeginVirtInterrupt());
     }
-    return !interrupted;
 }
 
 /**
@@ -178,6 +230,11 @@ bool InitializeCpuTopology() noexcept {
     g_cpus[0].affinity_ = g_bootAffinity;
     g_cpus[0].online_   = true;
     VisitVirtCpus(AddCpu);
+    for (unsigned i = 0; i < g_cpuCount; ++i) {
+        Cpu& bucket = AffinityBucket(g_cpus[i].affinity_);
+        g_cpus[i].affinity_next_ = bucket.affinity_head_;
+        bucket.affinity_head_ = i + 1;
+    }
     return true;
 }
 
@@ -186,6 +243,24 @@ bool InitializeCpuTopology() noexcept {
  * @return Count including the boot CPU and any offline CPU.
  */
 unsigned CpuCount() noexcept {
+    return g_cpuCount;
+}
+
+/** @brief Counts online CPUs without traversing the CPU array. */
+unsigned OnlineCpuCount() noexcept {
+    return __atomic_load_n(&g_onlineCount, __ATOMIC_ACQUIRE);
+}
+
+/** @brief Resolves a hardware affinity without scanning all CPUs for each GIC frame. */
+unsigned CpuForAffinity(uint64_t affinity) noexcept {
+    unsigned id = AffinityBucket(affinity).affinity_head_;
+    while (id) {
+        const Cpu& cpu = g_cpus[id - 1];
+        if (cpu.affinity_ == affinity) {
+            return id - 1;
+        }
+        id = cpu.affinity_next_;
+    }
     return g_cpuCount;
 }
 
@@ -232,10 +307,7 @@ void StartSecondaryCpus() noexcept {
     }
     const uint64_t deadline = CounterNow() + CounterInterval(2);
     for (;;) {
-        unsigned online = 1;
-        for (unsigned cpu = 1; cpu < g_cpuCount; ++cpu) {
-            online += IsCpuOnline(cpu);
-        }
+        const unsigned online = OnlineCpuCount();
         if (online >= accepted || CounterNow() >= deadline) {
             if (online != g_cpuCount) {
                 WriteText("MiniOS: CPUs online ");
@@ -259,22 +331,35 @@ bool IsCpuOnline(unsigned cpu) noexcept {
     return __atomic_load_n(&g_cpus[cpu].online_, __ATOMIC_ACQUIRE);
 }
 
-/**
- * @brief Finds the next available worker in cyclic order.
- * @param after Logical CPU most recently scheduled, or zero.
- * @return Available secondary CPU or zero.
- */
-unsigned FindIdleCpu(unsigned after) noexcept {
-    for (unsigned count = 1; count < g_cpuCount; ++count) {
-        if (++after == g_cpuCount) {
-            after = 1;
-        }
-        if (IsCpuOnline(after) && __atomic_load_n(&g_cpus[after].phase_, __ATOMIC_ACQUIRE) ==
-                                      static_cast<unsigned>(Phase::IDLE)) {
-            return after;
+/** @brief Imports newly online workers once and peeks at the next idle CPU in constant time. */
+unsigned FindIdleCpu() noexcept {
+    if (__atomic_load_n(&g_arrivals, __ATOMIC_ACQUIRE)) {
+        unsigned cpu = __atomic_exchange_n(&g_arrivals, 0, __ATOMIC_ACQUIRE);
+        while (cpu) {
+            const unsigned next = g_cpus[cpu].next_idle_;
+            AddIdleCpu(cpu);
+            cpu = next;
         }
     }
-    return 0;
+    return g_idleHead;
+}
+
+void PrintWorkerStatistics() noexcept {
+    unsigned online  = 0;
+    unsigned slices  = 0;
+    unsigned queries = 0;
+    for (unsigned cpu = 1; cpu < g_cpuCount; ++cpu) {
+        online += IsCpuOnline(cpu);
+        slices += g_cpus[cpu].slices_;
+        queries += __atomic_load_n(&g_cpus[cpu].queries_, __ATOMIC_RELAXED);
+    }
+    WriteText("workers online ");
+    WriteNumber(online);
+    WriteText(" slices ");
+    WriteNumber(slices);
+    WriteText(" local calls ");
+    WriteNumber(queries);
+    WriteCharacter('\n');
 }
 
 /**
@@ -308,13 +393,18 @@ uintptr_t CpuInterruptTarget(unsigned cpu) noexcept {
  * @brief Requests worker preemption or wakes the boot scheduler.
  * @param cpu Logical destination.
  */
-void NotifyCpu(unsigned cpu) noexcept {
-    SendVirtSgi(kWorkerInterrupt, cpu);
+void RecallCpuWork(unsigned cpu) noexcept {
+    unsigned expected = static_cast<unsigned>(Phase::QUEUED);
+    if (__atomic_compare_exchange_n(&g_cpus[cpu].phase_, &expected,
+            static_cast<unsigned>(Phase::RECALL), false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+        SendVirtSgi(kWorkerInterrupt, cpu);
+    }
 }
 
 /**
  * @brief Publishes work data before notifying the sleeping CPU.
  * @param cpu Secondary CPU index.
+ * @param owner Scheduler context retained until collection.
  * @param space Stable borrowed user mappings.
  * @param frame Staged user registers.
  * @param fpsimd Staged FP and SIMD registers.
@@ -322,20 +412,42 @@ void NotifyCpu(unsigned cpu) noexcept {
  */
 void QueueCpuWork(
     unsigned                 cpu,
+    Thread&                  owner,
     const AddressSpace&      space,
     const UserContext&       frame,
     const FpsimdContext&     fpsimd,
     const UserQueryIdentity& identity) noexcept {
+    g_idleHead = g_cpus[cpu].next_idle_;
+    if (!g_idleHead) {
+        g_idleTail = 0;
+    }
+    ++g_cpus[cpu].slices_;
     CpuWork& work     = g_cpus[cpu].work_;
+    work.owner_       = &owner;
     work.space_       = &space;
     work.identity_    = identity;
-    work.frame_       = frame;
+    __builtin_memcpy_inline(&work.frame_, &frame, sizeof(frame));
     work.fpsimd_      = fpsimd;
     work.run_ticks_   = 0;
     work.synchronous_ = false;
     work.expired_     = false;
     __atomic_store_n(&g_cpus[cpu].phase_, static_cast<unsigned>(Phase::QUEUED), __ATOMIC_RELEASE);
     SendVirtSgi(kDispatchInterrupt, cpu);
+}
+
+/**
+ * @brief Detaches a batch with one acquire operation before reusing any CPU link.
+ * @return Next completed CPU index, or zero.
+ */
+unsigned TakeCompletedCpu() noexcept {
+    if (!g_collecting && __atomic_load_n(&g_completed, __ATOMIC_ACQUIRE)) {
+        g_collecting = __atomic_exchange_n(&g_completed, 0, __ATOMIC_ACQUIRE);
+    }
+    const unsigned cpu = g_collecting;
+    if (cpu) {
+        g_collecting = g_cpus[cpu].next_idle_;
+    }
+    return cpu;
 }
 
 /**
@@ -356,6 +468,7 @@ const CpuWork* CompletedCpuWork(unsigned cpu) noexcept {
  */
 void ReleaseCpuWork(unsigned cpu) noexcept {
     __atomic_store_n(&g_cpus[cpu].phase_, static_cast<unsigned>(Phase::IDLE), __ATOMIC_RELEASE);
+    AddIdleCpu(cpu);
 }
 
 /**
@@ -369,7 +482,10 @@ bool RecordWorkerTrap(UserContext& frame, bool irq) noexcept {
     if (irq) {
         const unsigned token     = BeginVirtInterrupt();
         const unsigned interrupt = token & 0x3ff;
-        if (interrupt == kDispatchInterrupt) {
+        const bool stale = interrupt == kWorkerInterrupt &&
+            __atomic_load_n(&g_cpus[CpuIndex()].phase_, __ATOMIC_ACQUIRE) !=
+                static_cast<unsigned>(Phase::RECALL);
+        if (interrupt == kDispatchInterrupt || stale) {
             EndVirtInterrupt(token);
             return false;
         }
@@ -380,6 +496,9 @@ bool RecordWorkerTrap(UserContext& frame, bool irq) noexcept {
         uint64_t syndrome;
         asm volatile("mrs %0, esr_el1" : "=r"(syndrome));
         if ((syndrome >> 26) == 0x15 && TryUserQuery(work.identity_, *work.space_, frame)) {
+            auto& queries = g_cpus[CpuIndex()].queries_;
+            __atomic_store_n(
+                &queries, __atomic_load_n(&queries, __ATOMIC_RELAXED) + 1, __ATOMIC_RELAXED);
             // Retain the current time slice, page tables and FP register ownership.
             return false;
         }
@@ -389,7 +508,7 @@ bool RecordWorkerTrap(UserContext& frame, bool irq) noexcept {
         work.synchronous_ = true;
     }
     work.run_ticks_ = CounterNow() - work.run_ticks_;
-    work.frame_     = frame;
+    __builtin_memcpy_inline(&work.frame_, &frame, sizeof(frame));
     CaptureFpsimd(work.fpsimd_);
     return true;
 }
@@ -415,7 +534,9 @@ extern "C" [[noreturn]] void MiniOSSecondaryMain() noexcept {
     EnableVirtInterrupt(kDispatchInterrupt);
     StopWorkerTimer();
     __atomic_store_n(&g_cpus[cpu].online_, true, __ATOMIC_RELEASE);
-    Cpu& local = g_cpus[cpu];
+    Cpu&     local = g_cpus[cpu];
+    PublishCpu(g_arrivals, cpu);
+    __atomic_fetch_add(&g_onlineCount, 1u, __ATOMIC_RELEASE);
     for (;;) {
         if (WaitForSlice(local)) {
             CpuWork& work = local.work_;
@@ -427,7 +548,9 @@ extern "C" [[noreturn]] void MiniOSSecondaryMain() noexcept {
             ActivateKernelMemory();
         }
         __atomic_store_n(&local.phase_, static_cast<unsigned>(Phase::COMPLETE), __ATOMIC_RELEASE);
-        // Wake the boot CPU even if it is waiting with IRQs masked before a VM mutation.
-        NotifyCpu(0);
+        if (PublishCpu(g_completed, cpu)) {
+            // One SGI wakes the consumer for the entire batch, including masked VM waits.
+            SendVirtSgi(kWorkerInterrupt, 0);
+        }
     }
 }

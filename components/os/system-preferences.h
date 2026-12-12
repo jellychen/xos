@@ -11,7 +11,21 @@
 #include <optional>
 #include <string_view>
 
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
+
 namespace XOS::OS {
+
+#ifdef __ANDROID__
+/**
+ * @brief Enable Android and Wear OS system configuration queries from native threads.
+ * @param vm Process VM supplied to JNI_OnLoad, or null to stop using it.
+ * @details The VM must remain valid while queries and subscriptions are active.
+ *          No application, activity or thread-local JNI environment is retained.
+ */
+void SetAndroidJavaVM(JavaVM* vm) noexcept;
+#endif
 
 /**
  * @brief Read the operating system or runtime name.
@@ -43,7 +57,8 @@ namespace XOS::OS {
  * @return A subscription that cancels on destruction, or an error.
  * @details An existing value establishes a baseline without a callback. If the value
  *          is unavailable when subscribing, its first available value is delivered.
- *          Callbacks can run on a native worker, the browser event loop, or during a host update.
+ *          Callbacks can run on a native worker, the main queue, the browser event loop,
+ *          or during a host update.
  *          Updates that arrive during delivery can be coalesced to the latest language.
  */
 [[nodiscard]] Result<SystemPreferenceSubscription> SubscribeSystemLanguage(
@@ -55,7 +70,8 @@ namespace XOS::OS {
  * @return A subscription that cancels on destruction, or an error.
  * @details An existing value establishes a baseline without a callback. If the value
  *          is unavailable when subscribing, its first available value is delivered.
- *          Callbacks can run on a native worker, the browser event loop, or during a host update.
+ *          Callbacks can run on a native worker, the main queue, the browser event loop,
+ *          or during a host update.
  *          Updates that arrive during delivery can be coalesced to the latest theme.
  */
 [[nodiscard]] Result<SystemPreferenceSubscription> SubscribeSystemTheme(

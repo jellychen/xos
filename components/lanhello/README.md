@@ -66,18 +66,37 @@ if (scan.IsReady()) {
 - 具备原生后端时，应用可以离线创建 `Discovery`。后台发布会自动重试，恢复后继续使用同一个 ID。`PublicationError()` 返回当前发布错误，恢复后会清空。
 - IPv4 或 IPv6 收包失败时，健康的套接字继续工作，故障链路会在后台尝试恢复。网卡枚举暂时失败时，模块继续使用已有的组播连接。
 - `TryScan()` 和 `GetResult()` 通过 `error_` 返回扫描错误。网卡不可用、权限不足与 `operation_not_supported` 可按错误码区分。支持异常和线程的原生构建也可使用 `Scan()` 和 `Get()`。
-- `IsSupported()` 检查当前构建是否包含原生后端，以及系统是否具备所需的网卡枚举接口。网络状态和组播权限由实际操作检查。
+- `IsCurrentSystemSupported()` 返回 `XOS::SystemSupport::SUPPORTED` 或 `XOS::SystemSupport::UNSUPPORTED`。`IsSupported()` 是对应的布尔查询。两者只检查构建后端与网卡枚举入口，不打开套接字。实际发布和扫描仍需检查错误码。
 
 ## 平台条件
 
 原生后端使用 Winsock 或 POSIX UDP。运行需要支持本地 UDP 组播的网卡与系统权限，网络需允许端点之间的组播，并允许 UDP 5353。
 
-浏览器、常规 WASI 和其他缺少原生组播后端或网卡枚举接口的平台可以编译和运行相同的 `Discovery`、`TryScan()`、`ScanAsync()` 和 `GetResult()` 代码。发布状态、同步扫描和两种异步方式都立即返回 `std::errc::operation_not_supported`。异步任务当场就绪，无需创建线程或套接字。
+| 目标系统 | 默认处理 |
+| --- | --- |
+| Windows（含 MinGW） | Winsock 及 IP Helper |
+| macOS、Linux、iOS、iPadOS、tvOS、visionOS、HarmonyOS/OpenHarmony | 原生 POSIX UDP 后端 |
+| Android、Wear OS | 共用 Android 后端。运行时缺少网卡枚举接口时返回 `unsupported` |
+| FreeBSD、NetBSD、OpenBSD、DragonFly BSD、其他 BSD、Solaris、AIX、Haiku、Cygwin | 用目标 SDK 编译并链接检查网卡枚举、组播、事件等待、线程和 Promise。检查失败时自动降级 |
+| watchOS | 直接返回 `unsupported`。[Apple TN3135](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos) 说明该平台无法使用 BSD 套接字联网 |
+| Emscripten、WASI、Generic、未知目标 | 使用可移植接口，直接返回 `unsupported` |
+
+交叉编译使用目标系统配置。Wear OS 可用 Android 工具链，iPadOS 可用 iPhoneOS 工具链。使用 `-p cross` 时通过 `--target_os` 指定目标，例如 `--target_os="DragonFly BSD"`。使用 WASI 工具链时优先选择 WASI。配置检查仅编译和链接，不执行目标程序。
+
+不支持的平台仍可使用相同的 `Discovery`、`TryScan()`、`ScanAsync()` 和 `GetResult()`。此时 `Id()` 为空，`PublicationError()` 和扫描结果的 `error_` 均为 `std::errc::operation_not_supported`。任务立即就绪，非空回调在调用线程执行一次，不等待超时。降级构建不会启动后台线程或打开套接字。若系统提供了接口却在启动时报告缺少必要能力，当前对象也会进入这一状态。离线或权限不足仍保留实际错误，允许后台重试。
 
 - Apple 应用按平台设置局域网隐私说明。iOS 使用原生 UDP 组播时，还需要为应用配置组播 entitlement。 [Apple 局域网权限](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
 - Android API 24 或更高才提供原生网卡枚举。以较旧 API 构建的应用可在较新系统上使用发现功能，在旧系统上会得到 `operation_not_supported`。宿主应用声明 `INTERNET`，在 Wi-Fi 上需要时持有 `WifiManager.MulticastLock` 并声明 `CHANGE_WIFI_MULTICAST_STATE`。以 Android 17（API 37）及以上为目标时，按系统要求申请局域网运行时权限。 [Android 网卡枚举接口](https://android.googlesource.com/platform/bionic/+/refs/heads/main/libc/include/ifaddrs.h) · [Android 组播锁](https://developer.android.com/reference/android/net/wifi/WifiManager.MulticastLock) · [Android 局域网权限](https://developer.android.com/privacy-and-security/local-network-permission)
 
 ## 验证
+
+检查平台别名、目标库、SDK 检查失败和强制降级的选择逻辑。此检查无需安装各平台 SDK。
+
+```sh
+xmake lua benchmark/lanhello/platform-tests.lua
+```
+
+运行当前平台的单元测试。macOS 和 Linux 还可运行 `lanhello_runtime_tests/runtime`，在测试进程内模拟网卡接口缺失与权限错误。
 
 ```sh
 python3 benchmark/run-clean.py --lanhello_only=y -m release -- xmake test lanhello_tests/lanhello

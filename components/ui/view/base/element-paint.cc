@@ -5,6 +5,7 @@
 
 #include "element.h"
 
+#include "common/functional/scope-exit.h"
 #include "renderer/solid-rect.h"
 #include "renderer/paint-border-style.h"
 #include "renderer/view-decoration.h"
@@ -185,37 +186,55 @@ void Element::PaintChildren(SkCanvas& canvas, const Children& children) {
     // into device space. Their exact clips still belong to Skia.
     const auto  clip       = canvas.getLocalClipBounds();
     const auto* parentClip = !clip.isEmpty() && clip.isFinite() ? &clip : nullptr;
-    std::vector<Detail::SolidRect> fills;
+    // Borrow storage only for a real fill run. Nested or reentrant paints own separate runs.
+    static thread_local std::vector<Detail::SolidRect> spare;
+    std::vector<Detail::SolidRect>                     fills;
+    const Common::ScopeExit                            recycle([&]() noexcept {
+        if (fills.capacity() > spare.capacity()) {
+            fills.clear();
+            fills.swap(spare);
+        }
+    });
+    const auto                                         flush = [&] {
+        if (!fills.empty()) {
+            Detail::DrawSolidRects(canvas, fills);
+            fills.clear();
+        }
+    };
     for (const auto& child : children) {
         if (child->parent_ != this) {
             continue;
         }
         const auto offset = GetChildOffset(*child);
-        if (child->opacity_ == 1 && SkColorGetA(child->background_) == SK_AlphaOPAQUE &&
-            child->IsPlainFill()) {
+        if (SkColorGetA(child->background_) == SK_AlphaOPAQUE && child->IsPlainFill()) {
             const auto bounds = child->bounds_.makeOffset(offset);
-            if (child->IsPresented() && bounds.isFinite() && SkRect::Intersects(clip, bounds)) {
+            if (child->opacity_ > 0 && child->IsPresented() && bounds.isFinite() &&
+                SkRect::Intersects(clip, bounds)) {
+                if (child->opacity_ < 1) {
+                    // The device's quad renderer batches varying float colors and preserves
+                    // the same premultiplied blending precision as individual rectangle draws.
+                    flush();
+                    auto color = SkColor4f::FromColor(child->background_);
+                    color.fA   = child->opacity_;
+                    canvas.experimental_DrawEdgeAAQuad(
+                        bounds, nullptr, SkCanvas::kNone_QuadAAFlags, color, SkBlendMode::kSrcOver);
+                    continue;
+                }
                 if (fills.capacity() == 0) {
+                    fills.swap(spare);
                     fills.reserve(std::min(children.size(), Detail::kSolidRectBatchLimit));
                 }
                 fills.push_back({bounds, child->background_});
                 if (fills.size() == Detail::kSolidRectBatchLimit) {
-                    Detail::DrawSolidRects(canvas, fills);
-                    fills.clear();
+                    flush();
                 }
             }
             continue;
         }
         // Custom rendering may modify the tree or read pixels from preceding siblings.
-        if (!fills.empty()) {
-            Detail::DrawSolidRects(canvas, fills);
-            fills.clear();
-        }
+        flush();
         child->PaintAt(canvas, offset, parentClip);
     }
-    if (!fills.empty()) {
-        Detail::DrawSolidRects(canvas, fills);
-    }
+    flush();
 }
-
 }

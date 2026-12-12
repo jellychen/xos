@@ -1,0 +1,435 @@
+Apple M4, macOS 26.6.2 (25G83), arm64, 2026-12-12
+Single-threaded CPU image rendering, preallocated 1280 x 720 premultiplied ARGB32.
+Release build, Apple Clang 17, default native optimizations, hardware-checked streaming vectors.
+The independent image backend is version 1.18.6, built locally with -O3 and static Pixman 0.46.4.
+The baseline is the module at revision 95fdcc88ad8e7645f0c7ef491157442b32c1d6a7.
+
+Fourteen paired process launches per build. Each process calls both public APIs on the same
+thread at user-initiated QoS. After 32 warm-ups per renderer, nine alternating-order batches
+time 96 draws or 4096 region operations. Process launch order and the first timed library
+alternate. Times are medians of the fourteen process medians, in microseconds per operation.
+Speedups are medians of the fourteen within-process reference / current ratios. The minimum
+and maximum include every process. The last column gives the median of the previous build's
+paired reference / previous ratio for comparison. Host load and placement on CPU cores can vary.
+Independent columns of medians need not divide to the paired median speedup.
+
+The retained path has an initial point (80.25,40.5), two cubic segments and explicit closure.
+The first cubic has controls (680.5 + dx,25), (1100,710) and ends at (300.5,650.25).
+The second has controls (5,400), (50.5,180.5) and ends at the initial point. Changing draws
+rebuild the path inside timing, with dx = 0.25 * (draw number modulo 256). Retained draws
+keep dx = 0 and cycle 16 integer placements. The reference appends its saved path before
+each retained draw. Paint and surface creation are outside timing. Each timed path draw
+composites opaque white source-over on its existing destination. Strokes use grayscale AA,
+4 px width, butt caps, miter joins, miter limit 4 and dash phase 0. Dash names are on/off
+distances in pixels. Binary fills use pixel-center sampling with AA disabled.
+
+Gradients replace the whole destination with three opaque stops at 0, 0.25 and 1. Stops
+are 0xff204090, 0xffe0bc22 and 0xff2177cc. The alternating horizontal case switches
+the middle stop to 0xff22bce0 on odd draws. Clear alternates 0xff98245b and 0xff285bac.
+clear_read includes summing every destination pixel immediately after clearing on both
+renderers. Other timed image cases exclude readback and clearing unless explicitly listed.
+Region operands each contain three input rectangles. Left boxes have edges (10,20,350,240),
+(80,190,420,480), (510,115,916,599). Right boxes have edges (192,32,530,489),
+(405,306,830,702), (700,45,1060,150). The test cycles 32 opposite integer translations.
+Both sides return an independently owned result and release the previous one.
+
+Workload               previous us   current us  reference us    ref/current     paired min..max     paired Q1..Q3    previous ref/previous
+retained_binary          25.90930      9.00672      28.34874        3.080x   1.815..8.658x    2.402..3.840x   1.119x
+changing_binary          26.29427     18.38629      30.48286        1.915x   1.264..13.778x    1.457..2.709x   1.162x
+changing_gray            57.54037     55.04232     140.05122        1.840x   1.260..4.589x    1.494..1.969x   1.375x
+solid                   120.64822    161.76324     278.27366        1.822x   1.375..2.723x    1.706..1.859x   1.693x
+dash12                  112.67969    157.99349     482.63499        3.558x   2.680..4.227x    3.151..3.856x   3.623x
+dash2                   219.34006    310.38042    1016.33464        3.671x   3.085..4.319x    3.327..4.215x   3.997x
+retained_dash            34.84809     50.94314     456.01106        7.606x   6.203..17.095x    7.149..12.735x   6.483x
+horizontal               57.36957     37.59310      80.63281        3.153x   1.187..12.088x    2.420..4.702x   1.087x
+vertical                 81.82661    109.59723     500.23720        4.573x   2.179..5.162x    3.758..4.769x   4.720x
+horizontal_changing      69.51454     36.17578      91.26019        2.752x   1.373..8.343x    2.469..3.308x   1.034x
+clear                    53.57704     45.28276      60.04622        1.424x   0.464..9.889x    1.133..2.563x   1.006x
+clear_read               78.23633     63.08116      95.01888        1.327x   0.652..2.403x    1.115..1.360x   1.075x
+region_union              0.11755      0.09676       0.13755        1.445x   1.358..1.653x    1.421..1.536x   1.151x
+region_intersection       0.10204      0.08358       0.13551        1.760x   1.549..1.986x    1.666..1.891x   1.271x
+region_xor                0.20512      0.17619       0.41322        2.351x   2.126..4.182x    2.315..2.378x   1.983x
+region_difference         0.20868      0.09246       0.14485        1.564x   1.403..1.688x    1.505..1.593x   0.678x
+
+6 of 16 workloads reach the 3x target by median paired ratio.
+
+Independent pixel and rectangle verification
+For every image case below each of the two images starts transparent on every frame.
+The rows cover 256 draws each (235,929,600 pixel pairs per row). A changed pixel differs
+in at least one channel. Large counts pixels with maximum absolute channel error > 32 on
+the 0..255 scale. Sum is the absolute error over all four channels and all 256 images.
+The final columns are local FNV-1a hashes over complete frame words before and after.
+
+Workload              old changed  old large  old peak     changed  large  peak       sum      previous hash         current hash
+retained_binary              3328       3328       255           0      0     0         0  d3a200594ab75225  5550d4f71bf65325
+changing_binary              4040       4040       255           0      0     0         0  40ca0eb6b87a5542  e534ca922290f366
+changing_gray              511821          0        20      511821      0    20   6632144  060132c27485ae7d  060132c27485ae7d
+solid                      979931          0        20      979931      0    20  11012792  2a744b95c5021ce5  2a744b95c5021ce5
+dash12                     817070          9       255      456573      0    18   3648708  f11b1e232f991120  5a87199fa0e2d78b
+dash2                     1345148          9       255      574216      0    17   3081844  199c3d09891ea012  5914660916b788de
+retained_dash              805376          0        16      458752      0    16   3662848  970c96f3358bf425  31c10551ab760025
+horizontal               13271040          0         1    13271040      0     1  13271040  73bf53cb2d6e2325  73bf53cb2d6e2325
+vertical                   655360          0         1      655360      0     1    655360  57dbdc8c03c22325  57dbdc8c03c22325
+horizontal_changing       6912000          0         1     6912000      0     1   6912000  15294d72d9192325  15294d72d9192325
+clear                           0          0         0           0      0     0         0  b2d624122dba2325  b2d624122dba2325
+
+All 128 canonical rectangle lists matched the independent region API (4 operations x 32
+operand pairs). Empty, contained, vertical coalescing, spill, shared ownership and near-limit
+translations have additional local regression coverage.
+
+Binary fill stress compared every pixel on 97 x 83 targets. Eight mt19937 seeds (982351,
+385613, 14, 260349, 19481, 661287, 447, 98953), two input distributions (clipped or inset),
+512 paths per distribution, three translations and both winding rules give 49,152 frames.
+Each path contains 1..3 open/closed subpaths of 1..4 cubic segments. No pixel differed from
+the independent backend. The first 96 clipped paths at six placements/rules make up the 576
+frozen reference masks in the local test suite. Another 512 full-size retained and dynamic
+binary fill frames matched exactly. A separate grayscale-fill comparison with the baseline
+used 6,144 random frames and 12 matching full-image-sequence hashes.
+
+The dynamic 12/6 and 2/2 cases previously had nine pixels each above 32, all in frames 44
+and 134. The largest channel difference was 255. Subpixel subdivision and dash phase carry
+also cover the transition at frame 219. Checks for all three frames are in the test suite.
+These dash timings cover one family of closed cubics.
+
+An additional independent dashed-stroke cross-check renders 960 frames of random curves
+on 97 x 83 targets with varying widths, butt/square/round caps, miter/bevel/round joins,
+phase offsets, a 2/2 cycle and an odd 0/2/3.75 cycle. Counts and absolute error below use
+alpha (opaque white on transparent pixels). Some complex strokes retain substantial local coverage
+differences. The updated renderer preserves the tangent of zero-length square dashes.
+Scope includes 160 clipped paths, three translations, two patterns, seed 982351.
+old   960 frames, different 660314, above32 39812, max 255, sum 8386936
+new   960 frames, different 404402, above32 1783, max 255, sum 2295995
+
+Heap diagnostics for Picasso (two warm-ups and one observed operation).
+Ordinary C++ new/delete on the same retained canvas, operands, and reusable Path. The changing
+cubic advances one control point every draw. Bytes are requested payload, cumulative, and
+exclude allocator headers, aligned allocations, platform allocations and resident cache size.
+Cold canvas setup and the extra fresh Path construction in the timing harness are outside
+this allocation measurement. Region counts include releasing the preceding owned result.
+
+Workload                             old calls    old bytes    new calls    new bytes   new frees
+Changing cubic intersection                   7        33000            7        33000           7
+Repeated cubic intersection                   3        25672            3        25672           3
+Rect intersection                             1          280            1          280           1
+Conic preparation                             6        24440            6        24440           6
+Conic draw                                    0            0            0            0           0
+Changing binary cubic fill                   14        28704            0            0           0
+Changing grayscale cubic fill                19        55440            0            0           0
+Region union                                  2          496            1          192           1
+Region intersection                           2          496            1          208           1
+Region difference                             2          496            1          208           1
+Region exclusive-or                           2          496            1          480           1
+Region contained union                        1          288            0            0           0
+Region fully subtracted                       1          288            0            0           0
+Picture recording, 96 rectangles             10         6400           10         6456          10
+Picture playback, 96 rectangles               2          344            2          344           2
+Blur, mutable input verified                  0            0            0            0           0
+Blur, notified input                          0            0            0            0           0
+Blur, local workspace                         5      3732658            5      3732658           5
+Blur, retained workspace                      0            0            0            0           0
+Blur, immutable snapshot                      0            0            0            0           0
+
+Picasso-only smoke checks on the same host
+One process per build. The 16-phase damaged dashboard is compared pixel by pixel against
+a complete local redraw before timing. The write diagnostics exercise full-frame stores and
+full readback on preallocated buffers. These timings have no paired external reference.
+dashboard-old
+Retained dashboard, two damaged rows | 12.5301 us/op | Q1..Q3 12.5096..12.5312 us/op
+dashboard-new
+Retained dashboard, two damaged rows | 5.31657 us/op | Q1..Q3 5.31201..5.32829 us/op
+writes-local
+Horizontal gradient | 15.1667 us/op | Q1..Q3 15.1602..15.2439 us/op
+Vertical gradient | 60.023 us/op | Q1..Q3 59.4922..60.8937 us/op
+Alternating horizontal gradients | 15.2765 us/op | Q1..Q3 15.2413..15.5486 us/op
+Alternating clear | 14.648 us/op | Q1..Q3 14.6471..14.7552 us/op
+Alternating clear and complete readback | 52.9544 us/op | Q1..Q3 52.8451..53.2778 us/op
+Observed pixel sum 1958502270003609600
+
+Clean builds and tests
+Passed native arm64, optimizations/SIMD/threads off, coverage cache off, SIMD on with
+SME off, optional worker threads on, macOS x86_64 through Rosetta, UndefinedBehaviorSanitizer,
+and combined AddressSanitizer and
+UndefinedBehaviorSanitizer (Command Line Tools Apple Clang 21, leak detection off).
+The no-exceptions, no-SIMD, no-threads ESP32 display configuration compiled for the host
+arm64 compiler with file I/O, fonts, SVG and Core Video disabled. Target hardware timing
+and display output were outside this run. Platforms with no streaming-vector support keep
+their existing dispatch paths. Region value storage changed, so rebuild linked consumers.
+
+The following commands reproduce the local workloads from the repository root.
+python3 benchmark/run-clean.py --picasso_only=y -m release -- /bin/zsh -c 'xmake build picasso_tests && xmake run picasso_tests'
+python3 benchmark/run-clean.py --picasso_only=y -m release -- /bin/zsh -c 'xmake build picasso_allocation_bench && xmake run picasso_allocation_bench'
+python3 benchmark/run-clean.py --picasso_only=y -m release -- /bin/zsh -c 'xmake build picasso_bench && xmake run picasso_bench --raster-writes'
+picasso_bench also accepts --dynamic-dashes, --curves-regions and --dirty-dashboard.
+The independent backend was used in an out-of-tree harness with the workload protocol above.
+
+Archive SHA-256 from this run
+8cdc1c508fadbbbca615f4eebdddabc859de3157b37d801c33bcdb2cacfd4299   previous module
+ebd7aaf08b7dc2fe604b08fdb2eda0605a3bcde98c59ce3d7c87b43cabc43cb4   current module
+02a9e742faf33512a0df8be5ab2fedf89b8926dd8cdc6568e93e6f07abe8b9f9   reference 1.18.6
+c41fa77570725a0628c73b49352d9d485999a969f63ea63c3f349c017727fd54   Pixman 0.46.4
+
+Process pair 1 | first build previous
+Workload              previous us   paired ref us   current us   paired ref us    ref/current
+retained_binary          25.99914        28.94444      8.43143        73.00000        8.6581x
+changing_binary          25.74349        30.17534     15.01476        43.57335        2.9020x
+changing_gray            57.16406        78.76693    102.74609       129.48872        1.2603x
+solid                   136.55903       257.64497    143.91797       241.12760        1.6755x
+dash12                  130.29601       490.40711    151.12109       496.35156        3.2845x
+dash2                   310.17492       966.38584    343.68750      1060.40061        3.0854x
+retained_dash            38.23915       319.42578     67.77907       480.33203        7.0867x
+horizontal               55.17144        99.72439     17.25651        85.85591        4.9753x
+vertical                119.08550       459.31077    142.89496       529.32075        3.7043x
+horizontal_changing      87.00999        87.81814     46.47309       158.33029        3.4069x
+clear                    81.80469        80.64410     58.80513       109.23047        1.8575x
+clear_read               85.71441       120.74783     83.55511       151.83246        1.8172x
+region_union              0.11898         0.14053      0.18693         0.30893        1.6527x
+region_intersection       0.11595         0.13065      0.16225         0.32218        1.9857x
+region_xor                0.20522         0.40612      0.31942         0.77621        2.4301x
+region_difference         0.46652         0.30593      0.21914         0.34577        1.5778x
+
+Process pair 2 | first build current
+Workload              previous us   paired ref us   current us   paired ref us    ref/current
+retained_binary          26.88628        29.46527      8.56727        56.64627        6.6119x
+changing_binary          27.20096        31.21789     20.59201        30.55165        1.4837x
+changing_gray           243.03733       330.62891    108.69531       150.61372        1.3857x
+solid                   503.29514       707.00521    179.60850       315.41971        1.7562x
+dash12                  335.43359      1204.42665    199.35633       534.24132        2.6798x
+dash2                   748.46137      2386.02734    365.84593      1193.30078        3.2618x
+retained_dash            65.08246       954.78863     92.78255       627.83159        6.7667x
+horizontal              155.56380       180.07422     24.27951       132.15537        5.4431x
+vertical                267.63498       862.43056    243.72656       991.65365        4.0687x
+horizontal_changing     240.73915       197.89670     85.39323       237.97092        2.7868x
+clear                   158.69054       213.15018     45.40451       230.49740        5.0765x
+clear_read              338.64627       450.74175    255.17839       379.02995        1.4854x
+region_union              0.29006         0.31784      0.18933         0.30253        1.5979x
+region_intersection       0.13972         0.13351      0.15894         0.24614        1.5486x
+region_xor                0.46164         1.09768      0.41363         1.32590        3.2055x
+region_difference         0.47601         0.44858      0.26977         0.37843        1.4028x
+
+Process pair 3 | first build previous
+Workload              previous us   paired ref us   current us   paired ref us    ref/current
+retained_binary          52.73395        85.67925      9.80816        28.26432        2.8817x
+changing_binary         141.67926       160.27821     14.36155       197.87414       13.7780x
+changing_gray           288.11805       360.40104    276.47614       626.21527        2.2650x
+solid                   317.68576       656.27995    366.72959       833.92535        2.2740x
+dash12                  364.00088      1001.95400    260.79557       943.03559        3.6160x
+dash2                   684.00044      2181.45139    603.83681      2101.18099        3.4797x
+retained_dash            67.29600       970.53906     36.64193       568.14409       15.5053x
+horizontal               77.28690       232.85330     54.31554       145.24740        2.6741x
+vertical                221.21919      1312.64279    127.91450       637.75348        4.9858x
+horizontal_changing     268.03862       136.43532     24.22960       155.14844        6.4033x
+clear                   203.54557       183.75478     61.06727       156.51172        2.5629x
+clear_read              332.60807       427.35112    169.44748       110.40929        0.6516x
+region_union              0.30308         0.36695      0.18775         0.29915        1.5933x
+region_intersection       0.10187         0.12956      0.07928         0.13319        1.6800x
+region_xor                0.49515         0.96990      0.38532         0.87114        2.2608x
+region_difference         0.20662         0.14796      0.09499         0.15347        1.6156x
+
+Process pair 4 | first build current
+Workload              previous us   paired ref us   current us   paired ref us    ref/current
+retained_binary          26.30555        42.42144      8.66102        30.13195        3.4790x
+changing_binary          59.36154        45.17751     14.40581        30.67101        2.1291x
+changing_gray           153.20529       178.09679     63.84940       162.63976        2.5472x
+solid                   151.45052       276.88584    186.76953       315.47700        1.6891x
+dash12                  150.40669       465.27517    164.86589       468.91841        2.8442x
+dash2                   256.26823       930.22005    277.07334       972.26867        3.5091x
+retained_dash            62.50911       311.34766     69.59679       431.69010        6.2027x
+horizontal               61.90539        67.36068     19.42404        75.40972        3.8823x
+vertical                 98.17274       437.02214     91.27995       471.15365        5.1616x
+horizontal_changing      89.89020        75.94097     46.19661       125.53429        2.7174x
+clear                    82.60807        90.05555     31.21788        79.98177        2.5621x
+clear_read              106.34549       136.17188     61.81554       148.52734        2.4028x
+region_union              0.24469         0.28261      0.09372         0.13312        1.4204x
+region_intersection       0.19743         0.16223      0.15931         0.30203        1.8959x
+region_xor                0.46592         0.76924      0.39151         0.85986        2.1963x
+region_difference         0.26907         0.17924      0.09200         0.14303        1.5547x
+
+Process pair 5 | first build previous
+Workload              previous us   paired ref us   current us   paired ref us    ref/current
+retained_binary          38.78125        39.50521      8.38802        33.76172        4.0250x
+changing_binary          32.57205        58.24002     32.28125       122.67578        3.8002x
+changing_gray            83.09072       178.98438    132.47786       263.72612        1.9907x
+solid                   231.85026       352.97222    336.76736       474.94705        1.4103x
+dash12                  204.78690       579.87543    325.56987       993.48177        3.0515x
+dash2                   336.03298       942.24523    973.66797      3217.19661        3.3042x
+retained_dash            43.99132       289.35244    107.13151      1333.12282       12.4438x
+horizontal               65.22570        83.62500     44.88108       238.41232        5.3121x
+vertical                132.06815       452.72005    606.02778      1320.63107        2.1792x
+horizontal_changing     128.51085        83.21657     49.96484       416.87153        8.3433x
+clear                    90.53428        97.67534    142.68186        66.25824        0.4644x
+clear_read              151.61806       202.02517    479.39106       514.95573        1.0742x
+region_union              0.11910         0.13783      0.19066         0.29571        1.5510x
+region_intersection       0.10130         0.12861      0.16263         0.30894        1.8996x
+region_xor                0.31895         0.82337      0.16478         0.38130        2.3140x
+region_difference         0.46723         0.30259      0.09227         0.14745        1.5980x
+
+Process pair 6 | first build current
+Workload              previous us   paired ref us   current us   paired ref us    ref/current
+retained_binary          26.33898        29.83420     13.85373        32.33942        2.3343x
+changing_binary          47.39236       137.58377     14.59940        30.66146        2.1002x
+changing_gray           483.61676       409.03862    326.35894       440.43490        1.3495x
+solid                   519.96875       837.48655    394.24696      1073.61068        2.7232x
+dash12                  368.76909      1244.69792    474.57161      1614.16927        3.4013x
+dash2                   599.22222      2547.42361    770.33594      2952.25130        3.8324x
+retained_dash            83.44704      1011.99045     89.24132      1145.10070       12.8315x
+horizontal              231.54254       244.36285     31.69531       383.12457       12.0877x
+vertical                205.23872      1258.28428    453.14062      1451.32508        3.2028x
+horizontal_changing     233.75434       350.93055     74.79818       357.74567        4.7828x
+clear                    54.55034       268.15885     83.69531       256.58420        3.0657x
+clear_read              317.79471       368.10591    569.29253       479.61458        0.8425x
+region_union              0.11465         0.13376      0.09204         0.13088        1.4220x
+region_intersection       0.25077         0.29266      0.15906         0.29819        1.8747x
+region_xor                0.46214         1.28979      0.21652         0.90545        4.1818x
+region_difference         0.49349         0.30140      0.08997         0.14592        1.6219x
+
+Process pair 7 | first build previous
+Workload              previous us   paired ref us   current us   paired ref us    ref/current
+retained_binary          26.13368        29.74132      8.37283        33.16059        3.9605x
+changing_binary          28.08680        38.36545     14.47005        30.41406        2.1019x
+changing_gray           225.48395       406.27474     46.23524       212.17882        4.5891x
+solid                   317.38065       787.01085    325.80121       607.03602        1.8632x
+dash12                  353.56250      1206.31683    322.80555      1002.83159        3.1066x
+dash2                   625.83507      2340.37326    711.38238      2415.60591        3.3957x
+retained_dash           136.00869       850.49219     65.24435      1115.34331       17.0949x
+horizontal              326.56250       301.25000     70.31336       244.13368        3.4721x
+vertical                263.23481      1076.92404    289.43447      1054.83942        3.6445x
+horizontal_changing     196.20877       221.96875     71.57726       174.58333        2.4391x
+clear                   189.29167       205.68706     19.30208       190.87717        9.8889x
+clear_read              263.56987       241.83984    320.14844       257.47570        0.8042x
+region_union              0.11613         0.13299      0.09784         0.13713        1.4016x
+region_intersection       0.09989         0.12587      0.16929         0.33372        1.9713x
+region_xor                0.45988         0.83980      0.41119         0.87400        2.1255x
+region_difference         0.46626         0.30500      0.22442         0.32783        1.4608x
+
+Process pair 8 | first build current
+Workload              previous us   paired ref us   current us   paired ref us    ref/current
+retained_binary          25.66320        28.66536      8.31424        28.11242        3.3812x
+changing_binary          25.76432        29.64670     14.57422        52.32249        3.5901x
+changing_gray            56.89757        78.49523    201.23871       264.78037        1.3158x
+solid                   102.52691       180.13758    472.51085       649.82335        1.3753x
+dash12                   89.95833       330.26780    362.50088      1268.42100        3.4991x
+dash2                   169.90581       684.02691    783.96310      2586.48872        3.2992x
+retained_dash            28.60677       188.56033     86.01606      1143.04688       13.2888x
+horizontal               51.04818        55.02821     81.79471       252.91624        3.0921x
+vertical                 62.46701       295.31683    209.39670       820.74783        3.9196x
+horizontal_changing      44.53299        51.28864     30.34245        56.83290        1.8730x
+clear                    50.92578        50.95964     41.18012        53.45182        1.2980x
+clear_read               67.94357        73.03125     64.34679        79.62847        1.2375x
+region_union              0.12169         0.13744      0.10068         0.13796        1.3703x
+region_intersection       0.10146         0.13173      0.08504         0.13402        1.5760x
+region_xor                0.19896         0.39355      0.17772         0.41917        2.3586x
+region_difference         0.19993         0.13964      0.09580         0.14378        1.5008x
+
+Process pair 9 | first build previous
+Workload              previous us   paired ref us   current us   paired ref us    ref/current
+retained_binary          25.76084        29.06815     12.00000        28.25781        2.3548x
+changing_binary          26.02691        30.14323     23.16970        30.11676        1.2998x
+changing_gray            57.57334        78.89323     43.56250        79.73307        1.8303x
+solid                    99.46180       164.50086     97.76606       183.15451        1.8734x
+dash12                   87.53906       328.07161     93.69878       343.31771        3.6641x
+dash2                   182.41189       723.96831    167.89756       697.86242        4.1565x
+retained_dash            31.45703       238.00565     28.86761       224.49567        7.7767x
+horizontal               59.56771        66.75130     43.49089        53.24609        1.2243x
+vertical                 65.48047       316.91450     64.17188       292.58377        4.5594x
+horizontal_changing      52.01909        55.27821     18.86068        53.44487        2.8337x
+clear                    52.60374        51.84766     45.87240        52.72570        1.1494x
+clear_read               70.75825        75.11415     57.04774        78.04427        1.3681x
+region_union              0.11193         0.12837      0.09093         0.13554        1.4906x
+region_intersection       0.10220         0.13300      0.08213         0.12834        1.5626x
+region_xor                0.20502         0.41222      0.17200         0.40405        2.3491x
+region_difference         0.20540         0.14175      0.09264         0.14310        1.5447x
+
+Process pair 10 | first build current
+Workload              previous us   paired ref us   current us   paired ref us    ref/current
+retained_binary          25.33638        28.51867     10.83464        27.57943        2.5455x
+changing_binary          25.75737        29.93706     23.84331        30.14757        1.2644x
+changing_gray            57.50739        79.87934     44.76432        85.20095        1.9033x
+solid                   104.73741       174.80035     97.94705       176.94227        1.8065x
+dash12                   95.06336       344.92969     90.82075       340.32118        3.7472x
+dash2                   165.11328       665.44141    163.57769       692.71354        4.2348x
+retained_dash            28.54688       182.36502     28.69271       227.79167        7.9390x
+horizontal               51.19749        53.67014     46.02344        55.60329        1.2082x
+vertical                 62.33377       293.74653     61.48654       292.78211        4.7617x
+horizontal_changing      51.04383        54.07292     39.95529        54.86849        1.3732x
+clear                    51.52430        51.59463     48.76779        53.83420        1.1039x
+clear_read               68.87500        72.67057     55.79253        73.93793        1.3252x
+region_union              0.13746         0.14096      0.09411         0.13620        1.4472x
+region_intersection       0.12307         0.14381      0.07824         0.13400        1.7127x
+region_xor                0.20353         0.40187      0.17466         0.40727        2.3318x
+region_difference         0.20030         0.14242      0.09388         0.13917        1.4824x
+
+Process pair 11 | first build previous
+Workload              previous us   paired ref us   current us   paired ref us    ref/current
+retained_binary          25.81945        28.64974      8.74870        28.43316        3.2500x
+changing_binary          25.95746        30.14931     17.09722        29.56987        1.7295x
+changing_gray            57.10938        78.41016     42.37630        79.20964        1.8692x
+solid                    98.67796       166.35156     92.12630       170.22353        1.8477x
+dash12                   86.63498       324.63454     84.83897       330.19879        3.8921x
+dash2                   160.19010       658.95312    161.09505       683.81424        4.2448x
+retained_dash            28.47483       180.18533     28.30339       210.41667        7.4343x
+horizontal               48.33984        51.86285     22.06858        51.54557        2.3357x
+vertical                 61.50737       288.73395     62.45964       288.88802        4.6252x
+horizontal_changing      46.79427        41.49435     21.93706        56.08854        2.5568x
+clear                    50.33941        49.51650     45.15711        50.92144        1.1277x
+clear_read               67.67231        71.91190     55.67404        73.18099        1.3145x
+region_union              0.11459         0.13265      0.09553         0.14184        1.4848x
+region_intersection       0.10255         0.13186      0.07720         0.12827        1.6615x
+region_xor                0.20069         0.40149      0.16486         0.38189        2.3165x
+region_difference         0.20124         0.13629      0.09025         0.13687        1.5166x
+
+Process pair 12 | first build current
+Workload              previous us   paired ref us   current us   paired ref us    ref/current
+retained_binary          25.01909        27.75304     14.92144        27.07985        1.8148x
+changing_binary          25.59549        29.63195     23.01302        29.52083        1.2828x
+changing_gray            55.98698        77.28559     42.82812        77.94487        1.8199x
+solid                    95.76735       162.38542     92.29297       168.97744        1.8309x
+dash12                   88.89757       321.67231     87.70876       370.71138        4.2266x
+dash2                   159.04471       645.75391    198.59766       791.83680        3.9871x
+retained_dash            28.03559       163.65234     28.52474       187.43055        6.5708x
+horizontal               46.37327        50.53211     16.31857        50.58638        3.0999x
+vertical                 59.23611       281.21961     61.71789       298.26259        4.8327x
+horizontal_changing      34.60199        40.04600     15.44575        40.26302        2.6067x
+clear                    29.67665        35.10765     31.71875        49.13499        1.5491x
+clear_read               65.08117        69.09331     52.34982        69.58594        1.3292x
+region_union              0.10786         0.12257      0.08846         0.12757        1.4421x
+region_intersection       0.09881         0.12822      0.07440         0.13552        1.8215x
+region_xor                0.19843         0.38485      0.16443         0.39177        2.3826x
+region_difference         0.21074         0.14283      0.08620         0.13570        1.5742x
+
+Process pair 13 | first build previous
+Workload              previous us   paired ref us   current us   paired ref us    ref/current
+retained_binary          24.68664        27.67796      9.26475        26.96007        2.9100x
+changing_binary          24.96310        29.43706     19.99479        28.94531        1.4476x
+changing_gray            54.93055        75.25781     41.81162        76.97656        1.8410x
+solid                    95.61198       161.70920     89.26779       164.78646        1.8460x
+dash12                   83.88237       315.32248     83.35112       325.87543        3.9097x
+dash2                   156.57726       641.91709    159.97049       690.97223        4.3194x
+retained_dash            27.21268       162.11110     28.23265       209.00087        7.4028x
+horizontal               44.19487        47.96658     15.79818        50.64279        3.2056x
+vertical                 59.27951       280.90495     61.51476       293.47266        4.7708x
+horizontal_changing      49.51780        52.92100     32.39627        56.98610        1.7590x
+clear                    50.33291        49.52604     43.61110        53.65408        1.2303x
+clear_read               65.32943        69.48915     54.44315        72.55946        1.3328x
+region_union              0.10796         0.12534      0.09689         0.13975        1.4424x
+region_intersection       0.09574         0.12493      0.07651         0.13550        1.7710x
+region_xor                0.19318         0.38369      0.16501         0.39000        2.3635x
+region_difference         0.19604         0.13696      0.08701         0.13720        1.5768x
+
+Process pair 14 | first build current
+Workload              previous us   paired ref us   current us   paired ref us    ref/current
+retained_binary          25.48568        28.36111     14.46527        27.94445        1.9318x
+changing_binary          26.56163        31.11068     19.67535        29.67057        1.5080x
+changing_gray            56.81380        78.64800     42.97353        79.00347        1.8384x
+solid                    97.48568       167.07640     93.84115       170.10980        1.8127x
+dash12                   86.58854       320.32248     86.33637       336.59287        3.8986x
+dash2                   158.36719       656.11893    160.27692       687.75565        4.2910x
+retained_dash            28.14062       170.26867     28.50781       209.09375        7.3346x
+horizontal               49.65885        53.04297     45.52734        54.03733        1.1869x
+vertical                 58.80469       278.88455     62.67057       287.48742        4.5873x
+horizontal_changing      44.35373        39.90539     15.94618        48.03169        3.0121x
+clear                    52.46007        52.99870     45.16102        50.19748        1.1115x
+clear_read               64.33073        69.12717     53.63499        71.66319        1.3361x
+region_union              0.11296         0.12844      0.09663         0.13127        1.3585x
+region_intersection       0.09886         0.13100      0.07724         0.13510        1.7491x
+region_xor                0.19461         0.38791      0.16526         0.38900        2.3539x
+region_difference         0.19908         0.13262      0.08972         0.15142        1.6877x

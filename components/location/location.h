@@ -19,7 +19,8 @@ namespace XOS::Location {
  * @brief Get one position before the requested deadline.
  * @param options Timeout, accuracy, cache policy, and optional source.
  * @param stop Optional handle shared with the caller for cancellation.
- * @return Position or a typed failure. Browser device positioning returns WOULD_BLOCK.
+ * @return Position or a typed failure. Missing system APIs return UNSUPPORTED.
+ *         Browser positioning requires an asynchronous call and returns WOULD_BLOCK here.
  */
 [[nodiscard]] PositionResult GetCurrentPosition(
     const RequestOptions& options = {},

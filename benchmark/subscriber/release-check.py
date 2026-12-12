@@ -16,6 +16,8 @@ def main() -> None:
     parser.add_argument("--generator", help="CMake generator, such as Ninja")
     parser.add_argument("-D", dest="definitions", action="append", default=[], metavar="NAME=VALUE",
                         help="CMake cache entry, such as CMAKE_CROSSCOMPILING_EMULATOR")
+    parser.add_argument("--expect-unsupported", action="store_true",
+                        help="Require the inactive backend instead of the full event bus")
     parser.add_argument("--build-only", action="store_true",
                         help="Verify compilation, linking and installation without running tests")
     arguments = parser.parse_args()
@@ -54,7 +56,8 @@ def main() -> None:
         if len(packages) != 1:
             raise SystemExit("The installed SDK must contain exactly one XOSSubscriber package.")
         build(benchmark / "sdk-consumer", work / "consumer",
-              f"-DXOSSubscriber_DIR={packages[0].parent}")
+              f"-DXOSSubscriber_DIR={packages[0].parent}",
+              f"-DXOS_SUBSCRIBER_EXPECT_UNSUPPORTED={arguments.expect_unsupported}")
 
     if arguments.build_only:
         print("Subscriber SDK build and relocation passed (runtime tests skipped).")

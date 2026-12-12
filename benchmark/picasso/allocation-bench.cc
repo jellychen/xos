@@ -137,6 +137,53 @@ int main() {
     Measure("Conic draw", [&] { canvas.DrawRect({0, 0, 1280, 720}, paint); });
     Paint solid;
     solid.SetColor(0x80402010);
+
+    /*
+     * Advance the control point on every draw to exercise scan conversion with
+     * a cold geometry key and an already initialized canvas.
+     */
+    Paint opaque;
+    opaque.SetColor(0xff204090);
+
+    /**
+     * @brief Replaces one control point and renders the resulting cubic path.
+     */
+    const auto drawCurve = [&] {
+        a.Clear();
+        a.MoveTo({80.25, 40.5});
+        a.CubicTo({680.5 + (phase++ % 256) * 0.25, 25}, {1100, 710}, {300.5, 650.25});
+        a.CubicTo({5, 400}, {50.5, 180.5}, {80.25, 40.5});
+        a.Close();
+        canvas.Draw(a, opaque);
+    };
+    opaque.SetAntialias(false);
+    Measure("Changing binary cubic fill", drawCurve);
+    opaque.SetAntialias(true);
+    Measure("Changing grayscale cubic fill", drawCurve);
+
+    /*
+     * Retain the operands while replacing the owning result of each operation.
+     * The last two cases produce a single rectangle and an empty set.
+     */
+    constexpr std::array leftBoxes{
+        PixelRect{ 10,  20, 350, 240},
+        PixelRect{ 80, 190, 420, 480},
+        PixelRect{510, 115, 916, 599}
+    };
+    constexpr std::array rightBoxes{
+        PixelRect{192,  32,  530, 489},
+        PixelRect{405, 306,  830, 702},
+        PixelRect{700,  45, 1060, 150}
+    };
+    const Region left(leftBoxes), right(rightBoxes), enclosing(PixelRect{0, 0, 1200, 720});
+    Region       combined;
+    Measure("Region union", [&] { combined = left.Union(right); });
+    Measure("Region intersection", [&] { combined = left.Intersect(right); });
+    Measure("Region difference", [&] { combined = left.Subtract(right); });
+    Measure("Region exclusive-or", [&] { combined = left.Xor(right); });
+    Measure("Region contained union", [&] { combined = left.Union(enclosing); });
+    Measure("Region fully subtracted", [&] { combined = left.Subtract(enclosing); });
+
     /**
      * @brief Records the same sequence of translated and clipped solid rectangles each time.
      * @return Finished picture owning its commands.

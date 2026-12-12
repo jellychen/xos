@@ -7,6 +7,7 @@
 
 #include <components/io/native-platform.h>
 
+#ifndef NXR_IO_GENERIC
 #include <array>
 #include <cstdlib>
 #include <random>
@@ -21,9 +22,11 @@
 #endif
 #include <unistd.h>
 #endif
+#endif
 
 namespace XOS::IO::Test {
 
+#ifndef NXR_IO_GENERIC
 namespace {
 
 /**
@@ -224,7 +227,7 @@ void CheckDescriptor(const std::filesystem::path& path) {
 
 #ifdef NXR_IO_WINDOWS_CRT
     const int duplicate = ::_dup(fd);
-#elif defined(__wasi__) || defined(__EMSCRIPTEN__)
+#elif defined(NXR_IO_WASM_FILES)
     const int duplicate = ::open(path.c_str(), O_RDONLY);
 #else
     const int duplicate = ::dup(fd);
@@ -258,6 +261,8 @@ void CheckPipe() {
         !blocked && WouldBlock(blocked.GetError()),
         "failed wrapper leaves the native descriptor open");
     Require(!read->IsSeekable() && !read->Seek(0), "pipe cannot seek");
+    const auto resized = write->Truncate(0);
+    Require(!resized && IsUnsupported(resized.GetError()), "pipe cannot be truncated");
     const auto sent = write->Write(AsBytes("pipe"));
     Require(sent.count_ == 4 && !sent.error_, "write native pipe data");
     Require(AsChars(Take(read->Read(10))) == "pipe", "raw read can be short");
@@ -280,12 +285,56 @@ void CheckPipe() {
 }
 
 }  // namespace
+#endif
 
 /**
  * @brief Verify file opening, descriptor lifetime, and code hook dispatch.
  * @throws std::runtime_error On any failed filesystem assertion.
  */
 void TestFiles() {
+    Require(
+        IsUnsupported(std::make_error_code(std::errc::function_not_supported)) &&
+            IsUnsupported(std::make_error_code(std::errc::not_supported)) &&
+            !IsUnsupported(std::make_error_code(std::errc::permission_denied)),
+        "distinguish missing system capabilities from denied access");
+#ifdef NXR_IO_GENERIC
+    Require(IsCurrentSystemSupported() == SystemSupport::UNSUPPORTED, "no native file backend");
+    const auto unsupported = [](const auto& result) {
+        return !result && result.GetError() == std::errc::operation_not_supported;
+    };
+#if defined(_WIN32) && !defined(__CYGWIN__) && !defined(__MSYS__)
+    const std::filesystem::path path("C:/virtual");
+#else
+    const std::filesystem::path path("/virtual");
+#endif
+    const auto mode = Take(ParseMode("rb"));
+    Require(unsupported(FileIO::Open(path, mode)), "raw path open is unsupported");
+    Require(unsupported(FileIO::FromDescriptor(0, mode)), "raw descriptor open is unsupported");
+    Require(unsupported(Open(path)) && unsupported(Open(0)), "untyped file opens are unsupported");
+    Require(unsupported(OpenBinary(path)) && unsupported(OpenBinary(0)), "no binary files");
+    Require(unsupported(OpenText(path)) && unsupported(OpenText(0)), "no text files");
+    Require(unsupported(OpenCode(path)), "native code files are unsupported");
+    const auto invalid = OpenBinary(-1);
+    Require(!invalid && invalid.GetError() == std::errc::invalid_argument, "validate descriptors");
+    const auto invalidMode = Open(path, "rw");
+    Require(
+        !invalidMode && invalidMode.GetError() == std::errc::invalid_argument, "validate modes");
+    OpenOptions options;
+    options.opener_ = [](const std::filesystem::path&, int) {
+        return Result<int>::Failure(std::make_error_code(std::errc::permission_denied));
+    };
+    Require(unsupported(OpenBinary(path, "rb", options)), "never acquire an unusable descriptor");
+    auto code = Take(OpenCode(path, [](const std::filesystem::path&) {
+        return Result<std::unique_ptr<BinaryIOBase>>::Success(
+            std::make_unique<BytesIO>(AsBytes("virtual code")));
+    }));
+    Require(AsChars(Take(code->Read())) == "virtual code", "memory code hook remains available");
+#else
+#ifdef NXR_IO_WASM_FILES
+    Require(IsCurrentSystemSupported() == SystemSupport::PARTIALLY_SUPPORTED, "host filesystem");
+#else
+    Require(IsCurrentSystemSupported() == SystemSupport::SUPPORTED, "native file backend");
+#endif
     const TemporaryDirectory directory;
     const auto               path = ChildPath(directory.GetPath(), kFileName);
     CheckPath(path);
@@ -297,6 +346,7 @@ void TestFiles() {
         AsChars(Take(code->Read())) == "virtual code", "return virtual code supplied by the hook");
     const auto denied = OpenCode(ChildPath(directory.GetPath(), "denied"), OpenCodeFixture);
     Require(!denied && denied.GetError() == std::errc::permission_denied, "preserve hook failure");
+#endif
 }
 
 }  // namespace XOS::IO::Test

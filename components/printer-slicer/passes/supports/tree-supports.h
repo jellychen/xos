@@ -26,7 +26,7 @@ namespace XOS::PrinterSlicer::Detail {
     std::span<const EdgeIndex> sections,
     glm::dvec2                 origin,
     const SliceOptions&        options,
-    std::stop_token            stop,
+    StopToken                  stop,
     std::vector<Layer>&        layers);
 
 }

@@ -6,6 +6,10 @@
 #ifndef XOS_CRYPTO_PKCS12_H
 #define XOS_CRYPTO_PKCS12_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_BACKEND
+
 #include "x509-certificate.h"
 
 namespace XOS::Crypto {
@@ -28,5 +32,7 @@ struct Pkcs12Bundle {
 [[nodiscard]] Pkcs12Bundle ParsePKCS12(ByteView bundle, std::string_view passphrase = {});
 
 }  // namespace XOS::Crypto
+
+#endif  // XOS_CRYPTO_HAS_BACKEND
 
 #endif

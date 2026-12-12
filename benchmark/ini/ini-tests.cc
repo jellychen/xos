@@ -6,8 +6,11 @@
 #include "components/ini/ini.h"
 
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -129,6 +132,83 @@ void TestMemory() {
 }
 
 /**
+ * @brief Verify type deduction, exact conversions, range checks and string ownership.
+ */
+void TestConversions() {
+    XOS::Ini ini;
+    ini.Load(
+        "retries=+3\n[server]\nport=8080\ntimeout=-1.25e+2\nname=example.org\n"
+        "empty=\nmin=-9223372036854775808\nmax=18446744073709551615\n"
+        "large=18446744073709551616\nnegative=-1\nsmall=255\nover=256\n"
+        "zero=-0.0\nbroken=1.2ms\nflag=FaLsE\n");
+
+    static_assert(std::is_same_v<decltype(ini.Get<bool>("server", "flag")), std::optional<bool>>);
+    static_assert(std::is_same_v<decltype(ini.Get("server", "name", "local")), std::string_view>);
+    static_assert(std::is_same_v<decltype(ini.Get("server", "name", std::string())), std::string>);
+    static_assert(noexcept(ini.Get<int>(std::string_view{}, std::string_view{}, 0)));
+    Require(ini.Get<int>("retries") == 3 && ini.Get("retries", 10) == 3, "Global conversion");
+    Require(ini.Get<bool>("missing", true), "Global boolean default");
+    Require(ini.Get<int>("server", "port", 80) == 8080, "Explicit numeric type");
+    Require(ini.Get("server", "missing", 80) == 80, "Missing key default");
+    Require(ini.Get<double>("server", "timeout", 3.5) == -125.0, "Scientific notation");
+    Require(ini.Get<long double>("server", "timeout") == -125.0L, "Long double conversion");
+    Require(ini.Get<float>("server", "timeout") == -125.0f, "Float conversion");
+    Require(std::signbit(ini.Get("server", "zero", 1.0)), "Negative zero");
+    Require(
+        ini.Get<std::int64_t>("server", "min") == (std::numeric_limits<std::int64_t>::min)(),
+        "Minimum signed integer");
+    Require(
+        ini.Get<std::uint64_t>("server", "max") == (std::numeric_limits<std::uint64_t>::max)(),
+        "Maximum unsigned integer");
+    Require(!ini.Get<std::uint64_t>("server", "large"), "Unsigned overflow");
+    Require(!ini.Get<std::int64_t>("server", "max"), "Signed overflow");
+    Require(!ini.Get<unsigned>("server", "negative"), "Negative unsigned integer");
+    Require(ini.Get<std::uint8_t>("server", "small") == 255, "Narrow unsigned conversion");
+    Require(ini.Get<std::uint8_t>("server", "over", 7) == 7, "Narrow integer overflow");
+    Require(!ini.Get<bool>("server", "flag", true), "False must override true");
+    Require(
+        !ini.Get<int>("server", "empty") && !ini.Get<bool>("server", "empty"),
+        "An empty scalar must fail conversion");
+    Require(ini.Get("server", "empty", "default").empty(), "Empty string must stay present");
+    Require(ini.Get("server", "name", "local") == "example.org", "Borrowed string");
+    Require(ini.Get("server", "other", "local") == "local", "String literal fallback");
+    Require(ini.Get<std::string_view>("server", "broken") == "1.2ms", "Explicit string view");
+    Require(ini.Get<double>("server", "broken", 9.5) == 9.5, "Reject trailing units");
+
+    const auto name = ini.Get<std::string>("server", "name");
+    for (const auto* invalid :
+         {"1e99999",
+          "1e-99999",
+          "nan",
+          "-inf",
+          "3.1x",
+          "1e",
+          "0x10",
+          "+-2",
+          "++2",
+          "+",
+          "--1",
+          "1 2",
+          "1.0.1"}) {
+        ini.Load(std::string("value=") + invalid);
+        Require(
+            !ini.Get<double>("value") && !ini.Get<long double>("value") && !ini.Get<int>("value"),
+            invalid);
+    }
+    Require(name == "example.org", "Owned strings must survive reloads");
+    for (const auto* value : {"1", "TrUe", "YES", "on"}) {
+        ini.Load(std::string("value=") + value);
+        Require(ini.Get<bool>("value") == true, value);
+    }
+    for (const auto* value : {"0", "FALSE", "nO", "Off"}) {
+        ini.Load(std::string("value=") + value);
+        Require(ini.Get<bool>("value") == false, value);
+    }
+    ini.Load("value=2");
+    Require(!ini.Get<bool>("value"), "Only recognized boolean tokens are accepted");
+}
+
+/**
  * @brief Exercise index growth, byte offsets and ownership after a copy or move.
  */
 void TestIndex() {
@@ -183,12 +263,13 @@ void TestFile() {
     WriteFile(path, "[app]\nvalue=" + longValue + "\nold=yes\n");
 
     XOS::Ini ini;
-    ini.LoadFile(path);
+    Require(ini.LoadFile(path) == XOS::Ini::LoadStatus::LOADED, "File load must report success");
     Require(ini.Get("app", "value") == longValue, "File reads must span multiple blocks");
 
-    WriteFile(path, "[app]\nvalue=new");
+    WriteFile(path, "[app]\nvalue=new\nport=4321");
     ini.LoadFile(path);
     Require(ini.Get("app", "value") == "new", "File reload must read the current contents");
+    Require(ini.Get<int>("app", "port") == 4321, "Typed file lookup");
     Require(!ini.Get("app", "old"), "A successful reload must discard removed keys");
 
     WriteFile(path, "[app]\nvalue=broken\n=missing key\n");
@@ -211,7 +292,11 @@ void TestFile() {
  */
 int main() {
     try {
+        Require(
+            XOS::Ini::IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED,
+            "Native builds must report memory and file support");
         TestMemory();
+        TestConversions();
         TestIndex();
         TestFile();
     } catch (const std::exception& error) {

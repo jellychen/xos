@@ -6,6 +6,7 @@
 #include "path-geometry.h"
 
 #include "flatten.h"
+#include "coverage-workspace.h"
 #include "monotone-intersection.h"
 #include "path-subdivision.h"
 
@@ -252,19 +253,22 @@ RasterBounds PathControlHull(const Path& path) noexcept {
  * @param firstRule Interior rule for the first operand.
  * @param secondRule Interior rule for the second operand.
  * @param tolerance Minimum accepted bound is 1/65536 path units.
+ * @param workspace Optional reusable canvas scratch for a single filled path.
  * @return Nonoverlapping filled trapezoids in band order.
  */
 std::vector<Trapezoid> Tessellate(
-    const Path&   first,
-    const Path*   second,
-    PathOperation operation,
-    FillRule      firstRule,
-    FillRule      secondRule,
-    double        tolerance) {
+    const Path&        first,
+    const Path*        second,
+    PathOperation      operation,
+    FillRule           firstRule,
+    FillRule           secondRule,
+    double             tolerance,
+    CoverageWorkspace* workspace) {
     /*
      * Sort by activation height so each edge enters the active list once.
      */
-    std::vector<Edge> edges;
+    std::vector<Edge>      edges;
+    std::vector<Trapezoid> output;
     if (second != nullptr) {
         std::shared_ptr<const PathSubdivision> firstOwner, secondOwner;
         std::vector<Contour>                   firstScratch, secondScratch;
@@ -288,7 +292,34 @@ std::vector<Trapezoid> Tessellate(
         AppendEdges(edges, contours, 0);
         AppendEdges(edges, other, 1);
     } else {
-        AppendEdges(edges, FlattenPath(first, tolerance), 0);
+        std::vector<Contour> contours;
+        if (workspace) {
+            contours.swap(workspace->contours_);
+            output.swap(workspace->spans_);
+        }
+        FlattenPath(first, tolerance, contours);
+        bool finished = false;
+        if (contours.size() == 1 && IncludesPathRegion(true, false, operation) &&
+            contours.front().points_.size() >= 8) {
+            const auto& points = contours.front().points_;
+            if (const auto range = FindMonotoneRange(points)) {
+                finished = TessellateMonotone(points, *range, output);
+            }
+        }
+        if (!finished) {
+            std::size_t count = 0;
+            for (const auto& contour : contours) {
+                count += contour.points_.size();
+            }
+            edges.reserve(count);
+            AppendEdges(edges, contours, 0);
+        }
+        if (workspace && contours.size() == 1 && contours.front().points_.capacity() <= 512) {
+            contours.swap(workspace->contours_);
+        }
+        if (finished) {
+            return output;
+        }
     }
     std::sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) {
         return a.top_.y_ < b.top_.y_;
@@ -299,7 +330,6 @@ std::vector<Trapezoid> Tessellate(
      * midpoint order remains valid throughout the band's open interval.
      */
     const std::vector<double> levels = FindBands(edges);
-    std::vector<Trapezoid>    output;
     output.reserve(edges.size());
     std::vector<std::pair<double, const Edge*>> active;
     auto                                        start = edges.begin();

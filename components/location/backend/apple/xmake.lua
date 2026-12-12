@@ -1,0 +1,6 @@
+target("location")
+    add_defines("XOS_LOCATION_NATIVE")
+    add_files("*.mm", {mxxflags = "-fobjc-arc"})
+    add_frameworks("CoreLocation", "Foundation", "CoreFoundation", {public = true})
+    add_headerfiles("(permission.h)", {prefixdir = "components/location/backend/apple"})
+target_end()

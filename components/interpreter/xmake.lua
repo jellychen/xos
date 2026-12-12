@@ -1,92 +1,123 @@
-local desktop = is_plat("macosx", "linux", "windows")
-local sdk = get_config("interpreter_v8_root")
-local use_sdk = sdk and sdk ~= ""
-local node_include
-local node_library
-
-if not use_sdk and is_plat("macosx") then
-    -- Homebrew also ships V8 headers and a versioned shared library in its Node package.
-    local prefix = is_arch("arm64") and "/opt/homebrew" or "/usr/local"
-    local node = path.join(prefix, "opt", "node")
-    local include = path.join(node, "include", "node")
-    local libraries = os.files(path.join(node, "lib", "libnode.*.dylib"))
-    if #libraries == 1 and os.isfile(path.join(include, "v8.h")) and
-       os.isfile(path.join(include, "config.gypi")) then
-        node_include = include
-        node_library = libraries[1]
-    end
-end
-
-local use_package = desktop and not use_sdk and not is_plat("macosx")
-if use_package then
+local build = XOS_INTERPRETER_TARGET
+local sdk = build.sdk
+local node_include = build.node_include
+local node_library = build.node_library
+local with_inspector = XOS_BUILD_INTERPRETER_INSPECTOR == true or
+    (XOS_BUILD_INTERPRETER_INSPECTOR == nil and has_config("interpreter_inspector"))
+if build.package then
     add_requires("v8 13.5.212.10", {system = false})
 end
 
 target("interpreter")
     add_files("system-support.cc")
-    if desktop then
-        add_defines("XOS_INTERPRETER_DESKTOP")
-    end
+    add_defines(
+        "XOS_INTERPRETER_HAS_V8=" .. (build.native and not build.quickjs and "1" or "0"),
+        "XOS_INTERPRETER_HAS_QUICKJS=" .. (build.quickjs and "1" or "0"), {public = true})
     add_headerfiles("(system-support.h)", {prefixdir = "components/interpreter"})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
     set_kind("static")
-    set_exceptions("cxx")
-    add_deps("val", {public = true})
     add_includedirs("../..", {public = true})
-    add_headerfiles("(interpreter.h)", "(binding.h)", "(class.h)", "(data-conversion.h)",
-                    "(json.h)", "(memory-stats.h)", "(method-binding.h)", "(native-arguments.h)", "(native-call.h)",
-                    "(object.h)", "(native-object.h)", "(script-exception.h)",
-                    {prefixdir = "components/interpreter"})
-    add_files("interpreter.cc", "json.cc", "runtime.cc", "native-arguments.cc", "native-instance.cc",
-              "object.cc", "object-handle.cc", "value-conversion.cc")
-
-    on_load(function (target)
-        if not desktop then
-            raise("The interpreter targets macOS, Linux and Windows.")
-        end
-        if use_sdk and not os.isfile(path.join(sdk, "include", "v8.h")) then
-            raise("The V8 SDK must contain include/v8.h.")
-        end
-        if node_include then
-            local config = io.readfile(path.join(node_include, "config.gypi"))
-            if config:match([=[['"]v8_enable_pointer_compression['"]%s*:%s*1]=]) then
-                target:add("defines", "V8_COMPRESS_POINTERS")
+    if build.native then
+        set_exceptions("cxx")
+        add_deps("val", {public = true})
+        add_headerfiles("(interpreter.h)", "(binding.h)", "(class.h)", "(data-conversion.h)",
+                        "(json.h)", "(memory-stats.h)", "(method-binding.h)", "(native-arguments.h)", "(native-call.h)",
+                        "(object.h)", "(native-object.h)", "(script-exception.h)",
+                        {prefixdir = "components/interpreter"})
+        add_files("interpreter.cc", "bytecode.cc", "json.cc", "native-arguments.cc", "object.cc")
+        if build.quickjs then
+            add_files("quickjs/*.cc")
+            if build.quickjs_sdk then
+                add_sysincludedirs(path.join(build.quickjs_sdk, "include"))
+                add_linkdirs(path.join(build.quickjs_sdk, "lib"), {public = true})
+                add_links("qjs", {public = true})
+            elseif build.quickjs_source then
+                add_defines("XOS_QUICKJS_BUNDLED")
+                if has_config("interpreter_quickjs_generational") then
+                    add_defines("XOS_QUICKJS_GENERATIONAL_GC")
+                end
+                add_installfiles("quickjs/upstream/(LICENSE)", {prefixdir = "share/interpreter/licenses/quickjs-ng"})
+                if with_inspector and build.inspector then
+                    add_defines("XOS_QUICKJS_INSPECTOR")
+                end
+                set_languages("c11", "cxx20")
+                add_sysincludedirs("quickjs/upstream")
+                add_files("quickjs/upstream/quickjs.c", "quickjs/upstream/dtoa.c",
+                          "quickjs/upstream/libregexp.c", "quickjs/upstream/libunicode.c")
+                add_defines("_GNU_SOURCE")
+                add_cflags("-funsigned-char", {tools = {"gcc", "clang"}})
+                if is_plat("windows") then
+                    add_defines("WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0601",
+                                "_CRT_SECURE_NO_WARNINGS", "_CRT_NONSTDC_NO_DEPRECATE")
+                    add_cflags("/J", "/experimental:c11atomics", {tools = "cl"})
+                end
             end
-            if config:match([=[['"]v8_enable_sandbox['"]%s*:%s*1]=]) then
-                target:add("defines", "V8_ENABLE_SANDBOX")
+            if is_plat("linux") then
+                add_syslinks("m", "pthread", {public = true})
             end
-        elseif not use_sdk and not use_package then
-            raise("Install Homebrew Node (brew install node) or configure --interpreter_v8_root=<V8 SDK>.")
+        else
+            add_files("runtime.cc", "native-instance.cc", "object-handle.cc", "value-conversion.cc")
         end
-    end)
 
-    if use_sdk then
-        add_sysincludedirs(path.join(sdk, "include"))
-        add_linkdirs(path.join(sdk, "lib"), {public = true})
-        add_links(table.unpack((get_config("interpreter_v8_libs") or "v8_monolith"):split(",")),
-                  {public = true})
-        local definitions = get_config("interpreter_v8_defines")
-        if definitions and definitions ~= "" then
-            add_defines(table.unpack(definitions:split(",")))
+        on_load(function (target)
+            if node_include then
+                local config = io.readfile(path.join(node_include, "config.gypi"))
+                if config:match([=[['"]v8_enable_pointer_compression['"]%s*:%s*1]=]) then
+                    target:add("defines", "V8_COMPRESS_POINTERS")
+                end
+                if config:match([=[['"]v8_enable_sandbox['"]%s*:%s*1]=]) then
+                    target:add("defines", "V8_ENABLE_SANDBOX")
+                end
+            end
+        end)
+
+        if sdk then
+            add_sysincludedirs(path.join(sdk, "include"))
+            add_linkdirs(path.join(sdk, "lib"), {public = true})
+            add_links(table.unpack((get_config("interpreter_v8_libs") or "v8_monolith"):split(",")),
+                      {public = true})
+            local definitions = get_config("interpreter_v8_defines")
+            if definitions and definitions ~= "" then
+                add_defines(table.unpack(definitions:split(",")))
+            end
+            if is_plat("linux") then
+                add_syslinks("pthread", "dl", {public = true})
+            elseif is_plat("windows") then
+                add_syslinks("user32", "winmm", "advapi32", "dbghelp", "shlwapi", {public = true})
+            end
+        elseif node_include then
+            add_sysincludedirs(node_include)
+            add_linkdirs(path.directory(node_library), {public = true})
+            add_links(path.filename(node_library):match("^lib(.+)%.dylib$"), {public = true})
+        elseif build.package then
+            add_packages("v8", {public = true})
         end
-        if is_plat("linux") then
-            add_syslinks("pthread", "dl", {public = true})
-        elseif is_plat("windows") then
-            add_syslinks("user32", "winmm", "advapi32", "dbghelp", "shlwapi", {public = true})
+        if is_plat("windows") then
+            add_cxxflags("/Zc:__cplusplus")
         end
-    elseif node_include then
-        add_sysincludedirs(node_include)
-        add_linkdirs(path.directory(node_library), {public = true})
-        add_links(path.filename(node_library):match("^lib(.+)%.dylib$"), {public = true})
-    elseif use_package then
-        add_packages("v8", {public = true})
-    end
-    if is_plat("windows") then
-        add_cxxflags("/Zc:__cplusplus")
+    else
+        add_headerfiles("unsupported/(interpreter.h)", {prefixdir = "components/interpreter"})
     end
 target_end()
 
-if XOS_BUILD_INTERPRETER_INSPECTOR == true or
-   (XOS_BUILD_INTERPRETER_INSPECTOR == nil and has_config("interpreter_inspector")) then
+if build.quickjs and is_plat("windows", "macosx", "linux") then
+    for _, operation in ipairs({"compile", "run"}) do
+        target("qjs_" .. operation)
+            set_kind("binary")
+            set_default(false)
+            set_exceptions("cxx")
+            add_files("quickjs/tools/" .. operation .. ".cc")
+            if operation == "run" and XOS_COMPONENTS["interpreter-binding"] then
+                add_deps("interpreter_binding")
+                add_defines("XOS_QJS_TOOL_BINDINGS")
+            else
+                add_deps("interpreter")
+            end
+            add_installfiles("quickjs/upstream/(LICENSE)", {prefixdir = "share/interpreter/licenses/quickjs-ng"})
+        target_end()
+    end
+end
+
+if with_inspector then
     includes("inspector/xmake.lua")
 end

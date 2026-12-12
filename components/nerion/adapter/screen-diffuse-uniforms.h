@@ -31,7 +31,7 @@ struct ScreenDiffuseUniforms {
     glm::vec4 trace_;
 
     /**
-     * @brief Strength, reduction ratio, orthographic flag and padding.
+     * @brief Strength, reduction ratio, orthographic flag and diffuse ray rotation in turns.
      */
     glm::vec4 resolve_;
 
@@ -46,7 +46,8 @@ struct ScreenDiffuseUniforms {
         const auto& indirect = *effects.indirect_;
         trace_               = {
             effects.near_plane_, effects.far_plane_, indirect.max_distance_, indirect.thickness_};
-        resolve_ = {indirect.strength_, float(indirect.downsample_), lighting.eye_direction_.w, 0};
+        resolve_ = {indirect.strength_, float(indirect.downsample_), lighting.eye_direction_.w,
+                    effects.history_ ? effects.history_->ray_rotation_ : 0.0f};
     }
 };
 

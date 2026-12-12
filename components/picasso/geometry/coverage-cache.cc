@@ -44,7 +44,7 @@ void CoverageCache::Rasterize(
      * @brief Scans the original geometry through the current coverage writer.
      */
     const auto uncached = [&] {
-        RasterizePath(path, clip, rule, antialias, tolerance, data, writer, nullptr);
+        RasterizePath(path, clip, rule, antialias, tolerance, data, writer, nullptr, &workspace_);
     };
     if (commands.size() > kMaxCommands ||
         static_cast<std::int64_t>(clip.right_) - clip.left_ > 65535 ||
@@ -110,7 +110,15 @@ void CoverageCache::Rasterize(
     slot.runs_.clear();
     slot.overflow_          = false;
     const std::int64_t area = std::int64_t(clip.right_ - clip.left_) * (clip.bottom_ - clip.top_);
-    slot.runs_.reserve(static_cast<std::size_t>(std::min<std::int64_t>(kMaxRuns, area)));
+    /*
+     * A binary contour usually contributes one interval per visible row.
+     * Allow more complex masks to grow only when their runs are actually emitted.
+     */
+    const auto estimate =
+        antialias == Antialias::NONE
+            ? std::min<std::int64_t>(area, 2LL * (clip.bottom_ - clip.top_) + commands.size())
+            : area;
+    slot.runs_.reserve(static_cast<std::size_t>(std::min<std::int64_t>(kMaxRuns, estimate)));
 
     /**
      * @brief Records a covered region while forwarding the current draw.
@@ -140,7 +148,8 @@ void CoverageCache::Rasterize(
         [](void* state, RasterBounds region, unsigned coverage) {
             (*static_cast<decltype(record)*>(state))(region, coverage);
         },
-        nullptr);
+        nullptr,
+        &workspace_);
     slot.recorded_ = true;
 }
 
@@ -168,8 +177,7 @@ bool CoverageCache::RasterizeTranslated(
     void*          data,
     CoverageWriter writer) {
     /*
-     * At a half-pixel endpoint the binary edge walker can sample just beyond the
-     * continuous control hull. Keep complex aliased outlines on the device-space route.
+     * Bound the cost of examining command snapshots before translated coverage reuse.
      */
     constexpr std::size_t kMaxBinaryCommands = 512;
     if (path.Commands().size() >
@@ -177,7 +185,7 @@ bool CoverageCache::RasterizeTranslated(
         return false;
     }
 
-    const auto hull = PathControlHull(path);
+    auto hull = PathControlHull(path);
     if (hull.IsEmpty()) {
         return true;
     }
@@ -186,19 +194,32 @@ bool CoverageCache::RasterizeTranslated(
      * Large local masks could cost more to build than the visible draw.
      * Preserve the standard geometry domain when applying the translation.
      */
-    constexpr int      kPathLimit = 1048576;
-    const RasterBounds movedHull{
+    constexpr int kPathLimit = 1048576;
+    RasterBounds  movedHull{
         hull.left_ + xOffset, hull.top_ + yOffset, hull.right_ + xOffset, hull.bottom_ + yOffset};
     if (movedHull.left_ < -kPathLimit || movedHull.right_ > kPathLimit ||
         movedHull.top_ < -kPathLimit || movedHull.bottom_ > kPathLimit) {
         return false;
+    }
+    if (antialias == Antialias::NONE) {
+        /*
+         * The device boundary participates in binary gap merging. Include
+         * a cut through the control hull in the local key, so an unclipped
+         * mask cannot be reused at a clipped placement.
+         */
+        movedHull = movedHull.Intersect(device);
+        hull      = {
+            movedHull.left_ - xOffset,
+            movedHull.top_ - yOffset,
+            movedHull.right_ - xOffset,
+            movedHull.bottom_ - yOffset};
     }
     const auto visibleHull = movedHull.Intersect(device);
     const auto width       = hull.right_ - hull.left_;
     const auto height      = hull.bottom_ - hull.top_;
     const bool contained   = visibleHull == movedHull;
     if (width > 65535 || height > 65535 ||
-        ((!contained || antialias == Antialias::NONE) &&
+        (!contained && antialias != Antialias::NONE &&
          static_cast<std::int64_t>(width) * height > 256 * 256)) {
         return false;
     }

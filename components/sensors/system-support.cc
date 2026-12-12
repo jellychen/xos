@@ -5,10 +5,14 @@
 
 #include "system-support.h"
 
+#if defined(XOS_SENSORS_WEB)
+#include "backend/platform.h"
+#endif
+
 namespace XOS::Sensors {
 
 /**
- * @brief Reports build-time coverage without making a platform service call.
+ * @brief Checks backend and runtime availability without requesting sensor access.
  * @return Supported for the main native providers, partial for limited providers, or unsupported.
  */
 XOS::SystemSupport IsCurrentSystemSupported() noexcept {
@@ -19,6 +23,9 @@ XOS::SystemSupport IsCurrentSystemSupported() noexcept {
         return SystemSupport::PARTIALLY_SUPPORTED;
     }
     return SystemSupport::UNSUPPORTED;
+#elif defined(XOS_SENSORS_WEB)
+    return Detail::HasWebSensors() ? SystemSupport::PARTIALLY_SUPPORTED
+                                   : SystemSupport::UNSUPPORTED;
 #elif defined(XOS_SENSORS_PARTIAL)
     return SystemSupport::PARTIALLY_SUPPORTED;
 #else

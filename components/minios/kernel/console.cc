@@ -3,9 +3,14 @@
  * @brief UART-backed kernel output and interrupt-driven console input.
  */
 
+#include "compat/linux/platform.h"
 #include "kernel/console.h"
 
 #include "arch/entry.h"
+#if defined(__i386__) || defined(__x86_64__)
+#include "arch/alarm.h"
+#include "arch/foreground.h"
+#endif
 #include "arch/platform.h"
 #if defined(MINIOS_HAS_POSIX)
 #include "net/ipv4.h"
@@ -30,7 +35,15 @@ uint8_t ReadByte() noexcept {
 
         // The interrupt handler masks the UART source. The FIFO retains input until the next read.
         ArmConsoleInterrupt();
+#if defined(__i386__) || defined(__x86_64__)
+        // QEMU reports PCI eject requests even while the console has no input.
+        static_cast<void>(ArmKernelAlarm(40));
+#endif
         MiniOSWaitForInterrupt();
+#if defined(__i386__) || defined(__x86_64__)
+        DisarmForegroundTimer();
+        PollLinuxBoard();
+#endif
     }
 }
 

@@ -46,6 +46,21 @@ typedef struct XcomModule {
  */
 typedef const XcomModule*(XCOM_CALL* XcomModuleEntry)(uint32_t abiVersion)XCOM_NOEXCEPT;
 
+/**
+ * @brief Declare a uniquely named plugin entry linked into the host.
+ * @param name Identifier passed to the plugin build as XCOM_STATIC_MODULE.
+ */
+#define XCOM_DECLARE_MODULE(name) \
+    XCOM_EXTERN_C const XcomModule* XCOM_CALL name(uint32_t) XCOM_NOEXCEPT
+
+/*
+ * A linked plugin needs a distinct symbol so several modules can coexist in one executable.
+ * Native libraries each have their own export namespace and use the standard ABI symbol.
+ */
+#if defined(XCOM_STATIC_MODULE)
+#define XCOM_MODULE_ENTRY XCOM_EXTERN_C const XcomModule* XCOM_CALL XCOM_STATIC_MODULE
+#else
 #define XCOM_MODULE_ENTRY XCOM_EXTERN_C XCOM_EXPORT const XcomModule* XCOM_CALL XcomGetModule
+#endif
 
 #endif  // XOS_XCOM_MODULE_DESCRIPTOR_H

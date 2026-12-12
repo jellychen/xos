@@ -5,6 +5,7 @@
 
 #include "fs/file-system.h"
 
+#include "kernel/frame-allocator.h"
 #include "abi/directory.h"
 #include "abi/linux-dirent.h"
 #include "abi/file.h"
@@ -12,12 +13,16 @@
 #include "drivers/virtio-block.h"
 #include "fs/disk.h"
 #include "fs/node.h"
+#include "fs/file-page.h"
+#include "arch/arm64/physical-pages.h"
 #include "fs/rom.h"
 #include "kernel/console.h"
 #include "kernel/text.h"
 #include "net/ipv4-config.h"
 #include "process/process.h"
 #include "process/pty.h"
+#include "process/kqueue.h"
+#include "user/include/sys/event.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
@@ -26,7 +31,6 @@ using namespace Abi;
 
 // Path traversal is bounded independently of the on-disk basename width.
 constexpr unsigned kPathBytes     = kLinkBytes;
-constexpr unsigned kOpenFiles     = 24;
 constexpr unsigned kRomDirectory  = kInodeCount;
 constexpr unsigned kEtcDirectory  = kRomDirectory + 1;
 constexpr unsigned kResolverInode = kEtcDirectory + 1;
@@ -50,10 +54,12 @@ struct FileHandle : OpenDescription {
 // A loaded filesystem is the current in-memory tree. fsync publishes it to the block backend.
 alignas(kSectorBytes) constinit FileArena g_file_data{};
 
-constinit Inode      g_nodes[kInodeCount]{};
-constinit unsigned   g_data_used = 0;
-constinit FileHandle g_files[kOpenFiles]{};
-constinit bool       g_dirty = false;
+constinit Inode                        g_nodes[kInodeCount]{};
+constinit unsigned                     g_data_used = 0;
+constinit KernelObjectPool<FileHandle> g_files;
+// Count independent opens of mutable inodes, excluding dup and fork aliases.
+constinit unsigned g_open_counts[kInodeCount]{};
+constinit bool     g_dirty = false;
 
 /**
  * @brief Borrows an inode's current bytes until the next arena resize.
@@ -62,6 +68,70 @@ constinit bool       g_dirty = false;
  */
 uint8_t* InodeData(const Inode& node) noexcept {
     return g_file_data + node.data_offset_;
+}
+
+constexpr unsigned kFrameBuckets = 64;
+constinit KernelObjectPool<FilePage> g_pages;
+constinit FilePage* g_mapped[kInodeCount]{};
+constinit FilePage* g_byFrame[kFrameBuckets]{};
+constinit unsigned g_cachedPages = 0;
+
+/**
+ * @brief Copies changed bytes back into the packed snapshot image, excluding the EOF tail.
+ * @param page Cache record holding an inode alive.
+ */
+void WriteBack(FilePage& page) noexcept {
+    auto& node = g_nodes[page.inode_];
+    if (page.offset_ >= node.size_) {
+        return;
+    }
+    const size_t left = node.size_ - page.offset_;
+    const auto count = left < kPageSize ? left : kPageSize;
+    auto* dst = InodeData(node) + page.offset_;
+    const auto* src = reinterpret_cast<const uint8_t*>(page.frame_);
+    for (size_t i = 0; i < count; ++i) {
+        if (src[i] != dst[i]) {
+            __builtin_memcpy(dst+i, src+i, count-i);
+            g_dirty = true;
+            NotifyVnode(page.inode_, NOTE_WRITE);
+            break;
+        }
+    }
+}
+
+/**
+ * @brief Makes shared memory modifications visible to file reads and snapshots.
+ * @param inode Mutable inode number.
+ */
+void FlushViews(unsigned inode) noexcept {
+    for (auto* page = g_mapped[inode]; page; page = page->next_) {
+        WriteBack(*page);
+    }
+}
+
+/**
+ * @brief Publishes just the changed interval to existing aliases after a file write or resize.
+ * @param inode Mutable inode number.
+ * @param begin First modified byte.
+ * @param end Exclusive upper bound including any truncated tail.
+ */
+void UpdateViews(unsigned inode, unsigned begin, unsigned end) noexcept {
+    auto& node = g_nodes[inode];
+    for (auto* page = g_mapped[inode]; page; page = page->next_) {
+        const unsigned start = begin > page->offset_ ? begin : page->offset_;
+        const unsigned limit = page->offset_ + kPageSize;
+        const unsigned stop = end < limit ? end : limit;
+        if (start >= stop) {
+            continue;
+        }
+        auto* data = reinterpret_cast<uint8_t*>(page->frame_) + (start - page->offset_);
+        const unsigned bytes = start >= node.size_ ? 0 :
+            (stop > node.size_ ? node.size_ : stop) - start;
+        if (bytes) {
+            __builtin_memcpy(data, InodeData(node) + start, bytes);
+        }
+        __builtin_memset(data + bytes, 0, stop - start - bytes);
+    }
 }
 
 /**
@@ -99,6 +169,8 @@ void ResizeContent(Inode& node, unsigned length) noexcept {
     g_data_used       = newEnd + (g_data_used - oldEnd);
     node.data_offset_ = length == 0 ? 0 : begin;
     node.size_        = length;
+    UpdateViews(static_cast<unsigned>(&node - g_nodes),
+        previous < length ? previous : length, previous < length ? length : previous);
 }
 
 /**
@@ -136,6 +208,7 @@ unsigned Parent(unsigned inode) noexcept {
  */
 const uint8_t* FileData(unsigned inode, size_t& size) noexcept {
     if (inode < kInodeCount) {
+        FlushViews(inode);
         size = g_nodes[inode].size_;
         return InodeData(g_nodes[inode]);
     }
@@ -359,6 +432,7 @@ int CreateIn(unsigned parent, const char* name, uint8_t kind, unsigned mode) noe
             node.parent_ = static_cast<uint16_t>(parent);
             node.mode_   = static_cast<uint16_t>(mode & 0777);
             CopyText(node.name_, name);
+            NotifyVnode(parent, NOTE_WRITE);
             g_dirty = true;
             return static_cast<int>(index);
         }
@@ -392,12 +466,7 @@ int Create(unsigned origin, const char* path, uint8_t kind, unsigned mode) noexc
  * @return True if an open file description holds the inode.
  */
 bool IsOpen(unsigned inode) noexcept {
-    for (const FileHandle& handle : g_files) {
-        if (handle.references_ != 0 && handle.inode_ == inode) {
-            return true;
-        }
-    }
-    return false;
+    return inode < kInodeCount && (g_open_counts[inode] || g_mapped[inode]);
 }
 
 /**
@@ -413,11 +482,79 @@ void Reap(unsigned inode) noexcept {
 }
 
 /**
+ * @brief Retires an inode page only after all mappings and futex pins disappear.
+ * @param frame Physical frame whose owner count has fallen to one.
+ */
+void DropView(uintptr_t frame) noexcept {
+    FilePage** link = &g_byFrame[frame / kPageSize % kFrameBuckets];
+    while (*link && (*link)->frame_ != frame) {
+        link = &(*link)->by_frame_;
+    }
+    if (!*link) {
+        return;
+    }
+    FilePage& page = **link;
+    *link = page.by_frame_;
+    const unsigned inode = page.inode_;
+    auto** member = &g_mapped[inode];
+    while (*member != &page) {
+        member = &(*member)->next_;
+    }
+    *member = page.next_;
+    if (!--g_cachedPages) {
+        g_exclusiveFrameHook = nullptr;
+    }
+    WriteBack(page);
+    ReleaseKernelFrame(frame);
+    g_pages.Destroy(page);
+    Reap(inode);
+}
+
+/**
+ * @brief Reuses existing aliases or creates the sole cache reference for one page.
+ * @param inode Mutable regular file.
+ * @param offset Page-aligned offset strictly below EOF.
+ * @return Frame address or zero after allocation rollback.
+ */
+uintptr_t CachePage(unsigned inode, unsigned offset) noexcept {
+    for (auto* page = g_mapped[inode]; page; page = page->next_) {
+        if (page->offset_ == offset) {
+            return page->frame_;
+        }
+    }
+    auto* page = g_pages.Create();
+    if (!page) {
+        return 0;
+    }
+    const auto frame = ClaimKernelFrame();
+    if (!frame) {
+        g_pages.Destroy(*page);
+        return 0;
+    }
+    const auto& node = g_nodes[inode];
+    const auto length = node.size_ - offset;
+    const auto bytes = length < kPageSize ? length : kPageSize;
+    __builtin_memcpy(reinterpret_cast<void*>(frame), InodeData(node) + offset, bytes);
+    __builtin_memset(reinterpret_cast<void*>(frame + bytes), 0, kPageSize - bytes);
+    auto& bucket = g_byFrame[frame / kPageSize % kFrameBuckets];
+    *page = {inode, offset, frame, g_mapped[inode], bucket};
+    bucket = g_mapped[inode] = page;
+    ++g_cachedPages;
+    g_exclusiveFrameHook = DropView;
+    return frame;
+}
+
+/**
  * @brief Ends the last open reference and reaps the inode when it has been unlinked.
  * @param description File description whose reference count reached zero.
  */
 void ReleaseFile(OpenDescription& description) noexcept {
-    Reap(static_cast<FileHandle&>(description).inode_);
+    auto& handle = static_cast<FileHandle&>(description);
+    if (handle.inode_ < kInodeCount) {
+        --g_open_counts[handle.inode_];
+        Reap(handle.inode_);
+    }
+    g_files.Destroy(handle);
 }
 
 /**
@@ -426,7 +563,7 @@ void ReleaseFile(OpenDescription& description) noexcept {
  * @param length Requested file size.
  * @return Zero or a negated ABI error.
  */
-int SetFileLength(unsigned inode, int64_t length) noexcept {
+int SetFileLength(Process& process, unsigned inode, int64_t length) noexcept {
     if (length < 0) {
         return -kInvalid;
     }
@@ -435,6 +572,11 @@ int SetFileLength(unsigned inode, int64_t length) noexcept {
     }
     if (inode >= kInodeCount) {
         return -kReadOnlyFs;
+    }
+    if (static_cast<uint64_t>(length) > process.limits_.file_size_.rlim_cur &&
+        length > g_nodes[inode].size_) {
+        process.file_limit_signal_ = true;
+        return -kFileTooLarge;
     }
     if (length > SnapshotFileLimit()) {
         return -kFileTooLarge;
@@ -445,8 +587,12 @@ int SetFileLength(unsigned inode, int64_t length) noexcept {
     if (size > node.size_ + (kStorageBytes - g_data_used)) {
         return -kNoSpace;
     }
-    g_dirty |= size != node.size_;
-    ResizeContent(node, size);
+    if (size != node.size_) {
+        const bool extended = size > node.size_;
+        g_dirty = true;
+        ResizeContent(node, size);
+        NotifyVnode(inode, NOTE_WRITE | (extended ? NOTE_EXTEND : 0));
+    }
     return 0;
 }
 
@@ -506,35 +652,36 @@ int Open(
         return inode;
     }
 
-    for (FileHandle& handle : g_files) {
-        if (handle.references_ != 0) {
-            continue;
-        }
-        static_cast<OpenDescription&>(handle) = {DescriptorKind::FILE, 0, ReleaseFile};
-        const int fd =
-            ClaimDescriptor(process, handle, (flags & kOpenCloseOnExec) != 0 ? kCloseOnExec : 0);
-        if (fd < 0) {
-            return -kFileLimit;
-        }
-        if (inode < 0) {
-            inode = CreateIn(newParent, newName, kRegular, mode);
-            if (inode < 0) {
-                handle.release_ = nullptr;
-                process.descriptors_[fd].Reset();
-                return inode;
-            }
-        }
-
-        if (flags & kTruncate) {
-            // The lookup above has already verified a writable regular inode.
-            static_cast<void>(SetFileLength(inode, 0));
-        }
-        handle.inode_  = static_cast<unsigned>(inode);
-        handle.status_ = flags & (kAccessMask | kMutableStatus | kOpenDirectory);
-        handle.offset_ = 0;
+    auto* handle = g_files.Create();
+    if (!handle) {
+        return -kNoMemory;
+    }
+    handle->kind_    = DescriptorKind::FILE;
+    handle->release_ = ReleaseFile;
+    handle->inode_   = UINT32_MAX;
+    const int fd =
+        ClaimDescriptor(process, *handle, (flags & kOpenCloseOnExec) != 0 ? kCloseOnExec : 0);
+    if (fd < 0) {
+        g_files.Destroy(*handle);
         return fd;
     }
-    return -kFileLimit;
+    if (inode < 0) {
+        inode = CreateIn(newParent, newName, kRegular, mode);
+        if (inode < 0) {
+            process.descriptors_.Reset(fd);
+            return inode;
+        }
+    }
+    if (flags & kTruncate) {
+        // The lookup above has already verified a writable regular inode.
+        static_cast<void>(SetFileLength(process, inode, 0));
+    }
+    handle->inode_  = static_cast<unsigned>(inode);
+    handle->status_ = flags & (kAccessMask | kMutableStatus | kOpenDirectory);
+    if (handle->inode_ < kInodeCount) {
+        ++g_open_counts[handle->inode_];
+    }
+    return fd;
 }
 
 /**
@@ -578,6 +725,8 @@ int Remove(unsigned origin, const char* path, bool directory) noexcept {
         }
     }
     node.linked_ = 0;
+    NotifyVnode(inode, NOTE_DELETE);
+    NotifyVnode(node.parent_, NOTE_WRITE);
     Reap(inode);
     g_dirty = true;
     return 0;
@@ -647,11 +796,18 @@ int Rename(
         }
         // An open description of the old destination still owns its original inode.
         replaced.linked_ = 0;
+        NotifyVnode(destination, NOTE_DELETE);
         Reap(destination);
     }
 
+    const unsigned oldParent = node.parent_;
     node.parent_ = static_cast<uint16_t>(newParent);
     CopyText(node.name_, newName);
+    NotifyVnode(inode, NOTE_RENAME);
+    NotifyVnode(oldParent, NOTE_WRITE);
+    if (oldParent != node.parent_) {
+        NotifyVnode(node.parent_, NOTE_WRITE);
+    }
     g_dirty = true;
     return 0;
 }
@@ -963,7 +1119,7 @@ int64_t DispatchPath(Process& process, Syscall call, const uint64_t* args) noexc
     case Syscall::CHDIR:    return SetWorkingDirectory(process, Resolve(origin, path));
     case Syscall::TRUNCATE: {
         const int inode = Resolve(origin, path);
-        return inode < 0 ? inode : SetFileLength(inode, args[1]);
+        return inode < 0 ? inode : SetFileLength(process, inode, args[1]);
     }
     default: return -kNotImplemented;
     }
@@ -1033,6 +1189,14 @@ int64_t WriteAt(
         return 0;
     }
 
+    const auto ceiling = process.limits_.file_size_.rlim_cur;
+    if (static_cast<uint64_t>(offset) >= ceiling) {
+        process.file_limit_signal_ = true;
+        return -kFileTooLarge;
+    }
+    if (length > ceiling - offset) {
+        length = ceiling - offset;
+    }
     const unsigned limit = SnapshotFileLimit();
     if (offset >= limit) {
         return -kFileTooLarge;
@@ -1047,7 +1211,8 @@ int64_t WriteAt(
     const unsigned capacity = endLimit - begin;
     const unsigned count    = capacity < length ? capacity : static_cast<unsigned>(length);
     const unsigned end      = begin + count;
-    if (end > node.size_) {
+    const bool extended = end > node.size_;
+    if (extended) {
         // Check the full user span before moving or extending any file data.
         if (!process.space_.Allows(input, count, MemoryAccess::READ_ONLY)) {
             return -kFault;
@@ -1058,6 +1223,8 @@ int64_t WriteAt(
         return -kFault;
     }
     g_dirty = true;
+    UpdateViews(handle.inode_, begin, end);
+    NotifyVnode(handle.inode_, NOTE_WRITE | (extended ? NOTE_EXTEND : 0));
     return count;
 }
 
@@ -1217,8 +1384,20 @@ void InitializeFileSystem() noexcept {
     if (!MountRomFiles(bootSystem, kBootSystemCapacity)) {
         WriteText("MiniOS: invalid /bin system image\n");
     }
-    InitializeBlockDevice();
     g_data_used = MountSnapshot(g_nodes, g_file_data);
+}
+
+int SyncFileSystem() noexcept {
+    if (g_cachedPages) {
+        for (unsigned inode = 0; inode < kInodeCount; ++inode) {
+            FlushViews(inode);
+        }
+    }
+    if (g_dirty && !CommitSnapshot(g_nodes, g_file_data)) {
+        return -kIo;
+    }
+    g_dirty = false;
+    return 0;
 }
 
 /**
@@ -1485,19 +1664,70 @@ int64_t DispatchFile(Process& process, Syscall call, const uint64_t* args) noexc
     case Syscall::PWRITE: return WriteAt(process, *file, args[1], args[2], args[3]);
     case Syscall::FTRUNCATE:
         return (file->status_ & kAccessMask) == kReadOnly ? -kInvalid
-                                                          : SetFileLength(file->inode_, args[1]);
+                                                          : SetFileLength(process, file->inode_, args[1]);
     case Syscall::READ:    return Read(process, *file, args[1], args[2]);
     case Syscall::WRITE:   return Write(process, *file, args[1], args[2]);
     case Syscall::LSEEK:   return Seek(*file, args[1], args[2]);
     case Syscall::READDIR: return ReadDirectory(process.space_, *file, args[1]);
-    case Syscall::FSYNC:
-        if (g_dirty && !CommitSnapshot(g_nodes, g_file_data)) {
-            return -kIo;
-        }
-        g_dirty = false;
-        return 0;
+    case Syscall::FSYNC: return SyncFileSystem();
     default: return -kNotImplemented;
     }
+}
+
+/**
+ * @brief Installs shared references or rolls the complete interval back on failure.
+ */
+int64_t MapSharedFile(Process& process, unsigned fd, size_t offset,
+                     size_t pages, MemoryAccess access) noexcept {
+    const auto& handle = static_cast<const FileHandle&>(*process.descriptors_[fd].Get());
+    const unsigned inode = handle.inode_;
+    const bool mayWrite = (handle.status_ & kAccessMask) == kReadWrite;
+    if (!mayWrite && access == MemoryAccess::READ_WRITE) {
+        return -kAccess;
+    }
+    if (inode >= kInodeCount) {
+        return -kNoDevice;
+    }
+    auto& space = process.space_;
+    const uintptr_t start = space.FindFree(pages);
+    if (!start) {
+        return -kNoMemory;
+    }
+    for (size_t i = 0; i < pages; ++i) {
+        const uintptr_t address = start + i * kUserPage;
+        if (offset >= g_nodes[inode].size_) {
+            if (space.Map(address, pages-i, access, pages-i)) {
+                return start;
+            }
+            space.Unmap(start, i);
+            return -kNoMemory;
+        }
+        const uintptr_t frame = CachePage(inode, offset);
+        if (!frame || !space.MapSharedFrame(address, frame, access, mayWrite)) {
+            if (frame && !IsPhysicalPageShared(frame)) {
+                DropView(frame);
+            }
+            space.Unmap(start, i);
+            return -kNoMemory;
+        }
+        offset += kUserPage;
+    }
+    return start;
+}
+
+unsigned FileInode(const OpenDescription& file) noexcept {
+    return static_cast<const FileHandle&>(file).inode_;
+}
+
+size_t FileRemaining(const OpenDescription& file) noexcept {
+    const auto& handle = static_cast<const FileHandle&>(file);
+    if (NodeKind(handle.inode_) != kRegular) {
+        return 1;
+    }
+    size_t length = 0;
+    FileData(handle.inode_, length);
+    const auto offset = static_cast<size_t>(handle.offset_);
+    return offset < length ? length - offset : 0;
 }
 
 }  // namespace XOS::MiniOS::Detail

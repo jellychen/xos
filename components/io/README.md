@@ -42,15 +42,22 @@ bool WriteGreeting(const std::filesystem::path& path) {
 
 ```sh
 python3 benchmark/run-clean.py --io_only=y -m release -- xmake test -g io-release
+python3 benchmark/run-clean.py --io_only=y -m release --io_backend=generic -- xmake test -g io-release
 ```
 
 测试覆盖内存视图、缓冲定位、非阻塞短传输与重试、Unicode 序列和换行跨块、原生文件与描述符、独占创建、追加写入及代码文件钩子。用例在 Release 中仍执行断言并报告失败所在源码行。可用 `xmake test -v io_tests/files` 单独检查已配置构建的文件用例。上面的仓库清理脚本负责创建和清理临时构建目录，也可直接使用 xmake 运行相同用例。
 
 ## 平台约定
 
-Windows 原生目标使用 CRT 描述符，Cygwin 和 MSYS 使用各自的 POSIX 描述符。Linux、Android、Solaris 和 AIX 的构建开启 64 位文件偏移，文件用例会定位到 8 GiB 后再检查游标，定位过程不会扩展文件。
+`XOS::IO::IsCurrentSystemSupported()` 返回当前构建的文件和描述符支持级别。查询本身不打开文件。内存流、缓冲、编解码和由宿主提供内存流的 `OpenCode` 钩子在三个级别都可用。
 
-WASI 和 Emscripten 使用运行时提供的文件系统。WASI 运行文件用例时需预打开一个可写目录，将来宾路径设为 `TMPDIR`，例如 `/tmp`。内存、缓冲和文本用例也可以单独执行。WASI 的 xmake 构建使用 `-fno-exceptions`，无异常构建优先使用返回状态的 `OpenBinary()` 和 `OpenText()`，直接构造流时须满足其输入条件。
+- `XOS::SystemSupport::SUPPORTED` 表示已编入原生文件后端。Windows 使用 CRT。macOS、Linux、Android、Wear OS、iOS、iPadOS、watchOS、tvOS、visionOS、HarmonyOS/OpenHarmony、FreeBSD、NetBSD、OpenBSD、DragonFly BSD、其他 BSD、Solaris、AIX、Haiku 和 Cygwin 使用 POSIX 接口。xmake 通过目标 SDK 编译和链接测试来检查所需的描述符和信号接口。
+- `XOS::SystemSupport::PARTIALLY_SUPPORTED` 表示 Emscripten 或 WASI 的文件访问由运行时提供。
+- `XOS::SystemSupport::UNSUPPORTED` 表示 Generic、未识别的目标或缺失必要接口的构建。可用 `--io_backend=generic` 显式选择此模式。有效的路径和描述符打开请求返回 `std::errc::operation_not_supported`，不会调用描述符打开钩子或接管传入的描述符。
+
+调用方可用 `XOS::IO::IsUnsupported(result.GetError())` 判断具体操作是否受支持。参数无效、权限不足、文件不存在和非阻塞重试分别保留各自的错误。原生文件测试会定位到 8 GiB 后检查游标，定位过程不会扩展文件。
+
+WASI 运行文件用例时需预打开一个可写目录，将来宾路径设为 `TMPDIR`，例如 `/tmp`。内存、缓冲和文本用例也可以单独执行。WASI 的 xmake 构建使用 `-fno-exceptions`，无异常构建优先使用返回状态的 `OpenBinary()` 和 `OpenText()`，直接构造流时须满足其输入条件。
 
 交叉工具链可以构建 `io_tests`。将生成的测试程序放到对应设备或运行时后，分别传入 `io`、`buffered`、`nonblocking`、`text` 和 `files`。交叉编译结果和设备运行结果分别记录。
 

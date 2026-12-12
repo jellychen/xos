@@ -11,6 +11,7 @@
 #include "drivers/mmio.h"
 #include "drivers/uart16550.h"
 #include "kernel/alarm.h"
+#include "drivers/platform-bus.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
@@ -52,7 +53,8 @@ void WriteUartRegister(uint8_t index, uint8_t value) noexcept {
  * @brief Configures the Malta FPGA console. Its interrupt goes directly to the CPU.
  */
 void InitializePlatform() noexcept {
-    InitializeUart16550(kBaudDivisor);
+    BindConsole(
+        kUart16550Driver, {kPlatform16550, 4, kUartBase, 8 * kRegisterStride, kBaudDivisor});
 }
 
 /**
@@ -127,7 +129,7 @@ extern "C" bool MiniOSMipsForegroundInterrupt() noexcept {
     uint32_t pending;
     asm volatile("mfc0 %0, $13" : "=r"(pending));
     if ((pending & kConsolePending) != 0) {
-        SetUart16550ReceiveInterrupt(false);
+        DispatchConsole();
     }
     const bool expired = (pending & kTimerPending) != 0;
     if (expired) {

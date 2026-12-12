@@ -258,15 +258,11 @@ RasterInstanceUpload PackCompactPlacements(
             const auto writtenClip  = store(clip, bytes.data());
             const auto writtenModel = store(attributes, bytes.data() + kVector);
             const auto writtenTint  = store(attributes + kVector, bytes.data() + 2 * kVector);
-            if constexpr (Banded) {
-                ReportInstanceWrite(
-                    upload,
-                    index,
-                    writtenClip + writtenModel + writtenTint,
-                    writtenModel + writtenTint);
-            } else {
-                upload.written_bytes_ += writtenClip + writtenModel + writtenTint;
-            }
+            ReportInstanceWrite(
+                upload,
+                index,
+                writtenClip + writtenModel + writtenTint,
+                writtenModel + writtenTint);
         }
         return upload;
     };

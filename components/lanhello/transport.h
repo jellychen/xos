@@ -16,7 +16,7 @@
 #include <system_error>
 #include <vector>
 
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
 #include <mswsock.h>
 #endif
 
@@ -24,7 +24,7 @@ namespace XOS::LanHello::Detail {
 
 class IoWakeup;
 
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
 /**
  * @brief Initialize Winsock once for all LanHello sockets.
  * @throws std::system_error If Winsock cannot initialize.
@@ -152,7 +152,7 @@ private:
      */
     SocketHandle handle_ = kInvalidSocket;
 
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
     /**
      * @brief Provider function for IPv6 ancillary data, or null when unavailable.
      */

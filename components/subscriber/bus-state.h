@@ -7,10 +7,10 @@
 #define XOS_SUBSCRIBER_BUS_STATE_H
 
 #include "listener-list.h"
+#include "synchronization.h"
 
 #include <atomic>
 #include <memory>
-#include <mutex>
 #include <typeindex>
 #include <unordered_map>
 
@@ -28,7 +28,7 @@ struct BusState final {
     /**
      * @brief Guards access to the registry and each of its lists.
      */
-    std::mutex mutex_;
+    Mutex mutex_;
 
     /**
      * @brief Permanent admission gate, written under mutex_ and read by in-flight deliveries.

@@ -8,11 +8,13 @@
 #include "../../components/nerion/isolated.h"
 #include "../../components/nerion/scene/camera/orthographic.h"
 #include "../../components/nerion/scene/group.h"
+#include "../../components/nerion/scene/ibl/environment.h"
 #include "../../components/nerion/scene/light/point.h"
 #include "../../components/nerion/scene/light/rect-area.h"
 #include "../../components/nerion/scene/mesh.h"
 #include "../../components/nerion/scene/scene.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <memory>
@@ -22,11 +24,123 @@
 namespace XOS::Nerion::test {
 
 /**
+ * @brief Test direct area visibility independently of indirect lighting and temporal filters.
+ * @param renderer Backend submitting the same orthographic shot after each flag change.
+ */
+static void CheckRectangularShadows(Isolated& renderer) {
+    /*
+     * Place a blocker halfway from the emitter to the origin. The camera
+     * sees its shadow at the center without seeing the blocker at that pixel.
+     */
+    Scene scene;
+    scene.SetHighQualityRendering();
+    scene.SetScreenSpaceIndirectLight(std::nullopt);
+    scene.SetScreenSpaceAmbientOcclusion(std::nullopt);
+    scene.SetScreenSpaceReflections(std::nullopt);
+    scene.shadows_enabled_ = true;
+    scene.shadow_map_size_ = 512;
+    const auto plane = std::make_shared<Mesh>(Geometry::Plane(5, 3), MeshStandardMaterial{});
+    const auto block = std::make_shared<Mesh>(Geometry::Box(0.6f, 0.6f, 0.6f));
+    const auto light = std::make_shared<RectAreaLight>(Color{1, 1, 1, 1}, 36, 1.2f, 0.5f);
+    light->position_.Set(-2, 0, 3);
+    light->LookAt(0, 0, 0);
+    block->position_.Set(-1, 0, 1.5f);
+    plane->receive_shadow_ = true;
+    block->cast_shadow_    = true;
+    scene.Add(plane);
+    scene.Add(block);
+    scene.Add(light);
+    OrthographicCamera camera{-2, 2, 1, -1, 0.1f, 10};
+    camera.position_.z_ = 5;
+    const SceneView view{scene, camera};
+    /*
+     * Use odd dimensions to put the center sample exactly at the origin.
+     */
+    const auto sample = [&] {
+        const auto image = renderer.RenderToImage(view, {129, 65});
+        return int(image.pixels_[4 * (32 * 129 + 64)]);
+    };
+    const int clear = sample();
+    light->cast_shadow_ = true;
+    const int blocked = sample();
+    light->shadow_.intensity_ = 0.5f;
+    const int partial = sample();
+    /*
+     * An omitted receiver flag or a stale shadow uniform would collapse
+     * at least two of these levels to the same value.
+     */
+    if (!(blocked < partial && partial < clear)) {
+        throw std::runtime_error("Rectangular light lost direct visibility or shadow strength");
+    }
+    light->shadow_.intensity_ = 1;
+    plane->receive_shadow_ = false;
+    const int bypass = sample();
+    plane->receive_shadow_ = true;
+    block->cast_shadow_ = false;
+    const int noCaster = sample();
+    block->cast_shadow_ = true;
+    scene.shadows_enabled_ = false;
+    /*
+     * Each independent opt-out must restore the unshadowed integral.
+     */
+    if (bypass != clear || noCaster != clear || sample() != clear) {
+        throw std::runtime_error("Rectangular light ignored a scene or mesh shadow switch");
+    }
+
+    /*
+     * A uniform sky must not reserve any atlas slots. Move a narrow HDR
+     * source behind the same blocker, then rotate only the environment.
+     */
+    light->intensity_ = 0;
+    scene.shadows_enabled_ = true;
+    constexpr PixelSize size{128, 64};
+    std::array<float, size.width_ * size.height_ * 3> pixels{};
+    pixels.fill(0.04f);
+    if (!Environment::FromEquirectangular(size, pixels)->ShadowSources().empty()) {
+        throw std::runtime_error("A uniform sky incorrectly generated a directional source");
+    }
+    /*
+     * The emitter straddles both the equator and a longitude cell boundary.
+     * A single cone must collect its full energy without a duplicate tile.
+     */
+    for (int y = 30; y < 34; ++y) {
+        for (int x = 106; x < 110; ++x) {
+            const auto start = pixels.begin() + 3 * (y * size.width_ + x);
+            std::fill_n(start, 3, 30.0f);
+        }
+    }
+    scene.environment_ = Environment::FromEquirectangular(size, pixels);
+    if (scene.environment_->ShadowSources().size() != 1) {
+        throw std::runtime_error("The HDR emitter was split across shadow slots");
+    }
+    const int occluded = sample();
+    scene.environment_shadows_enabled_ = false;
+    const int open = sample();
+    scene.environment_shadows_enabled_ = true;
+    scene.environment_rotation_ = -0.375f * std::numbers::pi_v<float>;
+    const int rotated = sample();
+    scene.environment_rotation_ = 0;
+    block->position_.x_ = 1;
+    const int moved = sample();
+    block->position_.x_ = -1;
+    scene.shadows_enabled_ = false;
+    /*
+     * Compare a single pixel away from silhouettes. Turning visibility off
+     * or moving the blocker must never add a second copy of the emitter.
+     */
+    if (occluded + 10 >= open || rotated <= occluded + 10 ||
+        std::abs(moved - open) > 1 || std::abs(sample() - open) > 1) {
+        throw std::runtime_error("Environment visibility ignored rotation, movement or opt-out");
+    }
+}
+
+/**
  * @brief Capture two nonparallel emitters on material samples and test their visibility rules.
  * @param renderer Backend under test.
  * @return The rect-only frame used for the stock WebGL comparison.
  */
 Image CaptureRectAreaLights(Isolated& renderer) {
+    CheckRectangularShadows(renderer);
     constexpr PixelSize kSize{384, 156};
     Scene               scene;
     scene.SetMsaaSamples(1);
@@ -80,6 +194,43 @@ Image CaptureRectAreaLights(Isolated& renderer) {
     const SceneView view{scene, camera};
     const auto      capture   = [&] { return renderer.RenderToImage(view, kSize); };
     const auto      reference = capture();
+
+    /*
+     * Isolate the direct rectangle response from GI, AO and reflection history.
+     * The rough conductor must recover broad energy in HIGH and return to the
+     * original pixels when NORMAL is selected again on the same View.
+     */
+    MeshStandardMaterial copper;
+    copper.color_     = {0.95f, 0.59f, 0.32f, 1};
+    copper.metalness_ = 1;
+    copper.roughness_ = 0.60f;
+    scene.SetOverrideMaterial(copper);
+    scene.SetScreenSpaceIndirectLight(std::nullopt);
+    scene.SetScreenSpaceAmbientOcclusion(std::nullopt);
+    scene.SetScreenSpaceReflections(std::nullopt);
+    const auto ordinary = capture();
+    scene.SetHighQualityRendering();
+    const auto detailed = capture();
+    scene.SetHighQualityRendering(false);
+    if (ordinary.pixels_ != capture().pixels_) {
+        throw std::runtime_error("Switching quality retained an outdated rectangle response");
+    }
+
+    /*
+     * Average over the left card so a moving highlight cannot determine the test.
+     */
+    int gain = 0;
+    for (int y = 48; y < 108; ++y) {
+        for (int x = 30; x < 66; ++x) {
+            const auto pixel = 4 * (y * kSize.width_ + x);
+            gain += int(detailed.pixels_[pixel]) - int(ordinary.pixels_[pixel]);
+        }
+    }
+    if (gain <= 0) {
+        throw std::runtime_error("Rough copper lost the broad rectangular light response");
+    }
+    scene.ClearOverrideMaterial();
+    scene.ResetScreenSpaceLighting();
 
     // Add the rear-emission test after recording the frame shared with Three.js.
     const auto rear = std::make_shared<RectAreaLight>(Color{1, 0, 0, 1}, 64, 4, 3);

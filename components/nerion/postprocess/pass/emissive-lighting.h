@@ -119,6 +119,7 @@ public:
 
     /**
      * @brief Borrow the emitter bounds, with the minimum's W lane indicating a nonempty list.
+     * @details The maximum's W lane is one for exclusively diffuse reflection proxies.
      * @return Minimum and maximum world corners for rejecting whole ray segments.
      */
     [[nodiscard]] const std::array<glm::vec4, 2>& Bounds() const noexcept {
@@ -135,7 +136,9 @@ private:
     /**
      * @brief Counts, emissive and reflection-only triangles, visibility nodes and blocker triangles.
      * @details Header lanes are total radiance count, visibility node count, diffuse count,
-     * and the first triangle index used by specular reflection.
+     * and the first triangle index used by specular reflection. A negative first
+     * vertex W marks a reflection-only triangle whose three remaining W values
+     * contain the independently lit reverse face in linear RGB.
      */
     std::vector<glm::vec4> packed_;
 

@@ -18,14 +18,16 @@ namespace XOS::Picasso::Detail {
  * @param tolerance Cubic flattening tolerance.
  * @param data State passed to the run writer.
  * @param writer Consumer of nonoverlapping pixel regions.
+ * @param workspace Optional edge storage borrowed from the drawing canvas.
  */
 void RasterizeBinary(
-    const Path&    path,
-    RasterBounds   clip,
-    FillRule       rule,
-    double         tolerance,
-    void*          data,
-    CoverageWriter writer);
+    const Path&        path,
+    RasterBounds       clip,
+    FillRule           rule,
+    double             tolerance,
+    void*              data,
+    CoverageWriter     writer,
+    CoverageWorkspace* workspace);
 
 }
 

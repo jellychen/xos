@@ -48,9 +48,7 @@ public:
      */
     explicit Impl(const IsolatedOptions& options, const Surface* surface)
         : device_(Detail::MakeDevice(options, surface)),
-          compositor_(
-              device_->MaxSampledTextureExtent(),
-              device_->SupportsScreenSpaceAmbientOcclusion()),
+          compositor_(*device_),
           transparent_background_(options.transparent_background_),
           hosted_(options.host_.backend_ != Backend::AUTOMATIC) {
     }
@@ -61,9 +59,7 @@ public:
      */
     explicit Impl(const std::shared_ptr<Detail::Device>& device)
         : device_(device),
-          compositor_(
-              device->MaxSampledTextureExtent(),
-              device->SupportsScreenSpaceAmbientOcclusion()),
+          compositor_(*device_),
           hosted_(true) {
     }
 
@@ -86,12 +82,14 @@ public:
         if (surface && options.host_.backend_ != Backend::AUTOMATIC) {
             throw std::invalid_argument("An exclusive window requires a renderer-owned device");
         }
+
         /*
-         * A CAEAGLLayer accepts only the native iOS GLES presentation API.
+         * A foreign handle must never reach a driver or an Objective-C bridge.
+         * Validate the requested backend before allocating a graphics device.
          */
-        if (surface && surface->Kind() == SurfaceKind::APPLE_EAGL_LAYER &&
-            options.backend_ == Backend::AUTOMATIC) {
-            options.backend_ = Backend::GLES;
+        if (surface &&
+            GetSurfaceSupport(surface->Kind(), options.backend_) == SystemSupport::UNSUPPORTED) {
+            throw std::invalid_argument("Unsupported native surface for the selected backend");
         }
         const auto open = [&] {
             auto state = std::make_unique<Impl>(options, surface);
@@ -100,8 +98,6 @@ public:
             } else if (size.width_ > 0 && size.height_ > 0) {
                 state->device_->InitializeOffscreen();
                 state->ResizePresentation(size, ratio);
-                state->size_        = size;
-                state->pixel_ratio_ = ratio;
             }
             state->RememberLayout(size, ratio);
             return state;
@@ -137,6 +133,14 @@ public:
                  Backend::AUTOMATIC}) {
             if (candidate == Backend::AUTOMATIC) {
                 break;
+            }
+
+            /*
+             * Native EAGL and ANGLE use different layer types even on the same OS.
+             */
+            if (surface &&
+                GetSurfaceSupport(surface->Kind(), candidate) == SystemSupport::UNSUPPORTED) {
+                continue;
             }
             options.backend_ = candidate;
             try {
@@ -190,6 +194,13 @@ public:
         ValidateSize(size, ratio);
 
         /*
+         * Reject incompatible replacements before mutating a retained drawable.
+         */
+        if (GetSurfaceSupport(surface.Kind(), device_->GetBackend()) == SystemSupport::UNSUPPORTED) {
+            throw std::invalid_argument("Unsupported native surface for the active backend");
+        }
+
+        /*
          * Duplicate configure callbacks must not re-create a swapchain for the same window.
          */
         const bool same = surface_ && surface_->Kind() == surface.Kind() &&
@@ -212,28 +223,36 @@ public:
          * Keep the ownership contract of the newest successful attach, even for the same handle.
          */
         surface_ = surface;
-        if (same && size_ == size && pixel_ratio_ == ratio) {
+        if (same && !layout_pending_ && size_ == size && pixel_ratio_ == ratio) {
             return;
         }
 
-        // Apply the new surface's layout directly, without briefly applying the old extent.
+        /*
+         * Configure the replacement directly at its requested extent.
+         */
         ResizePresentation(size, ratio);
-        size_        = size;
-        pixel_ratio_ = ratio;
     }
 
     /**
-     * @brief Update the host drawable before passing the extent to graphics-specific resources.
+     * @brief Publish the new framebuffer layout after the backend accepts its drawable extent.
      * @param size Requested dimensions or storage size for the resource.
      * @param ratio Scale or ratio applied to the current operation.
      */
     void ResizePresentation(PixelSize size, float ratio) {
+        /*
+         * A failed resize can leave the drawable unavailable, even when the next request
+         * has the same dimensions as the last successful layout.
+         */
+        layout_pending_ = true;
 #if defined(NXR_HAS_APPLE_LAYER)
         if (surface_) {
             Detail::ResizeAppleLayer(*surface_, size, ratio);
         }
 #endif
         device_->Resize(size, ratio);
+        size_           = size;
+        pixel_ratio_    = ratio;
+        layout_pending_ = false;
     }
 
     /**
@@ -277,7 +296,7 @@ public:
      */
     [[nodiscard]] FrameStatus Present(const View& root, bool update, bool standalone = false) {
         RequireRenderThread();
-        if (!surface_ || size_.width_ == 0 || size_.height_ == 0) {
+        if (!surface_ || layout_pending_ || size_.width_ == 0 || size_.height_ == 0) {
             return FrameStatus::SKIPPED;
         }
         const auto result = Submit(
@@ -486,7 +505,7 @@ public:
     Detail::Compositor compositor_;
 
     /**
-     * @brief Last framebuffer extent supplied by the host.
+     * @brief Last framebuffer extent accepted by the graphics backend.
      */
     PixelSize size_;
 
@@ -494,6 +513,11 @@ public:
      * @brief Scale between logical view bounds and the framebuffer.
      */
     float pixel_ratio_{1};
+
+    /**
+     * @brief A failed drawable configuration must be retried before presenting again.
+     */
+    bool layout_pending_{};
 
     /**
      * @brief Last nonempty root layout from Resize, update or a completed frame.
@@ -670,10 +694,8 @@ void Isolated::DetachSurface() {
 void Isolated::Resize(PixelSize size, float pixelRatio) {
     impl_->RequireRenderThread();
     ValidateSize(size, pixelRatio);
-    if (impl_->size_ != size || impl_->pixel_ratio_ != pixelRatio) {
+    if (impl_->layout_pending_ || impl_->size_ != size || impl_->pixel_ratio_ != pixelRatio) {
         impl_->ResizePresentation(size, pixelRatio);
-        impl_->size_        = size;
-        impl_->pixel_ratio_ = pixelRatio;
     }
     impl_->RememberLayout(size, pixelRatio);
 }
@@ -779,7 +801,7 @@ bool Isolated::SupportsSkia() const noexcept {
  * @return True when the backend supports the view's screen-space reflection pass.
  */
 bool Isolated::SupportsScreenSpaceReflections() const noexcept {
-    return impl_->device_->SupportsScreenSpaceAmbientOcclusion();
+    return impl_->device_->SupportsScreenSpaceReflections();
 }
 
 /**
@@ -787,7 +809,7 @@ bool Isolated::SupportsScreenSpaceReflections() const noexcept {
  * @return True when the backend can run the diffuse screen-space light pass.
  */
 bool Isolated::SupportsScreenSpaceIndirectLight() const noexcept {
-    return impl_->device_->SupportsScreenSpaceAmbientOcclusion();
+    return impl_->device_->SupportsScreenSpaceIndirectLight();
 }
 
 /**

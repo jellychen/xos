@@ -13,8 +13,51 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 
 namespace XOS::Val::Detail {
+
+/**
+ * @brief Check the target's binary64 representation, including its word order.
+ * @tparam Float Floating-point type used for a Val number.
+ * @return True when bit conversion preserves the V1 layout.
+ */
+template <class Float>
+[[nodiscard]] constexpr bool HasWireNumber() noexcept {
+    if constexpr (
+        sizeof(Float) == sizeof(std::uint64_t) && std::numeric_limits<Float>::is_iec559 &&
+        std::numeric_limits<Float>::digits == 53) {
+        return std::bit_cast<std::uint64_t>(Float{1}) == UINT64_C(0x3ff0000000000000);
+    }
+    return false;
+}
+
+/**
+ * @brief All codec entry points and the system query use the same target capabilities.
+ * @details Finite-only math can discard the validation of non-finite wire values.
+ */
+#if defined(XOS_VAL_DISABLE_CODEC) || defined(__FAST_MATH__) || defined(_M_FP_FAST) || \
+    (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__ > 0)
+inline constexpr bool kWireSupported = false;
+#else
+inline constexpr bool kWireSupported =
+    HasWireNumber<double>() && (sizeof(std::size_t) == 4 || sizeof(std::size_t) == 8);
+#endif
+
+/**
+ * @brief Avoid instantiating an invalid bit cast on targets with a different double width.
+ * @tparam To Destination scalar type.
+ * @tparam From Source scalar type.
+ * @param value Number or its wire bits.
+ * @return Converted bits on supported targets. Unsupported calls exit before conversion.
+ */
+template <class To, class From>
+[[nodiscard]] constexpr To WireNumberCast(From value) noexcept {
+    if constexpr (sizeof(To) == sizeof(From)) {
+        return std::bit_cast<To>(value);
+    }
+    return {};
+}
 
 /** @brief Store an operation's status when the caller asked for it. */
 inline void SetCodecError(CodecError* output, CodecError status) noexcept {

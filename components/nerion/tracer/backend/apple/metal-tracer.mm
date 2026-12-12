@@ -10,6 +10,7 @@
 #include <trace-shader-sources.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
@@ -28,8 +29,7 @@ namespace {
  * @param command Retained Metal command buffer with a submitted batch.
  * @throws std::runtime_error If execution failed.
  */
-void FinishMetalCommand(id<MTLCommandBuffer> command) {
-    [command commit];
+void WaitMetalCommand(id<MTLCommandBuffer> command) {
     [command waitUntilCompleted];
     if (command.status != MTLCommandBufferStatusCompleted) {
         const auto error = command.error;
@@ -160,6 +160,46 @@ bool HasHardwareMetalTrace(id<MTLDevice> device) {
 }
 
 /**
+ * @brief Specialize common distant-light scenes without growing the general feature mask.
+ */
+constexpr unsigned kDistantLighting = 1u << 4;
+constexpr unsigned kDiffuseOnly     = 1u << 5;
+
+/**
+ * @brief Choose a smaller kernel when lighting, opacity and material data allow it.
+ * @param scene Packed records uploaded by this device.
+ * @return Pipeline flags including the optional distant-light and diffuse variants.
+ */
+unsigned MetalPathFeatures(const TraceDeviceScene& scene) noexcept {
+    const auto flags = scene.shader_features_;
+    if ((flags & (TraceDeviceScene::rect_light_feature_ | TraceDeviceScene::sky_feature_)) ||
+        scene.view_[6] != glm::vec4{0}) {
+        return flags;
+    }
+    if (scene.environment_) {
+        const auto size = scene.environment_->GetImage().size_;
+        if (size.width_ != 1 || size.height_ != 1) {
+            return flags;
+        }
+    }
+    for (std::size_t i = 0; i < scene.lighting_.size(); i += 4) {
+        if (!(scene.lighting_[i].w < 0)) {
+            return flags;
+        }
+    }
+    bool diffuse = true;
+    for (std::size_t i = 0; i < scene.materials_.size(); i += 5) {
+        const auto properties = scene.materials_[i + 2];
+        if (!(properties.x <= 0) || (static_cast<unsigned>(properties.z) & 8u) ||
+            properties.w == 3 || scene.materials_[i + 4] != glm::vec4{0}) {
+            return flags;
+        }
+        diffuse &= properties.w != 2;
+    }
+    return flags | kDistantLighting | (diffuse ? kDiffuseOnly : 0);
+}
+
+/**
  * @brief Reuse immutable Metal pipelines across jobs on the same device.
  * @param device Selected Metal device.
  * @param native Whether to compile the hardware traversal entry.
@@ -190,6 +230,8 @@ MetalTracePipeline(id<MTLDevice> device, bool native, std::optional<unsigned> pa
         feature("NXR_PATH_ENVIRONMENT", TraceDeviceScene::environment_feature_);
         feature("NXR_PATH_SKY", TraceDeviceScene::sky_feature_);
         feature("NXR_PATH_RECT_LIGHT", TraceDeviceScene::rect_light_feature_);
+        feature("NXR_PATH_DISTANT", kDistantLighting);
+        feature("NXR_PATH_DIFFUSE", kDiffuseOnly);
         code += kMetalPathSource;
     }
     const auto source  = [NSString stringWithUTF8String:code.c_str()];
@@ -326,7 +368,8 @@ public:
             [encoder dispatchThreadgroups:MTLSizeMake((count + groupSize - 1) / groupSize, 1, 1)
                     threadsPerThreadgroup:MTLSizeMake(groupSize, 1, 1)];
             [encoder endEncoding];
-            FinishMetalCommand(command);
+            [command commit];
+            WaitMetalCommand(command);
             std::memcpy(hits.data(), hits_.contents, hits.size_bytes());
         }
     }
@@ -344,7 +387,8 @@ public:
         lighting_        = UploadPathInput(device_, std::span{scene.lighting_});
         environment_cdf_ = UploadPathInput(device_, std::span{scene.environment_cdf_});
         environment_     = UploadPathAtlas(device_, scene.environment_.get());
-        sky_             = UploadPathAtlas(device_, scene.sky_.get());
+        sky_             = scene.sky_ == scene.environment_ ? environment_
+                                                            : UploadPathAtlas(device_, scene.sky_.get());
         frame_ = {options.size_.width_, options.size_.height_, options.seed_, options.max_bounces_};
         light_count_ = scene.light_count_;
     }
@@ -373,15 +417,33 @@ public:
             if (tile_pixels_.length < bytes) {
                 tile_pixels_ = NewSharedBuffer(device_, bytes);
             }
+            // Compact adaptive slices share one index buffer. The dense kernel never reads it.
+            const auto indices = work.PixelIndices();
+            if (!indices.empty()) {
+                if (indices.size() != count) {
+                    throw std::invalid_argument("Metal pixel index count does not match dispatch");
+                }
+                if (pixel_indices_.length < indices.size_bytes()) {
+                    pixel_indices_ = NewSharedBuffer(device_, indices.size_bytes());
+                }
+                std::memcpy(pixel_indices_.contents, indices.data(), indices.size_bytes());
+            }
             const auto groupSize = std::min<NSUInteger>(
                 pipeline_.threadExecutionWidth * 4, pipeline_.maxTotalThreadsPerThreadgroup);
-            RunTraceGpuBatches(work, count, first, end, stop, [&](unsigned sample, unsigned batch) {
-                const std::array<glm::uvec4, 3> dispatch{
-                    frame_,
-                    glm::uvec4{
-                               static_cast<unsigned>(firstPixel), extent.width_,        count,               node_count_},
-                    glm::uvec4{                           sample,         batch, light_count_, unsigned(sample == first)}
-                };
+            const auto encode = [&](unsigned sample, unsigned batch) {
+                // Give each remaining pixel a whole workgroup when the final sparse pass
+                // fits in one submission. Preserve sample order during the GPU reduction.
+                const bool split = count <= 4096 && batch >= 8 && batch <= groupSize &&
+                                   sample == first && batch == end - first;
+                const auto threads = split ? batch : groupSize;
+                const auto groups  = split ? count : (count + groupSize - 1) / groupSize;
+                // A zero row width selects indexed pixels. Mode 0 continues an existing
+                // accumulation, mode 1 starts a new one and mode 2 reduces parallel paths.
+                const auto mode  = split ? 2u : unsigned(sample == first);
+                const auto width = indices.empty() ? static_cast<unsigned>(extent.width_) : 0u;
+                const glm::uvec4 tile{static_cast<unsigned>(firstPixel), width, count, node_count_};
+                const glm::uvec4 sampling{sample, batch, light_count_, mode};
+                const std::array dispatch{frame_, tile, sampling};
                 const auto command = [queue_ commandBuffer];
                 const auto encoder = [command computeCommandEncoder];
                 if (!encoder) {
@@ -397,22 +459,79 @@ public:
                 [encoder setBuffer:materials_ offset:0 atIndex:7];
                 [encoder setBuffer:lighting_ offset:0 atIndex:8];
                 [encoder setBuffer:environment_cdf_ offset:0 atIndex:9];
+                [encoder setBuffer:(indices.empty() ? view_ : pixel_indices_) offset:0 atIndex:10];
                 [encoder setTexture:environment_ atIndex:0];
                 [encoder setTexture:sky_ atIndex:1];
-                [encoder dispatchThreadgroups:MTLSizeMake((count + groupSize - 1) / groupSize, 1, 1)
-                        threadsPerThreadgroup:MTLSizeMake(groupSize, 1, 1)];
+                [encoder setThreadgroupMemoryLength:sizeof(glm::vec4) * (split ? batch : 1)
+                                            atIndex:0];
+                [encoder dispatchThreadgroups:MTLSizeMake(groups, 1, 1)
+                        threadsPerThreadgroup:MTLSizeMake(threads, 1, 1)];
                 [encoder endEncoding];
-                FinishMetalCommand(command);
-            });
+                return command;
+            };
+
+            // Queue at most one successor on the same tracked output buffer. This hides host
+            // scheduling gaps without allocating a second accumulation image.
+            using Clock                  = std::chrono::steady_clock;
+            auto                 start   = Clock::now();
+            id<MTLCommandBuffer> pending = nil;
+            unsigned             pendingPaths{};
+            const auto           complete = [&](id<MTLCommandBuffer> command, unsigned paths) {
+                WaitMetalCommand(command);
+                // Time the actual GPU work. CPU scheduling delays and overlapping submissions
+                // otherwise cause large swings in the next dispatch size.
+                const auto now     = Clock::now();
+                auto       elapsed = now - start;
+                if (@available(macOS 10.15, iOS 10.3, tvOS 10.3, visionOS 1.0, *)) {
+                    const auto begin  = command.GPUStartTime;
+                    const auto finish = command.GPUEndTime;
+                    if (begin > 0 && finish > begin) {
+                        elapsed = std::chrono::duration_cast<Clock::duration>(
+                            std::chrono::duration<double>{finish - begin});
+                    }
+                }
+                work.Observe(paths, elapsed);
+                start = now;
+            };
+            try {
+                for (auto sample = first; sample < end && !stop.stop_requested();) {
+                    @autoreleasepool {
+                        const auto batch   = work.Samples(count, end - sample);
+                        const auto command = encode(sample, batch);
+                        [command commit];
+                        const auto previous = pending;
+                        pending             = command;
+                        if (previous) {
+                            complete(previous, pendingPaths);
+                        }
+                        pendingPaths = count * batch;
+                        sample += batch;
+                    }
+                }
+            } catch (...) {
+                // A failed slice can be retried only after its last writer has stopped.
+                [pending waitUntilCompleted];
+                throw;
+            }
+            if (pending) {
+                complete(pending, pendingPaths);
+            }
             if (stop.stop_requested()) {
                 return;
             }
-            AccumulateTraceDeviceTile(
-                firstPixel,
-                extent,
-                frame_.x,
-                static_cast<const glm::vec4*>(tile_pixels_.contents),
-                pixels);
+            const auto* sums = static_cast<const glm::vec4*>(tile_pixels_.contents);
+            if (indices.empty()) {
+                AccumulateTraceDeviceTile(firstPixel, extent, frame_.x, sums, pixels);
+            } else {
+                for (auto index : indices) {
+                    auto& pixel = pixels[index];
+                    pixel.r_ += sums->x;
+                    pixel.g_ += sums->y;
+                    pixel.b_ += sums->z;
+                    pixel.a_ += sums->w;
+                    ++sums;
+                }
+            }
         }
     }
 
@@ -462,7 +581,8 @@ private:
                               scratchBuffer:scratch
                         scratchBufferOffset:0];
         [encoder endEncoding];
-        FinishMetalCommand(command);
+        [command commit];
+        WaitMetalCommand(command);
         primitives_ = nil;
     }
 
@@ -486,6 +606,11 @@ private:
     id<MTLTexture> environment_, sky_;
     glm::uvec4     frame_{};
     unsigned       light_count_{};
+
+    /**
+     * @brief ARC-owned frame indices reused only after both queued writers finish.
+     */
+    id<MTLBuffer> pixel_indices_;
 
     /**
      * @brief Device traversal mode, empty-scene fast path and active software node count.
@@ -531,7 +656,7 @@ TraceTileRenderer MakeMetalPathTracer(
     }
     @autoreleasepool {
         auto renderer = std::make_shared<MetalTraceDevice>(
-            primitives, nodes, native, deviceIndex, packed.shader_features_);
+            primitives, nodes, native, deviceIndex, MetalPathFeatures(packed));
         renderer->UploadPathScene(packed, options);
         return [renderer = std::move(renderer)](
                    std::size_t      pixel,

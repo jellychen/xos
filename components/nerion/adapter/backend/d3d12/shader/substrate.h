@@ -1,6 +1,6 @@
 /**
  * @file substrate.h
- * @brief Connect the D3D12 material image to portable thin-film and sheen shading.
+ * @brief Connect the D3D12 material image to the shared scattering and filtering functions.
  */
 
 #ifndef NXR_ADAPTER_D3D12_SHADER_SUBSTRATE_H
@@ -14,8 +14,8 @@ namespace XOS::Nerion::Detail::D3D {
 
 /**
  * @brief Supply HLSL texture operations and scalar splats for the shared material shader.
- * @details The packed path computes the source footprint from gradients while the
- * native path uses the sampler to choose the mip level directly.
+ * @details Both paths select a mip using the same source-space footprint. A native
+ * texture still uses hardware interpolation at that level.
  * @param source Forward shader source with the native raster and View lighting preamble.
  */
 inline void AppendSubstrate(std::string& source) {
@@ -24,10 +24,10 @@ inline void AppendSubstrate(std::string& source) {
 #define NXR_DATA_PARAMETERS
 #define NXR_DATA_ARGUMENTS
 #define NXR_DATA_NATIVE(uv) substrateMap.Sample(substrateSampler,uv)
+#define NXR_DATA_NATIVE_LOD(uv,lod) substrateMap.SampleLevel(substrateSampler,uv,lod)
 #define NXR_DATA_READ(pixel) substrateMap.Load(int3(pixel,0))
-#define NXR_DATA_DIRECT_SAMPLE
-#define NXR_DX ddx
-#define NXR_DY ddy
+#define NXR_DX ddx_fine
+#define NXR_DY ddy_fine
 #define NXR_DATA_I2(value) ((int2)(value))
 #define NXR_PBR_F3(value) ((float3)(value))
 #define mix lerp
@@ -40,7 +40,8 @@ static const float nxrInvPi = 0.3183098861837907;
     source.append(kMaterialDataSampling);
     source.append(kPbrShadingFunctions);
     source.append(
-        "\n#undef mix\n#undef NXR_DX\n#undef NXR_DY\n#undef NXR_DATA_I2\n#undef NXR_PBR_F3\n");
+        "\n#undef mix\n#undef NXR_DX\n#undef NXR_DY\n#undef NXR_DATA_I2\n#undef NXR_PBR_F3\n"
+        "#undef NXR_DATA_NATIVE_LOD\n");
 }
 
 }  // namespace XOS::Nerion::Detail::D3D

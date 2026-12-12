@@ -5,11 +5,13 @@
 
 #include "../posix/readiness.h"
 
+#if __has_include(<sys/event.h>)
 #include <array>
 #include <cerrno>
 #include <type_traits>
 
 #include <fcntl.h>
+#include <sys/types.h>
 #include <sys/event.h>
 #include <unistd.h>
 
@@ -146,3 +148,12 @@ std::unique_ptr<Readiness> CreateNativeReadiness() {
 }
 
 }  // namespace XOS::Service::Detail
+#else
+/**
+ * @brief Use poll when the BSD target SDK omits kqueue.
+ * @return Owned POSIX readiness queue.
+ */
+std::unique_ptr<XOS::Service::Detail::Readiness> XOS::Service::Detail::CreateNativeReadiness() {
+    return CreatePollReadiness();
+}
+#endif

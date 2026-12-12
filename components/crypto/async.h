@@ -6,6 +6,10 @@
 #ifndef XOS_CRYPTO_ASYNC_H
 #define XOS_CRYPTO_ASYNC_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_BACKEND
+
 #include <future>
 #include <memory>
 #include <type_traits>
@@ -31,5 +35,7 @@ template <class Schedule, class Operation>
 }
 
 }  // namespace XOS::Crypto
+
+#endif  // XOS_CRYPTO_HAS_BACKEND
 
 #endif

@@ -138,6 +138,7 @@ PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_v
     }
     const auto&      lighting = scene.lighting_;
     TraceDeviceScene packed;
+    bool             vertexColors{};
     packed.materials_.reserve(scene.draws_.size() * 5);
     for (const auto& draw : scene.draws_) {
         if (stop.stop_requested()) {
@@ -153,6 +154,7 @@ PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_v
         if ((*material)[3].x > 0) {
             packed.shader_features_ |= TraceDeviceScene::transmission_feature_;
         }
+        vertexColors |= !draw.geometry_->Colors().empty();
         packed.materials_.insert(packed.materials_.end(), material->begin(), material->end());
     }
     packed.view_ = {
@@ -165,20 +167,24 @@ PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_v
         lighting.ambient_
     };
     std::ranges::copy(lighting.diffuse_gradient_, packed.view_.begin() + 7);
+    // Gradient lighting consumes RGB only. All transport kernels read the filter strength from W.
+    packed.view_[7].w = scene.filter_glossy_;
     std::ranges::copy(lighting.diffuse_curvature_, packed.view_.begin() + 10);
+    if (scene.ggx_) {
+        std::ranges::copy(*scene.ggx_, packed.view_.begin() + 17);
+    }
     const auto atlas = [](const Texture& texture, float rotation, float intensity) {
         return glm::vec4{
             std::cos(rotation), std::sin(rotation), intensity, texture.IsRgba16f() ? 1.0f : 2.0f};
     };
     if (scene.environment_ && scene.environment_intensity_ > 0) {
-        const TraceEnvironment sampling{scene, stop};
+        TraceEnvironment sampling{scene, stop};
         if (stop.stop_requested()) {
             return {};
         }
         packed.environment_ = scene.environment_;
         packed.shader_features_ |= TraceDeviceScene::environment_feature_;
-        packed.environment_cdf_.assign(
-            sampling.Distribution().begin(), sampling.Distribution().end());
+        packed.environment_cdf_ = std::move(sampling).TakeDistribution();
         packed.view_[15] =
             atlas(*packed.environment_, scene.environment_rotation_, scene.environment_intensity_);
     }
@@ -217,14 +223,22 @@ PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_v
                 glm::vec4{0, 1, 0, 0}
         });
     }
-    packed.vertices_.reserve(scene.vertices_.size() * 2);
+    // Normals occupy the first plane. A second plane is needed only for authored vertex colors.
+    // The fourth face word is the color plane offset, or zero for a white vertex tint.
+    const auto vertexCount = scene.vertices_.size();
+    if (vertexColors && vertexCount > packed.vertices_.max_size() / 2) {
+        throw std::length_error("Trace vertex colors exceed addressable storage");
+    }
+    packed.vertices_.resize(vertexColors ? vertexCount * 2 : vertexCount);
     for (std::size_t index = 0; index < scene.vertices_.size(); ++index) {
         if ((index & 4095u) == 0 && stop.stop_requested()) {
             return {};
         }
-        const auto& vertex = scene.vertices_[index];
-        packed.vertices_.push_back(glm::vec4{vertex.normal_, 0});
-        packed.vertices_.push_back(vertex.color_);
+        const auto& vertex      = scene.vertices_[index];
+        packed.vertices_[index] = {vertex.normal_, 0};
+        if (vertexColors) {
+            packed.vertices_[vertexCount + index] = vertex.color_;
+        }
     }
     packed.faces_.reserve(scene.faces_.size() * 2);
     for (std::size_t index = 0; index < scene.faces_.size(); ++index) {
@@ -238,7 +252,9 @@ PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_v
             {std::bit_cast<std::uint32_t>(face.normal_.x),
              std::bit_cast<std::uint32_t>(face.normal_.y),
              std::bit_cast<std::uint32_t>(face.normal_.z),
-             0});
+             vertexColors && !scene.draws_[face.draw_].geometry_->Colors().empty()
+                 ? static_cast<std::uint32_t>(vertexCount)
+                 : 0u});
     }
     return packed;
 }
@@ -248,6 +264,7 @@ std::size_t PackTraceDeviceStorage(
     std::span<std::byte>    destination) {
     static_assert(sizeof(glm::vec4) == 16 && sizeof(glm::uvec4) == 16);
     const std::array<const Texture*, 2> atlases{scene.environment_.get(), scene.sky_.get()};
+    const bool                          sharedAtlas = atlases[0] && atlases[0] == atlases[1];
     const std::array<std::span<const std::byte>, 8> parts{
         std::as_bytes(std::span{scene.view_}),
         std::as_bytes(std::span{scene.vertices_}),
@@ -256,7 +273,7 @@ std::size_t PackTraceDeviceStorage(
         std::as_bytes(std::span{scene.lighting_}),
         std::as_bytes(std::span{scene.environment_cdf_}),
         atlases[0] ? atlases[0]->PixelBytes() : std::span<const std::byte>{},
-        atlases[1] ? atlases[1]->PixelBytes() : std::span<const std::byte>{}};
+        atlases[1] && !sharedAtlas ? atlases[1]->PixelBytes() : std::span<const std::byte>{}};
     // Word offsets for each section, followed by the atlas (width, height) pairs.
     std::array<std::uint32_t, 12> header{};
     auto                          bytes = sizeof(header);
@@ -272,6 +289,9 @@ std::size_t PackTraceDeviceStorage(
     }
     if (destination.size() < bytes) {
         throw std::length_error("Trace scene storage is too small");
+    }
+    if (sharedAtlas) {
+        header[7] = header[6];
     }
     for (std::size_t i = 0; i < atlases.size(); ++i) {
         if (atlases[i]) {

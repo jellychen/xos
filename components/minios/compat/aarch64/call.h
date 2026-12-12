@@ -40,6 +40,7 @@ enum class CompatCall : uint64_t {
     GETPPID         = 173,
     GETTID          = 178,
     CLONE           = 220,
+    PRLIMIT64       = 261,
 };
 
 // Encodings of process-creating clone modes with ordinary child exit notification.

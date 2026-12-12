@@ -3,6 +3,9 @@
  * @brief Encodes payload bits and generates Reed–Solomon parity over GF(256).
  */
 
+#include "qr-support.h"
+
+#if XOS_BARCODE_CREATOR_HAS_QR
 #include "qr-codewords.h"
 
 #include <algorithm>
@@ -419,3 +422,5 @@ bool EncodeQrCodewords(
 }
 
 }  // namespace XOS::BarcodeCreator::Detail
+
+#endif  // XOS_BARCODE_CREATOR_HAS_QR

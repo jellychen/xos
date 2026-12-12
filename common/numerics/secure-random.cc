@@ -10,7 +10,12 @@
 #include <algorithm>
 #include <limits>
 
-#if defined(_WIN32)
+#if defined(__EMSCRIPTEN__)
+#include <cerrno>
+#include <unistd.h>
+#elif defined(__wasi__)
+#include <wasi/api.h>
+#elif defined(_WIN32) && !defined(__CYGWIN__)
 #include <windows.h>
 #include <bcrypt.h>
 #elif defined(__APPLE__)
@@ -28,17 +33,27 @@
 #include <unistd.h>
 #elif defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__)
 #include <stdlib.h>
+#elif defined(__sun) || defined(_AIX) || defined(__HAIKU__) || defined(__CYGWIN__) || \
+    defined(__BSD__)
+#define XOS_RANDOM_POSIX_DEVICE
+#include "../functional/scope-exit.h"
+
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace XOS::Common {
 namespace {
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(XOS_RANDOM_POSIX_DEVICE)
 /**
- * @brief Limit each random read to a size supported by both Linux kernel interfaces.
+ * @brief Bound the count passed to kernel read operations.
  */
 constexpr std::size_t kReadChunk = 256 * 1024;
 
+#if defined(__linux__)
 /**
  * @brief Open and verify a Linux kernel random device without following a symlink.
  * @param path Native device node path.
@@ -107,12 +122,15 @@ std::error_code WaitForEntropy() noexcept {
     return {};
 }
 
+#endif
+
 /**
- * @brief Read the verified Linux urandom device when getrandom is unavailable.
+ * @brief Read a complete buffer from the system random device.
  * @param output Pending destination bytes.
  * @return Empty status on success or a system error.
  */
 std::error_code ReadRandomDevice(std::span<std::byte> output) noexcept {
+#if defined(__linux__)
     const auto device = OpenRandomDevice("/dev/urandom", 9);
     if (!device) {
         return device.GetError();
@@ -122,6 +140,32 @@ std::error_code ReadRandomDevice(std::span<std::byte> output) noexcept {
     if (const auto status = WaitForEntropy(); status) {
         return status;
     }
+#else
+    // System device paths may be symlinks. Verify the opened descriptor before reading it.
+    int flags = O_RDONLY | O_NONBLOCK;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    int descriptor;
+    do {
+        descriptor = open("/dev/urandom", flags);
+    } while (descriptor < 0 && errno == EINTR);
+    if (descriptor < 0) {
+        return std::error_code(errno, std::generic_category());
+    }
+    const ScopeExit closeDevice([descriptor]() noexcept { close(descriptor); });
+    struct stat     status{};
+    int             verified;
+    do {
+        verified = fstat(descriptor, &status);
+    } while (verified < 0 && errno == EINTR);
+    if (verified < 0) {
+        return std::error_code(errno, std::generic_category());
+    }
+    if (!S_ISCHR(status.st_mode)) {
+        return std::make_error_code(std::errc::operation_not_supported);
+    }
+#endif
 
     while (!output.empty()) {
         const auto count = read(descriptor, output.data(), std::min(output.size(), kReadChunk));
@@ -149,7 +193,20 @@ std::error_code FillRandomBytes(std::span<std::byte> output) noexcept {
     if (output.empty()) {
         return {};
     }
-#if defined(_WIN32)
+#if defined(__EMSCRIPTEN__)
+    // getentropy accepts at most 256 bytes per call, including on the Node.js runtime.
+    while (!output.empty()) {
+        const auto chunk = std::min(output.size(), std::size_t{256});
+        if (getentropy(output.data(), chunk) != 0) {
+            return {errno, std::generic_category()};
+        }
+        output = output.subspan(chunk);
+    }
+    return {};
+#elif defined(__wasi__)
+    const auto error = __wasi_random_get(reinterpret_cast<std::uint8_t*>(output.data()), output.size());
+    return {static_cast<int>(error), std::generic_category()};
+#elif defined(_WIN32) && !defined(__CYGWIN__)
     while (!output.empty()) {
         const auto chunk = std::min(output.size(), std::size_t{std::numeric_limits<ULONG>::max()});
         if (BCryptGenRandom(
@@ -195,6 +252,8 @@ std::error_code FillRandomBytes(std::span<std::byte> output) noexcept {
 #elif defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__)
     arc4random_buf(output.data(), output.size());
     return {};
+#elif defined(XOS_RANDOM_POSIX_DEVICE)
+    return ReadRandomDevice(output);
 #else
     return std::make_error_code(std::errc::operation_not_supported);
 #endif

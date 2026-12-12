@@ -7,9 +7,11 @@
 #define NXR_ADAPTER_D3D12_STREAM_H
 
 #include "frame-slot.h"
+#include "../../gpu-frame-times.h"
 #include "../../../host-graphics.h"
 
 #include <array>
+#include <optional>
 
 namespace XOS::Nerion::Detail::D3D {
 
@@ -45,15 +47,22 @@ public:
     UINT64 Submit();
 
     /**
-     * @brief Discard an unsubmitted recording after a validation or allocation error.
+     * @brief Timestamp the rendered image before a profiled readback issues its copy.
      */
-    void Cancel() noexcept;
+    void MarkReadbackStart();
 
     /**
-     * @brief Wait for the specified queue position and report device removal.
-     * @param value Previously returned completion value.
+     * @brief Discard an unsubmitted recording after a validation or allocation error.
+     * @param sharedWork Whether Ganesh may already have submitted writes to retained attachments.
      */
-    void Wait(UINT64 value);
+    void Cancel(bool sharedWork) noexcept;
+
+    /**
+     * @brief Retire completed frames after waiting only if the requested work is still pending.
+     * @param value Previously returned completion value, or zero to poll without waiting.
+     * @return Render time when this call retires the requested timestamped submission.
+     */
+    std::optional<double> Wait(UINT64 value);
 
     /**
      * @brief Drain work before swap-chain resize or destruction.
@@ -61,7 +70,7 @@ public:
     void Drain();
 
     /**
-     * @brief Collect GPU times from already signaled slots without waiting for hardware.
+     * @brief Retire signaled slots and return their GPU times without waiting for hardware.
      * @return Completed GPU durations in milliseconds.
      */
     [[nodiscard]] std::vector<float> TakeTimes();
@@ -88,10 +97,25 @@ private:
     UINT64              submitted_{};
 
     /**
+     * @brief Read the native completion value and reject a removed device.
+     * @return Last confirmed signal on the renderer's direct queue.
+     */
+    [[nodiscard]] UINT64 CompletedFence() const;
+
+    /**
+     * @brief Release signaled slots in submission order while saving their timestamps.
+     * @param completed Latest value confirmed by the native fence.
+     * @param requested Signal whose render duration the caller is collecting.
+     * @return Render duration of the matching slot, when available.
+     */
+    std::optional<double> RetireCompleted(UINT64 completed, UINT64 requested);
+
+    /**
      * @brief Publish the completed duration of a slot before reusing its query indexes.
      * @param index Slot position in the hardware query heap.
+     * @return GPU duration through rendering, excluding an explicitly profiled pixel transfer.
      */
-    void CollectTime(std::size_t index);
+    std::optional<double> CollectTime(std::size_t index);
 
     /**
      * @brief Optional direct-queue timestamps and completed durations awaiting collection.
@@ -99,7 +123,7 @@ private:
     ComPtr<ID3D12QueryHeap> timestamps_;
     ComPtr<ID3D12Resource>  timestamp_results_;
     UINT64                  timestamp_hz_{};
-    std::vector<float>      completed_times_;
+    GpuFrameTimes           completed_times_;
 
     /**
      * @brief Three independent native allocators allow overlapping CPU and GPU work.

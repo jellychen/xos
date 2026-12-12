@@ -184,25 +184,25 @@ bool HasNativeBackend() noexcept {
 
 /**
  * @brief Enumerate IOKit USB services without opening device interfaces.
+ * @param output Caller-owned result storage.
  * @param filter Optional VID and PID restriction.
  * @param complete Optional output indicating whether enumeration completed without skipped records.
- * @return Visible devices or the IOKit discovery error.
+ * @return Success or the platform discovery error.
  */
-Result<std::vector<Device>> Scan(const DeviceFilter* filter, bool* complete) {
+Result<void> Scan(DiscoveryOutput output, const DeviceFilter* filter, bool* complete) {
     if (complete) {
         *complete = true;
     }
 
     auto matching = MatchUsb(filter);
     if (!matching) {
-        return Result<std::vector<Device>>::Failure({ErrorCode::OUT_OF_MEMORY, "List USB devices"});
+        return Result<void>::Failure({ErrorCode::OUT_OF_MEMORY, "List USB devices"});
     }
     io_iterator_t iterator = IO_OBJECT_NULL;
     const auto    code     = IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator);
     if (code != kIOReturnSuccess) {
-        return Result<std::vector<Device>>::Failure(MacError(code, "List USB devices"));
+        return Result<void>::Failure(MacError(code, "List USB devices"));
     }
-    std::vector<Device> devices;
     try {
         while (const auto service = IOIteratorNext(iterator)) {
             CFMutableDictionaryRef raw = nullptr;
@@ -229,7 +229,7 @@ Result<std::vector<Device>> Scan(const DeviceFilter* filter, bool* complete) {
                 throw;
             }
             IOObjectRelease(service);
-            devices.push_back(DeviceState::Make(*info, std::move(retained)));
+            output.Add(DeviceState::Make(*info, std::move(retained)));
             if (filter) {
                 break;
             }
@@ -239,7 +239,7 @@ Result<std::vector<Device>> Scan(const DeviceFilter* filter, bool* complete) {
         throw;
     }
     IOObjectRelease(iterator);
-    return Result<std::vector<Device>>::Success(std::move(devices));
+    return Result<void>::Success();
 }
 
 /**

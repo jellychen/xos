@@ -109,13 +109,17 @@ glm::vec3 ApplyTraceSheen(
  * @param roughness Perceptual roughness.
  * @param nv Cosine of the view direction with the normal.
  * @param nl Cosine of the light direction with the normal.
- * @param nh Cosine of the half vector with the normal.
+ * @param normal Oriented surface normal.
+ * @param half Unit half vector.
  * @return Distribution in X, visibility in Y and reflected visible-normal density in Z.
  */
-glm::vec3 EvaluateGgx(float roughness, float nv, float nl, float nh) noexcept {
+glm::vec3
+EvaluateGgx(float roughness, float nv, float nl, glm::vec3 normal, glm::vec3 half) noexcept {
     const auto alpha        = roughness * roughness;
     const auto alpha2       = alpha * alpha;
-    const auto denominator  = (1 - nh * nh) + nh * nh * alpha2;
+    // Retain the squared sine even when the half-angle cosine rounds to one.
+    const auto tangent      = glm::cross(normal, half);
+    const auto denominator  = alpha2 + (1 - alpha2) * glm::dot(tangent, tangent);
     const auto distribution = alpha2 / (kPi * denominator * denominator);
     const auto viewMask     = std::sqrt(nv * nv * (1 - alpha2) + alpha2);
     const auto a            = nl * viewMask;
@@ -279,7 +283,7 @@ float DielectricReflectance(float cosine, float relativeIor, bool thin) noexcept
  * @return Surface transmittance before Beer-Lambert absorption along the ray.
  */
 glm::vec3 DielectricTint(const TraceSurface& surface) noexcept {
-    return surface.thin_walled_ || !surface.front_ ? surface.color_ : glm::vec3{1};
+    return surface.thin_walled_ ? surface.color_ : glm::sqrt(surface.color_);
 }
 
 /**
@@ -320,11 +324,9 @@ glm::vec3 EvaluateDielectric(
         return {};
     }
     const auto cosine = std::abs(nl);
-    const auto terms =
-        surface.anisotropy_ > 0
-            ? EvaluateAnisotropicGgx(surface, view, visible, half)
-            : EvaluateGgx(
-                  surface.roughness_, nv, cosine, std::clamp(glm::dot(n, half), 0.0f, 1.0f));
+    const auto terms             = surface.anisotropy_ > 0
+                                       ? EvaluateAnisotropicGgx(surface, view, visible, half)
+                                       : EvaluateGgx(surface.roughness_, nv, cosine, n, half);
     const auto reflectedFraction = DielectricReflectance(vh, eta, surface.thin_walled_);
     const auto fresnel           = reflectedFraction < 1
                                        ? ApplyThinFilm(surface, glm::vec3{reflectedFraction}, vh)
@@ -390,10 +392,17 @@ glm::vec3 EvaluateTraceReflection(
         const auto fresnel = ApplyThinFilm(surface, f0 + (1.0f - f0) * schlick, vh);
         const auto base    = surface.anisotropy_ > 0
                                  ? EvaluateAnisotropicGgx(surface, view, light, half)
-                                 : EvaluateGgx(surface.roughness_, nv, nl, nh);
-        const auto diffuse = (1 - surface.metalness_) * (1.0f - fresnel) *
+                                 : EvaluateGgx(surface.roughness_, nv, nl, surface.normal_, half);
+        // The lower diffuse layer sees the view-dependent reflectance of the entire glossy lobe.
+        const auto grazingView =
+            (1 - std::min(nv, 1.0f)) * (1 - surface.roughness_ * surface.roughness_);
+        const auto grazingView2 = grazingView * grazingView;
+        const auto layer        = surface.film_ > 0 ? 1.0f - fresnel
+                                                    : (1.0f - surface.specular_) *
+                                                   (1 - grazingView2 * grazingView2 * grazingView);
+        const auto diffuse      = (1 - surface.metalness_) * layer *
                              RoughTraceDiffuse(surface, nv, nl, glm::dot(view, light));
-        const auto gloss = fresnel * base.x * base.y;
+        const auto gloss = surface.gloss_scale_ * fresnel * base.x * base.y;
         pdf              = weights.x * nl / kPi + weights.y * base.z;
         response = ApplyTraceSheen(surface, diffuse + gloss, nv, nl, nh) * ((1 - coatFresnel) * nl);
     }
@@ -401,8 +410,8 @@ glm::vec3 EvaluateTraceReflection(
         const auto coatNv = glm::dot(surface.coat_normal_, view);
         const auto coatNl = glm::dot(surface.coat_normal_, light);
         if (coatNv > 0 && coatNl > 0) {
-            const auto coatNh = std::clamp(glm::dot(surface.coat_normal_, half), 0.0f, 1.0f);
-            const auto coat   = EvaluateGgx(surface.coat_roughness_, coatNv, coatNl, coatNh);
+            const auto coat =
+                EvaluateGgx(surface.coat_roughness_, coatNv, coatNl, surface.coat_normal_, half);
             pdf += weights.z * coat.z;
             response += coatFresnel * coat.x * coat.y * coatNl;
         }

@@ -7,8 +7,9 @@ package("xos_mimalloc_upstream")
     add_deps("cmake")
     add_configs("override", {description = "Export the standard allocation symbols", default = false,
                              type = "boolean"})
-    add_configs("wasi", {description = "Build against a WASI sysroot", default = false, type = "boolean"})
-    add_configs("sdk_variant", {description = "Mobile SDK and deployment target used in the package cache",
+    add_configs("target_system", {description = "Target operating system and runtime family",
+                                  default = "Generic", type = "string"})
+    add_configs("sdk_variant", {description = "SDK and deployment target used in the package cache",
                                 default = "", type = "string"})
 
     on_load(function (package)
@@ -19,13 +20,16 @@ package("xos_mimalloc_upstream")
             package:add("links", "mimalloc")
         end
 
-        if package:is_plat("mingw", "windows") and not package:config("shared") then
+        local system = package:config("target_system")
+        if system == "Windows" and not package:config("shared") then
             package:add("syslinks", "psapi", "shell32", "user32", "advapi32", "bcrypt")
-        elseif package:is_plat("linux") then
+        elseif system == "Linux" then
             package:add("syslinks", "pthread", "rt", "dl")
-        elseif package:is_plat("bsd") then
+        elseif system:endswith("BSD") or system == "DragonFly" or system == "AIX" then
             package:add("syslinks", "pthread")
-        elseif package:is_plat("android") then
+        elseif system == "SunOS" then
+            package:add("syslinks", "pthread", "rt")
+        elseif system == "Android" then
             package:add("syslinks", "atomic")
         end
     end)
@@ -33,8 +37,11 @@ package("xos_mimalloc_upstream")
     on_install(function (package)
         local shared = package:config("shared")
         local override = package:config("override")
+        local system = package:config("target_system")
         local configs = {
             "-DCMAKE_BUILD_TYPE=Release",
+            "-DCMAKE_INSTALL_LIBDIR=lib",
+            "-DCMAKE_INSTALL_INCLUDEDIR=include",
             "-DMI_OVERRIDE=" .. (override and "ON" or "OFF"),
             "-DMI_OVERRIDE_CXX=ON",
             "-DMI_OSX_INTERPOSE=ON",
@@ -44,6 +51,8 @@ package("xos_mimalloc_upstream")
             "-DMI_BUILD_STATIC=" .. (shared and "OFF" or "ON"),
             "-DMI_BUILD_OBJECT=OFF",
             "-DMI_BUILD_TESTS=OFF",
+            -- Basic statistics remain available without a stack unwinder or libexecinfo.
+            "-DMI_PROFILE=OFF",
             "-DMI_INSTALL_TOPLEVEL=ON",
             "-DMI_NO_LIB_SUFFIX=ON",
             "-DMI_OPT_ARCH=OFF"
@@ -51,18 +60,23 @@ package("xos_mimalloc_upstream")
         if package:is_plat("iphoneos", "watchos", "appletvos", "applexros") then
             -- Use the selected device or simulator SDK, including arm64 simulators.
             local xcode = package:toolchain("xcode")
-            local system = {iphoneos = "iOS", watchos = "watchOS", appletvos = "tvOS", applexros = "visionOS"}
-            table.insert(configs, "-DCMAKE_SYSTEM_NAME=" .. system[package:plat()])
+            table.insert(configs, "-DCMAKE_SYSTEM_NAME=" .. system)
             table.insert(configs, "-DCMAKE_OSX_SYSROOT=" .. xcode:config("xcode_sysroot"))
             table.insert(configs, "-DCMAKE_OSX_DEPLOYMENT_TARGET=" .. xcode:config("target_minver"))
             table.insert(configs, "-DCMAKE_OSX_ARCHITECTURES=" .. package:arch())
-        elseif package:config("wasi") then
+        elseif system == "WASI" then
             table.insert(configs, "-DCMAKE_SYSTEM_NAME=WASI")
-        elseif package:is_plat("harmony") then
+        elseif system == "OHOS" then
             -- The HDK supplies a Linux-targeting compiler and an OpenHarmony musl sysroot.
             table.insert(configs, "-DCMAKE_SYSTEM_NAME=Linux")
             table.insert(configs, "-DMI_LIBC_MUSL=ON")
-        elseif package:is_plat("linux") then
+        elseif package:is_plat("cross") or
+               (package:is_cross() and package:is_plat("bsd", "cygwin", "msys", "haiku", "solaris")) then
+            -- CMake platform modules are case sensitive. An unnamed BSD has no BSD.cmake.
+            table.insert(configs, "-DCMAKE_SYSTEM_NAME=" .. (system == "BSD" and "Generic" or system))
+        end
+
+        if system == "Linux" then
             local musl = package:check_csnippets({libc = [[
                 #include <features.h>
                 #if defined(__GLIBC__) || defined(__UCLIBC__) || defined(__BIONIC__)
@@ -72,9 +86,18 @@ package("xos_mimalloc_upstream")
             if musl then
                 table.insert(configs, "-DMI_LIBC_MUSL=ON")
             end
-        elseif package:is_plat("bsd") then
-            -- Keep the static package independent of an optional libexecinfo installation.
-            table.insert(configs, "-DMI_PROFILE=OFF")
+        elseif system == "AIX" and package:is_arch64() then
+            -- AIX 64-bit variable mmap addresses are in 0x0700000000000000..0x07ffffffffffffff.
+            table.insert(configs, "-DMI_EXTRA_CPPDEFS=MI_DEFAULT_VIRTUAL_ADDRESS_BITS=59")
+        elseif system == "Generic" then
+            assert(package:check_csnippets({runtime = [[
+                #include <sys/mman.h>
+                #include <pthread.h>
+                #include <unistd.h>
+                #if !defined(MAP_ANONYMOUS) && !defined(MAP_ANON)
+                #error No anonymous memory mappings
+                #endif
+            ]]}), "Generic mimalloc requires a hosted SDK with anonymous mmap and pthreads")
         end
         import("package.tools.cmake").install(package, configs)
     end)

@@ -1,0 +1,41 @@
+/**
+ * @file
+ * @brief Compile and link the target's required runtime operations without executing them.
+ */
+
+#include <algorithm>
+#include <bit>
+#include <charconv>
+#include <cstdint>
+#include <limits>
+#include <numbers>
+#include <span>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
+
+#if !defined(__cpp_exceptions) && !defined(_CPPUNWIND)
+#error The slicing kernel requires C++ exception handling.
+#endif
+
+/**
+ * @brief Require the numeric representation used by layer records and the G-code writer.
+ * @return Exit value used only to retain references during the link check.
+ */
+int main() {
+    static_assert(std::numeric_limits<double>::is_iec559);
+    char buffer[64]{};
+    const auto end = std::to_chars(buffer, buffer + sizeof(buffer), std::numbers::pi,
+                                   std::chars_format::fixed, 5);
+    try {
+        std::ostringstream output;
+        if (end.ec != std::errc{}) {
+            throw std::range_error("decimal");
+        }
+        output.write(buffer, end.ptr - buffer);
+        return std::ranges::none_of(std::span(buffer), [](char c) { return c == '.'; }) ||
+               std::move(output).str().empty() || !std::bit_cast<std::uint64_t>(1.0);
+    } catch (...) {
+        return 1;
+    }
+}

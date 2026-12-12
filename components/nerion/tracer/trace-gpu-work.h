@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <span>
 
 namespace XOS::Nerion::Detail {
 
@@ -31,9 +33,9 @@ public:
               target_.count() == 0 ? ceiling_
                                    : std::max(
                                          1u,
-                                         std::min(65536u, ceiling_) /
+                                         std::min(initial_paths_, ceiling_) /
                                              std::max(1u, (options.max_bounces_ + 7u) / 8u))),
-          pixel_limit_(ceiling_) {
+          pixel_limit_(target_.count() == 0 ? ceiling_ : std::min(ceiling_, initial_paths_)) {
     }
 
     /**
@@ -42,7 +44,10 @@ public:
      * @return Adaptive number of pixels in the next GPU slice.
      */
     [[nodiscard]] unsigned Pixels(unsigned samples) const noexcept {
-        return std::min(pixel_limit_, std::max(1u, paths_ / std::clamp(samples, 1u, 8u)));
+        // A thread integrates its samples serially. Keep enough independent pixels for the
+        // GPU before increasing the samples per thread, especially during expensive bounces.
+        const auto lanes = target_.count() == 0 ? 1u : std::min(paths_, 16384u);
+        return std::min(pixel_limit_, std::max(lanes, paths_ / std::clamp(samples, 1u, 8u)));
     }
 
     /**
@@ -69,9 +74,24 @@ public:
     }
 
     /**
+     * @brief Select a compact list of frame indices for one synchronous adaptive dispatch.
+     * @param indices Pixels in output order, or an empty span for the regular tile layout.
+     */
+    void SetPixelIndices(std::span<const std::uint32_t> indices) noexcept {
+        indices_ = indices;
+    }
+
+    /**
+     * @brief Borrow the active pixel indices until this dispatch returns.
+     */
+    [[nodiscard]] std::span<const std::uint32_t> PixelIndices() const noexcept {
+        return indices_;
+    }
+
+    /**
      * @brief Update the budget from one completed submission.
      * @param count Number of primary paths completed by the submission.
-     * @param elapsed Submission to completion, including any wait on the device.
+     * @param elapsed Measured execution time or host wait time without device timestamps.
      */
     void Observe(unsigned count, std::chrono::steady_clock::duration elapsed) noexcept {
         if (target_.count() == 0 || elapsed <= std::chrono::steady_clock::duration::zero()) {
@@ -91,12 +111,23 @@ public:
 private:
 
     /**
+     * @brief Start with a bounded dispatch and limit timed readback buffers to 1 MiB of RGBA32F.
+     *        Fast devices can grow their path budget by processing more samples per pixel.
+     */
+    static constexpr unsigned initial_paths_ = 65536;
+
+    /**
      * @brief User path limit, target time, timing budget and device output storage limit in pixels.
      */
     unsigned                  ceiling_;
     std::chrono::milliseconds target_;
     unsigned                  paths_;
     unsigned                  pixel_limit_;
+
+    /**
+     * @brief Borrowed frame indices for the current slice, empty during a dense submission.
+     */
+    std::span<const std::uint32_t> indices_;
 };
 
 /**

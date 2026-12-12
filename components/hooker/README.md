@@ -47,14 +47,26 @@ int main() {
 
 ## 平台
 
-`IsCurrentSystemSupported()` 可在启动前查询当前构建的能力。Windows 和 macOS 原生后端返回
-`SUPPORTED`，X11 后端返回 `PARTIALLY_SUPPORTED`，无原生后端的构建返回 `UNSUPPORTED`。
-显示会话和系统权限由 `Hook::Start()` 检查。
+`XOS::Hooker::IsCurrentSystemSupported()` 可以在启动前调用。它不会安装监听、连接显示服务器或请求权限。
 
-- **Windows / MinGW** 使用 Win32 低级键鼠 Hook，范围是安装 Hook 的交互桌面。
+| 目标系统 | 后端与查询结果 |
+| --- | --- |
+| Windows（含 MinGW） | Win32，`SUPPORTED` |
+| macOS | Quartz，`SUPPORTED` |
+| Cygwin | 能编译 Win32 头文件并链接 `user32` 时使用 Win32，否则返回 `UNSUPPORTED` |
+| Linux、FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD、Solaris、AIX | X11，`PARTIALLY_SUPPORTED`。缺少构建依赖或检测到 Wayland 会话时返回 `UNSUPPORTED` |
+| Android、Wear OS、iOS、iPadOS、watchOS、tvOS、visionOS、HarmonyOS/OpenHarmony | `UNSUPPORTED` |
+| Haiku、Emscripten、WASI、Generic 及未识别的目标 | `UNSUPPORTED` |
+
+所有目标共用同一套接口。查询返回 `XOS::SystemSupport::UNSUPPORTED` 时，传入有效参数的
+`Hook::Start()` 和 `Hook::Listen()` 都直接返回 `ErrorCode::UNSUPPORTED`，不会启动工作线程或调用回调。
+参数错误仍返回 `INVALID_ARGUMENT`。启动时缺少权限、没有可用的显示会话分别返回
+`PERMISSION_DENIED` 和 `SESSION_UNAVAILABLE`。
+
+- **Win32** 使用低级键鼠 Hook，范围是安装 Hook 的交互桌面。
 - **macOS** 使用 Quartz 只读会话事件 Tap。按系统提示在「隐私与安全性 → 输入监控」授权运行宿主后重新启动。安全输入状态会限制系统投递的事件。Caps Lock 报告锁定状态变化。 [Quartz 事件 Tap](https://developer.apple.com/documentation/coregraphics/cgevent/tapcreate%28tap%3Aplace%3Aoptions%3Aeventsofinterest%3Acallback%3Auserinfo%3A%29?language=objc)
-- **Linux / BSD / Solaris 的 X11 会话** 需要 `xcb`、`xcb-record` 开发包及支持 RECORD 扩展的 X Server。安装 `xcb-xkb` 开发包可启用可移植物理键；可用键位取自启动时的 XKB 映射。X11 只保证移动事件有位置。标准核心滚轮事件按步数呈现。运行中更换了 XKB 的硬件键码映射时，重新打开 Hook 即可刷新。 [X11 RECORD 协议](https://www.x.org/docs/Xext/record.html)
-- **Wayland、移动端、WebAssembly 等** 使用相同 API，缺少全局观察能力时返回 `UNSUPPORTED`。Wayland 的 GlobalShortcuts 门户支持已注册的快捷键，InputCapture 门户在合成器激活后才投递输入。 [GlobalShortcuts](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) [InputCapture](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.InputCapture.html)
+- **X11** 需要 `xcb`、`xcb-record` 开发包。若 X Server 缺少 RECORD 扩展，启动时返回 `UNSUPPORTED`。安装 `xcb-xkb` 开发包可启用可移植物理键，键位取自启动时的 XKB 映射。X11 只保证移动事件有位置。标准核心滚轮事件按步数呈现。运行中更换了 XKB 的硬件键码映射时，重新打开 Hook 即可刷新。 [X11 RECORD 协议](https://www.x.org/docs/Xext/record.html)
+- **Wayland** 以 `XDG_SESSION_TYPE=wayland` 识别。该变量未设置或为空时，使用非空的 `WAYLAND_DISPLAY` 判断。即使 XWayland 提供了 `DISPLAY`，也无法观察整个桌面。
 
 ## 构建和检查
 
@@ -66,6 +78,11 @@ xmake build hooker
 python3 benchmark/run-clean.py --hooker_only=y -- xmake test
 python3 benchmark/run-clean.py --hooker_only=y --hooker_stub=y -- xmake test
 ```
+
+`--hooker_stub=y` 可在任意平台强制关闭原生后端。使用 Xmake 的 `-p cross` 时，用
+`--target_os=FreeBSD` 等参数指定目标系统，并配置对应的交叉工具链。交叉编译 X11 后端时，
+请让 pkg-config 指向目标系统的开发包并设置 `PKG_CONFIG_SYSROOT_DIR`。未设置时使用
+`UNSUPPORTED` 实现，避免误链接宿主机的库。
 
 有桌面会话和权限时，可运行以下命令，并在接下来的十秒内移动鼠标或按键。探针只显示收到的事件数量。
 

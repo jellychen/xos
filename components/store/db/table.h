@@ -6,8 +6,11 @@
 #ifndef NXR_COMPONENTS_STORE_DB_TABLE_H
 #define NXR_COMPONENTS_STORE_DB_TABLE_H
 
-#include "column.h"
 #include "database.h"
+
+#if !defined(XOS_STORE_HAS_SQLITE) || XOS_STORE_HAS_SQLITE
+
+#include "column.h"
 #include "predicate.h"
 #include "table-options.h"
 #include "table-sql.h"
@@ -1024,5 +1027,7 @@ template <class Model, class Key, class... Fields>
 }
 
 }  // namespace XOS::Db
+
+#endif  // SQLite API
 
 #endif

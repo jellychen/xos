@@ -12,7 +12,7 @@
 #include <algorithm>
 #include <vector>
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(__CYGWIN__)
 #include <windows.h>
 #endif
 
@@ -21,7 +21,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(__CYGWIN__)
 /**
  * @brief Reject Windows device names and components that Win32 would trim or reinterpret.
  * @param name Validated UTF-8 basename of one archive entry.
@@ -73,7 +73,7 @@ std::error_code WriteEntry(
     const fs::path&            root,
     std::vector<std::uint8_t>& buffer) {
     const auto output = root / entry.path_;
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(__CYGWIN__)
     if (!IsNativeName(entry.info_.name_)) {
         return std::make_error_code(std::errc::invalid_argument);
     }
@@ -137,7 +137,7 @@ std::error_code WriteEntry(
  * @return Empty status or an exclusive creation or rename error.
  */
 std::error_code Publish(const fs::path& staging, const fs::path& destination) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(__CYGWIN__)
     // MoveFileW refuses an existing destination, including an empty directory.
     if (!MoveFileW(staging.c_str(), destination.c_str())) {
         return {static_cast<int>(GetLastError()), std::system_category()};

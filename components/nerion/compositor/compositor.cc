@@ -7,6 +7,7 @@
 #include "refraction-receivers.h"
 #include "planar-reflections.h"
 #include "prune-indirect-draws.h"
+#include "../adapter/device.h"
 #include "../adapter/scene-raster.h"
 #include "../postprocess/pass/scratch.h"
 #include "../postprocess/pass/supersampling.h"
@@ -181,13 +182,15 @@ constexpr Color transparent{0, 0, 0, 0};
 /**
  * @brief Check whether a View stack needs a centered mesh normal and depth image.
  * @param effects Current View effects.
+ * @param internalOnly Ignore effects with an external depth and normal pair.
  * @return True when an active occlusion effect requires the shared guide.
  */
-bool NeedsAmbientGuide(std::span<const PostEffect> effects) {
-    return std::ranges::any_of(effects, [](const PostEffect& effect) {
+bool NeedsAmbientGuide(std::span<const PostEffect> effects, bool internalOnly = false) {
+    return std::ranges::any_of(effects, [internalOnly](const PostEffect& effect) {
         const auto* sao  = effect.SaoSettings();
         const auto* gtao = effect.GtaoSettings();
-        return effect.SsaoSettings() || (sao && sao->Enabled()) || (gtao && gtao->Enabled());
+        return effect.SsaoSettings() || (sao && sao->Enabled()) ||
+               (gtao && gtao->Enabled() && (!internalOnly || !gtao->depth_texture_));
     });
 }
 
@@ -206,6 +209,17 @@ bool NeedsSsrGuide(std::span<const PostEffect> effects, bool depthOnly = false) 
 }
 
 }  // namespace
+
+/**
+ * @brief Snapshot native capabilities for the lifetime of the view planner.
+ * @param device Backend executing this compositor's frames.
+ */
+Compositor::Compositor(const Device& device) noexcept
+    : maximum_texture_extent_(device.MaxSampledTextureExtent()),
+      ambient_occlusion_supported_(device.SupportsScreenSpaceAmbientOcclusion()),
+      indirect_light_supported_(device.SupportsScreenSpaceIndirectLight()),
+      screen_reflections_supported_(device.SupportsScreenSpaceReflections()) {
+}
 
 /**
  * @brief Apply the scene policy and default to one economical FXAA pass in automatic mode.
@@ -634,7 +648,7 @@ const Frame& Compositor::BuildUpdate(
 }
 
 /**
- * @brief Reuse one face attachment for six raster passes and composite into a staged cube atlas.
+ * @brief Reuse one face attachment for six raster passes and copy into a staged cube atlas.
  * @param capture Mounted cube camera and shared destination.
  * @param scene Scene sampled by each face.
  * @param clearColor Fallback color when the scene has no explicit background.
@@ -646,6 +660,7 @@ const Frame& Compositor::BuildCube(
     const bool  hdr      = target.Hdr();
     const int   faceSize = target.FaceSize();
     const int   stride   = faceSize + 2;
+    static_assert(kCubeFaceAxes.size() == kCubeColumns * kCubeRows);
     const PixelSize atlasSize{stride * kCubeColumns, stride * kCubeRows};
     // Offscreen updates keep a minimal target zero for the optional presentation output.
     Begin({1, 1}, 1, hdr);
@@ -656,7 +671,6 @@ const Frame& Compositor::BuildCube(
     const auto face   = AddTarget(
         {.size_ = {stride, stride}, .image_ = target.face_storage_, .hdr_ = hdr,
          .initialized_ = true});
-    frame_.passes_.emplace_back(ClearPass{output, transparent});
     const PixelRect raster{0, 0, stride, stride};
     const Rect      bounds{0, 0, float(stride), float(stride)};
     const Color     background = scene.background_.value_or(clearColor);
@@ -693,9 +707,13 @@ const Frame& Compositor::BuildCube(
         const Matrix world = parent * local;
         std::copy_n(glm::value_ptr(world), matrix.size(), matrix.begin());
         AppendContent(view, bounds, {face, raster}, 1, background, {}, previous, next);
-        const PixelRect tile{
-            int(i % kCubeColumns) * stride, int(i / kCubeColumns) * stride, stride, stride};
-        frame_.passes_.emplace_back(CompositePass{face, output, tile, tile, 0, 1});
+        /*
+         * Each face initializes a complete padded tile. Copy the resolved texels
+         * directly so atlas writes preserve HDR color and premultiplied coverage.
+         */
+        frame_.passes_.emplace_back(
+            CopyColorPass{
+                face, output, int(i % kCubeColumns) * stride, int(i / kCubeColumns) * stride});
     }
     if (target.environment_) {
         // Filter from the complete raw capture. The previous pair remains usable until the
@@ -1268,7 +1286,9 @@ void Compositor::Visit(
                                  .layers_       = camera.layers_.mask_,
                                  .orthographic_ = camera.IsOrthographic(),
                                  .object_outlines_enabled_ = scene->GetScene().object_outlines_enabled_,
-                                 .high_quality_rendering_ = screen_lighting_supported_ &&
+                                 .high_quality_rendering_ =
+                                     (ambient_occlusion_supported_ || indirect_light_supported_ ||
+                                      screen_reflections_supported_) &&
                                      scene->GetScene().IsHighQualityRenderingEnabled(),
                                  .geometry_generation_ = Geometry::EditGeneration(),
                                  .override_material_       = scene->GetScene().override_material_
@@ -1297,7 +1317,10 @@ void Compositor::Visit(
                                       backing.occlusion_guide_->ssr_depth_ &&
                                       NeedsSsrGuide(effects, true);
         const bool resume = masksReady && selectionsReady &&
-                            (!needsOcclusionGuide || backing.occlusion_guide_) && taaInput &&
+                            (!needsOcclusionGuide ||
+                             (backing.occlusion_guide_ &&
+                              (backing.occlusion_guide_->target_.image_ ||
+                               (!ssrGuide && !NeedsAmbientGuide(effects, true))))) && taaInput &&
                             backing.taa_ && backing.taa_->input_ == *taaInput &&
                             backing.target_.size_ == raster.Size() &&
                             backing.target_.sample_depth_ == (sampleDepth || retainedSsrDepth) &&
@@ -1537,9 +1560,10 @@ void Compositor::AppendContent(
         const auto cullingRaster =
             pixelated ? PixelatedRasterSize(clip.Size(), *pixelated) : clip.Size();
         // Devices without sampleable lighting guides keep the ordinary scene and its culling.
-        const bool screenLightingEnabled = screen_lighting_supported_ && !inspectDepth;
-        auto indirect = screenLightingEnabled ? scene->ScreenSpaceIndirectLight() : std::nullopt;
-        auto reflections = screenLightingEnabled ? scene->ScreenSpaceReflections() : std::nullopt;
+        auto indirect = indirect_light_supported_ && !inspectDepth
+                            ? scene->ScreenSpaceIndirectLight() : std::nullopt;
+        auto reflections = screen_reflections_supported_ && !inspectDepth
+                               ? scene->ScreenSpaceReflections() : std::nullopt;
         if (indirect && indirect->downsample_ == 2 && indirect->half_resolution_sample_limit_) {
             // Match the half-resolution grid's edge rounding before choosing the cheaper gather.
             const auto halfWidth  = (std::uint64_t(cullingRaster.width_) + 1) / 2;
@@ -1580,7 +1604,9 @@ void Compositor::AppendContent(
             previous.lod_history_,
             next.lod_history_,
             false,
-            background ? &*background : nullptr);
+            background ? &*background : nullptr,
+            false,
+            !inspectDepth && scene->HighQualityShadows());
         auto count             = range.count_;
         auto transmissionStart = range.transmission_start_;
         // Resolve on the submission owner. Other renderers may have different captures
@@ -1607,7 +1633,17 @@ void Compositor::AppendContent(
             frame_.passes_.emplace_back(ClearPass{target.index_, clearColor});
             return;
         }
-        auto occlusion = screenLightingEnabled ? scene->ScreenSpaceAmbientOcclusion() : std::nullopt;
+        auto occlusion = ambient_occlusion_supported_ && !inspectDepth
+                             ? scene->ScreenSpaceAmbientOcclusion() : std::nullopt;
+        /*
+         * Keep the high-quality BRDF for direct lighting or indirect transport.
+         * Resolve this before mirror culling. Toggling AO alone must only
+         * attenuate radiance, never change roughness or brighten a highlight.
+         */
+        const bool highQuality = scene->GetScene().IsHighQualityRenderingEnabled();
+        lighting.diffuse_gradient_[0].w =
+            highQuality && !inspectDepth && (scene->HighQualityShadows() || indirect || reflections)
+                ? 1.0f : 0.0f;
         if (shadows) {
             // A View may retain ordinary direct shadows while independently testing AO or GI.
             const bool quality = !inspectDepth && scene->HighQualityShadows();
@@ -1638,20 +1674,27 @@ void Compositor::AppendContent(
         const bool centerDepth = frame_.targets_[target.index_].sample_depth_;
         if (reflections || indirect || occlusion) {
             const auto draws     = std::span{frame_.draws_}.subspan(first, count);
-            const auto opaqueEnd = transmissionStart.value_or(
-                first +
-                static_cast<std::size_t>(
-                    std::ranges::find_if(
-                        draws, [](const Draw& draw) { return draw.Material().Transparent(); }) -
-                    draws.begin()));
-            const auto opaque = draws.first(opaqueEnd - first);
+            /*
+             * Transmission planning already located the opaque boundary for
+             * glass. Evaluate the fallback scan only for other scenes.
+             */
+            const auto opaqueCount = transmissionStart
+                ? *transmissionStart - first
+                : static_cast<std::size_t>(
+                      std::ranges::find_if(draws, [](const Draw& draw) {
+                          return draw.Material().Transparent();
+                      }) - draws.begin());
+            const auto opaque = draws.first(opaqueCount);
             if (reflections &&
-                (reflections->strength_ == 0 || !std::ranges::any_of(opaque, [](const Draw& draw) {
+                (reflections->strength_ == 0 || !std::ranges::any_of(opaque, [&](const Draw& draw) {
                      const auto* material = draw.Material().Standard();
-                     // The shader fades out by 0.72. Allow guide quantization and keep any
-                     // material whose texture could lower its authored roughness.
+                     /*
+                      * A filtered GGX lobe can reflect the room even on rough
+                      * conductors. The narrow trace still has a roughness cutoff.
+                      */
                      return material &&
-                            (material->metallic_roughness_map_ || material->roughness_ < 0.73f);
+                            (material->metallic_roughness_map_ || material->roughness_ < 0.73f ||
+                             reflections->prefilter_rough_reflections_);
                  }))) {
                 reflections.reset();
             }
@@ -1668,7 +1711,7 @@ void Compositor::AppendContent(
                 frame_.targets_[target.index_].sample_depth_ = true;
                 screenLighting.emplace(
                     ScreenSpaceLightingPass{
-                        opaqueEnd,
+                        first + opaqueCount,
                         scene->Camera().NearPlane(),
                         scene->Camera().DepthEffectFarPlane(),
                         reflections,
@@ -1684,10 +1727,7 @@ void Compositor::AppendContent(
                         indirect && diffuseEmitters ? &*indirect : nullptr,
                         WorldReflectionLighting{
                             .include_emitters_ = reflections && specularEmitters,
-                            .lighting_ =
-                                reflections && specularLitSurfaces && lighting.environment_.w == 0
-                                    ? &lighting
-                                    : nullptr,
+                            .lighting_ = reflections && specularLitSurfaces ? &lighting : nullptr,
                             .shadows_ = shadowPlan});
                     if (indirect && diffuseEmitters && emitters->HasDiffuse()) {
                         // Only diffuse sources are removed from the screen gather. The lit
@@ -1717,7 +1757,7 @@ void Compositor::AppendContent(
                 *transmissionStart -= removed;
             }
         }
-        if (transmissionStart && scene->GetScene().IsHighQualityRenderingEnabled()) {
+        if (transmissionStart && highQuality) {
             FindRefractionReceivers(
                 std::span{frame_.draws_}.subspan(first, *transmissionStart - first), lighting);
         }
@@ -1780,7 +1820,8 @@ void Compositor::AppendContent(
                 AsClip(bounds, target.region_, rasterRatio),
                 previous.occlusion_guide_ ? &*previous.occlusion_guide_ : nullptr,
                 beautyDepth,
-                ambientGuide);
+                ambientGuide && NeedsAmbientGuide(effects, true),
+                !ssrGuide && !NeedsAmbientGuide(effects, true));
 
             // Build each receiver mask once for this paint. A later change to opacity or ray
             // settings can reuse it without re-rasterizing scene geometry.
@@ -1842,6 +1883,16 @@ void Compositor::AppendContent(
         // of transmission captures, supersampling history and native depth visualizations.
         if (objectOutlines) {
             objectOutlines->emplace(frame_, draw);
+        }
+        /*
+         * Jittered samples must retain the rough GGX gather and spatial resolve.
+         * Their color accumulation already supplies the temporal filter, so one
+         * transient atlas can be overwritten by every offset without feedback.
+         */
+        if (supersampled && draw.screen_lighting_ && draw.screen_lighting_->reflections_ &&
+            draw.screen_lighting_->reflections_->prefilter_rough_reflections_) {
+            draw.screen_lighting_->reflections_->history_weight_ = 0;
+            static_cast<void>(AppendReflectionHistory(frame_, draw, *scene, std::nullopt));
         }
         if (pixelated) {
             AppendRenderPixelated(frame_, draw, *pixelated, centerDepth);

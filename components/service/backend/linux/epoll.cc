@@ -5,6 +5,7 @@
 
 #include "../posix/readiness.h"
 
+#if __has_include(<sys/epoll.h>)
 #include <array>
 #include <cerrno>
 
@@ -120,3 +121,12 @@ std::unique_ptr<Readiness> CreateNativeReadiness() {
 }
 
 }  // namespace XOS::Service::Detail
+#else
+/**
+ * @brief Use poll when the target SDK omits epoll.
+ * @return Owned POSIX readiness queue.
+ */
+std::unique_ptr<XOS::Service::Detail::Readiness> XOS::Service::Detail::CreateNativeReadiness() {
+    return CreatePollReadiness();
+}
+#endif

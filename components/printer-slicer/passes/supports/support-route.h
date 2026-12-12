@@ -63,6 +63,10 @@ struct SupportRoute {
      */
     double stability_margin_ = 0.0;
     /**
+     * @brief Minimum straight deposited core length below the full contact head, in millimeters.
+     */
+    double core_length_ = 0.0;
+    /**
      * @brief Fixed lane spacing matching the extruded cross-section, in millimeters.
      */
     double pitch_ = 0.0;
@@ -86,9 +90,13 @@ struct SupportRoute {
      * @brief Chooses the lightest lane count satisfying section and stability constraints.
      * @param options Geometry, load case, and material limits.
      * @param layers Print schedule.
+     * @param taperSelected Compact an already selected full-core route during balanced sizing.
      * @return True if an admissible width exists for this route.
      */
-    [[nodiscard]] bool Size(const SliceOptions& options, std::span<const Layer> layers) noexcept;
+    [[nodiscard]] bool Size(
+        const SliceOptions&    options,
+        std::span<const Layer> layers,
+        bool                   taperSelected = false) noexcept;
 
     /**
      * @brief Computes the deposited bead width that fills the fixed lane pitch.

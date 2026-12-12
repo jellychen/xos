@@ -60,10 +60,10 @@ private:
     std::array<ComPtr<ID3D12Resource>, 3> buffers_;
 
     /**
-     * @brief Window lifetime and current allocation extent.
+     * @brief Window lease and the native swap-chain extent, even during buffer reacquisition.
      */
     Surface   surface_;
-    PixelSize size_{};
+    PixelSize allocation_size_{};
 
     /**
      * @brief Composition objects retained for transparent desktop windows.

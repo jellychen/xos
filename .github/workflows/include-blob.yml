@@ -5,7 +5,10 @@ on:
     paths:
       - .github/workflows/include-blob.yml
       - benchmark/include-blob/**
+      - benchmark/mimalloc/run-wasi.mjs
       - benchmark/run-clean.py
+      - common/platform.lua
+      - common/types/system-support.h
       - components/include-blob/**
       - xmake.config.lua
       - xmake.lua
@@ -54,3 +57,85 @@ jobs:
           xmake-version: "3.1.0"
       - name: Build and test the xmake rule
         run: python benchmark/run-clean.py --include_blob_only=y
+      - name: Test automatic fallback and missing standard headers
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          build="$RUNNER_TEMP/include-blob-fallback"
+          cmake -S benchmark/include-blob -B "$build" -DCMAKE_ASM_FLAGS=-U__PTRDIFF_MAX__
+          cmake --build "$build" --parallel 4
+          ctest --test-dir "$build" --output-on-failure
+          assets="$build/include_blob_unsupported_tests-assets"
+          "$CXX" -std=c++20 -nostdinc -nostdinc++ -I. -I"$assets" \
+            benchmark/include-blob/unsupported-tests.cc "$assets"/include-blob/*.cc -o "$build/no-views"
+          "$build/no-views"
+
+  cross:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: Apple, os: macos-15}
+          - {target: Android, os: ubuntu-24.04}
+          - {target: OpenHarmony, os: macos-15}
+          - {target: WebAssembly, os: ubuntu-24.04}
+          - {target: Portable, os: macos-15}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.1"
+      - name: Link Apple device binaries
+        if: matrix.target == 'Apple'
+        run: |
+          for spec in iphoneos:arm64 watchos:arm64_32 appletvos:arm64 applexros:arm64; do
+            python3 benchmark/run-clean.py --include_blob_only=y -p "${spec%:*}" -a "${spec#*:}" -y -- xmake build -a
+          done
+      - name: Link Android and Wear OS binaries
+        if: matrix.target == 'Android'
+        run: |
+          sdkmanager "ndk;29.0.14206865"
+          for arch in arm64-v8a armeabi-v7a x86 x86_64; do
+            python3 benchmark/run-clean.py --include_blob_only=y -p android -a "$arch" \
+              "--ndk=$ANDROID_HOME/ndk/29.0.14206865" -y -- xmake build -a
+          done
+      - name: Link OpenHarmony binaries
+        if: matrix.target == 'OpenHarmony'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --output ohsdk.tar.gz \
+            'https://repo.huaweicloud.com/openharmony/os/5.0.0-Release/L2-SDK-MAC-M1-PUBLIC.tar.gz'
+          echo '55251a081bb4a18c42a7f6c482f34e8c38ce0a3b95cef9dd8548019c25e9dc87  ohsdk.tar.gz' | shasum -a 256 -c -
+          sdk_zip=sdk/packages/ohos-sdk/darwin/native-darwin-arm64-5.0.0.71-Release.zip
+          tar -xzf ohsdk.tar.gz "$sdk_zip"
+          unzip -q "$sdk_zip"
+          cd "$GITHUB_WORKSPACE"
+          python3 benchmark/run-clean.py --include_blob_only=y -p harmony -a arm64-v8a \
+            --toolchain=hdk "--sdk=$RUNNER_TEMP/native" -y -- xmake build -a
+      - name: Run Emscripten and WASI tests under Node
+        if: matrix.target == 'WebAssembly'
+        run: |
+          sdk=wasi-sdk-34.0-x86_64-linux
+          curl --fail --location --retry 3 \
+            "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$sdk.tar.gz" \
+            --output "$RUNNER_TEMP/$sdk.tar.gz"
+          sha256sum --check <<< "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  $RUNNER_TEMP/$sdk.tar.gz"
+          tar -xzf "$RUNNER_TEMP/$sdk.tar.gz" -C "$RUNNER_TEMP"
+          python3 benchmark/run-clean.py --include_blob_only=y -p cross -a wasm32 --toolchain=wasi \
+            --target_os=wasi "--sdk=$RUNNER_TEMP/$sdk" -y
+          emsdk="$RUNNER_TEMP/emsdk"
+          git clone --depth 1 --branch 5.0.0 https://github.com/emscripten-core/emsdk.git "$emsdk"
+          "$emsdk/emsdk" install 5.0.0
+          "$emsdk/emsdk" activate 5.0.0
+          source "$emsdk/emsdk_env.sh"
+          python3 benchmark/run-clean.py --include_blob_only=y -p wasm -a wasm32 "--emsdk=$emsdk" -y
+      - name: Run portable cross configurations with the host ABI
+        if: matrix.target == 'Portable'
+        run: |
+          for system in FreeBSD NetBSD OpenBSD "DragonFly BSD" BSD Solaris AIX Haiku Cygwin Generic; do
+            python3 benchmark/run-clean.py --include_blob_only=y -p cross -a arm64 \
+              --toolchain=clang "--target_os=$system" -y
+          done

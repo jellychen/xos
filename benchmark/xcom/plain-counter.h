@@ -53,6 +53,14 @@ public:
     }
 
     /**
+     * @brief Provide a C++ overload alongside the method exported through the ABI.
+     * @return Incremented value.
+     */
+    [[nodiscard]] std::uint32_t Add() noexcept {
+        return Add(1);
+    }
+
+    /**
      * @brief Read the current counter.
      * @return Stored value.
      */

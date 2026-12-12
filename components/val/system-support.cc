@@ -5,15 +5,17 @@
 
 #include "system-support.h"
 
+#include "wire-format.h"
+
 namespace XOS::Val {
 
 /**
  * @brief Report the current system and build's packed value support.
- * @details The value and codec implementations are portable across the configured targets.
+ * @details The portable implementation depends on the target ABI and floating-point mode.
  * @return The component's system support level.
  */
 XOS::SystemSupport IsCurrentSystemSupported() noexcept {
-    return SystemSupport::SUPPORTED;
+    return Detail::kWireSupported ? SystemSupport::SUPPORTED : SystemSupport::UNSUPPORTED;
 }
 
 }  // namespace XOS::Val

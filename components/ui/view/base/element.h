@@ -32,6 +32,7 @@
 #include <map>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 class SkCanvas;
@@ -211,6 +212,12 @@ public:
      * @return Borrowed identifier, valid until its next assignment.
      */
     [[nodiscard]] std::string_view GetId() const noexcept;
+
+    /**
+     * @brief Borrow the immediate parent in the current element tree.
+     * @return Parent or null for root and detached views. Requery after tree mutations.
+     */
+    [[nodiscard]] Element* GetParent() const noexcept;
 
     /**
      * @brief Get the live scene that contains this element.
@@ -482,6 +489,13 @@ public:
     [[nodiscard]] bool HasAnimation(AnimationId id) const noexcept;
 
     /**
+     * @brief Read whether a registered animation is paused or waiting for explicit playback.
+     * @param id Registered animation identity.
+     * @return True for a live paused track.
+     */
+    [[nodiscard]] bool IsAnimationPaused(AnimationId id) const noexcept;
+
+    /**
      * @brief Cancel a running animation without delivering its completion callback.
      * @param id Identity returned by this view.
      * @return True when a track was removed.
@@ -572,6 +586,16 @@ public:
     ListenerId AddEventListener(std::string type, EventPhase phase, EventHandler handler);
 
     /**
+     * @brief Observe this element directly, matching an XML on-* binding.
+     * @param type Case-sensitive event name.
+     * @param handler Receiver retained until removal or element destruction.
+     * @return Listener identity, or zero for an invalid listener.
+     */
+    ListenerId AddEventListener(std::string type, EventHandler handler) {
+        return AddEventListener(std::move(type), EventPhase::TARGET, std::move(handler));
+    }
+
+    /**
      * @brief Remove an event listener, including during dispatch.
      * @param id Identity returned by AddEventListener.
      */
@@ -636,12 +660,6 @@ protected:
      * @param automaticFrame True when the component's OnFrame hook needs native frames.
      */
     Element(bool measure, bool automaticFrame);
-
-    /**
-     * @brief Borrow the immediate parent for container-owned semantics.
-     * @return Parent or null for detached and root views.
-     */
-    [[nodiscard]] Element* GetParent() const noexcept;
 
     /**
      * @brief Flag any private retained content when the application requests a redraw.

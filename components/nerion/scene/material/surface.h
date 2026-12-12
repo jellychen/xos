@@ -506,14 +506,18 @@ public:
 
     /**
      * @brief Check whether Basic needs dedicated coverage, baked lighting or cube bindings.
+     * @param cubeAvailable Whether this renderer has an image for the assigned cube.
      * @return True only when at least one map contributes to the camera output.
      */
-    [[nodiscard]] bool MappedUnlit() const noexcept {
+    [[nodiscard]] bool MappedUnlit(bool cubeAvailable = true) const noexcept {
         return std::holds_alternative<std::monostate>(shading_) &&
-               ((unlit_.environment_.env_map_ && unlit_.environment_.reflectivity_ != 0.0f) ||
+               ((cubeAvailable && unlit_.environment_.env_map_ &&
+                 unlit_.environment_.reflectivity_ != 0.0f) ||
                 unlit_.light_map_ || (unlit_.ao_map_ && unlit_.ao_map_intensity_ != 0.0f) ||
-                (unlit_.alpha_map_ && unlit_.alpha_mode_ != MeshBasicOptions::AlphaMode::OPAQUE_ALPHA &&
-                 (Transparent() || alpha_hash_ || alpha_to_coverage_ || UnlitAlphaThreshold() > 0)));
+                (unlit_.alpha_map_ &&
+                 unlit_.alpha_mode_ != MeshBasicOptions::AlphaMode::OPAQUE_ALPHA &&
+                 (Transparent() || alpha_hash_ || alpha_to_coverage_ ||
+                  UnlitAlphaThreshold() > 0)));
     }
 
     /**

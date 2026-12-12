@@ -1,3 +1,19 @@
+local platform = xos_common_platform(get_config("plat") or os.host(), get_config("target_os"),
+    get_config("toolchain"))
+
+-- A known Wayland session exercises the same contract on builds with an X11 backend.
+if has_config("hooker_stub") or (not platform.windows and platform.system ~= "macos" and
+    not has_config("nxr_hooker_cygwin_win32")) then
+    target("hooker_unsupported_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("hooker")
+        add_files("unsupported-tests.cc")
+        set_runenv("XDG_SESSION_TYPE", "wayland")
+        add_tests("unsupported", {timeout = 10})
+    target_end()
+end
+
 if is_plat("macosx", "windows", "mingw", "linux", "bsd", "solaris") then
     target("hooker_stream_tests")
         set_kind("binary")

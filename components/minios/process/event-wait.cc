@@ -3,6 +3,10 @@
  * @brief User-visible clocks, timed sleeps and descriptor readiness scans.
  */
 
+#include "process/epoll.h"
+#include "process/kqueue.h"
+#include "process/io-ring.h"
+#include "process/event-fd.h"
 #include "process/event-wait.h"
 
 #include "abi/poll.h"
@@ -38,11 +42,17 @@ uint16_t Readiness(Process& process, const PollEntry& entry, bool& armConsole) n
         return kPollInvalid;
     }
 
-    OpenDescription& description = *slot->Get();
-    uint16_t         events      = 0;
+    return DescriptionEvents(*slot->Get(), entry.events_, armConsole);
+}
+
+}  // namespace
+
+uint16_t
+DescriptionEvents(OpenDescription& description, uint16_t requested, bool& armConsole) noexcept {
+    uint16_t events = 0;
     switch (description.kind_) {
     case DescriptorKind::CONSOLE_IN:
-        if ((entry.events_ & kPollReadMask) != 0) {
+        if ((requested & kPollReadMask) != 0) {
             if (TerminalReadable()) {
                 events = kPollReadMask;
             } else {
@@ -57,10 +67,15 @@ uint16_t Readiness(Process& process, const PollEntry& entry, bool& armConsole) n
     case DescriptorKind::PIPE_READ:
     case DescriptorKind::PIPE_WRITE:  events = PipeEvents(description); break;
     case DescriptorKind::SOCKET:
-    case DescriptorKind::STREAM:      events = SocketEvents(description, entry.events_); break;
+    case DescriptorKind::STREAM:      events = SocketEvents(description, requested); break;
+    case DescriptorKind::KQUEUE:      events = KqueueEvents(description, armConsole); break;
+    case DescriptorKind::RING:        events = RingEvents(description); break;
+    case DescriptorKind::EPOLL:       events = EpollEvents(description, armConsole); break;
+    case DescriptorKind::EVENT:
+    case DescriptorKind::TIMER:       events = EventFdEvents(description); break;
     case DescriptorKind::FREE:        events = kPollInvalid; break;
     }
-    return static_cast<uint16_t>(events & (entry.events_ | kPollAlways));
+    return static_cast<uint16_t>(events & (requested | kPollAlways));
 }
 
 /**
@@ -104,6 +119,8 @@ bool WaitForReadiness(Thread& thread, bool armConsole) noexcept {
     return true;
 }
 
+namespace {
+
 /**
  * @brief Checks every pollfd before deciding to wait or write results.
  * @param thread Calling thread and timeout owner.
@@ -112,28 +129,60 @@ bool WaitForReadiness(Thread& thread, bool armConsole) noexcept {
  * @return Ready entry count, a negative error, or the internal wait marker.
  */
 int ScanPoll(Thread& thread, uintptr_t address, uint64_t count) noexcept {
-    if (count > kDescriptorCount) {
+    if (count > thread.process_->limits_.descriptors_.rlim_cur) {
         return -kInvalid;
     }
-    Process&     process = *thread.process_;
-    PollEntry    entries[kDescriptorCount];
-    const size_t bytes = count * sizeof(PollEntry);
-    if (!process.space_.Allows(address, bytes, MemoryAccess::READ_WRITE) ||
-        !process.space_.Read(entries, address, bytes)) {
+    Process&         process = *thread.process_;
+    constexpr size_t kBatch  = 32;
+    PollEntry        entries[kBatch];
+    const size_t     bytes = count * sizeof(PollEntry);
+    if (!process.space_.Allows(address, bytes, MemoryAccess::READ_WRITE)) {
         return -kFault;
     }
 
-    int  ready      = 0;
     bool armConsole = false;
-    for (size_t index = 0; index < count; ++index) {
-        PollEntry& entry = entries[index];
-        entry.result_    = Readiness(process, entry, armConsole);
-        ready += entry.result_ != 0;
+    bool publish    = false;
+    int  ready      = 0;
+    /*
+     * Keep a fixed stack footprint even for a million pollfds. Probe until the first
+     * ready batch, then publish in bounded chunks. A parked caller retains its input.
+     */
+    for (size_t base = 0; base < count; base += kBatch) {
+        const size_t batch = count - base < kBatch ? count - base : kBatch;
+        const auto   input = address + base * sizeof(PollEntry);
+        if (!process.space_.Read(entries, input, batch * sizeof(PollEntry))) {
+            return -kFault;
+        }
+        for (size_t i = 0; i < batch; ++i) {
+            entries[i].result_ = Readiness(process, entries[i], armConsole);
+            ready += entries[i].result_ != 0;
+        }
+        if (!publish && (ready || base + batch == count)) {
+            if (!ready && WaitForReadiness(thread, armConsole)) {
+                return kWaitForIo;
+            }
+            if (!process.space_.PrepareWrite(address, bytes)) {
+                return -kFault;
+            }
+            publish              = true;
+            const uint16_t empty = 0;
+            for (size_t i = 0; i < base; ++i) {
+                const auto output = address + i * sizeof(PollEntry) + offsetof(PollEntry, result_);
+                if (!process.space_.WriteDirect(output, &empty, sizeof(empty))) {
+                    return -kFault;
+                }
+            }
+        }
+        if (publish) {
+            for (size_t i = 0; i < batch; ++i) {
+                const auto output = input + i * sizeof(PollEntry) + offsetof(PollEntry, result_);
+                if (!process.space_.WriteDirect(output, &entries[i].result_, sizeof(uint16_t))) {
+                    return -kFault;
+                }
+            }
+        }
     }
-    if (ready == 0 && WaitForReadiness(thread, armConsole)) {
-        return kWaitForIo;
-    }
-    return process.space_.Write(address, entries, bytes) ? ready : -kFault;
+    return !count && WaitForReadiness(thread, false) ? kWaitForIo : ready;
 }
 
 }  // namespace

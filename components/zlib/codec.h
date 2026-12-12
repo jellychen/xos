@@ -100,6 +100,13 @@ protected:
 };
 
 /**
+ * @brief Check whether a stream mode has an enabled backend.
+ * @param mode Wire format and direction.
+ * @return True if the stream can be constructed in this build.
+ */
+[[nodiscard]] bool IsModeSupported(Mode mode) noexcept;
+
+/**
  * @brief Create a native zlib engine.
  * @param mode zlib-family format and direction.
  * @param options Native configuration.

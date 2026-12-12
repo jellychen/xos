@@ -101,7 +101,7 @@ bool ReadClock(int clock, bool resolution, TimeValue& result) noexcept {
         result = {resolution ? 1 : *reinterpret_cast<volatile uint32_t*>(kRtcData), 0};
         return true;
     }
-    if (clock != kClockMonotonic) {
+    if (clock != kClockMonotonic && clock != kClockBoottime) {
         return false;
     }
     if (resolution) {

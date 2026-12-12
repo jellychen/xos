@@ -7,13 +7,19 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <vector>
 
 #if defined(__APPLE__)
 #include <malloc/malloc.h>
 #elif defined(_WIN32)
 #include <windows.h>
 #else
-#include <dlfcn.h>
+/**
+ * @brief Probes ownership without pulling an object from a static archive.
+ * @param address Live allocation to check when the symbol is already linked.
+ * @return True when mimalloc owns the allocation.
+ */
+extern "C" bool mi_any_heap_contains(const void* address) __attribute__((weak));
 #endif
 
 namespace {
@@ -24,7 +30,7 @@ namespace {
 void* const kStartupBlock = std::malloc(73);
 
 /**
- * @brief Verifies the origin of a standard allocation without referencing mimalloc at link time.
+ * @brief Verifies ownership without forcing the linker to include the allocator.
  * @param block A live standard allocation.
  * @return True if the link activated the platform allocation override.
  */
@@ -49,29 +55,28 @@ bool CheckOverride(const void* block) {
             : reinterpret_cast<ContainsAddress>(GetProcAddress(dll, "mi_any_heap_contains"));
     return contains != nullptr && contains(block);
 #else
-    // Both standard functions must resolve in the executable ahead of the C and C++ runtimes.
-    const auto cppAllocate = static_cast<void* (*)(std::size_t)>(&::operator new);
-    Dl_info    mallocInfo{};
-    Dl_info    newInfo{};
-    Dl_info    executableInfo{};
-    return dladdr(reinterpret_cast<const void*>(&std::malloc), &mallocInfo) != 0 &&
-           dladdr(reinterpret_cast<const void*>(cppAllocate), &newInfo) != 0 &&
-           dladdr(reinterpret_cast<const void*>(&CheckOverride), &executableInfo) != 0 &&
-           mallocInfo.dli_fbase == executableInfo.dli_fbase &&
-           newInfo.dli_fbase == executableInfo.dli_fbase;
+    /*
+     * A weak reference stays unresolved if the linker discarded the archive. Directly checking
+     * the block also works for static ELF executables and Wasm modules without a dynamic loader.
+     */
+    return mi_any_heap_contains != nullptr && mi_any_heap_contains(block);
 #endif
 }
 
 }  // namespace
 
 /**
- * @brief Checks a startup C allocation and an ordinary allocation by global operator new.
- * @return Zero when both standard allocation paths use mimalloc.
+ * @brief Checks a startup C allocation, global operator new and the default STL allocator.
+ * @return Zero when all three standard allocation paths use mimalloc.
  */
 int main() {
-    // Call operator new directly so the compiler cannot elide the allocation.
-    void* const cppBlock   = ::operator new(221);
-    const bool  overridden = CheckOverride(kStartupBlock) && CheckOverride(cppBlock);
+    /*
+     * Keep all allocations live while probing their actual addresses.
+     */
+    void* const            cppBlock = ::operator new(221);
+    const std::vector<int> values(256, 7);
+    const bool             overridden =
+        CheckOverride(kStartupBlock) && CheckOverride(cppBlock) && CheckOverride(values.data());
     ::operator delete(cppBlock);
     std::free(kStartupBlock);
 

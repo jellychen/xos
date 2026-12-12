@@ -24,13 +24,21 @@
 #include "platform/macos/appkit-window-surface.h"
 #elif defined(XOS_PICASSO_HAS_UIKIT)
 #include "platform/ios/uikit-window-surface.h"
+#elif defined(XOS_PICASSO_HAS_WATCHKIT)
+#include "platform/watchos/watchkit-window-surface.h"
 #elif defined(XOS_PICASSO_HAS_ANDROID_WINDOW)
 #include "platform/android/android-window-surface.h"
 #elif defined(XOS_PICASSO_HAS_HARMONY_WINDOW)
 #include "platform/harmony/harmony-window-surface.h"
 #elif defined(XOS_PICASSO_HAS_WIN32)
 #include "platform/windows/win32-window-surface.h"
-#elif defined(XOS_PICASSO_HAS_X11)
+#elif defined(XOS_PICASSO_HAS_HAIKU)
+#include "platform/haiku/haiku-window-surface.h"
+#elif defined(XOS_PICASSO_HAS_WEB_CANVAS)
+#include "platform/emscripten/web-canvas-surface.h"
+#endif
+
+#if defined(XOS_PICASSO_HAS_X11)
 #include "platform/linux/x11-window-surface.h"
 #endif
 

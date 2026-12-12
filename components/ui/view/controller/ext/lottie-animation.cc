@@ -6,7 +6,7 @@
 #include "lottie.h"
 
 #include "platform/system-fonts.h"
-#include "view/layout/fit-rect.h"
+#include "renderer/fit-rect.h"
 
 #include "include/core/SkStream.h"
 #include "modules/skottie/include/Skottie.h"
@@ -29,7 +29,8 @@ constexpr char kFinishedEvent[] = "finished";
 /**
  * @brief Construct an empty asset view.
  */
-LottieView::LottieView() = default;
+LottieView::LottieView() : Element(true, false) {
+}
 
 /**
  * @brief Dispose of the current Skia asset.
@@ -66,6 +67,7 @@ void LottieView::Play() noexcept {
             Seek(0);
         }
         playing_ = true;
+        SetFrameUpdatesEnabled(static_cast<bool>(animation_));
         last_frame_.reset();
         Invalidate();
     }
@@ -76,6 +78,7 @@ void LottieView::Play() noexcept {
  */
 void LottieView::Pause() noexcept {
     playing_ = false;
+    SetFrameUpdatesEnabled(false);
     last_frame_.reset();
 }
 
@@ -129,6 +132,7 @@ bool LottieView::Load(SkStream& stream, std::string_view directory) {
         return false;
     }
     animation_ = std::move(animation);
+    SetFrameUpdatesEnabled(playing_);
     Seek(0);
     InvalidateMeasurement();
     return true;

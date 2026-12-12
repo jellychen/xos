@@ -13,7 +13,11 @@ namespace XOS::Subscriber {
  * @return The component's system support level.
  */
 XOS::SystemSupport IsCurrentSystemSupported() noexcept {
+#if defined(XOS_SUBSCRIBER_UNSUPPORTED)
+    return SystemSupport::UNSUPPORTED;
+#else
     return SystemSupport::SUPPORTED;
+#endif
 }
 
 }  // namespace XOS::Subscriber

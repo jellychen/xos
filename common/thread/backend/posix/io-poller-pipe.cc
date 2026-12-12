@@ -8,6 +8,7 @@
 #if !defined(__APPLE__) && (!defined(__linux__) || defined(__OHOS__))
 
 #include "../../../diagnostics/check.h"
+#include "../../../process/backend/posix/pipe-descriptors.h"
 
 #include <array>
 #include <cerrno>
@@ -30,6 +31,8 @@ void IoPoller::OpenNative() {
         throw std::system_error(errno, std::generic_category(), "pipe2");
     }
 #else
+    // Serialize the non-atomic pipe setup with Common-managed child launches.
+    const std::lock_guard lock(ProcessLaunchMutex());
     if (pipe(pipeFds.data()) == -1) {
         throw std::system_error(errno, std::generic_category(), "pipe");
     }

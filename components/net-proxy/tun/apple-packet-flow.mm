@@ -18,6 +18,18 @@
 #include <unistd.h>
 
 #import <Foundation/Foundation.h>
+
+namespace XOS::NetProxy {
+namespace {
+
+/**
+ * @brief Keep the parameter opaque until the tvOS availability check has succeeded.
+ */
+using PacketFlow = NEPacketTunnelFlow*;
+
+}  // namespace
+}  // namespace XOS::NetProxy
+
 #import <NetworkExtension/NetworkExtension.h>
 
 namespace XOS::NetProxy {
@@ -118,7 +130,7 @@ struct PendingRead {
 /**
  * @brief Owns a configured Apple packet flow with at most one buffered batch.
  */
-class ApplePacketDevice final : public PacketDevice {
+class API_AVAILABLE(tvos(17.0)) ApplePacketDevice final : public PacketDevice {
 public:
 
     /**
@@ -294,14 +306,19 @@ private:
  * @brief Route an Apple extension flow through the common virtual-network interface.
  * @param flow Configured flow retained by the wrapper.
  * @param name Logical name to expose through GetName().
- * @return Owned virtual network or invalid_argument if the flow is null.
+ * @return Owned network, invalid_argument for a missing flow, or operation_not_supported.
  * @throws std::bad_alloc If allocating the device or its counters fails.
  */
-Result<VirtualNetwork> AdoptApplePacketFlow(NEPacketTunnelFlow* flow, std::string_view name) {
-    if (flow == nil) {
-        return Result<VirtualNetwork>::Failure(std::make_error_code(std::errc::invalid_argument));
+Result<VirtualNetwork> AdoptApplePacketFlow(PacketFlow flow, std::string_view name) {
+    if (@available(tvOS 17.0, *)) {
+        if (flow == nil) {
+            return Result<VirtualNetwork>::Failure(
+                std::make_error_code(std::errc::invalid_argument));
+        }
+        return VirtualNetwork::Adopt(std::make_unique<ApplePacketDevice>(flow, name));
     }
-    return VirtualNetwork::Adopt(std::make_unique<ApplePacketDevice>(flow, name));
+    return Result<VirtualNetwork>::Failure(
+        std::make_error_code(std::errc::operation_not_supported));
 }
 
 }  // namespace XOS::NetProxy

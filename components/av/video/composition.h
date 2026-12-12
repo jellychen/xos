@@ -14,7 +14,6 @@
 #include "mux-options.h"
 #include "video-clip.h"
 
-#include <future>
 #include <vector>
 
 namespace XOS::AV {
@@ -55,6 +54,7 @@ public:
     Result<std::unique_ptr<CompositionPreview>> OpenPreview(
         const CompositionSettings& settings = {}) const;
 
+#if XOS_AV_HAS_ASYNC
     /**
      * @brief Prepare a preview snapshot off the caller's thread.
      * @param settings Configuration and callbacks copied into the task.
@@ -62,6 +62,7 @@ public:
      */
     std::future<Result<std::unique_ptr<CompositionPreview>>> OpenPreviewAsync(
         CompositionSettings settings = {}) const;
+#endif
 
     /**
      * @brief Render the timeline and publish an MP4 after finalization.
@@ -72,6 +73,7 @@ public:
     Result<> Export(const std::filesystem::path& output, const CompositionSettings& settings = {})
         const;
 
+#if XOS_AV_HAS_ASYNC
     /**
      * @brief Render a snapshot of the timeline on a background worker.
      * @param output Owned destination path.
@@ -89,6 +91,7 @@ public:
      * @return Job handle that can be polled or cancelled without waiting on the worker.
      */
     ExportJob StartExport(std::filesystem::path output, CompositionSettings settings = {}) const;
+#endif
 
     /**
      * @brief Probe hardware MP4 encoding without creating a file.
@@ -112,6 +115,7 @@ public:
         const std::filesystem::path& output,
         const MuxOptions&            options = {});
 
+#if XOS_AV_HAS_ASYNC
     /**
      * @brief Combine compressed tracks on a background worker.
      * @param video Owned video source path.
@@ -125,6 +129,7 @@ public:
         std::filesystem::path audio,
         std::filesystem::path output,
         MuxOptions            options = {});
+#endif
 
 private:
 

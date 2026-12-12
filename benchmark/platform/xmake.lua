@@ -61,7 +61,7 @@ if is_plat("macosx") then
     target_end()
 end
 
-if is_plat("watchos", "appletvos", "applexros") then
+if is_plat("iphoneos", "watchos", "appletvos", "applexros") then
     target("platform_apple_target_tests")
         set_kind("binary")
         set_languages("cxx20")
@@ -147,6 +147,7 @@ if is_plat("macosx", "windows", "mingw", "linux") then
             add_files("../../components/platform/backend/impls/generic/posix-file-metadata.cc")
         end
         add_tests("retired_callbacks", {group = "platform-release", timeout = 20})
+        add_tests("setup_recovery", {group = "platform-release", timeout = 20, runargs = {"--setup-recovery"}})
         add_tests("cancel_drain", {group = "platform-release", timeout = 20, runargs = {"--cancel-drain"}})
     target_end()
 end

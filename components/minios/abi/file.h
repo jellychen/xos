@@ -11,6 +11,8 @@
 namespace XOS::MiniOS::Abi {
 
 constexpr unsigned kCloseOnExec           = 1;
+constexpr unsigned kFcntlSetPipeSize = 1031;
+constexpr unsigned kFcntlGetPipeSize = 1032;
 constexpr unsigned kFcntlDuplicate        = 0;
 constexpr unsigned kFcntlGetFd            = 1;
 constexpr unsigned kFcntlGetFl            = 3;

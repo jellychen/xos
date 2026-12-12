@@ -62,7 +62,8 @@ public:
     /**
      * @brief Connect to an absolute ws:// or wss:// URL and complete the upgrade.
      * @param url Absolute ws:// or wss:// endpoint.
-     * @throws Error If the transport fails or Disconnect cancels the handshake.
+     * @throws Error With UNSUPPORTED for a missing backend capability, CANCELLED for
+     * a cancelled handshake or the corresponding error for a transport failure.
      * @throws std::logic_error If another connection is open or connecting.
      */
     void Connect(std::string_view url);

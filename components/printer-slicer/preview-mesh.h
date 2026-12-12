@@ -58,6 +58,15 @@ using PreviewResult = std::variant<PreviewMesh, SliceError>;
     std::span<const Layer> layers,
     const PreviewOptions&  options = {}) noexcept;
 
+/**
+ * @brief Triangulates the rounded footprint of each support or interface extrusion segment.
+ * @param layers Ordered, bed-relative deposition layers.
+ * @param options Optional layer selection, triangle cap and cancellation.
+ * @return Indexed stroke solids and layer ranges. Adjacent stroke solids may overlap at joints.
+ */
+[[nodiscard]] PreviewResult BuildSupportMesh(
+    std::span<const Layer> layers,
+    const PreviewOptions&  options = {}) noexcept;
 }
 
 #endif

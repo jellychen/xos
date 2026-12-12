@@ -45,6 +45,20 @@ float4 NxrShadowMaterialColor(NXR_SHADOW_MATERIAL_PARAMETERS float4 raster,
             visibility *= NxrShadowVisibility(NXR_SHADOW_ARGUMENTS index, position, normal,
                                               lighting.lights[index].xyz, pixel);
         }
+        /*
+         * Rectangle slots grow backwards. Shadow-only receivers use the same
+         * finite-light and environment filters as the forward material.
+         */
+        float areaCount = lighting.environment.w;
+        int rectangles = int(areaCount < 0.0 ? -areaCount - 1.0 : areaCount);
+        int keys = int(lighting.diffuseGradient[1].w);
+        for (int offset = 0; offset < rectangles + keys; ++offset) {
+            int slot = offset < rectangles ? NXR_MAX_LIGHTS - 1 - offset :
+                int(lighting.camera.w) + offset - rectangles;
+            if (shadowData.lights[slot].x > 0.0) {
+                visibility *= NxrAreaVisibility(NXR_SHADOW_ARGUMENTS slot, position, normal);
+            }
+        }
     }
 #endif
     float coverage = opacity * (1.0 - visibility);

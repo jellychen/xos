@@ -6,7 +6,10 @@
 #include "fixtures.h"
 
 #include <components/barcode/barcode.h>
+#include <components/barcode/qr-support.h>
+#if XOS_BARCODE_HAS_QR
 #include <components/barcode/reed-solomon.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -59,6 +62,18 @@ void Check(bool passed, const char* name) {
     }
 }
 
+#if !XOS_BARCODE_HAS_QR
+/**
+ * @brief Ensures an unavailable build rejects a real QR without returning a text sentinel.
+ */
+void RunTests() {
+    constexpr int kSide  = (kBasicSide + 8) * 3;
+    const auto    pixels = Render(kBasic, kBasicSide, kSide, kSide, 3, kSide);
+    Check(IsCurrentSystemSupported() == SystemSupport::UNSUPPORTED, "unsupported build");
+    Check(!ScanQr(pixels, kSide, kSide), "valid QR without decoder");
+    Check(!ScanQr({}, 0, 0), "invalid input without decoder");
+}
+#else
 /**
  * @brief Verifies that a rendered QR symbol preserves its expected payload bytes.
  * @param modules Original QR module bits.
@@ -141,10 +156,16 @@ void CheckCorrection() {
  * @brief Exercises QR text modes, orientation, error correction, and pixel buffer validation.
  */
 void RunTests() {
+    Check(IsCurrentSystemSupported() == SystemSupport::SUPPORTED, "available decoder");
     CheckPayload(kBasic, kBasicSide, "https://example.com/qr", "QR URL");
-    CheckPayload(kUtf8, kUtf8Side, "你好，二维码 🌏", "UTF-8 ECI");
-    CheckPayload(kHanzi, kHanziSide, "二维码", "Hanzi mode");
-    CheckPayload(kKanji, kKanjiSide, "日本語", "Kanji mode");
+    CheckPayload(
+        kUtf8,
+        kUtf8Side,
+        "\xe4\xbd\xa0\xe5\xa5\xbd\xef\xbc\x8c\xe4\xba\x8c\xe7\xbb\xb4\xe7\xa0\x81\x20\xf0\x9f\x8c"
+        "\x8f",
+        "UTF-8 ECI");
+    CheckPayload(kHanzi, kHanziSide, "\xe4\xba\x8c\xe7\xbb\xb4\xe7\xa0\x81", "Hanzi mode");
+    CheckPayload(kKanji, kKanjiSide, "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e", "Kanji mode");
     CheckPayload(kLatin, kLatinSide, "caf\xc3\xa9", "Latin-1 to UTF-8");
     CheckPayload(kZeroByte, kZeroByteSide, std::string_view("ab\0cd", 5), "embedded NUL");
     CheckPayload(kEmpty, kEmptySide, "", "empty payload");
@@ -218,6 +239,8 @@ void RunTests() {
     Check(!ScanQr(pixels, kWidth, kHeight, PixelFormat::GRAY8, kStride), "truncated final row");
     Check(!ScanQr(Render({}, 0, 64, 64, 1, 64), 64, 64), "blank image");
 
+    Check(IsCurrentSystemSupported() == SystemSupport::SUPPORTED, "input-independent support");
+
     // One pixel per module cannot survive the half-resolution scan.
     Check(
         ScanQr(Render(kBasic, kBasicSide, 2561, 1441, 1, 2561), 2561, 1441) == kPayload,
@@ -277,6 +300,8 @@ void Measure(int width, int height, PixelFormat format, int scene) {
         samples[samples.size() * 95 / 100 - 1]);
 }
 
+#endif  // XOS_BARCODE_HAS_QR
+
 }  // namespace
 }  // namespace XOS::Barcode::Test
 
@@ -287,6 +312,8 @@ void Measure(int width, int height, PixelFormat format, int scene) {
  * @return Zero after a successful run.
  */
 int main(int argc, char** argv) {
+    static_assert(noexcept(XOS::Barcode::IsCurrentSystemSupported()));
+#if XOS_BARCODE_HAS_QR
     using XOS::Barcode::PixelFormat;
     using XOS::Barcode::Test::Measure;
 
@@ -298,9 +325,13 @@ int main(int argc, char** argv) {
         Measure(1920, 1080, PixelFormat::GRAY8, 2);
         Measure(3840, 2160, PixelFormat::GRAY8, 1);
         Measure(3840, 2160, PixelFormat::GRAY8, 2);
-    } else {
-        XOS::Barcode::Test::RunTests();
-        std::puts("Barcode tests passed");
+        return 0;
     }
+#else
+    (void)argc;
+    (void)argv;
+#endif
+    XOS::Barcode::Test::RunTests();
+    std::puts("Barcode tests passed");
     return 0;
 }

@@ -30,6 +30,7 @@ namespace XOS::Xcom {
     case XCOM_INVALID_COMPONENT:  return "XCOM_INVALID_COMPONENT";
     case XCOM_SERVICE_CYCLE:      return "XCOM_SERVICE_CYCLE";
     case XCOM_SHUTDOWN:           return "XCOM_SHUTDOWN";
+    case XCOM_ENTRY_NOT_FOUND:    return "XCOM_ENTRY_NOT_FOUND";
     default:                      return "XCOM_UNKNOWN_STATUS";
     }
 }

@@ -1,0 +1,94 @@
+# MiniOS 内核驱动开发
+
+驱动核心采用 Linux [设备绑定](https://docs.kernel.org/driver-api/driver-model/binding.html) 和 [托管资源](https://docs.kernel.org/driver-api/driver-model/devres.html) 的设计思路。MiniOS 提供自己的 C++20 内核接口，驱动静态链接，不能直接加载 Linux 的 `.ko` 文件。
+
+## 先看现有设备
+
+在内核串口 `mini>` 输入 `devices`。默认 AArch64 配置的一次输出如下。
+
+```text
+platform 1 irq 33 pl011
+virtio-mmio 4 irq 79 virtio-rng
+```
+
+每行依次列出总线、总线内的设备 ID、中断号和驱动名。设备没有匹配或探测失败时显示 `unbound`，等待依赖时显示 `deferred`。IRQ 会随板卡和 QEMU 设备顺序变化。
+
+| 入口 | 职责 |
+| --- | --- |
+| [driver.h](driver.h) | 驱动名、ID、探测、移除和中断回调 |
+| [device.h](device.h) | 硬件资源、驱动私有数据、逆序清理和中断分发 |
+| [driver-bus.h](driver-bus.h) | 注册、枚举、绑定、重试及解绑 |
+| [platform-bus.cc](platform-bus.cc) | 八个目标都在页分配器启动前绑定串口 |
+| [virt-devices.cc](../arch/arm64/virt-devices.cc) | AArch64 的板级地址、槽位、GIC 映射和驱动表 |
+| [virtio-mmio.cc](virtio-mmio.cc) | 现代 VirtIO 特性协商、复位和中断确认 |
+| [virtio-input.cc](virtio-input.cc) | 多实例驱动、DMA 队列、失败回滚示例 |
+
+## 添加一个内置驱动
+
+1. 在 `drivers/` 创建头文件和实现，以 `components/minios` 为 include 根。在相应架构的 Makefile 对象列表里加入实现。AArch64 自动收集 `drivers/virtio-*.cc`。
+2. 在板级代码提供稳定的 `Device` 存储和 `DeviceResource`。同一总线拥有一个地址域和一个 IRQ 域，地址范围不能重叠，中断线独占。轮询设备填 `UINT32_MAX`。没有映射的物理地址须先由板级代码建立映射。
+3. 调用 `Register` 注册静态驱动描述符，调用 `Add` 枚举设备。两者任意顺序均可。两者返回值只表示注册或枚举成功，可用 `Owner()` 查询实际绑定。
+4. 在 `probe_` 回调检查资源大小和硬件能力。用 `SetData` 保存实例指针，用 `Manage` 登记释放动作。每个动作必须检查返回值，登记失败时自行释放本次资源。依赖暂时不可用时返回 `DEFER`，依赖就绪后由总线拥有者调用 `RetryDeferred()` 做一轮有界重试。
+5. IRQ 入口先由板级代码识别设备，再调用 `Dispatch()`。回调只确认中断、记录事件和执行有界的唤醒，避免在中断里阻塞。控制器的中断结束操作由板级代码负责。
+
+下例是轮询驱动的注册片段。硬件实现负责提供 `ProbeSensor` 和 `StopSensor`，板级代码提供真实的设备 ID 和地址。对已枚举过的总线，只需注册一次驱动。
+
+```cpp
+#include "drivers/driver-bus.h"
+
+namespace XOS::MiniOS::Detail {
+
+ProbeResult ProbeSensor(Device& device) noexcept;
+void StopSensor(Device& device) noexcept;
+
+constinit const Driver kSensor{"sensor", 7, ProbeSensor, StopSensor};
+constinit Device g_sensor{};
+
+bool AttachSensor(DriverBus& bus, uintptr_t base) noexcept {
+    if (!bus.Register(kSensor)) {
+        return false;
+    }
+    if (!bus.Add(g_sensor, {7, UINT32_MAX, base, 0x100})) {
+        static_cast<void>(bus.Unregister(kSensor));
+        return false;
+    }
+    return g_sensor.Owner() == &kSensor;
+}
+
+}  // namespace XOS::MiniOS::Detail
+```
+
+## 生命周期与内存
+
+- 总线借用设备和驱动，直到 `Remove` 和 `Unregister`。调用方在 CPU 0 屏蔽本地 IRQ，并确保已有消费者停止访问。回调不能递归修改同一总线。当前每条总线容纳 8 个驱动，每个设备内联 3 个释放动作。枚举节点由板级提供，核心不申请堆内存。
+- 探测返回 `BOUND` 后才发布中断处理函数。`REJECT` 会逆序回滚并尝试下一个匹配项。`DEFER` 同样回滚，但保留等待状态。解绑先停止分发，再调用 `remove_`，随后逆序释放资源并清空私有数据。失败的探测不会调用 `remove_`。
+- VirtIO 驱动先登记 DMA 存储清理，再调用 `BeginVirtio` 登记传输复位，完成队列后调用 `StartVirtio`。回滚时先屏蔽 IRQ 并等待设备完成复位，再归还物理页。网卡使用 8 个 4 KiB 页，每个输入设备使用 1 页。没有对应设备时不分配这些页。
+- AArch64 当前绑定一块可写磁盘、一张网卡、一个随机数设备和至多两个输入设备。只读启动盘不会作为可写数据盘绑定。这些 VirtIO 设备仍在启动期枚举。通用 PCI 枚举、共享 IRQ 和打开文件的设备引用回收仍未实现。
+
+## Linux 和 Android 通用内核驱动源码
+
+[兼容头文件](../compat/linux/include/linux) 与 [C++20 适配器](../compat/linux/platform.cc) 覆盖 Linux 6.1 风格的 [platform_driver](https://docs.kernel.org/driver-api/driver-model/platform.html) 子集。以 [board-reg.c](linux/board-reg.c) 或 [pci-uart.c](linux/pci-uart.c) 为入口，在 `drivers/linux/` 增加 C 源文件，把文件名去掉 `.c` 后追加到 Makefile 的 `linux_drivers`。原有 `#include <linux/...>` 只在编译这些 C 文件时使用兼容头文件路径。内核继续以 `components/minios` 为 include 根。
+
+- 用 `module_platform_driver` 将描述符放进静态注册表。启动时登记，运行时重新绑定。板级负责提供生命周期稳定的 `platform_device`、设备树 compatible 字符串、一个已映射的 MMIO 或端口区间和可选的专用 IRQ。匹配先检查 OF 表，再按名称匹配。当前只有 Arm virt 为兼容层开放了 PL031 的 IRQ 34。
+- `probe` 可使用 `platform_get_resource`、`platform_get_irq`、`devm_platform_ioremap_resource`、`devm_kzalloc`、`devm_kcalloc`、`devm_request_irq`、`devm_add_action_or_reset` 及 drvdata 接口。兼容总线有 8 个设备槽和 8 个驱动槽，每次探测有 512 字节内存和 6 个清理回调。探测失败和 `-EPROBE_DEFER` 都会回滚，成功解绑先屏蔽 IRQ，再调用 `remove_new` 或 `remove`，最后逆序清理。
+- [一致性 DMA](../compat/linux/include/linux/dma-mapping.h) 提供 `dma_set_mask_and_coherent`、`dma_alloc_coherent`、`dma_free_coherent` 和 `dmam_alloc_coherent`。Arm virt 每次可申请一个 4 KiB 页以内的缓冲区，使用至少 32 位的连续地址掩码。托管分配随设备解绑和探测回滚回收。其他板型尚未定义 DMA 地址转换和缓存策略。
+- Linux 和 Android 通用内核驱动需要用这里的头文件重新编译，超出子集的接口要移植。没有 Linux 模块装载器、[Android GKI 二进制接口](https://source.android.com/docs/core/architecture/kernel/stable-kmi)、HAL、流式 DMA、IOMMU 或电源管理框架。测试使用本仓库的 C 驱动和模拟板卡，尚未验证外部厂商驱动。
+
+## 运行中卸载和设备热插拔
+
+在内核串口执行 `drivers`，每行显示内置驱动、注册状态和已绑定设备数。Arm 的 `board` 读取 PL031 时间，MIPS 的 `board` 读取 Malta FPGA 开关。卸载后 `board` 返回 `unavailable`，重载后可再次读取。代码仍驻留镜像，启动串口独立于兼容总线。
+
+```text
+drivers
+board
+driver unload board-reg
+board
+driver load board-reg
+driver retry
+```
+
+x86 和 x64 的 QEMU `pc` 机型为单个 `pci-serial` 保留根总线 `00:05.0` 和端口 `0xd800–0xd807`。在 QMP 中用 `device_add` 指定 `addr=0x5` 和独立 chardev。内核控制台空闲时每 40 ms 轮询一次，前台程序运行期间推迟处理。使用 `aux TEXT` 发出字符串，`aux-read` 读取一个字节的十进制值。支持 `driver unload pci-uart` 和 `driver load pci-uart`。收到 `device_del` 后先解绑并恢复 PCI 配置，再按 [QEMU ACPI PCI 热插拔协议](https://www.qemu.org/docs/master/specs/acpi_pci_hotplug.html) 确认弹出。自动化双向收发和复插示例见 [hotplug.py](../../../benchmark/minios/hotplug.py)。
+
+## 验证
+
+在仓库根目录运行 `python3 benchmark/minios/smoke.py --timeout 35 --uefi --desktop --network`。宿主测试覆盖两种注册顺序、冲突、回滚、延迟重试和解绑后的中断屏蔽。QEMU 校验每个目标的串口绑定，并在 AArch64 接入重复的 RNG、只读磁盘和未支持的设备。网络用例需要本机回环端口。

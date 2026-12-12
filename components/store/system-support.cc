@@ -9,14 +9,14 @@ namespace XOS::Store {
 
 /**
  * @brief Report the current system and build's local key-value storage support.
- * @details The linked LevelDB implementation provides the native storage backend.
+ * @details Only builds with the LevelDB implementation expose native storage.
  * @return The component's system support level.
  */
 XOS::SystemSupport IsCurrentSystemSupported() noexcept {
-#if defined(__wasm__) || defined(__wasi__) || defined(__EMSCRIPTEN__)
-    return SystemSupport::UNSUPPORTED;
-#else
+#if XOS_STORE_HAS_LEVELDB
     return SystemSupport::SUPPORTED;
+#else
+    return SystemSupport::UNSUPPORTED;
 #endif
 }
 

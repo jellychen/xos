@@ -1,6 +1,6 @@
 /**
  * @file semaphore.cc
- * @brief Process-private POSIX unnamed counting semaphores backed by futexes.
+ * @brief Private and process-shared POSIX unnamed counting semaphores backed by futexes.
  */
 
 #include "user/include/semaphore.h"
@@ -16,6 +16,8 @@ using XOS::MiniOS::User::WakeThreadWord;
 // A single CAS publishes a token and captures the waiter count before another thread can destroy
 // it.
 constexpr uint64_t kOneWaiter = uint64_t{1} << 32;
+// The high bit is immutable for the semaphore lifetime and preserves the original ABI size.
+constexpr uint64_t kShared = uint64_t{1} << 63;
 
 /**
  * @brief Gets the address of the token count used by the kernel's 32-bit futex comparison.
@@ -73,12 +75,13 @@ int Wait(sem_t& semaphore, clockid_t clock, const timespec* deadline) noexcept {
 
     // Register before retesting the count. A post either sees the registration or supplies a token
     // visible to the retest or to the futex comparison.
-    __atomic_add_fetch(&semaphore.state_, kOneWaiter, __ATOMIC_RELAXED);
+    const bool shared =
+        (__atomic_add_fetch(&semaphore.state_, kOneWaiter, __ATOMIC_RELAXED) & kShared) != 0;
     int status = 0;
     while (!TryAcquire(semaphore)) {
         status = deadline != nullptr && deadline->tv_sec < 0
                      ? ETIMEDOUT
-                     : WaitThreadWord(FutexAddress(semaphore), 0, deadline, clock);
+                     : WaitThreadWord(FutexAddress(semaphore), 0, deadline, clock, shared);
         if (status != 0 && status != EAGAIN) {
             break;
         }
@@ -93,7 +96,7 @@ int Wait(sem_t& semaphore, clockid_t clock, const timespec* deadline) noexcept {
 /**
  * @brief Initializes an unnamed semaphore in the process's address space.
  * @param semaphore Writable semaphore storage.
- * @param shared Nonzero requests process-shared operation, which is unsupported.
+ * @param shared Nonzero selects a shared key for a semaphore placed in shared memory.
  * @param value Initial token count.
  * @return Zero or -1 with errno set.
  */
@@ -101,10 +104,7 @@ extern "C" int sem_init(sem_t* semaphore, int shared, unsigned value) noexcept {
     if (semaphore == nullptr || value > SEM_VALUE_MAX) {
         return Fail(EINVAL);
     }
-    if (shared != 0) {
-        return Fail(ENOSYS);
-    }
-    *semaphore = {value};
+    *semaphore = {value | (shared ? kShared : 0)};
     return 0;
 }
 
@@ -117,7 +117,9 @@ extern "C" int sem_destroy(sem_t* semaphore) noexcept {
     if (semaphore == nullptr) {
         return Fail(EINVAL);
     }
-    return __atomic_load_n(&semaphore->state_, __ATOMIC_RELAXED) < kOneWaiter ? 0 : Fail(EBUSY);
+    return (__atomic_load_n(&semaphore->state_, __ATOMIC_RELAXED) & ~kShared) < kOneWaiter
+               ? 0
+               : Fail(EBUSY);
 }
 
 /**
@@ -137,8 +139,8 @@ extern "C" int sem_post(sem_t* semaphore) noexcept {
         }
     } while (!__atomic_compare_exchange_n(
         &semaphore->state_, &state, state + 1, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED));
-    if (state >= kOneWaiter) {
-        WakeThreadWord(word, 1);
+    if ((state & ~kShared) >= kOneWaiter) {
+        WakeThreadWord(word, 1, (state & kShared) != 0);
     }
     return 0;
 }

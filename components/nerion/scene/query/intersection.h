@@ -66,6 +66,14 @@ struct RayIntersection {
      * @brief Instance slot for an InstancedMesh, or source element for a line or point hit.
      */
     std::optional<std::size_t> instance_id_;
+    /**
+     * @brief Public BatchedMesh instance ID, independent of internal draw ordering.
+     */
+    std::optional<std::size_t> batch_id_;
+
+    /**
+     * @brief Source element of a line or point hit.
+     */
     std::optional<std::size_t> index_;
 
     /**

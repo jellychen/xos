@@ -7,6 +7,7 @@
 #define NXR_TRACER_TRACE_BACKEND_SUPPORT_H
 
 #include "trace-device-info.h"
+#include "trace-support.h"
 
 #include <string>
 #include <vector>
@@ -36,6 +37,14 @@ struct TraceBackendSupport {
      * @brief Compatible devices visible to this backend, in stable enumeration order.
      */
     std::vector<TraceDeviceInfo> devices_;
+
+    /**
+     * @brief Include the runtime device probe in the package support decision.
+     * @return UNSUPPORTED when this adapter has no usable device in the current process.
+     */
+    [[nodiscard]] XOS::SystemSupport Support() const noexcept {
+        return available_ ? SystemSupport::SUPPORTED : SystemSupport::UNSUPPORTED;
+    }
 };
 
 }  // namespace XOS::Nerion

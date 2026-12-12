@@ -5,6 +5,8 @@
 
 #include "auto-supports.h"
 
+#include "support-taper.h"
+
 #include "../../geometry/ring-index.h"
 #include "../../geometry/same-outlines.h"
 #include "../../geometry/extrusion-segments.h"
@@ -103,7 +105,7 @@ public:
         std::span<const EdgeIndex> sections,
         glm::dvec2                 origin,
         const SliceOptions&        options,
-        std::stop_token            stop,
+        StopToken                  stop,
         std::vector<Layer>&        layers)
         : sections_(sections),
           origin_(origin),
@@ -124,9 +126,10 @@ public:
     /**
      * @brief Samples each changed outer island on rows along its long axis and plans its supports.
      * @param tips Mesh minima sorted by local Z.
+     * @param timing Machine settings for selecting a load-qualified taper.
      * @return Failure or NONE when every requested contact has a route.
      */
-    SliceError Run(std::span<const glm::dvec3> tips) {
+    SliceError Run(std::span<const glm::dvec3> tips, const SupportTiming& timing) {
         for (const auto& edit : options_.support_contact_edits_) {
             if (!edits_.emplace(Key(edit.sampled_), edit.position_).second) {
                 return {ErrorCode::INVALID_OPTIONS, "Duplicate automatic support contact edit."};
@@ -210,7 +213,7 @@ public:
             return {
                 ErrorCode::INVALID_OPTIONS, "A support contact edit no longer matches this slice."};
         }
-        return {};
+        return SelectSupportTaper(layers_, tapers_, timing, stop_);
     }
 
 private:
@@ -454,7 +457,8 @@ private:
                 ++last;
             }
 
-            slab_axis_ = direction_;
+            const auto checkpoint = tapers_.size();
+            slab_axis_            = direction_;
             for (std::size_t i = first; i < last && error_.code_ == ErrorCode::NONE; ++i) {
                 RouteContacts(runs_[i].contacts_, runs_[i].continuous_);
             }
@@ -463,6 +467,7 @@ private:
             if (error_.code_ == ErrorCode::SUPPORT_STABILITY_FAILED && last - first > 1 &&
                 !shelves_.empty()) {
                 occupancy_.Rollback(layers_);
+                tapers_.resize(checkpoint);
                 error_ = {};
                 for (std::size_t i = last; i > first && error_.code_ == ErrorCode::NONE; --i) {
                     RouteContacts(runs_[i - 1].contacts_, runs_[i - 1].continuous_);
@@ -470,6 +475,7 @@ private:
             }
             if (error_.code_ == ErrorCode::SUPPORT_STABILITY_FAILED) {
                 occupancy_.Rollback(layers_);
+                tapers_.resize(checkpoint);
                 error_     = {};
                 slab_axis_ = Left(direction_);
                 PlanBands(std::span<const SupportRun>(runs_).subspan(first, last - first));
@@ -1208,13 +1214,21 @@ private:
      * @param route Size-checked and collision-checked route.
      */
     void Emit(const SupportRoute& route) {
+        auto        compact   = route;
+        const auto* mechanics = options_.ActiveSupportMechanics();
+        const bool  compare   = mechanics && mechanics->web_sizing_ == SupportWebSizing::BALANCED &&
+                             compact.Size(options_, layers_, true) &&
+                             compact.core_length_ < route.core_length_;
+        std::array<SupportFootprint, kMaxForkTips> narrower;
         std::array<SupportFootprint, kMaxForkTips> caps;
         for (std::size_t i = route.bottom_; i <= route.top_; ++i) {
             if (!CanContinue()) {
                 return;
             }
-            const auto n     = route.Sections(layers_, i, caps);
-            auto&      layer = layers_[i];
+            const auto n = route.Sections(layers_, i, caps);
+            // Forks begin narrowing only after all tips have merged into one connected stroke.
+            const bool shrinks = compare && compact.Sections(layers_, i, narrower) == n;
+            auto&      layer   = layers_[i];
             if (layer.paths_.size() + n * route.lanes_ > options_.max_paths_per_layer_) {
                 error_ = {ErrorCode::RESOURCE_LIMIT, "Automatic support path limit exceeded.", i};
                 return;
@@ -1234,6 +1248,14 @@ private:
                     if (lane % 2) {
                         std::swap(path.points_[0], path.points_[1]);
                     }
+                    if (shrinks && glm::dot(
+                                       caps[j].b_ - caps[j].a_ - (narrower[j].b_ - narrower[j].a_),
+                                       route.direction_) > 1e-8) {
+                        const auto alternate = route.Bead(narrower[j], lane, route.Width(layer));
+                        const auto start     = lane % 2 ? alternate.b_ : alternate.a_;
+                        const auto end       = lane % 2 ? alternate.a_ : alternate.b_;
+                        tapers_.push_back({i, layer.paths_.size(), start + origin_, end + origin_});
+                    }
                     path.support_form_ = route.form_;
                     layer.paths_.push_back(std::move(path));
                 }
@@ -1247,7 +1269,7 @@ private:
     std::span<const EdgeIndex> sections_;
     glm::dvec2                 origin_;
     const SliceOptions&        options_;
-    std::stop_token            stop_;
+    StopToken                  stop_;
     std::vector<Layer>&        layers_;
     /**
      * @brief Spatial reservations and candidate model landing layers discovered so far.
@@ -1255,6 +1277,10 @@ private:
     SupportOccupancy         occupancy_;
     SurfaceContacts          surface_;
     std::vector<std::size_t> shelves_;
+    /**
+     * @brief Narrower alternatives for committed or pending strokes, rolled back with their region.
+     */
+    std::vector<SupportTaper> tapers_;
     /**
      * @brief Unconsumed contact edits in original sampling coordinates.
      */
@@ -1302,16 +1328,19 @@ private:
  * @param options Sampling, load, and placement settings.
  * @param stop Cancellation token.
  * @param layers Destination for contacts and deposited support paths.
- * @param tips Elevated point minima and hanging ridge samples from the original welded mesh, in local coordinates.
+ * @param timing Machine settings for checking the full and tapered alternatives.
+ * @param tips Elevated point minima and hanging ridge samples from the original welded mesh, in
+ * local coordinates.
  * @return Failure or NONE.
  */
 SliceError BuildAutoSupports(
     std::span<const EdgeIndex>  sections,
     glm::dvec2                  origin,
     const SliceOptions&         options,
-    std::stop_token             stop,
+    StopToken                   stop,
     std::vector<Layer>&         layers,
-    std::span<const glm::dvec3> tips) {
+    std::span<const glm::dvec3> tips,
+    const SupportTiming&        timing) {
     if (layers.size() < 2 || options.support_density_ == 0.0) {
         return options.support_contact_edits_.empty()
                    ? SliceError{}
@@ -1319,7 +1348,6 @@ SliceError BuildAutoSupports(
                          ErrorCode::INVALID_OPTIONS,
                          "No automatic contacts exist for these edits."};
     }
-    return Planner(sections, origin, options, stop, layers).Run(tips);
+    return Planner(sections, origin, options, stop, layers).Run(tips, timing);
 }
-
 }

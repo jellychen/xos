@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 
@@ -35,9 +36,9 @@ std::array<std::uint8_t, 4> ReadCenter(const VulkanContext& context, const Vulka
         .sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
         .queueFamilyIndex = context.graphics_family_,
     };
-    CheckVulkan(vkCreateCommandPool(context.device_, &create, nullptr, &pool), "Host command pool");
+    CheckVulkan(::vkCreateCommandPool(context.device_, &create, nullptr, &pool), "Host command pool");
     const ScopeExit destroy(
-        [&]() noexcept { vkDestroyCommandPool(context.device_, pool, nullptr); });
+        [&]() noexcept { ::vkDestroyCommandPool(context.device_, pool, nullptr); });
 
     VkCommandBuffer                   commands{};
     const VkCommandBufferAllocateInfo allocate{
@@ -47,9 +48,9 @@ std::array<std::uint8_t, 4> ReadCenter(const VulkanContext& context, const Vulka
         .commandBufferCount = 1,
     };
     CheckVulkan(
-        vkAllocateCommandBuffers(context.device_, &allocate, &commands), "Host command buffer");
+        ::vkAllocateCommandBuffers(context.device_, &allocate, &commands), "Host command buffer");
     const VkCommandBufferBeginInfo begin{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    CheckVulkan(vkBeginCommandBuffer(commands, &begin), "Begin host consumer");
+    CheckVulkan(::vkBeginCommandBuffer(commands, &begin), "Begin host consumer");
 
     /*
      * Extend the test dependency to the transfer stage and restore the published sampling layout.
@@ -70,7 +71,7 @@ std::array<std::uint8_t, 4> ReadCenter(const VulkanContext& context, const Vulka
         .imageOffset      = {image.size_.width_ / 2, image.size_.height_ / 2, 0},
         .imageExtent      = {1, 1, 1},
     };
-    vkCmdCopyImageToBuffer(
+    ::vkCmdCopyImageToBuffer(
         commands, image.image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer.buffer_, 1, &copy);
     TransitionColorMips(
         commands,
@@ -88,7 +89,7 @@ std::array<std::uint8_t, 4> ReadCenter(const VulkanContext& context, const Vulka
         .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
         .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
     };
-    vkCmdPipelineBarrier(
+    ::vkCmdPipelineBarrier(
         commands,
         VK_PIPELINE_STAGE_TRANSFER_BIT,
         VK_PIPELINE_STAGE_HOST_BIT,
@@ -99,15 +100,15 @@ std::array<std::uint8_t, 4> ReadCenter(const VulkanContext& context, const Vulka
         nullptr,
         0,
         nullptr);
-    CheckVulkan(vkEndCommandBuffer(commands), "End host consumer");
+    CheckVulkan(::vkEndCommandBuffer(commands), "End host consumer");
     const VkSubmitInfo submit{
         .sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .commandBufferCount = 1,
         .pCommandBuffers    = &commands,
     };
     CheckVulkan(
-        vkQueueSubmit(context.graphics_queue_, 1, &submit, VK_NULL_HANDLE), "Submit host consumer");
-    CheckVulkan(vkQueueWaitIdle(context.graphics_queue_), "Read host consumer pixels");
+        ::vkQueueSubmit(context.graphics_queue_, 1, &submit, VK_NULL_HANDLE), "Submit host consumer");
+    CheckVulkan(::vkQueueWaitIdle(context.graphics_queue_), "Read host consumer pixels");
     std::array<std::uint8_t, 4> pixel{};
     std::ranges::copy(buffer.Bytes(), pixel.begin());
     return pixel;
@@ -116,8 +117,8 @@ std::array<std::uint8_t, 4> ReadCenter(const VulkanContext& context, const Vulka
 }
 
 /**
- * @brief Validate a scene frame, a replacement render, and host device lifetime.
- * @return Zero when the host pixels match after both submissions.
+ * @brief Validate scene color, native blending, a replacement render and host device lifetime.
+ * @return Zero when the host pixels match after each submission.
  */
 int main() {
     try {
@@ -133,26 +134,47 @@ int main() {
         const auto        target = HostTexture::Vulkan(image.image_, extent);
         Scene             scene;
         PerspectiveCamera camera;
-        camera.position_.z_              = 4;
-        [[maybe_unused]] const auto cube = scene.CreateChild<Mesh>(
-            Geometry::Box(),
-            MeshBasicMaterial{
-                {1, 0, 0, 1}
-        });
+        camera.position_.z_ = 4;
+        const auto cube = scene.CreateChild<Mesh>(
+            Geometry::Box(), MeshBasicMaterial{{1, 0, 0, 1}});
         {
-            Isolated renderer{
-                IsolatedOptions{
-                                .transparent_background_ = true,
-                                .host_                   = HostGraphics::Vulkan(
-                        context.instance_,
-                                context.physical_,
-                                context.device_,
-                                context.graphics_queue_,
-                                context.graphics_family_)}
-            };
+            Isolated renderer{IsolatedOptions{
+                .transparent_background_ = true,
+                .host_                   = HostGraphics::Vulkan(
+                    context.instance_, context.physical_, context.device_, context.graphics_queue_,
+                    context.graphics_family_, context.SupportsConstantAlphaColorBlend())}};
             renderer.RenderToTexture(scene, camera, target);
             if (ReadCenter(context, image) != std::array<std::uint8_t, 4>{255, 0, 0, 255}) {
                 throw std::runtime_error("Host Vulkan texture did not contain the red scene");
+            }
+
+            /*
+             * Render a draw whose RGB terms read different parts of the same blend
+             * constant. The host-owned texture also verifies that a borrowed
+             * portability device keeps the feature it enabled during setup.
+             */
+            if (context.SupportsConstantAlphaColorBlend()) {
+                using enum MaterialBlendFactor;
+                using enum MaterialBlendEquation;
+                cube->SetMaterial(MeshBasicMaterial{{0, 0.5f, 1, 1}});
+                const auto overlay = scene.CreateChild<Mesh>(
+                    Geometry::Plane(), MeshBasicMaterial{{1, 1, 1, 1}, {}, 0.5f, true});
+                overlay->position_.z_            = 1;
+                overlay->material_.blending_     = MaterialBlendMode::CUSTOM;
+                overlay->material_.custom_blend_ = {
+                    CONSTANT_COLOR, ONE_MINUS_CONSTANT_ALPHA, ADD, ZERO, ONE, ADD,
+                    {0.25f, 0.5f, 0.75f, 0.75f}};
+                renderer.RenderToTexture(scene, camera, target);
+                const auto pixel = ReadCenter(context, image);
+                constexpr std::array<std::uint8_t, 4> kBlended{32, 96, 159, 255};
+                for (std::size_t channel = 0; channel < pixel.size(); ++channel) {
+                    if (std::abs(int(pixel[channel]) - int(kBlended[channel])) > 1) {
+                        std::cerr << "Host Vulkan blend output RGBA " << int(pixel[0]) << ' '
+                                  << int(pixel[1]) << ' ' << int(pixel[2]) << ' ' << int(pixel[3])
+                                  << '\n';
+                        throw std::runtime_error("Host Vulkan did not preserve separate blend constants");
+                    }
+                }
             }
 
             /*

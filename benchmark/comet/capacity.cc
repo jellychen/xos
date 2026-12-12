@@ -537,7 +537,7 @@ bool Loopback(
                 changed.notify_one();
                 break;
             }
-            case Event::Kind::ERROR: {
+            case Event::Kind::FAILURE: {
                 const std::lock_guard lock(mutex);
                 listenError = event.error_;
                 changed.notify_one();

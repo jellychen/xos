@@ -3,7 +3,7 @@
  * @brief Wayland capture via the XDG ScreenCast portal and its authorized PipeWire stream.
  */
 
-#include "../backend.h"
+#include "../pixels.h"
 
 #if defined(NXR_CAPTURE_HAS_WAYLAND)
 #include <gio/gio.h>
@@ -384,14 +384,10 @@ public:
         if (!pixels || stride < width * 4) {
             return Result<Sample>::Failure({ErrorCode::IO_ERROR, "Invalid Wayland frame stride"});
         }
-        VideoFrame frame{width, height, Clock::now(), std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height * 4)};
+        auto frame = AllocateFrame(width, height);
         for (int y = 0; y < height; ++y) {
-            std::memcpy(frame.bgra_.data() + static_cast<std::size_t>(y) * width * 4,
-                pixels + static_cast<std::size_t>(y) * stride, static_cast<std::size_t>(width) * 4);
-        }
-        mapped.reset();
-        for (std::size_t i = 3; i < frame.bgra_.size(); i += 4) {
-            frame.bgra_[i] = 255;
+            CopyOpaqueBgra(frame.bgra_.data() + static_cast<std::size_t>(y) * width * 4,
+                pixels + static_cast<std::size_t>(y) * stride, width);
         }
         return Result<Sample>::Success(std::move(frame));
     }

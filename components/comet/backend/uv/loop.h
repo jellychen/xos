@@ -11,9 +11,11 @@
 #include <uv.h>
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <new>
 #include <system_error>
+#include <utility>
 
 /**
  * @brief Native libuv types stay inside the backend and private endpoint implementation.
@@ -60,7 +62,10 @@ public:
      * @param callback Owned callback to invoke.
      * @return Slot identity, valid until canceled or invoked.
      */
-    TimerId After(std::uint64_t delay, Common::Timer::Callback&& callback);
+    template <class Callback>
+    TimerId After(std::uint64_t delay, Callback&& callback) {
+        return At(Now() + delay, std::forward<Callback>(callback));
+    }
 
     /**
      * @brief Arm a one-shot timer at an absolute monotonic deadline.
@@ -68,7 +73,11 @@ public:
      * @param callback Owned callback to invoke.
      * @return Active timer slot.
      */
-    TimerId At(std::uint64_t deadline, Common::Timer::Callback&& callback);
+    template <class Callback>
+    TimerId At(std::uint64_t deadline, Callback&& callback) {
+        // Construct before acquiring a slot so a throwing allocation cannot leak a timer.
+        return Schedule(deadline, Common::Detail::TimerCallback(std::forward<Callback>(callback)));
+    }
 
     /**
      * @brief Check a timer on the owning worker before advancing an I/O state.
@@ -104,7 +113,7 @@ public:
      * @param onWake Worker callback for cross-thread requests.
      * @return First worker failure if dispatch could not continue.
      */
-    std::error_code Run(Common::Timer::Callback&& onWake);
+    std::error_code Run(std::function<void()> onWake);
 
     /**
      * @brief Drain request completions after closing transports.
@@ -145,6 +154,8 @@ public:
 
 private:
 
+    TimerId Schedule(std::uint64_t deadline, Common::Detail::TimerCallback&& callback);
+
     /**
      * @brief Native dispatcher and its cross-thread wake and nearest-deadline handles.
      */
@@ -160,10 +171,10 @@ private:
     /**
      * @brief Wake handler, insertion order, first failure and loop exit state.
      */
-    Common::Timer::Callback on_wake_;
-    std::uint64_t           order_ = 0;
-    std::error_code         failure_;
-    bool                    halted_ = false;
+    std::function<void()> on_wake_;
+    std::uint64_t         order_ = 0;
+    std::error_code       failure_;
+    bool                  halted_ = false;
     /**
      * @brief Small loop-owned read caches. No connection reserves a read buffer while idle.
      */

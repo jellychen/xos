@@ -328,7 +328,7 @@ void CheckPreview() {
     Require(
         std::get<SliceError>(BuildPreviewMesh(layers, options)).code_ == ErrorCode::RESOURCE_LIMIT,
         "preview ignored triangle budget");
-    std::stop_source stop;
+    StopSource stop;
     stop.request_stop();
     options.stop_ = stop.get_token();
     Require(

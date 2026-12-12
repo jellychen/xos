@@ -51,7 +51,28 @@ cbuffer RasterMaterial : register(b4) {
     float4 localClipViewport;
     float4 localClipOffset;
     float4 localClipPlanes[8];
+#ifdef NXR_SCALE_BLEND_SOURCE
+    float4 blendSourceScale;
+#endif
 };
+
+/*
+ * Mixed RGB constants reserve the hardware factor for the stored color. Scale the
+ * fragment term after all shading and leave its alpha intact for the output merger.
+ */
+float4 ScaleBlendSource(float4 color) {
+#ifdef NXR_SCALE_BLEND_SOURCE
+    color.rgb = (blendSourceScale.w > 0.0 ? saturate(color.rgb) : color.rgb)
+        * blendSourceScale.rgb;
+#endif
+    return color;
+}
+
+#ifdef NXR_ALPHA_COVERAGE
+static const bool kAlphaToCoverage = true;
+#else
+static const bool kAlphaToCoverage = false;
+#endif
 
 float4 ClipPosition(float4 position, float4 viewport, float4 offset) {
     /*
@@ -120,8 +141,8 @@ float SceneClipCoverage(float4 position) {
     if (clipViewport.z == 0.0 && localClipViewport.z == 0.0) {
         return 1.0;
     }
-    if (rasterCoverage.x == 0.0) {
-        ClipSceneMesh(position);
+    if (!kAlphaToCoverage) {
+        ClipSceneProjected(ClipPosition(position, clipViewport, clipOffset));
         return 1.0;
     }
 
@@ -151,16 +172,23 @@ float SceneClipCoverage(float4 position) {
 }
 
 /*
- * Keep authored scalar alpha unless a positive cutoff selects a smoothed test.
+ * Resolve a positive alpha cutoff using the measured footprint of the source.
+ */
+float ResolveAlphaCoverage(float alpha, float cutoff, float width) {
+    return width > 0.0 ? smoothstep(cutoff, cutoff + width, alpha) : float(alpha >= cutoff);
+}
+
+/*
+ * A material without an alpha cutoff passes its authored scalar alpha to MSAA.
  */
 float AlphaCoverage(float alpha, float cutoff) {
     if (cutoff <= 0.0) {
         return saturate(alpha);
     }
-    const float width = fwidth(alpha);
-    return width > 0.0 ? smoothstep(cutoff, cutoff + width, alpha) : float(alpha >= cutoff);
+    return ResolveAlphaCoverage(alpha, cutoff, fwidth(alpha));
 }
 
+#ifdef NXR_ALPHA_HASH
 /*
  * Match the Metal and Three.js grid. Contracting the phase multiplies changes
  * the hash, so keep its intermediate arithmetic separate.
@@ -193,6 +221,7 @@ float AlphaHashThreshold(float3 localPosition) {
         : (edge - 0.5 * tail) / (1.0 - tail);
     return clamp(noise > 0.5 ? 1.0 - probability : probability, 1e-6, 1.0);
 }
+#endif
 
 void ClipShadowMesh(float4 position) {
     if (localClipViewport.z > 0) {
@@ -200,8 +229,10 @@ void ClipShadowMesh(float4 position) {
     }
 }
 
-float4 ApplySceneFog(float4 color, float4 position, float eyeDepth, bool disabled) {
-    if (disabled || fogColor.w <= 0.0) return color;
+float SceneFogVisibility(float4 position, float eyeDepth, bool disabled) {
+    if (disabled || fogColor.w <= 0.0) {
+        return 1.0;
+    }
 
     /*
      * For orthographic cameras homogeneous W is constant. Reconstruct eye depth from
@@ -211,8 +242,15 @@ float4 ApplySceneFog(float4 color, float4 position, float eyeDepth, bool disable
     const float height = fogRange.w < 0.0 ? -fogRange.w-1.0 : fogRange.w;
     const float depth = height > 0.0 ? dot(fogDepth,float4(position.xyz,1.0)) : eyeDepth;
     const float density = fogRange.z*depth;
-    const float visibility = fogColor.w == 2.0 ? exp(-density*density)
+    return fogColor.w == 2.0 ? exp(-density*density)
         : 1.0-smoothstep(fogRange.x,fogRange.y,depth);
+}
+
+float4 ApplySceneFog(float4 color, float4 position, float eyeDepth, bool disabled) {
+    if (disabled || fogColor.w <= 0.0) {
+        return color;
+    }
+    const float visibility = SceneFogVisibility(position, eyeDepth, disabled);
     return float4(lerp(fogColor.rgb*color.a,color.rgb,visibility),color.a);
 }
 )hlsl";

@@ -34,7 +34,8 @@ float DiffusePhase(uint2 cell) {
 
 // Track one ray in projected space, where device depth is linear along the segment.
 float3 IndirectTrace(float4 start, float3 direction, constant IndirectLightUniforms& view,
-    texture2d<float> color, depth2d<float> depth, texture2d<float> surface, float2 extent) {
+    texture2d<float> color, depth2d<float> depth, texture2d<float> surface,
+    texture2d<float> diffuse, float2 extent) {
     constexpr sampler point(address::clamp_to_edge, filter::nearest);
     const float4 delta = view.worldToClip * float4(direction, 0.0);
     const bool orthographic = view.projection.x > 0.0;
@@ -87,6 +88,15 @@ float3 IndirectTrace(float4 start, float3 direction, constant IndirectLightUnifo
                 if (source.w < 0.0) {
                     return float3(0.0);
                 }
+                /*
+                 * The camera sees a view-dependent highlight on a pure conductor.
+                 * It cannot supply diffuse outgoing radiance along this bounce.
+                 * Keep unlit and directly integrated emissive sources independent.
+                 */
+                const float3 albedo = diffuse.read(pixel).rgb;
+                if (dot(source.xyz, source.xyz) > 0.5 && NxrMaxComponent(albedo) <= 0.001) {
+                    return float3(0.0);
+                }
                 const float3 normal = source.xyz;
                 // Lit surfaces emit toward the incident ray. Basic draws contribute their visible color.
                 const float facing = dot(normal, normal) > 0.5
@@ -96,7 +106,14 @@ float3 IndirectTrace(float4 start, float3 direction, constant IndirectLightUnifo
                 const float travel = distance * high * start.w / mix(finish.w, start.w, high);
                 const float falloff = 1.0 - smoothstep(view.trace.z * 0.5, view.trace.z, travel);
                 const float confidence = 1.0 - smoothstep(view.trace.w * 0.2, view.trace.w, thick);
-                return max(color.read(pixel).rgb, float3(0.0)) * (facing * edge * falloff * confidence);
+                /*
+                 * For glossy conductors the guide can still contain a small
+                 * multiple-scattering residual. Fade its camera-dependent
+                 * reflection continuously, retaining rough and unlit surfaces.
+                 */
+                float transfer = dot(source.xyz, source.xyz) > 0.5 ?
+                    max(smoothstep(0.0, 0.15, NxrMaxComponent(albedo)), smoothstep(0.25, 0.6, source.w)) : 1.0;
+                return max(color.read(pixel).rgb, float3(0.0)) * (transfer * facing * edge * falloff * confidence);
             }
         }
         inFront = p.z < stored;
@@ -130,14 +147,14 @@ fragment float4 IndirectLightGatherFragment(Varying in [[stage_in]],
 
     // Cosine-weighted strata integrate outgoing Lambertian radiance by averaging.
     constexpr uint rays = 6;
-    const float phase = DiffusePhase(cell);
+    const float phase = DiffusePhase(cell) + view.projection.y;
     float3 incoming(0.0);
     for (uint ray = 0; ray < rays; ++ray) {
         const float r2 = (float(ray) + 0.5) / float(rays);
         const float angle = (float(ray) * 0.61803399 + phase) * 6.28318531;
         const float3 direction = (tangent * cos(angle) + bitangent * sin(angle)) * sqrt(r2)
             + normal * sqrt(1.0 - r2);
-        incoming += IndirectTrace(start, direction, view, color, depth, surface, float2(extent));
+        incoming += IndirectTrace(start, direction, view, color, depth, surface, diffuse, float2(extent));
     }
     return float4(incoming / float(rays) + EmissiveIrradiance(position, normal, view.trace.z, emitters),
         1.0);

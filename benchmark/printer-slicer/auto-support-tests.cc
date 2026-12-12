@@ -9,6 +9,7 @@
 #include "components/printer-slicer/geometry/segment-distance.h"
 #include "components/printer-slicer/passes/supports/support-footprint.h"
 #include "components/printer-slicer/passes/supports/support-route.h"
+#include "components/printer-slicer/passes/supports/support-taper.h"
 #include "components/printer-slicer/passes/supports/surface-contacts.h"
 
 #include <algorithm>
@@ -991,6 +992,164 @@ void TestBucklingThreshold() {
 }
 
 /**
+ * @brief Checks the analytical transverse end-load displacement threshold and parameter validation.
+ */
+void TestWebDeflection() {
+    std::vector<Layer> layers(20);
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        layers[i].bottom_z_ = 0.2 * i;
+        layers[i].top_z_    = 0.2 * (i + 1);
+    }
+    Detail::SupportRoute route;
+    route.form_     = SupportForm::TREE;
+    route.top_      = layers.size() - 1;
+    route.contacts_ = 1;
+    route.pitch_    = 0.4;
+    SliceOptions options;
+    options.tree_mechanics_         = TreeSupportMechanics{800, 8, 0, 0.001};
+    auto&        load               = *options.tree_mechanics_;
+    const double inertia            = 0.6 * std::pow(0.4, 3) / 12.0;
+    const double deflection         = 2.0 * 0.001 * std::pow(4.0, 3) / (3.0 * 800.0 * inertia);
+    load.maximum_tip_deflection_mm_ = deflection * 1.001;
+    Check(
+        route.Size(options, layers) && route.lanes_ == 1,
+        "feasible one-lane cantilever was rejected");
+    load.maximum_tip_deflection_mm_ = deflection * 0.999;
+    Check(
+        route.Size(options, layers) && route.lanes_ > 1,
+        "tip displacement limit did not reinforce the web");
+
+    Pipeline pipeline;
+    auto     profile            = SupportProfile::Automatic(SupportPlacement::EVERYWHERE);
+    profile.mechanics_          = load;
+    profile.overhang_angle_deg_ = 47.0;
+    profile.density_            = 0.19;
+    profile.interface_layers_   = 4;
+    profile.xy_gap_mm_          = 0.4;
+    profile.z_gap_mm_           = 0.25;
+    Check(
+        profile.Validate(0.45).code_ == ErrorCode::NONE,
+        "valid profile failed standalone validation");
+    pipeline.SetSupportProfile(profile);
+    pipeline.SetSupportsEnabled(false);
+    pipeline.SetSupportsEnabled(true);
+    pipeline.options_.support_density_ = 0.24;
+    const auto captured                = pipeline.GetSupportProfile();
+    Check(
+        captured.enabled_ && captured.pattern_ == SupportPattern::AUTO &&
+            captured.placement_ == SupportPlacement::EVERYWHERE &&
+            captured.overhang_angle_deg_ == 47.0 && captured.interface_layers_ == 4 &&
+            captured.xy_gap_mm_ == 0.4 && captured.z_gap_mm_ == 0.25 && captured.density_ == 0.24 &&
+            captured.mechanics_->maximum_tip_deflection_mm_ == load.maximum_tip_deflection_mm_,
+        "profile or job override was not preserved");
+    auto invalid          = captured;
+    invalid.z_gap_mm_     = -0.1;
+    const auto invalidGap = invalid.Validate(0.45);
+    Check(
+        invalidGap.code_ == ErrorCode::INVALID_OPTIONS &&
+            invalidGap.message_.find("Z gap") != std::string_view::npos,
+        "invalid control did not identify the field");
+    pipeline.support_timing_.motion_.print_acceleration_ = -1.0;
+    Check(
+        std::get<SliceError>(Slice(Bracket().View(), pipeline)).code_ == ErrorCode::INVALID_OPTIONS,
+        "invalid comparison machine was accepted");
+    pipeline.support_timing_ = {};
+    for (double value :
+         {0.0,
+          -0.1,
+          std::numeric_limits<double>::quiet_NaN(),
+          std::numeric_limits<double>::infinity()}) {
+        pipeline.options_.tree_mechanics_->maximum_tip_deflection_mm_ = value;
+        Check(
+            std::get<SliceError>(Slice(Bracket().View(), pipeline)).code_ ==
+                ErrorCode::INVALID_OPTIONS,
+            "invalid displacement accepted");
+    }
+}
+
+/**
+ * @brief Replays matched full/compact motion and checks that quality, material and time pass
+ * together.
+ * @param directory Optional destination for the independent G-code replay fixtures.
+ */
+void TestBalancedTaper(const std::filesystem::path& directory) {
+    for (int scale : {1, 3}) {
+        auto mesh = Bracket(2.0, true);
+        for (auto& p : mesh.vertices_) {
+            p.z *= scale;
+        }
+        Pipeline pipeline;
+        auto     profile                = SupportProfile::Automatic(SupportPlacement::EVERYWHERE);
+        profile.mechanics_              = TreeSupportMechanics{800, 8, 0.1, 0.002};
+        profile.mechanics_->web_sizing_ = SupportWebSizing::FULL;
+        pipeline.SetSupportProfile(profile);
+        const auto full                 = SliceFixture(mesh, pipeline);
+        profile.mechanics_->web_sizing_ = SupportWebSizing::BALANCED;
+        pipeline.SetSupportProfile(profile);
+        const auto balanced = SliceFixture(mesh, pipeline);
+        VerifyBracketGrid(balanced, 2.0, pipeline);
+        VerifyTallFootings(balanced);
+        const auto fullTime     = std::get<double>(EstimatePrintTime(full));
+        const auto balancedTime = std::get<double>(EstimatePrintTime(balanced));
+        Check(
+            VerifyContacts(balanced, profile.z_gap_mm_) ==
+                    VerifyContacts(full, profile.z_gap_mm_) &&
+                Material(balanced) < Material(full) && balancedTime <= fullTime,
+            "balanced taper lost contacts, material or time");
+        if (scale == 3) {
+            Check(
+                Material(balanced) < Material(full) * 0.95 && balancedTime < fullTime - 5.0,
+                "tall bracket lost its material and motion improvement");
+        }
+        if (!directory.empty()) {
+            for (bool tapered : {false, true}) {
+                const auto name =
+                    std::string(tapered ? "balanced-" : "full-") + std::to_string(scale) + ".gcode";
+                std::ofstream output(directory / name);
+                Check(
+                    WriteGcode(output, tapered ? balanced : full).code_ == ErrorCode::NONE,
+                    "cannot export taper replay");
+            }
+        }
+        std::cout << std::setprecision(12) << "bracket_scale=" << scale
+                  << " full_mm3=" << Material(full) << " balanced_mm3=" << Material(balanced)
+                  << " full_s=" << fullTime << " balanced_s=" << balancedTime << '\n';
+    }
+
+    // A 1.9 mm exit crosses the retraction threshold when the stroke is shortened.
+    Layer layer;
+    layer.top_z_    = 0.2;
+    layer.sample_z_ = 0.1;
+    layer.paths_.push_back({
+        {{1, 5}, {9, 5}},
+        PathRole::SUPPORT, 0.45, false
+    });
+    layer.paths_.push_back({
+        {{10.9, 5}, {15, 5}},
+        PathRole::OUTER_WALL, 0.45, false
+    });
+    Detail::SupportTaper change{
+        0, 0, {2, 5},
+          {8, 5}
+    };
+    SupportTiming timing;
+    timing.gcode_.center_on_bed_ = false;
+    timing.gcode_.retraction_    = 4;
+    timing.gcode_.retract_speed_ = 2;
+    Check(
+        Detail::SelectSupportTaper(std::span(&layer, 1), std::span(&change, 1), timing, {}).code_ ==
+                ErrorCode::NONE &&
+            layer.paths_.front().points_.back().x == 9,
+        "slower material-saving plan was selected");
+    timing.gcode_.retraction_ = 0;
+    Check(
+        Detail::SelectSupportTaper(std::span(&layer, 1), std::span(&change, 1), timing, {}).code_ ==
+                ErrorCode::NONE &&
+            layer.paths_.front().points_.back().x == 8,
+        "motion improvement was rejected");
+}
+
+/**
  * @brief Checks an inclined landing on a shelf outside the contact's vertical projection.
  */
 void TestLanding() {
@@ -1038,6 +1197,9 @@ void TestLanding() {
         "export accepted a stale height for a deliberate support roof gap");
     std::cout << "ledge bed_mm3=" << Material(bed) << " model_foot_mm3=" << Material(shelf) << '\n';
 
+    if (!IsSupportPhysicsAvailable()) {
+        return;
+    }
     pipeline.options_.tree_mechanics_ = TreeSupportMechanics{800, 8, 0.10, 0.01};
     const auto light                  = SliceFixture(model, pipeline);
     pipeline.options_.tree_mechanics_->lateral_load_per_tip_n_ = 0.50;
@@ -1054,9 +1216,66 @@ void TestLanding() {
 }
 
 /**
- * @brief Exercises the public triangle-soup API on a million-facet connected bracket with supports.
+ * @brief Checks runtime bypass, persistent calibration, independent support generation and
+ * build-time omission.
  */
-void MeasureMillionFacets() {
+void TestPhysicsSwitch() {
+    const auto mesh = Bracket();
+    for (const auto pattern : {SupportPattern::AUTO, SupportPattern::TREE}) {
+        Pipeline pipeline;
+        auto     profile = SupportProfile::Automatic();
+        profile.pattern_ = pattern;
+        pipeline.SetSupportProfile(profile);
+        Check(!pipeline.SupportPhysicsEnabled(), "physics defaulted to an uncalibrated material");
+        std::ostringstream geometry;
+        Check(
+            SliceToGcode(mesh.View(), geometry, pipeline).code_ == ErrorCode::NONE,
+            "geometric support failed");
+        pipeline.SetSupportPhysicsEnabled(true);
+        const auto missing = IsSupportPhysicsAvailable() ? ErrorCode::INVALID_OPTIONS
+                                                         : ErrorCode::PHYSICS_UNAVAILABLE;
+        Check(
+            std::get<SliceError>(Slice(mesh.View(), pipeline)).code_ == missing,
+            "explicit physics request silently fell back");
+        profile.mechanics_                             = SupportMechanics{800, 8, 0.1, 0.002};
+        profile.mechanics_->maximum_tip_deflection_mm_ = 1e-12;
+        pipeline.SetSupportProfile(profile);
+        pipeline.SetSupportPhysicsEnabled(false);
+        pipeline.support_timing_.motion_.travel_acceleration_ = -1;
+        std::ostringstream bypass;
+        Check(
+            !pipeline.SupportPhysicsEnabled() && pipeline.SupportsEnabled() &&
+                pipeline.GetSupportProfile().mechanics_ &&
+                SliceToGcode(mesh.View(), bypass, pipeline).code_ == ErrorCode::NONE &&
+                bypass.str() == geometry.str(),
+            "physics bypass changed geometric support, emitted G-code, or saved calibration");
+        auto     saved = pipeline.GetSupportProfile();
+        Pipeline next;
+        next.SetSupportProfile(saved);
+        Check(
+            !next.SupportPhysicsEnabled() && saved.mechanics_->maximum_tip_deflection_mm_ == 1e-12,
+            "saved profile lost the user's switch or displacement limit");
+        next.SetSupportPhysicsEnabled(true);
+        next.SetSupportsEnabled(false);
+        Check(
+            std::holds_alternative<std::vector<Layer>>(Slice(mesh.View(), next)) &&
+                next.SupportPhysicsEnabled(),
+            "support generation switch overwrote physics configuration");
+        next.SetSupportsEnabled(true);
+        const auto failure = IsSupportPhysicsAvailable() ? ErrorCode::SUPPORT_STABILITY_FAILED
+                                                         : ErrorCode::PHYSICS_UNAVAILABLE;
+        std::ostringstream rejected;
+        Check(
+            SliceToGcode(mesh.View(), rejected, next).code_ == failure && rejected.str().empty(),
+            "re-enabled physics ignored the saved limit or generated partial G-code");
+    }
+}
+
+/**
+ * @brief Exercises the public triangle-soup API on a million-facet connected bracket with supports.
+ * @param retainModel Measure the owning result, source geometry and calibrated automatic support.
+ */
+void MeasureMillionFacets(bool retainModel) {
     const auto model = Bracket(2.0, true);
     const auto divisions =
         static_cast<unsigned>(std::ceil(std::sqrt(1000000.0 / model.triangles_.size())));
@@ -1088,10 +1307,27 @@ void MeasureMillionFacets() {
     Pipeline pipeline;
     pipeline.UseAutomaticSupports();
     pipeline.options_.support_placement_ = SupportPlacement::EVERYWHERE;
+    if (retainModel) {
+        pipeline.options_.tree_mechanics_ = TreeSupportMechanics{800, 8, 0.1, 0.002};
+        pipeline.options_.tree_mechanics_->maximum_tip_deflection_mm_ = 0.3;
+    }
     const auto reference                 = SliceFixture(model, pipeline);
     const auto count  = VerifyContacts(reference, pipeline.options_.support_z_gap_);
     const auto start  = std::chrono::steady_clock::now();
-    const auto result = Slice(triangles, pipeline);
+    const auto result = [&]() -> SliceResult {
+        if (!retainModel) {
+            return Slice(triangles, pipeline);
+        }
+        auto owned = SliceModel(triangles, pipeline);
+        if (const auto* error = std::get_if<SliceError>(&owned)) {
+            return *error;
+        }
+        auto& job = std::get<SlicedModel>(owned);
+        Check(
+            job.original_.triangles_.size() == triangles.size(),
+            "lost source triangles in the owning result");
+        return std::move(job.layers_);
+    }();
     const auto end    = std::chrono::steady_clock::now();
     if (const auto* error = std::get_if<SliceError>(&result)) {
         throw std::runtime_error(std::string(error->message_));
@@ -1107,7 +1343,6 @@ void MeasureMillionFacets() {
               << " slice_ms=" << std::chrono::duration<double, std::milli>(end - start).count()
               << '\n';
 }
-
 }
 
 }
@@ -1121,8 +1356,13 @@ void MeasureMillionFacets() {
 int main(int argc, char** argv) {
     using namespace XOS::PrinterSlicer::Tests;
     try {
-        if (argc == 2 && std::string_view(argv[1]) == "--million") {
-            MeasureMillionFacets();
+        if (argc == 3 && std::string_view(argv[1]) == "--taper-replay") {
+            TestBalancedTaper(std::filesystem::path(argv[2]));
+            return 0;
+        }
+        if (argc == 2 && (std::string_view(argv[1]) == "--million" ||
+                          std::string_view(argv[1]) == "--million-model")) {
+            MeasureMillionFacets(std::string_view(argv[1]) == "--million-model");
             return 0;
         }
         const auto directory = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
@@ -1131,14 +1371,19 @@ int main(int argc, char** argv) {
         TestRegionsAndScale(directory);
         TestOrientation();
         TestTallBrackets();
-        TestLoadedBracket();
+        TestPhysicsSwitch();
         TestCavityPlacement();
         TestPointMinimum();
         TestRidgeMinimum();
         TestSlopingRoofs();
         TestSurfaceContinuity();
         TestFootingAndLimits();
-        TestBucklingThreshold();
+        if (XOS::PrinterSlicer::IsSupportPhysicsAvailable()) {
+            TestLoadedBracket();
+            TestBucklingThreshold();
+            TestWebDeflection();
+            TestBalancedTaper(directory);
+        }
         TestLanding();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

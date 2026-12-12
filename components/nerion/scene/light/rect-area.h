@@ -8,6 +8,7 @@
 
 #include "../../core/color.h"
 #include "../object-3d.h"
+#include "light-shadow.h"
 
 namespace XOS::Nerion {
 
@@ -15,7 +16,7 @@ namespace XOS::Nerion {
  * @brief Emits uniform luminance across a rectangle facing local negative Z.
  * @details Set the position and call LookAt before adding it to a scene. Width and height
  * are authored in world units. The node and its ancestors supply placement and orientation.
- * Standard materials receive the light without a shadow map.
+ * Set cast_shadow_ to request a perspective shadow tile for receivers in front of the lamp.
  */
 class RectAreaLight final : public Object3D {
 public:
@@ -75,6 +76,13 @@ public:
      * @brief Full height of the emitting face in world units.
      */
     float height_;
+
+    /**
+     * @brief Configure contact bias, clip distances and the maximum penumbra in texels.
+     * @details A single 120 degree projection covers the central emission cone.
+     * Outside the projection the rectangular integral remains unshadowed.
+     */
+    LightShadow shadow_{.normal_bias_ = 0.003f, .radius_ = 24.0f};
 };
 
 }  // namespace XOS::Nerion

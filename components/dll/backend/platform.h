@@ -43,6 +43,7 @@ struct SymbolQuery {
  */
 inline constexpr auto kLibraryNotLoaded = "Library is not loaded";
 
+#ifndef XOS_DLL_NO_NATIVE_LOADER
 /**
  * @brief Validate and make a library path absolute for the native loader.
  * @param path Path to validate and update on success.
@@ -62,6 +63,7 @@ inline Result<void> NormalizePath(std::filesystem::path& path) {
     path = std::move(absolute);
     return Result<void>::Success();
 }
+#endif
 
 /**
  * @brief Acquire one native loader reference.
@@ -109,7 +111,9 @@ Result<void*> Find(void* handle, const SymbolQuery& symbol);
  */
 Result<std::vector<Export>> ReadExports(void* handle);
 
-#ifdef __APPLE__
+#if defined(__APPLE__) && !defined(XOS_DLL_NO_EXPORT_ENUMERATION) && \
+    !defined(XOS_DLL_NO_NATIVE_LOADER)
+#define XOS_DLL_DARWIN_IMAGE
 /**
  * @brief Verify that cached exports still describe the pinned backing file.
  * @param handle Borrowed non-null Darwin image.

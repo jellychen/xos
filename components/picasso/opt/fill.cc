@@ -5,6 +5,7 @@
 
 #include "fill.h"
 #include "composite-opt.h"
+#include "raster-sme.h"
 
 #include <algorithm>
 
@@ -24,6 +25,23 @@
 #endif
 
 namespace XOS::Picasso::Detail {
+
+#if defined(XOS_PICASSO_CAN_RASTER_SME)
+namespace {
+
+/**
+ * @brief Keeps short or narrow writes on the baseline kernel to amortize streaming-mode entry.
+ * @param width Visible pixels in one row.
+ * @param height Visible rows of the rectangle.
+ * @return Whether the streaming kernel can process this draw efficiently on the host.
+ */
+bool UseStreamingStores(std::size_t width, std::size_t height) noexcept {
+    constexpr std::size_t kMinimumWords = 32768;
+    return width >= 64 && width * height >= kMinimumWords && SupportsRasterSme();
+}
+
+}
+#endif
 
 #if defined(XOS_PICASSO_PARALLEL_FILL) && defined(XOS_PICASSO_CAN_NEON)
 namespace {
@@ -173,6 +191,12 @@ void RepeatPixelRow(
         }
     }
 #endif
+#if defined(XOS_PICASSO_CAN_RASTER_SME)
+    if (UseStreamingStores(row.size(), height)) {
+        WriteRasterSme(output.data(), stride, row.data(), row.size(), height, 0);
+        return;
+    }
+#endif
     for (std::size_t y = 0; y < height; ++y) {
         std::ranges::copy(row, output.begin() + y * stride);
     }
@@ -205,6 +229,12 @@ void FillPixelRows(
         if (TryParallelFill(height, &job, WriteRows)) {
             return;
         }
+    }
+#endif
+#if defined(XOS_PICASSO_CAN_RASTER_SME)
+    if (UseStreamingStores(width, height)) {
+        WriteRasterSme(output.data(), stride, nullptr, width, height, color);
+        return;
     }
 #endif
     if (stride == width) {

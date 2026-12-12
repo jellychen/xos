@@ -14,7 +14,7 @@ namespace XOS::Sensors {
 std::string_view Error::Message() const noexcept {
     switch (code_) {
     case ErrorCode::UNSUPPORTED_PLATFORM: return "No sensor provider for this platform";
-    case ErrorCode::UNSUPPORTED_FEATURE:  return "The sensor does not support this option";
+    case ErrorCode::UNSUPPORTED_FEATURE:  return "Feature unavailable on this sensor or runtime";
     case ErrorCode::NOT_FOUND:            return "No matching sensor is available";
     case ErrorCode::PERMISSION_DENIED:    return "The system denied access to the sensor";
     case ErrorCode::BUSY:                 return "The sensor is temporarily busy";

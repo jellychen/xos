@@ -207,9 +207,9 @@ struct GlesApi final {
 private:
 
     /**
-     * @brief Android system EGL retains its native provider path.
+     * @brief Android and OpenHarmony system EGL retain their native provider paths.
      */
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(NXR_PLATFORM_OHOS)
     bool angle_platform_{};
 #else
     bool angle_platform_{true};

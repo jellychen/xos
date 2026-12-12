@@ -351,9 +351,12 @@ int SendFrame(
  * @brief Processes Ethernet input, local transport work and expired network timers.
  * @return Whether a socket reader, writer or connection waiter may proceed.
  */
-bool PollNetwork() noexcept {
+bool PollNetwork(unsigned budget) noexcept {
+    if (!g_local_count && !g_datagram && !GetEthernetAddress() && !HasTcpWork()) {
+        return false;
+    }
     const Ipv4Config before = GetIpv4Config();
-    ReceiveEthernet(ReceiveFrame);
+    ReceiveEthernet(ReceiveFrame, budget);
     const uint64_t    dhcpDeadline = PollDhcp();
     const Ipv4Config& after        = GetIpv4Config();
     const bool routeChanged = before.address_ != after.address_ || before.mask_ != after.mask_ ||

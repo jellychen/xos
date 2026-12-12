@@ -50,11 +50,21 @@ public:
     }
 
     /**
+     * @brief Return the tile row stride, or zero for flat batches.
+     */
+    [[nodiscard]] std::size_t Columns() const noexcept {
+        return columns_;
+    }
+
+    /**
      * @brief Resolve the tile's row-major origin and extent.
      * @param index Valid tile index.
      * @return Pixel offset and actual tile dimensions.
      */
     [[nodiscard]] std::pair<std::size_t, PixelSize> At(std::size_t index) const noexcept {
+        if (count_ == pixels_) {
+            return {index, {1, 1}};
+        }
         if (columns_ == 0) {
             const auto first = index * linear_limit_;
             return {

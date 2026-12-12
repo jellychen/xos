@@ -72,6 +72,14 @@ void Measure(const char* name, const Operation& operation) {
         XComPtr<Counter> service;
         return registry.GetService(kCounterAliases[0], service) == XCOM_OK ? service->Read() : 0;
     });
+    Measure("GetService by CID", [&] {
+        const auto service = registry.GetService<Counter>(kCounterClass);
+        return service ? service->Read() : 0;
+    });
+    Measure("CreateInstance by CID", [&] {
+        const auto instance = registry.CreateInstance<Counter>(kCounterClass);
+        return instance ? instance->Add(1) : 0;
+    });
     return true;
 }
 

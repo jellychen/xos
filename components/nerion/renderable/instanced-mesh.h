@@ -168,6 +168,7 @@ public:
 private:
 
     friend class Detail::InstanceCulling;
+    friend class BatchedMesh;
 
     /**
      * @brief Detach storage if shared, then replace one validated slot.

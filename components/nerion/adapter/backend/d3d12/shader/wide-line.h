@@ -371,7 +371,7 @@ float WideLineAnalyticCoverage(WideLineVarying input, int flags) {
            WideLineDashCoverage(phase, footprint, lineDash, normalizedSpan);
 }
 
-float4 WideLineFragment(WideLineVarying input) : SV_Target {
+NXR_COLOR_RESULT WideLineFragment(WideLineVarying input) NXR_COLOR_SEMANTIC {
     const float clipCoverage = SceneClipCoverage(input.position);
     const int flags = int(lineRaster.w);
     float edgeCoverage = 1.0;
@@ -391,7 +391,7 @@ float4 WideLineFragment(WideLineVarying input) : SV_Target {
         const float2 fromCap = float2(input.shape.x, abs(input.shape.y) - 1.0);
         clip(1.0 - dot(fromCap, fromCap));
     }
-    return WideLineColor(input.position, input.color, edgeCoverage, clipCoverage);
+    return NXR_COLOR_OUT(WideLineColor(input.position, input.color, edgeCoverage, clipCoverage));
 }
 )hlsl";
 

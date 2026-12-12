@@ -8,13 +8,14 @@
 #include "abi/poll.h"
 #include "abi/syscall.h"
 #include "arch/arm64/clock.h"
+#include "kernel/frame-allocator.h"
 #include "net/tcp-segment.h"
 
 namespace XOS::MiniOS::Detail {
 
 namespace {
 
-constexpr unsigned kStreams           = 24;
+constexpr unsigned kPortBuckets       = 256;
 constexpr size_t   kReceiveBytes      = 4096;
 constexpr size_t   kTransmitBytes     = 8192;
 constexpr unsigned kSynRetries        = 4;
@@ -193,7 +194,7 @@ struct TcpStream {
     /**
      * @brief Maximum pending connections for a listener.
      */
-    uint8_t backlog_;
+    unsigned backlog_;
     /**
      * @brief Allows rebinding a port held by retired flows.
      */
@@ -241,7 +242,7 @@ struct TcpStream {
     /**
      * @brief Bounded receive ring.
      */
-    uint8_t rx_[kReceiveBytes];
+    uint8_t* rx_;
     /**
      * @brief Marks received positions in the ring beyond the contiguous prefix.
      */
@@ -249,18 +250,111 @@ struct TcpStream {
     /**
      * @brief Send ring, retained until acknowledged.
      */
-    uint8_t tx_[kTransmitBytes];
+    uint8_t* tx_[kTransmitBytes / kPageSize];
+
+    /**
+     * @brief Membership in the protocol timer list and local port index.
+     */
+    TcpStream*  active_;
+    TcpStream** active_link_;
+    TcpStream*  port_next_;
+    TcpStream** port_link_;
+
+    /**
+     * @brief Indexes the transmit ring without requiring physically contiguous pages.
+     * @param index Byte offset from the start of the ring, with wraparound.
+     * @return Mutable byte in the allocated transmit page.
+     */
+    uint8_t& Tx(size_t index) const noexcept {
+        index %= kTransmitBytes;
+        return tx_[index / kPageSize][index % kPageSize];
+    }
 };
 
 namespace {
 
 using namespace Abi;
 
-constinit TcpStream g_tcp[kStreams]{};
-constinit uint32_t  g_sequence     = 0;
-constinit uint16_t  g_ephemeral    = 49152;
-constinit bool      g_ready        = false;
-constinit uint64_t  g_accept_order = 0;
+static_assert(kReceiveBytes == kPageSize && kTransmitBytes == 2 * kPageSize);
+constinit KernelObjectPool<TcpStream> g_streams;
+constinit TcpStream*                  g_tcp{};
+constinit TcpStream*                  g_ports[kPortBuckets]{};
+
+/**
+ * @brief Publishes a bound socket or a passive child under its immutable local port.
+ * @param stream Bound control block without index membership.
+ */
+void IndexStream(TcpStream& stream) noexcept {
+    auto& bucket      = g_ports[stream.local_.port_ % kPortBuckets];
+    stream.port_next_ = bucket;
+    stream.port_link_ = &bucket;
+    if (bucket) {
+        bucket->port_link_ = &stream.port_next_;
+    }
+    bucket = &stream;
+}
+
+/**
+ * @brief Drops data pages on a failed handshake allocation or final transport retirement.
+ * @param stream Control block owning zero or more pages.
+ */
+void FreeBuffers(TcpStream& stream) noexcept {
+    for (auto& page : stream.tx_) {
+        if (page) {
+            ReleaseKernelFrame(reinterpret_cast<uintptr_t>(page));
+            page = nullptr;
+        }
+    }
+    if (stream.rx_) {
+        ReleaseKernelFrame(reinterpret_cast<uintptr_t>(stream.rx_));
+        stream.rx_ = nullptr;
+    }
+}
+
+/**
+ * @brief Allocates payload pages only when a connection enters the handshake.
+ * @param stream Unconnected socket or new passive child.
+ * @return True if both ring buffers are available.
+ */
+bool PrepareBuffers(TcpStream& stream) noexcept {
+    stream.rx_ = reinterpret_cast<uint8_t*>(ClaimKernelFrame());
+    if (!stream.rx_) {
+        return false;
+    }
+    for (auto& page : stream.tx_) {
+        page = reinterpret_cast<uint8_t*>(ClaimKernelFrame());
+        if (!page) {
+            FreeBuffers(stream);
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Removes a stream after all callers and background protocol work release it.
+ * @param stream Unowned stream outside a receive callback.
+ */
+void Retire(TcpStream& stream) noexcept {
+    if (stream.port_link_) {
+        *stream.port_link_ = stream.port_next_;
+        if (stream.port_next_) {
+            stream.port_next_->port_link_ = stream.port_link_;
+        }
+    }
+    *stream.active_link_ = stream.active_;
+    if (stream.active_) {
+        stream.active_->active_link_ = stream.active_link_;
+    }
+    FreeBuffers(stream);
+    g_streams.Destroy(stream);
+}
+
+constinit bool     g_active       = false;
+constinit uint32_t g_sequence     = 0;
+constinit uint16_t g_ephemeral    = 49152;
+constinit bool     g_ready        = false;
+constinit uint64_t g_accept_order = 0;
 
 /**
  * @brief Compares TCP serial numbers modulo 2^32 for distances smaller than 2^31.
@@ -279,7 +373,8 @@ bool Before(uint32_t first, uint32_t second) noexcept {
  * @return True if an incompatible local endpoint already exists.
  */
 bool InUse(Endpoint endpoint, bool reuse = false) noexcept {
-    for (const TcpStream& stream : g_tcp) {
+    for (auto* it = g_ports[endpoint.port_ % kPortBuckets]; it; it = it->port_next_) {
+        auto& stream = *it;
         if (stream.state_ != TcpState::FREE && stream.state_ != TcpState::ENDED &&
             stream.local_.port_ == endpoint.port_ &&
             (stream.local_.address_ == 0 || endpoint.address_ == 0 ||
@@ -297,7 +392,7 @@ bool InUse(Endpoint endpoint, bool reuse = false) noexcept {
  * @return Local port or zero on exhaustion.
  */
 uint16_t EphemeralPort() noexcept {
-    for (unsigned attempt = 0; attempt <= kStreams; ++attempt) {
+    for (unsigned attempt = 0; attempt < 65536 - 49152; ++attempt) {
         const uint16_t port = g_ephemeral++;
         if (g_ephemeral == 0) {
             g_ephemeral = 49152;
@@ -486,7 +581,7 @@ size_t PeerRoom(const TcpStream& stream) noexcept {
 int SendBytes(const TcpStream& stream, size_t offset, size_t size) noexcept {
     uint8_t packet[kTcpMss];
     for (size_t index = 0; index < size; ++index) {
-        packet[index] = stream.tx_[(stream.tx_head_ + offset + index) % kTransmitBytes];
+        packet[index] = stream.Tx(stream.tx_head_ + offset + index);
     }
     return Emit(stream, stream.oldest_ + offset, kAck | kPsh, packet, size);
 }
@@ -936,7 +1031,8 @@ void AcceptSyn(TcpStream& listener, const TcpSegment& segment) noexcept {
         return;
     }
     unsigned pending = 0;
-    for (const TcpStream& stream : g_tcp) {
+    for (auto* it = g_ports[listener.local_.port_ % kPortBuckets]; it; it = it->port_next_) {
+        auto& stream = *it;
         pending += stream.state_ != TcpState::FREE && stream.listener_ == &listener;
     }
     if (pending >= listener.backlog_) {
@@ -947,10 +1043,15 @@ void AcceptSyn(TcpStream& listener, const TcpSegment& segment) noexcept {
     if (child == nullptr) {
         return;
     }
-    child->state_        = TcpState::SYN_RECEIVED;
-    child->listener_     = &listener;
-    child->reuse_        = listener.reuse_;
-    child->local_        = segment.destination_;
+    if (!PrepareBuffers(*child)) {
+        Retire(*child);
+        return;
+    }
+    child->state_    = TcpState::SYN_RECEIVED;
+    child->listener_ = &listener;
+    child->reuse_    = listener.reuse_;
+    child->local_    = segment.destination_;
+    IndexStream(*child);
     child->remote_       = segment.source_;
     child->receive_next_ = segment.sequence_ + 1;
     child->peer_window_  = segment.window_;
@@ -1040,7 +1141,8 @@ void Tick(TcpStream& stream, uint64_t now) noexcept {
  * @return Matching live tuple or null.
  */
 TcpStream* FindConnection(const TcpSegment& segment) noexcept {
-    for (TcpStream& stream : g_tcp) {
+    for (auto* it = g_ports[segment.destination_.port_ % kPortBuckets]; it; it = it->port_next_) {
+        auto& stream = *it;
         if (stream.state_ != TcpState::FREE && stream.state_ != TcpState::OPEN &&
             stream.state_ != TcpState::LISTEN && stream.state_ != TcpState::ENDED &&
             SameEndpoint(stream.local_, segment.destination_) &&
@@ -1055,17 +1157,21 @@ TcpStream* FindConnection(const TcpSegment& segment) noexcept {
 
 /**
  * @brief Allocates an unconnected stream with clear protocol state.
- * @return Owned stream or null when the table is full.
+ * @return Owned stream or null on memory exhaustion.
  */
 TcpStream* OpenTcp() noexcept {
-    for (TcpStream& stream : g_tcp) {
-        if (stream.state_ == TcpState::FREE) {
-            stream        = {};
-            stream.state_ = TcpState::OPEN;
-            return &stream;
+    TcpStream* stream = g_streams.Create();
+    if (stream) {
+        stream->state_       = TcpState::OPEN;
+        stream->active_      = g_tcp;
+        stream->active_link_ = &g_tcp;
+        if (g_tcp) {
+            g_tcp->active_link_ = &stream->active_;
         }
+        g_tcp    = stream;
+        g_active = true;
     }
-    return nullptr;
+    return stream;
 }
 
 /**
@@ -1088,6 +1194,7 @@ int BindTcp(TcpStream& stream, Endpoint endpoint) noexcept {
         return -kAddressInUse;
     }
     stream.local_ = endpoint;
+    IndexStream(stream);
     return 0;
 }
 
@@ -1116,11 +1223,8 @@ int ListenTcp(TcpStream& stream, int backlog) noexcept {
             return status;
         }
     }
-    stream.backlog_ = static_cast<uint8_t>(
-        backlog <= 0
-            ? 1
-            : (backlog < static_cast<int>(kStreams) ? backlog : static_cast<int>(kStreams - 1)));
-    stream.state_ = TcpState::LISTEN;
+    stream.backlog_ = backlog <= 0 ? 1u : static_cast<unsigned>(backlog);
+    stream.state_   = TcpState::LISTEN;
     return 0;
 }
 
@@ -1135,7 +1239,8 @@ int PeekTcpAccept(TcpStream& listener, TcpStream*& child) noexcept {
         return -kInvalid;
     }
     child = nullptr;
-    for (TcpStream& stream : g_tcp) {
+    for (auto* it = g_ports[listener.local_.port_ % kPortBuckets]; it; it = it->port_next_) {
+        auto& stream = *it;
         if (stream.listener_ == &listener && stream.state_ == TcpState::ESTABLISHED &&
             (child == nullptr || stream.accept_order_ < child->accept_order_)) {
             child = &stream;
@@ -1194,6 +1299,9 @@ int ConnectTcp(TcpStream& stream, Endpoint remote, bool nonblocking) noexcept {
         if (status != 0) {
             return status;
         }
+    }
+    if (!PrepareBuffers(stream)) {
+        return -kNoMemory;
     }
     stream.local_.address_  = source;
     stream.remote_          = remote;
@@ -1292,7 +1400,7 @@ int TcpSendSpace(TcpStream& stream, size_t requested) noexcept {
  */
 void WriteTcp(TcpStream& stream, const uint8_t* bytes, size_t size) noexcept {
     for (size_t index = 0; index < size; ++index) {
-        stream.tx_[(stream.tx_head_ + stream.tx_count_ + index) % kTransmitBytes] = bytes[index];
+        stream.Tx(stream.tx_head_ + stream.tx_count_ + index) = bytes[index];
     }
     stream.tx_count_ += size;
     FlushSend(stream);
@@ -1373,10 +1481,12 @@ int ShutdownTcp(TcpStream& stream, unsigned how) noexcept {
  */
 void CloseTcp(TcpStream& stream) noexcept {
     if (stream.state_ == TcpState::LISTEN) {
-        for (TcpStream& child : g_tcp) {
+        for (auto* it = g_ports[stream.local_.port_ % kPortBuckets]; it;) {
+            auto& child = *it;
+            it          = it->port_next_;
             if (child.state_ != TcpState::FREE && child.listener_ == &stream) {
                 static_cast<void>(Emit(child, child.next_, kRst | kAck));
-                child.state_ = TcpState::FREE;
+                Retire(child);
             }
         }
     }
@@ -1387,7 +1497,7 @@ void CloseTcp(TcpStream& stream) noexcept {
         }
         static_cast<void>(ShutdownTcp(stream, 2));
     } else {
-        stream.state_ = TcpState::FREE;
+        Retire(stream);
     }
 }
 
@@ -1423,7 +1533,8 @@ void ReceiveTcp(
         }
         return;
     }
-    for (TcpStream& listener : g_tcp) {
+    for (auto* it = g_ports[segment.destination_.port_ % kPortBuckets]; it; it = it->port_next_) {
+        auto& listener = *it;
         if (listener.state_ == TcpState::LISTEN &&
             listener.local_.port_ == segment.destination_.port_ &&
             (listener.local_.address_ == 0 ||
@@ -1444,16 +1555,43 @@ bool PollTcp(uint64_t& next) noexcept {
     const uint64_t now     = CounterNow();
     const uint32_t address = GetIpv4Config().address_;
     next                   = 0;
-    for (TcpStream& stream : g_tcp) {
-        if (stream.state_ == TcpState::FREE || stream.state_ == TcpState::ENDED) {
+    g_active               = false;
+    for (auto* it = g_tcp; it;) {
+        auto& stream = *it;
+        it           = it->active_;
+        if (stream.state_ == TcpState::FREE) {
+            Retire(stream);
+            continue;
+        }
+        if (stream.state_ == TcpState::ENDED) {
             continue;
         }
         if (stream.state_ != TcpState::LISTEN && stream.state_ != TcpState::OPEN &&
             stream.local_.address_ != kLoopbackIpv4 && stream.local_.address_ != address) {
             Finish(stream, -kNetworkUnreachable);
+            if (stream.state_ == TcpState::FREE) {
+                Retire(stream);
+            }
             continue;
         }
+        g_active = true;
         Tick(stream, now);
+        /*
+         * A detached TIME_WAIT tuple needs no payload. The local loopback FIFO cannot
+         * deliver an old duplicate after the final acknowledgments have passed it.
+         * Keep external tuples for the full network duplicate suppression interval.
+         */
+        if (stream.detached_ && stream.state_ == TcpState::TIME_WAIT) {
+            if (stream.local_.address_ == kLoopbackIpv4) {
+                Retire(stream);
+                continue;
+            }
+            FreeBuffers(stream);
+        }
+        if (stream.state_ == TcpState::FREE) {
+            Retire(stream);
+            continue;
+        }
         if (stream.deadline_ != 0 && (next == 0 || stream.deadline_ < next)) {
             next = stream.deadline_;
         }
@@ -1497,6 +1635,10 @@ uint16_t TcpEvents(TcpStream& stream, uint16_t requested) noexcept {
     default:                  break;
     }
     return events;
+}
+
+bool HasTcpWork() noexcept {
+    return g_active || g_ready;
 }
 
 }  // namespace XOS::MiniOS::Detail

@@ -36,6 +36,18 @@ for (const auto& value : array.GetArray()) {
 }
 ```
 
+## 平台支持
+
+Val 使用标准 C++20。Xmake 按目标系统选择编译和链接选项，跨编译时可以用 `-p cross --target_os=...` 指定目标，并提供对应的工具链和 SDK。
+
+- 桌面和移动系统包括 Windows、macOS、Linux、Android、Wear OS、iOS、iPadOS、watchOS、tvOS、visionOS 和 HarmonyOS/OpenHarmony。Wear OS 使用 Android 工具链，iPadOS 使用 iOS SDK。
+- Unix 和 BSD 目标包括 FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD、Solaris、AIX、Haiku 和 Cygwin。
+- Emscripten、WASI 和 Generic 使用同一套可移植实现。WASI 关闭 C++ 异常，Emscripten 链接时使用 `-sABORTING_MALLOC=0` 让编解码能够报告内存不足。
+
+通过 `<components/val/system-support.h>` 中的 `XOS::Val::IsCurrentSystemSupported()` 可查询当前库的传输能力。V1 要求 32 或 64 位 `size_t`、与整数位序一致的 IEEE 754 binary64，以及保留非有限值检测的浮点模式。满足条件时返回 `XOS::SystemSupport::SUPPORTED`。不满足条件或构建时定义了 `XOS_VAL_DISABLE_CODEC` 时返回 `XOS::SystemSupport::UNSUPPORTED`。检查在编译期完成。
+
+不支持传输时，`Serialize()`、`SerializeInto()`、`Deserialize()` 和 `DeserializeOwned()` 返回空结果，并通过可选错误参数报告 `CodecError::UNSUPPORTED`。接收向量和输出缓冲区保留原始内容。`SerializedSize()`、`SerializeBufferParts()` 和 `DeserializeBufferView()` 返回空结果。进程内的 `Value` 仍可使用。
+
 ## 二进制缓冲区
 
 用 `Value::Buffer(bytes)` 从借用的 `std::span<const std::uint8_t>` 或 `std::span<const std::byte>` 复制原始内存。已有 `std::vector<std::uint8_t>` 可以用 `Value::TakeBuffer(std::move(bytes))` 转移。超过 8 字节时直接接管已有分配，8 字节以内则存入句柄。
@@ -103,17 +115,19 @@ if (const auto frame = Serialize(message, &error)) {
 ## 验证
 
 ```sh
-python3 benchmark/run-clean.py --val_only=y -m release -- xmake test -v val_tests/value
+xmake lua -P . benchmark/common/platform-check.lua
+python3 benchmark/run-clean.py --val_only=y -m release -- xmake test -v val_tests/value val_unsupported_tests/unsupported
 python3 benchmark/run-clean.py --val_only=y -m release -- xmake test -v val_bench/performance
 ```
 
 功能测试覆盖内存分配次数、二进制数据的复制与转移、数组和长文本的缓冲区转移、宽键字节计数、扩容时的快照隔离、类型转换边界、并发读取与写时复制、分配失败回滚及 5 万层嵌套。编解码测试包括固定字节样本、截断和变异帧、深度边界、零拷贝地址验证，以及逐个注入分配失败并检查回收。基准使用相同字段和查询对比 Val、`std::map` 和仓库自带的 nlohmann/json，并分别测量 Val 与 MessagePack 的完整树编解码及大 Buffer 的复制、接管和借用路径。
 
-跨编译使用同一套 `val_tests`。例如为 Android ARM64 或 WASI 构建测试程序时，可分别执行：
+跨编译使用同一套 `val_tests`。Android ARM64 可构建后在设备上运行，Emscripten 和 WASI 可通过 Node.js 直接执行功能和降级测试。
 
 ```sh
 python3 benchmark/run-clean.py --val_only=y -p android -a arm64-v8a --ndk="$ANDROID_NDK_HOME" -- xmake build val_tests
-python3 benchmark/run-clean.py --val_only=y -p wasm --toolchain=wasi --sdk="$WASI_SDK" -- xmake build val_tests
+python3 benchmark/run-clean.py --val_only=y -m release -p wasm --toolchain=emcc --sdk="$EMSDK/upstream/emscripten" -- xmake test val_tests/value val_unsupported_tests/unsupported
+python3 benchmark/run-clean.py --val_only=y -m release -p wasm --toolchain=wasi --sdk="$WASI_SDK" -- xmake test val_tests/value val_unsupported_tests/unsupported
 ```
 
 `run-clean.py` 会在退出前删除测试程序。设备和模拟器上执行测试时，在同一次命令内通过 `$NXR_TEST_RUN_DIR/build` 读取目标程序。默认 WASI 工具链关闭 C++ 异常。编解码通过 `CodecError` 返回失败，直接调用普通 `Value` 构造和修改接口时，非有限浮点数、容器尺寸超限或分配失败仍沿用该接口的错误语义。

@@ -139,6 +139,10 @@ __device__ vec3 operator/(vec3 a, float b) {
     return {a.x / b, a.y / b, a.z / b};
 }
 
+__device__ vec3 operator/(vec3 a, vec3 b) {
+    return {a.x / b.x, a.y / b.y, a.z / b.z};
+}
+
 __device__ vec3& operator+=(vec3& a, vec3 b) {
     return a = a + b;
 }
@@ -283,11 +287,6 @@ constexpr uint kPathMiss = 0xffffffffu;
 #define kPathSky ((dispatch.sampling.w & 8u) != 0u)
 #define kPathRectLight ((dispatch.sampling.w & 16u) != 0u)
 
-struct PathVertex {
-    vec4 normal;
-    vec4 color;
-};
-
 struct PathFace {
     uvec4 verticesAndMaterial;
     uvec4 geometricBits;
@@ -336,6 +335,7 @@ struct PathSurface {
     float ior;
     bool  thinWalled;
     bool  front;
+    vec3  glossScale;
 };
 
 struct PathScatter {
@@ -383,9 +383,8 @@ struct CudaPathTransport {
         return view;
     }
 
-    __device__ PathVertex PathLoadVertex(uint index) {
-        uint start = sceneWords[1] + 8u * index;
-        return PathVertex{PathReadVector(start), PathReadVector(start + 4u)};
+    __device__ vec4 PathLoadAttribute(uint index) {
+        return PathReadVector(sceneWords[1] + 4u * index);
     }
 
     __device__ PathFace PathLoadFace(uint index) {
@@ -430,10 +429,22 @@ struct CudaPathTransport {
         return float(PathPermute(state) >> 8u) * 5.960464477539063e-8f;
     }
 
-    __device__ TraceRay PathCameraRay(PathView view, uvec2 dimensions, uint pixel, uint& rng) {
-        float x      = (float(pixel % dimensions.x) + PathRandom(rng)) / float(dimensions.x);
-        float y      = (float(pixel / dimensions.x) + PathRandom(rng)) / float(dimensions.y);
-        vec3  offset = PathXyz(view.rightOrtho) * mix(view.bounds.x, view.bounds.y, x) +
+    __device__ TraceRay
+    PathCameraRay(PathView view, uvec2 dimensions, uint pixel, uint sample, uvec2 scramble) {
+        // Evaluate the second Sobol dimension by folding the base-two Pascal matrix.
+        uint row = sample;
+        row ^= (row >> 16u);
+        row ^= (row >> 8u) & 0x00ff00ffu;
+        row ^= (row >> 4u) & 0x0f0f0f0fu;
+        row ^= (row >> 2u) & 0x33333333u;
+        row ^= (row >> 1u) & 0x55555555u;
+        uint  cx = __brev(sample * 0x9e3779b9u + scramble.x);
+        uint  cy = __brev(row * 0x85ebca6bu + scramble.y);
+        float x  = (float(pixel % dimensions.x) + float(cx >> 8u) * 5.960464477539063e-8f) /
+                  float(dimensions.x);
+        float y = (float(pixel / dimensions.x) + float(cy >> 8u) * 5.960464477539063e-8f) /
+                  float(dimensions.y);
+        vec3 offset = PathXyz(view.rightOrtho) * mix(view.bounds.x, view.bounds.y, x) +
                       PathXyz(view.up) * mix(view.bounds.w, view.bounds.z, y);
         if (view.rightOrtho.w != 0) {
             return TraceRay{vec4(PathXyz(view.eyeNear) + offset, view.eyeNear.w), view.forwardFar};
@@ -460,10 +471,13 @@ struct CudaPathTransport {
         return vec3(1 - hit.u - hit.v, hit.u, hit.v);
     }
 
-    __device__ vec4 PathVertexColor(uvec3 indices, vec3 weights) {
-        return PathLoadVertex(indices.x).color * weights.x +
-               PathLoadVertex(indices.y).color * weights.y +
-               PathLoadVertex(indices.z).color * weights.z;
+    __device__ vec4 PathVertexColor(uvec3 indices, vec3 weights, uint colorBase) {
+        if (colorBase == 0u) {
+            return vec4(1);
+        }
+        return PathLoadAttribute(colorBase + indices.x) * weights.x +
+               PathLoadAttribute(colorBase + indices.y) * weights.y +
+               PathLoadAttribute(colorBase + indices.z) * weights.z;
     }
 
     __device__ TraceHit PathIntersect(TraceRay ray, uint& rng) {
@@ -484,15 +498,19 @@ struct CudaPathTransport {
                 if (!blend && cutoff <= 0) {
                     return hit;
                 }
-                float alpha =
-                    material.coverageFlagsModel.y *
-                    PathVertexColor(PathXyz(face.verticesAndMaterial), PathBarycentric(hit)).w;
+                float alpha = material.coverageFlagsModel.y * PathVertexColor(
+                                                                  PathXyz(face.verticesAndMaterial),
+                                                                  PathBarycentric(hit),
+                                                                  face.geometricBits.w)
+                                                                  .w;
                 if (alpha >= cutoff &&
                     (!blend || alpha >= 1 || (alpha > 0 && PathRandom(rng) < alpha))) {
                     return hit;
                 }
             }
-            ray.origin.w = __uint_as_float(__float_as_uint(max(ray.origin.w, hit.distance)) + 1u);
+            // Move past either sign of zero even on GPUs that flush subnormal distances to zero.
+            uint nearBits = __float_as_uint(max(ray.origin.w, hit.distance)) & 0x7fffffffu;
+            ray.origin.w  = __uint_as_float(max(nearBits + 1u, 0x00800000u));
         }
         return TraceHit{ray.direction.w, 0, 0, kPathMiss};
     }
@@ -507,9 +525,9 @@ struct CudaPathTransport {
         geometric              = front ? geometric : -geometric;
         vec3 normal            = geometric;
         if ((uint(material.coverageFlagsModel.z) & 4u) == 0) {
-            vec3 interpolated = PathXyz(PathLoadVertex(indices.x).normal) * weights.x +
-                                PathXyz(PathLoadVertex(indices.y).normal) * weights.y +
-                                PathXyz(PathLoadVertex(indices.z).normal) * weights.z;
+            vec3 interpolated = PathXyz(PathLoadAttribute(indices.x)) * weights.x +
+                                PathXyz(PathLoadAttribute(indices.y)) * weights.y +
+                                PathXyz(PathLoadAttribute(indices.z)) * weights.z;
             float norm2 = dot(interpolated, interpolated);
             if (norm2 > 0 && PathIsFinite(norm2)) {
                 vec3 candidate = (front ? interpolated : -interpolated) * rsqrtf(norm2);
@@ -523,7 +541,8 @@ struct CudaPathTransport {
             normal,
             geometric,
             PathMax(
-                PathXyz(material.colorRoughness) * PathXyz(PathVertexColor(indices, weights)),
+                PathXyz(material.colorRoughness) *
+                    PathXyz(PathVertexColor(indices, weights, face.geometricBits.w)),
                 0.0f),
             PathXyz(material.specularMetalness),
             material.colorRoughness.w,
@@ -533,7 +552,33 @@ struct CudaPathTransport {
             material.transmissionIorThin.x,
             material.transmissionIorThin.y,
             material.transmissionIorThin.z != 0,
-            front};
+            front,
+            vec3(1)};
+    }
+
+    __device__ float PathGgxEnergy(uint index) {
+        return __uint_as_float(sceneWords[sceneWords[0] + 68u + index]);
+    }
+
+    __device__ vec3 PathMetalScale(PathSurface surface, float cosine) {
+        float x      = clamp(16 * surface.roughness - 0.5f, 0.0f, 15.0f);
+        float y      = clamp(16 * cosine - 0.5f, 0.0f, 15.0f);
+        uint  a      = uint(x);
+        uint  b      = min(a + 1u, 15u);
+        uint  top    = uint(y) * 16u;
+        uint  bottom = min(top + 16u, 240u);
+        float energy =
+            mix(mix(PathGgxEnergy(top + a), PathGgxEnergy(top + b), x - float(a)),
+                mix(PathGgxEnergy(bottom + a), PathGgxEnergy(bottom + b), x - float(a)),
+                y - floorf(y));
+        float average = mix(PathGgxEnergy(256u + a), PathGgxEnergy(256u + b), x - float(a));
+        vec3  f0      = vec3(
+            fminf(surface.color.x, 1.0f),
+            fminf(surface.color.y, 1.0f),
+            fminf(surface.color.z, 1.0f));
+        vec3 fresnel  = f0 + (1 - f0) / 21.0f;
+        vec3 multiple = fresnel * average / (1 - fresnel * (1 - average));
+        return vec3(1) + surface.metalness * multiple * (1.0f / energy - 1);
     }
 
     __device__ float PathDiffuseProbability(PathSurface surface) {
@@ -546,10 +591,12 @@ struct CudaPathTransport {
         return diffuse + gloss > 0 ? diffuse / (diffuse + gloss) : 1.0f;
     }
 
-    __device__ vec3 PathGgx(float roughness, float nv, float nl, float nh) {
+    __device__ vec3 PathGgx(float roughness, float nv, float nl, vec3 normal, vec3 halfVector) {
         float alpha        = roughness * roughness;
         float alpha2       = alpha * alpha;
-        float denominator  = (1 - nh * nh) + nh * nh * alpha2;
+        // The squared sine retains subpixel highlights when the cosine rounds to one.
+        vec3  tangent      = cross(normal, halfVector);
+        float denominator  = alpha2 + (1 - alpha2) * dot(tangent, tangent);
         float distribution = alpha2 / (kPathPi * denominator * denominator);
         float viewMask     = sqrtf(nv * nv * (1 - alpha2) + alpha2);
         float lightMask    = sqrtf(nl * nl * (1 - alpha2) + alpha2);
@@ -570,17 +617,19 @@ struct CudaPathTransport {
             return surface.color * diffusePdf;
         }
         vec3  halfVector  = normalize(view + light);
-        float nh          = clamp(dot(surface.normal, halfVector), 0.0f, 1.0f);
         float vh          = clamp(dot(view, halfVector), 0.0f, 1.0f);
         float grazing     = 1 - vh;
         float grazing2    = grazing * grazing;
         vec3  f0          = mix(surface.specular, surface.color, surface.metalness);
         vec3  fresnel     = f0 + (1 - f0) * (grazing2 * grazing2 * grazing);
-        vec3  terms       = PathGgx(surface.roughness, nv, nl, nh);
+        vec3  terms        = PathGgx(surface.roughness, nv, nl, surface.normal, halfVector);
         float probability = PathDiffuseProbability(surface);
         pdf               = probability * diffusePdf + (1 - probability) * terms.z;
-        vec3 diffuse      = (1 - surface.metalness) * (1 - fresnel) * surface.color / kPathPi;
-        return (diffuse + fresnel * terms.x * terms.y) * nl;
+        float grazingView  = (1 - min(nv, 1.0f)) * (1 - surface.roughness * surface.roughness);
+        float grazingView2 = grazingView * grazingView;
+        vec3  diffuse      = (1 - surface.metalness) * (1 - surface.specular) * surface.color *
+                       ((1 - grazingView2 * grazingView2 * grazingView) / kPathPi);
+        return (diffuse + surface.glossScale * fresnel * terms.x * terms.y) * nl;
     }
 
     __device__ vec3
@@ -600,10 +649,10 @@ struct CudaPathTransport {
         return tangent * microfacet.x + bitangent * microfacet.y + n * microfacet.z;
     }
 
-    __device__ vec3 PathSampleReflection(PathSurface surface, vec3 view, uint& rng) {
-        float selector  = PathRandom(rng);
-        float azimuth   = 2 * kPathPi * PathRandom(rng);
-        float elevation = PathRandom(rng);
+    __device__ vec3 PathSampleReflection(PathSurface surface, vec3 view, vec3 variates) {
+        float selector  = variates.x;
+        float azimuth   = 2 * kPathPi * variates.y;
+        float elevation = variates.z;
         vec2  disk      = vec2(cosf(azimuth), sinf(azimuth)) * sqrtf(elevation);
         vec3  n         = surface.normal;
         vec3  axis      = fabsf(n.z) < 0.99f ? vec3(0, 0, 1) : vec3(1, 0, 0);
@@ -637,7 +686,9 @@ struct CudaPathTransport {
     }
 
     __device__ vec3 PathDielectricTint(PathSurface surface) {
-        return surface.thinWalled || !surface.front ? surface.color : vec3(1);
+        return surface.thinWalled
+                   ? surface.color
+                   : vec3(sqrtf(surface.color.x), sqrtf(surface.color.y), sqrtf(surface.color.z));
     }
 
     __device__ vec3
@@ -665,8 +716,7 @@ struct CudaPathTransport {
             return vec3(0);
         }
         float cosine   = fabsf(nl);
-        float nh       = clamp(dot(normal, halfVector), 0.0f, 1.0f);
-        vec3  terms    = PathGgx(surface.roughness, nv, cosine, nh);
+        vec3  terms    = PathGgx(surface.roughness, nv, cosine, normal, halfVector);
         float fresnel  = PathFresnel(vh, eta, surface.thinWalled);
         float response = terms.x * terms.y * cosine;
         if (reflected) {
@@ -708,10 +758,10 @@ struct CudaPathTransport {
         return response;
     }
 
-    __device__ PathScatter PathSampleDielectric(PathSurface surface, vec3 view, uint& rng) {
-        float selector  = PathRandom(rng);
-        float azimuth   = 2 * kPathPi * PathRandom(rng);
-        float elevation = PathRandom(rng);
+    __device__ PathScatter PathSampleDielectric(PathSurface surface, vec3 view, vec3 variates) {
+        float selector  = variates.x;
+        float azimuth   = 2 * kPathPi * variates.y;
+        float elevation = variates.z;
         float eta       = PathRelativeIor(surface);
         if (eta == 1) {
             return PathScatter{-view, PathDielectricTint(surface), true};
@@ -978,7 +1028,9 @@ struct CudaPathTransport {
         uint     maxBounces,
         uint     lightCount,
         PathView view,
-        float    primaryLightSample,
+        uint     pixelSeed,
+        uint     sample,
+        vec3     primaryScatter,
         uint&    rng) {
         vec3  radiance           = vec3(0);
         vec3  throughput         = vec3(1);
@@ -986,6 +1038,7 @@ struct CudaPathTransport {
         float etaScale           = 1;
         float coverage           = 0;
         float scatteringPdf      = 0;
+        float minimumPdf                 = view.gradient[0].w;
         bool  hasEnvironment     = kPathEnvironment;
         bool  uniformEnvironment = hasEnvironment && sceneWords[8] == 1u && sceneWords[9] == 1u;
         uint  previousEnvironmentChoices = 0;
@@ -1020,8 +1073,16 @@ struct CudaPathTransport {
                 radiance += throughput * surface.color;
                 break;
             }
-            bool sampleEnvironment = hasEnvironment && !(uniformEnvironment && surface.model == 1 &&
-                                                         bounce < maxBounces);
+            if (surface.metalness > 0) {
+                surface.glossScale =
+                    PathMetalScale(surface, -dot(surface.normal, PathXyz(ray.direction)));
+            }
+            if (surface.model == 2 && minimumPdf < view.gradient[0].w) {
+                float roughnessFloor = sqrtf(0.5f * sqrtf(1 - minimumPdf / view.gradient[0].w));
+                surface.roughness    = fmaxf(surface.roughness, roughnessFloor);
+            }
+            bool sampleEnvironment =
+                hasEnvironment && (!uniformEnvironment || bounce == maxBounces);
             uint lightChoices      = lightCount + uint(sampleEnvironment);
             previousEnvironmentChoices = sampleEnvironment ? lightChoices : 0;
             vec3 viewDirection         = -PathXyz(ray.direction);
@@ -1030,9 +1091,14 @@ struct CudaPathTransport {
             TraceRay shadow{};
             vec3     direct = vec3(0);
             if (lightChoices > 0) {
-                const float random   = PathRandom(rng);
-                const float selector = bounce == 0 ? primaryLightSample : random;
-                uint        light    = min(uint(selector * float(lightChoices)), lightChoices - 1u);
+                uint light = 0;
+                if (lightChoices > 1) {
+                    uint shift = PathPermute(
+                        pixelSeed ^ ((bounce + 1u) * 0xa511e9b3u) ^ ((sample >> 4u) * 0x68bc21ebu));
+                    uint  lightSequence = __brev(sample ^ (sample >> 1u) ^ (sample >> 2u));
+                    float selector = float((shift ^ lightSequence) >> 8u) * 5.960464477539063e-8f;
+                    light          = min(uint(selector * float(lightChoices)), lightChoices - 1u);
+                }
                 if (light < lightCount) {
                     direct =
                         throughput *
@@ -1062,11 +1128,24 @@ struct CudaPathTransport {
             if (continues) {
                 bool dielectric = kPathTransmission && surface.transmission > 0 &&
                                   PathRandom(rng) < surface.transmission;
+                vec3 variates = primaryScatter;
+                if (bounce > 0) {
+                    variates.x =
+                        bounce == 1
+                            ? float(
+                                  (PathPermute(pixelSeed ^ 0x94d049bbu) + sample * 0x6a09e667u) >>
+                                  8u) *
+                                  5.960464477539063e-8f
+                            : PathRandom(rng);
+                    variates.y = PathRandom(rng);
+                    variates.z = PathRandom(rng);
+                }
                 PathScatter scatter =
-                    dielectric
-                        ? PathSampleDielectric(surface, viewDirection, rng)
-                        : PathScatter{
-                              PathSampleReflection(surface, viewDirection, rng), vec3(1), false};
+                    dielectric ? PathSampleDielectric(surface, viewDirection, variates)
+                               : PathScatter{
+                                     PathSampleReflection(surface, viewDirection, variates),
+                                     vec3(1),
+                                     false};
                 vec3 next     = scatter.direction;
                 continues     = dot(next, next) > 0;
                 scatteringPdf = 0;
@@ -1079,6 +1158,7 @@ struct CudaPathTransport {
                     if (continues) {
                         throughput *= response / pdf;
                         scatteringPdf = pdf;
+                        minimumPdf    = fminf(minimumPdf, pdf);
                     }
                 }
                 if (continues && dielectric && PathCrossesVolume(surface, next)) {
@@ -1131,15 +1211,31 @@ extern "C" __global__ void IntegratePaths(
     const PathView    view        = transport.PathLoadView();
     vec4              sum         = (dispatch.sampling.w & 1u) != 0u ? vec4(0) : sums[index];
     const uint        pixelSeed   = dispatch.frame.z ^ (pixel * 0x9e3779b9u);
-    const uint        lightOffset = CudaPathTransport::PathPermute(pixelSeed ^ 0xa511e9b3u);
+    uvec2             scramble    = uvec2(
+        CudaPathTransport::PathPermute(pixelSeed ^ 0x68bc21ebu),
+        CudaPathTransport::PathPermute(pixelSeed ^ 0xc2b2ae35u));
+    const uint azimuthOffset = CudaPathTransport::PathPermute(pixelSeed ^ 0x76d83af5u);
+    const uint radiusOffset  = CudaPathTransport::PathPermute(pixelSeed ^ 0x1b56c4e9u);
+    const uint lobeOffset    = CudaPathTransport::PathPermute(pixelSeed ^ 0xe7037ed1u);
     for (uint sampleIndex = 0; sampleIndex < dispatch.sampling.y; ++sampleIndex) {
         const uint  sample = dispatch.sampling.x + sampleIndex;
         uint        rng    = pixelSeed ^ (sample * 0x85ebca6bu);
-        const float primaryLightSample =
-            float((lightOffset ^ __brev(sample)) >> 8u) * 5.960464477539063e-8f;
-        const TraceRay ray = transport.PathCameraRay(view, PathXy(dispatch.frame), pixel, rng);
+        uint        azimuth = azimuthOffset + sample * 0xc13fa9a9u;
+        uint        radius  = radiusOffset + sample * 0x91e10da5u;
+        uint        lobe    = lobeOffset + sample * 0x9e3779b9u;
+        vec3 primaryScatter = vec3(float(lobe >> 8u), float(azimuth >> 8u), float(radius >> 8u)) *
+                              5.960464477539063e-8f;
+        const TraceRay ray =
+            transport.PathCameraRay(view, PathXy(dispatch.frame), pixel, sample, scramble);
         sum += transport.Integrate(
-            ray, dispatch.frame.w, dispatch.sampling.z, view, primaryLightSample, rng);
+            ray,
+            dispatch.frame.w,
+            dispatch.sampling.z,
+            view,
+            pixelSeed,
+            sample,
+            primaryScatter,
+            rng);
     }
     sums[index] = sum;
 }

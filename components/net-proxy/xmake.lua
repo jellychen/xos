@@ -6,12 +6,12 @@ if standalone then
     add_rules("mode.debug", "mode.release")
 end
 
-local target_os = get_config("target_os")
-local wasi = is_plat("wasi") or target_os == "wasi" or
-    (is_plat("wasm", "cross") and table.contains(table.wrap(get_config("toolchain")), "wasi"))
-local function targets_os(...)
-    return is_plat(...) or (is_plat("cross") and table.contains({...}, target_os))
-end
+includes("targets.lua")
+XOS_NET_PROXY_TARGET = xos_net_proxy_target(
+    get_config("plat") or os.host(), get_config("target_os"), get_config("toolchain"))
+local platform = XOS_NET_PROXY_TARGET
+local system = platform.system
+local wasi = system == "wasi"
 
 rule("xos.net-proxy.gnome")
     on_load(function (target)
@@ -41,6 +41,10 @@ rule("xos.net-proxy.gnome")
 rule_end()
 
 rule("xos.net-proxy.sdk")
+    before_build(function (target)
+        -- A standalone build can emit system-support.cc's dependency file before its subdirectories.
+        os.mkdir(target:dependir())
+    end)
     after_install(function (target)
         import("core.base.option")
         if not target:installdir() or option.get("headers") == false or
@@ -56,6 +60,7 @@ rule("xos.net-proxy.sdk")
         local fields = {
             INCLUDE_DIR = path.unix(path.relative(target:includedir(), cmakedir)),
             ARCHIVE = path.filename(target:targetfile()),
+            TARGET_SYSTEM = system,
             SYSTEM_LIBRARIES = link_interface("syslinks"),
             FRAMEWORKS = link_interface("frameworks"),
             USES_GIO = table.contains(table.wrap(target:get("defines")),
@@ -105,41 +110,49 @@ target("net-proxy")
         {prefixdir = "common"})
     add_installfiles("(README.md)", {prefixdir = "share/xos/net-proxy"})
 
-    if targets_os("windows", "mingw") then
-        add_files("proxy/proxy-windows.cc", "tun/network-windows.cc",
-            "tun/descriptor-unsupported.cc")
+    if system == "windows" then
+        add_files("proxy/proxy-windows.cc", "tun/network-windows.cc")
         add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
         add_syslinks("wininet", "iphlpapi", "ws2_32", {public = true})
-    elseif targets_os("macos", "macosx") then
+    elseif system == "macos" then
         add_files("proxy/proxy-macos.cc")
         add_frameworks("SystemConfiguration", "CoreFoundation", {public = true})
-    elseif targets_os("linux", "bsd", "freebsd", "openbsd", "netbsd", "dragonfly") then
+    elseif platform.gsettings then
         add_rules("xos.net-proxy.gnome")
     else
         add_files("proxy/proxy-unsupported.cc")
     end
 
-    if targets_os("macosx", "macos", "iphoneos", "ios", "appletvos", "tvos",
-                  "applexros", "visionos") then
-        add_files("tun/apple-packet-flow.mm", {mxxflags = "-fobjc-arc"})
+    if platform.apple_flow or system == "watchos" then
         add_headerfiles("(tun/apple-packet-flow.h)", {prefixdir = "net-proxy"})
+    end
+    if platform.apple_flow then
+        add_files("tun/apple-packet-flow.mm", {mxxflags = "-fobjc-arc"})
         add_frameworks("NetworkExtension", "Foundation", {public = true})
     end
 
-    if targets_os("linux") then
+    if system == "linux" then
         add_files("tun/linux-batch-ring.cc", "tun/network-linux.cc")
-    elseif not targets_os("windows", "mingw") then
+    elseif system ~= "windows" then
         add_files("tun/network-unsupported.cc")
     end
 
-    if targets_os("linux", "android", "harmony", "harmonyos", "ohos", "macos", "macosx",
-                   "ios", "iphoneos", "appletvos", "tvos", "applexros", "visionos", "watchos",
-                   "bsd", "freebsd", "openbsd", "netbsd", "dragonfly", "cygwin", "solaris", "aix",
-                   "haiku", "qnx") then
+    if platform.descriptor then
         add_defines("XOS_NET_PROXY_HOST_DEVICE")
         add_files("tun/posix-device.cc")
-    elseif not targets_os("windows", "mingw") then
+        if platform.poll then
+            add_defines("XOS_NET_PROXY_POLL")
+        end
+        if system == "solaris" then
+            add_syslinks("socket", "nsl", {public = true})
+        elseif system == "haiku" then
+            add_syslinks("network", {public = true})
+        end
+    else
         add_files("tun/descriptor-unsupported.cc")
+        if platform.portable then
+            add_defines("XOS_NET_PROXY_PORTABLE")
+        end
     end
 target_end()
 

@@ -1,16 +1,34 @@
 # Comet 异步推送
 
-Comet 提供 C++20 客户端和服务端。实例启动时用 `TransportProtocol::TCP` 或 `TransportProtocol::KCP` 选择传输。KCP 通过 UDP 运行，使用流模式。相同代码共用 `backend/` 中的传输实现，平台链接配置放在各后端目录。libuv 在 Linux、Android 使用 epoll，在 Apple 和 BSD 系统使用 kqueue，在 Windows 使用 IOCP。需要可用的原生 TCP 和 UDP 套接字。调用 `XOS::Comet::IsCurrentSystemSupported()` 可查询当前构建是否提供完整功能。
+Comet 提供 C++20 客户端和服务端。实例启动时用 `TransportProtocol::TCP` 或 `TransportProtocol::KCP` 选择传输。KCP 通过 UDP 运行，使用流模式。各平台共用 `backend/` 中的传输实现，目标系统和链接库由 `targets.lua` 选择。
+
+## 平台支持
+
+| 目标系统 | 默认构建方式 |
+| --- | --- |
+| Windows、macOS、Linux | 使用 Xmake 管理原生依赖，也可指定已安装的 SDK |
+| Android、Wear OS | 使用 Android NDK，自动构建 libuv 需要 API 24 或更高版本。较低版本检查目标 SDK 中已有的库 |
+| iOS、iPadOS、tvOS、visionOS | 分别使用 `iphoneos`（含 iPadOS）、`appletvos`、`applexros`，支持 Xmake 依赖和预装 SDK |
+| HarmonyOS/OpenHarmony、FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD、Solaris、AIX、Haiku、Cygwin | 检查工具链或指定 SDK 的头文件和库，目标程序能链接时启用原生实现 |
+| watchOS、Emscripten、WASI、Generic、未识别目标 | 仅构建无网络依赖的 `unsupported` 实现 |
+
+使用 `-p cross` 时，通过 `--target_os` 指定目标系统，例如 `--target_os="Wear OS"` 或 `--target_os="DragonFly BSD"`。自定义交叉工具链使用目标 SDK 做编译和链接检查，配置阶段不会在宿主机执行目标程序。普通 Android 和 Wear OS 工程均可使用 `-p android --ndk_sdkver=24`。watchOS 的网络能力无法满足当前后端对 TCP 监听和 UDP 的完整要求。
+
+调用 `XOS::Comet::IsCurrentSystemSupported()` 检查当前构建。原生实现返回 `XOS::SystemSupport::SUPPORTED`。目标不支持、依赖不可用或指定 `--comet_stub=y` 时返回 `XOS::SystemSupport::UNSUPPORTED`。此时客户端和服务端均保持 `State::IDLE`，不创建工作线程、套接字或定时器。启动、HELLO、设置口令、单推和广播同步返回 `std::errc::operation_not_supported`，不会触发事件或完成回调。`Stop()` 可重复调用，在线数为零，删除口令返回 `false`。
+
+支持查询只反映编译进库的能力。应用仍须具备相应的网络权限。原生 libuv 在运行时报告 `UV_ENOSYS` 或 `UV_ENOTSUP` 时，Comet 将其转换为 `std::errc::operation_not_supported`。客户端在本轮最终收到该错误时停止重试。Windows 应用可以使用 `Event::Kind::FAILURE`，它与原有的 `Event::Kind::ERROR` 数值相同，可避开 Windows SDK 的 `ERROR` 宏。
 
 ## 构建和验证
 
 ```sh
 xmake f --comet_only=y -y
 xmake build comet
-python3 benchmark/run-clean.py --comet_only=y -y -- xmake test -y 'comet_tests/*'
+xmake lua benchmark/comet/platform-tests.lua
+python3 benchmark/run-clean.py --comet_only=y -y -- xmake test -y 'comet_*/*'
+python3 benchmark/run-clean.py --comet_only=y --comet_stub=y -y -- xmake test -y 'comet_unsupported_tests/*'
 ```
 
-构建依赖 libuv、LZ4 和 KCP 1.7。交叉编译或使用预装 SDK 时，可通过 `--comet_libuv_root`、`--comet_lz4_root`、`--comet_kcp_root` 指定目标平台安装前缀。默认 KCP 构建把内存分配失败变成协议错误并关闭受影响的连接。提供外部 KCP SDK 时应使用同样的分配失败处理，修改记录在 `backend/kcp/xmake.lua`。
+原生构建依赖 libuv 1.48 及以上版本、LZ4 和 KCP 1.7。通过 `--comet_libuv_root`、`--comet_lz4_root`、`--comet_kcp_root` 指定各自包含 `include` 和 `lib` 的目标平台安装前缀。替换 SDK 后用 `xmake f -c` 重新配置。需要在 CI 中确保启用原生后端时，显式构建 `comet_tests`。仅回退实现提供 `comet_unsupported_tests`。默认 KCP 构建把内存分配失败变成协议错误并关闭受影响的连接。提供外部 KCP SDK 时应使用同样的分配失败处理，修改记录在 `backend/kcp/xmake.lua`。
 
 ## 接口与使用
 

@@ -1,0 +1,5 @@
+target("sensors")
+    add_files("motion.mm", {mxxflags = "-fobjc-arc"})
+    add_files("../sample-queue.cc")
+    add_frameworks("CoreMotion", "Foundation", {public = true})
+target_end()

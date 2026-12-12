@@ -2,9 +2,37 @@
 
 ROF 把目录打包为一个包含路径索引的归档。可以直接打开归档，也可以把归档和本地目录挂到同一棵只读虚拟目录树。C++ 接口使用 C++20。压缩和解压复用仓库的 [zlib 模块](../zlib/zlib.h)。
 
+## 平台与支持查询
+
+ROF 使用 [Common 的目标平台规则](../../common/platform.lua) 选择实现。下表说明构建时选择的后端。原生实现需要目标 SDK 提供完整的 Common 文件接口、线程和共享 zlib，具体路径还受应用沙箱、文件权限和地址空间限制。
+
+| 目标系统 | 默认实现 |
+| --- | --- |
+| Windows，含 MinGW | Windows 原生文件接口，命令行接收宽字符路径 |
+| macOS、iOS、iPadOS、watchOS、tvOS、visionOS | Apple 原生实现，iPadOS 使用 iOS 工具链 |
+| Linux、Android、Wear OS、HarmonyOS/OpenHarmony | POSIX 原生实现，Wear OS 使用 Android 工具链 |
+| FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD、Solaris、AIX、Haiku、Cygwin | POSIX 原生实现，Cygwin 使用 POSIX 路径 |
+| Emscripten、WASI、Generic 和未识别的交叉目标 | `UNSUPPORTED`，当前精简版 Common 缺少文件映射和目录枚举 |
+
+可以在打开归档前检查支持状态。该查询不访问文件系统。也可以直接检查操作的错误码。
+
+```cpp
+#include "rof.h"
+
+bool CanReadRof() {
+    return XOS::Rof::IsCurrentSystemSupported() != XOS::SystemSupport::UNSUPPORTED;
+}
+```
+
+如果目标 SDK 能映射文件、但缺少 Common 遍历本地目录所需的 POSIX 接口，查询返回 `PARTIALLY_SUPPORTED`。已有归档仍可读取和遍历。打包或枚举本地挂载目录时，Common 会返回 `operation_not_supported`。
+
+在不支持的构建中，`FileSystem::Instance()` 仍可调用。打包、导出、打开归档、挂载、解除挂载、查询、读取、枚举和遍历均返回失败，`result.GetError() == std::errc::operation_not_supported`。这些调用不会创建文件、修改读取缓冲区或执行回调。工具仍可显示 `--help`，执行打包、列举或导出时向标准错误输出 `rof-pack: unsupported`，退出码为 `1`。
+
+使用 `-p cross` 时通过 `--target_os=<系统名>` 指定目标，名称支持上表的大小写和空格，例如 `--target_os="Wear OS"`。不支持的构建仍需具备 `std::filesystem::path` 的 C++20 标准库。WASI 使用 `-fno-exceptions`，xmake 会向依赖 ROF 的目标传递这个选项。Emscripten 和 WASI 的命令行入口分别是 `rof-pack.js` 和 `rof-pack.wasm`。
+
 ## 构建与安装
 
-在仓库根目录执行下面的命令。单独构建 ROF 时只需要 C++20 工具链和项目要求的 xmake 3.0 或更新版本。
+在仓库根目录执行下面的命令。原生实现需要 C++20、xmake 3.0 或更新版本、Common 所需的 Abseil 20260817 和共享 zlib 模块。交叉编译时用 `--abseil_root=/path/to/target/abseil` 指定目标平台的安装前缀。
 
 ```sh
 xmake f --rof_only=y -m release
@@ -12,7 +40,7 @@ xmake build rof-pack
 xmake install -o ./build/rof-install common zlib rof rof-pack
 ```
 
-安装目录包含 `bin/rof-pack`、`rof`、`xos_zlib` 和 `common` 静态库，以及 `include/components/rof/rof.h` 等公开头文件。Windows 的工具名为 `rof-pack.exe`。使用说明随安装产物放在 `share/nxr/rof/README.md`。
+原生安装目录包含 `bin/rof-pack`、`rof`、`xos_zlib` 和 `common` 静态库，以及 `include/components/rof/rof.h` 等公开头文件。Windows 的工具名为 `rof-pack.exe`。使用说明随安装产物放在 `share/nxr/rof/README.md`。
 
 仓库内的 xmake 目标可以使用 `add_deps("rof")` 并包含 `"rof.h"`。使用安装目录的外部程序可以包含 `<components/rof/rof.h>`，然后链接 ROF、XOS zlib、Common 以及 XOS zlib 选用的 zlib、Brotli 和 Zstandard。macOS 示例假定依赖库已在链接器的搜索路径内。如使用预先安装的依赖，可以配置 `--zlib_deps_root=/path/to/prefix`，并在外部程序的链接命令中添加该前缀的库目录。
 
@@ -21,6 +49,8 @@ c++ -std=c++20 app.cc -I./build/rof-install/include \
     -L./build/rof-install/lib -lrof -lxos_zlib -lcommon \
     -lz -lbrotlienc -lbrotlidec -lbrotlicommon -lzstd -framework CoreFoundation -o app
 ```
+
+关闭共享 zlib 模块（`--zlib=n` 或在 `xmake.config.lua` 中关闭 zlib）也会选择 `UNSUPPORTED` 实现。此时使用 `xmake install -o ./build/rof-install common rof rof-pack` 安装。需要生成未压缩归档时请保留共享模块并使用 `--no-compress`。
 
 ## 命令行
 
@@ -160,5 +190,8 @@ Result<void> InspectMountedFiles() {
 当前写入的格式版本为 ROF v1，使用小端整数、UTF-8 路径、独立 zlib 流和版本化文件头。读者先验证索引与数据边界，压缩内容在读取到对应分块时解码和校验。交付二进制或静态库时随发布产物提供实际链接的压缩依赖及其许可证。
 
 ```sh
+# 原生读写和 CLI 回归
 python3 benchmark/run-clean.py --rof_only=y -m release -- xmake test -g rof
+# 在原生主机上检查不支持时的错误码、回调、输出缓冲区和 CLI
+python3 benchmark/run-clean.py --rof_only=y --zlib=n -m release -- xmake test -g rof
 ```

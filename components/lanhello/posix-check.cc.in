@@ -1,0 +1,56 @@
+/**
+ * @file posix-check.cc.in
+ * @brief Check the target's network, interface and C++ runtime APIs at link time.
+ */
+
+#include <future>
+#include <thread>
+
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
+
+#include "posix-interfaces.h"
+
+/**
+ * @brief Reference each required SDK facility without executing code on the target.
+ * @return A value that keeps the calls visible to the linker.
+ */
+int main() {
+    std::promise<int> result;
+    auto              ready = result.get_future();
+    std::thread       worker([&result] { result.set_value(0); });
+    worker.join();
+
+    /*
+     * Require both the inventory declarations and the libraries providing the symbols.
+     */
+    ifaddrs* links  = nullptr;
+    int      status = getifaddrs(&links);
+    if (links) {
+        status += if_nametoindex(links->ifa_name);
+        freeifaddrs(links);
+    }
+
+    /*
+     * Use the same pipe, multicast structures and socket options as the readiness loop.
+     */
+    int handles[2]{};
+    status += pipe(handles);
+    status += fcntl(handles[0], F_SETFL, O_NONBLOCK);
+    pollfd descriptor{handles[0], POLLIN, 0};
+    status += poll(&descriptor, 1, 0);
+    const int socket4 = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    const int socket6 = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+    ip_mreq   group4{};
+    ipv6_mreq group6{};
+    status += setsockopt(socket4, IPPROTO_IP, IP_ADD_MEMBERSHIP, &group4, sizeof(group4));
+    status += setsockopt(socket6, IPPROTO_IPV6, IPV6_JOIN_GROUP, &group6, sizeof(group6));
+    char text[INET6_ADDRSTRLEN]{};
+    status += inet_ntop(AF_INET6, &group6.ipv6mr_multiaddr, text, sizeof(text)) != nullptr;
+    return status + ready.get() + (XOS::LanHello::Detail::kRequiredInterfaceFlags | IFF_LOOPBACK) +
+           IP_MULTICAST_IF + IP_MULTICAST_LOOP + IP_MULTICAST_TTL + IPV6_V6ONLY +
+           IPV6_MULTICAST_IF + IPV6_MULTICAST_HOPS + IPV6_MULTICAST_LOOP;
+}

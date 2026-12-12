@@ -11,7 +11,7 @@
 #include <thread>
 
 #if defined(NXR_OS_HAS_NATIVE) && defined(_WIN32)
-#include <process.h>
+#include <windows.h>
 #elif defined(NXR_OS_HAS_POSIX)
 #include <unistd.h>
 #endif
@@ -38,7 +38,7 @@ Result<std::string_view> GetName() noexcept {
  */
 Result<std::int64_t> GetPid() noexcept {
 #if defined(NXR_OS_HAS_NATIVE) && defined(_WIN32)
-    return Result<std::int64_t>::Success(::_getpid());
+    return Result<std::int64_t>::Success(::GetCurrentProcessId());
 #elif defined(NXR_OS_HAS_POSIX)
     return Result<std::int64_t>::Success(::getpid());
 #else
@@ -46,6 +46,7 @@ Result<std::int64_t> GetPid() noexcept {
 #endif
 }
 
+#ifndef NXR_OS_HAS_WINDOWS_CRT
 /**
  * @brief Read the current parent process identifier.
  * @return Parent PID or unsupported.
@@ -57,6 +58,7 @@ Result<std::int64_t> GetPpid() noexcept {
     return Detail::Unsupported<std::int64_t>();
 #endif
 }
+#endif
 
 /**
  * @brief Read the logical processor count from the C++ runtime.

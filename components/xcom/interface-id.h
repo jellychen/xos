@@ -10,6 +10,9 @@
 
 #if defined(__cplusplus)
 #include <compare>
+#include <cstddef>
+#include <cstring>
+#include <type_traits>
 #endif
 
 /**
@@ -23,11 +26,33 @@ typedef struct XcomId {
 
 #if defined(__cplusplus)
     /**
+     * @brief Check all sixteen UUID bytes without alignment or aliasing assumptions.
+     * @param other UUID to compare.
+     * @return True when both UUIDs have identical bytes.
+     */
+    [[nodiscard]] constexpr bool operator==(const XcomId& other) const noexcept {
+        if (std::is_constant_evaluated()) {
+            return (*this <=> other) == 0;
+        }
+        return std::memcmp(bytes_, other.bytes_, sizeof(bytes_)) == 0;
+    }
+
+    /**
      * @brief Compare the UUID bytes in order.
      * @param other UUID to compare.
      * @return The strong ordering of these two UUIDs.
      */
-    constexpr auto operator<=>(const XcomId& other) const noexcept = default;
+    constexpr std::strong_ordering operator<=>(const XcomId& other) const noexcept {
+        if (!std::is_constant_evaluated()) {
+            return std::memcmp(bytes_, other.bytes_, sizeof(bytes_)) <=> 0;
+        }
+        for (std::size_t index = 0; index < sizeof(bytes_); ++index) {
+            if (bytes_[index] != other.bytes_[index]) {
+                return bytes_[index] <=> other.bytes_[index];
+            }
+        }
+        return std::strong_ordering::equal;
+    }
 #endif
 } XcomId;
 

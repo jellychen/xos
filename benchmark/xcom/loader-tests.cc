@@ -1,0 +1,251 @@
+/**
+ * @file loader-tests.cc
+ * @brief Exercises the single-module loader with real native images and concurrent callers.
+ */
+
+#include "counter-object.h"
+#include "components/dll/library.h"
+#include "components/xcom/xcom.h"
+
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+
+namespace XOS::Xcom::Test {
+
+namespace {
+
+/**
+ * @brief Fail a loader expectation even when release builds disable assertions.
+ * @param condition Result of the check.
+ * @param message Description of the expected behavior.
+ */
+void Check(bool condition, const char* message) {
+    if (!condition) {
+        std::fprintf(stderr, "%s\n", message);
+        std::abort();
+    }
+}
+
+/**
+ * @brief Verify that a failed replacement preserves all previously published state.
+ * @param loader Loader with the valid counter attached.
+ * @param path Candidate to reject.
+ * @param expected Expected failure stage.
+ */
+void Reject(Loader& loader, const std::filesystem::path& path, XcomStatus expected) {
+    /*
+     * Match both the entry address and the old instance behavior after a failed swap.
+     */
+    const auto  original   = loader.GetModuleEntry();
+    std::string diagnostic = "stale";
+    const auto  status     = loader.Load(path, &diagnostic);
+    Check(status == expected, StatusName(status));
+    Check(!diagnostic.empty() && diagnostic != "stale", "failed load replaces stale diagnostics");
+    Check(
+        loader.GetModuleId() == kCounterModule && loader.GetModuleEntry() == original,
+        "failed replacement retains the previous module");
+
+    /*
+     * A live entry on its own would not guarantee that the registry survived.
+     */
+    auto counter = loader.CreateInstance<Counter>(kCounterClass);
+    Check(counter && counter->Add(3) == 3, "the previous class remains callable");
+}
+
+/**
+ * @brief Verify a missing image, a foreign library, a rejected ABI and a malformed class.
+ * @param paths Paths to the valid, foreign, incompatible, malformed and data fixtures.
+ */
+void TestFailures(char** paths) {
+    /*
+     * Start empty so the first rejected image also tests a retry without an explicit reset.
+     */
+    Loader      loader;
+    std::string diagnostic;
+    Check(
+        loader.Load(paths[1], &diagnostic) == XCOM_ENTRY_NOT_FOUND &&
+            diagnostic.find(XCOM_MODULE_SYMBOL) != std::string::npos && !loader.IsLoaded(),
+        "a foreign library reports the missing XCOM export");
+    Check(
+        loader.Load(paths[0], &diagnostic) == XCOM_OK && diagnostic.empty(),
+        "retry after failure clears the diagnostic");
+    Reject(loader, std::filesystem::path(paths[0]).concat(".missing"), XCOM_LOAD_FAILED);
+    Reject(loader, paths[1], XCOM_ENTRY_NOT_FOUND);
+    Reject(loader, paths[2], XCOM_ABI_MISMATCH);
+
+    /*
+     * Only backends with export metadata can distinguish a variable from a function by name.
+     */
+    const auto library = Dll::Library::Load(paths[4]);
+    Check(static_cast<bool>(library), "open data fixture");
+    const auto exports = library.GetValue().GetExportSnapshot();
+    if (exports && Dll::IsCurrentSystemSupported() == SystemSupport::SUPPORTED) {
+        for (const auto& symbol : *exports.GetValue()) {
+            if (symbol.name_ == XCOM_MODULE_SYMBOL && symbol.kind_ == Dll::ExportKind::DATA) {
+                Reject(loader, paths[4], XCOM_ENTRY_NOT_FOUND);
+            }
+        }
+    }
+
+    Reject(loader, paths[3], XCOM_INVALID_COMPONENT);
+
+    /*
+     * The existing registry API clears a supplied UUID on every failed attempt.
+     */
+    Registry registry;
+    Id       id = kCounterModule;
+    Check(
+        registry.LoadModule(paths[1], id, &diagnostic) == XCOM_LOAD_FAILED && id == Id{} &&
+            diagnostic.find(XCOM_MODULE_SYMBOL) != std::string::npos,
+        "the multi-module registry preserves its existing ABI error contract");
+}
+
+/**
+ * @brief Exercise raw entry and factory pins, typed creation and the last native owner.
+ * @param path Path to the valid counter plugin.
+ */
+void TestOwnership(const std::filesystem::path& path) {
+    /*
+     * Metadata is copied, while entry and factory addresses independently own the image.
+     */
+    Loader loader;
+    Check(loader.Load(path) == XCOM_OK, "load counter plugin");
+    std::vector<ClassInfo> classes;
+    Check(
+        loader.GetClasses(classes) == XCOM_OK && classes.size() == 1 &&
+            classes[0].id_ == kCounterClass && classes[0].contracts_.size() == 2,
+        "copy the class metadata");
+    auto entry   = loader.GetModuleEntry();
+    auto factory = loader.GetFactory(kCounterClass);
+    Check(
+        entry && factory && factory == loader.GetFactory(kCounterAliases[1]) &&
+            !loader.GetFactory(Id{}) && !loader.GetFactory("unknown"),
+        "resolve the same factory by CID and contract");
+
+    /*
+     * Observe final release without keeping the image alive via the test itself.
+     */
+    const std::weak_ptr lifetime(entry);
+    Loader              moved(std::move(loader));
+    Check(!loader.IsLoaded() && moved.IsLoaded(), "move construction empties the source");
+    loader = std::move(moved);
+    loader.Unload();
+    loader.Unload();
+    Check(
+        !loader.IsLoaded() && !loader.GetModuleEntry() && !loader.GetFactory(kCounterClass) &&
+            loader.GetModuleId() == Id{} &&
+            classes.front().contracts_.front() == kCounterAliases[0],
+        "detach without invalidating copied metadata");
+    Check(
+        loader.GetClasses(classes) == XCOM_NOT_FOUND && classes.empty(),
+        "empty loader clears class output");
+
+    /*
+     * Drop the entry before calling the factory to check the two independent pins.
+     */
+    const auto* descriptor = entry.get()(XCOM_ABI_VERSION);
+    Check(
+        descriptor && descriptor->classes_[0].create_ == factory.get(),
+        "the entry and factory address remain valid after unload");
+    entry.reset();
+    XcomInterface raw{};
+    Check(
+        factory.get()(&Counter::id_, &raw) == XCOM_OK && raw.ops_ && raw.object_,
+        "the factory alone retains the native image");
+    raw.ops_->release_(raw.object_);
+    factory.reset();
+    Check(lifetime.expired(), "the last pin releases the loader reference");
+
+    /*
+     * Track only the first registration while replacing it with a fresh load of the same file.
+     */
+    Check(loader.Load(path) == XCOM_OK, "reload a detached image");
+    const std::weak_ptr first(loader.GetModuleEntry());
+    auto                instance = loader.CreateInstance<Counter>(kCounterAliases[0]);
+    Check(
+        instance && loader.Load(path) == XCOM_OK && !first.expired(),
+        "a successful replacement preserves old instances");
+    loader.Unload();
+    auto reader = instance.As<CounterReader>();
+    Check(reader && instance->Add(9) == 9, "query an existing instance after retirement");
+    Check(
+        loader.CreateInstance(kCounterClass, instance) == XCOM_NOT_FOUND && !instance &&
+            reader.Call<&CounterReader::VTable::read_>() == 9,
+        "sibling interface retains the image");
+    reader.Reset();
+    Check(first.expired(), "the last interface releases the replaced registration");
+
+    /*
+     * A factory can also escape the loader's lexical scope without an explicit Unload.
+     */
+    {
+        Loader scoped;
+        Check(scoped.Load(path) == XCOM_OK, "load a scoped plugin");
+        factory = scoped.GetFactory(kCounterClass);
+    }
+    raw = {};
+    Check(
+        factory && factory.get()(&Counter::id_, &raw) == XCOM_OK && raw.ops_ && raw.object_,
+        "a factory remains callable after loader destruction");
+    raw.ops_->release_(raw.object_);
+}
+
+/**
+ * @brief Race creation with publication and retirement on the same loader.
+ * @param path Path to the valid counter plugin.
+ */
+void TestConcurrentLoad(const std::filesystem::path& path) {
+    /*
+     * Wait for an actual activation before starting the unload loop. The stop flag bounds
+     * the reader's lifetime so it can never access a destroyed loader.
+     */
+    Loader loader;
+    Check(loader.Load(path) == XCOM_OK, "load concurrency fixture");
+    std::atomic<bool> started{false};
+    std::atomic<bool> stop{false};
+    std::thread       reader([&] {
+        while (!stop.load()) {
+            XComPtr<Counter> counter;
+            const auto       status = loader.CreateInstance(kCounterClass, counter);
+            Check(
+                (status == XCOM_NOT_FOUND && !counter) ||
+                    (status == XCOM_OK && counter && counter->Add(1) == 1),
+                "a racing lookup sees an empty loader or a live instance");
+            started.store(true);
+        }
+    });
+    while (!started.load()) {
+        std::this_thread::yield();
+    }
+    for (int index = 0; index < 32; ++index) {
+        loader.Unload();
+        Check(loader.Load(path) == XCOM_OK, "reload concurrently with creation");
+    }
+    stop.store(true);
+    reader.join();
+}
+
+}  // namespace
+
+}  // namespace XOS::Xcom::Test
+
+/**
+ * @brief Run loader tests with the images compiled by the active build system.
+ * @param argc Number of arguments including the executable.
+ * @param argv Executable and five fixture paths.
+ * @return Zero on success.
+ */
+int main(int argc, char** argv) {
+    using namespace XOS::Xcom::Test;
+    Check(argc == 6, "expected five fixture paths");
+    TestOwnership(argv[1]);
+    TestConcurrentLoad(argv[1]);
+
+    TestFailures(argv + 1);
+    return 0;
+}

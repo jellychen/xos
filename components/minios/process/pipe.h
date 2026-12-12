@@ -6,13 +6,21 @@
 #ifndef MINIOS_PROCESS_PIPE_H
 #define MINIOS_PROCESS_PIPE_H
 
-#include <stdint.h>
+#include "process/io-vector.h"
 
 namespace XOS::MiniOS::Detail {
 
 struct Process;
 struct OpenDescription;
 struct WaitQueue;
+
+/** @brief Returns unread bytes or free space at this endpoint. */
+size_t PipeAvailable(const OpenDescription& file) noexcept;
+
+/**
+ * @brief Queries or resizes the shared buffer behind either pipe endpoint.
+ */
+int ControlPipeSize(OpenDescription& file, bool resize, uint64_t bytes) noexcept;
 
 // Internal readiness marker used by the scheduler to park descriptor calls.
 constexpr int kWaitForIo = -4095;
@@ -26,21 +34,24 @@ constexpr int kWaitForIo = -4095;
  */
 [[nodiscard]] int OpenPipe(Process& process, uintptr_t output, unsigned flags) noexcept;
 
-/**
- * @brief Reads bytes from a pipe descriptor.
- * @param process Caller and user-buffer owner.
- * @param args Saved read arguments.
- * @return Bytes copied, EOF, a negative ABI error, or kWaitForIo.
- */
-[[nodiscard]] int ReadPipe(Process& process, const uint64_t* args) noexcept;
+/** @brief Moves or duplicates queued bytes between distinct pipes without a user copy. */
+[[nodiscard]] int SplicePipes(Process& process, const uint64_t* args, bool duplicate) noexcept;
 
 /**
- * @brief Writes bytes into a pipe descriptor.
- * @param process Caller and user-buffer owner.
- * @param args Saved write arguments.
- * @return Bytes copied, a negative ABI error, or kWaitForIo.
+ * @brief Transfers one scalar or vectored request with one queue publication.
+ * @param process Caller and buffer owner.
+ * @param endpoint Validated endpoint with the requested direction.
+ * @param vectors Kernel snapshot of the user ranges.
+ * @param entries Number of ranges.
+ * @param length Checked sum of all range sizes.
+ * @return Bytes transferred, negative error, EOF or kWaitForIo.
  */
-[[nodiscard]] int WritePipe(Process& process, const uint64_t* args) noexcept;
+[[nodiscard]] int TransferPipe(
+    Process&         process,
+    OpenDescription& endpoint,
+    const IoVector*  vectors,
+    unsigned         entries,
+    size_t           length) noexcept;
 
 /**
  * @brief Returns readiness for a borrowed read or write pipe description.

@@ -12,8 +12,8 @@ namespace XOS::Hooker {
 
 /**
  * @brief Query the input observation capabilities of the current platform and build.
- * @details An X11-only build provides partial support because capture requires an X11 session.
- *          The query does not install hooks, open a display, or check runtime permissions.
+ * @details X11 builds report partial support except in a known Wayland session. The query
+ *          does not install hooks, open a display, or check runtime permissions.
  * @return The component's system support level.
  */
 [[nodiscard]] XOS::SystemSupport IsCurrentSystemSupported() noexcept;

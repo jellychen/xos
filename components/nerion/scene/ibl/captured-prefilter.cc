@@ -5,6 +5,7 @@
 
 #include "captured-prefilter.h"
 #include "../cube-layout.h"
+#include "../../adapter/backend/d3d12/shader/capture-prefilter.h"
 #include "../../adapter/backend/gles/shader/capture-prefilter.h"
 #include "../../adapter/backend/metal/shader/capture-prefilter.h"
 #include "../../adapter/backend/vulkan/shader/capture-prefilter-spirv.h"
@@ -50,7 +51,9 @@ const std::shared_ptr<const FullscreenShader>& FilterProgram(bool convolution) {
                          .append(capturePrefilterKernel).append(capturePrefilterGlslMain),
             .metal_  = std::string(capturePrefilterMetalPrelude).append(specialization)
                          .append(capturePrefilterKernel).append(capturePrefilterMetalMain),
-            .vulkan_ = {std::begin(spirv), std::end(spirv)}
+            .vulkan_ = {std::begin(spirv), std::end(spirv)},
+            .d3d12_  = std::string(capturePrefilterD3D12Prelude).append(specialization)
+                          .append(capturePrefilterKernel).append(capturePrefilterD3D12Main)
         });
     };
     static const auto pyramid = make("#define NXR_FILTER_ENVIRONMENT 0\n", capturePyramidSpirv);

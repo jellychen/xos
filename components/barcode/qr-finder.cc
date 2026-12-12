@@ -3,6 +3,9 @@
  * @brief Finds QR finder centers with bit runs and tests their geometry.
  */
 
+#include "qr-support.h"
+
+#if XOS_BARCODE_HAS_QR
 #include "qr-finder.h"
 
 #include "qr-point.h"
@@ -383,3 +386,5 @@ std::optional<std::string> FindQr(const BitMatrix& image) {
 }
 
 }  // namespace XOS::Barcode::Detail
+
+#endif  // XOS_BARCODE_HAS_QR

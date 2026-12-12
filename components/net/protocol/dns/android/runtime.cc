@@ -26,10 +26,7 @@ void InitializeAndroidDns(JNIEnv& environment, jobject connectivityManager) {
     }
     static std::once_flag initialized;
     std::call_once(initialized, [&] {
-        Detail::InitializeCurl();
-        if (!curl_version_info(CURLVERSION_NOW)->ares) {
-            throw Error(ErrorKind::TRANSPORT, "Android DNS setup requires libcurl with c-ares");
-        }
+        Detail::RequireAsyncDns();
         JavaVM* vm = nullptr;
         if (environment.GetJavaVM(&vm) != JNI_OK || !vm) {
             throw Error(ErrorKind::TRANSPORT, "Could not obtain the Android Java VM");

@@ -120,8 +120,9 @@ Timeline::Timeline(
 
     by_start_.resize(video_.size());
     std::iota(by_start_.begin(), by_start_.end(), std::size_t{});
-    std::ranges::stable_sort(
-        by_start_, {}, [&](std::size_t index) { return video_[index].begin_; });
+    std::stable_sort(by_start_.begin(), by_start_.end(), [&](std::size_t a, std::size_t b) {
+        return video_[a].begin_ < video_[b].begin_;
+    });
     max_ends_.reserve(video_.size());
     MediaTime maxEnd{};
     for (const auto index : by_start_) {
@@ -198,10 +199,12 @@ VideoFramePtr Timeline::RenderFrame(std::int64_t index, Common::StopToken stop) 
     const auto       at = MediaTime(av_rescale_q_rnd(index, grid, kMediaTimeBase, AV_ROUND_DOWN));
     const auto next = MediaTime(av_rescale_q_rnd(index + 1, grid, kMediaTimeBase, AV_ROUND_DOWN));
     const auto duration = (next < at ? duration_ : std::min(next, duration_)) - at;
-    const auto start    = std::ranges::upper_bound(max_ends_, at) - max_ends_.begin();
-    const auto end      = std::ranges::upper_bound(
-                         by_start_, at, {}, [&](std::size_t clip) { return video_[clip].begin_; }) -
-                     by_start_.begin();
+    const auto start = std::upper_bound(max_ends_.begin(), max_ends_.end(), at) - max_ends_.begin();
+    const auto firstFuture = std::upper_bound(
+        by_start_.begin(), by_start_.end(), at, [&](MediaTime time, std::size_t clip) {
+            return time < video_[clip].begin_;
+        });
+    const auto end = firstFuture - by_start_.begin();
     visible_.clear();
     for (auto i = start; i < end; ++i) {
         const auto clip = by_start_[i];
@@ -209,7 +212,7 @@ VideoFramePtr Timeline::RenderFrame(std::int64_t index, Common::StopToken stop) 
             visible_.push_back(clip);
         }
     }
-    std::ranges::sort(visible_, [&](std::size_t a, std::size_t b) {
+    std::sort(visible_.begin(), visible_.end(), [&](std::size_t a, std::size_t b) {
         const auto layerA = video_[a].clip_.layer_;
         const auto layerB = video_[b].clip_.layer_;
         return layerA == layerB ? a < b : layerA < layerB;
@@ -282,7 +285,10 @@ VideoFramePtr Timeline::RenderFrame(std::int64_t index, Common::StopToken stop) 
 VideoFramePtr Timeline::ReadLayer(std::size_t clip, MediaTime at, Common::StopToken stop) {
     CheckStop(stop);
     const auto& layer = video_[clip];
-    auto        found = std::ranges::find(video_readers_, clip, &Reader::first);
+    auto        found =
+        std::find_if(video_readers_.begin(), video_readers_.end(), [clip](const Reader& reader) {
+            return reader.first == clip;
+        });
     if (found == video_readers_.end()) {
         if (video_readers_.size() >= std::max(kCachedDecoders, visible_.size())) {
             video_readers_.pop_back();
@@ -375,7 +381,7 @@ void Timeline::AddAudio(const AudioClip& clip) {
  */
 void Timeline::RenderAudio(std::int64_t first, std::span<float> stereo) {
     CheckStop(settings_.control_.stop_);
-    std::ranges::fill(stereo, 0.0f);
+    std::fill(stereo.begin(), stereo.end(), 0.0f);
     if (!HasAudio() || stereo.empty()) {
         return;
     }

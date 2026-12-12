@@ -7,6 +7,7 @@
 
 #include "constants.h"
 #include "error.h"
+#include "system-support.h"
 
 #include <algorithm>
 #include <limits>
@@ -55,8 +56,18 @@ int WindowBits(Mode mode, const Options& options) {
     case Mode::GUNZIP:      return (bits == 0 ? MAX_WBITS : bits) + 16;
     case Mode::DEFLATE_RAW: return -std::max(bits, 9);
     case Mode::INFLATE_RAW: return -bits;
-    case Mode::UNZIP:       return bits + 32;
-    default:                throw std::invalid_argument("invalid zlib mode");
+    case Mode::UNZIP:
+        /*
+         * Native autodetection must not accept a disabled wrapper.
+         */
+        if (GetFormatSupport(Format::GZIP) == SystemSupport::UNSUPPORTED) {
+            return bits;
+        }
+        if (GetFormatSupport(Format::ZLIB) == SystemSupport::UNSUPPORTED) {
+            return (bits == 0 ? MAX_WBITS : bits) + 16;
+        }
+        return bits + 32;
+    default: throw std::invalid_argument("invalid zlib mode");
     }
 }
 
@@ -311,6 +322,9 @@ private:
  * @return Owned native engine.
  */
 std::unique_ptr<Codec> MakeZlibCodec(Mode mode, const Options& options) {
+    if (!IsModeSupported(mode)) {
+        throw Error(0, "unsupported", "DEFLATE format is disabled");
+    }
     return std::make_unique<ZlibCodec>(mode, options);
 }
 

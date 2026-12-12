@@ -220,7 +220,22 @@ std::span<const PostEffect> SceneView::PostEffects() const noexcept {
     if (!post_effects_enabled_ || !scene.post_effects_enabled_) {
         return {};
     }
-    return HasPostEffectsOverride() ? View::PostEffects() : scene.PostEffects();
+    /*
+     * An explicit stack, including an empty one, always takes precedence.
+     * Preserve the original alpha of transparent compositing layers and avoid
+     * filtering a pixelated or already supersampled image a second time.
+     */
+    if (HasPostEffectsOverride()) {
+        return View::PostEffects();
+    }
+    const auto effects = scene.PostEffects();
+    if (scene.automatic_edge_filter_ && effects.empty() && scene.IsHighQualityRenderingEnabled() &&
+        scene.background_ && scene.background_->a_ >= 1 && MsaaSamples() == 1 &&
+        Ssaa().samples_ == 1 && !Taa() && !RenderPixelated()) {
+        static const PostEffect filter{PostEffect::FXAA};
+        return {&filter, 1};
+    }
+    return effects;
 }
 
 }  // namespace XOS::Nerion

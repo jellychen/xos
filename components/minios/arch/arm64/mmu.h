@@ -60,6 +60,14 @@ enum class MemoryAccess {
  */
 class AddressSpace {
 public:
+    /**
+     * @brief Changes the virtual address ceiling without revoking existing mappings.
+     * @param bytes Caller limit rounded down to whole pages.
+     */
+    void SetLimit(uint64_t bytes) noexcept {
+        limit_pages_ = bytes / kUserPage;
+    }
+
 
     /**
      * @brief Binds a process slot to an ASID for the lifetime of the slot.
@@ -149,15 +157,36 @@ public:
     void ReplaceWith(AddressSpace& staged) noexcept;
 
     /**
+     * @brief Adds a shared alias and preserves the original file access ceiling.
+     */
+    [[nodiscard]] bool MapSharedFrame(uintptr_t address, uintptr_t frame,
+        MemoryAccess access = MemoryAccess::READ_WRITE, bool mayWrite = true) noexcept;
+
+    /** @brief Returns the physical byte identity of a shared user mapping, or zero. */
+    [[nodiscard]] uintptr_t SharedByte(uintptr_t address) const noexcept;
+
+    /** @brief Physical backing policy for anonymous mappings and private file snapshots. */
+    enum class Mapping {
+        PRIVATE,
+        SHARED,
+        DEFERRED
+    };
+
+    /**
      * @brief Claims a contiguous virtual range of cleared frames.
      * @param address Page-aligned address within the user range.
      * @param pages Number of pages to allocate.
      * @param access Requested access for all backed pages.
      * @param pastEnd Number of trailing file pages reserved without backing frames.
+     * @param mode Whether to share writes across fork or defer private allocation.
      * @return True if all mappings were installed atomically.
      */
-    [[nodiscard]] bool
-    Map(uintptr_t address, size_t pages, MemoryAccess access, size_t pastEnd = 0) noexcept;
+    [[nodiscard]] bool Map(
+        uintptr_t    address,
+        size_t       pages,
+        MemoryAccess access,
+        size_t       pastEnd = 0,
+        Mapping      mode    = Mapping::PRIVATE) noexcept;
 
     /**
      * @brief Updates all backed leaves in one interval without replacing their data.
@@ -237,6 +266,11 @@ public:
      */
     [[nodiscard]] bool WriteDirect(uintptr_t address, const void* input, size_t length)
         const noexcept;
+
+    /** @brief Tests a destination without changing mappings while other threads run. */
+    [[nodiscard]] bool CanWriteDirect(uintptr_t address, size_t length) const noexcept {
+        return CheckAccess(address, length, MemoryAccess::READ_WRITE, false);
+    }
 
     /**
      * @brief Selects this translation root with its process ASID.
@@ -336,6 +370,11 @@ private:
      * @brief Selected user aperture, or zero before initialization.
      */
     uintptr_t base_;
+    /**
+     * @brief Virtual pages charged, including reserved pages and file aliases.
+     */
+    size_t mapped_pages_;
+    size_t limit_pages_;
 
     /**
      * @brief Dedicated or shared process tag, or zero for inactive exec staging.

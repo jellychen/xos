@@ -2,9 +2,11 @@
 
 `XOS::UI` 提供原生桌面窗口和一套独立的 Skia 组件。XML 和 C++ 创建的组件使用同一个 View 树。Yoga 执行布局，Skia 绘制控件、文字、SVG 和 Lottie。
 
+各组件可配置的属性、专属事件、C++ 操作及 XML 绑定示例见[组件开发接口对照表](component-api.md)。
+
 - `platform/backend` 保存 AppKit、Win32、X11 和 Wayland 的系统实现。
 - `view/views.h` 汇总组件。`view/base` 保存 `Element`、`ElementGroup`、`ElementHost` 及事件、绘制和 tile 接入。容器位于 `view/container`。基础控件位于 `view/controller/basic`，富文本、编辑器和其他复合控件位于 `view/controller/ext`。
-- `view/layout/yoga` 随仓库提供 Yoga 3.2.1 的 C++ 源码、MIT 许可证和项目的布局修改，由 `ui` 直接编译。 [Yoga 3.2.1](https://github.com/react/yoga/releases/tag/v3.2.1)
+- `ui` 通过公开构建依赖获取 Yoga 的头文件和静态库。 [flexbox-layouter](../flexbox-layouter/README.md)
 - `animation` 提供元素缓动、动画时钟绑定和 Lottie 播放实现。`attr` 提供属性解析和主题。
 - `renderer` 负责 Skia 绘制、排版和 `renderer/tile` 光栅缓存。
 - `builder` 负责 XML 构建、主题合并、组件注册和事件绑定，通用解析器位于 `builder/xml`。
@@ -23,6 +25,8 @@ xmake run ui_tests --native
 ```
 
 UI 链接的 Common JSON 模块需要 `nlohmann/json.hpp`。可安装 nlohmann/json 开发头文件，或在 `common/json/nlohmann/` 提供单头文件版本。
+
+手动发布静态库时，将 `ui` 和 `flexbox-layouter` 安装到同一个 SDK 目录。手动链接时将布局库放在 `ui` 后面。使用 xmake 的 `add_deps("ui")` 会自动传递这个依赖。
 
 ### 按需重绘和显示时钟
 
@@ -108,6 +112,8 @@ xmake run ui_samba_demo /path/to/three.js/examples/models/gltf/Michelle.glb
 
 ### VideoView
 
+先包含 `<ui/system-support.h>`，通过 `XOS::UI::IsVideoViewSupported()` 判断当前构建是否提供视频控件。禁用控件、缺少 AV 后端或当前系统没有原生 UI 时返回 `XOS::SystemSupport::UNSUPPORTED`。非桌面 `--ui_only=y` 构建只提供支持查询，可独立使用 [AV 模块](../av/README.md#平台与启动检查)。桌面开启控件并设置 `--av_stub=y` 时，`Open*` 会直接将状态置为 `FAILED` 并报告 `AV::Error::Code::UNSUPPORTED`。
+
 `--ui_video=y` 启用 `VideoView` 并让 UI 链接原生 AV。默认关闭，`--ui_only=y --ui_video=n` 可以独立构建 UI。启用时可用 `--audio_ffmpeg_root` 指定目标平台的 FFmpeg SDK。
 
 ```xml
@@ -161,6 +167,8 @@ Linux 构建检测到目标的 `glib-2.0` 时，会把默认 GLib 主上下文�
 聊天示例接受 `--renderer cpu` 和 `--renderer gpu`，可追加 `--layered` 体验逐像素透明窗口。
 
 Win32 GPU 透明窗口使用 `WS_EX_NOREDIRECTIONBITMAP`，只选择支持预乘 Alpha 的呈现路径。ANGLE 需要提供 DirectComposition EGL 窗口表面，原生 Vulkan 需要驱动支持预乘 Alpha 的交换链，原生 D3D12 直接使用预乘 Alpha 的 DXGI 合成交换链。CPU 模式使用 `WS_EX_LAYERED` 与 `UpdateLayeredWindowIndirect`。GPU 透明窗口按窗口区域命中鼠标。 [DXGI 合成交换链](https://learn.microsoft.com/en-us/windows/desktop/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforcomposition) [Win32 高性能透明窗口](https://learn.microsoft.com/en-us/archive/msdn-magazine/2014/june/windows-with-c-high-performance-window-layering-using-the-windows-composition-engine)
+
+普通 D3D12 窗口通过子 HWND 的 DXGI 交换链呈现，Skia 与嵌入的 `NerionView` 共享同一条 GPU 队列。使用 Ganesh Direct3D SDK 和 `--nerion_backends=d3d12 --ui_windows_d3d=y` 构建。`xmake run ui_nerion_tests d3d12-window` 和 `xmake run ui_nerion_tests d3d12-layered` 分别验证普通和透明窗口的帧节奏、后端选择与调整尺寸后的高质量渲染。 [DXGI HWND 交换链](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforhwnd)
 
 ## 组件调试台
 
@@ -962,6 +970,9 @@ xmake run ui_tests --benchmark-dense-native 50000 gpu
 xmake run ui_tests --benchmark-dense-native 50000 cpu
 xmake run ui_tests --benchmark-dense-native 50000 gpu fills
 xmake run ui_tests --benchmark-dense-native 50000 gpu damage
+xmake run ui_tests --benchmark-dense-native 50000 gpu shared-tiles
+xmake run ui_tests --benchmark-dense-native 50000 gpu animated-fills
+xmake run ui_tests --benchmark-dense-native 50000 gpu independent-fades
 xmake run ui_tests --benchmark-dense-native 50000 gpu secondary-damage
 xmake run ui_tests --show-dense-tiles
 xmake run ui_tests --benchmark-layout
@@ -1367,7 +1378,7 @@ macOS ARM64 Release 的 2,000 批滚动更新中，已知行高和估算行高�
 
 `Seek(120ms)` 立即应用该时刻的属性，保留暂停状态，可用于进度预览。直接动画的位置从初始延迟结束后起算，时间线的位置与 `Add()` 一致。定位到末尾时完成回调由后续播放或 `Complete()` 触发。`Restart()` 用同一组已解析端点恢复初始姿态，并从原始延迟重新播放。完成或取消会释放句柄对应的轨道，再次播放时可重新调用 `Animate()` 或 `Timeline::Play()`。 [Anime.js Seek](https://animejs.com/documentation/animation/animation-methods/seek/) · [Anime.js Restart](https://animejs.com/documentation/animation/animation-methods/restart/)
 
-滑块或手势可以直接调用 `SeekProgress(fraction)` 预览有限动画或时间线，`0.5` 对应全部播放时长的中点，包含重复和交错播放。先调用 `Pause()` 可把控制交给手势，释放时用 `Play()` 从预览位置继续。`GetDuration()` 返回不含初始延迟的总时长，无限循环可以用 `Seek()` 按时间定位。
+滑块或手势可以直接调用 `SeekProgress(fraction)` 预览有限动画或时间线，`0.5` 对应全部播放时长的中点，包含重复和交错播放。`IsPaused()` 可查询轨道是否已暂停或正在等待显式播放。先调用 `Pause()` 可把控制交给手势，释放时用 `Play()` 从预览位置继续。`GetDuration()` 返回不含初始延迟的总时长，无限循环可以用 `Seek()` 按时间定位。
 
 ```cpp
 using namespace std::chrono_literals;
@@ -1416,6 +1427,8 @@ auto bounce = Animate(*panel,
 同一基准还覆盖每个目标有三个透明度关键帧的情形。macOS ARM64 Release 测得 50,000 个同时播放的目标耗时 p95 为 1.87 ms，普通双端点动画在同轮测得 1.44 ms。原生播放可单独通过 `xmake run ui_tests --native-animation` 验证。
 
 `CanvasView::SetPaintCallback()` 在 UI 线程提供一个借用的 `SkCanvas*`。回调内使用逻辑像素，画布指针只在本次回调内有效。组件根据实际设备像素密度分配离屏层，GPU 窗口在同一个 Skia GPU 上下文中绘制，CPU 窗口使用光栅表面。常规帧直接合成已绘制的图像。内容变化后调用 `RequestDraw()` 重绘整层，也可以用 `RequestDraw(rect)` 更新局部。尺寸、像素密度或渲染设备变化时会重建离屏层。
+
+大量小图元可以在父容器设置 `tile-cache="true"`，并在子 `CanvasView` 设置 `layer-cache="false"`，C++ 对应 `SetLayerCachingEnabled(false)`。此时各画布在父级当前绘制目标上绘制，父级瓦片统一缓存结果。同一回调可能在重新录制时执行，应能根据应用状态重画。清除操作和混合模式会作用于当前元素裁剪内的场景背景。需要独立透明底图、访问独立设备表面或保存局部像素时使用默认模式。两种模式都可通过 `GetCanvasMetrics()` 取得实际像素比例。
 
 `CanvasBoard` 支持主动绘制。应用可在 UI 线程的任意业务代码或输入回调中调用 `Draw()`，立即执行绘制函数并记录为 `SkPicture`。提交后组件直接标记内容和脏区，由下一次系统重绘呈现。使用 `Draw(rect, callback)` 可在还没挂接或排版时用显式逻辑范围记录。绘制函数的 `SkCanvas*` 只在本次调用中有效。连续追加会保留之前的绘制命令。整帧更新用 `Replace()` 替换旧命令，`Clear()` 清空画板。
 
@@ -1503,7 +1516,7 @@ X11 在同类焦点边界重置 XIM。Wayland 本地 XKB Compose 将未完成的
 
 对内容较稳定的视图子树，可用 `tile-cache="true"` 或 `SetTileCaching(true)` 开启 Skia tile 缓存。组件布局和变化范围使用逻辑像素，缓存按 Skia 的实际比例和亚像素原点对齐物理像素。普通场景使用 256×256 tile，符合细网格预算的大场景使用 128×128 tile。每个子树的图像缓存最多 64 MiB。GPU 窗口将图像保留为同设备纹理，CPU 模式使用光栅图像。
 
-`CanvasView::RequestDraw(rect)` 接收逻辑像素变化范围。每块 tile 最多保留四个互不重叠的物理脏区，合并相交区域，超过上限时用包围矩形覆盖全部变化。缓存复用绘制表面，分别清除并补绘各脏区。绘制命令仍引用旧快照时，Skia 会保留旧像素。大型固定位置容器通过空间索引查询和按顺序绘制相交的子视图。布局变化和缺失的局部变更记录会触发完整缓存更新，缩放和亚像素原点变化会重建物理网格。原生窗口提交完整帧。
+`CanvasView::RequestDraw(rect)` 接收逻辑像素变化范围。每块 tile 最多保留四个互不重叠的物理脏区，合并相交区域，超过上限时用包围矩形覆盖全部变化。缓存复用绘制表面，分别清除并补绘各脏区。绘制命令仍引用旧快照时，Skia 会保留旧像素。大型固定位置容器通过空间索引查询和按顺序绘制相交的子视图。布局变化和缺失的局部变更记录会触发完整缓存更新，缩放和亚像素原点变化会重建物理网格。同设备、同物理网格的完整内容更新可复用离屏表面。GPU 合成连续瓦片时直接提交缓存中的图片列表，跨行的局部视口复用批次缓冲区。原生窗口提交完整帧。
 
 大型 tile 网格在小视口内只补录与裁剪相交的瓦片。已缓存瓦片离开视口后保留原图和累计脏区，重新可见时只补绘变化部分。内容连续变化时，可直接按视口绘制，待同一版本再次出现后再生成瓦片。视口覆盖网格较大比例时可复用完整的 Skia 指令录制。
 

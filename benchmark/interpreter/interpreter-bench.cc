@@ -83,6 +83,46 @@ int main() {
      * @brief Shared isolate used by the workloads, with the optional debugger disabled.
      */
     Interpreter interpreter;
+
+    /**
+     * @brief Include parsing and evaluation with a different observable result on every call.
+     */
+    interpreter.Run("globalThis.tick = 0;");
+    Measure("Repeated Evaluate", 10000, 50005000, [&] {
+        interpreter.Set("tick", 0);
+        int sum = 0;
+        for (int i = 0; i < 10000; ++i) {
+            sum += interpreter.Evaluate<int>(
+                "globalThis.tick = (globalThis.tick + 1) | 0;", "tick.js");
+        }
+        return sum;
+    });
+
+    /**
+     * @brief Exercise engine builtins without any native calls inside the measured loops.
+     */
+    const auto repeat = interpreter.EvaluateObject(R"JS(
+        () => {
+            let sum = 0;
+            for (let i = 0; i < 2000; ++i) {
+                const text = 'abc'.repeat(4096);
+                sum += text.charCodeAt(i % 3);
+            }
+            return sum;
+        }
+    )JS");
+    Measure("String.repeat 12 KiB", 2000, 195999, [&] { return repeat.Call<int>(); });
+    const auto fill = interpreter.EvaluateObject(R"JS(
+        () => {
+            let sum = 0;
+            for (let i = 0; i < 2000; ++i) {
+                const values = new Array(4096).fill(i);
+                sum += values[i] + values[4095];
+            }
+            return sum;
+        }
+    )JS");
+    Measure("Array.fill 4096", 2000, 3998000, [&] { return fill.Call<int>(); });
     interpreter
         .Bind(
             "addNative",
@@ -162,6 +202,7 @@ int main() {
     Measure("JS -> C++ function", 1'000'000, 129'493'856, [&] {
         return nativeFunction.Call<std::int64_t>();
     });
+
     /**
      * @brief Compiled loop dispatching the same arguments to a native instance method.
      */
@@ -169,6 +210,7 @@ int main() {
     Measure("JS -> C++ class method", 1'000'000, 129'493'856, [&] {
         return nativeMethod.Call<std::int64_t>();
     });
+
     /**
      * @brief Equivalent workloads creating a short-lived native instance and calling a method.
      */
@@ -176,6 +218,7 @@ int main() {
     const auto constructed = scripts.GetObject("constructedInstance");
     Measure("Return native + method", 20'000, 2'586'416, [&] { return returned.Call<int>(); });
     Measure("new native + method", 20'000, 2'586'416, [&] { return constructed.Call<int>(); });
+
     /**
      * @brief Compare identity lookup and direct handle return for one shared instance.
      */
@@ -183,6 +226,7 @@ int main() {
     const auto wrapped = scripts.GetObject("wrappedInstance");
     Measure("Return shared + method", 20'000, 2'586'416, [&] { return shared.Call<int>(); });
     Measure("Return wrapped + method", 20'000, 2'586'416, [&] { return wrapped.Call<int>(); });
+
     /**
      * @brief JavaScript function retained across individual C++ calls.
      */
@@ -197,6 +241,7 @@ int main() {
         }
         return sum;
     });
+
     /**
      * @brief Compiled loop consuming an element from each transferred array.
      */
@@ -233,7 +278,9 @@ int main() {
         return transfer([&](Object& object) { object.Bind("payload", bytes); });
     });
 
-    /** @brief Startup cost includes the first script and disposal of each temporary interpreter. */
+    /**
+     * @brief Startup cost includes the first script and disposal of each temporary interpreter.
+     */
     constexpr int kStarts        = 64;
     const auto    measureStartup = [&](const char* label, auto&& create) {
         Measure(label, kStarts, 42 * kStarts, [&] {

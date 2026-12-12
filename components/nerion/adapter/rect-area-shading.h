@@ -32,6 +32,13 @@ float2 NxrAreaFresnel(int index) {
  * @brief Evaluate and sample the matrix fit shared by PBR and clearcoat.
  */
 inline constexpr auto rectAreaShading = R"shader(
+// GLSL and Metal construct matrices from columns. Native HLSL supplies its own conversion
+// and an explicit matrix product so that every backend integrates the same oriented polygon.
+#ifndef NXR_AREA_MATRIX
+#define NXR_AREA_MATRIX(x,y,z) float3x3(x,y,z)
+#define NXR_AREA_TRANSFORM(matrix,vector) ((matrix) * (vector))
+#endif
+
 // Real-Time Polygonal-Light Shading with Linearly Transformed Cosines.
 // Heitz, Dupuy, Hill and Neubelt, ACM Transactions on Graphics 35(4), 2016.
 struct NxrAreaFit {
@@ -44,7 +51,7 @@ NxrAreaFit NxrSampleAreaFit(NXR_AREA_PARAMETERS float roughness, float cosineVie
     float2 coordinate = float2(clamp(roughness, 0.0, 1.0),
                               sqrt(1.0 - clamp(cosineView, 0.0, 1.0))) * 63.0;
     int2 first = int2(coordinate);
-    int2 last = min(first + int2(1), int2(63));
+    int2 last = min(first + int2(1, 1), int2(63, 63));
     float2 fraction = coordinate - float2(first);
     int a = first.y * 64 + first.x;
     int b = first.y * 64 + last.x;
@@ -70,7 +77,7 @@ float3x3 NxrAreaFrame(float3 normal, float3 view) {
         tangent = cross(axis, normal);
     }
     tangent = NxrUnit(tangent);
-    return transpose(float3x3(tangent, cross(tangent, normal), normal));
+    return transpose(NXR_AREA_MATRIX(tangent, cross(tangent, normal), normal));
 }
 
 float3 NxrAreaEdge(float3 start, float3 end) {
@@ -87,9 +94,9 @@ float3 NxrAreaEdge(float3 start, float3 end) {
 
 float NxrAreaFormFactor(float3x3 frame, float3 center, float3 width, float3 height) {
     // Transform the four relative corners once, then project them onto the unit sphere.
-    float3 origin = frame * center;
-    float3 x = frame * width;
-    float3 y = frame * height;
+    float3 origin = NXR_AREA_TRANSFORM(frame, center);
+    float3 x = NXR_AREA_TRANSFORM(frame, width);
+    float3 y = NXR_AREA_TRANSFORM(frame, height);
     float3 a = NxrUnit(origin + x - y);
     float3 b = NxrUnit(origin - x - y);
     float3 c = NxrUnit(origin - x + y);
@@ -102,7 +109,9 @@ float NxrAreaFormFactor(float3x3 frame, float3 center, float3 width, float3 heig
 }
 
 float3x3 NxrAreaSpecularFrame(float3x3 basis, float4 fit) {
-    return float3x3(float3(fit.x, 0, fit.y), float3(0, 1, 0), float3(fit.z, 0, fit.w)) * basis;
+    float3x3 transform = NXR_AREA_MATRIX(
+        float3(fit.x, 0, fit.y), float3(0, 1, 0), float3(fit.z, 0, fit.w));
+    return NXR_AREA_TRANSFORM(transform, basis);
 }
 )shader";
 
@@ -110,21 +119,140 @@ float3x3 NxrAreaSpecularFrame(float3x3 basis, float4 fit) {
  * @brief Add rectangles to the existing diffuse, specular and clearcoat accumulators.
  */
 inline constexpr auto rectAreaContribution = R"shader(
-void NxrAddAreaLights(
-    NXR_AREA_PARAMETERS NXR_AREA_VIEW float3 worldPosition, float3 normal, float3 view,
+#ifndef NXR_AREA_VIEW_MEMBER
+#define NXR_AREA_VIEW_MEMBER(member) lighting.member
+#endif
+
+/*
+ * Only variants with depth bindings need the geometric receiver normal.
+ * Metal passes the optional depth resources as function arguments. The other
+ * backends read them from their existing global shadow bindings.
+ */
+#ifdef NXR_SHADOW_PARAMETERS
+#define NXR_AREA_SHADOW_PARAMETERS NXR_SHADOW_PARAMETERS float3 receiverNormal,
+#ifdef NXR_USE_SHADOWS
+#define NXR_AREA_SHADOW_ARGUMENTS geometricNormal,
+#else
+#define NXR_AREA_SHADOW_ARGUMENTS NXR_SHADOW_ARGUMENTS geometricNormal,
+#endif
+
+/**
+ * @brief Estimate finite rectangular visibility in the lamp's perspective depth tile.
+ * @param index Packed rectangular light slot.
+ * @param position World-space receiver position.
+ * @param normal Geometric receiver normal before material perturbation.
+ * @return Fraction of the direct light reaching the receiver.
+ */
+float NxrAreaVisibility(NXR_SHADOW_PARAMETERS int index, float3 position, float3 normal) {
+    float4 options = shadowData.lights[index];
+    int face = int(options.x) - 1;
+    float4 projected = NXR_AREA_TRANSFORM(shadowData.transforms[face],
+        float4(position + normal * options.z, 1.0));
+    /*
+     * Reject receivers behind the emitter or outside the camera frustum
+     * before dividing by W or reading the depth atlas.
+     */
+    if (projected.w <= 0.0 || projected.z < 0.0 || projected.z > projected.w ||
+        max(abs(projected.x), abs(projected.y)) >= projected.w) {
+        return 1.0;
+    }
+    float3 clip = projected.xyz / projected.w;
+    float strength = shadowData.strengths[face / 4][face % 4];
+    if (options.w == 0.0) {
+        clip.z += options.y;
+        return mix(1.0, NxrShadowTap(NXR_SHADOW_ARGUMENTS face, clip, float2(0.0, 0.0), true),
+                   strength);
+    }
+
+    /*
+     * Fit the projected receiver plane once. Comparing each tap with the
+     * center depth instead produces stripes on tilted floors and walls.
+     */
+    float3 axis = abs(normal.z) < 0.8 ? float3(0, 0, 1) : float3(0, 1, 0);
+    float3 tangent = cross(normal, axis);
+    float4 a = NXR_AREA_TRANSFORM(shadowData.transforms[face], float4(tangent, 0.0));
+    float4 b = NXR_AREA_TRANSFORM(shadowData.transforms[face], float4(cross(normal, tangent), 0.0));
+    float3 plane = cross(a.xyz - clip * a.w, b.xyz - clip * b.w);
+    float tile = shadowData.atlas.w;
+    float2 slope = float2(0.0, 0.0);
+    if (abs(plane.z) > 1e-6 * max(abs(plane.x), abs(plane.y)) && abs(plane.z) > 1e-12) {
+        slope = (-2.0 / tile) * plane.xy / plane.z;
+        slope.y = NXR_SHADOW_OFFSET_Y(slope.y);
+    }
+    clip.z += options.y - abs(slope.x) - abs(slope.y);
+    /*
+     * Search a centered footprint in light space. Perspective depth is affine
+     * in reciprocal distance, so each blocker gap directly scales both axes.
+     */
+    float2 scales = shadowData.cascades[face].xy * tile;
+    float limit = min(options.w, 0.125 * tile);
+    float2 search = scales * (limit / max(max(scales.x, scales.y), 1e-6));
+    float blockers = 0.0;
+    float gaps = 0.0;
+    for (int i = 0; i < 9; ++i) {
+        float2 offset = float2(float(i % 3 - 1), float(i / 3 - 1)) * search * 0.75;
+        offset.y = NXR_SHADOW_OFFSET_Y(offset.y);
+        float depth = NXR_SHADOW_READ(NxrShadowUV(NXR_SHADOW_ARGUMENTS face, clip, offset, false));
+        float gap = clip.z + dot(slope, offset) - depth;
+        gaps += max(gap, 0.0);
+        blockers += gap > 0.0 ? 1.0 : 0.0;
+    }
+    float2 radius = scales * (gaps / max(1.0, blockers));
+    float reach = max(radius.x, radius.y);
+    /*
+     * A hardware depth comparison handles clear receivers and tight contacts.
+     * Stratify the remaining rectangular footprint without frame-varying noise.
+     */
+    if (reach < 0.5) {
+        return mix(1.0, NxrShadowTap(NXR_SHADOW_ARGUMENTS face, clip, float2(0.0, 0.0), false),
+                   strength);
+    }
+    radius *= min(1.0, limit / reach);
+    int taps = shadowData.raster.w > 0.0 ? 32 : 8;
+    float visibility = 0.0;
+    for (int i = 0; i < taps; ++i) {
+        /*
+         * An odd coprime stride visits every Y stratum exactly once and
+         * pairs opposite positions to keep the center of the light fixed.
+         */
+        int stepY = taps == 32 ? 13 : 3;
+        int row = (stepY * i + (stepY - 1) / 2) % taps;
+        float2 offset = ((float2(float(i), float(row)) + 0.5) * (2.0 / float(taps)) - 1.0) * radius;
+        /*
+         * Keep the same strata on bottom-up GLES and top-down native atlases.
+         */
+        offset.y = NXR_SHADOW_OFFSET_Y(offset.y);
+        float3 receiver = clip + float3(0.0, 0.0, dot(slope, offset));
+        visibility += NxrShadowTap(NXR_SHADOW_ARGUMENTS face, receiver, offset, false);
+    }
+    return mix(1.0, visibility / float(taps), strength);
+}
+#else
+#define NXR_AREA_SHADOW_PARAMETERS
+#define NXR_AREA_SHADOW_ARGUMENTS
+#endif
+
+/**
+ * @brief Add direct rectangular lighting and return its broad irradiance contribution.
+ * @return Diffuse and multiple scattering available for contact occlusion.
+ */
+float3 NxrAddAreaLights(
+    NXR_AREA_PARAMETERS NXR_AREA_VIEW NXR_AREA_SHADOW_PARAMETERS
+    float3 worldPosition, float3 normal, float3 view,
     float roughness, float3 f0, float f90, float3 areaDiffuse,
 #ifdef NXR_CLEARCOAT
     bool areaCoat, float3 coatNormal, float coatRoughness, NXR_AREA_ACCUMULATOR coatRadiance,
 #endif
     NXR_AREA_ACCUMULATOR reflected) {
-    float packedCount = lighting.environment.w;
+    float3 broad = float3(0.0, 0.0, 0.0);
+    float packedCount = NXR_AREA_VIEW_MEMBER(environment).w;
     int rectangleCount = int(packedCount < 0.0 ? -packedCount - 1.0 : packedCount);
     if (rectangleCount > 0) {
         // The fit depends on the material and camera. Reuse it for all emitters at this pixel.
         float3x3 basis = NxrAreaFrame(normal, view);
         NxrAreaFit fit = NxrSampleAreaFit(NXR_AREA_ARGUMENTS roughness, dot(normal, view));
         float3x3 specularFrame = NxrAreaSpecularFrame(basis, fit.transform);
-        float3 fresnel = f0 * fit.fresnel.x + (float3(f90) - f0) * fit.fresnel.y;
+        float3 fresnel = f0 * fit.fresnel.x + (float3(f90, f90, f90) - f0) * fit.fresnel.y;
 #ifdef NXR_CLEARCOAT
         float3x3 coatFrame;
         float coatFresnel = 0.0;
@@ -137,9 +265,9 @@ void NxrAddAreaLights(
 #endif
         for (int offset = 0; offset < rectangleCount; ++offset) {
             int index = NXR_MAX_LIGHTS - 1 - offset;
-            float4 placement = lighting.lights[index];
-            float4 luminance = lighting.energy[index];
-            float4 orientation = lighting.cones[index];
+            float4 placement = NXR_AREA_VIEW_MEMBER(lights)[index];
+            float4 luminance = NXR_AREA_VIEW_MEMBER(energy)[index];
+            float4 orientation = NXR_AREA_VIEW_MEMBER(cones)[index];
             float3 center = placement.xyz - worldPosition;
             float3 width = float3(placement.w, luminance.w, orientation.w);
             float3 height = orientation.xyz;
@@ -149,6 +277,25 @@ void NxrAddAreaLights(
             }
             float diffuseArea = NxrAreaFormFactor(basis, center, width, height);
             float specularArea = NxrAreaFormFactor(specularFrame, center, width, height);
+            /*
+             * Apply direct visibility to the whole emitter including clearcoat.
+             * Exclude shadow-mapped lights from contact AO to avoid removing
+             * the same incoming light a second time in the ambient resolve.
+             */
+#ifdef NXR_SHADOW_PARAMETERS
+#ifdef NXR_USE_SHADOWS
+            bool receives = true;
+#else
+            bool receives = NXR_RECEIVE_SHADOWS;
+#endif
+            if (receives && shadowData.lights[index].x != 0.0) {
+                luminance.rgb *= NxrAreaVisibility(NXR_SHADOW_ARGUMENTS index, worldPosition,
+                    receiverNormal);
+            } else
+#endif
+            {
+                broad += luminance.rgb * (areaDiffuse * diffuseArea);
+            }
             reflected += luminance.rgb * (areaDiffuse * diffuseArea + fresnel * specularArea);
 #ifdef NXR_CLEARCOAT
             if (areaCoat) {
@@ -158,6 +305,7 @@ void NxrAddAreaLights(
 #endif
         }
     }
+    return broad;
 }
 )shader";
 

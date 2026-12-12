@@ -9,10 +9,10 @@ namespace XOS::Bluetooth::Detail {
 
 /**
  * @brief Creates the fallback transport for this build.
- * @return A backend that reports unsupported operations.
+ * @return No transport, so the session skips allocation of both worker queues.
  */
 std::unique_ptr<Backend> CreateNativeBackend() {
-    return std::make_unique<Backend>();
+    return nullptr;
 }
 
 }  // namespace XOS::Bluetooth::Detail

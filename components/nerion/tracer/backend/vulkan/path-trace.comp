@@ -59,15 +59,20 @@ void main() {
     PathView view = PathLoadView();
     vec4 sum = (dispatch.sampling.w & 1u) != 0u ? vec4(0) : sums[index];
     uint pixelSeed = dispatch.frame.z ^ (pixel * 0x9e3779b9u);
-    uint lightOffset = PathPermute(pixelSeed ^ 0xa511e9b3u);
+    uvec2 scramble = uvec2(PathPermute(pixelSeed ^ 0x68bc21ebu), PathPermute(pixelSeed ^ 0xc2b2ae35u));
+    const uint azimuthOffset = PathPermute(pixelSeed ^ 0x76d83af5u);
+    const uint radiusOffset = PathPermute(pixelSeed ^ 0x1b56c4e9u);
+    const uint lobeOffset = PathPermute(pixelSeed ^ 0xe7037ed1u);
     for (uint sampleIndex = 0u; sampleIndex < dispatch.sampling.y; ++sampleIndex) {
         uint absoluteSample = dispatch.sampling.x + sampleIndex;
         uint rng = pixelSeed ^ (absoluteSample * 0x85ebca6bu);
-        uint light = lightOffset ^ bitfieldReverse(absoluteSample);
-        float primaryLightSample = float(light >> 8u) * 5.960464477539063e-8f;
-        TraceRay ray = PathCameraRay(view, dispatch.frame.xy, pixel, rng);
+        uint azimuth = azimuthOffset + absoluteSample * 0xc13fa9a9u;
+        uint radius = radiusOffset + absoluteSample * 0x91e10da5u;
+        uint lobe = lobeOffset + absoluteSample * 0x9e3779b9u;
+        vec3 primaryScatter = vec3(float(lobe >> 8u), float(azimuth >> 8u), float(radius >> 8u)) * 5.960464477539063e-8f;
+        TraceRay ray = PathCameraRay(view, dispatch.frame.xy, pixel, absoluteSample, scramble);
         sum += IntegrateVulkanPath(ray, dispatch.frame.w, dispatch.sampling.z, view,
-                                   primaryLightSample, rng);
+                                   pixelSeed, absoluteSample, primaryScatter, rng);
     }
     sums[index] = sum;
 }

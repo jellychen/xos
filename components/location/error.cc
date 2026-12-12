@@ -14,7 +14,7 @@ namespace XOS::Location {
  */
 std::string_view DescribeError(Error error) noexcept {
     switch (error) {
-    case Error::UNSUPPORTED:          return "This build has no backend for the requested location source.";
+    case Error::UNSUPPORTED:          return "This system does not support the requested location source.";
     case Error::INVALID_ARGUMENT:     return "The location request contains an invalid argument.";
     case Error::PERMISSION_REQUIRED:  return "The application must request location permission.";
     case Error::PERMISSION_DENIED:    return "Location access was denied.";

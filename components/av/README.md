@@ -7,9 +7,48 @@ xmake f --av_only=y -m release
 xmake test 'av_tests/*'
 ```
 
-组件直接链接 FFmpeg 6.1 或更新版本的库。交叉编译、指定硬件后端或使用自定义构建时，通过 `--audio_ffmpeg_root=/path/to/sdk` 提供目标平台的 FFmpeg SDK。AV 需要 `avformat`、`avcodec`、`avutil`、`swresample` 和 `swscale`。静态 SDK 的额外依赖可以通过 `--audio_ffmpeg_links` 传入。
+原生后端直接链接 FFmpeg 6.1 或更新版本的库。交叉编译、指定硬件后端或使用自定义构建时，通过 `--audio_ffmpeg_root=/path/to/sdk` 提供目标平台的 FFmpeg SDK。AV 需要 `avformat`、`avcodec`、`avutil`、`swresample` 和 `swscale`。静态 SDK 的额外依赖可以通过 `--audio_ffmpeg_links` 传入。
 
 桌面 AV 回归由 macOS、Windows、Linux x64 和 Linux ARM64 的 CI 运行，覆盖软件解码、播放、音频混合与恢复逻辑、合轨和导出。原生音频设备、硬件编解码和窗口渲染在目标设备上验收。桌面 `VideoView` 的原生验收命令见 UI 文档。 [桌面 AV 检查](../../.github/workflows/av.yml) [VideoView 验收](../ui/README.md#videoview)
+
+## 平台与启动检查
+
+应用启动时用 `XOS::AV::IsCurrentSystemSupported()` 决定是否显示音视频入口。只做检查可以仅包含 `<components/av/system-support.h>`。查询不会打开文件、连接网络、初始化编解码设备或申请权限。
+
+```cpp
+#include <components/av/av.h>
+
+XOS::AV::Result<std::unique_ptr<XOS::AV::VideoPlayer>> OpenMovie(
+    const std::filesystem::path& path) {
+    XOS::AV::VideoPlayerOptions options;
+    options.sound_ = XOS::Audio::IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED;
+    return XOS::AV::VideoPlayer::Open(path, options);
+}
+```
+
+- `SUPPORTED` 表示已编入媒体和音频输出后端。具体格式、硬件和设备还需在运行时确认。
+- `PARTIALLY_SUPPORTED` 表示仍可解码和编辑，当前后端缺少原生音频输出。用 `sound_ = false` 可静音播放。有声播放需要启动缺失的输出后端时返回 `Error::Code::UNSUPPORTED`。
+- `UNSUPPORTED` 表示当前构建没有媒体后端。可以直接调用上面的打开接口并检查 `!opened && opened.GetError().code_ == XOS::AV::Error::Code::UNSUPPORTED`。文件、内存、URL、硬件探测、预览、合轨和导出均在读写前失败。播放器按顺序发出 `OPENING` 和 `ERROR`，导出不会覆盖目标文件。异步接口返回已完成的 future，事件在调用线程内发出。
+
+| 目标 | Xmake 入口与后端选择 |
+| --- | --- |
+| Windows、macOS、Linux | 使用 `windows` / `mingw`、`macosx`、`linux`。可使用托管 FFmpeg 包或目标 SDK。桌面 UI 支持 Windows、macOS 和 Linux 的原生工具链。 |
+| Android、Wear OS | 使用 `android`，原生音频通过 Oboe，硬件能力由 FFmpeg 和设备共同决定。 |
+| iOS、iPadOS | 使用 `iphoneos`。可使用托管 FFmpeg 包或目标 SDK。 |
+| watchOS、tvOS、visionOS | 使用 `watchos`、`appletvos`、`applexros`。提供 `--audio_ffmpeg_root` 后启用原生后端。Apple 移动端可使用 URLSession。 |
+| HarmonyOS / OpenHarmony | 使用 `harmony`，提供 `--audio_ffmpeg_root` 和 `--libcurl_root`。 |
+| FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD | 使用 `bsd`，提供 `--audio_ffmpeg_root`。原生设备按目标编译器识别，其他 BSD 可保留离线处理能力。 |
+| Solaris、AIX、Haiku、Cygwin | 当前使用不依赖媒体 SDK 的降级后端。 |
+| Emscripten、WASI、Generic | 降级后端提供能力查询和同步 AV 接口。可用 `#if XOS_AV_HAS_ASYNC` 保护依赖线程的异步、取消和旧音频接口。 |
+
+通过 Xmake 的 `add_deps("av")` 接入时，目标会自动传递编译选项。手动链接 Generic 同步版静态库时，调用方也要定义 `XOS_AV_SYNC_ONLY`，使公开结构体与库的布局一致。
+
+表中要求显式提供的 SDK 未配置时，构建会自动选择降级后端。通用 `-p cross` 工具链和关闭网络组件的 `--net=n` 构建也使用降级后端。启用原生后端仍需匹配架构的完整 SDK 和系统依赖。指定错误的 SDK 路径或缺少编译工具时会产生构建错误。可在任意平台用 `--av_stub=y` 强制选用降级后端进行测试。独立 AV 降级构建只需要目标 C++20 工具链和标准库。
+
+```sh
+xmake lua benchmark/av/platform-check.lua
+python3 benchmark/run-clean.py --av_only=y --av_stub=y --net=n -m release -y -- xmake test 'av_unsupported_tests/*'
+```
 
 ## 播放与预览
 
@@ -51,7 +90,7 @@ int main() {
 
 拖动时调用 `BeginScrub()`，移动时调用 `ScrubTo(time)`，松手时调用 `EndScrub(time)`。`ScrubTo()` 返回覆盖目标时间的帧。拖动期间暂停音频，结束时定位到最终位置、同步音频，并恢复拖动前的播控状态。需要跳过过时的请求时，可向 `ScrubTo()` 传入取消令牌。
 
-`VideoPlayerOptions::on_event_` 和 `SetOnEvent()` 接收 `VideoPlaybackEvent`。事件覆盖加载开始、准备完成、状态或进度更新、定位完成、播完、循环及失败，并附带当前时间、帧和错误。回调在执行操作的线程上调用。`OpenSourceAsync()` 的加载事件由工作线程发出。回调中的帧和错误为借用引用，可通过 `CurrentFrame()` 持有画面。需要操作播放器时，在回调返回后再执行。
+`VideoPlayerOptions::on_event_` 和 `SetOnEvent()` 接收 `VideoPlaybackEvent`。事件覆盖加载开始、准备完成、状态或进度更新、定位完成、播完、循环及失败，并附带当前时间、帧和错误。回调在执行操作的线程上调用。原生后端的 `OpenSourceAsync()` 加载事件由工作线程发出。回调中的帧和错误为借用引用，可通过 `CurrentFrame()` 持有画面。需要操作播放器时，在回调返回后再执行。
 
 `OpenAsync()` 可把打开和探测放到工作线程。取帧、播放更新和拖动操作可能读取本地文件或解码关键帧之后的帧。交互端可把播放器放在专用线程，并向 UI 交付最近完成的图像。
 

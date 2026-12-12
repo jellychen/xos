@@ -9,10 +9,21 @@
 #include "../adapter/draw.h"
 #include "../adapter/shadow-plan.h"
 
+#include <optional>
 #include <span>
 #include <vector>
 
 namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Fit distant environment shadows to the visible receivers and nearby casters.
+ * @param visible Camera packets before material override.
+ * @param hidden Off-screen packets that could cast onto a visible receiver.
+ * @return World center and bounding radius, or empty when no valid caster is available.
+ */
+[[nodiscard]] std::optional<glm::vec4> EnvironmentShadowBounds(
+    std::span<const Draw> visible,
+    std::span<const Draw> hidden) noexcept;
 
 /**
  * @brief Determine which light faces each eligible camera packet can enter.

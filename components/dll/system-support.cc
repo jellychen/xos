@@ -13,6 +13,18 @@
 namespace XOS::Dll {
 
 /**
+ * @brief Check for a compiled loader without probing any library or its export metadata.
+ * @return Whether a native load can be attempted.
+ */
+bool SupportsDynamicLoading() noexcept {
+#ifdef XOS_DLL_NO_NATIVE_LOADER
+    return false;
+#else
+    return true;
+#endif
+}
+
+/**
  * @brief Report the current system and build's dynamic loading support.
  * @details The native loader and the ability to enumerate exports are assessed separately.
  * @return The component's system support level.

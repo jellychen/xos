@@ -43,7 +43,7 @@ struct pollfd {
 /**
  * @brief Waits for one or more file descriptors, or until the timeout expires.
  * @param descriptors Writable array of pollfd entries.
- * @param count Number of entries, at most 32.
+ * @param count Number of entries, bounded by the current RLIMIT_NOFILE soft limit.
  * @param timeout Milliseconds, zero for a snapshot or a negative value for an indefinite wait.
  * @return Number of ready entries, zero at timeout, or -1 with errno set.
  */
@@ -53,7 +53,7 @@ MINIOS_POSIX_EXTERN int poll(struct pollfd* descriptors, nfds_t count, int timeo
 /**
  * @brief Waits for descriptor events with an optional temporary signal mask.
  * @param descriptors Writable array of pollfd entries.
- * @param count Number of entries, at most 32.
+ * @param count Number of entries, bounded by the current RLIMIT_NOFILE soft limit.
  * @param timeout Optional relative nanosecond interval, preserved by the call.
  * @param mask Optional signal mask installed only during the wait.
  * @return Number of ready entries, zero on timeout, or -1 with errno set.

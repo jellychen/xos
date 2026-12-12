@@ -20,6 +20,12 @@ constexpr unsigned kVirtConsoleInterrupt = 33;
 void EnableVirtInterrupt(unsigned interrupt) noexcept;
 
 /**
+ * @brief Masks a shared peripheral line before resetting a bus device.
+ * @param interrupt GIC shared interrupt number, at least 32.
+ */
+void DisableVirtSharedInterrupt(unsigned interrupt) noexcept;
+
+/**
  * @brief Enables this CPU's interrupt interface.
  * @return True when the CPU can receive interrupts.
  */

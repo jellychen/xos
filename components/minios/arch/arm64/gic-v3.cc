@@ -34,15 +34,6 @@ constexpr unsigned  kFirstSharedIrq = 32;
 constinit uintptr_t g_distributor{};
 
 /**
- * @brief Packs MPIDR's four affinity levels in redistributor tag format.
- * @param affinity Architecture-defined hardware affinity.
- * @return Concatenated Aff3, Aff2, Aff1 and Aff0 bytes.
- */
-uint32_t RedistributorAffinity(uint64_t affinity) noexcept {
-    return static_cast<uint32_t>((affinity >> 8) & 0xff000000) | (affinity & 0xffffff);
-}
-
-/**
  * @brief Associates each redistributor frame with the CPU listed in the FDT.
  * @param base Start of one physical redistributor region.
  * @param size Byte count in the region.
@@ -53,11 +44,11 @@ void FindRedistributors(uintptr_t base, size_t size) noexcept {
         const uintptr_t address = base + offset;
         const uint64_t  type =
             *reinterpret_cast<volatile const uint64_t*>(address + kRedistributorType);
-        for (unsigned cpu = 0; cpu < CpuCount(); ++cpu) {
-            if (RedistributorAffinity(CpuAffinity(cpu)) == type >> 32) {
-                SetCpuInterruptTarget(cpu, address);
-                break;
-            }
+        // GICR_TYPER packs Aff3 directly above Aff2, MPIDR leaves a gap.
+        const uint64_t packed = type >> 32;
+        const unsigned cpu = CpuForAffinity((packed & 0xffffff) | ((packed & 0xff000000) << 8));
+        if (cpu != CpuCount()) {
+            SetCpuInterruptTarget(cpu, address);
         }
         if ((type & (1u << 4)) != 0) {
             break;

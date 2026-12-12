@@ -5,7 +5,7 @@
 
 #include "svg.h"
 
-#include "view/layout/fit-rect.h"
+#include "renderer/fit-rect.h"
 
 #include "platform/system-fonts.h"
 

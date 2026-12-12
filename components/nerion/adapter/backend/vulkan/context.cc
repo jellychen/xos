@@ -3,6 +3,13 @@
  * @brief Creates Vulkan devices and presentation surfaces from the SDK's native host handles.
  */
 
+/*
+ * The SDK gates the portability feature types at the first Vulkan header inclusion.
+ */
+#if __has_include(<vulkan/vulkan_beta.h>) && !defined(VK_ENABLE_BETA_EXTENSIONS)
+#define VK_ENABLE_BETA_EXTENSIONS
+#endif
+
 #include "context.h"
 #include "scene-target.h"
 #include "../../../platform/presentation/vulkan-surface.h"
@@ -18,6 +25,11 @@ namespace XOS::Nerion::Detail {
 namespace {
 
 /**
+ * @brief Extension name used to identify devices with optional portability blend factors.
+ */
+constexpr char kPortabilitySubset[] = "VK_KHR_portability_subset";
+
+/**
  * @brief Find an extension by its complete Vulkan ABI name.
  * @param available State currently provided by the backend or resource.
  * @param name Name of the object looked up by the operation.
@@ -27,6 +39,22 @@ bool HasExtension(const std::vector<VkExtensionProperties>& available, const cha
     return std::ranges::any_of(available, [name](const VkExtensionProperties& properties) {
         return std::strcmp(properties.extensionName, name) == 0;
     });
+}
+
+/**
+ * @brief Query extensions before choosing core features or enabling device-specific options.
+ * @param device Physical device providing the extension list.
+ * @return Extension properties advertised by the device.
+ */
+std::vector<VkExtensionProperties> DeviceExtensions(VkPhysicalDevice device) {
+    std::uint32_t count = 0;
+    CheckVulkan(vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr),
+                "Counting Vulkan device extensions");
+    std::vector<VkExtensionProperties> extensions(count);
+    CheckVulkan(vkEnumerateDeviceExtensionProperties(device, nullptr, &count, extensions.data()),
+                "Enumerating Vulkan device extensions");
+    extensions.resize(count);
+    return extensions;
 }
 
 }  // namespace
@@ -83,6 +111,8 @@ VulkanContext::VulkanContext(const HostGraphics& host)
             throw std::invalid_argument("Host Vulkan requires a Vulkan 1.1 graphics queue");
         }
         driver_name_ = properties.deviceName;
+        constant_alpha_color_blend_ = host.vulkan_constant_alpha_color_blend_ ||
+            !HasExtension(DeviceExtensions(physical_), kPortabilitySubset);
         vkGetPhysicalDeviceMemoryProperties(physical_, &memory_);
         return;
     }
@@ -188,6 +218,7 @@ void VulkanContext::OpenDevice(VkSurfaceKHR surface) {
     int                      bestRank = 0;
     std::vector<const char*> enabledExtensions;
     bool                     advertisedSampleLocations = false;
+    bool                     portabilityDevice = false;
     for (const auto candidate : devices) {
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(candidate, &properties);
@@ -200,15 +231,7 @@ void VulkanContext::OpenDevice(VkSurfaceKHR surface) {
         if (rank <= bestRank || properties.apiVersion < VK_API_VERSION_1_1) {
             continue;
         }
-        uint32_t extensionCount = 0;
-        CheckVulkan(
-            vkEnumerateDeviceExtensionProperties(candidate, nullptr, &extensionCount, nullptr),
-            "Counting Vulkan device extensions");
-        std::vector<VkExtensionProperties> extensions(extensionCount);
-        CheckVulkan(
-            vkEnumerateDeviceExtensionProperties(
-                candidate, nullptr, &extensionCount, extensions.data()),
-            "Enumerating Vulkan device extensions");
+        const auto extensions = DeviceExtensions(candidate);
         const bool swapchain =
             surface_enabled_ && HasExtension(extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         if (surface && !swapchain) {
@@ -232,10 +255,10 @@ void VulkanContext::OpenDevice(VkSurfaceKHR surface) {
                     continue;
                 }
             }
-            constexpr auto portability = "VK_KHR_portability_subset";
             enabledExtensions.clear();
-            if (HasExtension(extensions, portability)) {
-                enabledExtensions.push_back(portability);
+            portabilityDevice = HasExtension(extensions, kPortabilitySubset);
+            if (portabilityDevice) {
+                enabledExtensions.push_back(kPortabilitySubset);
             }
             if (swapchain) {
                 enabledExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
@@ -301,6 +324,33 @@ void VulkanContext::OpenDevice(VkSurfaceKHR surface) {
             properties.limits.pointSizeRange[1],
             properties.limits.pointSizeGranularity};
     }
+    const void* optionalFeatures = nullptr;
+    constant_alpha_color_blend_ = !portabilityDevice;
+#if defined(VK_KHR_portability_subset)
+    VkPhysicalDevicePortabilitySubsetFeaturesKHR portabilityFeatures{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR};
+
+    /*
+     * Core devices support the blend factors directly. Portability devices must advertise
+     * and enable the feature before a graphics pipeline can consume it.
+     */
+    if (portabilityDevice) {
+        const auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+            vkGetInstanceProcAddr(instance_, "vkGetPhysicalDeviceFeatures2"));
+        if (query) {
+            VkPhysicalDevicePortabilitySubsetFeaturesKHR available{
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR};
+            VkPhysicalDeviceFeatures2 features{
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &available};
+            query(physical_, &features);
+            if (available.constantAlphaColorBlendFactors) {
+                portabilityFeatures.constantAlphaColorBlendFactors = VK_TRUE;
+                optionalFeatures = &portabilityFeatures;
+                constant_alpha_color_blend_ = true;
+            }
+        }
+    }
+#endif
     constexpr float               priority = 1;
     const VkDeviceQueueCreateInfo queue{
         .sType            = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
@@ -310,6 +360,7 @@ void VulkanContext::OpenDevice(VkSurfaceKHR surface) {
     };
     const VkDeviceCreateInfo create{
         .sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+        .pNext                   = optionalFeatures,
         .queueCreateInfoCount    = 1,
         .pQueueCreateInfos       = &queue,
         .enabledExtensionCount   = static_cast<uint32_t>(enabledExtensions.size()),

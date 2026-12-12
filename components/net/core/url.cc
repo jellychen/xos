@@ -5,6 +5,7 @@
 
 #include "url.h"
 #include "curl-support.h"
+#include "error.h"
 #include "protocol/http/request-url.h"
 #include "common/strings/ascii.h"
 
@@ -56,6 +57,7 @@ std::string UrlPart(
  * @brief Parse a null-terminated absolute URL using libcurl.
  * @param url URL text with percent escapes preserved.
  * @return Owning parsed URL handle.
+ * @throws Error If the requested Net scheme is unavailable in libcurl.
  * @throws std::invalid_argument If the URL contains a null byte or fails libcurl parsing.
  * @throws std::bad_alloc If libcurl cannot allocate the URL handle.
  */
@@ -67,7 +69,20 @@ UrlHandle ParseUrl(const std::string& url) {
     if (!parsed) {
         throw std::bad_alloc();
     }
-    CheckUrl(curl_url_set(parsed.get(), CURLUPART_URL, url.c_str(), 0));
+    const auto result = curl_url_set(parsed.get(), CURLUPART_URL, url.c_str(), 0);
+    if (result == CURLUE_UNSUPPORTED_SCHEME) {
+        /*
+         * Only recognized Net schemes indicate a missing backend. Other schemes
+         * remain invalid user input.
+         */
+        const auto scheme = std::string_view(url).substr(0, url.find(':'));
+        for (const auto* name : {"http", "https", "ws", "wss"}) {
+            if (XOS::Common::EqualsIgnoreAsciiCase(scheme, name)) {
+                throw Error(ErrorKind::UNSUPPORTED, "The linked libcurl lacks the URL scheme");
+            }
+        }
+    }
+    CheckUrl(result);
     return parsed;
 }
 

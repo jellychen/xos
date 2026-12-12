@@ -19,7 +19,7 @@ namespace XOS::PrinterSlicer::Detail {
  * @return Failure or NONE. Rings are returned in the original XY coordinates.
  * @throws std::bad_alloc If loop storage cannot be allocated.
  */
-[[nodiscard]] SliceError SliceContours(const MeshIndex& mesh, std::stop_token stop, Layer& layer);
+[[nodiscard]] SliceError SliceContours(const MeshIndex& mesh, StopToken stop, Layer& layer);
 
 }
 

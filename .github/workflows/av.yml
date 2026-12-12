@@ -1,16 +1,21 @@
-name: AV desktop checks
+name: AV platform checks
 
 on:
   pull_request:
     paths:
       - .github/workflows/av.yml
       - benchmark/av/**
+      - benchmark/ui/tests/video-unsupported.cc
+      - benchmark/ui/xmake.lua
       - benchmark/audio/**
       - benchmark/run-clean.py
       - common/**
       - components/av/**
       - components/net/**
       - components/video/**
+      - components/ui/system-support.*
+      - components/ui/xmake.lua
+      - components/ui/view/controller/basic/video-view.*
       - xmake.config.lua
       - xmake.lua
   workflow_dispatch:
@@ -39,6 +44,20 @@ jobs:
       - uses: xmake-io/github-action-setup-xmake@v1
         with:
           xmake-version: "3.1.0"
+      - name: Check target selection and unavailable media backends
+        run: |
+          xmake lua benchmark/av/platform-check.lua
+          python benchmark/run-clean.py --av_only=y --av_stub=y --net=n -m release -y -- \
+            xmake test -j 4 'av_unsupported_tests/*' 'audio_support_tests/*'
+      - name: Compile the no-SDK Apple profiles
+        if: runner.os == 'macOS'
+        run: |
+          for platform in watchos appletvos applexros; do
+            python benchmark/run-clean.py -p "$platform" -a arm64 --av_only=y -m release -y -- \
+              xmake build -j 4 av
+          done
+          python benchmark/run-clean.py -p iphoneos -a arm64 --ui_only=y --ui_video=y -m release -y -- \
+            xmake build -j 4 ui_video_support_tests
       - name: Install Linux media SDK
         if: runner.os == 'Linux'
         run: |
@@ -66,4 +85,5 @@ jobs:
           fi
           python benchmark/run-clean.py --av_only=y -m release -y \
             "--abseil_root=$RUNNER_TEMP/abseil" "${media_sdk[@]}" -- \
-            xmake test -j 4 'av_tests/*' 'audio_tests/*' 'audio_device_tests/*' 'audio_playback_smoke/*'
+            xmake test -j 4 'av_tests/*' 'audio_tests/*' 'audio_support_tests/*' \
+              'audio_device_tests/*' 'audio_playback_smoke/*'

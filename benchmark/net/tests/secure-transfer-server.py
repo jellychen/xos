@@ -42,7 +42,11 @@ class Commands(paramiko.ServerInterface):
             channel.sendall_stderr(b"ssh notice\n")
             channel.send_exit_status(7)
             channel.shutdown_write()
-            channel.close()
+            try:
+                channel.close()
+            except EOFError:
+                # The client can finish teardown after receiving the status and EOF.
+                pass
 
         threading.Thread(target=reply, daemon=True).start()
         return True

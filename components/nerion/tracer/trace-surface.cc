@@ -258,6 +258,32 @@ glm::vec3 UnlitTraceColor(
     return color;
 }
 
+/**
+ * @brief Estimate multiple reflection between metallic microfacets using directional albedo.
+ * @param table Preintegrated GGX values in roughness and view cosine order.
+ * @param surface Base color, metallic weight and authored roughness.
+ * @param cosine Dot product of the oriented normal and view direction.
+ * @return RGB multiplier for the single-scatter specular lobe.
+ */
+glm::vec3
+MetalScale(const TraceGgxTable& table, const TraceSurface& surface, float cosine) noexcept {
+    const auto x   = std::min(15.0f, std::max(0.0f, 16 * surface.roughness_ - 0.5f));
+    const auto y   = std::min(15.0f, std::max(0.0f, 16 * cosine - 0.5f));
+    const auto a   = static_cast<unsigned>(x);
+    const auto b   = std::min(a + 1, 15u);
+    const auto row = [&](unsigned index) {
+        return glm::mix(table[4 * index + a / 4][a % 4], table[4 * index + b / 4][b % 4], x - a);
+    };
+    const auto top     = static_cast<unsigned>(y);
+    const auto energy  = glm::mix(row(top), row(std::min(top + 1, 15u)), y - top);
+    const auto average = row(16);
+    // Integrating the Schlick grazing term over the projected hemisphere gives 1/21.
+    const auto f0       = glm::min(surface.color_, 1.0f);
+    const auto fresnel  = f0 + (1.0f - f0) / 21.0f;
+    const auto multiple = fresnel * average / (1.0f - fresnel * (1 - average));
+    return 1.0f + surface.metalness_ * multiple * (1 / energy - 1);
+}
+
 }  // namespace
 
 /**
@@ -443,6 +469,10 @@ EvaluateTraceSurface(const TraceScene& scene, const TraceRay& ray, const TraceHi
         const auto mr       = SampleMap(scene, hit, standard->metallic_roughness_map_);
         surface.roughness_  = std::clamp(standard->roughness_ * mr.g, 0.015f, 1.0f);
         surface.metalness_  = std::clamp(standard->metalness_ * mr.b, 0.0f, 1.0f);
+        if (surface.metalness_ > 0 && scene.ggx_) {
+            surface.gloss_scale_ =
+                MetalScale(*scene.ggx_, surface, -glm::dot(surface.normal_, incoming));
+        }
         surface.ior_        = std::clamp(standard->ior_, 1.0f, 3.0f);
         const auto f0       = (surface.ior_ - 1) / (surface.ior_ + 1);
         const auto specular = standard->specular_color_;

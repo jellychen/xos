@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <fcntl.h>
 #include <filesystem>
+#include <string>
 #include <string_view>
 #include <unistd.h>
 
@@ -28,8 +29,8 @@ namespace Files = std::filesystem;
  * @param bytes Destination storage.
  * @return Byte count or an errno-derived failure.
  */
-Result<std::size_t> ReadAttribute(const Files::path& path, std::span<std::uint8_t> bytes) {
-    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+Result<std::size_t> ReadAttribute(const char* path, std::span<std::uint8_t> bytes) {
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         return Result<std::size_t>::Failure(LinuxError(errno, "Read USB sysfs attribute"));
     }
@@ -47,7 +48,7 @@ Result<std::size_t> ReadAttribute(const Files::path& path, std::span<std::uint8_
  * @param path Path to a numerical attribute.
  * @return Decimal integer or zero when unavailable.
  */
-unsigned int ReadNumber(const Files::path& path) {
+unsigned int ReadNumber(const char* path) {
     std::array<std::uint8_t, 24> bytes{};
     const auto                   size = ReadAttribute(path, bytes);
     if (!size) {
@@ -205,25 +206,40 @@ bool HasNativeBackend() noexcept {
 
 /**
  * @brief Read descriptors from sysfs and stop on the first match when filtered.
+ * @param output Caller-owned result storage.
  * @param filter Optional vendor and product filter.
  * @param complete Optional output indicating whether enumeration completed without skipped records.
- * @return Visible USB devices or a sysfs access error.
+ * @return Success or the platform discovery error.
  */
-Result<std::vector<Device>> Scan(const DeviceFilter* filter, bool* complete) {
+Result<void> Scan(DiscoveryOutput output, const DeviceFilter* filter, bool* complete) {
     if (complete) {
         *complete = true;
     }
 
-    std::vector<Device>       devices;
     std::error_code           code;
     Files::directory_iterator current("/sys/bus/usb/devices", code);
     if (code) {
-        return Result<std::vector<Device>>::Failure(LinuxError(code.value(), "List USB devices"));
+        if (code == std::errc::no_such_file_or_directory || code == std::errc::not_a_directory) {
+            return Result<void>::Failure({ErrorCode::UNSUPPORTED, "List USB devices"});
+        }
+        return Result<void>::Failure(LinuxError(code.value(), "List USB devices"));
     }
+    // Reuse one path buffer for the attributes of all devices in this scan.
+    std::string attributePath;
     for (const Files::directory_iterator end; current != end; current.increment(code)) {
-        const auto&                  path = current->path();
+        const auto&            path = current->path();
+        const std::string_view entry(path.native());
+        const auto             name = entry.substr(entry.find_last_of('/') + 1);
+        // USB interfaces use a colon before the configuration and interface numbers.
+        if (name.find(':') != std::string_view::npos) {
+            continue;
+        }
+        attributePath.assign(entry);
+        attributePath.push_back('/');
+        const auto prefix = attributePath.size();
+        attributePath.append("descriptors");
         std::array<std::uint8_t, 18> descriptor{};
-        const auto                   length = ReadAttribute(path / "descriptors", descriptor);
+        const auto                   length = ReadAttribute(attributePath.c_str(), descriptor);
         if (!length || length.GetValue() != descriptor.size()) {
             continue;
         }
@@ -235,17 +251,19 @@ Result<std::vector<Device>> Scan(const DeviceFilter* filter, bool* complete) {
         if (filter && !filter->Matches(info.vendor_id_, info.product_id_)) {
             continue;
         }
-        const auto bus     = ReadNumber(path / "busnum");
-        const auto address = ReadNumber(path / "devnum");
+        attributePath.replace(prefix, std::string::npos, "busnum");
+        const auto bus = ReadNumber(attributePath.c_str());
+        attributePath.replace(prefix, std::string::npos, "devnum");
+        const auto address = ReadNumber(attributePath.c_str());
         if (bus == 0 || bus > 255 || address == 0 || address > 255) {
             continue;
         }
-        info.bus_            = static_cast<std::uint8_t>(bus);
-        info.address_        = static_cast<std::uint8_t>(address);
-        info.speed_          = DecodeSpeed(ReadNumber(path / "speed"));
-        const auto name      = path.filename().native();
+        info.bus_     = static_cast<std::uint8_t>(bus);
+        info.address_ = static_cast<std::uint8_t>(address);
+        attributePath.replace(prefix, std::string::npos, "speed");
+        info.speed_          = DecodeSpeed(ReadNumber(attributePath.c_str()));
         const auto separator = name.find('-');
-        if (separator != std::string::npos) {
+        if (separator != std::string_view::npos) {
             const char* position = name.data() + separator + 1;
             const char* end      = name.data() + name.size();
             while (position < end && info.port_depth_ < info.port_path_.size()) {
@@ -261,15 +279,15 @@ Result<std::vector<Device>> Scan(const DeviceFilter* filter, bool* complete) {
                 position = parsedPort.ptr + 1;
             }
         }
-        devices.push_back(DeviceState::Make(info, std::make_shared<LinuxDevice>(path, info)));
+        output.Add(DeviceState::Make(info, std::make_shared<LinuxDevice>(path, info)));
         if (filter) {
             break;
         }
     }
     if (code) {
-        return Result<std::vector<Device>>::Failure(LinuxError(code.value(), "List USB devices"));
+        return Result<void>::Failure(LinuxError(code.value(), "List USB devices"));
     }
-    return Result<std::vector<Device>>::Success(std::move(devices));
+    return Result<void>::Success();
 }
 
 }  // namespace XOS::Usb::Detail

@@ -35,7 +35,7 @@ ListenResult EventLoop::ListenHttp(
     const HttpHandler&      handler,
     const WebSocketHandler& websocket,
     const WebSocketFilter&  filter) {
-    if (!XOS_SERVICE_HTTP || (websocket && !XOS_SERVICE_WEBSOCKET)) {
+    if (!SupportsProtocol(Protocol::HTTP) || (websocket && !SupportsProtocol(Protocol::WEBSOCKET))) {
         return {0, 0, std::make_error_code(std::errc::operation_not_supported)};
     }
     if (!handler || (filter && !websocket)) {
@@ -59,7 +59,7 @@ ListenResult EventLoop::ListenWebSocket(
     const Endpoint&         endpoint,
     const WebSocketHandler& handler,
     const WebSocketFilter&  filter) {
-    if (!XOS_SERVICE_WEBSOCKET) {
+    if (!SupportsProtocol(Protocol::WEBSOCKET)) {
         return {0, 0, std::make_error_code(std::errc::operation_not_supported)};
     }
     if (!handler) {
@@ -86,7 +86,7 @@ ListenResult EventLoop::ListenHttps(
     const HttpHandler&      handler,
     const WebSocketHandler& websocket,
     const WebSocketFilter&  filter) {
-    if (!XOS_SERVICE_HTTP || (websocket && !XOS_SERVICE_WEBSOCKET)) {
+    if (!SupportsProtocol(Protocol::HTTPS) || (websocket && !SupportsProtocol(Protocol::WSS))) {
         return {0, 0, std::make_error_code(std::errc::operation_not_supported)};
     }
     if (!handler || (filter && !websocket)) {
@@ -112,7 +112,7 @@ ListenResult EventLoop::ListenWss(
     const TlsOptions&       tls,
     const WebSocketHandler& handler,
     const WebSocketFilter&  filter) {
-    if (!XOS_SERVICE_WEBSOCKET) {
+    if (!SupportsProtocol(Protocol::WSS)) {
         return {0, 0, std::make_error_code(std::errc::operation_not_supported)};
     }
     if (!handler) {
@@ -183,6 +183,9 @@ ListenResult EventLoop::ListenSmtps(
     const MailHandler&     handler,
     const RecipientFilter& filter) {
 #if XOS_SERVICE_SMTP
+    if (!SupportsProtocol(Protocol::SMTPS)) {
+        return {0, 0, std::make_error_code(std::errc::operation_not_supported)};
+    }
     if (!handler) {
         return {0, 0, std::make_error_code(std::errc::invalid_argument)};
     }
@@ -260,7 +263,7 @@ ListenResult EventLoop::ListenPop3s(
     const Endpoint&       endpoint,
     const TlsOptions&     tls,
     const MailboxHandler& handler) {
-    if constexpr (!XOS_SERVICE_POP3) {
+    if (!SupportsProtocol(Protocol::POP3S)) {
         return {0, 0, std::make_error_code(std::errc::operation_not_supported)};
     }
     if (!handler) {
@@ -301,7 +304,7 @@ ListenResult EventLoop::ListenImaps(
     const Endpoint&       endpoint,
     const TlsOptions&     tls,
     const MailboxHandler& handler) {
-    if constexpr (!XOS_SERVICE_IMAP) {
+    if (!SupportsProtocol(Protocol::IMAPS)) {
         return {0, 0, std::make_error_code(std::errc::operation_not_supported)};
     }
     if (!handler) {

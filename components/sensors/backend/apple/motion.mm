@@ -23,7 +23,9 @@ using Pending = Result<std::optional<Reading>>;
 /**
  * @brief Endpoint identifier prefix for the mobile Apple target.
  */
-#if TARGET_OS_WATCH
+#if TARGET_OS_VISION
+constexpr std::string_view kPrefix = "visionos:";
+#elif TARGET_OS_WATCH
 constexpr std::string_view kPrefix = "watchos:";
 #else
 constexpr std::string_view kPrefix = "ios:";
@@ -59,6 +61,7 @@ Vector Acceleration(CMAcceleration value) noexcept {
     return {-value.x * kStandardGravity, -value.y * kStandardGravity, -value.z * kStandardGravity};
 }
 
+#if !TARGET_OS_VISION
 /**
  * @brief Maps Core Motion magnetic calibration labels.
  * @param accuracy Calibration value supplied by device motion.
@@ -71,14 +74,19 @@ std::optional<double> Calibration(CMMagneticFieldCalibrationAccuracy accuracy) n
     }
     return std::nullopt;
 }
+#endif
 
 /**
  * @brief Returns an attitude frame independent of the launch orientation.
  * @return True if a magnetic reference frame is advertised by Core Motion.
  */
 bool HasHeading() noexcept {
+#if TARGET_OS_VISION
+    return false;
+#else
     return ([CMMotionManager availableAttitudeReferenceFrames] &
             CMAttitudeReferenceFrameXMagneticNorthZVertical) != 0;
+#endif
 }
 
 /**
@@ -135,9 +143,11 @@ public:
         @autoreleasepool {
             [manager_ stopAccelerometerUpdates];
             [manager_ stopGyroUpdates];
-            [manager_ stopMagnetometerUpdates];
             [manager_ stopDeviceMotionUpdates];
+#if !TARGET_OS_VISION
+            [manager_ stopMagnetometerUpdates];
             [altimeter_ stopRelativeAltitudeUpdates];
+#endif
             [operation_queue_ cancelAllOperations];
         }
     }
@@ -197,6 +207,8 @@ public:
                             }];
             break;
         }
+        case Kind::ROTATION: StartDeviceMotion(kind, options.acceleration_, interval); break;
+#if !TARGET_OS_VISION
         case Kind::MAGNETOMETER: {
             if (options.geo_values_) {
                 StartDeviceMotion(kind, options.acceleration_, interval);
@@ -219,7 +231,6 @@ public:
                                     }];
             break;
         }
-        case Kind::ROTATION:
         case Kind::COMPASS:  StartDeviceMotion(kind, options.acceleration_, interval); break;
         case Kind::PRESSURE: {
             if (@available(iOS 11.0, watchOS 4.0, *)) {
@@ -246,6 +257,7 @@ public:
                                         }];
             break;
         }
+#endif
         default: return Result<void>::Failure({ErrorCode::NOT_FOUND});
         }
         return Result<void>::Success();
@@ -290,6 +302,7 @@ private:
                                                           acceleration == AccelerationMode::GRAVITY
                                                               ? motion.gravity
                                                               : motion.userAcceleration));
+#if !TARGET_OS_VISION
                                               } else if (kind == Kind::MAGNETOMETER) {
                                                   const auto field = motion.magneticField;
                                                   Publish(
@@ -315,6 +328,7 @@ private:
                                                                                   .accuracy)});
                                                       }
                                                   }
+#endif
                                               } else {
                                                   const auto q = motion.attitude.quaternion;
                                                   auto       rotation =
@@ -330,8 +344,10 @@ private:
     /**
      * @brief ARC-owned sensor objects and queue. Blocks retain only the shared sample buffer.
      */
-    CMMotionManager*             manager_;
-    CMAltimeter*                 altimeter_ = nil;
+    CMMotionManager* manager_;
+#if !TARGET_OS_VISION
+    CMAltimeter* altimeter_ = nil;
+#endif
     NSOperationQueue*            operation_queue_;
     std::shared_ptr<SampleQueue> samples_;
 };
@@ -366,12 +382,14 @@ Result<std::vector<SensorInfo>> DiscoverAppleMotion() {
         if (manager.gyroAvailable) {
             add(Kind::GYROSCOPE, "gyro", "Core Motion gyroscope");
         }
+#if !TARGET_OS_VISION
         if (manager.magnetometerAvailable) {
             auto& info = add(Kind::MAGNETOMETER, "mag", "Core Motion magnetometer");
             if (motion) {
                 info.features_.push_back(Feature::GEO_VALUES);
             }
         }
+#endif
         if (motion) {
             auto& info = add(Kind::ROTATION, "rotation", "Core Motion attitude");
             if (heading) {
@@ -381,9 +399,11 @@ Result<std::vector<SensorInfo>> DiscoverAppleMotion() {
                 }
             }
         }
+#if !TARGET_OS_VISION
         if ([CMAltimeter isRelativeAltitudeAvailable]) {
             add(Kind::PRESSURE, "pressure", "Core Motion barometer");
         }
+#endif
         return Result<std::vector<SensorInfo>>::Success(std::move(sensors));
     }
 }

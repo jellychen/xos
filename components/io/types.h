@@ -68,7 +68,8 @@ inline constexpr std::size_t kReadAll = std::numeric_limits<std::size_t>::max();
  * @return True if the stream does not implement the operation.
  */
 [[nodiscard]] inline bool IsUnsupported(const std::error_code& error) noexcept {
-    return error == std::errc::operation_not_supported;
+    return error == std::errc::operation_not_supported || error == std::errc::not_supported ||
+           error == std::errc::function_not_supported;
 }
 
 /**

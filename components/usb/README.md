@@ -18,7 +18,7 @@ C++ 中用 `XOS::Usb::ListDevices()` 得到已连接设备。每个 `Device` 可
 
 ## 频繁刷新设备列表
 
-初始化时创建一次 `DeviceInventory`，之后在需要更新列表时调用 `GetDevices()`，或直接用 `Find(vid, pid)` 查找。macOS 会检查系统插拔通知，并在设备未变化时复用同一份数据。通知不可用时，每次查询都扫描系统。无需等待通知即可扫描时，调用 `Refresh()`。
+初始化时创建一次 `DeviceInventory`，之后用 `GetDevices()` 获取列表，或用 `Find(vid, pid)` 查找。macOS 会检查系统插拔通知，并在设备未变化时复用同一份数据。通知不可用时，`GetDevices()` 重新枚举，`Find()` 只扫描到第一个匹配设备，省去临时列表分配。调用 `Refresh()` 可强制重新枚举。
 
 ```cpp
 auto inventory = XOS::Usb::DeviceInventory::Create();
@@ -73,17 +73,20 @@ int main() {
 ## 平台
 
 - **macOS** 通过 IOKit 枚举和传输。能否打开设备取决于驱动占用和应用的系统权限；枚举与打开分别报告结果。
-- **Linux** 从 sysfs 枚举，向 USB 设备节点发起 usbfs 请求。写入和读取端点要求目标节点具备相应权限。 [Linux USB 文档](https://docs.kernel.org/driver-api/usb/usb.html)
+- **Linux** 从 sysfs 枚举，向 USB 设备节点发起 usbfs 请求。缺少 USB sysfs 目录时，枚举返回 `UNSUPPORTED`。写入和读取端点要求目标节点具备相应权限。 [Linux USB 文档](https://docs.kernel.org/driver-api/usb/usb.html)
 - **Windows** 从 SetupAPI 枚举当前 PnP USB 设备。传输需要设备或复合设备功能注册 WinUSB 接口，并且应用能打开它。通过 `OpenSystemDevice()` 也可接收宿主已打开的兼容 WinUSB 文件句柄。 [WinUSB 文档](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/using-winusb-api-to-communicate-with-a-usb-device)
-- **Android** 宿主先用 `UsbManager` 请求权限并打开设备，然后把 `UsbDeviceConnection.getFileDescriptor()` 传给 JNI 的 `OpenSystemDevice(fd)`。普通应用应使用宿主授权路径，系统也可能限制 sysfs 枚举。 [Android USB Host](https://developer.android.com/develop/connectivity/usb/host)
-- **浏览器** 用 Emscripten `-p wasm` 构建。页面在 WebUSB 可用的安全上下文中，通过用户操作调用 `navigator.usb.requestDevice()`，授权后再执行 C++ USB 操作。实现使用 Asyncify，可以在无需共享内存的页面运行。浏览器已经提交的请求超时后仍占用设备，直到浏览器完成该请求或连接关闭。 [WebUSB API](https://developer.mozilla.org/en-US/docs/Web/API/WebUSB_API)
-- **iOS、WASI、FreeBSD、OpenHarmony 及其他未接入原生后端的目标** 保留同一套 C++ 接口，能力查询返回 `UNSUPPORTED`。构建时可加 `--usb_backend=native`，遇到无原生实现的目标时直接报错。
+- **Android、Wear OS** 共用 Android 后端。设备需要具备 USB 主机能力。宿主先用 `UsbManager` 请求权限并打开设备，再通过 JNI 将 `UsbDeviceConnection.getFileDescriptor()` 传给 `OpenSystemDevice(fd)`。普通应用应使用宿主授权路径，系统也可能限制 sysfs 枚举。 [Android USB Host](https://developer.android.com/develop/connectivity/usb/host)
+- **Emscripten** 用 `-p wasm` 构建。页面在 WebUSB 可用的安全上下文中，通过用户操作调用 `navigator.usb.requestDevice()`，授权后再执行 C++ USB 操作。没有 `navigator.usb` 时返回 `UNSUPPORTED`。实现使用 Asyncify，可以在无需共享内存的页面运行。已提交的请求超时后仍占用设备，直到浏览器完成该请求或连接关闭。 [WebUSB API](https://developer.mozilla.org/en-US/docs/Web/API/WebUSB_API)
+- **iOS、iPadOS、watchOS、tvOS、visionOS、HarmonyOS/OpenHarmony、FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD、Solaris、AIX、Haiku、Cygwin、WASI、Generic** 当前使用通用后端。应用照常包含 `usb.h`；创建上下文、枚举、创建 inventory 和打开设备返回 `ErrorCode::UNSUPPORTED`。
+
+默认 `--usb_backend=auto` 按目标系统选后端。使用通用交叉工具链时，用 `-p cross --target_os=<目标系统>` 声明目标。`--usb_backend=none` 可强制使用通用后端，`--usb_backend=native` 则要求构建时有对应的 USB 后端。
 
 本版公共接口覆盖同步控制、批量和中断传输。应用可按需重新枚举。异步传输队列、热插拔订阅和等时传输仍是待实现能力。设备协议由应用处理。
 
 ## 测试与基准
 
 ```sh
+python3 benchmark/usb/check-platforms.py
 python3 benchmark/run-clean.py --usb_only=y -- xmake test usb_tests/usb
 python3 benchmark/run-clean.py --usb_only=y -- xmake test usb_inventory_tests/inventory
 python3 benchmark/run-clean.py --usb_only=y --usb_backend=none -- xmake test usb_tests/usb
@@ -92,4 +95,4 @@ xmake build usb_enum_bench
 xmake run usb_enum_bench
 ```
 
-基准分别输出实时枚举、重复读取 inventory 以及定向查找的平均耗时，并统计进程实际看到的设备数。WebUSB 测试使用 Node.js 模拟设备，验证描述符、UTF-8 字符串、读写和超时后的缓冲区保护。USB 传输吞吐量需要在相同系统、权限、设备和请求大小下对比。
+平台检查验证各目标选择的源文件和 WASI 构建选项。基准分别输出实时枚举、重复读取 inventory 和定向查找的平均耗时，并统计进程实际看到的设备数。WebUSB 测试使用 Node.js 模拟设备，验证描述符、UTF-8 字符串、读写和超时后的缓冲区保护。USB 传输吞吐量需要在相同系统、权限、设备和请求大小下对比。

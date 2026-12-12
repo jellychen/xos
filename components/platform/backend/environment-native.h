@@ -13,8 +13,10 @@
 #include <string_view>
 #include <vector>
 
-#if defined(__unix__) || defined(__APPLE__) || defined(__ANDROID__) || defined(__OHOS__) || \
-    defined(__EMSCRIPTEN__) || defined(__wasi__)
+#if !defined(NXR_PLATFORM_GENERIC_ONLY) &&                                                 \
+    (defined(__unix__) || defined(__unix) || defined(__APPLE__) || defined(__ANDROID__) || \
+     defined(__OHOS__) || defined(__CYGWIN__) || defined(_AIX) || defined(__sun) ||        \
+     defined(__HAIKU__) || defined(__EMSCRIPTEN__) || defined(__wasi__))
 #define NXR_PLATFORM_HAS_POSIX_ENVIRONMENT
 #endif
 
@@ -24,7 +26,8 @@ namespace XOS::Platform::Internal {
  * @brief Reports whether this target exposes a native process environment.
  */
 inline constexpr Availability kEnvironmentAvailability =
-#if defined(_WIN32) || defined(NXR_PLATFORM_HAS_POSIX_ENVIRONMENT)
+#if (defined(_WIN32) && !defined(NXR_PLATFORM_GENERIC_ONLY)) || \
+    defined(NXR_PLATFORM_HAS_POSIX_ENVIRONMENT)
     Availability::AVAILABLE;
 #else
     Availability::UNSUPPORTED;

@@ -7,11 +7,11 @@
 #define NXR_ADAPTER_LIT_DRAW_H
 
 #include "draw.h"
+#include "material-cube-uniforms.h"
 #include "material-data-layout.h"
 #include "raster-instance.h"
 #include "texture-uv.h"
 
-#include <glm/ext/matrix_transform.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/geometric.hpp>
 
@@ -382,40 +382,24 @@ struct LitDraw {
                    environment && environment->env_map_ &&
                    (environment->env_map_->Atlas() || draw.cube_target_)) {
             // An explicit cube overrides scene irradiance even at zero reflectivity.
-            parameters_[10] = {
-                environment->reflectivity_,
-                std::clamp(environment->refraction_ratio_, 0.0f, 1.0f),
-                static_cast<float>(environment->combine_),
-                (environment->env_map_mode_ == MeshEnvironmentParameters::Mapping::REFRACTION
-                     ? 1.0f
-                     : 0.0f) +
-                    (draw.cube_target_ ? 2.0f : 0.0f)};
+            const bool basic = parameters_[5].y == basic_output_;
+            const auto cube  = MaterialCubeUniforms::Pack(draw, *environment, basic);
+            parameters_[10]  = cube.controls_;
             if (environment->reflectivity_ != 0.0f) {
-                // Classic materials reuse the transmission vectors for the inverse cube rotation.
-                // The columns of Rx Ry Rz are the rows of its inverse.
-                const auto& angles = environment->env_map_rotation_;
-                Matrix rotation{1};
-                if (angles.x_ != 0.0f || angles.y_ != 0.0f || angles.z_ != 0.0f) {
-                    rotation = glm::rotate(rotation, angles.x_, glm::vec3{1, 0, 0});
-                    rotation = glm::rotate(rotation, angles.y_, glm::vec3{0, 1, 0});
-                    rotation = glm::rotate(rotation, angles.z_, glm::vec3{0, 0, 1});
-                }
-                parameters_[6] = rotation[0];
-                parameters_[7] = {glm::vec3(rotation[1]), parameters_[7].w};
-                parameters_[8] = rotation[2];
+                /*
+                 * Classic materials reuse the transmission vectors for the cube axes.
+                 * Preserve the independent material opacity in the middle vector.
+                 */
+                parameters_[6] = cube.axis_x_;
+                parameters_[7] = {glm::vec3(cube.axis_y_), parameters_[7].w};
+                parameters_[8] = cube.axis_z_;
                 if (lambert && lambert->specular_map_) {
                     specular_color_slot_ = &lambert->specular_map_;
                     parameters_[5].w += 128;
                 }
-                if (parameters_[5].y == basic_output_) {
-                    // Refraction changes when the material explicitly renders the reverse normal.
-                    // A split transparent draw needs both rays because it shares one vertex block.
-                    parameters_[10].w += draw.Material().Side() == MaterialSide::BACK ? 4.0f : 0.0f;
-                    parameters_[10].w += draw.SplitsTransparentFaces() ? 8.0f : 0.0f;
-                    if (draw.Material().unlit_.specular_map_) {
-                        specular_color_slot_ = &draw.Material().unlit_.specular_map_;
-                        parameters_[5].w += 128;
-                    }
+                if (basic && draw.Material().unlit_.specular_map_) {
+                    specular_color_slot_ = &draw.Material().unlit_.specular_map_;
+                    parameters_[5].w += 128;
                 }
             }
         }

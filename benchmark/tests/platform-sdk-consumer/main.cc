@@ -3,12 +3,15 @@
  * @brief Exercises the installed platform SDK from a separate build.
  */
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(__CYGWIN__)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 // Exercise coexistence with the Windows SDK when the host includes it first.
 #include <windows.h>
+#elif defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__)
+/* Exercise the public enum after the system has defined its BSD version macro. */
+#include <sys/param.h>
 #endif
 
 #include <platform/adapter.h>
@@ -21,7 +24,13 @@
 #include <memory>
 #include <string_view>
 
+#if defined(NXR_PLATFORM_SDK_ANDROID_TEST)
+#include <jni.h>
+#endif
+
 #if defined(__wasi__)
+#include <cstdio>
+#include <sys/stat.h>
 #include <utility>
 #include <unistd.h>
 #endif
@@ -40,12 +49,114 @@ using namespace XOS::Platform;
 using namespace std::chrono_literals;
 
 /**
+ * @brief Verifies the target identity independently of the library's runtime selection.
+ * @param backend Installed platform backend.
+ * @return True if the native runtime or explicit portable profile was selected.
+ */
+bool CheckSystemIdentity(const Backend& backend) {
+    const auto system = backend.System();
+#if !defined(NXR_PLATFORM_SDK_EXPECT_GENERIC) &&                                              \
+    (defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) ||                   \
+     defined(__DragonFly__) || defined(__sun) || defined(__CYGWIN__) || defined(__HAIKU__) || \
+     defined(_AIX))
+    /*
+     * A working enum alone does not establish that the Unix providers made it into the SDK.
+     * Verify the live snapshot, memory contract and the intentionally absent file watcher.
+     */
+    const auto  info     = backend.GetSystemInfo();
+    const auto* snapshot = std::get_if<SystemInfo>(&info);
+    if (!snapshot || snapshot->name_.empty() || snapshot->version_.empty() ||
+        snapshot->architecture_.empty() ||
+        backend.Query(Capability::SYSTEM_INFO) != Availability::AVAILABLE ||
+        backend.Query(Capability::ENVIRONMENT_VARIABLES) != Availability::AVAILABLE ||
+        backend.Query(Capability::FILE_WATCH) != Availability::UNSUPPORTED) {
+        return false;
+    }
+    const auto memory    = backend.GetMemoryInfo();
+    const auto available = backend.Query(Capability::MEMORY_INFO);
+    if (const auto* value = std::get_if<MemoryInfo>(&memory)) {
+        if (!value->total_bytes_ || available != Availability::AVAILABLE) {
+            return false;
+        }
+    } else if (
+        available == Availability::AVAILABLE ||
+        (available == Availability::UNSUPPORTED) !=
+            (std::get<Error>(memory).code_ == ErrorCode::UNSUPPORTED)) {
+        return false;
+    }
+#endif
+#if defined(NXR_PLATFORM_SDK_EXPECT_GENERIC)
+    const auto  info  = backend.GetSystemInfo();
+    const auto* error = std::get_if<Error>(&info);
+    return system == OperatingSystem::GENERIC && error && error->code_ == ErrorCode::UNSUPPORTED &&
+           backend.Query(Capability::SYSTEM_INFO) == Availability::UNSUPPORTED &&
+           backend.Query(Capability::ENVIRONMENT_VARIABLES) == Availability::UNSUPPORTED &&
+           backend.Query(Directory::HOME) == Availability::UNSUPPORTED &&
+           backend.Query(Capability::FILE_WATCH) == Availability::UNSUPPORTED;
+#elif defined(__wasi__)
+    return system == OperatingSystem::WASI;
+#elif defined(__EMSCRIPTEN__)
+    return system == OperatingSystem::EMSCRIPTEN_RUNTIME;
+#elif defined(__CYGWIN__)
+    return system == OperatingSystem::CYGWIN_OS;
+#elif defined(__DragonFly__)
+    return system == OperatingSystem::DRAGONFLY_BSD;
+#elif defined(__FreeBSD__)
+    return system == OperatingSystem::FREEBSD;
+#elif defined(__NetBSD__)
+    return system == OperatingSystem::NETBSD;
+#elif defined(__OpenBSD__)
+    return system == OperatingSystem::OPENBSD;
+#elif defined(__sun)
+    return system == OperatingSystem::SOLARIS;
+#elif defined(_AIX)
+    return system == OperatingSystem::AIX;
+#elif defined(__HAIKU__)
+    return system == OperatingSystem::HAIKU;
+#elif defined(_WIN32)
+    return system == OperatingSystem::WINDOWS;
+#elif defined(__ANDROID__)
+    return system == OperatingSystem::ANDROID_OS || system == OperatingSystem::WEAR_OS;
+#elif defined(__OHOS__)
+    return system == OperatingSystem::HARMONYOS || system == OperatingSystem::HARMONYOS_WEARABLE;
+#elif defined(__linux__)
+    return system == OperatingSystem::LINUX;
+#elif defined(__APPLE__) && !defined(NXR_PLATFORM_SDK_APPLE_TARGET_TEST)
+    return system == OperatingSystem::MACOS;
+#else
+    return system != OperatingSystem::UNKNOWN;
+#endif
+}
+
+/**
  * @brief Creates, reads and removes a file in an isolated child of the temporary directory.
  * @param temporary Absolute temporary path returned by the installed backend.
  * @return True when the reported directory can be used for application storage.
  */
 bool CheckTemporaryWrite(const std::filesystem::path& temporary) {
-    const auto      suffix  = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+#if defined(__wasi__)
+    const auto scratch = temporary.native() + "/nxr-platform-sdk-write-" + std::to_string(suffix);
+    /*
+     * Some WASI libc++ builds expose filesystem paths without file streams or directory
+     * operations. Exercise the actual host grant using the libc interfaces on those builds.
+     */
+    if (mkdir(scratch.c_str(), 0700) != 0) {
+        return false;
+    }
+    const auto file  = scratch + "/probe";
+    bool       valid = false;
+    if (auto* stream = std::fopen(file.c_str(), "w+")) {
+        char       buffer[9]{};
+        const bool written = std::fputs("platform", stream) >= 0;
+        std::rewind(stream);
+        valid = written && std::fgets(buffer, sizeof(buffer), stream) &&
+                std::string_view(buffer) == "platform";
+        valid = std::fclose(stream) == 0 && valid;
+        valid = unlink(file.c_str()) == 0 && valid;
+    }
+    return rmdir(scratch.c_str()) == 0 && valid;
+#else
     const auto      scratch = temporary / ("nxr-platform-sdk-write-" + std::to_string(suffix));
     std::error_code error;
     if (!std::filesystem::create_directory(scratch, error)) {
@@ -60,13 +171,9 @@ bool CheckTemporaryWrite(const std::filesystem::path& temporary) {
     input >> contents;
     input.close();
     std::filesystem::remove(file, error);
-#if defined(__wasi__)
-    // wasi-libc exposes separate unlink and rmdir operations on the host.
-    const bool cleaned = rmdir(scratch.c_str()) == 0;
-#else
     const bool cleaned = std::filesystem::remove(scratch, error);
-#endif
     return cleaned && output && contents == "platform";
+#endif
 }
 
 /**
@@ -86,7 +193,12 @@ bool CheckDirectoryEntryPoints(const Backend& backend) {
         const auto result = backend.GetDirectory(directory);
         const auto status = backend.Query(directory);
         if (const auto* path = std::get_if<std::filesystem::path>(&result)) {
-            if (!path->is_absolute() || status != Availability::AVAILABLE ||
+#if defined(__wasi__)
+            const bool absolute = path->native().starts_with('/');
+#else
+            const bool absolute = path->is_absolute();
+#endif
+            if (!absolute || status != Availability::AVAILABLE ||
                 (directory == Directory::TEMPORARY && !CheckTemporaryWrite(*path))) {
                 std::cerr << "Invalid or inaccessible resolved directory "
                           << static_cast<int>(directory) << '\n';
@@ -98,6 +210,7 @@ bool CheckDirectoryEntryPoints(const Backend& backend) {
         const bool  hostSpecific = backend.System() == OperatingSystem::WASI ||
                                   backend.System() == OperatingSystem::HARMONYOS ||
                                   backend.System() == OperatingSystem::HARMONYOS_WEARABLE ||
+                                  backend.System() == OperatingSystem::GENERIC ||
                                   backend.System() == OperatingSystem::UNKNOWN;
         const bool purgeable =
             backend.System() == OperatingSystem::TVOS &&
@@ -121,7 +234,7 @@ bool CheckDirectoryEntryPoints(const Backend& backend) {
     case OperatingSystem::IOS:
     case OperatingSystem::WATCHOS:
     case OperatingSystem::TVOS:
-    case OperatingSystem::VISIONOS: {
+    case OperatingSystem::VISIONOS:   {
         const auto  desktop = backend.GetDirectory(Directory::DESKTOP);
         const auto* error   = std::get_if<Error>(&desktop);
         return error && error->code_ == ErrorCode::UNSUPPORTED;
@@ -210,7 +323,7 @@ int CheckWasiDirectories(std::string_view expected) {
                    : 1;
     }
     const auto* profile = std::get_if<std::filesystem::path>(&home);
-    if (!profile || *profile != **value ||
+    if (!profile || profile->native() != **value ||
         backend->Query(Directory::HOME) != Availability::AVAILABLE) {
         std::cerr << "WASI did not resolve the preopened home directory\n";
         return 1;
@@ -222,23 +335,24 @@ int CheckWasiDirectories(std::string_view expected) {
     }
 
     // Verify each explicit base and its fallback independently.
-    constexpr std::string_view kAppId     = "org.nxr.platform-sdk-test";
-    const bool                 fallback   = expected == "home-fallback";
-    const auto                 dataBase   = *profile / (fallback ? ".local/share" : "data");
-    const auto                 configBase = *profile / (fallback ? ".config" : "config");
-    const auto                 cacheBase  = *profile / (fallback ? ".cache" : "cache");
-    const auto                 stateBase  = *profile / (fallback ? ".local/state" : "state");
-    const std::pair<Directory, std::filesystem::path> expectedDirectories[] = {
-        {          Directory::DATA,   dataBase / kAppId},
+    constexpr auto kAppId     = "/org.nxr.platform-sdk-test";
+    const bool     fallback   = expected == "home-fallback";
+    const auto     dataBase   = profile->native() + "/" + (fallback ? ".local/share" : "data");
+    const auto     configBase = profile->native() + "/" + (fallback ? ".config" : "config");
+    const auto     cacheBase  = profile->native() + "/" + (fallback ? ".cache" : "cache");
+    const auto     stateBase  = profile->native() + "/" + (fallback ? ".local/state" : "state");
+    const std::pair<Directory, std::string> expectedDirectories[] = {
+        {          Directory::DATA,   dataBase + kAppId},
         {Directory::LOCAL_APP_DATA,            dataBase},
-        { Directory::CONFIGURATION, configBase / kAppId},
-        {         Directory::CACHE,  cacheBase / kAppId},
-        {         Directory::STATE,  stateBase / kAppId},
+        { Directory::CONFIGURATION, configBase + kAppId},
+        {         Directory::CACHE,  cacheBase + kAppId},
+        {         Directory::STATE,  stateBase + kAppId},
     };
     for (const auto& [kind, path] : expectedDirectories) {
         const auto  result   = backend->GetDirectory(kind);
         const auto* resolved = std::get_if<std::filesystem::path>(&result);
-        if (!resolved || *resolved != path || backend->Query(kind) != Availability::AVAILABLE) {
+        if (!resolved || resolved->native() != path ||
+            backend->Query(kind) != Availability::AVAILABLE) {
             std::cerr << "WASI did not resolve application directory " << static_cast<int>(kind)
                       << '\n';
             return 1;
@@ -249,20 +363,18 @@ int CheckWasiDirectories(std::string_view expected) {
     }
     if (expected == "granted") {
         const auto* path = std::get_if<std::filesystem::path>(&directory);
-        if (availability != Availability::AVAILABLE || !path || *path != **value) {
+        if (availability != Availability::AVAILABLE || !path || path->native() != **value) {
             std::cerr << "WASI did not resolve the preopened temporary directory\n";
             return 1;
         }
-        std::ofstream file(*path / "platform-sdk-test.txt");
-        file << "WASI temporary directory\n";
-        file.close();
-        if (!file) {
+        const auto output  = path->native() + "/platform-sdk-test.txt";
+        auto*      file    = std::fopen(output.c_str(), "w");
+        const bool written = file && std::fputs("WASI temporary directory\n", file) >= 0;
+        if (!file || std::fclose(file) != 0 || !written) {
             std::cerr << "WASI could not write inside the preopened directory\n";
             return 1;
         }
-        std::error_code error;
-        if (!storage || !std::filesystem::create_directory(*storage, error) ||
-            !CheckTemporaryWrite(*storage)) {
+        if (!storage || mkdir(storage->c_str(), 0700) != 0 || !CheckTemporaryWrite(*storage)) {
             std::cerr << "WASI could not use the application data path inside a host mount\n";
             return 1;
         }
@@ -389,8 +501,8 @@ bool CheckInputMethodEntryPoints(const Backend& backend) {
                read.availability_ != Availability::UNSUPPORTED;
     }
     if (std::get<Error>(method).code_ == ErrorCode::UNSUPPORTED) {
-        const auto subscription = backend.SubscribeInputMethod([](const StatusEvent&) {});
-        const auto* error = std::get_if<Error>(&subscription);
+        const auto  subscription = backend.SubscribeInputMethod([](const StatusEvent&) {});
+        const auto* error        = std::get_if<Error>(&subscription);
         return read.availability_ == Availability::UNSUPPORTED && !read.observation_ && error &&
                error->code_ == ErrorCode::UNSUPPORTED;
     }
@@ -474,9 +586,9 @@ bool CheckDesktopEntryPoints(const Backend& backend) {
  */
 bool CheckClockSubscription(const Backend& backend) {
 #if defined(__wasi__) || (defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__))
-    const auto result = backend.Subscribe(StatusTopic::CLOCK, [](const StatusEvent&) {});
-    const auto* error = std::get_if<Error>(&result);
-    const auto identity =
+    const auto  result = backend.Subscribe(StatusTopic::CLOCK, [](const StatusEvent&) {});
+    const auto* error  = std::get_if<Error>(&result);
+    const auto  identity =
 #if defined(__wasi__)
         OperatingSystem::WASI;
 #else
@@ -487,8 +599,8 @@ bool CheckClockSubscription(const Backend& backend) {
                Availability::AVAILABLE &&
            backend.Query(StatusTopic::CLOCK, StatusOperation::SUBSCRIBE).availability_ ==
                Availability::UNSUPPORTED &&
-           !backend.Query(StatusTopic::CLOCK, StatusOperation::SUBSCRIBE).observation_ &&
-           error && error->code_ == ErrorCode::UNSUPPORTED;
+           !backend.Query(StatusTopic::CLOCK, StatusOperation::SUBSCRIBE).observation_ && error &&
+           error->code_ == ErrorCode::UNSUPPORTED;
 #else
     // The worker owns the promise for as long as it retains the callback.
     auto                                    initial  = std::make_shared<std::promise<bool>>();
@@ -541,8 +653,8 @@ int RunPlatformSdkConsumer() {
         const auto backend = CreateBackend({.application_id_ = "org.nxr.platform-sdk-test"});
         if (!backend ||
             (round == 1 &&
-             (!CheckHardwareEntryPoints(*backend) || !CheckNetworkInterfaces(*backend) ||
-              !CheckInputMethodEntryPoints(*backend))) ||
+             (!CheckSystemIdentity(*backend) || !CheckHardwareEntryPoints(*backend) ||
+              !CheckNetworkInterfaces(*backend) || !CheckInputMethodEntryPoints(*backend))) ||
             !CheckDirectoryEntryPoints(*backend) || !CheckEnvironmentEntryPoints(*backend) ||
             !CheckDesktopEntryPoints(*backend) || !CheckClockSubscription(*backend)) {
             std::cerr << "Platform SDK lifecycle failed in round " << round << '\n';
@@ -553,7 +665,27 @@ int RunPlatformSdkConsumer() {
     return 0;
 }
 
-#if !defined(NXR_PLATFORM_SDK_UIKIT_TEST)
+#if defined(NXR_PLATFORM_SDK_ANDROID_TEST)
+/**
+ * @brief Verifies the installed Android host has identified the correct device before testing.
+ * @param watch Whether the system package manager reports the watch hardware feature.
+ * @return Zero after all SDK checks pass, or an identity or lifecycle failure code.
+ */
+extern "C" JNIEXPORT jint JNICALL
+Java_org_nxr_platform_sdkprobe_SdkProbe_verify(JNIEnv*, jclass, jboolean watch) {
+    const auto backend  = CreateBackend();
+    const auto expected = watch ? OperatingSystem::WEAR_OS : OperatingSystem::ANDROID_OS;
+    if (!backend || backend->System() != expected) {
+        return 2;
+    }
+    const auto  info   = backend->GetSystemInfo();
+    const auto* system = std::get_if<SystemInfo>(&info);
+    if (!system || system->name_ != (watch ? "Wear OS" : "Android")) {
+        return 3;
+    }
+    return RunPlatformSdkConsumer();
+}
+#elif !defined(NXR_PLATFORM_SDK_UIKIT_TEST)
 /**
  * @brief Runs the SDK checks from a command-line host.
  * @param argc Argument count.

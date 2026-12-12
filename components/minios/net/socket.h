@@ -9,6 +9,7 @@
 #include "abi/file.h"
 #include "abi/syscall.h"
 #include "process/task.h"
+#include "process/io-vector.h"
 
 namespace XOS::MiniOS::Detail {
 
@@ -26,12 +27,31 @@ constexpr uint64_t kSocketCreationFlags = Abi::kOpenNonblock | Abi::kOpenCloseOn
 DispatchSocket(Process& process, Abi::Syscall call, const uint64_t* args) noexcept;
 
 /**
+ * @brief Scatters at most one UDP packet.
+ * @param process Receiving process.
+ * @param description Valid UDP descriptor.
+ * @param vectors Destination buffers.
+ * @param entries Number of buffers.
+ * @param length Total destination capacity.
+ * @return Byte count, error or wait marker.
+ */
+[[nodiscard]] int ReadDatagram(
+    Process&         process,
+    OpenDescription& description,
+    const IoVector*  vectors,
+    unsigned         entries,
+    size_t           length) noexcept;
+
+/**
  * @brief Checks current readiness for a socket descriptor.
  * @param description Borrowed UDP or TCP resource.
  * @param requested Requested event bits.
  * @return Supported readiness and error bits.
  */
 [[nodiscard]] uint16_t SocketEvents(OpenDescription& description, uint16_t requested) noexcept;
+
+/** @brief Length of the next queued UDP datagram. */
+size_t DatagramLength(const OpenDescription& file) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

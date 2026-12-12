@@ -16,6 +16,7 @@
 #include "../../../matcap-shading.h"
 #include "../../../toon-shading.h"
 #include "../../../punctual-light-shading.h"
+#include "../../../environment-shadow-shading.h"
 #include "../../../rect-area-shading.h"
 #include "../../../pbr-shading.h"
 #include "../../../transmission-shading.h"
@@ -145,8 +146,9 @@ float2 NxrAreaFresnel(constant uint* areaWords, int index) {
 }
 )msl")
         .append(rectAreaShading)
-        .append(rectAreaContribution)
         .append(shadowLightingFunctions)
+        .append(rectAreaContribution)
+        .append(environmentShadowShading)
         .append(kShadowMaterialShading)
         .append(kDepthMaterialShading)
         .append(kSpriteShading)

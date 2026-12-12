@@ -15,6 +15,18 @@
 namespace XOS::Interpreter::Inspector {
 namespace {
 
+#if XOS_INTERPRETER_HAS_QUICKJS
+/**
+ * @brief Human-readable engine name exposed by the discovery endpoint.
+ */
+constexpr std::string_view kTargetName = "QuickJS Interpreter";
+#else
+/**
+ * @brief Human-readable engine name exposed by the discovery endpoint.
+ */
+constexpr std::string_view kTargetName = "V8 Interpreter";
+#endif
+
 /**
  * @brief Maximum queued protocol data per attached client, in bytes.
  */
@@ -53,7 +65,9 @@ public:
  * @return Target path with a 128-bit identifier.
  */
 std::string MakeTargetPath() {
-    /** @brief Nibble encoding and entropy source for the target identifier. */
+    /**
+     * @brief Nibble encoding and entropy source for the target identifier.
+     */
     constexpr std::string_view kHex = "0123456789abcdef";
     std::random_device         random;
     std::string                path = "/devtools/page/";
@@ -70,7 +84,9 @@ std::string MakeTargetPath() {
  * @return Borrowed value, empty when absent.
  */
 std::string_view Header(const mg_connection* connection, const char* name) {
-    /** @brief CivetWeb-owned header string. */
+    /**
+     * @brief CivetWeb-owned header string.
+     */
     const auto* value = mg_get_header(connection, name);
     return value ? std::string_view(value) : std::string_view{};
 }
@@ -97,7 +113,9 @@ void WriteJson(mg_connection* connection, std::string_view body) {
  * @param port Requested port, or zero for an automatically selected port.
  */
 Transport::Transport(std::uint16_t port) : path_(MakeTargetPath()) {
-    /** @brief Process-wide library lifetime and address owned through mg_start. */
+    /**
+     * @brief Process-wide library lifetime and address owned through mg_start.
+     */
     static const Library library;
     const auto           address   = "127.0.0.1:" + std::to_string(port);
     const char*          options[] = {
@@ -119,7 +137,9 @@ Transport::Transport(std::uint16_t port) : path_(MakeTargetPath()) {
         throw std::runtime_error("could not start Inspector loopback listener");
     }
 
-    /** @brief Actual address, including the port selected for a zero request. */
+    /**
+     * @brief Actual address, including the port selected for a zero request.
+     */
     mg_server_port bound{};
     if (mg_get_server_ports(server_, 1, &bound) != 1 || bound.port <= 0) {
         mg_stop(server_);
@@ -176,7 +196,9 @@ std::string Transport::GetWebSocketUrl() const {
  * @return Zero or the current client's generation.
  */
 std::uint64_t Transport::GetClient() const {
-    /** @brief Protects the connection state updated by network workers. */
+    /**
+     * @brief Protects the connection state updated by network workers.
+     */
     std::lock_guard lock(mutex_);
     return client_;
 }
@@ -187,7 +209,9 @@ std::uint64_t Transport::GetClient() const {
  * @return Owned UTF-8 message, or empty if none is ready.
  */
 std::optional<std::string> Transport::TakeMessage(std::uint64_t client) {
-    /** @brief Protects the queue while moving its front entry to the interpreter. */
+    /**
+     * @brief Protects the queue while moving its front entry to the interpreter.
+     */
     std::lock_guard lock(mutex_);
     if (client != client_ || messages_.empty()) {
         return std::nullopt;
@@ -204,7 +228,9 @@ std::optional<std::string> Transport::TakeMessage(std::uint64_t client) {
  * @param deadline Maximum blocking time.
  */
 void Transport::Wait(std::uint64_t client, std::chrono::steady_clock::time_point deadline) {
-    /** @brief Releases the transport mutex during the wait. */
+    /**
+     * @brief Releases the transport mutex during the wait.
+     */
     std::unique_lock lock(mutex_);
     ready_.wait_until(lock, deadline, [&] { return client != client_ || !messages_.empty(); });
 }
@@ -215,7 +241,9 @@ void Transport::Wait(std::uint64_t client, std::chrono::steady_clock::time_point
  * @param message UTF-8 data copied into the output queue.
  */
 void Transport::Send(std::uint64_t client, std::string_view message) {
-    /** @brief Guards the output queue, independently of any blocked socket writes. */
+    /**
+     * @brief Guards the output queue, independently of any blocked socket writes.
+     */
     std::lock_guard lock(mutex_);
     if (client == 0 || client != client_) {
         return;
@@ -238,7 +266,9 @@ void Transport::Send(std::uint64_t client, std::string_view message) {
  */
 void Transport::WriteLoop(std::stop_token stop) {
     while (!stop.stop_requested()) {
-        /** @brief Connection epoch and one message removed from the shared queue. */
+        /**
+         * @brief Connection epoch and one message removed from the shared queue.
+         */
         std::uint64_t client = 0;
         std::string   message;
         {
@@ -254,7 +284,9 @@ void Transport::WriteLoop(std::stop_token stop) {
             writing_ = true;
         }
 
-        /** @brief Keeps socket ownership stable across a potentially blocking network write. */
+        /**
+         * @brief Keeps socket ownership stable across a potentially blocking network write.
+         */
         std::lock_guard socketLock(socket_mutex_);
         mg_connection*  connection = nullptr;
         {
@@ -263,6 +295,7 @@ void Transport::WriteLoop(std::stop_token stop) {
                 connection = socket_;
             }
         }
+
         /**
          * @brief Whether the client disconnected during the socket write.
          */
@@ -289,7 +322,9 @@ void Transport::WriteLoop(std::stop_token stop) {
  * @return True for permitted request headers.
  */
 bool Transport::Accepts(const mg_connection* connection) const {
-    /** @brief HTTP authority and optional browser-supplied origin. */
+    /**
+     * @brief HTTP authority and optional browser-supplied origin.
+     */
     const auto host   = Header(connection, "Host");
     const auto origin = Header(connection, "Origin");
     const auto suffix = ":" + std::to_string(port_);
@@ -307,7 +342,9 @@ bool Transport::Accepts(const mg_connection* connection) const {
  * @return HTTP response status.
  */
 int Transport::Request(mg_connection* connection, void* state) {
-    /** @brief Registered transport and incoming routing information. */
+    /**
+     * @brief Registered transport and incoming routing information.
+     */
     const auto& transport = *static_cast<Transport*>(state);
     const auto* request   = mg_get_request_info(connection);
     try {
@@ -321,7 +358,9 @@ int Transport::Request(mg_connection* connection, void* state) {
             return 405;
         }
 
-        /** @brief Route and URLs consumed by chrome://inspect. */
+        /**
+         * @brief Route and URLs consumed by chrome://inspect.
+         */
         const std::string_view path(request->local_uri);
         if (path == "/json" || path == "/json/list") {
             const auto websocket = transport.GetWebSocketUrl();
@@ -329,15 +368,17 @@ int Transport::Request(mg_connection* connection, void* state) {
                 "devtools://devtools/bundled/js_app.html?v8only=true&ws=" + websocket.substr(5);
             WriteJson(
                 connection,
-                "[{\"id\":\"" + transport.path_.substr(15) +
-                    "\",\"type\":\"node\",\"title\":\"V8 Interpreter\",\"description\":\"V8 "
-                    "Interpreter\","
+                "[{\"id\":\"" + transport.path_.substr(15) + "\",\"type\":\"node\",\"title\":\"" +
+                    std::string(kTargetName) + "\",\"description\":\"" + std::string(kTargetName) +
+                    "\","
                     "\"url\":\"\",\"devtoolsFrontendUrl\":\"" +
                     frontend + "\",\"webSocketDebuggerUrl\":\"" + websocket + "\"}]");
             return 200;
         }
         if (path == "/json/version") {
-            WriteJson(connection, "{\"Browser\":\"V8 Interpreter\",\"Protocol-Version\":\"1.3\"}");
+            WriteJson(
+                connection,
+                "{\"Browser\":\"" + std::string(kTargetName) + "\",\"Protocol-Version\":\"1.3\"}");
             return 200;
         }
         mg_send_http_error(connection, 404, "%s", "Unknown Inspector endpoint");
@@ -355,7 +396,9 @@ int Transport::Request(mg_connection* connection, void* state) {
  * @return Zero if accepted.
  */
 int Transport::Connect(const mg_connection* connection, void* state) {
-    /** @brief Registered transport. */
+    /**
+     * @brief Registered transport.
+     */
     auto& transport = *static_cast<Transport*>(state);
     try {
         if (!transport.Accepts(connection) ||
@@ -363,7 +406,9 @@ int Transport::Connect(const mg_connection* connection, void* state) {
             return 1;
         }
 
-        /** @brief Protects the single WebSocket reservation during concurrent upgrades. */
+        /**
+         * @brief Protects the single WebSocket reservation during concurrent upgrades.
+         */
         std::lock_guard lock(transport.mutex_);
         return transport.socket_ ? 1 : 0;
     } catch (...) {
@@ -377,7 +422,9 @@ int Transport::Connect(const mg_connection* connection, void* state) {
  * @param state Borrowed transport.
  */
 void Transport::Ready(mg_connection* connection, void* state) {
-    /** @brief Registered transport and lock protecting the published socket. */
+    /**
+     * @brief Registered transport and lock protecting the published socket.
+     */
     auto&            transport = *static_cast<Transport*>(state);
     std::scoped_lock lock(transport.socket_mutex_, transport.mutex_);
     if (!transport.socket_) {
@@ -402,7 +449,9 @@ int Transport::Data(
     char*          data,
     std::size_t    size,
     void*          state) {
-    /** @brief Registered transport and decoded WebSocket header fields. */
+    /**
+     * @brief Registered transport and decoded WebSocket header fields.
+     */
     auto&      transport = *static_cast<Transport*>(state);
     const int  opcode    = bits & 0x0f;
     const bool last      = (bits & 0x80) != 0;
@@ -410,7 +459,9 @@ int Transport::Data(
         return 1;
     }
     try {
-        /** @brief Keeps message assembly and queue accounting consistent with disconnects. */
+        /**
+         * @brief Keeps message assembly and queue accounting consistent with disconnects.
+         */
         std::lock_guard lock(transport.mutex_);
         if (transport.client_ == 0 || transport.socket_ != connection ||
             opcode != (transport.fragmented_ ? MG_WEBSOCKET_OPCODE_CONTINUATION
@@ -441,7 +492,9 @@ int Transport::Data(
  * @param state Borrowed transport.
  */
 void Transport::Close(const mg_connection* connection, void* state) {
-    /** @brief Registered transport and lock protecting the client slot. */
+    /**
+     * @brief Registered transport and lock protecting the client slot.
+     */
     auto&            transport = *static_cast<Transport*>(state);
     std::scoped_lock lock(transport.socket_mutex_, transport.mutex_);
     if (transport.socket_ == connection) {

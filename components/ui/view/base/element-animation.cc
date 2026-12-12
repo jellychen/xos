@@ -361,6 +361,19 @@ bool Element::HasAnimation(AnimationId id) const noexcept {
 }
 
 /**
+ * @brief Inspect a track without changing its timing or requesting a frame.
+ * @param id Registered track identity.
+ * @return True for a staged or paused track that still belongs to this element.
+ */
+bool Element::IsAnimationPaused(AnimationId id) const noexcept {
+    if (!animations_) {
+        return false;
+    }
+    const auto found = FindTrack(*animations_, id);
+    return found != animations_->entries_.end() && (*found)->timeline_.IsPaused();
+}
+
+/**
  * @brief Suspend a track and retire its frame source if it was the last active one.
  * @param id Registered track identity.
  * @return True when playback state changed.

@@ -417,6 +417,10 @@ void TestAbruptExit(const std::string& executable, const std::filesystem::path& 
  */
 int main(int argc, char** argv) {
     try {
+        Require(
+            XOS::Store::IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED,
+            "Native LevelDB capability missing");
+
         // Child operations work with a directory owned and cleaned up by the parent suite.
         if (argc == 3 && std::string_view(argv[1]) == "--probe-open") {
             return RejectsOpen(argv[2]) ? EXIT_FAILURE : EXIT_SUCCESS;

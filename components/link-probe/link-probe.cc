@@ -50,10 +50,14 @@ bool IsValid(std::string_view host, const Options& options) noexcept {
  * @param result Owned diagnostic outcome.
  * @return Ready future with the supplied result.
  */
-std::future<Result> MakeReady(Result&& result) {
+ProbeFuture MakeReady(Result&& result) {
+#if XOS_LINK_PROBE_READY_ONLY
+    return ProbeFuture(std::move(result));
+#else
     std::promise<Result> completion;
     completion.set_value(std::move(result));
     return completion.get_future();
+#endif
 }
 
 }  // namespace
@@ -69,11 +73,11 @@ std::future<Result> MakeReady(Result&& result) {
  * @return Coroutine with the completed or partial diagnostic.
  */
 Detail::IoTask<Result> Detail::ProbeResolved(
-    Address                address,
-    Options                options,
-    XOS::Common::StopToken stop,
-    IoWait&                wait,
-    Clock::time_point      deadline) {
+    Address           address,
+    Options           options,
+    StopToken         stop,
+    IoWait&           wait,
+    Clock::time_point deadline) {
     if (stop.stop_requested()) {
         co_return Result{.status_ = Status::CANCELLED};
     }
@@ -170,7 +174,7 @@ bool IsSupported() noexcept {
  * @return Complete or partial result.
  * @throws std::bad_alloc If input or result storage cannot be allocated.
  */
-Result Run(std::string_view host, const Options& options, XOS::Common::StopToken stop) {
+Result Run(std::string_view host, const Options& options, StopToken stop) {
 #if defined(XOS_LINK_PROBE_NATIVE)
     if (Detail::IsReactorThread()) {
         return {.status_ = Status::BUSY};
@@ -188,8 +192,7 @@ Result Run(std::string_view host, const Options& options, XOS::Common::StopToken
  * @throws std::system_error If the native reactor cannot start.
  * @throws std::bad_alloc If input or queue storage cannot be allocated.
  */
-std::future<Result>
-RunAsync(std::string_view host, const Options& options, XOS::Common::StopToken stop) {
+ProbeFuture RunAsync(std::string_view host, const Options& options, StopToken stop) {
     if (!IsValid(host, options)) {
         return MakeReady({.status_ = Status::INVALID_ARGUMENT});
     }
@@ -229,7 +232,7 @@ RunAsync(std::string_view host, const Options& options, XOS::Common::StopToken s
 std::optional<Status> Detail::TrySubmitProbe(
     std::string_view                      host,
     const Options&                        options,
-    XOS::Common::StopToken                stop,
+    StopToken                             stop,
     DiagnosticCompletion                  completion,
     bool                                  immediate,
     std::chrono::steady_clock::time_point deadline) {

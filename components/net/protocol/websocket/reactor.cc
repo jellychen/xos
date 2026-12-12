@@ -40,7 +40,11 @@ WebSocketReactor::~WebSocketReactor() {
  * @return Shared worker assigned to the new client or connection.
  */
 WebSocketReactor& WebSocketReactor::Select() {
-    RequireAsyncDns();
+    /*
+     * Session setup checks the resolver and scheme on the reactor so unsupported
+     * configurations complete through the same future and event paths as other failures.
+     */
+    InitializeCurl();
 
     // The callback pool outlives the socket workers that post events to it.
     CallbackPool::WebSocket();

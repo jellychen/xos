@@ -107,8 +107,8 @@ bool HasVideoEncoder(const AVOutputFormat& format) noexcept {
         return codec && SelectFormat(*codec) != AV_PIX_FMT_NONE &&
                avformat_query_codec(&format, codec->id, FF_COMPLIANCE_NORMAL) != 0;
     };
-    return std::ranges::any_of(kHardwareEncoders, available) ||
-           std::ranges::any_of(kSoftwareEncoders, available);
+    return std::any_of(kHardwareEncoders.begin(), kHardwareEncoders.end(), available) ||
+           std::any_of(kSoftwareEncoders.begin(), kSoftwareEncoders.end(), available);
 }
 
 /**

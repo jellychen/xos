@@ -7,6 +7,7 @@
 #define NXR_ADAPTER_PIPELINE_LRU_H
 
 #include <cstddef>
+#include <functional>
 #include <list>
 #include <unordered_map>
 #include <utility>
@@ -17,9 +18,9 @@ namespace XOS::Nerion::Detail {
  * @brief Owns keyed pipeline entries in most-recently used order on the submission thread.
  * @details Call Use() when preparing a variant and Trim() at a point where recorded commands
  * no longer need its cache entry. The eviction callback transfers or releases native ownership.
- * Use integral keys so lookup and eviction cannot throw while releasing native objects.
+ * Use nonthrowing hashing and equality so eviction can release native objects safely.
  */
-template <typename Key, typename Value>
+template <typename Key, typename Value, typename Hash = std::hash<Key>>
 class PipelineLru {
 public:
 
@@ -123,7 +124,7 @@ private:
     /**
      * @brief Locates resident list slots without scanning the recency order.
      */
-    std::unordered_map<Key, typename decltype(entries_)::iterator> index_;
+    std::unordered_map<Key, typename decltype(entries_)::iterator, Hash> index_;
 };
 
 }  // namespace XOS::Nerion::Detail

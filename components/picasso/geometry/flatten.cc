@@ -4,6 +4,7 @@
  */
 
 #include "flatten.h"
+#include "fixed-cubic.h"
 #include "../core/failure.h"
 
 #include <algorithm>
@@ -99,6 +100,8 @@ void FlattenCubic(
     FlattenCubic(points, middle, e, c, to, toleranceSquared, depth + 1);
 }
 
+}
+
 /**
  * @brief Estimates initial point capacity using the cubic's maximum second difference.
  * @param commands Remaining commands beginning with the first segment of this contour.
@@ -106,8 +109,10 @@ void FlattenCubic(
  * @param tolerance Maximum control deviation in path units.
  * @return Bounded reservation hint. Actual subdivision still uses the original chord test.
  */
-std::size_t
-InitialCapacity(std::span<const PathCommand> commands, Point from, double tolerance) noexcept {
+std::size_t EstimateContourPoints(
+    std::span<const PathCommand> commands,
+    Point                        from,
+    double                       tolerance) noexcept {
     constexpr std::size_t kLimit = 1024;
     std::size_t           count  = 1;
     for (const auto& command : commands) {
@@ -133,8 +138,6 @@ InitialCapacity(std::span<const PathCommand> commands, Point from, double tolera
     return std::min(count, kLimit);
 }
 
-}
-
 /**
  * @brief Splits path verbs into continuous flattened polylines.
  * @param path Absolute path geometry.
@@ -142,6 +145,23 @@ InitialCapacity(std::span<const PathCommand> commands, Point from, double tolera
  * @return Contours with explicit closure retained.
  */
 std::vector<Contour> FlattenPath(const Path& path, double tolerance) {
+    std::vector<Contour> contours;
+    FlattenPath(path, tolerance, contours);
+    return contours;
+}
+
+/**
+ * @brief Restarts the previous contours and appends vertices in path traversal order.
+ * @param path Absolute path geometry.
+ * @param tolerance Maximum cubic control deviation in path units.
+ * @param contours Storage available for reuse until the next draw.
+ * @param fixedCubics Whether the original control points lie exactly on the dash grid.
+ */
+void FlattenPath(
+    const Path&           path,
+    double                tolerance,
+    std::vector<Contour>& contours,
+    bool                  fixedCubics) {
     if (!std::isfinite(tolerance) || tolerance < 1.0 / 65536.0) {
         Detail::Fail<std::invalid_argument>("Picasso cubic tolerance out of range");
     }
@@ -149,40 +169,65 @@ std::vector<Contour> FlattenPath(const Path& path, double tolerance) {
     /*
      * A command after Close starts at the closed contour's first point.
      */
-    std::vector<Contour> contours;
-    Point                current{};
-    const auto           commands = path.Commands();
+    Point       current{};
+    const auto  commands = path.Commands();
+    std::size_t used     = 0;
+
+    /**
+     * @brief Starts an independent contour, reusing its point array when possible.
+     * @param next Index of the first segment following the initial point.
+     */
+    const auto begin = [&](std::size_t next) {
+        if (used == contours.size()) {
+            contours.emplace_back();
+        }
+        auto& contour   = contours[used++];
+        contour.closed_ = false;
+        auto& vertices  = contour.points_;
+        vertices.clear();
+        if (vertices.capacity() == 0) {
+            vertices.reserve(EstimateContourPoints(commands.subspan(next), current, tolerance));
+        }
+        vertices.push_back(current);
+    };
     for (std::size_t i = 0; i < commands.size(); ++i) {
         const auto& command = commands[i];
         const auto& points  = command.points_;
         if (command.verb_ == PathVerb::MOVE) {
-            current        = points[0];
-            auto& vertices = contours.emplace_back().points_;
-            vertices.reserve(InitialCapacity(commands.subspan(i + 1), current, tolerance));
-            vertices.push_back(current);
+            current = points[0];
+            begin(i + 1);
             continue;
         }
         if (command.verb_ == PathVerb::CLOSE) {
-            auto& contour   = contours.back();
+            auto& contour   = contours[used - 1];
             contour.closed_ = true;
             current         = contour.points_.front();
             continue;
         }
-        if (contours.back().closed_) {
-            auto& vertices = contours.emplace_back().points_;
-            vertices.reserve(InitialCapacity(commands.subspan(i), current, tolerance));
-            vertices.push_back(current);
+        if (contours[used - 1].closed_) {
+            begin(i);
         }
-        auto& polyline = contours.back().points_;
+        auto& polyline = contours[used - 1].points_;
         if (command.verb_ == PathVerb::LINE) {
             polyline.push_back(points[0]);
+        } else if (fixedCubics) {
+            FlattenFixedCubic(
+                [&](FixedPoint, FixedPoint end) {
+                    polyline.push_back({end.x_ / 256.0, end.y_ / 256.0});
+                },
+                FixedPoint::FromDevice(current),
+                FixedPoint::FromDevice(points[0]),
+                FixedPoint::FromDevice(points[1]),
+                FixedPoint::FromDevice(points[2]),
+                tolerance * tolerance * 65536.0,
+                0);
         } else {
             FlattenCubic(
                 polyline, current, points[0], points[1], points[2], tolerance * tolerance, 0);
         }
         current = polyline.back();
     }
-    return contours;
+    contours.resize(used);
 }
 
 }

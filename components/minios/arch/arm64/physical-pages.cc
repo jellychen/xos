@@ -116,7 +116,10 @@ bool IsPhysicalPageShared(uintptr_t page) noexcept {
  * @param page Address of a frame no longer needed by the releasing owner.
  */
 void ReleasePhysicalPage(uintptr_t page) noexcept {
-    if (--References(page) == 0) {
+    const unsigned remaining = --References(page);
+    if (remaining == 1 && g_exclusiveFrameHook) {
+        g_exclusiveFrameHook(page);
+    } else if (!remaining) {
         *reinterpret_cast<uintptr_t*>(page) = g_free;
         g_free                              = page;
     }

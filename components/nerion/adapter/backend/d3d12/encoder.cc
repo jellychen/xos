@@ -4,6 +4,10 @@
  */
 
 #include "encoder.h"
+#include "skia-context.h"
+#include "../../material-cube-uniforms.h"
+#include "../../raster-instance.h"
+#include "../../shadow-instance.h"
 #include "lit-material.h"
 #include "root-bindings.h"
 #include "substrate-material.h"
@@ -14,18 +18,39 @@
 #include "../../morph-deltas.h"
 #include "../../point-uniforms.h"
 #include "../../shadow-draw.h"
+#include "../../shadow-indices.h"
 #include "../../texture-uv.h"
 #include "../../vertex-bytes.h"
+#include "../../webgl-msaa.h"
+#include "../../wireframe-indices.h"
 
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <limits>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <set>
 #include <unordered_set>
 
 namespace XOS::Nerion::Detail::D3D {
 namespace {
+
+/**
+ * @brief Express the shared WebGL grid in D3D12's signed sixteenths from the pixel center.
+ */
+constexpr auto kWebGlSamplePositions = [] {
+    std::array<D3D12_SAMPLE_POSITION, kWebGlSamples.size()> positions{};
+
+    /*
+     * The shared values are exact multiples of one sixteenth in top-down coordinates.
+     */
+    for (std::size_t index = 0; index < positions.size(); ++index) {
+        const auto& point = kWebGlSamples[index];
+        positions[index]  = {static_cast<INT8>(point[0] * 16.0f - 8.0f),
+                             static_cast<INT8>(point[1] * 16.0f - 8.0f)};
+    }
+    return positions;
+}();
 
 /**
  * @brief Match the effect selectors implemented by the fullscreen shaders.
@@ -68,10 +93,22 @@ bool SupportsImageEffect(PostEffect::Kind kind) noexcept {
 }
 
 /**
+ * @brief Choose an exact texel load for full-size copies consumed by later passes.
+ * @param frame Ordered attachment plan for this submission.
+ * @param copy Validated transfer between two distinct attachments.
+ * @return True when the destination stays in graphics use instead of leaving the graph.
+ */
+[[nodiscard]] bool BlitWithinFrame(const Frame& frame, const CopyColorPass& copy) noexcept {
+    return copy.target_ != frame.output_target_ &&
+           frame.targets_[copy.source_].size_ == frame.targets_[copy.target_].size_;
+}
+
+/**
  * @brief Root tables shared by fullscreen stages and later scene draws, in input order.
  */
-constexpr UINT kImageInputRoots[]{1, 3, kEnvironmentRoot, kShadowTextureRoot, kBackdropRoot};
-static_assert(std::size(kImageInputRoots) == UnrealBloomOptions::level_count_);
+constexpr UINT kImageInputRoots[]{
+    1, 3, kEnvironmentRoot, kShadowTextureRoot, kBackdropRoot, kClearcoatImageRoot};
+static_assert(std::size(kImageInputRoots) >= UnrealBloomOptions::level_count_);
 
 /**
  * @brief Recover the input and output states before subsequent passes reuse them.
@@ -92,33 +129,99 @@ void RestoreFullscreen(
 /**
  * @brief Reject unsupported operations before touching retained images or opening a command list.
  * @param frame Frame plan supplied by the compositor.
+ * @param outputFormat Override for the terminal transient target, or UNKNOWN for its planned format.
+ * @param exportColor Whether the device will read the resolved image for a native format transfer.
  * @return Number of sampled-image descriptors needed by the list.
  */
-UINT Encoder::CheckPlan(const Frame& frame) try {
+UINT Encoder::CheckPlan(const Frame& frame, DXGI_FORMAT outputFormat, bool exportColor) try {
     custom_passes_.clear();
-    if (!frame.skia_.empty()) {
-        throw std::runtime_error("D3D12 does not yet implement SkiaView");
+#if defined(NXR_HAS_D3D12_SKIA)
+    /*
+     * Skia submits before the compositor list. Its return barriers and CPU wrappers
+     * apply only to dedicated retained, single-sample color images.
+     */
+    for (const auto& pass : frame.skia_) {
+        if (pass.target_ >= frame.targets_.size() || !pass.painter_ || !*pass.painter_) {
+            throw std::logic_error("D3D12 Skia View has an invalid paint pass");
+        }
+        const auto& target = frame.targets_[pass.target_];
+        if (!target.image_ || !target.skia_ || target.samples_ != 1 ||
+            target.transmission_backdrop_) {
+            throw std::logic_error("D3D12 Skia View needs a retained single-sample color target");
+        }
     }
-    UINT                                images       = 0;
-    bool                                usesLighting = false;
+#else
+    if (!frame.skia_.empty()) {
+        throw std::runtime_error("D3D12 SkiaView requires a Ganesh Direct3D build");
+    }
+#endif
+    UINT                                images        = unsigned(exportColor);
+    bool                                usesLighting  = false;
+    bool                                usesEmptyCube = false;
     std::unordered_set<const Texture*>  materialImages;
     std::set<CoreImageKey>              coreImages;
     std::unordered_set<const ColorLut*> lookups;
-    bool                                usesSmaaLookup = false;
+    std::unordered_set<unsigned>        mirrorImages;
+    std::unordered_set<unsigned>        captureImages;
+    bool                               usesSmaaLookup = false;
     /*
      * A unique material contributes at most one descriptor for its packed or native
      * data image. Identical underlying images can still share that slot during encoding.
      */
     std::unordered_set<const MeshMaterial*> substrateImages;
+    /*
+     * Scene environments, skies and material cubes use the same descriptor heap.
+     * Count each readable capture once and reject destination feedback during admission.
+     */
+    const auto admitCapture = [&](unsigned source, unsigned target) {
+        const auto& destination = frame.targets_[target];
+        if (source >= frame.targets_.size() || source == target ||
+            (destination.image_ && destination.image_ == frame.targets_[source].image_)) {
+            throw std::logic_error("D3D12 environment capture aliases its destination");
+        }
+        captureImages.insert(source);
+    };
     for (const auto& pass : frame.passes_) {
         if (const auto* scene = std::get_if<DrawPass>(&pass)) {
-            const auto& light = frame.lighting_[scene->lighting_];
-            if (scene->environment_target_ || scene->screen_lighting_ ||
-                (light.environment_.w < 0 ? -light.environment_.w - 1 : light.environment_.w) !=
-                    0) {
-                throw std::runtime_error(
-                    "D3D12 does not yet implement live environment captures, area lights, "
-                    "or screen-space lighting");
+            if (const auto& screen = scene->screen_lighting_) {
+                const auto& attachment = frame.targets_[scene->target_];
+                if ((!screen->occlusion_ && !screen->indirect_ && !screen->reflections_) ||
+                    !attachment.sample_depth_ || attachment.samples_ != 1) {
+                    throw std::logic_error("D3D12 opaque lighting needs single-sample scene depth");
+                }
+                const auto validGrid = [](unsigned stride) { return stride == 2 || stride == 4; };
+                if (screen->occlusion_) {
+                    if (!validGrid(screen->occlusion_->downsample_)) {
+                        throw std::logic_error("D3D12 scene AO has an invalid grid size");
+                    }
+                    images += 5;
+                }
+                if (screen->reflections_) {
+                    /*
+                     * The full opaque pyramid, material guides, and history each
+                     * have sampleable views in the frame's descriptor heap.
+                     */
+                    images += Target::MipCount(attachment.size_) + 4;
+                    if (const auto& history = screen->reflection_history_) {
+                        images += 1u + unsigned(history->previous_.has_value());
+                    }
+                }
+                if (screen->indirect_) {
+                    if (!validGrid(screen->indirect_->downsample_)) {
+                        throw std::logic_error("D3D12 scene GI has an invalid grid size");
+                    }
+                    /*
+                     * Opaque color, depth, normal, response and the two scratch images are
+                     * sampled through the heap. Each history atlas adds one descriptor.
+                     */
+                    images += 6;
+                    if (const auto& history = screen->history_) {
+                        images += 1u + unsigned(history->previous_.has_value());
+                    }
+                }
+            }
+            if (scene->environment_target_) {
+                admitCapture(*scene->environment_target_, scene->target_);
             }
             if (scene->transmission_start_) {
                 /*
@@ -134,9 +237,8 @@ UINT Encoder::CheckPlan(const Frame& frame) try {
                 for (std::size_t i = 0; i < scene->shadows_->casters_.size(); ++i) {
                     const auto&      caster = frame.draws_[scene->shadows_->casters_[i]];
                     const ShadowDraw depth(caster);
-                    if ((caster.geometry_->Topology() != PrimitiveTopology::TRIANGLES &&
-                         !caster.geometry_->IsLine()) ||
-                        depth.displacement_map_ || depth.alpha_map_) {
+                    if (caster.geometry_->Topology() != PrimitiveTopology::TRIANGLES &&
+                        !caster.geometry_->IsLine()) {
                         throw std::runtime_error(
                             "D3D12 shadow caster requests an unsupported depth path");
                     }
@@ -144,6 +246,12 @@ UINT Encoder::CheckPlan(const Frame& frame) try {
                         const auto& map = caster.Material().map_;
                         materialImages.insert(
                             Texture::ImageSource(map ? map : SpecularIntegration()).get());
+                        if (depth.alpha_map_) {
+                            materialImages.insert(Texture::ImageSource(depth.alpha_map_).get());
+                        }
+                    }
+                    if (depth.displacement_map_) {
+                        materialImages.insert(Texture::ImageSource(depth.displacement_map_).get());
                     }
                 }
             }
@@ -155,32 +263,84 @@ UINT Encoder::CheckPlan(const Frame& frame) try {
                 const auto& material = draw.Material();
                 if (draw.environment_background_) {
                     const auto& sky = material.EnvironmentAtlas();
-                    if (!sky || draw.cube_target_) {
+                    if (draw.cube_target_) {
+                        admitCapture(*draw.cube_target_, scene->target_);
+                    } else if (!sky) {
                         throw std::runtime_error(
-                            "D3D12 sky requires an uploaded environment atlas");
+                            "D3D12 sky has no visible environment atlas");
+                    } else {
+                        materialImages.insert(Texture::ImageSource(sky).get());
                     }
-                    materialImages.insert(Texture::ImageSource(sky).get());
                     continue;
                 }
-                const auto blend = material.RasterBlendMode();
+
+                /*
+                 * Uploaded cube textures use the normal immutable image cache. A zero
+                 * strength classic cube still overrides scene irradiance and binds a null SRV.
+                 */
+                const auto* cube  = material.EnvironmentParameters();
+                const auto& atlas = material.EnvironmentAtlas();
+                const bool  hasCube =
+                    draw.cube_target_ || (cube && cube->env_map_ && cube->env_map_->Atlas());
+                const bool activeCube = hasCube && cube && cube->reflectivity_ != 0;
+                if (draw.cube_target_) {
+                    admitCapture(*draw.cube_target_, scene->target_);
+                    if (!material.Lit()) {
+                        /*
+                         * A GPU-backed Basic cube can have no authored 2D images. Its
+                         * unused tables all share the one typed null descriptor.
+                         */
+                        usesEmptyCube = true;
+                    }
+                }
+                if (atlas) {
+                    materialImages.insert(Texture::ImageSource(atlas).get());
+                } else if (hasCube && !activeCube && material.Lit()) {
+                    usesEmptyCube = true;
+                }
                 if (const auto* normal = material.Normal()) {
-                    if (normal->bump_map_ || normal->displacement_map_) {
-                        throw std::runtime_error(
-                            "D3D12 does not yet implement normal material height maps");
+                    if (normal->displacement_map_) {
+                        materialImages.insert(
+                            Texture::ImageSource(normal->displacement_map_).get());
                     }
-                    if (normal->normal_map_) {
-                        materialImages.insert(Texture::ImageSource(normal->normal_map_).get());
+                    if (const auto& detail = SurfaceDetail(material)) {
+                        materialImages.insert(Texture::ImageSource(detail).get());
                     }
-                } else if (UsesLighting(material) && !material.Shadow()) {
-                    usesLighting    = true;
-                    const auto maps = SurfaceMaps(material);
+                } else if (const auto* depth = material.Depth()) {
+                    if (depth->alpha_map_ && depth->alpha_test_ > 0) {
+                        materialImages.insert(Texture::ImageSource(depth->alpha_map_).get());
+                    }
+                    if (depth->displacement_map_) {
+                        materialImages.insert(Texture::ImageSource(depth->displacement_map_).get());
+                    }
+                } else if (const auto* sprite = material.SpriteSettings()) {
+                    if (sprite->alpha_map_) {
+                        materialImages.insert(Texture::ImageSource(sprite->alpha_map_).get());
+                    }
+                } else if (material.MappedUnlit()) {
+                    /*
+                     * Basic maps share the shadow-safe image cache and require no light block.
+                     * A separate red-channel image can weight its cube.
+                     */
+                    const auto& basic = material.unlit_;
+                    if (activeCube && basic.specular_map_) {
+                        materialImages.insert(Texture::ImageSource(basic.specular_map_).get());
+                    }
+                    const auto& alpha = material.AlphaMap();
+                    if (alpha) {
+                        materialImages.insert(Texture::ImageSource(alpha).get());
+                    }
+                    if (basic.light_map_) {
+                        materialImages.insert(Texture::ImageSource(basic.light_map_).get());
+                    }
+                    if (basic.ao_map_ && basic.ao_map_intensity_ != 0) {
+                        materialImages.insert(Texture::ImageSource(basic.ao_map_).get());
+                    }
+                } else if (UsesForwardSurface(material) && !material.Shadow()) {
+                    usesLighting |= !material.Matcap() && !material.Toon() && !hasCube;
+                    const auto maps = SurfaceMaps(material, activeCube);
                     coreImages.insert(CoreImages(maps));
-                    if (const auto* standard = material.Standard();
-                        HasSubstrate(standard) &&
-                        ((MaterialDataLayout::UsesFilm(*standard) &&
-                          (standard->iridescence_map_ || standard->iridescence_thickness_map_)) ||
-                         (MaterialDataLayout::UsesSheen(*standard) &&
-                          (standard->sheen_color_map_ || standard->sheen_roughness_map_)))) {
+                    if (HasSubstrateMaps(material.Standard())) {
                         substrateImages.insert(&material);
                     }
                     if (const auto* coat = ActiveClearcoat(material)) {
@@ -199,17 +359,28 @@ UINT Encoder::CheckPlan(const Frame& frame) try {
                 if (pointAlpha) {
                     materialImages.insert(Texture::ImageSource(pointAlpha).get());
                 }
+                if (draw.reflection_) {
+                    const auto index = *draw.reflection_;
+                    if (index >= frame.targets_.size() || index == scene->target_ ||
+                        (draw.reflection_depth_ &&
+                         (*draw.reflection_depth_ >= frame.planar_depth_.size() ||
+                          !frame.targets_[index].sample_depth_))) {
+                        throw std::logic_error("D3D12 mirror has an invalid capture dependency");
+                    }
+                    /*
+                     * Coplanar receivers and sequential Views share the same
+                     * capture allocations and shader-visible descriptors.
+                     */
+                    if (mirrorImages.insert(index).second) {
+                        images += 1 + unsigned(frame.targets_[index].sample_depth_);
+                    }
+                }
                 const bool wide = !draw.geometry_->WideLineSegments().empty();
-                if ((!wide && draw.geometry_->Topology() != PrimitiveTopology::TRIANGLES &&
-                     !draw.geometry_->IsLine() && draw.geometry_->PointVertices().empty() &&
-                     draw.geometry_->GaussianInstances().empty()) ||
-                    material.polygon_offset_ || draw.reflection_ ||
-                    (material.alpha_hash_ && material.UsesSurfaceShader() &&
-                     !material.Standard() && !material.Phong() && !material.Lambert()) ||
-                    (blend != MaterialBlendMode::NONE && blend != MaterialBlendMode::NORMAL &&
-                     blend != MaterialBlendMode::ADDITIVE)) {
+                if (!wide && draw.geometry_->Topology() != PrimitiveTopology::TRIANGLES &&
+                    !draw.geometry_->IsLine() && draw.geometry_->PointVertices().empty() &&
+                    draw.geometry_->GaussianInstances().empty()) {
                     throw std::runtime_error(
-                        "D3D12 draw requests a material or primitive path that is not implemented");
+                        "D3D12 draw requests a primitive path that is not implemented");
                 }
             }
         } else if (const auto* lut = std::get_if<LutPass>(&pass)) {
@@ -226,8 +397,14 @@ UINT Encoder::CheckPlan(const Frame& frame) try {
              */
             const auto normals   = occlusion->normals_.value_or(occlusion->depth_);
             const auto selection = occlusion->selection_.value_or(normals);
-            images += 2u + unsigned(normals != occlusion->source_) +
-                      unsigned(selection != normals && selection != occlusion->source_);
+            if (occlusion->external_depth_) {
+                ++images;
+                materialImages.insert(Texture::ImageSource(occlusion->external_depth_).get());
+                materialImages.insert(Texture::ImageSource(occlusion->external_normals_).get());
+            } else {
+                images += 2u + unsigned(normals != occlusion->source_) +
+                          unsigned(selection != normals && selection != occlusion->source_);
+            }
         } else if (const auto* pixel = std::get_if<RenderPixelatedPass>(&pass)) {
             /* Depth is a distinct image. A disabled normal guide reuses the color binding. */
             images += 2u + unsigned(pixel->normals_ != pixel->source_);
@@ -255,9 +432,11 @@ UINT Encoder::CheckPlan(const Frame& frame) try {
              * Compile before touching retained targets. A bad authored program can then be
              * replaced and retried without invalidating the View or its history.
              */
-            const auto format = frame.targets_[custom->target_].hdr_
-                                    ? DXGI_FORMAT_R16G16B16A16_FLOAT
-                                    : DXGI_FORMAT_R8G8B8A8_UNORM;
+            const auto format =
+                custom->target_ == frame.output_target_ && outputFormat != DXGI_FORMAT_UNKNOWN
+                    ? outputFormat
+                    : (frame.targets_[custom->target_].hdr_ ? DXGI_FORMAT_R16G16B16A16_FLOAT
+                                                            : DXGI_FORMAT_R8G8B8A8_UNORM);
             custom_passes_.push_back(custom_pipelines_.Get(custom->options_->program_, format));
             ++images;
             for (const auto& texture : custom->options_->textures_) {
@@ -292,16 +471,21 @@ UINT Encoder::CheckPlan(const Frame& frame) try {
             std::holds_alternative<CompositePass>(pass) ||
             std::holds_alternative<OutputPass>(pass)) {
             ++images;
+        } else if (const auto* copy = std::get_if<CopyColorPass>(&pass)) {
+            /*
+             * Reserve one SRV only for transfers implemented by a texel load.
+             */
+            images += unsigned(BlitWithinFrame(frame, *copy));
         } else if (
-            !std::holds_alternative<ClearPass>(pass) && !std::holds_alternative<CanvasPass>(pass) &&
-            !std::holds_alternative<CopyColorPass>(pass)) {
+            !std::holds_alternative<ClearPass>(pass) && !std::holds_alternative<CanvasPass>(pass)) {
             throw std::runtime_error(
                 "D3D12 frame requests a post-processing pass that is not implemented");
         }
     }
+    const auto coreDescriptors = coreImages.size() * LitMaterial::descriptor_count_;
     const auto required = materialImages.size() + lookups.size() + images + unsigned(usesLighting) +
-                          coreImages.size() * LitMaterial::map_count_ + substrateImages.size() +
-                          unsigned(usesSmaaLookup);
+                          coreDescriptors + substrateImages.size() + unsigned(usesSmaaLookup) +
+                          unsigned(usesEmptyCube) + captureImages.size();
     if (required > D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1) {
         throw std::length_error("D3D12 frame exceeded the shader-visible descriptor budget");
     }
@@ -377,13 +561,13 @@ PixelRect Full(PixelSize size) {
 
 /**
  * @brief Select the native connectivity for a mesh or ordinary line packet.
- * @param geometry Immutable indexed or nonindexed native geometry.
+ * @param draw Packet selecting ordinary geometry or the derived edge list.
  * @return Topology understood by the input assembler.
  */
-D3D_PRIMITIVE_TOPOLOGY MeshTopology(const Geometry& geometry) noexcept {
-    return geometry.UsesLineStrip() ? D3D_PRIMITIVE_TOPOLOGY_LINESTRIP
-           : geometry.IsLine()      ? D3D_PRIMITIVE_TOPOLOGY_LINELIST
-                                    : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+D3D_PRIMITIVE_TOPOLOGY MeshTopology(const Draw& draw) noexcept {
+    return draw.geometry_->UsesLineStrip()                   ? D3D_PRIMITIVE_TOPOLOGY_LINESTRIP
+           : draw.Topology() == PrimitiveTopology::TRIANGLES ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
+                                                             : D3D_PRIMITIVE_TOPOLOGY_LINELIST;
 }
 
 }  // namespace
@@ -400,6 +584,21 @@ Encoder::Encoder(ID3D12Device* device, std::size_t capacity)
           device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)),
       textures_(device),
       custom_pipelines_(device, capacity) {
+    /*
+     * Tier 1 is sufficient because every pixel uses the same grid. Older devices
+     * continue to use their native pattern.
+     */
+    D3D12_FEATURE_DATA_D3D12_OPTIONS2 sampleOptions{};
+    supports_programmable_samples_ =
+        SUCCEEDED(device->CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS2, &sampleOptions, sizeof(sampleOptions))) &&
+        sampleOptions.ProgrammableSamplePositionsTier >= D3D12_PROGRAMMABLE_SAMPLE_POSITIONS_TIER_1;
+#if defined(__ID3D12GraphicsCommandList9_INTERFACE_DEFINED__)
+    D3D12_FEATURE_DATA_D3D12_OPTIONS16 options{};
+    supports_dynamic_depth_bias_ = SUCCEEDED(device->CheckFeatureSupport(
+                                       D3D12_FEATURE_D3D12_OPTIONS16, &options, sizeof(options))) &&
+                                   options.DynamicDepthBiasSupported;
+#endif
 }
 
 /**
@@ -435,18 +634,38 @@ Target& Encoder::ResolveTarget(const FrameTarget& descriptor, unsigned index) {
  * @param slot Fence-protected native recording storage.
  * @param images Maximum number of required sampling descriptors.
  * @param resolve Whether the caller consumes the composed output image.
+ * @param output Optional externally owned color for the final compositor target.
  * @return Frame output image when requested, otherwise nullptr.
  */
-Target* Encoder::Record(const Frame& frame, FrameSlot& slot, UINT images, bool resolve) {
-    slot_            = &slot;
-    bound_topology_  = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
-    palette_source_  = nullptr;
-    morph_source_    = nullptr;
-    resident_shadow_ = nullptr;
-    next_image_      = 0;
+Target* Encoder::Record(
+    const Frame& frame, FrameSlot& slot, UINT images, bool resolve, Target* output) {
+    slot_ = &slot;
+#if defined(__ID3D12GraphicsCommandList9_INTERFACE_DEFINED__)
+    depth_bias_commands_.Reset();
+    if (supports_dynamic_depth_bias_) {
+        /*
+         * A host may provide a device whose runtime lacks the newer command-list interface.
+         * The list must expose it as well before a PSO can select the dynamic path.
+         */
+        static_cast<void>(slot.list_.As(&depth_bias_commands_));
+    }
+    bound_depth_bias_ = {};
+#endif
+    bound_topology_          = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
+    bound_index_buffer_      = 0;
+    resident_shadow_         = nullptr;
+    next_image_              = 0;
+    ambient_guide_active_    = false;
+    diffuse_guide_active_    = false;
+    reflection_guide_active_ = false;
+    PrepareRectArea(frame);
     image_slots_.clear();
     core_images_.clear();
     raster_blocks_.clear();
+    bound_blend_constant_.reset();
+    palette_uploads_.Reset();
+    morph_uploads_.Reset();
+    instances_.BeginFrame();
     material_data_.Collect();
     textures_.Collect();
     std::erase_if(retained_, [](const auto& entry) { return entry.first.expired(); });
@@ -454,6 +673,14 @@ Target* Encoder::Record(const Frame& frame, FrameSlot& slot, UINT images, bool r
     std::erase_if(wide_line_endpoints_, [](const auto& entry) { return entry.first.expired(); });
     active_targets_.assign(frame.targets_.size(), nullptr);
     transient_.resize(frame.targets_.size());
+
+    /*
+     * The graph may end at the compositor or at a standalone scene's display resolve.
+     * Bind the imported image at that index without taking ownership in the target pool.
+     */
+    if (output) {
+        active_targets_[frame.output_target_] = output;
+    }
 
     /*
      * Slot-local descriptor heaps only grow when a larger frame actually samples more images.
@@ -464,6 +691,8 @@ Target* Encoder::Record(const Frame& frame, FrameSlot& slot, UINT images, bool r
             std::bit_ceil(images), UINT(D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1));
         slot.images_ =
             DescriptorHeap(device_, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, capacity, true);
+        slot.image_cpu_      = slot.images_->GetCPUDescriptorHandleForHeapStart();
+        slot.image_gpu_      = slot.images_->GetGPUDescriptorHandleForHeapStart();
         slot.image_capacity_ = capacity;
     }
     if (images) {
@@ -479,6 +708,13 @@ Target* Encoder::Record(const Frame& frame, FrameSlot& slot, UINT images, bool r
         return *target;
     };
     /*
+     * An explicit Update can paint Skia targets without any compositor draws.
+     * Prepare and lease those same images before handing them to Ganesh.
+     */
+    for (const auto& pass : frame.skia_) {
+        static_cast<void>(get(pass.target_));
+    }
+    /*
      * Sample only the original single-sample scene depth. Retained views can be
      * consumed across frames without issuing a second raster draw.
      */
@@ -493,7 +729,9 @@ Target* Encoder::Record(const Frame& frame, FrameSlot& slot, UINT images, bool r
     };
     std::size_t          customIndex = 0;
     ID3D12PipelineState* lastCustom  = nullptr;
-    for (const auto& entry : frame.passes_) {
+    const auto           end         = frame.passes_.end();
+    for (auto current = frame.passes_.begin(); current != end; ++current) {
+        const auto& entry = *current;
         if (const auto* custom = std::get_if<ShaderPass>(&entry)) {
             /*
              * Only switch layouts at the boundaries of consecutive authored passes.
@@ -502,6 +740,10 @@ Target* Encoder::Record(const Frame& frame, FrameSlot& slot, UINT images, bool r
             auto* native = custom_passes_[customIndex++];
             if (!lastCustom) {
                 list->SetGraphicsRootSignature(custom_pipelines_.Root());
+                /*
+                 * Authored programs use different register tables at overlapping root indices.
+                 */
+                bound_descriptor_tables_.fill(0);
             }
             if (native != lastCustom) {
                 slot.references_.emplace_back(native);
@@ -537,8 +779,27 @@ Target* Encoder::Record(const Frame& frame, FrameSlot& slot, UINT images, bool r
         } else if (const auto* copy = std::get_if<CopyColorPass>(&entry)) {
             auto& source = get(copy->source_);
             auto& target = get(copy->target_);
-            if (source.size_ != target.size_ || source.format_ != target.format_) {
-                throw std::runtime_error("D3D12 copy requires matching attachment layouts");
+
+            /*
+             * Copying from the same color subresource or past the destination is
+             * invalid. A smaller source can populate one tile of a larger atlas.
+             */
+            if (source.color_.Get() == target.color_.Get() || source.format_ != target.format_ ||
+                copy->destination_x_ < 0 || copy->destination_y_ < 0 ||
+                copy->destination_x_ > target.size_.width_ - source.size_.width_ ||
+                copy->destination_y_ > target.size_.height_ - source.size_.height_) {
+                throw std::logic_error("D3D12 color copy has incompatible attachments or bounds");
+            }
+            /*
+             * A transfer followed immediately by sampling can expose stale data
+             * through translated D3D12 drivers. Keep these copies in the graphics
+             * pipeline with an unfiltered Load. Leave atlas tiles and readback
+             * copies on the transfer path.
+             */
+            if (BlitWithinFrame(frame, *copy)) {
+                const auto region = Full(target.size_);
+                DrawImage(source, target, region, region, Program::OUTPUT_COPY, 0, {});
+                continue;
             }
             Transition(
                 list,
@@ -552,7 +813,8 @@ Target* Encoder::Record(const Frame& frame, FrameSlot& slot, UINT images, bool r
                 D3D12_RESOURCE_STATE_COPY_DEST);
             const auto from = TextureMip(source.color_.Get(), 0);
             const auto to   = TextureMip(target.color_.Get(), 0);
-            list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+            list->CopyTextureRegion(
+                &to, UINT(copy->destination_x_), UINT(copy->destination_y_), 0, &from, nullptr);
             Transition(
                 list,
                 source.color_.Get(),
@@ -564,16 +826,25 @@ Target* Encoder::Record(const Frame& frame, FrameSlot& slot, UINT images, bool r
                 D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_COMMON);
         } else if (const auto* composite = std::get_if<CompositePass>(&entry)) {
-            const float controls[]{composite->grayscale_, composite->opacity_, 0, 0};
-            DrawImage(
-                get(composite->source_),
-                get(composite->target_),
-                composite->destination_,
-                composite->clip_,
-                Program::COMPOSITE,
-                composite->accumulate_ ? 2u : 1u,
-                controls,
-                composite->clear_ ? &*composite->clear_ : nullptr);
+            auto& target = get(composite->target_);
+            auto  last   = current;
+
+            /*
+             * Only consecutive layers that write the same attachment can share its
+             * render-target state. Leave filtered or nested draws in graph order.
+             */
+            auto* layer = composite;
+            for (;;) {
+                static_cast<void>(get(layer->source_));
+                const auto next = last + 1;
+                layer           = next == end ? nullptr : std::get_if<CompositePass>(&*next);
+                if (!layer || layer->target_ != composite->target_) {
+                    break;
+                }
+                last = next;
+            }
+            DrawComposites(target, {&entry, static_cast<std::size_t>(last - current + 1)});
+            current = last;
         } else if (const auto* output = std::get_if<OutputPass>(&entry)) {
             auto&       target = get(output->target_);
             const float controls[]{
@@ -632,11 +903,16 @@ Target* Encoder::Record(const Frame& frame, FrameSlot& slot, UINT images, bool r
              * Reuse the planner's stored geometry and reflection targets. Depth and color
              * can belong to the same target but require separate transition states.
              */
+            const bool external = bool(occlusion->external_depth_);
+            const auto depthMap = external
+                ? ImageInput{textures_.Get(occlusion->external_depth_, slot), kMaterialImageState}
+                : depthInput(occlusion->depth_);
+            const auto normalMap = external
+                ? ImageInput{textures_.Get(occlusion->external_normals_, slot), kMaterialImageState}
+                : ImageInput{get(normals).color_.Get()};
             const std::array inputs{
                 ImageInput{get(occlusion->source_).color_.Get()},
-                depthInput(occlusion->depth_),
-                ImageInput{get(normals).color_.Get()},
-                ImageInput{get(selection).color_.Get()}};
+                depthMap, normalMap, external ? normalMap : ImageInput{get(selection).color_.Get()}};
             /*
              * The attachment already exposes its physical extent on the CPU. Provide it
              * in the padded uniform block to avoid querying it at every fragment.
@@ -678,14 +954,13 @@ Target* Encoder::Record(const Frame& frame, FrameSlot& slot, UINT images, bool r
                  * The pass planner orders filtering and composition. Sobel blends
                  * directly over the retained contour layer shared by style groups.
                  */
-                std::array<ImageInput, std::size(kImageInputRoots)> inputs{};
+                std::array<ImageInput, std::tuple_size_v<decltype(OutlinePass::inputs_)>> inputs{};
                 for (std::size_t binding = 0; binding < inputs.size(); ++binding) {
                     inputs[binding] = {get(outline->inputs_[binding]).color_.Get()};
                 }
                 if (outline->pattern_) {
                     inputs.back() = {
-                        textures_.Get(outline->pattern_, slot),
-                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE};
+                        textures_.Get(outline->pattern_, slot), kMaterialImageState};
                 }
                 const auto blend = unsigned(outline->stage_ == OutlinePass::Stage::SOBEL);
                 DrawFullscreen(
@@ -856,11 +1131,39 @@ Target* Encoder::Record(const Frame& frame, FrameSlot& slot, UINT images, bool r
 }
 
 /**
+ * @brief Transfer premultiplied display values through a typed RTV without another color conversion.
+ * @param source Completed graph output whose native color is readable in the current slot.
+ * @param destination Host attachment or copy-compatible staging color, in COMMON state.
+ */
+void Encoder::TransferOutput(Target& source, Target& destination) {
+    /*
+     * The last graph pass may have installed the root layout of an authored shader.
+     * Read the resolved texels by integer coordinate through the built-in layout.
+     */
+    BindStandardRoot();
+    const auto extent = Full(destination.size_);
+    DrawImage(source, destination, extent, extent, Program::OUTPUT_COPY, 0, {});
+}
+
+#if defined(NXR_HAS_D3D12_SKIA)
+/**
+ * @brief Submit Skia draws for the prepared attachments before scheduling their consumers.
+ * @param frame Frame whose compositor commands have already been recorded.
+ * @param context Ganesh context using this renderer's direct queue.
+ */
+void Encoder::PaintSkiaLayers(const Frame& frame, SkiaContext& context) {
+    context.Paint(frame.skia_, active_targets_);
+}
+#endif
+
+/**
  * @brief Discard cache entries whose transfer list may never reach the native queue.
  */
 void Encoder::Cancel() noexcept {
     geometries_.clear();
     wide_line_endpoints_.clear();
+    rect_area_texture_.Reset();
+    world_light_uploads_.Reset();
     textures_.Collect(true);
     shadow_atlas_.cache_.Invalidate();
     custom_passes_.clear();
@@ -881,6 +1184,7 @@ void Encoder::BindStandardRoot() {
      */
     constexpr std::array<UINT, kDrawRootWords> zero{};
     list->SetGraphicsRoot32BitConstants(0, UINT(zero.size()), zero.data(), 0);
+    bound_descriptor_tables_.fill(0);
     bound_raster_block_ = 0;
     bound_pipeline_.reset();
 }
@@ -888,16 +1192,76 @@ void Encoder::BindStandardRoot() {
 /**
  * @brief Reuse the current native PSO through all compatible packets.
  * @param key Material-independent shader and raster choices.
+ * @param bias Camera polygon offset, absent for utility or shadow passes.
  */
-void Encoder::BindPipeline(const PipelineKey& key) {
-    const auto canonical = key.Canonical();
-    const auto id        = canonical.Id();
+void Encoder::BindPipeline(const PipelineKey& key, std::optional<RasterDepthBias> bias) {
+    auto canonical = key.Canonical();
+    const bool screenMesh =
+        (ambient_guide_active_ || diffuse_guide_active_ || reflection_guide_active_) &&
+        canonical.IsMesh() && !canonical.IsShadow();
+    canonical.ambient_guide_ = ambient_guide_active_ && screenMesh;
+    canonical.diffuse_guide_    = diffuse_guide_active_ && screenMesh;
+    canonical.reflection_guide_ = reflection_guide_active_ && screenMesh;
+    if (bias && canonical.depth_test_ &&
+        canonical.topology_ == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE) {
+#if defined(__ID3D12GraphicsCommandList9_INTERFACE_DEFINED__)
+        canonical.dynamic_depth_bias_ = depth_bias_commands_ != nullptr;
+#endif
+        if (!canonical.dynamic_depth_bias_ && bias->Enabled()) {
+            /*
+             * The original PSO descriptor accepts only signed integer constant units.
+             * Clamp before conversion, and give both spellings of zero the same LRU key.
+             */
+            constexpr auto kMin   = static_cast<double>(std::numeric_limits<INT>::min());
+            constexpr auto kMax   = static_cast<double>(std::numeric_limits<INT>::max());
+            canonical.depth_bias_ = static_cast<INT>(std::clamp(double(bias->units_), kMin, kMax));
+            canonical.slope_depth_bias_ = bias->factor_ == 0.0f ? 0.0f : bias->factor_;
+        }
+    }
+
+    const auto id = canonical.Id();
     if (bound_pipeline_ != id) {
         auto* pipeline = pipelines_.Get(canonical);
         slot_->references_.emplace_back(pipeline);
         slot_->list_->SetPipelineState(pipeline);
         bound_pipeline_ = id;
+#if defined(__ID3D12GraphicsCommandList9_INTERFACE_DEFINED__)
+        bound_depth_bias_ = {};
+#endif
     }
+#if defined(__ID3D12GraphicsCommandList9_INTERFACE_DEFINED__)
+    if (canonical.dynamic_depth_bias_ && bound_depth_bias_ != *bias) {
+        /*
+         * Binding a PSO restores its initial zero bias. Consecutive draws using that
+         * same PSO only set the native command-list state when the requested bias changes.
+         */
+        depth_bias_commands_->RSSetDepthBias(bias->units_, 0.0f, bias->factor_);
+        bound_depth_bias_ = *bias;
+    }
+#endif
+}
+
+/**
+ * @brief Resolve built-in or authored material blending with a reusable dynamic constant.
+ * @param material Material already selected by the compositor for this packet.
+ * @param format Color format on which the draw writes.
+ * @return Immutable factors plus the optional per-draw source term.
+ */
+BlendBinding Encoder::BindMaterialBlend(const MeshMaterial& material, DXGI_FORMAT format) {
+    const auto mode = material.RasterBlendMode();
+    if (mode != MaterialBlendMode::CUSTOM || !material.color_write_) {
+        return {.key_ = BlendKey(mode)};
+    }
+    auto result = ResolveCustomBlend(material.custom_blend_, format);
+    if (result.constant_ && bound_blend_constant_ != result.constant_) {
+        /*
+         * Set the constant independently of the PSO. Draws sharing identical equations can
+         * change the constant without recompilation or redundant state bindings.
+         */
+        slot_->list_->OMSetBlendFactor(result.constant_->data());
+        bound_blend_constant_ = result.constant_;
+    }
+    return result;
 }
 
 /**
@@ -916,15 +1280,21 @@ void Encoder::BindTopology(D3D_PRIMITIVE_TOPOLOGY topology) {
  * @param geometry Packet's immutable topology and vertex data.
  * @return Native buffer owned by the cache and the active slot.
  */
-const MeshBuffer& Encoder::UploadGeometry(const std::shared_ptr<const Geometry>& geometry) {
+MeshBuffer& Encoder::UploadGeometry(const std::shared_ptr<const Geometry>& geometry) {
     auto [entry, added] = geometries_.try_emplace(geometry);
     auto& gpu           = entry->second;
     if (added) {
         const auto vertices = VertexBytes(*geometry);
         const auto indices  = std::as_bytes(geometry->Indices());
         const auto colors   = std::as_bytes(geometry->Colors());
-        const bool points   = !geometry->PointVertices().empty();
-        const bool packed   = points || !geometry->GaussianInstances().empty() ||
+        /*
+         * An IA index view cannot describe more than UINT_MAX bytes.
+         */
+        if (indices.size() > UINT_MAX) {
+            throw std::length_error("D3D12 mesh exceeds the index buffer view limit");
+        }
+        const bool points = !geometry->PointVertices().empty();
+        const bool packed = points || !geometry->GaussianInstances().empty() ||
                             !geometry->WideLineSegments().empty();
         const auto colorBytes  = packed ? 0u : std::max(colors.size(), sizeof(Color));
         const auto skin        = std::as_bytes(geometry->SkinVertices());
@@ -986,6 +1356,16 @@ const MeshBuffer& Encoder::UploadGeometry(const std::shared_ptr<const Geometry>&
             D3D12_RESOURCE_STATE_COPY_DEST,
             D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER |
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        if (!indices.empty()) {
+            /*
+             * Cache the native view when uploading. Indexed instances and other
+             * repeated draws need no GPU address query on the submission path.
+             */
+            gpu.index_view_ = {
+                gpu.resource_->GetGPUVirtualAddress() + vertices.size(),
+                static_cast<UINT>(indices.size()),
+                DXGI_FORMAT_R32_UINT};
+        }
     }
     slot_->references_.emplace_back(gpu.resource_);
     return gpu;
@@ -996,13 +1376,13 @@ const MeshBuffer& Encoder::UploadGeometry(const std::shared_ptr<const Geometry>&
  * @param snapshot Geometry whose content stays live through encoding.
  * @return Loaded native allocation.
  */
-const MeshBuffer& Encoder::BindGeometry(const std::shared_ptr<const Geometry>& snapshot) {
+MeshBuffer& Encoder::BindGeometry(const std::shared_ptr<const Geometry>& snapshot) {
     const auto& geometry = *snapshot;
-    const auto& native   = UploadGeometry(snapshot);
+    auto&       native   = UploadGeometry(snapshot);
     auto*       list     = slot_->list_.Get();
     const auto  address  = native.resource_->GetGPUVirtualAddress();
     const auto  bytes    = geometry.Vertices().size_bytes();
-    if (bytes > UINT_MAX || geometry.Indices().size_bytes() > UINT_MAX) {
+    if (bytes > UINT_MAX) {
         throw std::length_error("D3D12 mesh exceeds input assembler buffer limits");
     }
     const auto colors           = geometry.Colors().size_bytes();
@@ -1020,28 +1400,159 @@ const MeshBuffer& Encoder::BindGeometry(const std::shared_ptr<const Geometry>& s
          sizeof(Geometry::SecondaryUv)}
     };
 
-    const D3D12_INDEX_BUFFER_VIEW index{
-        address + bytes, UINT(geometry.Indices().size_bytes()), DXGI_FORMAT_R32_UINT};
     list->IASetVertexBuffers(0, 3, vertex);
-    if (!geometry.Indices().empty()) {
-        list->IASetIndexBuffer(&index);
-    }
     return native;
 }
 
 /**
- * @brief Use the original indices for mesh and line draws and append just a sliced loop's new edge.
- * @param draw Current packet with its original geometry and range.
- * @param mesh Snapshot already bound for this geometry.
- * @param range Native vertex or index interval.
+ * @brief Upload the original triangle edges on first use by a wireframe material.
+ * @param geometry Immutable triangle mesh from the draw packet.
+ * @param mesh Cache entry that shares the existing vertex and pose streams.
  */
-void Encoder::DrawGeometryRange(const Draw& draw, const MeshBuffer& mesh, DrawRange range) {
-    auto*       list     = slot_->list_.Get();
-    const auto& geometry = *draw.geometry_;
-    if (geometry.Indices().empty()) {
-        list->DrawInstanced(UINT(range.count_), 1, UINT(range.first_), 0);
+void Encoder::UploadWireframe(const Geometry& geometry, MeshBuffer& mesh) {
+    /*
+     * Each input index expands to two edge indices. Validate the resulting IA view
+     * before allocating the CPU expansion or the native buffer.
+     */
+    if (geometry.DrawElementCount() > UINT_MAX / (2 * sizeof(std::uint32_t))) {
+        throw std::length_error("D3D12 wireframe index view exceeds native byte addressing");
+    }
+    const auto edges = MakeWireframeIndices(geometry);
+    mesh.edges_      = Allocate(
+        device_,
+        BufferDescription(edges.size() * sizeof(std::uint32_t)),
+        D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_COPY_DEST);
+    mesh.edge_view_ = UploadIndices(edges, mesh.edges_.Get());
+}
+
+/**
+ * @brief Build and keep a position-equivalent index stream for the complete opaque shadow batch.
+ * @param draw First packet from a position-only shadow instance run.
+ * @param mesh Immutable GPU geometry and its lazily populated alternate buffers.
+ * @return True when the batch may submit the alternate index view.
+ */
+bool Encoder::PrepareShadowIndices(const Draw& draw, MeshBuffer& mesh) {
+    /*
+     * The shared ordering is valid only over the whole source stream, even when
+     * this snapshot already has an optimized buffer for a previous draw.
+     */
+    if (!CanUseShadowIndices(draw)) {
+        return false;
+    }
+    if (mesh.shadow_indices_checked_) {
+        return mesh.shadow_view_.SizeInBytes != 0;
+    }
+    mesh.shadow_indices_checked_ = true;
+
+    /*
+     * The shared builder preserves winding and all positional Morph deltas. It
+     * declines geometry that would gain too little from an extra GPU allocation.
+     */
+    const auto indices = MakeShadowIndices(*draw.geometry_);
+    if (indices.empty()) {
+        return false;
+    }
+
+    /*
+     * The replacement is the same size as the already validated source index view.
+     * If native memory is exhausted, the original draw remains valid.
+     */
+    ComPtr<ID3D12Resource> resource;
+    const auto             result = TryAllocate(
+        device_,
+        BufferDescription(mesh.index_view_.SizeInBytes),
+        D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_COPY_DEST,
+        resource);
+    if (result == E_OUTOFMEMORY) {
+        return false;
+    }
+    Check(result, "allocate shadow index buffer");
+    mesh.shadow_view_    = UploadIndices(indices, resource.Get());
+    mesh.shadow_indices_ = std::move(resource);
+    return true;
+}
+
+/**
+ * @brief Stage immutable indices and make them available to subsequent indexed draws.
+ * @param indices Nonempty index list within the native view's byte limit.
+ * @param destination Device-local buffer waiting for the staging copy.
+ * @return View of the completed copy in the active command list.
+ */
+D3D12_INDEX_BUFFER_VIEW Encoder::UploadIndices(
+    std::span<const std::uint32_t> indices,
+    ID3D12Resource*                destination) {
+    const auto bytes  = static_cast<UINT>(indices.size_bytes());
+    const auto upload = slot_->Upload(device_, bytes, alignof(std::uint32_t));
+    std::memcpy(upload.data_, indices.data(), bytes);
+    auto* const list = slot_->list_.Get();
+    list->CopyBufferRegion(destination, 0, upload.resource_, upload.offset_, bytes);
+    Transition(
+        list, destination, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_INDEX_BUFFER);
+    return {destination->GetGPUVirtualAddress(), bytes, DXGI_FORMAT_R32_UINT};
+}
+
+/**
+ * @brief Retain and bind the selected index stream across compatible draws.
+ * @param indices Native view into the original or alternate index allocation.
+ * @param range Effective interval expressed in indices.
+ * @param instances Number of placements consumed by the vertex shader.
+ * @param owner Alternate allocation to lease, or null for data the slot already retains.
+ */
+void Encoder::DrawIndexedRange(
+    const D3D12_INDEX_BUFFER_VIEW& indices,
+    DrawRange                      range,
+    UINT                           instances,
+    ID3D12Resource*                owner) {
+    auto* const list = slot_->list_.Get();
+
+    /*
+     * Position, pose and index bindings are independent. Switching streams can
+     * retain the same vertices and only update input assembly.
+     */
+    if (bound_index_buffer_ != indices.BufferLocation) {
+        if (owner) {
+            /*
+             * The application may release the mesh while its commands are still in flight.
+             */
+            slot_->references_.emplace_back(owner);
+        }
+        list->IASetIndexBuffer(&indices);
+        bound_index_buffer_ = indices.BufferLocation;
+    }
+    list->DrawIndexedInstanced(UINT(range.count_), instances, UINT(range.first_), 0, 0);
+}
+
+/**
+ * @brief Submit native mesh or edge indices and close a sliced loop when needed.
+ * @param draw Current packet with its original geometry and range.
+ * @param mesh Bound snapshot with the original and optional edge streams.
+ * @param range Native vertex or index interval.
+ * @param instances Native placements bound to the same mesh and range.
+ */
+void Encoder::DrawGeometryRange(
+    const Draw& draw,
+    MeshBuffer& mesh,
+    DrawRange   range,
+    UINT        instances) {
+    auto*       list      = slot_->list_.Get();
+    const auto& geometry  = *draw.geometry_;
+    const bool  wireframe = draw.Wireframe();
+    if (!wireframe && mesh.index_view_.SizeInBytes == 0) {
+        list->DrawInstanced(UINT(range.count_), instances, UINT(range.first_), 0);
     } else {
-        list->DrawIndexedInstanced(UINT(range.count_), 1, UINT(range.first_), 0, 0);
+        /*
+         * Solid and wireframe materials can alternate without rebinding vertices or poses.
+         */
+        if (wireframe && !mesh.edges_) {
+            UploadWireframe(geometry, mesh);
+        }
+        DrawIndexedRange(
+            wireframe ? mesh.edge_view_ : mesh.index_view_,
+            range,
+            instances,
+            wireframe ? mesh.edges_.Get() : nullptr);
     }
 
     /*
@@ -1054,16 +1565,12 @@ void Encoder::DrawGeometryRange(const Draw& draw, const MeshBuffer& mesh, DrawRa
         const D3D12_INDEX_BUFFER_VIEW edge{
             upload.Address(), sizeof(*closure), DXGI_FORMAT_R32_UINT};
         list->IASetIndexBuffer(&edge);
-        list->DrawIndexedInstanced(2, 1, 0, 0, 0);
+        list->DrawIndexedInstanced(2, instances, 0, 0, 0);
 
         /*
-         * Adjacent packets can continue to use the already cached geometry binding.
+         * Restore the ordinary index stream on demand. A nonindexed draw needs no change.
          */
-        const D3D12_INDEX_BUFFER_VIEW original{
-            mesh.resource_->GetGPUVirtualAddress() + geometry.Vertices().size_bytes(),
-            UINT(geometry.Indices().size_bytes()),
-            DXGI_FORMAT_R32_UINT};
-        list->IASetIndexBuffer(&original);
+        bound_index_buffer_ = edge.BufferLocation;
     }
 }
 
@@ -1090,7 +1597,7 @@ void Encoder::DrawPoints(
     const auto& material = draw.Material();
     const auto& alphaMap = draw.PointSettings().alpha_map_;
     const auto& map      = material.map_;
-    const auto  blend    = material.RasterBlendMode();
+    const auto  blend    = BindMaterialBlend(material, target.format_);
     const bool  morphed  = !draw.Morph().empty();
     const bool  mapped   = map || alphaMap;
     const float diameter = NativePointDiameter(
@@ -1101,7 +1608,11 @@ void Encoder::DrawPoints(
     const auto data       = slot_->Upload(device_, sizeof(parameters), 256);
     std::memcpy(data.data_, &parameters, sizeof(parameters));
     list->SetGraphicsRootConstantBufferView(4, data.Address());
-    BindRasterMaterial(frame, PackTextureUv({}, false), draw.raster_material_);
+    BindRasterMaterial(
+        frame,
+        PackTextureUv({}, false),
+        draw.raster_material_,
+        blend.source_scale_ ? &*blend.source_scale_ : nullptr);
 
     /*
      * The vertex shader reuses the native Morph table and reads packed positions
@@ -1121,9 +1632,9 @@ void Encoder::DrawPoints(
         const auto alpha = textures_.Get(alphaMap ? alphaMap : map, *slot_);
         BindImage(color);
         BindImage(alpha, kClearcoatImageRoot);
-        list->SetGraphicsRootDescriptorTable(
+        BindDescriptorTable(
             2, textures_.Sampler(map ? map->Sampling() : TextureSampling{}));
-        list->SetGraphicsRootDescriptorTable(
+        BindDescriptorTable(
             kClearcoatSamplerRoot,
             textures_.Sampler(alphaMap ? alphaMap->Sampling() : TextureSampling{}));
     }
@@ -1132,17 +1643,16 @@ void Encoder::DrawPoints(
         {.program_     = mapped ? Program::POINT_MAPPED : Program::POINT,
          .format_      = target.format_,
          .samples_     = target.samples_,
-         .blend_       = blend == MaterialBlendMode::ADDITIVE
-                             ? 2u
-                             : unsigned(blend == MaterialBlendMode::NORMAL),
+         .blend_       = blend.key_,
          .compare_     = material.depth_func_,
          .depth_test_  = material.depth_test_,
          .depth_write_ = draw.DepthWrite(),
          .color_write_ = material.color_write_,
          .deformed_    = morphed,
-         .topology_        = native ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT
-                                   : D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
-         .alpha_coverage_ = draw.AlphaToCoverage()});
+         .topology_ =
+             native ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT : D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
+         .alpha_coverage_     = draw.AlphaToCoverage(),
+         .scale_blend_source_ = bool(blend.source_scale_)});
 
     /*
      * Each compact run preserves authored order while skipping culled intervals.
@@ -1178,7 +1688,7 @@ void Encoder::DrawGaussians(const DrawPass& pass, const Draw& draw, const Target
         {.program_     = Program::GAUSSIAN,
          .format_      = target.format_,
          .samples_     = target.samples_,
-         .blend_       = 1,
+         .blend_       = BlendKey(MaterialBlendMode::NORMAL),
          .compare_     = material.depth_func_,
          .depth_test_  = material.depth_test_,
          .depth_write_ = draw.DepthWrite(),
@@ -1187,7 +1697,7 @@ void Encoder::DrawGaussians(const DrawPass& pass, const Draw& draw, const Target
 }
 
 /**
- * @brief Reuse the active pose allocation across adjacent packets sharing the same palette.
+ * @brief Bind a mesh's pose using palette and influence uploads shared across this submission.
  * @param draw Packet with immutable joint and Morph values.
  * @param mesh GPU-local original geometry streams.
  */
@@ -1196,21 +1706,17 @@ void Encoder::BindPose(const Draw& draw, const MeshBuffer& mesh) {
     const auto morph   = draw.Morph();
     auto*      list    = slot_->list_.Get();
     const auto address = mesh.resource_->GetGPUVirtualAddress();
-    if (!palette.empty() && palette.data() != palette_source_) {
-        const auto upload = slot_->Upload(device_, palette.size_bytes(), 16);
-        std::memcpy(upload.data_, palette.data(), palette.size_bytes());
-        palette_address_ = upload.Address();
-        palette_source_  = palette.data();
-    }
-    if (!morph.empty() && morph.data() != morph_source_) {
-        const auto upload = slot_->Upload(device_, morph.size_bytes(), 16);
-        std::memcpy(upload.data_, morph.data(), morph.size_bytes());
-        morph_address_ = upload.Address();
-        morph_source_  = morph.data();
-    }
+    /*
+     * A Morph override can keep the base pose's joint palette. Key each complete
+     * array independently and keep valid dummy SRVs for the unused vertex inputs.
+     */
+    const auto joints =
+        palette.empty() ? address : palette_uploads_.Stage(device_, *slot_, std::as_bytes(palette));
+    const auto weights =
+        morph.empty() ? address : morph_uploads_.Stage(device_, *slot_, std::as_bytes(morph));
     list->SetGraphicsRootShaderResourceView(6, address + (palette.empty() ? 0 : mesh.skin_offset_));
-    list->SetGraphicsRootShaderResourceView(7, palette.empty() ? address : palette_address_);
-    list->SetGraphicsRootShaderResourceView(8, morph.empty() ? address : morph_address_);
+    list->SetGraphicsRootShaderResourceView(7, joints);
+    list->SetGraphicsRootShaderResourceView(8, weights);
     list->SetGraphicsRootShaderResourceView(9, address + (morph.empty() ? 0 : mesh.morph_offset_));
 }
 
@@ -1219,32 +1725,47 @@ void Encoder::BindPose(const Draw& draw, const MeshBuffer& mesh) {
  * @param frame Submission that owns the coverage policy and projected local planes.
  * @param coordinates Two float4 rows matching the vertex and fragment constant buffer.
  * @param raster Local clipping record used below the coordinate rows, or zero.
+ * @param blendScale Optional RGB multiplier required by the source blend shader.
+ * @param worldEmitter Whether a world-space GI record already represents this draw's emission.
  */
 void Encoder::BindRasterMaterial(
-    const Frame&     frame,
-    const TextureUv& coordinates,
-    unsigned         raster) {
+    const Frame&                frame,
+    const TextureUv&            coordinates,
+    unsigned                    raster,
+    const std::array<float, 4>* blendScale,
+    bool                        worldEmitter) {
     /*
      * Compare bits so a user-authored nonfinite UV cannot invalidate the cache ordering.
      */
-    std::array<std::uint32_t, 9> key{};
+    std::array<std::uint32_t, 14> key{};
     static_assert(sizeof(TextureUv) == 8 * sizeof(std::uint32_t));
     std::memcpy(key.data(), coordinates.data(), sizeof(coordinates));
-    key.back()                  = raster;
+    key[8] = raster;
+    key[9] = unsigned(bool(blendScale)) | (unsigned(worldEmitter) << 1);
+    if (blendScale) {
+        std::memcpy(key.data() + 10, blendScale->data(), sizeof(*blendScale));
+    }
     const auto [entry, created] = raster_blocks_.try_emplace(key);
     if (created) {
-        const auto& state = frame.RasterState(raster);
+        const auto& state  = frame.RasterState(raster);
         const auto& planes = state.clipping_;
         const auto  offset = sizeof(coordinates) + sizeof(state.coverage_);
-        const auto  upload = slot_->Upload(device_, offset + sizeof(planes), 256);
+        const auto  end    = offset + sizeof(planes);
+        const auto  upload =
+            slot_->Upload(device_, end + (blendScale ? sizeof(*blendScale) : 0), 256);
         std::memcpy(upload.data_, coordinates.data(), sizeof(coordinates));
-        std::memcpy(upload.data_ + sizeof(coordinates), &state.coverage_, sizeof(state.coverage_));
+        auto coverage = state.coverage_;
+        coverage.z    = float(worldEmitter);
+        std::memcpy(upload.data_ + sizeof(coordinates), &coverage, sizeof(coverage));
         /*
          * Unclipped draws read only the plane count. Copy the equations and viewport
          * offset only when the current camera or light face uses them.
          */
         const auto clipBytes = planes.viewport_.z != 0 ? sizeof(planes) : sizeof(planes.viewport_);
         std::memcpy(upload.data_ + offset, &planes, clipBytes);
+        if (blendScale) {
+            std::memcpy(upload.data_ + end, blendScale->data(), sizeof(*blendScale));
+        }
         entry->second = upload.Address();
     }
     if (bound_raster_block_ != entry->second) {
@@ -1277,25 +1798,87 @@ void Encoder::DrawShadows(const Frame& frame, const ShadowPlan& plan) {
     list->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
     const auto defaultUv = PackTextureUv({}, false);
     BindRasterMaterial(frame, defaultUv);
-    const Geometry*   previous    = nullptr;
-    const MeshBuffer* mesh        = nullptr;
-    unsigned          currentFace = plan.faces_;
+    const Geometry* previous    = nullptr;
+    MeshBuffer*     mesh        = nullptr;
+    unsigned        currentFace = plan.faces_;
+    const auto      selectFace  = [&](unsigned face) {
+        if (face != currentFace) {
+            const auto tile = plan.Tile(face);
+            SetRegion(list, tile, tile, size);
+            currentFace = face;
+        }
+    };
     for (std::size_t caster = 0; caster < plan.casters_.size(); ++caster) {
         const auto& draw     = frame.draws_[plan.casters_[caster]];
         const auto& geometry = *draw.geometry_;
-        const auto  range    = draw.NativeRange();
+        const auto  range    = draw.NativeRange(draw.Wireframe());
         if (!range.count_ || geometry.Vertices().empty()) {
             continue;
         }
-        BindTopology(MeshTopology(geometry));
+        BindTopology(MeshTopology(draw));
         if (previous != &geometry) {
             mesh     = &BindGeometry(draw.geometry_);
             previous = &geometry;
         }
         const ShadowDraw state{draw};
-        const auto       palette  = draw.Palette();
-        const auto       morph    = draw.Morph();
-        const bool       deformed = !palette.empty() || !morph.empty();
+        const auto       end = ShadowInstanceRunEnd(frame, plan, caster, state);
+        if (end > caster + 1) {
+            /*
+             * This pipeline reads only base positions and positional Morph. The other
+             * shadow paths keep authored indices for attributes and partial ranges.
+             */
+            const bool optimized = PrepareShadowIndices(draw, *mesh);
+
+            /*
+             * Each face has a different culled caster list. Use the shared face masks and
+             * position-only poses, retaining their order within each disjoint atlas tile.
+             */
+            VisitShadowInstanceBatches(
+                frame,
+                plan,
+                caster,
+                end,
+                [&](unsigned                        face,
+                    std::span<const ShadowInstance> placements,
+                    std::span<const glm::uvec4>     morphs) {
+                    selectFace(face);
+                    const auto records = slot_->Upload(device_, placements.size_bytes(), 16);
+                    std::memcpy(records.data_, placements.data(), placements.size_bytes());
+                    list->SetGraphicsRootShaderResourceView(6, records.Address());
+                    if (!morphs.empty()) {
+                        const auto morph = slot_->Upload(device_, morphs.size_bytes(), 16);
+                        std::memcpy(morph.data_, morphs.data(), morphs.size_bytes());
+                        list->SetGraphicsRootShaderResourceView(8, morph.Address());
+                        list->SetGraphicsRootShaderResourceView(
+                            9, mesh->resource_->GetGPUVirtualAddress() + mesh->morph_offset_);
+                    }
+                    BindPipeline(
+                        {.program_     = Program::SHADOW,
+                         .format_      = DXGI_FORMAT_UNKNOWN,
+                         .side_        = state.side_,
+                         .depth_test_  = true,
+                         .depth_write_ = true,
+                         .color_write_ = false,
+                         .mirrored_    = state.mirrored_,
+                         .deformed_    = !morphs.empty(),
+                         .instanced_   = true});
+                    const auto count = static_cast<UINT>(placements.size());
+                    if (optimized) {
+                        /*
+                         * Every atlas face can reuse the identical device-local stream.
+                         */
+                        DrawIndexedRange(
+                            mesh->shadow_view_, range, count, mesh->shadow_indices_.Get());
+                    } else {
+                        DrawGeometryRange(draw, *mesh, range, count);
+                    }
+                });
+            caster = end - 1;
+            continue;
+        }
+        const auto palette  = draw.Palette();
+        const auto morph    = draw.Morph();
+        const bool deformed = !palette.empty() || !morph.empty();
         if (deformed) {
             BindPose(draw, *mesh);
         }
@@ -1305,34 +1888,58 @@ void Encoder::DrawShadows(const Frame& frame, const ShadowPlan& plan) {
             float(!palette.empty()),
             float(morph.size())};
         list->SetGraphicsRoot32BitConstants(0, 4, coverage, kCoverageWord);
-        const bool clipped = plan.Clipping(caster) != 0;
-        auto       uv      = defaultUv;
-        if (state.alpha_mask_) {
+        const bool clipped  = plan.Clipping(caster) != 0;
+        const bool alphaMap = state.alpha_mask_ && bool(state.alpha_map_);
+        const bool displaced = bool(state.displacement_map_);
+        auto       uv       = defaultUv;
+        if (displaced) {
+            uv = PackTextureUv(draw.Material().map_, !geometry.SecondaryUvs().empty());
+            BindMeshDepth(draw, draw.Material().ForwardSurface(), state.alpha_map_,
+                {float(state.alpha_mask_), state.coverage_.x, state.coverage_.y, float(state.alpha_mask_)});
+        } else if (state.alpha_mask_) {
             const auto& map = draw.Material().map_;
             uv              = PackTextureUv(map, !geometry.SecondaryUvs().empty());
             const float tint[]{0, 0, float(bool(map)), state.coverage_.x};
             SetColor(list, tint);
             BindImage(textures_.Get(map ? map : SpecularIntegration(), *slot_));
-            list->SetGraphicsRootDescriptorTable(
+            BindDescriptorTable(
                 2, textures_.Sampler(map ? map->Sampling() : TextureSampling{}));
+            if (alphaMap) {
+                /*
+                 * The depth pass can borrow the first clearcoat table. The alpha map keeps
+                 * its own UV transform and sampler, independent of the base map.
+                 */
+                const auto alphaUv =
+                    PackTextureUv(state.alpha_map_, !geometry.SecondaryUvs().empty());
+                const auto upload = slot_->Upload(
+                    device_, sizeof(alphaUv), D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
+                std::memcpy(upload.data_, alphaUv.data(), sizeof(alphaUv));
+                list->SetGraphicsRootConstantBufferView(4, upload.Address());
+                BindImage(textures_.Get(state.alpha_map_, *slot_), kClearcoatImageRoot);
+                BindDescriptorTable(
+                    kClearcoatSamplerRoot, textures_.Sampler(state.alpha_map_->Sampling()));
+            }
         }
         if (!clipped && state.alpha_mask_) {
             BindRasterMaterial(frame, uv);
         }
         BindPipeline(
-            {.program_     = state.alpha_mask_ ? Program::SHADOW_MASK
-                             : clipped         ? Program::SHADOW_CLIP
-                                               : Program::SHADOW,
-             .format_      = DXGI_FORMAT_UNKNOWN,
-             .side_        = state.side_,
-             .depth_test_  = true,
-             .depth_write_ = true,
-             .color_write_ = false,
-             .wireframe_   = draw.Wireframe(),
-             .mirrored_    = state.mirrored_,
-             .deformed_    = deformed,
-             .topology_    = geometry.IsLine() ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE
-                                               : D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE});
+            {.program_      = displaced && state.alpha_mask_ ? Program::SHADOW_DISPLACED
+                              : alphaMap                     ? Program::SHADOW_ALPHA_MAP
+                              : state.alpha_mask_            ? Program::SHADOW_MASK
+                              : clipped                      ? Program::SHADOW_CLIP
+                                                             : Program::SHADOW,
+             .format_       = DXGI_FORMAT_UNKNOWN,
+             .side_         = state.side_,
+             .depth_test_   = true,
+             .depth_write_  = true,
+             .color_write_  = false,
+             .mirrored_     = state.mirrored_,
+             .deformed_     = deformed,
+             .topology_     = draw.Topology() == PrimitiveTopology::TRIANGLES
+                                  ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE
+                                  : D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE,
+             .displacement_ = displaced});
         plan.ForEachCasterFace(caster, [&](unsigned face, bool) {
             if (clipped) {
                 /*
@@ -1340,11 +1947,7 @@ void Encoder::DrawShadows(const Frame& frame, const ShadowPlan& plan) {
                  */
                 BindRasterMaterial(frame, uv, plan.Clipping(caster, face));
             }
-            if (face != currentFace) {
-                const auto tile = plan.Tile(face);
-                SetRegion(list, tile, tile, size);
-                currentFace = face;
-            }
+            selectFace(face);
             /*
              * Pack deformation before applying the same per-light model projection as Metal.
              * The face mask avoids submitting geometry outside the light or cascade.
@@ -1386,8 +1989,48 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
         slot_->references_.emplace_back(target.msaa_);
         rtv.ptr += device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     }
-    const auto dsv        = target.depths_->GetCPUDescriptorHandleForHeapStart();
+    const auto dsv = target.depths_->GetCPUDescriptorHandleForHeapStart();
+    const auto& screen = pass.screen_lighting_;
+    ambient_guide_active_ = screen && screen->occlusion_;
+    diffuse_guide_active_ = screen && screen->indirect_;
+    reflection_guide_active_ = screen && screen->reflections_;
+    const std::array guideFormats{
+        DXGI_FORMAT_R16G16B16A16_FLOAT,
+        ambient_guide_active_ ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_UNKNOWN,
+        diffuse_guide_active_ ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_UNKNOWN,
+        reflection_guide_active_ ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_UNKNOWN};
+    const auto* screenGuides =
+        screen ? &PrepareScreenTargets(screen_guides_, target.size_, guideFormats) : nullptr;
+
+    /*
+     * Only four-sample scene draws that request the WebGL grid need this interface.
+     * Sample positions are dynamic command-list state, so both grids share one PSO.
+     */
+    ComPtr<ID3D12GraphicsCommandList1> sampleCommands;
+    if (supports_programmable_samples_ && target.samples_ == kWebGlSamplePositions.size() &&
+        frame.targets_[pass.target_].UsesWebGlSampleLocations()) {
+        static_cast<void>(slot_->list_.As(&sampleCommands));
+    }
+    bool       customSamples    = false;
+    const auto setSamplePattern = [&](bool custom) {
+        if (!sampleCommands || customSamples == custom) {
+            return;
+        }
+        if (custom) {
+            auto positions = kWebGlSamplePositions;
+            sampleCommands->SetSamplePositions(UINT(positions.size()), 1, positions.data());
+        } else {
+            sampleCommands->SetSamplePositions(0, 0, nullptr);
+        }
+        customSamples = custom;
+    };
+
     const auto beginRange = [&] {
+        /*
+         * Clear depth and draw all ranges into it with the same grid, including a
+         * resumed range after generating the glass backdrop.
+         */
+        setSamplePattern(true);
         if (!multisample) {
             Transition(
                 list,
@@ -1396,14 +2039,47 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
                 D3D12_RESOURCE_STATE_RENDER_TARGET,
                 0);
         }
-        list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
+        if (ambient_guide_active_ || diffuse_guide_active_ || reflection_guide_active_) {
+            std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 5> attachments{rtv};
+            UINT count = 1;
+            constexpr float kEmptySurface[]{0, 0, 0, 1};
+            constexpr float kEmptyResponse[]{0, 0, 0, 0};
+
+            /*
+             * The guides are written by the opaque scene shaders using the original
+             * depth test and their material clipping and deformation paths.
+             */
+            const auto attach = [&](unsigned index, const float* clear) {
+                const auto& guide = (*screenGuides)[index];
+                Transition(list, guide->color_.Get(), D3D12_RESOURCE_STATE_COMMON,
+                           D3D12_RESOURCE_STATE_RENDER_TARGET);
+                const auto view = guide->ColorView(device_, 0);
+                list->ClearRenderTargetView(view, clear, 0, nullptr);
+                attachments[count++] = view;
+            };
+            attach(0, kEmptySurface);
+            if (reflection_guide_active_) {
+                attach(3, kEmptyResponse);
+            }
+            if (diffuse_guide_active_) {
+                attach(2, kEmptyResponse);
+            }
+            if (ambient_guide_active_) {
+                attach(1, kEmptyResponse);
+            }
+            list->OMSetRenderTargets(count, attachments.data(), FALSE, &dsv);
+        } else {
+            list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
+        }
         SetRegion(list, Full(target.size_), pass.clip_, target.size_);
     };
     const auto finishRange = [&] {
         /*
          * Resolving color leaves the multisampled attachment and depth intact for glass
-         * and blended draws. Only normal scene color needs to return to COMMON here.
+         * and blended draws. The color resolve ignores sample positions, and the next
+         * utility draw may use a single-sample pipeline.
          */
+        setSamplePattern(false);
         if (multisample) {
             Transition(
                 list,
@@ -1457,50 +2133,154 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
     beginRange();
     Clear(list, rtv, pass.clear_color_);
     list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
-    const auto&         viewLighting    = frame.lighting_[pass.lighting_];
-    const Geometry*     bound           = nullptr;
-    bool                rasterBound     = false;
-    bool                lightingBound   = false;
-    bool                normalViewBound = false;
-    const MeshBuffer*   meshBuffer      = nullptr;
-    const MeshMaterial* lastMap         = nullptr;
-    const MeshMaterial* lastLitMaterial = nullptr;
+    const auto& viewLighting = frame.lighting_[pass.lighting_];
+
+    const Geometry*     bound             = nullptr;
+    bool                rasterBound       = false;
+    bool                lightingBound     = false;
+    bool                normalViewBound   = false;
+    MeshBuffer*         meshBuffer        = nullptr;
+    const MeshMaterial* lastMap           = nullptr;
+    const MeshMaterial* lastLitMaterial   = nullptr;
+    Target*             planarCapture     = nullptr;
+    bool                planarImagesBound = false;
     /*
      * Consecutive packets with the same surface reuse the layout along with the
      * image and sampler bindings. Per-instance UV fallback is resolved separately.
      */
-    std::optional<MaterialDataLayout> substrate;
-    bool                              lastSecondary = false;
-    unsigned                          lastRaster    = 0;
-    ID3D12Resource*                   integration   = nullptr;
-    const auto                        bindRaster    = [&](bool normalView = false) {
+    std::optional<MaterialDataLayout>  substrate;
+    bool                              lastSecondary    = false;
+    bool                              lastWorldEmitter = false;
+    unsigned                          lastRaster       = 0;
+    ID3D12Resource*                   integration      = nullptr;
+    ID3D12Resource*                   sceneEnvironment = nullptr;
+    ID3D12Resource*                   boundEnvironment = nullptr;
+    bool                              environmentBound = false;
+    std::vector<Target*>               sampledCaptures;
+    /*
+     * Sky, scene lighting and explicit cubes share one SRV root slot. Keep its
+     * binding by native image identity when consecutive material draws agree.
+     */
+    const auto bindEnvironment = [&](ID3D12Resource* image) {
+        if (!environmentBound || boundEnvironment != image) {
+            BindImage(
+                image, kEnvironmentRoot, image ? DXGI_FORMAT_UNKNOWN : DXGI_FORMAT_R8G8B8A8_UNORM);
+            boundEnvironment = image;
+            environmentBound = true;
+        }
+    };
+    const auto captureImage = [&](unsigned index) {
+        auto*& retained = active_targets_[index];
+        if (!retained) {
+            retained = &ResolveTarget(frame.targets_[index], index);
+        }
+        if (std::ranges::find(sampledCaptures, retained) == sampledCaptures.end()) {
+            /*
+             * A sky and many materials can share the same published image.
+             * Transition it only at its first use in this pass.
+             */
+            Transition(
+                list,
+                retained->color_.Get(),
+                D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            sampledCaptures.push_back(retained);
+        }
+        return retained->color_.Get();
+    };
+    const auto finishScreen = [&] {
+        ambient_guide_active_    = false;
+        diffuse_guide_active_    = false;
+        reflection_guide_active_ = false;
+        ID3D12Resource* environment = nullptr;
+        if (screen->reflections_) {
+            environment = pass.environment_target_
+                ? captureImage(*pass.environment_target_)
+                : pass.environment_ ? textures_.Get(pass.environment_, *slot_) : nullptr;
+        }
+        ResolveScreenLighting(frame, pass, viewLighting, target, *screenGuides, environment);
+
+        /*
+         * SSR borrows the transmission table while sampling the environment.
+         * The next glass packet may already have a rear-layer capture to sample.
+         */
+        if (screen->reflections_ && backdropImage) {
+            BindImage(backdropImage, kBackdropRoot);
+        }
+    };
+    const auto bindMaterialCube = [&](const std::shared_ptr<const Texture>& atlas,
+                                      std::optional<unsigned>               capture) {
+        bindEnvironment(capture ? captureImage(*capture)
+                                : atlas ? textures_.Get(atlas, *slot_) : nullptr);
+        BindDescriptorTable(
+            kMaterialCubeSamplerRoot,
+            textures_.Sampler(atlas ? atlas->Sampling() : TextureSampling{}));
+    };
+    const auto bindRaster = [&](bool normalView = false) {
         if (!rasterBound || (normalView && !normalViewBound && !lightingBound)) {
             /*
-             * Sky and unlit meshes read the raster prefix. Normal materials additionally
-             * read the view matrix, and the forward path still owns its light resources.
+             * Unlit programs read the raster prefix. Normal and Matcap also read the view
+             * matrix at its regular offset, leaving the intervening light arrays unstaged.
              */
-            const auto bytes = normalView ? offsetof(SceneLighting, world_to_view_) + sizeof(Matrix)
-                                                                    : sizeof(viewLighting.raster_);
+            constexpr auto kViewOffset = offsetof(SceneLighting, world_to_view_);
+            const auto bytes = normalView ? kViewOffset + sizeof(Matrix)
+                                          : sizeof(viewLighting.raster_);
             const auto raster = slot_->Upload(device_, bytes, 256);
-            std::memcpy(raster.data_, &viewLighting, bytes);
+            std::memcpy(raster.data_, &viewLighting.raster_, sizeof(viewLighting.raster_));
+            if (normalView) {
+                std::memcpy(raster.data_ + kViewOffset, &viewLighting.world_to_view_, sizeof(Matrix));
+            }
             list->SetGraphicsRootConstantBufferView(5, raster.Address());
             rasterBound     = true;
             normalViewBound = normalView;
         }
     };
-    for (std::size_t i = pass.first_; i < pass.first_ + pass.count_; ++i) {
+    const auto end       = pass.first_ + pass.count_;
+    const auto opaqueEnd = pass.OpaqueEnd();
+    for (std::size_t i = pass.first_; i < end; ++i) {
+        const bool finishesScreen =
+            (ambient_guide_active_ || diffuse_guide_active_ || reflection_guide_active_) &&
+            i == opaqueEnd;
+        if (finishesScreen) {
+            /*
+             * Resolve opaque lighting before taking the glass backdrop.
+             * Preserve depth for all later blended fragments.
+             */
+            finishRange();
+            finishScreen();
+
+            /*
+             * The fullscreen stages share SRV tables with material maps, IBL
+             * and shadows. Force their bindings to be restored on the next draw.
+             */
+            lastMap           = nullptr;
+            lastLitMaterial   = nullptr;
+            lightingBound     = false;
+            environmentBound  = false;
+            planarImagesBound = false;
+            integration       = nullptr;
+        }
         if (pass.transmission_start_ == i && !backdropImage) {
             /*
              * Refraction must read the opaque range, including MSAA coverage, before glass
              * overwrites scene color. Preserve the depth buffer and resume the same target.
              */
             const bool directResolve = multisample && pass.clip_ == Full(target.size_);
-            if (!directResolve) {
+            if (!directResolve && !finishesScreen) {
                 finishRange();
             }
+
+            /*
+             * A direct color resolve bypasses finishRange. Mip generation still draws
+             * with single-sample pipelines before the beauty pass restores its grid.
+             */
+            setSamplePattern(false);
             bindBackdrop(CaptureBackdrop(target, pass.clip_, false, directResolve));
             beginRange();
-            lastMap = nullptr;
+            lastMap           = nullptr;
+            planarImagesBound = false;
+        } else if (finishesScreen) {
+            beginRange();
         }
         const auto& draw            = frame.draws_[i];
         const auto& material        = draw.Material();
@@ -1508,8 +2288,39 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
         if (captureBackface && !draw.CapturesTransmissionBackface()) {
             continue;
         }
+        auto* const capture = draw.reflection_ ? active_targets_[*draw.reflection_] : nullptr;
+        if (draw.reflection_ && (!capture || capture == &target)) {
+            throw std::logic_error("D3D12 mirror capture has not been rendered separately");
+        }
+        if (planarCapture != capture) {
+            /*
+             * Keep consecutive receivers on one sampled capture state. Restore
+             * the attachment before a later View can reuse it for rendering.
+             */
+            if (planarCapture) {
+                SetPlanarCaptureReadable(*planarCapture, false);
+            }
+            planarCapture     = capture;
+            planarImagesBound = false;
+            if (planarCapture) {
+                SetPlanarCaptureReadable(*planarCapture, true);
+            }
+        }
+        if (planarCapture && !planarImagesBound) {
+            /*
+             * The opaque resolve and the backdrop filter borrow the image tables.
+             * A coplanar mirror can keep its capture readable across either boundary,
+             * so restore the descriptors independently of resource transitions.
+             */
+            BindPlanarCaptureImages(*planarCapture);
+            planarImagesBound = true;
+            lastMap           = nullptr;
+            if (planarCapture->sample_depth_) {
+                lastLitMaterial = nullptr;
+            }
+        }
         const auto& geometry = *draw.geometry_;
-        const auto  range    = draw.NativeRange();
+        const auto  range    = draw.NativeRange(draw.Wireframe());
         if (!geometry.WideLineSegments().empty()) {
             bindRaster();
             DrawWideLines(frame, pass, draw, target);
@@ -1535,7 +2346,7 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
         if (!range.count_ || geometry.Vertices().empty()) {
             continue;
         }
-        BindTopology(MeshTopology(geometry));
+        BindTopology(MeshTopology(draw));
         if (draw.environment_background_) {
             bindRaster();
             /*
@@ -1548,7 +2359,7 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
                 material.color_.r_,
                 std::cos(rotation),
                 std::sin(rotation),
-                float(atlas->IsRgba16f())};
+                float(draw.cube_target_ || atlas->IsRgba16f())};
             const auto      projected    = ShiftClip(draw.transform_, pass.clip_shift_);
             const auto&     light        = frame.lighting_[pass.lighting_];
             const bool      orthographic = light.eye_direction_.w > 0;
@@ -1567,15 +2378,18 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
             ray[3] = {forward, float(orthographic)};
             list->SetGraphicsRoot32BitConstants(0, 16, &ray, 0);
             SetColor(list, sky);
-            const auto  size = atlas->GetImage().size_;
+            const auto size = draw.cube_target_ ? frame.targets_[*draw.cube_target_].size_
+                                                : atlas->GetImage().size_;
             const float sampling[]{
                 draw.background_blurriness_, float(size.width_), float(size.height_), 0};
             list->SetGraphicsRoot32BitConstants(0, 4, sampling, kCoverageWord);
-            BindImage(textures_.Get(atlas, *slot_), kEnvironmentRoot);
+            bindEnvironment(draw.cube_target_ ? captureImage(*draw.cube_target_)
+                                              : textures_.Get(atlas, *slot_));
             BindPipeline(
                 {.program_ = Program::SKY, .format_ = target.format_, .samples_ = target.samples_});
             list->DrawInstanced(3, 1, 0, 0);
             lastMap = nullptr;
+            lastLitMaterial = nullptr;
             continue;
         }
 
@@ -1585,53 +2399,137 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
         }
 
         /*
-         * Negative world scale reverses winding. Keep packet order for source-over transparency.
+         * Capture receivers shade with the mirror program. Every other draw uses the
+         * shader family of its published material, with independent features such as bias.
          */
-        const bool  receiver = material.Shadow() != nullptr;
-        const bool  lit = material.Standard() || material.Phong() || material.Lambert() || receiver;
-        const bool  mapped   = material.map_ && !receiver;
-        const auto* coat     = ActiveClearcoat(material);
-        const auto* standard = material.Standard();
-        const auto* normal   = material.Normal();
-        const auto  blend    = material.RasterBlendMode();
-        const auto& colorMap = normal ? normal->normal_map_ : material.map_;
-        auto        key      = PipelineKey{
-                        .program_     = normal ? (colorMap ? Program::NORMAL_MAPPED : Program::NORMAL)
-                                        : lit ? (mapped ? Program::LIT_MAPPED : Program::LIT)
-                                              : (mapped ? Program::MAPPED : Program::MESH),
-                        .format_      = target.format_,
-                        .samples_     = target.samples_,
-                        .blend_       = blend == MaterialBlendMode::ADDITIVE
-                                            ? 2u
-                                            : unsigned(blend == MaterialBlendMode::NORMAL),
-                        .side_        = draw.RasterSide(),
-                        .compare_     = material.depth_func_,
-                        .depth_test_  = material.depth_test_,
-                        .depth_write_ = draw.DepthWrite(),
-                        .color_write_ = material.color_write_,
-                        .wireframe_   = draw.Wireframe(),
-                        .mirrored_    = glm::determinant(glm::mat3(draw.model_)) < 0,
-                        .deformed_    = !draw.Palette().empty() || !draw.Morph().empty(),
-                        .shadows_ = lit && pass.shadows_ && draw.receive_shadow_ && material.ReceivesShadows(),
-                        .transmission_    = material.Transmissive(),
-                        .clearcoat_       = coat != nullptr,
-                        .shadow_receiver_ = receiver,
-                        .substrate_       = HasSubstrate(standard),
-                        .topology_        = geometry.IsLine() ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE
-                                                              : D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
-                        .alpha_coverage_ = draw.AlphaToCoverage(),
-                        .alpha_hash_     = material.alpha_hash_};
-        const auto transform = ShiftClip(draw.transform_, pass.clip_shift_);
-        const auto tint      = lit ? draw.MaterialColor() : draw.UnlitTint();
-        if (lit) {
+        const bool  reflected   = planarCapture != nullptr;
+        const bool  receiver    = !reflected && material.Shadow() != nullptr;
+        const auto* standard    = reflected ? nullptr : material.Standard();
+        const bool  matcap      = !reflected && material.Matcap();
+        const bool  toon        = !reflected && material.Toon();
+        const bool  forward     = !reflected && (material.Lit() || matcap || receiver);
+        const bool  mapped      = material.map_ && !receiver;
+        const auto* coat        = reflected ? nullptr : ActiveClearcoat(material);
+        const auto* normal      = reflected ? nullptr : material.Normal();
+        const auto* sprite      = reflected ? nullptr : material.SpriteSettings();
+        const bool  spriteAlpha = sprite && bool(sprite->alpha_map_);
+        const auto* depth       = reflected ? nullptr : material.Depth();
+        const bool  depthMapped = depth && depth->alpha_test_ > 0 && (mapped || depth->alpha_map_);
+        const auto* cube        = reflected ? nullptr : material.EnvironmentParameters();
+        const bool  hasCube =
+            cube && cube->env_map_ && (cube->env_map_->Atlas() || draw.cube_target_);
+        const bool  activeCube  = hasCube && cube->reflectivity_ != 0;
+        const bool  basicMaps   = !reflected && material.MappedUnlit(hasCube);
+        const bool  basicCube   = basicMaps && activeCube;
+        const bool  classicCube = forward && hasCube;
+        const auto  blend       = BindMaterialBlend(material, target.format_);
+        const auto& colorMap    = normal ? SurfaceDetail(material) : material.map_;
+        auto        program     = mapped ? Program::MAPPED : Program::MESH;
+        if (reflected) {
+            program = draw.reflection_depth_ ? Program::DEPTH_MIRROR : Program::PLANAR_MIRROR;
+        } else if (depth) {
+            program = depthMapped ? Program::MESH_DEPTH_MAPPED : Program::MESH_DEPTH;
+        } else if (normal) {
+            program = colorMap ? Program::NORMAL_MAPPED : Program::NORMAL;
+        } else if (sprite) {
+            program = spriteAlpha ? Program::SPRITE_ALPHA
+                      : mapped    ? Program::SPRITE_MAPPED
+                                  : Program::SPRITE;
+        } else if (matcap) {
+            program = mapped ? Program::MATCAP_MAPPED : Program::MATCAP;
+        } else if (toon) {
+            program = mapped ? Program::TOON_MAPPED : Program::TOON;
+        } else if (classicCube) {
+            program = mapped ? Program::LIT_CUBE_MAPPED : Program::LIT_CUBE;
+        } else if (forward) {
+            program = mapped ? Program::LIT_MAPPED : Program::LIT;
+        } else if (basicMaps) {
+            program = basicCube ? Program::BASIC_CUBE : Program::BASIC_MAPS;
+        }
+
+        /*
+         * Depth, Sprite and Shadow have their own coverage rules. They share a PSO
+         * across both values of the inherited stochastic coverage flag.
+         */
+        const bool hashed = !reflected && !depth && !sprite && !receiver && material.alpha_hash_;
+
+        /*
+         * Winding follows the model determinant. Negative scales must still expose the
+         * selected material face before the cache canonicalizes equivalent states.
+         */
+        auto key = PipelineKey{
+            .program_     = program,
+            .format_      = target.format_,
+            .samples_     = target.samples_,
+            .blend_       = blend.key_,
+            .side_        = draw.RasterSide(),
+            .compare_     = material.depth_func_,
+            .depth_test_  = material.depth_test_,
+            .depth_write_ = draw.DepthWrite(),
+            .color_write_ = material.color_write_,
+            .mirrored_    = glm::determinant(glm::mat3(draw.model_)) < 0,
+            .deformed_    = !draw.Palette().empty() || !draw.Morph().empty(),
+            .shadows_ =
+                !reflected && pass.shadows_ && draw.receive_shadow_ && material.ReceivesShadows(),
+            .transmission_       = !reflected && material.Transmissive(),
+            .clearcoat_          = coat != nullptr,
+            .shadow_receiver_    = receiver,
+            .substrate_          = HasSubstrate(standard),
+            .topology_           = draw.Topology() == PrimitiveTopology::TRIANGLES
+                                       ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE
+                                       : D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE,
+            .alpha_coverage_     = draw.AlphaToCoverage(),
+            .alpha_hash_         = hashed,
+            .scale_blend_source_ = bool(blend.source_scale_),
+            .displacement_       = (depth && depth->displacement_map_) ||
+                             (normal && normal->displacement_map_) ||
+                             (forward && !receiver && material.ForwardSurface().displacement_map_)};
+        InstanceBinding instance;
+        UINT            placementCount = 1;
+        if (draw.instance_group_ && !captureBackface &&
+            blend.key_ == BlendKey(MaterialBlendMode::NONE)) {
             /*
-             * All packets of this View share the light block and GGX integration image.
-             * Allocate a new material range only for the transform and surface factors.
+             * Bound the batch by the next optical phase so a collapsed command cannot skip
+             * the glass backdrop capture. The shared planner also separates winding and poses.
              */
-            if (!lightingBound) {
+            const auto batchEnd = i < opaqueEnd
+                                      ? opaqueEnd
+                                      : i < pass.transmission_start_.value_or(end)
+                                            ? *pass.transmission_start_
+                                            : end;
+            const auto candidates = std::span{frame.draws_}.subspan(i, batchEnd - i);
+            instance              = instances_.Stage(
+                device_,
+                *slot_,
+                candidates,
+                pass.reuse_sample_instances_,
+                frame.mesh_instance_stats_);
+            placementCount = static_cast<UINT>(instance.count_);
+            if (placementCount > 1) {
+                key.instanced_ = true;
+                key.deformed_  = instance.morph_ != 0;
+            }
+        }
+        auto tint = (forward || sprite || basicMaps) ? draw.MaterialColor() : draw.UnlitTint();
+        if (sprite) {
+            /*
+             * Sprite cutouts and blending consume tint alpha even without a base texture.
+             */
+            tint.a_ *= material.Opacity();
+        }
+        if (forward) {
+            /*
+             * Matcap reads the camera normal projection and fog. Scene-lit surfaces
+             * and shadow receivers additionally need the full light and shadow blocks.
+             */
+            if (matcap) {
+                bindRaster(true);
+            } else if (!lightingBound) {
                 static_assert(sizeof(SceneRasterUniforms) == 13 * 16);
-                const auto size =
-                    pass.environment_ ? pass.environment_->GetImage().size_ : PixelSize{1, 1};
+                const auto size = pass.environment_target_
+                                      ? frame.targets_[*pass.environment_target_].size_
+                                      : (pass.environment_ ? pass.environment_->GetImage().size_
+                                                           : PixelSize{1, 1});
                 const auto opticalSize =
                     pass.HasUniformTransmissionBackdrop() ? PixelSize{1, 1} : pass.clip_.Size();
                 const glm::vec4 extent{
@@ -1654,29 +2552,46 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
                 }
                 lightingBound = rasterBound = true;
             }
-            const auto maps = SurfaceMaps(material);
+            const auto maps = SurfaceMaps(material, activeCube);
             if (!receiver && lastLitMaterial != &material) {
-                if (!integration) {
+                if (classicCube) {
+                    bindMaterialCube(
+                        material.EnvironmentAtlas(), activeCube ? draw.cube_target_ : std::nullopt);
+                } else if (!matcap && !toon) {
                     /*
-                     * A shadow receiver needs only the light block and atlas. Bind both
-                     * lighting images on the first ordinary lit draw in this view.
+                     * Restore scene radiance after an intervening explicit cube. The GGX
+                     * integration table is independent and binds only once per View.
                      */
-                    integration = textures_.Get(SpecularIntegration(), *slot_);
-                    BindImage(integration, 3);
-                    BindImage(
-                        pass.environment_ ? textures_.Get(pass.environment_, *slot_) : integration,
-                        kEnvironmentRoot);
+                    if (!integration) {
+                        integration = textures_.Get(SpecularIntegration(), *slot_);
+                        BindImage(integration, 3);
+                        sceneEnvironment = pass.environment_target_
+                                               ? captureImage(*pass.environment_target_)
+                                               : (pass.environment_
+                                                      ? textures_.Get(pass.environment_, *slot_)
+                                                      : integration);
+                    }
+                    bindEnvironment(sceneEnvironment);
                 }
                 lastLitMaterial = &material;
-                BindCoreImages(maps, integration);
+                BindCoreImages(maps);
                 const auto mapCount =
-                    key.transmission_ ? maps.size() : LitMaterial::raster_map_count_;
+                    key.transmission_ ? LitMaterial::map_count_ : LitMaterial::raster_map_count_;
                 for (UINT slot = 0; slot < mapCount; ++slot) {
                     const auto* map    = maps[slot];
                     const bool  active = map && *map;
-                    list->SetGraphicsRootDescriptorTable(
+                    BindDescriptorTable(
                         kSurfaceSamplerRoot + slot,
                         textures_.Sampler(active ? (*map)->Sampling() : TextureSampling{}));
+                }
+                if (key.displacement_) {
+                    /*
+                     * Height is part of the same native image tuple, but sampling in
+                     * the vertex stage stays independent of every optical texture.
+                     */
+                    const auto& height = *maps[LitMaterial::height_slot_];
+                    BindDescriptorTable(
+                        kLitHeightSamplerRoot, textures_.Sampler(height->Sampling()));
                 }
                 if (coat) {
                     const auto coatMaps = ClearcoatMaps(*coat);
@@ -1685,7 +2600,7 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
                         BindImage(
                             map ? textures_.Get(map, *slot_) : integration,
                             kClearcoatImageRoot + slot);
-                        list->SetGraphicsRootDescriptorTable(
+                        BindDescriptorTable(
                             kClearcoatSamplerRoot + slot,
                             textures_.Sampler(map ? map->Sampling() : TextureSampling{}));
                     }
@@ -1699,7 +2614,7 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
                     const auto& image = material_data_.Get(*substrate);
                     BindImage(
                         image ? textures_.Get(image, *slot_) : integration, kSubstrateImageRoot);
-                    list->SetGraphicsRootDescriptorTable(
+                    BindDescriptorTable(
                         kSubstrateSamplerRoot,
                         textures_.Sampler(image ? image->Sampling() : TextureSampling{}));
                 } else {
@@ -1712,17 +2627,28 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
              * footprint. Volume and coating programs read the extended constant data.
              */
             const auto materialBytes = coat || key.substrate_ ? sizeof(materialData)
-                                       : key.transmission_
-                                           ? offsetof(LitMaterial, coat_)
-                                           : offsetof(LitMaterial, coordinates_) +
-                                                 LitMaterial::raster_map_count_ * sizeof(TextureUv);
-            const auto block         = slot_->Upload(
-                device_, materialBytes + (key.substrate_ ? sizeof(SubstrateMaterial) : 0), 256);
+                                       : key.transmission_    ? offsetof(LitMaterial, coat_)
+                                                              : kLitRasterBytes;
+            const auto blockBytes    = key.displacement_
+                                           ? kLitHeightOffset + 3 * sizeof(glm::vec4)
+                                           : materialBytes +
+                                              (key.substrate_ ? sizeof(SubstrateMaterial) : 0) +
+                                              (classicCube ? sizeof(MaterialCubeUniforms) : 0);
+            const auto block         = slot_->Upload(device_, blockBytes, 256);
             std::memcpy(block.data_, &materialData, materialBytes);
             if (key.substrate_) {
                 const auto extra = SubstrateMaterial::Pack(
                     *standard, *substrate, !geometry.SecondaryUvs().empty());
                 std::memcpy(block.data_ + materialBytes, &extra, sizeof(extra));
+            }
+            if (classicCube) {
+                const auto mapping = MaterialCubeUniforms::Pack(draw, *cube, false);
+                std::memcpy(block.data_ + kLitRasterBytes, &mapping, sizeof(mapping));
+            }
+            if (key.displacement_) {
+                const auto height =
+                    PackVertexHeight(material.ForwardSurface(), !geometry.SecondaryUvs().empty());
+                std::memcpy(block.data_ + kLitHeightOffset, height.data(), sizeof(height));
             }
             list->SetGraphicsRootConstantBufferView(4, block.Address());
         } else if (normal) {
@@ -1734,47 +2660,129 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
             const auto data = PackLighting(draw, key.mirrored_, SurfaceMaps(material), nullptr);
             const auto bytes =
                 offsetof(LitMaterial, coordinates_) + (colorMap ? sizeof(TextureUv) : 0);
-            const auto block = slot_->Upload(device_, bytes, 256);
+            const auto block = slot_->Upload(
+                device_, key.displacement_ ? kLitRasterBytes + 3 * sizeof(glm::vec4) : bytes, 256);
             std::memcpy(block.data_, &data, bytes);
+            if (key.displacement_) {
+                /*
+                 * The normal vertex shader reads its height controls after the common
+                 * six UV slots. Only authored surface detail needs the first of those slots.
+                 */
+                const auto height =
+                    PackVertexHeight(normal->Surface(), !geometry.SecondaryUvs().empty());
+                std::memcpy(block.data_ + kLitRasterBytes, height.data(), sizeof(height));
+                BindHeightMap(normal->displacement_map_);
+                lastLitMaterial = nullptr;
+            }
             list->SetGraphicsRootConstantBufferView(4, block.Address());
         } else {
             bindRaster();
+            if (reflected) {
+                BindPlanarParameters(frame, pass, draw, target);
+            }
         }
-        list->SetGraphicsRoot32BitConstants(0, 16, &transform, 0);
+        if (key.instanced_) {
+            /*
+             * The mesh read slot normally holds the skin stream. Batched draws use it for
+             * placements and keep the same immutable Morph deltas and influence registers.
+             */
+            list->SetGraphicsRootShaderResourceView(6, instance.placements_);
+            list->SetGraphicsRoot32BitConstants(0, 2, &pass.clip_shift_, 0);
+            if (key.deformed_) {
+                const auto meshAddress = meshBuffer->resource_->GetGPUVirtualAddress();
+                list->SetGraphicsRootShaderResourceView(8, instance.morph_);
+                list->SetGraphicsRootShaderResourceView(9, meshAddress + meshBuffer->morph_offset_);
+            }
+        } else {
+            const auto transform = ShiftClip(draw.transform_, pass.clip_shift_);
+            list->SetGraphicsRoot32BitConstants(0, 16, &transform, 0);
+            if (key.deformed_) {
+                BindPose(draw, *meshBuffer);
+            }
+        }
         SetColor(list, &tint);
-        const bool secondary = !geometry.SecondaryUvs().empty();
-        if (lastMap != &material || lastSecondary != secondary ||
-            lastRaster != draw.raster_material_) {
-            lastMap       = &material;
-            lastSecondary = secondary;
-            lastRaster    = draw.raster_material_;
-            auto uv       = PackTextureUv(material.map_, secondary);
+        const bool secondary       = !geometry.SecondaryUvs().empty();
+        const bool worldEmitter = diffuse_guide_active_ && draw.world_emitter_;
+        const bool bindingsChanged = lastMap != &material || lastSecondary != secondary ||
+                                     lastRaster != draw.raster_material_ ||
+                                     lastWorldEmitter != worldEmitter;
+        if (bindingsChanged) {
+            lastMap          = &material;
+            lastSecondary    = secondary;
+            lastWorldEmitter = worldEmitter;
+            lastRaster       = draw.raster_material_;
+            auto uv          = PackTextureUv(material.map_, secondary);
             /*
              * The affine transform uses XYZ from its second row. Keep the per-material
              * fog opt-out in its remaining component without adding a root binding.
              */
             uv[1].w = float(!material.fog_);
-            BindRasterMaterial(frame, uv, lastRaster);
-            if (normal ? bool(colorMap) : mapped) {
+            BindRasterMaterial(
+                frame, uv, lastRaster, blend.source_scale_ ? &*blend.source_scale_ : nullptr,
+                worldEmitter);
+            if (depth) {
+                BindMeshDepth(
+                    draw,
+                    depth->Surface(),
+                    depth->alpha_map_,
+                    {float(depth->depth_packing_),
+                     material.Opacity(),
+                     depth->alpha_test_,
+                     float(depthMapped)});
+                lastLitMaterial = nullptr;
+            } else if (basicMaps) {
+                if (basicCube) {
+                    bindMaterialCube(material.EnvironmentAtlas(), draw.cube_target_);
+                } else {
+                    BindBasicMaps(draw, nullptr, true);
+                }
+                lastLitMaterial = nullptr;
+            } else if (spriteAlpha) {
+                /*
+                 * Keep the mask's UV transform and sampler independent of the base map.
+                 * A mask-only sprite borrows its image for the unused base table on tier 1.
+                 */
+                const auto& alpha   = sprite->alpha_map_;
+                const auto& baseMap = colorMap ? colorMap : alpha;
+                const auto  alphaUv = PackTextureUv(alpha, secondary);
+                const auto  upload  = slot_->Upload(
+                    device_, sizeof(alphaUv), D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
+                std::memcpy(upload.data_, alphaUv.data(), sizeof(alphaUv));
+                list->SetGraphicsRootConstantBufferView(4, upload.Address());
+                BindImage(textures_.Get(baseMap, *slot_));
+                BindImage(textures_.Get(alpha, *slot_), kClearcoatImageRoot);
+                BindDescriptorTable(2, textures_.Sampler(baseMap->Sampling()));
+                BindDescriptorTable(
+                    kClearcoatSamplerRoot, textures_.Sampler(alpha->Sampling()));
+                lastLitMaterial = nullptr;
+            } else if (!reflected && (normal ? bool(colorMap) : mapped)) {
                 BindImage(textures_.Get(colorMap, *slot_));
-                list->SetGraphicsRootDescriptorTable(2, textures_.Sampler(colorMap->Sampling()));
+                BindDescriptorTable(2, textures_.Sampler(colorMap->Sampling()));
             }
         }
-        if (key.deformed_) {
-            BindPose(draw, *meshBuffer);
+        if (basicCube) {
+            /*
+             * Unlike image descriptors, object matrices belong to each cube draw.
+             * Update its vertex constants even when the material is shared.
+             */
+            BindBasicMaps(draw, &viewLighting, bindingsChanged);
         }
         const auto  palette = draw.Palette();
         const auto  morph   = draw.Morph();
         const float coverage[]{
-            material.UnlitAlphaThreshold(),
+            sprite ? sprite->alpha_test_ : material.UnlitAlphaThreshold(),
             float(!geometry.Colors().empty()),
-            float(!palette.empty()),
-            float(morph.size())};
+            float(
+                sprite           ? material.Transparent()
+                : key.instanced_ ? instance.compact_
+                                 : !palette.empty()),
+            sprite ? float(mapped) : float(morph.size())};
         list->SetGraphicsRoot32BitConstants(0, 4, coverage, kCoverageWord);
+        const auto bias  = draw.DepthBias();
         const auto issue = [&](MaterialSide side) {
             key.side_ = side;
-            BindPipeline(key);
-            DrawGeometryRange(draw, *meshBuffer, range);
+            BindPipeline(key, bias);
+            DrawGeometryRange(draw, *meshBuffer, range, placementCount);
         };
         const bool splitFaces = !captureBackface && draw.SplitsTransparentFaces();
         if (splitFaces) {
@@ -1783,9 +2791,25 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
         } else {
             issue(captureBackface ? MaterialSide::BACK : key.side_);
         }
-        frame.RecordMeshInstances(draw, 1, splitFaces ? 2 : 1);
+        frame.RecordMeshInstances(draw, placementCount, splitFaces ? 2 : 1);
+        i += placementCount - 1;
+    }
+    if (planarCapture) {
+        SetPlanarCaptureReadable(*planarCapture, false);
     }
     finishRange();
+    if (ambient_guide_active_ || diffuse_guide_active_ || reflection_guide_active_) {
+        finishScreen();
+    }
+    /*
+     * Publish every borrowed attachment in its original state for later passes,
+     * including a future cube-camera update that uses a retained atlas as output.
+     */
+    for (const auto* sampled : sampledCaptures) {
+        Transition(
+            list, sampled->color_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+            D3D12_RESOURCE_STATE_COMMON);
+    }
     if (backdropImage) {
         Transition(
             list,
@@ -1822,7 +2846,10 @@ void Encoder::DrawCanvas(const Frame& frame, const CanvasPass& pass) {
     SetRegion(list, Full(target.size_), pass.clip_, target.size_);
     BindTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     list->IASetVertexBuffers(0, 1, &vertices);
-    BindPipeline({.program_ = Program::CANVAS, .format_ = target.format_, .blend_ = 1});
+    BindPipeline(
+        {.program_ = Program::CANVAS,
+         .format_  = target.format_,
+         .blend_   = BlendKey(MaterialBlendMode::NORMAL)});
     list->DrawInstanced(4, UINT(pass.count_), 0, 0);
     Transition(
         list, target.color_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON);
@@ -1852,7 +2879,7 @@ void Encoder::BindImage(
         if (next_image_ >= slot_->image_capacity_) {
             throw std::length_error("D3D12 frame exceeded its reserved image descriptors");
         }
-        auto cpu = slot_->images_->GetCPUDescriptorHandleForHeapStart();
+        auto cpu = slot_->image_cpu_;
         cpu.ptr += offset;
         D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
         desc.Format                    = format;
@@ -1864,39 +2891,44 @@ void Encoder::BindImage(
             image, format == DXGI_FORMAT_UNKNOWN ? nullptr : &desc, cpu);
         ++next_image_;
     }
-    auto gpu = slot_->images_->GetGPUDescriptorHandleForHeapStart();
+    auto gpu = slot_->image_gpu_;
     gpu.ptr += offset;
-    slot_->list_->SetGraphicsRootDescriptorTable(root, gpu);
+    BindDescriptorTable(root, gpu);
 }
 
 /**
  * @brief Write the core and volume lighting descriptors once per unique image tuple.
- * @param maps Immutable material maps whose shared image owns every descriptor resource.
- * @param fallback Already resident integration texture used for inactive slots.
+ * @param maps Immutable material maps whose shared image owns every sampled resource.
  */
-void Encoder::BindCoreImages(const LitMaps& maps, ID3D12Resource* fallback) {
+void Encoder::BindCoreImages(const LitMaps& maps) {
     const auto [entry, created] = core_images_.try_emplace(CoreImages(maps), next_image_);
-    auto gpu                    = slot_->images_->GetGPUDescriptorHandleForHeapStart();
+    auto gpu                    = slot_->image_gpu_;
     gpu.ptr += entry->second * descriptor_step_;
     if (created) {
         /*
-         * Reserve the complete range before writing it, including fallback entries for
-         * drivers that require all shader-visible table slots to be valid.
+         * Reserve the complete range before writing it. A typed null SRV initializes
+         * an unused slot as required by tier 1, without a fallback image allocation.
          */
-        if (slot_->image_capacity_ - next_image_ < LitMaterial::map_count_) {
+        if (slot_->image_capacity_ - next_image_ < LitMaterial::descriptor_count_) {
             throw std::length_error("D3D12 frame exceeded its reserved surface descriptors");
         }
-        auto cpu = slot_->images_->GetCPUDescriptorHandleForHeapStart();
+        auto cpu = slot_->image_cpu_;
         cpu.ptr += next_image_ * descriptor_step_;
-        next_image_ += LitMaterial::map_count_;
-        for (unsigned slot = 0; slot < LitMaterial::map_count_; ++slot) {
+        next_image_ += LitMaterial::descriptor_count_;
+        constexpr D3D12_SHADER_RESOURCE_VIEW_DESC nullImage{
+            .Format                  = DXGI_FORMAT_R8G8B8A8_UNORM,
+            .ViewDimension           = D3D12_SRV_DIMENSION_TEXTURE2D,
+            .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            .Texture2D               = {.MipLevels = 1}};
+        for (unsigned slot = 0; slot < maps.size(); ++slot) {
             const auto* map    = maps[slot];
-            auto*       native = map && *map ? textures_.Get(*map, *slot_) : fallback;
-            device_->CreateShaderResourceView(native, nullptr, cpu);
+            auto*       native = map && *map ? textures_.Get(*map, *slot_) : nullptr;
+            device_->CreateShaderResourceView(native, native ? nullptr : &nullImage, cpu);
             cpu.ptr += descriptor_step_;
         }
+        WriteRectAreaDescriptor(cpu);
     }
-    slot_->list_->SetGraphicsRootDescriptorTable(kCoreImagesRoot, gpu);
+    BindDescriptorTable(kCoreImagesRoot, gpu);
 }
 
 /**
@@ -1930,7 +2962,7 @@ void Encoder::DrawImage(
         bindings[index + 1] =
             input ? ImageInput{input->color_.Get()}
                   : ImageInput{
-                        textures_.Get(texture, *slot_), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE};
+                        textures_.Get(texture, *slot_), kMaterialImageState};
     }
     DrawFullscreen(
         target,
@@ -1942,6 +2974,80 @@ void Encoder::DrawImage(
         std::span{bindings}.first(inputs.size() + 1),
         clear,
         texture ? texture->Sampling() : TextureSampling{});
+}
+
+/**
+ * @brief Issue one native target binding and one barrier pair for an ordered layer run.
+ * @param target Parent attachment produced or updated by every layer.
+ * @param passes Consecutive composites with no intervening writes to their sources.
+ */
+void Encoder::DrawComposites(Target& target, std::span<const FramePass> passes) {
+    auto* list        = slot_->list_.Get();
+    auto* destination = target.color_.Get();
+    auto& barriers    = composite_barriers_;
+    barriers.clear();
+    barriers.push_back({
+        .Type       = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+        .Transition = {
+                       destination, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                       D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET}
+    });
+
+    /*
+     * Every layer only samples its source. Transition all of them together, and
+     * reject feedback before recording any command for this destination.
+     */
+    for (const auto& entry : passes) {
+        const auto& layer  = std::get<CompositePass>(entry);
+        auto*       source = active_targets_[layer.source_]->color_.Get();
+        if (source == destination) {
+            throw std::logic_error("D3D12 composite cannot sample its destination color");
+        }
+        barriers.push_back({
+            .Type       = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+            .Transition = {
+                           source, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                           D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE}
+        });
+    }
+
+    /*
+     * Source aliases need one barrier even when several layers sample them.
+     * Sorting transitions leaves the actual blending order untouched.
+     */
+    const auto resource = [](const auto& barrier) { return barrier.Transition.pResource; };
+    auto       reads    = std::span{barriers}.subspan(1);
+    std::ranges::sort(reads, {}, resource);
+    const auto redundant = std::ranges::unique(reads, {}, resource);
+    barriers.resize(static_cast<std::size_t>(redundant.begin() - reads.begin()) + 1);
+
+    const auto rtv = target.ColorView(device_, 0);
+    list->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
+    list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    BindTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+    /*
+     * Keep each layer's clear, crop and blend state. In particular, viewport
+     * clipping must not stretch the sampled portion of a partially visible View.
+     */
+    for (const auto& entry : passes) {
+        const auto& layer = std::get<CompositePass>(entry);
+        if (layer.clear_) {
+            Clear(list, rtv, *layer.clear_);
+        }
+        BindImage(active_targets_[layer.source_]->color_.Get());
+        SetRegion(list, layer.destination_, layer.clip_, target.size_);
+        BindPipeline(
+            {.program_ = Program::COMPOSITE,
+             .format_  = target.format_,
+             .blend_   = BlendKey(
+                 layer.accumulate_ ? MaterialBlendMode::ADDITIVE : MaterialBlendMode::NORMAL)});
+        const float controls[]{
+            layer.grayscale_, layer.opacity_, layer.film_offset_[0], layer.film_offset_[1]};
+        SetColor(list, controls);
+        list->DrawInstanced(3, 1, 0, 0);
+    }
+    RestoreFullscreen(list, barriers);
 }
 
 /**
@@ -1985,7 +3091,7 @@ std::span<D3D12_RESOURCE_BARRIER> Encoder::BeginFullscreen(
          * An authored image already has shader-read state. A reused attachment
          * may occupy several bindings, but only its first use needs a barrier.
          */
-        if (input.state_ != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE &&
+        if ((input.state_ & D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) == 0 &&
             std::ranges::none_of(inputs.first(index), [&](const ImageInput& previous) {
                 return previous.resource_ == input.resource_;
             })) {
@@ -2032,12 +3138,15 @@ void Encoder::DrawFullscreen(
     auto* list = slot_->list_.Get();
     if (program == Program::COLOR_EFFECT || program == Program::TRANSITION ||
         program == Program::OUTLINE) {
-        list->SetGraphicsRootDescriptorTable(2, textures_.Sampler(sampling));
+        BindDescriptorTable(2, textures_.Sampler(sampling));
     }
     std::array<D3D12_RESOURCE_BARRIER, std::size(kImageInputRoots) + 1> barriers{};
     const auto                                                          transitions =
         BeginFullscreen(target, viewport, clip, inputs, kImageInputRoots, barriers, clear);
-    BindPipeline({.program_ = program, .format_ = target.format_, .blend_ = blend});
+    BindPipeline(
+        {.program_ = program,
+         .format_  = target.format_,
+         .blend_   = BlendKey(static_cast<MaterialBlendMode>(blend))});
     if (controls.size() > kDrawRootWords) {
         /*
          * Halftone and geometry effects have larger blocks for grids or projections.
@@ -2047,7 +3156,7 @@ void Encoder::DrawFullscreen(
             device_, controls.size_bytes(), D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
         std::memcpy(upload.data_, controls.data(), controls.size_bytes());
         list->SetGraphicsRootConstantBufferView(4, upload.Address());
-    } else {
+    } else if (!controls.empty()) {
         /*
          * Fit small blocks in the two registers after the unused mesh transform.
          * Bloom and outline constants occupy the beginning of b0.
@@ -2080,9 +3189,9 @@ void Encoder::DrawCustom(Target& source, Target& target, const ShaderPass& pass)
         const auto& texture = pass.options_->textures_[index];
         if (texture) {
             inputs[index + 1] = {
-                textures_.Get(texture, *slot_), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE};
+                textures_.Get(texture, *slot_), kMaterialImageState};
         }
-        list->SetGraphicsRootDescriptorTable(
+        BindDescriptorTable(
             Bindings::sampler_roots_[index],
             textures_.Sampler(texture ? texture->Sampling() : TextureSampling{}));
     }

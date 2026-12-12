@@ -38,7 +38,7 @@ package("xos_store_leveldb")
         "c3902ce83e185bfabff0c546490a4df8eed857ed2d9a752e8399e9c454b6525a")
     if is_plat("windows", "mingw") then
         add_patches("1.23", path.join(os.scriptdir(), "leveldb-windows.patch"),
-            "92fc2a7b89ede49a4d1306b645f7231620670bbe9cadac7d1e84f27ff5d5fe3e")
+            "15d92fb821dc9b4dda9503fa3d9e489f069a8b845f9fce8e524c17e386e4309a")
     end
     add_deps("cmake", "xos_store_snappy")
     add_links("leveldb")

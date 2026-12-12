@@ -71,6 +71,15 @@ IndirectHistory AppendIndirectHistory(
         frame.targets_.push_back(previous->atlas_);
         stage.previous_projection_ = previous->projection_;
         stage.previous_eye_weight_ = {previous->eye_, options.history_weight_};
+        /*
+         * A fixed camera would otherwise accumulate identical rays on every update.
+         * A coprime stride visits all 64 rotations before repeating. Keep the first
+         * frame and moving-camera sequence spatially stable during reprojection.
+         */
+        if (previous->projection_ == next.projection_) {
+            next.sample_phase_  = (previous->sample_phase_ + 39u) % 64u;
+            stage.ray_rotation_ = float(next.sample_phase_) / 64.0f;
+        }
     }
     draw.screen_lighting_->history_ = stage;
     return next;

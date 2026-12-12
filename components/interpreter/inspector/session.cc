@@ -40,7 +40,9 @@ struct DispatchScope {
         dispatching_ = false;
     }
 
-    /** @brief Session flag borrowed for this dispatch. */
+    /**
+     * @brief Session flag borrowed for this dispatch.
+     */
     bool& dispatching_;
 };
 
@@ -81,7 +83,9 @@ Session::Session(
         throw std::runtime_error("an Inspector is already attached to this V8 isolate");
     }
 
-    /** @brief Isolate scopes hold the context while it is registered with V8 Inspector. */
+    /**
+     * @brief Isolate scopes hold the context while it is registered with V8 Inspector.
+     */
     v8::Isolate::Scope isolateScope(runtime_->isolate_);
     v8::HandleScope    handles(runtime_->isolate_);
     const auto         context = runtime_->context_.Get(runtime_->isolate_);
@@ -101,7 +105,9 @@ Session::~Session() {
     runtime_->inspector_          = nullptr;
     runtime_->dispatch_inspector_ = nullptr;
 
-    /** @brief Isolate scopes keep the context valid through inspector teardown. */
+    /**
+     * @brief Isolate scopes keep the context valid through inspector teardown.
+     */
     v8::Isolate::Scope isolateScope(runtime_->isolate_);
     v8::HandleScope    handles(runtime_->isolate_);
     const auto         context = runtime_->context_.Get(runtime_->isolate_);
@@ -138,7 +144,9 @@ void Session::BeforeExecution() {
  * @brief Enter V8 and process transport work on the interpreter thread.
  */
 void Session::Poll() {
-    /** @brief Access to the interpreter's context for inspector evaluations. */
+    /**
+     * @brief Access to the interpreter's context for inspector evaluations.
+     */
     v8::Isolate::Scope isolateScope(runtime_->isolate_);
     v8::HandleScope    handles(runtime_->isolate_);
     v8::Context::Scope contextScope(runtime_->context_.Get(runtime_->isolate_));
@@ -151,7 +159,9 @@ void Session::Poll() {
  * @return True if the current session received the startup release command.
  */
 bool Session::WaitForDebugger(std::chrono::milliseconds timeout) {
-    /** @brief Absolute deadline used across connection and command changes. */
+    /**
+     * @brief Absolute deadline used across connection and command changes.
+     */
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     do {
         Poll();
@@ -180,7 +190,9 @@ void Session::BreakOnNextStatement() {
  * @brief Request a pause without polling again after a successful debugger handshake.
  */
 void Session::SchedulePause() {
-    /** @brief Access to V8 while setting the next-statement pause. */
+    /**
+     * @brief Access to V8 while setting the next-statement pause.
+     */
     v8::Isolate::Scope isolateScope(runtime_->isolate_);
     v8::HandleScope    handles(runtime_->isolate_);
     v8::Context::Scope contextScope(runtime_->context_.Get(runtime_->isolate_));
@@ -195,12 +207,15 @@ void Session::Dispatch() {
     if (dispatching_ || paused_) {
         return;
     }
+
     /**
      * @brief Avoids processing new commands from a reentrant host function.
      */
     DispatchScope scope(dispatching_);
 
-    /** @brief Snapshot used to discard commands across disconnect and reconnect. */
+    /**
+     * @brief Snapshot used to discard commands across disconnect and reconnect.
+     */
     const auto active = transport_.GetClient();
     if (active != client_) {
         session_.reset();
@@ -215,10 +230,17 @@ void Session::Dispatch() {
                 v8_inspector::V8Inspector::kWaitingForDebugger);
         }
     }
-    if (session_) {
-        while (auto message = transport_.TakeMessage(client_)) {
-            session_->dispatchProtocolMessage(ProtocolText(*message));
+
+    /**
+     * @brief Leave room for application work even if the client continuously sends commands.
+     */
+    constexpr int kMaxBatch = 64;
+    for (int index = 0; session_ && index < kMaxBatch; ++index) {
+        auto message = transport_.TakeMessage(client_);
+        if (!message) {
+            break;
         }
+        session_->dispatchProtocolMessage(ProtocolText(*message));
     }
 }
 
@@ -232,7 +254,10 @@ void Session::runMessageLoopOnPause(int contextGroupId) {
     }
 
     paused_ = true;
-    /** @brief Deadline for resuming if the debugging client stops responding. */
+
+    /**
+     * @brief Deadline for resuming if the debugging client stops responding.
+     */
     const auto deadline = std::chrono::steady_clock::now() + pause_timeout_;
     try {
         while (paused_ && transport_.GetClient() == client_ &&
@@ -302,7 +327,7 @@ void Session::sendNotification(std::unique_ptr<v8_inspector::StringBuffer> messa
 }
 
 /**
- * @brief Complete the channel flush. Transport sends are synchronous.
+ * @brief Leave queued responses with the asynchronous transport writer.
  */
 void Session::flushProtocolNotifications() {
 }
@@ -317,7 +342,9 @@ void Session::Send(v8_inspector::StringView message) {
             transport_.Send(
                 client_, {reinterpret_cast<const char*>(message.characters8()), message.length()});
         } else {
-            /** @brief Handles and text for UTF-16 messages that need WebSocket UTF-8 encoding. */
+            /**
+             * @brief Handles and text for UTF-16 messages that need WebSocket UTF-8 encoding.
+             */
             v8::HandleScope handles(runtime_->isolate_);
             const auto      text = Detail::RequireLocal(
                 v8::String::NewFromTwoByte(

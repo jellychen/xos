@@ -5,7 +5,12 @@
 
 #include "arch/foreground.h"
 
+#include "abi/file.h"
+#include "abi/poll.h"
 #include "abi/syscall.h"
+#include "fs/vfs.h"
+#include "kernel/frame-allocator.h"
+#include "process/descriptor-table.h"
 #include "arch/alarm.h"
 #include "fs/rom.h"
 #include "kernel/console.h"
@@ -33,7 +38,19 @@ using namespace Abi;
 // Writable supervisor aliases are outside the user window.
 alignas(kForegroundPageBytes) constinit unsigned char g_frames[kForegroundPageCount]
                                                               [kForegroundPageBytes]{};
-constinit bool g_present[kForegroundPageCount]{};
+constinit bool            g_present[kForegroundPageCount]{};
+constinit bool            g_writable[kForegroundPageCount]{};
+constinit DescriptorTable g_table{};
+constinit OpenDescription g_input{DescriptorKind::CONSOLE_IN, 0, nullptr, kReadOnly};
+constinit OpenDescription g_output{DescriptorKind::CONSOLE_OUT, 0, nullptr, kWriteOnly};
+
+/** @brief Shared cursor and backend reference kept alive by descriptor aliases. */
+struct Handle : OpenDescription {
+    VfsNode node_;
+    size_t  offset_;
+};
+
+constinit KernelObjectPool<Handle> g_handles;
 
 // Bound time in the UART syscall while the watchdog interrupt is masked.
 constexpr size_t kMaximumConsoleWrite = 512;
@@ -59,7 +76,8 @@ void ResetUserMemory() noexcept {
 void MapUserPage(unsigned page, bool writable, bool executable) noexcept {
     __builtin_memset(g_frames[page], 0, kForegroundPageBytes);
     SetForegroundPage(page, reinterpret_cast<uintptr_t>(g_frames[page]), writable, executable);
-    g_present[page] = true;
+    g_present[page]  = true;
+    g_writable[page] = writable;
 }
 
 /**
@@ -157,7 +175,7 @@ uintptr_t LoadProgram(const RomFile& file) noexcept {
  * @param count Byte count.
  * @return True when the buffer is empty or lies entirely in mapped user pages.
  */
-bool ReadableUserRange(uintptr_t address, size_t count) noexcept {
+bool UserRange(uintptr_t address, size_t count, bool write = false) noexcept {
     if (count == 0) {
         return true;
     }
@@ -169,11 +187,165 @@ bool ReadableUserRange(uintptr_t address, size_t count) noexcept {
     for (size_t page = offset / kForegroundPageBytes;
          page <= (offset + count - 1) / kForegroundPageBytes;
          ++page) {
-        if (!g_present[page]) {
+        if (!g_present[page] || (write && !g_writable[page])) {
             return false;
         }
     }
     return true;
+}
+
+/** @brief Returns the supervisor alias of a previously checked foreground address. */
+unsigned char* Alias(uintptr_t address) noexcept {
+    const size_t offset = address - kForegroundBase;
+    return &g_frames[offset / kForegroundPageBytes][offset % kForegroundPageBytes];
+}
+
+/**
+ * @brief Samples an unaligned user pollfd array after validating the full writable range.
+ * @param address Array in user memory, possibly spanning noncontiguous pages.
+ * @param count Record count, bounded by the descriptor namespace.
+ * @param timeout Milliseconds. A foreground program has no scheduler to sleep on.
+ * @return Ready count or an ABI error when a blocking wait would be required.
+ */
+intptr_t PollForeground(uintptr_t address, uintptr_t count, int timeout) noexcept {
+    if (count > kDefaultDescriptors) {
+        return -kInvalid;
+    }
+    if (!UserRange(address, count * sizeof(PollEntry), true)) {
+        return -kFault;
+    }
+    intptr_t ready = 0;
+    for (uintptr_t i = 0; i < count; ++i, address += sizeof(PollEntry)) {
+        PollEntry entry{};
+        auto*     bytes = reinterpret_cast<unsigned char*>(&entry);
+        for (size_t j = 0; j < offsetof(PollEntry, result_); ++j) {
+            bytes[j] = *Alias(address + j);
+        }
+        if (entry.fd_ >= 0) {
+            if (!g_table.Contains(entry.fd_)) {
+                entry.result_ = kPollInvalid;
+            } else {
+                const auto     kind   = g_table[entry.fd_].Get()->kind_;
+                const unsigned events = kind == DescriptorKind::FILE
+                                            ? kPollReadMask | kPollWriteMask
+                                        : kind == DescriptorKind::CONSOLE_OUT ? kPollWriteMask
+                                                                              : 0;
+                entry.result_         = entry.events_ & events;
+            }
+        }
+        for (size_t j = offsetof(PollEntry, result_); j < sizeof(PollEntry); ++j) {
+            *Alias(address + j) = bytes[j];
+        }
+        ready += entry.result_ != 0;
+    }
+    return ready || !timeout ? ready : -kUnsupported;
+}
+
+/** @brief Closes the backend only when the last descriptor alias goes away. */
+void ReleaseHandle(OpenDescription& file) noexcept {
+    auto& handle = static_cast<Handle&>(file);
+    if (handle.node_.close_) {
+        handle.node_.close_(handle.node_.object_);
+    }
+    g_handles.Destroy(handle);
+}
+
+/** @brief Reserves descriptor storage before any filesystem mutation. */
+int PathOperation(Syscall call, uintptr_t address, uintptr_t flags) noexcept {
+    char path[64];
+    for (unsigned i = 0; i < sizeof(path); ++i) {
+        if (!UserRange(address + i, 1)) {
+            return -kFault;
+        }
+        path[i] = *Alias(address + i);
+        if (!path[i]) {
+            break;
+        }
+        if (i == sizeof(path) - 1) {
+            return -kNameTooLong;
+        }
+    }
+    if (call == Syscall::UNLINK) {
+        return UnlinkVfs(path);
+    }
+    const unsigned fd = g_table.Find(0, false);
+    if (fd >= kDefaultDescriptors) {
+        return -kFileLimit;
+    }
+    Handle* file = g_handles.Create();
+    if (!file) {
+        return -kNoMemory;
+    }
+    file->kind_    = DescriptorKind::FILE;
+    file->release_ = ReleaseHandle;
+    file->status_  = flags;
+    if (!g_table.Install(fd, *file, (flags & kOpenCloseOnExec) ? kCloseOnExec : 0)) {
+        g_handles.Destroy(*file);
+        return -kNoMemory;
+    }
+    const int result = OpenVfs(path, flags, file->node_);
+    if (result < 0) {
+        g_table.Reset(fd);
+        return result;
+    }
+    return fd;
+}
+
+/** @brief Copies checked user ranges through supervisor aliases, including across pages. */
+intptr_t Transfer(Handle& file, bool write, uintptr_t address, size_t count) noexcept {
+    const unsigned access = file.status_ & kAccessMask;
+    if ((write && access == kReadOnly) || (!write && access == kWriteOnly)) {
+        return -kBadDescriptor;
+    }
+    auto&        node   = file.node_;
+    const size_t size   = node.size_(node.object_);
+    size_t       offset = write && (file.status_ & kAppend) ? size : file.offset_;
+    if (!write) {
+        const size_t available = offset < size ? size - offset : 0;
+        count                  = count < available ? count : available;
+    } else if (!node.write_) {
+        return -kReadOnlyFs;
+    }
+    if (!UserRange(address, count, !write)) {
+        return -kFault;
+    }
+    size_t done = 0;
+    while (done < count) {
+        const size_t tail  = kForegroundPageBytes - (address + done) % kForegroundPageBytes;
+        const size_t chunk = count - done < tail ? count - done : tail;
+        auto*        bytes = Alias(address + done);
+        if (write) {
+            const intptr_t copied = node.write_(node.object_, offset, bytes, chunk);
+            if (copied <= 0) {
+                return done ? static_cast<intptr_t>(done) : copied;
+            }
+            offset += copied;
+            done += copied;
+        } else {
+            __builtin_memcpy(
+                bytes, static_cast<const unsigned char*>(node.data_(node.object_)) + offset, chunk);
+            offset += chunk;
+            done += chunk;
+        }
+        file.offset_ = offset;
+    }
+    return done;
+}
+
+/** @brief Implements position changes with signed overflow and negative-offset checks. */
+intptr_t Seek(Handle& file, intptr_t delta, uintptr_t origin) noexcept {
+    if (origin > 2) {
+        return -kInvalid;
+    }
+    const intptr_t base = origin == 0   ? 0
+                          : origin == 1 ? file.offset_
+                                        : file.node_.size_(file.node_.object_);
+    intptr_t       offset;
+    if (__builtin_add_overflow(base, delta, &offset) || offset < 0) {
+        return -kInvalid;
+    }
+    file.offset_ = offset;
+    return offset;
 }
 
 }  // namespace
@@ -205,11 +377,21 @@ void RunForegroundProgram(const char* name) noexcept {
     }
 
     // Launching is synchronous on the boot CPU. The board timer bounds the user execution.
+    if (!g_table.Install(0, g_input, 0) || !g_table.Install(1, g_output, 0) ||
+        !g_table.Install(2, g_output, 0)) {
+        ResetUserMemory();
+        WriteText("user: descriptor initialization failed\n");
+        return;
+    }
     SynchronizeForegroundCode();
     static_cast<void>(ArmKernelAlarm(50));
     constexpr uintptr_t stack  = kForegroundBase + kForegroundPageCount * kForegroundPageBytes;
     const unsigned      status = MiniOSEnterForeground(entry, stack);
     DisarmForegroundTimer();
+    for (unsigned fd = g_table.Find(0, true); fd < kDescriptorCount;
+         fd          = g_table.Find(fd + 1, true)) {
+        g_table.Reset(fd);
+    }
     ResetUserMemory();
     WriteText("user: status ");
     WriteNumber(status);
@@ -233,22 +415,58 @@ extern "C" intptr_t MiniOSForegroundSyscall(
     uintptr_t third) noexcept {
     using namespace XOS::MiniOS::Detail;
     using namespace XOS::MiniOS::Abi;
-    switch (static_cast<Syscall>(number)) {
+    const auto call = static_cast<Syscall>(number);
+    switch (call) {
+    case Syscall::POLL:         return PollForeground(first, second, static_cast<int>(third));
     case Syscall::EXIT_PROCESS: MiniOSLeaveForeground(static_cast<unsigned>(first) & 0xff);
-    case Syscall::WRITE:        {
-        if (first != 1 && first != 2) {
-            return -kBadDescriptor;
-        }
-        if (!ReadableUserRange(second, third)) {
-            return -kFault;
-        }
-        const auto*  bytes = reinterpret_cast<const char*>(second);
-        const size_t count = third < kMaximumConsoleWrite ? third : kMaximumConsoleWrite;
-        for (size_t index = 0; index < count; ++index) {
-            WriteCharacter(bytes[index]);
-        }
-        return static_cast<intptr_t>(count);
+    case Syscall::OPEN:
+    case Syscall::UNLINK:       return PathOperation(call, first, second);
+    case Syscall::DUP:
+    case Syscall::DUP2:
+    case Syscall::CLOSE:
+    case Syscall::LSEEK:
+    case Syscall::READ:
+    case Syscall::WRITE:        break;
+    default:                    return -kNotImplemented;
     }
-    default: return -kNotImplemented;
+    if (!g_table.Contains(first)) {
+        return -kBadDescriptor;
     }
+    auto& file = *g_table[first].Get();
+    if (call == Syscall::CLOSE) {
+        g_table.Reset(first);
+        return 0;
+    }
+    if (call == Syscall::DUP || call == Syscall::DUP2) {
+        const uintptr_t target = call == Syscall::DUP ? g_table.Find(0, false) : second;
+        if (target >= kDefaultDescriptors) {
+            return call == Syscall::DUP ? -kFileLimit : -kBadDescriptor;
+        }
+        if (target != first) {
+            if (g_table.Contains(target)) {
+                g_table.Reset(target, &file);
+            } else if (!g_table.Install(target, file, 0)) {
+                return -kNoMemory;
+            }
+        }
+        return target;
+    }
+    if (call == Syscall::LSEEK) {
+        return file.kind_ == DescriptorKind::FILE ? Seek(static_cast<Handle&>(file), second, third)
+                                                  : -kIllegalSeek;
+    }
+    if (file.kind_ == DescriptorKind::FILE) {
+        return Transfer(static_cast<Handle&>(file), call == Syscall::WRITE, second, third);
+    }
+    if (file.kind_ != DescriptorKind::CONSOLE_OUT || call != Syscall::WRITE) {
+        return -kBadDescriptor;
+    }
+    if (!UserRange(second, third)) {
+        return -kFault;
+    }
+    const size_t count = third < kMaximumConsoleWrite ? third : kMaximumConsoleWrite;
+    for (size_t i = 0; i < count; ++i) {
+        WriteCharacter(*Alias(second + i));
+    }
+    return count;
 }

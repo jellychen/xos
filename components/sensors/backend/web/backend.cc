@@ -24,8 +24,12 @@ using Pending = Result<std::optional<Reading>>;
  * @return One if exposed in a secure browser context, zero otherwise.
  */
 EM_JS(int, XosWebSensorAvailable, (const char* name), {
-    return globalThis.isSecureContext && typeof globalThis[UTF8ToString(name)] === 'function' ? 1
-                                                                                               : 0;
+    try {
+        return globalThis.isSecureContext && typeof globalThis[UTF8ToString(name)] === 'function'
+            ? 1 : 0;
+    } catch (error) {
+        return 0;
+    }
 });
 
 /**
@@ -36,13 +40,11 @@ EM_JS(int, XosWebSensorAvailable, (const char* name), {
  * @return A positive handle or a negative synchronous error category.
  */
 EM_JS(int, XosWebSensorOpen, (const char* name, double rate, unsigned capacity), {
-    const kind        = UTF8ToString(name);
-    const constructor = globalThis[kind];
-    if (!globalThis.isSecureContext || typeof constructor !== 'function') {
-        return -3;
-    }
-
+    const kind      = UTF8ToString(name);
     const translate = (error) => {
+        if (!error) {
+            return -5;
+        }
         if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
             return -1;
         }
@@ -60,6 +62,10 @@ EM_JS(int, XosWebSensorOpen, (const char* name, double rate, unsigned capacity),
 
     let sensor;
     try {
+        const constructor = globalThis[kind];
+        if (!globalThis.isSecureContext || typeof constructor !== 'function') {
+            return -3;
+        }
         const registry = Module['xosSensors'] ||= {streams : new Map(), next : 1};
         if (registry.next >= 2147483647) {
             if (registry.streams.size !== 0) {
@@ -290,6 +296,19 @@ private:
 }  // namespace
 
 /**
+ * @brief Inspects the same constructor list used for discovery without creating a catalog.
+ * @return True when a supported interface is currently exposed to this script.
+ */
+bool HasWebSensors() noexcept {
+    for (const auto& type : kBrowserTypes) {
+        if (XosWebSensorAvailable(type.second)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * @brief Discovers browser-exposed sensor interfaces without reading device data.
  * @return Exposed endpoints or an unsupported browser error.
  */
@@ -330,6 +349,9 @@ Result<std::vector<SensorInfo>> DiscoverPlatform() {
  * @return JavaScript-backed reader or permission or availability failure.
  */
 Result<std::unique_ptr<Reader>> OpenPlatform(const SensorInfo& info, const Options& options) {
+    if (!HasWebSensors()) {
+        return Result<std::unique_ptr<Reader>>::Failure({ErrorCode::UNSUPPORTED_PLATFORM});
+    }
     for (const auto& [kind, name] : kBrowserTypes) {
         if (info.kind_ != kind || info.id_ != std::string("web:") + name) {
             continue;

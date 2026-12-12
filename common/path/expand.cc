@@ -4,6 +4,7 @@
  */
 
 #include "path.h"
+#include "../files/posix-support.h"
 #include "detail.h"
 #include "../thread/scoped-blocking-call.h"
 
@@ -13,7 +14,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
 #include <pwd.h>
 #include <unistd.h>
 #endif
@@ -98,7 +99,7 @@ std::optional<std::string> Home(std::string_view name) {
     } else if (HasNul(name)) {
         return std::nullopt;
     }
-#if defined(__unix__) || defined(__APPLE__)
+#if defined(COMMON_HAS_POSIX_FILES)
     const ScopedBlockingCall blocking(BlockingType::MAY_BLOCK);
     const std::string        account(name);
     std::vector<char>        storage(1024);

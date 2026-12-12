@@ -226,13 +226,30 @@ bool CheckNativeWebView(BackendKind kind, bool layered, RenderMode mode) {
     options.render_mode_   = mode;
     const auto  window     = app->OpenWindow(options);
     std::string error;
+    bool xmlBlocked = false;
+    bool xmlFinished = false;
+    LayoutOptions layout;
+    layout.on_event_ = [&](std::string_view action, ViewEvent& event) {
+        const auto* detail = std::get_if<WebNavigationEvent>(&event.GetValue());
+        if (!detail) {
+            return;
+        }
+        if (action == "check-url" && detail->url_ == "https://blocked.invalid/xml-fixture") {
+            xmlBlocked = true;
+            event.PreventDefault();
+        } else if (action == "loaded" && event.GetPhase() == EventPhase::BUBBLE) {
+            xmlFinished = true;
+        }
+    };
     const auto  root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
-        R"(<Flex width="100%" height="100%" padding="12" gap="8" background="#204060">
+        R"(<Flex width="100%" height="100%" padding="12" gap="8" background="#204060"
+                 on-bubble-navigation-finished="loaded">
              <Button id="button" width="180" height="32" text="Skia button" />
              <WebView id="browser" width="200" height="120" user-agent="UI-Release/1.0"
+                      on-navigation-request="check-url"
                       html="&lt;title&gt;UI release fixture&lt;/title&gt;&lt;input value='offline'&gt;" />
            </Flex>)",
-        {},
+        layout,
         error));
     const auto  browser =
         root ? std::dynamic_pointer_cast<WebView>(root->FindViewById("browser")) : nullptr;
@@ -292,6 +309,13 @@ bool CheckNativeWebView(BackendKind kind, bool layered, RenderMode mode) {
         browser->SetHtml("<title>UI release fixture</title><input value='offline'>");
         const auto replay = delegate->finished_;
         if (!PumpUntil(*app, [&] { return loaded() && delegate->finished_ > replay; })) {
+            return false;
+        }
+        phase = "observe native completion and block a navigation through XML";
+        if (!xmlFinished || !browser->EvaluateJavaScript(
+                "location.href = 'https://blocked.invalid/xml-fixture'", [](auto, auto) {}) ||
+            !PumpUntil(*app, [&] { return xmlBlocked; }) ||
+            !CheckScript(*app, *browser, "document.title === 'UI release fixture'")) {
             return false;
         }
         phase = "block top-level navigation through the delegate";

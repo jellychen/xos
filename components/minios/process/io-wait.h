@@ -20,6 +20,12 @@ struct Thread;
 [[nodiscard]] WaitQueue& DeviceIoWaitQueue() noexcept;
 
 /**
+ * @brief Returns the queue for graphical input combined with optional pipe or PTY output.
+ * @return Stable queue signaled directly by keyboard and tablet interrupts.
+ */
+[[nodiscard]] WaitQueue& DisplayIoWaitQueue() noexcept;
+
+/**
  * @brief Returns the queue for poll and select calls watching multiple resources.
  * @return Queue that all descriptor readiness changes can wake.
  */

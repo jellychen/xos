@@ -9,7 +9,9 @@
 #include "common/files/atomic-file-writer.h"
 #include "common/files/enumerator.h"
 #include "common/files/util.h"
-#include "components/zlib/zlib.h"
+#include "components/zlib/constants.h"
+#include "components/zlib/error.h"
+#include "components/zlib/streams.h"
 
 #include <algorithm>
 #include <array>

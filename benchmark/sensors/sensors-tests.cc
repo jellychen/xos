@@ -10,7 +10,7 @@
 #include <cstdlib>
 #include <utility>
 
-#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+#if !defined(__EMSCRIPTEN__) && !defined(XOS_SENSORS_NO_SCHEDULER)
 #include <thread>
 #endif
 
@@ -207,10 +207,16 @@ void TestTransientReads() {
         return true;
     }));
     const auto recovered = sensor.Read(250ms);
+#if defined(XOS_SENSORS_NO_THREADS) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    XOS_EXPECT(!recovered && recovered.GetError().code_ == ErrorCode::UNSUPPORTED_FEATURE);
+    const auto retried = sensor.Read(0ms);
+    XOS_EXPECT(retried && retried.GetValue().As<Vector>()->x_ == 8.0);
+#else
     XOS_EXPECT(recovered && recovered.GetValue().As<Vector>()->x_ == 8.0);
+#endif
 }
 
-#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+#if !defined(__EMSCRIPTEN__) && !defined(XOS_SENSORS_NO_SCHEDULER)
 /**
  * @brief Waits for the completion flag without relying on when the error callback returns.
  * @param subscription Open or finishing asynchronous subscription.
@@ -275,23 +281,6 @@ void TestAsync() {
     const auto reading = recovered.get();
     XOS_EXPECT(reading && reading.GetValue().As<Vector>()->x_ == 7.0);
     XOS_EXPECT(backend.readers_ == 0);
-
-    Options malformed;
-    malformed.buffer_size_ = 0;
-    const auto rejected =
-        Subscribe(Kind::ACCELEROMETER, [](const Reading&) { return true; }, {}, malformed);
-    XOS_EXPECT(!rejected && rejected.GetError().code_ == ErrorCode::INVALID_ARGUMENT);
-
-    auto invalid = ReadSensorAsync(Kind::CUSTOM);
-    XOS_EXPECT(invalid.wait_for(0ms) == std::future_status::ready);
-    const auto invalidResult = invalid.get();
-    XOS_EXPECT(!invalidResult && invalidResult.GetError().code_ == ErrorCode::INVALID_ARGUMENT);
-    if (IsCurrentSystemSupported() == XOS::SystemSupport::UNSUPPORTED) {
-        auto missing = ReadSensorAsync(Kind::LIGHT);
-        XOS_EXPECT(missing.wait_for(2s) == std::future_status::ready);
-        const auto failure = missing.get();
-        XOS_EXPECT(!failure && failure.GetError().code_ == ErrorCode::UNSUPPORTED_PLATFORM);
-    }
 }
 
 /**
@@ -373,6 +362,83 @@ void TestAsyncInactivity() {
 }
 #endif
 
+/**
+ * @brief Checks a system request on targets that intentionally have no native backend.
+ * @tparam T Successful value type.
+ * @param result Operation that should fail immediately.
+ */
+template <class T>
+void ExpectUnsupported(const Result<T>& result) {
+    XOS_EXPECT(!result && result.GetError().code_ == ErrorCode::UNSUPPORTED_PLATFORM);
+}
+
+/**
+ * @brief Checks consistent results before opening a device or dispatching a callback.
+ */
+void TestPlatform() {
+    static_assert(noexcept(IsCurrentSystemSupported()));
+    Options malformed;
+    malformed.buffer_size_ = 0;
+    const auto rejected =
+        Subscribe(Kind::ACCELEROMETER, [](const Reading&) { return true; }, {}, malformed);
+    XOS_EXPECT(!rejected && rejected.GetError().code_ == ErrorCode::INVALID_ARGUMENT);
+
+    auto invalid = ReadSensorAsync(Kind::CUSTOM);
+    XOS_EXPECT(invalid.wait_for(0ms) == FutureStatus::ready);
+    const auto invalidResult = invalid.get();
+    XOS_EXPECT(!invalidResult && invalidResult.GetError().code_ == ErrorCode::INVALID_ARGUMENT);
+
+    const auto support = IsCurrentSystemSupported();
+#if defined(XOS_SENSORS_EXPECT_UNSUPPORTED) || defined(__wasi__)
+    XOS_EXPECT(support == XOS::SystemSupport::UNSUPPORTED);
+#endif
+#if defined(XOS_SENSORS_NO_SCHEDULER)
+    /*
+     * An explicitly supplied provider bypasses platform checks but still needs a scheduler.
+     */
+    Test::TestBackend backend;
+    auto              custom = ReadSensorAsync(Kind::ACCELEROMETER, 0ms, {}, backend);
+    const auto        result = custom.get();
+    XOS_EXPECT(!result && result.GetError().code_ == ErrorCode::UNSUPPORTED_FEATURE);
+    const auto subscription =
+        Subscribe(Kind::ACCELEROMETER, [](const Reading&) { return true; }, {}, {}, 0ms, backend);
+    XOS_EXPECT(!subscription && subscription.GetError().code_ == ErrorCode::UNSUPPORTED_FEATURE);
+#endif
+    if (support != XOS::SystemSupport::UNSUPPORTED) {
+        return;
+    }
+
+    ExpectUnsupported(ListSensors());
+    ExpectUnsupported(SystemBackend().Open(SensorInfo{}, {}));
+    for (const auto kind : {Kind::LIGHT, Kind::ACCELEROMETER, Kind::TILT}) {
+        ExpectUnsupported(HasSensor(kind));
+        ExpectUnsupported(GetSensorInfo(kind));
+        ExpectUnsupported(CheckSensor(kind, 0ms));
+        ExpectUnsupported(ReadSensor(kind, 0ms));
+
+        Sensor sensor(kind);
+        ExpectUnsupported(sensor.Start());
+        XOS_EXPECT(!sensor.IsRunning());
+
+        /*
+         * Neither callback is dispatched for a synchronous launch rejection.
+         */
+        ExpectUnsupported(Subscribe(
+            kind,
+            [](const Reading&) {
+                XOS_EXPECT(false);
+                return false;
+            },
+            [](const Error&) { XOS_EXPECT(false); }));
+        auto pending = ReadSensorAsync(kind);
+        XOS_EXPECT(pending.valid() && pending.wait_for(0ms) == FutureStatus::ready);
+        auto moved = std::move(pending);
+        XOS_EXPECT(!pending.valid());
+        ExpectUnsupported(moved.get());
+        XOS_EXPECT(!moved.valid());
+    }
+}
+
 }  // namespace
 
 /**
@@ -385,18 +451,12 @@ int main() {
     TestReadingOptions();
     TestPartialBatches();
     TestTransientReads();
-#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+#if !defined(__EMSCRIPTEN__) && !defined(XOS_SENSORS_NO_SCHEDULER)
     TestAsync();
     TestAsyncCancellation();
     TestAsyncInactivity();
 #endif
 
-    // Build support and native discovery agree for the explicit portable backend.
-    if (IsCurrentSystemSupported() == XOS::SystemSupport::UNSUPPORTED) {
-        const auto catalog = ListSensors();
-        XOS_EXPECT(!catalog && catalog.GetError().code_ == ErrorCode::UNSUPPORTED_PLATFORM);
-        const auto probe = CheckSensor(Kind::LIGHT, 0ms);
-        XOS_EXPECT(!probe && probe.GetError().code_ == ErrorCode::UNSUPPORTED_PLATFORM);
-    }
+    TestPlatform();
     return 0;
 }

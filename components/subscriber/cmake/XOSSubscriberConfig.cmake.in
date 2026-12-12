@@ -1,5 +1,6 @@
 @PACKAGE_INIT@
 
+set(XOSSubscriber_SUPPORTED "@XOS_SUBSCRIBER_HAS_RUNTIME@")
 set(XOSSubscriber_EXCEPTIONS @XOS_SUBSCRIBER_EXCEPTIONS@)
 
 if(@subscriber_needs_threads@)

@@ -8,13 +8,13 @@
 
 #include "endpoint-id.h"
 #include "progress.h"
+#include "stop-token.h"
 #include "stream.h"
 
 #include <chrono>
 #include <memory>
 #include <optional>
 #include <string_view>
-#include <stop_token>
 
 namespace XOS::NetP2p {
 
@@ -110,7 +110,7 @@ public:
     [[nodiscard]] std::optional<Stream> OpenStreamFor(
         bool                      unidirectional = false,
         std::chrono::milliseconds timeout        = std::chrono::seconds(5),
-        std::stop_token           stop           = {});
+        StopToken                 stop           = {});
 
     /**
      * @brief Waits for an incoming QUIC stream.
@@ -124,7 +124,7 @@ public:
      */
     [[nodiscard]] std::optional<Stream> AcceptStreamFor(
         std::chrono::milliseconds timeout = std::chrono::seconds(5),
-        std::stop_token           stop    = {});
+        StopToken                 stop    = {});
 
     /**
      * @brief Starts graceful closure and waits for the transport to flush.
@@ -139,7 +139,7 @@ public:
     [[nodiscard]] Progress CloseFor(
         std::uint64_t             code    = 0,
         std::chrono::milliseconds timeout = std::chrono::seconds(5),
-        std::stop_token           stop    = {});
+        StopToken                 stop    = {});
 
     /**
      * @brief Terminates the local connection and invalidates its stream operations.

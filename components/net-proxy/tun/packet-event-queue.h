@@ -18,10 +18,16 @@ namespace XOS::NetProxy::Detail {
 struct PacketEventQueueState;
 
 /**
- * @brief Owns an epoll, kqueue, or I/O completion queue without owning a worker thread.
+ * @brief Waits through epoll, kqueue, poll or an I/O completion queue without a worker thread.
  */
 class PacketEventQueue final {
 public:
+
+    /**
+     * @brief Query compiled readiness support without opening any handles.
+     * @return True for a supported readiness backend.
+     */
+    [[nodiscard]] static bool IsSupported() noexcept;
 
     /**
      * @brief Allocate an event queue for the selected native packet source.

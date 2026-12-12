@@ -6,16 +6,16 @@
 #ifndef MINIOS_DRIVERS_PL011_H
 #define MINIOS_DRIVERS_PL011_H
 
+#include "drivers/driver.h"
+
 #include <stdint.h>
 
 namespace XOS::MiniOS::Detail {
 
 /**
- * @brief Configures a PL011 UART for 115200 baud, 8N1 and FIFO operation.
- * @param base MMIO address of the UART.
- * @param divisor UART clock divided by 28,800, rounded to the nearest integer.
+ * @brief Built-in serial driver for the early platform bus.
  */
-void InitializePl011(uintptr_t base, uint32_t divisor) noexcept;
+extern const Driver kPl011Driver;
 
 /**
  * @brief Selects whether receive and receive-timeout interrupts can assert the UART line.

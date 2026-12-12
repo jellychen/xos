@@ -3,7 +3,8 @@
  * @brief Implements complete-packet POSIX I/O with bounded poll waits.
  */
 
-#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__) && \
+    !defined(XOS_NET_PROXY_POLL)
 #define XOS_NET_PROXY_HAVE_MMSG
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -34,6 +35,18 @@
 #include <sys/ioctl.h>
 #endif
 
+namespace XOS::NetProxy {
+
+/**
+ * @brief Report that this backend accepts ownership of host packet descriptors.
+ * @return True even when direct interface creation requires a host.
+ */
+bool VirtualNetwork::SupportsDescriptor() noexcept {
+    return true;
+}
+
+}  // namespace XOS::NetProxy
+
 namespace XOS::NetProxy::Detail {
 namespace {
 
@@ -53,12 +66,29 @@ constexpr int kSendFlags = 0;
  * @return Bytes received or a native failure. Truncation reports EMSGSIZE.
  */
 ssize_t ReceiveDatagram(int descriptor, std::span<std::byte> buffer) noexcept {
-    iovec  segment{buffer.data(), buffer.size()};
+#if defined(XOS_NET_PROXY_POLL) || !defined(MSG_TRUNC)
+    /*
+     * Legacy socket ABIs may omit msg_flags. Receive one extra byte in a separate
+     * segment so a misleading IP length cannot hide a truncated datagram.
+     */
+    char                 overflow;
+    std::array<iovec, 2> segments{
+        {{reinterpret_cast<char*>(buffer.data()), buffer.size()}, {&overflow, 1}}
+    };
     msghdr message{};
-    message.msg_iov    = &segment;
-    message.msg_iovlen = 1;
-    const auto size    = recvmsg(descriptor, &message, 0);
-    if (size >= 0 && (message.msg_flags & MSG_TRUNC) != 0) {
+    message.msg_iov      = segments.data();
+    message.msg_iovlen   = 2;
+    const auto size      = recvmsg(descriptor, &message, 0);
+    const bool truncated = size > 0 && static_cast<std::size_t>(size) > buffer.size();
+#else
+    iovec  segment{reinterpret_cast<char*>(buffer.data()), buffer.size()};
+    msghdr message{};
+    message.msg_iov      = &segment;
+    message.msg_iovlen   = 1;
+    const auto size      = recvmsg(descriptor, &message, 0);
+    const bool truncated = size >= 0 && (message.msg_flags & MSG_TRUNC) != 0;
+#endif
+    if (truncated) {
         errno = EMSGSIZE;
         return -1;
     }
@@ -196,9 +226,12 @@ Result<void> PosixDevice::WritePacket(
     std::span<const std::byte> packet,
     Common::Deadline           deadline) noexcept {
     for (;;) {
-        const auto size = packet_socket_
-                              ? send(descriptor_.Get(), packet.data(), packet.size(), kSendFlags)
-                              : write(descriptor_.Get(), packet.data(), packet.size());
+        const auto size = packet_socket_ ? send(
+                                               descriptor_.Get(),
+                                               reinterpret_cast<const char*>(packet.data()),
+                                               packet.size(),
+                                               kSendFlags)
+                                         : write(descriptor_.Get(), packet.data(), packet.size());
         if (size >= 0) {
             return static_cast<std::size_t>(size) == packet.size()
                        ? Result<void>::Success()
@@ -355,7 +388,13 @@ Result<std::unique_ptr<PacketDevice>> AdoptVirtualNetworkDescriptor(
         if (getsockopt(descriptor, SOL_SOCKET, SO_TYPE, &type, &typeSize) == -1) {
             return DeviceResult::Failure(std::error_code(errno, std::generic_category()));
         }
-        if (type != SOCK_DGRAM && type != SOCK_SEQPACKET) {
+        /* Some POSIX socket headers only provide datagram and stream sockets. */
+#if defined(SOCK_SEQPACKET)
+        const bool sequenced = type == SOCK_SEQPACKET;
+#else
+        constexpr bool sequenced = false;
+#endif
+        if (type != SOCK_DGRAM && !sequenced) {
             return DeviceResult::Failure(std::make_error_code(std::errc::wrong_protocol_type));
         }
         // Set a socket-local option on platforms without a per-send SIGPIPE flag.
@@ -365,7 +404,7 @@ Result<std::unique_ptr<PacketDevice>> AdoptVirtualNetworkDescriptor(
             return DeviceResult::Failure(std::error_code(errno, std::generic_category()));
         }
 #elif !defined(MSG_NOSIGNAL)
-        if (type == SOCK_SEQPACKET) {
+        if (sequenced) {
             return DeviceResult::Failure(std::make_error_code(std::errc::operation_not_supported));
         }
 #endif

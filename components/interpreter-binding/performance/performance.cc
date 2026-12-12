@@ -5,7 +5,7 @@
 
 #include "performance.h"
 
-#include <components/interpreter/interpreter.h>
+#include "../../interpreter/interpreter.h"
 
 #include <chrono>
 
@@ -14,10 +14,11 @@ namespace XOS::InterpreterBinding::Performance {
 /**
  * @brief Sample a context-local origin and publish the corresponding clock.
  * @param interpreter Target context on the current thread.
+ * @return SUPPORTED once the clock is published.
  * @throws std::invalid_argument If the performance global already exists.
  * @throws std::runtime_error If the runtime cannot publish the binding.
  */
-void Install(Interpreter::Interpreter& interpreter) {
+SystemSupport Install(Interpreter::Interpreter& interpreter) {
     using Milliseconds = std::chrono::duration<double, std::milli>;
 
     /**
@@ -39,6 +40,7 @@ void Install(Interpreter::Interpreter& interpreter) {
             {"timeOrigin", timeOrigin},
             {       "now",        now}
     });
+    return SystemSupport::SUPPORTED;
 }
 
 }  // namespace XOS::InterpreterBinding::Performance

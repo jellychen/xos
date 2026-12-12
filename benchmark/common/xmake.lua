@@ -1,6 +1,20 @@
-local common_apple = is_plat("macosx", "iphoneos", "watchos", "appletvos", "applexros")
-local common_posix_io = common_apple or is_plat("linux", "bsd", "android", "harmony")
-local common_windows = is_plat("windows", "mingw")
+local platform = XOS_COMMON_PLATFORM
+if platform.portable then
+    target("common_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("common")
+        add_files("tests/portable-main.cc")
+        if platform.system == "emscripten" then
+            set_filename("common_tests.js")
+        elseif platform.system == "wasi" then
+            set_filename("common_tests.wasm")
+        end
+        add_tests("common")
+    target_end()
+    return
+end
+
 local uikit_test_platforms = {iphoneos = "ios", appletvos = "tvos", applexros = "visionos"}
 local uikit_test_platform = uikit_test_platforms[get_config("plat")]
 
@@ -14,14 +28,14 @@ if is_plat("macosx") then
     target_end()
 end
 
-if common_posix_io or common_windows then
+if platform.posix or platform.windows then
     target("common_tests")
         set_kind("binary")
         set_default(false)
         add_deps("common")
         add_files("tests/main.cc", "tests/*/test-*.cc")
         add_files("../timer/timer-tests.cc", {defines = "COMMON_TEST_EMBED_TIMER_SUITE"})
-        if common_apple then
+        if platform.apple then
             add_files("tests/thread/apple/test-run-loop.mm")
         end
         if is_plat("macosx") then
@@ -29,13 +43,13 @@ if common_posix_io or common_windows then
             add_defines("COMMON_TEST_MAC_NATIVE_FAILURES")
             add_files("tests/apple/native-failure-tests.cc")
         end
-        if common_posix_io then
+        if platform.posix then
             add_files("tests/thread/posix/test-io-run-loop.cc")
         end
-        if is_plat("android") then
+        if platform.system == "android" then
             add_files("tests/thread/android/test-event-looper.cc")
         end
-        if common_windows then
+        if platform.windows then
             add_files("tests/thread/windows/test-run-loop.cc", "tests/thread/windows/test-io-run-loop.cc",
                 "tests/thread/windows/test-job-notification.cc")
             add_syslinks("shell32")

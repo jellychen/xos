@@ -11,9 +11,13 @@
 
 #include <memory>
 #include <span>
-#include <vector>
+#include <cstddef>
 
 namespace XOS::Picasso {
+
+namespace Detail {
+class RegionBuilder;
+}
 
 /**
  * @brief Relationship of a nonempty query rectangle to an integer region.
@@ -207,13 +211,7 @@ public:
 
 private:
 
-    /**
-     * @brief Adopts already sorted and vertically coalesced pixel bands.
-     * @param rectangles Canonical rectangles whose storage may be transferred.
-     * @param bounds Exact enclosing bounds when already known, or empty to compute them.
-     * @return Compact empty, rectangular or complex representation.
-     */
-    [[nodiscard]] static Region FromBands(std::vector<PixelRect> rectangles, PixelRect bounds = {});
+    friend class Detail::RegionBuilder;
 
     /**
      * @brief Enclosing rectangle, also the inline storage for a single rectangle.
@@ -223,7 +221,12 @@ private:
     /**
      * @brief Immutable canonical rectangles for a complex region.
      */
-    std::shared_ptr<const std::vector<PixelRect>> bands_;
+    std::shared_ptr<const PixelRect[]> bands_;
+
+    /**
+     * @brief Number of canonical rectangles in shared storage, when present.
+     */
+    std::size_t band_rectangles_ = 0;
 };
 
 }

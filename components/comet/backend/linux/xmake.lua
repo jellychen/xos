@@ -1,5 +1,0 @@
-rule("xos.comet.linux")
-    on_load(function (target)
-        target:add("syslinks", "pthread", "dl", "rt", {public = true})
-    end)
-rule_end()

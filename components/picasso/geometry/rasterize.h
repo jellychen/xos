@@ -15,6 +15,7 @@
 namespace XOS::Picasso::Detail {
 
 class CoverageCache;
+struct CoverageWorkspace;
 
 /**
  * @brief Callback receiving disjoint pixel regions under constant geometric coverage.
@@ -47,16 +48,18 @@ void RasterizeRectangle(
  * @param data User data forwarded to the writer.
  * @param writer Callback that consumes a visible region.
  * @param cache Optional exact coverage cache owned by the canvas.
+ * @param workspace Optional reusable scanline storage for uncached coverage.
  */
 void RasterizePath(
-    const Path&    path,
-    RasterBounds   clip,
-    FillRule       rule,
-    Antialias      antialias,
-    double         tolerance,
-    void*          data,
-    CoverageWriter writer,
-    CoverageCache* cache = nullptr);
+    const Path&        path,
+    RasterBounds       clip,
+    FillRule           rule,
+    Antialias          antialias,
+    double             tolerance,
+    void*              data,
+    CoverageWriter     writer,
+    CoverageCache*     cache     = nullptr,
+    CoverageWorkspace* workspace = nullptr);
 
 }
 

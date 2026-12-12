@@ -137,7 +137,8 @@ void Engine::Resolved(uv_getaddrinfo_t* request, int status, const addrinfo* add
     if (IsStopping() || loop_.DeadlineReached(found->second.timer_)) {
         return;
     }
-    if (status == 0) {
+    auto failure = UvError(status);
+    if (!failure) {
         auto alternatives = std::make_unique<std::vector<sockaddr_storage>>();
         for (auto* entry = addresses; entry && alternatives->size() < 16; entry = entry->ai_next) {
             if (entry->ai_addr && (entry->ai_family == AF_INET || entry->ai_family == AF_INET6) &&
@@ -148,28 +149,29 @@ void Engine::Resolved(uv_getaddrinfo_t* request, int status, const addrinfo* add
         }
         std::reverse(alternatives->begin(), alternatives->end());
         found->second.dial_->alternatives_ = std::move(alternatives);
-        if (TryAddress(found->second)) {
+        failure = TryAddress(found->second);
+        if (!failure) {
             return;
         }
-        status = UV_EHOSTUNREACH;
     }
-    Drop(id, UvError(status));
+    Drop(id, failure);
     AdvanceClient();
 }
 
 /**
  * @brief Try alternate addresses within the current application attempt.
  * @param peer Current attempt and remaining address list.
- * @return True when a native connection started.
+ * @return Submission status. Preserve unsupported transports across DNS resolution.
  */
-bool Engine::TryAddress(PeerState& peer) {
-    const auto id = peer.id_;
+std::error_code Engine::TryAddress(PeerState& peer) {
+    const auto id        = peer.id_;
     auto&      dial      = *peer.dial_;
     auto&      addresses = *dial.alternatives_;
+    int        status    = UV_EHOSTUNREACH;
     while (!addresses.empty() && !IsStopping()) {
         const auto now = loop_.Now();
         if (now >= dial.connect_deadline_) {
-            return false;
+            return MakeError(Error::CONNECT_TIMEOUT);
         }
         // Reserve time for later addresses when an earlier TCP connect stalls.
         const auto remaining = dial.connect_deadline_ - now;
@@ -177,23 +179,25 @@ bool Engine::TryAddress(PeerState& peer) {
         const auto address   = addresses.back();
         addresses.pop_back();
         TimeoutAt(peer, now + slice, MakeError(Error::CONNECT_TIMEOUT));
-        if (transport_->Connect(id, reinterpret_cast<const sockaddr*>(&address)) == 0) {
-            return true;
+        status = transport_->Connect(id, reinterpret_cast<const sockaddr*>(&address));
+        if (status == 0) {
+            return {};
         }
         transport_->Close(id);
     }
-    return false;
+    return UvError(status);
 }
 
 /**
  * @brief Close the failed native address and try a different one in the same DNS result.
  * @param peer Outgoing attempt.
- * @return Whether another native connection started.
+ * @param failure Previous address failure.
+ * @return Success if another connection started, or the final failure.
  */
-bool Engine::FallbackAddress(PeerState& peer) {
+std::error_code Engine::FallbackAddress(PeerState& peer, std::error_code failure) {
     if ((peer.phase_ != PeerState::Phase::AUTH && peer.phase_ != PeerState::Phase::DIALING) ||
         !peer.dial_->alternatives_ || peer.dial_->alternatives_->empty()) {
-        return false;
+        return failure;
     }
     if (peer.phase_ == PeerState::Phase::AUTH) {
         peer.dial_->connect_deadline_ =
@@ -217,8 +221,9 @@ void Engine::AdvanceClient() {
     }
     if (peers_.empty()) {
         Transition(State::DISCONNECTED);
-        // A replacement is intentional. Retrying it can alternately evict both clients.
-        if (last_failure_ == MakeError(Error::SESSION_REPLACED)) {
+        // A replacement is intentional and a missing transport cannot recover on a timer.
+        if (last_failure_ == MakeError(Error::SESSION_REPLACED) ||
+            last_failure_ == std::errc::operation_not_supported) {
             terminal_error_ = last_failure_;
             Transition(State::STOPPING);
             loop_.Halt();

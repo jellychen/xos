@@ -26,7 +26,7 @@ SliceError SampleRidges(
     std::span<const std::array<std::uint32_t, 2>> edges,
     std::span<const glm::dvec3>                   vertices,
     double                                        pitch,
-    std::stop_token                               stop,
+    StopToken                                     stop,
     std::vector<glm::dvec3>&                      points) {
     std::unordered_map<std::uint32_t, std::vector<std::size_t>> incident;
     for (std::size_t i = 0; i < edges.size(); ++i) {

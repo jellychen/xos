@@ -37,16 +37,12 @@ Window::Window(const Surface& surface) : surface_(surface) {
  * @param size Desired drawable dimensions.
  */
 void Window::Resize(Stream& stream, PixelSize size) {
-    if (size == size_ || !size.width_ || !size.height_ || !IsAlive()) {
+    if (!size.width_ || !size.height_ || !IsAlive() ||
+        (size == allocation_size_ && buffers_.front())) {
         return;
     }
     constexpr auto kFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
-    if (chain_) {
-        stream.Drain();
-        buffers_ = {};
-        size_    = {};
-        Check(chain_->ResizeBuffers(3, size.width_, size.height_, kFormat, 0), "resize swap chain");
-    } else {
+    if (!chain_) {
         DXGI_SWAP_CHAIN_DESC1 description{};
         description.Width            = size.width_;
         description.Height           = size.height_;
@@ -79,16 +75,34 @@ void Window::Resize(Stream& stream, PixelSize size) {
                 "create window swap chain");
         }
         Check(chain.As(&chain_), "query swap-chain buffers");
+    } else if (size != allocation_size_) {
+        /*
+         * Release the renderer's GPU references before DXGI can replace its buffers.
+         * If DXGI rejects the resize, keep the actual native extent for a later retry.
+         */
+        stream.Drain();
+        buffers_           = {};
+        const auto resized = chain_->ResizeBuffers(3, size.width_, size.height_, kFormat, 0);
+        if (FAILED(resized)) {
+            DXGI_SWAP_CHAIN_DESC1 current{};
+            allocation_size_ =
+                SUCCEEDED(chain_->GetDesc1(&current))
+                    ? PixelSize{static_cast<int>(current.Width), static_cast<int>(current.Height)}
+                    : PixelSize{};
+            Check(resized, "resize swap chain");
+        }
     }
+
     /*
-     * A failed GetBuffer leaves the drawable unacquirable until a later resize retries it.
+     * If only the buffer acquisition failed, retry it at this extent without another resize.
+     * Publish the complete array together so presentation never sees a partial allocation.
      */
+    allocation_size_ = size;
     decltype(buffers_) next;
     for (UINT index = 0; index < next.size(); ++index) {
         Check(chain_->GetBuffer(index, IID_PPV_ARGS(&next[index])), "acquire swap-chain buffer");
     }
     buffers_ = std::move(next);
-    size_    = size;
 }
 
 /**
@@ -96,7 +110,7 @@ void Window::Resize(Stream& stream, PixelSize size) {
  * @return Buffer valid until the next resize or detach.
  */
 ID3D12Resource* Window::Acquire() const noexcept {
-    if (!chain_ || !size_.width_ || !size_.height_) {
+    if (!chain_ || !buffers_.front()) {
         return nullptr;
     }
     return buffers_[chain_->GetCurrentBackBufferIndex()].Get();

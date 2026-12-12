@@ -6,7 +6,9 @@
 #include "abi/poll.h"
 #include "abi/syscall.h"
 #include "arch/arm64/clock.h"
+#include "kernel/frame-allocator.h"
 #include "net/ipv4.h"
+#include <cstdlib>
 #include "net/tcp-segment.h"
 #include "net/tcp.h"
 
@@ -18,6 +20,15 @@
 #include <vector>
 
 namespace XOS::MiniOS::Detail {
+
+uintptr_t ClaimKernelFrame() noexcept {
+    return reinterpret_cast<uintptr_t>(std::aligned_alloc(kPageSize, kPageSize));
+}
+
+void ReleaseKernelFrame(uintptr_t frame) noexcept {
+    std::free(reinterpret_cast<void*>(frame));
+}
+
 namespace {
 
 using namespace Abi;

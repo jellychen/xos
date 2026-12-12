@@ -14,9 +14,7 @@ namespace XOS::Bluetooth {
 XOS::SystemSupport IsCurrentSystemSupported() noexcept {
 #if defined(XOS_BLUETOOTH_HAS_NATIVE_BACKEND)
     return XOS::SystemSupport::SUPPORTED;
-#elif defined(XOS_BLUETOOTH_HAS_PARTIAL_BACKEND) || \
-    (defined(XOS_BLUETOOTH_TRY_HARMONY_STATUS) &&   \
-     __has_include(<ConnectivityKit/bluetooth/oh_bluetooth.h>))
+#elif defined(XOS_BLUETOOTH_HAS_PARTIAL_BACKEND)
     return XOS::SystemSupport::PARTIALLY_SUPPORTED;
 #else
     return XOS::SystemSupport::UNSUPPORTED;

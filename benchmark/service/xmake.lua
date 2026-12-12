@@ -19,6 +19,16 @@ if is_plat("macosx") then
     table.insert(test_targets, "service_poll_tests")
 end
 
+-- Exercise the no-sockets implementation even on hosts with a native transport.
+target("service_unsupported_tests")
+    set_kind("binary")
+    set_default(false)
+    add_includedirs("../../components", "../..")
+    add_files("unsupported-tests.cc", "../../components/service/backend/portable/unsupported.cc",
+              "../../components/service/system-support.cc", "../../components/service/listener-batch.cc")
+    add_tests("unsupported", {group = "service-release", timeout = 15})
+target_end()
+
 for _, name in ipairs(test_targets) do
     target(name)
         set_kind("binary")

@@ -30,11 +30,17 @@ std::optional<std::tm> ReadLocal(std::int64_t seconds) noexcept {
     std::tm local{};
 #ifdef _WIN32
     if (localtime_s(&local, &*time) != 0) {
-#else
-    if (!localtime_r(&*time, &local)) {
-#endif
         return std::nullopt;
     }
+#elif defined(COMMON_PORTABLE) && !defined(__unix__) && !defined(__APPLE__) && \
+    !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    // A generic C runtime may only expose localtime() with shared, mutable storage.
+    return std::nullopt;
+#else
+    if (!localtime_r(&*time, &local)) {
+        return std::nullopt;
+    }
+#endif
     return local;
 }
 

@@ -17,6 +17,7 @@ import time
 
 from python_runtime import check_micropython
 from desktop import check_desktop
+from hotplug import check_hotplug, check_rebind
 
 
 MINIOS = Path(__file__).resolve().parents[2] / "components" / "minios"
@@ -95,10 +96,70 @@ class Console:
         self.expect(command + b"\r\n" + response + PROMPT)
 
 
+def check_runtime_memory(build):
+    """Rename the freestanding functions so the host C library stays untouched."""
+    compiler = shlex.split(os.environ.get("HOST_CXX", "c++"))
+    executable = Path(build) / "memory-test"
+    subprocess.run([
+        *compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O2",
+        "-Dmemcpy=MiniCopy", "-Dmemset=MiniFill", str(MINIOS / "kernel/runtime.cc"),
+        str(Path(__file__).with_name("runtime-memory.cc")), "-o", str(executable),
+    ], check=True)
+    subprocess.run([executable], check=True)
+    print("Freestanding memory alignment, tails and guard bytes: PASS", flush=True)
+
+
+def check_object_pool(build):
+    """Verify frame exhaustion and reuse independently of the CPU-specific allocator."""
+    compiler = shlex.split(os.environ.get("HOST_CXX", "c++"))
+    executable = Path(build) / "object-pool-test"
+    subprocess.run([
+        *compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O2", "-I", str(MINIOS),
+        str(Path(__file__).with_name("object-pool.cc")), "-o", str(executable),
+    ], check=True)
+    subprocess.run([executable], check=True)
+    print("Kernel object alignment, exhaustion, reuse and frame reclamation: PASS", flush=True)
+
+
+def check_driver_bus(build):
+    """Exercise the same allocation-free registry linked into all eight kernels."""
+    compiler = shlex.split(os.environ.get("HOST_CXX", "c++"))
+    executable = Path(build) / "driver-bus-test"
+    subprocess.run([
+        *compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(MINIOS),
+        str(Path(__file__).with_name("driver-bus.cc")), str(MINIOS / "drivers/device.cc"),
+        str(MINIOS / "drivers/driver-bus.cc"), "-o", str(executable),
+    ], check=True)
+    subprocess.run([executable], check=True)
+    print("Driver matching, IRQ routing and managed cleanup: PASS", flush=True)
+    executable = Path(build) / "linux-platform-test"
+    subprocess.run([
+        *compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(MINIOS),
+        str(Path(__file__).with_name("linux-platform.cc")), str(MINIOS / "drivers/device.cc"),
+        str(MINIOS / "drivers/driver-bus.cc"), str(MINIOS / "compat/linux/platform.cc"),
+        str(MINIOS / "compat/linux/io.cc"), str(MINIOS / "drivers/dma.cc"),
+        str(MINIOS / "kernel/frame-allocator.cc"), str(MINIOS / "kernel/page-pool.cc"),
+        "-o", str(executable),
+    ], check=True)
+    subprocess.run([executable], check=True)
+    print("C driver API, coherent DMA, deferred probe, interrupts and rollback: PASS", flush=True)
+
+
 def check_console(console, arch, build):
     """Check boot, repeated IRQ wakes, line handling, storage bounds and page reuse."""
     console.expect(f"MiniOS {arch}\r\n".encode() + PROMPT)
     console.command(b"info", f"arch {arch}\r\n".encode())
+    serial = b"platform 2 irq 4 uart16550"
+    if arch.startswith("arm"):
+        serial = b"platform 1 irq 12 pl011" if arch == "armv6" else b"platform 1 irq 33 pl011"
+    console.send(b"devices\r")
+    console.expect(b"devices\r\n" + serial + b"\r\n")
+    if arch == "arm64" and os.environ.get("RNG", "default") == "default":
+        device = console.line().split()
+        if device[:3] != [b"virtio-mmio", b"4", b"irq"] or device[4:] != [b"virtio-rng"]:
+            raise RuntimeError(f"Missing entropy device binding: {device!r}")
+    console.through(PROMPT)
+    check_rebind(console, arch)
     console.command(b"sleep 0", b"slept\r\n")
     console.command(b"sleep 60001", b"usage: sleep MILLISECONDS (0-60000)\r\n")
     for _ in range(2):
@@ -304,6 +365,36 @@ def check_terminal(console, command):
     console.expect(PROMPT)
 
 
+def check_device_binding(settings, timeout, build):
+    """Keep rejected and unsupported slots visible without stealing an active instance."""
+    volume = Path(build) / "readonly.raw"
+    volume.write_bytes(bytes(256 * 1024))
+    devices = (
+        "-device", "virtio-balloon-device",
+        "-object", "rng-builtin,id=rng0", "-device", "virtio-rng-device,rng=rng0",
+        "-object", "rng-builtin,id=rng1", "-device", "virtio-rng-device,rng=rng1",
+        "-drive", f"if=none,id=volume,format=raw,readonly=on,file={volume}",
+        "-device", "virtio-blk-device,drive=volume",
+    )
+
+    def check(console):
+        expect_arm64_boot(console, False)
+        console.send(b"devices\r")
+        console.expect(b"devices\r\nplatform 1 irq 33 pl011\r\n")
+        slots = [console.line().split() for _ in range(4)]
+        console.expect(PROMPT)
+        if (any(len(row) != 5 or row[0] != b"virtio-mmio" or row[2] != b"irq" for row in slots)
+                or len({row[3] for row in slots}) != 4
+                or sorted((row[1], row[4]) for row in slots) != [
+                    (b"2", b"unbound"), (b"4", b"unbound"),
+                    (b"4", b"virtio-rng"), (b"5", b"unbound")]):
+            raise AssertionError(f"Unexpected device ownership: {slots!r}")
+        console.command(b"sleep 1", b"slept\r\n")
+
+    boot((*settings, "RNG=", "SMP=1"), "run-command", timeout, check, devices)
+    print("arm64 VirtIO duplicate, read-only and unknown devices: PASS", flush=True)
+
+
 def check_external_image(settings, timeout, build):
     """Boot an independent C17 ELF and mapped asset without rebuilding the kernel."""
     directory = Path(build) / "arm64"
@@ -334,7 +425,17 @@ def check_external_image(settings, timeout, build):
         ], check=True)
         return program
 
+    library = directory / "arithmetic.so"
+    subprocess.run([
+        *linker, "-shared", "--hash-style=sysv", "--build-id=none", "-z", "max-page-size=4096",
+        str(compile_c("shared-object", "-fPIC")), "-o", str(library),
+    ], check=True)
+    kqueues = link_elf("kq-test", compile_c("kqueue"))
+    loader = link_elf("dl-test", compile_c("dynamic-loader"))
     program = link_elf("external", compile_c("external"))
+    fd_capacity = link_elf("fd-capacity", compile_c("descriptor-capacity"), compile_c("io-ring"))
+    events = link_elf("events", compile_c("events", "-DMINIOS_NATIVE_POSIX"))
+    bench = link_elf("kernel-bench", compile_c("kernel-bench", "-DMINIOS_NATIVE_POSIX"))
     simd = directory / "fpsimd-test.o"
     subprocess.run([
         *compiler, *target, "-c", str(Path(__file__).with_name("fpsimd-test.S")), "-o", str(simd),
@@ -360,6 +461,9 @@ def check_external_image(settings, timeout, build):
         "--base", str(directory / "system.img"),
         "--elf", "external", str(program), "--elf", "runtime", str(runtime),
         "--elf", "terminal", str(terminal), "--elf", "smp", str(smp),
+        "--elf", "kernel-bench", str(bench), "--elf", "events", str(events),
+        "--elf", "fd-capacity", str(fd_capacity), "--elf", "kq-test", str(kqueues),
+        "--elf", "dl-test", str(loader), "--file", "arithmetic.so", str(library),
         "--elf", "pty-check", str(pty),
         "--elf", "symlink-check", str(links),
         "--elf", "fs-capacity", str(filesystem),
@@ -433,6 +537,75 @@ def check_external_image(settings, timeout, build):
     boot((*settings, f"SYSTEM_IMAGE={image}"), "run-command", timeout, check)
     print("arm64 native POSIX mutexes, condition deadlines, semaphores, thread detach and spawn: PASS",
           flush=True)
+
+    def check_stats(console, capacity=False, queries=False):
+        console.send(b"stats\r")
+        console.expect(b"stats\r\n")
+        for kind in (b"kernel frames", b"descriptors"):
+            console.expect(kind + b" live 0 peak ")
+            peak, failed, errors = console.line().split()
+            if failed != b"failed" or not errors.isdigit():
+                raise AssertionError("Missing resource counters")
+            if capacity and kind == b"descriptors" and (int(peak) < 1024 or not int(errors)):
+                raise AssertionError("Descriptor pressure was not accounted")
+        console.expect(b"workers online ")
+        workers = console.line().split()
+        if queries and (int(workers[0]) != 1 or not int(workers[2]) or not int(workers[-1])):
+            raise AssertionError("Local worker execution counters did not advance")
+        console.expect(PROMPT)
+
+    def check_events(console, pressure):
+        expect_arm64_boot(console, False)
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+        console.send(b"events\r")
+        console.expect(b"events\r\nevents OK\r\nsh$ ")
+
+        console.send(b"kq-test\r")
+        console.expect(b"kq-test\r\ninput ready\r\n")
+        console.send(b"z\r")
+        console.expect(b"kqueue OK\r\nsh$ ")
+        console.send(b"dl-test\r")
+        console.expect(b"dl-test\r\nshared object OK\r\nsh$ ")
+        command = b"fd-capacity pressure" if pressure else b"fd-capacity"
+        console.send(command + b"\r")
+        console.expect(command + b"\r\nfd-capacity OK\r\nsh$ ")
+        console.send(b"exit\r")
+        console.expect(b"exit\r\nposix: status 0, timer preemptions ")
+        console.line()
+        console.expect(PROMPT)
+        check_stats(console, capacity=True)
+
+    for cores, memory in ((1, "8M"), (2, "16M")):
+        boot((*settings, f"SYSTEM_IMAGE={image}", f"SMP={cores}", f"MEMORY={memory}"),
+             "run-command", timeout, lambda console: check_events(console, memory == "8M"))
+    print("arm64 local shared object loading, relocations, symbol resolution and unload: PASS", flush=True)
+    print("arm64 kqueue filters, descriptor sources, select, epoll and ring integration: PASS", flush=True)
+    print("arm64 epoll, timerfd, eventfd, io_uring, splice, tee and IPv6 UDP loopback: PASS", flush=True)
+    print("arm64 FSIZE, AS, file page sharing, pipe sizing, 64 listeners and 16 PTYs: PASS", flush=True)
+    print("arm64 4097 descriptors, sparse fd 1048575, adjustable NOFILE, sparse 32 MiB mapping, shared semaphores, UDP and resource recovery: PASS",
+          flush=True)
+
+    def check_kernel_bench(console):
+        """Validate the workloads, not a timing threshold tied to this host."""
+        expect_arm64_boot(console, False)
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+        console.send(b"exec kernel-bench\r")
+        console.expect(b"exec kernel-bench\r\n")
+        for label in (b"malloc-free-64", b"map-touch-unmap", b"pipe-writev-readv", b"eventfd-epoll", b"thread-pipe-roundtrip"):
+            console.expect(label + b" ")
+            result = console.line()
+            if not result.isdigit() or not int(result):
+                raise AssertionError(f"Invalid benchmark result: {result!r}")
+            print(f"arm64 QEMU SMP=1 {label.decode()}: {int(result)} ns/op", flush=True)
+        console.expect(b"posix: status 0, timer preemptions ")
+        if not console.line().isdigit():
+            raise AssertionError("Kernel benchmark did not exit normally")
+        console.expect(PROMPT)
+
+    boot((*settings, f"SYSTEM_IMAGE={image}", "SMP=1", "MEMORY=16M"),
+         "run-command", timeout, check_kernel_bench)
 
     def check_timers(console):
         """Exercise overlapping deadlines and cancellation with deterministic CPU ownership."""
@@ -534,17 +707,35 @@ def check_external_image(settings, timeout, build):
         if not console.line().isdigit():
             raise AssertionError("Expected the local syscall probe to exit cleanly")
         console.expect(PROMPT)
+        check_stats(console, queries=True)
 
     boot((*settings, f"SYSTEM_IMAGE={image}", "SMP=2", "GIC=3"), "run-command", timeout,
          check_local_queries)
-    print("arm64 SMP: worker-local identity and clock syscalls: PASS", flush=True)
+    print("arm64 SMP: worker-local identity, resource limits and clock syscalls: PASS", flush=True)
+
+    def check_many_workers(console, count):
+        console.expect(b"MiniOS arm64\r\n" + PROMPT)
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+        command = f"exec smp many {count}".encode()
+        console.send(command + b"\r")
+        console.expect(command + b"\r\nsmp: concurrent limit exchanges OK\r\n"
+                       b"posix: status 0, timer preemptions ")
+        if not console.line().isdigit():
+            raise AssertionError("Expected the multi-worker probe to exit successfully")
+        console.expect(PROMPT)
+
+    cores = 32
+    boot((*settings, f"SYSTEM_IMAGE={image}", f"SMP={cores}", "GIC=3"),
+         "run-command", max(timeout, 20), lambda console: check_many_workers(console, cores))
+    print(f"arm64 SMP: {cores} threads observe eight process-wide limit updates: PASS", flush=True)
 
     # QEMU virt maps CPU redistributors above 4 GiB once it exhausts the low GICR region.
     cores = 129
     boot((*settings, f"SYSTEM_IMAGE={image}", f"SMP={cores}", "GIC=3"),
          "run-command", max(timeout, 10), lambda console: check_dispatched_cpus(console, cores))
     print(f"arm64 SMP: all {cores} discovered CPUs online and executing user code: PASS", flush=True)
-    print("arm64 external ELF, memory, FP/SIMD, sockets, PTY and terminal job control: PASS", flush=True)
+    print("arm64 external ELF, native heap, vector I/O, memory, FP/SIMD, sockets, PTY and terminal job control: PASS", flush=True)
     return pty
 
 
@@ -574,6 +765,37 @@ def check_disk(settings, timeout, build):
     run(b"disk-read", b"disk: loaded snapshot-one")
     make(*settings, "size-check")
     print("arm64 filesystem recovery and image budget: PASS", flush=True)
+
+
+def check_power(settings, timeout, build):
+    """The emulator exits on reset under -no-reboot. Verify the unflushed file on the next boot."""
+    disk = Path(build) / "power.raw"
+    disk.write_bytes(bytes(1024 * 1024))
+    custom = (*settings, f"DISK={disk}", "SMP=2")
+
+    def transition(console, restart):
+        console.expect(b"MiniOS arm64\r\n" + PROMPT)
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+        if restart:
+            console.send(b"cat /shutdown-test\r")
+            console.expect(b"cat /shutdown-test\r\nsaved\r\nsh$ ")
+        else:
+            console.send(b"echo saved > /shutdown-test\r")
+            console.expect(b"echo saved > /shutdown-test\r\nsh$ ")
+        console.send(b"exit\r")
+        console.expect(b"exit\r\nposix: status 0, timer preemptions ")
+        console.line()
+        console.expect(PROMPT)
+        command, reply = (b"reboot", b"restarting") if restart else (b"poweroff", b"powering off")
+        console.send(command + b"\r")
+        console.expect(command + b"\r\n" + reply + b"\r\n")
+        if console.process.wait(timeout=timeout) != 0:
+            raise AssertionError("Firmware did not complete the power transition")
+
+    for restart in (False, True):
+        boot(custom, "run-disk-command", timeout, lambda console: transition(console, restart))
+    print("arm64 PSCI poweroff, filesystem sync and reset: PASS", flush=True)
 
 
 def check_large_disk(settings, timeout, build):
@@ -1121,6 +1343,14 @@ def check_foreground(settings, timeout, build, arch):
         console.command(b"run wrong-machine", b"user: invalid ELF\r\n")
         console.command(b"run checks", b"foreground: data, zero fill and syscall validation OK\r\n"
                                         b"user: status 0\r\n")
+        console.command(b"mem", b"free pages 16/16\r\n")
+        console.send(b"stats\r")
+        console.expect(b"stats\r\nkernel frames live 0 peak 2 failed 0\r\ndescriptors live 0 peak ")
+        # Reserving a slot for an open that later fails may temporarily raise the peak.
+        peak, failed, errors = console.line().split()
+        if int(peak) < 6 or failed != b"failed" or errors != b"0":
+            raise AssertionError("Unexpected foreground descriptor accounting")
+        console.expect(PROMPT)
         for name, status in ((b"fault", 139), (b"code", 139), (b"guard", 139), (b"spin", 124)):
             console.command(b"run " + name, f"user: status {status}\r\n".encode())
         if "noexec" in probes:
@@ -1145,7 +1375,7 @@ def check_foreground(settings, timeout, build, arch):
 
     make(*custom, "all")
     boot(custom, "run-command", timeout, reject)
-    print(f"{arch} native ELF, protected memory, watchdog and image CRC: PASS", flush=True)
+    print(f"{arch} native ELF, VFS, poll, sparse descriptors, protected memory, watchdog and image CRC: PASS", flush=True)
 
 
 def smoke(arch, build, timeout, network, musl_sysroot, desktop, micropython_elf, uefi):
@@ -1153,11 +1383,15 @@ def smoke(arch, build, timeout, network, musl_sysroot, desktop, micropython_elf,
     settings = (f"ARCH={arch}", f"BUILD={build}")
     make(*settings, "all")
     boot((*settings, "SMP=1"), "run-command", timeout, lambda console: check_console(console, arch, build))
+    if arch in ("x86", "x64"):
+        check_hotplug(boot, settings, arch, timeout)
     if arch != "arm64":
         check_foreground(settings, timeout, build, arch)
     if arch == "arm64":
+        check_device_binding(settings, timeout, build)
         pty_program = check_external_image(settings, timeout, build)
         check_disk(settings, timeout, build)
+        check_power(settings, timeout, build)
         check_large_disk(settings, timeout, build)
         if uefi:
             check_uefi(settings, timeout, build)
@@ -1235,6 +1469,9 @@ def main():
 
     success = True
     with tempfile.TemporaryDirectory(prefix="minios-smoke-") as build:
+        check_runtime_memory(build)
+        check_object_pool(build)
+        check_driver_bus(build)
         for arch in options.arch or arches:
             try:
                 smoke(arch, build, options.timeout, options.network, options.musl_sysroot,

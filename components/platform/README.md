@@ -1,14 +1,14 @@
 # 系统操作后端
 
-`platform_backend` 是独立的 C++20 系统操作库。宿主链接这个目标，包含 `<platform/adapter.h>`，再调用 `XOS::Platform::CreateBackend()`。构建会选择 Windows、macOS、Linux、Android、iOS、HarmonyOS、watchOS、tvOS 或 visionOS 的实现。Android 和 HarmonyOS 的适配器还可识别受支持的穿戴设备。其他可构建的 C++20 目标使用 `generic`，提供时钟及采样订阅、临时目录和存储空间查询。POSIX 后备实现也可读取内核名称、版本、架构与逻辑 CPU 数，并在系统提供物理页数时读取总内存。该实现识别 FreeBSD、OpenBSD、NetBSD、DragonFly BSD、SunOS、AIX、Haiku 和 QNX。Emscripten 和 WASI 有独立的系统标识。
+`platform_backend` 是独立的 C++20 系统操作库。宿主链接这个目标，包含 `<platform/adapter.h>`，再调用 `XOS::Platform::CreateBackend()`。用 `System()` 读取运行时标识，用 `Query(...)` 判断当前设备、权限和会话支持的操作。没有实现的操作返回 `ErrorCode::UNSUPPORTED`，对应能力为 `Availability::UNSUPPORTED`。共享后端的系统可以有不同的设备能力。
 
 ```lua
 add_deps("platform_backend")
 ```
 
-使用安装后的静态库时，SDK 会一并安装 `platform_backend` 和它依赖的 `common`。手动链接时先放 `platform_backend`。在同一个 xmake 项目中使用 `add_deps("platform_backend")` 会自动处理该依赖。
+原生后端依赖 Common，静态 SDK 会包含所需的 Common 库。Unix 后备、Emscripten、WASI 与 Generic 独立构建只编入路径和 UTF-8 校验代码，无需安装 Abseil。使用 xmake 的 `add_deps("platform_backend")` 或下文的 CMake 导入目标可传递依赖。
 
-从仓库根目录可以单独构建并安装平台模块。该构建入口只加载平台后端和 `common`。
+从仓库根目录可以单独构建并安装平台模块。
 
 ```sh
 xmake f -P components/platform -m release
@@ -86,6 +86,30 @@ if (const auto* path = std::get_if<std::filesystem::path>(&temporary)) {
 - **iOS 与 visionOS** 在前台 UIKit 主线程提供系统「打开方式」菜单。按应用 ID 指定处理器和按默认关联打开返回 `UNSUPPORTED`。HarmonyOS、watchOS、tvOS、WASI 等其余目标当前返回 `UNSUPPORTED`。 [UIKit 文档交互菜单](https://developer.apple.com/documentation/uikit/uidocumentinteractioncontroller)
 
 系统接受请求后，应用启动和文件读取仍可能由系统异步完成。桌面选择器取消可返回 `CANCELLED`。找不到指定应用或当前无桌面会话时返回 `UNAVAILABLE`。查询能力只检查对应机制的可用性，应用 ID 与具体文件在打开时解析。
+
+## 平台选择和能力边界
+
+下表列出 `components/platform` 独立入口的目标。交叉编译时选用目标系统的编译器、SDK 和 C++20 运行库。`--target_os` 选择参与编译的源文件与系统库，实际身份由目标编译器和运行时决定。
+
+| 系统 | xmake 平台或交叉目标 | `OperatingSystem` 与可用范围 |
+| --- | --- | --- |
+| Windows | `-p windows` 或 `-p mingw` | `WINDOWS`，Win32 桌面 |
+| macOS | `-p macosx` | `MACOS`，原生桌面 |
+| Linux | `-p linux` | `LINUX`，桌面能力受会话和可选依赖限制 |
+| Android、Wear OS | `-p android` | `ANDROID_OS`、`WEAR_OS`，接入 Android 宿主后可识别手表特性 |
+| iOS、iPadOS | `-p iphoneos` | `IOS` 与 `IPADOS` 同值，共享 UIKit 后端 |
+| watchOS、tvOS、visionOS | `-p watchos`、`-p appletvos`、`-p applexros` | `WATCHOS`、`TVOS`、`VISIONOS`，各自按目标框架构建 |
+| HarmonyOS/OpenHarmony | `-p harmony` | `HARMONYOS` 与 `OPENHARMONY` 同值，支持原生运行时的穿戴设备可返回 `HARMONYOS_WEARABLE` |
+| FreeBSD、NetBSD、OpenBSD、DragonFly BSD、其他 BSD | 本机 `-p bsd`，交叉目标 `freebsd`、`netbsd`、`openbsd`、`dragonfly`、`bsd` | `FREEBSD`、`NETBSD`、`OPENBSD`、`DRAGONFLY_BSD`、`BSD_OS`，Unix 基础能力、单实例锁与 XDG 快捷方式 |
+| Solaris | `-p solaris` 或交叉目标 `solaris` | `SOLARIS` 与 `SUNOS` 同值，Unix 基础能力与 XDG 快捷方式 |
+| AIX | `-p cross --target_os=aix` | `AIX`，Unix 基础能力 |
+| Haiku | `-p haiku` 或交叉目标 `haiku` | `HAIKU`，Unix 基础能力与 Tracker 快捷方式 |
+| Cygwin | `-p cygwin` 或交叉目标 `cygwin` | `CYGWIN_OS`，使用 POSIX 路径和环境。回调重入保护要求编译器为该目标提供 `thread_local`，本地交叉编译使用 Clang 23 和 `-femulated-tls` |
+| Emscripten | `-p wasm -a wasm32 --emsdk=<路径>` | `EMSCRIPTEN_RUNTIME`，虚拟文件系统、环境和时钟 |
+| WASI | `-p cross -a wasm32 --toolchain=wasi --target_os=wasi --sdk=<路径>` | `WASI`，宿主授予的目录、环境和时钟 |
+| Generic | `-p cross --target_os=generic` | `GENERIC`，C++20 时钟、采样订阅、临时目录和按路径查询存储空间 |
+
+Unix 基础能力按目标 SDK 提供的接口启用，包括系统名称、版本、架构、CPU 数量、物理内存总量、目录、环境变量、存储空间、时钟和本机接口信息。没有桌面目录时，快捷方式可能暂不可用。未知内核仍可通过 `GetSystemInfo()` 返回原始内核名。显式 Generic 不探测构建主机的 POSIX 能力，需要支持线程和文件系统的 C++20 标准库。WASI 和未启用线程的 Emscripten 支持时钟读取，订阅返回 `UNSUPPORTED`。文件监控仅在 Windows、macOS 和 Linux 原生后端启用。
 
 ## 系统目录和应用存储
 
@@ -187,7 +211,7 @@ dependencies {
 
 宿主应用按 ABI 打包 xmake 构建的 `libplatform_backend.so` 和同一套 NDK 的 `libc++_shared.so`。宿主其他链接该库的 native 目标也使用 `c++_shared`。打开网页和设置时，宿主应用应处于可见状态。Android 的临时目录使用私有缓存目录。
 
-iOS 和 visionOS 的网页和本应用设置入口在应用活跃时由后端提交给系统。从后台线程调用时，后端会把请求投递到主线程。基础信息和沙盒目录可通过默认工厂查询。
+iPhone 和 iPad 共享 iOS 后端和设备 SDK，`System()` 在两者上均返回 `OperatingSystem::IOS`。iOS、iPadOS 和 visionOS 的网页和本应用设置入口在应用活跃时由后端提交给系统。从后台线程调用时，后端会把请求投递到主线程。基础信息和沙盒目录可通过默认工厂查询。
 
 ## 穿戴、空间计算和电视设备
 
@@ -450,6 +474,8 @@ xmake build -P components/platform platform_backend
 
 如果 SDK 将 libc++ 头文件放在 `native/llvm/include/libcxx-ohos/include/c++/v1` 且编译器无法自动找到该目录，可在配置时通过 `--cxflags` 添加对应的 `-isystem` 搜索路径。
 
+输入设备枚举和插拔通知需要 API 13 引入的 InputKit 声明。构建时探测这些声明，运行时再检查系统库里的符号。使用 API 12 SDK 构建时，输入设备查询和订阅返回 `UNSUPPORTED`。[Huawei InputKit 接口](https://developer.huawei.com/consumer/en/doc/harmonyos-references/capi-oh-input-manager-h/)
+
 本实现包含基础系统信息、内存、临时目录、存储空间、系统时钟，以及动态可用的原生 NDK 蓝牙状态、电量和外部供电（API 13）与媒体音量读取（API 20）。蓝牙原生通知与开关确认通过 [ArkTS 宿主](#蓝牙) 接入。Wi‑Fi、屏幕亮度、日历与提醒当前返回 `UNSUPPORTED`。鸿蒙旧机型的 Android 兼容运行和 HarmonyOS NDK 目标分开验收。
 
 鸿蒙桌面快捷方式需要 Stage 模型宿主接入一次。SDK 安装后的 `share/nxr/platform/harmonyos-host/desktop-shortcuts.ets` 提供 `CreateDesktopShortcutHandler`，由前台 `UIAbility` 传入上下文、沙盒内不超过 100 KB 的 PNG 或 WebP 图标路径和最终结果回调。应用已有的 Node-API 模块链接同一个 `NXR::platform_backend`，使用 `<platform/backend/impls/harmonyos/host/desktop-shortcut-binding.h>` 中的 `BindHarmonyDesktopShortcuts` 暴露绑定入口，并传入 ArkTS 处理函数和 `SupportsDesktopShortcutLookup()` 的结果。ArkTS 宿主使用 API 24 或以上 SDK 编译，按运行时实际功能查询。传入工厂返回的 `null` 表示设备不支持，Ability 离开前台时传入 `undefined` 解除绑定。业务层仍调用统一的 `CreateDesktopShortcut()` 和 `HasDesktopShortcut()`。宿主创建回调收到 AppGallery Kit 的最终结果码，零表示系统确认已添加。 [HarmonyOS AppGallery Kit](https://developer.huawei.com/consumer/en/doc/harmonyos-references/store-productviewmanager/)
@@ -473,10 +499,11 @@ xmake build -P components/platform platform_backend
 ### 热路径与专项测试
 
 - `xmake run -P components/platform platform_linux_system_benchmark` 测量 Linux 进程枚举和系统助手关闭输出后的回收延迟，输出进程数量、100 轮的中位数和 P95。支持 `pidfd` 的内核能直接通知助手退出，旧内核和限制该接口的宿主继续使用有截止时间的等待。 [Linux `pidfd_open` 说明](https://man7.org/linux/man-pages/man2/pidfd_open.2.html)
-- 状态通知按主题查找监听者，通知分发过程中复用已发布的监听者快照。一条原生唤醒回调失败时，其他监听者仍会收到通知。状态事件移动新旧快照，时钟额外保留用于漂移判断的最近采样值。全局输入、快捷键和托盘只在队列由空变为非空时唤醒工作线程。
+- 同一主题在两次通知之间可以批量追加监听。每次分发按注册顺序使用固定快照，回调内新注册的监听从下一次分发开始生效。一条唤醒回调抛出异常时，其余监听者继续接收通知。时钟能力查询跳过可选的时区读取，摄像头、音频端点和输入设备的存在性查询直接检查原生清单。
+- 状态事件通过移动交付新旧快照。时钟订阅另外保留最近一次采样，用于区分正常走时和时钟跳变。全局输入、快捷键和托盘在队列由空变为非空时唤醒工作线程。
 - 文件监控交替复用两块快照缓冲区。扫描后按路径排序，再做线性差异比较。扫描失败时继续保留最近完整快照。Linux 进程与挂载清单直接借用 procfs 字段解析，跳过逐字段字符串分配。
 - `platform_file_watch_tests/resource_churn` 在有 256 个文件的目录上重复创建、触发和取消并行监听。运行 `xmake run -P components/platform platform_file_watch_tests --stress 250` 可执行更长的压力测试，报告所有并发监听完成单次交付的 P95 延迟，以及首轮和末轮清理后的进程句柄或文件描述符数量。兼容运行时缺少有效计数时会标明不可用。观测结果取决于本机文件系统、系统调度和采样间隔。
-- `platform_status_relay_tests/status_relay` 验证不同主题的隔离、回调异常、回调内重新注册和并发分发。运行 `xmake run -P components/platform platform_status_relay_tests --benchmark` 可测量单主题和十六主题已注册时，每次分发的中位开销。该基准只测进程内分发。
+- `platform_status_relay_tests/status_relay` 验证主题隔离、回调内重入、并发分发，以及批量取消后剩余回调的顺序。`xmake run -P components/platform platform_status_relay_tests --benchmark` 报告单主题和十六主题已注册时的每次分发开销，以及同一主题连续注册 4096 个监听的总耗时。结果取七轮中位数，测量范围为进程内通知分发层。
 - `platform_desktop_shortcut_tests/desktop_shortcut` 验证真实快捷方式文件的目标、查询、同名冲突和并发创建。Android 用 `sh benchmark/platform/verify-android-desktop-shortcut.sh <SDK 安装目录> <模拟器序列号>` 验证确认前后和旧系统的查询结果。
 
 ### SDK 与平台验收
@@ -494,7 +521,19 @@ ctest --test-dir /path/to/smoke-build --output-on-failure
 
 当交叉工具链只从目标搜索根目录查找包时，传入 `-DNXRPlatform_DIR=/path/to/target-sdk/lib/cmake/NXRPlatform` 可直接指定目标架构的安装包。
 
-`platform-sdk.yml` 在 Windows、macOS 和 Linux 运行原生发布测试，并验证迁移到新路径的 SDK 可以独立链接和执行。Linux 额外运行私有 X11 和 D-Bus 测试。Android CI 交叉构建并验证 ARM64 消费程序链接。手动运行该工作流可下载通过对应检查的 SDK。会话、系统权限及硬件相关情形由相应的宿主和设备用例验证。
+`platform-sdk.yml` 在 Windows、macOS 和 Linux 运行原生发布测试，并验证迁移到新路径的 SDK 可以独立链接和执行。Linux 额外运行私有 X11 和 D-Bus 测试。移动端发布任务按下表交叉构建、安装、迁移 SDK，并链接独立的 CMake 消费项目。手动运行工作流可下载对应架构的 SDK。系统权限、后台调度和硬件事件需要在目标运行环境验收。
+
+| 运行系统 | 发布工作流的设备目标 | 宿主集成 |
+| --- | --- | --- |
+| Android、Wear OS | `arm64-v8a`、`armeabi-v7a`、`x86_64`、`x86`，最低 Android API 21 | 打包匹配设备 ABI 的库和 Android 宿主。宿主初始化后通过系统手表特性识别 Wear OS。 |
+| iOS、iPadOS | iOS 15.0，ARM64 | 同一份设备库可供 iPhone 和 iPad 应用链接。 |
+| watchOS | watchOS 9.0 的 `arm64_32`、watchOS 10.0 的 `arm64` | 按手表应用的目标架构链接。 |
+| tvOS | tvOS 15.0，ARM64 | 链接到 Apple TV 应用目标。 |
+| visionOS | visionOS 1.0，ARM64 | 链接到原生 visionOS 应用目标。 |
+
+模拟器应用需要使用模拟器 SDK 重新构建，即使设备和模拟器均为 ARM64。移动端可用同一个 `Query()` 检查具体能力，已知不受系统支持的操作返回 `ErrorCode::UNSUPPORTED`。
+
+Android 发布任务还会用安装包内的 Java 宿主、清单、原生库和同一 NDK 的 `libc++_shared.so` 打包验收应用，检查 APK 的 16 KiB 对齐。运行验收时，准备 JDK、Android SDK Platform 35、Build Tools 35.0.0 和 NDK，设置 `ANDROID_SDK_ROOT`、`ANDROID_NDK_HOME`。使用与安装包 ABI 匹配的临时 Android 或 Wear OS 模拟器执行 `sh benchmark/platform/verify-android-sdk.sh <SDK 安装目录> <模拟器序列号>`。测试会核对设备类型、系统名称和后端生命周期，完成后卸载测试应用。
 
 在本机桌面会话中可通过同一个入口执行安装、独立消费和发布测试。
 
@@ -505,9 +544,19 @@ python3 benchmark/run-clean.py -P components/platform -m release \
     --cmake-arg=-DCMAKE_PREFIX_PATH=/path/to/abseil
 ```
 
-WASI Preview 1 可用 `node benchmark/platform/verify-wasi-sdk.cjs /path/to/platform_sdk_consumer` 运行同一个消费程序。验收覆盖宿主环境、映射目录内的临时文件和应用数据写入、`HOME` 回退，以及相对或未映射的目录。
+Generic 可在本机用宿主编译器验证，以下示例适用于 arm64，其他架构调整 `-a`。测试要求实际选择 Generic，并检查系统信息、环境变量、用户目录和文件监控的降级。
 
-Emscripten 使用目标平台编译的 Abseil 和 SDK。运行 `verify-installed-sdk.py` 时传入 Emscripten 的 CMake 工具链、`absl_DIR` 和指向 Node 的 `CMAKE_CROSSCOMPILING_EMULATOR`。CTest 会运行公共 API 和虚拟文件系统目录两组用例。
+```sh
+python3 benchmark/run-clean.py -P components/platform -m release -p cross -a arm64 \
+    --toolchain=clang --target_os=generic -- \
+    python3 benchmark/platform/verify-installed-sdk.py --cmake-arg=-DPLATFORM_SDK_EXPECT_GENERIC=ON
+```
+
+Linux、FreeBSD、NetBSD、OpenBSD、DragonFly BSD 和 Solaris 的独立 SDK 用例会用临时用户目录测试 XDG 路径、同名快捷方式、超限配置和 FIFO，并核对单实例锁或对应的不支持结果。交叉编译和链接只能验证目标头文件及符号。发布前应在对应系统运行消费程序，检查实际文件系统、权限和回调行为。
+
+WASI Preview 1 发布任务通过 Node.js 运行同一个消费程序。本地可执行 `node benchmark/platform/verify-wasi-sdk.cjs /path/to/platform_sdk_consumer`。验收覆盖宿主环境、映射目录内的临时文件和应用数据写入、`HOME` 回退，以及相对或未映射的目录。
+
+Emscripten 运行 `verify-installed-sdk.py` 时传入 Emscripten 的 CMake 工具链和指向 Node 的 `CMAKE_CROSSCOMPILING_EMULATOR`。CTest 会运行公共 API 和虚拟文件系统目录两组用例。
 
 如果 WASI 编译器未自动找到 `cstddef`，为 xmake 和消费项目的 C++ 编译配置传入与各自目标三元组对应的 libc++ 头文件目录，例如 WASI SDK 29 的 `share/wasi-sysroot/include/wasm32-wasip1/c++/v1`。
 
@@ -545,6 +594,8 @@ open -n -W --stdout /tmp/nxr-startup-test.out --stderr /tmp/nxr-startup-test.err
 `platform_file_watch_recovery_tests/retired_callbacks` 模拟监控路径重新绑定，确认已卸载的文件观察者发送断线事件时，新观察者继续工作。
 
 `platform_file_watch_recovery_tests/cancel_drain` 验证取消期间原生观察者可以再次发出通知，以及回调内取消、等待超时、再次等待和最终释放资源的行为。
+
+`platform_file_watch_recovery_tests/setup_recovery` 在首次注册原生观察者时注入内存分配失败，验证文件监控继续按配置的周期采样、报告新建文件，并在稍后重新建立原生注册。
 
 Linux 上可运行 `xmake test -P components/platform platform_linux_command_tests/command_output`。测试覆盖本地系统命令的读取和退出超时、输出上限、权限错误、标准输入隔离和子进程回收。查询和事件监听使用的命令在独立进程组中运行，超时或取消时清理仍在该组内的进程。普通同步查询中的每条系统命令默认最多等待 5 秒，需要系统授权的电源操作有独立超时。
 

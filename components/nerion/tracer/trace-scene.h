@@ -15,6 +15,7 @@
 #include "../adapter/scene-lighting.h"
 #include "../scene/clipping-plane.h"
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -27,6 +28,11 @@ class Scene;
 namespace Detail {
 
 /**
+ * @brief Sixteen rows of GGX directional albedo followed by one cosine-weighted average row.
+ */
+using TraceGgxTable = std::array<glm::vec4, 68>;
+
+/**
  * @brief Retains existing draw snapshots and builds world-space query buffers on the worker.
  */
 struct TraceScene {
@@ -37,6 +43,16 @@ struct TraceScene {
     std::array<float, 4> bounds_{};
     float                near_{}, far_{};
     bool                 orthographic_{};
+
+    /**
+     * @brief Scattering PDF below which subsequent glossy lobes are broadened.
+     */
+    float filter_glossy_{};
+
+    /**
+     * @brief Immutable shared lookup used to compensate energy lost between metal microfacets.
+     */
+    const TraceGgxTable* ggx_{};
 
     /**
      * @brief Light placements and indirect irradiance in world coordinates.

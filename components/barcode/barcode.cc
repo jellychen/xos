@@ -5,18 +5,15 @@
 
 #include "barcode.h"
 
-#include "binarize.h"
+#include "qr-support.h"
 
+#if XOS_BARCODE_HAS_QR
+#include "binarize.h"
 #include "qr-finder.h"
+#include "simd.h"
 
 #include <limits>
 #include <memory>
-
-#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_ARM64) || defined(_M_ARM64EC))
-#include <arm64_neon.h>
-#elif defined(__ARM_NEON) || defined(_M_ARM64) || defined(_M_ARM64EC)
-#include <arm_neon.h>
-#endif
 
 namespace XOS::Barcode {
 namespace {
@@ -41,7 +38,7 @@ void ConvertLuminance(
         const auto* src = pixels + static_cast<std::size_t>(y) * rowBytes;
         auto*       dst = output + static_cast<std::size_t>(y) * width;
         int         x   = 0;
-#if defined(__ARM_NEON) || defined(_M_ARM64) || defined(_M_ARM64EC)
+#if defined(NXR_BARCODE_NEON)
         // Load red, green and blue as separate vectors while discarding the alpha lanes.
         for (; x <= width - 16; x += 16) {
             const auto color = vld4q_u8(src + x * 4);
@@ -158,3 +155,29 @@ std::optional<std::string> ScanQr(
 }
 
 }  // namespace XOS::Barcode
+
+#else
+
+namespace XOS::Barcode {
+
+/**
+ * @brief Preserves the public scan API when this build has no decoder.
+ * @param pixels Ignored pixel buffer.
+ * @param width Ignored image width.
+ * @param height Ignored image height.
+ * @param format Ignored pixel format.
+ * @param rowBytes Ignored row spacing.
+ * @return Always std::nullopt without accessing pixels or allocating memory.
+ */
+std::optional<std::string> ScanQr(
+    std::span<const std::uint8_t> /*pixels*/,
+    int /*width*/,
+    int /*height*/,
+    PixelFormat /*format*/,
+    std::size_t /*rowBytes*/) {
+    return std::nullopt;
+}
+
+}  // namespace XOS::Barcode
+
+#endif  // XOS_BARCODE_HAS_QR

@@ -4,6 +4,7 @@
  */
 
 #include "../process-inspection.h"
+#include "../../system.h"
 #include "utf8.h"
 
 #include "common/functional/scope-exit.h"
@@ -54,35 +55,48 @@ ProcessInfo ReadIdentity(const PROCESSENTRY32W& entry) {
 }
 
 /**
- * @brief Read all process snapshots or stop at the selected PID.
- * @param pid Zero for an inventory, positive to stop at a matching PID.
- * @return Lightweight process identities or the native snapshot error.
+ * @brief Walk one Toolhelp snapshot until the visitor has found the requested entry.
+ * @tparam Visitor Callable accepting a borrowed process entry.
+ * @param visit Return true to continue or false to stop.
+ * @return Success or the native error that interrupted enumeration.
  */
-Result<std::vector<ProcessInfo>> Snapshot(DWORD pid) {
+template <class Visitor>
+Result<void> VisitProcesses(Visitor&& visit) {
     const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) {
-        return Result<std::vector<ProcessInfo>>::Failure(
-            {static_cast<int>(GetLastError()), std::system_category()});
+        return Result<void>::Failure({static_cast<int>(GetLastError()), std::system_category()});
     }
     const XOS::Common::ScopeExit closeSnapshot([&]() noexcept { CloseHandle(snapshot); });
-    std::vector<ProcessInfo>     processes;
     PROCESSENTRY32W              entry{};
     entry.dwSize = sizeof(entry);
     for (auto found = Process32FirstW(snapshot, &entry); found;
          found      = Process32NextW(snapshot, &entry)) {
-        if (entry.th32ProcessID && (!pid || pid == entry.th32ProcessID)) {
-            processes.push_back(ReadIdentity(entry));
-            if (pid) {
-                return Result<std::vector<ProcessInfo>>::Success(std::move(processes));
-            }
+        if (entry.th32ProcessID && !visit(entry)) {
+            return Result<void>::Success();
         }
     }
     const auto error = GetLastError();
-    if (error != ERROR_NO_MORE_FILES) {
-        return Result<std::vector<ProcessInfo>>::Failure(
-            {static_cast<int>(error), std::system_category()});
-    }
-    return Result<std::vector<ProcessInfo>>::Success(std::move(processes));
+    return error == ERROR_NO_MORE_FILES
+               ? Result<void>::Success()
+               : Result<void>::Failure({static_cast<int>(error), std::system_category()});
+}
+
+/**
+ * @brief Read all process identities or stop at a single PID.
+ * @param pid Zero for an inventory, positive for a single process.
+ * @return Lightweight identities or the native snapshot error.
+ */
+Result<std::vector<ProcessInfo>> Snapshot(DWORD pid) {
+    std::vector<ProcessInfo> processes;
+    const auto               status = VisitProcesses([&](const auto& entry) {
+        if (!pid || entry.th32ProcessID == pid) {
+            processes.push_back(ReadIdentity(entry));
+            return pid == 0;
+        }
+        return true;
+    });
+    using Return                    = Result<std::vector<ProcessInfo>>;
+    return status ? Return::Success(std::move(processes)) : Return::Failure(status.GetError());
 }
 
 /**
@@ -243,3 +257,28 @@ Result<ProcessInfo> ReadProcessInfo(std::int64_t pid, bool details) {
 }
 
 }  // namespace XOS::OS::Detail
+
+namespace XOS::OS {
+
+/**
+ * @brief Read the creator PID recorded for the running Windows process.
+ * @return Parent PID, or an error when the snapshot is unavailable.
+ */
+Result<std::int64_t> GetPpid() noexcept {
+    const auto           self = GetCurrentProcessId();
+    std::optional<DWORD> parent;
+    const auto           status = Detail::VisitProcesses([&](const auto& entry) {
+        if (entry.th32ProcessID != self) {
+            return true;
+        }
+        parent = entry.th32ParentProcessID;
+        return false;
+    });
+    if (!status) {
+        return Result<std::int64_t>::Failure(status.GetError());
+    }
+    return parent ? Result<std::int64_t>::Success(*parent)
+                  : Result<std::int64_t>::Failure(std::make_error_code(std::errc::no_such_process));
+}
+
+}  // namespace XOS::OS

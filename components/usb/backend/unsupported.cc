@@ -17,14 +17,16 @@ bool HasNativeBackend() noexcept {
 
 /**
  * @brief Report that USB discovery is unavailable.
+ * @param output Unused result storage.
  * @param filter Unused device filter.
  * @param complete Unused result status.
  * @return An unsupported operation.
  */
-Result<std::vector<Device>> Scan(
+Result<void> Scan(
+    [[maybe_unused]] DiscoveryOutput     output,
     [[maybe_unused]] const DeviceFilter* filter,
     [[maybe_unused]] bool*               complete) {
-    return Result<std::vector<Device>>::Failure({ErrorCode::UNSUPPORTED, "List USB devices"});
+    return Result<void>::Failure({ErrorCode::UNSUPPORTED, "List USB devices"});
 }
 
 /**

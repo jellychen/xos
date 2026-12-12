@@ -120,7 +120,7 @@ unsigned AppendPostEffects(
             if (!ssr || !projection) {
                 throw std::invalid_argument("NXR SSR requires a configured SceneView effect");
             }
-            if (occlusion && ssr->Enabled()) {
+            if (occlusion && occlusion->target_.image_ && ssr->Enabled()) {
                 const auto* selection = ssr->UsesSelection() ? FindSsrSelection(*occlusion, *ssr) : nullptr;
                 // A compose-only frame can only use a selection painted with its own geometry.
                 if (ssr->UsesSelection() && !selection) {
@@ -153,7 +153,8 @@ unsigned AppendPostEffects(
                 throw std::invalid_argument("NXR occlusion requires a configured SceneView effect");
             }
             // A newly enabled effect can sample its guide after the next View update.
-            if (occlusion && (!sao || sao->Enabled()) && (!gtao || gtao->Enabled())) {
+            if (occlusion && (occlusion->target_.image_ || (gtao && gtao->depth_texture_)) &&
+                (!sao || sao->Enabled()) && (!gtao || gtao->Enabled())) {
                 const auto target = AcquireScratch(frame, size, hdr, std::array{source, depth});
                 if (gtao) {
                     AppendGtao(frame, source, target, *occlusion, *gtao);
@@ -230,7 +231,11 @@ unsigned AppendPostEffects(
             source = mask.Apply(frame, previousColor, source, presentation);
             continue;
         }
-        if (unrealBloom && effect.parameters_[0] == 0) {
+        /*
+         * Neither bloom variant retains history. A zero gain can forward the
+         * input without allocating a destination or recording a copy.
+         */
+        if ((bloom || unrealBloom) && effect.parameters_[0] == 0) {
             continue;
         }
         const auto* lookup = effect.LutResource();
@@ -305,13 +310,16 @@ unsigned AppendPostEffects(
         const auto target = presentation && !mask.Active()
                                 ? *presentation
                                 : AcquireScratch(frame, size, hdr, std::array{source});
-        if (bloom && effect.parameters_[0] > 0) {
+        if (bloom) {
             const int       divisor = static_cast<int>(bloomScale);
             const PixelSize extent{
                 (size.width_ + divisor - 1) / divisor, (size.height_ + divisor - 1) / divisor};
-            // The resolve samples both the original and blurred images. Protection also applies
-            // at full resolution, where color and convolution slots can have the same format.
-            const auto horizontal = AcquireScratch(frame, extent, true, std::array{source, target});
+            /*
+             * The vertical pass consumes the horizontal image before the resolve
+             * writes its result. Let the pool reuse a matching HDR destination
+             * for that first pass. External presentation images are outside the pool.
+             */
+            const auto horizontal = AcquireScratch(frame, extent, true, std::array{source});
             const auto vertical =
                 AcquireScratch(frame, extent, true, std::array{source, target, horizontal});
             AppendBloom(frame, source, target, effect, {horizontal, vertical});

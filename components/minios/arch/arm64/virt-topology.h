@@ -48,6 +48,9 @@ void VisitVirtCpus(void (*visit)(uint64_t affinity) noexcept) noexcept;
  */
 [[nodiscard]] bool HasVirtPsci() noexcept;
 
+/** @brief Requests a system-wide reset or shutdown. Returns only on firmware failure. */
+void RequestSystemPower(bool restart) noexcept;
+
 /**
  * @brief Executes the firmware's PSCI CPU_ON request for a discovered CPU.
  * @param affinity Full MPIDR address of the target.

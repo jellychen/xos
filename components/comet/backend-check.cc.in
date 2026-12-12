@@ -1,0 +1,51 @@
+// Compile and link with the target C++ runtime. Never run the probe during configuration.
+#include <bit>
+#include <chrono>
+#include <thread>
+
+#ifdef XOS_CHECK_LIBUV
+#include <uv.h>
+static_assert(UV_VERSION_HEX >= 0x013000, "Comet requires libuv 1.48 or later");
+#endif
+#ifdef XOS_CHECK_LZ4
+#include <lz4.h>
+#endif
+#ifdef XOS_CHECK_KCP
+#include <ikcp.h>
+static_assert(sizeof(IUINT32) == 4);
+#endif
+
+// Force references to library symbols even when the toolchain enables optimization.
+template <class Function>
+void Check(Function* function) {
+    auto* volatile symbol = function;
+    (void)symbol;
+}
+
+int main() {
+    static_assert(std::bit_width(1u) == 1 && std::chrono::days(1).count() == 1);
+    std::thread([] {}).join();
+#ifdef XOS_CHECK_LIBUV
+    Check(uv_loop_init);
+    Check(uv_tcp_init);
+    Check(uv_tcp_connect);
+    Check(uv_listen);
+    Check(uv_udp_init);
+    Check(uv_udp_connect);
+    Check(uv_udp_try_send);
+    Check(uv_getaddrinfo);
+    Check(uv_random);
+    Check(uv_timer_start);
+#endif
+#ifdef XOS_CHECK_LZ4
+    Check(LZ4_compress_default);
+    Check(LZ4_decompress_safe);
+#endif
+#ifdef XOS_CHECK_KCP
+    Check(ikcp_create);
+    Check(ikcp_release);
+    Check(ikcp_input);
+    Check(ikcp_check);
+    Check(ikcp_update);
+#endif
+}

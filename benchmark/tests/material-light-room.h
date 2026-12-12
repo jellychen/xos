@@ -7,6 +7,7 @@
 #define NXR_BENCHMARK_MATERIAL_LIGHT_ROOM_H
 
 #include "../../components/nerion/asset/model/loader.h"
+#include "../../components/nerion/scene/ibl/environment.h"
 #include "../../components/nerion/scene/light/directional.h"
 #include "../../components/nerion/scene/light/point.h"
 #include "../../components/nerion/scene/light/rect-area.h"
@@ -35,7 +36,13 @@ inline void ConfigureReferenceLights(Object3D& node) {
         if (spot->name_ == "Reference rectangle 2x1 carrier") {
             // COMPAT exports point intensity as power / (4*pi). A Lambertian rectangle
             // emits pi * area * radiance, so the recovered radiance here is 4*I/2.
-            spot->CreateChild<RectAreaLight>(spot->color_, 2.0f * spot->intensity_, 2, 1);
+            /*
+             * Carry the original lamp's visibility through the same scene
+             * and mesh shadow settings as every other light in the room.
+             */
+            const auto area =
+                spot->CreateChild<RectAreaLight>(spot->color_, 2.0f * spot->intensity_, 2, 1);
+            area->cast_shadow_ = true;
             spot->intensity_ = 0;
         } else {
             shadow = &spot->shadow_;
@@ -64,10 +71,11 @@ inline void ConfigureReferenceLights(Object3D& node) {
  * @param scene Destination that owns the imported model, including the camera mount.
  * @param path GLB emitted by material-light-reference.py.
  * @param shadows Enable the shadow maps, or bypass them for a controlled comparison.
+ * @param highQuality Select the preset before binding the shared scene.
  * @return Camera shared by image capture and timing at the same resolution.
  */
 [[nodiscard]] inline std::shared_ptr<Camera> LoadMaterialLightRoom(
-    Scene& scene, const std::filesystem::path& path, bool shadows) {
+    Scene& scene, const std::filesystem::path& path, bool shadows, bool highQuality = true) {
     const auto asset = ModelLoader{}.Load(path);
     if (!asset.scene_ || asset.cameras_.size() != 1) {
         throw std::runtime_error("The material-light fixture requires one exported camera");
@@ -75,7 +83,7 @@ inline void ConfigureReferenceLights(Object3D& node) {
     scene.shadows_enabled_ = shadows;
     scene.shadow_map_size_ = 1024;
     scene.background_      = Color{0, 0, 0, 1};
-    scene.SetHighQualityRendering();
+    scene.SetHighQualityRendering(highQuality);
     ConfigureReferenceLights(*asset.scene_);
     scene.Add(asset.scene_);
     return asset.cameras_.front();

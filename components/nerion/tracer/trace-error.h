@@ -21,7 +21,7 @@ enum class TraceError {
      */
     INVALID_INPUT,
     /**
-     * @brief The requested adapter was not compiled or has no compatible runtime device.
+     * @brief The compiled adapter has no compatible driver or runtime device.
      */
     BACKEND_UNAVAILABLE,
     /**
@@ -56,6 +56,10 @@ enum class TraceError {
      * @brief The accumulated or resolved radiance contained a non-finite value.
      */
     NUMERICAL_FAILURE,
+    /**
+     * @brief The requested tracer or backend is absent from this system build.
+     */
+    UNSUPPORTED,
 };
 
 }  // namespace XOS::Nerion

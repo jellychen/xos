@@ -10,6 +10,14 @@
 
 namespace XOS::Sensors::Detail {
 
+#if defined(XOS_SENSORS_WEB)
+/**
+ * @brief Checks the current browser context without constructing any sensors.
+ * @return True when at least one supported constructor is exposed.
+ */
+[[nodiscard]] bool HasWebSensors() noexcept;
+#endif
+
 /**
  * @brief Enumerates endpoints from the host operating system.
  * @return An owned list or the failure from the platform service.

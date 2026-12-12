@@ -17,6 +17,13 @@ namespace XOS::UI {
  */
 [[nodiscard]] XOS::SystemSupport IsCurrentSystemSupported() noexcept;
 
+/**
+ * @brief Check whether VideoView is compiled and has an AV backend.
+ * @return Unsupported on targets without a desktop UI or when video is disabled.
+ * Otherwise returns the support level of the linked AV implementation.
+ */
+[[nodiscard]] SystemSupport IsVideoViewSupported() noexcept;
+
 }  // namespace XOS::UI
 
 #endif  // XOS_UI_SYSTEM_SUPPORT_H

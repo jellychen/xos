@@ -4,16 +4,19 @@
  */
 
 #include "system-support.h"
+#include "native-platform.h"
 
 namespace XOS::IO {
 
 /**
  * @brief Report the current system and build's stream I/O support.
- * @details WebAssembly retains memory streams and uses host-provided filesystem access.
+ * @details The query reflects the compiled file backend. Memory streams are always available.
  * @return The component's system support level.
  */
 XOS::SystemSupport IsCurrentSystemSupported() noexcept {
-#if defined(__wasm__) || defined(__wasi__) || defined(__EMSCRIPTEN__)
+#if defined(NXR_IO_GENERIC)
+    return SystemSupport::UNSUPPORTED;
+#elif defined(NXR_IO_WASM_FILES)
     return SystemSupport::PARTIALLY_SUPPORTED;
 #else
     return SystemSupport::SUPPORTED;

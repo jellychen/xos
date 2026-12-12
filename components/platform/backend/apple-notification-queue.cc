@@ -29,6 +29,20 @@ Error Superseded() {
  * @brief Owns one notification request from native submission through application delivery.
  */
 struct AppleNotificationQueue::Request {
+    /**
+     * @brief Takes ownership of a pending reminder operation before publishing it to the queue.
+     * @param id Reminder identifier shared by operations in this queue.
+     * @param submit Native submission or removal operation.
+     * @param completion Optional application callback for an addition.
+     * @param cancellation Whether the operation removes a reminder.
+     */
+    Request(std::string id, Submit submit, ScheduleCompletion completion, bool cancellation)
+        : id_(std::move(id)),
+          submit_(std::move(submit)),
+          completion_(std::move(completion)),
+          cancellation_(cancellation) {
+    }
+
     // The ID is stable across native execution and delivery.
     std::string        id_;
     Submit             submit_;
@@ -61,14 +75,15 @@ void AppleNotificationQueue::Schedule(
  * @param remove Native cancellation callable.
  */
 void AppleNotificationQueue::Cancel(std::string id, std::function<void()> remove) {
-    Enqueue(std::make_shared<Request>(
-        std::move(id),
-        [remove = std::move(remove)](IsCurrent, ScheduleCompletion done) {
-            remove();
-            done(std::monostate{});
-        },
-        ScheduleCompletion{},
-        true));
+    Enqueue(
+        std::make_shared<Request>(
+            std::move(id),
+            [remove = std::move(remove)](IsCurrent, ScheduleCompletion done) {
+                remove();
+                done(std::monostate{});
+            },
+            ScheduleCompletion{},
+            true));
 }
 
 /**

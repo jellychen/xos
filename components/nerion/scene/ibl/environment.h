@@ -7,9 +7,12 @@
 #define NXR_SCENE_IBL_ENVIRONMENT_H
 
 #include "../texture.h"
+#include "environment-lobe.h"
 #include "../../postprocess/post-capture.h"
 
 #include <any>
+#include <array>
+#include <span>
 #include <optional>
 
 namespace XOS::Nerion {
@@ -122,6 +125,14 @@ public:
     [[nodiscard]] const std::shared_ptr<const Texture>& RadianceAtlas(bool blurred) const noexcept;
 
     /**
+     * @brief Borrow significant HDR sources in decreasing order of integrated luminance.
+     * @return Empty for captures, uniform skies and panoramas without concentrated sources.
+     */
+    [[nodiscard]] std::span<const Detail::EnvironmentLobe> ShadowSources() const noexcept {
+        return {sources_.data(), source_count_};
+    }
+
+    /**
      * @brief Optional application data. Starts empty and is ignored by the renderer.
      * @details Assign through a shared const handle. Read with std::any_cast<T>(&user_data_).
      */
@@ -155,6 +166,16 @@ private:
      */
     [[nodiscard]] const std::shared_ptr<const CubeTexture>& Background(
         int maximumTextureExtent, bool blurred) const noexcept;
+
+    /**
+     * @brief Limit the extra shadow budget independently of the input resolution.
+     */
+    std::array<Detail::EnvironmentLobe, 3> sources_{};
+
+    /**
+     * @brief Number of populated entries starting at the front of sources_.
+     */
+    unsigned source_count_{};
 
     /**
      * @brief Mirror-to-diffuse cubemap levels. The last level also supplies cosine irradiance.

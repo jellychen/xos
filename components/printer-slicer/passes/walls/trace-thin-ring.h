@@ -36,7 +36,7 @@ FittedBeadWidth(const EdgeIndex& section, glm::dvec2 a, glm::dvec2 b, double max
     const EdgeIndex&    section,
     glm::dvec2          origin,
     const SliceOptions& options,
-    std::stop_token     stop,
+    StopToken           stop,
     Layer&              layer,
     std::vector<bool>&  recovered);
 

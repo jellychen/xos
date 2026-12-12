@@ -9,8 +9,11 @@
 #include <array>
 #include <cstddef>
 
+#if defined(__APPLE__) && XOS_SERVICE_NATIVE_TLS
+#include "backend/macos/identity.h"
+#endif
+
 namespace XOS::Service {
-namespace {
 
 /**
  * @brief Check whether the compiled backend can provide a listener protocol.
@@ -19,16 +22,13 @@ namespace {
  */
 bool SupportsProtocol([[maybe_unused]] Protocol protocol) noexcept {
 #if defined(XOS_SERVICE_NATIVE)
-    bool nativeSecurity = true;
-#if defined(__APPLE__)
-    if (__builtin_available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)) {
-        nativeSecurity = true;
-    } else {
-        nativeSecurity = false;
-    }
+#if defined(__APPLE__) && XOS_SERVICE_NATIVE_TLS
+    const bool tls = Detail::SupportsAppleIdentity();
+#else
+    constexpr bool tls = XOS_SERVICE_NATIVE_TLS;
 #endif
-    const bool tls = nativeSecurity && XOS_SERVICE_NATIVE_TLS;
-    const bool ssh = nativeSecurity && XOS_SERVICE_NATIVE_SSH;
+    // SSH can also load a PEM key without PKCS#12 support.
+    const bool ssh = XOS_SERVICE_NATIVE_SSH;
 
     switch (protocol) {
     case Protocol::HTTP:      return XOS_SERVICE_HTTP;
@@ -50,8 +50,6 @@ bool SupportsProtocol([[maybe_unused]] Protocol protocol) noexcept {
 #endif
     return false;
 }
-
-}  // namespace
 
 /**
  * @brief Classify system support across the public listener protocols.

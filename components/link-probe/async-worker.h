@@ -6,15 +6,14 @@
 #ifndef XOS_LINK_PROBE_ASYNC_WORKER_H
 #define XOS_LINK_PROBE_ASYNC_WORKER_H
 
-#include "result.h"
+#include "cancellation.h"
 #include "options.h"
+#include "result.h"
 
-#include "common/thread/stop-token.h"
-
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <functional>
-#include <future>
 #include <optional>
 #include <string_view>
 
@@ -40,7 +39,7 @@ using DiagnosticCompletion = std::function<void(Result&&, std::exception_ptr)>;
 [[nodiscard]] std::optional<Status> TrySubmitProbe(
     std::string_view                      host,
     const Options&                        options,
-    XOS::Common::StopToken                stop,
+    StopToken                             stop,
     DiagnosticCompletion                  completion,
     bool                                  immediate = false,
     std::chrono::steady_clock::time_point deadline  = std::chrono::steady_clock::time_point::max());

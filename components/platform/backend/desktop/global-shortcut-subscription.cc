@@ -10,8 +10,6 @@
 #include "../system-event-worker.h"
 #endif
 
-#include <system_error>
-
 namespace XOS::Platform {
 
 /**
@@ -94,7 +92,7 @@ Result<GlobalShortcutSubscription> Backend::SubscribeGlobalShortcut(
 
 #if defined(NXR_PLATFORM_HAS_GLOBAL_SHORTCUT)
     using Worker = Internal::SystemEventWorker<bool>;
-    try {
+    return Internal::GuardNativeResult([&]() -> Result<GlobalShortcutSubscription> {
         auto worker =
             std::make_shared<Worker>([callback = std::move(callback)](bool) { callback(); });
         auto registration = Internal::RegisterNativeGlobalShortcut(
@@ -109,9 +107,7 @@ Result<GlobalShortcutSubscription> Backend::SubscribeGlobalShortcut(
         worker->Start();
         return GlobalShortcutSubscription(
             std::get<std::shared_ptr<void>>(std::move(registration)), std::move(worker));
-    } catch (const std::system_error& error) {
-        return Error{ErrorCode::SYSTEM_ERROR, error.what()};
-    }
+    });
 #else
     return Internal::Unsupported();
 #endif

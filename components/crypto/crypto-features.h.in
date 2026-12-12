@@ -6,6 +6,7 @@
 #ifndef XOS_CRYPTO_FEATURES_H
 #define XOS_CRYPTO_FEATURES_H
 
+#define XOS_CRYPTO_HAS_BACKEND ${XOS_CRYPTO_HAS_BACKEND}
 #define XOS_CRYPTO_HAS_HASH ${XOS_CRYPTO_HAS_HASH}
 #define XOS_CRYPTO_HAS_MAC ${XOS_CRYPTO_HAS_MAC}
 #define XOS_CRYPTO_HAS_CIPHER ${XOS_CRYPTO_HAS_CIPHER}
@@ -20,5 +21,12 @@
 #define XOS_CRYPTO_HAS_KEY_AGREEMENT ${XOS_CRYPTO_HAS_KEY_AGREEMENT}
 #define XOS_CRYPTO_HAS_KEM ${XOS_CRYPTO_HAS_KEM}
 #define XOS_CRYPTO_HAS_PRIME ${XOS_CRYPTO_HAS_PRIME}
+
+// Freestanding toolchains may have no C++ standard library for discovery containers.
+#if !XOS_CRYPTO_HAS_BACKEND && ((defined(__STDC_HOSTED__) && !__STDC_HOSTED__) || !__has_include(<vector>))
+#define XOS_CRYPTO_FREESTANDING 1
+#else
+#define XOS_CRYPTO_FREESTANDING 0
+#endif
 
 #endif  // XOS_CRYPTO_FEATURES_H

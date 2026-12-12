@@ -6,6 +6,8 @@
 #ifndef MINIOS_DRIVERS_UART16550_H
 #define MINIOS_DRIVERS_UART16550_H
 
+#include "drivers/driver.h"
+
 #include <stdint.h>
 
 namespace XOS::MiniOS::Detail {
@@ -25,10 +27,9 @@ namespace XOS::MiniOS::Detail {
 void WriteUartRegister(uint8_t index, uint8_t value) noexcept;
 
 /**
- * @brief Configures the UART for 115200 baud, 8N1 and FIFO operation.
- * @param divisor Board clock divided by 16 times the baud rate.
+ * @brief Built-in serial driver for the early platform bus.
  */
-void InitializeUart16550(uint16_t divisor) noexcept;
+extern const Driver kUart16550Driver;
 
 /**
  * @brief Selects whether available data can assert the UART interrupt line.

@@ -6,36 +6,12 @@
 #include "../../desktop-shortcut-internal.h"
 #include "../../backend-internal.h"
 
-#include <FindDirectory.h>
-#include <StorageDefs.h>
 #include <image.h>
 
 namespace XOS::Platform::Internal {
 namespace {
 
 using Path = std::filesystem::path;
-
-/**
- * @brief Finds the actual Tracker desktop on the boot volume.
- * @return Absolute desktop directory or its failure.
- */
-Result<Path> TrackerDesktop() {
-    char       path[B_PATH_NAME_LENGTH]{};
-    const auto status = find_directory(B_DESKTOP_DIRECTORY, dev_t(-1), false, path, sizeof(path));
-    if (status != B_OK) {
-        return FileError({status, std::generic_category()});
-    }
-    Path desktop(path);
-    if (!desktop.is_absolute()) {
-        return Unavailable("Tracker did not provide an absolute desktop path");
-    }
-    std::error_code error;
-    if (!std::filesystem::is_directory(desktop, error)) {
-        return error ? FileError(error)
-                     : Unavailable("The Tracker desktop directory is unavailable");
-    }
-    return desktop;
-}
 
 /**
  * @brief Finds the main image of the current Haiku team.
@@ -56,21 +32,23 @@ Path RunningExecutable() {
 
 /**
  * @brief Checks whether Tracker's desktop is currently accessible.
+ * @param backend Backend providing the Tracker directory.
  * @return Current desktop availability.
  */
-Availability QueryNativeDesktopShortcut(const Backend&) {
-    const auto  desktop = TrackerDesktop();
+Availability QueryNativeDesktopShortcut(const Backend& backend) {
+    const auto  desktop = ResolveShortcutDesktop(backend);
     const auto* error   = std::get_if<Error>(&desktop);
     return error ? ErrorAvailability(*error) : Availability::AVAILABLE;
 }
 
 /**
  * @brief Checks whether the named Tracker desktop entry is a filesystem link.
+ * @param backend Backend providing the Tracker directory.
  * @param name Shortcut name supplied at creation.
  * @return True for a symbolic link, false if absent, or a lookup error.
  */
-Result<bool> ReadNativeDesktopShortcut(const Backend&, std::string_view name) {
-    const auto desktop = TrackerDesktop();
+Result<bool> ReadNativeDesktopShortcut(const Backend& backend, std::string_view name) {
+    const auto desktop = ResolveShortcutDesktop(backend);
     if (const auto* error = std::get_if<Error>(&desktop)) {
         return *error;
     }
@@ -83,13 +61,14 @@ Result<bool> ReadNativeDesktopShortcut(const Backend&, std::string_view name) {
 
 /**
  * @brief Creates the same kind of link as Tracker's Create link command.
+ * @param backend Backend providing the Tracker directory.
  * @param options Validated name and optional target path.
  * @return Created link location or a portable error.
  */
 Result<DesktopShortcutResult> CreateNativeDesktopShortcut(
-    const Backend&,
+    const Backend&                backend,
     const DesktopShortcutOptions& options) {
-    const auto desktop = TrackerDesktop();
+    const auto desktop = ResolveShortcutDesktop(backend);
     if (const auto* error = std::get_if<Error>(&desktop)) {
         return *error;
     }

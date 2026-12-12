@@ -9,9 +9,13 @@
 namespace XOS::Nerion::Detail::D3D {
 
 /**
- * @brief HLSL fragment and vertex entry points consuming the shared scene-lighting layout.
+ * @brief HLSL surface bindings, deformed vertex entry point and shared normal projection.
  */
-inline constexpr char kLitShader[] = R"hlsl(
+inline constexpr char kLitSurfaceShader[] = R"hlsl(
+#ifndef NXR_SUBSTRATE
+static const float nxrInvPi = 0.3183098861837907;
+#endif
+
 cbuffer SurfaceMaterial : register(b1) {
     column_major float4x4 model;
     column_major float4x4 worldNormal;
@@ -30,6 +34,17 @@ cbuffer SurfaceMaterial : register(b1) {
 #else
     float4 mapRows[12];
 #endif
+#ifdef NXR_LIT_CUBE
+    MaterialCubeRows classicCube;
+#endif
+#ifdef NXR_MESH_DISPLACEMENT
+#ifdef NXR_LIT_HEIGHT_PADDING
+    float4 unusedFragmentRows[NXR_LIT_HEIGHT_PADDING];
+#endif
+    float4 normalHeight;
+    float4 normalHeightUvX;
+    float4 normalHeightUvY;
+#endif
 #if defined(NXR_CLEARCOAT) || defined(NXR_SUBSTRATE)
     float4 coatParameters;
     uint4 coatMaps;
@@ -38,8 +53,9 @@ cbuffer SurfaceMaterial : register(b1) {
 #ifdef NXR_SUBSTRATE
     float4 filmParameters;
     float4 sheenParameters;
+    float4 scattering;
     float4 substrateRows[9];
-    float4 substrateUvs[8];
+    float4 substrateUvs[14];
 #endif
 };
 
@@ -84,6 +100,9 @@ struct LitVarying {
 #ifdef NXR_ALPHA_HASH
     float3 hashPosition : TEXCOORD8;
 #endif
+#ifdef NXR_INSTANCED
+    nointerpolation float3 instanceTint : TEXCOORD9;
+#endif
     float4 color : COLOR;
 };
 
@@ -93,25 +112,51 @@ float3 Unit(float3 value) {
 
 LitVarying LitVertex(float3 position : POSITION, float4 color : COLOR, float2 uv : TEXCOORD,
                      float2 uv1 : TEXCOORD1, float2 uv2 : TEXCOORD2, float2 uv3 : TEXCOORD3,
-                     float3 normal : NORMAL, float4 tangent : TANGENT, uint index : SV_VertexID) {
+                     float3 normal : NORMAL, float4 tangent : TANGENT, uint index : SV_VertexID
+#ifdef NXR_INSTANCED
+                     , uint instance : SV_InstanceID
+#endif
+                     ) {
     LitVarying result;
     result.color = coverage.y > 0.0 ? color : 1.0;
 #ifdef NXR_ALPHA_HASH
     result.hashPosition = position;
 #endif
+#ifdef NXR_INSTANCED
+    const bool compact = coverage.z != 0.0;
+    const uint offset = InstanceOffset(instance, compact);
 #ifdef NXR_DEFORM
+    const uint2 morph = InstanceMorph(offset, compact);
+    MorphVertex(index, morph.x, morph.y, position, normal, tangent.xyz, result.color);
+#endif
+#elif defined(NXR_DEFORM)
     Deform(index,coverage.zw,position,normal,tangent.xyz,result.color);
 #endif
-    const float4 local = float4(position,1);
+#ifdef NXR_MESH_DISPLACEMENT
+    const float2 heightUv = TextureUv(float4(uv, uv1), float4(uv2, uv3),
+                                      normalHeightUvX, normalHeightUvY);
+    position = DisplaceVertex(position, normal, heightUv, normalHeight.xy);
+#endif
+    const float4 local = float4(position, 1);
+#ifdef NXR_INSTANCED
+    const float4x4 vertexModel = InstanceModel(offset, compact);
+    const float4x4 vertexNormal = InstanceNormal(offset, compact);
+    result.position = InstanceClip(offset, compact, local,
+                                   float2(transform[0][0], transform[1][0]));
+    result.instanceTint = InstanceTint(offset, compact);
+#else
+    const float4x4 vertexModel = model;
+    const float4x4 vertexNormal = worldNormal;
     result.position = mul(transform,local);
+#endif
     result.eyeDepth = result.position.w;
-    result.world = mul(model,local).xyz;
-    result.normal = Unit(mul(worldNormal,float4(normal,0)).xyz);
+    result.world = mul(vertexModel,local).xyz;
+    result.normal = Unit(mul(vertexNormal,float4(normal,0)).xyz);
     result.uv01 = float4(uv,uv1);
     result.uv23 = float4(uv2,uv3);
     result.uv = TextureUv(result.uv01,result.uv23,baseUvX,baseUvY);
-    result.tangent = float4(Unit(mul(model,float4(tangent.xyz,0)).xyz),
-                             tangent.w * (materialRaster.z > 0 ? -1 : 1));
+    result.tangent = float4(Unit(mul(vertexModel,float4(tangent.xyz,0)).xyz),
+                             tangent.w * (materialRaster.z != 0 ? -1 : 1));
     result.bitangent = Unit(cross(result.normal,result.tangent.xyz))*result.tangent.w;
     return result;
 }
@@ -152,6 +197,20 @@ float2 MaterialUv(LitVarying input, uint slot) {
     return TextureUv(input.uv01,input.uv23,mapRows[2*slot],mapRows[2*slot+1]);
 }
 
+/*
+ * Recover the cotangent axes and their common scale from the active UV chart.
+ * The input raster Y increases downward while tangent-space Y increases upward.
+ */
+float DeriveTangentFrame(LitVarying input, float3 n, float2 uv,
+                         out float3 tangent, out float3 bitangent) {
+    const float3 x = cross(-ddy(input.world),n);
+    const float3 y = cross(n,ddx(input.world));
+    const float2 du = ddx(uv), dv = ddy(uv);
+    tangent = x*du.x-y*dv.x;
+    bitangent = x*du.y-y*dv.y;
+    return rsqrt(max(max(dot(tangent,tangent),dot(bitangent,bitangent)),1e-20));
+}
+
 float3 MapTangentNormal(LitVarying input, float3 n, float face, float2 uv, float3 mapped,
                         bool coating) {
     if (abs(input.tangent.w) > 0.5) {
@@ -159,16 +218,8 @@ float3 MapTangentNormal(LitVarying input, float3 n, float face, float2 uv, float
                     n*mapped.z);
     }
 
-    /*
-     * Track the transformed chart in screen space when the model omits explicit tangents.
-     * D3D12 derivatives run down screen rows, like the Metal fragment derivatives.
-     */
-    float3 x = cross(-ddy(input.world),n);
-    float3 y = cross(n,ddx(input.world));
-    float2 du = ddx(uv), dv = ddy(uv);
-    float3 t = x*du.x-y*dv.x;
-    float3 b = x*du.y-y*dv.y;
-    float scale = rsqrt(max(max(dot(t,t),dot(b,b)),1e-20));
+    float3 t, b;
+    const float scale = DeriveTangentFrame(input,n,uv,t,b);
     /*
      * glTF coating normals use an upward tangent-space Y. The loader already adjusts
      * the base normal-map scale for derivative frames, so only the coating reverses it here.
@@ -183,11 +234,68 @@ float3 ApplyNormalMap(LitVarying input, float3 n, float face, float2 uv, float3 
     return MapTangentNormal(input,n,face,uv,mapped,false);
 }
 
+/*
+ * Project the height differences onto the local surface. Explicit gradients
+ * keep all three height taps on the same mip level and only change the
+ * fragment normal, leaving the depth and geometry intact.
+ */
+float3 BumpMappedNormal(LitVarying input, float3 normal, float face, float2 uv,
+                        Texture2D heightMap, SamplerState heightSampler) {
+    if (mapParameters.x == 0.0) {
+        return normal;
+    }
+    const float2 du = ddx_fine(uv), dv = ddy_fine(uv);
+    const float height = heightMap.SampleGrad(heightSampler, uv, du, dv).r;
+    const float2 gradient = float2(heightMap.SampleGrad(heightSampler, uv + du, du, dv).r,
+                                   heightMap.SampleGrad(heightSampler, uv - dv, du, dv).r) - height;
+    const float3 dx = Unit(ddx_fine(input.world));
+    const float3 dy = Unit(-ddy_fine(input.world));
+    const float3 x = cross(dy, normal);
+    const float3 y = cross(normal, dx);
+    const float determinant = dot(dx, x) * face;
+    const float3 perturbation = gradient.x * x + gradient.y * y;
+    return abs(determinant) > 1e-7
+        ? Unit(abs(determinant) * normal - sign(determinant) * mapParameters.x * perturbation)
+        : normal;
+}
+
 float3 SurfaceNormal(LitVarying input, float3 n, float face) {
     if (mapActive.x == 0) return n;
     const float2 uv = MaterialUv(input,0);
+    if (mapParameters.w == 2.0) {
+        return BumpMappedNormal(input, n, face, uv, normalMap, normalSampler);
+    }
     const float3 mapped = normalMap.Sample(normalSampler,uv).xyz*2-1;
     return ApplyNormalMap(input,n,face,uv,mapped);
+}
+
+/*
+ * Instanced draws receive RGB from the placement record and retain the material's
+ * original alpha. Other draws use the full authored tint.
+ */
+float4 LitBaseColor(LitVarying input, float4 texel) {
+#ifdef NXR_INSTANCED
+    return float4(input.instanceTint, tint.a) * input.color * texel;
+#else
+    return tint * input.color * texel;
+#endif
+}
+
+/*
+ * Preserve front and back face orientation when a filled model reverses winding.
+ * A mirrored wireframe keeps the line's front face and only flips its tangent basis.
+ * Flat and missing normals use the screen-oriented geometric derivative.
+ */
+float LitFaceSign(bool front) {
+    return front == (materialRaster.z <= 0.0) ? 1.0 : -1.0;
+}
+
+bool LitFlatNormal(LitVarying input) {
+    return materialRaster.y > 0.0 || dot(input.normal, input.normal) <= 1e-20;
+}
+
+float3 LitGeometricNormal(LitVarying input, float face, bool flat) {
+    return flat ? Unit(cross(ddx(input.world), -ddy(input.world))) : Unit(input.normal) * face;
 }
 
 #ifdef NXR_CLEARCOAT
@@ -201,14 +309,66 @@ float2 CoatUv(LitVarying input, uint slot) {
  * Read the authored channel and transform of one optional substrate map. Regions
  * with zero extent have no map and return neutral color for the material factor.
  */
-float4 SubstrateSample(LitVarying input, uint mapIndex) {
-    const uint slot = mapIndex+1;
+float4 SubstrateSample(LitVarying input, uint slot) {
     const float4 region = substrateRows[slot];
     if (region.z <= 0) return 1;
     const float2 uv = TextureUv(input.uv01,input.uv23,
-                               substrateUvs[2*mapIndex],substrateUvs[2*mapIndex+1]);
+                               substrateUvs[2*slot],substrateUvs[2*slot+1]);
     return NxrDataSample(uv,region,int(substrateRows[7].x),
                          int(substrateRows[7+(slot+1)/4][(slot+1)%4]));
+}
+
+/*
+ * Preserve the authored brush frame even when the surface normal is perturbed.
+ * A degenerate chart has no reliable direction and keeps isotropic reflection.
+ */
+float AnisotropyFrame(LitVarying input, float3 geometricNormal, float face,
+                      out float3 tangent, out float3 bitangent) {
+    tangent = 0;
+    bitangent = 0;
+    float strength = scattering.z;
+    if (strength <= 0.0) {
+        return 0.0;
+    }
+
+    float2 brush = scattering.xy / strength;
+    if (substrateRows[0].z > 0.0) {
+        /*
+         * RG encodes direction and B scales strength. Opposite directions can
+         * cancel inside a bilinear sample, so retain the uniform angle there.
+         */
+        const float3 sampleValue = SubstrateSample(input, 0).rgb;
+        const float2 rg = sampleValue.rg * 2.0 - 1.0;
+        const float lengthSquared = dot(rg, rg);
+        const float2 direction = lengthSquared > 1e-20 ? rg * rsqrt(lengthSquared) : float2(1, 0);
+        brush = brush.x * direction + brush.y * float2(-direction.y, direction.x);
+        strength *= sampleValue.b;
+    }
+    float3 t, b;
+    if (abs(input.tangent.w) > 0.5) {
+        t = Unit(input.tangent.xyz) * face;
+        b = Unit(input.bitangent) * face;
+    } else {
+        /*
+         * For models without tangents, prefer the tangent-space base normal map's
+         * chart, then the coat normal chart, then the primary mesh coordinates.
+         */
+        float2 uv = input.uv01.xy;
+        if (mapActive.x > 0 && mapParameters.w == 0) {
+            uv = MaterialUv(input, 0);
+        }
+#ifdef NXR_CLEARCOAT
+        else if (coatMaps.z != 0) {
+            uv = CoatUv(input, 2);
+        }
+#endif
+        const float scale = DeriveTangentFrame(input, geometricNormal, uv, t, b);
+        t *= scale * face;
+        b *= scale * face;
+    }
+    tangent = t * brush.x + b * brush.y;
+    bitangent = b * brush.x - t * brush.y;
+    return max(dot(t, t), dot(b, b)) >= 1e-12 ? strength : 0.0;
 }
 #endif
 
@@ -216,16 +376,28 @@ float2 Dfg(float roughness, float nv) {
     const float4 digits = dfgMap.SampleLevel(linearClamp,float2(roughness,nv),0);
     return digits.rb+digits.ga/255.0;
 }
+)hlsl";
 
-float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) {
-    const float4 base = tint * input.color * texel;
-    const float mx = materialRaster.z;
-    float3 geometric = Unit(cross(ddx(input.world), -ddy(input.world)));
-    float3 authored = input.normal;
-    bool flat = materialRaster.y > 0 || dot(authored,authored) <= 1e-20;
-    float face = front == (mx == 0) ? 1.0 : -1.0;
-    float3 geometricNormal = flat ? geometric : Unit(authored)*face;
+/**
+ * @brief Native forward lighting, material coverage and HDR output.
+ */
+inline constexpr char kLitShader[] = R"hlsl(
+float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
+                float mappedCoverage NXR_GUIDE_PARAMETERS) {
+    const float4 base = LitBaseColor(input, texel);
+    const float3 authored = input.normal;
+    const bool flat = LitFlatNormal(input);
+    const float face = LitFaceSign(front);
+    const float3 geometricNormal = LitGeometricNormal(input, face, flat);
+#if defined(NXR_AO_GUIDE) || defined(NXR_GI_GUIDE) || defined(NXR_SSR_GUIDE)
+    ambient = 0.0;
+    diffuseGuide = 0.0;
+    specularGuide = 0.0;
+#endif
 #ifdef NXR_SHADOW_RECEIVER
+#if defined(NXR_AO_GUIDE) || defined(NXR_GI_GUIDE) || defined(NXR_SSR_GUIDE)
+    guide = float4(0.0, 0.0, 0.0, 1.0);
+#endif
     /*
      * Retain the receiver's depth policy even outside a shadow. The complement of
      * combined light visibility controls opacity independently of light color and energy.
@@ -237,7 +409,27 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
     for (int i = 0; i < min(int(camera.w),NXR_MAX_LIGHTS); ++i) {
         visibility *= NxrShadowVisibility(i,input.world,geometricNormal,lights[i].xyz,pixel);
     }
-    const float alpha = materialRaster.x*(1-visibility);
+#ifdef NXR_RECT_AREA
+    /*
+     * Rectangle slots grow backwards. Shadow-only receivers use the same
+     * finite-light and environment filters as the forward material.
+     */
+    float areaCount = environment.w;
+    int rectangles = int(areaCount < 0.0 ? -areaCount - 1.0 : areaCount);
+    int keys = int(gradient[1].w);
+    for (int offset = 0; offset < rectangles + keys; ++offset) {
+        int slot = offset < rectangles ? NXR_MAX_LIGHTS - 1 - offset :
+            int(camera.w) + offset - rectangles;
+        if (shadowData.lights[slot].x > 0.0) {
+            visibility *= NxrAreaVisibility(NXR_SHADOW_ARGUMENTS slot, input.world, geometricNormal);
+        }
+    }
+#endif
+    /*
+     * The projected clip planes supply fractional coverage at an MSAA edge. Apply it
+     * to both the premultiplied tint and the alpha consumed by the sample mask.
+     */
+    const float alpha = materialRaster.x * (1.0 - visibility) * clipCoverage;
     const float4 color = SceneOutput(float4(tint.rgb*alpha,alpha));
     return ApplySceneFog(color,input.position,input.eyeDepth,baseUvY.w > 0.0);
 #else
@@ -248,26 +440,35 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
      * Use the same coverage before lighting and in the final sample output.
      * Hashed surfaces reject a fragment before evaluating extra lobes and lights.
      */
-    const bool toCoverage = rasterCoverage.x > 0.0;
+    const bool toCoverage = kAlphaToCoverage;
     float coveredAlpha = 1.0;
     const float authoredAlpha = base.a * materialRaster.x * clipCoverage;
 #ifdef NXR_ALPHA_HASH
-    coveredAlpha = toCoverage ? AlphaCoverage(authoredAlpha, emission.w) : authoredAlpha;
+    coveredAlpha = mappedCoverage >= 0.0 ? mappedCoverage
+        : toCoverage ? AlphaCoverage(authoredAlpha, emission.w) : authoredAlpha;
     if (!toCoverage) {
         clip(coveredAlpha - emission.w);
     }
     clip(coveredAlpha - AlphaHashThreshold(input.hashPosition));
 #else
     if (toCoverage) {
-        coveredAlpha = AlphaCoverage(authoredAlpha, emission.w);
+        coveredAlpha = mappedCoverage >= 0.0 ? mappedCoverage : AlphaCoverage(authoredAlpha, emission.w);
     }
 #endif
     float3 normal = SurfaceNormal(input,geometricNormal,face);
     float3 view = eyeDirection.w > 0 ? eyeDirection.xyz : Unit(camera.xyz - input.world);
     float nv = saturate(dot(normal,view));
 
-    bool standard = surface.w == 1;
-    bool phong = surface.w == 2;
+#ifdef NXR_TOON
+    const bool standard = false;
+    const bool phong = false;
+#elif defined(NXR_LIT_CUBE)
+    const bool standard = false;
+    const bool phong = surface.w == 2;
+#else
+    const bool standard = surface.w == 1;
+    const bool phong = surface.w == 2;
+#endif
     float variance = 0;
     if (standard) {
         /*
@@ -287,9 +488,14 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
                                       abs(mul(worldToView,float4(differenceY,0)).xyz)));
         }
     }
-    float4 properties = mapActive.y > 0 ? propertyMap.Sample(propertySampler,MaterialUv(input,1)) : 1;
+#ifdef NXR_TOON
+    const float4 properties = 1.0;
+#else
+    const float4 properties = mapActive.y > 0 ? propertyMap.Sample(propertySampler,MaterialUv(input,1)) : 1;
+#endif
     float metal = saturate(surface.y*properties.b);
-    float roughness = min(max(surface.x*properties.g,0.045)+variance,1);
+    const bool highQuality = gradient[0].w > 0;
+    float roughness = NxrFilteredRoughness(surface.x * properties.g, variance, highQuality);
     float occlusion = mapActive.z > 0
         ? lerp(1,occlusionMap.Sample(occlusionSampler,MaterialUv(input,2)).r,mapParameters.z)
         : 1;
@@ -307,7 +513,7 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
     if (coatMaps.y != 0) {
         coatRoughness *= clearcoatRoughnessMap.Sample(clearcoatRoughnessSampler,CoatUv(input,1)).g;
     }
-    coatRoughness = min(max(coatRoughness,0.045)+variance,1);
+    coatRoughness = NxrFilteredRoughness(coatRoughness, variance, highQuality);
     float3 coatNormal = geometricNormal;
     if (coatMaps.z != 0) {
         const float2 uv = CoatUv(input,2);
@@ -328,14 +534,16 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
             EnvironmentRadiance(projected,coatRoughness,environment.yz,atlas);
     }
 #endif
-    float3 diffuse = base.rgb * (1-metal) * 0.3183098861837907;
+    float3 diffuse = base.rgb * (1-metal) * nxrInvPi;
     float dielectricF90 = specular.a;
     float3 specularTint = specular.rgb;
-    if (opticalMapActive.x != 0) {
-        dielectricF90 *= specularIntensityMap.Sample(specularIntensitySampler,MaterialUv(input,4)).a;
-    }
-    if (opticalMapActive.y != 0) {
-        specularTint *= specularColorMap.Sample(specularColorSampler,MaterialUv(input,5)).rgb;
+    if (standard) {
+        if (opticalMapActive.x != 0) {
+            dielectricF90 *= specularIntensityMap.Sample(specularIntensitySampler,MaterialUv(input,4)).a;
+        }
+        if (opticalMapActive.y != 0) {
+            specularTint *= specularColorMap.Sample(specularColorSampler,MaterialUv(input,5)).rgb;
+        }
     }
     float3 dielectric = saturate(surface.z*specularTint)*dielectricF90;
     float3 f0 = standard ? lerp(dielectric,base.rgb,metal) : specular.rgb;
@@ -355,7 +563,11 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
 #endif
     const float3 ambientLight = Irradiance(normal);
     float3 response = diffuse * ambientLight * (occlusion*(1-transmission));
+#ifdef NXR_AO_GUIDE
+    float3 ambientDiffuse;
+#endif
     float3 compensation = 1;
+    float3 broadReflection = 0;
 #ifdef NXR_SUBSTRATE
     /*
      * Retain these values across the ambient and punctual stages. The compiler strips
@@ -368,21 +580,48 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
     float sheenViewAlbedo = 0;
     float sheenInverseAlpha = 0;
     float sheenStrength = 0;
+    float3 brushTangent, brushBitangent;
+    const float anisotropy = AnisotropyFrame(input, geometricNormal, face, brushTangent, brushBitangent);
+    const float2 brushView = float2(dot(brushTangent, view), dot(brushBitangent, view));
+    const float alphaB = roughness * roughness;
+    const float2 brushAlpha = float2(lerp(alphaB, 1.0, anisotropy * anisotropy), alphaB);
+    float roughDiffuse = 0;
+    float diffuseNorm = 1;
+    float3 diffuseSingle = 0;
+    float3 diffuseMultiple = 0;
+    float3 indirectDiffuse = diffuse;
+    if (scattering.w > 0.0) {
+        roughDiffuse = saturate(scattering.w * SubstrateSample(input, 5).r);
+        if (roughDiffuse > 1e-7) {
+            /*
+             * Integrate the directional Oren-Nayar lobe once for the view.
+             * The trapped term returns energy lost between diffuse interactions.
+             */
+            const float3 rho = saturate(base.rgb);
+            diffuseNorm = 1.0 / (1.0 + (0.5 - 2.0 * nxrInvPi / 3.0) * roughDiffuse);
+            const float average = diffuseNorm *
+                (1.0 + (2.0 / 3.0 - 28.0 * nxrInvPi / 15.0) * roughDiffuse);
+            const float viewAlbedo = NxrRoughDiffuseAlbedo(nv, roughDiffuse, diffuseNorm);
+            const float3 trapped = rho * rho * average / max(1e-7, 1.0 - rho * (1.0 - average));
+            const float weight = (1.0 - metal) * nxrInvPi;
+            diffuseSingle = rho * (diffuseNorm * weight);
+            diffuseMultiple = trapped *
+                (max(1e-7, 1.0 - viewAlbedo) / max(1e-7, 1.0 - average) * weight);
+            indirectDiffuse = (rho * viewAlbedo + trapped * (1.0 - viewAlbedo)) * weight;
+        }
+    }
 #endif
     if (standard) {
         const float2 dfg = Dfg(roughness,nv);
         float ess = clamp(dfg.x+dfg.y,0.001,1);
-        float missing = 1-ess;
-        float3 singleScatter = dielectric*dfg.x + dielectricF90*dfg.y;
-        float3 meanFresnel = dielectric + (dielectricF90-dielectric)/21;
-        float3 albedo = singleScatter + missing*singleScatter*meanFresnel/(1-missing*meanFresnel);
+        float3 albedo = NxrAlbedo(dielectric, dielectricF90, dfg, ess);
 #ifdef NXR_SUBSTRATE
-        float3 diffuseEnergy = (float3)(1-MaxChannel(albedo));
+        float3 diffuseEnergy = roughDiffuse > 1e-7 ? 1-albedo : (float3)(1-MaxChannel(albedo));
         float3 filmSingle = 0;
         float3 filmMultiple = 0;
         if (filmParameters.x > 0) {
-            filmCoverage = filmParameters.x*SubstrateSample(input,0).r;
-            float thickness = lerp(filmParameters.z,filmParameters.w,SubstrateSample(input,1).g);
+            filmCoverage = filmParameters.x*SubstrateSample(input,1).r;
+            float thickness = lerp(filmParameters.z,filmParameters.w,SubstrateSample(input,2).g);
 
             /*
              * A film of zero thickness contributes no interference. Use per-channel
@@ -410,21 +649,69 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
              * Sample under a draw-uniform condition so the neighboring UVs are available
              * to the texture footprint calculation, including for dark fiber texels.
              */
-            sheenColor = sheenParameters.rgb*SubstrateSample(input,2).rgb;
-            const float roughness = max(max(sheenParameters.w,0.0001)*SubstrateSample(input,3).a,0.0001);
+            sheenColor = sheenParameters.rgb*SubstrateSample(input,3).rgb;
+            const float roughness = max(max(sheenParameters.w,0.0001)*SubstrateSample(input,4).a,0.0001);
             sheenInverseAlpha = 1/(roughness*roughness);
             sheenCurve = NxrSheenAlbedoCurve(roughness);
             sheenViewAlbedo = NxrSheenAlbedo(sheenCurve,nv);
             sheenStrength = MaxChannel(sheenColor);
         }
         const float sheenEnergy = 1-sheenStrength*sheenViewAlbedo;
-        response = response*diffuseEnergy*sheenEnergy;
+        response = indirectDiffuse * ambientLight * (occlusion * (1-transmission)) *
+            diffuseEnergy * sheenEnergy;
         if (sheenStrength > 0) {
             response += ambientLight*(nxrInvPi*sheenViewAlbedo*occlusion)*sheenColor;
         }
 #else
         const float diffuseEnergy = 1-MaxChannel(albedo);
         response *= diffuseEnergy;
+#endif
+#ifdef NXR_AO_GUIDE
+        /*
+         * Only diffuse irradiance and the broad sheen lobe respond to contact
+         * occlusion. Snapshot them before adding punctual, area or glossy light.
+         */
+        ambientDiffuse = response;
+#endif
+#ifdef NXR_GI_GUIDE
+        /*
+         * Incoming diffuse irradiance uses the same albedo and layer energy as
+         * the ambient lobe, without multiplying by the current View's light.
+         */
+#ifdef NXR_SUBSTRATE
+        diffuseGuide = indirectDiffuse * sheenEnergy;
+#else
+        diffuseGuide = diffuse;
+#endif
+        diffuseGuide *= diffuseEnergy * (occlusion * (1 - transmission) / nxrInvPi);
+#endif
+        const float specularOcclusion = occlusion < 1
+            ? saturate(pow(max(nv+occlusion,0),exp2(-16*roughness-1))-1+occlusion) : 1;
+
+        /*
+         * Integrate the same multiple-scattering residual for environment
+         * irradiance, rectangular lights and the diffuse gather. The narrow
+         * single-scattering term remains the only reflection replaced by SSR.
+         */
+        float3 single = f0 * dfg.x + f90 * dfg.y;
+        float3 multiple = NxrAlbedo(f0, f90, dfg, ess) - single;
+#ifdef NXR_SUBSTRATE
+        if (filmCoverage > 0) {
+            single = filmSingle;
+            multiple = filmMultiple;
+        }
+        broadReflection = multiple * (gradient[0].w * sheenEnergy);
+#else
+        broadReflection = multiple * gradient[0].w;
+#endif
+#ifdef NXR_GI_GUIDE
+        diffuseGuide += broadReflection * specularOcclusion;
+#endif
+#ifdef NXR_SSR_GUIDE
+        specularGuide = single * specularOcclusion;
+#ifdef NXR_SUBSTRATE
+        specularGuide *= sheenEnergy;
+#endif
 #endif
         if (environment.x > 0) {
             /*
@@ -436,36 +723,56 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
             float3 irradiance = EnvironmentSample(address,atlas.lastBand,
                                                   atlas.base*exp2(-atlas.lastBand),atlas);
             float3 radiance = irradiance;
+            float3 skyRay = normal;
             if (atlas.base >= 0 && (roughness < 1 || captureOrigin.w > 0)) {
-                float3 ray = Unit(lerp(reflect(-view,normal),normal,pow(roughness,4)));
-                ray = BoxProjected(ray,input.world,captureOrigin,captureLow.xyz,captureHigh.xyz);
-                radiance = EnvironmentRadiance(ray,roughness,environment.yz,atlas);
-            }
-            float3 single = f0*dfg.x + f90*dfg.y;
-            float3 mean = f0 + (f90-f0)/21;
-            float3 multiple = missing*single*mean/(1-missing*mean);
-            float specularOcclusion = occlusion < 1
-                ? saturate(pow(max(nv+occlusion,0),exp2(-16*roughness-1))-1+occlusion) : 1;
+                float3 reflectionNormal = normal;
 #ifdef NXR_SUBSTRATE
-            if (filmCoverage > 0) {
-                single = filmSingle;
-                multiple = filmMultiple;
+                if (anisotropy > 0.0) {
+                    /*
+                     * Bend the reflection along the narrow axis with the same
+                     * texture and mip level used for isotropic environment lighting.
+                     */
+                    const float3 bent = Unit(cross(cross(brushBitangent, view), brushBitangent));
+                    float blend = 1.0 - anisotropy * (1.0 - roughness);
+                    blend *= blend;
+                    reflectionNormal = Unit(lerp(bent, normal, blend * blend));
+                }
+#endif
+                skyRay = Unit(lerp(reflect(-view,reflectionNormal),reflectionNormal,pow(roughness,4)));
+                skyRay = BoxProjected(skyRay,input.world,captureOrigin,captureLow.xyz,captureHigh.xyz);
+                radiance = EnvironmentRadiance(skyRay,roughness,environment.yz,atlas);
+            }
+#if defined(NXR_USE_SHADOWS) && defined(NXR_RECT_AREA)
+            if (gradient[1].w > 0.0) {
+                NxrEnvironmentVisibility(geometricNormal, int(gradient[1].w), input.world,
+                    normal, skyRay, roughness, irradiance, radiance);
             }
 #endif
-            float3 skyResponse =
-                irradiance*(diffuse/0.3183098861837907*diffuseEnergy*occlusion*(1-transmission)) +
-                (radiance*single+irradiance*multiple)*specularOcclusion;
+#ifdef NXR_SUBSTRATE
+            const float3 environmentDiffuse = indirectDiffuse;
+#else
+            const float3 environmentDiffuse = diffuse;
+#endif
+            float3 skyDiffuse =
+                irradiance*(environmentDiffuse/nxrInvPi*diffuseEnergy*occlusion*(1-transmission));
+            float3 skyResponse = skyDiffuse + (radiance*single+irradiance*multiple)*specularOcclusion;
 #ifdef NXR_SUBSTRATE
             /*
              * The last radiance band already includes the cosine integral. Accumulate
              * the broad fiber reflection and reserve its energy from the base layer.
              */
             if (sheenStrength > 0) {
-                skyResponse = skyResponse*sheenEnergy+
-                              irradiance*sheenColor*(sheenViewAlbedo*occlusion);
+                const float3 sheenSky = irradiance*sheenColor*(sheenViewAlbedo*occlusion);
+                skyResponse = skyResponse*sheenEnergy + sheenSky;
+#ifdef NXR_AO_GUIDE
+                skyDiffuse = skyDiffuse*sheenEnergy + sheenSky;
+#endif
             }
 #endif
             response += environment.x*skyResponse;
+#ifdef NXR_AO_GUIDE
+            ambientDiffuse += environment.x*skyDiffuse;
+#endif
         }
 #ifdef NXR_TRANSMISSION
         if (transmission > 0 && materialRaster.x > 0 && (materialRaster.w == 0 || base.a > 0)) {
@@ -482,12 +789,57 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
         }
 #endif
         compensation += f0*(1/ess-1);
-    } else if (environment.x > 0) {
-        EnvLayout atlas = AtlasLayout(imageExtents.xy,environment.w < 0);
-        float4 address = atlas.base < 0 ? 0 : EnvironmentAddress(normal,environment.yz);
-        response += base.rgb * environment.x * EnvironmentSample(
-            address,atlas.lastBand,atlas.base*exp2(-atlas.lastBand),atlas);
+    } else {
+        /*
+         * AO attenuates every indirect term. Phong's glossy highlights and the
+         * direct diffuse lobes are evaluated below without baked occlusion.
+         */
+        if (opticalMapActive.x != 0) {
+            const float3 baked = specularIntensityMap.Sample(
+                specularIntensitySampler, MaterialUv(input, 4)).rgb;
+            response += diffuse * baked * (surface.x * occlusion);
+        }
+#if !defined(NXR_TOON) && !defined(NXR_LIT_CUBE)
+        if (environment.x > 0) {
+            EnvLayout atlas = AtlasLayout(imageExtents.xy,environment.w < 0);
+            float4 address = atlas.base < 0 ? 0 : EnvironmentAddress(normal,environment.yz);
+            float3 irradiance = EnvironmentSample(
+                address,atlas.lastBand,atlas.base*exp2(-atlas.lastBand),atlas);
+            float3 radiance = irradiance;
+#if defined(NXR_USE_SHADOWS) && defined(NXR_RECT_AREA)
+            if (gradient[1].w > 0.0) {
+                NxrEnvironmentVisibility(geometricNormal, int(gradient[1].w), input.world,
+                    normal, normal, 1.0, irradiance, radiance);
+            }
+#endif
+            response += base.rgb * (environment.x * occlusion) * irradiance;
+        }
+#endif
+#ifdef NXR_AO_GUIDE
+        ambientDiffuse = response;
+#endif
+#ifdef NXR_GI_GUIDE
+        diffuseGuide = diffuse * (occlusion / nxrInvPi);
+#endif
     }
+
+#ifdef NXR_RECT_AREA
+    if (standard) {
+        /*
+         * The rectangular integral already includes cosine and the Lambert normalization.
+         */
+        float3 areaBroad = NxrAddAreaLights(
+            NXR_AREA_SHADOW_ARGUMENTS input.world, normal, view, roughness, f0, f90,
+            diffuse * ((1.0 - transmission) / nxrInvPi) + broadReflection,
+#ifdef NXR_CLEARCOAT
+            coatWeight > 0.0, coatNormal, coatRoughness, coatRadiance,
+#endif
+            response);
+#ifdef NXR_AO_GUIDE
+        ambientDiffuse += areaBroad * gradient[0].w;
+#endif
+    }
+#endif
 
     /*
      * Lights are packed on the CPU into the shared punctual-light representation.
@@ -497,7 +849,16 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
     for (int i = 0; i < int(camera.w); ++i) {
         NxrPunctualSample incoming = NxrEvaluatePunctualLight(
             input.world,lights[i],cones[i],energy[i].w,decay[i/4][i%4]);
-        float nl = saturate(dot(normal,incoming.direction));
+        const float alignment = dot(normal, incoming.direction);
+#ifdef NXR_TOON
+        /*
+         * Evaluate ramp derivatives before rejecting a fragment so a neighboring lane
+         * on another side of the band still contributes its footprint.
+         */
+        const float nl = NxrToonIrradiance(alignment, mapActive.y != 0);
+#else
+        const float nl = saturate(alignment);
+#endif
 #ifdef NXR_CLEARCOAT
         const float coatNl = coatWeight > 0 ? saturate(dot(coatNormal,incoming.direction)) : 0;
         if (max(nl,coatNl) <= 0 || incoming.attenuation <= 0) continue;
@@ -523,6 +884,26 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
 #endif
             float3 fresnel = Schlick(f0,f90,vh);
             if (standard) {
+                float specularLobe;
+#ifdef NXR_SUBSTRATE
+                if (roughDiffuse > 1e-7) {
+                    const float alignment = dot(incoming.direction, view) - nl * nv;
+                    const float angular = alignment > 0.0
+                        ? alignment / max(1e-7, max(nl, nv)) : alignment;
+                    const float lightAlbedo = NxrRoughDiffuseAlbedo(nl, roughDiffuse, diffuseNorm);
+                    direct = (diffuseSingle * (1.0 + roughDiffuse * angular) +
+                              diffuseMultiple * max(1e-7, 1.0 - lightAlbedo)) * (1.0 - transmission);
+                }
+                if (anisotropy > 0.0) {
+                    const float2 lightBrush =
+                        float2(dot(brushTangent, incoming.direction), dot(brushBitangent, incoming.direction));
+                    const float2 halfBrush = float2(dot(brushTangent, halfway), dot(brushBitangent, halfway));
+                    specularLobe = NxrAnisotropicGGX(brushAlpha, brushView, lightBrush, halfBrush, nl, nv, nh);
+                } else
+#endif
+                {
+                    specularLobe = Ggx(roughness,nl,nv,nh);
+                }
 #ifdef NXR_SUBSTRATE
                 if (filmCoverage > 0) {
                     /*
@@ -534,9 +915,14 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
                 } else
 #endif
                 {
-                    direct *= 1-MaxChannel(Schlick(dielectric,dielectricF90,vh));
+                    const float3 reflectedEnergy = Schlick(dielectric,dielectricF90,vh);
+#ifdef NXR_SUBSTRATE
+                    direct *= roughDiffuse > 1e-7 ? 1-reflectedEnergy : (float3)(1-MaxChannel(reflectedEnergy));
+#else
+                    direct *= 1-MaxChannel(reflectedEnergy);
+#endif
                 }
-                direct += fresnel*Ggx(roughness,nl,nv,nh)*compensation;
+                direct += fresnel*specularLobe*compensation;
 #ifdef NXR_SUBSTRATE
                 /*
                  * The fibers cover both punctual lobes, but the separate clearcoat
@@ -550,7 +936,7 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
 #endif
             } else {
                 direct += fresnel * (0.3183098861837907 * 0.25 * (specular.a*0.5+1) *
-                                     pow(nh,specular.a));
+                                     pow(nh,specular.a) * properties.r);
             }
         }
         response += direct * energy[i].rgb * (nl * incoming.attenuation);
@@ -558,10 +944,65 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
     float3 emissive = emission.rgb;
     if (mapActive.w > 0) emissive *= emissiveMap.Sample(emissiveSampler,MaterialUv(input,3)).rgb;
     float3 outgoing = response+emissive;
+#ifdef NXR_LIT_CUBE
+    /*
+     * The explicit cube replaces scene diffuse IBL, including at zero reflectivity.
+     * Blend after direct lighting and emission, before fog and premultiplication.
+     */
+    if (classicCube.controls.x != 0.0) {
+        const int flags = int(classicCube.controls.w);
+        const float3 ray = NxrBasicCubeRay(-view, normal, classicCube.controls);
+        const float3 direction = NxrBasicCubeLookup(ray, ray, 1.0, flags,
+            classicCube.axisX.xyz, classicCube.axisY.xyz, classicCube.axisZ.xyz);
+        const float3 cube = SampleMaterialCube(direction, (flags & 2) != 0);
+        const float weight = properties.r * classicCube.controls.x;
+        if (classicCube.controls.z == 1.0) {
+            const float3 attenuation = lerp(1.0, cube, weight);
+            outgoing *= attenuation;
+#ifdef NXR_AO_GUIDE
+            ambientDiffuse *= attenuation;
+#endif
+#ifdef NXR_GI_GUIDE
+            diffuseGuide *= attenuation;
+#endif
+        } else {
+            const float attenuation = classicCube.controls.z == 2.0 ? 1.0 - weight : 1.0;
+            outgoing = outgoing * attenuation + cube * weight;
+#ifdef NXR_AO_GUIDE
+            ambientDiffuse *= attenuation;
+#endif
+#ifdef NXR_GI_GUIDE
+            diffuseGuide *= attenuation;
+#endif
+        }
+    }
+#endif
 #ifdef NXR_CLEARCOAT
     outgoing = outgoing*coatTransmittance+coatRadiance*coatWeight;
 #endif
     const bool noFog = baseUvY.w > 0.0;
+#if defined(NXR_AO_GUIDE) || defined(NXR_GI_GUIDE) || defined(NXR_SSR_GUIDE)
+    const float fogVisibility = SceneFogVisibility(input.position, input.eyeDepth, noFog);
+    guide = float4(normal, rasterCoverage.z > 0.0 ? -roughness : roughness);
+#endif
+#ifdef NXR_AO_GUIDE
+    ambient = ambientDiffuse * fogVisibility;
+#ifdef NXR_CLEARCOAT
+    ambient *= coatTransmittance;
+#endif
+#endif
+#ifdef NXR_GI_GUIDE
+    diffuseGuide *= fogVisibility;
+#ifdef NXR_CLEARCOAT
+    diffuseGuide *= coatTransmittance;
+#endif
+#endif
+#ifdef NXR_SSR_GUIDE
+    specularGuide *= fogVisibility;
+#ifdef NXR_CLEARCOAT
+    specularGuide *= coatTransmittance;
+#endif
+#endif
 #ifdef NXR_ALPHA_HASH
     const float alpha = rasterCoverage.y > 0.0 ? coveredAlpha : 1.0;
     return ApplySceneFog(
@@ -574,7 +1015,11 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
                              input.position, input.eyeDepth, noFog);
     }
     if (emission.w > 0.0) {
+#ifdef NXR_TOON
+        clip(base.a * materialRaster.x - emission.w);
+#else
         clip(base.a - emission.w);
+#endif
     }
     const float alpha = (materialRaster.w > 0 ? saturate(base.a) : 1.0) * materialRaster.x;
     float4 result = float4(outgoing*alpha,alpha*opticalAlpha);
@@ -583,13 +1028,52 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage) 
 #endif
 }
 
-float4 LitFragment(LitVarying input, bool front : SV_IsFrontFace) : SV_Target {
-    return ShadeLit(input, 1, front, SceneClipCoverage(input.position));
+/*
+ * Classic coverage borrows the Standard specular-color slot and keeps its own UV
+ * transform and sampler. Resolve the combined footprint before clipping or hashing.
+ */
+float4 LitSurfaceColor(LitVarying input, float4 texel, bool front, bool hasBase NXR_GUIDE_PARAMETERS) {
+    const float clipCoverage = SceneClipCoverage(input.position);
+    float mappedCoverage = -1.0;
+#ifndef NXR_SHADOW_RECEIVER
+    const bool hasAlpha = surface.w != 1.0 && opticalMapActive.y != 0;
+    const float2 alphaUv = hasAlpha ? MaterialUv(input, 5) : input.uv;
+    if (hasAlpha) {
+        texel.a *= specularColorMap.Sample(specularColorSampler, alphaUv).g;
+    }
+#ifdef NXR_SUBSTRATE
+    const bool packedAlpha = substrateRows[6].z > 0.0;
+    if (packedAlpha) {
+        /*
+         * The shared extension layout reads the mask with its own UV and filtering.
+         * Coverage must derive from the finished product, including packed alpha.
+         */
+        texel.a *= SubstrateSample(input, 6).g;
+    }
+#else
+    const bool packedAlpha = false;
+#endif
+    if (kAlphaToCoverage && emission.w > 0.0 && (hasBase || hasAlpha) && !packedAlpha) {
+        mappedCoverage = MappedAlphaCoverage(input.uv, alphaUv, input.color.a, texel.a,
+            tint.a * materialRaster.x, clipCoverage, emission.w, input.position.xy,
+            hasBase, hasAlpha, specularColorMap, specularColorSampler);
+    }
+#endif
+    return ScaleBlendSource(ShadeLit(
+        input, texel, front, clipCoverage, mappedCoverage NXR_GUIDE_ARGUMENTS));
 }
 
-float4 LitMappedFragment(LitVarying input, bool front : SV_IsFrontFace) : SV_Target {
-    const float clipCoverage = SceneClipCoverage(input.position);
-    return ShadeLit(input, image.Sample(materialSampler,input.uv), front, clipCoverage);
+NXR_COLOR_RESULT LitFragment(LitVarying input, bool front : SV_IsFrontFace) NXR_COLOR_SEMANTIC {
+    NXR_GUIDE_LOCALS
+    const float4 color = LitSurfaceColor(input, 1.0, front, false NXR_GUIDE_ARGUMENTS);
+    return NXR_GUIDE_OUT(color);
+}
+
+NXR_COLOR_RESULT LitMappedFragment(LitVarying input, bool front : SV_IsFrontFace) NXR_COLOR_SEMANTIC {
+    NXR_GUIDE_LOCALS
+    const float4 texel = image.Sample(materialSampler,input.uv);
+    const float4 color = LitSurfaceColor(input, texel, front, true NXR_GUIDE_ARGUMENTS);
+    return NXR_GUIDE_OUT(color);
 }
 )hlsl";
 

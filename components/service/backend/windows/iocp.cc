@@ -32,8 +32,8 @@ std::error_code CheckSubmission(bool started) noexcept {
 }
 
 /**
- * @brief Normalize bind conflicts for the DNS ephemeral-port retry path.
- * @return Native socket error or its portable bind-conflict equivalent.
+ * @brief Normalize bind conflicts and missing Winsock capabilities.
+ * @return Portable capability or bind error, otherwise the native socket error.
  */
 std::error_code BindError() noexcept {
     const int error = WSAGetLastError();
@@ -42,6 +42,10 @@ std::error_code BindError() noexcept {
     }
     if (error == WSAEACCES) {
         return std::make_error_code(std::errc::permission_denied);
+    }
+    if (error == WSAEAFNOSUPPORT || error == WSAEPROTONOSUPPORT || error == WSAEOPNOTSUPP ||
+        error == WSAESOCKTNOSUPPORT || error == WSAENOPROTOOPT) {
+        return std::make_error_code(std::errc::operation_not_supported);
     }
     return {error, std::system_category()};
 }

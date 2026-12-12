@@ -33,9 +33,16 @@ layout(set=3,binding=1) uniform sampler2D shadowMap;
 layout(std140,set=3,binding=2) uniform ShadowBlock { ShadowData shadowData; };
 
 float NxrShadowCompare(float2 uv, float receiver) {
-    // D32 linear filtering is optional. A gather returns four raw depths in comparison order.
-    float2 weight = fract(uv * vec2(textureSize(shadowMap, 0)) - 0.5);
-    float4 visibility = step(float4(receiver), textureGather(shadowMap, uv));
+    /*
+     * The device may round the normalized gather coordinate across a texel boundary.
+     * Gather at the center of the quad selected by the original coordinate so the
+     * four depth values always correspond to the interpolation weights.
+     */
+    float2 pixel = uv * vec2(textureSize(shadowMap, 0)) - 0.5;
+    float2 base = floor(pixel);
+    float2 weight = pixel - base;
+    float2 quadCenter = (base + 1.0) * shadowData.atlas.yz;
+    float4 visibility = step(float4(receiver), textureGather(shadowMap, quadCenter));
     return mix(mix(visibility.w, visibility.z, weight.x),
                mix(visibility.x, visibility.y, weight.x), weight.y);
 }

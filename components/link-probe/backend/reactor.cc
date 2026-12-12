@@ -406,6 +406,27 @@ Reactor& SharedReactor() {
     return reactor;
 }
 
+/**
+ * @brief Report a missing kernel event facility as an admission failure.
+ * @param operation Owned numeric or hostname request.
+ * @param immediate Require a free slot on submission.
+ * @return Empty on success, otherwise the rejection status.
+ * @throws std::system_error If startup fails for another reason, such as descriptor exhaustion.
+ */
+std::optional<Status> SubmitOperation(std::unique_ptr<Operation> operation, bool immediate) {
+    Reactor* reactor;
+    try {
+        reactor = &SharedReactor();
+    } catch (const std::system_error& error) {
+        const auto status = SocketError(error.code().value()).status_;
+        if (status == Status::UNSUPPORTED || status == Status::PERMISSION_DENIED) {
+            return status;
+        }
+        throw;
+    }
+    return reactor->Submit(std::move(operation), immediate);
+}
+
 }  // namespace
 
 /**
@@ -432,7 +453,7 @@ std::optional<Status> QueueProbe(
     DiagnosticCompletion   completion,
     bool                   immediate,
     Clock::time_point      deadline) {
-    return SharedReactor().Submit(
+    return SubmitOperation(
         std::unique_ptr<Operation>(new Operation{
             .address_    = address,
             .options_    = options,
@@ -459,7 +480,7 @@ std::optional<Status> QueueHostProbe(
     DiagnosticCompletion                   completion,
     bool                                   immediate,
     Clock::time_point                      deadline) {
-    return SharedReactor().Submit(
+    return SubmitOperation(
         std::unique_ptr<Operation>(new Operation{
             .resolution_ = resolution,
             .options_    = options,

@@ -17,7 +17,7 @@ namespace XOS::Location {
  */
 enum class Error {
     /**
-     * @brief The platform build has no implementation for the requested source.
+     * @brief The system or build lacks the requested location source.
      */
     UNSUPPORTED,
     /**

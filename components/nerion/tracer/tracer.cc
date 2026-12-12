@@ -31,24 +31,15 @@ namespace {
 using namespace Detail;
 
 /**
- * @brief Automatic priority from native hardware traversal through GPU and CPU BVH traversal.
- */
-constexpr std::array kAutoDevices{
-    TraceBackend::METAL_RAY_TRACING,
-    TraceBackend::VULKAN_RAY_TRACING,
-    TraceBackend::METAL_COMPUTE,
-    TraceBackend::VULKAN_COMPUTE,
-    TraceBackend::CUDA,
-    TraceBackend::DIRECTX_COMPUTE,
-    TraceBackend::WEBGPU_COMPUTE,
-    TraceBackend::CPU};
-
-/**
  * @brief Check dimensions and controls before borrowing the scene or allocating image data.
  * @param options Render options copied from the caller.
+ * @throws TraceException If this build does not implement the selected backend.
  * @throws std::invalid_argument If any image or sampling bound is invalid.
  */
 void ValidateTraceOptions(const TraceOptions& options) {
+    if (GetTraceSupport(options.backend_) == SystemSupport::UNSUPPORTED) {
+        throw TraceException{TraceError::UNSUPPORTED, "unsupported"};
+    }
     const auto size = options.size_;
     if (options.device_index_ && options.backend_ == TraceBackend::AUTO) {
         throw std::invalid_argument(
@@ -67,39 +58,11 @@ void ValidateTraceOptions(const TraceOptions& options) {
         options.gpu_dispatch_target_ms_ > 1000 || !std::isfinite(options.exposure_) ||
         std::abs(options.exposure_) > 32 || !std::isfinite(options.noise_threshold_) ||
         options.noise_threshold_ < 0 || !options.adaptive_batch_spp_ ||
-        options.adaptive_batch_spp_ > 64 ||
+        options.adaptive_batch_spp_ > 64 || !std::isfinite(options.filter_glossy_) ||
+        options.filter_glossy_ < 0 ||
         static_cast<unsigned>(options.denoise_quality_) >
             static_cast<unsigned>(TraceDenoiseQuality::FAST)) {
         throw std::invalid_argument("Invalid path tracing size, sampling settings or exposure");
-    }
-}
-
-/**
- * @brief Check whether the current build has the requested adapter.
- * @param backend Explicit device kind.
- * @return True for compiled adapters, whose runtime support is evaluated separately.
- */
-bool IsCompiled(TraceBackend backend) noexcept {
-    switch (backend) {
-    case TraceBackend::CPU: return true;
-#if defined(NXR_TRACER_HAS_METAL)
-    case TraceBackend::METAL_COMPUTE:
-    case TraceBackend::METAL_RAY_TRACING: return true;
-#endif
-#if defined(NXR_TRACER_HAS_VULKAN)
-    case TraceBackend::VULKAN_COMPUTE:
-    case TraceBackend::VULKAN_RAY_TRACING: return true;
-#endif
-#if defined(NXR_TRACER_HAS_CUDA)
-    case TraceBackend::CUDA: return true;
-#endif
-#if defined(NXR_TRACER_HAS_DIRECTX)
-    case TraceBackend::DIRECTX_COMPUTE: return true;
-#endif
-#if defined(NXR_TRACER_HAS_WEBGPU) && NXR_TRACER_COOPERATIVE
-    case TraceBackend::WEBGPU_COMPUTE: return true;
-#endif
-    default: return false;
     }
 }
 
@@ -188,7 +151,7 @@ std::vector<TraceDeviceInfo> CandidateDevices(
     std::optional<int>  tier = {}) {
     std::vector<TraceDeviceInfo> devices;
     if (options.backend_ == TraceBackend::AUTO) {
-        for (const auto backend : kAutoDevices) {
+        for (const auto backend : kTraceBackends) {
             if (tier && BackendTier(backend) != *tier) {
                 continue;
             }
@@ -621,18 +584,11 @@ TraceInitialization InitializeTraceDevice(const TraceOptions& options, TraceStop
     const glm::vec4  expected{0.25f, 0.5f, 0.75f, 1.0f};
     TraceDeviceScene probe{};
     probe.view_.fill(glm::vec4{0});
-    probe.view_[0]  = {0, 0, 1, 0.1f};
-    probe.view_[1]  = {0, 0, -1, 2};
-    probe.view_[2]  = {1, 0, 0, 1};
-    probe.view_[3]  = {0, 1, 0, 0};
-    probe.vertices_ = {
-        {0, 0, 1, 0},
-        {1, 1, 1, 1},
-        {0, 0, 1, 0},
-        {1, 1, 1, 1},
-        {0, 0, 1, 0},
-        {1, 1, 1, 1}
-    };
+    probe.view_[0] = {0, 0, 1, 0.1f};
+    probe.view_[1] = {0, 0, -1, 2};
+    probe.view_[2] = {1, 0, 0, 1};
+    probe.view_[3] = {0, 1, 0, 0};
+    probe.vertices_.assign(3, glm::vec4{0, 0, 1, 0});
     probe.faces_ = {
         {0, 1,                                  2, 0},
         {0, 0, std::bit_cast<std::uint32_t>(1.0f), 0}
@@ -807,15 +763,16 @@ TraceResult RenderCaptured(
                 cpu,
                 !renderTile && NeedsTraceGuides(options),
                 stop,
-                std::move(renderTile)};
+                std::move(renderTile),
+                device.backend_ == TraceBackend::METAL_RAY_TRACING ||
+                    device.backend_ == TraceBackend::METAL_COMPUTE};
             unsigned samples = 0;
             while (samples < options.samples_per_pixel_ && !stop.stop_requested()) {
                 const auto check = integrator.NextCheck(samples);
                 const auto end = samples + std::min(check - samples, interval - samples % interval);
                 integrator.RenderPass(samples, end, stop);
                 samples = end;
-                if (end == check && options.noise_threshold_ > 0 &&
-                    integrator.Sampling(samples).target_met_) {
+                if (end == check && integrator.Converged()) {
                     break;
                 }
                 if (end > lastPreview && end < options.samples_per_pixel_ && end % interval == 0 &&
@@ -968,8 +925,7 @@ private:
                     }
                     RenderTiles();
                     if (!stop_.stop_requested() && sample_ < options_.samples_per_pixel_ &&
-                        !(options_.noise_threshold_ > 0 &&
-                          integrator_->Sampling(sample_).target_met_)) {
+                        !integrator_->Converged()) {
                         Schedule();
                         return;
                     }
@@ -1021,8 +977,7 @@ private:
             if (integrator_->RenderCooperativeTile(cursor_, sample_, end, stop_)) {
                 cursor_ = {};
                 sample_ = end;
-                if (end == check && options_.noise_threshold_ > 0 &&
-                    integrator_->Sampling(sample_).target_met_) {
+                if (end == check && integrator_->Converged()) {
                     return;
                 }
                 if (sample_ > last_preview_) {
@@ -1082,19 +1037,18 @@ private:
 TraceBackendSupport Tracer::CheckBackend(TraceBackend backend) {
     TraceBackendSupport status;
     status.backend_ = backend;
+    status.compiled_ = GetTraceSupport(backend) == SystemSupport::SUPPORTED;
+    if (!status.compiled_) {
+        status.reason_ = "unsupported";
+        return status;
+    }
     if (backend == TraceBackend::AUTO) {
-        status.compiled_ = true;
         VisitTraceDevices(
             TraceOptions{}, TraceStopSource{}.get_token(), [&](const TraceDeviceInfo& device) {
                 status.devices_.push_back(device);
                 return true;
             });
         status.available_ = !status.devices_.empty();
-        return status;
-    }
-    status.compiled_ = IsCompiled(backend);
-    if (!status.compiled_) {
-        status.reason_ = "Requested path tracing backend is unavailable in this build";
         return status;
     }
     try {
@@ -1116,12 +1070,17 @@ TraceBackendSupport Tracer::CheckBackend(TraceBackend backend) {
 TraceCapabilities Tracer::GetCapabilities() {
     auto                         caps = ReadTracePlatform();
     std::vector<TraceDeviceInfo> devices;
-    for (const auto backend : kAutoDevices) {
+    for (const auto backend : kTraceBackends) {
         auto status = CheckBackend(backend);
         devices.insert(devices.end(), status.devices_.begin(), status.devices_.end());
         caps.backends_.push_back(std::move(status));
     }
     SortDevices(devices);
+    if (devices.empty()) {
+        caps.preferred_backend_         = TraceBackend::AUTO;
+        caps.preferred_device_.backend_ = TraceBackend::AUTO;
+        return caps;
+    }
     caps.preferred_device_  = std::move(devices.front());
     caps.preferred_backend_ = caps.preferred_device_.backend_;
     return caps;

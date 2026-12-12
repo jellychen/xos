@@ -866,7 +866,7 @@ inline constexpr int kZstdErrorNoForwardProgressInputEmpty = 82;
 
 /**
  * @brief Return the version number of the linked zlib headers.
- * @return The native packed version number corresponding to ZLIB_VERNUM.
+ * @return The native packed version number corresponding to ZLIB_VERNUM, or zero without zlib.
  */
 [[nodiscard]] int ZlibVersionNumber() noexcept;
 

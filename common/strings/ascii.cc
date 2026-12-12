@@ -5,7 +5,9 @@
 
 #include "ascii.h"
 
+#ifndef COMMON_PORTABLE
 #include <absl/strings/ascii.h>
+#endif
 
 namespace XOS::Common {
 namespace {
@@ -97,7 +99,13 @@ void UpperAsciiInPlace(std::span<char> text) noexcept {
  * @throws std::bad_alloc If copying fails.
  */
 std::string ToLowerAscii(std::string_view text) {
+#ifdef COMMON_PORTABLE
+    std::string result(text);
+    LowerAsciiInPlace(result);
+    return result;
+#else
     return absl::AsciiStrToLower(text);
+#endif
 }
 
 /**
@@ -107,7 +115,13 @@ std::string ToLowerAscii(std::string_view text) {
  * @throws std::bad_alloc If copying fails.
  */
 std::string ToUpperAscii(std::string_view text) {
+#ifdef COMMON_PORTABLE
+    std::string result(text);
+    UpperAsciiInPlace(result);
+    return result;
+#else
     return absl::AsciiStrToUpper(text);
+#endif
 }
 
 /**

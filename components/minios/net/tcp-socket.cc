@@ -5,6 +5,7 @@
 
 #include "net/tcp-socket.h"
 
+#include "kernel/frame-allocator.h"
 #include "net/socket-address.h"
 #include "net/socket.h"
 #include "net/tcp-segment.h"
@@ -16,9 +17,6 @@ namespace {
 
 using namespace Abi;
 
-// Socket identity remains in this table while TCP independently manages background closure.
-constexpr unsigned kStreamDescriptors = 24;
-
 /**
  * @brief Process-local file descriptor referencing a single TCP transport connection.
  */
@@ -29,27 +27,18 @@ struct StreamDescriptor : OpenDescription {
     TcpStream* tcp_;
 };
 
-constinit StreamDescriptor g_descriptors[kStreamDescriptors]{};
-
-/**
- * @brief Returns the first free socket file description.
- * @return Available table entry or null.
- */
-StreamDescriptor* FindFreeDescriptor() noexcept {
-    for (StreamDescriptor& descriptor : g_descriptors) {
-        if (descriptor.references_ == 0) {
-            return &descriptor;
-        }
-    }
-    return nullptr;
-}
+constinit KernelObjectPool<StreamDescriptor> g_descriptors;
 
 /**
  * @brief Releases the transport after its last descriptor closes.
  * @param description Stream file description with no remaining references.
  */
 void ReleaseStream(OpenDescription& description) noexcept {
-    CloseTcp(*static_cast<StreamDescriptor&>(description).tcp_);
+    auto& handle = static_cast<StreamDescriptor&>(description);
+    if (handle.tcp_) {
+        CloseTcp(*handle.tcp_);
+    }
+    g_descriptors.Destroy(handle);
 }
 
 /**
@@ -62,24 +51,24 @@ int OpenStream(Process& process, const uint64_t* args) noexcept {
     if (args[0] != kInet || (args[2] != 0 && args[2] != kTcp)) {
         return -kUnsupported;
     }
-    StreamDescriptor* descriptor = FindFreeDescriptor();
+    StreamDescriptor* descriptor = g_descriptors.Create();
     if (descriptor == nullptr) {
-        return -kFileLimit;
+        return -kNoMemory;
     }
     const unsigned status                      = kReadWrite | (args[1] & kOpenNonblock);
-    static_cast<OpenDescription&>(*descriptor) = {DescriptorKind::STREAM, 0, nullptr, status};
+    static_cast<OpenDescription&>(*descriptor) = {DescriptorKind::STREAM, 0, ReleaseStream, status};
     const int fd =
         ClaimDescriptor(process, *descriptor, (args[1] & kOpenCloseOnExec) != 0 ? kCloseOnExec : 0);
     if (fd < 0) {
-        return -kFileLimit;
+        g_descriptors.Destroy(*descriptor);
+        return fd;
     }
     TcpStream* stream = OpenTcp();
     if (stream == nullptr) {
-        process.descriptors_[fd].Reset();
+        process.descriptors_.Reset(fd);
         return -kNoMemory;
     }
-    descriptor->tcp_     = stream;
-    descriptor->release_ = ReleaseStream;
+    descriptor->tcp_ = stream;
     return fd;
 }
 
@@ -124,22 +113,23 @@ int Accept(Process& process, TcpStream& listener, const uint64_t* args, bool non
     if (status != 0) {
         return status == -kAgain && !nonblocking ? kWaitForIo : status;
     }
-    StreamDescriptor* descriptor = FindFreeDescriptor();
+    StreamDescriptor* descriptor = g_descriptors.Create();
     if (descriptor == nullptr) {
-        return -kFileLimit;
+        return -kNoMemory;
     }
-    static_cast<OpenDescription&>(*descriptor) = {DescriptorKind::STREAM, 0, nullptr, kReadWrite};
-    const int fd                               = ClaimDescriptor(process, *descriptor);
+    static_cast<OpenDescription&>(*descriptor) = {
+        DescriptorKind::STREAM, 0, ReleaseStream, kReadWrite};
+    const int fd = ClaimDescriptor(process, *descriptor);
     if (fd < 0) {
-        return -kFileLimit;
+        g_descriptors.Destroy(*descriptor);
+        return fd;
     }
     if (!WriteEndpoint(process.space_, GetTcpPeer(*child), args[1], args[2])) {
-        process.descriptors_[fd].Reset();
+        process.descriptors_.Reset(fd);
         return -kFault;
     }
     AdoptTcp(*child);
-    descriptor->tcp_     = child;
-    descriptor->release_ = ReleaseStream;
+    descriptor->tcp_ = child;
     return fd;
 }
 
@@ -291,6 +281,16 @@ int64_t DispatchTcpSocket(Process& process, Syscall call, const uint64_t* args) 
  */
 uint16_t TcpSocketEvents(OpenDescription& description, uint16_t requested) noexcept {
     return TcpEvents(*static_cast<StreamDescriptor&>(description).tcp_, requested);
+}
+
+size_t TcpAvailable(OpenDescription& file, bool read) noexcept {
+    auto&     stream = *static_cast<StreamDescriptor&>(file).tcp_;
+    const int count  = read ? TcpReceiveSize(stream, SIZE_MAX) : TcpSendSpace(stream, SIZE_MAX);
+    if (read && count == -kNotConnected) {
+        TcpStream* child;
+        return PeekTcpAccept(stream, child) == 0 ? 1 : 0;
+    }
+    return count > 0 ? count : 0;
 }
 
 }  // namespace XOS::MiniOS::Detail

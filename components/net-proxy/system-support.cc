@@ -16,19 +16,16 @@ namespace XOS::NetProxy {
  * @return The component's system support level.
  */
 XOS::SystemSupport IsCurrentSystemSupported() noexcept {
+    /* Direct creation and descriptor adoption are independent capabilities. */
     const bool proxy   = SystemProxy::IsSupported();
     const bool network = VirtualNetwork::IsSupported();
     if (proxy && network) {
         return SystemSupport::SUPPORTED;
     }
-#if defined(XOS_NET_PROXY_HOST_DEVICE)
-    return SystemSupport::PARTIALLY_SUPPORTED;
-#else
-    if (proxy || network) {
+    if (proxy || network || VirtualNetwork::SupportsDescriptor()) {
         return SystemSupport::PARTIALLY_SUPPORTED;
     }
     return SystemSupport::UNSUPPORTED;
-#endif
 }
 
 }  // namespace XOS::NetProxy

@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/xcom.yml
       - benchmark/run-clean.py
+      - benchmark/mimalloc/run-wasi.mjs
       - benchmark/xcom/**
       - common/json/**
       - common/numerics/secure-random.*
@@ -60,9 +61,158 @@ jobs:
         run: python benchmark/run-clean.py --xcom_only=y -m release -y -- xmake test -y "xcom_*/*"
       - name: Build a generated plugin against the relocated SDK
         run: python benchmark/run-clean.py --xcom_only=y -m release -y -- python benchmark/xcom/sdk-smoke.py
+      - name: Test CMake source integration
+        run: |
+          cmake -S benchmark/xcom -B out -DCMAKE_BUILD_TYPE=Release
+          cmake --build out --parallel 4 --config Release
+          ctest --test-dir out -C Release --output-on-failure
+      - name: Test POSIX entry lookup without ELF export enumeration
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S benchmark/xcom -B named-entry -DCMAKE_BUILD_TYPE=Release -DXCOM_HAS_ELF_INSPECTION=OFF
+          cmake --build named-entry --parallel 4
+          ctest --test-dir named-entry --output-on-failure
+      - name: Test an SDK without POSIX loading APIs
+        if: runner.os == 'Linux'
+        run: |
+          mkdir "$RUNNER_TEMP/no-loader"
+          echo '#error This test target has no dynamic loader' > "$RUNNER_TEMP/no-loader/dlfcn.h"
+          python benchmark/run-clean.py --xcom_only=y -m release -y \
+            "--cxflags=-I$RUNNER_TEMP/no-loader" -- xmake test -y 'xcom_*/*'
+          python benchmark/run-clean.py --xcom_only=y -m release -y \
+            "--cxflags=-I$RUNNER_TEMP/no-loader" -- python benchmark/xcom/sdk-smoke.py --linked-only
+          cmake -S benchmark/xcom -B no-loader -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_CXX_FLAGS=-I$RUNNER_TEMP/no-loader"
+          cmake --build no-loader --parallel 4
+          ctest --test-dir no-loader --output-on-failure
+      - name: Run the Generic single-threaded configuration without exceptions
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S benchmark/xcom -B generic -DCMAKE_SYSTEM_NAME=Generic -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=g++ -DCMAKE_CXX_FLAGS="-fno-exceptions -DXCOM_SINGLE_THREADED=1"
+          cmake --build generic --parallel 4
+          ctest --test-dir generic --output-on-failure
       - name: Check native lifetime with ASan and UBSan
         if: runner.os == 'Linux'
         run: >-
           python benchmark/run-clean.py --xcom_only=y -m debug -y
           --cxflags=-fsanitize=address,undefined --ldflags=-fsanitize=address,undefined
           --shflags=-fsanitize=address,undefined -- xmake test -y "xcom_*/*"
+
+  freebsd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Run FreeBSD XCOM tests
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: '14.4'
+          prepare: pkg install -y cmake ninja
+          run: |
+            cmake -S benchmark/xcom -B out -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build out --parallel 4
+            ctest --test-dir out --output-on-failure
+
+  apple-mobile:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: '3.1.0'
+      - name: Link for Apple device and simulator SDKs
+        run: |
+          build() {
+            python3 benchmark/run-clean.py --xcom_only=y -m release -y "$@" -- xmake build xcom_tests
+          }
+          build -p iphoneos -a arm64 --appledev=simulator --target_minver=16.0
+          build -p iphoneos -a arm64 --target_minver=16.0
+          build -p appletvos -a arm64 --target_minver=16.0
+          build -p watchos -a arm64_32 --target_minver=9.0
+          build -p watchos -a arm64 --target_minver=10.0
+          build -p applexros -a arm64 --target_minver=1.0
+
+  openharmony:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: '3.1.0'
+      - name: Install the OpenHarmony native SDK
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 --output ohsdk.tar.gz \
+            'https://repo.huaweicloud.com/openharmony/os/5.0.0-Release/L2-SDK-MAC-M1-PUBLIC.tar.gz'
+          echo '55251a081bb4a18c42a7f6c482f34e8c38ce0a3b95cef9dd8548019c25e9dc87  ohsdk.tar.gz' | shasum -a 256 -c -
+          sdk_zip=sdk/packages/ohos-sdk/darwin/native-darwin-arm64-5.0.0.71-Release.zip
+          tar -xzf ohsdk.tar.gz "$sdk_zip"
+          unzip -q "$sdk_zip"
+      - name: Link the runtime, plugin and host against the HDK
+        run: |
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            python3 benchmark/run-clean.py --xcom_only=y -p harmony -a "$abi" \
+              --toolchain=hdk "--sdk=$RUNNER_TEMP/native" -m release -y -- xmake build xcom_tests
+          done
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: '3.1.0'
+      - name: Install Android NDK
+        run: sdkmanager "ndk;$NDK_VERSION"
+      - name: Link each Android ABI
+        run: |
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            python3 benchmark/run-clean.py --xcom_only=y -p android -a "$abi" \
+              "--ndk=$ANDROID_HOME/ndk/$NDK_VERSION" --ndk_sdkver=21 -m release -y \
+              -- xmake build xcom_tests
+          done
+
+  webassembly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: '3.1.0'
+      - name: Run Emscripten XCOM tests
+        run: |
+          emsdk="$RUNNER_TEMP/emsdk"
+          git clone --depth 1 --branch 5.0.0 https://github.com/emscripten-core/emsdk.git "$emsdk"
+          "$emsdk/emsdk" install 5.0.0
+          "$emsdk/emsdk" activate 5.0.0
+          source "$emsdk/emsdk_env.sh"
+          python3 benchmark/run-clean.py --xcom_only=y \
+            -p wasm -a wasm32 "--emsdk=$emsdk" -m release -y -- xmake test 'xcom_*/*'
+      - name: Run WASI XCOM tests
+        run: |
+          sdk=wasi-sdk-34.0-x86_64-linux
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$sdk.tar.gz" \
+            --output "$RUNNER_TEMP/$sdk.tar.gz"
+          sha256sum --check <<< "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  $RUNNER_TEMP/$sdk.tar.gz"
+          tar -xzf "$RUNNER_TEMP/$sdk.tar.gz" -C "$RUNNER_TEMP"
+          python3 benchmark/run-clean.py --xcom_only=y \
+            -p cross -a wasm32 --toolchain=wasi --target_os=wasi "--sdk=$RUNNER_TEMP/$sdk" \
+            -m release -y -- xmake test 'xcom_*/*'

@@ -93,7 +93,7 @@ int Run(int argc, Char** argv) {
 }  // namespace
 }  // namespace XOS::Xcom::Tools
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(__CYGWIN__)
 /**
  * @brief Start the tool with Windows Unicode command-line arguments.
  * @param argc Number of arguments.

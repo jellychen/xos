@@ -1,6 +1,6 @@
 /**
  * @file futex.cc
- * @brief Process-private word waits, wakeups and scheduler deadlines.
+ * @brief Private and shared word waits, wakeups and scheduler deadlines.
  */
 
 #include "process/futex.h"
@@ -19,7 +19,7 @@ namespace {
 using namespace Abi;
 
 /**
- * @brief Priority-ordered private futex waiters whose keys hash to the same slot.
+ * @brief Priority-ordered futex waiters whose keys hash to the same slot.
  */
 struct FutexBucket {
     /**
@@ -35,14 +35,35 @@ constinit FutexBucket  g_smallBuckets[kSmallBucketCount]{};
 constinit FutexBucket* g_buckets    = g_smallBuckets;
 constinit unsigned     g_bucketMask = kSmallBucketCount - 1;
 
+// Four-byte alignment leaves a tag bit for physical instead of process-local keys.
+constexpr uintptr_t kSharedKey = 1;
+
+/** @brief Resolves a checked address to a wait key, respecting FUTEX_PRIVATE_FLAG. */
+uintptr_t KeyFor(const Process& process, uintptr_t address, bool local) noexcept {
+    const uintptr_t physical = local ? 0 : process.space_.SharedByte(address);
+    return physical ? physical | kSharedKey : address;
+}
+
+/** @brief A queued wait pins a shared frame even if its mapping is removed. */
+void AssignKey(Thread& thread, uintptr_t key) noexcept {
+    if (key & kSharedKey) {
+        RetainPhysicalPage(key & ~(kUserPage - 1));
+    }
+    if (thread.futex_ & kSharedKey) {
+        ReleasePhysicalPage(thread.futex_ & ~(kUserPage - 1));
+    }
+    thread.futex_ = key;
+}
+
 /**
- * @brief Hashes both parts of a private futex key into an existing bucket.
+ * @brief Hashes a private virtual word or a shared physical word into the wait table.
  * @param process Owner of the user address, affecting the hash and equality.
  * @param address Four-byte-aligned user address.
  * @return Bucket that may also contain waiters with different keys.
  */
 FutexBucket& BucketFor(const Process& process, uintptr_t address) noexcept {
-    uint64_t key = (address >> 2) ^ (reinterpret_cast<uintptr_t>(&process) * 0x9e3779b97f4a7c15ull);
+    const uintptr_t owner = (address & kSharedKey) ? 0 : reinterpret_cast<uintptr_t>(&process);
+    uint64_t        key   = (address >> 2) ^ (owner * 0x9e3779b97f4a7c15ull);
     key ^= key >> 30;
     key *= 0xbf58476d1ce4e5b9ull;
     key ^= key >> 27;
@@ -119,14 +140,14 @@ int WakeOrRequeue(
     for (Thread* pending = source.first_; pending != nullptr && (wakes != 0 || requeue != 0);) {
         Thread& other = *pending;
         pending       = other.futex_next_;
-        if (other.process_ != &process || other.futex_ != address ||
+        if (other.futex_ != address || (!(address & kSharedKey) && other.process_ != &process) ||
             (other.futex_mask_ & mask) == 0) {
             continue;
         }
         if (wakes != 0) {
             --wakes;
             DetachWaiter(source, other);
-            other.futex_               = 0;
+            AssignKey(other, 0);
             other.futex_mask_          = 0;
             other.frame_.registers_[0] = 0;
             other.parked_call_         = ThreadState::FREE;
@@ -134,7 +155,7 @@ int WakeOrRequeue(
             other.deadline_ = 0;
         } else {
             --requeue;
-            other.futex_ = target;
+            AssignKey(other, target);
             if (&destination != &source) {
                 DetachWaiter(source, other);
                 InsertWaiter(destination, other);
@@ -219,7 +240,7 @@ void InitializeFutexQueues(unsigned capacity) noexcept {
 void RemoveFutexWait(Thread& thread) noexcept {
     if (thread.futex_mask_ != 0) {
         DetachWaiter(BucketFor(*thread.process_, thread.futex_), thread);
-        thread.futex_      = 0;
+        AssignKey(thread, 0);
         thread.futex_mask_ = 0;
     }
 }
@@ -253,8 +274,10 @@ int WaitOnFutex(Thread& thread, const uint64_t* args) noexcept {
     if (!process.space_.Read(&actual, args[0], sizeof(actual))) {
         return -kFault;
     }
-    const bool     bitset = operation == kFutexWaitBitset || operation == kFutexWakeBitset;
-    const uint32_t mask   = bitset ? static_cast<uint32_t>(args[5]) : UINT32_MAX;
+    const bool      local  = (args[1] & kFutexPrivate) != 0;
+    const uintptr_t key    = KeyFor(process, args[0], local);
+    const bool      bitset = operation == kFutexWaitBitset || operation == kFutexWakeBitset;
+    const uint32_t  mask   = bitset ? static_cast<uint32_t>(args[5]) : UINT32_MAX;
     if (mask == 0) {
         return -kInvalid;
     }
@@ -269,18 +292,18 @@ int WaitOnFutex(Thread& thread, const uint64_t* args) noexcept {
         if (status != 0) {
             return status;
         }
-        thread.futex_      = args[0];
+        AssignKey(thread, key);
         thread.futex_mask_ = mask;
         thread.deadline_   = deadline;
-        InsertWaiter(BucketFor(process, args[0]), thread);
+        InsertWaiter(BucketFor(process, key), thread);
         SetThreadState(thread, ThreadState::FUTEX);
         return kParkOnFutex;
     }
     case kFutexWake:
     case kFutexWakeBitset:
-        return args[2] <= INT32_MAX ? WakeOrRequeue(process, args[0], args[2], mask) : -kInvalid;
+        return args[2] <= INT32_MAX ? WakeOrRequeue(process, key, args[2], mask) : -kInvalid;
     case kFutexRequeue:
-    case kFutexCompareRequeue:
+    case kFutexCompareRequeue: {
         if (args[2] > INT32_MAX || args[3] > INT32_MAX || args[4] % 4 != 0 || args[0] == args[4]) {
             return -kInvalid;
         }
@@ -290,7 +313,12 @@ int WaitOnFutex(Thread& thread, const uint64_t* args) noexcept {
         if (operation == kFutexCompareRequeue && actual != static_cast<uint32_t>(args[5])) {
             return -kAgain;
         }
-        return WakeOrRequeue(process, args[0], args[2], UINT32_MAX, args[3], args[4]);
+        const uintptr_t target = KeyFor(process, args[4], local);
+        if (target == key || ((key ^ target) & kSharedKey)) {
+            return -kInvalid;
+        }
+        return WakeOrRequeue(process, key, args[2], UINT32_MAX, args[3], target);
+    }
     default: return -kNotImplemented;
     }
 }

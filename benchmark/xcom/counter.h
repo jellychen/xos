@@ -10,12 +10,41 @@
 #include "components/xcom/interface-view.h"
 #include "components/xcom/id.h"
 
+#include <utility>
+
 namespace XOS::Xcom::Test {
 
 /**
  * @brief Typed borrower for the native interface.
  */
 class Counter : public ::XOS::Xcom::InterfaceView<Counter> {
+private:
+
+    /**
+     * @brief Dispatch Add using the declared ABI arguments.
+     * @tparam Impl Concrete C++ implementation.
+     * @param self Live implementation borrowed for this call.
+     * @param argAmount Argument supplied by the caller.
+     * @return Result returned by the implementation.
+     */
+    template <class Impl>
+    static decltype(auto) InvokeAddOnCounter(Impl& self, uint32_t argAmount) noexcept {
+        static_assert(noexcept(self.Add(std::move(argAmount))), "Counter::Add must be noexcept");
+        return self.Add(std::move(argAmount));
+    }
+
+    /**
+     * @brief Dispatch Read using the declared ABI arguments.
+     * @tparam Impl Concrete C++ implementation.
+     * @param self Live implementation borrowed for this call.
+     * @return Result returned by the implementation.
+     */
+    template <class Impl>
+    static decltype(auto) InvokeReadOnCounter(Impl& self) noexcept {
+        static_assert(noexcept(self.Read()), "Counter::Read must be noexcept");
+        return self.Read();
+    }
+
 public:
 
     /**
@@ -36,8 +65,8 @@ public:
     template <class Object, class Implementation = Object>
     static constexpr VTable table_{
         Object::Operations(),
-        &Object::template Bind<&Implementation::Add>,
-        &Object::template Bind<&Implementation::Read>,
+        &Object::template Bind<&InvokeAddOnCounter<Implementation>>,
+        &Object::template Bind<&InvokeReadOnCounter<Implementation>>,
     };
 
     /**

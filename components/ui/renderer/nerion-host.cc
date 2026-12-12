@@ -16,7 +16,7 @@
 #include "include/gpu/ganesh/SkSurfaceGanesh.h"
 #include "include/gpu/ganesh/SkImageGanesh.h"
 #if defined(NXR_HAS_D3D12) && defined(SK_DIRECT3D)
-#include "include/gpu/ganesh/d3d/GrD3DBackendContext.h"
+#include "../../nerion/adapter/backend/d3d12/skia-interop.h"
 #endif
 #if defined(SK_METAL)
 #include "include/gpu/ganesh/mtl/GrMtlBackendSurface.h"
@@ -202,18 +202,23 @@ sk_sp<SkImage> NerionHost::Draw(
     }
 #endif
 #if defined(NXR_HAS_D3D12) && defined(SK_DIRECT3D)
-    GrD3DTextureResourceInfo d3d;
-    if (backend == Nerion::Backend::D3D12 && texture.getD3DTextureResourceInfo(&d3d) &&
-        d3d.fResource.get()) {
-        /*
-         * Submit the copy on Ganesh's direct queue and restore its tracked access state.
-         * The producer retains the backing surface independently of the consumer image.
-         */
-        target = Nerion::HostTexture::D3D12(
-            d3d.fResource.get(), size, static_cast<std::uint32_t>(d3d.fResourceState));
-        surface.ref();
-        target.lifetime_ = std::shared_ptr<const SkSurface>(
-            &surface, [](const SkSurface* owner) { owner->unref(); });
+    /*
+     * A Windows build can include several backends. Export the tracked D3D12 state
+     * only when that backend owns the view.
+     */
+    if (backend == Nerion::Backend::D3D12) {
+        const auto d3d = Nerion::Detail::D3D::GetSkiaTextureInfo(texture);
+        if (d3d.fResource.get()) {
+            /*
+             * Restore Ganesh's previous state on its direct queue. Retain the
+             * backing for the producer independently of the consumer image.
+             */
+            target = Nerion::HostTexture::D3D12(
+                d3d.fResource.get(), size, static_cast<std::uint32_t>(d3d.fResourceState));
+            surface.ref();
+            target.lifetime_ = std::shared_ptr<const SkSurface>(
+                &surface, [](const SkSurface* owner) { owner->unref(); });
+        }
     }
 #endif
     if (!target.handle_) {

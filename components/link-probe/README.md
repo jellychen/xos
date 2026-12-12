@@ -22,7 +22,9 @@ auto pending = TraceAsync("example.com");
 auto asyncRoute = pending.get();
 ```
 
-三个操作都提供对应的 `Async` 入口。ICMP 和 TCP 探测共用一个 I/O 事件循环，支持 32 路在途探测及 256 个等待任务，队列满时返回 `BUSY`。Linux、Android 和 OpenHarmony 使用 epoll，Apple 和 BSD 使用 kqueue，Windows 使用 IOCP。Windows TCP 通过重叠 `ConnectEx` 直接投递完成包，ICMP 的原生完成事件转发到同一端口。同步入口提交到同一个事件循环，然后等待结果。释放 future 不影响已提交的探测。界面可以用 `pending.wait_for(std::chrono::milliseconds{0})` 检查是否完成。需要取消时，在入口最后传入 `XOS::Common::StopSource` 生成的 token，再调用 `request_stop()`。
+三个操作都提供对应的 `Async` 入口。ICMP 和 TCP 探测共用一个 I/O 事件循环，支持 32 路在途探测及 256 个等待任务，队列满时返回 `BUSY`。Linux、Android 和 OpenHarmony 使用 epoll，Apple 和 BSD 使用 kqueue，Windows 使用 IOCP。Windows TCP 通过重叠 `ConnectEx` 直接投递完成包，ICMP 的原生完成事件转发到同一端口。同步入口提交到同一个事件循环，然后等待结果。释放 future 不影响已提交的探测。界面可用 `pending.wait_for(std::chrono::milliseconds{0}) == XOS::LinkProbe::FutureStatus::ready` 检查结果。需要取消时，在入口最后传入 `XOS::LinkProbe::StopSource` 生成的 token，再调用 `request_stop()`。
+
+异步返回值可用 `auto` 或 `ProbeFuture` 接收。有线程支持时，`ProbeFuture` 是 `std::future<Result>` 的别名。缺少标准线程库的 SDK 使用立即就绪的结果类型，仍可调用 `wait_for()`、`wait()` 和 `get()`。
 
 IP 字面量直接提交到事件循环。主机名由 c-ares 的原生事件循环异步解析，查找期间不占用在途探测槽位。取消及时完成诊断，已发出的 DNS 查询由解析器收尾，迟到结果不会启动探测。Windows ICMP 取消后会先收齐系统的完成通知，再释放请求缓冲区。
 
@@ -39,20 +41,26 @@ IP 字面量直接提交到事件循环。主机名由 c-ares 的原生事件循
 ## 平台
 
 - Windows 桌面使用 IP Helper 和 Winsock。
-- Linux、Android 和 OpenHarmony 优先使用 ping socket 与内核错误队列。系统关闭 ping socket 时尝试 raw socket，是否可用取决于进程权限。
+- Linux、Android、Wear OS 和 HarmonyOS/OpenHarmony 使用 Linux 套接字后端。优先使用 ping socket 与内核错误队列。系统关闭 ping socket 时尝试 raw socket，是否可用取决于进程权限。HarmonyOS/OpenHarmony 构建时会检查目标 SDK 的 epoll 和 ICMP 错误队列接口。
 - Android 应用需要声明 `INTERNET`。面向 API 26 及以上的应用如需解析主机名，还需声明 `ACCESS_NETWORK_STATE`，并在首次解析前按 c-ares 的 JNI 流程注册 JVM 和 `ConnectivityManager`。已通过 Net 的 `InitializeAndroidDns` 初始化同一份 c-ares 库的应用可以沿用现有初始化。IP 字面量只需要套接字权限。[c-ares Android 初始化说明](https://c-ares.org/docs/ares_library_init_android.html)
-- macOS、iOS、tvOS、watchOS 和 visionOS 使用 Darwin 套接字。真机的套接字权限由宿主应用和系统沙箱决定。
-- FreeBSD、OpenBSD、NetBSD 和 DragonFly BSD 使用 POSIX 后端。CMake 可为具备 kqueue 与所需套接字接口的其他 Unix 系统启用同一后端。xmake 的自定义交叉工具链可以指定 `--target_os=posix`。ICMP 需要系统允许打开 raw socket。
-- 没有原生后端的构建会返回 `UNSUPPORTED`。即使 `IsSupported()` 为真，目标地址族和当前进程权限仍由运行系统决定。
+- macOS、iOS、iPadOS、watchOS、tvOS 和 visionOS 使用 Darwin 套接字。真机的套接字权限由宿主应用和系统沙箱决定。
+- FreeBSD、NetBSD、OpenBSD、DragonFly BSD 和通用 BSD 使用 kqueue 与 raw socket。构建时会检查目标 SDK 的 kqueue 和 ICMP 接口。xmake 的自定义交叉工具链也可用 `--target_os=posix` 触发同一检查。
+- Solaris、AIX、Haiku、Cygwin、Emscripten、WASI、Generic、未识别的目标，以及上述 SDK 接口编译或链接检查失败的目标，均使用降级实现。
+
+应用可通过 `IsSupported()` 检查 SDK 是否包含原生后端。降级实现先检查参数和取消状态，分别返回 `INVALID_ARGUMENT` 和 `CANCELLED`。其余请求同步返回 `Status::UNSUPPORTED`，异步结果立即就绪且状态相同。原生后端运行时遇到套接字权限限制会返回 `PERMISSION_DENIED`。
+
+使用 xmake 的 `cross` 工具链时，可通过 `--target_os` 指定目标系统。也可用 `--link_probe_stub=y` 或 CMake 的 `-DXOS_LINK_PROBE_STUB=ON` 在任意目标显式构建降级库。
 
 ## 测试
 
 ```sh
 python3 benchmark/run-clean.py --link_probe_only=y
+xmake lua benchmark/link-probe/platform-tests.lua
 python3 benchmark/link-probe/release-check.py --require-loopback
+python3 benchmark/link-probe/release-check.py --expect-unsupported -D XOS_LINK_PROBE_STUB=ON
 ```
 
-发布检查会运行诊断测试，安装并移动 CMake SDK，再用独立项目构建和运行消费端测试。严格模式要求 IPv4 和 IPv6 的 TCP、ICMP 回环均可用。验证无原生后端的目标时，省略 `--require-loopback`，消费端会检查 `UNSUPPORTED`。交叉构建可传入 `--toolchain` 和 `--build-only`，或通过 `-D CMAKE_CROSSCOMPILING_EMULATOR=...` 配置执行器。
+发布检查会运行诊断测试，安装并移动 CMake SDK，再用独立项目构建和运行消费端测试。严格模式要求 IPv4 和 IPv6 的 TCP、ICMP 回环均可用。`--expect-unsupported` 验证 SDK 不含原生依赖，并检查同步和异步接口的返回值。交叉构建可传入 `--toolchain` 和 `--build-only`，或通过 `-D CMAKE_CROSSCOMPILING_EMULATOR=...` 配置执行器。
 
 ## 安装 SDK
 
@@ -62,4 +70,4 @@ cmake --build build/link-probe --config Release
 cmake --install build/link-probe --config Release --prefix build/link-probe-sdk
 ```
 
-独立项目将 SDK 和 c-ares 的安装前缀加入 `CMAKE_PREFIX_PATH`。SDK 包含公开头文件、静态库和 CMake 目标配置。
+独立项目将 SDK 的安装前缀加入 `CMAKE_PREFIX_PATH`。使用原生后端时也加入 c-ares 的安装前缀。SDK 包含公开头文件、静态库和 CMake 目标配置。

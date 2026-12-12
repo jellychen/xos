@@ -58,6 +58,7 @@ def main():
     stages = parser.add_mutually_exclusive_group()
     stages.add_argument("--basic-fragments-only", action="store_true",
                         help="regenerate the four display-capable unlit fragments")
+    stages.add_argument("--composite-only", action="store_true")
     stages.add_argument("--canvas-only", action="store_true")
     stages.add_argument("--output-only", action="store_true")
     stages.add_argument("--display-output-only", action="store_true",
@@ -114,6 +115,7 @@ def main():
     lighting = (backend.parents[2] / "scene-lighting.h").read_text()
     punctual = literal(
         (backend.parents[2] / "punctual-light-shading.h").read_text(), "punctualLightShading")
+    sky_shadow = (backend.parents[2] / "environment-shadow-shading.h").read_text()
     area_light = (backend.parents[2] / "rect-area-shading.h").read_text()
     fog = literal((backend.parents[2] / "fog-shading.h").read_text(), "fogShading")
     neutral = literal((backend.parents[2] / "neutral-shading.h").read_text(), "neutralShading")
@@ -181,7 +183,6 @@ def main():
         + punctual
         + literal(area_light, "glslRectAreaTables")
         + literal(area_light, "rectAreaShading")
-        + literal(area_light, "rectAreaContribution")
         + environment
         + basic_cube
         + environment_box
@@ -193,6 +194,8 @@ def main():
         + literal(shadow, "shadowLightingFunctions")
         + "#define NXR_RECEIVE_SHADOWS true\n#define NXR_SHADOW_MATERIAL_TOP_DOWN\n"
         + "#endif\n"
+        + literal(area_light, "rectAreaContribution")
+        + literal(sky_shadow, "environmentShadowShading")
         + literal(shadow_material, "kShadowMaterialShading")
         + literal(depth_material, "kDepthMaterialShading")
         + literal(sprite, "kSpriteShading")
@@ -491,7 +494,11 @@ void main() {
     shadow_instance_variants = (("shadowInstancesVertex", "vert",
         literal((backend / "shadow-instances.h").read_text(), "vulkanShadowInstancesVertex"),
         "shadow-instances-vertex-spirv.h"),)
-    if options.basic_fragments_only:
+    composite_variants = (("compositeFragment", "frag", literal(basic, "compositeFragment"),
+                           "composite-fragment-spirv.h"),)
+    if options.composite_only:
+        variants = composite_variants
+    elif options.basic_fragments_only:
         variants = tuple(v for v in basic_fragments + color_variants if v[0] in
                          ("basicFragment", "coloredBasicFragment", "texturedFragment", "coloredTexturedFragment"))
     elif options.canvas_only:
@@ -552,7 +559,7 @@ void main() {
     elif options.shadow_instances_only:
         variants = shadow_instance_variants
     else:
-        variants = (mesh_variants + color_variants + shadow_clip + instance_variants + normal_variants + canvas_variants + output_variants
+        variants = (composite_variants + mesh_variants + color_variants + shadow_clip + instance_variants + normal_variants + canvas_variants + output_variants
                     + effect_variants + bokeh_variants + occlusion_variants + pixelated_variants + outline_variants
                     + point_variants + wide_variants + gaussian_variants
                     + ambient_mesh_variants + ambient_pass_variants + indirect_variants

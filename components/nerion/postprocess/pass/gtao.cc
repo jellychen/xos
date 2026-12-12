@@ -35,6 +35,17 @@ void ValidateGtao(const GtaoOptions& options) {
         options.denoise_samples_ > 64 || options.output_ > GtaoOptions::Output::OFF) {
         throw std::invalid_argument("Invalid GTAO horizon, Poisson filter or output controls");
     }
+    const auto& depth  = options.depth_texture_;
+    const auto& normal = options.normal_texture_;
+    /*
+     * Mixing projected surfaces or applying a transfer curve corrupts reconstructed positions.
+     */
+    if (bool(depth) != bool(normal) ||
+        (depth && (depth->GetImage().size_ != normal->GetImage().size_ ||
+                   depth->ColorSpace() != TextureColorSpace::LINEAR ||
+                   normal->ColorSpace() != TextureColorSpace::LINEAR))) {
+        throw std::invalid_argument("GTAO requires matching linear depth and normal textures");
+    }
     if (options.clip_box_) {
         const auto&      lo = options.clip_box_->minimum_;
         const auto&      hi = options.clip_box_->maximum_;
@@ -61,10 +72,25 @@ void AppendGtao(
     const OcclusionGuide& guide,
     const GtaoOptions&    options) {
     using Output      = GtaoOptions::Output;
-    const auto inputs = AddOcclusionGuide(frame, guide);
+    const bool external = bool(options.depth_texture_);
+    if (external && options.depth_texture_->GetImage().size_ != guide.target_.size_) {
+        throw std::invalid_argument("GTAO G-buffer dimensions must match the View raster");
+    }
+    const auto inputs = external ? source : AddOcclusionGuide(frame, guide);
+    /*
+     * External maps go directly through the device texture cache. Only the scalar
+     * visibility image needs scratch storage between gather and denoise.
+     */
+    const auto record = [&](OcclusionPass pass) {
+        pass.external_depth_   = options.depth_texture_;
+        pass.external_normals_ = options.normal_texture_;
+        frame.passes_.emplace_back(std::move(pass));
+    };
     // The diagnostic guide is already in output format and needs no sampling kernel.
     if (options.output_ == Output::NORMAL) {
-        frame.passes_.emplace_back(PostProcessPass{inputs, target, PostEffect::Afterimage(0)});
+        const auto effect = external ? PostEffect::TextureOverlay(options.normal_texture_, 1)
+                                     : PostEffect::Afterimage(0);
+        frame.passes_.emplace_back(PostProcessPass{inputs, target, effect});
         return;
     }
     const auto& p     = guide.projection_;
@@ -73,7 +99,7 @@ void AppendGtao(
     const float ortho = depth.orthographic_ ? 1.0f : 0.0f;
     // The SSAO depth diagnostic performs the same inverted linearization as GTAO.
     if (options.output_ == Output::DEPTH) {
-        frame.passes_.emplace_back(OcclusionPass{
+        record(OcclusionPass{
             inputs,
             inputs,
             target,
@@ -112,13 +138,13 @@ void AppendGtao(
             qx, qy, qz, qw, x, y, z, 1.0f, lo.x_, lo.y_, lo.z_, 0.0f, hi.x_, hi.y_, hi.z_, 0.0f};
         std::ranges::copy(clip, gather.begin() + 16);
     }
-    frame.passes_.emplace_back(OcclusionPass{inputs, inputs, raw, gather});
+    record(OcclusionPass{inputs, inputs, raw, gather});
     auto visibility = raw;
     if (filter) {
         visibility =
             composite ? AcquireScratch(frame, size, true, std::array{source, target, inputs, raw})
                       : target;
-        frame.passes_.emplace_back(OcclusionPass{
+        record(OcclusionPass{
             raw,
             inputs,
             visibility,

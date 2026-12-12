@@ -97,6 +97,9 @@ Error MapError(const GError* error) noexcept {
     if (!error) {
         return Error::PROVIDER_UNAVAILABLE;
     }
+    if (g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN)) {
+        return Error::UNSUPPORTED;
+    }
     if (g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED) ||
         g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_AUTH_FAILED) ||
         g_error_matches(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED)) {
@@ -163,6 +166,51 @@ Common::Result<Bus, Error> OpenBus(GCancellable* cancel) {
  */
 using Variant       = std::unique_ptr<GVariant, decltype(&g_variant_unref)>;
 using VariantResult = Common::Result<Variant, Error>;
+
+/**
+ * @brief Distinguish a stopped but activatable GeoClue service from a missing installation.
+ * @param bus Borrowed connection on which GeoClue has no current owner.
+ * @param deadline End of the original status query budget.
+ * @param cancel Cancellation observer for the status query.
+ * @return True only when the bus confirms that it cannot start GeoClue.
+ */
+bool IsServiceMissing(GDBusConnection* bus, Deadline deadline, GCancellable* cancel) {
+    const auto wait = Remaining(deadline);
+    if (wait.count() == 0) {
+        return false;
+    }
+    const Variant response(
+        g_dbus_connection_call_sync(
+            bus,
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "ListActivatableNames",
+            nullptr,
+            G_VARIANT_TYPE("(as)"),
+            G_DBUS_CALL_FLAGS_NO_AUTO_START,
+            static_cast<int>(wait.count()),
+            cancel,
+            nullptr),
+        &g_variant_unref);
+    if (!response) {
+        return false;
+    }
+
+    /*
+     * A service file is enough for D-Bus to launch an idle provider on the next request.
+     */
+    const Variant names(g_variant_get_child_value(response.get(), 0), &g_variant_unref);
+    GVariantIter  iterator;
+    g_variant_iter_init(&iterator, names.get());
+    const char* name = nullptr;
+    while (g_variant_iter_next(&iterator, "&s", &name)) {
+        if (g_str_equal(name, kService)) {
+            return false;
+        }
+    }
+    return true;
+}
 
 /**
  * @brief Make a synchronous call covered by the request deadline.
@@ -259,6 +307,58 @@ PositionResult ReadFix(GVariant* dictionary) {
     return PositionResult::Success(position);
 }
 
+/**
+ * @brief Query GeoClue registration and accuracy without activating the service.
+ * @param status Runtime snapshot, initially populated with build support.
+ * @param deadline End of the caller's budget.
+ * @param stop Shared cancellation handle.
+ */
+void QueryGeoClueStatus(LocationStatus& status, Deadline deadline, const Cancellation& stop) {
+    deadline =
+        std::min(deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(300));
+    const BusCancellation cancel(deadline, stop);
+    const auto            bus = OpenBus(cancel.Get());
+    if (!bus) {
+        return;
+    }
+
+    GError*    failure = nullptr;
+    const auto wait    = Remaining(deadline);
+    if (wait.count() == 0) {
+        return;
+    }
+    const Variant response(
+        g_dbus_connection_call_sync(
+            bus.GetValue().get(),
+            kService,
+            kManagerPath,
+            kProperties,
+            "Get",
+            g_variant_new("(ss)", kManager, "AvailableAccuracyLevel"),
+            G_VARIANT_TYPE("(v)"),
+            G_DBUS_CALL_FLAGS_NO_AUTO_START,
+            static_cast<int>(wait.count()),
+            cancel.Get(),
+            &failure),
+        &g_variant_unref);
+    const std::unique_ptr<GError, decltype(&g_error_free)> error(failure, &g_error_free);
+    if (!response) {
+        if ((g_error_matches(error.get(), G_DBUS_ERROR, G_DBUS_ERROR_NAME_HAS_NO_OWNER) ||
+             g_error_matches(error.get(), G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN)) &&
+            IsServiceMissing(bus.GetValue().get(), deadline, cancel.Get())) {
+            status.support_ = SystemSupport::UNSUPPORTED;
+        }
+        return;
+    }
+    GVariant* boxed = nullptr;
+    g_variant_get(response.get(), "(v)", &boxed);
+    const Variant accuracy(boxed, &g_variant_unref);
+    if (g_variant_is_of_type(accuracy.get(), G_VARIANT_TYPE_UINT32) &&
+        g_variant_get_uint32(accuracy.get()) > 0) {
+        status.services_ = LocationServiceStatus::ENABLED;
+    }
+}
+
 }  // namespace
 
 /**
@@ -270,8 +370,21 @@ PositionResult ReadFix(GVariant* dictionary) {
  */
 PositionResult
 GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancellation& stop) {
-    if (options.desktop_id_.empty() || !g_utf8_validate(options.desktop_id_.c_str(), -1, nullptr)) {
+    if (!g_utf8_validate(options.desktop_id_.c_str(), -1, nullptr)) {
         return PositionResult::Failure(Error::INVALID_ARGUMENT);
+    }
+
+    /*
+     * A desktop ID is only meaningful when GeoClue is installed. A status probe does not
+     * activate the service or start a permission request.
+     */
+    if (options.desktop_id_.empty()) {
+        LocationStatus status;
+        status.support_ = SystemSupport::SUPPORTED;
+        QueryGeoClueStatus(status, deadline, stop);
+        return PositionResult::Failure(
+            status.support_ == SystemSupport::UNSUPPORTED ? Error::UNSUPPORTED
+                                                          : Error::INVALID_ARGUMENT);
     }
 
     const auto            earliest = EarliestFix(options, deadline);
@@ -395,48 +508,11 @@ GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancel
 }
 
 /**
- * @brief Check whether GeoClue has an available accuracy level without activating the service.
+ * @brief Check whether GeoClue is installed and currently has a usable accuracy level.
  * @param status Runtime snapshot. GeoClue has no read-only per-application permission query.
  */
 void QuerySystemStatus(LocationStatus& status) {
-    const auto         deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
-    const Cancellation stop;
-    const BusCancellation cancel(deadline, stop);
-    const auto            bus = OpenBus(cancel.Get());
-    if (!bus) {
-        return;
-    }
-
-    GError*    failure = nullptr;
-    const auto wait    = Remaining(deadline);
-    if (wait.count() == 0) {
-        return;
-    }
-    const Variant response(
-        g_dbus_connection_call_sync(
-            bus.GetValue().get(),
-            kService,
-            kManagerPath,
-            kProperties,
-            "Get",
-            g_variant_new("(ss)", kManager, "AvailableAccuracyLevel"),
-            G_VARIANT_TYPE("(v)"),
-            G_DBUS_CALL_FLAGS_NO_AUTO_START,
-            static_cast<int>(wait.count()),
-            cancel.Get(),
-            &failure),
-        &g_variant_unref);
-    const std::unique_ptr<GError, decltype(&g_error_free)> error(failure, &g_error_free);
-    if (!response) {
-        return;
-    }
-    GVariant* boxed = nullptr;
-    g_variant_get(response.get(), "(v)", &boxed);
-    const Variant accuracy(boxed, &g_variant_unref);
-    if (g_variant_is_of_type(accuracy.get(), G_VARIANT_TYPE_UINT32) &&
-        g_variant_get_uint32(accuracy.get()) > 0) {
-        status.services_ = LocationServiceStatus::ENABLED;
-    }
+    QueryGeoClueStatus(status, Deadline::max(), Cancellation{});
 }
 
 }  // namespace XOS::Location::Detail

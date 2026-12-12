@@ -10,8 +10,10 @@
 #include "component.h"
 #include "factory.h"
 #include "implements.h"
+#include "loader.h"
 #include "registry.h"
 #include "status.h"
 #include "synchronized-implements.h"
+#include "system-support.h"
 
 #endif  // XOS_XCOM_XCOM_H

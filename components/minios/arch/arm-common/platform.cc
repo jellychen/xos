@@ -3,6 +3,7 @@
  * @brief PL011 and interrupt controller wiring for Arm Versatile and Arm virt.
  */
 
+#include "compat/linux/platform.h"
 #include "arch/platform.h"
 #if defined(MINIOS_FOREGROUND_USER)
 #include "arch/foreground.h"
@@ -14,6 +15,7 @@
 #include "drivers/mmio.h"
 #include "drivers/pl011.h"
 #include "kernel/alarm.h"
+#include "drivers/platform-bus.h"
 #if defined(__aarch64__)
 #include "arch/arm64/gic-v3.h"
 #include "arch/arm64/smp.h"
@@ -56,7 +58,12 @@ constexpr unsigned kArm32VirtualTimerIrq = 27;
  * @brief Initializes the board UART and enables its interrupt at the controller.
  */
 void InitializePlatform() noexcept {
-    InitializePl011(kUartBase, kBaudDivisor);
+#if defined(MINIOS_ARM_VERSATILE)
+    constexpr unsigned uartIrq = 12;
+#else
+    constexpr unsigned uartIrq = kVirtConsoleInterrupt;
+#endif
+    BindConsole(kPl011Driver, {kPlatformPl011, uartIrq, kUartBase, 0x1000, kBaudDivisor});
 
 #if defined(MINIOS_ARM_VERSATILE)
     Mmio32(kVicBase + 0x14)   = 0xffffffff;
@@ -207,6 +214,21 @@ void EnableVirtInterrupt(unsigned interrupt) noexcept {
 }
 
 /**
+ * @brief Masks a shared peripheral line before resetting a bus device.
+ * @param interrupt GIC shared interrupt number, at least 32.
+ */
+void DisableVirtSharedInterrupt(unsigned interrupt) noexcept {
+    uintptr_t distributor = kGicDistributor;
+#if defined(__aarch64__)
+    if (HasVirtGicV3()) {
+        distributor = VirtGicDistributor();
+    }
+#endif
+    Mmio32(distributor + 0x180 + 4 * (interrupt / 32)) = 1u << (interrupt % 32);
+    asm volatile("dsb sy" ::: "memory");
+}
+
+/**
  * @brief Enables this CPU's interrupt interface and discovers its legacy routing mask.
  * @return True when the interface is available.
  */
@@ -279,7 +301,9 @@ unsigned DispatchVirtInterrupt() noexcept {
     const unsigned token     = BeginVirtInterrupt();
     const unsigned interrupt = token & 0x3ff;
     if (interrupt == kVirtConsoleInterrupt) {
-        SetPl011ReceiveInterrupt(kUartBase, false);
+        DispatchConsole();
+    } else if (interrupt == 34) {
+        DispatchLinuxInterrupt(interrupt);
     }
 #if defined(MINIOS_HAS_POSIX)
     HandleProcessInterrupt(interrupt);
@@ -307,7 +331,7 @@ extern "C" bool MiniOSArmForegroundInterrupt() noexcept {
 #if defined(MINIOS_ARM_VERSATILE)
     const uint32_t pending = Mmio32(kVicBase);
     if ((pending & kUartInterruptMask) != 0) {
-        SetPl011ReceiveInterrupt(kUartBase, false);
+        DispatchConsole();
     }
     const bool expired = (pending & kTimerInterruptMask) != 0;
     if (expired) {

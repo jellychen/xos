@@ -26,15 +26,16 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
  #ifndef NOMINMAX
  #define NOMINMAX
  #endif  // ifndef NOMINMAX
-@@ -11,6 +15,7 @@
+@@ -11,6 +15,8 @@
  
  #include <algorithm>
  #include <atomic>
 +#include <cerrno>
++#include <type_traits>
  #include <chrono>
  #include <condition_variable>
  #include <cstddef>
-@@ -45,19 +50,45 @@
+@@ -45,19 +51,45 @@
  // Can be set by by EnvWindowsTestHelper::SetReadOnlyMMapLimit().
  int g_mmap_limit = kDefaultMmapLimit;
  
@@ -92,7 +93,7 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
    ::LocalFree(error_text);
    return message;
  }
-@@ -375,8 +406,8 @@
+@@ -375,8 +407,8 @@
      *result = nullptr;
      DWORD desired_access = GENERIC_READ;
      DWORD share_mode = FILE_SHARE_READ;
@@ -103,7 +104,7 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
          /*lpSecurityAttributes=*/nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
          /*hTemplateFile=*/nullptr);
      if (!handle.is_valid()) {
-@@ -393,7 +424,7 @@
+@@ -393,7 +425,7 @@
      DWORD desired_access = GENERIC_READ;
      DWORD share_mode = FILE_SHARE_READ;
      ScopedHandle handle =
@@ -112,7 +113,7 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
                        /*lpSecurityAttributes=*/nullptr, OPEN_EXISTING,
                        FILE_ATTRIBUTE_READONLY,
                        /*hTemplateFile=*/nullptr);
-@@ -413,7 +444,7 @@
+@@ -413,7 +445,7 @@
      }
  
      ScopedHandle mapping =
@@ -121,7 +122,7 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
                               /*security attributes=*/nullptr, PAGE_READONLY,
                               /*dwMaximumSizeHigh=*/0,
                               /*dwMaximumSizeLow=*/0,
-@@ -438,8 +469,8 @@
+@@ -438,8 +470,8 @@
                           WritableFile** result) override {
      DWORD desired_access = GENERIC_WRITE;
      DWORD share_mode = 0;  // Exclusive access.
@@ -132,7 +133,7 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
          /*lpSecurityAttributes=*/nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
          /*hTemplateFile=*/nullptr);
      if (!handle.is_valid()) {
-@@ -455,8 +486,8 @@
+@@ -455,8 +487,8 @@
                             WritableFile** result) override {
      DWORD desired_access = FILE_APPEND_DATA;
      DWORD share_mode = 0;  // Exclusive access.
@@ -143,7 +144,7 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
          /*lpSecurityAttributes=*/nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
          /*hTemplateFile=*/nullptr);
      if (!handle.is_valid()) {
-@@ -469,14 +500,14 @@
+@@ -469,14 +501,14 @@
    }
  
    bool FileExists(const std::string& filename) override {
@@ -162,7 +163,7 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
      if (dir_handle == INVALID_HANDLE_VALUE) {
        DWORD last_error = ::GetLastError();
        if (last_error == ERROR_FILE_NOT_FOUND) {
-@@ -485,14 +516,8 @@
+@@ -485,14 +517,8 @@
        return WindowsError(directory_path, last_error);
      }
      do {
@@ -179,7 +180,7 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
      DWORD last_error = ::GetLastError();
      ::FindClose(dir_handle);
      if (last_error != ERROR_NO_MORE_FILES) {
-@@ -502,21 +527,21 @@
+@@ -502,21 +528,21 @@
    }
  
    Status RemoveFile(const std::string& filename) override {
@@ -204,7 +205,7 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
        return WindowsError(dirname, ::GetLastError());
      }
      return Status::OK();
-@@ -524,8 +549,8 @@
+@@ -524,8 +550,8 @@
  
    Status GetFileSize(const std::string& filename, uint64_t* size) override {
      WIN32_FILE_ATTRIBUTE_DATA file_attributes;
@@ -215,7 +216,7 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
        return WindowsError(filename, ::GetLastError());
      }
      ULARGE_INTEGER file_size;
-@@ -538,7 +563,9 @@
+@@ -538,7 +564,9 @@
    Status RenameFile(const std::string& from, const std::string& to) override {
      // Try a simple move first. It will only succeed when |to| doesn't already
      // exist.
@@ -226,7 +227,7 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
        return Status::OK();
      }
      DWORD move_error = ::GetLastError();
-@@ -547,7 +574,7 @@
+@@ -547,7 +575,7 @@
      // succeed when |to| does exist. When writing to a network share, we may not
      // be able to change the ACLs. Ignore ACL errors then
      // (REPLACEFILE_IGNORE_MERGE_ERRORS).
@@ -235,7 +236,7 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
                         REPLACEFILE_IGNORE_MERGE_ERRORS,
                         /*lpExclude=*/nullptr, /*lpReserved=*/nullptr)) {
        return Status::OK();
-@@ -567,8 +594,8 @@
+@@ -567,8 +595,8 @@
    Status LockFile(const std::string& filename, FileLock** lock) override {
      *lock = nullptr;
      Status result;
@@ -246,7 +247,7 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
          /*lpSecurityAttributes=*/nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
          nullptr);
      if (!handle.is_valid()) {
-@@ -602,18 +629,22 @@
+@@ -602,18 +630,22 @@
    }
  
    Status GetTestDirectory(std::string* result) override {
@@ -275,7 +276,7 @@ diff --git a/util/env_windows.cc b/util/env_windows.cc
      *result = ss.str();
  
      // Directory may already exist
-@@ -622,10 +653,10 @@
+@@ -622,10 +654,10 @@
    }
  
    Status NewLogger(const std::string& filename, Logger** result) override {

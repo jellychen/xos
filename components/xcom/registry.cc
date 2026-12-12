@@ -37,16 +37,67 @@ FindEntry(const Index& index, const Key& key, std::shared_ptr<Detail::ClassEntry
 }
 
 /**
- * @brief Convert the native loader's error while preserving its diagnostic.
- * @param error Error from loading the image or resolving its entry point.
+ * @brief Preserve a native loader diagnostic and identify the failed operation.
+ * @param error Error from opening the image or resolving the module entry.
+ * @param failure Status to use for an available operation that failed.
  * @param diagnostic Optional writable diagnostic.
  * @return A loader failure or a platform capability error.
  */
-[[nodiscard]] XcomStatus ReportLoaderError(const Dll::Error& error, std::string* diagnostic) {
+[[nodiscard]] XcomStatus
+ReportLoaderError(const Dll::Error& error, XcomStatus failure, std::string* diagnostic) {
     if (diagnostic) {
-        *diagnostic = error.message_;
+        *diagnostic = failure == XCOM_ENTRY_NOT_FOUND ? "Cannot resolve " XCOM_MODULE_SYMBOL ": "
+                                                      : "Cannot open library: ";
+        diagnostic->append(error.message_);
     }
-    return error.code_ == Dll::ErrorCode::UNSUPPORTED ? XCOM_UNSUPPORTED : XCOM_LOAD_FAILED;
+    return error.code_ == Dll::ErrorCode::UNSUPPORTED ? XCOM_UNSUPPORTED : failure;
+}
+
+/**
+ * @brief Check a resolved address against the image's own exports when metadata is available.
+ * @param library Open image retaining the resolved entry point.
+ * @param diagnostic Optional failure detail from the export reader.
+ * @return XCOM_OK when callable or metadata is unavailable, XCOM_ENTRY_NOT_FOUND for
+ *         an absent or data export, or XCOM_LOAD_FAILED for a broken export table.
+ */
+[[nodiscard]] XcomStatus CheckModuleEntry(const Dll::Library& library, std::string* diagnostic) {
+    /*
+     * POSIX backends without enumeration still support the versioned named entry.
+     * Where available, metadata can reject a same-name variable before calling its address.
+     */
+    if (Dll::IsCurrentSystemSupported() != SystemSupport::SUPPORTED) {
+        return XCOM_OK;
+    }
+    const auto exports = library.GetExportSnapshot();
+    if (!exports) {
+        if (exports.GetError().code_ == Dll::ErrorCode::UNSUPPORTED) {
+            return XCOM_OK;
+        }
+        if (diagnostic) {
+            *diagnostic = "Cannot inspect library exports: ";
+            diagnostic->append(exports.GetError().message_);
+        }
+        return XCOM_LOAD_FAILED;
+    }
+
+    /*
+     * The named lookup selects the default export. Ignore other ELF symbol versions.
+     */
+    for (const auto& symbol : *exports.GetValue()) {
+        if (symbol.name_ == XCOM_MODULE_SYMBOL && symbol.is_default_version_) {
+            if (symbol.kind_ != Dll::ExportKind::DATA) {
+                return XCOM_OK;
+            }
+            if (diagnostic) {
+                *diagnostic = XCOM_MODULE_SYMBOL " is a data export, expected a function";
+            }
+            return XCOM_ENTRY_NOT_FOUND;
+        }
+    }
+    if (diagnostic) {
+        *diagnostic = "Library does not export " XCOM_MODULE_SYMBOL;
+    }
+    return XCOM_ENTRY_NOT_FOUND;
 }
 
 }  // namespace
@@ -83,6 +134,42 @@ XcomStatus Registry::RegisterModule(const XcomModule& module) {
 }
 
 /**
+ * @brief Register a linked module through the native version handshake.
+ * @param entry Linked plugin entry point, called outside the registry lock.
+ * @param moduleId Receives the module UUID on successful publication.
+ * @return Registration result, or an argument or ABI error.
+ */
+XcomStatus Registry::RegisterModule(XcomModuleEntry entry, Id& moduleId) {
+    moduleId = {};
+    if (!entry) {
+        return XCOM_INVALID_ARGUMENT;
+    }
+    {
+        const Detail::RegistryLock lock(state_->mutex_);
+        if (state_->stopped_) {
+            return XCOM_SHUTDOWN;
+        }
+    }
+    const auto* module = entry(XCOM_ABI_VERSION);
+    if (!module) {
+        return XCOM_ABI_MISMATCH;
+    }
+    const auto status = RegisterModule(*module);
+    if (status == XCOM_OK) {
+        moduleId = module->id_;
+    }
+    return status;
+}
+
+/**
+ * @brief Query native entry lookup independently of export enumeration.
+ * @return True when a native loader backend is present.
+ */
+bool Registry::SupportsDynamicLoading() noexcept {
+    return Dll::SupportsDynamicLoading();
+}
+
+/**
  * @brief Negotiate the ABI of a DLL and publish its factories.
  * @param path Platform-native library file to load.
  * @param moduleId Receives the ID on success and is cleared on failure.
@@ -91,7 +178,30 @@ XcomStatus Registry::RegisterModule(const XcomModule& module) {
  */
 XcomStatus
 Registry::LoadModule(const std::filesystem::path& path, Id& moduleId, std::string* diagnostic) {
+    /*
+     * Preserve the original registry contract for callers that classify missing symbols
+     * as image load failures. Loader exposes the more specific entry status.
+     */
+    PinnedEntry entry;
+    const auto  status = LoadImage(path, moduleId, entry, diagnostic);
+    return status == XCOM_ENTRY_NOT_FOUND ? XCOM_LOAD_FAILED : status;
+}
+
+/**
+ * @brief Resolve the pinned native entry once and publish its classes transactionally.
+ * @param path Native library path.
+ * @param moduleId Receives the registered module ID on success.
+ * @param entry Receives the owning entry address only on success.
+ * @param diagnostic Optional diagnostic cleared before the attempt.
+ * @return Native loading, entry negotiation or registration result.
+ */
+XcomStatus Registry::LoadImage(
+    const std::filesystem::path& path,
+    Id&                          moduleId,
+    PinnedEntry&                 entry,
+    std::string*                 diagnostic) {
     moduleId = {};
+    entry.reset();
     if (diagnostic) {
         diagnostic->clear();
     }
@@ -104,24 +214,58 @@ Registry::LoadModule(const std::filesystem::path& path, Id& moduleId, std::strin
 #if XCOM_HAS_CXX_EXCEPTIONS
     try {
 #endif
-        const auto library = Dll::Library::Load(path);
-        if (!library) {
-            return ReportLoaderError(library.GetError(), diagnostic);
-        }
-        const auto function = library.GetValue().PinFunction<XcomModuleEntry>(XCOM_MODULE_SYMBOL);
-        if (!function) {
-            return ReportLoaderError(function.GetError(), diagnostic);
+        if (!SupportsDynamicLoading()) {
+            if (diagnostic) {
+                *diagnostic = "Dynamic library loading is unavailable on this target";
+            }
+            return XCOM_UNSUPPORTED;
         }
 
-        // Alias the loader's owner so the module and its objects share one native pin.
-        const auto& entry  = function.GetValue();
-        const auto* module = entry.get()(XCOM_ABI_VERSION);
+        /*
+         * A failed open, a missing symbol and a malformed export table need different
+         * diagnostics. Keep the image alive during all three checks.
+         */
+        const auto library = Dll::Library::Load(path);
+        if (!library) {
+            return ReportLoaderError(library.GetError(), XCOM_LOAD_FAILED, diagnostic);
+        }
+        auto function = library.GetValue().PinFunction<XcomModuleEntry>(XCOM_MODULE_SYMBOL);
+        if (!function) {
+            return ReportLoaderError(function.GetError(), XCOM_ENTRY_NOT_FOUND, diagnostic);
+        }
+        if (const auto checked = CheckModuleEntry(library.GetValue(), diagnostic);
+            checked != XCOM_OK) {
+            return checked;
+        }
+
+        /*
+         * Each published factory and the exported function share one image control block.
+         */
+        const auto& pinned = function.GetValue();
+        const auto* module = pinned.get()(XCOM_ABI_VERSION);
         if (!module) {
+            if (diagnostic) {
+                *diagnostic = XCOM_MODULE_SYMBOL " rejected the requested XCOM ABI version";
+            }
             return XCOM_ABI_MISMATCH;
         }
-        const auto status = Register(*module, std::shared_ptr<const void>(entry, module));
+        const auto status = Register(*module, std::shared_ptr<const void>(pinned, module));
         if (status == XCOM_OK) {
             moduleId = module->id_;
+            entry    = std::move(function).GetValue();
+        } else if (diagnostic) {
+            switch (status) {
+            case XCOM_ABI_MISMATCH:
+                *diagnostic = "Incompatible XCOM module version or descriptor size";
+                break;
+            case XCOM_INVALID_ARGUMENT:
+                *diagnostic = "Invalid XCOM module ID, class factory or contract";
+                break;
+            case XCOM_ALREADY_REGISTERED:
+                *diagnostic = "Duplicate XCOM module ID, class ID or contract";
+                break;
+            default: *diagnostic = "Cannot register XCOM module"; break;
+            }
         }
         return status;
 #if XCOM_HAS_CXX_EXCEPTIONS

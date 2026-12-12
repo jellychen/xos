@@ -7,6 +7,9 @@
 #define NXR_COMPONENTS_STORE_DB_DATABASE_H
 
 #include "system-support.h"
+
+#if !defined(XOS_STORE_HAS_SQLITE) || XOS_STORE_HAS_SQLITE
+
 #include "sql-error.h"
 #include "statement.h"
 
@@ -352,5 +355,7 @@ private:
 };
 
 }  // namespace XOS::Db
+
+#endif  // SQLite API
 
 #endif

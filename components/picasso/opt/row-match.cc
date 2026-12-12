@@ -5,7 +5,7 @@
 
 #include "row-match.h"
 #include "composite-opt.h"
-#include "row-match-sme.h"
+#include "raster-sme.h"
 #include "../images/image.h"
 
 #include <cstring>
@@ -91,7 +91,7 @@ bool MatchesSavedPixels(const Image& source, const Image& saved) noexcept {
             source.Pixels(), source.StridePixels(), source.Height(), saved.Row(0));
     }
     const bool packed = source.RowBytes() == saved.RowBytes();
-#if defined(XOS_PICASSO_CAN_MATCH_SME)
+#if defined(XOS_PICASSO_CAN_RASTER_SME)
     /*
      * Amortize entry and exit from streaming mode on larger dense images.
      * Flatten equal packed strides so the hot loop needs no row-tail predicates.

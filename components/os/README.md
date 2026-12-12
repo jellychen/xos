@@ -85,22 +85,59 @@ int main() {
 - 同一进程内可并发查询端口。查询仍是瞬时快照，后续绑定时应检查系统返回值。Linux 在内核开放套接字诊断时，也可识别已绑定、尚未开始监听或连接的 TCP 套接字。诊断不可用时，系统仍可报告已确认的占用状态和其他可见的 PID。
 - Linux 容器缺少 `/proc`，或挂载的 `/proc` 使用外层 PID 命名空间时，进程枚举和父进程查询返回 `unsupported`。查询自身仍可读取基础 CPU 和峰值常驻内存。端口查询保留已确认的占用状态，归属标记为不完整。
 - `ListProcesses()` 返回当前有权限看到的进程快照，按 PID 排序。`GetProcessInfo(pid)` 查询名称、可执行路径、父 PID、启动时间、线程数、内存、累计 CPU 时间、I/O 和其他可读资源。内存以字节计，权限不足或平台缺少的字段返回空 `optional`。
-- `GetParentProcessInfo(pid)` 根据子进程 PID 返回其当前父进程的详情。只需父 PID 时可读 `GetProcessInfo(pid)` 结果中的 `parent_pid_`。
+- `GetParentProcessInfo(pid)` 根据子进程 PID 返回其当前父进程的详情。查询当前进程的父 PID 可直接调用 `GetPpid()`，用 `Supports("getppid")` 检查支持。Windows 返回创建当前进程时记录的父 PID。查询其他进程的父 PID 可读 `GetProcessInfo(pid)` 结果中的 `parent_pid_`。
 - `ForceTerminateProcess(pid)` 强制结束一个正 PID 对应的进程。系统接受请求后立即返回，退出可能稍后完成。PID 会被系统复用，使用旧列表中的 PID 前应重新核对进程身份。
 - 能力名与接口对应，包括 `is_port_occupied`、`get_port_usage`、`get_port_owners`、`list_processes`、`get_process_info`、`get_parent_process_info` 和 `force_terminate_process`。`IsUnsupported(result.GetError())` 可识别缺少能力的情况，参数无效和权限错误使用各自的错误码。
 
 Linux、macOS 和 Windows 提供端口归属和系统进程枚举。FreeBSD 和 NetBSD 提供原生进程枚举与资源查询。其他 POSIX 后端可检测端口占用、读取当前进程的基础资源和请求终止。Android 和 HarmonyOS 的可见进程与端口归属取决于 procfs、应用权限和沙箱。WASI、Emscripten 和通用后端返回 `unsupported`。
+
+Android、Wear OS、HarmonyOS 及 Apple 移动端在系统归属表受限时，会检查当前应用的套接字。仅 `GetPortUsage()` 执行这项检查。描述符目录无法打开时最多检查前 1024 个描述符。找到自己的 PID 时仍需检查 `owners_complete_`，其他占用者可能不可见。Apple 移动端可以读取自身的进程名称、可执行路径、父 PID、CPU 时间、常驻内存、虚拟内存和系统计入的物理内存，系统级进程枚举和父进程详情返回 `unsupported`。
 
 ## 系统信息与偏好
 
 - `GetSystemName()` 和 `GetSystemVersion()` 查询产品名称和系统版本。Linux 优先使用发行版信息，其他 POSIX 后端可返回内核版本。WebAssembly 运行时报告运行环境名称，宿主未公开的系统版本返回 `unsupported`。
 - `GetSystemLanguage()` 返回首选界面语言，例如 `zh-Hans`。Windows 和 Apple 使用系统语言设置，Linux 使用进程的消息语言环境，浏览器使用 `navigator.language`。
 - `GetSystemTheme()` 返回 `SystemTheme::LIGHT` 或 `SystemTheme::DARK`。macOS 和 Windows 使用当前用户的系统外观设置，浏览器使用 `prefers-color-scheme`。Linux 和 BSD 可通过 GIO 读取 XDG Desktop Portal，优先连接 `DBUS_SESSION_BUS_ADDRESS`。未设置该地址时，GIO 2.36 及更新版本会尝试 `$XDG_RUNTIME_DIR/bus`。连接和查询共享 350 毫秒的超时。无桌面会话、查询超时或来源未提供明确主题时，返回 `unsupported`。
-- `SubscribeSystemLanguage(callback)` 和 `SubscribeSystemTheme(callback)` 返回可移动的订阅对象。调用 `Unsubscribe()` 或销毁对象解除订阅。订阅时记住当前值，值变化时才调用回调。订阅时缺少值的情况下，首次得到值也会调用回调。后台仅在有订阅需要读取原生偏好时每 500 毫秒检查变化。回调访问界面时应切换至 UI 线程。
+- `SubscribeSystemLanguage(callback)` 和 `SubscribeSystemTheme(callback)` 返回可移动的订阅对象。调用 `Unsubscribe()` 或销毁对象解除订阅。订阅时记住当前值，值变化时才调用回调。订阅时缺少值的情况下，首次得到值也会调用回调。轮询后端仅在订阅需要原生数据时每 500 毫秒检查变化。回调访问界面时应切换至 UI 线程。
 - 语言和主题的回调串行调用。回调期间可以读取配置、更新配置或解除订阅。尚未送达的同一设置更新可能合并到最新值。跨线程解除订阅会等待该订阅正在执行的回调完成。
 - 移动应用和受限运行时可以在初始化及系统配置回调中调用 `UpdateSystemLanguage()`、`UpdateSystemTheme()` 转发应用收到的系统偏好。传入 `std::nullopt` 恢复后端查询。这两个函数更新库内的观察值。对于 Android 可使用系统的 `Configuration`，Apple 移动端可从跟随系统外观的界面读取 UIKit trait，HarmonyOS 可使用应用的配置更新回调。
 
 能力查询支持 `get_system_name`、`get_system_version`、`get_system_language`、`get_system_theme`、`subscribe_system_language` 和 `subscribe_system_theme`。语言和主题的查询能力包含宿主更新入口，当前值仍以各查询的结果为准。
+
+### Android 和 Wear OS
+
+使用 `-p android` 构建通用库。将下面的注册调用放进应用现有的 `JNI_OnLoad`。库只保存进程的 Java VM，原生线程可直接读取系统配置。应用卸载库前应先解除订阅，停止并发查询，再调用 `SetAndroidJavaVM(nullptr)`。
+
+```cpp
+#include <os/os.h>
+
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+    XOS::OS::SetAndroidJavaVM(vm);
+    return JNI_VERSION_1_6;
+}
+```
+
+注册后，`GetSystemName()` 根据 Android 系统配置中的手表类型返回 `Wear OS` 或 `Android`。`GetSystemVersion()` 返回底层 Android 发行版本。语言和主题查询、订阅使用系统资源中的首选语言和夜间模式。未注册时，语言查询回退到进程环境，主题可由宿主提供。独立手表应用可指定 `--os_backend=wearos`，此时无需注册即可识别系统名称。
+
+### iOS、iPadOS、tvOS、visionOS 和 watchOS
+
+`-p iphoneos` 同时适用于 iPhone 和 iPad。`GetSystemName()` 在运行时识别 iPadOS，`GetBackend()` 返回构建时的后端名。仅面向 iPad 的构建可指定 `--os_backend=ipados`。其他目标分别使用 `-p appletvos`、`-p applexros`、`-p watchos`。
+
+UIKit 外观需要在主线程读取，原生订阅会通过主队列采样。visionOS 使用当前界面上下文。缺少有效外观时查询返回 `unsupported`。watchOS 使用系统区域设置通知刷新语言，主题由 SwiftUI 提供。需要跟随指定窗口的应用也可以使用同一入口。
+
+在 Swift 桥接头中引入 `#include <os/apple-preferences.h>`。以下示例用于 watchOS 10 及更新版本的根视图。外观值由进程共享，应选定一个根视图提供该值。
+
+```swift
+@Environment(\.colorScheme) private var scheme
+
+var body: some View {
+    ContentView()
+        .onChange(of: scheme, initial: true) {
+            XOSUpdateSystemDarkMode(scheme == .dark)
+        }
+        .onDisappear { XOSResetSystemDarkMode() }
+}
+```
 
 ## 构建和测试
 
@@ -122,10 +159,16 @@ xmake install -P components/os -o /path/to/sdk os
 
 使用打包了 Common 的 SDK 时，CMake 还需要目标平台的 Abseil 20260817。若 Abseil 安装在自定义目录，可将其前缀加入 `CMAKE_PREFIX_PATH`。
 
+从源码给 Zig/MinGW 构建 Abseil 20260817.0 时，其时区文件读取实现会引用该 CRT 缺少的 `O_NONBLOCK`。本次 Windows x64 核心回归使用了为 MinGW 选择 Abseil 自带 `fopen_s` 分支的依赖构建。使用此工具链打包时，需要提供兼容的目标平台 Abseil。
+
 跨平台构建时，编译器和 SDK 决定目标系统和架构。需要显式选择时使用 `--os_backend=<目录名>`。用 `-p wasm --toolchain=wasi --sdk=<WASI SDK>` 构建 WASI，或用 `-p wasm --emsdk=<Emscripten SDK>` 构建 Emscripten。自定义 WASI 工具链可用 `-p cross --target_os=wasi` 选择后端。
 
 发布验证应区分在目标系统执行、用兼容层执行、交叉构建三种结果。仅完成编译的目标仍需在对应设备或系统镜像上运行测试后再标记为稳定支持。
 
 本次发行构建的回归测试在 macOS、Linux ARM64 虚拟机及 Windows x64 的 Wine 兼容环境通过。通用后端和搬迁后的 CMake 安装包在 macOS 通过。WASI Preview 1 的 SDK 冒烟测试及 Emscripten 的单线程和 pthread 偏好回调测试在 Node.js 通过。
 
-此前的运行验收还覆盖 FreeBSD ARM64、NetBSD ARM64、Android API 21 和 tvOS 26 模拟器。Android 和 tvOS 运行的是独立 SDK 冒烟程序。iOS、tvOS、watchOS、visionOS 模拟器目标和 OpenHarmony ARM64 完成了交叉构建。其他实验后端和 Windows 实机仍需单独验收。
+移动端安装包的独立 CMake 消费程序已完成 iOS、iPadOS、tvOS、visionOS 的 ARM64 链接和 watchOS 的 ARM64、ARM64_32 链接。Android API 21 的 arm64-v8a、armeabi-v7a、x86、x86_64 和 Wear OS 的 arm64-v8a 构建均通过了可执行文件及 JNI 动态库链接。上述 SwiftUI 示例通过 watchOS 10、iOS 17、tvOS 17 和 visionOS 1 SDK 目标的类型检查。
+
+同一测试 APK 在 Android API 35 和 Wear OS API 30 模拟器验证了系统识别、语言和主题读取、订阅与取消、进程信息及应用自身的端口归属。Android 手机模拟器还验证了亮暗双向切换。tvOS 26 模拟器通过 SDK 冒烟测试和主队列主题回调测试，模拟器缺少系统亮暗切换控制。移动端实机仍需单独验收。
+
+此前的运行验收还覆盖 FreeBSD ARM64、NetBSD ARM64 和 Android API 21。OpenHarmony ARM64 完成了交叉构建。其他实验后端和 Windows 实机仍需单独验收。

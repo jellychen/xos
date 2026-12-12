@@ -7,7 +7,7 @@
 #include "components/printer-slicer/formats/motion-time.h"
 #include "components/printer-slicer/formats/plan-gcode-paths.h"
 #include "components/printer-slicer/gcode.h"
-#include "components/printer-slicer/passes/supports/tree-section-load.h"
+#include "components/printer-slicer/physics/tree-section-load.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -566,7 +566,7 @@ void TestErrors() {
         std::get<SliceError>(Slice(model.View(), pipeline)).code_ == ErrorCode::RESOURCE_LIMIT,
         "layer limit ignored");
     pipeline.options_.max_layers_ = 100;
-    std::stop_source source;
+    StopSource source;
     source.request_stop();
     pipeline.stop_ = source.get_token();
     Require(
@@ -673,6 +673,9 @@ void TestSupports() {
         }
     }
 
+    if (!IsSupportPhysicsAvailable()) {
+        return;
+    }
     pipeline.options_.support_density_ = 0.12;
     const auto conventional            = Layers(Slice(model.View(), pipeline));
     pipeline.options_.tree_mechanics_  = TreeSupportMechanics{800.0, 8.0, 0.1, 0.01};
@@ -730,26 +733,81 @@ void TestSupports() {
     Require(
         std::abs(diameter(lastSupported(slender)) - diameter(lastSupported(calibrated))) < 1e-8,
         "tip thickened despite carrying the same minimum printable section");
-    const double tipZ                = lastSupported(slender).top_z_;
-    const double width               = pipeline.options_.line_width_;
-    double       bucklingUtilization = 0.0;
-    // Independently integrate the conservative buckling bound on a printed stem.
-    const auto& mechanics = *pipeline.options_.tree_mechanics_;
-    for (const auto& layer : slender) {
-        if (layer.top_z_ > tipZ) {
-            break;
+    const double tipZ  = lastSupported(slender).top_z_;
+    const double width = pipeline.options_.line_width_;
+
+    /*
+     * Independently integrate the conservative buckling bound on a printed stem.
+     * Check the full height for both the free taper and the radius-limited solution.
+     */
+    const auto& mechanics     = *pipeline.options_.tree_mechanics_;
+    const auto  checkBuckling = [&](const std::vector<Layer>& job) {
+        double utilization = 0.0;
+        for (const auto& layer : job) {
+            if (layer.top_z_ > tipZ) {
+                break;
+            }
+            Require(contacts(layer) == 9, "a loaded section failed to reach every contact");
+            const double arm    = tipZ - 0.5 * (layer.top_z_ + layer.bottom_z_);
+            const double radius = 0.5 * (diameter(layer) - width);
+            Require(
+                radius + width * 0.5 <= mechanics.maximum_radius_mm_ + 1e-8,
+                "buckling solution exceeded its outer radius limit");
+            const double inertia = std::numbers::pi * width * radius * radius * radius;
+            utilization += (layer.top_z_ - layer.bottom_z_) * arm * mechanics.safety_factor_ *
+                           mechanics.axial_load_per_tip_n_ / (mechanics.modulus_mpa_ * inertia);
         }
-        const double arm     = tipZ - 0.5 * (layer.top_z_ + layer.bottom_z_);
-        const double radius  = 0.5 * (diameter(layer) - width);
-        const double inertia = std::numbers::pi * width * radius * radius * radius;
-        bucklingUtilization += (layer.top_z_ - layer.bottom_z_) * arm * mechanics.safety_factor_ *
-                               mechanics.axial_load_per_tip_n_ / (mechanics.modulus_mpa_ * inertia);
-    }
-    Require(bucklingUtilization <= 1.000001, "exported taper failed its whole-stem buckling bound");
+        Require(utilization <= 1.000001, "exported taper failed its whole-stem buckling bound");
+    };
+    checkBuckling(slender);
     Require(
         ValidateGcodePlan(slender).code_ == ErrorCode::NONE,
         "slender loaded tree failed G-code preflight");
+    // Check a lateral-only load against the integral of F*(L-z)^2/(E*I(z)) on an emitted straight
+    // stem.
+    auto  constrained            = pipeline;
+    auto& load                   = *constrained.options_.tree_mechanics_;
+    load.axial_load_per_tip_n_   = 0.0;
+    load.lateral_load_per_tip_n_ = 0.01;
+    const auto free              = Layers(Slice(model.View(), constrained));
+    const auto deflection        = [&](const std::vector<Layer>& job) {
+        const double top          = lastSupported(job).top_z_;
+        double       displacement = 0.0;
+        for (const auto& layer : job) {
+            if (layer.bottom_z_ >= top) {
+                break;
+            }
+            const double outer = 0.5 * diameter(layer);
+            const double inertia =
+                std::numbers::pi / 4.0 * (std::pow(outer, 4) - std::pow(outer - width, 4));
+            const double integral =
+                (std::pow(top - layer.bottom_z_, 3) - std::pow(top - layer.top_z_, 3)) / 3.0;
+            displacement += integral * load.lateral_load_per_tip_n_ * load.safety_factor_ /
+                            (load.modulus_mpa_ * inertia);
+        }
+        return displacement;
+    };
+    load.maximum_tip_deflection_mm_ = 0.65 * deflection(free);
+    const auto limited              = Layers(Slice(model.View(), constrained));
+    Require(
+        deflection(limited) <= *load.maximum_tip_deflection_mm_ &&
+            TreeVolume(limited) > TreeVolume(free) &&
+            contacts(limited.front()) == contacts(free.front()),
+        "exported circular stems violated their end displacement or lost contacts");
+    load.maximum_tip_deflection_mm_ = 1e-10;
+    std::ostringstream infeasible;
+    Require(
+        SliceToGcode(model.View(), infeasible, constrained).code_ ==
+                ErrorCode::SUPPORT_STABILITY_FAILED &&
+            infeasible.str().empty(),
+        "infeasible tree deflection produced machine output");
+
     pipeline.options_.tree_mechanics_->maximum_radius_mm_ = 1.0;
+    checkBuckling(Layers(Slice(tall.View(), pipeline)));
+    pipeline.options_.tree_mechanics_->maximum_radius_mm_ = 0.9;
+    Require(
+        Detail::SupportsTreeLoad(mechanics, width, 0.9, tipZ, 0.0, 1),
+        "whole-tree failure fixture is already infeasible at the root");
     Require(
         std::get<SliceError>(Slice(tall.View(), pipeline)).code_ ==
             ErrorCode::SUPPORT_STABILITY_FAILED,
@@ -1132,7 +1190,9 @@ int main() {
         TestOptimalHatchWindow();
         TestChain();
         TestErrors();
-        TestTreeSectionSizing();
+        if (XOS::PrinterSlicer::IsSupportPhysicsAvailable()) {
+            TestTreeSectionSizing();
+        }
         TestSupports();
         TestBridge();
         TestSharedRoof();

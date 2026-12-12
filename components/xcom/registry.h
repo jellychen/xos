@@ -14,6 +14,8 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 
 namespace XOS::Xcom {
 
@@ -60,11 +62,27 @@ public:
     [[nodiscard]] XcomStatus RegisterModule(const XcomModule& module);
 
     /**
+     * @brief Negotiate and register a plugin compiled into the host.
+     * @param entry Named entry defined by a linked plugin.
+     * @param moduleId Receives its ID on success, otherwise the nil ID.
+     * @return XCOM_OK or a negotiation or registration error.
+     * @pre The entry and its objects remain linked for the lifetime of the process.
+     */
+    [[nodiscard]] XcomStatus RegisterModule(XcomModuleEntry entry, Id& moduleId);
+
+    /**
+     * @brief Check whether this build can attempt to load native plugin images.
+     * @return True for a native loader, including one without export enumeration.
+     */
+    [[nodiscard]] static bool SupportsDynamicLoading() noexcept;
+
+    /**
      * @brief Load and register one native image through the repository's dynamic loader.
      * @param path Path to a platform-native image for the current process.
      * @param moduleId Receives the registered ID on success and is cleared on failure.
      * @param diagnostic Optional destination for a native loader error message.
-     * @return XCOM_OK, or an error with no changes to registered classes.
+     * @return XCOM_UNSUPPORTED without a native loader, XCOM_LOAD_FAILED for an image or symbol
+     *         failure, or the negotiated ABI and registration result.
      */
     [[nodiscard]] XcomStatus
     LoadModule(const std::filesystem::path& path, Id& moduleId, std::string* diagnostic = nullptr);
@@ -116,7 +134,8 @@ public:
         if (status == XCOM_OK) {
             status = Create(entry, Interface::id_, value, image);
         }
-        result = status == XCOM_OK ? XComPtr<Interface>(value, image) : XComPtr<Interface>{};
+        result =
+            status == XCOM_OK ? XComPtr<Interface>(value, std::move(image)) : XComPtr<Interface>{};
         return status;
     }
 
@@ -172,6 +191,27 @@ public:
     }
 
 private:
+
+    friend class Loader;
+
+    /**
+     * @brief Typed entry address sharing ownership of its defining library.
+     */
+    using PinnedEntry = std::shared_ptr<std::remove_pointer_t<XcomModuleEntry>>;
+
+    /**
+     * @brief Negotiate a module and retain its entry only after successful registration.
+     * @param path Native library path.
+     * @param moduleId Receives the registered module ID, cleared on failure.
+     * @param entry Receives the owning ABI entry, empty on failure.
+     * @param diagnostic Optional failure description, cleared before loading.
+     * @return A registration result or a distinct image, entry or ABI error.
+     */
+    [[nodiscard]] XcomStatus LoadImage(
+        const std::filesystem::path& path,
+        Id&                          moduleId,
+        PinnedEntry&                 entry,
+        std::string*                 diagnostic);
 
     /**
      * @brief Register a descriptor and pin the defining image for future operations.

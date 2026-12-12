@@ -4,6 +4,7 @@
  */
 
 #include "process/terminal.h"
+#include "process/epoll.h"
 
 #include "process/terminal-state.h"
 #include "process/pty.h"
@@ -443,15 +444,19 @@ bool LineReadable(const Terminal& terminal) noexcept {
  * @param size Requested bytes.
  * @param nonblocking True for O_NONBLOCK.
  * @param hungUp True when no further input can arrive.
+ * @param vectors Optional scatter destinations for a terminal read.
+ * @param entries Number of scatter destinations, zero for scalar I/O.
  * @return Read byte count, EOF, a negative error or the I/O wait marker.
  */
 int64_t ReadLineInput(
-    Terminal& terminal,
-    Thread&   thread,
-    uintptr_t output,
-    size_t    size,
-    bool      nonblocking,
-    bool      hungUp) noexcept {
+    Terminal&       terminal,
+    Thread&         thread,
+    uintptr_t       output,
+    size_t          size,
+    bool            nonblocking,
+    bool            hungUp,
+    const IoVector* vectors,
+    unsigned        entries) noexcept {
     if (size == 0 || (hungUp && terminal.count_ == 0)) {
         return 0;
     }
@@ -481,7 +486,8 @@ int64_t ReadLineInput(
             break;
         }
     }
-    if (!thread.process_->space_.Write(output, bytes, copied)) {
+    if (vectors ? !ScatterInput(thread.process_->space_, vectors, entries, bytes, copied)
+                : !thread.process_->space_.Write(output, bytes, copied)) {
         return -kFault;
     }
     terminal.head_ = (terminal.head_ + used) % kInputCapacity;
@@ -539,11 +545,19 @@ bool TerminalReadable() noexcept {
  * @param output Writable user buffer.
  * @param size Requested byte count.
  * @param nonblocking True for a descriptor with O_NONBLOCK.
+ * @param vectors Optional scatter destinations for a terminal read.
+ * @param entries Number of scatter destinations, zero for scalar I/O.
  * @return Bytes copied, EOF, a negative error or the internal I/O wait marker.
  */
-int64_t ReadTerminal(Thread& thread, uintptr_t output, size_t size, bool nonblocking) noexcept {
+int64_t ReadTerminal(
+    Thread&         thread,
+    uintptr_t       output,
+    size_t          size,
+    bool            nonblocking,
+    const IoVector* vectors,
+    unsigned        entries) noexcept {
     ReceiveTerminalInterrupt();
-    return ReadLineInput(g_terminal, thread, output, size, nonblocking);
+    return ReadLineInput(g_terminal, thread, output, size, nonblocking, false, vectors, entries);
 }
 
 /**
@@ -681,6 +695,9 @@ int64_t ControlTerminal(Thread& thread, const uint64_t* args) noexcept {
     const Descriptor* slot = ResolveDescriptor(*thread.process_, args[0]);
     if (slot == nullptr) {
         return -kBadDescriptor;
+    }
+    if (slot->Get()->kind_ == DescriptorKind::EPOLL) {
+        return ControlEpollPolling(*thread.process_, *slot->Get(), args[1], args[2]);
     }
     const OpenDescription& description = *slot->Get();
     if (description.kind_ == DescriptorKind::PTY_MASTER ||

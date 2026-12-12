@@ -1,6 +1,6 @@
 /**
  * @file thread-word.h
- * @brief Internal process-private wait and wake calls for native pthreads.
+ * @brief Internal private and shared wait and wake calls for native pthreads.
  */
 
 #ifndef MINIOS_USER_THREAD_WORD_H
@@ -24,14 +24,15 @@ int WaitThreadWord(
     const uint32_t* word,
     uint32_t        expected,
     const timespec* deadline,
-    clockid_t       clock) noexcept;
+    clockid_t       clock,
+    bool            shared = false) noexcept;
 
 /**
  * @brief Notifies up to count waiters in the current process.
  * @param word Naturally aligned user word.
  * @param count Maximum number of threads to wake.
  */
-void WakeThreadWord(const uint32_t* word, unsigned count) noexcept;
+void WakeThreadWord(const uint32_t* word, unsigned count, bool shared = false) noexcept;
 
 }  // namespace XOS::MiniOS::User
 

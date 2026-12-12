@@ -11,6 +11,12 @@
 namespace XOS::Dll {
 
 /**
+ * @brief Query native module loading separately from export enumeration.
+ * @return True when the backend provides image loading and named symbol lookup.
+ */
+[[nodiscard]] bool SupportsDynamicLoading() noexcept;
+
+/**
  * @brief Query the dynamic loading capabilities of the current system and build.
  * @details The query does not open devices or request permissions.
  * @return The component's system support level.

@@ -29,6 +29,18 @@ using MonotoneRange = std::pair<std::size_t, std::size_t>;
     std::span<const Point> points) noexcept;
 
 /**
+ * @brief Tessellates two ascending sides of one closed contour without building an edge list.
+ * @param points Flattened vertices in boundary order.
+ * @param range Validated extrema of the contour.
+ * @param spans Empty reusable output, left empty when the sides cross.
+ * @return True when the sweep completed without an interior crossing.
+ */
+[[nodiscard]] bool TessellateMonotone(
+    std::span<const Point>  points,
+    MonotoneRange           range,
+    std::vector<Trapezoid>& spans);
+
+/**
  * @brief Intersects two flattened contours when each scanline has at most two crossings per
  * contour.
  * @param a First implicitly closed polyline.

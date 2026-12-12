@@ -11,8 +11,8 @@
 #include "include/gpu/ganesh/SkSurfaceGanesh.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
 #if defined(NXR_HAS_D3D12) && defined(SK_DIRECT3D)
+#include "../../../../components/nerion/adapter/backend/d3d12/skia-interop.h"
 #include "../../../../components/nerion/adapter/backend/d3d12/stream.h"
-#include "include/gpu/ganesh/d3d/GrD3DBackendContext.h"
 #endif
 #if defined(NXR_HAS_GLES)
 #include "../../../../components/nerion/adapter/backend/gles/skia-context.h"
@@ -29,8 +29,11 @@
 
 /**
  * @brief Exercise native window ticks and mixed UI and scene frame submission.
+ * @param layered True when the window uses per-pixel transparency.
+ * @param requireD3d12 Require the hosted View to use D3D12 when presenting.
+ * @param model Optional animated model in place of the primitive scene.
  */
-void VerifyAnimation(bool layered, const std::filesystem::path& model);
+void VerifyAnimation(bool layered, bool requireD3d12, const std::filesystem::path& model);
 
 #if defined(NERION_TEST_APPKIT_METAL)
 /**
@@ -107,7 +110,10 @@ void VerifyD3D12(const std::filesystem::path& model) {
         native.queue_->QueryInterface(
             __uuidof(ID3D12CommandQueue), reinterpret_cast<void**>(&backend.fQueue)),
         "retain Skia test queue");
-    auto gpu = GrDirectContext::MakeDirect3D(backend);
+    /*
+     * Exercise the same SDK entry point used by the production window and Skia views.
+     */
+    auto gpu = Detail::D3D::MakeSkiaContext(backend);
     if (!gpu) {
         throw std::runtime_error("Ganesh could not open the Direct3D test queue");
     }
@@ -192,8 +198,9 @@ int main(int argc, char** argv) {
                 model = arg.substr(8);
             }
         }
-        if (mode == "window" || mode == "layered") {
-            VerifyAnimation(mode == "layered", model);
+        if (mode == "window" || mode == "layered" || mode == "d3d12-window" ||
+            mode == "d3d12-layered") {
+            VerifyAnimation(mode.ends_with("layered"), mode.starts_with("d3d12-"), model);
         } else if (mode == "raster") {
             auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(96, 64));
             VerifyViewport(*surface);
@@ -213,7 +220,8 @@ int main(int argc, char** argv) {
                      native.physical_,
                      native.device_,
                      native.graphics_queue_,
-                     native.graphics_family_)},
+                     native.graphics_family_,
+                     native.SupportsConstantAlphaColorBlend())},
                 model);
 #endif
 #if defined(NXR_HAS_D3D12) && defined(SK_DIRECT3D)

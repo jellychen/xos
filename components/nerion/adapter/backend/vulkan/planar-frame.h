@@ -78,6 +78,24 @@ private:
      * @brief Sparse lookup table indexed by frame attachment index.
      */
     std::vector<VkDescriptorSet> sets_;
+
+    /**
+     * @brief Native sets and their layouts, retained until the capture topology changes.
+     */
+    std::vector<VkDescriptorSet>       descriptors_;
+    std::vector<VkDescriptorSetLayout> layouts_;
+
+    /**
+     * @brief Temporary capture indices and required layouts for the current submission.
+     */
+    std::vector<unsigned>              captures_;
+    std::vector<VkDescriptorSetLayout> required_layouts_;
+
+    /**
+     * @brief Attachment contents and writes staged for one driver call on the fenced slot.
+     */
+    std::vector<VkDescriptorImageInfo> image_infos_;
+    std::vector<VkWriteDescriptorSet>  writes_;
 };
 
 }  // namespace XOS::Nerion::Detail

@@ -7,6 +7,9 @@
 #define NXR_NET_NET_H
 
 #include "system-support.h"
+#include "core/error-kind.h"
+
+#if !defined(__EMSCRIPTEN__) && !defined(__wasi__) && !defined(__wasm__)
 
 #if (defined(NXR_NET_HAS_HTTP) && NXR_NET_HAS_HTTP) || \
     (!defined(NXR_NET_HAS_HTTP) && __has_include("protocol/http/client.h"))
@@ -30,5 +33,7 @@
     (!defined(NXR_NET_HAS_SSDP) && __has_include("protocol/ssdp/client.h"))
 #include "protocol/ssdp/client.h"
 #endif
+
+#endif  // Native client headers
 
 #endif  // NXR_NET_NET_H

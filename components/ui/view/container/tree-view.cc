@@ -194,17 +194,11 @@ private:
         paint.setStrokeJoin(SkPaint::kRound_Join);
         if (branch_) {
             const auto    x = left + kDisclosureWidth * .5f;
-            SkPathBuilder chevron;
-            if (expanded_) {
-                chevron.moveTo(x - 3, middle - 1.5f)
-                    .lineTo(x, middle + 1.5f)
-                    .lineTo(x + 3, middle - 1.5f);
-            } else {
-                chevron.moveTo(x - 1.5f, middle - 3)
-                    .lineTo(x + 1.5f, middle)
-                    .lineTo(x - 1.5f, middle + 3);
-            }
-            canvas.drawPath(chevron.detach(), paint);
+            static const auto open = SkPath::Polygon({{-3, -1.5f}, {0, 1.5f}, {3, -1.5f}}, false);
+            static const auto closed = SkPath::Polygon({{-1.5f, -3}, {1.5f, 0}, {-1.5f, 3}}, false);
+            SkAutoCanvasRestore restore(&canvas, true);
+            canvas.translate(x, middle);
+            canvas.drawPath(expanded_ ? open : closed, paint);
         }
 
         const auto iconLeft = left + kDisclosureWidth;
@@ -247,27 +241,15 @@ private:
                 SkSamplingOptions(SkFilterMode::kLinear));
             return;
         }
-        SkPathBuilder silhouette;
-        const auto    x = left + 2;
-        const auto    y = center - 5;
-        if (branch_) {
-            silhouette.moveTo(x, y + 10)
-                .lineTo(x, y)
-                .lineTo(x + 4, y)
-                .lineTo(x + 5.5f, y + 2)
-                .lineTo(x + 12, y + 2)
-                .lineTo(x + 12, y + 10)
-                .close();
-        } else {
-            silhouette.moveTo(x + 2, y + 10)
-                .lineTo(x + 2, y - 1)
-                .lineTo(x + 7, y - 1)
-                .lineTo(x + 10.5f, y + 2.5f)
-                .lineTo(x + 10.5f, y + 10)
-                .close();
-            silhouette.moveTo(x + 7, y - 1).lineTo(x + 7, y + 2.5f).lineTo(x + 10.5f, y + 2.5f);
-        }
-        canvas.drawPath(silhouette.detach(), paint);
+        static const auto folder = SkPath::Polygon(
+            {{0, 10}, {0, 0}, {4, 0}, {5.5f, 2}, {12, 2}, {12, 10}}, true);
+        static const auto file = SkPathBuilder()
+                                     .moveTo(2, 10).lineTo(2, -1).lineTo(7, -1)
+                                     .lineTo(10.5f, 2.5f).lineTo(10.5f, 10).close()
+                                     .moveTo(7, -1).lineTo(7, 2.5f).lineTo(10.5f, 2.5f).detach();
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.translate(left + 2, center - 5);
+        canvas.drawPath(branch_ ? folder : file, paint);
     }
 
     /**

@@ -1,5 +1,5 @@
-local wasi = is_plat("wasm", "cross") and
-    (get_config("target_os") == "wasi" or table.contains(table.wrap(get_config("toolchain")), "wasi"))
+local wasi = is_plat("wasi") or (is_plat("wasm", "cross") and
+    (get_config("target_os") == "wasi" or table.contains(table.wrap(get_config("toolchain")), "wasi")))
 
 target("barcode")
     set_kind("static")

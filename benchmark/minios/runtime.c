@@ -316,7 +316,7 @@ static int TestPipeWriterWake(void) {
         fcntl(pipeFds[1], F_SETFL, O_NONBLOCK) != 0) {
         return 0;
     }
-    char    bytes[512] = {0};
+    char    bytes[4096] = {0};
     ssize_t count;
     do {
         count = write(pipeFds[1], bytes, sizeof(bytes));

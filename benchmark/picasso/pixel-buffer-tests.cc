@@ -5,6 +5,7 @@
 
 #include "components/picasso/picasso.h"
 
+#if defined(XOS_PICASSO_HAS_CORE_VIDEO)
 #include <CoreVideo/CoreVideo.h>
 #include <algorithm>
 #include <array>
@@ -217,3 +218,5 @@ void TestPixelBuffers() {
 }
 
 }
+
+#endif

@@ -5,6 +5,9 @@
 
 #include "kernel/ram-fs.h"
 
+#include "abi/file.h"
+#include "abi/syscall.h"
+#include "fs/vfs.h"
 #include "kernel/console.h"
 #include "kernel/page-pool.h"
 #include "kernel/text.h"
@@ -28,6 +31,10 @@ struct File {
      * @brief Allocated page, or null when the slot is free.
      */
     Page* page_;
+    /** @brief Byte length independent of any embedded NULs. */
+    size_t size_;
+    /** @brief Independent open file descriptions still borrowing this entry. */
+    unsigned opens_;
 };
 
 // One directory slot per page, so either resource can be reused on deletion.
@@ -64,7 +71,7 @@ bool IsValidName(const char* name) noexcept {
  */
 File* FindEntry(const char* name) noexcept {
     for (File& file : g_files) {
-        if (file.page_ != nullptr && MatchesText(file.name_, name)) {
+        if (file.page_ != nullptr && file.name_[0] && MatchesText(file.name_, name)) {
             return &file;
         }
     }
@@ -122,6 +129,7 @@ FileWriteResult WriteFile(const char* name, const char* text) noexcept {
         return FileWriteResult::FULL;
     }
     CopyText(file->page_->bytes_, text);
+    file->size_ = length;
     return FileWriteResult::WRITTEN;
 }
 
@@ -145,8 +153,11 @@ bool RemoveFile(const char* name) noexcept {
     if (file == nullptr) {
         return false;
     }
-    ReleasePage(*file->page_);
-    file->page_ = nullptr;
+    file->name_[0] = 0;
+    if (!file->opens_) {
+        ReleasePage(*file->page_);
+        *file = {};
+    }
     return true;
 }
 
@@ -155,11 +166,76 @@ bool RemoveFile(const char* name) noexcept {
  */
 void ListFiles() noexcept {
     for (const File& file : g_files) {
-        if (file.page_ != nullptr) {
+        if (file.page_ != nullptr && file.name_[0]) {
             WriteText(file.name_);
             WriteCharacter('\n');
         }
     }
+}
+
+int OpenRamNode(const char* name, unsigned flags, VfsNode& node) noexcept {
+    using namespace Abi;
+    if (!IsValidName(name) || ((flags & kTruncate) && (flags & kAccessMask) == kReadOnly)) {
+        return -kInvalid;
+    }
+    File* file = FindEntry(name);
+    if (file && (flags & kCreate) && (flags & kExclusive)) {
+        return -kExists;
+    }
+    if (!file) {
+        if (!(flags & kCreate)) {
+            return -kNoEntry;
+        }
+        file = CreateEntry(name);
+        if (!file) {
+            return -kNoSpace;
+        }
+    }
+    if (flags & kTruncate) {
+        file->size_            = 0;
+        file->page_->bytes_[0] = 0;
+    }
+    ++file->opens_;
+    node = {
+        file,
+        [](const void* object) noexcept { return static_cast<const File*>(object)->size_; },
+        [](const void* object) noexcept -> const void* {
+            return static_cast<const File*>(object)->page_->bytes_;
+        },
+        [](const void* object, size_t offset, const void* data, size_t length) noexcept
+            -> intptr_t {
+            auto& file = *static_cast<File*>(const_cast<void*>(object));
+            if (!length) {
+                return 0;
+            }
+            if (offset >= kPageSize - 1) {
+                return -kFileTooLarge;
+            }
+            const size_t room  = kPageSize - 1 - offset;
+            const size_t count = length < room ? length : room;
+            char*        bytes = file.page_->bytes_;
+            if (offset > file.size_) {
+                __builtin_memset(bytes + file.size_, 0, offset - file.size_);
+            }
+            __builtin_memcpy(bytes + offset, data, count);
+            if (file.size_ < offset + count) {
+                file.size_        = offset + count;
+                bytes[file.size_] = 0;
+            }
+            return count;
+        },
+        [](const void* object) noexcept {
+            auto& file = *static_cast<File*>(const_cast<void*>(object));
+            if (!--file.opens_ && !file.name_[0]) {
+                ReleasePage(*file.page_);
+                file = {};
+            }
+        }};
+    return 0;
+}
+
+int UnlinkRamNode(const char* name) noexcept {
+    return RemoveFile(name) ? 0 : -Abi::kNoEntry;
 }
 
 }  // namespace XOS::MiniOS::Detail

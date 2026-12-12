@@ -5,13 +5,23 @@
 
 #include "canvas.h"
 
+#include "attr/attributes.h"
 #include "common/functional/scope-exit.h"
+#include "renderer/paint-device-transform.h"
 
 #include "include/core/SkCanvas.h"
 
 #include <utility>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief XML switch for independent canvas backing.
+ */
+constexpr char kLayerCacheAttribute[] = "layer-cache";
+
+}
 
 /**
  * @brief Use explicit redraws and property animations without a built-in frame callback.
@@ -20,8 +30,48 @@ CanvasView::CanvasView() : Element(true, false) {
 }
 
 /**
- * @brief Adapt the logical-pixel callback to the layer's drawing contract.
- * @param handler Callback that borrows the offscreen canvas, or empty.
+ * @brief Configure offscreen caching through the same attribute used by CanvasBoard.
+ * @param name Declarative property name.
+ * @param value Serialized boolean or base element value.
+ * @return True when the property was accepted.
+ */
+bool CanvasView::SetAttribute(std::string_view name, std::string_view value) {
+    if (name != kLayerCacheAttribute) {
+        return Element::SetAttribute(name, value);
+    }
+    const auto enabled = Detail::ParseBoolean(value);
+    if (!enabled) {
+        return false;
+    }
+    SetLayerCachingEnabled(*enabled);
+    return true;
+}
+
+/**
+ * @brief Invalidate retained output when its isolation mode changes.
+ * @param enabled Whether this view maintains its own pixels.
+ */
+void CanvasView::SetLayerCachingEnabled(bool enabled) noexcept {
+    if (cache_enabled_ != enabled) {
+        cache_enabled_ = enabled;
+        if (!enabled && !active_metrics_) {
+            layer_.Reset();
+        }
+        RequestDraw();
+    }
+}
+
+/**
+ * @brief Read the current layer configuration.
+ * @return True for an independently cached canvas.
+ */
+bool CanvasView::IsLayerCachingEnabled() const noexcept {
+    return cache_enabled_;
+}
+
+/**
+ * @brief Adapt the logical-pixel callback to the active drawing target.
+ * @param handler Callback that borrows the current canvas, or empty.
  */
 void CanvasView::SetPaintCallback(std::function<void(SkCanvas*)> handler) {
     if (handler) {
@@ -37,8 +87,8 @@ void CanvasView::SetPaintCallback(std::function<void(SkCanvas*)> handler) {
  * @return Current CanvasView dimensions and pixel ratios.
  */
 CanvasMetrics CanvasView::GetCanvasMetrics() const noexcept {
-    if (drawing_) {
-        return layer_.GetMetrics();
+    if (active_metrics_) {
+        return *active_metrics_;
     }
     const auto bounds = GetBounds();
     return CanvasMetrics::Resolve(
@@ -54,7 +104,7 @@ void CanvasView::SetDrawHandler(std::function<void(SkCanvas&, const SkRect&)> ha
         handler
             ? std::make_shared<std::function<void(SkCanvas&, const SkRect&)>>(std::move(handler))
             : nullptr;
-    if (!handler_ && !drawing_) {
+    if (!handler_ && !active_metrics_) {
         layer_.Reset();
     }
     RequestDraw();
@@ -88,11 +138,22 @@ void CanvasView::RequestDraw(const SkRect& damage) noexcept {
  * @param bounds Element-local logical viewport.
  */
 void CanvasView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
-    if (drawing_) {
+    if (active_metrics_) {
         return;
     }
     if (!handler_) {
         layer_.Reset();
+        return;
+    }
+    if (!cache_enabled_) {
+        const auto handler = handler_;
+        const auto metrics = CanvasMetrics::Resolve(
+            SkSize::Make(bounds.width(), bounds.height()),
+            Detail::PaintDeviceTransform::Get(canvas));
+        active_metrics_ = &metrics;
+        const Common::ScopeExit finish([this]() noexcept { active_metrics_ = nullptr; });
+        // Element::PaintContents already isolates callback state and clips to the local outline.
+        (*handler)(canvas, bounds);
         return;
     }
     const auto status = layer_.Prepare(canvas, bounds);
@@ -106,8 +167,8 @@ void CanvasView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
             std::exchange(full_damage_, false) || status == Detail::CanvasLayer::Status::CREATED;
         const auto density   = layer_.GetMetrics().pixel_ratio_;
         auto&      offscreen = layer_.BeginUpdate();
-        drawing_             = true;
-        const Common::ScopeExit reset([&]() noexcept { drawing_ = false; });
+        active_metrics_      = &layer_.GetMetrics();
+        const Common::ScopeExit reset([&]() noexcept { active_metrics_ = nullptr; });
         SkAutoCanvasRestore     restore(&offscreen, true);
         if (!full) {
             const auto pixels = SkRect::MakeLTRB(
@@ -128,6 +189,10 @@ void CanvasView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         }
     }
     layer_.Paint(canvas, bounds);
+    if (!cache_enabled_) {
+        // A callback can change modes while using the old surface.
+        layer_.Reset();
+    }
 }
 
 }

@@ -81,7 +81,7 @@ WideLineQuadVarying WideLineQuadVertex(uint id : SV_VertexID, uint instance : SV
     return result;
 }
 
-float4 WideLineQuadFragment(WideLineQuadVarying input) : SV_Target {
+NXR_COLOR_RESULT WideLineQuadFragment(WideLineQuadVarying input) NXR_COLOR_SEMANTIC {
     const float clipCoverage = SceneClipCoverage(input.position);
     /*
      * Convert top-left raster coordinates to the ordered dominant-axis frame
@@ -93,7 +93,7 @@ float4 WideLineQuadFragment(WideLineQuadVarying input) : SV_Target {
         input.strokeStart.xy - pixel, input.strokeEnd.xy - pixel, 0.5 * lineRaster.z,
         input.strokeAxis.xy, abs(input.strokeAxis.z), float2(input.strokeStart.z, input.strokeEnd.z));
     clip(edgeCoverage > 0.0 ? 1.0 : -1.0);
-    return WideLineColor(input.position, lineTint, edgeCoverage, clipCoverage);
+    return NXR_COLOR_OUT(WideLineColor(input.position, lineTint, edgeCoverage, clipCoverage));
 }
 )hlsl";
 

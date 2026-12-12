@@ -13,7 +13,7 @@
 #include <cerrno>
 #include <system_error>
 
-#ifdef _WIN32
+#if defined(XOS_NET_P2P_WINSOCK)
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
@@ -26,7 +26,7 @@
 namespace XOS::NetP2p::Detail {
 namespace {
 
-#ifdef _WIN32
+#if defined(XOS_NET_P2P_WINSOCK)
 
 /**
  * @brief Converts the descriptor supplied by OpenSSL to a Winsock handle.
@@ -60,9 +60,9 @@ bool ConfigurePipe(int descriptor) noexcept {
  * @throws std::runtime_error If Windows loopback UDP setup fails.
  */
 Wakeup::Wakeup([[maybe_unused]] int family) {
-#ifdef _WIN32
+#if defined(XOS_NET_P2P_WINSOCK)
     // WSAPoll can only wait on sockets. Use a datagram socket connected to itself.
-    auto address = MakeAddress(family == AF_INET6 ? "::1" : "127.0.0.1", 0);
+    auto address = MakeAddress(family == AF_INET ? "127.0.0.1" : "::1", 0);
     reader_      = BIO_socket(family, SOCK_DGRAM, IPPROTO_UDP, 0);
     if (reader_ == -1) {
         ThrowQuicError("Create QUIC wakeup socket");
@@ -97,7 +97,7 @@ Wakeup::Wakeup([[maybe_unused]] int family) {
  * @brief Closes the pollable wakeup channel.
  */
 Wakeup::~Wakeup() {
-#ifdef _WIN32
+#if defined(XOS_NET_P2P_WINSOCK)
     BIO_closesocket(reader_);
 #else
     close(writer_);
@@ -119,7 +119,7 @@ int Wakeup::Descriptor() const noexcept {
 void Wakeup::Signal() const noexcept {
     // A full channel is already readable. Interrupted syscalls are the only retries.
     constexpr char kNotification = 1;
-#ifdef _WIN32
+#if defined(XOS_NET_P2P_WINSOCK)
     while (send(NativeSocket(writer_), &kNotification, 1, 0) == SOCKET_ERROR &&
            WSAGetLastError() == WSAEINTR) {
     }
@@ -136,7 +136,7 @@ void Wakeup::Drain() const noexcept {
     // At most two callbacks can signal a given wait.
     std::array<char, 8> buffer{};
     for (;;) {
-#ifdef _WIN32
+#if defined(XOS_NET_P2P_WINSOCK)
         const auto result =
             recv(NativeSocket(reader_), buffer.data(), static_cast<int>(buffer.size()), 0);
         const bool interrupted = result == SOCKET_ERROR && WSAGetLastError() == WSAEINTR;

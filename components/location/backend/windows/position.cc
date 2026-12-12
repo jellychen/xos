@@ -68,7 +68,8 @@ Error MapWindowsError(winrt::hresult code) noexcept {
     if (code == HRESULT_FROM_WIN32(ERROR_TIMEOUT) || code == HRESULT_FROM_WIN32(WAIT_TIMEOUT)) {
         return Error::TIMED_OUT;
     }
-    if (code == REGDB_E_CLASSNOTREG || code == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)) {
+    if (code == REGDB_E_CLASSNOTREG || code == E_NOINTERFACE || code == E_NOTIMPL ||
+        code == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)) {
         return Error::UNSUPPORTED;
     }
     if (code == HRESULT_FROM_WIN32(ERROR_NO_DATA) ||

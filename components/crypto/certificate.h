@@ -6,6 +6,10 @@
 #ifndef XOS_CRYPTO_CERTIFICATE_H
 #define XOS_CRYPTO_CERTIFICATE_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_BACKEND
+
 #include "bytes.h"
 
 namespace XOS::Crypto {
@@ -39,5 +43,7 @@ public:
 };
 
 }  // namespace XOS::Crypto
+
+#endif  // XOS_CRYPTO_HAS_BACKEND
 
 #endif

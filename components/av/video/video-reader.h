@@ -12,7 +12,6 @@
 #include "video-decode-options.h"
 
 #include <filesystem>
-#include <future>
 #include <memory>
 #include <optional>
 
@@ -59,6 +58,7 @@ public:
         const MediaSource&        source,
         const VideoDecodeOptions& options = {});
 
+#if XOS_AV_HAS_ASYNC
     /**
      * @brief Open a reader off the caller's thread.
      * @param path File path owned by the background task.
@@ -68,6 +68,7 @@ public:
     static std::future<Result<std::unique_ptr<VideoReader>>> OpenAsync(
         std::filesystem::path path,
         VideoDecodeOptions    options = {});
+#endif
 
     /**
      * @brief Test hardware decoding for this source by reading the first frame.
@@ -117,6 +118,7 @@ private:
     friend class VideoPlayer;
     class Impl;
 
+#if XOS_AV_HAS_ASYNC
     /** @brief Decode an exact preview for an interactive scrub. */
     Result<VideoFramePtr> ScrubFrameAt(MediaTime time, Common::StopToken stop);
 
@@ -139,6 +141,7 @@ private:
      * @return Shared frame or a typed error.
      */
     Result<VideoFramePtr> FrameAtWithCancellation(MediaTime time, Common::StopToken operation);
+#endif
 
     /**
      * @brief Attach an opened decoder.

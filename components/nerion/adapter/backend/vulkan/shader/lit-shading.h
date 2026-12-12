@@ -388,8 +388,17 @@ inline constexpr auto litShadingBody = R"shader(
     float cubeBlend = standard ? 0.0 : material[10].z;
     if (!standard && !toon && cubeBlend == 0.0 && lighting.environment.x > 0.0) {
         // The final atlas band is the cosine integral divided by pi, matching Lambert response.
-        indirect += base.rgb * lighting.environment.x * NxrEnvironmentIrradiance(
+        float3 irradiance = NxrEnvironmentIrradiance(
             environmentMap, normal, lighting.environment);
+        float3 radiance = irradiance;
+#ifdef NXR_RECEIVE_SHADOWS
+        if (NXR_RECEIVE_SHADOWS && lighting.diffuseGradient[1].w > 0.0) {
+            NxrEnvironmentVisibility(NXR_AREA_SHADOW_ARGUMENTS
+                int(lighting.diffuseGradient[1].w), worldPosition, normal, normal, 1.0,
+                irradiance, radiance);
+        }
+#endif
+        indirect += base.rgb * lighting.environment.x * irradiance;
     }
     float classicOcclusion = 1.0;
     if (!standard) {
@@ -413,6 +422,7 @@ inline constexpr auto litShadingBody = R"shader(
     float3 specularResponse = float3(0.0);
 #endif
     float3 compensation = float3(1.0);
+    float3 broadReflection = float3(0.0);
     float filmCoverage = 0.0;
     float3 filmFresnel = float3(0.0);
     float3 sheenColor = float3(0.0);
@@ -435,7 +445,8 @@ inline constexpr auto litShadingBody = R"shader(
         float3 viewNormal = (lighting.worldToView * float4(geometricNormal, 0.0)).xyz;
         float3 derivative = max(abs(NXR_DX(viewNormal)), abs(NXR_DY(viewNormal)));
         float variance = max(max(derivative.x, derivative.y), derivative.z);
-        roughness = min(max(material[2].x * channels.g, 0.045) + variance, 1.0);
+        bool highQuality = lighting.diffuseGradient[0].w > 0.0;
+        roughness = NxrFilteredRoughness(material[2].x * channels.g, variance, highQuality);
 #ifdef NXR_CLEARCOAT
         // Authoring flags are uniform across the draw, so map derivatives remain defined
         // even where the clearcoat coverage texture fades the layer out.
@@ -449,7 +460,7 @@ inline constexpr auto litShadingBody = R"shader(
             if ((materialMaps & 512) != 0) {
                 coatRoughness *= NXR_SAMPLE(clearcoatRoughnessMap, NXR_MAP_UV(11)).g;
             }
-            coatRoughness = min(max(coatRoughness, 0.045) + variance, 1.0);
+            coatRoughness = NxrFilteredRoughness(coatRoughness, variance, highQuality);
             if ((materialMaps & 1024) != 0) {
                 float2 coatUv = NXR_MAP_UV(12);
                 float3 mapped = NXR_SAMPLE(clearcoatNormalMap, coatUv).xyz * 2.0 - 1.0;
@@ -582,6 +593,15 @@ inline constexpr auto litShadingBody = R"shader(
             sheenStrength = NxrMaxComponent(sheenColor);
         }
         float sheenEnergy = 1.0 - sheenStrength * sheenViewAlbedo;
+
+        /*
+         * Reuse the environment split sum. GI and area lights integrate the
+         * broad residual over the cosine hemisphere. SSR samples the first bounce.
+         */
+        float3 singleScatter = filmCoverage > 0.0 ? filmSingle : f0 * dfg.x + f90 * dfg.y;
+        float3 multiScatter = filmCoverage > 0.0 ? filmMultiple :
+            NxrAlbedo(f0, f90, dfg, ess) - singleScatter;
+        broadReflection = multiScatter * (lighting.diffuseGradient[0].w * sheenEnergy);
         indirect = ambientIrradiance * indirectDiffuse * diffuseEnergy * occlusion * diffuseWeight;
         if (sheenStrength > 0.0) {
             float3 sheenAmbient = ambientIrradiance * (nxrInvPi * sheenViewAlbedo * occlusion) * sheenColor;
@@ -590,10 +610,10 @@ inline constexpr auto litShadingBody = R"shader(
     #ifdef NXR_AMBIENT_GUIDES
         // Keep the removable diffuse and sheen response separate from direct and specular light.
         ambientDiffuse = indirect;
-        float3 singleScatterResponse = filmCoverage > 0.0 ? filmSingle : f0 * dfg.x + f90 * dfg.y;
-        specularResponse = singleScatterResponse * (specularOcclusion * coatTransmittance * sheenEnergy);
+        specularResponse = singleScatter * (specularOcclusion * coatTransmittance * sheenEnergy);
         diffuseResponse = indirectDiffuse *
             (coatTransmittance * diffuseEnergy * occlusion * diffuseWeight * sheenEnergy / nxrInvPi);
+        diffuseResponse += broadReflection * (specularOcclusion * coatTransmittance);
     #endif
         if (lighting.environment.x > 0.0) {
             // A constant environment can bypass cube projection and every secondary tap.
@@ -606,6 +626,7 @@ inline constexpr auto litShadingBody = R"shader(
             // With full roughness the distant reflection uses the same direction and band
             // as the irradiance lookup. Box projection can still steer the specular ray.
             float3 radiance = irradiance;
+            float3 skyRay = normal;
             if (!uniformEnvironment && (roughness < 1.0 || lighting.environmentBoxOrigin.w != 0.0)) {
                 // Keep a broad lobe pointed into the receiver's visible hemisphere.
                 float squaredRoughness = roughness * roughness;
@@ -617,15 +638,20 @@ inline constexpr auto litShadingBody = R"shader(
                     blend *= blend;
                     reflectionNormal = NxrUnit(mix(bent, normal, blend * blend));
                 }
-                float3 ray = NxrUnit(mix(reflect(-view, reflectionNormal), reflectionNormal,
+                skyRay = NxrUnit(mix(reflect(-view, reflectionNormal), reflectionNormal,
                                          squaredRoughness * squaredRoughness));
-                ray = NxrEnvironmentBoxDirection(ray, worldPosition, lighting.environmentBoxOrigin,
+                skyRay = NxrEnvironmentBoxDirection(skyRay, worldPosition, lighting.environmentBoxOrigin,
                     lighting.environmentBoxMinimum.xyz, lighting.environmentBoxMaximum.xyz);
                 radiance = NxrEnvironmentRadiance(
-                    environmentMap, ray, roughness, lighting.environment, atlas);
+                    environmentMap, skyRay, roughness, lighting.environment, atlas);
             }
-            float3 singleScatter = filmCoverage > 0.0 ? filmSingle : f0 * dfg.x + f90 * dfg.y;
-            float3 multiScatter = filmCoverage > 0.0 ? filmMultiple : NxrAlbedo(f0, f90, dfg, ess) - singleScatter;
+#ifdef NXR_RECEIVE_SHADOWS
+            if (NXR_RECEIVE_SHADOWS && lighting.diffuseGradient[1].w > 0.0) {
+                NxrEnvironmentVisibility(NXR_AREA_SHADOW_ARGUMENTS
+                    int(lighting.diffuseGradient[1].w), worldPosition, normal, skyRay, roughness,
+                    irradiance, radiance);
+            }
+#endif
             float3 reflectedDiffuse = diffuseEnergy * indirectDiffuse / nxrInvPi;
             float skyGain = lighting.environment.x;
             float3 ambientSky = irradiance * (reflectedDiffuse * diffuseWeight * occlusion);
@@ -684,12 +710,16 @@ inline constexpr auto litShadingBody = R"shader(
     }
     float3 reflected = indirect;
     if (standard) {
-        NxrAddAreaLights(worldPosition, normal, view, roughness, f0, f90,
-            diffuse * (diffuseWeight / nxrInvPi),
+        float3 areaBroad = NxrAddAreaLights(
+            NXR_AREA_SHADOW_ARGUMENTS worldPosition, normal, view, roughness, f0, f90,
+            diffuse * (diffuseWeight / nxrInvPi) + broadReflection,
 #ifdef NXR_CLEARCOAT
             coatCoverage > 0.0, coatNormal, coatRoughness, coatRadiance,
 #endif
             reflected);
+#ifdef NXR_AMBIENT_GUIDES
+        ambientDiffuse += areaBroad * lighting.diffuseGradient[0].w;
+#endif
     }
     for (int index = 0; index < int(lighting.camera.w); ++index) {
         float4 light = lighting.lights[index];

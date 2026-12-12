@@ -70,6 +70,7 @@ struct OcclusionGuide {
  * @param previous Earlier guide whose backing storage may be recycled.
  * @param ssrDepth Optional retained beauty depth including the ground reflector.
  * @param ambientGuide Whether another effect also needs normals including the reflector.
+ * @param projectionOnly Keep only camera metadata when all guides come from external maps.
  * @return Shared normal and depth inputs for the image stack.
  */
 [[nodiscard]] OcclusionGuide AppendOcclusionGuide(
@@ -80,7 +81,8 @@ struct OcclusionGuide {
     ClipScale             viewport,
     const OcclusionGuide* previous,
     const FrameTarget*    ssrDepth,
-    bool                  ambientGuide);
+    bool                  ambientGuide,
+    bool                  projectionOnly = false);
 
 /**
  * @brief Find or register a retained source of scene depth or normals.

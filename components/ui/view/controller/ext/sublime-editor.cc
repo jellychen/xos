@@ -5,6 +5,8 @@
 
 #include "sublime-editor.h"
 
+#include "common/container/inlined-vector.h"
+
 #include "sublime-editor-theme.h"
 #include "attr/attributes.h"
 #include "platform/system-fonts.h"
@@ -104,7 +106,7 @@ void AppendLineStarts(
     std::u16string_view       text,
     std::size_t               first,
     std::size_t               last,
-    std::vector<std::size_t>& starts) {
+    auto&                     starts) {
     const auto prefix = text.substr(0, last);
     for (auto end = prefix.find_first_of(kLineBreaks, first); end != std::u16string_view::npos;
          end      = prefix.find_first_of(kLineBreaks, end)) {
@@ -763,18 +765,23 @@ void SublimeEditor::OnCommittedTextSpliced(
             Detail::UpdateCppContinuations(text, first, oldEnd, newEnd, cpp_continuations_)) {
             syntax_revision_ = revision;
         }
-        std::vector<std::size_t> replacement;
+        Common::SmallVector<std::size_t, 8> replacement;
         AppendLineStarts(text, first, newEnd, replacement);
         const auto begin = line + 1;
-        line_starts_.reserve(line_starts_.size() - (after - begin) + replacement.size());
+        const auto retained = std::min(after - begin, replacement.size());
         if (erased != inserted) {
             for (auto next = line_starts_.begin() + after; next != line_starts_.end(); ++next) {
                 *next = *next - erased + inserted;
             }
         }
-        const auto insertion =
-            line_starts_.erase(line_starts_.begin() + begin, line_starts_.begin() + after);
-        line_starts_.insert(insertion, replacement.begin(), replacement.end());
+        // Most keystrokes replace the same number of starts. Keep that suffix in place.
+        const auto slot = line_starts_.begin() + begin;
+        std::copy_n(replacement.begin(), retained, slot);
+        if (replacement.size() > retained) {
+            line_starts_.insert(slot + retained, replacement.begin() + retained, replacement.end());
+        } else if (after - begin > retained) {
+            line_starts_.erase(slot + retained, line_starts_.begin() + after);
+        }
         line_revision_ = revision;
     } catch (const std::bad_alloc&) {
         // The committed edit has already succeeded. Rebuild the derived indexes on demand.

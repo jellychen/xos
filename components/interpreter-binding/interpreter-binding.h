@@ -7,6 +7,7 @@
 #define COMPONENTS_INTERPRETER_BINDING_INTERPRETER_BINDING_H
 
 #include "console/console.h"
+#include "system-support.h"
 
 namespace XOS::InterpreterBinding {
 
@@ -14,9 +15,10 @@ namespace XOS::InterpreterBinding {
  * @brief Install all built-in extensions in one JavaScript context.
  * @param interpreter Context on its owning thread before scripts or extensions have been loaded.
  * @param consoleSink Optional output callback transferred to the console extension.
+ * @return SUPPORTED after installation, or UNSUPPORTED when built without an engine.
  * @throws std::runtime_error If an extension's global is already reserved or installation fails.
  */
-void InstallAll(Interpreter::Interpreter& interpreter, Console::Sink consoleSink = {});
+SystemSupport InstallAll(Interpreter::Interpreter& interpreter, Console::Sink consoleSink = {});
 
 }  // namespace XOS::InterpreterBinding
 

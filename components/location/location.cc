@@ -139,6 +139,15 @@ bool GetCurrentPositionWithCallback(
         return true;
     }
 
+    /*
+     * Report missing system support before scheduling, even with a very short deadline.
+     * Explicit providers remain available on every target.
+     */
+    if (!options.provider_ && Detail::GetBackendSupport() == SystemSupport::UNSUPPORTED) {
+        Deliver(callback, PositionResult::Failure(Error::UNSUPPORTED));
+        return true;
+    }
+
     // Set the deadline at submission so dispatch time is part of the caller's budget.
     const auto deadline = std::chrono::steady_clock::now() + options.timeout_;
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)

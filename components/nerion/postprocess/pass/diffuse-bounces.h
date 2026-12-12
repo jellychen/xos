@@ -37,6 +37,15 @@ struct DiffusePatch {
 };
 
 /**
+ * @brief Integrate a triangle's projected solid angle above the receiver's tangent plane.
+ * @param corners Source vertices relative to the receiving point.
+ * @param normal Unit receiver normal.
+ * @return Cosine-weighted solid angle divided by pi.
+ */
+[[nodiscard]] float DiffuseFormFactor(
+    const std::array<glm::vec3, 3>& corners, const glm::vec3& normal) noexcept;
+
+/**
  * @brief Append reflected radiance to the authored emitter records used by the frame.
  * @param emitters Authored records, four vec4 values per triangle. Reflections are appended.
  * @param patches Bounded set of oriented surfaces, one additional emitter at most per patch.

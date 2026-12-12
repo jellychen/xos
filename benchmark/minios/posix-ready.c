@@ -43,7 +43,7 @@ static int check_semaphores(void) {
     const struct timespec expired   = {.tv_sec = -1};
     const struct timespec malformed = {.tv_nsec = 1000000000};
     int                   count;
-    if (sem_init(&semaphores[0], 1, 0) != -1 || errno != ENOSYS ||
+    if (sem_init(&semaphores[0], 1, 0) != 0 || sem_destroy(&semaphores[0]) != 0 ||
         sem_init(&semaphores[0], 0, SEM_VALUE_MAX) != 0 || sem_post(&semaphores[0]) != -1 ||
         errno != EOVERFLOW || sem_getvalue(&semaphores[0], &count) != 0 || count != SEM_VALUE_MAX ||
         sem_destroy(&semaphores[0]) != 0 || sem_init(&semaphores[0], 0, 1) != 0 ||

@@ -88,6 +88,27 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
     verify("first present", false);
 
     /*
+     * A foreign window ABI must fail before the renderer releases its current drawable.
+     * Reuse a live pointer to distinguish validation of the type from a null check.
+     */
+    const auto foreign = Surface::BorrowOhos(window->PresentationSurface().NativeHandle());
+    if (GetSurfaceSupport(foreign.Kind()) != SystemSupport::UNSUPPORTED ||
+        GetSurfaceSupport(window->PresentationSurface().Kind(), options.backend_) !=
+            SystemSupport::SUPPORTED) {
+        throw std::runtime_error("Native window support differs from the active presentation path");
+    }
+    try {
+        smoke.Attach(foreign);
+        throw std::runtime_error("The desktop renderer accepted a foreign window ABI");
+    } catch (const std::invalid_argument&) {
+        /*
+         * Recompose immediately, before any resize or reattachment can hide lost state.
+         */
+        until("rejected foreign window", [&] { return smoke.Present(false); });
+        verify("rejected foreign window", false);
+    }
+
+    /*
      * Repeated configure callbacks for a live native window must preserve its drawable and Views.
      */
     smoke.Attach(window->PresentationSurface());

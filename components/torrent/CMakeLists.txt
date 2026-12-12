@@ -1,42 +1,79 @@
 cmake_minimum_required(VERSION 3.21)
 project(XOSTorrent VERSION 0.1.0 LANGUAGES CXX)
 
-find_package(Threads REQUIRED)
+# Use the target system even when cross-compiling with a desktop host compiler.
+string(TOLOWER "${CMAKE_SYSTEM_NAME}" torrent_system)
+string(REGEX REPLACE "[ _/-]" "" torrent_system "${torrent_system}")
+set(torrent_targets windows mingw darwin macos macosx linux android wearos ios iphoneos ipados
+    tvos appletvos visionos xros applexros harmony harmonyos openharmony harmonyosopenharmony ohos
+    freebsd netbsd openbsd dragonfly dragonflybsd bsd sunos solaris aix haiku cygwin msys)
+set(torrent_native OFF)
+if(EMSCRIPTEN OR torrent_system MATCHES "^(emscripten|wasi)$")
+    # WebAssembly toolchains can accept throw expressions while disabling catches at link time.
+    add_compile_options(-fno-exceptions)
+endif()
+if(torrent_system IN_LIST torrent_targets AND NOT CMAKE_OSX_SYSROOT MATCHES "[Ww]atch")
+    find_package(Threads QUIET)
+    if(Threads_FOUND)
+        set(torrent_libs Threads::Threads)
+        set(torrent_defines "")
+        if(torrent_system MATCHES "^(windows|mingw)$")
+            list(APPEND torrent_libs ws2_32)
+            list(APPEND torrent_defines WIN32_LEAN_AND_MEAN NOMINMAX)
+        elseif(torrent_system MATCHES "^(sunos|solaris)$")
+            list(APPEND torrent_libs socket nsl)
+        elseif(torrent_system STREQUAL "haiku")
+            list(APPEND torrent_libs network)
+            list(APPEND torrent_defines _DEFAULT_SOURCE)
+        endif()
 
-add_library(xos_torrent STATIC
-    bencode.cc
-    client.cc
-    compact-peer.cc
-    dht.cc
-    digest.cc
-    job.cc
-    metainfo.cc
-    peer-transfer.cc
-    piece-batch.cc
-    session.cc
-    socket.cc
-    source.cc
-    storage.cc
-    swarm.cc
-    system-support.cc
-    tracker.cc
-    transfer.cc
-    wire.cc
-)
+        include(CheckCXXSourceCompiles)
+        include(CMakePushCheckState)
+        cmake_push_check_state(RESET)
+        set(CMAKE_REQUIRED_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}")
+        set(CMAKE_REQUIRED_LIBRARIES ${torrent_libs})
+        foreach(definition IN LISTS torrent_defines)
+            list(APPEND CMAKE_REQUIRED_DEFINITIONS "-D${definition}")
+        endforeach()
+        set(CMAKE_CXX_STANDARD 20)
+        set(CMAKE_CXX_EXTENSIONS OFF)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS native-check.cc.in socket-platform.h)
+        unset(XOS_TORRENT_HAS_NATIVE CACHE)
+        file(READ "${CMAKE_CURRENT_SOURCE_DIR}/native-check.cc.in" torrent_probe)
+        check_cxx_source_compiles("${torrent_probe}" XOS_TORRENT_HAS_NATIVE)
+        cmake_pop_check_state()
+        set(torrent_native ${XOS_TORRENT_HAS_NATIVE})
+    endif()
+endif()
+
+add_library(xos_torrent STATIC source.cc system-support.cc)
 add_library(XOS::torrent ALIAS xos_torrent)
 set_target_properties(xos_torrent PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
 target_compile_features(xos_torrent PUBLIC cxx_std_20)
 target_include_directories(xos_torrent PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_SOURCE_DIR}/../..")
-target_link_libraries(xos_torrent PRIVATE Threads::Threads)
-if(WIN32)
-    target_compile_definitions(xos_torrent PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(xos_torrent PRIVATE ws2_32)
+if(torrent_native)
+    target_sources(xos_torrent PRIVATE
+        bencode.cc client.cc compact-peer.cc dht.cc digest.cc job.cc metainfo.cc
+        peer-transfer.cc piece-batch.cc session.cc socket.cc storage.cc swarm.cc
+        tracker.cc transfer.cc wire.cc)
+    target_compile_definitions(xos_torrent PRIVATE XOS_TORRENT_NATIVE ${torrent_defines})
+    target_link_libraries(xos_torrent PRIVATE ${torrent_libs})
+else()
+    message(STATUS "BitTorrent native transport unavailable for ${CMAKE_SYSTEM_NAME} (unsupported)")
+    target_sources(xos_torrent PRIVATE portable/unsupported.cc)
 endif()
 
 option(XOS_TORRENT_BUILD_TESTS "Run the local BitTorrent integration tests" OFF)
 if(XOS_TORRENT_BUILD_TESTS)
     enable_testing()
+    if(NOT torrent_native)
+        add_executable(torrent_tests ../../benchmark/torrent/unsupported-tests.cc)
+        target_link_libraries(torrent_tests PRIVATE XOS::torrent)
+        add_test(NAME torrent_unsupported COMMAND torrent_tests)
+        set_tests_properties(torrent_unsupported PROPERTIES TIMEOUT 10)
+        return()
+    endif()
     add_executable(torrent_tests ../../benchmark/torrent/torrent-tests.cc)
     target_link_libraries(torrent_tests PRIVATE XOS::torrent)
     if(MSVC)

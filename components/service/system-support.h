@@ -6,7 +6,11 @@
 #ifndef XOS_SERVICE_SYSTEM_SUPPORT_H
 #define XOS_SERVICE_SYSTEM_SUPPORT_H
 
+#if __has_include("common/types/system-support.h")
 #include "common/types/system-support.h"
+#else
+#include "../../common/types/system-support.h"
+#endif
 
 namespace XOS::Service {
 

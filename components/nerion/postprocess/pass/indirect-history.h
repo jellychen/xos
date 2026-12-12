@@ -42,6 +42,11 @@ struct IndirectHistory {
     glm::vec3 eye_{};
 
     /**
+     * @brief Angular stratum of the last accepted static-camera gather, in sixty-fourths of a turn.
+     */
+    unsigned sample_phase_{};
+
+    /**
      * @brief Source scene and visible layers whose opaque surfaces produced the history.
      */
     std::uint64_t scene_id_{};

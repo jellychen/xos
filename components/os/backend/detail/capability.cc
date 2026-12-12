@@ -21,134 +21,195 @@ namespace {
 using namespace std::string_view_literals;
 
 /**
+ * @brief Sort a backend's operation names during compilation for bounded lookup cost.
+ * @tparam N Number of names compiled into this backend.
+ * @param names Qualified or unqualified operation names in one namespace.
+ * @return Alphabetically sorted names.
+ */
+template <std::size_t N>
+consteval auto SortedNames(std::array<std::string_view, N> names) {
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+/**
  * @brief os.path operations delegated to XOS::Common::Path.
  */
-constexpr std::array kPathNames{
-    "basename"sv,   "commonpath"sv, "commonprefix"sv, "dirname"sv,    "expanduser"sv,
-    "expandvars"sv, "isabs"sv,      "isdevdrive"sv,   "isjunction"sv, "join"sv,
-    "normcase"sv,   "normpath"sv,   "samestat"sv,     "split"sv,      "splitdrive"sv,
-    "splitext"sv,   "splitroot"sv,
+constexpr auto kPathNames = SortedNames(
+    std::array{
+        "basename"sv,   "commonpath"sv, "commonprefix"sv, "dirname"sv,    "expanduser"sv,
+        "expandvars"sv, "isabs"sv,      "isdevdrive"sv,   "isjunction"sv, "join"sv,
+        "normcase"sv,   "normpath"sv,   "samestat"sv,     "split"sv,      "splitdrive"sv,
+        "splitext"sv,   "splitroot"sv,
 #ifdef _WIN32
-    "isreserved"sv,
+        "isreserved"sv,
 #endif
 #ifndef __wasi__
-    "abspath"sv,    "exists"sv,     "isdir"sv,        "isfile"sv,     "islink"sv,
-    "lexists"sv,    "relpath"sv,
+        "abspath"sv,    "exists"sv,     "isdir"sv,        "isfile"sv,     "islink"sv,
+        "lexists"sv,    "relpath"sv,
 #endif
 #if !defined(__wasi__) && (defined(_WIN32) || defined(__unix__) || defined(__APPLE__))
-    "getatime"sv,   "getctime"sv,   "getmtime"sv,     "getsize"sv,    "ismount"sv,
-    "realpath"sv,   "samefile"sv,   "sameopenfile"sv,
+        "getatime"sv,   "getctime"sv,   "getmtime"sv,     "getsize"sv,    "ismount"sv,
+        "realpath"sv,   "samefile"sv,   "sameopenfile"sv,
 #endif
-};
+    });
 
-#ifdef NXR_OS_HAS_NATIVE
 /**
- * @brief Operations implemented by the native filesystem and environment providers.
+ * @brief Operations provided by this build. Sorting once keeps lookups independent of backend
+ * count.
  */
-constexpr std::array kNativeNames{
-    "chdir"sv,    "cpu_count"sv, "environ"sv, "get_exec_path"sv, "getcwd"sv, "getenv"sv,
-    "getpid"sv,   "link"sv,      "listdir"sv, "mkdir"sv,         "name"sv,   "putenv"sv,
-    "readlink"sv, "remove"sv,    "rename"sv,  "replace"sv,       "rmdir"sv,  "scandir"sv,
-    "symlink"sv,  "truncate"sv,  "unlink"sv,  "unsetenv"sv,
+constexpr auto kOperationNames = SortedNames(
+    std::array{
+        "_exit"sv,
+        "path"sv,
+        "supports_bytes_environ"sv,
+        "get_system_language"sv,
+        "get_system_theme"sv,
+        "subscribe_system_language"sv,
+        "subscribe_system_theme"sv,
+#if defined(NXR_OS_HAS_NATIVE) || defined(__wasi__) || defined(__EMSCRIPTEN__)
+        "get_system_name"sv,
+#endif
+#ifdef NXR_OS_HAS_PROCESS_INVENTORY
+        "list_processes"sv,
+        "get_parent_process_info"sv,
+#endif
+#if defined(NXR_OS_HAS_PORT_OWNERS) || defined(NXR_OS_HAS_LOCAL_PORT_OWNERS)
+        "get_port_owners"sv,
+#endif
+#ifdef NXR_OS_HAS_LIBC_DIRECTORY_SCAN
+        "listdir"sv,
+        "scandir"sv,
+#endif
+#ifdef NXR_OS_HAS_NATIVE
+        "get_system_version"sv,
+        "chdir"sv,
+        "cpu_count"sv,
+        "environ"sv,
+        "get_exec_path"sv,
+        "getcwd"sv,
+        "getenv"sv,
+        "getpid"sv,
+        "link"sv,
+        "listdir"sv,
+        "mkdir"sv,
+        "name"sv,
+        "putenv"sv,
+        "readlink"sv,
+        "remove"sv,
+        "rename"sv,
+        "replace"sv,
+        "rmdir"sv,
+        "scandir"sv,
+        "symlink"sv,
+        "truncate"sv,
+        "unlink"sv,
+        "unsetenv"sv,
 #if defined(_WIN32) || defined(__APPLE__) || defined(__linux__) || defined(__FreeBSD__) || \
     defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__)
-    "urandom"sv,
+        "urandom"sv,
 #endif
-};
 #endif
 
 #ifdef NXR_OS_HAS_LIBC_ENVIRONMENT
-/**
- * @brief Environment operations supplied by the sandboxed C runtime.
- */
-constexpr std::array kLibcEnvironmentNames{
-    "environ"sv,
-    "environb"sv,
-    "get_exec_path"sv,
-    "getenv"sv,
-    "getenvb"sv,
-    "putenv"sv,
-    "unsetenv"sv,
-};
+        "environ"sv,
+        "environb"sv,
+        "get_exec_path"sv,
+        "getenv"sv,
+        "getenvb"sv,
+        "putenv"sv,
+        "unsetenv"sv,
 #endif
 
 #if defined(NXR_OS_HAS_POSIX) || defined(NXR_OS_HAS_WINDOWS_CRT)
-/**
- * @brief Operations implemented by both the POSIX and Windows C runtime backends.
- */
-constexpr std::array kDescriptorNames{
+        "get_port_usage"sv,
+        "is_port_occupied"sv,
+        "get_process_info"sv,
+        "force_terminate_process"sv,
+        "get_current_user"sv,
 #ifdef NXR_OS_HAS_WINDOWS_CRT
-    "stat"sv,
-    "lstat"sv,
-    "fstat"sv,
+        "system"sv,
+        "getppid"sv,
+        "stat"sv,
+        "lstat"sv,
+        "fstat"sv,
 #endif
 #if defined(TIOCGWINSZ) || defined(NXR_OS_HAS_WINDOWS_CRT)
-    "get_terminal_size"sv,
+        "get_terminal_size"sv,
 #endif
-    "closerange"sv,
-    "dup2"sv,
-    "pipe"sv,
-    "readinto"sv,
-    "access"sv,
-    "chmod"sv,
-    "close"sv,
-    "fsync"sv,
-    "ftruncate"sv,
-    "get_inheritable"sv,
-    "isatty"sv,
-    "lseek"sv,
-    "read"sv,
-    "set_inheritable"sv,
-    "umask"sv,
-    "write"sv,
+        "closerange"sv,
+        "dup2"sv,
+        "pipe"sv,
+        "readinto"sv,
+        "access"sv,
+        "chmod"sv,
+        "close"sv,
+        "fsync"sv,
+        "ftruncate"sv,
+        "get_inheritable"sv,
+        "isatty"sv,
+        "lseek"sv,
+        "read"sv,
+        "set_inheritable"sv,
+        "umask"sv,
+        "write"sv,
 #if defined(F_DUPFD_CLOEXEC) || defined(NXR_OS_HAS_WINDOWS_CRT)
-    "dup"sv,
+        "dup"sv,
 #endif
 #if defined(O_CLOEXEC) || defined(NXR_OS_HAS_WINDOWS_CRT)
-    "open"sv,
+        "open"sv,
 #endif
-};
 #endif
 
 #ifdef NXR_OS_HAS_POSIX
-/**
- * @brief Operations that currently require the POSIX backend.
- */
-constexpr std::array kPosixNames{
 #ifdef _CS_PATH
-    "confstr"sv,
+        "confstr"sv,
 #endif
-    "fpathconf"sv, "pathconf"sv,     "sysconf"sv,   "fchdir"sv,  "get_blocking"sv, "pread"sv,
-    "pwrite"sv,    "set_blocking"sv,
+        "fpathconf"sv,
+        "pathconf"sv,
+        "sysconf"sv,
+        "fchdir"sv,
+        "get_blocking"sv,
+        "pread"sv,
+        "pwrite"sv,
+        "set_blocking"sv,
 #ifdef __linux__
-    "pipe2"sv,
+        "pipe2"sv,
 #endif
-    "chown"sv,     "environb"sv,     "fchmod"sv,    "fstat"sv,   "getegid"sv,      "geteuid"sv,
-    "getenvb"sv,   "getgid"sv,       "getgroups"sv, "getppid"sv, "getpgrp"sv,      "getuid"sv,
-    "lchown"sv,    "lstat"sv,        "stat"sv,      "uname"sv,
-};
+        "chown"sv,
+        "environb"sv,
+        "fchmod"sv,
+        "fstat"sv,
+        "getegid"sv,
+        "geteuid"sv,
+        "getenvb"sv,
+        "getgid"sv,
+        "getgroups"sv,
+        "getppid"sv,
+        "getpgrp"sv,
+        "getuid"sv,
+        "lchown"sv,
+        "lstat"sv,
+        "stat"sv,
+        "uname"sv,
 #endif
 
 #ifdef NXR_OS_HAS_POSIX_PROCESS
-/**
- * @brief Process creation and control provided by the target's POSIX runtime.
- */
-constexpr std::array kProcessNames{
-    "execv"sv,
-    "execve"sv,
-    "execvp"sv,
-    "execvpe"sv,
-    "fork"sv,
-    "kill"sv,
-    "killpg"sv,
-    "posix_spawn"sv,
-    "posix_spawnp"sv,
-    "system"sv,
-    "wait"sv,
-    "waitpid"sv,
-    "waitstatus_to_exitcode"sv,
-};
+        "execv"sv,
+        "execve"sv,
+        "execvp"sv,
+        "execvpe"sv,
+        "fork"sv,
+        "kill"sv,
+        "killpg"sv,
+        "posix_spawn"sv,
+        "posix_spawnp"sv,
+        "system"sv,
+        "wait"sv,
+        "waitpid"sv,
+        "waitstatus_to_exitcode"sv,
 #endif
+    });
 
 /**
  * @brief Test for an implemented argument form using the native backend's interfaces.
@@ -240,80 +301,11 @@ bool Supports(std::string_view name, Capability capability) noexcept {
     if (capability != Capability::OPERATION) {
         return SupportsArgument(name, capability);
     }
-    if (name == "path" || name == "supports_bytes_environ" || name == "_exit") {
-        return true;
-    }
-    if (name == "get_system_language" || name == "get_system_theme" ||
-        name == "subscribe_system_language" || name == "subscribe_system_theme") {
-        return true;
-    }
-#if defined(NXR_OS_HAS_POSIX) || defined(NXR_OS_HAS_WINDOWS_CRT)
-    if (name == "get_port_usage" || name == "is_port_occupied" || name == "get_process_info" ||
-        name == "force_terminate_process" || name == "get_current_user") {
-        return true;
-    }
-#endif
-#ifdef NXR_OS_HAS_PROCESS_INVENTORY
-    if (name == "list_processes" || name == "get_parent_process_info") {
-        return true;
-    }
-#endif
-#ifdef NXR_OS_HAS_PORT_OWNERS
-    if (name == "get_port_owners") {
-        return true;
-    }
-#endif
-#if defined(NXR_OS_HAS_NATIVE) || defined(__wasi__) || defined(__EMSCRIPTEN__)
-    if (name == "get_system_name") {
-        return true;
-    }
-#endif
-#ifdef NXR_OS_HAS_NATIVE
-    if (name == "get_system_version") {
-        return true;
-    }
-#endif
     if (name.starts_with("path.")) {
         name.remove_prefix(5);
-        return std::find(kPathNames.begin(), kPathNames.end(), name) != kPathNames.end();
+        return std::binary_search(kPathNames.begin(), kPathNames.end(), name);
     }
-#ifdef NXR_OS_HAS_LIBC_DIRECTORY_SCAN
-    if (name == "listdir" || name == "scandir") {
-        return true;
-    }
-#endif
-#ifdef NXR_OS_HAS_LIBC_ENVIRONMENT
-    if (std::find(kLibcEnvironmentNames.begin(), kLibcEnvironmentNames.end(), name) !=
-        kLibcEnvironmentNames.end()) {
-        return true;
-    }
-#endif
-#ifdef NXR_OS_HAS_NATIVE
-    if (std::find(kNativeNames.begin(), kNativeNames.end(), name) != kNativeNames.end()) {
-        return true;
-    }
-#endif
-#if defined(NXR_OS_HAS_POSIX) || defined(NXR_OS_HAS_WINDOWS_CRT)
-    if (std::find(kDescriptorNames.begin(), kDescriptorNames.end(), name) !=
-        kDescriptorNames.end()) {
-        return true;
-    }
-#endif
-#ifdef NXR_OS_HAS_POSIX_PROCESS
-    if (std::find(kProcessNames.begin(), kProcessNames.end(), name) != kProcessNames.end()) {
-        return true;
-    }
-#endif
-#ifdef NXR_OS_HAS_WINDOWS_CRT
-    if (name == "system") {
-        return true;
-    }
-#endif
-#ifdef NXR_OS_HAS_POSIX
-    return std::find(kPosixNames.begin(), kPosixNames.end(), name) != kPosixNames.end();
-#else
-    return false;
-#endif
+    return std::binary_search(kOperationNames.begin(), kOperationNames.end(), name);
 }
 
 }  // namespace XOS::OS

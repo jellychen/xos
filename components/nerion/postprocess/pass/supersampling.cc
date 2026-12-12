@@ -30,6 +30,42 @@ constexpr std::array<std::array<int, 2>, 62> kOffsets{
      {2, 1},   {6, 2},   {0, 4},   {4, 4},   {2, 5},   {7, 5},   {5, 6},   {3, 7}}
 };
 
+/**
+ * @brief Generate one dimension of the Halton sequence used by Eevee's film sampler.
+ * @param index One-based sample number.
+ * @param base Two for horizontal position and three for vertical position.
+ * @param rotation Fraction of a pixel added before wrapping.
+ * @return Signed offset in pixel units.
+ * @see Blender v4.3.2 eevee_sampling.cc, Sampling::step.
+ */
+[[nodiscard]] constexpr float FilmOffset(unsigned index, unsigned base, double rotation) noexcept {
+    double place = 1.0 / base;
+    /*
+     * Reverse the digits in the selected prime base. Use double precision
+     * so that the first vertical position wraps at exactly one.
+     */
+    while (index) {
+        rotation += (index % base) * place;
+        index /= base;
+        place /= base;
+    }
+    return float(rotation - (rotation >= 1.0 ? 1.5 : 0.5));
+}
+
+/**
+ * @brief Reuse the same deterministic pixel sequence on all four devices.
+ */
+constexpr auto kFilmOffsets = [] {
+    std::array<std::array<float, 2>, 32> offsets{};
+    /*
+     * A prefix remains valid for partial progressive frames and shorter SSAA runs.
+     */
+    for (unsigned i = 0; i < offsets.size(); ++i) {
+        offsets[i] = {FilmOffset(i + 1, 2, 0.5), FilmOffset(i + 1, 3, 2.0 / 3.0)};
+    }
+    return offsets;
+}();
+
 }  // namespace
 
 /**
@@ -89,14 +125,27 @@ void AppendJitteredSamples(
     frame.targets_[source].sample_depth_ |= pass.screen_lighting_.has_value();
     const float baseWeight = 1.0f / pattern.samples_;
     const auto  lighting   = frame.lighting_[pass.lighting_];
+    const bool film = lighting.diffuse_gradient_[0].w > 0;
+    /*
+     * Preserve the r187 pattern in normal mode. A positive sample offset
+     * moves the projected geometry left and up in the scratch raster.
+     */
     for (unsigned index = first; index < end; ++index) {
-        // Positive camera offsets move the projected geometry left and up.
-        const auto&     offset = kOffsets[pattern.samples_ - 2 + index];
-        const glm::vec2 shift{-offset[0] / (8.0f * size.width_), offset[1] / (8.0f * size.height_)};
+        const auto& box = kOffsets[pattern.samples_ - 2 + index];
+        const auto offset = film ? kFilmOffsets[index] :
+            std::array{box[0] / 16.0f, box[1] / 16.0f};
+        const glm::vec2 shift{-2 * offset[0] / size.width_, 2 * offset[1] / size.height_};
         auto            draw = pass;
         draw.target_         = source;
         draw.lighting_       = frame.lighting_.size();
         draw.clip_shift_     = shift;
+        /*
+         * Decorrelate the reflection lobe as well as the camera footprint.
+         * The same atlas is consumed before the following sample overwrites it.
+         */
+        if (draw.screen_lighting_ && draw.screen_lighting_->reflection_history_) {
+            draw.screen_lighting_->reflection_history_->sample_phase_ = index + 1;
+        }
         // Sample offsets are separate from the immutable draw transforms and placement data.
         draw.reuse_sample_instances_ = end - first > 1;
         auto& projected              = frame.lighting_.emplace_back(lighting);
@@ -109,8 +158,15 @@ void AppendJitteredSamples(
         }
         const float delta = pattern.unbiased_ ? ((index + 0.5f) * baseWeight - 0.5f) / 32.0f : 0.0f;
         AppendSceneRaster(frame, draw);
-        frame.passes_.emplace_back(
-            CompositePass{source, output, pass.clip_, pass.clip_, 0, baseWeight + delta, true});
+        CompositePass resolve{source, output, pass.clip_, pass.clip_, 0, baseWeight + delta, true};
+        /*
+         * Reuse the existing additive draw and its sampled color, with no extra
+         * framebuffer or CPU readback for spatial reconstruction.
+         */
+        if (film) {
+            resolve.film_offset_ = offset;
+        }
+        frame.passes_.emplace_back(resolve);
     }
 }
 

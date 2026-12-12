@@ -11,7 +11,6 @@
 #endif
 #include "common/files/util.h"
 
-#include <system_error>
 #include <unordered_set>
 
 namespace XOS::Platform {
@@ -91,18 +90,17 @@ Result<TrayItem> Backend::AddTrayItem(const TrayItemOptions& options, TrayCallba
     if (!Internal::ValidNativeText(options.tooltip_)) {
         return Error{ErrorCode::INVALID_ARGUMENT, "The tray tooltip must be valid UTF-8 text"};
     }
-    std::unordered_set<std::uint32_t> identifiers;
-    for (const auto& item : options.menu_) {
-        if (!item.id_ || item.label_.empty() || !Internal::ValidNativeText(item.label_) ||
-            !identifiers.insert(item.id_).second) {
-            return Error{
-                ErrorCode::INVALID_ARGUMENT, "Tray actions need unique nonzero IDs and labels"};
+    return Internal::GuardNativeResult([&]() -> Result<TrayItem> {
+        std::unordered_set<std::uint32_t> identifiers;
+        for (const auto& item : options.menu_) {
+            if (!item.id_ || item.label_.empty() || !Internal::ValidNativeText(item.label_) ||
+                !identifiers.insert(item.id_).second) {
+                return Error{
+                    ErrorCode::INVALID_ARGUMENT, "Tray actions need unique nonzero IDs and labels"};
+            }
         }
-    }
-
 #if defined(NXR_PLATFORM_HAS_SYSTEM_TRAY)
-    using Worker = Internal::SystemEventWorker<TrayEvent>;
-    try {
+        using Worker      = Internal::SystemEventWorker<TrayEvent>;
         auto worker       = std::make_shared<Worker>(std::move(callback));
         auto registration = Internal::AddNativeTrayItem(
             options, [weak = std::weak_ptr<Worker>(worker)](const TrayEvent& event) {
@@ -116,12 +114,10 @@ Result<TrayItem> Backend::AddTrayItem(const TrayItemOptions& options, TrayCallba
         worker->Start();
         return TrayItem(
             std::get<std::shared_ptr<void>>(std::move(registration)), std::move(worker));
-    } catch (const std::system_error& error) {
-        return Error{ErrorCode::SYSTEM_ERROR, error.what()};
-    }
 #else
-    return Internal::Unsupported();
+        return Internal::Unsupported();
 #endif
+    });
 }
 
 }  // namespace XOS::Platform

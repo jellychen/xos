@@ -94,7 +94,7 @@ auto response = client.Get("https://example.com/");
 
 libcurl 后端要求使用 c-ares 解析普通域名，启动时会检查实际链接的库。接入外部 SDK 时使用 `-DENABLE_ARES=ON` 构建 libcurl，常规构建的版本下限为 8.16。`--net_production=y` 还要求 8.23.0 或更新版本以及 TLS 支持，并按启用的协议检查 HTTPS 和 WSS。[curl 安全公告](https://curl.se/docs/security.html)
 
-交付静态库给其他项目时，将库和公开头文件安装到新的 SDK 目录。在消费端加入 SDK 的 `include` 和 `include/net` 头文件搜索路径。链接 `net`、`common` 和启用的协议依赖。启用 Ping 时还需安装并链接 `link-probe`。手动集成裁剪过的 SDK 时，可用对应的 `NXR_NET_HAS_*=0` 编译定义隐藏共享头文件中被关闭的接口。
+交付静态库给其他项目时，将库和公开头文件安装到新的 SDK 目录。在消费端加入 SDK 的 `include` 和 `include/net` 头文件搜索路径。原生网络配置链接 `net`、`common` 和启用的协议依赖。启用 IP Ping 时还需安装并链接 `link-probe`。仅提供能力查询的配置只需安装和链接 `net`。手动集成裁剪过的 SDK 时，可用对应的 `NXR_NET_HAS_*=0` 编译定义隐藏共享头文件中被关闭的接口。
 
 ```sh
 xmake install -o ./net-sdk common
@@ -120,6 +120,34 @@ xmake install -o ./net-sdk link-probe  # If Ping is enabled
 `<net/net.h>` 集中提供 HTTP、WebSocket、DNS、Ping 和 SSDP 入口。其他协议按需包含 `net/protocol/` 下各自的头文件。各协议共用的类型、传输、回调派发和 I/O 调度位于 `components/net/core/`。已有代码可将 `<net/client.h>`、`<net/url.h>` 等旧路径统一换成 `<net/net.h>`。
 
 启用 SSH、SMB 或实时及离线抓包后，分别包含 `<net/protocol/ssh/client.h>`、`<net/protocol/smb/client.h>` 或 `<net/protocol/capture/packet-sniffer.h>`。Android DNS 初始化入口位于 `<net/protocol/dns/android/runtime.h>`。
+
+## 判断当前平台支持哪些协议
+
+所有目标都可以包含 `<net/net.h>`，调用 `Net::IsCurrentSystemSupported()` 查询整体能力。返回值为 `XOS::SystemSupport::SUPPORTED`、`PARTIALLY_SUPPORTED` 或 `UNSUPPORTED`。应用只依赖某个协议时，直接调用 `Net::GetProtocolSupport()`。例如要建立加密 WebSocket 连接，可查询 `Net::Protocol::WSS`。明文连接对应 `Net::Protocol::WEBSOCKET`。
+
+```cpp
+#include <net/net.h>
+
+const auto wss = Net::GetProtocolSupport(Net::Protocol::WSS);
+const auto https = Net::GetProtocolSupport(Net::Protocol::HTTPS);
+```
+
+查询会检查已编译的协议和链接库的能力，不发起网络请求，也不检查运行时权限。需要判断业务地址是否可达时使用 Ping。实时采集与离线读取分别查询 `CAPTURE` 和 `CAPTURE_FILE`。watchOS 支持 URL 探测，IP 探测返回 `PingStatus::UNAVAILABLE`，因此 Ping 整体为部分支持。
+
+通过 Xmake 接入时，使用 `#if NXR_NET_HAS_WEBSOCKET` 包住引用 `WebSocketClient` 的代码。编译时裁掉的客户端没有对应的类和符号，能力查询始终保留。已编译的 WebSocket 客户端如果缺少所需的 libcurl 协议或解析器，同步连接抛出 `Net::Error`，future 的 `.get()` 和回调也会传递该错误，类别为 `Net::ErrorKind::UNSUPPORTED`。超时和连接失败仍有独立分类。
+
+| 目标 | 默认选择及可用条件 |
+| --- | --- |
+| Windows、macOS、Linux | 使用对应的原生工具链和 Xmake 托管依赖。macOS 可显式选择 URLSession。 |
+| Android、Wear OS | 使用 Android NDK，同一 ABI 共用构建配置。 |
+| iOS、iPadOS、tvOS、visionOS | 未指定目标 libcurl 时使用 URLSession。需要 WebSocket 时提供支持 WS/WSS 和 c-ares 的目标 libcurl。iPadOS 使用 `iphoneos`。 |
+| watchOS | 使用 URLSession，WebSocket 返回 `UNSUPPORTED`。 |
+| HarmonyOS/OpenHarmony | 使用 `harmony` 和目标 libcurl。缺少 libcurl 时仅提供能力查询。 |
+| FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD | 使用 `-p bsd` 和对应的 `--target_os`。使用 `-p cross` 时需提供目标 libcurl。 |
+| Solaris、AIX、Haiku、Cygwin | 使用 `-p cross --target_os=系统名`。提供目标 libcurl 时选择 POSIX 路径，实时采集不可用。未提供时仅保留查询。 |
+| Emscripten、WASI、Generic、未知目标 | 仅提供能力查询，返回 `UNSUPPORTED`。无须原生套接字、线程或 libcurl。 |
+
+表中说明构建选择。外部 SDK 需要与目标 ABI 匹配，并满足相应的版本和依赖要求。非托管目标的 SSH 和 SMB 分别由 `--libssh2_root` 和 `--libsmb2_root` 启用。用 `xmake lua benchmark/net/platform-check.lua` 检查平台选择，配置目标后用 `xmake build net_support_test` 构建能力测试，在目标环境执行。桌面端的 `net_check` 和 `net_release_verify` 已包含这项检查。
 
 ## 平台接入
 

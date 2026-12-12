@@ -6,7 +6,7 @@
 #ifndef XOS_AV_VIDEO_DECODE_OPTIONS_H
 #define XOS_AV_VIDEO_DECODE_OPTIONS_H
 
-#include "common/thread/stop-token.h"
+#include "../async.h"
 
 #include <optional>
 #include <string>
@@ -29,7 +29,9 @@ struct VideoDecodeOptions {
     std::optional<int> track_;                             ///< Absolute input stream index.
     Acceleration       acceleration_{Acceleration::AUTO};  ///< Device negotiation policy.
     std::string        device_;  ///< FFmpeg device type, e.g. videotoolbox or vaapi.
-    Common::StopToken  stop_;    ///< Optional cancellation for input I/O.
+#if XOS_AV_HAS_ASYNC
+    Common::StopToken stop_;  ///< Optional cancellation for input I/O.
+#endif
 };
 
 }  // namespace XOS::AV

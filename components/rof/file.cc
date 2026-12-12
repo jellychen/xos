@@ -6,7 +6,9 @@
 #include "file.h"
 #include "entry.h"
 #include "format.h"
-#include "components/zlib/zlib.h"
+#include "components/zlib/constants.h"
+#include "components/zlib/error.h"
+#include "components/zlib/streams.h"
 
 #include <algorithm>
 #include <optional>

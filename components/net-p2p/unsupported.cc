@@ -28,16 +28,19 @@ namespace {
  * @throws std::system_error Always, with std::errc::operation_not_supported.
  */
 [[noreturn]] void ThrowUnsupported() {
-#if defined(__cpp_exceptions)
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
     throw std::system_error(std::make_error_code(std::errc::operation_not_supported));
 #else
-    // Endpoint::Bind provides the error-code API for exception-free toolchains.
+    /*
+     * No handle can be constructed in this configuration. Bind always returns an error.
+     */
     std::terminate();
 #endif
 }
 
 }  // namespace
 
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
 /**
  * @brief Reports that the operation requires a native QUIC backend.
  * @param options Unused local endpoint settings.
@@ -58,6 +61,8 @@ Endpoint::Endpoint(
     [[maybe_unused]] const SecretKey&       secretKey) {
     ThrowUnsupported();
 }
+
+#endif
 
 /**
  * @brief Moves an existing handle.
@@ -148,7 +153,7 @@ std::optional<Connection> Endpoint::ConnectFor(
     [[maybe_unused]] std::uint16_t             port,
     [[maybe_unused]] std::string_view          protocol,
     [[maybe_unused]] std::chrono::milliseconds timeout,
-    [[maybe_unused]] std::stop_token           stop) {
+    [[maybe_unused]] StopToken                 stop) {
     ThrowUnsupported();
 }
 
@@ -170,7 +175,7 @@ std::optional<Connection> Endpoint::Accept() {
  */
 std::optional<Connection> Endpoint::AcceptFor(
     [[maybe_unused]] std::chrono::milliseconds timeout,
-    [[maybe_unused]] std::stop_token           stop) {
+    [[maybe_unused]] StopToken                 stop) {
     ThrowUnsupported();
 }
 
@@ -248,7 +253,7 @@ std::optional<Stream> Connection::OpenStream([[maybe_unused]] bool unidirectiona
 std::optional<Stream> Connection::OpenStreamFor(
     [[maybe_unused]] bool                      unidirectional,
     [[maybe_unused]] std::chrono::milliseconds timeout,
-    [[maybe_unused]] std::stop_token           stop) {
+    [[maybe_unused]] StopToken                 stop) {
     ThrowUnsupported();
 }
 
@@ -270,7 +275,7 @@ std::optional<Stream> Connection::AcceptStream() {
  */
 std::optional<Stream> Connection::AcceptStreamFor(
     [[maybe_unused]] std::chrono::milliseconds timeout,
-    [[maybe_unused]] std::stop_token           stop) {
+    [[maybe_unused]] StopToken                 stop) {
     ThrowUnsupported();
 }
 
@@ -295,7 +300,7 @@ Progress Connection::Close([[maybe_unused]] std::uint64_t code) {
 Progress Connection::CloseFor(
     [[maybe_unused]] std::uint64_t             code,
     [[maybe_unused]] std::chrono::milliseconds timeout,
-    [[maybe_unused]] std::stop_token           stop) {
+    [[maybe_unused]] StopToken                 stop) {
     ThrowUnsupported();
 }
 
@@ -361,7 +366,7 @@ Progress Stream::ReadFor(
     [[maybe_unused]] std::span<std::byte>      output,
     [[maybe_unused]] std::size_t&              received,
     [[maybe_unused]] std::chrono::milliseconds timeout,
-    [[maybe_unused]] std::stop_token           stop) {
+    [[maybe_unused]] StopToken                 stop) {
     ThrowUnsupported();
 }
 
@@ -391,7 +396,7 @@ Progress Stream::WriteFor(
     [[maybe_unused]] std::span<const std::byte> data,
     [[maybe_unused]] std::size_t&               written,
     [[maybe_unused]] std::chrono::milliseconds  timeout,
-    [[maybe_unused]] std::stop_token            stop) {
+    [[maybe_unused]] StopToken                  stop) {
     ThrowUnsupported();
 }
 
@@ -427,7 +432,7 @@ Progress Stream::WriteAllFor(
     [[maybe_unused]] std::span<const std::byte> data,
     [[maybe_unused]] std::size_t&               written,
     [[maybe_unused]] std::chrono::milliseconds  timeout,
-    [[maybe_unused]] std::stop_token            stop) {
+    [[maybe_unused]] StopToken                  stop) {
     ThrowUnsupported();
 }
 
@@ -444,7 +449,7 @@ Progress Stream::ReadToEndFor(
     [[maybe_unused]] std::vector<std::byte>&   output,
     [[maybe_unused]] std::size_t               limit,
     [[maybe_unused]] std::chrono::milliseconds timeout,
-    [[maybe_unused]] std::stop_token           stop) {
+    [[maybe_unused]] StopToken                 stop) {
     ThrowUnsupported();
 }
 

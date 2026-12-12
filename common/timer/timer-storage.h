@@ -6,10 +6,12 @@
 #ifndef COMMON_TIMER_TIMER_STORAGE_H
 #define COMMON_TIMER_TIMER_STORAGE_H
 
+#include "timer-callback.h"
 #include "timer-entry.h"
 
 #include <array>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace XOS::Common::Detail {
@@ -30,7 +32,7 @@ public:
         if (free_ != kNoTimer) {
             const auto index = free_;
             auto&      entry = (*this)[index];
-            free_            = entry.next_;
+            free_            = entry.previous_;
             ++entry.generation_;
             return index;
         }
@@ -56,8 +58,8 @@ public:
 
         // Never wrap generation numbers, even when the same slot is reused indefinitely.
         if (entry.generation_ != std::numeric_limits<std::uint32_t>::max()) {
-            entry.next_ = free_;
-            free_       = index;
+            entry.previous_ = free_;
+            free_           = index;
         }
     }
 
@@ -75,8 +77,17 @@ public:
      * @param index Allocated slot index.
      * @return Stable callable storage, empty while the slot is free or invoking.
      */
-    [[nodiscard]] Timer::Callback& CallbackAt(TimerIndex index) noexcept {
-        return pages_[index / page_size_]->callbacks_[index % page_size_];
+    [[nodiscard]] TimerCallback& CallbackAt(TimerIndex index) noexcept {
+        return pages_[index / page_size_]->payloads_[index % page_size_].first;
+    }
+
+    /**
+     * @brief Access the repeat interval separately from frequently compared queue keys.
+     * @param index Allocated slot index.
+     * @return Repeat period in milliseconds, or zero for a one-shot timer.
+     */
+    [[nodiscard]] std::uint64_t& IntervalAt(TimerIndex index) noexcept {
+        return pages_[index / page_size_]->payloads_[index % page_size_].second;
     }
 
     /**
@@ -105,9 +116,9 @@ private:
         std::array<TimerEntry, page_size_> entries_;
 
         /**
-         * @brief Owned callables indexed alongside their timer metadata.
+         * @brief Keep a callback and its interval together for a single lookup at dispatch.
          */
-        std::array<Timer::Callback, page_size_> callbacks_;
+        std::array<std::pair<TimerCallback, std::uint64_t>, page_size_> payloads_;
     };
 
     /**

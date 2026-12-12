@@ -1,0 +1,11 @@
+# Activate only the null provider to prevent OpenSSL from auto-loading the default.
+openssl_conf = openssl_init
+
+[openssl_init]
+providers = providers
+
+[providers]
+null = null_provider
+
+[null_provider]
+activate = 1

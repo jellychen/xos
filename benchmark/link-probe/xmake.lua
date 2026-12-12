@@ -1,11 +1,18 @@
-if is_plat("macosx", "linux", "windows", "mingw", "bsd", "freebsd", "openbsd", "netbsd", "dragonfly") then
+local backend = XOS_LINK_PROBE_BUILD.backend
+if not backend or is_plat("macosx", "linux", "windows", "mingw", "bsd", "freebsd", "openbsd",
+    "netbsd", "dragonfly", "dragonflybsd") then
     target("link_probe_tests")
         set_kind("binary")
         set_default(false)
-        set_exceptions("cxx")
+        set_exceptions(XOS_LINK_PROBE_BUILD.platform.system == "wasi" and "no-cxx" or "cxx")
         add_deps("link-probe")
-        add_files("link-probe-tests.cc")
-        if is_plat("windows", "mingw") then
+        if backend then
+            add_files("link-probe-tests.cc")
+        else
+            add_files("sdk-consumer/main.cc")
+            add_defines("XOS_LINK_PROBE_EXPECT_UNSUPPORTED")
+        end
+        if backend == "windows" then
             add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
         end
         add_tests("link_probe", {timeout = 15})

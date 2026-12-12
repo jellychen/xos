@@ -4,6 +4,7 @@
  */
 
 #include "interface.h"
+#include "network-error.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -16,15 +17,10 @@
 #include <type_traits>
 #include <utility>
 
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
 #include <iphlpapi.h>
 #else
-#include <arpa/inet.h>
-#include <net/if.h>
-#if __has_include(<ifaddrs.h>)
-#include <ifaddrs.h>
-#define XOS_LANHELLO_HAS_IFADDRS
-#endif
+#include "posix-interfaces.h"
 #endif
 
 #if defined(__ANDROID__) && __ANDROID_API__ < 24
@@ -68,7 +64,7 @@ auto InterfaceFlags(Flags flags) noexcept {
 }
 #endif
 
-#if defined(_WIN32) || defined(XOS_LANHELLO_HAS_IFADDRS)
+#if defined(XOS_LANHELLO_WINSOCK) || defined(XOS_LANHELLO_HAS_IFADDRS)
 /**
  * @brief Copy an address into an interface snapshot.
  * @param interfaces Snapshot to append to.
@@ -98,6 +94,7 @@ void AddInterface(std::vector<Interface>& interfaces, unsigned index, const sock
     }
     interfaces.push_back(entry);
 }
+#endif
 
 /**
  * @brief Select a deterministic address for a link, preferring IPv6 link-local addresses.
@@ -120,7 +117,6 @@ auto InterfaceKey(const Interface& entry) noexcept {
         IN6_IS_ADDR_LINKLOCAL(&ipv6.sin6_addr) ? 0 : 1,
         std::string_view(reinterpret_cast<const char*>(&ipv6.sin6_addr), 16)};
 }
-#endif
 
 }  // namespace
 
@@ -129,7 +125,7 @@ auto InterfaceKey(const Interface& entry) noexcept {
  * @return False only when the required runtime functions are missing.
  */
 bool HasInterfaceEnumeration() noexcept {
-#if defined(_WIN32)
+#if defined(XOS_LANHELLO_WINSOCK)
     return true;
 #elif !defined(XOS_LANHELLO_HAS_IFADDRS)
     return false;
@@ -147,13 +143,13 @@ bool HasInterfaceEnumeration() noexcept {
  * @throws std::system_error If the operating system cannot list interfaces.
  */
 std::vector<Interface> GetInterfaces() {
-#if !defined(_WIN32) && !defined(XOS_LANHELLO_HAS_IFADDRS)
+#if !defined(XOS_LANHELLO_WINSOCK) && !defined(XOS_LANHELLO_HAS_IFADDRS)
     throw std::system_error(
         std::make_error_code(std::errc::operation_not_supported),
         "LanHello: interface enumeration unavailable");
 #else
     std::vector<Interface> interfaces;
-#ifdef _WIN32
+#ifdef XOS_LANHELLO_WINSOCK
     // Retry if the adapter inventory changes while IP Helper sizes the buffer.
     ULONG                         size = 15000;
     std::vector<std::max_align_t> storage;
@@ -207,17 +203,13 @@ std::vector<Interface> GetInterfaces() {
     }
     ifaddrs* addresses = nullptr;
     if (const auto status = listAddresses(&addresses); status != 0) {
-        const std::error_code error(status > 0 ? status : errno, std::generic_category());
-        throw std::system_error(
-            error == std::errc::function_not_supported
-                ? std::make_error_code(std::errc::operation_not_supported)
-                : error,
-            "LanHello: getifaddrs");
+        throw std::system_error(NetworkError(status > 0 ? status : errno), "LanHello: getifaddrs");
     }
     const std::unique_ptr<ifaddrs, decltype(releaseAddresses)> list(addresses, releaseAddresses);
     for (const auto* entry = list.get(); entry; entry = entry->ifa_next) {
-        constexpr unsigned kRequired = IFF_UP | IFF_RUNNING | IFF_MULTICAST;
-        if ((InterfaceFlags(entry->ifa_flags) & (kRequired | IFF_LOOPBACK)) == kRequired) {
+        if (entry->ifa_name && entry->ifa_addr &&
+            (InterfaceFlags(entry->ifa_flags) & (kRequiredInterfaceFlags | IFF_LOOPBACK)) ==
+                kRequiredInterfaceFlags) {
             AddInterface(interfaces, if_nametoindex(entry->ifa_name), entry->ifa_addr);
         }
     }

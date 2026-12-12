@@ -37,7 +37,7 @@ public:
             static_cast<void>(EmitEvent("ready", selected_));
             return true;
         }
-        if (name == "probe-file") {
+        if (name == "probe-file" || name == "src") {
             file_ = value;
             return true;
         }

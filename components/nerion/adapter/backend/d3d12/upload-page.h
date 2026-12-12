@@ -13,7 +13,7 @@
 namespace XOS::Nerion::Detail::D3D {
 
 /**
- * @brief A linear allocation page scoped to exactly one in-flight frame slot.
+ * @brief A mapped allocation for a slot's linear uploads or a shared immutable mesh range.
  */
 struct UploadPage {
     /**

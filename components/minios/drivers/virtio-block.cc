@@ -5,7 +5,7 @@
 
 #include "drivers/virtio-block.h"
 
-#include "arch/arm-common/virt-interrupt.h"
+#include "drivers/virtio-mmio.h"
 #include "arch/entry.h"
 #include "drivers/mmio.h"
 
@@ -41,9 +41,8 @@ struct Descriptor {
 };
 
 // Transport identity, device capacity and DMA state. All requests run on a single kernel CPU.
-constinit uintptr_t g_base      = 0;
-constinit unsigned  g_interrupt = 0;
-constinit uint64_t  g_capacity  = 0;
+constinit uintptr_t g_base     = 0;
+constinit uint64_t  g_capacity = 0;
 alignas(16) constinit Descriptor g_descriptors[kEntries]{};
 alignas(2) constinit volatile uint16_t g_avail[2 + kEntries]{};
 alignas(4) constinit volatile uint32_t g_used[1 + kEntries * 2]{};
@@ -101,37 +100,36 @@ bool Submit(uint32_t type, uint64_t sector, void* buffer, uint32_t bytes) noexce
 }
 
 /**
- * @brief Negotiates the VERSION_1 and FLUSH features and initializes the request ring.
- * @param base Detected transport MMIO address.
- * @param interrupt GIC interrupt ID corresponding to the transport.
- * @return True when the block device can accept writable requests.
+ * @brief Clears the published disk identity after DMA stops.
+ * @param device Released transport.
  */
-bool Start(uintptr_t base, unsigned interrupt) noexcept {
+void ReleaseDisk(Device&) noexcept {
+    g_base     = 0;
+    g_capacity = 0;
+    g_avail[1] = 0;
+    g_used[0]  = 0;
+}
+
+/**
+ * @brief Accepts the first writable disk with flush support.
+ * @param device Enumerated block transport.
+ * @return Whether the disk can serve the filesystem.
+ */
+ProbeResult ProbeDisk(Device& device) noexcept {
     constexpr uint32_t flush    = 1 << 9;
     constexpr uint32_t readOnly = 1 << 5;
-    Mmio32(base + 0x70)         = 0;
-    Mmio32(base + 0x70)         = 3;
-    Mmio32(base + 0x14)         = 0;
-    if ((Mmio32(base + 0x10) & (flush | readOnly)) != flush) {
-        return false;
+    const uintptr_t    base     = device.Resource().base_;
+    if (g_base || !device.Manage(ReleaseDisk) || !BeginVirtio(device, flush, readOnly)) {
+        return ProbeResult::REJECT;
     }
-    Mmio32(base + 0x14) = 1;
-    if ((Mmio32(base + 0x10) & 1) == 0) {
-        return false;
-    }
-    Mmio32(base + 0x24) = 0;
-    Mmio32(base + 0x20) = flush;
-    Mmio32(base + 0x24) = 1;
-    Mmio32(base + 0x20) = 1;
-    Mmio32(base + 0x70) = 11;
     Mmio32(base + 0x30) = 0;
-    if ((Mmio32(base + 0x70) & 8) == 0 || Mmio32(base + 0x34) < kEntries) {
-        return false;
+    if (Mmio32(base + 0x34) < kEntries) {
+        return ProbeResult::REJECT;
     }
 
     g_capacity = Mmio32(base + 0x100) | (static_cast<uint64_t>(Mmio32(base + 0x104)) << 32);
     if (g_capacity == 0) {
-        return false;
+        return ProbeResult::REJECT;
     }
     Mmio32(base + 0x38) = kEntries;
     WriteAddress(base + 0x80, g_descriptors);
@@ -140,28 +138,16 @@ bool Start(uintptr_t base, unsigned interrupt) noexcept {
     asm volatile("dmb sy" ::: "memory");
     Mmio32(base + 0x44) = 1;
     g_base              = base;
-    g_interrupt         = interrupt;
-    EnableVirtInterrupt(interrupt);
-    Mmio32(base + 0x70) = 15;
-    return true;
+    StartVirtio(device);
+    return ProbeResult::BOUND;
 }
 
 }  // namespace
 
 /**
- * @brief Starts the first compatible VirtIO block transport on Arm virt.
+ * @brief Device ID 2 identifies a block transport.
  */
-void InitializeBlockDevice() noexcept {
-    for (unsigned slot = 0; slot < 32; ++slot) {
-        const uintptr_t base = 0x0a000000 + 0x200 * slot;
-        if (Mmio32(base) == 0x74726976 && Mmio32(base + 4) == 2 && Mmio32(base + 8) == 2) {
-            if (!Start(base, 48 + slot)) {
-                Mmio32(base + 0x70) = 0x80;
-            }
-            return;
-        }
-    }
-}
+constinit const Driver kVirtioBlock{"virtio-blk", 2, ProbeDisk, nullptr, AcknowledgeVirtio};
 
 /**
  * @brief Reports the number of addressable sectors.
@@ -191,16 +177,6 @@ bool TransferBlocks(uint64_t sector, void* buffer, unsigned count, bool write) n
  */
 bool FlushBlockDevice() noexcept {
     return Submit(kFlush, 0, nullptr, 0);
-}
-
-/**
- * @brief Deasserts the block device interrupt line.
- * @param interrupt Active controller interrupt ID.
- */
-void AcknowledgeBlockDevice(unsigned interrupt) noexcept {
-    if (g_base != 0 && interrupt == g_interrupt) {
-        Mmio32(g_base + 0x64) = Mmio32(g_base + 0x60);
-    }
 }
 
 }  // namespace XOS::MiniOS::Detail

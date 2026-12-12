@@ -8,6 +8,7 @@
 #include "../geometry/segment-distance.h"
 #include "../geometry/extrusion-segments.h"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <optional>

@@ -1,0 +1,34 @@
+/**
+ * @file runtime-check.cc.in
+ * @brief Compile the event bus prerequisites with the target toolchain without running them.
+ */
+
+#include "components/subscriber/event-bus.h"
+
+#include <deque>
+#include <span>
+#include <unordered_map>
+
+#if !defined(__cpp_rtti) && !defined(_CPPRTTI) && !defined(__GXX_RTTI)
+#error The event bus requires runtime type information.
+#endif
+
+#if defined(__STDC_HOSTED__) && !__STDC_HOSTED__
+#error The event bus requires a hosted C++ runtime.
+#endif
+
+/**
+ * @brief Exercise the same locks, thread-local storage, RTTI and containers as dispatch.
+ * @return The first queued value.
+ */
+int main() {
+    using namespace XOS::Subscriber::Detail;
+    Mutex first;
+    Mutex second;
+    const PairLock lock(first, second);
+    std::unordered_map<std::type_index, std::deque<int>> queues;
+    thread_local int value = 0;
+    auto& queue = queues[typeid(int)];
+    queue.push_back(++value);
+    return queue.front();
+}

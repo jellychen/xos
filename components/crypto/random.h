@@ -6,6 +6,10 @@
 #ifndef XOS_CRYPTO_RANDOM_H
 #define XOS_CRYPTO_RANDOM_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_BACKEND
+
 #include "bytes.h"
 
 #include <string>
@@ -77,5 +81,7 @@ std::span<std::uint8_t> GetRandomValues(std::span<std::uint8_t> buffer);
 [[nodiscard]] bool TimingSafeEqual(ByteView first, ByteView second);
 
 }  // namespace XOS::Crypto
+
+#endif  // XOS_CRYPTO_HAS_BACKEND
 
 #endif

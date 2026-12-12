@@ -6,44 +6,11 @@
 #ifndef NXR_PLATFORM_SURFACE_H
 #define NXR_PLATFORM_SURFACE_H
 
+#include "surface-kind.h"
+
 #include <memory>
 
 namespace XOS::Nerion {
-
-/**
- * @brief Type of host object held by the surface adapter.
- */
-enum class SurfaceKind {
-    /**
-     * @brief CAMetalLayer on macOS, iOS, tvOS or visionOS.
-     */
-    APPLE_LAYER,
-
-    /**
-     * @brief HWND on Windows.
-     */
-    WIN32_WINDOW,
-
-    /**
-     * @brief ANativeWindow on Android.
-     */
-    ANDROID_WINDOW,
-
-    /**
-     * @brief Linux X11 Display and Window.
-     */
-    X11_WINDOW,
-
-    /**
-     * @brief Linux Wayland display and wl_surface.
-     */
-    WAYLAND_SURFACE,
-
-    /**
-     * @brief CAEAGLLayer for native iOS OpenGL ES presentation.
-     */
-    APPLE_EAGL_LAYER
-};
 
 /**
  * @brief Native presentation object supplied by the application, with optional retained ownership.
@@ -74,6 +41,16 @@ public:
      */
     [[nodiscard]] static Surface BorrowWin32(void* window) {
         return Borrow(SurfaceKind::WIN32_WINDOW, window);
+    }
+
+    /**
+     * @brief Borrow a HarmonyOS native window shared by EGL and Vulkan.
+     * @param window OHNativeWindow kept alive until the renderer detaches.
+     * @return A surface that never acquires ownership of the native window.
+     * @throws std::invalid_argument If the native handle is null.
+     */
+    [[nodiscard]] static Surface BorrowOhos(void* window) {
+        return Borrow(SurfaceKind::OHOS_WINDOW, window);
     }
 
     /**

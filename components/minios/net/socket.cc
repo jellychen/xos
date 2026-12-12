@@ -6,8 +6,12 @@
 #include "process/pipe.h"
 
 #include "net/socket.h"
+#include "net/wire.h"
+#include "process/io-wait.h"
+#include "process/epoll.h"
 
 #include "abi/poll.h"
+#include "kernel/frame-allocator.h"
 
 #include "net/dhcp.h"
 #include "net/datagram.h"
@@ -19,9 +23,10 @@ namespace {
 
 using namespace Abi;
 
-// At most sixteen globally live UDP sockets, each with four bounded ingress packets.
-constexpr unsigned kSockets = 16;
-constexpr unsigned kPackets = 4;
+// Port buckets hold bound sockets only. Queue storage follows actual ingress.
+constexpr unsigned kPortBuckets    = 128;
+constexpr unsigned kFirstEphemeral = 49152;
+constexpr unsigned kPackets        = 4;
 
 /**
  * @brief One process-owned descriptor and its bounded receive queue.
@@ -31,6 +36,8 @@ struct Socket : OpenDescription {
      * @brief Bound address and port, initially zero.
      */
     Endpoint local_;
+    /** @brief IPv6 local transport uses its own namespace and accepts only :: and ::1. */
+    bool ipv6_;
     /**
      * @brief Oldest pending datagram index.
      */
@@ -39,42 +46,77 @@ struct Socket : OpenDescription {
      * @brief Number of queued datagrams.
      */
     unsigned count_;
-    /**
-     * @brief Device-independent UDP payloads.
-     */
-    Datagram packets_[kPackets];
+    /** @brief Only queued packets own payload storage. */
+    Datagram* packets_[kPackets];
+    /** @brief Next socket in the same port bucket. */
+    Socket* next_;
+    /** @brief Incoming link, null until explicitly or implicitly bound. */
+    Socket** link_;
 };
 
-constinit Socket   g_sockets[kSockets]{};
-constinit uint16_t g_ephemeral = 49152;
+constinit KernelObjectPool<Socket>   g_sockets;
+constinit KernelObjectPool<Datagram> g_packets;
+constinit Socket*                    g_ports[kPortBuckets]{};
+constinit uint16_t                   g_ephemeral = kFirstEphemeral;
 
-/**
- * @brief Checks wildcard-aware ownership of a local address.
- * @param endpoint Candidate bind address.
- * @return True when another live socket overlaps the endpoint.
- */
-bool InUse(Endpoint endpoint) noexcept {
-    for (const Socket& socket : g_sockets) {
-        if (socket.references_ != 0 && socket.local_.port_ == endpoint.port_ &&
-            (socket.local_.address_ == 0 || endpoint.address_ == 0 ||
-             socket.local_.address_ == endpoint.address_)) {
-            return true;
+/** @brief Returns the first overlapping binding, respecting wildcard addresses. */
+Socket* Lookup(Endpoint endpoint, bool ipv6) noexcept {
+    for (Socket* it = g_ports[endpoint.port_ % kPortBuckets]; it; it = it->next_) {
+        if (it->ipv6_ == ipv6 && it->local_.port_ == endpoint.port_ &&
+            (!it->local_.address_ || !endpoint.address_ ||
+             it->local_.address_ == endpoint.address_)) {
+            return it;
         }
     }
-    return false;
+    return nullptr;
+}
+
+/** @brief Registers a validated exclusive binding on explicit bind or first send. */
+void Register(Socket& socket, Endpoint local) noexcept {
+    Socket*& head = g_ports[local.port_ % kPortBuckets];
+    socket.local_ = local;
+    socket.next_  = head;
+    socket.link_  = &head;
+    if (head) {
+        head->link_ = &socket.next_;
+    }
+    head = &socket;
+}
+
+/** @brief Discards the oldest datagram after successful delivery or final close. */
+void Pop(Socket& socket) noexcept {
+    g_packets.Destroy(*socket.packets_[socket.head_]);
+    socket.packets_[socket.head_] = nullptr;
+    socket.head_                  = (socket.head_ + 1) % kPackets;
+    --socket.count_;
+}
+
+/** @brief Drops the port reservation and all unread payloads on last close. */
+void ReleaseSocket(OpenDescription& description) noexcept {
+    auto& socket = static_cast<Socket&>(description);
+    if (socket.link_) {
+        *socket.link_ = socket.next_;
+        if (socket.next_) {
+            socket.next_->link_ = socket.link_;
+        }
+    }
+    while (socket.count_) {
+        Pop(socket);
+    }
+    g_sockets.Destroy(socket);
 }
 
 /**
  * @brief Allocates an unoccupied ephemeral UDP port.
  * @return Port number or zero on exhaustion.
  */
-uint16_t AllocatePort() noexcept {
-    for (unsigned attempt = 0; attempt <= kSockets; ++attempt) {
+uint16_t AllocatePort(bool ipv6) noexcept {
+    for (unsigned attempt = 0; attempt <= UINT16_MAX - kFirstEphemeral; ++attempt) {
         const uint16_t candidate = g_ephemeral++;
-        if (g_ephemeral < 49152) {
-            g_ephemeral = 49152;
+        if (g_ephemeral < kFirstEphemeral) {
+            g_ephemeral = kFirstEphemeral;
         }
-        if (!InUse({0, candidate})) {
+        if (!Lookup({0, candidate}, ipv6)) {
             return candidate;
         }
     }
@@ -88,27 +130,86 @@ uint16_t AllocatePort() noexcept {
  * @return Caller-local descriptor or negated error.
  */
 int Open(Process& process, const uint64_t* args) noexcept {
-    if (args[0] != kInet || (args[1] & ~kSocketCreationFlags) != kDatagram ||
+    if ((args[0] != kInet && args[0] != kInet6) || (args[1] & ~kSocketCreationFlags) != kDatagram ||
         (args[2] != 0 && args[2] != Abi::kUdp)) {
         return -kUnsupported;
     }
 
-    for (Socket& socket : g_sockets) {
-        if (socket.references_ == 0) {
-            const unsigned status                 = kReadWrite | (args[1] & kOpenNonblock);
-            static_cast<OpenDescription&>(socket) = {DescriptorKind::SOCKET, 0, nullptr, status};
-            const int fd                          = ClaimDescriptor(
-                process, socket, (args[1] & kOpenCloseOnExec) != 0 ? kCloseOnExec : 0);
-            if (fd < 0) {
-                return -kFileLimit;
-            }
-            socket.local_ = {};
-            socket.head_  = 0;
-            socket.count_ = 0;
-            return fd;
-        }
+    Socket* socket = g_sockets.Create();
+    if (!socket) {
+        return -kNoMemory;
     }
-    return -kFileLimit;
+    socket->ipv6_    = args[0] == kInet6;
+    socket->kind_    = DescriptorKind::SOCKET;
+    socket->release_ = ReleaseSocket;
+    socket->status_  = kReadWrite | (args[1] & kOpenNonblock);
+    const int fd =
+        ClaimDescriptor(process, *socket, (args[1] & kOpenCloseOnExec) != 0 ? kCloseOnExec : 0);
+    if (fd < 0) {
+        g_sockets.Destroy(*socket);
+    }
+    return fd;
+}
+
+/**
+ * @brief Decodes the full 128-bit address before selecting an IPv6 local route.
+ * @details Only wildcard and loopback are representable by this local transport.
+ * Other addresses must never fall through to the IPv4 routing table.
+ */
+int ReadUdpAddress(
+    const Socket&       socket,
+    const AddressSpace& space,
+    uintptr_t           pointer,
+    size_t              length,
+    Endpoint&           endpoint,
+    bool                binding) noexcept {
+    if (!socket.ipv6_) {
+        return ReadEndpoint(space, pointer, length, endpoint);
+    }
+    uint8_t bytes[28];
+    if (length < sizeof(bytes)) {
+        return -kInvalid;
+    }
+    if (!space.Read(bytes, pointer, sizeof(bytes))) {
+        return -kFault;
+    }
+    if (bytes[0] != kInet6 || bytes[1]) {
+        return -kUnsupported;
+    }
+    bool local = bytes[23] <= 1;
+    for (unsigned i = 8; i < 23; ++i) {
+        local &= bytes[i] == 0;
+    }
+    if (!local) {
+        return binding ? -kAddressUnavailable : -kNetworkUnreachable;
+    }
+    endpoint = {binding ? static_cast<uint32_t>(bytes[23]) : 1u, ReadBe16(bytes + 2)};
+    return 0;
+}
+
+/** @brief Copies a possibly truncated sockaddr while reporting the full ABI byte length. */
+bool WriteUdpAddress(
+    const Socket& socket,
+    AddressSpace& space,
+    Endpoint      endpoint,
+    uintptr_t     name,
+    uintptr_t     length) noexcept {
+    if (!name || !socket.ipv6_) {
+        return WriteEndpoint(space, endpoint, name, length);
+    }
+    uint8_t bytes[28]{};
+    bytes[0] = kInet6;
+    WriteBe16(bytes + 2, endpoint.port_);
+    bytes[23]             = endpoint.address_ ? 1 : 0;
+    const uint32_t actual = sizeof(bytes);
+    uint32_t       capacity;
+    if (!space.Read(&capacity, length, sizeof(capacity))) {
+        return false;
+    }
+    const size_t count = capacity < actual ? capacity : actual;
+    return space.PrepareWrite(name, count) && space.PrepareWrite(length, sizeof(actual)) &&
+           space.WriteDirect(name, bytes, count) &&
+           space.WriteDirect(length, &actual, sizeof(actual));
 }
 
 /**
@@ -120,23 +221,24 @@ int Open(Process& process, const uint64_t* args) noexcept {
  */
 int Bind(Socket& socket, const Process& process, const uint64_t* args) noexcept {
     Endpoint  local{};
-    const int error = ReadEndpoint(process.space_, args[1], args[2], local);
+    const int error = ReadUdpAddress(socket, process.space_, args[1], args[2], local, true);
     if (error != 0) {
         return error;
     }
     if (socket.local_.port_ != 0) {
         return -kInvalid;
     }
-    if (!IsBindable(local.address_)) {
+    if (!socket.ipv6_ && !IsBindable(local.address_)) {
         return -kAddressUnavailable;
     }
     if (local.port_ == 0) {
-        local.port_ = AllocatePort();
+        local.port_ = AllocatePort(socket.ipv6_);
     }
-    if (local.port_ == 0 || local.port_ == kDhcpClientPort || InUse(local)) {
+    if (local.port_ == 0 || (!socket.ipv6_ && local.port_ == kDhcpClientPort) ||
+        Lookup(local, socket.ipv6_)) {
         return -kAddressInUse;
     }
-    socket.local_ = local;
+    Register(socket, local);
     return 0;
 }
 
@@ -155,7 +257,7 @@ int Send(Socket& socket, const Process& process, const uint64_t* args) noexcept 
         return -kMessageSize;
     }
     Endpoint  target{};
-    const int error = ReadEndpoint(process.space_, args[4], args[5], target);
+    const int error = ReadUdpAddress(socket, process.space_, args[4], args[5], target, false);
     if (error != 0) {
         return error;
     }
@@ -167,10 +269,17 @@ int Send(Socket& socket, const Process& process, const uint64_t* args) noexcept 
         return -kFault;
     }
     if (socket.local_.port_ == 0) {
-        socket.local_.port_ = AllocatePort();
-        if (socket.local_.port_ == 0) {
+        const uint16_t port = AllocatePort(socket.ipv6_);
+        if (!port) {
             return -kAddressInUse;
         }
+        Register(socket, {0, port});
+    }
+    if (socket.ipv6_) {
+        if (DeliverDatagram({1, socket.local_.port_}, target, payload, args[2], true)) {
+            WakeIo();
+        }
+        return static_cast<int>(args[2]);
     }
     return SendDatagram(socket.local_, target, payload, args[2]);
 }
@@ -193,20 +302,49 @@ int Receive(Socket& socket, Process& process, Syscall call, const uint64_t* args
                                                                                  : kWaitForIo;
     }
 
-    const Datagram& packet = socket.packets_[socket.head_];
+    const Datagram& packet = *socket.packets_[socket.head_];
     const size_t    copied = packet.length_ < args[2] ? packet.length_ : args[2];
     if (!process.space_.PrepareWrite(args[1], copied) ||
         (call == Syscall::RECVFROM &&
-         !WriteEndpoint(process.space_, packet.source_, args[4], args[5])) ||
+         !WriteUdpAddress(socket, process.space_, packet.source_, args[4], args[5])) ||
         !process.space_.WriteDirect(args[1], packet.bytes_, copied)) {
         return -kFault;
     }
-    socket.head_ = (socket.head_ + 1) % kPackets;
-    --socket.count_;
+    Pop(socket);
+    NotifyReadiness(socket, 0);
     return static_cast<int>(copied);
 }
 
 }  // namespace
+
+/**
+ * @brief Commits one dequeue only after scattering the complete requested prefix.
+ * @param process User destination owner.
+ * @param description Validated datagram socket.
+ * @param vectors Stable destination snapshot.
+ * @param entries Vector count.
+ * @param length Aggregate user capacity.
+ * @return Bytes delivered, error or I/O wait marker.
+ */
+int ReadDatagram(
+    Process&         process,
+    OpenDescription& description,
+    const IoVector*  vectors,
+    unsigned         entries,
+    size_t           length) noexcept {
+    auto& socket = static_cast<Socket&>(description);
+    if (!socket.count_) {
+        return (socket.status_ & kOpenNonblock) ? -kAgain : kWaitForIo;
+    }
+    const Datagram& packet = *socket.packets_[socket.head_];
+    const size_t    copied = packet.length_ < length ? packet.length_ : length;
+    if (!ScatterInput(process.space_, vectors, entries, packet.bytes_, copied)) {
+        return -kFault;
+    }
+    Pop(socket);
+    NotifyReadiness(socket, 0);
+    return static_cast<int>(copied);
+}
 
 /**
  * @brief Delivers one datagram to the matching port/address pair.
@@ -220,26 +358,28 @@ bool DeliverDatagram(
     Endpoint       source,
     Endpoint       destination,
     const uint8_t* payload,
-    size_t         length) noexcept {
+    size_t         length,
+    bool           ipv6) noexcept {
     if (destination.port_ == 0 || length > kUdpPayload) {
         return false;
     }
-    for (Socket& socket : g_sockets) {
-        if (socket.references_ == 0 || socket.local_.port_ != destination.port_ ||
-            (socket.local_.address_ != 0 && socket.local_.address_ != destination.address_) ||
-            socket.count_ == kPackets) {
-            continue;
-        }
-        Datagram& packet = socket.packets_[(socket.head_ + socket.count_) % kPackets];
-        packet.source_   = source;
-        packet.length_   = length;
-        for (size_t index = 0; index < length; ++index) {
-            packet.bytes_[index] = payload[index];
-        }
-        ++socket.count_;
-        return true;
+    Socket* socket = Lookup(destination, ipv6);
+    if (!socket || socket->count_ == kPackets) {
+        return false;
     }
-    return false;
+    Datagram* packet = g_packets.Create();
+    if (!packet) {
+        return false;
+    }
+    packet->source_ = source;
+    packet->length_ = length;
+    for (size_t index = 0; index < length; ++index) {
+        packet->bytes_[index] = payload[index];
+    }
+    socket->packets_[(socket->head_ + socket->count_) % kPackets] = packet;
+    ++socket->count_;
+    NotifyReadiness(*socket, kPollReadMask);
+    return true;
 }
 
 /**
@@ -252,7 +392,14 @@ bool DeliverDatagram(
 int64_t DispatchSocket(Process& process, Syscall call, const uint64_t* args) noexcept {
     if ((call == Syscall::SOCKET && (args[1] & ~kSocketCreationFlags) == kStream) ||
         (call != Syscall::SOCKET && GetDescriptor(process, args[0]) == DescriptorKind::STREAM)) {
-        return DispatchTcpSocket(process, call, args);
+        const int64_t result = DispatchTcpSocket(process, call, args);
+        if (call != Syscall::SOCKET) {
+            auto& file = *process.descriptors_[args[0]].Get();
+            if (file.Watched()) {
+                NotifyReadiness(file, 0);
+            }
+        }
+        return result;
     }
     if (call == Syscall::SOCKET) {
         return Open(process, args);
@@ -270,7 +417,9 @@ int64_t DispatchSocket(Process& process, Syscall call, const uint64_t* args) noe
     case Syscall::WRITE:
     case Syscall::SEND:     return -kDestinationRequired;
     case Syscall::GETSOCKNAME:
-        return ReadSocketName(process.space_, socket->local_, args[1], args[2]);
+        return args[1] && WriteUdpAddress(*socket, process.space_, socket->local_, args[1], args[2])
+                   ? 0
+                   : -kFault;
     case Syscall::GETPEERNAME: return -kNotConnected;
     case Syscall::GETSOCKOPT:
         if (args[1] == kSocketLevel && (args[2] == kSocketType || args[2] == kSocketError)) {
@@ -294,6 +443,11 @@ uint16_t SocketEvents(OpenDescription& description, uint16_t requested) noexcept
     }
     const auto& socket = static_cast<const Socket&>(description);
     return kPollWriteMask | (socket.count_ != 0 ? kPollReadMask : 0);
+}
+
+size_t DatagramLength(const OpenDescription& file) noexcept {
+    const auto& socket = static_cast<const Socket&>(file);
+    return socket.count_ ? socket.packets_[socket.head_]->length_ : 0;
 }
 
 }  // namespace XOS::MiniOS::Detail

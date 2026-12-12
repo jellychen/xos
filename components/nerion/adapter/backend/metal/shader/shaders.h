@@ -262,12 +262,45 @@ vertex Varying CompositeVertex(uint index [[vertex_id]]) {
     return {float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0), uv, float4(1.0)};
 }
 
-fragment float4 CompositeFragment(Varying in [[stage_in]], constant float2& filters [[buffer(0)]],
+fragment float4 CompositeFragment(Varying in [[stage_in]], constant float4& filters [[buffer(0)]],
                                   texture2d<float> image [[texture(0)]]) {
     // Retained View images can differ from the rounded destination extent by a pixel.
     // Resample their premultiplied edges the same way as the other backends.
     constexpr sampler imageSampler(address::clamp_to_edge, filter::linear);
-    float4 color = image.sample(imageSampler, in.uv);
+    float4 color;
+    float2 offset = filters.zw;
+    /*
+     * Eevee Film uses a Gaussian fit of the Blackman-Harris reconstruction
+     * filter. A radius of 1.5 pixels limits the gather to a 3 by 3 footprint.
+     * Keep the ordinary composite on its single filtered texture lookup.
+     */
+    if (dot(offset, offset) > 0.0) {
+        int2 extent = int2(image.get_width(), image.get_height());
+        int2 center = int2(in.uv * float2(extent));
+        float weightSum = 0.0;
+        color = float4(0.0, 0.0, 0.0, 0.0);
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                float2 delta = float2(float(x), float(y)) + offset;
+                float distance2 = dot(delta, delta);
+                if (distance2 < 2.25) {
+                    int2 pixel = clamp(center + int2(x, y), int2(0, 0), extent - int2(1, 1));
+                    float4 tap = image.read(uint2(pixel));
+                    /*
+                     * Use YCoCg luminance to bound the influence of an isolated
+                     * HDR highlight before it enters the linear accumulation.
+                     */
+                    float light = max(0.0, dot(tap.rgb, float3(0.25, 0.5, 0.25)));
+                    float weight = exp(-0.5 * distance2 / (2.25 * 0.284 * 0.284)) / (4.0 + light);
+                    color += tap * weight;
+                    weightSum += weight;
+                }
+            }
+        }
+        color /= weightSum;
+    } else {
+        color = image.sample(imageSampler, in.uv);
+    }
     float luma = dot(color.rgb, float3(0.2126, 0.7152, 0.0722));
     color.rgb = mix(color.rgb, float3(luma), filters.x);
     return color * filters.y;
@@ -302,6 +335,7 @@ inline std::string MetalShaderSource() {
         .append(metalHalftone)
         .append(metalBokehFragment)
         .append(MetalOcclusionSource())
+        .append(MetalOcclusionSource(true))
         .append(metalTransition)
         .append(metalRenderPixelated)
         .append(metalOutline)

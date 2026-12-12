@@ -18,6 +18,7 @@
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
 #include "view/controller/ext/web.h"
 #endif
+#include "common/container/inlined-vector.h"
 #include "common/functional/scope-exit.h"
 
 #include <algorithm>
@@ -25,6 +26,12 @@
 #include <utility>
 
 namespace XOS::UI {
+
+/**
+ * @brief Keeps the usual eight-level route on the dispatch stack, including nested dispatch.
+ */
+class ElementHost::InputPath final : public Common::SmallVector<std::shared_ptr<Element>, 8> {};
+
 namespace {
 
 /**
@@ -234,7 +241,8 @@ void ElementHost::SynchronizeWebViews(SkCanvas& canvas, float scale) {
     if (web_views_.empty() || window_->IsClosed()) {
         return;
     }
-    const auto active = web_views_;
+    // A native callback can close or reparent another browser during synchronization.
+    const Common::SmallVector<std::weak_ptr<WebView>, 4> active(web_views_.begin(), web_views_.end());
     for (const auto& entry : active) {
         const auto view = entry.lock();
         if (!view || view->registered_host_ != this) {
@@ -531,7 +539,7 @@ void ElementHost::OnPointer(PointerEvent event) {
             UpdatePointerCursor();
         }
     });
-    std::vector<std::shared_ptr<Element>> path;
+    InputPath path;
     if (useCapture) {
         if (!release) {
             UpdatePointerCursor();
@@ -733,7 +741,7 @@ bool ElementHost::OnFileDrop(FileDropEvent event) {
  * @param event Pointer position in the window hosting the target tree.
  */
 void ElementHost::DispatchContextMenu(PointerEvent event) {
-    std::vector<std::shared_ptr<Element>> path;
+    InputPath path;
     const auto point = SkPoint::Make(event.x_, event.y_);
     if (!point.isFinite() || !HitWindow(point, &path) || !path.back()->IsEnabled()) {
         return;
@@ -1339,7 +1347,7 @@ void ElementHost::DispatchEvent(
 
     // Ordinary pointer input already owns a stable route. Semantic and captured events
     // construct their route from the live tree before the first listener runs.
-    std::vector<std::shared_ptr<Element>>     ownedAncestors;
+    InputPath                                 ownedAncestors;
     std::shared_ptr<Element>                  ownedTarget;
     std::span<const std::shared_ptr<Element>> ancestors;
     if (hitPath.empty()) {
@@ -1450,7 +1458,7 @@ void ElementHost::DispatchEvent(
 Element* ElementHost::Hit(
     const std::shared_ptr<Element>&        view,
     SkPoint                                point,
-    std::vector<std::shared_ptr<Element>>* path,
+    InputPath* path,
     HitTestMode                            mode) {
     if (!view->IsPresented()) {
         return nullptr;

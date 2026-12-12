@@ -23,7 +23,29 @@ public:
     CanvasView();
 
     /**
-     * @brief Paint content into the view's offscreen layer on the UI thread.
+     * @brief Apply XML layer-cache or a standard element attribute.
+     * @param name Attribute name.
+     * @param value Serialized attribute value.
+     * @return True when accepted.
+     */
+    bool SetAttribute(std::string_view name, std::string_view value) override;
+
+    /**
+     * @brief Choose independent cached pixels or direct painting into the scene.
+     * @param enabled True (default) to isolate drawing on a retained offscreen surface.
+     * @details Direct handlers draw the current clip from application state and blend with
+     *          the scene. An ancestor tile cache can retain their output collectively.
+     */
+    void SetLayerCachingEnabled(bool enabled) noexcept;
+
+    /**
+     * @brief Query the configured drawing mode.
+     * @return True when this view uses an independent offscreen layer.
+     */
+    [[nodiscard]] bool IsLayerCachingEnabled() const noexcept;
+
+    /**
+     * @brief Paint content into the active logical canvas on the UI thread.
      * @param handler Receiver for the borrowed canvas, or empty to clear the content.
      * @details Coordinates are logical pixels. The pointer is valid only in the callback.
      *          Draw the contents of the current clip from application state.
@@ -56,7 +78,9 @@ public:
 private:
 
     /** @brief Refresh all caller-drawn pixels on the next system paint. */
-    void OnContentInvalidated() noexcept override { full_damage_ = true; }
+    void OnContentInvalidated() noexcept override {
+        full_damage_ = true;
+    }
 
     /**
      * @brief Refresh the offscreen layer when needed and composite its image.
@@ -86,9 +110,14 @@ private:
     bool full_damage_ = true;
 
     /**
-     * @brief Whether application drawing is currently using the layer's borrowed canvas.
+     * @brief Geometry at callback entry, borrowed until the handler returns.
      */
-    bool drawing_ = false;
+    const CanvasMetrics* active_metrics_ = nullptr;
+
+    /**
+     * @brief True when callbacks draw on an independent retained surface.
+     */
+    bool cache_enabled_ = true;
 };
 
 }

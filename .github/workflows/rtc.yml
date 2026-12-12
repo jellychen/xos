@@ -1,0 +1,133 @@
+name: RTC platform checks
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/rtc.yml
+      - components/rtc/**
+      - benchmark/rtc/**
+      - benchmark/mimalloc/run-wasi.mjs
+      - benchmark/run-clean.py
+      - common/platform.lua
+      - common/types/result.h
+      - common/types/system-support.h
+      - xmake.lua
+      - xmake.config.lua
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: macOS-arm64, runner: macos-15}
+          - {target: Linux-x64, runner: ubuntu-24.04}
+          - {target: Linux-arm64, runner: ubuntu-24.04-arm}
+          - {target: Windows-x64, runner: windows-2025}
+          - {target: Windows-arm64, runner: windows-11-arm}
+          - {target: iOS-arm64, runner: macos-15}
+          - {target: Android-arm64, runner: ubuntu-24.04}
+          - {target: Android-armv7, runner: ubuntu-24.04}
+          - {target: OpenHarmony-arm64, runner: macos-15}
+    defaults:
+      run:
+        shell: bash
+    env:
+      RTC_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.12"
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.1"
+      - name: Verify platform selection and the SDK-free backend
+        if: matrix.target == 'macOS-arm64'
+        run: |
+          xmake lua benchmark/rtc/platform-check.lua
+          python benchmark/run-clean.py --rtc_only=y --rtc_stub=y -y -- xmake test 'rtc-loopback/unsupported'
+          # Exercise cross-target configuration with host Clang so the consumer can run here.
+          for system in FreeBSD NetBSD OpenBSD "DragonFly BSD" BSD Solaris AIX Haiku Cygwin Generic; do
+            python benchmark/run-clean.py --rtc_only=y -p cross -a arm64 --toolchain=clang \
+              "--target_os=$system" -y -- xmake test 'rtc-loopback/unsupported'
+          done
+          for spec in watchos:arm64_32 appletvos:arm64 applexros:arm64; do
+            python benchmark/run-clean.py --rtc_only=y -p "${spec%:*}" -a "${spec#*:}" -y -- xmake build rtc-loopback
+          done
+          python benchmark/run-clean.py --rtc_only=y -p iphoneos -a arm64 --appledev=simulator -y -- xmake build rtc-loopback
+      - name: Install Linux headers and compiler
+        if: startsWith(matrix.target, 'Linux-')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-20 libx11-dev
+          echo "/usr/lib/llvm-20/bin" >> "$GITHUB_PATH"
+      - name: Install Android NDK
+        if: startsWith(matrix.target, 'Android-')
+        run: sdkmanager "ndk;29.0.14206865"
+      - name: Install OpenHarmony native SDK
+        if: startsWith(matrix.target, 'OpenHarmony-')
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 --output ohsdk.tar.gz \
+            'https://repo.huaweicloud.com/openharmony/os/5.0.0-Release/L2-SDK-MAC-M1-PUBLIC.tar.gz'
+          echo '55251a081bb4a18c42a7f6c482f34e8c38ce0a3b95cef9dd8548019c25e9dc87  ohsdk.tar.gz' | shasum -a 256 -c -
+          sdk_zip=sdk/packages/ohos-sdk/darwin/native-darwin-arm64-5.0.0.71-Release.zip
+          tar -xzf ohsdk.tar.gz "$sdk_zip"
+          unzip -q "$sdk_zip"
+      - name: Link a native consumer and run desktop loopback tests
+        run: |
+          flags=(--rtc_only=y -m release -y)
+          command=(xmake test -v 'rtc-loopback/*')
+          case "$RTC_TARGET" in
+            Linux-*) flags+=(--toolchain=clang) ;;
+            iOS-*) flags+=(-p iphoneos -a arm64); command=(xmake build rtc-loopback) ;;
+            Windows-arm64) flags+=(-a arm64) ;;
+            Android-*)
+              arch=arm64-v8a
+              if [[ "$RTC_TARGET" == Android-armv7 ]]; then arch=armeabi-v7a; fi
+              flags+=(-p android -a "$arch" "--ndk=$ANDROID_HOME/ndk/29.0.14206865")
+              command=(xmake build rtc-loopback)
+              ;;
+            OpenHarmony-*) flags+=(-p harmony -a arm64-v8a --toolchain=hdk "--sdk=$RUNNER_TEMP/native"); command=(xmake build rtc-loopback) ;;
+          esac
+          python benchmark/run-clean.py "${flags[@]}" -- "${command[@]}"
+
+  webassembly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.1"
+      - name: Test Emscripten without native WebRTC
+        run: |
+          emsdk="$RUNNER_TEMP/emsdk"
+          git clone --depth 1 --branch 5.0.0 https://github.com/emscripten-core/emsdk.git "$emsdk"
+          "$emsdk/emsdk" install 5.0.0
+          "$emsdk/emsdk" activate 5.0.0
+          source "$emsdk/emsdk_env.sh"
+          python3 benchmark/run-clean.py --rtc_only=y -p wasm -a wasm32 "--emsdk=$emsdk" -y -- \
+            xmake test 'rtc-loopback/unsupported'
+      - name: Test WASI without native WebRTC
+        run: |
+          sdk=wasi-sdk-34.0-x86_64-linux
+          curl --fail --location --retry 3 \
+            "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$sdk.tar.gz" \
+            --output "$RUNNER_TEMP/$sdk.tar.gz"
+          sha256sum --check <<< "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  $RUNNER_TEMP/$sdk.tar.gz"
+          tar -xzf "$RUNNER_TEMP/$sdk.tar.gz" -C "$RUNNER_TEMP"
+          python3 benchmark/run-clean.py --rtc_only=y -p cross -a wasm32 --toolchain=wasi \
+            --target_os=wasi "--sdk=$RUNNER_TEMP/$sdk" -y -- xmake test 'rtc-loopback/unsupported'

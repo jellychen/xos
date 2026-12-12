@@ -1,0 +1,30 @@
+/**
+ * @file leveldb-check.cc.in
+ * @brief Check the target's filesystem, mutex, LevelDB ABI and environment adapter.
+ */
+
+#include <filesystem>
+#include <mutex>
+
+#include <leveldb/db.h>
+#include <leveldb/env.h>
+
+/**
+ * @brief Require the same C++ ABI, RTTI and filesystem services as the native store.
+ * @return A LevelDB status for this link-only check.
+ */
+int main() {
+    /*
+     * EnvWrapper requires the same RTTI configuration as the filesystem adapter.
+     */
+    std::mutex            mutex;
+    const std::lock_guard lock(mutex);
+    leveldb::EnvWrapper   environment(leveldb::Env::Default());
+    leveldb::Options      options;
+    options.env         = &environment;
+    leveldb::DB* db     = nullptr;
+    const auto   file   = std::filesystem::canonical(".").string();
+    const auto   status = leveldb::DB::Open(options, file, &db);
+    delete db;
+    return status.ok() ? 0 : 1;
+}

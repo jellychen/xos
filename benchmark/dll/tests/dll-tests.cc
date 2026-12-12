@@ -110,7 +110,8 @@ int main(int argc, char** argv) {
     Check(argc == 2, "Expected a fixture path");
     const std::filesystem::path path(argv[1]);
     Check(
-        XOS::Dll::IsCurrentSystemSupported() != XOS::SystemSupport::UNSUPPORTED,
+        XOS::Dll::SupportsDynamicLoading() &&
+            XOS::Dll::IsCurrentSystemSupported() != XOS::SystemSupport::UNSUPPORTED,
         "The native loader build did not advertise system support");
     Check(!Library::Load({}), "Loaded an empty path");
 #ifdef _WIN32

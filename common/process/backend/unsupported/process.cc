@@ -5,7 +5,7 @@
 
 #include "../../process-state.h"
 
-#if defined(__unix__) || defined(__APPLE__)
+#if !defined(COMMON_PORTABLE) && (defined(__unix__) || defined(__APPLE__))
 #include <unistd.h>
 #endif
 
@@ -77,7 +77,7 @@ void DetachNative(std::unique_ptr<ProcessState> /*state*/) noexcept {
  * @return Current PID or zero on a host without a native identifier.
  */
 Process::Id CurrentNativeProcessId() noexcept {
-#if defined(__unix__) || defined(__APPLE__)
+#if !defined(COMMON_PORTABLE) && (defined(__unix__) || defined(__APPLE__))
     return static_cast<Process::Id>(getpid());
 #else
     return 0;

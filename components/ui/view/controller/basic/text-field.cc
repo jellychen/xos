@@ -1961,9 +1961,15 @@ void TextField::LayoutText(float width) const {
         paragraph_direction_ == direction) {
         return;
     }
-    if (paragraph_.Get() && multiline_ && paragraph_direction_ == direction) {
-        // Skia can reuse the immutable paragraph's glyph runs when only the wrap width changes.
-        paragraph_.Layout(width);
+    constexpr float kSingleLineWidth = 1048576.f;
+    const float layoutWidth = multiline_ ? width : std::max(width, kSingleLineWidth);
+    if (paragraph_.Get() && paragraph_direction_ == direction) {
+        if (multiline_ || layoutWidth != std::max(text_width_, kSingleLineWidth)) {
+            paragraph_.Layout(layoutWidth);
+        }
+        alignment_x_ = direction == YGDirectionRTL && !multiline_
+                           ? std::max(0.f, width - paragraph_.Get()->getLongestLine() - 1)
+                           : 0;
         text_width_ = width;
         return;
     }
@@ -2053,7 +2059,6 @@ void TextField::LayoutText(float width) const {
         AppendEditorText(*builder, *display, textStyle, {}, 0);
     }
     paragraph_.Reset(builder->Build());
-    const auto layoutWidth = multiline_ ? width : std::max(width, 1048576.f);
     paragraph_.Layout(layoutWidth);
     alignment_x_ =
         rtl && !multiline_ ? std::max(0.f, width - paragraph_.Get()->getLongestLine() - 1) : 0;

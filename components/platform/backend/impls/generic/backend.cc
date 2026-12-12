@@ -3,8 +3,13 @@
  * @brief Provides portable capabilities and optional POSIX system information.
  */
 
+#include "kernel.h"
 #include "posix-directories.h"
 #include "../../backend-internal.h"
+
+#if defined(NXR_PLATFORM_HAIKU)
+#include "../haiku/directories.h"
+#endif
 
 #include <utility>
 
@@ -12,7 +17,8 @@
 #include <cstdlib>
 #endif
 
-#if !defined(__wasi__) && !defined(__EMSCRIPTEN__) && __has_include(<sys/utsname.h>)
+#if !defined(NXR_PLATFORM_GENERIC_ONLY) && !defined(__wasi__) && !defined(__EMSCRIPTEN__) && \
+    __has_include(<sys/utsname.h>) && __has_include(<unistd.h>)
 #define NXR_PLATFORM_GENERIC_UNAME 1
 #include <sys/utsname.h>
 #include <unistd.h>
@@ -85,12 +91,21 @@ Result<std::filesystem::path> ResolveGuestDirectory(Directory directory, std::st
     const bool  hasBase    = configured && *configured;
     auto        result     = hasBase ? Internal::CheckGuestDirectory(configured) : GuestHome();
     if (auto* path = std::get_if<std::filesystem::path>(&result)) {
-        // The host exposes the base. Application subdirectories can be created by the caller.
+        /*
+         * Only append relative constants and a validated application ID. Minimal WASI C++
+         * libraries may support owning a path but omit the out-of-line path parser.
+         */
+        const auto append = [path](std::string_view component) {
+            if (!path->native().ends_with('/')) {
+                *path += '/';
+            }
+            *path += component;
+        };
         if (!hasBase) {
-            *path /= relative;
+            append(relative);
         }
         if (appScoped) {
-            *path /= appId;
+            append(appId);
         }
     }
     return result;
@@ -99,37 +114,21 @@ Result<std::filesystem::path> ResolveGuestDirectory(Directory directory, std::st
 
 #if defined(NXR_PLATFORM_GENERIC_UNAME)
 /**
- * @brief Maps POSIX kernel names to operating systems reported by the fallback backend.
- * @param name Kernel name returned by uname.
- * @return A recognized system or the unknown sentinel.
- */
-OperatingSystem IdentifyKernel(std::string_view name) noexcept {
-    // Preserve the system snapshot even when the reported kernel has no portable identifier.
-    constexpr std::pair<std::string_view, OperatingSystem> kKernels[] = {
-        {    "Linux",         OperatingSystem::LINUX},
-        {  "FreeBSD",       OperatingSystem::FREEBSD},
-        {  "OpenBSD",       OperatingSystem::OPENBSD},
-        {   "NetBSD",        OperatingSystem::NETBSD},
-        {"DragonFly", OperatingSystem::DRAGONFLY_BSD},
-        {    "SunOS",         OperatingSystem::SUNOS},
-        {      "AIX",           OperatingSystem::AIX},
-        {    "Haiku",         OperatingSystem::HAIKU},
-        {      "QNX",           OperatingSystem::QNX},
-    };
-    for (const auto& [kernel, system] : kKernels) {
-        if (name == kernel) {
-            return system;
-        }
-    }
-    return OperatingSystem::UNKNOWN;
-}
-
-/**
  * @brief Returns the CPU architecture reported by the operating system.
  * @param kernel Snapshot filled by uname.
  * @return The processor architecture, or the machine field when no finer distinction is available.
  */
-std::string Architecture(const utsname& kernel) {
+std::string Architecture([[maybe_unused]] const utsname& kernel) {
+#if defined(_AIX)
+    /*
+     * On AIX the machine field identifies a particular machine, not its CPU architecture.
+     */
+#if defined(__64BIT__) || defined(__powerpc64__)
+    return "powerpc64";
+#else
+    return "powerpc";
+#endif
+#else
 #if defined(__NetBSD__)
     // NetBSD's uname machine field can be a hardware family such as evbarm.
     char        architecture[sizeof(kernel.machine)]{};
@@ -140,6 +139,7 @@ std::string Architecture(const utsname& kernel) {
     }
 #endif
     return kernel.machine;
+#endif
 }
 #endif
 
@@ -162,6 +162,11 @@ public:
      * @return Absolute directory or a support or availability error.
      */
     Result<std::filesystem::path> GetDirectory(Directory directory) const override {
+#if defined(NXR_PLATFORM_HAIKU)
+        if (directory == Directory::DESKTOP) {
+            return Internal::TrackerDesktop();
+        }
+#endif
         if (directory == Directory::TEMPORARY) {
             return Backend::GetDirectory(directory);
         }
@@ -173,19 +178,52 @@ public:
     }
 
     /**
-     * @brief Reports the WebAssembly runtime or a recognized POSIX kernel.
-     * @return The system identifier, or the unknown sentinel.
+     * @brief Reports the target runtime independently of the host used to build this library.
+     * @return A specific runtime identifier or the portable fallback.
      */
     OperatingSystem System() const noexcept override {
 #if defined(__EMSCRIPTEN__)
         return OperatingSystem::EMSCRIPTEN_RUNTIME;
 #elif defined(__wasi__)
         return OperatingSystem::WASI;
-#elif defined(NXR_PLATFORM_GENERIC_UNAME)
-        struct utsname kernel{};
-        return uname(&kernel) == 0 ? IdentifyKernel(kernel.sysname) : OperatingSystem::UNKNOWN;
+#elif defined(NXR_PLATFORM_GENERIC_ONLY)
+        return OperatingSystem::GENERIC;
+#elif defined(__CYGWIN__)
+        return OperatingSystem::CYGWIN_OS;
+#elif defined(__DragonFly__)
+        return OperatingSystem::DRAGONFLY_BSD;
+#elif defined(__FreeBSD__)
+        return OperatingSystem::FREEBSD;
+#elif defined(__NetBSD__)
+        return OperatingSystem::NETBSD;
+#elif defined(__OpenBSD__)
+        return OperatingSystem::OPENBSD;
+#elif defined(__sun)
+        return OperatingSystem::SOLARIS;
+#elif defined(_AIX)
+        return OperatingSystem::AIX;
+#elif defined(__HAIKU__)
+        return OperatingSystem::HAIKU;
 #else
-        return OperatingSystem::UNKNOWN;
+#if defined(NXR_PLATFORM_GENERIC_UNAME)
+        /*
+         * Some toolchains only identify the BSD family. Consult the running kernel once,
+         * without retaining the mutable hostname or other fields of the system snapshot.
+         */
+        static const auto system = [] {
+            struct utsname kernel{};
+            return uname(&kernel) >= 0 ? Internal::IdentifyKernel(kernel.sysname)
+                                       : OperatingSystem::GENERIC;
+        }();
+        if (system != OperatingSystem::GENERIC) {
+            return system;
+        }
+#endif
+#if defined(NXR_PLATFORM_BSD)
+        return OperatingSystem::BSD_OS;
+#else
+        return OperatingSystem::GENERIC;
+#endif
 #endif
     }
 
@@ -197,7 +235,9 @@ public:
      */
     Availability Query(Capability capability) const override {
         if (capability == Capability::SYSTEM_INFO) {
-            return Availability::AVAILABLE;
+            const auto  result = GetSystemInfo();
+            const auto* error  = std::get_if<Error>(&result);
+            return error ? Internal::ErrorAvailability(*error) : Availability::AVAILABLE;
         }
 #if defined(_SC_PHYS_PAGES) && defined(_SC_PAGESIZE)
         if (capability == Capability::MEMORY_INFO) {
@@ -215,12 +255,16 @@ public:
      */
     Result<SystemInfo> GetSystemInfo() const override {
         struct utsname kernel{};
-        if (uname(&kernel) != 0) {
+        if (uname(&kernel) < 0) {
             return Internal::FileError({errno, std::generic_category()});
         }
         return SystemInfo{
-            .name_              = kernel.sysname,
-            .version_           = kernel.release,
+            .name_ = kernel.sysname,
+#if defined(_AIX)
+            .version_ = std::string(kernel.version) + "." + kernel.release,
+#else
+            .version_ = kernel.release,
+#endif
             .architecture_      = Architecture(kernel),
             .logical_cpu_count_ = std::thread::hardware_concurrency()};
     }

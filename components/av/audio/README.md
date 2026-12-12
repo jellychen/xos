@@ -2,6 +2,29 @@
 
 `audio` 是 C++20 音频组件。宿主通过 `add_deps("audio")` 链接，通过 `<components/av/audio/audio.h>` 使用。模块直接链接 FFmpeg 音频编解码和封装库，HTTP(S) 通过项目的 `net`。
 
+## 跨平台播放
+
+在所有目标上都可以创建 `XOS::AudioContext` 并调用 `TryPlayFile(path)`、`TryPlayMemory(bytes)`、`TryPlayUrl(url)`。三个入口返回 `XOS::AV::Result<XOS::AudioVoiceId>`。没有原生播放后端时立即返回 `XOS::AV::Error::Code::UNSUPPORTED`，不会打开文件、移动传入的内存、创建网络会话或启动工作线程。
+
+对返回值 `track`，用 `!track && track.GetError().code_ == XOS::AV::Error::Code::UNSUPPORTED` 判断当前构建是否缺少播放能力。排队时参数错误返回 `INVALID_ARGUMENT`，声轨已满返回 `VOICE_LIMIT`。[三种来源的降级检查](../../../benchmark/audio/tests/support-tests.cc)
+
+返回成功表示声轨已排队。应用保留一个上下文，在支持原生播放的目标上调用一次 `StartAsync()`，通过返回的 future 检查设备启动结果。用 `track.GetValue()` 取得声轨句柄，后续网络、文件或解码错误从 `Status(voice)` 或进度回调读取。[文件、内存和 HTTP 播放验收](../../../benchmark/audio/tests/playback-smoke-test.cc)
+
+只做启动检查时，包含 `<components/av/audio/system-support.h>` 并调用 `XOS::Audio::IsCurrentSystemSupported()`。查询不打开设备。仅有编解码能力时，模块报告 `PARTIALLY_SUPPORTED`，三个原生播放入口仍返回 `UNSUPPORTED`。
+
+| 目标 | 播放后端与降级条件 |
+| --- | --- |
+| Windows、macOS、Linux | 分别使用 WinMM、Audio Unit、ALSA。 |
+| Android、Wear OS | 使用 Android 工具链和 Oboe。 |
+| iOS、iPadOS | 使用 iPhoneOS 工具链和 Remote I/O。 |
+| watchOS、tvOS、visionOS | 提供目标 FFmpeg SDK 后使用 AVAudioEngine 或 Remote I/O。 |
+| HarmonyOS / OpenHarmony | 提供目标 FFmpeg 和 libcurl SDK 后使用 OHAudio。 |
+| FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD | 提供目标 FFmpeg SDK。编译器识别的四个系统分别使用 OSS、系统 PCM、sndio、OSS。其他 BSD 可以保留离线编解码。 |
+| Solaris、AIX、Haiku、Cygwin | 原生播放返回 `UNSUPPORTED`，保留已有 PCM 的离线混音。 |
+| Emscripten、WASI、Generic | 原生播放返回 `UNSUPPORTED`。用 `#if XOS_AV_HAS_ASYNC` 保护 `StartAsync()`、播控和依赖线程的旧接口。 |
+
+以上需要显式 SDK 的目标未配置 SDK 时自动降级。`--net=n` 或 `--av_stub=y` 也会选择降级构建。支持线程的降级构建保留 `AudioBuffer::FromInterleaved()` 和离线混音。旧音频 API 沿用异常约定，设备启动、音频读写和转码报告 `std::system_error`，可检查 `error.code() == std::errc::operation_not_supported`。异步版本在 `get()` 时报告相同错误。详细选项见[平台与启动检查](../README.md#平台与启动检查)。
+
 ## 快速开始
 
 ```cpp
@@ -19,11 +42,11 @@ audio.Pause(music);
 const auto status = audio.Status(online);
 ```
 
-在应用中保留一个 `AudioContext`，异步启动一次输出设备。每次调用 `PlayFile()` 或 `PlayUrl()` 都会分配自己的声轨，两条轨道可以同时播放。通过 `ready` 检查启动结果。用 `Status(voice)` 直接读取播放状态、位置、时长和错误，声轨槽回收或重用后返回空值。完整桌面示例使用 `xmake build audio_quick_play` 构建。[本地与网络混音示例](../../benchmark/audio/samples/quick-play.cc)
+在应用中保留一个 `AudioContext`，异步启动一次输出设备。每次调用 `PlayFile()` 或 `PlayUrl()` 都会分配自己的声轨，两条轨道可以同时播放。通过 `ready` 检查启动结果。用 `Status(voice)` 直接读取播放状态、位置、时长和错误，声轨槽回收或重用后返回空值。完整桌面示例使用 `xmake build audio_quick_play` 构建。[本地与网络混音示例](../../../benchmark/audio/samples/quick-play.cc)
 
 ## 云端播放示例
 
-将 `AUDIO_URL` 设为 CDN 或对象存储上的 HTTP(S) 音频文件直链，然后运行以下命令。示例以 60% 的线性音量播放，结束后释放声轨。[云端播放示例源码](../../benchmark/audio/samples/cloud-play.cc)
+将 `AUDIO_URL` 设为 CDN 或对象存储上的 HTTP(S) 音频文件直链，然后运行以下命令。示例以 60% 的线性音量播放，结束后释放声轨。[云端播放示例源码](../../../benchmark/audio/samples/cloud-play.cc)
 
 ```sh
 xmake f --audio_only=y -m release
@@ -126,10 +149,12 @@ auto exportTask = XOS::AudioWriter::TranscodeUrlAsync(
 
 ```sh
 xmake f --audio_only=y -m release
-xmake test audio_tests/audio audio_device_tests/recovery audio_playback_smoke/offline
+xmake test audio_support_tests/playback audio_tests/audio audio_device_tests/recovery audio_playback_smoke/offline
 xmake build audio_http_test
 xmake run audio_http_test
 ```
+
+可用 `xmake lua benchmark/av/platform-check.lua` 检查平台选择。使用 `python3 benchmark/run-clean.py --audio_only=y --av_stub=y --net=n -m release -- xmake test audio_support_tests/playback` 验证无媒体 SDK 时三种来源的返回值和内存所有权。
 
 独立构建 `--audio_only=y` 只启用 Net 的 HTTP 能力。完整工程通过 `--audio=y` 启用，Net 协议集由工程配置决定。默认使用 xmake 的 FFmpeg 包，也可通过 `--audio_ffmpeg_root=PATH` 指定目标平台的 FFmpeg 6.1 或更新 SDK。支持平台的原生设备实现位于 `platform/` 下。
 

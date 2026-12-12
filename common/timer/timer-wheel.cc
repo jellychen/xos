@@ -44,7 +44,7 @@ void TimerWheel::Place(TimerIndex index, bool migrated) noexcept {
 
     // When the cursor opens this range, subsequent direct arrivals are newer than every
     // entry in the source bucket. Keeping two lists preserves FIFO across a paused cascade.
-    const auto bit = 1u << slot;
+    const auto bit = std::uint64_t{1} << slot;
     if ((occupied_[level] & bit) == 0 || entry.deadline_ < minimum_[bucket]) {
         minimum_[bucket]       = entry.deadline_;
         minimum_count_[bucket] = 1;
@@ -77,7 +77,7 @@ TimerIndex TimerWheel::Front(unsigned bucket) const noexcept {
 void TimerWheel::Remove(TimerIndex index) noexcept {
     const auto& entry  = storage_[index];
     const auto  tagged = static_cast<unsigned>(entry.bucket_);
-    const auto  bucket = tagged & (no_bucket_ - 1);
+    const auto  bucket = tagged & ~migrated_bit_;
     auto&       list   = (tagged & migrated_bit_) ? migrated_[bucket] : buckets_[bucket];
     if (entry.deadline_ == minimum_[bucket]) {
         --minimum_count_[bucket];
@@ -85,7 +85,7 @@ void TimerWheel::Remove(TimerIndex index) noexcept {
     list.Remove(storage_, index);
     if (Front(bucket) == kNoTimer) {
         const auto level = bucket / slot_count_;
-        occupied_[level] &= ~(1u << (bucket & slot_mask_));
+        occupied_[level] &= ~(std::uint64_t{1} << (bucket & slot_mask_));
         if (occupied_[level] == 0) {
             levels_ &= ~(1u << level);
         }

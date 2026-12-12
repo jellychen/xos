@@ -28,6 +28,18 @@ inline constexpr std::size_t kMaxVideoPixels = 64 * 1024 * 1024;
            frame.bgra_.size() == static_cast<std::size_t>(frame.width_) * frame.height_ * 4;
 }
 
+// Keep the public size tightly packed. A recording can then extend the vector
+// into its own padding without allocating and copying another frame.
+inline constexpr std::size_t kPixelPadding = 64;
+
+[[nodiscard]] inline VideoFrame AllocateFrame(int width, int height) {
+    const auto bytes = static_cast<std::size_t>(width) * height * 4;
+    VideoFrame frame{width, height, Clock::now(), {}};
+    frame.bgra_.reserve(bytes + kPixelPadding);
+    frame.bgra_.resize(bytes);
+    return frame;
+}
+
 /** Wait for the next paced frame without subtracting an expired or sentinel time point. */
 [[nodiscard]] inline bool WaitForFrame(Clock::time_point next, Clock::time_point deadline) {
     const auto now = Clock::now();

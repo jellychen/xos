@@ -39,6 +39,7 @@ typedef void (*minios_sighandler_t)(int);
 #define SIGTTIN 21
 #define SIGTTOU 22
 #define SIGURG 23
+#define SIGXFSZ 25
 #define SIGWINCH 28
 #define SIGRTMIN 32
 #define SIGRTMAX 64

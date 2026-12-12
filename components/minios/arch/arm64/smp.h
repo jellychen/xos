@@ -13,6 +13,7 @@
 namespace XOS::MiniOS::Detail {
 
 class AddressSpace;
+struct Thread;
 
 /**
  * @brief Returns the first byte after the CPU records and fixed boot layout.
@@ -27,6 +28,8 @@ constexpr unsigned kWorkerInterrupt = 1;
  * @brief Exclusive handoff of an EL0 slice and its resulting exception to the boot CPU.
  */
 struct CpuWork {
+    /** @brief Opaque to workers, used only by the boot scheduler. */
+    Thread* owner_;
     /**
      * @brief Borrowed address space, immutable and live until completion.
      */
@@ -82,6 +85,12 @@ void StartSecondaryCpus() noexcept;
  */
 [[nodiscard]] unsigned CpuCount() noexcept;
 
+/** @brief Returns the number of CPUs available for dispatch, including the boot CPU. */
+[[nodiscard]] unsigned OnlineCpuCount() noexcept;
+
+/** @brief Returns the logical CPU for an MPIDR affinity or CpuCount() if absent. */
+[[nodiscard]] unsigned CpuForAffinity(uint64_t affinity) noexcept;
+
 /**
  * @brief Returns this CPU's dense scheduler identifier.
  * @return Index with the boot CPU always at zero.
@@ -97,10 +106,12 @@ void StartSecondaryCpus() noexcept;
 
 /**
  * @brief Returns the next worker that can receive a slice.
- * @param after Last worker that received a slice, or zero initially.
  * @return An idle worker in cyclic order, or zero when all are busy or offline.
  */
-[[nodiscard]] unsigned FindIdleCpu(unsigned after) noexcept;
+[[nodiscard]] unsigned FindIdleCpu() noexcept;
+
+/** @brief Reports secondary CPU slice and local syscall totals. */
+void PrintWorkerStatistics() noexcept;
 
 /**
  * @brief Looks up the affinity used by the platform interrupt controller.
@@ -124,14 +135,15 @@ void SetCpuInterruptTarget(unsigned cpu, uintptr_t target) noexcept;
 [[nodiscard]] uintptr_t CpuInterruptTarget(unsigned cpu) noexcept;
 
 /**
- * @brief Interrupts a selected CPU to request its context or wake its scheduler.
+ * @brief Requests the active lease back, ignoring late or duplicate requests.
  * @param cpu Logical destination CPU.
  */
-void NotifyCpu(unsigned cpu) noexcept;
+void RecallCpuWork(unsigned cpu) noexcept;
 
 /**
  * @brief Publishes one EL0 slice to an available secondary CPU.
  * @param cpu Online secondary CPU with no outstanding work.
+ * @param owner Scheduler context retained until collection.
  * @param space User page tables retained by the boot scheduler until collection.
  * @param frame Initial user registers.
  * @param fpsimd Initial user FP/SIMD registers.
@@ -139,10 +151,17 @@ void NotifyCpu(unsigned cpu) noexcept;
  */
 void QueueCpuWork(
     unsigned                 cpu,
+    Thread&                  owner,
     const AddressSpace&      space,
     const UserContext&       frame,
     const FpsimdContext&     fpsimd,
     const UserQueryIdentity& identity) noexcept;
+
+/**
+ * @brief Removes one CPU from the boot scheduler's completion queue.
+ * @return A worker awaiting collection, or zero if the queue is empty.
+ */
+[[nodiscard]] unsigned TakeCompletedCpu() noexcept;
 
 /**
  * @brief Acquires a completed slice, including ordered register and user-memory writes.

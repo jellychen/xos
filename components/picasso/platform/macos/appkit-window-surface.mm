@@ -5,16 +5,14 @@
 
 #include "appkit-window-surface.h"
 #include "../../core/failure.h"
+#include "../apple/frame-image.h"
 
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 
 #include <cmath>
 #include <limits>
-#include <memory>
 #include <stdexcept>
-#include <type_traits>
-#include <utility>
 
 namespace XOS::Picasso {
 
@@ -76,50 +74,7 @@ void AppKitWindowSurface::Present(const Image& image) {
     if (image.Pixels().empty()) {
         return;
     }
-    if (!std::in_range<CFIndex>(image.Pixels().size_bytes())) {
-        Detail::Fail<std::length_error>("Picasso frame exceeds Core Graphics data size");
-    }
-
-    /*
-     * The layer can draw asynchronously. Allocate a standalone frame so a later
-     * canvas draw cannot change the image while Core Graphics is presenting it.
-     */
-    const std::unique_ptr<std::remove_pointer_t<CFDataRef>, decltype(&CFRelease)> data(
-        CFDataCreate(
-            kCFAllocatorDefault,
-            reinterpret_cast<const UInt8*>(image.Pixels().data()),
-            static_cast<CFIndex>(image.Pixels().size_bytes())),
-        CFRelease);
-    if (!data) {
-        Detail::Fail<std::bad_alloc>("Picasso allocation failed");
-    }
-    const std::
-        unique_ptr<std::remove_pointer_t<CGDataProviderRef>, decltype(&CGDataProviderRelease)>
-            provider(CGDataProviderCreateWithCFData(data.get()), CGDataProviderRelease);
-    const std::unique_ptr<std::remove_pointer_t<CGColorSpaceRef>, decltype(&CGColorSpaceRelease)>
-        color(CGColorSpaceCreateWithName(kCGColorSpaceSRGB), CGColorSpaceRelease);
-    if (!provider || !color) {
-        Detail::Fail<std::bad_alloc>("Picasso allocation failed");
-    }
-    const std::unique_ptr<std::remove_pointer_t<CGImageRef>, decltype(&CGImageRelease)> frame(
-        CGImageCreate(
-            static_cast<std::size_t>(image.Width()),
-            static_cast<std::size_t>(image.Height()),
-            8,
-            32,
-            image.RowBytes(),
-            color.get(),
-            static_cast<CGBitmapInfo>(
-                kCGBitmapByteOrder32Host |
-                static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedFirst)),
-            provider.get(),
-            nullptr,
-            false,
-            kCGRenderingIntentDefault),
-        CGImageRelease);
-    if (!frame) {
-        Detail::Fail<std::bad_alloc>("Picasso allocation failed");
-    }
+    const auto frame         = Detail::CreateFrameImage(image);
     view.wantsLayer          = YES;
     view.layer.contentsScale = [view convertSizeToBacking:NSMakeSize(1.0, 1.0)].width;
     view.layer.contents      = (__bridge id)frame.get();

@@ -23,6 +23,8 @@ namespace XOS::Torrent {
  * @brief Runs concurrent BitTorrent downloads and seeds them from one session.
  * @details Keep the client alive while its transfers are active. Public operations can be called
  *          concurrently. Destruction stops its transfers and waits for the session to shut down.
+ *          On unsupported builds construction is inert. DownloadAsync returns a failed transfer
+ *          with operation_not_supported. Download reports the same error through Wait.
  */
 class Client {
 public:
@@ -95,7 +97,7 @@ public:
 
     /**
      * @brief Reads the session's listening port.
-     * @return Port assigned to this client's listening socket.
+     * @return The assigned port, or zero on unsupported builds.
      */
     [[nodiscard]] std::uint16_t ListenPort() const noexcept;
 

@@ -3,25 +3,17 @@
  * @brief Packs thresholded luminance and adapts to uneven illumination.
  */
 
+#include "qr-support.h"
+
+#if XOS_BARCODE_HAS_QR
 #include "binarize.h"
+
+#include "simd.h"
 
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <vector>
-
-#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_ARM64) || defined(_M_ARM64EC))
-#include <arm64_neon.h>
-#define NXR_BARCODE_NEON 1
-#elif defined(__ARM_NEON) || defined(_M_ARM64) || defined(_M_ARM64EC)
-#include <arm_neon.h>
-#define NXR_BARCODE_NEON 1
-#elif defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
-#include <emmintrin.h>
-#define NXR_BARCODE_SSE2 1
-#elif defined(__wasm_simd128__)
-#include <wasm_simd128.h>
-#endif
 
 namespace XOS::Barcode::Detail {
 namespace {
@@ -150,7 +142,7 @@ std::uint32_t PackWord(const std::uint8_t* pixels, int threshold) noexcept {
     }
     return PackComparisons(
         vcleq_u8(vld1q_u8(pixels), cutoff), vcleq_u8(vld1q_u8(pixels + 16), cutoff));
-#elif defined(__wasm_simd128__)
+#elif defined(NXR_BARCODE_WASM_SIMD)
     if constexpr (Step == 2) {
         const auto cutoff = wasm_i8x16_splat(static_cast<std::int8_t>(threshold));
         const auto low    = wasm_i8x16_shuffle(
@@ -235,7 +227,7 @@ std::uint32_t PackLocalWord(const std::uint8_t* pixels, const int* cutoffs) noex
     return PackComparisons(
         vcltq_u8(vld1q_u8(pixels), vcombine_u8(c0, c1)),
         vcltq_u8(vld1q_u8(pixels + 16), vcombine_u8(c2, c3)));
-#elif defined(__wasm_simd128__)
+#elif defined(NXR_BARCODE_WASM_SIMD)
     constexpr std::uint64_t kReplicate = 0x0101010101010101ULL;
     const auto loCutoffs = wasm_i64x2_make(cutoffs[0] * kReplicate, cutoffs[1] * kReplicate);
     const auto hiCutoffs = wasm_i64x2_make(cutoffs[2] * kReplicate, cutoffs[3] * kReplicate);
@@ -437,3 +429,5 @@ void BinarizeLocal(LuminanceView image, BitMatrix& matrix) {
 }
 
 }  // namespace XOS::Barcode::Detail
+
+#endif  // XOS_BARCODE_HAS_QR

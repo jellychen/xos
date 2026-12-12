@@ -6,6 +6,8 @@
 #ifndef MINIOS_PROCESS_TERMINAL_STATE_H
 #define MINIOS_PROCESS_TERMINAL_STATE_H
 
+#include "process/io-vector.h"
+
 #include <stddef.h>
 
 #include "abi/terminal.h"
@@ -106,15 +108,19 @@ void ReceiveLineByte(Terminal& terminal, uint8_t byte) noexcept;
  * @param size Requested bytes.
  * @param nonblocking True for O_NONBLOCK.
  * @param hungUp True when no further input can arrive.
+ * @param vectors Optional scatter destinations for a terminal read.
+ * @param entries Number of scatter destinations, zero for scalar I/O.
  * @return Read byte count, EOF, a negative error or the I/O wait marker.
  */
 [[nodiscard]] int64_t ReadLineInput(
-    Terminal& terminal,
-    Thread&   thread,
-    uintptr_t output,
-    size_t    size,
-    bool      nonblocking,
-    bool      hungUp = false) noexcept;
+    Terminal&       terminal,
+    Thread&         thread,
+    uintptr_t       output,
+    size_t          size,
+    bool            nonblocking,
+    bool            hungUp  = false,
+    const IoVector* vectors = nullptr,
+    unsigned        entries = 0) noexcept;
 
 /**
  * @brief Routes user output through the terminal settings.

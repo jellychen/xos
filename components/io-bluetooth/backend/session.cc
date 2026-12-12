@@ -5,13 +5,33 @@
 
 #include "session.h"
 
+#include "native.h"
+
 namespace XOS::Bluetooth::Detail {
+
+/**
+ * @brief Resolves native support once, leaving unavailable sessions free of worker state.
+ * @param backend Optional transport provided by the application.
+ */
+Session::Session(std::unique_ptr<Backend>&& backend)
+    : support_(backend ? XOS::SystemSupport::SUPPORTED : IsCurrentSystemSupported()),
+      backend_(backend ? std::move(backend) : CreateNativeBackend()) {
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
+    if (backend_) {
+        operations_.emplace();
+    }
+#endif
+}
 
 /**
  * @brief Finishes outstanding notification waits when the last session owner leaves.
  */
 Session::~Session() {
-    backend_->notifications_->End();
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
+    if (backend_) {
+        backend_->notifications_->End();
+    }
+#endif
 }
 
 /**
@@ -31,7 +51,7 @@ Action Session::Disconnect() {
     return Invoke([](Backend& backend) {
         auto result = backend.Disconnect();
         if (result || result.GetError() == Error::DISCONNECTED) {
-            backend.notifications_->End();
+            backend.ReportDisconnected();
         }
         return result;
     });
@@ -43,7 +63,14 @@ Action Session::Disconnect() {
  * @return Incoming notification or queue error.
  */
 Result<Notification> Session::WaitForNotification(std::chrono::milliseconds timeout) {
-    return backend_->notifications_->Wait(timeout);
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
+    if (support_ == XOS::SystemSupport::SUPPORTED && backend_) {
+        return backend_->notifications_->Wait(timeout);
+    }
+#else
+    static_cast<void>(timeout);
+#endif
+    return Error::UNSUPPORTED;
 }
 
 /**
@@ -51,9 +78,15 @@ Result<Notification> Session::WaitForNotification(std::chrono::milliseconds time
  * @param timeout Maximum wait in milliseconds.
  * @return Future containing the notification or an error.
  */
-std::future<Result<Notification>> Session::WaitForNotificationAsync(
-    std::chrono::milliseconds timeout) {
-    return backend_->notifications_->WaitAsync(timeout);
+Future<Result<Notification>> Session::WaitForNotificationAsync(std::chrono::milliseconds timeout) {
+#if !defined(XOS_BLUETOOTH_NO_THREADS)
+    if (support_ == XOS::SystemSupport::SUPPORTED && backend_) {
+        return backend_->notifications_->WaitAsync(timeout);
+    }
+#else
+    static_cast<void>(timeout);
+#endif
+    return CompletedFuture<Result<Notification>>(Error::UNSUPPORTED);
 }
 
 }  // namespace XOS::Bluetooth::Detail

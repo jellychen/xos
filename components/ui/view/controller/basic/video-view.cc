@@ -4,8 +4,9 @@
  */
 
 #include "video-view.h"
-#include "../../layout/fit-rect.h"
+#include "../../../system-support.h"
 #include "../../../attr/attributes.h"
+#include "renderer/fit-rect.h"
 #include "common/thread/event-looper.h"
 #include "common/thread/task-runner.h"
 
@@ -489,6 +490,26 @@ VideoView::~VideoView() {
  * @param options Initial playback options.
  */
 void VideoView::Open(AV::MediaSource source, const AV::VideoPlayerOptions& options) {
+    if (IsVideoViewSupported() == SystemSupport::UNSUPPORTED) {
+        /*
+         * Keep the AV notification sequence without starting the playback thread pool.
+         * Observers may release the view during either notification.
+         */
+        const auto keepAlive = weak_from_this().lock();
+        impl_->Reset();
+        impl_->options_ = options;
+        const auto observer = options;
+        auto opened = AV::VideoPlayer::OpenSource(source, observer);
+        if (!opened) {
+            impl_->Fail(std::move(opened).GetError());
+            Invalidate();
+            Wake();
+            if (HasEventSubscriber(kPlaybackChangedEvent)) {
+                static_cast<void>(EmitEvent(kPlaybackChangedEvent, 0.0));
+            }
+            return;
+        }
+    }
     impl_->Open(std::move(source), options);
     Invalidate();
     Wake();
@@ -515,6 +536,13 @@ void VideoView::OpenMemory(std::vector<std::byte>&& bytes) {
  * @param bytes Encoded video borrowed for the call.
  */
 void VideoView::OpenMemory(std::span<const std::byte> bytes) {
+    /*
+     * An unsupported backend only reports the failure. Avoid copying the encoded asset.
+     */
+    if (IsVideoViewSupported() == SystemSupport::UNSUPPORTED) {
+        Open(AV::MediaSource::Memory(AV::MediaSource::SharedBytes{}), impl_->options_);
+        return;
+    }
     Open(AV::MediaSource::Memory(bytes), impl_->options_);
 }
 

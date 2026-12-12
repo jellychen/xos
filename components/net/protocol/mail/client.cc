@@ -5,6 +5,7 @@
 
 #include "client.h"
 #include "transport.h"
+#include "core/error.h"
 #include "common/strings/ascii.h"
 
 namespace Net {
@@ -15,6 +16,7 @@ namespace {
  * @param url Configured origin, or empty for an unused service.
  * @param plainScheme Plaintext protocol used with optional TLS upgrade.
  * @param secureScheme Implicit TLS protocol.
+ * @throws Error If the selected mail scheme is unavailable in libcurl.
  * @throws std::invalid_argument If a nonempty origin contains an invalid scheme or extra
  * components.
  */
@@ -43,7 +45,11 @@ void ValidateOrigin(
     if (!parsed) {
         throw std::bad_alloc();
     }
-    if (curl_url_set(parsed.get(), CURLUPART_URL, url.c_str(), 0) != CURLUE_OK) {
+    const auto result = curl_url_set(parsed.get(), CURLUPART_URL, url.c_str(), 0);
+    if (result == CURLUE_UNSUPPORTED_SCHEME) {
+        throw Error(ErrorKind::UNSUPPORTED, "The linked libcurl lacks the selected mail protocol");
+    }
+    if (result != CURLUE_OK) {
         throw std::invalid_argument("Invalid mail server origin");
     }
 }

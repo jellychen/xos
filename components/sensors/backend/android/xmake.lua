@@ -1,0 +1,5 @@
+target("sensors")
+    add_defines("XOS_SENSORS_NATIVE")
+    add_files("backend.cc")
+    add_syslinks("android", {public = true})
+target_end()

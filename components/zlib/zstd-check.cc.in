@@ -1,0 +1,16 @@
+/**
+ * @file zstd-check.cc.in
+ * @brief Check the target Zstandard streaming and error APIs.
+ */
+
+#include <zstd.h>
+#include <zstd_errors.h>
+
+/**
+ * @brief Link the streaming and frame metadata operations.
+ * @return Combined status for the link check.
+ */
+int main() {
+    return ZSTD_isError(ZSTD_compressStream2(nullptr, nullptr, nullptr, ZSTD_e_end)) +
+           ZSTD_getErrorCode(ZSTD_getFrameContentSize(nullptr, 0)) + ZSTD_error_noForwardProgress_inputEmpty;
+}

@@ -1,6 +1,6 @@
 /**
  * @file apple-main.mm
- * @brief Runs the installed SDK checks inside an iOS or visionOS test application.
+ * @brief Runs the installed SDK checks in an iOS, iPadOS, tvOS or visionOS application.
  */
 
 #import <UIKit/UIKit.h>

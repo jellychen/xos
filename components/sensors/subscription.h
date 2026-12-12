@@ -6,9 +6,9 @@
 #ifndef XOS_SENSORS_SUBSCRIPTION_H
 #define XOS_SENSORS_SUBSCRIPTION_H
 
+#include "reading-future.h"
 #include "sensor.h"
 
-#include <future>
 #include <optional>
 
 namespace XOS::Sensors {
@@ -87,6 +87,7 @@ private:
  * through subsequent periods of silence.
  * @param backend Borrowed provider that must outlive the operation. Defaults to the OS provider.
  * @return A handle to retain until finished, or an immediate validation or launch error.
+ * @details A missing system provider returns UNSUPPORTED_PLATFORM without invoking callbacks.
  */
 [[nodiscard]] Result<std::unique_ptr<Subscription>> Subscribe(
     Kind                                     kind,
@@ -97,17 +98,18 @@ private:
     const Backend&                           backend = SystemBackend());
 
 /**
- * @brief Delivers one sensor reading through a standard C++ future.
+ * @brief Delivers one sensor reading through a future.
  * @param kind Kind of default sensor to open.
  * @param timeout Maximum wait after opening, up to 24 hours.
  * @param options Requested configuration.
  * @param backend Borrowed provider that must outlive completion, even if the future is discarded.
- * @return Future that resolves to a reading or a typed error.
+ * @return A standard future where available, otherwise an immediately readable error.
+ * @details Missing system providers return UNSUPPORTED_PLATFORM without scheduling work.
  * @throws std::bad_alloc If the future state cannot be allocated.
  * @details In a browser or for iPhone proximity on the main thread, only call get when ready
  * so the event loop can continue delivering data.
  */
-[[nodiscard]] std::future<Result<Reading>> ReadSensorAsync(
+[[nodiscard]] ReadingFuture ReadSensorAsync(
     Kind                      kind,
     std::chrono::milliseconds timeout = std::chrono::seconds(1),
     const Options&            options = {},

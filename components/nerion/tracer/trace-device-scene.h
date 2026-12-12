@@ -19,12 +19,13 @@ namespace XOS::Nerion::Detail {
  */
 struct TraceDeviceScene {
     /**
-     * @brief Camera, background and spherical-harmonic lighting, in shader declaration order.
+     * @brief Camera, background, spherical harmonics, radiance atlas controls and GGX energy.
      */
-    std::array<glm::vec4, 17> view_;
+    std::array<glm::vec4, 17 + std::tuple_size_v<TraceGgxTable>> view_;
 
     /**
-     * @brief Two vectors per vertex and face, five per material and four per light.
+     * @brief Vertex normals followed by optional vertex colors, five vectors per material,
+     *        four per light and two per face. The last face word stores the color plane offset.
      */
     std::vector<glm::vec4>  vertices_, materials_, lighting_;
     std::vector<glm::uvec4> faces_;

@@ -7,10 +7,11 @@
 #define PRINTER_SLICER_MESH_SAMPLE_RIDGES_H
 
 #include "../slice-error.h"
+#include "../stop-token.h"
+
 #include <array>
 #include <cstdint>
 #include <span>
-#include <stop_token>
 #include <vector>
 #include <glm/vec3.hpp>
 
@@ -30,7 +31,7 @@ namespace XOS::PrinterSlicer::Detail {
     std::span<const std::array<std::uint32_t, 2>> edges,
     std::span<const glm::dvec3>                   vertices,
     double                                        pitch,
-    std::stop_token                               stop,
+    StopToken                                     stop,
     std::vector<glm::dvec3>&                      points);
 
 }

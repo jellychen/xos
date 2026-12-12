@@ -60,8 +60,7 @@ void PushVideo(const std::shared_ptr<SampleQueue>& queue, CMSampleBufferRef buff
     if (!ValidDimensions(width, height)) {
         return;
     }
-    VideoFrame frame{width, height, Clock::now(),
-        std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height * 4)};
+    auto frame = AllocateFrame(width, height);
     if (CVPixelBufferLockBaseAddress(pixel, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
         return;
     }
@@ -73,7 +72,7 @@ void PushVideo(const std::shared_ptr<SampleQueue>& queue, CMSampleBufferRef buff
         const auto rowSize = static_cast<std::size_t>(width) * 4;
         if (data && stride >= rowSize) {
             for (int y = 0; y < height; ++y) {
-                std::memcpy(frame.bgra_.data() + y * rowSize, data + y * stride, rowSize);
+                CopyOpaqueBgra(frame.bgra_.data() + y * rowSize, data + y * stride, width);
             }
             copied = true;
         }
@@ -91,9 +90,6 @@ void PushVideo(const std::shared_ptr<SampleQueue>& queue, CMSampleBufferRef buff
     }
     CVPixelBufferUnlockBaseAddress(pixel, kCVPixelBufferLock_ReadOnly);
     if (copied) {
-        for (std::size_t i = 3; i < frame.bgra_.size(); i += 4) {
-            frame.bgra_[i] = 255;
-        }
         queue->Push(std::move(frame));
     }
 }
@@ -408,7 +404,7 @@ public:
         }
         const auto width = static_cast<int>(CGImageGetWidth(image.get()));
         const auto height = static_cast<int>(CGImageGetHeight(image.get()));
-        VideoFrame frame{width, height, Clock::now(), std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height * 4)};
+        auto frame = AllocateFrame(width, height);
         const std::unique_ptr<std::remove_pointer_t<CGColorSpaceRef>, decltype(&CGColorSpaceRelease)> color(
             CGColorSpaceCreateDeviceRGB(), CGColorSpaceRelease);
         const std::unique_ptr<std::remove_pointer_t<CGContextRef>, decltype(&CGContextRelease)> drawing(
@@ -636,6 +632,11 @@ OpenResult OpenReplay(const Options& options, const OpenControl& control) {
 
 Result<std::unique_ptr<Stream>> OpenPlatform(const Options& options, [[maybe_unused]] const OpenControl& control) {
     @autoreleasepool {
+#if TARGET_OS_WATCH
+        if (options.source_ != Source::MICROPHONE) {
+            return OpenResult::Failure({ErrorCode::UNSUPPORTED, "watchOS capture only supports microphone input"});
+        }
+#endif
         if (NSThread.isMainThread) {
             return OpenResult::Failure({ErrorCode::INVALID_ARGUMENT, "Open Apple capture on a worker thread"});
         }

@@ -30,6 +30,8 @@ class Session;
  * @details Client serializes calls to the virtual methods. Native callbacks may deliver events
  * from any thread through NotificationSink. Overrides should bound native waits and report errors.
  * Derive from this class to add a transport supplied by the host or an external controller.
+ * In builds without worker threads, host transports can serve synchronous commands only.
+ * Call them from a single thread. Notification delivery and async commands are unavailable.
  */
 class Backend {
 public:

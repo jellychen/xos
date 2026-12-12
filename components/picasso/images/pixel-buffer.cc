@@ -13,6 +13,7 @@
 #include "../core/composite.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -21,6 +22,17 @@
 namespace XOS::Picasso {
 
 namespace {
+
+/**
+ * @brief Identifies layouts that can be transferred without converting individual pixels.
+ * @param format External representation supplied by a display or memory buffer.
+ * @return True for native ARGB words and byte-identical little-endian BGRA storage.
+ */
+constexpr bool IsNativeFormat(PixelFormat format) noexcept {
+    return format == PixelFormat::ARGB32_PREMULTIPLIED ||
+           (std::endian::native == std::endian::little &&
+            format == PixelFormat::BGRA8888_PREMULTIPLIED);
+}
 
 /**
  * @brief Finds the storage width of a supported external pixel.
@@ -135,18 +147,29 @@ std::unique_ptr<Image> Image::FromPixels(PixelBuffer buffer) {
     const auto size   = PixelWidth(buffer.format_);
     const auto stride = ValidateBuffer(buffer, size);
     auto       image  = std::make_unique<Image>(buffer.width_, buffer.height_);
-    if (image->Pixels().empty()) {
+    const auto pixels = image->Pixels();
+    if (pixels.empty()) {
+        return image;
+    }
+
+    /*
+     * An owned image is tightly packed. Read the whole frame in one pass only
+     * when the source has the same layout, otherwise skip row padding below.
+     */
+    const bool native = IsNativeFormat(buffer.format_);
+    if (native && stride == image->RowBytes()) {
+        std::memcpy(pixels.data(), buffer.bytes_.data(), pixels.size_bytes());
         return image;
     }
     const auto width = static_cast<std::size_t>(buffer.width_);
     for (int y = 0; y < buffer.height_; ++y) {
         const auto* row    = buffer.bytes_.data() + static_cast<std::size_t>(y) * stride;
-        auto        output = image->Pixels().subspan(static_cast<std::size_t>(y) * width, width);
+        auto        output = pixels.subspan(static_cast<std::size_t>(y) * width, width);
         if (buffer.format_ == PixelFormat::RGBA8888) {
             Detail::ImportRgba({row, width * 4}, output);
         } else if (buffer.format_ == PixelFormat::RGB565) {
             Detail::Import565({row, width * 2}, output);
-        } else if (buffer.format_ == PixelFormat::ARGB32_PREMULTIPLIED) {
+        } else if (native) {
             std::memcpy(output.data(), row, width * sizeof(std::uint32_t));
         } else {
             for (std::size_t x = 0; x < width; ++x) {
@@ -185,8 +208,8 @@ void Image::CopyTo(PixelBuffer buffer) const {
     if (Pixels().empty()) {
         return;
     }
-    if (buffer.format_ == PixelFormat::ARGB32_PREMULTIPLIED && stride == RowBytes() &&
-        StridePixels() == static_cast<std::size_t>(width_)) {
+    const bool native = IsNativeFormat(buffer.format_);
+    if (native && stride == RowBytes() && StridePixels() == static_cast<std::size_t>(width_)) {
         std::memmove(buffer.bytes_.data(), Pixels().data(), Pixels().size_bytes());
         return;
     }
@@ -202,7 +225,7 @@ void Image::CopyTo(PixelBuffer buffer) const {
          * Snapshot overlapping storage before any in-place format conversion or row shift.
          * Exact native views already contain the requested result.
          */
-        if (buffer.format_ == PixelFormat::ARGB32_PREMULTIPLIED && stride == RowBytes() &&
+        if (native && stride == RowBytes() &&
             static_cast<const void*>(sourceBytes.data()) == buffer.bytes_.data()) {
             return;
         }
@@ -216,7 +239,7 @@ void Image::CopyTo(PixelBuffer buffer) const {
     for (int y = 0; y < height_; ++y) {
         const auto input = source.subspan(static_cast<std::size_t>(y) * inputStride, width);
         auto*      row   = buffer.bytes_.data() + static_cast<std::size_t>(y) * stride;
-        if (buffer.format_ == PixelFormat::ARGB32_PREMULTIPLIED) {
+        if (native) {
             std::memmove(row, input.data(), width * sizeof(std::uint32_t));
         } else if (buffer.format_ == PixelFormat::RGB565) {
             Detail::Export565(input, {row, width * 2});

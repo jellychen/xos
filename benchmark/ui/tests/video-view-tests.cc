@@ -4,6 +4,7 @@
  */
 
 #include <components/ui/view/controller/basic/video-view.h>
+#include <components/ui/system-support.h>
 #include <components/ui/builder/view-factory.h>
 #include <components/ui/builder/layout-builder.h>
 #include <components/ui/view/base/element-group.h>
@@ -160,12 +161,13 @@ void CheckCompositing(const std::filesystem::path& path) {
  */
 void CheckXmlAcceleration(const std::filesystem::path& path) {
     using namespace XOS::AV;
+    Require(IsVideoViewSupported() != XOS::SystemSupport::UNSUPPORTED, "Missing VideoView backend");
     std::string error;
-    auto        software = std::dynamic_pointer_cast<VideoView>(
-        BuildLayoutXml(R"xml(<VideoView hardware-acceleration="false" />)xml", {}, error));
+    auto software = std::dynamic_pointer_cast<VideoView>(BuildLayoutXml(
+        R"xml(<VideoView src="video.mp4" hardware-acceleration="false"/>)xml",
+        {.directory_ = path.parent_path()}, error));
     Require(static_cast<bool>(software), "Invalid software acceleration XML");
     Require(!software->SetAttribute("hardware-acceleration", "invalid"), "Invalid policy accepted");
-    software->OpenFile(path);
     Pump(
         *software,
         [&] { return software->Status().state_ == State::PAUSED; },

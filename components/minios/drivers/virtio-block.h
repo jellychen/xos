@@ -6,6 +6,8 @@
 #ifndef MINIOS_DRIVERS_VIRTIO_BLOCK_H
 #define MINIOS_DRIVERS_VIRTIO_BLOCK_H
 
+#include "drivers/driver.h"
+
 #include <stdint.h>
 
 namespace XOS::MiniOS::Detail {
@@ -14,9 +16,9 @@ namespace XOS::MiniOS::Detail {
 constexpr unsigned kSectorBytes = 512;
 
 /**
- * @brief Probes for a writable modern VirtIO block device with flush support.
+ * @brief Built-in modern VirtIO block driver.
  */
-void InitializeBlockDevice() noexcept;
+extern const Driver kVirtioBlock;
 
 /**
  * @brief Reports usable disk capacity.
@@ -40,12 +42,6 @@ TransferBlocks(uint64_t sector, void* buffer, unsigned count, bool write) noexce
  * @return True on a successful flush.
  */
 [[nodiscard]] bool FlushBlockDevice() noexcept;
-
-/**
- * @brief Deasserts the block device IRQ when the vector belongs to it.
- * @param interrupt Active GIC interrupt ID.
- */
-void AcknowledgeBlockDevice(unsigned interrupt) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

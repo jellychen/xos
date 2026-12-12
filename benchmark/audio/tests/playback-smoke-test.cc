@@ -27,6 +27,19 @@ using namespace std::chrono_literals;
 using State = XOS::AudioProgress::State;
 
 /**
+ * @brief Surface a native admission failure before waiting for decoder progress.
+ * @param result Outcome for the selected input.
+ * @return The queued voice identifier.
+ * @throws std::runtime_error If the platform or request prevented admission.
+ */
+XOS::AudioVoiceId RequireVoice(const XOS::AV::Result<XOS::AudioVoiceId>& result) {
+    if (!result) {
+        throw std::runtime_error(result.GetError().message_);
+    }
+    return result.GetValue();
+}
+
+/**
  * @brief Decode a generated clip or a short HTTP resource and observe its terminal playhead.
  * @param device Whether to submit the generated clip to the default output at zero gain.
  * @param file Whether to write the generated clip to a local file before playing it.
@@ -46,7 +59,13 @@ void CheckPlayback(bool device, bool file, std::string_view url) {
         .gain_        = device ? 0.0f : 1.0f,
         .on_progress_ = [&](const XOS::AudioProgress& update) { progress = update; },
     };
-    auto voice = XOS::kInvalidAudioVoice;
+
+    /*
+     * Exercise all portable entry points on native builds. Codec-only targets still run
+     * the same PCM checks through the offline mixer.
+     */
+    const bool native = XOS::Audio::IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED;
+    auto       voice  = XOS::kInvalidAudioVoice;
     if (file) {
         auto result = XOS::Common::TemporaryDirectory::Create();
         if (!result) {
@@ -58,16 +77,18 @@ void CheckPlayback(bool device, bool file, std::string_view url) {
         XOS::AudioWriter   writer(path);
         writer.Write(samples);
         writer.Finish();
-        voice = audio.PlayFile(path, options);
+        voice =
+            native ? RequireVoice(audio.TryPlayFile(path, options)) : audio.PlayFile(path, options);
     } else if (url.empty()) {
         std::vector<float>     samples(kFrames * XOS::kAudioChannelCount, 0.25f);
         std::vector<std::byte> wav;
         XOS::AudioWriter       writer(wav, {.format_ = "wav"});
         writer.Write(samples);
         writer.Finish();
-        voice = audio.PlayMemory(std::move(wav), options);
+        voice = native ? RequireVoice(audio.TryPlayMemory(std::move(wav), options))
+                       : audio.PlayMemory(std::move(wav), options);
     } else {
-        voice = audio.PlayUrl(url, options);
+        voice = native ? RequireVoice(audio.TryPlayUrl(url, options)) : audio.PlayUrl(url, options);
     }
     if (voice == XOS::kInvalidAudioVoice) {
         throw std::runtime_error("Could not start audio playback");

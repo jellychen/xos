@@ -21,6 +21,9 @@ namespace XOS::MiniOS::Detail {
 [[nodiscard]] int64_t
 DispatchTcpSocket(Process& process, Abi::Syscall call, const uint64_t* args) noexcept;
 
+/** @brief Bytes ready for a transfer, or one pending accept. */
+size_t TcpAvailable(OpenDescription& file, bool read) noexcept;
+
 /**
  * @brief Checks stream readiness for a borrowed TCP description.
  * @param description Borrowed TCP resource.

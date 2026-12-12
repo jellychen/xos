@@ -10,6 +10,7 @@ set(_nxr_os_common "@COMMON_LIBRARY@")
 set(_nxr_os_dependencies "@SYSTEM_LIBRARIES@")
 
 foreach(_nxr_os_file IN ITEMS "${_nxr_os_include}/os/os.h"
+                             "${_nxr_os_include}/os/apple-preferences.h"
                              "${_nxr_os_include}/os/process-info.h"
                              "${_nxr_os_include}/os/port-usage.h"
                              "${_nxr_os_include}/os/port-protocol.h"

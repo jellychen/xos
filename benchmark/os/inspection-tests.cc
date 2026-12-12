@@ -289,6 +289,12 @@ void CheckInventory() {
         info && info.GetValue().pid_ == pid.GetValue() && info.GetValue().user_cpu_time_ &&
             info.GetValue().system_cpu_time_,
         "Read current process identity and CPU time");
+    if (Os::Supports("os.getppid")) {
+        const auto parent = Os::GetPpid();
+        Check(
+            parent && info.GetValue().parent_pid_ == parent.GetValue(),
+            "Parent PID agrees with the current process snapshot");
+    }
     if (Os::Supports("list_processes")) {
         Check(
             processes && std::ranges::is_sorted(processes.GetValue(), {}, &Os::ProcessInfo::pid_),

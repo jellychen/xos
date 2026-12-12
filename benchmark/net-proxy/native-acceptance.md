@@ -13,10 +13,24 @@
 - **Linux ARM64** 已在隔离虚拟机验证真实 TUN 和批量回退，迁移后的 SDK 也已通过交叉链接。
 - **macOS ARM64** 已验证应用只使用迁移后的 SDK 即可编译运行，包括 Apple 桥接链接检查。签名的 Packet Tunnel 宿主仍待实际运行。
 - **Windows x64** 已通过迁移后的 SDK 交叉链接。在 Wine 中已验证 WinINet 精确恢复和保留外部修改，原生 WinINet 与 Wintun 仍待在 Windows 验收。
-- **Android** 已在 API 35 模拟器完成授权、收发、计数和代理恢复，真机验收仍待完成。
-- **iOS ARM64** 已完成扩展交叉构建及迁移后 SDK 链接，签名后装机和 VPN 授权仍待验收。
-- **HarmonyOS** 已验证宿主桥接的描述符、收发和流量计数，DevEco 构建及真机 VPN 授权仍待验收。
-- **WASI** 已验证安装包迁移后可供下游交叉编译和链接。自定义包设备已有运行回归。
+- **Android 和 Wear OS** 已通过 Android NDK r28c 的 ARM64 和 32 位 ARM 测试程序链接。Android API 35 模拟器已完成授权、收发、计数和代理恢复。Wear OS 仅验证共用的构建路径，未在手表上申请 VPN 权限。
+- **iOS、iPadOS、watchOS、tvOS 和 visionOS** 已用 iPhoneOS、WatchOS、AppleTVOS 和 XROS SDK 交叉构建并链接迁移后的 C++ 和 Objective-C++ 消费程序。iPadOS 共用 iPhoneOS SDK。watchOS 测试使用 `arm64_32`，验证桥接无需链接 NetworkExtension。iOS 另已完成扩展交叉构建。签名后装机和 VPN 授权仍待验收。
+- **HarmonyOS/OpenHarmony** 已用 OpenHarmony API 12 Native SDK 交叉链接 ARM64 下游程序和 N-API 宿主动态库。宿主桥接的描述符、收发和计数已在独立测试中验证。ArkTS 应用装机和真机 VPN 授权仍待验收。
+- **FreeBSD、NetBSD、OpenBSD** 已分别交叉编译静态库，目标架构为 ARM64、x86-64、x86-64。未在这些系统上执行。
+- **Solaris、AIX、Haiku 和 Cygwin** 共用的 `poll` 路径已在 macOS 上用私有数据报对验证收发、超时、取消和截断处理。上述四个系统及 DragonFly BSD 和通用 BSD 尚未分别完成原生验收。
+- **Emscripten、WASI 和 Generic** 已分别在 Node.js、Node.js WASI 和 macOS 的 Generic 构建中执行无原生后端的回归。覆盖不支持的操作、异步接管失败后的所有权和自定义设备流量统计。
+
+用 `xmake lua benchmark/net-proxy/platform-tests.lua` 单独验证平台映射。该检查只验证配置逻辑。要复测 OpenHarmony 的两个链接目标，将 `OHOS_NATIVE` 指向包含 `llvm` 和 `sysroot` 的 Native SDK 目录。
+
+```sh
+python3 benchmark/net-proxy/release-check.py --build-only \
+    --cmake-toolchain "$OHOS_NATIVE/build/cmake/ohos.toolchain.cmake" \
+    --xmake-arg=-p --xmake-arg=harmony --xmake-arg=-a --xmake-arg=arm64-v8a \
+    --xmake-arg=--toolchain=hdk --xmake-arg=--sdk="$OHOS_NATIVE"
+cmake -S benchmark/net-proxy/harmonyos -B build/net-proxy-ohos \
+    --toolchain "$OHOS_NATIVE/build/cmake/ohos.toolchain.cmake" -DOHOS_ARCH=arm64-v8a
+cmake --build build/net-proxy-ohos
+```
 
 ## Windows 原生 Wintun 与 WinINet
 

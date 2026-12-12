@@ -6,6 +6,8 @@
 #ifndef MINIOS_PROCESS_PTY_H
 #define MINIOS_PROCESS_PTY_H
 
+#include "process/io-vector.h"
+
 #include <stdint.h>
 
 namespace XOS::MiniOS::Detail {
@@ -29,9 +31,16 @@ bool OpenPtyDevice(Process& process, const char* path, unsigned flags, int& resu
  * @param thread Calling thread and user address space.
  * @param args Descriptor number, user buffer and byte count.
  * @param reading True for read, false for write.
+ * @param vectors Optional scatter destinations for a terminal read.
+ * @param entries Number of scatter destinations, zero for scalar I/O.
  * @return Byte count, negative error or I/O wait marker.
  */
-[[nodiscard]] int64_t TransferPty(Thread& thread, const uint64_t* args, bool reading) noexcept;
+[[nodiscard]] int64_t TransferPty(
+    Thread&         thread,
+    const uint64_t* args,
+    bool            reading,
+    const IoVector* vectors = nullptr,
+    unsigned        entries = 0) noexcept;
 
 /**
  * @brief Returns pending read, write and hangup events for a pseudoterminal descriptor.

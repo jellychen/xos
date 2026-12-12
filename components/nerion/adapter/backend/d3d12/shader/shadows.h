@@ -28,6 +28,48 @@ void ShadowMask(Varying input) {
 )hlsl";
 
 /**
+ * @brief Compile the extra UV varying only when the caster has an independent alpha map.
+ */
+inline constexpr char kShadowAlphaShader[] = R"hlsl(
+cbuffer ShadowAlphaCoordinates : register(b1) {
+    float4 alphaUvX;
+    float4 alphaUvY;
+};
+
+Texture2D shadowAlphaMap : register(t21);
+SamplerState shadowAlphaSampler : register(s3);
+
+struct ShadowAlphaVarying {
+    float4 position : SV_Position;
+    float4 uv : TEXCOORD0;
+    float alpha : COLOR0;
+};
+
+/*
+ * Reuse the rigid or deformed vertex stage, then pack both affine texture coordinates
+ * into one interpolant. The alpha map may address a different mesh UV channel.
+ */
+ShadowAlphaVarying ShadowAlphaVertex(float3 position : POSITION, float4 color : COLOR,
+                                    float2 uv : TEXCOORD, float2 uv1 : TEXCOORD1,
+                                    float2 uv2 : TEXCOORD2, float2 uv3 : TEXCOORD3,
+                                    uint index : SV_VertexID) {
+    const Varying base = MeshVertex(position, color, uv, uv1, uv2, uv3, index);
+    ShadowAlphaVarying result;
+    result.position = base.position;
+    result.uv = float4(base.uv, TextureUv(float4(uv, uv1), float4(uv2, uv3), alphaUvX, alphaUvY));
+    result.alpha = base.color.a;
+    return result;
+}
+
+void ShadowAlphaFragment(ShadowAlphaVarying input) {
+    ClipShadowMesh(input.position);
+    const float base = tint.z > 0.0 ? image.Sample(materialSampler, input.uv.xy).a : 1.0;
+    const float alpha = shadowAlphaMap.Sample(shadowAlphaSampler, input.uv.zw).g;
+    clip(tint.a * input.alpha * base * alpha - coverage.x);
+}
+)hlsl";
+
+/**
  * @brief Compile one shared sampling algorithm with HLSL syntax and native comparison sampling.
  * @param source Raster shader text to which the shadow declarations and lookups are appended.
  */

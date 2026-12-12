@@ -76,6 +76,61 @@ bool CheckRelay() {
 }
 
 /**
+ * @brief Verifies publication order across a batch, cancellation and reuse of an idle topic.
+ * @return True if only the surviving listeners receive the next notification in order.
+ */
+bool CheckBatch() {
+    constexpr unsigned                 kCount = 4096;
+    std::vector<unsigned>              received;
+    std::vector<std::shared_ptr<void>> listeners;
+    for (unsigned i = 0; i < kCount; ++i) {
+        listeners.push_back(ListenForStatusSignals(
+            StatusTopic::DISPLAY, [&, i](StatusSignal) { received.push_back(i); }));
+        if (i % 2 == 0) {
+            listeners.back().reset();
+        }
+    }
+    PublishStatusSignal(StatusTopic::DISPLAY);
+    if (received.size() != kCount / 2) {
+        return false;
+    }
+    for (unsigned i = 0; i < received.size(); ++i) {
+        if (received[i] != 2 * i + 1) {
+            return false;
+        }
+    }
+    listeners.clear();
+    PublishStatusSignal(StatusTopic::DISPLAY);
+    auto last = ListenForStatusSignals(
+        StatusTopic::DISPLAY, [&](StatusSignal) { received.push_back(kCount); });
+    PublishStatusSignal(StatusTopic::DISPLAY);
+    return received.size() == kCount / 2 + 1 && received.back() == kCount;
+}
+
+/**
+ * @brief Measures registration of a batch before its first native notification.
+ * @return Median microseconds for 4096 registrations across seven batches.
+ */
+double MeasureRegistration() {
+    constexpr unsigned    kCount = 4096;
+    std::array<double, 7> samples{};
+    for (auto& sample : samples) {
+        std::vector<std::shared_ptr<void>> listeners;
+        listeners.reserve(kCount);
+        const auto start = std::chrono::steady_clock::now();
+        for (unsigned i = 0; i < kCount; ++i) {
+            listeners.push_back(ListenForStatusSignals(StatusTopic::DISPLAY, [](StatusSignal) {}));
+        }
+        sample = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start)
+                     .count();
+        listeners.clear();
+        PublishStatusSignal(StatusTopic::DISPLAY);
+    }
+    std::sort(samples.begin(), samples.end());
+    return samples[samples.size() / 2];
+}
+
+/**
  * @brief Measures the median cost of dispatch to one active topic.
  * @param additionalTopics Whether to register listeners for unrelated topics.
  * @return Median nanoseconds per notification from seven independent runs.
@@ -122,10 +177,11 @@ double MeasureRelay(bool additionalTopics) {
 int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--benchmark") {
         std::cout << "one topic " << MeasureRelay(false) << " ns/notification\n"
-                  << "sixteen topics " << MeasureRelay(true) << " ns/notification\n";
+                  << "sixteen topics " << MeasureRelay(true) << " ns/notification\n"
+                  << "4096 registrations " << MeasureRegistration() << " us/batch\n";
         return 0;
     }
-    if (!CheckRelay()) {
+    if (!CheckRelay() || !CheckBatch()) {
         std::cerr << "Status notification delivery violated the relay contract\n";
         return 1;
     }

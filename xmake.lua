@@ -10,6 +10,7 @@ includes("components/comet/options.lua")
 includes("components/nerion/options.lua")
 includes("components/onnx/options.lua")
 includes("components/picasso/options.lua")
+includes("components/rtc/options.lua")
 
 option("picasso")
     set_default("auto")
@@ -222,13 +223,38 @@ option_end()
 option("interpreter")
     set_default("auto")
     set_showmenu(true)
-    set_description("Build the desktop V8 interpreter")
+    set_description("Build the JavaScript interpreter or its platform support query")
 option_end()
 
 option("interpreter_only")
     set_default(false)
     set_showmenu(true)
-    set_description("Configure only the desktop V8 interpreter and its tests")
+    set_description("Configure only the JavaScript interpreter and its tests")
+option_end()
+
+option("interpreter_stub")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build only the interpreter platform support queries, without V8 or CivetWeb")
+option_end()
+
+option("interpreter_engine")
+    set_default("v8")
+    set_values("v8", "quickjs")
+    set_showmenu(true)
+    set_description("Select the JavaScript engine at build time")
+option_end()
+
+option("interpreter_quickjs_root")
+    set_default("")
+    set_showmenu(true)
+    set_description("Use a QuickJS-NG 0.15 SDK containing include/quickjs.h and lib/")
+option_end()
+
+option("interpreter_quickjs_generational")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Enable experimental generational cycle collection in bundled QuickJS")
 option_end()
 
 option("interpreter_v8_root")
@@ -252,7 +278,7 @@ option_end()
 option("interpreter_inspector")
     set_default("auto")
     set_showmenu(true)
-    set_description("Build the separate desktop V8 Inspector server")
+    set_description("Build the separate desktop DevTools server for V8 or bundled QuickJS")
 option_end()
 
 option("interpreter_inspector_headers")
@@ -295,6 +321,18 @@ option("timer_only")
     set_default(false)
     set_showmenu(true)
     set_description("Configure only the Common timer and its tests")
+option_end()
+
+option("flexbox_layouter")
+    set_default("auto")
+    set_showmenu(true)
+    set_description("Build the standalone Flexbox layout library")
+option_end()
+
+option("flexbox_layouter_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the Flexbox layout library")
 option_end()
 
 option("ui")
@@ -411,6 +449,12 @@ option("av_only")
     set_description("Configure only AV, its dependencies and tests")
 option_end()
 
+option("av_stub")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build AV and Audio with the unsupported backend and no media SDK")
+option_end()
+
 option("audio_ffmpeg_root")
     set_default("")
     set_showmenu(true)
@@ -432,7 +476,19 @@ option_end()
 option("capture_only")
     set_default(false)
     set_showmenu(true)
-    set_description("Configure only Capture, Common and capture tests")
+    set_description("Configure only Capture, its dependencies and capture tests")
+option_end()
+
+option("capture_stub")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build the dependency-free Capture API returning UNSUPPORTED")
+option_end()
+
+option("capture_ffmpeg")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Enable Capture's FFmpeg devices and PNG/MP4 output where available")
 option_end()
 
 option("capture_ffmpeg_root")
@@ -492,13 +548,25 @@ option_end()
 option("zlib_only")
     set_default(false)
     set_showmenu(true)
-    set_description("Configure only Common and the native compression component and its tests")
+    set_description("Configure only compression, its selected dependencies and tests")
 option_end()
 
 option("zlib_deps_root")
     set_default("")
     set_showmenu(true)
-    set_description("Use installed Brotli and Zstandard libraries under a common prefix")
+    set_description("Probe the target compression SDK under this prefix")
+option_end()
+
+option("zlib_workers")
+    set_default("auto")
+    set_showmenu(true)
+    set_description("Enable asynchronous compression through Common (auto on desktop with Abseil)")
+option_end()
+
+option("zlib_stub")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build compression without native codecs or a worker pool")
 option_end()
 
 option("rof_only")
@@ -585,11 +653,7 @@ option("libsmb2_root")
     set_description("Existing libsmb2 installation for Net SMB")
 option_end()
 
-option("crypto_openssl_root")
-    set_default("")
-    set_showmenu(true)
-    set_description("Use a target OpenSSL 3.6+ SDK with include and lib directories")
-option_end()
+includes("components/crypto/options.lua")
 
 option("crypto")
     set_default("auto")
@@ -645,6 +709,62 @@ option("xcom_only")
     set_description("Configure only the XCOM runtime and its tests")
 option_end()
 
+includes("common/platform.lua")
+includes("components/store/options.lua")
+local common_platform = xos_common_platform(get_config("plat") or os.host(), get_config("target_os"),
+    get_config("toolchain"))
+includes("components/zlib/targets.lua")
+-- Standalone codec builds can run without Common. Only auto-enable the worker pool
+-- when Common can resolve its target dependency.
+if has_config("zlib_only") and is_plat("macosx", "linux", "windows", "mingw") and
+    not has_config("zlib_stub") and get_config("zlib_workers") == nil and
+    (get_config("abseil_root") or "") == "" then
+    option("zlib_has_abseil")
+        set_showmenu(false)
+        on_check(function (option)
+            import("lib.detect.find_package")
+            local package = find_package("cmake::absl", {
+                require_version = "20260817",
+                configs = {search_mode = "config", link_libraries = {"absl::strings"}}
+            })
+            option:enable(package ~= nil)
+        end)
+    option_end()
+end
+XOS_ZLIB_TARGET = xos_zlib_target(get_config("plat") or os.host(), common_platform, {
+    stub = has_config("zlib_stub"),
+    workers = get_config("zlib_workers"),
+    root = get_config("zlib_deps_root") or "",
+    common = XOS_COMPONENTS.common and get_config("common") ~= false and
+        (not has_config("zlib_only") or get_config("zlib_workers") == true or
+         (get_config("abseil_root") or "") ~= "" or has_config("zlib_has_abseil"))
+})
+-- ROF requires both native file operations and the zlib wrapper.
+XOS_ROF_STUB = common_platform.portable or not XOS_COMPONENTS.zlib or get_config("zlib") == false or
+    has_config("zlib_stub")
+
+-- Select the network backend before adding Common, Link Probe or any external packages.
+includes("components/net/targets.lua")
+NET_TARGET = xos_net_target(get_config("plat") or os.host(), common_platform, {
+    native = has_config("net_native_downloads"),
+    curl = (get_config("libcurl_root") or "") ~= "",
+})
+
+-- Resolve the AV profile before including Common, Net or managed media packages.
+includes("components/av/targets.lua")
+XOS_AV_TARGET = xos_av_target(get_config("plat") or os.host(), NET_TARGET, {
+    stub = has_config("av_stub") or get_config("net") == false or not XOS_COMPONENTS.net,
+    ffmpeg = (get_config("audio_ffmpeg_root") or "") ~= "",
+})
+
+includes("components/capture/targets.lua")
+XOS_CAPTURE_TARGET = xos_capture_target(get_config("plat") or os.host(), common_platform, {
+    stub = has_config("capture_stub"),
+    use_ffmpeg = get_config("capture_ffmpeg") ~= false,
+    common = XOS_COMPONENTS.common and get_config("common") ~= false,
+    ffmpeg = (get_config("capture_ffmpeg_root") or "") ~= "" or (get_config("audio_ffmpeg_root") or "") ~= ""
+})
+
 local component_paths = {
     common = "common",
     audio = "components/av/audio",
@@ -658,10 +778,14 @@ local wasi = is_plat("wasi") or (is_plat("wasm", "cross") and
     (get_config("target_os") == "wasi" or table.contains(table.wrap(get_config("toolchain")), "wasi")))
 
 local function validate_component(name)
-    if name ~= "timer" and not XOS_COMPONENTS[name] then
+    local flexbox_disabled = name == "flexbox-layouter" and get_config("flexbox_layouter") == false
+    if flexbox_disabled or (name ~= "timer" and not XOS_COMPONENTS[name]) then
         target("xos_disabled_" .. name)
             set_kind("phony")
             on_load(function ()
+                if flexbox_disabled then
+                    raise("Component %s is disabled by --flexbox_layouter=n.", name)
+                end
                 raise("Component %s is disabled in xmake.config.lua.", name)
             end)
         target_end()
@@ -673,13 +797,15 @@ end
 XOS_BUILD_UI_CLIPBOARD = XOS_COMPONENTS["clipboard"] and get_config("clipboard") ~= false
 -- Each configuration pass starts without a renderer dependency until its profile selects one.
 XOS_BUILD_UI_NERION = false
+local nerion_support_only = get_config("nerion_support_only") == true or
+    get_config("nerion_support_only") == "y"
 
 local function include_component(name, with_benchmarks)
     if not validate_component(name) then
         return false
     end
     includes((component_paths[name] or ("components/" .. name)) .. "/xmake.lua")
-    if name == "mimalloc" and is_plat("windows") and get_config("mimalloc_override") ~= "off" then
+    if name == "mimalloc" and is_plat("windows") and XOS_MIMALLOC_PLATFORM.shared then
         add_rules("xos.common.mimalloc.windows-runtime")
     end
     local benchmark = "benchmark/" .. (benchmark_paths[name] or name) .. "/xmake.lua"
@@ -689,15 +815,37 @@ local function include_component(name, with_benchmarks)
     return true
 end
 
-local function include_interpreter()
+includes("components/interpreter/targets.lua")
+local function include_interpreter(standalone)
+    local has_val = XOS_COMPONENTS.val and get_config("val") ~= false
+    XOS_INTERPRETER_TARGET = xos_interpreter_target(common_platform.system, has_val)
+    if standalone and XOS_INTERPRETER_TARGET.native and not include_component("val", false) then
+        return
+    end
+    if not include_component("interpreter", false) then
+        return
+    end
     if XOS_COMPONENTS["interpreter-binding"] then
         include_component("interpreter-binding")
     end
-    include_component("interpreter")
+    includes("benchmark/interpreter/xmake.lua")
+end
+
+-- Decide whether there is a matching SDK before declaring packages or choosing Clang.
+includes("components/rtc/targets.lua")
+local rtc_custom = (get_config("rtc_webrtc_root") or "") ~= "" or
+    (get_config("rtc_webrtc_url") or "") ~= ""
+XOS_RTC_TARGET = xos_rtc_target(get_config("plat") or os.host(), get_config("arch") or os.arch(),
+    get_config("appledev"), rtc_custom, has_config("rtc_stub"))
+XOS_RTC_TARGET.system = common_platform.system
+if has_config("rtc_only") and is_plat("linux") and XOS_RTC_TARGET.asset and
+    not rtc_custom and not get_config("toolchain") then
+    set_toolchains("clang")
 end
 
 -- Single-component builds load just the requested target and its prerequisites.
 local profiles = {
+    {"rtc_only", "rtc"},
     {"picasso_only", "picasso"},
     {"mimalloc_only", "mimalloc"}, {"torrent_only", "torrent"},
     {"sensors_only", "sensors"}, {"io_bluetooth_only", "io-bluetooth"},
@@ -715,8 +863,9 @@ local profiles = {
     {"subscriber_only", "subscriber"},
     {"crypto_only", "crypto"}, {"io_only", "io"}, {"local_store_only", "store"},
     {"store_db_only", "store-db"}, {"os_only", "os"},
-    {"zlib_only", "zlib", "common"}, {"rof_only", "rof", "common", "zlib"},
-    {"capture_only", "capture", "common"}, {"ui_only", "ui", "common"},
+    {"zlib_only", "zlib"}, {"rof_only", "rof", "common"},
+    {"capture_only", "capture"}, {"ui_only", "ui", "flexbox-layouter", "common"},
+    {"flexbox_layouter_only", "flexbox-layouter"},
     {"common_only", "common"}, {"net_only", "net", "common"}, {"audio_only", "audio", "common"},
     {"av_only", "av", "common"},
 }
@@ -727,28 +876,56 @@ for _, profile in ipairs(profiles) do
         if not validate_component(name) then
             return
         end
+        if name == "net" and NET_TARGET.query_only then
+            set_policy("run.autobuild", true)
+            include_component("net")
+            return
+        end
+        if name == "ui" and not is_plat("macosx", "windows", "linux") then
+            include_component("ui")
+            return
+        end
+        if XOS_AV_TARGET.stub and (name == "audio" or name == "av") then
+            if name == "av" and not include_component("audio") then
+                return
+            end
+            include_component(name)
+            return
+        end
         for index = 3, #profile do
             if not include_component(profile[index], false) then
                 return
             end
         end
+        if name == "capture" and XOS_CAPTURE_TARGET.encoding and not include_component("common", false) then
+            return
+        end
+        if name == "zlib" and XOS_ZLIB_TARGET.workers and not include_component("common", false) then
+            return
+        end
+        if name == "rof" and not XOS_ROF_STUB and not include_component("zlib", false) then
+            return
+        end
         if name == "ui" and get_config("ui_nerion") == true then
-            if get_config("nerion") == false or not XOS_COMPONENTS.nerion then
-                raise("--ui_nerion=y requires the nerion component")
+            if get_config("nerion") == false or not XOS_COMPONENTS.nerion or nerion_support_only then
+                raise("--ui_nerion=y requires the full nerion component")
             end
             XOS_BUILD_UI_NERION = true
             include_component("nerion", false)
         end
         if name == "ui" and has_config("ui_video") then
-            if get_config("av") == false or get_config("audio") == false or
-               get_config("net") == false then
-                raise("--ui_video=y requires av, audio and net")
+            if get_config("av") == false or get_config("audio") == false then
+                raise("--ui_video=y requires av and audio")
             end
-            if XOS_COMPONENTS["link-probe"] then
-                include_component("link-probe", false)
+            if not XOS_AV_TARGET.stub then
+                if XOS_COMPONENTS["link-probe"] then
+                    include_component("link-probe", false)
+                end
+                if not include_component("net", false) then
+                    return
+                end
             end
-            if not include_component("net", false) or
-               not include_component("audio", false) or not include_component("av", false) then
+            if not include_component("audio", false) or not include_component("av", false) then
                 return
             end
         end
@@ -771,7 +948,7 @@ for _, profile in ipairs(profiles) do
             if name == "net" then
                 set_policy("run.autobuild", true)
             end
-            if XOS_COMPONENTS["link-probe"] then
+            if XOS_COMPONENTS["link-probe"] and common_platform.system ~= "watchos" then
                 include_component("link-probe", name == "net")
             end
             if name ~= "net" and not include_component("net", name == "audio") then
@@ -782,12 +959,9 @@ for _, profile in ipairs(profiles) do
             end
         end
         if name == "interpreter" then
-            if not include_component("val", false) then
-                return
-            end
             XOS_BUILD_INTERPRETER_INSPECTOR =
                 XOS_COMPONENTS["interpreter-inspector"] and get_config("interpreter_inspector") == true
-            include_interpreter()
+            include_interpreter(true)
         else
             include_component(name)
         end
@@ -811,38 +985,31 @@ end
 
 local desktop = is_plat("macosx", "linux", "windows")
 local common_enabled = enabled("common")
-local zlib_enabled = common_enabled and enabled("zlib")
+local flexbox_layouter_enabled = enabled("flexbox-layouter")
+local ui_enabled = common_enabled and flexbox_layouter_enabled and
+    enabled("ui", desktop and has_path("skia_root"))
+local zlib_enabled = enabled("zlib")
 local net_enabled = common_enabled and enabled("net")
-local capture_sdk = has_path("capture_ffmpeg_root") or has_path("audio_ffmpeg_root")
-local audio_sdk = has_path("audio_ffmpeg_root")
-local audio_enabled = net_enabled and enabled("audio",
-    audio_sdk or not is_plat("harmony", "appletvos", "applexros", "watchos"))
+local audio_enabled = (XOS_AV_TARGET.stub or net_enabled) and enabled("audio")
 local av_enabled = audio_enabled and enabled("av")
-if has_config("ui_video") and enabled("ui", desktop and has_path("skia_root")) and
-   not av_enabled then
-    raise("--ui_video=y requires av, audio and net")
+if desktop and has_config("ui_video") and ui_enabled and not av_enabled then
+    raise("--ui_video=y requires av and audio")
 end
-local mac_node_root = is_arch("arm64") and "/opt/homebrew/opt/node" or "/usr/local/opt/node"
-local has_v8 = not is_plat("macosx") or has_path("interpreter_v8_root") or
-    (os.isfile(path.join(mac_node_root, "include/node/v8.h")) and
-     os.isfile(path.join(mac_node_root, "include/node/config.gypi")) and
-     #os.files(path.join(mac_node_root, "lib/libnode.*.dylib")) == 1)
-
 -- The library and its benchmark share the effective values after dependency selection.
-XOS_BUILD_CAPTURE = common_enabled and enabled("capture",
-    capture_sdk or not is_plat("harmony", "appletvos", "applexros", "bsd"))
+XOS_BUILD_CAPTURE = enabled("capture")
 XOS_BUILD_INTERPRETER_INSPECTOR = enabled("interpreter-inspector")
 
-XOS_BUILD_UI_NERION = enabled("nerion") and get_config("ui_nerion") ~= false
+XOS_BUILD_UI_NERION = enabled("nerion") and not nerion_support_only and get_config("ui_nerion") ~= false
 if get_config("ui_nerion") == true and not XOS_BUILD_UI_NERION then
-    raise("--ui_nerion=y requires the nerion component")
+    raise("--ui_nerion=y requires the full nerion component")
 end
 
 local components = {
+    {"rtc", enabled("rtc", false)},
     {"picasso", enabled("picasso")},
-    {"mimalloc", enabled("mimalloc", desktop or is_plat("bsd"))},
+    {"mimalloc", enabled("mimalloc", common_platform.system ~= "generic")},
     {"common", common_enabled},
-    {"comet", enabled("comet", not wasi)},
+    {"comet", enabled("comet")},
     {"minios", enabled("minios")},
     {"torrent", enabled("torrent")},
     {"io-bluetooth", enabled("io-bluetooth")},
@@ -851,15 +1018,16 @@ local components = {
     {"io", enabled("io")},
     {"zlib", zlib_enabled},
     {"capture", XOS_BUILD_CAPTURE},
-    {"ui", common_enabled and enabled("ui", desktop and has_path("skia_root"))},
+    {"flexbox-layouter", flexbox_layouter_enabled},
+    {"ui", ui_enabled},
     {"link-probe", enabled("link-probe")},
     {"net", net_enabled},
     {"audio", audio_enabled},
     {"av", av_enabled},
-    {"lanhello", (common_enabled or has_config("lanhello_stub")) and enabled("lanhello")},
+    {"lanhello", enabled("lanhello")},
     {"store", enabled("store")},
     {"store-db", enabled("store-db")},
-    {"rof", zlib_enabled and enabled("rof")},
+    {"rof", common_enabled and enabled("rof")},
     {"os", (common_enabled or wasi or get_config("os_backend") == "wasi") and enabled("os")},
     {"sensors", enabled("sensors")},
     {"platform", (common_enabled or wasi) and enabled("platform")},
@@ -893,10 +1061,8 @@ end
 if common_enabled then
     includes("benchmark/timer/xmake.lua")
 end
-local inspector_requested = XOS_BUILD_INTERPRETER_INSPECTOR and
-    get_config("interpreter_inspector") == true
-if enabled("val") and enabled("interpreter", (desktop and has_v8) or inspector_requested) then
-    include_interpreter()
+if enabled("interpreter") then
+    include_interpreter(false)
 end
 if not (common_enabled and enabled("nerion")) then
     return

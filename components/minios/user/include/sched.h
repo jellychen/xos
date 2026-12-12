@@ -28,6 +28,9 @@ MINIOS_POSIX_BEGIN
  */
 int sched_yield(void) MINIOS_POSIX_NOEXCEPT;
 
+/** @brief Returns the logical CPU running the caller at the instant of the query. */
+int sched_getcpu(void) MINIOS_POSIX_NOEXCEPT;
+
 /**
  * @brief Changes a thread's scheduling policy and priority.
  * @param pid Thread ID, or zero for the caller.

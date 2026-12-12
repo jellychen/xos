@@ -34,6 +34,14 @@ const char* TraceArchitecture() noexcept {
     return "wasm32";
 #elif defined(__riscv) && __riscv_xlen == 64
     return "riscv64";
+#elif defined(__riscv)
+    return "riscv32";
+#elif defined(__powerpc64__) || defined(__ppc64__) || defined(_ARCH_PPC64)
+    return "ppc64";
+#elif defined(__powerpc__) || defined(__ppc__) || defined(_ARCH_PPC)
+    return "ppc";
+#elif defined(__sparc__) || defined(__sparc)
+    return sizeof(void*) == 8 ? "sparc64" : "sparc";
 #else
     return "unknown";
 #endif

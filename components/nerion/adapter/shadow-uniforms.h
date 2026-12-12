@@ -52,7 +52,8 @@ struct alignas(16) ShadowUniforms {
 
     /**
      * @brief Cascaded receiver start, end and fade depths, followed by the tile's inset in texels.
-     * @details A zero inset identifies the established single-face and point light paths.
+     * @details A zero inset identifies a single projection or point light. Rectangular
+     * emitters use XY for projected half extents per unit of normalized depth separation.
      */
     std::array<glm::vec4, capacity_> cascades_{};
 

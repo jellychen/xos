@@ -266,15 +266,6 @@ using KeyMap = std::array<Key, 256>;
  * @return Platform, connection, permission, or shutdown status.
  */
 Error Run(Session& session) noexcept {
-    const char* sessionType = std::getenv("XDG_SESSION_TYPE");
-    const char* wayland     = std::getenv("WAYLAND_DISPLAY");
-    if ((sessionType && std::string_view(sessionType) == "wayland") ||
-        ((!sessionType || !*sessionType) && wayland && *wayland)) {
-        return {
-            ErrorCode::UNSUPPORTED,
-            "The Wayland session does not expose a desktop-wide passive input hook."};
-    }
-
     const char* display = std::getenv("DISPLAY");
     if (!display || !*display) {
         return {

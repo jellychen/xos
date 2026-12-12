@@ -12,7 +12,7 @@ namespace XOS::Bluetooth::Detail {
 
 /**
  * @brief Constructs the system-native transport for a new session.
- * @return An owned Bluetooth backend.
+ * @return An owned Bluetooth backend, or null if none is available.
  */
 [[nodiscard]] std::unique_ptr<Backend> CreateNativeBackend();
 

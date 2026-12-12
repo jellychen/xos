@@ -6,6 +6,10 @@
 #ifndef XOS_CRYPTO_PROVIDER_H
 #define XOS_CRYPTO_PROVIDER_H
 
+#include "crypto-features.h"
+
+#if !XOS_CRYPTO_FREESTANDING
+
 #include "cipher-info.h"
 
 #include <cstddef>
@@ -61,6 +65,8 @@ namespace XOS::Crypto {
 [[nodiscard]] std::optional<CipherInfo>
 GetCipherInfo(int nid, std::optional<int> keyLength = {}, std::optional<int> ivLength = {});
 
+#if XOS_CRYPTO_HAS_BACKEND
+
 /**
  * @brief Reads the default OpenSSL library context's FIPS property setting.
  * @return True if FIPS selection is enabled.
@@ -86,6 +92,10 @@ void SetEngine(std::string_view name, unsigned int flags = 0xffffu);
  */
 [[nodiscard]] std::size_t SecureHeapUsed() noexcept;
 
+#endif  // XOS_CRYPTO_HAS_BACKEND
+
 }  // namespace XOS::Crypto
+
+#endif  // !XOS_CRYPTO_FREESTANDING
 
 #endif

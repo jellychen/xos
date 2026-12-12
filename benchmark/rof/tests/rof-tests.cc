@@ -438,6 +438,31 @@ int XOS::Rof::Tests::RunRofTests() {
         const auto  nested    = source / fs::path(u8"\u6570\u636e");
         fs::create_directories(nested / "empty");
 
+        /*
+         * A platform without native directory cursors can still read a prebuilt v1 index.
+         * The empty archive stores an index offset of eight and a zero entry count.
+         */
+        if (IsCurrentSystemSupported() == SystemSupport::PARTIALLY_SUPPORTED) {
+            constexpr std::array<std::uint8_t, 24> kEmpty{'R', 'O', 'F', 0, 1, 0, 0, 0, 8};
+            Write(raw, kEmpty);
+            const auto archive = Take(Archive::Open(raw));
+            Require(Take(archive.List()).empty(), "archive enumeration remains available");
+            const auto result = PackDirectory(source, packed);
+            Require(
+                !result && result.GetError() == std::errc::operation_not_supported &&
+                    !fs::exists(packed),
+                "packing requires native enumeration");
+            auto& files = FileSystem::Instance();
+            Take(files.MountDirectory("/local", source));
+            const auto local = files.List("/local");
+            Take(files.Unmount("/local"));
+            Require(
+                !local && local.GetError() == std::errc::operation_not_supported,
+                "local enumeration unavailable");
+            return 0;
+        }
+        Require(IsCurrentSystemSupported() == SystemSupport::SUPPORTED, "native ROF backend");
+
         // Create mixed, empty and nested entries before packing both modes.
         const auto data = MakeData();
         Write(nested / "file.bin", data);

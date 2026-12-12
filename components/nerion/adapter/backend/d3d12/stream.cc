@@ -8,6 +8,11 @@
 namespace XOS::Nerion::Detail::D3D {
 
 /**
+ * @brief Reserve start, render end and an optional end-of-transfer timestamp in execution order.
+ */
+static constexpr UINT kQueriesPerSlot = 3;
+
+/**
  * @brief Open the supplied stream or prefer the highest-performance available hardware adapter.
  * @param host Borrowed direct queue, if the renderer is embedded.
  * @param timing Whether to record native timestamps.
@@ -65,7 +70,7 @@ Stream::Stream(const HostGraphics& host, bool timing) {
     Check(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_)), "create fence");
     if (timing && SUCCEEDED(queue_->GetTimestampFrequency(&timestamp_hz_)) && timestamp_hz_) {
         const D3D12_QUERY_HEAP_DESC queries{
-            D3D12_QUERY_HEAP_TYPE_TIMESTAMP, UINT(2 * slots_.size()), 0};
+            D3D12_QUERY_HEAP_TYPE_TIMESTAMP, UINT(kQueriesPerSlot * slots_.size()), 0};
         Check(
             device_->CreateQueryHeap(&queries, IID_PPV_ARGS(&timestamps_)),
             "create timestamp heap");
@@ -105,8 +110,6 @@ FrameSlot& Stream::Begin() {
     }
     auto& slot = slots_[next_];
     Wait(slot.completion_);
-    CollectTime(next_);
-    slot.Recycle();
     if (!slot.allocator_) {
         Check(
             device_->CreateCommandAllocator(
@@ -127,10 +130,23 @@ FrameSlot& Stream::Begin() {
             "create command list");
     }
     if (timestamps_) {
-        slot.list_->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(next_ * 2));
+        slot.list_->EndQuery(
+            timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(next_ * kQueriesPerSlot));
     }
     recording_ = true;
     return slot;
+}
+
+/**
+ * @brief Mark the end of the render commands without splitting a capture into two submissions.
+ */
+void Stream::MarkReadbackStart() {
+    if (timestamps_) {
+        auto& slot = slots_[next_];
+        slot.list_->EndQuery(
+            timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(next_ * kQueriesPerSlot + 1));
+        slot.has_readback_timestamp_ = true;
+    }
 }
 
 /**
@@ -140,13 +156,14 @@ FrameSlot& Stream::Begin() {
 UINT64 Stream::Submit() {
     auto& slot = slots_[next_];
     if (timestamps_) {
-        const UINT query = UINT(next_ * 2);
-        slot.list_->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query + 1);
+        const UINT query = UINT(next_ * kQueriesPerSlot);
+        const UINT count = slot.has_readback_timestamp_ ? 3u : 2u;
+        slot.list_->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query + count - 1);
         slot.list_->ResolveQueryData(
             timestamps_.Get(),
             D3D12_QUERY_TYPE_TIMESTAMP,
             query,
-            2,
+            count,
             timestamp_results_.Get(),
             UINT64(query) * sizeof(UINT64));
     }
@@ -168,33 +185,66 @@ UINT64 Stream::Submit() {
 
 /**
  * @brief Drop a failed recording so its allocator can start fresh on retry.
+ * @param sharedWork Retain the active slot through earlier Ganesh work on the direct queue.
  */
-void Stream::Cancel() noexcept {
-    if (recording_) {
-        slots_[next_].list_.Reset();
-        recording_ = false;
+void Stream::Cancel(bool sharedWork) noexcept {
+    if (!recording_) {
+        return;
     }
+    auto& slot = slots_[next_];
+    slot.list_.Reset();
+    recording_ = false;
+    if (!sharedWork) {
+        /*
+         * An unsubmitted list owns no GPU work. Drop its transient leases immediately.
+         */
+        slot.Recycle();
+        return;
+    }
+
+    /*
+     * Ganesh can have flushed part of the failed frame before a painter threw.
+     * Preserve its native attachment leases through the shared queue's fence even
+     * though the compositor list never executes.
+     */
+    const auto value = submitted_ + 1;
+    if (FAILED(queue_->Signal(fence_.Get(), value))) {
+        failed_ = true;
+        return;
+    }
+    slot.completion_ = submitted_ = value;
+    slot.timing_pending_          = false;
+    next_                         = (next_ + 1) % slots_.size();
 }
 
 /**
- * @brief Avoid kernel waits when the GPU has already retired the requested work.
- * @param value Last required fence value.
+ * @brief Read the fence without treating device removal as completed GPU work.
+ * @return Native completion value below the device-removal sentinel.
  */
-void Stream::Wait(UINT64 value) {
-    if (!value) {
-        return;
-    }
+UINT64 Stream::CompletedFence() const {
     const auto done = fence_->GetCompletedValue();
     if (done == UINT64_MAX) {
-        Check(device_->GetDeviceRemovedReason(), "device removed");
+        const auto reason = device_->GetDeviceRemovedReason();
+        Check(FAILED(reason) ? reason : DXGI_ERROR_DEVICE_REMOVED, "device removed");
     }
+    return done;
+}
+
+/**
+ * @brief Avoid kernel waits when the required queue value has already signaled.
+ * @param value Last required fence value, or zero for a nonblocking poll.
+ * @return Render time of this submission when its queries retire during the wait.
+ */
+std::optional<double> Stream::Wait(UINT64 value) {
+    auto done = CompletedFence();
     if (done < value) {
         Check(fence_->SetEventOnCompletion(value, event_), "arm fence event");
         if (WaitForSingleObject(event_, INFINITE) != WAIT_OBJECT_0) {
             throw std::runtime_error("D3D12 fence wait failed");
         }
-        Check(device_->GetDeviceRemovedReason(), "complete frame");
+        done = CompletedFence();
     }
+    return RetireCompleted(done, value);
 }
 
 /**
@@ -202,33 +252,70 @@ void Stream::Wait(UINT64 value) {
  */
 void Stream::Drain() {
     Wait(submitted_);
-    for (std::size_t index = 0; index < slots_.size(); ++index) {
-        CollectTime(index);
-        slots_[index].Recycle();
+}
+
+/**
+ * @brief Release native references as soon as the render thread observes their completed fence.
+ * @param completed Latest signal already visible to the CPU.
+ * @param requested Signal whose render duration is needed by the caller.
+ * @return Render duration for that signal alone.
+ */
+std::optional<double> Stream::RetireCompleted(UINT64 completed, UINT64 requested) {
+    std::optional<double> result;
+    const auto            oldest = next_;
+
+    /*
+     * Walk the slot ring in submission order. A zero completion value identifies idle or
+     * unsubmitted state and cannot authorize reclamation of a queued resource.
+     */
+    for (std::size_t offset = 0; offset < slots_.size(); ++offset) {
+        const auto index = (oldest + offset) % slots_.size();
+        auto&      slot  = slots_[index];
+        if (slot.completion_ && slot.completion_ <= completed) {
+            const auto duration = CollectTime(index);
+            if (slot.completion_ == requested) {
+                result = duration;
+            }
+            slot.Recycle();
+        }
     }
+    return result;
 }
 
 /**
  * @brief Read only results whose queue work completed.
- * @param index Slot using this query pair.
+ * @param index Slot whose resolved results are safe to read.
+ * @return Render duration in milliseconds if timing was enabled.
  */
-void Stream::CollectTime(std::size_t index) {
+std::optional<double> Stream::CollectTime(std::size_t index) {
     auto& slot = slots_[index];
     if (!slot.timing_pending_) {
-        return;
+        return std::nullopt;
     }
-    const auto        offset = index * 2 * sizeof(UINT64);
-    const D3D12_RANGE read{offset, offset + 2 * sizeof(UINT64)};
+    const auto        first = index * kQueriesPerSlot;
+    const auto        count = slot.has_readback_timestamp_ ? 3u : 2u;
+    const D3D12_RANGE read{first * sizeof(UINT64), (first + count) * sizeof(UINT64)};
     void*             mapped{};
     Check(timestamp_results_->Map(0, &read, &mapped), "map timestamp results");
-    const auto*       pair    = static_cast<const UINT64*>(mapped) + index * 2;
-    const auto        elapsed = float(double(pair[1] - pair[0]) * 1000.0 / double(timestamp_hz_));
+    const auto*       ticks     = static_cast<const UINT64*>(mapped) + first;
+    const auto        begin     = ticks[0];
+    const auto        end       = ticks[count - 1];
+    const auto        renderEnd = ticks[1];
     const D3D12_RANGE noWrite{0, 0};
     timestamp_results_->Unmap(0, &noWrite);
     slot.timing_pending_ = false;
-    if (completed_times_.size() < 256) {
-        completed_times_.push_back(elapsed);
+
+    /*
+     * The transfer endpoint can be disjoint even when both render queries are
+     * valid. Validate the two intervals independently before unsigned subtraction.
+     */
+    if (renderEnd < begin || begin == 0) {
+        return std::nullopt;
     }
+    if (end >= renderEnd) {
+        completed_times_.Record(float(double(end - begin) * 1000.0 / double(timestamp_hz_)));
+    }
+    return double(renderEnd - begin) * 1000.0 / double(timestamp_hz_);
 }
 
 /**
@@ -236,19 +323,8 @@ void Stream::CollectTime(std::size_t index) {
  * @return Available GPU durations in milliseconds.
  */
 std::vector<float> Stream::TakeTimes() {
-    const auto done = fence_->GetCompletedValue();
-    if (done == UINT64_MAX) {
-        Check(device_->GetDeviceRemovedReason(), "read timestamps after device removal");
-    }
-    for (std::size_t i = 0; i < slots_.size(); ++i) {
-        const auto index = (next_ + i) % slots_.size();
-        if (slots_[index].completion_ <= done) {
-            CollectTime(index);
-        }
-    }
-    auto result = std::move(completed_times_);
-    completed_times_.clear();
-    return result;
+    RetireCompleted(CompletedFence(), 0);
+    return completed_times_.Take();
 }
 
 }  // namespace XOS::Nerion::Detail::D3D

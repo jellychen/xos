@@ -1,0 +1,45 @@
+/**
+ * @file backend-check.cc.in
+ * @brief Compile and link with the target toolchain. Never run during configuration.
+ */
+#include <future>
+#include <span>
+#include <openssl/evp.h>
+#include <openssl/pkcs12.h>
+#include <openssl/provider.h>
+#include <openssl/rand.h>
+
+#if defined(__wasm__) || defined(__wasi__) || defined(__EMSCRIPTEN__)
+#error "No WebAssembly crypto backend"
+#endif
+#if OPENSSL_VERSION_NUMBER < 0x30600000L || defined(OPENSSL_NO_EC) || defined(OPENSSL_NO_DSA)
+#error "A compatible OpenSSL 3.6+ SDK is required"
+#endif
+
+#if defined(OPENSSL_NO_DH) && defined(XOS_CRYPTO_PROBE_DIFFIE_HELLMAN)
+#error "The SDK omits finite-field DH"
+#endif
+#if defined(OPENSSL_NO_SCRYPT) && defined(XOS_CRYPTO_PROBE_SCRYPT)
+#error "The SDK omits scrypt"
+#endif
+#if defined(OPENSSL_NO_DEPRECATED_3_0)
+#if defined(XOS_CRYPTO_PROBE_DIFFIE_HELLMAN) || defined(XOS_CRYPTO_PROBE_ECDH)
+#error "The SDK omits required key agreement APIs"
+#endif
+#if defined(XOS_CRYPTO_PROBE_PRIME)
+#error "The SDK omits required primality APIs"
+#endif
+#endif
+
+int main() {
+    std::packaged_task<int()> task([] { return OSSL_PROVIDER_available(nullptr, "default"); });
+    auto                      future = task.get_future();
+    task();
+    unsigned char bytes[1]{};
+    try {
+        const int result = RAND_bytes_ex(nullptr, bytes, std::span(bytes).size(), 0);
+        return future.get() && result == 1 ? 0 : 1;
+    } catch (...) {
+        return 1;
+    }
+}

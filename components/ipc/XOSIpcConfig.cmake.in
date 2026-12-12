@@ -7,6 +7,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "@CMAKE_SYSTEM_NAME@")
     return()
 endif()
 
+set(XOSIpc_BACKEND "@sdk_flavor@")
 if(@XOS_IPC_NEEDS_THREADS@)
     include(CMakeFindDependencyMacro)
     find_dependency(Threads)

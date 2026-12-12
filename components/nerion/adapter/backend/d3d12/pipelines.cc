@@ -4,11 +4,18 @@
  */
 
 #include "pipelines.h"
+#include "../../pbr-shading.h"
 #include "../../../postprocess/post-noise-shading.h"
 #include "lit-material.h"
 #include "root-bindings.h"
+#include "substrate-material.h"
+#include "shader/basic-maps.h"
 #include "shader/raster.h"
 #include "shader/lighting.h"
+#include "shader/matcap.h"
+#include "shader/material-cube.h"
+#include "shader/mesh-depth.h"
+#include "shader/instances.h"
 #include "shader/normal.h"
 #include "shader/points.h"
 #include "shader/gaussian.h"
@@ -17,7 +24,10 @@
 #include "shader/wide-line-quad.h"
 #include "shader/environment.h"
 #include "shader/shadows.h"
+#include "shader/shadow-instances.h"
+#include "shader/sprites.h"
 #include "shader/deformation.h"
+#include "shader/vertex-height.h"
 #include "../../punctual-light-shading.h"
 #include "../../wide-line-cap-shading.h"
 #include "../../../scene/vertex.h"
@@ -30,12 +40,20 @@
 #include "shader/postprocess/fxaa.h"
 #include "shader/postprocess/halftone.h"
 #include "shader/postprocess/render-pixelated.h"
+#include "shader/postprocess/scene-ao.h"
+#include "shader/postprocess/scene-gi.h"
+#include "shader/postprocess/scene-ssr.h"
 #include "shader/postprocess/transition.h"
 #include "shader/postprocess/unreal-bloom-composite.h"
 #include "shader/scene-raster.h"
+#include "shader/screen-output.h"
+#include "shader/planar-reflections.h"
 #include "shader/substrate.h"
+#include "shader/rect-area.h"
 #include "shader/transmission.h"
+#include "shader/toon.h"
 
+#include <algorithm>
 #include <d3dcompiler.h>
 
 namespace XOS::Nerion::Detail::D3D {
@@ -50,7 +68,7 @@ Pipelines::Pipelines(ID3D12Device* device, std::size_t capacity)
     D3D12_DESCRIPTOR_RANGE texture{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
     D3D12_DESCRIPTOR_RANGE materialSampler{D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 1, 2, 0, 0};
     D3D12_DESCRIPTOR_RANGE integration{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 0, 0};
-    D3D12_ROOT_PARAMETER   parameters[kSubstrateSamplerRoot + 1]{};
+    D3D12_ROOT_PARAMETER   parameters[kLitHeightSamplerRoot + 1]{};
     parameters[0].ParameterType             = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameters[0].Constants                 = {0, 0, kDrawRootWords};
     parameters[1].ParameterType             = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -69,25 +87,37 @@ Pipelines::Pipelines(ID3D12Device* device, std::size_t capacity)
     parameters[5].Descriptor.ShaderRegister = 2;
     /*
      * Root SRVs address the immutable vertex streams and per-frame pose ranges directly.
-     * No shader-visible descriptor needs rebuilding as the animation advances.
+     * The first stream slot also addresses packed world lights in a fullscreen pass
+     * whose vertex shader reads no streams.
      */
     for (unsigned index = 6; index < 10; ++index) {
         parameters[index].ParameterType             = D3D12_ROOT_PARAMETER_TYPE_SRV;
-        parameters[index].ShaderVisibility          = D3D12_SHADER_VISIBILITY_VERTEX;
+        parameters[index].ShaderVisibility          = index == kWorldLightRecordsRoot
+                                                          ? D3D12_SHADER_VISIBILITY_ALL
+                                                          : D3D12_SHADER_VISIBILITY_VERTEX;
         parameters[index].Descriptor.ShaderRegister = index - 4;
     }
     /*
      * The common and volume inputs share one image table to leave room for optical layers within
      * the 64 DWORD root budget. An image tuple can be reused with any UV or sampler state.
      */
-    const auto table = [&](unsigned root, const D3D12_DESCRIPTOR_RANGE& range) {
+    const auto table = [&](unsigned                      root,
+                           const D3D12_DESCRIPTOR_RANGE& range,
+                           D3D12_SHADER_VISIBILITY visibility = D3D12_SHADER_VISIBILITY_PIXEL) {
         parameters[root].ParameterType    = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-        parameters[root].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+        parameters[root].ShaderVisibility = visibility;
         parameters[root].DescriptorTable  = {1, &range};
     };
-    constexpr D3D12_DESCRIPTOR_RANGE coreMaps{
-        D3D12_DESCRIPTOR_RANGE_TYPE_SRV, LitMaterial::map_count_, kSurfaceTextureRegister, 0, 0};
-    table(kCoreImagesRoot, coreMaps);
+    constexpr D3D12_DESCRIPTOR_RANGE coreMaps[]{
+        {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, LitMaterial::map_count_, kSurfaceTextureRegister, 0, 0},
+        {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, kLitHeightTextureRegister, 0, LitMaterial::height_slot_},
+        {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, kRectAreaTextureRegister, 0, LitMaterial::binding_count_}};
+    parameters[kCoreImagesRoot].ParameterType     = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameters[kCoreImagesRoot].ShaderVisibility  = D3D12_SHADER_VISIBILITY_ALL;
+    parameters[kCoreImagesRoot].DescriptorTable   = {UINT(std::size(coreMaps)), coreMaps};
+    const D3D12_DESCRIPTOR_RANGE litHeightSampler{
+        D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 1, kLitHeightSamplerRegister, 0, 0};
+    table(kLitHeightSamplerRoot, litHeightSampler, D3D12_SHADER_VISIBILITY_VERTEX);
     D3D12_DESCRIPTOR_RANGE surfaceSamplers[LitMaterial::map_count_]{};
     for (unsigned slot = 0; slot < LitMaterial::map_count_; ++slot) {
         surfaceSamplers[slot] = {
@@ -106,14 +136,15 @@ Pipelines::Pipelines(ID3D12Device* device, std::size_t capacity)
     }
     /*
      * Fiber and film maps retain their independent sampling in one image. An unpacked
-     * single source can still use its native sampler and hardware filtering.
+     * single source can still use its native sampler and hardware filtering. Depth-only shaders
+     * borrow the same table in the vertex stage to displace positions from an immutable image.
      */
     const D3D12_DESCRIPTOR_RANGE substrateImage{
         D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, kSubstrateTextureRegister, 0, 0};
     const D3D12_DESCRIPTOR_RANGE substrateSampler{
         D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 1, kSubstrateSamplerRegister, 0, 0};
-    table(kSubstrateImageRoot, substrateImage);
-    table(kSubstrateSamplerRoot, substrateSampler);
+    table(kSubstrateImageRoot, substrateImage, D3D12_SHADER_VISIBILITY_ALL);
+    table(kSubstrateSamplerRoot, substrateSampler, D3D12_SHADER_VISIBILITY_ALL);
     const D3D12_DESCRIPTOR_RANGE environment{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 10, 0, 0};
     parameters[kEnvironmentRoot].ParameterType    = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameters[kEnvironmentRoot].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -178,8 +209,11 @@ ID3D12PipelineState* Pipelines::Get(const PipelineKey& key) {
          * Keep fullscreen states out of the mesh LRU. A Sobel contour needs
          * source-over while the outline that consumes the same program replaces color.
          */
-        const auto hdr   = unsigned(key.format_ == DXGI_FORMAT_R16G16B16A16_FLOAT);
-        auto&      entry = utility_[unsigned(key.program_) * 6 + hdr * 3 + key.blend_];
+        const auto format = ColorFormatIndex(key.format_);
+        const auto blend  = key.blend_ == BlendKey(MaterialBlendMode::ADDITIVE)
+                                ? 2u
+                                : unsigned(key.blend_ == BlendKey(MaterialBlendMode::NORMAL));
+        auto& entry = utility_[3 * (unsigned(key.program_) * kColorFormatCount + format) + blend];
         if (!entry) {
             entry = Build(key);
         }
@@ -208,10 +242,11 @@ ID3D12PipelineState* Pipelines::Get(const PipelineKey& key) {
 ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
     const bool mesh   = key.IsMesh();
     const bool canvas = key.program_ == Program::CANVAS;
-    const bool lit    = key.program_ == Program::LIT || key.program_ == Program::LIT_MAPPED ||
-                     key.program_ == Program::NORMAL || key.program_ == Program::NORMAL_MAPPED;
+    const bool lit    = key.IsForwardMaterial() || key.program_ == Program::NORMAL ||
+                     key.program_ == Program::NORMAL_MAPPED;
     const bool sky    = key.program_ == Program::SKY;
     const bool shadow = key.IsShadow();
+    const bool depthVertex = key.IsDepthMaterial() || (shadow && key.displacement_);
     /*
      * Optical layers reuse the same vertex programs. The optional substrate shader extends
      * only the sixteen combinations of base map, shadows, transmission and coating.
@@ -221,19 +256,60 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
     constexpr unsigned kSubstrateShaderBase  = 35;
     constexpr unsigned kColorEffectShader    = 51;
     constexpr unsigned kTransitionShaderSlot = 53;
-    constexpr unsigned kUnrealBloomShader    = 52;
-    constexpr unsigned kPointVertexBase      = 68;
-    constexpr unsigned kGaussianVertex       = 74;
-    constexpr unsigned kWideLineVertex       = 76;
-    constexpr unsigned kWideLineQuadVertex   = 77;
+    constexpr unsigned kUnrealBloomShader     = 52;
+    constexpr unsigned kPointVertexBase       = 68;
+    constexpr unsigned kGaussianVertex        = 74;
+    constexpr unsigned kWideLineVertex        = 76;
+    constexpr unsigned kWideLineQuadVertex    = 77;
+    constexpr unsigned kShadowAlphaVertex     = 82;
+    constexpr unsigned kShadowAlphaFragment   = 84;
+    constexpr unsigned kShadowInstanceSlot    = 85;
+    constexpr unsigned kShadowAlphaEntry      = 56;
+    constexpr unsigned kShadowAlphaPoseEntry  = 57;
+    constexpr unsigned kShadowInstanceEntry   = 59;
+    constexpr unsigned kShadowInstancePose    = 60;
+    constexpr unsigned kSpriteSlot            = 87;
+    constexpr unsigned kSpriteAlphaVertexSlot = 90;
+    constexpr unsigned kSpriteEntry           = 61;
+    constexpr unsigned kSpriteAlphaVertex     = 64;
+    constexpr unsigned kMeshDepthSlot         = 91;
+    constexpr unsigned kMeshDepthVertexSlot   = 94;
+    constexpr unsigned kMeshDepthEntry        = 65;
+    constexpr unsigned kMeshDepthVertexEntry  = 68;
+    constexpr unsigned kMeshDepthPoseEntry    = 69;
+    constexpr unsigned kDisplacedVertexEntry  = 70;
+    constexpr unsigned kDisplacedPoseEntry    = 71;
+    constexpr unsigned kBasicMapSlot          = 98;
+    constexpr unsigned kBasicMapEntry         = 72;
+    constexpr unsigned kBasicMapVertex        = 73;
+    constexpr unsigned kBasicMapPose          = 74;
+    constexpr unsigned kMatcapSlot            = 101;
+    constexpr unsigned kMatcapEntry           = 75;
+    constexpr unsigned kToonSlot              = 103;
+    constexpr unsigned kToonEntry             = 77;
+    constexpr unsigned kBasicCubeSlot         = 107;
+    constexpr unsigned kBasicCubeEntry        = 81;
+    constexpr unsigned kBasicCubeVertex       = 82;
+    constexpr unsigned kBasicCubePose         = 83;
+    constexpr unsigned kClassicCubeSlot       = 110;
+    constexpr unsigned kClassicCubeEntry     = 84;
+    constexpr unsigned kSceneAoSlot           = 114;
+    constexpr unsigned kSceneAoEntry          = 88;
+    constexpr unsigned kSceneGiSlot           = kSceneAoSlot + 3;
+    constexpr unsigned kSceneGiEntry          = kSceneAoEntry + 3;
+    constexpr unsigned kSceneGiHistoryEntry   = kSceneGiEntry + 3;
+    constexpr unsigned kSceneSsrSlot          = kSceneGiSlot + 4;
+    constexpr unsigned kSceneSsrEntry         = kSceneGiHistoryEntry + 1;
+    constexpr unsigned kOutputCopySlot        = kSceneSsrSlot + 2;
+    constexpr unsigned kOutputCopyEntry       = kSceneSsrEntry + 2;
     constexpr unsigned kLitShaderIndices[]{10, 11, 17, 18, 20, 21, 22, 23};
     const auto         shader = [&](unsigned cacheSlot) -> D3D12_SHADER_BYTECODE {
         const bool substrate = cacheSlot >= kSubstrateShaderBase && cacheSlot < kColorEffectShader;
         const bool receiver = cacheSlot >= kShadowReceiverBase && cacheSlot < kSubstrateShaderBase;
-        const unsigned optical = substrate ? cacheSlot - kSubstrateShaderBase : 0;
-        const bool     coat    = substrate
-                                             ? optical >= 8
-                                             : cacheSlot >= kCoatShaderBase && cacheSlot < kShadowReceiverBase;
+        const unsigned        optical = substrate ? cacheSlot - kSubstrateShaderBase : 0;
+        const bool            coat    = substrate
+                                                    ? optical >= 8
+                                                    : cacheSlot >= kCoatShaderBase && cacheSlot < kShadowReceiverBase;
         const auto index = cacheSlot >= kColorEffectShader ? 25u + cacheSlot - kColorEffectShader
                                    : substrate ? kLitShaderIndices[optical % 8]
                                    : receiver  ? (cacheSlot == kShadowReceiverBase ? 10u : 17u)
@@ -293,18 +369,114 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
             "WideLineVertex",
             "WideLineQuadVertex",
             "WideLineFragment",
-            "WideLineQuadFragment"};
-        auto& blob = shaders_[cacheSlot][unsigned(key.alpha_hash_)];
+            "WideLineQuadFragment",
+            "PlanarMirrorFragment",
+            "DepthMirrorFragment",
+            "ShadowAlphaVertex",
+            "ShadowAlphaVertex",
+            "ShadowAlphaFragment",
+            "ShadowInstanceVertex",
+            "ShadowInstanceVertex",
+            "SpriteFragment",
+            "SpriteMappedFragment",
+            "SpriteAlphaFragment",
+            "SpriteAlphaVertex",
+            "MeshDepthFragment",
+            "MeshDepthMappedFragment",
+            "DisplacedShadowFragment",
+            "MeshDepthVertex",
+            "MeshDepthVertex",
+            "MeshDepthVertex",
+            "MeshDepthVertex",
+            "BasicMapsFragment",
+            "MeshVertex",
+            "MeshVertex",
+            "MatcapFragment",
+            "MatcapMappedFragment",
+            "LitFragment",
+            "LitMappedFragment",
+            "LitFragment",
+            "LitMappedFragment",
+            "BasicMapsFragment",
+            "MeshVertex",
+            "MeshVertex",
+            "LitFragment",
+            "LitMappedFragment",
+            "LitFragment",
+            "LitMappedFragment",
+            "SceneAoGatherFragment",
+            "SceneAoFilterFragment",
+            "SceneAoResolveFragment",
+            "SceneGiGatherFragment",
+            "SceneGiFilterFragment",
+            "SceneGiResolveFragment",
+            "SceneGiHistoryFragment",
+            "SceneSsrTraceFragment",
+            "SceneSsrResolveFragment",
+            "OutputCopyFragment"};
+        const bool vertex = index < 3 || index == 9 || (index >= 12 && index <= 14) ||
+                            (index >= 42 && index <= 45) || index == 48 || index == 50 ||
+                            index == 51 || index == kShadowAlphaEntry ||
+                            index == kShadowAlphaPoseEntry || index == kShadowInstanceEntry ||
+                            index == kShadowInstancePose || index == kSpriteAlphaVertex ||
+                            (index >= kMeshDepthVertexEntry && index < kBasicMapEntry) ||
+                            index == kBasicMapVertex || index == kBasicMapPose ||
+                            index == kBasicCubeVertex || index == kBasicCubePose;
+        const bool basicCube        = index >= kBasicCubeEntry && index < kClassicCubeEntry;
+        const bool scaleBlendSource = !vertex && key.scale_blend_source_;
+        const bool alphaCoverage    = !vertex && key.alpha_coverage_;
+        const bool meshHeight       = vertex && !depthVertex && key.displacement_;
+        const bool litHeight        = meshHeight && key.IsForwardMaterial();
+        /*
+         * Normal and lit vertex shaders can share the entry point, but they address
+         * height in different tables and constant ranges.
+         */
+        const unsigned heightLayout = unsigned(meshHeight) + unsigned(litHeight);
+        const unsigned variant = unsigned(key.alpha_hash_) | (unsigned(alphaCoverage) << 1) |
+                                 (unsigned(key.instanced_) << 2) |
+                                 (unsigned(scaleBlendSource) << 3) | (heightLayout << 4);
+        const unsigned guides = vertex ? 0u
+                                       : unsigned(key.ambient_guide_) |
+                                             (unsigned(key.diffuse_guide_) << 1) |
+                                             (unsigned(key.reflection_guide_) << 2);
+        const auto entryKey = cacheSlot * unsigned(shaders_[cacheSlot].size()) + variant;
+        auto& blob = guides ? guide_shaders_[entryKey * 8 + guides] : shaders_[cacheSlot][variant];
         if (!blob) {
             ComPtr<ID3DBlob> errors;
-            auto             source = std::string{kSceneRasterShader} + kRasterShader;
+            auto source = std::string{kScreenOutputShader} + kSceneRasterShader + kRasterShader;
+            if (guides & 1u) {
+                source.insert(0, "#define NXR_AO_GUIDE 1\n");
+            }
+            if (guides & 2u) {
+                source.insert(0, "#define NXR_GI_GUIDE 1\n");
+            }
+            if (guides & 4u) {
+                source.insert(0, "#define NXR_SSR_GUIDE 1\n");
+            }
+            if (basicCube || (index >= kBasicMapEntry && index < kMatcapEntry)) {
+                /*
+                 * Only mapped Basic meshes interpolate additional coordinates.
+                 * Ordinary unlit meshes retain their original bytecode and input footprint.
+                 */
+                source.insert(0, kBasicMapConstants);
+                source.insert(0, "#define NXR_BASIC_MAPS 1\n");
+                if (basicCube) {
+                    PrependMaterialCube(source);
+                    source.insert(0, "#define NXR_BASIC_CUBE 1\n");
+                }
+            }
+            if (key.instanced_) {
+                source.insert(0, kInstanceShader);
+            }
             if (coat) {
                 source.insert(0, "#define NXR_CLEARCOAT 1\n");
             }
             if (receiver) {
                 source.insert(0, "#define NXR_SHADOW_RECEIVER 1\n");
             }
-            if (index == 12 || index == 13) {
+            if (index == 12 || index == 13 || index == kShadowAlphaPoseEntry ||
+                index == kShadowInstancePose || index == kMeshDepthPoseEntry ||
+                index == kDisplacedPoseEntry || index == kBasicMapPose || index == kBasicCubePose) {
                 source = std::string{"#define NXR_DEFORM 1\n"} + kDeformationShader + source;
             }
             if (index == 7) {
@@ -332,10 +504,69 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
             } else if (index == 39 || index == 40) {
                 source.append(punctualLightShading)
                     .append(kEnvironmentShader)
-                    .append(kLitShader)
+                    .append(kLitSurfaceShader)
                     .append(kNormalShader);
             } else if (index == 41) {
                 AppendOcclusionShader(source);
+            } else if (index == kOutputCopyEntry) {
+                source.append(kOutputCopyShader);
+            } else if (index >= kSceneSsrEntry) {
+                AppendSceneReflections(source, index != kSceneSsrEntry);
+            } else if (index == kSceneGiHistoryEntry) {
+                AppendSceneIndirectHistory(source);
+            } else if (index >= kSceneGiEntry) {
+                AppendSceneIndirect(source, index - kSceneGiEntry);
+            } else if (index >= kSceneAoEntry) {
+                AppendSceneOcclusion(source);
+            } else if (index >= kClassicCubeEntry) {
+                /*
+                 * Classic vertices reuse the regular forward bytecode. Only the explicit
+                 * cube pixel variants replace scene ambient radiance with a material lookup.
+                 */
+                PrependMaterialCube(source);
+                source.insert(0, "#define NXR_LIT_CUBE 1\n");
+                source.append(punctualLightShading)
+                    .append(kEnvironmentShader)
+                    .append(kMaterialCubeSampling);
+                if (index >= kClassicCubeEntry + 2) {
+                    AppendShadowSampling(source);
+                }
+                source.append(kLitSurfaceShader).append(kPbrEnvironmentAlbedo).append(kLitShader);
+            } else if (basicCube) {
+                if (index == kBasicCubeEntry) {
+                    source.append(kEnvironmentShader)
+                        .append(kMaterialCubeSampling)
+                        .append(kBasicMapShader);
+                }
+            } else if (index >= kToonEntry) {
+                /*
+                 * Toon needs the same punctual and shadow geometry as Lambert but
+                 * uses its own ramp and skips the glossy and environment lobes.
+                 */
+                source.append(punctualLightShading).append(kEnvironmentShader);
+                if (index >= kToonEntry + 2) {
+                    AppendShadowSampling(source);
+                }
+                source.append(kLitSurfaceShader);
+                AppendToon(source);
+                source.append(kPbrEnvironmentAlbedo).append(kLitShader);
+            } else if (index >= kMatcapEntry) {
+                source.append(kLitSurfaceShader);
+                AppendMatcap(source);
+            } else if (index >= kBasicMapEntry) {
+                if (index == kBasicMapEntry) {
+                    source.append(kBasicMapShader);
+                }
+            } else if (index >= kMeshDepthEntry) {
+                AppendMeshDepthShader(source);
+            } else if (index >= kSpriteEntry) {
+                source.append(kSpriteShader);
+            } else if (index >= kShadowInstanceEntry) {
+                source.append(kShadowInstanceShader);
+            } else if (index >= kShadowAlphaEntry) {
+                source.append(kShadowAlphaShader);
+            } else if (index >= 54) {
+                source.append(kPlanarReflectionShader);
             } else if (index >= 50) {
                 const bool quad = index == 51 || index == 53;
                 source.append(kWideLineControlsShader)
@@ -361,14 +592,49 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
                 if (substrate) {
                     AppendSubstrate(source);
                 }
-                source.append(kLitShader);
+                source.append(kLitSurfaceShader);
+                if (!vertex) {
+                    /*
+                     * Rectangles are View data. Their presence can change without
+                     * recompiling the shader or selecting a different pipeline.
+                     */
+                    AppendRectArea(source);
+                }
+                source.append(kPbrEnvironmentAlbedo).append(kLitShader);
             }
             /*
-             * Ordinary meshes carry no hash varying and execute no stochastic
-             * instructions. Reuse the authored opacity and cutoff as draw data.
+             * Ordinary meshes carry no hash varying and skip the fractional
+             * texture footprint path. Opacity and cutoff remain draw data.
              */
             if (key.alpha_hash_) {
                 source.insert(0, "#define NXR_ALPHA_HASH 1\n");
+            }
+            /*
+             * Coverage changes fragment evaluation and the output merger. The vertex
+             * bytecode still uses the same position and interpolation layout.
+             */
+            if (alphaCoverage) {
+                source.insert(0, "#define NXR_ALPHA_COVERAGE 1\n");
+            }
+            if (key.instanced_) {
+                source.insert(0, "#define NXR_INSTANCED 1\n");
+            }
+            if (scaleBlendSource) {
+                source.insert(0, "#define NXR_SCALE_BLEND_SOURCE 1\n");
+            }
+            if (meshHeight || (index >= kDisplacedVertexEntry && index < kBasicMapEntry)) {
+                source.insert(0, kVertexHeightShader);
+                source.insert(0, "#define NXR_MESH_DISPLACEMENT 1\n");
+                if (litHeight) {
+                    /*
+                     * Lit stages can use the full layered fragment constants. Keep the
+                     * vertex suffix independent of the pixel shader chosen for the same PSO.
+                     */
+                    constexpr auto padding =
+                        (kLitHeightOffset - kLitRasterBytes) / sizeof(glm::vec4);
+                    source.insert(
+                        0, "#define NXR_LIT_HEIGHT_PADDING " + std::to_string(padding) + "\n");
+                }
             }
             const auto result = D3DCompile(
                 source.data(),
@@ -377,10 +643,7 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
                 nullptr,
                 nullptr,
                 kEntries[index],
-                index < 3 || index == 9 || (index >= 12 && index <= 14) ||
-                        (index >= 42 && index <= 45) || index == 48 || index == 50 || index == 51
-                            ? "vs_5_0"
-                            : "ps_5_0",
+                vertex ? "vs_5_0" : "ps_5_0",
                 D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_ENABLE_STRICTNESS,
                 0,
                 &blob,
@@ -447,12 +710,19 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
         : key.program_ == Program::GAUSSIAN       ? kGaussianVertex
         : key.program_ == Program::WIDE_LINE      ? kWideLineVertex
         : key.program_ == Program::WIDE_LINE_QUAD ? kWideLineQuadVertex
-        : sky                                     ? 2
-        : key.deformed_                           ? (lit ? 13 : 12)
-        : lit                                     ? 9
-        : mesh                                    ? 0
-        : canvas                                  ? 1
-                                                  : 2);
+        : shadow && key.instanced_ ? kShadowInstanceSlot + unsigned(key.deformed_)
+        : key.program_ == Program::SPRITE_ALPHA ? kSpriteAlphaVertexSlot
+        : key.program_ == Program::BASIC_MAPS ? kBasicMapSlot + 1 + unsigned(key.deformed_)
+        : key.program_ == Program::BASIC_CUBE ? kBasicCubeSlot + 1 + unsigned(key.deformed_)
+        : depthVertex
+            ? kMeshDepthVertexSlot + 2 * unsigned(key.displacement_) + unsigned(key.deformed_)
+        : key.program_ == Program::SHADOW_ALPHA_MAP ? kShadowAlphaVertex + unsigned(key.deformed_)
+        : sky           ? 2
+        : key.deformed_ ? (lit ? 13 : 12)
+        : lit           ? 9
+        : mesh          ? 0
+        : canvas        ? 1
+                        : 2);
     constexpr unsigned kFragmentEntry[]{
         6,
         3,
@@ -488,42 +758,81 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
         73,
         75,
         78,
-        79};
-    static_assert(std::size(kFragmentEntry) == unsigned(Program::WIDE_LINE_QUAD) + 1);
+        79,
+        80,
+        81,
+        kShadowAlphaFragment,
+        kSpriteSlot,
+        kSpriteSlot + 1,
+        kSpriteSlot + 2,
+        kMeshDepthSlot,
+        kMeshDepthSlot + 1,
+        kMeshDepthSlot + 2,
+        kBasicMapSlot,
+        kMatcapSlot,
+        kMatcapSlot + 1,
+        kToonSlot,
+        kToonSlot + 1,
+        kBasicCubeSlot,
+        kClassicCubeSlot,
+        kClassicCubeSlot + 1,
+        kSceneAoSlot,
+        kSceneAoSlot + 1,
+        kSceneAoSlot + 2,
+        kSceneGiSlot,
+        kSceneGiSlot + 1,
+        kSceneGiSlot + 3,
+        kSceneGiSlot + 2,
+        kSceneSsrSlot,
+        kSceneSsrSlot + 1,
+        kOutputCopySlot};
+    static_assert(std::size(kFragmentEntry) == unsigned(Program::OUTPUT_COPY) + 1);
     if (key.program_ != Program::SHADOW) {
         const unsigned mapped = unsigned(key.program_ == Program::LIT_MAPPED);
         const unsigned litVariant =
             4 * unsigned(key.transmission_) + 2 * unsigned(key.shadows_) + mapped;
+        const bool toon = key.program_ == Program::TOON || key.program_ == Program::TOON_MAPPED;
+        const bool classicCube =
+            key.program_ == Program::LIT_CUBE || key.program_ == Program::LIT_CUBE_MAPPED;
         pso.PS = shader(
-            key.shadow_receiver_ ? kShadowReceiverBase + unsigned(key.shadows_)
-            : key.substrate_     ? kSubstrateShaderBase + 8 * unsigned(key.clearcoat_) + litVariant
-            : key.clearcoat_     ? kCoatShaderBase + litVariant
-            : key.transmission_  ? 20 + 2 * unsigned(key.shadows_) + mapped
-            : key.shadows_       ? 17 + mapped
-                                 : kFragmentEntry[unsigned(key.program_)]);
+            toon ? kToonSlot + 2 * unsigned(key.shadows_) +
+                       unsigned(key.program_ == Program::TOON_MAPPED)
+            : classicCube ? kClassicCubeSlot + 2 * unsigned(key.shadows_) +
+                                unsigned(key.program_ == Program::LIT_CUBE_MAPPED)
+            : key.shadow_receiver_ ? kShadowReceiverBase + unsigned(key.shadows_)
+            : key.substrate_    ? kSubstrateShaderBase + 8 * unsigned(key.clearcoat_) + litVariant
+            : key.clearcoat_    ? kCoatShaderBase + litVariant
+            : key.transmission_ ? 20 + 2 * unsigned(key.shadows_) + mapped
+            : key.shadows_      ? 17 + mapped
+                                : kFragmentEntry[unsigned(key.program_)]);
     }
     if ((mesh && !sky && !key.IsPoint() && !key.IsWideLine() &&
          key.program_ != Program::GAUSSIAN) ||
         canvas) {
-        pso.InputLayout = {mesh ? meshInputs : rectangles, lit ? 8u : mesh ? 6u : 2u};
+        pso.InputLayout = {
+            mesh ? meshInputs : rectangles,
+            lit                                                  ? 8u
+            : depthVertex || key.program_ == Program::BASIC_CUBE ? 7u
+            : mesh                                               ? 6u
+                                                                 : 2u};
     }
-    pso.RasterizerState.FillMode =
-        key.wireframe_ ? D3D12_FILL_MODE_WIREFRAME : D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
     pso.RasterizerState.CullMode = key.side_ == MaterialSide::DOUBLE  ? D3D12_CULL_MODE_NONE
                                    : key.side_ == MaterialSide::FRONT ? D3D12_CULL_MODE_BACK
                                                                       : D3D12_CULL_MODE_FRONT;
     pso.RasterizerState.FrontCounterClockwise = !key.mirrored_;
+    pso.RasterizerState.DepthBias             = key.depth_bias_;
+    pso.RasterizerState.SlopeScaledDepthBias  = key.slope_depth_bias_;
     pso.RasterizerState.DepthClipEnable       = TRUE;
-    pso.RasterizerState.MultisampleEnable     = key.samples_ > 1;
-    pso.BlendState.AlphaToCoverageEnable      = key.alpha_coverage_;
-    auto& blend                               = pso.BlendState.RenderTarget[0];
-    blend.RenderTargetWriteMask               = key.color_write_ ? D3D12_COLOR_WRITE_ENABLE_ALL : 0;
-    blend.BlendEnable                         = key.blend_ != 0;
-    blend.SrcBlend = blend.SrcBlendAlpha = D3D12_BLEND_ONE;
-    blend.DestBlend                      = blend.DestBlendAlpha =
-        key.blend_ == 2 ? D3D12_BLEND_ONE : D3D12_BLEND_INV_SRC_ALPHA;
-    blend.BlendOp = blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
-    pso.DepthStencilState.DepthEnable  = key.depth_test_;
+#if defined(__ID3D12GraphicsCommandList9_INTERFACE_DEFINED__)
+    if (key.dynamic_depth_bias_) {
+        pso.Flags = D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS;
+    }
+#endif
+    pso.RasterizerState.MultisampleEnable = key.samples_ > 1;
+    pso.BlendState.AlphaToCoverageEnable  = key.alpha_coverage_ && key.samples_ > 1;
+    pso.BlendState.RenderTarget[0]        = NativeBlend(key.blend_, key.color_write_);
+    pso.DepthStencilState.DepthEnable     = key.depth_test_;
     pso.DepthStencilState.DepthWriteMask =
         key.depth_write_ ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
     pso.DepthStencilState.DepthFunc =
@@ -534,6 +843,44 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
     pso.NumRenderTargets      = shadow ? 0 : 1;
     pso.RTVFormats[0]         = key.format_;
     pso.SampleDesc.Count      = key.samples_;
+    if (key.ambient_guide_ || key.diffuse_guide_ || key.reflection_guide_) {
+        /*
+         * Each visible opaque fragment replaces its guides independently of the
+         * color target's blend equation. Color masks still preserve every output.
+         */
+        const auto guideBlend = NativeBlend(BlendKey(MaterialBlendMode::NONE), key.color_write_);
+        pso.BlendState.IndependentBlendEnable = TRUE;
+        const auto attach = [&](DXGI_FORMAT format) {
+            const auto slot                   = pso.NumRenderTargets++;
+            pso.RTVFormats[slot]             = format;
+            pso.BlendState.RenderTarget[slot] = guideBlend;
+        };
+        attach(DXGI_FORMAT_R16G16B16A16_FLOAT);
+        if (key.reflection_guide_) {
+            attach(DXGI_FORMAT_R16G16B16A16_FLOAT);
+        }
+        if (key.diffuse_guide_) {
+            attach(DXGI_FORMAT_R8G8B8A8_UNORM);
+        }
+        if (key.ambient_guide_) {
+            attach(DXGI_FORMAT_R16G16B16A16_FLOAT);
+        }
+    }
+    if (key.program_ == Program::SCENE_AO_RESOLVE || key.program_ == Program::SCENE_GI_RESOLVE) {
+        /*
+         * Screen irradiance adds or subtracts RGB while keeping destination
+         * alpha available for later transparent draws and View composition.
+         */
+        auto& blend        = pso.BlendState.RenderTarget[0];
+        blend.BlendEnable  = TRUE;
+        blend.SrcBlend     = D3D12_BLEND_ONE;
+        blend.DestBlend    = D3D12_BLEND_ONE;
+        blend.BlendOp = key.program_ == Program::SCENE_AO_RESOLVE ? D3D12_BLEND_OP_REV_SUBTRACT
+                                                                 : D3D12_BLEND_OP_ADD;
+        blend.RenderTargetWriteMask =
+            D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN |
+            D3D12_COLOR_WRITE_ENABLE_BLUE;
+    }
     ComPtr<ID3D12PipelineState> pipeline;
     Check(
         device_->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&pipeline)), "create graphics PSO");
@@ -546,6 +893,26 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
 void Pipelines::Trim() {
     mesh_cache_.Trim(capacity_, [](auto&) noexcept {});
     shadow_cache_.Trim(24, [](auto&) noexcept {});
+}
+
+/**
+ * @brief Count bytecode blobs retained across fixed-state pipeline variants.
+ * @return Number of populated shader entries, including the scene lighting guides.
+ */
+std::size_t Pipelines::CachedShaderCount() const noexcept {
+    const auto compiled = [](const auto& blob) { return blob.Get() != nullptr; };
+    std::size_t count   = 0;
+
+    /*
+     * Missing entries are either dormant variants or failed compilations.
+     */
+    for (const auto& variants : shaders_) {
+        count += static_cast<std::size_t>(std::ranges::count_if(variants, compiled));
+    }
+    const auto guides = std::ranges::count_if(guide_shaders_, [&](const auto& entry) {
+        return compiled(entry.second);
+    });
+    return count + static_cast<std::size_t>(guides);
 }
 
 }  // namespace XOS::Nerion::Detail::D3D

@@ -4,6 +4,7 @@
  */
 
 #include "tempfile.h"
+#include "../posix-support.h"
 #include "../temporary-path.h"
 #include "../util.h"
 #include "../../path/detail.h"
@@ -13,7 +14,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
 #include <unistd.h>
 #endif
 
@@ -35,7 +36,7 @@ std::error_code Unlink(const NativePath& path) noexcept {
         const auto error = Path::Detail::WinError(GetLastError());
         return error == std::errc::no_such_file_or_directory ? std::error_code{} : error;
     }
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(COMMON_HAS_POSIX_FILES)
     if (::unlink(path.c_str()) != 0 && errno != ENOENT) {
         return {errno, std::generic_category()};
     }
