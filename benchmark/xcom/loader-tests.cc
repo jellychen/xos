@@ -4,6 +4,7 @@
  */
 
 #include "counter-object.h"
+#include "reordered-counter.h"
 #include "components/dll/library.h"
 #include "components/xcom/xcom.h"
 
@@ -37,7 +38,7 @@ void Check(bool condition, const char* message) {
  * @param path Candidate to reject.
  * @param expected Expected failure stage.
  */
-void Reject(Loader& loader, const std::filesystem::path& path, XcomStatus expected) {
+void Reject(Loader& loader, const std::filesystem::path& path, XComStatus expected) {
     /*
      * Match both the entry address and the old instance behavior after a failed swap.
      */
@@ -100,9 +101,46 @@ void TestFailures(char** paths) {
     Registry registry;
     Id       id = kCounterModule;
     Check(
-        registry.LoadModule(paths[1], id, &diagnostic) == XCOM_LOAD_FAILED && id == Id{} &&
+        registry.LoadModule(paths[1], id, &diagnostic) == XCOM_ENTRY_NOT_FOUND && id == Id{} &&
             diagnostic.find(XCOM_MODULE_SYMBOL) != std::string::npos,
-        "the multi-module registry preserves its existing ABI error contract");
+        "both loaders identify a missing entry");
+}
+
+/**
+ * @brief Confirm that implicit class selection and temporary loaders retain callable code.
+ * @param path Path to the counter plugin with one class and two contracts.
+ */
+void TestDirectLoad(const std::filesystem::path& path) {
+    /*
+     * A temporary loader must pin the module through the returned interface.
+     */
+    auto counter = Load<Counter>(path);
+    Check(counter && counter->Add(7) == 7, "direct activation pins the module");
+    auto reverse = Load<ReorderedCounter>(path, kCounterClass);
+    Check(reverse && reverse->Add(4) == 4, "direct creation also adapts a table");
+    auto other = Load<Counter>(path, kCounterAliases[1]);
+    Check(other && other->Read() == 0, "a contract selects a separate instance");
+
+    /*
+     * Successful calls clear diagnostics and lookup failures clear the old owner.
+     */
+    std::string diagnostic = "previous";
+    Check(
+        Load(path, counter, &diagnostic) == XCOM_OK && diagnostic.empty() && counter,
+        "deduce the interface from the output owner");
+    Check(
+        Load(path, "unknown", counter, &diagnostic) == XCOM_NOT_FOUND && !counter &&
+            diagnostic == "XCOM_NOT_FOUND",
+        "direct activation reports class lookup errors");
+
+    Loader loader;
+    Check(
+        loader.Load(path) == XCOM_OK && loader.GetFactory() == loader.GetFactory(kCounterClass),
+        "multiple contracts are unambiguous when they name one class");
+    const auto fresh = loader.CreateInstance<Counter>();
+    Check(
+        loader.CreateInstance(counter) == XCOM_OK && counter && fresh && fresh->Add(1) == 1,
+        "reuse the single class without repeating its ID");
 }
 
 /**
@@ -148,12 +186,12 @@ void TestOwnership(const std::filesystem::path& path) {
     /*
      * Drop the entry before calling the factory to check the two independent pins.
      */
-    const auto* descriptor = entry.get()(XCOM_ABI_VERSION);
+    const auto* descriptor = entry.get()();
     Check(
         descriptor && descriptor->classes_[0].create_ == factory.get(),
         "the entry and factory address remain valid after unload");
     entry.reset();
-    XcomInterface raw{};
+    XComInterface raw{};
     Check(
         factory.get()(&Counter::id_, &raw) == XCOM_OK && raw.ops_ && raw.object_,
         "the factory alone retains the native image");
@@ -171,6 +209,15 @@ void TestOwnership(const std::filesystem::path& path) {
         instance && loader.Load(path) == XCOM_OK && !first.expired(),
         "a successful replacement preserves old instances");
     loader.Unload();
+
+    /*
+     * Copy and move assignments must preserve the image as well as the interface reference.
+     */
+    XComPtr<Counter> copied;
+    copied = instance;
+    instance.Reset();
+    instance = std::move(copied);
+    Check(!copied && instance && !first.expired(), "assigned pointers retain a detached image");
     auto reader = instance.As<CounterReader>();
     Check(reader && instance->Add(9) == 9, "query an existing instance after retirement");
     Check(
@@ -193,6 +240,50 @@ void TestOwnership(const std::filesystem::path& path) {
         factory && factory.get()(&Counter::id_, &raw) == XCOM_OK && raw.ops_ && raw.object_,
         "a factory remains callable after loader destruction");
     raw.ops_->release_(raw.object_);
+}
+
+/**
+ * @brief Verify that reordered methods reuse one binding throughout a module lifetime.
+ * @param path Path to the plugin compiled with the original method order.
+ */
+void TestLayoutBinding(const std::filesystem::path& path) {
+    static_assert(Counter::id_ == ReorderedCounter::id_);
+    static_assert(Counter::signature_ != ReorderedCounter::signature_);
+
+    /*
+     * Race two first acquisitions, then verify that both received one published table.
+     */
+    Loader loader;
+    Check(loader.Load(path) == XCOM_OK, "load the original layout");
+    const std::weak_ptr       image(loader.GetModuleEntry());
+    XComPtr<ReorderedCounter> first;
+    std::thread worker([&] { first = loader.CreateInstance<ReorderedCounter>(kCounterClass); });
+    auto        second = loader.CreateInstance<ReorderedCounter>(kCounterClass);
+    worker.join();
+    Check(
+        first && second && first.Borrow().ops_ == second.Borrow().ops_ &&
+            first.Borrow().object_ != second.Borrow().object_,
+        "reuse the mapped table across distinct objects");
+
+    /*
+     * Exercise identity and both slot orders with a single underlying implementation.
+     */
+    auto original = first.As<Counter>();
+    auto again    = original.As<ReorderedCounter>();
+    Check(
+        original && again && original.Borrow().ops_ != first.Borrow().ops_ &&
+            original.Borrow().object_ == first.Borrow().object_ &&
+            again.Borrow().ops_ == first.Borrow().ops_ && original->Add(2) == 2 &&
+            again->Read() == 2 && first->Add(5) == 7 && original->Read() == 7 &&
+            second->Read() == 0,
+        "the local order maps to the provider's actual methods");
+    first.Reset();
+    second.Reset();
+    original.Reset();
+    loader.Unload();
+    Check(!image.expired() && again->Add(4) == 11, "bound table pins the detached image");
+    again.Reset();
+    Check(image.expired(), "binding cache is released with the image");
 }
 
 /**
@@ -243,7 +334,9 @@ void TestConcurrentLoad(const std::filesystem::path& path) {
 int main(int argc, char** argv) {
     using namespace XOS::Xcom::Test;
     Check(argc == 6, "expected five fixture paths");
+    TestDirectLoad(argv[1]);
     TestOwnership(argv[1]);
+    TestLayoutBinding(argv[1]);
     TestConcurrentLoad(argv[1]);
 
     TestFailures(argv + 1);

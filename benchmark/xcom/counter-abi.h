@@ -14,6 +14,24 @@
       0xb8, 0x5d, 0x2a, 0xf7, 0x8e, 0x54, 0x98, 0x29}}
 // clang-format on
 
+// clang-format off
+#define XOS_XCOM_TEST_COUNTER_XCOM_SIGNATURE_INIT \
+    {{0x76, 0x07, 0xd5, 0x59, 0x2d, 0x8f, 0x54, 0xa8, \
+      0x94, 0x37, 0xc0, 0x6d, 0x2d, 0x28, 0xc9, 0xaa}}
+// clang-format on
+
+// clang-format off
+#define XOS_XCOM_TEST_COUNTER_XCOM_METHOD_0_INIT \
+    {{0x85, 0xc4, 0x43, 0xb4, 0x96, 0x3d, 0x5f, 0x12, \
+      0xaa, 0xbb, 0xee, 0x0b, 0xe3, 0xbd, 0x1b, 0x31}}
+// clang-format on
+
+// clang-format off
+#define XOS_XCOM_TEST_COUNTER_XCOM_METHOD_1_INIT \
+    {{0x58, 0x5e, 0x41, 0x01, 0xe1, 0x3d, 0x53, 0x86, \
+      0xb6, 0x9d, 0x9c, 0xee, 0x36, 0xaf, 0x6a, 0xb4}}
+// clang-format on
+
 /**
  * @brief Operation table in native ABI order.
  */
@@ -21,7 +39,7 @@ typedef struct XOS_Xcom_Test_Counter_VTable {
     /**
      * @brief Common identity and lifetime operations.
      */
-    XcomInterfaceOps base_;
+    XComInterfaceOps base_;
 
     /**
      * @brief Invoke Add.
@@ -38,5 +56,10 @@ typedef struct XOS_Xcom_Test_Counter_VTable {
      */
     uint32_t(XCOM_CALL* read_)(void* object) XCOM_NOEXCEPT;
 } XOS_Xcom_Test_Counter_VTable;
+
+XCOM_ABI_ASSERT(offsetof(XOS_Xcom_Test_Counter_VTable, base_) == 0);
+XCOM_ABI_ASSERT(offsetof(XOS_Xcom_Test_Counter_VTable, add_) == 4 * sizeof(void*));
+XCOM_ABI_ASSERT(offsetof(XOS_Xcom_Test_Counter_VTable, read_) == 5 * sizeof(void*));
+XCOM_ABI_ASSERT(sizeof(XOS_Xcom_Test_Counter_VTable) == 6 * sizeof(void*));
 
 #endif  // XOS_XCOM_TEST_COUNTER_XCOM_ABI_H

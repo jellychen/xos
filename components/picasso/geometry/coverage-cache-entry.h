@@ -80,6 +80,11 @@ public:
     std::vector<CoverageRun> runs_;
 
     /**
+     * @brief Count of leading single-pixel samples grouped for unordered batch replay.
+     */
+    std::size_t edge_count_ = 0;
+
+    /**
      * @brief Whether this key was populated by a completed scan conversion.
      */
     bool valid_ = false;

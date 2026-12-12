@@ -177,7 +177,11 @@ Image CaptureBatchGuide(Isolated& renderer) {
      */
     view.SetPostEffects({});
     batch->SetInstanceCount(1024);
-    const auto shape = batch->AddGeometry(Geometry::Box());
+    const auto cube = Geometry::Box();
+    batch->SetGeometrySize(cube->Vertices().size(), cube->Indices().size());
+    const auto shape = batch->AddGeometry(cube);
+    Require(batch->UnusedVertexCount() == 0 && batch->UnusedIndexCount() == 0,
+            "Batch geometry budget mismatch");
     const auto firstId = batch->AddInstance(shape);
     batch->SetColorAt(firstId, {0, 0, 1});
     matrix[12] = -1;

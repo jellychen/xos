@@ -2,6 +2,31 @@
 
 `nxr_surface_smoke` 在宿主的 UI 线程创建原生窗口，由宿主提供物理像素尺寸和缩放比例。测试会首先呈现 3D View 和独立的 HUD，修改场景颜色后只更新 3D View，再通过 `Compose()` 呈现。它随后检查零尺寸跳过呈现、调整尺寸、销毁原窗口、离屏读回已保留的 View，以及替换窗口后直接合成首帧。成功时输出 `NXR_SURFACE_SMOKE_PASSED`。
 
+## 输出颜色
+
+创建 `Isolated(surface, options)` 或调用 `AttachSurface()` 后，默认由合成器把线性 RGB 转成显示用的 sRGB，Alpha 保持线性。直接显示时无需额外的 Gamma 滤镜。无头渲染和 `DetachSurface()` 后的离屏合成默认输出线性值。读回和 PNG 标记跟随当前输出设置。
+
+使用 `RenderToTexture()` 时，宿主最清楚纹理的用途。传给线性后处理的贴图保留默认值。若消费者直接使用 sRGB 数据，创建设备前设置 `options.host_.display_srgb_ = true`。UI 的 `NerionView` 已代为设置。
+
+```cpp
+XOS::Nerion::Isolated renderer(surface, options);
+const auto status = renderer.Render(scene, camera);
+
+/*
+ * 宿主接管最终的显示转换时，明确请求线性输出。该设置在窗口重建后仍然有效。
+ */
+renderer.SetOutputTransform({});
+const auto linearFrame = renderer.RenderToImage(scene, camera, {640, 480});
+
+/*
+ * 完成线性导出后恢复窗口的自动显示转换。
+ */
+renderer.UseAutomaticOutput();
+const auto output = renderer.GetOutputTransform();
+```
+
+旧版接入如果已经在宿主中执行线性到 sRGB 的转换，需要保留上面的显式线性设置，避免两次编码。无头导出需要显示用的颜色时，调用 `UseDisplayOutput()`。曝光和色调映射由应用控制，自动模式不会根据帧内容调节亮度。
+
 ## macOS
 
 从仓库根目录执行。将 `ANGLE_HEADERS` 指向含 EGL 头文件的目录，`ANGLE_LIBRARY_DIR` 指向对应 ANGLE 动态库目录。Vulkan 使用已安装的 Vulkan SDK 与 MoltenVK。Skia 配置使用同架构的 Skia SDK。
@@ -93,3 +118,23 @@ xmake run nerion_composition_tests vulkan
 将 Three.js 示例仓库中的 `examples/models/gltf/Michelle.glb` 作为 `--samba=/path/to/Michelle.glb` 传给桌面 `nxr_surface_smoke`。测试更换原生窗口后提交 120 帧，检查动作变化和回到同一时刻的像素。UIKit 验收可把同名资源打包进测试应用，通过 `--samba` 启用。
 
 桌面 UI 构建中的 `nerion_desktop_tests metal --samba=/path/to/Michelle.glb --captures=/path/to/output` 在两次独立创建的窗口中分别播放 1200 帧，并导出两组固定姿势。后端参数也可选 `vulkan` 或 `gles --angle-dir=/path/to/angle`。`ui_nerion_tests metal --samba=/path/to/Michelle.glb` 检查嵌入 UI 后的合成像素，ANGLE 接入以 `gles /path/to/angle` 传入。要保留可交互的普通 UI 窗口，运行 `ui_samba_demo /path/to/Michelle.glb`。
+
+### 三种接入方式的同帧对照
+
+下例使用 Three.js r187 的 Michelle 模型、两次固定动作和一张仅将环境光强度设为零的对照帧。把测试二进制目录加入 PATH，并将 `THREE` 指向 r187 仓库。示例使用 2× 屏幕上 480 × 400 的自有窗口，导出图为 960 × 800。对比程序要求尺寸完全相同。
+
+```sh
+model="$THREE/examples/models/gltf/Michelle.glb"
+node benchmark/tests/three-samba-viewport.mjs "$THREE" "$model" captures/three
+nxr_surface_smoke --backend=metal --samba="$model" --captures=captures/host
+NXR_SAMBA_CAPTURE_DIR=captures/view ui_nerion_tests metal --samba="$model"
+nerion_desktop_tests metal --samba="$model" --captures=captures/shell
+python3 benchmark/tests/compare-samba-viewport.py captures/three captures/host captures/view
+python3 benchmark/tests/compare-samba-viewport.py captures/three captures/shell --window-runs 2
+python3 benchmark/tests/compare-samba-viewport.py captures/host captures/view --exact
+python3 benchmark/tests/compare-samba-viewport.py captures/host captures/shell --window-runs 2 --exact
+```
+
+Windows 原生接入可用 `--backend=d3d12`。宿主的导出帧使用同一设备和显示变换，View 读取 UI 合成后的目标，自有窗口导出已提交的角色图层。导出发生在计时循环之外。脚本逐帧检查轮廓、Alpha、不透明区域和暗部，缺帧或超差时返回非零退出码。
+
+在 1× 屏幕上，自有窗口的参考图需要按真实像素单独渲染。运行 `node benchmark/tests/three-samba-viewport.mjs "$THREE" "$model" captures/three-1x 480x400`，再用 `captures/three-1x` 比对 `captures/shell`。其他缩放比例也按导出图的实际尺寸传参。

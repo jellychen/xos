@@ -342,7 +342,7 @@ fragment float4 ScreenReflectionFragment(Varying in [[stage_in]],
         length = mix(worldHit.distance, length, screenWeight / max(screenWeight + contribution, 1e-6));
     }
     if (atlas) {
-        const float spread = view.eye.w > 1.0 ? NxrReflectionSpread(roughness) : 0.0;
+        const float spread = view.eye.w > 1.0 ? NxrReflectionSpread(roughness, view.emitterBounds[1].w > 0.0) : 0.0;
         const float3 stable = NxrStableReflection(historyAtlas, correction, length,
             view.controls.z, origin, normal, view.previousProjection,
             view.previousEyeWeight, extent, sampleStride, spread);
@@ -369,7 +369,8 @@ fragment float4 ScreenReflectionResolveFragment(Varying in [[stage_in]],
     const float3 position = NxrReflectionPosition(int2(pixel), extent, depth, view.clipToWorld);
     const float3 correction = NxrReconstructReflection(atlas, normalRoughness, specularResponse,
         int2(pixel), extent, int(view.weights.w), position, NxrUnit(surface.xyz),
-        view.eye.xyz, abs(surface.w), response, view.eye.w > 0.0);
+        view.eye.xyz, abs(surface.w), response, view.eye.w > 0.0,
+        view.emitterBounds[1].w > 0.0);
     return float4(max(original.rgb + correction, float3(0.0)), original.a);
 }
 

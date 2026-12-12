@@ -15,6 +15,9 @@ namespace XOS::MiniOS::Detail {
  */
 void InitializeVirtDevices() noexcept;
 
+/** @brief Reset bound transports, wait for a timer IRQ and renegotiate every queue. */
+[[nodiscard]] bool SuspendVirtDevices(unsigned milliseconds) noexcept;
+
 /**
  * @brief Provides read-only access to the discovered bus.
  * @return Permanent boot bus.

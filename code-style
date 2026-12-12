@@ -15,6 +15,12 @@
 - 模块内的项目头文件路径从当前文件所在目录起算。同目录直接写文件名，例如 `#include "view.h"`，子目录直接写目录名，例如 `#include "shader/shaders.h"`，需要向上时使用 `../`，例如 `#include "../core/rect.h"`。标准库、系统 SDK 和第三方库使用各自的头文件搜索路径。
 - **Common 层的项目内依赖必须位于 `common/`。** 公共头文件、实现和构建目标不得依赖 `components/`、`benchmark/` 或其他项目模块。测试、基准和样例可以从 `benchmark/` 依赖 Common。Common 可调用 C++ 标准库和操作系统提供的接口。
 
+## Nerion 着色器与后端边界
+
+- 光栅化着色器归属 `components/nerion/adapter/backend/<后端>/shader/`，后处理放在对应的 `shader/postprocess/`。光追内核归属 `components/nerion/tracer/backend/<后端>/shader/`。源文件、内嵌源码、编译脚本和预编译字节码都由所属后端独立维护。禁止跨后端包含、读取、拼接或者生成着色器。
+- 公共层负责材质参数、CPU 数据布局、资源生命周期与 Pass 调度。即使数学公式相同，各后端也分别维护自己的着色器实现、资源绑定与坐标转换。多后端共同编译时，持有源码的 C++ 常量使用后端专属名称或命名空间。
+- 文件、接口和变量按实际功能命名。对照测试使用的库名、浏览器名称和示例名称不进入渲染器接口。修改着色器后，在仓库根目录运行 `python3 benchmark/tests/nerion-shader-isolation.py`，再执行涉及后端的渲染测试。
+
 ## 命名
 
 - 项目的 C++ 根命名空间为 `XOS`，渲染器使用 `XOS::Nerion`，基础库使用 `XOS::Common`。跨翻译单元的内部接口位于所属命名空间下的 `Detail`。

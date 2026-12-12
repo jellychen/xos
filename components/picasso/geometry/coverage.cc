@@ -29,18 +29,17 @@ double IntegrateRamp(double a, double b) noexcept {
      * Sort the end values so the integral is a linear ramp over a uniform interval.
      * Its support inside the pixel uses the trapezoid rule, followed by a unit plateau.
      */
-    if (a > b) {
-        std::swap(a, b);
+    const double lower = std::min(a, b);
+    const double upper = std::max(a, b);
+    if (lower >= 0.0 && upper <= 1.0) {
+        return (lower + upper) * 0.5;
     }
-    if (b <= 0.0 || a >= 1.0) {
-        return a >= 1.0 ? 1.0 : 0.0;
+    if (upper <= 0.0 || lower >= 1.0) {
+        return lower >= 1.0 ? 1.0 : 0.0;
     }
-    if (a >= 0.0 && b <= 1.0) {
-        return (a + b) * 0.5;
-    }
-    const double low  = std::max(a, 0.0);
-    const double high = std::min(b, 1.0);
-    return ((high - low) * (low + high) * 0.5 + std::max(b - 1.0, 0.0)) / (b - a);
+    const double low  = std::max(lower, 0.0);
+    const double high = std::min(upper, 1.0);
+    return ((high - low) * (low + high) * 0.5 + std::max(upper - 1.0, 0.0)) / (upper - lower);
 }
 
 /**

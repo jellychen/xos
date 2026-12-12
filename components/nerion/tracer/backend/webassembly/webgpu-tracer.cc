@@ -7,7 +7,7 @@
 #include "../../trace-device-scene.h"
 #include "../../trace-exception.h"
 #include "../../trace-gpu-work.h"
-#include <trace-shader-sources.h>
+#include <webassembly/shader/trace-sources.h>
 
 #include <emscripten.h>
 

@@ -24,6 +24,11 @@ namespace Detail {
 struct ClassEntry;
 struct RegistryState;
 
+/**
+ * @brief Select the only class without enumerating metadata or probing constructors.
+ */
+struct SingleClass {};
+
 }  // namespace Detail
 
 /**
@@ -59,16 +64,16 @@ public:
      * @return XCOM_OK, or an error with no changes to registered classes.
      * @pre Factory and object code remain available for the lifetime of any created objects.
      */
-    [[nodiscard]] XcomStatus RegisterModule(const XcomModule& module);
+    [[nodiscard]] XComStatus RegisterModule(const XComModule& module);
 
     /**
-     * @brief Negotiate and register a plugin compiled into the host.
+     * @brief Validate and register a plugin compiled into the host.
      * @param entry Named entry defined by a linked plugin.
      * @param moduleId Receives its ID on success, otherwise the nil ID.
-     * @return XCOM_OK or a negotiation or registration error.
+     * @return XCOM_OK or a descriptor or registration error.
      * @pre The entry and its objects remain linked for the lifetime of the process.
      */
-    [[nodiscard]] XcomStatus RegisterModule(XcomModuleEntry entry, Id& moduleId);
+    [[nodiscard]] XComStatus RegisterModule(XComModuleEntry entry, Id& moduleId);
 
     /**
      * @brief Check whether this build can attempt to load native plugin images.
@@ -81,10 +86,10 @@ public:
      * @param path Path to a platform-native image for the current process.
      * @param moduleId Receives the registered ID on success and is cleared on failure.
      * @param diagnostic Optional destination for a native loader error message.
-     * @return XCOM_UNSUPPORTED without a native loader, XCOM_LOAD_FAILED for an image or symbol
-     *         failure, or the negotiated ABI and registration result.
+     * @return XCOM_UNSUPPORTED without a native loader, XCOM_LOAD_FAILED for an image failure,
+     *         XCOM_ENTRY_NOT_FOUND for a missing export, or the registration result.
      */
-    [[nodiscard]] XcomStatus
+    [[nodiscard]] XComStatus
     LoadModule(const std::filesystem::path& path, Id& moduleId, std::string* diagnostic = nullptr);
 
     /**
@@ -93,7 +98,7 @@ public:
      * @return XCOM_OK, XCOM_NOT_FOUND, or XCOM_SHUTDOWN.
      * @details Existing objects and in-flight lookups keep the native image loaded.
      */
-    [[nodiscard]] XcomStatus UnregisterModule(const Id& id);
+    [[nodiscard]] XComStatus UnregisterModule(const Id& id);
 
     /**
      * @brief Copy the metadata of a module without invoking its factories.
@@ -101,7 +106,7 @@ public:
      * @param classes Receives class metadata in descriptor order, or is cleared on failure.
      * @return XCOM_OK or a lookup or allocation error.
      */
-    [[nodiscard]] XcomStatus GetModuleClasses(const Id& id, std::vector<ClassInfo>& classes);
+    [[nodiscard]] XComStatus GetModuleClasses(const Id& id, std::vector<ClassInfo>& classes);
 
     /**
      * @brief Get the class UUID currently registered under a contract name.
@@ -109,7 +114,7 @@ public:
      * @param id Receives the CID on success and is cleared on failure.
      * @return XCOM_OK, XCOM_NOT_FOUND, or XCOM_SHUTDOWN.
      */
-    [[nodiscard]] XcomStatus GetClassId(std::string_view contract, Id& id);
+    [[nodiscard]] XComStatus GetClassId(std::string_view contract, Id& id);
 
     /**
      * @brief End registrations and future lookups and drop cached service references.
@@ -126,13 +131,16 @@ public:
      * @return XCOM_OK or a lookup or construction error.
      */
     template <class Interface, class Key>
-    [[nodiscard]] XcomStatus CreateInstance(const Key& key, XComPtr<Interface>& result) {
-        std::shared_ptr<Detail::ClassEntry> entry;
-        XcomInterface                       value{};
-        std::shared_ptr<const void>         image;
-        auto                                status = Find(key, entry);
+    [[nodiscard]] XComStatus CreateInstance(const Key& key, XComPtr<Interface>& result) {
+        std::shared_ptr<Detail::ClassEntry>  entry;
+        XComInterface                        value{};
+        std::shared_ptr<Detail::ModuleImage> image;
+        auto                                 status = Find(key, entry);
         if (status == XCOM_OK) {
             status = Create(entry, Interface::id_, value, image);
+        }
+        if (status == XCOM_OK) {
+            status = Detail::BindInterface<Interface>(value, image);
         }
         result =
             status == XCOM_OK ? XComPtr<Interface>(value, std::move(image)) : XComPtr<Interface>{};
@@ -162,7 +170,7 @@ public:
      * @return XCOM_OK or a lookup, construction or service cycle error.
      */
     template <class Interface, class Key>
-    [[nodiscard]] XcomStatus GetService(const Key& key, XComPtr<Interface>& result) {
+    [[nodiscard]] XComStatus GetService(const Key& key, XComPtr<Interface>& result) {
         std::shared_ptr<Detail::ClassEntry> entry;
         const XComPtr<>*                    service = nullptr;
         auto                                status  = Find(key, entry);
@@ -197,17 +205,17 @@ private:
     /**
      * @brief Typed entry address sharing ownership of its defining library.
      */
-    using PinnedEntry = std::shared_ptr<std::remove_pointer_t<XcomModuleEntry>>;
+    using PinnedEntry = std::shared_ptr<std::remove_pointer_t<XComModuleEntry>>;
 
     /**
-     * @brief Negotiate a module and retain its entry only after successful registration.
+     * @brief Validate a module and retain its entry only after successful registration.
      * @param path Native library path.
      * @param moduleId Receives the registered module ID, cleared on failure.
      * @param entry Receives the owning ABI entry, empty on failure.
      * @param diagnostic Optional failure description, cleared before loading.
      * @return A registration result or a distinct image, entry or ABI error.
      */
-    [[nodiscard]] XcomStatus LoadImage(
+    [[nodiscard]] XComStatus LoadImage(
         const std::filesystem::path& path,
         Id&                          moduleId,
         PinnedEntry&                 entry,
@@ -219,9 +227,19 @@ private:
      * @param image Loader lifetime owner, empty for a statically linked module.
      * @return XCOM_OK or an error before anything is published.
      */
-    [[nodiscard]] XcomStatus Register(
-        const XcomModule&                  module,
+    [[nodiscard]] XComStatus Register(
+        const XComModule&                  module,
         const std::shared_ptr<const void>& image);
+
+    /**
+     * @brief Resolve the sole class in a loader's private registry.
+     * @param selection Request to reject ambiguous registrations.
+     * @param entry Receives the factory's lifetime on success.
+     * @return XCOM_OK, XCOM_NOT_FOUND, XCOM_AMBIGUOUS_CLASS or XCOM_SHUTDOWN.
+     */
+    [[nodiscard]] XComStatus Find(
+        Detail::SingleClass                  selection,
+        std::shared_ptr<Detail::ClassEntry>& entry);
 
     /**
      * @brief Look up a factory by class UUID.
@@ -229,7 +247,7 @@ private:
      * @param entry Receives the factory's lifetime on success.
      * @return XCOM_OK, XCOM_NOT_FOUND, or XCOM_SHUTDOWN.
      */
-    [[nodiscard]] XcomStatus Find(const Id& id, std::shared_ptr<Detail::ClassEntry>& entry);
+    [[nodiscard]] XComStatus Find(const Id& id, std::shared_ptr<Detail::ClassEntry>& entry);
 
     /**
      * @brief Look up a factory by its case-sensitive contract alias.
@@ -237,7 +255,7 @@ private:
      * @param entry Receives the factory's lifetime on success.
      * @return XCOM_OK, XCOM_NOT_FOUND, or XCOM_SHUTDOWN.
      */
-    [[nodiscard]] XcomStatus Find(
+    [[nodiscard]] XComStatus Find(
         std::string_view                     contract,
         std::shared_ptr<Detail::ClassEntry>& entry);
 
@@ -249,11 +267,11 @@ private:
      * @param image Receives the interface's native image owner on success.
      * @return XCOM_OK or a factory error.
      */
-    [[nodiscard]] static XcomStatus Create(
+    [[nodiscard]] static XComStatus Create(
         const std::shared_ptr<Detail::ClassEntry>& entry,
         const Id&                                  id,
-        XcomInterface&                             value,
-        std::shared_ptr<const void>&               image) noexcept;
+        XComInterface&                             value,
+        std::shared_ptr<Detail::ModuleImage>&      image) noexcept;
 
     /**
      * @brief Resolve a cached service or coordinate its initial construction.
@@ -261,7 +279,7 @@ private:
      * @param service Receives a pointer valid while entry is retained.
      * @return XCOM_OK or a construction, allocation or service cycle error.
      */
-    [[nodiscard]] static XcomStatus ResolveService(
+    [[nodiscard]] static XComStatus ResolveService(
         Detail::ClassEntry& entry,
         const XComPtr<>*&   service);
 

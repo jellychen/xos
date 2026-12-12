@@ -403,11 +403,11 @@ bool OpenPtyDevice(Process& process, const char* path, unsigned flags, int& resu
  * @return Byte count, negative error or I/O wait marker.
  */
 int64_t TransferPty(
-    Thread&         thread,
-    const uint64_t* args,
-    bool            reading,
-    const IoVector* vectors,
-    unsigned        entries) noexcept {
+    Thread&          thread,
+    const uint64_t*  args,
+    bool             reading,
+    const IoVectors* vectors,
+    unsigned         entries) noexcept {
     Process&       process  = *thread.process_;
     const auto&    endpoint = static_cast<const PtyEndpoint&>(*process.descriptors_[args[0]].Get());
     const unsigned access   = endpoint.status_ & kAccessMask;

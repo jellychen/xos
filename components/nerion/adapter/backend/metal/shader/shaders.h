@@ -6,17 +6,26 @@
 #ifndef NXR_ADAPTER_METAL_SHADERS_H
 #define NXR_ADAPTER_METAL_SHADERS_H
 
+#include "aces-shading.h"
+#include "fog-shading.h"
+#include "neutral-shading.h"
+#include "postprocess/horizon-occlusion-shading.h"
+#include "postprocess/indirect-history-shading.h"
+#include "postprocess/post-noise-shading.h"
+#include "postprocess/reflection-history-shading.h"
+#include "postprocess/rough-reflection-sampling.h"
+#include "postprocess/world-reflection-shading.h"
+#include "scene-raster-shading.h"
+#include "wide-line-cap-shading.h"
 #include "mesh-vertex-msl.h"
 #include "mesh-varying-msl.h"
 #include "mesh-instances.h"
 #include "canvas-instance-msl.h"
 #include "canvas-varying-msl.h"
 #include "lit-shaders.h"
-#include "../../../fog-shading.h"
 #include "../../../scene-raster-uniforms.h"
 #include "deformation-shader.h"
 #include "postprocess/fxaa.h"
-#include "../../../../postprocess/post-noise-shading.h"
 #include "postprocess/color-effects.h"
 #include "postprocess/halftone.h"
 #include "postprocess/transition.h"
@@ -25,7 +34,6 @@
 #include "points.h"
 #include "gaussian.h"
 #include "wide-line.h"
-#include "../../../wide-line-cap-shading.h"
 #include "postprocess/bokeh.h"
 #include "postprocess/occlusion.h"
 #include "postprocess/lut.h"
@@ -34,14 +42,9 @@
 #include "postprocess/output-shader.h"
 #include "postprocess/depth-preview.h"
 #include "postprocess/screen-space-reflections.h"
-#include "../../../reflection-history-shading.h"
-#include "../../../rough-reflection-sampling.h"
-#include "../../../world-reflection-shading.h"
 #include "postprocess/emissive-light-shader.h"
 #include "postprocess/screen-space-indirect-light.h"
 #include "postprocess/indirect-history.h"
-#include "../../../indirect-history-shading.h"
-#include "../../../horizon-occlusion-shading.h"
 #include "postprocess/screen-space-ambient-occlusion.h"
 
 #include <string>
@@ -320,17 +323,17 @@ inline std::string MetalShaderSource() {
         .append(metalDeformation)
         .append(metalScreenLightingOutputs)
         .append("#define NXR_MULTISAMPLE_SRGB\n")
-        .append(neutralShading)
-        .append(acesShading)
-        .append(fogShading)
-        .append(sceneRasterShading)
+        .append(kMetalNeutralShading)
+        .append(kMetalAcesShading)
+        .append(kMetalFogShading)
+        .append(kMetalSceneRasterShading)
         .append(metalShaderFunctions)
         .append(metalPoints)
         .append(metalGaussian)
-        .append(kWideLineCapShading)
+        .append(kMetalWideLineCapShading)
         .append(metalWideLine)
         .append(metalFxaaFragment)
-        .append(kPostNoiseShading)
+        .append(kMetalPostNoiseShading)
         .append(metalColorEffects)
         .append(metalHalftone)
         .append(metalBokehFragment)
@@ -346,18 +349,18 @@ inline std::string MetalShaderSource() {
         .append(metalOutputFragment)
         .append(MetalLitShaderSource())
         .append(metalReflectionHistoryInputs)
-        .append(reflectionHistoryShading)
-        .append(worldReflectionShading)
-        .append(roughReflectionSampling)
+        .append(kMetalReflectionHistoryShading)
+        .append(kMetalWorldReflectionShading)
+        .append(kMetalRoughReflectionSampling)
         .append(metalScreenSpaceReflections)
         .append(metalEmissiveLight)
         .append(metalScreenSpaceIndirectLight)
         .append(metalIndirectHistoryInputs)
-        .append(indirectHistoryKernel)
+        .append(kMetalIndirectHistoryKernel)
         .append(metalIndirectHistoryMain)
         .append(metalHorizonOcclusionInputs)
-        .append(horizonOcclusionShading)
-        .append(horizonOcclusionFilter)
+        .append(kMetalHorizonOcclusionShading)
+        .append(kMetalHorizonOcclusionFilter)
         .append(metalScreenSpaceAmbientOcclusion);
     return source;
 }

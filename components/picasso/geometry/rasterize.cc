@@ -36,12 +36,12 @@ namespace {
 using AxisRun = std::tuple<int, int, double>;
 
 /**
- * @brief Finds the first pixel whose center lies at or beyond an edge.
+ * @brief Finds the first pixel whose center lies strictly beyond an edge.
  * @param edge Edge position in image pixels.
  * @return Pixel index for center sampling.
  */
 int CenterIndex(double edge) noexcept {
-    return static_cast<int>(std::ceil(edge - 0.5));
+    return static_cast<int>(std::floor(edge + 0.5));
 }
 
 /**
@@ -292,6 +292,7 @@ void RasterizeRectangle(
  * @param writer Callback that consumes a visible region.
  * @param cache Optional cache for exact coverage of recently drawn paths.
  * @param workspace Optional reusable scanline storage for uncached coverage.
+ * @param batch Optional consumer replacing individual writer calls on a cache hit.
  */
 void RasterizePath(
     const Path&                     path,
@@ -302,7 +303,8 @@ void RasterizePath(
     void*                           data,
     CoverageWriter                  writer,
     [[maybe_unused]] CoverageCache* cache,
-    CoverageWorkspace*              workspace) {
+    CoverageWorkspace*              workspace,
+    [[maybe_unused]] CoverageBatch  batch) {
     /*
      * Preserve path tolerance validation independently of the fast rectangle path.
      */
@@ -327,11 +329,35 @@ void RasterizePath(
 
 #if defined(XOS_PICASSO_COVERAGE_CACHE)
     if (cache != nullptr) {
-        cache->Rasterize(path, clip, rule, antialias, tolerance, data, writer);
+        cache->Rasterize(path, clip, rule, antialias, tolerance, data, writer, batch);
         return;
     }
 #endif
 
+    ScanPath(path, clip, rule, antialias, tolerance, data, writer, workspace);
+}
+
+/**
+ * @brief Scan a validated nonrectangular fill without repeating cache or rectangle dispatch.
+ * @param path Borrowed device-space path.
+ * @param clip Nonempty visible pixel range.
+ * @param rule Resolved winding convention.
+ * @param antialias Binary or analytic coverage.
+ * @param tolerance Validated flattening tolerance in device pixels.
+ * @param data Caller context valid until the last synchronous write.
+ * @param writer Receives disjoint covered regions.
+ * @param workspace Optional scratch exclusively borrowed for this scan.
+ * @throws std::bad_alloc If the scan buffers cannot grow.
+ */
+void ScanPath(
+    const Path&        path,
+    RasterBounds       clip,
+    FillRule           rule,
+    Antialias          antialias,
+    double             tolerance,
+    void*              data,
+    CoverageWriter     writer,
+    CoverageWorkspace* workspace) {
     if (antialias == Antialias::NONE) {
         RasterizeBinary(path, clip, rule, tolerance, data, writer, workspace);
         return;
@@ -342,7 +368,7 @@ void RasterizePath(
     }
 #endif
     auto spans = Tessellate(
-        path, nullptr, PathOperation::UNION, rule, FillRule::WINDING, tolerance, workspace);
+        path, nullptr, PathOperation::UNION, rule, FillRule::WINDING, tolerance, workspace, true);
     const auto bounds = ClipTrapezoids(spans, clip);
     if (!bounds.IsEmpty()) {
         EmitGrayCoverage(spans, bounds, workspace, data, writer);

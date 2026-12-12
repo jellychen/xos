@@ -16,6 +16,7 @@ using namespace Abi;
 // QEMU virt maps the PL031 data register at the start of this MMIO region.
 constexpr uintptr_t kRtcData = 0x09010000;
 
+constinit uint64_t g_suspended = 0;
 constinit uint64_t g_frequency  = 0;
 constinit uint64_t g_epoch      = 0;
 constinit uint64_t g_network    = 0;
@@ -37,7 +38,7 @@ void ProgramEarliestDeadline() noexcept {
     } else {
         asm volatile("msr cntp_cval_el0, %0; msr cntp_ctl_el0, %1; isb"
                      :
-                     : "r"(earliest), "r"(1ull)
+                     : "r"(earliest > UINT64_MAX - g_suspended ? UINT64_MAX : earliest + g_suspended), "r"(1ull)
                      : "memory");
     }
 }
@@ -61,7 +62,18 @@ void InitializeClock() noexcept {
 uint64_t CounterNow() noexcept {
     uint64_t ticks;
     asm volatile("isb; mrs %0, cntpct_el0" : "=r"(ticks));
-    return ticks;
+    return ticks - g_suspended;
+}
+
+uint64_t SuspendedTicks() noexcept {
+    return g_suspended;
+}
+
+void ResumeClock(uint64_t start) noexcept {
+    // CPU 0 owns the clock while other CPUs have no outstanding user slices.
+    g_suspended += CounterNow() - start;
+    AcknowledgeDeadline();
+    ProgramEarliestDeadline();
 }
 
 /**
@@ -110,7 +122,8 @@ bool ReadClock(int clock, bool resolution, TimeValue& result) noexcept {
             static_cast<int64_t>(tick / kNanosecondsPerSecond),
             static_cast<int64_t>(tick % kNanosecondsPerSecond)};
     } else {
-        const uint64_t elapsed = CounterNow() - g_epoch;
+        const uint64_t elapsed = CounterNow() - g_epoch +
+                                 (clock == kClockBoottime ? g_suspended : 0);
         result                 = {
             static_cast<int64_t>(elapsed / g_frequency),
             static_cast<int64_t>(elapsed % g_frequency * kNanosecondsPerSecond / g_frequency)};

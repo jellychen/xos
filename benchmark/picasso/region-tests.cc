@@ -116,13 +116,17 @@ void TestIntegerSets() {
  */
 void TestBinaryCurveMasks() {
     constexpr int                          kWidth = 97, kHeight = 83;
+    /*
+     * Picasso 24.8 regression hashes at exact pixel centers, with half ties rounded up.
+     * The separate Skia differential suite measures the remaining curve error.
+     */
     constexpr std::array<std::uint64_t, 6> kExpected{
-        0x02bda8c0e4b6019c,
-        0x9f36209b8fb1467d,
-        0x90946a27a4ac5ba5,
-        0x8afab967a9607abd,
-        0x695912bfeeed6340,
-        0x521ab459a16dc05d};
+        0x8de0d9050764c934,
+        0x168da7fb96027aff,
+        0xe55d3582ba0aa632,
+        0x8206d7bec82a6d4e,
+        0x4020c39574757e65,
+        0x04733dd3ada6e265};
     std::array<std::uint64_t, 6> digests;
     digests.fill(14695981039346656037ULL);
     std::mt19937 random(982351);

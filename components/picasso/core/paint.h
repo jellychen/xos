@@ -142,7 +142,7 @@ public:
 
     /**
      * @brief Sets the interior rule for filled paths.
-     * @param rule Winding convention.
+     * @param rule Explicit winding convention or PATH to inherit it from the geometry.
      */
     void SetFillRule(FillRule rule) noexcept;
 
@@ -233,7 +233,7 @@ private:
     /**
      * @brief Interior winding rule used for path filling.
      */
-    FillRule fill_rule_ = FillRule::WINDING;
+    FillRule fill_rule_ = FillRule::PATH;
 
     /**
      * @brief Stroke dimensions, join, cap and borrowed dash span.

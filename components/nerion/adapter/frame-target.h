@@ -63,9 +63,9 @@ struct FrameTarget {
     bool srgb_resolved_{};
 
     /**
-     * @brief Request WebGL coverage independently of the target's color space.
+     * @brief Request mirrored coverage independently of the target's color space.
      */
-    bool webgl_msaa_{};
+    bool mirrored_msaa_{};
 
     /**
      * @brief Resolve a whole auxiliary transmission capture into a mipmapped color attachment.
@@ -74,10 +74,10 @@ struct FrameTarget {
 
     /**
      * @brief Resolve the requested sample positions before pipeline and depth allocation.
-     * @return True when a backend that resolves to four samples should use the WebGL pattern.
+     * @return True when a backend that resolves to four samples should use the mirrored pattern.
      */
-    [[nodiscard]] bool UsesWebGlSampleLocations() const noexcept {
-        return webgl_msaa_ || srgb_resolved_;
+    [[nodiscard]] bool UsesMirroredSampleLocations() const noexcept {
+        return mirrored_msaa_ || srgb_resolved_;
     }
 };
 

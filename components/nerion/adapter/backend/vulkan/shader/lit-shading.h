@@ -11,7 +11,7 @@ namespace XOS::Nerion::Detail {
 /**
  * @brief Define normalization, derivatives and normal mapping for this backend.
  */
-inline constexpr auto litNormalFunctions = R"shader(
+inline constexpr auto kVulkanLitNormalFunctions = R"shader(
 NXR_CONSTANT float nxrInvPi = 0.3183098861837907;
 
 float NxrSaturate(float x) {
@@ -63,7 +63,7 @@ float3 NxrBumpedNormal(float3 n, float3 position, float2 heightGradient, float f
 /**
  * @brief Read the packed Fresnel coefficients through this backend's material bindings.
  */
-inline constexpr auto litDfgSampling = R"shader(// Interpolate the same base-255 coefficients as the hardware lookup. This path is used
+inline constexpr auto kVulkanLitDfgSampling = R"shader(// Interpolate the same base-255 coefficients as the hardware lookup. This path is used
 // when the direction map borrows its texture slot on hardware with 16 fragment samplers.
 float2 NxrDfgTexel(ivec2 texel) {
     ivec2 edge = clamp(texel, ivec2(0), ivec2(15));
@@ -93,7 +93,7 @@ float2 NxrDfgLookup(float2 uv, bool mappedAnisotropy) {
 /**
  * @brief Evaluate both supported lit material models in the fragment shader.
  */
-inline constexpr auto litShadingBody = R"shader(
+inline constexpr auto kVulkanLitShadingBody = R"shader(
     // These flags are uniform per draw. Missing maps evaluate to their exact white fallback.
     int materialMaps = int(material[5].w);
     float4 rasterCoverage = float4(float(alphaToCoverage), rasterMaterial.coverage.y, clipCoverage, 0.0);
@@ -190,7 +190,7 @@ inline constexpr auto litShadingBody = R"shader(
         float roughness = 1.0;
         float coatTransmittance = 1.0;
 #endif
-        float4 color = NxrShadowMaterialColor(NXR_SHADOW_MATERIAL_ARGUMENTS gl_FragCoord,
+        float4 color = NxrShadowMaterialColor(gl_FragCoord,
             worldPosition, normal, material[0].rgb, material[7].w, (materialMaps & 524288) != 0);
         if (alphaToCoverage) {
             color *= clipCoverage;
@@ -286,60 +286,10 @@ inline constexpr auto litShadingBody = R"shader(
     }
     float3 view = lighting.eyeDirection.w > 0.0
         ? lighting.eyeDirection.xyz : NxrUnit(lighting.camera.xyz - worldPosition);
-    // Use the unperturbed tangent frame. Perturbing the normal leaves the brush direction in
-    // the material's UV frame, as in the reference anisotropic GGX model.
     float anisotropy = nxrExtendedPbr ? material[49].z : 0.0;
     float3 anisotropicTangent = float3(0.0);
     float3 anisotropicBitangent = float3(0.0);
     float2 anisotropicView = float2(0.0);
-    if (anisotropy > 0.0) {
-        float2 brush = material[49].xy / anisotropy;
-        if (material[49].w > 0.0) {
-            float3 directionMap = NXR_SAMPLE_DATA(0, NXR_MAP_UV(13)).rgb;
-            float2 direction = directionMap.rg * 2.0 - 1.0;
-            float lengthSquared = dot(direction, direction);
-            // Bilinear filtering can cancel opposite directions at the center of the texture.
-            direction = lengthSquared > 1e-20 ? direction * rsqrt(lengthSquared)
-                                               : float2(1.0, 0.0);
-            brush = brush.x * direction + brush.y * float2(-direction.y, direction.x);
-            anisotropy *= directionMap.b;
-        }
-        float3 tangent;
-        float3 bitangent;
-        if (abs(worldTangent.w) > 0.5) {
-            // Normalize the interpolated axes individually to preserve the authored frame.
-            tangent = NxrUnit(worldTangent.xyz) * face;
-            bitangent = NxrUnit(worldBitangent) * face;
-        } else {
-            // A normal texture defines the UV chart when the glTF primitive omits tangents.
-            float2 tangentUv = uv01.xy;
-            if (material[1].w == 1.0) {
-                tangentUv = NXR_MAP_UV(2);
-            }
-#ifdef NXR_CLEARCOAT
-            else if ((materialMaps & 1024) != 0) {
-                tangentUv = NXR_MAP_UV(12);
-            }
-#endif
-            float3 x = cross(NXR_DY(worldPosition), geometricNormal);
-            float3 y = cross(geometricNormal, NXR_DX(worldPosition));
-            float2 du = NXR_DX(tangentUv);
-            float2 dv = NXR_DY(tangentUv);
-            tangent = (x * du.x + y * dv.x) * face;
-            bitangent = (x * du.y + y * dv.y) * face;
-            // One scale for both axes retains the relative gradients of the UV chart.
-            float scale = rsqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-20));
-            tangent *= scale;
-            bitangent *= scale;
-        }
-        anisotropicTangent = tangent * brush.x + bitangent * brush.y;
-        anisotropicBitangent = bitangent * brush.x - tangent * brush.y;
-        // A degenerate UV chart has no defined direction, so preserve isotropic reflection.
-        if (max(dot(tangent, tangent), dot(bitangent, bitangent)) < 1e-12) {
-            anisotropy = 0.0;
-        }
-        anisotropicView = float2(dot(anisotropicTangent, view), dot(anisotropicBitangent, view));
-    }
     const bool standard = nxrPbrMaterial;
 #ifdef NXR_TRANSMISSION
     float transmission = standard ? material[6].x : 0.0;
@@ -447,6 +397,38 @@ inline constexpr auto litShadingBody = R"shader(
         float variance = max(max(derivative.x, derivative.y), derivative.z);
         bool highQuality = lighting.diffuseGradient[0].w > 0.0;
         roughness = NxrFilteredRoughness(material[2].x * channels.g, variance, highQuality);
+#ifdef NXR_TRANSMISSION
+        /*
+         * Resolve refraction before the direct and environment lobes need
+         * live registers. Only the attenuated color and coverage cross them.
+         */
+        float3 transmitted = float3(0.0);
+        if (transmission > 0.0) {
+            /*
+             * Follow the ray through the thickness map and project its exit into opaque scene color.
+             */
+            float thickness = material[6].y;
+            if ((materialMaps & 32) != 0) {
+                thickness *= NXR_SAMPLE(thicknessMap, NXR_MAP_UV(7)).g;
+            }
+            /*
+             * Ordinary zero opacity leaves no premultiplied color or alpha. Keep the
+             * thickness lookup above this divergent branch so its implicit LOD is valid.
+             */
+            bool invisible = !alphaHash && !alphaToCoverage &&
+                (material[7].w == 0.0 || (material[5].x > 0.0 && base.a <= 0.0));
+            if (!invisible) {
+                float spread = nxrExtendedPbr && (materialMaps & 32768) != 0 ? -material[2].w : 0.0;
+                NxrTransmittedLight volume = NxrTransmitBackdrop(
+                    worldPosition, view, normal, NXR_GLASS_VIEW_ARGUMENT lighting.worldToClip, lighting.backdropUV,
+                    material[8].xyz, thickness, material[6].z, roughness, spread, material[6].w,
+                    material[7].rgb, base.rgb * (1.0 - metal));
+                transmitted = volume.attenuation * volume.incident.rgb * transmission;
+                opticalAlpha -= (1.0 - volume.incident.a) *
+                    dot(volume.attenuation, float3(1.0 / 3.0)) * transmission;
+            }
+        }
+#endif
 #ifdef NXR_CLEARCOAT
         // Authoring flags are uniform across the draw, so map derivatives remain defined
         // even where the clearcoat coverage texture fades the layer out.
@@ -615,6 +597,69 @@ inline constexpr auto litShadingBody = R"shader(
             (coatTransmittance * diffuseEnergy * occlusion * diffuseWeight * sheenEnergy / nxrInvPi);
         diffuseResponse += broadReflection * (specularOcclusion * coatTransmittance);
     #endif
+        /*
+         * Build the original UV frame only after evaluating the other layers.
+         * Keeping both tangent axes live through clearcoat and atlas filtering
+         * can exceed the native compiler's register budget on Apple GPUs.
+         */
+        if (anisotropy > 0.0) {
+            float2 brush = material[49].xy / anisotropy;
+            if (material[49].w > 0.0) {
+                float3 directionMap = NXR_SAMPLE_DATA(0, NXR_MAP_UV(13)).rgb;
+                float2 direction = directionMap.rg * 2.0 - 1.0;
+                float lengthSquared = dot(direction, direction);
+                /*
+                 * Bilinear filtering can cancel opposite directions at the center of the texture.
+                 */
+                direction = lengthSquared > 1e-20 ? direction * rsqrt(lengthSquared)
+                                                   : float2(1.0, 0.0);
+                brush = brush.x * direction + brush.y * float2(-direction.y, direction.x);
+                anisotropy *= directionMap.b;
+            }
+            float3 tangent;
+            float3 bitangent;
+            if (abs(worldTangent.w) > 0.5) {
+                /*
+                 * Normalize the interpolated axes individually to preserve the authored frame.
+                 */
+                tangent = NxrUnit(worldTangent.xyz) * face;
+                bitangent = NxrUnit(worldBitangent) * face;
+            } else {
+                /*
+                 * A normal texture defines the UV chart when the glTF primitive omits tangents.
+                 */
+                float2 tangentUv = uv01.xy;
+                if (material[1].w == 1.0) {
+                    tangentUv = NXR_MAP_UV(2);
+                }
+    #ifdef NXR_CLEARCOAT
+                else if ((materialMaps & 1024) != 0) {
+                    tangentUv = NXR_MAP_UV(12);
+                }
+    #endif
+                float3 x = cross(NXR_DY(worldPosition), geometricNormal);
+                float3 y = cross(geometricNormal, NXR_DX(worldPosition));
+                float2 du = NXR_DX(tangentUv);
+                float2 dv = NXR_DY(tangentUv);
+                tangent = (x * du.x + y * dv.x) * face;
+                bitangent = (x * du.y + y * dv.y) * face;
+                /*
+                 * One scale for both axes retains the relative gradients of the UV chart.
+                 */
+                float scale = rsqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-20));
+                tangent *= scale;
+                bitangent *= scale;
+            }
+            anisotropicTangent = tangent * brush.x + bitangent * brush.y;
+            anisotropicBitangent = bitangent * brush.x - tangent * brush.y;
+            /*
+             * A degenerate UV chart has no defined direction, so preserve isotropic reflection.
+             */
+            if (max(dot(tangent, tangent), dot(bitangent, bitangent)) < 1e-12) {
+                anisotropy = 0.0;
+            }
+            anisotropicView = float2(dot(anisotropicTangent, view), dot(anisotropicBitangent, view));
+        }
         if (lighting.environment.x > 0.0) {
             // A constant environment can bypass cube projection and every secondary tap.
             NxrRadianceLayout atlas = NxrRadianceAtlas(environmentMap, lighting.environment.w < 0.0);
@@ -671,29 +716,8 @@ inline constexpr auto litShadingBody = R"shader(
         #endif
         }
 #ifdef NXR_TRANSMISSION
-        if (transmission > 0.0) {
-            // Follow the ray through the thickness map and project its exit into opaque scene color.
-            float thickness = material[6].y;
-            if ((materialMaps & 32) != 0) {
-                thickness *= NXR_SAMPLE(thicknessMap, NXR_MAP_UV(7)).g;
-            }
-            // Ordinary zero opacity leaves no premultiplied color or alpha. Keep the
-            // thickness lookup above this divergent branch so its implicit LOD is valid.
-            bool invisible = !alphaHash && !alphaToCoverage &&
-                (material[7].w == 0.0 || (material[5].x > 0.0 && base.a <= 0.0));
-            if (!invisible) {
-                float spread = nxrExtendedPbr && (materialMaps & 32768) != 0 ? -material[2].w : 0.0;
-                NxrTransmittedLight volume = NxrTransmitBackdrop(
-                    worldPosition, view, normal, NXR_GLASS_VIEW_ARGUMENT lighting.worldToClip, lighting.backdropUV,
-                    material[8].xyz, thickness, material[6].z, roughness, spread, material[6].w,
-                    material[7].rgb, base.rgb * (1.0 - metal));
-                // The dielectric and metallic lobes share the energy removed from transmission.
-                float3 reflection = f0 * dfg.x + f90 * dfg.y;
-                indirect += (1.0 - reflection) * volume.attenuation * volume.incident.rgb * transmission;
-                opticalAlpha -= (1.0 - volume.incident.a) *
-                    dot(volume.attenuation, float3(1.0 / 3.0)) * transmission;
-            }
-        }
+        float3 reflection = f0 * dfg.x + f90 * dfg.y;
+        indirect += (1.0 - reflection) * transmitted;
 #endif
     }
 

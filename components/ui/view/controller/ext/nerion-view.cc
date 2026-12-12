@@ -102,7 +102,8 @@ void NerionView::ReleaseBacking() noexcept {
     }
     renderer_.reset();
     image_.reset();
-    targets_ = {};
+    targets_          = {};
+    waiting_for_host_ = false;
 }
 
 /**
@@ -139,7 +140,7 @@ void NerionView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
      * A window may recreate its producer on the same Ganesh context. Its old logical
      * renderer has been retired, so the next paint must replay this widget's setup.
      */
-    if (image_ && !dirty_ && renderer_.expired()) {
+    if (image_ && renderer_.expired()) {
         ReleaseBacking();
         dirty_ = true;
     }
@@ -150,7 +151,22 @@ void NerionView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     if (metrics.physical_size_.isEmpty()) {
         return;
     }
-    if (std::exchange(dirty_, false)) {
+    /*
+     * The surface may precede the host registration by one or more paint traversals.
+     * Look up only dirty or deferred views. A cached frame needs no registry access,
+     * and waiting for a host must not schedule a busy loop or allocate a render target.
+     */
+    auto* host = dirty_ || waiting_for_host_ ? Detail::NerionHost::Find(device_) : nullptr;
+    if (dirty_ || (waiting_for_host_ && host)) {
+        dirty_            = false;
+        waiting_for_host_ = context && !host;
+        if (!host) {
+            error_ = "NerionView requires a GPU window with a shared Nerion backend";
+            if (!waiting_for_host_) {
+                SetAnimationLoop({});
+            }
+            return;
+        }
         drawing_ = true;
 
         /*
@@ -171,13 +187,7 @@ void NerionView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
          */
         auto previous = std::move(image_);
         try {
-            auto* host = Detail::NerionHost::Find(device_);
-            image_.reset();
             const auto ratio = metrics.pixel_ratio_.width();
-            if (!host) {
-                throw std::runtime_error(
-                    "NerionView requires a GPU window with a shared Nerion backend");
-            }
 
             /*
              * BorrowTextureFrom pins the surface until the last queued/UI consumer

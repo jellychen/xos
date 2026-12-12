@@ -239,10 +239,11 @@ LitMaterial PackLighting(
     }
     /*
      * Flat face derivatives need a filled polygon. Use the original interpolated
-     * vertex normals for the wireframe, like the shared forward material path.
+     * vertex normals for the wireframe. A negative value also distinguishes
+     * lines from smooth triangles when the MSAA raster is reflected.
      */
     if (wireframe) {
-        result.raster_.y = 0.0f;
+        result.raster_.y = -1.0f;
     }
     return result;
 }

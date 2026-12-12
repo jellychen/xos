@@ -370,12 +370,45 @@ static int check_spawn(void) {
     return 0;
 }
 
+/* POSIX open file descriptions, descriptor flags and last-close lifetime. */
+static int check_descriptors(void) {
+    const char* path = "/posix-unlink";
+    const int   fd   = open(path, O_CREAT | O_EXCL | O_RDWR, 0600);
+    if (fd < 0 || write(fd, "abc", 3) != 3 || fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
+        return 80;
+    }
+    const int copy = dup(fd);
+    if (copy < 0 || fcntl(copy, F_GETFD) != 0 || dup2(fd, fd) != fd ||
+        fcntl(fd, F_GETFD) != FD_CLOEXEC) {
+        return 81;
+    }
+    char byte;
+    if (lseek(copy, 1, SEEK_SET) != 1 || pread(fd, &byte, 1, 2) != 1 || byte != 'c' ||
+        read(fd, &byte, 1) != 1 || byte != 'b' || lseek(copy, 0, SEEK_CUR) != 2) {
+        return 82;
+    }
+    if (unlink(path) != 0 || open(path, O_RDONLY) != -1 || errno != ENOENT ||
+        close(fd) != 0 || read(copy, &byte, 1) != 1 || byte != 'c' ||
+        read(copy, &byte, 1) != 0 || close(copy) != 0) {
+        return 83;
+    }
+    int ends[2];
+    if (pipe(ends) != 0 || lseek(ends[0], 0, SEEK_CUR) != -1 || errno != ESPIPE ||
+        close(ends[1]) != 0 || read(ends[0], &byte, 1) != 0 || close(ends[0]) != 0) {
+        return 84;
+    }
+    return 0;
+}
+
 _Noreturn void _start(int argc, char** argv, char** environment) {
     (void)environment;
     if (argc > 1) {
         _exit(child(argv[1][0]));
     }
-    int status = check_mutexes();
+    int status = check_descriptors();
+    if (status == 0) {
+        status = check_mutexes();
+    }
     if (status == 0) {
         status = check_conditions();
     }
@@ -396,6 +429,6 @@ _Noreturn void _start(int argc, char** argv, char** environment) {
         _exit(status);
     }
     static const char report[] =
-        "posix-ready: mutexes, condition variables, semaphores, detach and spawn attributes OK\n";
+        "posix-ready: descriptors, mutexes, condition variables, semaphores, detach and spawn attributes OK\n";
     _exit(write(STDOUT_FILENO, report, sizeof(report) - 1) == sizeof(report) - 1 ? 0 : 1);
 }

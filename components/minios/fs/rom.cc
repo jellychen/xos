@@ -20,7 +20,7 @@ constexpr size_t   kHeaderBytes  = 24;
 constexpr size_t   kRecordBytes  = kNameBytes + 16;
 constexpr unsigned kMaximumFiles = 128;
 constexpr uint32_t kExecutable   = 1;
-constexpr uint32_t kLinuxAbi     = 2;
+constexpr uint32_t kCompatAbi     = 2;
 
 // Files borrow the immutable reservation and become visible only after all records validate.
 constinit RomFile  g_files[kMaximumFiles]{};
@@ -130,8 +130,8 @@ bool MountRomFiles(const unsigned char* image, size_t capacity) noexcept {
         const uint32_t       flags  = Read32(record + kNameBytes + 12);
         if (!IsValidName(name) || offset < dataStart || offset > size || length > size - offset ||
             launch > static_cast<unsigned>(Abi::Program::EXTERNAL) ||
-            (flags & ~(kExecutable | kLinuxAbi)) != 0 ||
-            ((flags & kLinuxAbi) != 0 &&
+            (flags & ~(kExecutable | kCompatAbi)) != 0 ||
+            ((flags & kCompatAbi) != 0 &&
              ((flags & kExecutable) == 0 ||
               launch != static_cast<unsigned>(Abi::Program::EXTERNAL)))) {
             return false;
@@ -148,7 +148,7 @@ bool MountRomFiles(const unsigned char* image, size_t capacity) noexcept {
             bytes + length,
             static_cast<Abi::Program>(launch),
             (flags & kExecutable) != 0,
-            (flags & kLinuxAbi) != 0};
+            (flags & kCompatAbi) != 0};
     }
     g_file_count = count;
     return true;

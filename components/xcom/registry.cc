@@ -26,7 +26,7 @@ namespace {
  * @return XCOM_OK or XCOM_NOT_FOUND.
  */
 template <class Index, class Key>
-[[nodiscard]] XcomStatus
+[[nodiscard]] XComStatus
 FindEntry(const Index& index, const Key& key, std::shared_ptr<Detail::ClassEntry>& entry) {
     const auto found = index.find(key);
     if (found == index.end()) {
@@ -43,8 +43,8 @@ FindEntry(const Index& index, const Key& key, std::shared_ptr<Detail::ClassEntry
  * @param diagnostic Optional writable diagnostic.
  * @return A loader failure or a platform capability error.
  */
-[[nodiscard]] XcomStatus
-ReportLoaderError(const Dll::Error& error, XcomStatus failure, std::string* diagnostic) {
+[[nodiscard]] XComStatus
+ReportLoaderError(const Dll::Error& error, XComStatus failure, std::string* diagnostic) {
     if (diagnostic) {
         *diagnostic = failure == XCOM_ENTRY_NOT_FOUND ? "Cannot resolve " XCOM_MODULE_SYMBOL ": "
                                                       : "Cannot open library: ";
@@ -60,9 +60,9 @@ ReportLoaderError(const Dll::Error& error, XcomStatus failure, std::string* diag
  * @return XCOM_OK when callable or metadata is unavailable, XCOM_ENTRY_NOT_FOUND for
  *         an absent or data export, or XCOM_LOAD_FAILED for a broken export table.
  */
-[[nodiscard]] XcomStatus CheckModuleEntry(const Dll::Library& library, std::string* diagnostic) {
+[[nodiscard]] XComStatus CheckModuleEntry(const Dll::Library& library, std::string* diagnostic) {
     /*
-     * POSIX backends without enumeration still support the versioned named entry.
+     * POSIX backends without enumeration still support the named entry.
      * Where available, metadata can reject a same-name variable before calling its address.
      */
     if (Dll::IsCurrentSystemSupported() != SystemSupport::SUPPORTED) {
@@ -129,17 +129,17 @@ Registry& Registry::Global() {
  * @param module Static descriptor borrowed for this call.
  * @return XCOM_OK or a registration error.
  */
-XcomStatus Registry::RegisterModule(const XcomModule& module) {
+XComStatus Registry::RegisterModule(const XComModule& module) {
     return Register(module, {});
 }
 
 /**
- * @brief Register a linked module through the native version handshake.
+ * @brief Register a linked module through its native descriptor.
  * @param entry Linked plugin entry point, called outside the registry lock.
  * @param moduleId Receives the module UUID on successful publication.
  * @return Registration result, or an argument or ABI error.
  */
-XcomStatus Registry::RegisterModule(XcomModuleEntry entry, Id& moduleId) {
+XComStatus Registry::RegisterModule(XComModuleEntry entry, Id& moduleId) {
     moduleId = {};
     if (!entry) {
         return XCOM_INVALID_ARGUMENT;
@@ -150,7 +150,7 @@ XcomStatus Registry::RegisterModule(XcomModuleEntry entry, Id& moduleId) {
             return XCOM_SHUTDOWN;
         }
     }
-    const auto* module = entry(XCOM_ABI_VERSION);
+    const auto* module = entry();
     if (!module) {
         return XCOM_ABI_MISMATCH;
     }
@@ -170,21 +170,19 @@ bool Registry::SupportsDynamicLoading() noexcept {
 }
 
 /**
- * @brief Negotiate the ABI of a DLL and publish its factories.
+ * @brief Read the descriptor of a DLL and publish its factories.
  * @param path Platform-native library file to load.
  * @param moduleId Receives the ID on success and is cleared on failure.
  * @param diagnostic Optional loader diagnostic.
  * @return XCOM_OK or an ABI, loader or registration error.
  */
-XcomStatus
+XComStatus
 Registry::LoadModule(const std::filesystem::path& path, Id& moduleId, std::string* diagnostic) {
     /*
-     * Preserve the original registry contract for callers that classify missing symbols
-     * as image load failures. Loader exposes the more specific entry status.
+     * Register the classes without retaining a separately callable entry.
      */
     PinnedEntry entry;
-    const auto  status = LoadImage(path, moduleId, entry, diagnostic);
-    return status == XCOM_ENTRY_NOT_FOUND ? XCOM_LOAD_FAILED : status;
+    return LoadImage(path, moduleId, entry, diagnostic);
 }
 
 /**
@@ -193,9 +191,9 @@ Registry::LoadModule(const std::filesystem::path& path, Id& moduleId, std::strin
  * @param moduleId Receives the registered module ID on success.
  * @param entry Receives the owning entry address only on success.
  * @param diagnostic Optional diagnostic cleared before the attempt.
- * @return Native loading, entry negotiation or registration result.
+ * @return Native loading, descriptor validation or registration result.
  */
-XcomStatus Registry::LoadImage(
+XComStatus Registry::LoadImage(
     const std::filesystem::path& path,
     Id&                          moduleId,
     PinnedEntry&                 entry,
@@ -229,7 +227,7 @@ XcomStatus Registry::LoadImage(
         if (!library) {
             return ReportLoaderError(library.GetError(), XCOM_LOAD_FAILED, diagnostic);
         }
-        auto function = library.GetValue().PinFunction<XcomModuleEntry>(XCOM_MODULE_SYMBOL);
+        auto function = library.GetValue().PinFunction<XComModuleEntry>(XCOM_MODULE_SYMBOL);
         if (!function) {
             return ReportLoaderError(function.GetError(), XCOM_ENTRY_NOT_FOUND, diagnostic);
         }
@@ -242,10 +240,10 @@ XcomStatus Registry::LoadImage(
          * Each published factory and the exported function share one image control block.
          */
         const auto& pinned = function.GetValue();
-        const auto* module = pinned.get()(XCOM_ABI_VERSION);
+        const auto* module = pinned.get()();
         if (!module) {
             if (diagnostic) {
-                *diagnostic = XCOM_MODULE_SYMBOL " rejected the requested XCOM ABI version";
+                *diagnostic = XCOM_MODULE_SYMBOL " returned a null module descriptor";
             }
             return XCOM_ABI_MISMATCH;
         }
@@ -255,9 +253,7 @@ XcomStatus Registry::LoadImage(
             entry    = std::move(function).GetValue();
         } else if (diagnostic) {
             switch (status) {
-            case XCOM_ABI_MISMATCH:
-                *diagnostic = "Incompatible XCOM module version or descriptor size";
-                break;
+            case XCOM_ABI_MISMATCH: *diagnostic = "Incompatible XCOM module descriptor size"; break;
             case XCOM_INVALID_ARGUMENT:
                 *diagnostic = "Invalid XCOM module ID, class factory or contract";
                 break;
@@ -281,8 +277,8 @@ XcomStatus Registry::LoadImage(
  * @param image Native image lifetime shared by the factories.
  * @return XCOM_OK or an error before any entry is published.
  */
-XcomStatus Registry::Register(const XcomModule& module, const std::shared_ptr<const void>& image) {
-    if (module.abi_version_ != XCOM_ABI_VERSION || module.size_ < sizeof(XcomModule)) {
+XComStatus Registry::Register(const XComModule& module, const std::shared_ptr<const void>& image) {
+    if (module.size_ != sizeof(XComModule)) {
         return XCOM_ABI_MISMATCH;
     }
     if (module.id_ == Id{} || !module.class_count_ || !module.classes_) {
@@ -292,7 +288,11 @@ XcomStatus Registry::Register(const XcomModule& module, const std::shared_ptr<co
 #if XCOM_HAS_CXX_EXCEPTIONS
     try {
 #endif
-        // Prepared nodes can be transferred without copying descriptor storage.
+        /*
+         * All classes in one native image share a mapping cache. Linked modules pay no
+         * additional ownership cost for matching interfaces.
+         */
+        const auto lifetime = image ? std::make_shared<Detail::ModuleImage>(image) : nullptr;
         Detail::ClassIndex               classes;
         Detail::ContractIndex            contracts;
         Detail::ModuleIndex::mapped_type entries;
@@ -306,7 +306,7 @@ XcomStatus Registry::Register(const XcomModule& module, const std::shared_ptr<co
             auto entry     = std::make_shared<Detail::ClassEntry>();
             entry->id_     = descriptor.id_;
             entry->create_ = descriptor.create_;
-            entry->image_  = image;
+            entry->image_  = lifetime;
             entry->contracts_.reserve(descriptor.contract_count_);
             for (uint32_t alias = 0; alias < descriptor.contract_count_; ++alias) {
                 const auto* name = descriptor.contracts_[alias];
@@ -365,7 +365,7 @@ XcomStatus Registry::Register(const XcomModule& module, const std::shared_ptr<co
  * @param id Module ID to detach.
  * @return XCOM_OK, XCOM_NOT_FOUND, or XCOM_SHUTDOWN.
  */
-XcomStatus Registry::UnregisterModule(const Id& id) {
+XComStatus Registry::UnregisterModule(const Id& id) {
     // Keep every entry alive until the lock has been released.
     Detail::ModuleIndex::mapped_type retired;
     {
@@ -395,7 +395,7 @@ XcomStatus Registry::UnregisterModule(const Id& id) {
  * @param classes Destination for copied descriptors.
  * @return XCOM_OK or an error with an empty destination.
  */
-XcomStatus Registry::GetModuleClasses(const Id& id, std::vector<ClassInfo>& classes) {
+XComStatus Registry::GetModuleClasses(const Id& id, std::vector<ClassInfo>& classes) {
     classes.clear();
 #if XCOM_HAS_CXX_EXCEPTIONS
     try {
@@ -427,7 +427,7 @@ XcomStatus Registry::GetModuleClasses(const Id& id, std::vector<ClassInfo>& clas
  * @param id Receives the current CID on success and otherwise the nil UUID.
  * @return XCOM_OK, XCOM_NOT_FOUND, or XCOM_SHUTDOWN.
  */
-XcomStatus Registry::GetClassId(std::string_view contract, Id& id) {
+XComStatus Registry::GetClassId(std::string_view contract, Id& id) {
     std::shared_ptr<Detail::ClassEntry> entry;
     const auto                          status = Find(contract, entry);
     id                                         = status == XCOM_OK ? entry->id_ : Id{};
@@ -449,12 +449,35 @@ void Registry::Shutdown() noexcept {
 }
 
 /**
+ * @brief Select a unique factory under the same lock used for explicit class lookup.
+ * @param selection Implicit class selection requested by a loader.
+ * @param entry Receives the registration only when exactly one class exists.
+ * @return Lookup status without invoking any component.
+ */
+XComStatus Registry::Find(
+    [[maybe_unused]] Detail::SingleClass selection,
+    std::shared_ptr<Detail::ClassEntry>& entry) {
+    const Detail::RegistryLock lock(state_->mutex_);
+    if (state_->stopped_) {
+        return XCOM_SHUTDOWN;
+    }
+    if (state_->classes_.empty()) {
+        return XCOM_NOT_FOUND;
+    }
+    if (state_->classes_.size() != 1) {
+        return XCOM_AMBIGUOUS_CLASS;
+    }
+    entry = state_->classes_.begin()->second;
+    return XCOM_OK;
+}
+
+/**
  * @brief Acquire the registration of a class ID before releasing the registry lock.
  * @param id Class UUID.
  * @param entry Receives the class registration on success.
  * @return XCOM_OK, XCOM_NOT_FOUND, or XCOM_SHUTDOWN.
  */
-XcomStatus Registry::Find(const Id& id, std::shared_ptr<Detail::ClassEntry>& entry) {
+XComStatus Registry::Find(const Id& id, std::shared_ptr<Detail::ClassEntry>& entry) {
     const Detail::RegistryLock lock(state_->mutex_);
     return state_->stopped_ ? XCOM_SHUTDOWN : FindEntry(state_->classes_, id, entry);
 }
@@ -465,7 +488,7 @@ XcomStatus Registry::Find(const Id& id, std::shared_ptr<Detail::ClassEntry>& ent
  * @param entry Receives the class registration on success.
  * @return XCOM_OK, XCOM_NOT_FOUND, or XCOM_SHUTDOWN.
  */
-XcomStatus Registry::Find(std::string_view contract, std::shared_ptr<Detail::ClassEntry>& entry) {
+XComStatus Registry::Find(std::string_view contract, std::shared_ptr<Detail::ClassEntry>& entry) {
     const Detail::RegistryLock lock(state_->mutex_);
     return state_->stopped_ ? XCOM_SHUTDOWN : FindEntry(state_->contracts_, contract, entry);
 }
@@ -478,11 +501,11 @@ XcomStatus Registry::Find(std::string_view contract, std::shared_ptr<Detail::Cla
  * @param image Receives the matching loader owner.
  * @return XCOM_OK or an error from the factory.
  */
-XcomStatus Registry::Create(
+XComStatus Registry::Create(
     const std::shared_ptr<Detail::ClassEntry>& entry,
     const Id&                                  id,
-    XcomInterface&                             value,
-    std::shared_ptr<const void>&               image) noexcept {
+    XComInterface&                             value,
+    std::shared_ptr<Detail::ModuleImage>&      image) noexcept {
     const auto status = Detail::ValidateInterface(entry->create_(&id, &value), value);
     if (status == XCOM_OK) {
         image = entry->image_;

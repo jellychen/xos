@@ -4,6 +4,9 @@
  */
 
 #include "canvas.h"
+#if defined(XOS_PICASSO_HAS_XPU)
+#include "../xpu/core/renderer.h"
+#endif
 #include "canvas-recorder.h"
 #include "recorded-command.h"
 #include "../images/image-snapshot.h"
@@ -172,8 +175,8 @@ void DrawGeometry(
         rasterize(*source, rule);
     } else {
         const auto visible = CombinePaths(
-            *source, *clip, PathOperation::INTERSECTION, rule, FillRule::WINDING, tolerance);
-        rasterize(visible, FillRule::WINDING);
+            *source, *clip, PathOperation::INTERSECTION, rule, clip->ResolveFillRule(), tolerance);
+        rasterize(visible, visible.ResolveFillRule());
     }
 }
 
@@ -244,6 +247,101 @@ Canvas::Canvas(
       owned_window_(std::move(ownedWindow)) {
 }
 
+#if defined(XOS_PICASSO_HAS_XPU)
+/**
+ * @brief Keep a stable native raster for snapshots and mixed software draws.
+ * @param width Device width in pixels.
+ * @param height Device height in pixels.
+ * @param host API choice and optional borrowed handles.
+ * @throws std::invalid_argument For inconsistent dimensions or host objects.
+ * @throws std::runtime_error On device failure.
+ */
+Canvas::Canvas(int width, int height, const Xpu::HostContext& host)
+    : device_(std::make_unique<Xpu::Detail::Renderer>(width, height, host)),
+      owned_(std::make_unique<Image>(width, height)),
+      image_(owned_.get()),
+      raster_(image_) {
+}
+
+/**
+ * @brief Invalidate state touched by the host GL context.
+ */
+void Canvas::ResetStatus() noexcept {
+    if (device_) {
+        device_->ResetStatus();
+    }
+}
+
+/**
+ * @brief Report the allocated graphics API even during software composition.
+ * @return Hardware API or no value for ordinary canvases.
+ */
+std::optional<Xpu::Backend> Canvas::GetBackend() const noexcept {
+    return device_ ? std::optional(device_->GetBackend()) : std::nullopt;
+}
+
+/**
+ * @brief Wait for pending device work or present the software canvas.
+ * @throws std::runtime_error On submission failure.
+ */
+void Canvas::Wait() {
+    if (device_) {
+        device_->Wait();
+    } else {
+        Flush();
+    }
+}
+
+/**
+ * @brief Snapshot the root surface without changing the drawing state.
+ * @return Independent premultiplied raster.
+ * @throws std::runtime_error On readback failure.
+ */
+std::unique_ptr<Image> Canvas::Readback() {
+    auto result = std::make_unique<Image>(Width(), Height());
+    if (device_ && !software_) {
+        device_->Read(*result);
+    } else {
+        Target().CopyTo(*result);
+    }
+    return result;
+}
+
+/**
+ * @brief Materialize previous GPU commands once before drawing into the root image.
+ * @throws std::runtime_error On readback failure.
+ */
+void Canvas::UseRaster() {
+    if (device_ && !software_) {
+        device_->Read(*image_);
+        software_ = true;
+    }
+}
+
+/**
+ * @brief Use the shared stroke, transform and clip pipeline for nontrivial rectangles.
+ * @param rectangle User-space bounds.
+ * @param paint Source and geometry parameters.
+ * @throws std::invalid_argument For invalid geometry.
+ */
+void Canvas::DrawDeviceRect(Rect rectangle, const Paint& paint) {
+    const auto& transform = state_.transform_;
+    if (paint.style_ != PaintStyle::FILL || state_.clip_ || transform.xy_ != 0 ||
+        transform.yx_ != 0 || paint.gradient_ || paint.pattern_ ||
+        paint.operation_ != BlendOperator::SOURCE_OVER) {
+        Path path;
+        path.AddRectangle({rectangle.x_, rectangle.y_}, rectangle.width_, rectangle.height_);
+        Draw(path, paint);
+        return;
+    }
+    device_->DrawRect(
+        rectangle,
+        transform,
+        paint.antialias_ == Antialias::GRAY,
+        Detail::ScalePixel(paint.color_, paint.opacity_));
+}
+#endif
+
 /**
  * @brief Transfers the target, active pixels and save stack together.
  * @param other Source canvas.
@@ -310,6 +408,12 @@ Canvas Canvas::ForMemory(PixelBuffer pixels) {
  * @brief Converts external memory or hands the complete current raster to the window.
  */
 void Canvas::Flush() {
+#if defined(XOS_PICASSO_HAS_XPU)
+    if (device_) {
+        device_->Flush();
+        return;
+    }
+#endif
     if (output_) {
         image_->CopyTo(*output_);
     } else if (window_) {
@@ -327,6 +431,11 @@ void Canvas::Flush() {
  * @return Borrowed image for sampling, filtering, or export.
  */
 const Image& Canvas::Target() const {
+#if defined(XOS_PICASSO_HAS_XPU)
+    if (device_ && !software_) {
+        device_->Read(*image_);
+    }
+#endif
     return recorder_ ? recorder_->Preview() : *image_;
 }
 
@@ -363,6 +472,12 @@ CanvasInfo Canvas::GetInfo() const {
         kNative,
         image_->RowBytes(),
         SubpixelOrder::UNKNOWN};
+#if defined(XOS_PICASSO_HAS_XPU)
+    if (device_) {
+        info.target_ = CanvasTarget::GPU;
+        info.output_stride_.reset();
+    }
+#endif
     if (output_) {
         info.target_         = CanvasTarget::CONVERTED_MEMORY;
         info.output_format_  = output_->format_;
@@ -497,7 +612,7 @@ void Canvas::DrawUnbounded(const Paint& paint, const auto& draw) {
         Detail::RasterizePath(
             *clip,
             bounds,
-            FillRule::WINDING,
+            clip->ResolveFillRule(),
             Antialias::GRAY,
             paint.tolerance_,
             &apply,
@@ -522,6 +637,12 @@ void Canvas::DrawPlaced(
     const Paint&                       paint,
     const Affine&                      placement,
     const std::shared_ptr<const Path>& immutable) {
+#if defined(XOS_PICASSO_HAS_XPU)
+    if (device_ &&
+        (paint.gradient_ || paint.pattern_ || paint.operation_ != BlendOperator::SOURCE_OVER)) {
+        UseRaster();
+    }
+#endif
     if (Detail::IsUnbounded(paint.operation_)) {
         DrawUnbounded(paint, [&](Canvas& target, const Paint& ink, Detail::RasterBounds crop) {
             auto local = placement;
@@ -531,10 +652,10 @@ void Canvas::DrawPlaced(
         });
         return;
     }
-    if (paint.opacity_ == 0 || raster_->Pixels().empty()) {
+    if (paint.opacity_ == 0 || std::as_const(*raster_).Pixels().empty()) {
         return;
     }
-    FillRule    rule = paint.fill_rule_;
+    FillRule    rule = path.ResolveFillRule(paint.fill_rule_);
     Path        outline;
     const Path* shape = &path;
     if (paint.style_ != PaintStyle::FILL) {
@@ -559,8 +680,21 @@ void Canvas::DrawPlaced(
         }
         shape = &outline;
 #endif
-        rule = FillRule::WINDING;
+        rule = shape->ResolveFillRule();
     }
+#if defined(XOS_PICASSO_HAS_XPU)
+    if (device_ && !software_) {
+        device_->Draw(
+            *shape,
+            placement,
+            state_.clip_.get(),
+            rule,
+            paint.antialias_ == Antialias::GRAY,
+            paint.tolerance_,
+            Detail::ScalePixel(paint.color_, paint.opacity_));
+        return;
+    }
+#endif
 #if defined(XOS_PICASSO_COVERAGE_CACHE)
     /*
      * Plain rectangles still go directly through the geometric fast path.
@@ -568,7 +702,7 @@ void Canvas::DrawPlaced(
      */
     if (!coverage_cache_ && (shape->Commands().size() > 5 || state_.clip_ ||
                              std::ranges::any_of(shape->Commands(), [](const PathCommand& command) {
-                                 return command.verb_ == PathVerb::CUBIC;
+                                 return command.IsCurve();
                              }))) {
         coverage_cache_ = std::make_unique<Detail::CoverageCache>();
     }
@@ -577,7 +711,9 @@ void Canvas::DrawPlaced(
     if (coverage_cache_ && !paint.gradient_ && !paint.pattern_ &&
         paint.operation_ == BlendOperator::SOURCE_OVER && PathClip() == nullptr &&
         IsPixelTranslation(placement) &&
-        (immutable || placement.tx_ != 0.0 || placement.ty_ != 0.0)) {
+        (immutable || placement.tx_ != 0.0 || placement.ty_ != 0.0 ||
+         (paint.opacity_ == 255 && (paint.color_ >> 24) == 255 &&
+          coverage_cache_->Repeated(*shape, rule, paint.antialias_, paint.tolerance_)))) {
         if (!solid_tiles_) {
             solid_tiles_ = std::make_unique<Detail::SolidTileCache>();
         }
@@ -671,6 +807,12 @@ void Canvas::DrawPlaced(
  * @param paint Coverage, source, and fill or stroke configuration.
  */
 void Canvas::DrawRect(Rect rectangle, const Paint& paint) {
+#if defined(XOS_PICASSO_HAS_XPU)
+    if (device_ && !software_) {
+        DrawDeviceRect(rectangle, paint);
+        return;
+    }
+#endif
     if (recorder_) [[unlikely]] {
         recorder_->Add({Detail::RecordedOp::RECT, rectangle, paint});
         return;
@@ -681,7 +823,7 @@ void Canvas::DrawRect(Rect rectangle, const Paint& paint) {
         });
         return;
     }
-    if (paint.opacity_ == 0 || raster_->Pixels().empty()) {
+    if (paint.opacity_ == 0 || std::as_const(*raster_).Pixels().empty()) {
         return;
     }
     if (paint.style_ == PaintStyle::FILL && !paint.gradient_ && !paint.pattern_ &&
@@ -724,6 +866,14 @@ void Canvas::DrawRect(Rect rectangle, const Paint& paint) {
  * @param paint Raster settings for the draw.
  */
 void Canvas::DrawRect(int x, int y, int width, int height, const Paint& paint) {
+#if defined(XOS_PICASSO_HAS_XPU)
+    if (device_ && !software_) {
+        if (width > 0 && height > 0) {
+            DrawDeviceRect({double(x), double(y), double(width), double(height)}, paint);
+        }
+        return;
+    }
+#endif
     if (recorder_) [[unlikely]] {
         recorder_->AddRectangle({x, y, width, height}, paint);
         return;
@@ -734,7 +884,8 @@ void Canvas::DrawRect(int x, int y, int width, int height, const Paint& paint) {
         });
         return;
     }
-    if (width <= 0 || height <= 0 || paint.opacity_ == 0 || raster_->Pixels().empty()) {
+    if (width <= 0 || height <= 0 || paint.opacity_ == 0 ||
+        std::as_const(*raster_).Pixels().empty()) {
         return;
     }
     if (paint.style_ == PaintStyle::FILL && !paint.gradient_ && !paint.pattern_ &&
@@ -807,6 +958,13 @@ void Canvas::Concat(const Affine& transform) noexcept {
  * @param color Premultiplied ARGB color to store.
  */
 void Canvas::Clear(std::uint32_t color) {
+#if defined(XOS_PICASSO_HAS_XPU)
+    if (device_ && raster_ == image_) {
+        device_->Clear(color);
+        software_ = false;
+        return;
+    }
+#endif
     if (recorder_) [[unlikely]] {
         recorder_->Add({Detail::RecordedOp::CLEAR, {}, {}, {}, color});
         return;
@@ -824,6 +982,24 @@ void Canvas::Clear(std::uint32_t color) {
  * @param paint Source and compositing settings.
  */
 void Canvas::DrawPaint(const Paint& paint) {
+#if defined(XOS_PICASSO_HAS_XPU)
+    /*
+     * A solid paint covers the device clip independently of the user transform and pen.
+     * Keep source-over on the current queue even when its opacity is fractional.
+     */
+    if (device_ && !software_ && !paint.pattern_ && !paint.gradient_ &&
+        paint.operation_ == BlendOperator::SOURCE_OVER) {
+        const auto color = Detail::ScalePixel(paint.color_, paint.opacity_);
+        if (state_.clip_) {
+            device_->Draw(
+                *state_.clip_, {}, nullptr, FillRule::WINDING, true, paint.tolerance_, color);
+        } else {
+            device_->DrawRect({0, 0, double(Width()), double(Height())}, {}, false, color);
+        }
+        return;
+    }
+    UseRaster();
+#endif
     if (recorder_) [[unlikely]] {
         recorder_->Add({Detail::RecordedOp::PAINT, {}, paint});
         return;
@@ -904,6 +1080,9 @@ void Canvas::DrawPaint(const Paint& paint) {
  * @param paint Source, mask sampling and compositing settings.
  */
 void Canvas::DrawMask(const Image& mask, Point origin, const Paint& paint) {
+#if defined(XOS_PICASSO_HAS_XPU)
+    UseRaster();
+#endif
     if (recorder_) [[unlikely]] {
         recorder_->Add(
             {Detail::RecordedOp::MASK, ImageSnapshot(mask, 0).ShareRaster(), paint, origin});
@@ -1025,7 +1204,7 @@ void Canvas::DrawMasked(const Image* mask, Point origin, const Paint& paint) {
         Detail::RasterizePath(
             *clip,
             bounds,
-            FillRule::WINDING,
+            clip->ResolveFillRule(),
             Antialias::GRAY,
             paint.tolerance_,
             &shade,
@@ -1065,6 +1244,7 @@ const Path* Canvas::PathClip() const noexcept {
  * @param tolerance Curve deviation in device pixels.
  */
 void Canvas::Clip(const Path& path, FillRule rule, double tolerance) {
+    rule = path.ResolveFillRule(rule);
     if (recorder_) [[unlikely]] {
         Paint clip;
         clip.SetTolerance(tolerance);
@@ -1116,7 +1296,7 @@ void Canvas::Clip(const Path& path, const Paint& paint) {
     Detail::RasterizePath(
         *device,
         RasterClip(),
-        paint.fill_rule_,
+        path.ResolveFillRule(paint.fill_rule_),
         Antialias::NONE,
         paint.tolerance_,
         &pixels,
@@ -1166,7 +1346,7 @@ void Canvas::IntersectClip(const Path& source, FillRule rule, double tolerance) 
     }
 
     /*
-     * Normalize a general clip to winding so saved states can share it.
+     * Normalize a general clip with its fill rule so saved states can share it.
      */
     if (state_.clip_) {
         state_.clip_ = std::make_shared<const Path>(CombinePaths(
@@ -1174,7 +1354,7 @@ void Canvas::IntersectClip(const Path& source, FillRule rule, double tolerance) 
             *state_.clip_,
             PathOperation::INTERSECTION,
             rule,
-            FillRule::WINDING,
+            state_.clip_->ResolveFillRule(),
             tolerance));
     } else {
         state_.clip_ = std::make_shared<const Path>(
@@ -1204,6 +1384,9 @@ void Canvas::ResetClip() {
  * @param paint Image sampling and compositing settings.
  */
 void Canvas::DrawImage(const Image& image, Point origin, const Paint& paint) {
+#if defined(XOS_PICASSO_HAS_XPU)
+    UseRaster();
+#endif
     if (recorder_) [[unlikely]] {
         recorder_->Add(
             {Detail::RecordedOp::IMAGE, ImageSnapshot(image, 0).ShareRaster(), paint, origin});
@@ -1215,7 +1398,7 @@ void Canvas::DrawImage(const Image& image, Point origin, const Paint& paint) {
         });
         return;
     }
-    if (paint.opacity_ == 0 || image.Pixels().empty() || raster_->Pixels().empty()) {
+    if (paint.opacity_ == 0 || image.Pixels().empty() || std::as_const(*raster_).Pixels().empty()) {
         return;
     }
 

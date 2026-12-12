@@ -46,7 +46,7 @@ void DriverBus::Bind(Device& device) noexcept {
  * @return Whether the registration succeeded.
  */
 bool DriverBus::Register(const Driver& driver) noexcept {
-    if (busy_ || !driver.name_ || !*driver.name_ || !driver.probe_ ||
+    if (suspended_ || busy_ || !driver.name_ || !*driver.name_ || !driver.probe_ ||
         count_ == sizeof(drivers_) / sizeof(drivers_[0])) {
         return false;
     }
@@ -76,7 +76,7 @@ bool DriverBus::Unregister(const Driver& driver) noexcept {
     while (index < count_ && drivers_[index] != &driver) {
         ++index;
     }
-    if (busy_ || index == count_) {
+    if (suspended_ || busy_ || index == count_) {
         return false;
     }
     busy_ = true;
@@ -102,7 +102,7 @@ bool DriverBus::Unregister(const Driver& driver) noexcept {
  * @return Whether the node joined this bus.
  */
 bool DriverBus::Add(Device& device, const DeviceResource& resource) noexcept {
-    if (busy_ || device.bus_ || !resource.size_ ||
+    if (suspended_ || busy_ || device.bus_ || !resource.size_ ||
         resource.size_ - 1 > UINTPTR_MAX - resource.base_) {
         return false;
     }
@@ -131,7 +131,7 @@ bool DriverBus::Add(Device& device, const DeviceResource& resource) noexcept {
  * @return Whether this bus owned the node.
  */
 bool DriverBus::Remove(Device& device) noexcept {
-    if (busy_ || device.bus_ != this) {
+    if (suspended_ || busy_ || device.bus_ != this) {
         return false;
     }
     busy_         = true;
@@ -152,7 +152,7 @@ bool DriverBus::Remove(Device& device) noexcept {
  * @return Number that successfully bound.
  */
 unsigned DriverBus::RetryDeferred() noexcept {
-    if (busy_) {
+    if (suspended_ || busy_) {
         return 0;
     }
     busy_          = true;
@@ -165,6 +165,50 @@ unsigned DriverBus::RetryDeferred() noexcept {
     }
     busy_ = false;
     return bound;
+}
+
+bool DriverBus::Suspend() noexcept {
+    if (busy_ || suspended_) {
+        return false;
+    }
+    busy_ = true;
+    for (auto* device = first_; device; device = device->next_) {
+        if (device->owner_) {
+            device->suspended_owner_ = device->owner_;
+            device->Release();
+        }
+    }
+    suspended_ = true;
+    busy_ = false;
+    return true;
+}
+
+bool DriverBus::Resume() noexcept {
+    if (busy_ || !suspended_) {
+        return false;
+    }
+    busy_ = true;
+    for (auto* device = first_; device; device = device->next_) {
+        if (!device->suspended_owner_) {
+            continue;
+        }
+        Probe(*device, *device->suspended_owner_);
+        if (!device->owner_) {
+            for (auto* restored = first_; restored != device; restored = restored->next_) {
+                if (restored->owner_) {
+                    restored->Release();
+                }
+            }
+            busy_ = false;
+            return false;
+        }
+    }
+    for (auto* device = first_; device; device = device->next_) {
+        device->suspended_owner_ = nullptr;
+    }
+    suspended_ = false;
+    busy_ = false;
+    return true;
 }
 
 }  // namespace XOS::MiniOS::Detail

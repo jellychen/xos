@@ -18,6 +18,7 @@
 #include "process/event-wait.h"
 #include "process/io-wait.h"
 #include "process/kqueue-set.h"
+#include "net/local-socket.h"
 #include "process/pipe.h"
 #include "process/subscription-list.h"
 #include "process/task.h"
@@ -72,7 +73,9 @@ constinit KernelObjectPool<Knote>  g_notes;
 // sampling.
 constinit Knote* g_sampled = nullptr;
 // Inode lists and the periodic sampler use disjoint sets of registrations.
+static_assert(kInodeCount <= 64);
 constinit Knote*   g_vnodes[kInodeCount]{};
+constinit uint64_t g_observedVnodes = 0;
 constinit unsigned g_consoleSources = 0;
 
 /**
@@ -189,6 +192,12 @@ void Detach(Knote& note) noexcept {
     }
     if (note.sampled_link_) {
         UnlinkSubscription<&Knote::sampled_, &Knote::sampled_link_>(note);
+        if (note.event_.filter == EVFILT_VNODE) {
+            const unsigned inode = FileInode(*note.file_);
+            if (!g_vnodes[inode]) {
+                g_observedVnodes &= ~(uint64_t{1} << inode);
+            }
+        }
     }
     if (MayReadConsole(note)) {
         --g_consoleSources;
@@ -223,6 +232,7 @@ intptr_t Available(OpenDescription& file, bool read, uint16_t ready) noexcept {
         return 0;
     }
     switch (file.kind_) {
+    case DescriptorKind::LOCAL_SOCKET: return LocalAvailable(file, read);
     case DescriptorKind::PIPE_READ:
     case DescriptorKind::PIPE_WRITE: return PipeAvailable(file);
     case DescriptorKind::FILE:       return read ? FileRemaining(file) : 1;
@@ -449,6 +459,9 @@ int Change(Process& process, Kqueue& queue, const Record& change) noexcept {
             note->vnode_mask_    = change.fflags;
             const unsigned inode = FileInode(*file);
             if (inode < kInodeCount) {
+                // Changes made before registration belong only to earlier observers.
+                ObserveFilePages(inode);
+                g_observedVnodes |= uint64_t{1} << inode;
                 InsertSubscription<&Knote::sampled_, &Knote::sampled_link_>(g_vnodes[inode], *note);
             }
         } else if (interval || NeedsSampling(file)) {
@@ -564,6 +577,10 @@ void ForgetKqueueSource(OpenDescription& file, Process* owner, unsigned fd) noex
         }
         note = next;
     }
+}
+
+uint64_t ObservedVnodes() noexcept {
+    return g_observedVnodes;
 }
 
 /**

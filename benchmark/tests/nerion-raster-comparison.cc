@@ -775,7 +775,7 @@ void CaptureGlass(
     const bool coated     = substrate || scenario == "--clearcoat-glass";
     Scene      scene;
     scene.SetMsaaSamples(msaa ? 4 : 1);
-    scene.webgl_msaa_                     = false;
+    scene.mirrored_msaa_                     = false;
     scene.transmission_backfaces_enabled_ = rear;
     scene.background_                     = Color{0.12f, 0.18f, 0.25f, 0.35f};
     PerspectiveCamera camera{42};

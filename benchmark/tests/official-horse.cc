@@ -69,7 +69,7 @@ auto WithHorse(const std::filesystem::path& asset, const auto& run) {
 Image CaptureOfficialHorse(Isolated& renderer, const std::filesystem::path& asset) {
     return WithHorse(asset, [&](const SceneView& view, const auto& pose) {
         return CaptureOfficialFrames(
-            renderer, view, pose, kOfficialCaptureFrames, OutputTransform::WebGl(), true);
+            renderer, view, pose, kOfficialCaptureFrames, OutputTransform::DisplaySrgb(), true);
     });
 }
 
@@ -80,7 +80,7 @@ Image CaptureOfficialHorse(Isolated& renderer, const std::filesystem::path& asse
  */
 void BenchmarkOfficialHorse(const IsolatedOptions& options, const std::filesystem::path& asset) {
     WithHorse(asset, [&](const SceneView& view, const auto& pose) {
-        BenchmarkOfficialFrames(options, view, pose, OutputTransform::WebGl(), {}, true);
+        BenchmarkOfficialFrames(options, view, pose, OutputTransform::DisplaySrgb(), {}, true);
     });
 }
 

@@ -84,11 +84,6 @@ DesktopWindow::DesktopWindow(
         PixelSize{metrics.pixel_width_, metrics.pixel_height_},
         metrics.scale_,
         std::move(config));
-    /*
-     * The window compositor consumes display color. Select the transfer once so resizes
-     * preserve a custom output transform installed later by the application.
-     */
-    state.renderer_->UseDisplayOutput();
 
     /*
      * Weak registrations allow a frame callback to destroy the window that installed it.

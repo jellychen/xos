@@ -37,14 +37,16 @@ inline constexpr float kHalfEnvironmentMaximum = 65504.0f;
     bool                                              highResolution = false);
 
 /**
- * @brief Resample linear radiance into the sharp sky's single padded cubemap band.
+ * @brief Resample linear radiance into padded cubemap levels for the visible sky.
  * @param sample Thread-safe sampler of linear radiance in a unit world-space direction.
  * @param faceSize Interior width of each sky face, either 512 or 1024 texels.
+ * @param lastMip Last box-filtered level, zero to keep only the sharp band.
  * @return Shared RGBA16F atlas with seamless borders.
  */
 [[nodiscard]] std::shared_ptr<const Texture> BakeDetailedSky(
     const std::function<glm::vec3(const glm::vec3&)>& sample,
-    int                                              faceSize);
+    int                                              faceSize,
+    int                                              lastMip);
 
 /**
  * @brief Pack directional-invariant radiance into a single linearly sampled texel.

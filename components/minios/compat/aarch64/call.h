@@ -11,16 +11,23 @@
 namespace XOS::MiniOS::Detail {
 
 /**
- * @brief Linux syscall numbers shared by the trap and process dispatch paths.
+ * @brief compatibility syscall numbers shared by the trap and process dispatch paths.
  */
 enum class CompatCall : uint64_t {
+    FCNTL           = 25,
+    PREAD           = 67,
     PSELECT6        = 72,
     PPOLL           = 73,
     EXIT            = 93,
     SET_TID_ADDRESS = 96,
+    FUTEX           = 98,
     NANOSLEEP       = 101,
     CLOCK_GETTIME   = 113,
     CLOCK_GETRES    = 114,
+    SCHED_GETSCHEDULER = 120,
+    SCHED_GETPARAM = 121,
+    SCHED_YIELD = 124,
+    SCHED_RR_GET_INTERVAL = 127,
     KILL            = 129,
     TKILL           = 130,
     TGKILL          = 131,
@@ -39,7 +46,10 @@ enum class CompatCall : uint64_t {
     GETPID          = 172,
     GETPPID         = 173,
     GETTID          = 178,
+    MUNMAP          = 215,
     CLONE           = 220,
+    MMAP            = 222,
+    MSYNC           = 227,
     PRLIMIT64       = 261,
 };
 

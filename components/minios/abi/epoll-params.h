@@ -1,13 +1,13 @@
 /**
  * @file epoll-params.h
- * @brief Shared Linux AArch64 eventpoll ioctl layout.
+ * @brief Shared compatibility AArch64 eventpoll ioctl layout.
  */
 #ifndef MINIOS_ABI_EPOLL_PARAMS_H
 #define MINIOS_ABI_EPOLL_PARAMS_H
 
 #include <stdint.h>
 
-/** @brief Linux eventpoll device polling parameters. */
+/** @brief Compatibility eventpoll device polling parameters. */
 struct epoll_params {
     uint32_t busy_poll_usecs;
     uint16_t busy_poll_budget;

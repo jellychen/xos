@@ -37,6 +37,27 @@ void ReceiveEthernet(void (*receive)(const uint8_t*, size_t) noexcept, unsigned 
  */
 [[nodiscard]] bool TransmitEthernet(const uint8_t* bytes, size_t length) noexcept;
 
+/**
+ * @brief Bytes per reserved Ethernet DMA slot.
+ */
+constexpr size_t kTxStorage = 2048;
+
+/**
+ * @brief Claims a NIC transmit buffer until commit or cancellation on CPU 0.
+ * @param index Returned driver slot identifier.
+ * @return Exclusive coherent storage or null if the queue is full.
+ */
+[[nodiscard]] uint8_t* ReserveEthernet(unsigned& index) noexcept;
+
+/**
+ * @brief Publishes an initialized Ethernet slice or cancels a reservation.
+ * @param index Reserved slot identifier.
+ * @param start Frame offset with at least 12 bytes of transport headroom.
+ * @param length Ethernet bytes, zero for cancellation.
+ * @return True if a descriptor was published.
+ */
+[[nodiscard]] bool CommitEthernet(unsigned index, size_t start, size_t length) noexcept;
+
 }  // namespace XOS::MiniOS::Detail
 
 #endif

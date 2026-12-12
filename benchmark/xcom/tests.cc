@@ -5,6 +5,7 @@
 
 #include "counter-object.h"
 #include "plain-counter.h"
+#include "reordered-counter.h"
 #include "components/xcom/loader.h"
 #include "components/xcom/registry.h"
 #include "components/xcom/registry-sync.h"
@@ -17,6 +18,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 #if !XCOM_SINGLE_THREADED
 #include <array>
@@ -36,7 +38,7 @@ extern "C" uint32_t XCOM_CALL XcomCModuleSize();
  * @param value Borrowed counter interface.
  * @return Current counter value.
  */
-extern "C" uint32_t XCOM_CALL XcomCReadCounter(const XcomInterface* value);
+extern "C" uint32_t XCOM_CALL XcomCReadCounter(const XComInterface* value);
 
 XCOM_DECLARE_MODULE(XcomLinkedCounter);
 
@@ -51,12 +53,34 @@ struct Missing {
     /**
      * @brief Table type used only to form an empty typed handle.
      */
-    using VTable = XcomInterfaceOps;
+    using VTable = XComInterfaceOps;
 
     /**
      * @brief UUID distinct from all provided interfaces.
      */
     static constexpr Id id_ = MakeId("fa282ab5-710b-46c6-bf1a-19c934835c04");
+};
+
+/**
+ * @brief Model an outdated generated view with the correct public IID and a different ABI.
+ */
+class StaleCounter final {
+public:
+
+    /**
+     * @brief Nominal type of the requested interface.
+     */
+    using VTable = Counter::VTable;
+
+    /**
+     * @brief Public IID retained by a caller using the outdated declaration.
+     */
+    static constexpr Id id_ = Counter::id_;
+
+    /**
+     * @brief Mismatched layout without corresponding method descriptors.
+     */
+    static constexpr Id signature_ = MakeId("64891dd7-95b3-552c-86cd-47e47cd77682");
 };
 
 /**
@@ -119,6 +143,84 @@ void TestReferences() {
     Check(CounterObject::live_.load() == 1 && moved->Read() == 5, "copy retains its referent");
     moved.Reset();
     Check(CounterObject::live_.load() == 0, "last release destroys the object");
+}
+
+/**
+ * @brief Verify nonthrowing copy and move assignment, including aliasing and replacement.
+ */
+void TestPointerAssignment() {
+    using Pointer = XComPtr<Counter>;
+    static_assert(std::is_nothrow_copy_constructible_v<Pointer>);
+    static_assert(std::is_nothrow_copy_assignable_v<Pointer>);
+    static_assert(std::is_nothrow_move_constructible_v<Pointer>);
+    static_assert(std::is_nothrow_move_assignable_v<Pointer>);
+
+    /*
+     * Copying over a different object must release the previous last reference.
+     */
+    auto source = Make<CounterObject>(7);
+    auto target = Make<CounterObject>(9);
+    Check(
+        &(target = source) == &target && source && SameObject(source, target) &&
+            CounterObject::live_ == 1,
+        "copy assignment retains the source and replaces the old owner");
+    const auto& alias = target;
+    target            = alias;
+    auto& movable     = target;
+    target            = std::move(movable);
+    Check(target && target->Read() == 7, "self-copy and self-move preserve ownership");
+    source = nullptr;
+    Check(target && target->Read() == 7, "copy assignment holds an independent reference");
+
+    /*
+     * Transfer the last reference, then transfer between owners of the same component.
+     */
+    auto moved = Make<CounterObject>(11);
+    Check(
+        &(moved = std::move(target)) == &moved && !target && moved && moved->Read() == 7 &&
+            CounterObject::live_ == 1,
+        "move assignment empties its source and releases the old destination");
+    target = moved;
+    moved  = std::move(target);
+    Check(!target && moved && moved->Read() == 7, "move between owners of the same object");
+    moved = std::move(target);
+    Check(!moved && CounterObject::live_ == 0, "moving an empty pointer clears the destination");
+}
+
+/**
+ * @brief Reject incompatible views before exposing any user-defined function pointers.
+ */
+void TestSignatureVerification() {
+    static_assert(Counter::signature_ != Counter::id_);
+    Registry registry;
+    Check(registry.RegisterModule(kCounterDescriptor) == XCOM_OK, "register checked counter");
+
+    /*
+     * Creation and queries both own references that must be released on mismatch.
+     */
+    XComPtr<StaleCounter> stale;
+    Check(
+        registry.CreateInstance(kCounterClass, stale) == XCOM_ABI_MISMATCH && !stale &&
+            CounterObject::live_ == 0,
+        "factory rejects an outdated signature without leaking the component");
+    auto counter = registry.CreateInstance<Counter>(kCounterClass);
+    Check(
+        counter && counter.QueryInterface(stale) == XCOM_ABI_MISMATCH && !stale &&
+            !counter.As<StaleCounter>() && counter->Add(3) == 3,
+        "a rejected query never invalidates the original owner");
+    Check(
+        registry.GetService(kCounterClass, stale) == XCOM_ABI_MISMATCH && !stale,
+        "services check the requested interface before publication");
+    auto service = registry.GetService<ReorderedCounter>(kCounterClass);
+    auto same    = registry.GetService<Counter>(kCounterClass);
+    Check(
+        service && same && service->Add(5) == 5 && same->Read() == 5,
+        "a linked service can be requested in either method order");
+    service.Reset();
+    same.Reset();
+    counter.Reset();
+    registry.Shutdown();
+    Check(CounterObject::live_ == 0, "release all successful and rejected references");
 }
 
 /**
@@ -192,7 +294,7 @@ void TestCppConstruction() {
     Check(propagated, "local C++ construction propagates the original exception");
 #endif
 
-    constexpr XcomClass kClasses[]{
+    constexpr XComClass kClasses[]{
         MakeClass<PlainCounter, Counter>(kCounterClass, kCounterAliases)};
     static_assert(kClasses[0].create_ == MakeClass<AdaptedCounter>(kCounterClass).create_);
     Registry registry;
@@ -240,14 +342,14 @@ void TestRegistration() {
     const std::string alias        = "@xos.test/copied;1";
     const char*       names[]{alias.c_str()};
     const char*       collision[]{kCounterAliases[1]};
-    const XcomClass   conflict[]{
+    const XComClass   conflict[]{
         MakeClass<CounterObject>(kOtherClass, names),
         MakeClass<CounterObject>(kExtraClass, collision)};
 
     Registry registry;
-    auto     wrongVersion = kCounterDescriptor;
-    ++wrongVersion.abi_version_;
-    Check(registry.RegisterModule(wrongVersion) == XCOM_ABI_MISMATCH, "reject ABI mismatch");
+    auto     oversized = kCounterDescriptor;
+    ++oversized.size_;
+    Check(registry.RegisterModule(oversized) == XCOM_ABI_MISMATCH, "reject ABI mismatch");
     auto shortHeader  = kCounterDescriptor;
     shortHeader.size_ = 0;
     Check(registry.RegisterModule(shortHeader) == XCOM_ABI_MISMATCH, "reject truncated descriptor");
@@ -263,6 +365,9 @@ void TestRegistration() {
     Check(
         registry.RegisterModule(MakeModule(kOtherModule, std::span(conflict, 1))) == XCOM_OK,
         "retry with nonconflicting classes");
+    Check(
+        registry.CreateInstance(Detail::SingleClass{}, result) == XCOM_AMBIGUOUS_CLASS && !result,
+        "implicit selection rejects multiple classes before calling a factory");
     names[0] = nullptr;
     Check(registry.CreateInstance(alias, result) == XCOM_OK, "alias storage belongs to registry");
 
@@ -350,7 +455,7 @@ private:
  */
 void TestSynchronizedMethods() {
     constexpr auto        kModule = MakeId("578e6195-2e31-4a82-95cf-a8d8f7061063");
-    constexpr XcomClass   kClasses[]{MakeClass<SynchronizedCounter>(kCounterClass)};
+    constexpr XComClass   kClasses[]{MakeClass<SynchronizedCounter>(kCounterClass)};
     constexpr std::size_t kWorkers = 6;
     constexpr uint32_t    kCalls   = 500;
     Registry              registry;
@@ -505,7 +610,7 @@ std::array<std::atomic<unsigned>, 2> cycleAttempts{};
  * @return XCOM_SERVICE_CYCLE if waiting on the other service would deadlock.
  */
 template <std::size_t Index>
-XcomStatus XCOM_CALL CreateCyclic(const Id* id, XcomInterface* result) noexcept {
+XComStatus XCOM_CALL CreateCyclic(const Id* id, XComInterface* result) noexcept {
     if (cycleAttempts[Index].fetch_add(1) == 0) {
         cycleGate->arrive_and_wait();
     }
@@ -520,7 +625,7 @@ XcomStatus XCOM_CALL CreateCyclic(const Id* id, XcomInterface* result) noexcept 
  */
 void TestServiceCycle(bool separateRegistries) {
     constexpr auto      kModule = MakeId("670d28f2-9eeb-4bbd-a061-bfd53a1ca883");
-    constexpr XcomClass kClasses[]{
+    constexpr XComClass kClasses[]{
         {kCycleClasses[0], 0, nullptr, &CreateCyclic<0>},
         {kCycleClasses[1], 0, nullptr, &CreateCyclic<1>}
     };
@@ -581,7 +686,7 @@ std::latch activationContinues(1);
  * @param result Receives the newly created component.
  * @return Result of the generated class factory.
  */
-XcomStatus XCOM_CALL CreateParked(const Id* id, XcomInterface* result) noexcept {
+XComStatus XCOM_CALL CreateParked(const Id* id, XComInterface* result) noexcept {
     activationStarted.count_down();
     activationContinues.wait();
     return CounterObject::Create(id, result);
@@ -592,7 +697,7 @@ XcomStatus XCOM_CALL CreateParked(const Id* id, XcomInterface* result) noexcept 
  */
 void TestConcurrentRemoval() {
     constexpr auto      kModule = MakeId("ca4d0914-93db-4b08-9b2f-678f635369c1");
-    constexpr XcomClass kClasses[]{
+    constexpr XComClass kClasses[]{
         {kCounterClass, 0, nullptr, &CreateParked}
     };
     Registry registry;
@@ -657,6 +762,11 @@ void TestLoaderSupport() {
     XComPtr<Counter>       instance;
     const auto             lookup = native ? XCOM_NOT_FOUND : XCOM_UNSUPPORTED;
     Check(
+        Load({}, instance, &diagnostic) == error && !instance && !diagnostic.empty() &&
+            !Load<Counter>({}) && loader.CreateInstance(instance) == lookup &&
+            !loader.CreateInstance<Counter>() && !loader.GetFactory(),
+        "direct and implicit activation preserve unavailable loader errors");
+    Check(
         loader.GetClasses(classes) == lookup && classes.empty() &&
             loader.CreateInstance(kCounterClass, instance) == lookup && !instance,
         "detached lookups distinguish unsupported from not found");
@@ -679,6 +789,14 @@ void TestLoaderSupport() {
 }
 
 /**
+ * @brief Model a plugin that fails to provide a descriptor with the native calling convention.
+ * @return Null to indicate the failure.
+ */
+const XComModule* XCOM_CALL NullModule() noexcept {
+    return nullptr;
+}
+
+/**
  * @brief Check the same plugin entry contract when the image is linked into the executable.
  */
 void TestLinkedModule() {
@@ -687,12 +805,9 @@ void TestLinkedModule() {
     Check(
         registry.RegisterModule(nullptr, module) == XCOM_INVALID_ARGUMENT && module == Id{},
         "reject missing plugin entry");
-    Check(!XcomLinkedCounter(XCOM_ABI_VERSION + 1), "reject incompatible host ABI");
+    Check(XcomLinkedCounter()->id_ == kCounterModule, "read the linked descriptor");
     Check(
-        registry.RegisterModule(
-            [](uint32_t) noexcept -> const XcomModule* { return nullptr; }, module) ==
-                XCOM_ABI_MISMATCH &&
-            module == Id{},
+        registry.RegisterModule(NullModule, module) == XCOM_ABI_MISMATCH && module == Id{},
         "reject unsupported linked plugin ABI");
     Check(
         registry.RegisterModule(XcomLinkedCounter, module) == XCOM_OK && module == kCounterModule,
@@ -765,8 +880,10 @@ void TestDynamic(const std::filesystem::path& path) {
  */
 int main(int argc, char** argv) {
     using namespace XOS::Xcom::Test;
-    Check(XcomCModuleSize() == sizeof(XcomModule), "C and C++ agree on the module ABI");
+    Check(XcomCModuleSize() == sizeof(XComModule), "C and C++ agree on the module ABI");
     TestReferences();
+    TestPointerAssignment();
+    TestSignatureVerification();
     TestIds();
     TestCppConstruction();
     TestAtomicSlot();

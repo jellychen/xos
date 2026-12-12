@@ -3,6 +3,8 @@
  * @brief Owns one EGL context and executes NXR frame passes in GLES 3.0.
  */
 
+#include "shader/gaussian-kernel.h"
+#include "shader/wide-line-kernel.h"
 #include "../../device.h"
 #include "../../pipeline-lru.h"
 #include "../../clip-shift.h"
@@ -35,7 +37,6 @@
 #include "shader/postprocess/color-effects.h"
 #include "shader/postprocess/halftone.h"
 #include "shader/points.h"
-#include "../../glsl-gaussian.h"
 #include "point-program.h"
 #include "../../point-uniforms.h"
 #include "shader/postprocess/bokeh.h"
@@ -862,8 +863,9 @@ private:
      * @param target Device-local image and framebuffer to prepare.
      * @param size Pixel dimensions of the View backdrop.
      * @param hdr Whether the source uses half-float color.
+     * @param mipmapped Enable trilinear filtering only for the refraction chain.
      */
-    void PrepareBackdrop(GlesRenderTarget& target, PixelSize size, bool hdr);
+    void PrepareBackdrop(GlesRenderTarget& target, PixelSize size, bool hdr, bool mipmapped = true);
 
     /**
      * @brief Bind the cached one-texel scene clear as the refraction source.
@@ -1141,6 +1143,11 @@ private:
     GlesRenderTarget backdrop_;
 
     /**
+     * @brief One flipped primary image shared by missing, active custom sampler slots.
+     */
+    GlesRenderTarget auxiliary_source_;
+
+    /**
      * @brief One cached clear color and its texel for each supported scene color format.
      */
     std::array<GlesRenderTarget, 2>                    uniform_backdrops_{};
@@ -1196,9 +1203,21 @@ private:
     GLuint clipping_buffer_{};
 
     /**
-     * @brief Streamed joint matrices bound to the lit vertex program.
+     * @brief Reuse a pose across shadow faces and forward passes without rewriting
+     * an in-flight block. Allocate on demand, bounded to 256 KiB per context.
      */
-    GLuint palette_buffer_{};
+    std::array<GLuint, 16> palette_buffers_{};
+
+    /**
+     * @brief Borrow immutable palette identities only while Execute owns the frame.
+     */
+    std::array<const Matrix*, 16> palette_sources_{};
+
+    /**
+     * @brief Number of populated slots in this submission. Larger crowds cycle
+     * through these slots without growing GPU memory.
+     */
+    std::size_t palette_writes_{};
 
     /**
      * @brief GPU block streamed with the current draw's active entries.
@@ -1745,11 +1764,11 @@ void GlesDevice::InitializeGl() {
     const ShadowUniforms empty{};
     api_.gl_buffer_data_(GL_UNIFORM_BUFFER, sizeof(empty), &empty, GL_STREAM_DRAW);
     api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 2, shadow_buffer_);
-    api_.gl_gen_buffers_(1, &palette_buffer_);
-    api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, palette_buffer_);
+    api_.gl_gen_buffers_(1, &palette_buffers_.front());
+    api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, palette_buffers_.front());
     api_.gl_buffer_data_(
         GL_UNIFORM_BUFFER, Skin::capacity_ * sizeof(Matrix), nullptr, GL_STREAM_DRAW);
-    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 1, palette_buffer_);
+    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 1, palette_buffers_.front());
     api_.gl_gen_buffers_(1, &morph_buffer_);
     api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, morph_buffer_);
     api_.gl_buffer_data_(
@@ -1904,6 +1923,7 @@ void GlesDevice::Reset() noexcept {
                 Destroy(entry.second);
             }
             Destroy(backdrop_);
+            Destroy(auxiliary_source_);
             // The idle context still owns both one-texel FBOs.
             for (auto& target : uniform_backdrops_) {
                 Destroy(target);
@@ -1951,7 +1971,7 @@ void GlesDevice::Reset() noexcept {
             }
             api_.DeleteProgram(shadow_instances_program_);
             api_.gl_delete_buffers_(shadow_instance_buffers_.size(), shadow_instance_buffers_.data());
-            api_.gl_delete_buffers_(1, &palette_buffer_);
+            api_.gl_delete_buffers_(palette_buffers_.size(), palette_buffers_.data());
             api_.gl_delete_textures_(1, &white_);
             ambient_.Reset();
             for (const auto& program : mesh_programs_) {
@@ -2064,10 +2084,12 @@ void GlesDevice::Reset() noexcept {
     morph_textures_.clear();
     shadow_morph_stream_.Reset(nullptr);
     backdrop_ = {};
+    auxiliary_source_ = {};
     uniform_backdrops_ = {};
     uniform_colors_    = {};
     vao_ = canvas_vao_ = canvas_buffer_ = 0;
-    lighting_buffer_ = clipping_buffer_ = palette_buffer_ = morph_buffer_ = white_ = 0;
+    lighting_buffer_ = clipping_buffer_ = morph_buffer_ = white_ = 0;
+    palette_buffers_.fill(0);
     dfg_buffer_ = 0;
     area_table_buffers_ = {};
     instance_scratch_ = {};
@@ -2816,8 +2838,10 @@ void GlesDevice::BindTarget(unsigned index, const Frame& frame, bool offscreen, 
  * @param target Destination framebuffer and its texture.
  * @param size Pixel dimensions of the View backdrop.
  * @param hdr Whether the source uses half-float color.
+ * @param mipmapped Whether the dedicated target will have a complete mip chain.
  */
-void GlesDevice::PrepareBackdrop(GlesRenderTarget& target, PixelSize size, bool hdr) {
+void GlesDevice::PrepareBackdrop(
+    GlesRenderTarget& target, PixelSize size, bool hdr, bool mipmapped) {
     api_.gl_active_texture_(GL_TEXTURE10);
     if (!target.color_ || target.size_ != size || target.hdr_ != hdr) {
         Destroy(target);
@@ -2825,7 +2849,7 @@ void GlesDevice::PrepareBackdrop(GlesRenderTarget& target, PixelSize size, bool 
         target.size_  = size;
         target.hdr_   = hdr;
         // A single texel is already a complete mip hierarchy.
-        if (size != PixelSize{1, 1}) {
+        if (mipmapped && size != PixelSize{1, 1}) {
             api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         }
         api_.gl_gen_framebuffers_(1, &target.framebuffer_);
@@ -3466,8 +3490,8 @@ GLuint GlesDevice::DrawWideLines(
     const auto stride     = quad ? sizeof(WideLineEndpoints) : sizeof(LineSegment);
     auto& program = wide_line_programs_[quad ? 2u : unsigned(ambientGuides)];
     if (!program.name_) {
-        const auto vertex = GlesWideLineSource(quad ? glslWideLineQuadVertex : glslWideLineVertex, quad);
-        auto       fragment = GlesSceneFragment(GlesWideLineSource(glslWideLineFragment, quad));
+        const auto vertex = GlesWideLineSource(quad ? kGlesWideLineQuadVertex : kGlesWideLineVertex, quad);
+        auto       fragment = GlesSceneFragment(GlesWideLineSource(kGlesWideLineFragment, quad));
         if (ambientGuides) {
             // Keep the analytic stroke coverage while removing any occluded surface's guides.
             fragment = GlesUnlitGuides(std::move(fragment));
@@ -3524,8 +3548,8 @@ GLuint GlesDevice::DrawWideLines(
  */
 void GlesDevice::DrawGaussians(const XOS::Nerion::Detail::Draw& draw, glm::vec2 shift) {
     if (!gaussian_program_) {
-        const auto fragment = GlesSceneFragment(glslGaussianFragment);
-        gaussian_program_   = Program(glslGaussianVertex, fragment.c_str());
+        const auto fragment = GlesSceneFragment(kGlesGaussianFragment);
+        gaussian_program_   = Program(kGlesGaussianVertex, fragment.c_str());
         api_.gl_uniform_block_binding_(
             gaussian_program_,
             api_.gl_get_uniform_block_index_(gaussian_program_, "SceneRasterBlock"),
@@ -3562,11 +3586,37 @@ void GlesDevice::DrawGaussians(const XOS::Nerion::Detail::Draw& draw, glm::vec2 
 void GlesDevice::BindSkin(GLint location, const XOS::Nerion::Detail::Draw& item) {
     const auto palette = item.Palette();
     api_.gl_uniform1i_(location, !palette.empty());
-    if (!palette.empty() && uploaded_palette_ != palette.data()) {
-        api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, palette_buffer_);
-        api_.gl_buffer_sub_data_(GL_UNIFORM_BUFFER, 0, palette.size_bytes(), palette.data());
-        uploaded_palette_ = palette.data();
+    if (palette.empty() || uploaded_palette_ == palette.data()) {
+        return;
     }
+    /*
+     * A shadow atlas can revisit a pose after drawing several other characters.
+     * A fixed prefix avoids allocating a dictionary on every animated frame.
+     */
+    const auto count = std::min(palette_writes_, palette_sources_.size());
+    for (std::size_t slot = 0; slot < count; ++slot) {
+        if (palette_sources_[slot] == palette.data()) {
+            api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 1, palette_buffers_[slot]);
+            uploaded_palette_ = palette.data();
+            return;
+        }
+    }
+    const auto slot = palette_writes_++ % palette_buffers_.size();
+    auto& buffer = palette_buffers_[slot];
+    if (!buffer) {
+        api_.gl_gen_buffers_(1, &buffer);
+        api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, buffer);
+        api_.gl_buffer_data_(
+            GL_UNIFORM_BUFFER, Skin::capacity_ * sizeof(Matrix), nullptr, GL_STREAM_DRAW);
+    }
+    /*
+     * BindBufferBase also establishes the generic UBO binding for BufferSubData.
+     * Retain a full shader block even when this skeleton uses only its prefix.
+     */
+    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 1, buffer);
+    api_.gl_buffer_sub_data_(GL_UNIFORM_BUFFER, 0, palette.size_bytes(), palette.data());
+    palette_sources_[slot] = palette.data();
+    uploaded_palette_      = palette.data();
 }
 
 /**
@@ -5076,7 +5126,11 @@ void GlesDevice::DrawShader(const Frame& frame, const ShaderPass& pass, bool off
             linked.controls_ = api_.gl_get_uniform_location_(linked.name_, "nxrParams[0]");
             constexpr std::array names{"tDiffuse", "tAux0", "tAux1", "tAux2"};
             for (unsigned unit = 0; unit < names.size(); ++unit) {
-                api_.gl_uniform1i_(api_.gl_get_uniform_location_(linked.name_, names[unit]), unit);
+                const auto location = api_.gl_get_uniform_location_(linked.name_, names[unit]);
+                if (location >= 0) {
+                    api_.gl_uniform1i_(location, unit);
+                    linked.auxiliary_mask_ |= 1u << unit;
+                }
             }
             entry = custom_programs_.emplace(shader.get(), linked).first;
         } catch (...) {
@@ -5084,16 +5138,40 @@ void GlesDevice::DrawShader(const Frame& frame, const ShaderPass& pass, bool off
             throw;
         }
     }
+    /*
+     * The primary framebuffer is bottom-up, while uploaded auxiliary maps use
+     * top-down UVs. Flip on the GPU only when a live sampler needs the default.
+     * A single scratch image serves every missing unit in this draw.
+     */
+    const unsigned active = entry->second.auxiliary_mask_ >> 1;
+    for (unsigned index = 0; index < pass.options_->textures_.size(); ++index) {
+        if (!(active & (1u << index)) || pass.options_->textures_[index]) {
+            continue;
+        }
+        const auto& input = *attachments_[pass.source_];
+        const auto  size  = input.size_;
+        PrepareBackdrop(auxiliary_source_, size, input.hdr_, false);
+        api_.gl_disable_(GL_SCISSOR_TEST);
+        api_.gl_bind_framebuffer_(GL_READ_FRAMEBUFFER, input.framebuffer_);
+        api_.gl_bind_framebuffer_(GL_DRAW_FRAMEBUFFER, auxiliary_source_.framebuffer_);
+        api_.gl_blit_framebuffer_(
+            0, 0, size.width_, size.height_, 0, size.height_, size.width_, 0,
+            GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        break;
+    }
     BeginFullscreen(frame, pass.source_, pass.target_, offscreen, entry->second.name_);
     // Custom coverage may discard pixels or leave areas outside an authored vertex triangle.
     api_.gl_clear_color_(0, 0, 0, 0);
     api_.gl_clear_(GL_COLOR_BUFFER_BIT);
     for (unsigned index = 0; index < pass.options_->textures_.size(); ++index) {
+        if (!(active & (1u << index))) {
+            continue;
+        }
         const auto& texture = pass.options_->textures_[index];
         api_.gl_active_texture_(GL_TEXTURE1 + index);
         api_.gl_bind_sampler_(1 + index, 0);
         api_.gl_bind_texture_(
-            GL_TEXTURE_2D, texture ? GetTexture(texture) : attachments_[pass.source_]->color_);
+            GL_TEXTURE_2D, texture ? GetTexture(texture) : auxiliary_source_.color_);
     }
     const auto controls = pass.Controls(frame.targets_[pass.source_].size_);
     api_.gl_uniform4fv_(entry->second.controls_, 8, controls.data());
@@ -5260,7 +5338,8 @@ void GlesDevice::RestoreRendererState() {
     api_.gl_bind_sampler_(12, shadow_depth_sampler_);
     api_.gl_active_texture_(GL_TEXTURE13);
     api_.gl_bind_texture_(GL_TEXTURE_2D, white_);
-    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 1, palette_buffer_);
+    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 1, palette_buffers_.front());
+    uploaded_palette_ = nullptr;
     api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 2, shadow_buffer_);
     api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 3, morph_buffer_);
     api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 4, dfg_buffer_);
@@ -5324,6 +5403,7 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen, const OutputPass* h
     }
 
     // Pointer identities are valid only while the current frame retains its snapshots.
+    palette_writes_   = 0;
     uploaded_palette_ = nullptr;
     uploaded_morph_   = nullptr;
     instance_batch_   = 0;
@@ -5386,13 +5466,22 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen, const OutputPass* h
         api_.gl_delete_textures_(1, &entry.second);
         return true;
     });
-    std::erase_if(morph_textures_, [&](const auto& entry) {
+    const auto retiredMorphs = std::erase_if(morph_textures_, [&](const auto& entry) {
         if (!entry.first.expired()) {
             return false;
         }
         api_.gl_delete_textures_(1, &entry.second);
         return true;
     });
+    if (retiredMorphs) {
+        /*
+         * Deleting a bound displacement texture clears the GL binding. A zero-weight
+         * draw can still have a live vertex sampler, so restore a complete texture
+         * until the next animated draw binds its own displacement data.
+         */
+        api_.gl_active_texture_(GL_TEXTURE13);
+        api_.gl_bind_texture_(GL_TEXTURE_2D, white_);
+    }
     // Retire excess transient targets after a smaller plan while keeping separately retained view
     // images.
     for (auto i = frame.targets_.size(); i < targets_.size(); ++i) {

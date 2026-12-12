@@ -139,6 +139,8 @@ private:
      * @brief Published owner and per-probe private state.
      */
     const Driver* owner_ = nullptr;
+    // Retain the original binding while the hardware is reset and DMA is stopped.
+    const Driver* suspended_owner_ = nullptr;
     void*         data_  = nullptr;
     /**
      * @brief Inline cleanup stack, active depth and lifecycle guards.

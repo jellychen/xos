@@ -135,7 +135,13 @@ void PaintSolid(void* data, RasterBounds region, unsigned coverage) {
             auto row = paint.pixels_.subspan(
                 static_cast<std::size_t>(region.top_) * paint.stride_ + region.left_,
                 region.right_ - region.left_);
-            if (row.size() == 1) {
+            /*
+             * Opaque interior runs replace the destination. Avoid reading the
+             * previous pixel or reclassifying alpha in the span compositor.
+             */
+            if ((source >> 24) == 255) {
+                FillPixels(row, source);
+            } else if (row.size() == 1) {
                 row.front() = source + ScalePixel(row.front(), 255 - (source >> 24));
             } else {
                 BlendSpan(row, source);
@@ -160,6 +166,104 @@ void PaintSolid(void* data, RasterBounds region, unsigned coverage) {
         });
     }
 }
+
+/**
+ * @brief Composite a single antialiased edge sample with full paint opacity.
+ * @param source Opaque ARGB paint before coverage.
+ * @param destination Previously stored premultiplied pixel.
+ * @param coverage Geometric weight in the range zero through 255.
+ * @return Source-over pixel with independent nearest rounding on each contribution.
+ */
+[[nodiscard]] std::uint32_t
+BlendEdge(std::uint32_t source, std::uint32_t destination, unsigned coverage) noexcept {
+    /*
+     * Complementary weights preserve identical colors exactly. The odd
+     * denominator rules out half-integer ties in either rounded contribution.
+     */
+    if (source == destination) {
+        return source;
+    }
+    return ScalePixel(source, coverage) + ScalePixel(destination, 255 - coverage);
+}
+
+/**
+ * @brief Write an opaque source over disjoint runs without per-span paint dispatch.
+ * @param data Borrowed opaque solid paint valid for this draw.
+ * @param region Clipped, nonempty destination rectangle.
+ * @param coverage Geometric coverage in the range one through 255.
+ */
+void PaintOpaque(void* data, RasterBounds region, unsigned coverage) {
+    /*
+     * Rectangles can cover several rows. Keep their strided fill and vector
+     * blend kernels, leaving the common single-row case free of setup work.
+     */
+    const auto& paint = *static_cast<SolidPaint*>(data);
+    if (region.bottom_ != region.top_ + 1) {
+        if (coverage < 255 && region.right_ == region.left_ + 1) {
+            /*
+             * A fractional vertical rectangle edge has one source value
+             * across many rows. Scale it once and walk the true image stride.
+             */
+            const auto source = ScalePixel(paint.color_, coverage);
+            for (int y = region.top_; y < region.bottom_; ++y) {
+                auto& pixel = paint.pixels_[y * paint.stride_ + region.left_];
+                pixel       = source + ScalePixel(pixel, 255 - coverage);
+            }
+            return;
+        }
+        PaintSolid(data, region, coverage);
+        return;
+    }
+    auto* const first = paint.pixels_.data() + region.top_ * paint.stride_ + region.left_;
+    const auto  width = static_cast<std::size_t>(region.right_ - region.left_);
+    if (coverage == 255) {
+        FillRun(first, width, paint.color_);
+    } else if (width == 1) {
+        *first = BlendEdge(paint.color_, *first, coverage);
+    } else {
+        BlendSpan({first, width}, ScalePixel(paint.color_, coverage));
+    }
+}
+
+#if defined(XOS_PICASSO_COVERAGE_CACHE)
+/**
+ * @brief Consume a complete opaque paint mask without indirect calls for each edge pixel.
+ * @param data Borrowed opaque paint and destination storage.
+ * @param clip Device bounds defining the origin of the stored runs.
+ * @param edges Individual covered pixels in arbitrary order, borrowed during this call.
+ * @param runs Remaining disjoint clip-relative coverage, valid only during this call.
+ */
+void ReplayOpaque(
+    void*                        data,
+    RasterBounds                 clip,
+    std::span<const CoverageRun> edges,
+    std::span<const CoverageRun> runs) {
+    /*
+     * All offsets are relative to the validated clip. Cache only source
+     * coverage, reading the destination afresh for every fractional pixel.
+     */
+    const auto& paint = *static_cast<SolidPaint*>(data);
+    auto* const base  = paint.pixels_.data() + clip.top_ * paint.stride_ + clip.left_;
+    for (const auto& edge : edges) {
+        auto& pixel = base[edge.top_ * paint.stride_ + edge.left_];
+        pixel       = BlendEdge(paint.color_, pixel, edge.coverage_);
+    }
+    for (const auto& run : runs) {
+        if (run.coverage_ == 255 && run.top_ + 1 == run.bottom_) {
+            FillRun(
+                base + run.top_ * paint.stride_ + run.left_, run.right_ - run.left_, paint.color_);
+            continue;
+        }
+        PaintOpaque(
+            data,
+            {clip.left_ + run.left_,
+             clip.top_ + run.top_,
+             clip.left_ + run.right_,
+             clip.top_ + run.bottom_},
+            run.coverage_);
+    }
+}
+#endif
 
 /**
  * @brief Emits coverage with optional reuse of the original translated geometry.
@@ -202,7 +306,15 @@ void RasterizeDraw(
         RasterizePath(device, bounds, rule, antialias, tolerance, data, writer, cache);
         return;
     }
+#if defined(XOS_PICASSO_COVERAGE_CACHE)
+    /*
+     * Only device-space replay can use clip-relative offsets directly.
+     */
+    const auto batch = writer == PaintOpaque ? ReplayOpaque : nullptr;
+    RasterizePath(path, bounds, rule, antialias, tolerance, data, writer, cache, nullptr, batch);
+#else
     RasterizePath(path, bounds, rule, antialias, tolerance, data, writer, cache);
+#endif
 }
 
 #if defined(XOS_PICASSO_SIMD)
@@ -792,7 +904,14 @@ void RasterFill(
         }
     }
 #endif
-    RasterizeDraw(path, bounds, rule, antialias, tolerance, &paint, PaintSolid, cache, translation);
+    /*
+     * Classify the paint once, before either replaying a mask or scanning edges.
+     */
+    const auto writer =
+        opacity == 255 && (color >> 24) == 255 && operation == BlendOperator::SOURCE_OVER
+            ? PaintOpaque
+            : PaintSolid;
+    RasterizeDraw(path, bounds, rule, antialias, tolerance, &paint, writer, cache, translation);
 }
 
 /**

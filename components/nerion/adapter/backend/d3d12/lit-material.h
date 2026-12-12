@@ -31,7 +31,12 @@ struct LitMaterial {
      * @brief The vertex height is appended to the core descriptor tuple and has its own sampler.
      */
     static constexpr unsigned height_slot_   = map_count_;
-    static constexpr unsigned binding_count_ = height_slot_ + 1;
+
+    /**
+     * @brief A second native substrate map shares the primary sampler and core SRV table.
+     */
+    static constexpr unsigned paired_slot_   = height_slot_ + 1;
+    static constexpr unsigned binding_count_ = paired_slot_ + 1;
 
     /**
      * @brief The native table adds one shared lighting descriptor after the material maps.
@@ -63,7 +68,8 @@ struct LitMaterial {
 
     /**
      * @brief Uniform opacity, flat-normal selection, winding and transparency.
-     * @details Winding is zero for regular models, positive for mirrored triangles
+     * @details The second component is negative for edges, zero for smooth surfaces
+     * and positive for flat shading. Winding is zero for regular models, positive for mirrored triangles
      * and negative for mirrored wireframes, whose normals need no face flip.
      */
     glm::vec4 raster_;

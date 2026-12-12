@@ -3,7 +3,7 @@
  * @brief UART-backed kernel output and interrupt-driven console input.
  */
 
-#include "compat/linux/platform.h"
+#include "compat/driver/platform.h"
 #include "kernel/console.h"
 
 #include "arch/entry.h"
@@ -17,6 +17,18 @@
 #endif
 
 namespace XOS::MiniOS::Detail {
+namespace {
+
+constinit int g_bufferedByte = -1;
+
+}  // namespace
+
+bool HasConsoleByte() noexcept {
+    if (g_bufferedByte < 0) {
+        g_bufferedByte = TryReadConsoleByte();
+    }
+    return g_bufferedByte >= 0;
+}
 
 /**
  * @brief Reads one byte, arming the UART's level or edge interrupt only when empty.
@@ -28,9 +40,10 @@ uint8_t ReadByte() noexcept {
         static_cast<void>(PollNetwork());
 #endif
         // IRQs stay masked outside the wait shim, so a pending byte cannot be consumed by an ISR.
-        const int byte = TryReadConsoleByte();
-        if (byte >= 0) {
-            return static_cast<uint8_t>(byte);
+        if (HasConsoleByte()) {
+            const auto byte = static_cast<uint8_t>(g_bufferedByte);
+            g_bufferedByte  = -1;
+            return byte;
         }
 
         // The interrupt handler masks the UART source. The FIFO retains input until the next read.
@@ -42,7 +55,7 @@ uint8_t ReadByte() noexcept {
         MiniOSWaitForInterrupt();
 #if defined(__i386__) || defined(__x86_64__)
         DisarmForegroundTimer();
-        PollLinuxBoard();
+        PollCompatBoard();
 #endif
     }
 }

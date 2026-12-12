@@ -21,6 +21,10 @@
 #define MS_ASYNC 1
 #define MS_INVALIDATE 2
 #define MS_SYNC 4
+#define MADV_NORMAL 0
+#define MADV_WILLNEED 3
+#define MADV_COLD 20
+#define MADV_PAGEOUT 21
 #define MAP_FAILED ((void*)-1)
 
 MINIOS_POSIX_BEGIN
@@ -29,7 +33,7 @@ MINIOS_POSIX_BEGIN
  * @brief Maps zero-filled memory or a private copy of a readable regular file.
  * @param address Null to let the kernel choose the address.
  * @param length Positive length in bytes, rounded up to a page.
- * @param protection PROT_READ, optionally with PROT_WRITE.
+ * @param protection PROT_READ, optionally with PROT_WRITE, or PROT_NONE for private anonymous reservations.
  * @param flags MAP_PRIVATE or MAP_SHARED for anonymous pages. Private anonymous mappings
  * may use MAP_NORESERVE to defer physical allocation until a page is written.
  * MAP_SHARED on mutable files aliases the inode cache across opens and fork.
@@ -47,6 +51,9 @@ void* mmap(void* address, size_t length, int protection, int flags, int fd, off_
  * @return Zero or -1 with errno set.
  */
 int munmap(void* address, size_t length) MINIOS_POSIX_NOEXCEPT;
+
+/** @brief Hints at future usage or requests compressed eviction of private pages. */
+int madvise(void* address, size_t length, int advice) MINIOS_POSIX_NOEXCEPT;
 
 /** @brief Updates permissions on a mapped interval. Simultaneous write and execute is rejected. */
 int mprotect(void* address, size_t length, int protection) MINIOS_POSIX_NOEXCEPT;

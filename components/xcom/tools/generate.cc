@@ -7,9 +7,12 @@
 #include "tool-files.h"
 
 #include "common/functional/scope-exit.h"
+#include "common/uuid/uuid.h"
 
+#include <algorithm>
 #include <array>
 #include <initializer_list>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -107,6 +110,49 @@ void WriteId(std::ostream& out, std::string_view macro, const Id& id) {
 }
 
 /**
+ * @brief Derive a signature in the namespace of one public interface.
+ * @param id Public IID, identical across compatible declarations.
+ * @param signature Canonical method or complete interface signature.
+ * @return Stable identifier independent of compiler and C++ name mangling.
+ */
+[[nodiscard]] Id SignatureId(const Id& id, std::string_view signature) {
+    /*
+     * All hashes are computed in the generator. The runtime only compares fixed-size IDs.
+     */
+    const Common::UUID scope(std::to_array(id.bytes_));
+    const auto         bytes = Common::Uuid5(scope, signature).GetBytes();
+    Id                 result{};
+    std::copy(bytes.begin(), bytes.end(), result.bytes_);
+    return result;
+}
+
+/**
+ * @brief Encode one method without source-only argument names or compiler symbols.
+ * @param method Validated declaration with canonical C spellings.
+ * @return Unambiguous name, return type and ordered native parameters.
+ */
+[[nodiscard]] std::string MethodSignature(const Method& method) {
+    std::string signature = method.result_ + " " + method.name_ + "(void*";
+    for (const auto& argument : method.parameters_) {
+        signature += "," + argument.type_;
+    }
+    return signature + ");";
+}
+
+/**
+ * @brief Identify the exact ordered layout for the direct dispatch path.
+ * @param spec Validated interface declaration.
+ * @return Complete layout identifier.
+ */
+[[nodiscard]] Id SignatureId(const InterfaceSpec& spec) {
+    std::string signature = "xcom/interface;";
+    for (const auto& method : spec.methods_) {
+        signature += MethodSignature(method);
+    }
+    return SignatureId(spec.id_, signature);
+}
+
+/**
  * @brief Write the native layout shared by all supported compilers.
  * @param spec Validated interface and ordered methods.
  * @param name Generated C header filename.
@@ -127,10 +173,17 @@ void WriteId(std::ostream& out, std::string_view macro, const Id& id) {
         guard + "_ABI_H",
         {"components/xcom/interface.h"});
     WriteId(out, guard + "_IID_INIT", spec.id_);
+    WriteId(out, guard + "_SIGNATURE_INIT", SignatureId(spec));
+    for (std::size_t index = 0; index < spec.methods_.size(); ++index) {
+        WriteId(
+            out,
+            guard + "_METHOD_" + std::to_string(index) + "_INIT",
+            SignatureId(spec.id_, MethodSignature(spec.methods_[index])));
+    }
     out << "/**\n * @brief Operation table in native ABI order.\n */\n"
         << "typedef struct " << table << " {\n"
         << "    /**\n     * @brief Common identity and lifetime operations.\n     */\n"
-        << "    XcomInterfaceOps base_;\n";
+        << "    XComInterfaceOps base_;\n";
     for (const auto& method : spec.methods_) {
         out << "\n    /**\n     * @brief Invoke " << method.name_
             << ".\n     * @param object Borrowed component context.\n";
@@ -147,7 +200,14 @@ void WriteId(std::ostream& out, std::string_view macro, const Id& id) {
         }
         out << ") XCOM_NOEXCEPT;\n";
     }
-    out << "} " << table << ";\n\n#endif  // " << guard << "_ABI_H\n";
+    out << "} " << table << ";\n\n"
+        << "XCOM_ABI_ASSERT(offsetof(" << table << ", base_) == 0);\n";
+    for (std::size_t index = 0; index < spec.methods_.size(); ++index) {
+        out << "XCOM_ABI_ASSERT(offsetof(" << table << ", " << spec.methods_[index].field_
+            << ") == " << index + 4 << " * sizeof(void*));\n";
+    }
+    out << "XCOM_ABI_ASSERT(sizeof(" << table << ") == " << spec.methods_.size() + 4
+        << " * sizeof(void*));\n\n#endif  // " << guard << "_ABI_H\n";
     return std::move(out).str();
 }
 
@@ -236,7 +296,10 @@ void WriteCppBinding(std::ostream& out, std::string_view name, const Method& met
         name,
         "Defines the C++ interface view and binding.",
         guard + "_H",
-        {abi, "components/xcom/interface-view.h", "components/xcom/id.h"});
+        {abi,
+         "components/xcom/interface-view.h",
+         "components/xcom/id.h",
+         "components/xcom/method-table.h"});
     out << "#include <utility>\n\n"
         << "namespace " << spec.scope_ << " {\n\n"
         << "/**\n * @brief Typed borrower for the native interface.\n */\n"
@@ -254,12 +317,30 @@ void WriteCppBinding(std::ostream& out, std::string_view name, const Method& met
         << "    using VTable = " << table << ";\n\n"
         << "    /**\n     * @brief Stable IID shared by host and component.\n     */\n"
         << "    static constexpr ::XOS::Xcom::Id id_ = " << guard << "_IID_INIT;\n\n"
+        << "    /**\n     * @brief Fingerprint of the ordered native method table.\n"
+        << "     */\n"
+        << "    static constexpr ::XOS::Xcom::Id signature_ = " << guard << "_SIGNATURE_INIT;\n\n"
+        << "    static_assert(\n"
+        << "        signature_ == ::XOS::Xcom::MakeId(\"" << FormatId(SignatureId(spec)).data()
+        << "\"),\n"
+        << "        \"XCOM interface headers disagree. Regenerate both with xcom_idl.\");\n\n"
+        << "    /**\n     * @brief Method identities paired with local native fields.\n     */\n"
+        << "    using Methods = ::XOS::Xcom::Detail::MethodTable<\n        VTable";
+    for (std::size_t index = 0; index < spec.methods_.size(); ++index) {
+        out << ",\n        ::XOS::Xcom::Detail::MethodSlot<\n            ::XComId " << guard
+            << "_METHOD_" << index << "_INIT,\n            &VTable::" << spec.methods_[index].field_
+            << ">";
+    }
+    out << ">;\n\n"
+        << "    /**\n     * @brief Metadata shared by every implementation of this view.\n     */\n"
+        << "    static constexpr ::XComInterfaceLayout layout_{id_, signature_, "
+           "&Methods::Find};\n\n"
         << "    /**\n     * @brief Bind the component's member functions to native operations.\n"
         << "     * @tparam Object Component supplying identity and native bindings.\n"
         << "     * @tparam Implementation C++ type declaring the methods.\n     */\n"
         << "    template <class Object, class Implementation = Object>\n"
         << "    static constexpr VTable table_{\n"
-        << "        Object::Operations(),\n";
+        << "        Object::Operations(&layout_),\n";
     for (const auto& method : spec.methods_) {
         out << "        &Object::template Bind<&Invoke" << method.name_ << "On" << spec.name_
             << "<Implementation>>,\n";
@@ -326,18 +407,15 @@ NeedsWrite(const std::filesystem::path& destination, std::string_view generated,
     return true;
 }
 
-}  // namespace
-
 /**
- * @brief Render and stage both headers before publishing any changed file.
+ * @brief Render one pair of headers and reject conflicting declarations within a batch.
  * @param source IDL file and output stem.
- * @param destination Output directory for headers.
- * @param check Whether files should be verified without writing.
+ * @param guards Include guards reserved by earlier declarations.
+ * @return C and C++ headers for this declaration.
  */
-void Generate(
+[[nodiscard]] std::array<GeneratedFile, 2> RenderHeaders(
     const std::filesystem::path& source,
-    const std::filesystem::path& destination,
-    bool                         check) {
+    std::set<std::string>&       guards) {
     const auto  spec       = ReadSpec(source);
     const auto  stem       = HeaderStem(source);
     const auto  headerName = stem + ".h";
@@ -353,17 +431,65 @@ void Generate(
             character = static_cast<char>(character - ('a' - 'A'));
         }
     }
-    const auto       guard = prefix + "_XCOM";
-    const std::array files{
+    const auto guard = prefix + "_XCOM";
+    if (!guards.insert(guard).second) {
+        throw std::runtime_error("duplicate interface guard " + guard + " in " + PathText(source));
+    }
+    return {
         GeneratedFile{abiName, RenderAbi(spec, abiName, guard, table)},
         GeneratedFile{headerName, RenderCpp(spec, headerName, abiName, guard, table)},
     };
+}
 
-    // Compare both files before staging either, including the handwritten-file check.
-    std::vector<const GeneratedFile*> pending;
-    for (const auto& file : files) {
-        if (NeedsWrite(destination / file.name_, file.contents_, check)) {
-            pending.push_back(&file);
+/**
+ * @brief Select one input or the immediate IDL files of a project directory.
+ * @param source File or directory supplied by the developer.
+ * @return Stable input order independent of directory enumeration.
+ */
+[[nodiscard]] std::vector<std::filesystem::path> Inputs(const std::filesystem::path& source) {
+    if (!std::filesystem::is_directory(source)) {
+        return {source};
+    }
+    std::vector<std::filesystem::path> files;
+    for (const auto& item : std::filesystem::directory_iterator(source)) {
+        if (item.path().extension() == ".xcom" && item.is_regular_file()) {
+            files.push_back(item.path());
+        }
+    }
+    if (files.empty()) {
+        throw std::runtime_error("no .xcom files in " + PathText(source));
+    }
+    std::sort(files.begin(), files.end());
+    return files;
+}
+
+}  // namespace
+
+/**
+ * @brief Validate the full batch before staging changed headers.
+ * @param source IDL file or flat interface directory.
+ * @param destination Output directory shared by all headers.
+ * @param check Whether files should be verified without writing.
+ */
+void Generate(
+    const std::filesystem::path& source,
+    const std::filesystem::path& destination,
+    bool                         check) {
+    /*
+     * A pair such as foo.xcom and foo-abi.xcom would both write foo-abi.h.
+     * Reject that collision even if the existing file already matches one input.
+     */
+    std::set<std::string>      guards;
+    std::set<std::string>      names;
+    std::vector<GeneratedFile> pending;
+    for (const auto& path : Inputs(source)) {
+        for (auto& file : RenderHeaders(path, guards)) {
+            if (!names.insert(file.name_).second) {
+                throw std::runtime_error("multiple interfaces generate " + file.name_);
+            }
+            if (NeedsWrite(destination / file.name_, file.contents_, check)) {
+                pending.push_back(std::move(file));
+            }
         }
     }
     if (pending.empty()) {
@@ -378,11 +504,11 @@ void Generate(
         std::error_code ignored;
         std::filesystem::remove_all(staging, ignored);
     });
-    for (const auto* file : pending) {
-        WriteText(staging / file->name_, file->contents_);
+    for (const auto& file : pending) {
+        WriteText(staging / file.name_, file.contents_);
     }
-    for (const auto* file : pending) {
-        std::filesystem::rename(staging / file->name_, destination / file->name_);
+    for (const auto& file : pending) {
+        std::filesystem::rename(staging / file.name_, destination / file.name_);
     }
 }
 

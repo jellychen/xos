@@ -11,7 +11,7 @@
 
 namespace XOS::MiniOS::Abi {
 
-// Public native and Linux select sets use the same word layout on AArch64.
+// Public native and compatibility select sets use the same word layout on AArch64.
 constexpr unsigned kSelectSetSize  = 1024;
 constexpr unsigned kSelectWordBits = 64;
 

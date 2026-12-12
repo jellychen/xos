@@ -55,12 +55,12 @@ void ReceiveTerminalInterrupt() noexcept;
  * @return Bytes copied, EOF, a negative error or the internal I/O wait marker.
  */
 [[nodiscard]] int64_t ReadTerminal(
-    Thread&         thread,
-    uintptr_t       output,
-    size_t          size,
-    bool            nonblocking,
-    const IoVector* vectors = nullptr,
-    unsigned        entries = 0) noexcept;
+    Thread&          thread,
+    uintptr_t        output,
+    size_t           size,
+    bool             nonblocking,
+    const IoVectors* vectors = nullptr,
+    unsigned         entries = 0) noexcept;
 
 /**
  * @brief Sends process bytes through the terminal output discipline.
@@ -72,7 +72,7 @@ void ReceiveTerminalInterrupt() noexcept;
 [[nodiscard]] int64_t WriteTerminal(Thread& thread, uintptr_t input, size_t size) noexcept;
 
 /**
- * @brief Handles native and Linux-compatible serial terminal requests.
+ * @brief Handles native and compatible serial terminal requests.
  * @param thread Calling thread.
  * @param args Descriptor number, request and scalar value or user pointer.
  * @return Zero, a negative ABI error or the internal I/O wait marker.

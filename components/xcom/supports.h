@@ -18,7 +18,7 @@ struct Supports {
     /**
      * @brief Table type for the interface's three lifetime and identity operations.
      */
-    using VTable = XcomInterfaceOps;
+    using VTable = XComInterfaceOps;
 
     /**
      * @brief Stable interface ID shared by native C and C++ consumers.

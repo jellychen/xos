@@ -27,7 +27,7 @@ namespace XOS::Nerion::Detail {
     }
     std::vector<std::uint32_t> edges;
     edges.reserve(2 * count);
-    // Keep triangle order and repeated edges so translucent faces blend like WebGL.
+    // Keep triangle order and repeated edges to preserve translucent edge accumulation.
     const auto vertex = [&](std::size_t index) {
         return indices.empty() ? static_cast<std::uint32_t>(index) : indices[index];
     };

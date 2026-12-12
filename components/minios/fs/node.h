@@ -18,6 +18,7 @@ constexpr unsigned kFileBlock    = 4096;
 constexpr uint8_t  kRegular      = 1;
 constexpr uint8_t  kDirectory    = 2;
 constexpr uint8_t  kSymbolicLink = 3;
+constexpr uint8_t  kSocketNode   = 4;
 constexpr unsigned kLinkBytes    = 256;
 
 using FileArena = uint8_t[kStorageBytes];
@@ -55,7 +56,7 @@ struct Inode {
      */
     char name_[kNameBytes];
     /**
-     * @brief Reserved on disk, always zero.
+     * @brief Private mount root in memory. Private nodes are omitted on disk, where this is zero.
      */
     uint16_t reserved_;
 };

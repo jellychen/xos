@@ -46,7 +46,7 @@ void FindRedistributors(uintptr_t base, size_t size) noexcept {
             *reinterpret_cast<volatile const uint64_t*>(address + kRedistributorType);
         // GICR_TYPER packs Aff3 directly above Aff2, MPIDR leaves a gap.
         const uint64_t packed = type >> 32;
-        const unsigned cpu = CpuForAffinity((packed & 0xffffff) | ((packed & 0xff000000) << 8));
+        const unsigned cpu    = CpuForAffinity((packed & 0xffffff) | ((packed & 0xff000000) << 8));
         if (cpu != CpuCount()) {
             SetCpuInterruptTarget(cpu, address);
         }
@@ -168,8 +168,8 @@ void SendGicV3Sgi(unsigned interrupt, unsigned cpu) noexcept {
     const uint64_t aff2     = (affinity >> 16) & 0xff;
     const uint64_t aff3     = (affinity >> 32) & 0xff;
     const uint64_t target   = (aff3 << 48) | ((aff0 >> 4) << 44) | (aff2 << 32) |
-                            (static_cast<uint64_t>(interrupt) << 24) | (aff1 << 16) |
-                            (1ull << (aff0 & 15));
+                              (static_cast<uint64_t>(interrupt) << 24) | (aff1 << 16) |
+                              (1ull << (aff0 & 15));
     asm volatile("dsb ishst; msr ICC_SGI1R_EL1, %0; isb" : : "r"(target) : "memory");
 }
 

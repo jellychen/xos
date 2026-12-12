@@ -6,14 +6,14 @@
 #ifndef NXR_ADAPTER_D3D12_SHADER_MESH_DEPTH_H
 #define NXR_ADAPTER_D3D12_SHADER_MESH_DEPTH_H
 
-#include "../../../depth-material-shading.h"
+#include "depth-material-shading.h"
 
 #include <string>
 
 namespace XOS::Nerion::Detail::D3D {
 
 /**
- * @brief Reuse the common depth encoding and connect it to the native alpha and height tables.
+ * @brief Reuse the depth encoding and connect it to the native alpha and height tables.
  * @param source HLSL already declaring the mesh inputs, transforms and raster policy.
  */
 inline void AppendMeshDepthShader(std::string& source) {
@@ -35,7 +35,7 @@ float4 NxrDepthSample_aoMap(float2 uv) { return depthAlphaMap.Sample(depthAlphaS
 #define NXR_SAMPLE(map,uv) NxrDepthSample_##map(uv)
 #define fract frac
 )hlsl");
-    source.append(kDepthMaterialShading).append(R"hlsl(
+    source.append(kD3D12DepthMaterialShading).append(R"hlsl(
 #undef fract
 #undef NXR_SAMPLE
 
@@ -79,7 +79,7 @@ MeshDepthVarying MeshDepthVertex(float3 position : POSITION, float4 color : COLO
     MeshDepthVarying result;
 #ifdef NXR_INSTANCED
     result.position = InstanceClip(offset, compact, float4(position, 1),
-                                   float2(transform[0][0], transform[1][0]));
+                                   float3(transform[0][0], transform[1][0], transform[2][0]));
 #else
     result.position = mul(transform, float4(position, 1));
 #endif

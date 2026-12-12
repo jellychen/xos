@@ -7,7 +7,7 @@
 #include "../../trace-device-scene.h"
 #include "../../trace-exception.h"
 #include "../../trace-gpu-work.h"
-#include <trace-shader-sources.h>
+#include <apple/shader/trace-sources.h>
 
 #include <algorithm>
 #include <chrono>

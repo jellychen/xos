@@ -30,6 +30,16 @@ namespace XOS::MiniOS::Detail {
  */
 [[nodiscard]] unsigned SnapshotFileLimit() noexcept;
 
+/** @brief True when sync must also commit a persistent snapshot, including read-only media. */
+[[nodiscard]] bool HasSnapshotDisk() noexcept;
+
+/** @brief Marks all packed pages stale when file sizes or membership change. */
+void InvalidateSnapshotLayout() noexcept;
+
+/** @brief Marks an in-place edit against both independent snapshot generations. */
+void MarkSnapshotWrite(
+    const Inode (&nodes)[kInodeCount], unsigned inode, unsigned offset, unsigned size) noexcept;
+
 /**
  * @brief Writes and flushes a new filesystem snapshot.
  * @param nodes Current inode table, including open-but-unlinked inodes to omit.
@@ -39,6 +49,44 @@ namespace XOS::MiniOS::Detail {
 [[nodiscard]] bool CommitSnapshot(
     const Inode (&nodes)[kInodeCount],
     const FileArena& data) noexcept;
+
+/**
+ * @brief Locates a committed range without issuing a device request.
+ * @param nodes Clean inode table.
+ * @param inode Validated linked regular file.
+ * @param offset Byte offset within that file.
+ * @param length File bytes requested.
+ * @param first Output starting sector.
+ * @param sectors Output transfer count.
+ * @param capacity Available bytes including sector padding.
+ * @return Displacement to the first requested byte, or -1 on failure.
+ */
+[[nodiscard]] int LocateSnapshotWindow(
+    const Inode (&nodes)[kInodeCount],
+    unsigned  inode,
+    unsigned  offset,
+    unsigned  length,
+    unsigned& first,
+    unsigned& sectors,
+    unsigned  capacity) noexcept;
+
+/**
+ * @brief Reads aligned sectors of a committed packed file into reserved DMA memory.
+ * @param nodes Clean inode table.
+ * @param inode Validated linked regular file.
+ * @param offset Byte offset within that file.
+ * @param length File bytes requested.
+ * @param storage Exclusive destination sector window.
+ * @param capacity Available bytes including sector padding.
+ * @return Displacement to the first requested byte, or -1 on failure.
+ */
+[[nodiscard]] int ReadSnapshotWindow(
+    const Inode (&nodes)[kInodeCount],
+    unsigned inode,
+    unsigned offset,
+    unsigned length,
+    uint8_t* storage,
+    unsigned capacity) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

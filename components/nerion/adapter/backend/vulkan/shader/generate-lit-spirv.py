@@ -59,6 +59,8 @@ def main():
     stages.add_argument("--basic-fragments-only", action="store_true",
                         help="regenerate the four display-capable unlit fragments")
     stages.add_argument("--composite-only", action="store_true")
+    stages.add_argument("--sky-only", action="store_true",
+                        help="regenerate sky fragments with and without ambient guides")
     stages.add_argument("--canvas-only", action="store_true")
     stages.add_argument("--output-only", action="store_true")
     stages.add_argument("--display-output-only", action="store_true",
@@ -95,41 +97,42 @@ def main():
     canvas = (backend / "canvas-shaders.h").read_text()
     vulkan = (backend / "lit-shaders.h").read_text()
     shading = (backend / "lit-shading.h").read_text()
-    pbr = (backend.parents[2] / "pbr-shading.h").read_text()
-    transmission = (backend.parents[2] / "transmission-shading.h").read_text()
+    pbr = (backend / "pbr-shading.h").read_text()
+    transmission = (backend / "transmission-shading.h").read_text()
     shadow = (backend / "shadow-shading.h").read_text()
-    shadow_material = (backend.parents[2] / "shadow-material-shading.h").read_text()
-    depth_material = (backend.parents[2] / "depth-material-shading.h").read_text()
-    sprite = (backend.parents[2] / "sprite-shading.h").read_text()
+    shadow_material = (backend / "shadow-material-shading.h").read_text()
+    depth_material = (backend / "depth-material-shading.h").read_text()
+    sprite = (backend / "sprite-shading.h").read_text()
     basic = (backend / "shaders.h").read_text()
     instances = literal((backend / "mesh-instances.h").read_text(), "vulkanMeshInstances")
-    uv = literal((backend.parents[2] / "glsl-texture-uv.h").read_text(), "glslTextureUv")
+    uv = literal((backend / "texture-uv-kernel.h").read_text(), "kVulkanTextureUv")
     packed_response = literal(
-        (backend.parents[2] / "glsl-screen-response.h").read_text(), "glslScreenResponse")
+        (backend / "postprocess/screen-response-kernel.h").read_text(), "kVulkanScreenResponse")
     environment = literal(
-        (backend.parents[2] / "glsl-environment-radiance.h").read_text(), "glslEnvironmentRadiance")
+        (backend / "environment-radiance-kernel.h").read_text(), "kVulkanEnvironmentRadiance")
     basic_cube = literal(
-        (backend.parents[2] / "basic-cube-shading.h").read_text(), "basicCubeShading")
+        (backend / "basic-cube-shading.h").read_text(), "kVulkanBasicCubeShading")
     environment_box = literal(
-        (backend.parents[2] / "environment-box-shading.h").read_text(), "environmentBoxShading")
-    lighting = (backend.parents[2] / "scene-lighting.h").read_text()
+        (backend / "environment-box-shading.h").read_text(), "kVulkanEnvironmentBoxShading")
+    lighting = (backend / "scene-lighting-type.h").read_text()
     punctual = literal(
-        (backend.parents[2] / "punctual-light-shading.h").read_text(), "punctualLightShading")
-    sky_shadow = (backend.parents[2] / "environment-shadow-shading.h").read_text()
-    area_light = (backend.parents[2] / "rect-area-shading.h").read_text()
-    fog = literal((backend.parents[2] / "fog-shading.h").read_text(), "fogShading")
-    neutral = literal((backend.parents[2] / "neutral-shading.h").read_text(), "neutralShading")
-    aces = literal((backend.parents[2] / "aces-shading.h").read_text(), "acesShading")
+        (backend / "punctual-light-shading.h").read_text(), "kVulkanPunctualLightShading")
+    sky_shadow = (backend / "environment-shadow-shading.h").read_text()
+    area_light = (backend / "rect-area-shading.h").read_text()
+    fog = literal((backend / "fog-shading.h").read_text(), "kVulkanFogShading")
+    neutral = literal((backend / "neutral-shading.h").read_text(), "kVulkanNeutralShading")
+    aces = literal((backend / "aces-shading.h").read_text(), "kVulkanAcesShading")
     scene_raster = literal(
-        (backend.parents[2] / "scene-raster-uniforms.h").read_text(), "sceneRasterShading")
-    matcap = literal((backend.parents[2] / "matcap-shading.h").read_text(), "matcapShading")
-    toon = literal((backend.parents[2] / "toon-shading.h").read_text(), "toonShading")
+        (backend / "scene-raster-shading.h").read_text(), "kVulkanSceneRasterShading")
+    matcap = literal((backend / "matcap-shading.h").read_text(), "kVulkanMatcapShading")
+    toon = literal((backend / "toon-shading.h").read_text(), "kVulkanToonShading")
     shadow_uniforms = (backend.parents[2] / "shadow-uniforms.h").read_text()
-    capacity = re.search(r"capacity_ = (\d+);", lighting).group(1)
+    lighting_uniforms = (backend.parents[2] / "scene-lighting.h").read_text()
+    capacity = re.search(r"capacity_ = (\d+);", lighting_uniforms).group(1)
     shadow_capacity = re.search(r"capacity_ = (\d+);", shadow_uniforms).group(1)
     material = literal(vulkan, "vulkanLitMaterial")
     # Declare the same view block in either stage. Vertex shaders only need the camera layout.
-    lighting_type = literal(lighting, "litLightingType")
+    lighting_type = literal(lighting, "kVulkanLitLightingType")
     vertex_lighting = (
         f"#define NXR_MAX_LIGHTS {capacity}\n"
         "#define float3 vec3\n#define float4 vec4\n#define float4x4 mat4\n"
@@ -148,11 +151,11 @@ def main():
          prefix + "#define NXR_MESH_INSTANCES\n" + instances + normal_vertex,
          "instanced-normal-vertex-spirv.h"),
         ("normalFragment", "frag", prefix + f"#define NXR_MAX_LIGHTS {capacity}\n" +
-         "#define float4x4 mat4\n" + clipping_prefix + literal(lighting, "litLightingType") + material +
+         "#define float4x4 mat4\n" + clipping_prefix + literal(lighting, "kVulkanLitLightingType") + material +
          literal(normal, "vulkanNormalFragment"), "normal-fragment-spirv.h"),
     )
     material_data_defines = literal(vulkan, "vulkanMaterialDataDefines")
-    material_data_sampling = literal(pbr, "kMaterialDataSampling")
+    material_data_sampling = literal(pbr, "kVulkanMaterialDataSampling")
     shadow_material_data = (
         "#define float2 vec2\n#define float3 vec3\n#define int2 ivec2\n"
         "#define NXR_SAMPLE(map,coord) texture(map,coord)\n"
@@ -166,41 +169,41 @@ def main():
         + fog
         + scene_raster
         + local_clipping
-        + literal(lighting, "litLightingType")
+        + literal(lighting, "kVulkanLitLightingType")
         + material
         + literal(vulkan, "vulkanLitFragmentInputs")
         + uv
-        + literal(shading, "litNormalFunctions")
+        + literal(shading, "kVulkanLitNormalFunctions")
         + material_data_sampling
-        + literal(pbr, "kPbrShadingFunctions")
-        + literal(shading, "litDfgSampling")
-        + literal(pbr, "kPbrEnvironmentAlbedo")
+        + literal(pbr, "kVulkanPbrShadingFunctions")
+        + literal(shading, "kVulkanLitDfgSampling")
+        + literal(pbr, "kVulkanPbrEnvironmentAlbedo")
         + "#ifdef NXR_TRANSMISSION\n"
-        + literal(transmission, "kTransmissionShadingFunctions")
+        + literal(transmission, "kVulkanTransmissionShadingFunctions")
         + "#endif\n\n"
         + matcap
         + toon
         + punctual
-        + literal(area_light, "glslRectAreaTables")
-        + literal(area_light, "rectAreaShading")
+        + literal(area_light, "kVulkanRectAreaTables")
+        + literal(area_light, "kVulkanRectAreaShading")
         + environment
         + basic_cube
         + environment_box
         + packed_response
         + "#ifdef NXR_SHADOWS\n"
         + f"#define NXR_SHADOW_FACES {shadow_capacity}\n"
-        + literal(shadow, "shadowLightingType")
+        + literal(shadow, "kVulkanShadowLightingType")
         + literal(shadow, "shadowDepthSampling")
-        + literal(shadow, "shadowLightingFunctions")
-        + "#define NXR_RECEIVE_SHADOWS true\n#define NXR_SHADOW_MATERIAL_TOP_DOWN\n"
+        + literal(shadow, "kVulkanShadowLightingFunctions")
+        + "#define NXR_RECEIVE_SHADOWS true\n"
         + "#endif\n"
-        + literal(area_light, "rectAreaContribution")
-        + literal(sky_shadow, "environmentShadowShading")
-        + literal(shadow_material, "kShadowMaterialShading")
-        + literal(depth_material, "kDepthMaterialShading")
-        + literal(sprite, "kSpriteShading")
+        + literal(area_light, "kVulkanRectAreaContribution")
+        + literal(sky_shadow, "kVulkanEnvironmentShadowShading")
+        + literal(shadow_material, "kVulkanShadowMaterialShading")
+        + literal(depth_material, "kVulkanDepthMaterialShading")
+        + literal(sprite, "kVulkanSpriteShading")
         + literal(vulkan, "vulkanLitFragmentEntry")
-        + literal(shading, "litShadingBody")
+        + literal(shading, "kVulkanLitShadingBody")
         + "}\n"
     )
     canvas_variants = (
@@ -322,15 +325,15 @@ def main():
     bokeh_variants = (("bokehFragment", "frag", literal(bokeh_shader, "vulkanBokehFragment"),
                        "postprocess/bokeh-fragment-spirv.h"),)
     occlusion_shader = (backend / "postprocess/occlusion.h").read_text()
-    ssao_core = (backend.parents[2] / "ssao-shader.h").read_text()
-    sao_core = (backend.parents[2] / "sao-shader.h").read_text()
-    gtao_core = (backend.parents[2] / "gtao-shader.h").read_text()
-    ssr_core = (backend.parents[2] / "ssr-shader.h").read_text()
+    ssao_core = (backend / "postprocess/ssao-shader.h").read_text()
+    sao_core = (backend / "postprocess/sao-shader.h").read_text()
+    gtao_core = (backend / "postprocess/gtao-shader.h").read_text()
+    ssr_core = (backend / "postprocess/ssr-shader.h").read_text()
     occlusion_variants = (("occlusionFragment", "frag",
                            literal(occlusion_shader, "vulkanOcclusionHeader")
-                           + literal(ssao_core, "ssaoShaderCore") + literal(sao_core, "saoShaderCore")
-                           + literal(gtao_core, "gtaoShaderCore")
-                           + literal(ssr_core, "ssrShaderCore")
+                           + literal(ssao_core, "kVulkanSsaoShaderCore") + literal(sao_core, "kVulkanSaoShaderCore")
+                           + literal(gtao_core, "kVulkanGtaoShaderCore")
+                           + literal(ssr_core, "kVulkanSsrShaderCore")
                            + literal(occlusion_shader, "vulkanOcclusionEntry"),
                            "postprocess/occlusion-fragment-spirv.h"),)
     pixelated_shader = (backend / "postprocess/render-pixelated.h").read_text()
@@ -376,30 +379,28 @@ def main():
         ("mappedPointFragment", "frag", point_fragment.replace(
             "\n", "\n#define NXR_POINT_MAPS\n", 1), "mapped-point-fragment-spirv.h"),
     )
-    wide = (backend.parents[2] / "glsl-wide-line.h").read_text()
-    wide_prefix = "#version 450\n#define NXR_VULKAN\n" + literal(wide, "glslWideLineControls")
+    wide = (backend / "wide-line-kernel.h").read_text()
+    wide_prefix = "#version 450\n" + literal(wide, "kVulkanWideLineControls")
     quad_prefix = wide_prefix.replace("\n", "\n#define NXR_WIDE_LINE_QUAD\n", 1)
     wide_caps = "#define float2 vec2\n" + literal(
-        (backend.parents[2] / "wide-line-cap-shading.h").read_text(), "kWideLineCapShading"
+        (backend / "wide-line-cap-shading.h").read_text(), "kVulkanWideLineCapShading"
     ) + "#undef float2\n"
     wide_variants = (
-        ("wideLineVertex", "vert", wide_prefix + literal(wide, "glslWideLineVertex"),
+        ("wideLineVertex", "vert", wide_prefix + literal(wide, "kVulkanWideLineVertex"),
          "wide-line-vertex-spirv.h"),
         ("wideLineFragment", "frag", wide_prefix + raster_uniforms + wide_caps +
-         literal(wide, "glslWideLineFragment"),
+         literal(wide, "kVulkanWideLineFragment"),
          "wide-line-fragment-spirv.h"),
-        ("wideLineQuadVertex", "vert", quad_prefix + literal(wide, "glslWideLineQuadVertex"),
+        ("wideLineQuadVertex", "vert", quad_prefix + literal(wide, "kVulkanWideLineQuadVertex"),
          "wide-line-quad-vertex-spirv.h"),
         ("wideLineQuadFragment", "frag", quad_prefix + raster_uniforms + wide_caps +
-         literal(wide, "glslWideLineFragment"), "wide-line-quad-fragment-spirv.h"),
+         literal(wide, "kVulkanWideLineFragment"), "wide-line-quad-fragment-spirv.h"),
     )
-    gaussian = (backend.parents[2] / "glsl-gaussian.h").read_text()
-    gaussian_prefix = prefix + "#define NXR_VULKAN\n"
+    gaussian = (backend / "gaussian-kernel.h").read_text()
     gaussian_variants = (
-        ("gaussianVertex", "vert", gaussian_prefix + literal(gaussian, "glslGaussianVertex")
-         .removeprefix("#version 300 es\n"), "gaussian-vertex-spirv.h"),
-        ("gaussianFragment", "frag", gaussian_prefix + raster_uniforms +
-         literal(gaussian, "glslGaussianFragment").removeprefix("#version 300 es\n"),
+        ("gaussianVertex", "vert", prefix + literal(gaussian, "kVulkanGaussianVertex"), "gaussian-vertex-spirv.h"),
+        ("gaussianFragment", "frag", prefix + raster_uniforms +
+         literal(gaussian, "kVulkanGaussianFragment"),
          "gaussian-fragment-spirv.h"),
     )
     # An unlit surface can block another's samples, but removes no light from its own color.
@@ -427,12 +428,12 @@ void main() {
     ambient_shader = literal(
         (backend / "postprocess/ambient-occlusion.h").read_text(), "vulkanAmbientOcclusion")
     ambient_shader += packed_response
-    ambient_source = (backend.parents[2] / "glsl-ambient-occlusion.h").read_text()
-    horizon_source = literal(ambient_source, "glslHorizonOcclusionInputs") + literal(
-        (backend.parents[2] / "horizon-occlusion-shading.h").read_text(), "horizonOcclusionShading")
-    horizon_filter = literal((backend.parents[2] / "horizon-occlusion-shading.h").read_text(),
-                            "horizonOcclusionFilter")
-    ambient_source = literal(ambient_source, "glslAmbientOcclusion")
+    ambient_source = (backend / "postprocess/ambient-occlusion-kernel.h").read_text()
+    horizon_source = literal(ambient_source, "kVulkanHorizonOcclusionInputs") + literal(
+        (backend / "postprocess/horizon-occlusion-shading.h").read_text(), "kVulkanHorizonOcclusionShading")
+    horizon_filter = literal((backend / "postprocess/horizon-occlusion-shading.h").read_text(),
+                            "kVulkanHorizonOcclusionFilter")
+    ambient_source = literal(ambient_source, "kVulkanAmbientOcclusion")
     ambient_pass_variants = tuple(
         ("ambient" + name.capitalize() + "Fragment", "frag",
          ambient_shader.replace("\n", f"\n#define NXR_AO_{name.upper()}\n", 1) +
@@ -444,14 +445,14 @@ void main() {
         (backend / "postprocess/indirect-light.h").read_text(), "vulkanIndirectLight")
     indirect_shader += packed_response
     indirect_shader += literal(
-        (backend.parents[2] / "glsl-emissive-diffuse.h").read_text(), "glslEmissiveDiffuse")
+        (backend / "postprocess/emissive-diffuse-kernel.h").read_text(), "kVulkanEmissiveDiffuse")
     indirect_shader += literal(
-        (backend.parents[2] / "glsl-screen-diffuse.h").read_text(), "glslScreenDiffuse")
-    history_source = (backend.parents[2] / "indirect-history-shading.h").read_text()
-    indirect_shader += literal(history_source, "glslIndirectHistoryInputs")
+        (backend / "postprocess/screen-diffuse-kernel.h").read_text(), "kVulkanScreenDiffuse")
+    history_source = (backend / "postprocess/indirect-history-shading.h").read_text()
+    indirect_shader += literal(history_source, "kVulkanIndirectHistoryInputs")
     indirect_shader += "\n#ifdef NXR_GI_TEMPORAL\n"
-    indirect_shader += literal(history_source, "indirectHistoryKernel")
-    indirect_shader += "\n#endif\n" + literal(history_source, "glslIndirectHistoryMain")
+    indirect_shader += literal(history_source, "kVulkanIndirectHistoryKernel")
+    indirect_shader += "\n#endif\n" + literal(history_source, "kVulkanIndirectHistoryMain")
     indirect_variants = tuple(
         ("indirect" + name.capitalize() + "Fragment", "frag",
          indirect_shader.replace("\n", f"\n#define NXR_GI_{name.upper()}\n", 1),
@@ -459,17 +460,17 @@ void main() {
         for name in ("gather", "filter", "resolve", "temporal"))
     reflection_shader = literal(
         (backend / "postprocess/screen-reflections.h").read_text(), "vulkanScreenReflections")
-    reflection_source = (backend.parents[2] / "glsl-screen-reflections.h").read_text()
-    reflection_history = (backend.parents[2] / "reflection-history-shading.h").read_text()
-    world_reflections = (backend.parents[2] / "world-reflection-shading.h").read_text()
-    rough_reflection_samples = (backend.parents[2] / "rough-reflection-sampling.h").read_text()
+    reflection_source = (backend / "postprocess/screen-reflections-kernel.h").read_text()
+    reflection_history = (backend / "postprocess/reflection-history-shading.h").read_text()
+    world_reflections = (backend / "postprocess/world-reflection-shading.h").read_text()
+    rough_reflection_samples = (backend / "postprocess/rough-reflection-sampling.h").read_text()
     reflection_shader += (packed_response + environment + environment_box
-                          + literal(reflection_source, "glslScreenReflectionTools")
-                          + literal(reflection_history, "glslReflectionHistoryInputs")
-                          + literal(reflection_history, "reflectionHistoryShading")
-                          + literal(world_reflections, "worldReflectionShading")
-                          + literal(rough_reflection_samples, "roughReflectionSampling")
-                          + literal(reflection_source, "glslScreenReflections"))
+                          + literal(reflection_source, "kVulkanScreenReflectionTools")
+                          + literal(reflection_history, "kVulkanReflectionHistoryInputs")
+                          + literal(reflection_history, "kVulkanReflectionHistoryShading")
+                          + literal(world_reflections, "kVulkanWorldReflectionShading")
+                          + literal(rough_reflection_samples, "kVulkanRoughReflectionSampling")
+                          + literal(reflection_source, "kVulkanScreenReflections"))
     reflection_variants = (("screenReflectionFragment", "frag", reflection_shader,
                             "postprocess/screen-reflection-fragment-spirv.h"),
                            ("screenReflectionResolveFragment", "frag",
@@ -498,6 +499,8 @@ void main() {
                            "composite-fragment-spirv.h"),)
     if options.composite_only:
         variants = composite_variants
+    elif options.sky_only:
+        variants = sky_variants
     elif options.basic_fragments_only:
         variants = tuple(v for v in basic_fragments + color_variants if v[0] in
                          ("basicFragment", "coloredBasicFragment", "texturedFragment", "coloredTexturedFragment"))

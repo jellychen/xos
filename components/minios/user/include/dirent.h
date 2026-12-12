@@ -13,6 +13,7 @@
 #define DT_DIR 4
 #define DT_REG 8
 #define DT_LNK 10
+#define DT_SOCK 12
 
 typedef struct MiniOSDir DIR;
 

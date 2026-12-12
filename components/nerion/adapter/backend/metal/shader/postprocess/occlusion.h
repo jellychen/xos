@@ -1,22 +1,22 @@
 /**
  * @file occlusion.h
- * @brief Metal bindings and coordinate conversion for the shared occlusion stages.
+ * @brief Metal bindings and coordinate conversion for the occlusion stages.
  */
 
 #ifndef NXR_ADAPTER_METAL_OCCLUSION_SHADER_H
 #define NXR_ADAPTER_METAL_OCCLUSION_SHADER_H
 
-#include "../../../../gtao-shader.h"
-#include "../../../../sao-shader.h"
-#include "../../../../ssao-shader.h"
-#include "../../../../ssr-shader.h"
+#include "gtao-shader.h"
+#include "sao-shader.h"
+#include "ssao-shader.h"
+#include "ssr-shader.h"
 
 #include <string>
 
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Assemble the shared occlusion stages with Metal's top-down attachment coordinates.
+ * @brief Assemble the occlusion stages with Metal's top-down attachment coordinates.
  * @param external Use linear color textures for imported device depth.
  * @return Metal source text appended to the renderer's native shader library.
  */
@@ -73,10 +73,10 @@ bool NxrSsrReceives(int2 pixel, int2 extent, texture2d<float> selectionImage) {
     return selectionImage.read(uint2(pixel.x, extent.y - 1 - pixel.y)).r > 0.0;
 }
 )msl")
-        .append(ssaoShaderCore)
-        .append(saoShaderCore)
-        .append(gtaoShaderCore)
-        .append(ssrShaderCore)
+        .append(kMetalSsaoShaderCore)
+        .append(kMetalSaoShaderCore)
+        .append(kMetalGtaoShaderCore)
+        .append(kMetalSsrShaderCore)
         .append(R"msl(
 }
 

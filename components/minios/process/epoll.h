@@ -12,7 +12,7 @@ namespace XOS::MiniOS::Detail {
 struct Thread;
 struct WaitQueue;
 
-/** @brief Processes Linux EPIOCSPARAMS and EPIOCGPARAMS requests. */
+/** @brief Processes compatibility EPIOCSPARAMS and EPIOCGPARAMS requests. */
 int ControlEpollPolling(
     Process&         process,
     OpenDescription& file,
@@ -22,7 +22,7 @@ int ControlEpollPolling(
 /** @brief Returns the private waiter queue for an epoll description. */
 WaitQueue& EpollWaitQueue(OpenDescription& file) noexcept;
 
-/** @brief Executes native and translated Linux epoll system calls. */
+/** @brief Executes native and translated compatibility epoll system calls. */
 int DispatchEpoll(Thread& thread, Abi::Syscall call, const uint64_t* args) noexcept;
 /** @brief Queries any open description, independently of a process's descriptor table. */
 uint16_t DescriptionEvents(OpenDescription& file, uint16_t requested, bool& armConsole) noexcept;

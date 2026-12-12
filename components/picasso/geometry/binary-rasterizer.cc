@@ -79,19 +79,19 @@ public:
             return aligned;
         }
         /*
-         * A sample one subpixel above a half-pixel vertex can extrapolate.
-         * Bound writes by the actual polygon, including edges shorter than a row.
+         * Round both half-open endpoints up on ties, as in the m144 edge walker.
+         * Sample the exact row center so opposite diagonal directions agree.
          */
         left_           = std::min({left_, x0, x1});
         right_          = std::max({right_, x0, x1});
-        const int first = std::max(clip_.top_, (y0 + 127) >> 8);
-        const int end   = std::min(clip_.bottom_, (y1 + 127) >> 8);
+        const int first = std::max(clip_.top_, (y0 + 128) >> 8);
+        const int end   = std::min(clip_.bottom_, (y1 + 128) >> 8);
         if (first >= end) {
             return aligned;
         }
         const int          height      = y1 - y0;
         const std::int64_t dx          = x1 - x0;
-        const auto [offset, remainder] = DivideFloor(dx * (first * 256LL + 127 - y0), height);
+        const auto [offset, remainder] = DivideFloor(dx * (first * 256LL + 128 - y0), height);
         /*
          * Two distinct sample rows imply an edge height of at least 257 subpixels.
          * Its one-row horizontal step therefore fits the signed coordinate domain.
@@ -160,24 +160,30 @@ bool BuildScanEdges(const Path& path, RasterBounds clip, double tolerance, EdgeB
         return aligned;
     }
 
+    Point        exact{}, origin{};
     FixedPoint   current{}, start{};
     const double squared = (tolerance * 256.0) * (tolerance * 256.0);
     for (const auto& command : commands) {
         switch (command.verb_) {
         case PathVerb::MOVE:
             aligned &= edges.Add(current, start);
-            current = start = FixedPoint::FromDevice(command.points_[0]);
+            exact = origin = command.points_[0];
+            current = start = FixedPoint::FromDevice(exact);
             break;
         case PathVerb::LINE: {
-            const auto next = FixedPoint::FromDevice(command.points_[0]);
+            exact           = command.points_[0];
+            const auto next = FixedPoint::FromDevice(exact);
             aligned &= edges.Add(current, next);
             current = next;
             break;
         }
-        case PathVerb::CUBIC: {
-            const auto b    = FixedPoint::FromDevice(command.points_[0]);
-            const auto c    = FixedPoint::FromDevice(command.points_[1]);
-            const auto next = FixedPoint::FromDevice(command.points_[2]);
+        case PathVerb::QUADRATIC:
+        case PathVerb::CUBIC:     {
+            const auto points = command.CubicPoints(exact);
+            exact             = points[2];
+            const auto b      = FixedPoint::FromDevice(points[0]);
+            const auto c      = FixedPoint::FromDevice(points[1]);
+            const auto next   = FixedPoint::FromDevice(exact);
             if (current == b && b == c && c == next) {
                 break;
             }
@@ -208,6 +214,7 @@ bool BuildScanEdges(const Path& path, RasterBounds clip, double tolerance, EdgeB
         }
         case PathVerb::CLOSE:
             aligned &= edges.Add(current, start);
+            exact   = origin;
             current = start;
             break;
         }
@@ -247,8 +254,8 @@ void EmitPair(
     void*          data,
     CoverageWriter writer) {
     for (; y < end; ++y) {
-        const int left  = std::max(clip.left_, (std::min(a.x_, b.x_) + 127) >> 8);
-        const int right = std::min(clip.right_, (std::max(a.x_, b.x_) + 127) >> 8);
+        const int left  = std::max(clip.left_, (std::min(a.x_, b.x_) + 128) >> 8);
+        const int right = std::min(clip.right_, (std::max(a.x_, b.x_) + 128) >> 8);
         if (left < right) {
             writer(data, {left, y, right, y + 1}, 255);
         }
@@ -257,6 +264,91 @@ void EmitPair(
         }
         if (y + 1 < b.end_) {
             Advance(b);
+        }
+    }
+}
+
+/**
+ * @brief Resolve two pairs of crossings without sorting the active list on every row.
+ * @param active Four live edges covering the entire band.
+ * @param y First row of the band.
+ * @param end Exclusive row at the next activation or retirement.
+ * @param clip Device bounds used to project offscreen crossings.
+ * @param visible Final horizontal clipping range.
+ * @param rule Interior winding convention.
+ * @param aligned Whether a one-pixel gap must be preserved.
+ * @param data Borrowed context for the current draw.
+ * @param writer Receives disjoint binary spans in scan order.
+ */
+void EmitFour(
+    std::span<ScanEdge*> active,
+    int                  y,
+    int                  end,
+    RasterBounds         clip,
+    RasterBounds         visible,
+    FillRule             rule,
+    bool                 aligned,
+    void*                data,
+    CoverageWriter       writer) {
+    /**
+     * @brief Order a pair of crossings while keeping each winding with its edge.
+     * @param a Candidate for the smaller abscissa.
+     * @param b Candidate for the larger abscissa.
+     */
+    const auto order = [](ScanEdge*& a, ScanEdge*& b) {
+        if (a->x_ > b->x_) {
+            std::swap(a, b);
+        }
+    };
+
+    /*
+     * Closed contours have zero total winding. Only the middle interval
+     * can be empty. Recompute the ordering even when two edges cross mid-band.
+     */
+    auto* a = active[0];
+    auto* b = active[1];
+    auto* c = active[2];
+    auto* d = active[3];
+    for (; y < end; ++y) {
+        order(a, b);
+        order(c, d);
+        order(a, c);
+        order(b, d);
+        order(b, c);
+
+        /*
+         * Apply the gap rule in device space before trimming to the polygon.
+         * An offscreen subpath can still close a one-pixel gap at the clip edge.
+         */
+        const int left  = std::max(visible.left_, (a->x_ + 128) >> 8);
+        const int right = std::min(visible.right_, (d->x_ + 128) >> 8);
+        const int first = std::clamp((b->x_ + 128) >> 8, clip.left_, clip.right_);
+        const int last  = std::clamp((c->x_ + 128) >> 8, clip.left_, clip.right_);
+        if ((rule == FillRule::EVEN_ODD || a->winding_ != b->winding_) &&
+            last > static_cast<std::int64_t>(first) + !aligned) {
+            if (left < std::min(first, right)) {
+                writer(data, {left, y, std::min(first, right), y + 1}, 255);
+            }
+            if (std::max(last, left) < right) {
+                writer(data, {std::max(last, left), y, right, y + 1}, 255);
+            }
+        } else if (left < right) {
+            writer(data, {left, y, right, y + 1}, 255);
+        }
+
+        /*
+         * Never extrapolate beyond the final valid sample of a steep edge.
+         */
+        if (y + 1 < end) {
+            Advance(*a);
+            Advance(*b);
+            Advance(*c);
+            Advance(*d);
+        }
+    }
+    for (auto* edge : active) {
+        if (edge->end_ > end) {
+            Advance(*edge);
         }
     }
 }
@@ -321,6 +413,25 @@ void EmitScanEdges(
             }
             continue;
         }
+        if (count == 4) {
+            /*
+             * A hole or a self-intersection frequently leaves two intervals
+             * active for several rows. Compact the edge list only at an event.
+             */
+            int end = next == edges.end() ? active[0]->end_ : next->first_;
+            for (const auto* edge : active) {
+                end = std::min(end, edge->end_);
+            }
+            EmitFour(active, y, end, clip, visible, rule, aligned, data, writer);
+            y     = end;
+            count = 0;
+            for (auto* edge : active) {
+                if (edge->end_ > y) {
+                    slots[count++] = edge;
+                }
+            }
+            continue;
+        }
         std::ranges::sort(active, {}, &ScanEdge::x_);
         int  winding = 0;
         int  start   = 0;
@@ -332,7 +443,7 @@ void EmitScanEdges(
              * Apply that projection before the one-pixel gap rule so a boundary
              * pixel is treated the same as a gap between interior runs.
              */
-            const int x = std::clamp((edge.x_ + 127) >> 8, clip.left_, clip.right_);
+            const int x = std::clamp((edge.x_ + 128) >> 8, clip.left_, clip.right_);
             winding += edge.winding_;
             const bool inside = rule == FillRule::WINDING ? winding != 0 : winding % 2 != 0;
             if (!open && inside) {
@@ -344,7 +455,7 @@ void EmitScanEdges(
                  * Rectilinear fills use box coverage and retain one-pixel gaps.
                  */
                 if (it + 1 == active.end() ||
-                    std::clamp(((*(it + 1))->x_ + 127) >> 8, clip.left_, clip.right_) >
+                    std::clamp(((*(it + 1))->x_ + 128) >> 8, clip.left_, clip.right_) >
                         static_cast<std::int64_t>(x) + !aligned) {
                     const int left  = std::max(start, visible.left_),
                               right = std::min(x, visible.right_);

@@ -52,6 +52,13 @@ public:
          * Devices whose texture limit is smaller than the sky atlas use the lighting atlas.
          */
         DETAILED_SKY,
+
+        /**
+         * @brief Filter detailed skies by screen footprint when an HDR panorama is minified.
+         * @details Box-filtered levels share one padded atlas with the sharp background.
+         * Largest upload is under 73 MiB. Lighting and nonzero background blur use AUTO.
+         */
+        MIPMAPPED_SKY,
     };
 
     /**
@@ -146,7 +153,7 @@ private:
     /**
      * @brief Retain the computed textures for lazy GPU upload.
      * @param atlas Lighting atlas and portable background fallback.
-     * @param detailedSky Optional single-band high-resolution background.
+     * @param detailedSky Optional high-resolution background with independent filtering.
      */
     explicit Environment(
         std::shared_ptr<const Texture> atlas,
@@ -197,6 +204,11 @@ private:
      * @brief Optional high-resolution sky atlas, independent of the lighting material bindings.
      */
     std::shared_ptr<const CubeTexture> detailed_background_binding_;
+
+    /**
+     * @brief Last box-filtered sky level, zero for the single-band and lighting-only policies.
+     */
+    int sky_last_mip_{};
 };
 
 }  // namespace XOS::Nerion

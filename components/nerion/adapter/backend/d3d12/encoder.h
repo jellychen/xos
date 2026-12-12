@@ -238,6 +238,7 @@ private:
      * @param clip Captured rectangle in the source image.
      * @param reuseSource True if the auxiliary source already owns its complete mip chain.
      * @param resolveMsaa True to resolve the full source directly from its active MSAA attachment.
+     * @param reflectRaster True if the active samples were rendered bottom-up.
      * @param scratch Cache for independent snapshots such as SSR. Null uses the glass cache.
      * @return GPU texture in COMMON state, valid through the frame fence.
      */
@@ -245,8 +246,16 @@ private:
         Target&          source,
         const PixelRect& clip,
         bool             reuseSource,
-        bool             resolveMsaa = false,
-        BackdropCache*   scratch     = nullptr);
+        bool             resolveMsaa   = false,
+        bool             reflectRaster = false,
+        BackdropCache*   scratch       = nullptr);
+
+    /**
+     * @brief Average a bottom-up four-sample surface directly into a top-down color image.
+     * @param source Target owning the active MSAA color samples.
+     * @param destination Primary resolve or matching full-size glass backdrop.
+     */
+    void ResolveMirroredMsaa(Target& source, Target& destination);
 
     /**
      * @brief Initialize a constant backdrop when no opaque packets precede the glass.
@@ -307,9 +316,14 @@ private:
      * @param pass Receiving scene raster and pixel ratio.
      * @param draw Point geometry, style and active Morph.
      * @param target Physical destination for the point raster.
+     * @param reflectRaster True when the scene resolves from a bottom-up MSAA attachment.
      */
-    void
-    DrawPoints(const Frame& frame, const DrawPass& pass, const Draw& draw, const Target& target);
+    void DrawPoints(
+        const Frame&    frame,
+        const DrawPass& pass,
+        const Draw&     draw,
+        const Target&   target,
+        bool            reflectRaster);
 
     /**
      * @brief Draw an immutable projected Gaussian stream in its stable depth order.

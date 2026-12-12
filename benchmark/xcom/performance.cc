@@ -4,6 +4,7 @@
  */
 
 #include "counter-object.h"
+#include "reordered-counter.h"
 #include "components/xcom/registry.h"
 
 #include <chrono>
@@ -55,6 +56,14 @@ void Measure(const char* name, const Operation& operation) {
     const auto* table = reinterpret_cast<const Counter::VTable*>(raw.ops_);
     Measure("C ABI call", [&] { return table->read_(raw.object_); });
     Measure("XComPtr arrow call", [&] { return counter->Read(); });
+    /*
+     * Complete adaptation before timing the steady-state method call.
+     */
+    const auto reordered = counter.As<ReorderedCounter>();
+    if (!reordered || reordered->Read() != counter->Read()) {
+        return false;
+    }
+    Measure("Reordered arrow call", [&] { return reordered->Read(); });
     Measure("XComPtr copy/release", [&] {
         const auto copy = counter;
         return copy->Read();

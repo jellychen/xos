@@ -118,9 +118,9 @@ void CheckNamespace(std::string_view scope) {
     constexpr std::pair<std::string_view, std::string_view> kTypes[]{
         {     "void",          "void"},
         {     "char",          "char"},
-        {   "status",    "XcomStatus"},
-        {       "id",        "XcomId"},
-        {"interface", "XcomInterface"},
+        {   "status",    "XComStatus"},
+        {       "id",        "XComId"},
+        {"interface", "XComInterface"},
         {       "i8",        "int8_t"},
         {      "i16",       "int16_t"},
         {      "i32",       "int32_t"},
@@ -192,7 +192,7 @@ InterfaceSpec ReadSpec(const std::filesystem::path& source) {
     const auto& scope = RequireText(root, "namespace");
     const auto& name  = RequireText(root, "name");
     CheckNamespace(scope);
-    if (!IsName(name, true)) {
+    if (!IsName(name, true) || name == "Methods" || name == "VTable") {
         throw std::runtime_error("invalid interface name '" + name + "'");
     }
     const auto id = ParseId(RequireText(root, "iid"));
@@ -202,7 +202,15 @@ InterfaceSpec ReadSpec(const std::filesystem::path& source) {
 
     InterfaceSpec                   spec{scope, name, *id, {}};
     std::unordered_set<std::string> methods{
-        "Base", "Bind", "Create", "Invoke", "Operations", "QueryInterface", "VTable", name};
+        "Base",
+        "Bind",
+        "Create",
+        "Invoke",
+        "Methods",
+        "Operations",
+        "QueryInterface",
+        "VTable",
+        name};
     for (const auto& value : RequireArray(root, "methods")) {
         RequireFields(value, {"name", "returns", "params"}, "method");
         const auto& method = RequireText(value, "name");

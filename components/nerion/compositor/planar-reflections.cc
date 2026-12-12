@@ -56,7 +56,7 @@ struct PlanarCapture {
  * @param extent Requested resolved image dimensions.
  * @param samples Scene coverage sample count.
  * @param depth Whether the mirror shader needs the capture's depth attachment.
- * @param webGlSamples Whether to match the WebGL four-sample grid.
+ * @param mirroredSamples Whether to mirror the four-sample grid along Y.
  * @param live Targets reserved by earlier reflectors in the same SceneView.
  * @return Reusable attachment index, safe to overwrite at this point in the pass list.
  */
@@ -65,12 +65,12 @@ unsigned AcquirePlanarTarget(
     PixelSize                      extent,
     unsigned                       samples,
     bool                           depth,
-    bool                           webGlSamples,
+    bool                           mirroredSamples,
     std::span<const PlanarCapture> live) {
     const auto found = std::ranges::find_if(frame.planar_scratch_, [&](unsigned index) {
         const auto& target = frame.targets_[index];
         return target.size_ == extent && target.samples_ == samples &&
-               target.sample_depth_ == depth && target.webgl_msaa_ == webGlSamples &&
+               target.sample_depth_ == depth && target.mirrored_msaa_ == mirroredSamples &&
                std::ranges::find(live, index, &PlanarCapture::target_) == live.end();
     });
     if (found != frame.planar_scratch_.end()) {
@@ -83,7 +83,7 @@ unsigned AcquirePlanarTarget(
          .hdr_          = true,
          .sample_depth_ = depth,
          .samples_      = samples,
-         .webgl_msaa_   = webGlSamples});
+         .mirrored_msaa_   = mirroredSamples});
     frame.planar_scratch_.push_back(index);
     return index;
 }
@@ -196,7 +196,7 @@ void AppendPlanarReflections(
         }
         const ReflectedCamera reflected(camera, aspect, up, point, normal, options.clip_bias_);
         const auto            capture =
-            AcquirePlanarTarget(frame, extent, samples, depth, scene.webgl_msaa_, live);
+            AcquirePlanarTarget(frame, extent, samples, depth, scene.mirrored_msaa_, live);
         live.push_back({plane, options.clip_bias_, capture});
         const auto                  first    = frame.draws_.size();
         const auto                  lighting = frame.lighting_.size();

@@ -7,6 +7,7 @@
 #define NXR_BENCHMARK_SAMBA_PLAYBACK_H
 
 #include "scene.h"
+#include "../../../common/functional/scope-exit.h"
 #include "../../../components/nerion/isolated.h"
 
 #include <functional>
@@ -37,6 +38,29 @@ public:
     [[nodiscard]] bool Present(Isolated& renderer, unsigned frame) {
         mixer_.SetTime(17.5 + frame / 60.0);
         return renderer.Render(scene_, camera_) == FrameStatus::RENDERED;
+    }
+
+    /**
+     * @brief Export the two UI reference poses and a lighting control on the attached device.
+     * @param renderer Renderer using the same output transform as the native presentation.
+     * @param directory Destination for the straight-alpha reference images.
+     * @details Only the explicit capture path reads these frames back. Changing the environment
+     *          intensity keeps the directional lights, ambient light, pose and material fixed.
+     */
+    void SavePoses(Isolated& renderer, const std::filesystem::path& directory) {
+        std::filesystem::create_directories(directory);
+        const auto capture = [&](double time, const char* name) {
+            mixer_.SetTime(time);
+            renderer.SavePng(scene_, camera_, directory / name, {960, 800});
+        };
+        capture(1.25, "pose-1.png");
+        capture(0.25, "pose-0.png");
+        const auto intensity = scene_.environment_intensity_;
+        const Common::ScopeExit restore([&]() noexcept {
+            scene_.environment_intensity_ = intensity;
+        });
+        scene_.environment_intensity_ = 0;
+        capture(0.25, "ibl-off.png");
     }
 
     /**

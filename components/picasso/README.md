@@ -1,6 +1,6 @@
 # Picasso
 
-Picasso 是一个 C++20 CPU 矢量光栅器。接入时包含 `components/picasso/picasso.h`。绘制通过 `Canvas`，颜色、渐变、描边、混合、采样和抗锯齿通过每次绘制接收的 `Paint` 设置。
+Picasso 是一个 C++20 矢量渲染器，提供 CPU 光栅器和可选的 XPU 离屏 GPU 后端。接入时包含 `components/picasso/picasso.h`。绘制通过 `Canvas`，颜色、渐变、描边、混合、采样和抗锯齿通过每次绘制接收的 `Paint` 设置。
 
 ```cpp
 #include "components/picasso/picasso.h"
@@ -19,11 +19,53 @@ canvas.SavePng("frame.png");
 ## 模块
 
 - [core](core/) 提供 `Canvas`、`Paint`、合成和光栅化入口。关闭抗锯齿时使用定点扫描转换，开启时按面积生成 8 位覆盖率。
+- [xpu](xpu/) 复用核心层的 `Canvas`、`Paint`、`Path` 和绘制状态，负责三角化、边缘覆盖和原生 GPU 提交。
 - [geometry](geometry/) 包含路径、变换、裁剪、覆盖积分、布尔运算、描边和字形轮廓。布尔结果可继续填充和描边。
 - [images](images/) 管理位图、图像采样、像素格式转换和 PNG 输出。可选使用外部 `stb_image` 加载 PNG、JPEG 等格式。
 - [effect](effect/) 提供高斯模糊、投影、灰度、饱和度、反色和自定义 RGBA 色彩矩阵。模糊支持独立的横纵标准差、透明或钳位边界，以及快速近似和离散高斯两种模式。
 - [opt](opt/) 提供可关闭的 SIMD 实现。纯色合成、图像合成和 RGBA 导入覆盖 SSE2、AVX2、NEON 和 WebAssembly SIMD128。灰度、预乘反色和可精确表示为 1/256 步长的饱和度调整（0 至 16 倍）覆盖 SSE2、NEON 和 WebAssembly SIMD128，精确与快速模糊均有 Arm NEON 路径。纯色填充和 RGB565 显示输出支持 SSE2、NEON 和 WebAssembly SIMD128；RGB565 导入按格式整行解包。精确高斯在定点误差可能影响舍入时保留双精度计算。
 - [platform](platform/) 放置各平台的窗口或显示提交实现。桌面和移动后端只负责把 CPU 像素交给已有窗口。
+
+## GPU 后端
+
+在 [xmake.config.lua](xmake.config.lua) 中用 `XOS_PICASSO_ENABLE_XPU` 统一控制。默认开启，各后端的布尔值保存在 `XOS_PICASSO_XPU_BACKENDS`。命令行可用 `--picasso_xpu=n` 关闭全部 GPU 源码和相关链接，或通过 `--picasso_xpu_metal=n`、`--picasso_xpu_gles=n`、`--picasso_xpu_vulkan=n`、`--picasso_xpu_d3d12=n` 分别关闭。仅在目标平台和 SDK 支持时加入相应实现。关闭 C++ 异常的构建使用 CPU。通过 xmake 依赖 `picasso` 即可，启用 GPU 时库和调用方会同时定义 `XOS_PICASSO_HAS_XPU`。
+
+```cpp
+#include "components/picasso/picasso.h"
+
+using namespace XOS::Picasso;
+
+#if defined(XOS_PICASSO_HAS_XPU)
+Canvas canvas(640, 480, Xpu::Backend::AUTOMATIC);
+Paint paint;
+paint.SetColor(42, 110, 194);
+paint.SetAntialias(true);
+Path path;
+path.MoveTo({24, 48});
+path.CubicTo({24, 12}, {132, 12}, {132, 48});
+path.Close();
+canvas.Draw(path, paint);
+canvas.Flush();
+auto image = canvas.Readback();
+#endif
+```
+
+`Flush()` 提交绘制，`Wait()` 等待队列完成，`Readback()` 返回独立的预乘 ARGB 图像。`Target()` 按需同步到画布持有的 CPU 图像。外部设备仍由调用方管理，保持设备与队列有效到画布析构，串行访问同一队列。示例见 [外部上下文测试](../../benchmark/picasso/xpu/)。
+
+| API | 传给 Canvas 构造函数的第三个参数 |
+| --- | --- |
+| Metal | `Xpu::HostContext{Xpu::Backend::METAL, nullptr, device, queue}`，使用 `__bridge void*` 传入对象 |
+| D3D12 | `Xpu::HostContext{Xpu::Backend::D3D12, nullptr, device, directQueue}` |
+| Vulkan | `Xpu::HostContext{Xpu::Backend::VULKAN, physicalDevice, device, queue, familyIndex}` |
+| GLES 3 | `Xpu::HostContext::ForGles(resolve, data)`，回调类型为 `Xpu::HostContext::Proc (*)(void*, const char*)` |
+
+GLES 默认由宿主提供全部入口，渲染库无需链接 GL 或 EGL。调用方须在创建、提交、读回和销毁时保持同一上下文为当前上下文。外部 GL 调用改变状态后调用 `canvas.resetStatus()`，下一次提交或读回会重新绑定所需状态。将 `XOS_PICASSO_GLES_LINK` 设为 `true` 或传入 `--picasso_xpu_gles_link=y` 可用 `Xpu::Backend::GLES` 直接使用已链接函数。显式提供的解析器始终优先。
+
+GPU 当前直接支持纯色 Source Over、路径填充和描边、变换与裁剪。关闭抗锯齿时绘制无覆盖渐变的三角形，开启时在边界两侧各偏移半像素，通过顶点插值产生羽化。单采样目标无需 MSAA。偏移边界重叠或坍缩时使用面积积分，直角矩形也用精确覆盖率。渐变、图像、遮罩、图层和其他合成算子会读回当前内容，并在 CPU 上继续合成，直到根画布下次执行整幅 `Clear()`。
+
+在仓库根目录运行 `python3 benchmark/run-clean.py -y -m release --picasso_xpu_only=y -- xmake run picasso-xpu-tests` 验证支持自动创建设备的后端。GLES 需通过宿主测试提供当前上下文。GPU SDK 路径可用 `--picasso_xpu_include` 和 `--picasso_xpu_libdir` 指定。
+
+macOS 上使用 `--picasso_xpu_reference=<Skia 源码目录>` 配置带 Graphite 的 `out/xcross` 对照构建，`--picasso_xpu_cairo=<安装前缀>` 可增加 Cairo CPU 对照。运行 `xmake run picasso-xpu-comparison --require-3x` 对所有测量项执行速度验收。该目标单独链接参考库。路径场景使用同一条双三次曲线，在 1280×720 画面平移绘制 800 次。预热后统计 25 轮中位数，分别列出每帧和每 8 帧等待 GPU 的结果。计时不含读回。输出同时报告差异像素数、单通道误差超过 16 的像素数、最大误差和参考图的半透明像素数。
 
 ## 绘制与查询
 
@@ -33,9 +75,13 @@ canvas.SavePng("frame.png");
 
 用 `paint.SetImagePattern(image, ImageExtend::REPEAT, imageToUser)` 设置位图图案。设置时复制一次源像素，后续绘制及画笔副本共享快照。支持透明外延、钳位、平铺、镜像平铺，以及最近邻和双线性过滤。
 
-`path.Bounds()` 返回包含曲线极值的局部边界。`path.Contains(point, rule)` 测试填充区域，`path.ContainsStroke(point, style)` 测试描边区域。`a.Combine(b, PathOperation::INTERSECTION)` 返回独立路径，可直接传给 `canvas.Draw()`。一般曲线相交使用给定容差细分。
+`path.Bounds()` 返回包含曲线极值的局部边界。`path.Contains(point, rule)` 测试填充区域，`path.ContainsStroke(point, style)` 测试描边区域。`a.Combine(b, PathOperation::INTERSECTION)` 返回独立路径，可直接传给 `canvas.Draw()`。路径默认使用非零绕数，布尔结果使用奇偶填充。绘制、命中测试、裁剪和下一次运算默认通过 `FillRule::PATH` 继承路径规则，也可以显式指定其他规则。
 
-反复对同一条曲线做布尔运算时，启用缓存的构建可按容差保留一份细分结果。每条路径的细分数组最多保留 8 KiB，首次使用只记录访问，修改命令会使其失效。布尔扫描和结果轮廓仍在每次调用时计算。构造命令数已知的路径时，可用 `path.ReserveCommands(n)` 预留空间。
+CPU 灰度抗锯齿在设备空间中处理曲线轮廓的连接点。纵坐标向最近的四分之一像素采样行移动，移动量不超过原距离的一半，也不超过绘制容差的一半。在采样行分界前的 1/256 像素内连续过渡。每段曲线按实际端点位移扣减细分容差。纯直线轮廓、布尔结果的原始命令、命中测试、虚线细分、二值扫描和 XPU 三角化保留各自的坐标。
+
+需要处理运算失败时用 `TryCombinePaths(a, b, op)`。成功的空集返回一个不含命令的 `Path`，无法闭合或超过求解预算时返回 `std::nullopt`。`CombinePaths` 与 `Path::Combine` 在这种情况下报告运行时错误。旧的容差参数仍检查范围，曲线求交失败时不会把曲线改成折线。构造命令数已知的路径时，可用 `path.ReserveCommands(n)` 预留空间。
+
+默认布尔实现采用本地改写的 Skia m144 PathOps 算法和部分派生代码，见[内核说明](geometry/boolean/README.md)与[许可](geometry/boolean/LICENSE)。默认接口保留参考实现的输出顺序，包括同一轮廓重复经过接触顶点的情况。希望将重复顶点拆成独立闭环时，可以调用 `TryCombineSimplePaths`。两种模式均可直接交给 CPU 绘制。
 
 ## 命令录制与回放
 
@@ -201,7 +247,7 @@ canvas.Restore();
 
 ### 选择目标系统
 
-所有目标默认提供内存、帧缓冲和宿主回调入口，Apple 目标另有独立的 Core Video 开关。各系统的配置位于 `platform/<目标名>/profile.lua`，使用相同协议的系统共享适配器。启用 `--picasso_native_window=y` 后，xmake 按目标工具链选择窗口适配器。`Platform::TargetName()` 返回当前库的目标名，`Platform::Supports(WindowSystem::X11)` 等查询反映编译时能力，实际连接和窗口仍由应用提供。
+所有目标默认提供内存、帧缓冲和宿主回调入口，Apple 目标另有独立的 Core Video 开关。各系统的配置位于 `platform/profiles.lua`，使用相同协议的系统共享适配器。启用 `--picasso_native_window=y` 后，xmake 按目标工具链选择窗口适配器。`Platform::TargetName()` 返回当前库的目标名，`Platform::Supports(WindowSystem::X11)` 等查询反映编译时能力，实际连接和窗口仍由应用提供。
 
 | 系统 | `--picasso_backend` | 原生窗口或宿主输入 |
 | --- | --- | --- |
@@ -294,6 +340,46 @@ python3 benchmark/run-clean.py --picasso_only=y -m release \
 
 如需加入路径布尔基准，可用 `--picasso_bench_skia_pathops=builtin` 连接包含 PathOps 的 Skia 库，或用该选项指定独立的 PathOps 静态库。
 
+### 布尔运算和 CPU 像素对照
+
+对照程序使用单独构建的 Skia m144 和 Cairo。Picasso 目标不链接这两个外部库。以下为关闭 XPU 的配置示例，请使用与参考库 ABI 一致的头文件和链接参数。
+
+```sh
+python3 benchmark/run-clean.py --picasso_only=y --picasso_xpu=n -m release \
+  --picasso_bench_skia_root=/path/to/skia \
+  --picasso_bench_skia_libdir=/path/to/skia/libraries \
+  --picasso_bench_skia_pathops=/path/to/libpathops.a \
+  --picasso_xpu_cairo=/path/to/cairo-prefix \
+  -- xmake run picasso_pathops_tests --geometry --dense --full --report /tmp/geometry.csv
+```
+
+`picasso_pathops_tests` 用 4096 对输入、5 种运算和 4 对填充规则检查返回状态、完整命令流和忽略方向与顺序的边集合。`QuadraticTo` 保留原生二次曲线。遍历 `Commands()` 时需处理新增的 `PathVerb::QUADRATIC`，`points_[0]` 是控制点，`points_[1]` 是终点。只处理三次曲线的调用方可用 `CubicPoints(start)` 升阶。严格验收仍要求命令顺序、坐标和填充规则一致。`--dense` 对命令不相同的结果在每个像素内取一个非整数点，比较两条输出路径的内部判定。发生争议时再用两个输入路径的包含关系计算真值。采样不能证明连续区域等价。
+
+- `--stress` 追加验证另一组 8192 对随机输入。`--tangencies` 验证仿射变换后的相切曲线。
+- `--fixtures <文件>` 读取外部测试输入。运行 `python3 benchmark/picasso/import-pathops.py /path/to/skia/tests/PathOpsBattles.cpp /tmp/paths.txt` 生成测试文件，增加 `--raw` 保留原始坐标。
+- `--topology` 检查重复顶点、单段回环和可能的横穿。`--simple` 切换到独立的闭环处理器。拓扑和采样检查不构成一般性的几何证明。
+- `--contacts` 改用种子 4096 至 4111 的 320 项接触测试，覆盖部分重合、反向曲线、相切、退化和接近重合的曲线。
+- `--membership` 对每次运算额外检查 8 × 8 个采样点，比较 Picasso 输出与两个操作数按布尔规则计算的真值。`Path::Contains` 在原曲线上用控制多边形和递归二分计算绕数，不量化到像素网格。旧参数 `tolerance` 仍校验范围，不控制判定精度。可用下面的整数脚本独立复核。
+- `--geometry` 将双方的布尔结果都交给 Skia CPU 绘制。省略该选项时分别交给各自的 CPU 绘制。在已启用 XPU 的构建中，`--gpu` 可改为对比 Picasso 设备回读与 Skia CPU。
+- `--cpu-skia` 和 `--cpu-cairo` 将同一份 Picasso 布尔结果分别交给 Picasso CPU 和一个参考 CPU 后端。两者单独验收光栅化，仍记录布尔差异。
+- `--full` 逐张比较双方成功的全部 64×64 白色透明底图，覆盖二值和灰度抗锯齿。CSV 的 `aa=-1` 表示没有比较图像。默认诊断阈值为平均 Alpha 绝对误差不超过 1，差值大于 16 的像素总比例不超过 1%，每张二值图最多 90 个、灰度图最多 164 个。`--pixels` 单独检查光栅阈值。
+- `--seed 1477 --dense --dump` 可复现指定输入并打印坐标、命令和争议点。严格检查发现差异会返回非零退出码。
+- 用 `--seed 9336 --cpu-skia --dump` 可复现 m144 的反向差集光栅差异。这个四边形的短边两端量化到同一行，凸多边形扫描可能丢失上半部分。原始对照仍按相同门槛报告差异。`picasso_tests` 中的 `TestReverseDifferenceArea` 用两个输入三角形逐像素裁剪并积分，独立检查差集的覆盖率。
+
+- `picasso_cpu_comparison --require-3x` 对比矩形、三次曲线、自交、带孔路径和布尔差集的保留与重建绘制。三种后端接收相同的预生成差集，计时区间不包含求交。每项预热 6 帧，轮换后端顺序，取 21 帧的中位数，每帧 256 次绘制。使用相同 CPU 内存表面尺寸，清屏在计时区间外。各场景对 Skia 和 Cairo 的耗时比均需达到 3。默认重建场景每帧重复同一组坐标，允许跨帧复用覆盖数据。追加 `--streaming` 只跑每帧换新坐标的 10 项重建测试，三方共享计时前生成的同一批输入。`--require-skia` 单独检查每项 Skia 耗时除以 Picasso 耗时是否严格大于 1。`picasso_skia_bench --pathops --require-3x` 单独比较布尔运算耗时。重复输入、31 相位循环与全新输入分别计时，前两类可以命中缓存。
+
+`benchmark/picasso/verify-pathops.py` 额外检查集合语义。它将输出的二进制浮点坐标无损转换到整数网格，分别在原操作数和输出上计算射线绕数。遇到曲线时，对控制多边形界限不足以判断的部分做精确二分。边界命中或到达递归上限均保留为未决并使程序返回非零，另在四个方向距离 1/4096 处采样。遇到未决点，CSV 同时记录两条输出的直线命中、内部、外部或未决状态。即使输出状态相同，仍不将该点计入已判定的集合真值。该检查只证明已判定点上的成员关系。完整命令和 Skia 一致性仍由上述严格对照单独检查。
+
+```sh
+python3 benchmark/picasso/verify-pathops.py \
+  --binary /path/to/picasso_pathops_tests --grid 8 --report /tmp/truth.csv
+/path/to/picasso_pathops_tests --seed 1477 --geometry --dense --dump > /tmp/seed-1477.txt 2>&1
+python3 benchmark/picasso/verify-pathops.py /tmp/seed-1477.txt \
+  --grid 64 --report /tmp/exact.csv
+```
+
+
+
 在 macOS 上配置 `--picasso_bench_skia_text=y` 并向 `picasso_skia_bench` 传入 `--font /path/to/font.ttf`，可用同一份字体比较宽度测量、固定文本和每帧变化的文本。编译两个 CPU 对照目标后，运行 `python3 benchmark/picasso/check-performance.py <可执行文件所在目录> --runs 5 --font /path/to/font.ttf`。任意场景在任意一轮未达 3 倍，程序返回非零。
 
 要对照原生 Metal，把 `--picasso_bench_skia_libdir` 指向同版本、启用 Ganesh 和 Metal 的 Skia 构建目录，加上 `--picasso_bench_skia_metal=y`，运行 `picasso_metal_frame_bench`。测试使用同一组绘制调用和单采样 BGRA8 离屏目标，预热并逐像素核对 16 个相位。计时包括绘制与提交，分别记录逐帧等待 GPU、每三帧等待一次 GPU，以及逐帧等待并读回 CPU 内存。每种模式测 9 批，每批 48 帧，包含最后一次等待。窗口交换、屏幕合成、垂直同步均在计时范围之外。
@@ -349,8 +435,8 @@ python3 benchmark/run-clean.py --picasso_only=y -m release -- xmake run picasso_
 
 对同一组 320×180 输入，模糊按行过滤，每处理最多 8 行就将结果分块转置。双轴共用一张全尺寸中间图像。对比调整缓存访问前后的版本，预热精确模糊中位数从 580.3 降至 557.9 微秒，快速模糊从 370.5 降至 349.1 微秒。64 MiB 扫描后，快速模糊从 374.0 降至 358.0 微秒。
 
-路径布尔运算复用当前和相邻扫描带的水平边数据。重叠曲线交集预热后从 64.7 降至 61.7 微秒，64 MiB 扫描后从 74.3 降至 71.8 微秒。布尔结果只含直线段时，单点命中查询直接遍历路径命令。五轮交替运行的中位数从 2.071 降至 0.678 微秒，旧版范围为 2.025 至 2.111 微秒，新版范围为 0.633 至 0.691 微秒。以上分项耗时来自同机的 Picasso 版本间对照。
+旧版扫描带求解器复用当前和相邻扫描带的水平边数据。重叠曲线交集预热后从 64.7 降至 61.7 微秒，64 MiB 扫描后从 74.3 降至 71.8 微秒。布尔结果只含直线段时，单点命中查询直接遍历路径命令。五轮交替运行的中位数从 2.071 降至 0.678 微秒，旧版范围为 2.025 至 2.111 微秒，新版范围为 0.633 至 0.691 微秒。以上分项耗时来自同机的 Picasso 版本间对照。
 
-路径布尔运算支持并集、交集、差集、反向差集和异或。轴对齐矩形裁剪满足凸控制多边形条件的单轮廓时，保留原有三次 Bézier 的分段。其他拓扑使用线性化轮廓。
+默认曲线布尔求解器的输入预算、内存生命周期与缓存条件见[内核说明](geometry/boolean/README.md)。运行 `python3 benchmark/picasso/check-style.py --kernel` 可检查全模块文件结构和格式，并独立编译布尔内核头文件与实现。跨平台构建和逐项的契约语义仍需单独审查。
 
 字体实现包含未微调的 TrueType 轮廓。复杂文本塑形、LCD 文字子像素渲染、CFF 和系统字体发现仍待实现。绘制源仍缺少网格渐变及回调生成的采样源。文档和表面后端仍缺少 PDF、PostScript、SVG 矢量输出、多目标同步输出、独立子表面及分页。SVG 输入范围见上文。窗口和设备后端的运行验证需要分别记录目标系统、像素格式、驱动以及真机显示结果。

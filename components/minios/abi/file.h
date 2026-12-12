@@ -36,6 +36,7 @@ constexpr unsigned kMutableStatus    = kAppend | kOpenNonblock;
 constexpr unsigned kOpenDirectory    = 0x10000;
 constexpr unsigned kOpenNoFollow     = 0x20000;
 constexpr unsigned kModeDirectory    = 0040000;
+constexpr unsigned kModeSocket       = 0140000;
 constexpr unsigned kModeRegular      = 0100000;
 constexpr unsigned kModeSymbolicLink = 0120000;
 

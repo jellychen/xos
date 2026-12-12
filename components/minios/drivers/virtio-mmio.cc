@@ -32,9 +32,14 @@ void ResetTransport(Device& device) noexcept {
  * @param device Mapped transport.
  * @param required Device features that the driver uses.
  * @param forbidden Features requiring unsupported semantics.
- * @return Whether queues can be programmed.
+ * @param optional Optional low feature bits, replaced with the accepted subset.
+ * @return True if the requested features were accepted.
  */
-bool BeginVirtio(Device& device, uint32_t required, uint32_t forbidden) noexcept {
+bool BeginVirtio(
+    Device&   device,
+    uint32_t  required,
+    uint32_t  forbidden,
+    uint32_t* optional) noexcept {
     const uintptr_t base = device.Resource().base_;
     if (device.Resource().size_ < 0x200 || !device.Manage(ResetTransport)) {
         return false;
@@ -47,6 +52,10 @@ bool BeginVirtio(Device& device, uint32_t required, uint32_t forbidden) noexcept
     Mmio32(base + 0x14)     = 1;
     if ((features & required) != required || (features & forbidden) || !(Mmio32(base + 0x10) & 1)) {
         return false;
+    }
+    if (optional) {
+        *optional &= features;
+        required |= *optional;
     }
     Mmio32(base + 0x24) = 0;
     Mmio32(base + 0x20) = required;

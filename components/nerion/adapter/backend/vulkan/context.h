@@ -100,8 +100,8 @@ public:
     /**
      * @brief Return whether four portable canvas sample locations are enabled on this device.
      */
-    [[nodiscard]] bool SupportsWebGlMsaa() const noexcept {
-        return webgl_msaa_;
+    [[nodiscard]] bool SupportsMirroredMsaa() const noexcept {
+        return mirrored_msaa_;
     }
 
     /**
@@ -126,6 +126,11 @@ public:
      * @brief Logical device owning shaders, buffers, images, and synchronization objects.
      */
     VkDevice device_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Share driver compilation results across mesh and shadow variants on this device.
+     */
+    VkPipelineCache pipeline_cache_{VK_NULL_HANDLE};
 
     /**
      * @brief Queue shared by graphics, copy and presentation commands.
@@ -172,7 +177,7 @@ private:
     /**
      * @brief Whether custom four-sample locations and compatible depth images are supported.
      */
-    bool webgl_msaa_{};
+    bool mirrored_msaa_{};
 
     /**
      * @brief Native RGB blend factors can consume constant alpha on this logical device.

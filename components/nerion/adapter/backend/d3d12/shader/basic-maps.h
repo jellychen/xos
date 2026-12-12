@@ -123,7 +123,8 @@ NXR_COLOR_RESULT BasicMapsFragment(Varying input
      * refraction. The optional strength map contributes only its red channel.
      */
     const int flags = int(basicCube.controls.w);
-    const float facing = front == (basicCubeNormal[3][3] > 0.0) ? 1.0 : -1.0;
+    const float winding = basicCubeNormal[3][3];
+    const float facing = winding == 0.0 ? 1.0 : (front == (winding > 0.0) ? 1.0 : -1.0) * RasterYSign();
     const float3 direction = NxrBasicCubeLookup(input.cubeRay, input.cubeBack, facing, flags,
         basicCube.axisX.xyz, basicCube.axisY.xyz, basicCube.axisZ.xyz);
     const float3 cube = SampleMaterialCube(direction, (flags & 2) != 0);

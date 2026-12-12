@@ -1,6 +1,6 @@
 /**
  * @file futex.h
- * @brief Word wait and wake operations shared by the native and Linux ABIs.
+ * @brief Word wait and wake operations shared by the native and compatibility ABIs.
  */
 
 #ifndef MINIOS_ABI_FUTEX_H
@@ -8,7 +8,7 @@
 
 namespace XOS::MiniOS::Abi {
 
-// Match the Linux private futex operation numbers at the syscall boundary.
+// Match the compatibility private futex operation numbers at the syscall boundary.
 constexpr unsigned kFutexPrivate        = 128;
 constexpr unsigned kFutexRealtime       = 256;
 constexpr unsigned kFutexWait           = 0;

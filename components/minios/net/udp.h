@@ -13,6 +13,8 @@
 
 namespace XOS::MiniOS::Detail {
 
+struct Process;
+
 // Ordinary Ethernet maximum UDP payload.
 constexpr size_t kUdpPayload = 1472;
 
@@ -55,6 +57,19 @@ SendDatagram(Endpoint source, Endpoint destination, const uint8_t* payload, size
     uint32_t       destination,
     const uint8_t* payload,
     size_t         length) noexcept;
+
+/**
+ * @brief Routes a committed file slice through a shared block and NIC DMA slot.
+ * @param process File owner.
+ * @param source Bound or wildcard local endpoint.
+ * @param destination External peer.
+ * @param fd Readable input descriptor.
+ * @param offset Explicit file position.
+ * @param length Number of application bytes.
+ * @return Queued payload length or negative error.
+ */
+[[nodiscard]] int SendFileDatagram(Process& process, Endpoint source, Endpoint destination, uint64_t fd,
+                     uint64_t offset, unsigned length) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

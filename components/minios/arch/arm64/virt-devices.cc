@@ -6,6 +6,8 @@
 #include "arch/arm64/virt-devices.h"
 
 #include "arch/platform.h"
+#include "arch/arm64/clock.h"
+#include "kernel/alarm.h"
 #include "drivers/mmio.h"
 #include "drivers/virtio-block.h"
 #include "drivers/virtio-input.h"
@@ -49,6 +51,24 @@ void InitializeVirtDevices() noexcept {
             HaltCpu();
         }
     }
+}
+
+bool SuspendVirtDevices(unsigned milliseconds) noexcept {
+    if (g_virt.Suspended()) {
+        return g_virt.Resume();
+    }
+    if (!g_virt.Suspend()) {
+        return false;
+    }
+    // A managed transport reset must complete before the driver releases DMA storage.
+    const uint64_t start = CounterNow();
+    SleepKernel(milliseconds);
+    ResumeClock(start);
+    if (g_virt.Resume()) {
+        return true;
+    }
+    // The bus rolled back the partial probe. Retry once with all DMA pages available.
+    return g_virt.Resume();
 }
 
 /**

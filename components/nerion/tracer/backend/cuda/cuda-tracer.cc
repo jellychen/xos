@@ -8,7 +8,7 @@
 #include "../../trace-device-scene.h"
 #include "../../trace-exception.h"
 #include "../../trace-gpu-work.h"
-#include <trace-shader-sources.h>
+#include <cuda/shader/trace-sources.h>
 
 #include <cuda.h>
 

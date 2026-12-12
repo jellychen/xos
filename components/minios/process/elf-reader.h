@@ -21,14 +21,16 @@ struct ElfReader {
      * @param machine Required ELF e_machine.
      * @param wide True for ELF64, false for ELF32.
      * @param little True for little-endian byte order.
-     * @return True for a supported ET_EXEC header.
+     * @param pie Require ET_DYN for interpreter dispatch instead of ET_EXEC.
+     * @return True for a supported header.
      */
     [[nodiscard]] bool Open(
         const unsigned char* image,
         size_t               size,
         unsigned             machine,
         bool                 wide,
-        bool                 little) noexcept;
+        bool                 little,
+    bool                 pie = false) noexcept;
 
     /**
      * @brief Decodes one program header and checks readable extents for load records.

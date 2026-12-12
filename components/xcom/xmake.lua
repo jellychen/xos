@@ -30,7 +30,8 @@ if platform.tools then
         add_deps("xcom_sdk")
         add_files("tools/idl-main.cc", "tools/interface-spec.cc", "tools/generate.cc", "tools/project.cc",
             "tools/tool-files.cc", "../../common/json/parser.cc", "../../common/types/value.cc",
-            "../../common/uuid/uuid.cc", "../../common/numerics/secure-random.cc")
+            "../../common/uuid/uuid.cc", "../../common/uuid/name.cc", "../../common/uuid/value.cc",
+            "../../common/numerics/secure-random.cc")
         add_installfiles("../../common/json/nlohmann/(LICENSE.MIT)",
             {prefixdir = "share/xcom/licenses/nlohmann-json"})
         if is_plat("windows", "mingw") then

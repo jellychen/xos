@@ -60,6 +60,11 @@ public:
      * @brief Mark a crease when incident normals exceed the user angle.
      */
     bool crease_{false};
+
+    /**
+     * @brief Whether the emitting face traverses this edge opposite the sorted key.
+     */
+    bool reversed_{false};
 };
 
 /**
@@ -97,7 +102,11 @@ public:
     }
 
     std::unordered_map<std::uint64_t, Edge> edges;
-    // Keep input order for deterministic output without sorting the extracted edges.
+    /*
+     * Only the lookup key is undirected. Native line rasterizers may exclude
+     * the terminal endpoint, so reversing a segment changes blended corners.
+     * Keep the first face's winding for wireframes and unpaired boundaries.
+     */
     std::vector<std::uint64_t> edgeOrder;
     for (std::size_t first = 0; first < elements; first += 3) {
         const auto index = [&](std::size_t offset) {
@@ -123,10 +132,18 @@ public:
             const auto key            = (std::uint64_t{a} << 32) | b;
             const auto [it, inserted] = edges.try_emplace(key, Edge{normal});
             if (inserted) {
+                it->second.reversed_ = ids[edge] != a;
                 edgeOrder.push_back(key);
             } else if (threshold) {
                 ++it->second.incidence_;
-                it->second.crease_ |= glm::dot(normal, it->second.normal_) <= *threshold;
+                /*
+                 * A crease becomes drawable when the second face meets the
+                 * angle criterion. Use that face's direction just once.
+                 */
+                if (!it->second.crease_ && glm::dot(normal, it->second.normal_) <= *threshold) {
+                    it->second.crease_   = true;
+                    it->second.reversed_ = ids[edge] != a;
+                }
             }
         }
     }
@@ -135,9 +152,10 @@ public:
     for (const auto key : edgeOrder) {
         const auto& edge = edges.at(key);
         if (!threshold || edge.incidence_ == 1 || edge.crease_) {
-            lines.insert(
-                lines.end(),
-                {static_cast<std::uint32_t>(key >> 32), static_cast<std::uint32_t>(key)});
+            const auto a = static_cast<std::uint32_t>(key >> 32);
+            const auto b = static_cast<std::uint32_t>(key);
+            lines.push_back(edge.reversed_ ? b : a);
+            lines.push_back(edge.reversed_ ? a : b);
         }
     }
     // Drop hidden vertices when all candidate edges fall below the crease threshold.

@@ -99,6 +99,9 @@ void DiscardSignals(SignalQueue& queue, uint64_t mask) noexcept;
  */
 [[nodiscard]] int ChangeSignalMask(Thread& thread, const uint64_t* args) noexcept;
 
+/** @brief Completes a mask change on the leasing CPU when no signal or fault needs CPU 0. */
+[[nodiscard]] bool TryWorkerSignalMask(Thread& thread, uint64_t* args) noexcept;
+
 /**
  * @brief Writes the subset of blocked signals that are pending for the caller.
  * @param thread Caller and owner of the output address.

@@ -3,7 +3,7 @@
  * @brief PL011 and interrupt controller wiring for Arm Versatile and Arm virt.
  */
 
-#include "compat/linux/platform.h"
+#include "compat/driver/platform.h"
 #include "arch/platform.h"
 #if defined(MINIOS_FOREGROUND_USER)
 #include "arch/foreground.h"
@@ -303,7 +303,7 @@ unsigned DispatchVirtInterrupt() noexcept {
     if (interrupt == kVirtConsoleInterrupt) {
         DispatchConsole();
     } else if (interrupt == 34) {
-        DispatchLinuxInterrupt(interrupt);
+        DispatchCompatInterrupt(interrupt);
     }
 #if defined(MINIOS_HAS_POSIX)
     HandleProcessInterrupt(interrupt);

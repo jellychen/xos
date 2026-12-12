@@ -84,7 +84,7 @@ auto WithOfficialForest(const std::filesystem::path& path, const auto& render) {
     };
     scene.background_ = Color{linear(246), linear(238), linear(220), 1};
     scene.SetMsaaSamples(4);
-    scene.webgl_msaa_ = true;
+    scene.mirrored_msaa_ = true;
     PerspectiveCamera camera{45, 0.1f, 100};
     const SceneView   view{scene, camera};
     return render(view, [&](unsigned frame) {
@@ -165,14 +165,14 @@ Image CaptureAvifForest(Isolated& renderer, const std::filesystem::path& path) {
 Image CaptureOfficialForest(Isolated& renderer, const std::filesystem::path& path) {
     return WithOfficialForest(path, [&](const SceneView& view, const auto& pose) {
         return CaptureOfficialFrames(renderer, view, pose, kOfficialCaptureFrames,
-                                     OutputTransform::WebGl(ToneMapping::NONE), true);
+                                     OutputTransform::DisplaySrgb(ToneMapping::NONE), true);
     });
 }
 
 /** @copydoc BenchmarkOfficialForest */
 void BenchmarkOfficialForest(const IsolatedOptions& options, const std::filesystem::path& path) {
     WithOfficialForest(path, [&](const SceneView& view, const auto& pose) {
-        BenchmarkOfficialFrames(options, view, pose, OutputTransform::WebGl(ToneMapping::NONE),
+        BenchmarkOfficialFrames(options, view, pose, OutputTransform::DisplaySrgb(ToneMapping::NONE),
                                 {}, true);
     });
 }

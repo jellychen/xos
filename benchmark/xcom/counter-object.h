@@ -87,12 +87,12 @@ inline constexpr const char* kCounterAliases[]{"@xos.test/counter;1", "@xos.test
 /**
  * @brief Compile-time descriptor using the counter's generated factory.
  */
-inline constexpr XcomClass kCounterClasses[]{MakeClass<CounterObject>(kCounterAliases)};
+inline constexpr XComClass kCounterClasses[]{MakeClass<CounterObject>(kCounterAliases)};
 
 /**
  * @brief Descriptor shared by the static and dynamic test paths.
  */
-inline constexpr XcomModule kCounterDescriptor = MakeModule(kCounterModule, kCounterClasses);
+inline constexpr XComModule kCounterDescriptor = MakeModule(kCounterModule, kCounterClasses);
 
 }  // namespace XOS::Xcom::Test
 

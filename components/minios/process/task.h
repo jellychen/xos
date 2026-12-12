@@ -27,6 +27,22 @@ struct Process {
      * @brief Process ID or zero for a free slot.
      */
     unsigned id_;
+    /** @brief Global ID of namespace init, or zero in the boot namespace. */
+    unsigned namespace_id_;
+    /** @brief Ephemeral root inode shared by descendants, or the boot root. */
+    unsigned mount_root_;
+    struct SemaphoreMapping* semaphores_;
+
+    /** @brief Converts global process and group IDs to this namespace's numbering. */
+    [[nodiscard]] unsigned LocalId(unsigned global) const noexcept {
+        return namespace_id_ ? (global < namespace_id_ ? 0 : global - namespace_id_ + 1) : global;
+    }
+
+    /** @brief Only namespace roots are visible to the outer supervisor. */
+    [[nodiscard]] bool CanSee(const Process& target) const noexcept {
+        return namespace_id_ == target.namespace_id_ ||
+               (!namespace_id_ && target.id_ == target.namespace_id_);
+    }
     /**
      * @brief Working directory inode, initially the root directory.
      */
@@ -44,9 +60,21 @@ struct Process {
     /**
      * @brief Published threads and contexts waiting for any child in a requested group.
      */
-    Thread*   threads_;
+    Thread* threads_;
     /** @brief Leases borrowing this process's mappings, owned by the boot scheduler. */
     Thread* workers_;
+    /** @brief Circular queue of possible cold-page donors, owned by CPU 0. */
+    Process* next_donor_;
+    Process* previous_donor_;
+    /** @brief RUNNABLE includes leased threads. Idle is recorded on the last park. */
+    unsigned runnable_threads_;
+    uint64_t idle_since_;
+    /** @brief Deferred I/O retaining this address space until exit or exec. */
+    struct RingRequest* ring_requests_;
+    /**
+     * @brief Registered memory owned by this address space across inherited rings.
+     */
+    class RingBuffers* ring_buffers_;
     WaitQueue child_waiters_;
     /**
      * @brief Parent threads waiting for this specific process to change state.
@@ -76,7 +104,7 @@ struct Process {
      * @brief Resource ceilings and pending file-size signal for this syscall.
      */
     ResourceLimits limits_;
-    bool file_limit_signal_;
+    bool           file_limit_signal_;
     /**
      * @brief Dispositions shared by all threads.
      */
@@ -115,7 +143,7 @@ struct Process {
      * @return Live parent ID or zero.
      */
     [[nodiscard]] unsigned ParentId() const noexcept {
-        return parent_ == nullptr ? 0 : parent_->id_;
+        return parent_ == nullptr ? 0 : LocalId(parent_->id_);
     }
 };
 

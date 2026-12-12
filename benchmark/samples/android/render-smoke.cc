@@ -42,7 +42,7 @@ namespace {
 constexpr auto kLogTag = "NXRRenderSmoke";
 
 /**
- * @brief Validate one interior texel of the linear RGBA8 composite.
+ * @brief Validate one interior texel of the RGBA8 composite.
  * @param image Completed offscreen composite.
  * @param x Horizontal coordinate in physical pixels.
  * @param y Vertical coordinate from the top edge in physical pixels.
@@ -62,9 +62,16 @@ void ExpectPixel(const XOS::Nerion::Image& image, int x, int y, const std::array
 
 /**
  * @brief Check the scene and separately composited HUD in a top-down output.
- * @param image Linear RGBA image from the renderer's View tree.
+ * @param image RGBA image from the renderer's View tree.
+ * @param attached Whether an Android window is consuming display RGB.
  */
-void ExpectScene(const XOS::Nerion::Image& image) {
+void ExpectScene(const XOS::Nerion::Image& image, bool attached) {
+    if (attached) {
+        ExpectPixel(image, 1, 1, {99, 120, 137, 255});
+        ExpectPixel(image, 10, 12, {99, 225, 240, 255});
+        ExpectPixel(image, image.size_.width_ / 2, image.size_.height_ / 2, {255, 137, 71, 255});
+        return;
+    }
     ExpectPixel(image, 1, 1, {32, 48, 64, 255});
     ExpectPixel(image, 10, 12, {32, 191, 223, 255});
     ExpectPixel(image, image.size_.width_ / 2, image.size_.height_ / 2, {255, 64, 16, 255});
@@ -219,7 +226,7 @@ struct SmokeHost {
             renderer_->SetClearColor(*scene_.background_);
             renderer_->CreateView<SceneView>(scene_, camera_);
             CreateHud();
-            ExpectScene(renderer_->RenderToImage({96, 64}));
+            ExpectScene(renderer_->RenderToImage({96, 64}), true);
             if (use_skia_) {
                 if (skia_paints_ != 1) {
                     throw std::runtime_error("The first Android readback did not paint the Skia HUD");
@@ -286,7 +293,7 @@ struct SmokeHost {
                 throw std::runtime_error("Detached ANativeWindow accepted a presentation");
             }
             if (last_presented_.width_ > 0 && last_presented_.height_ > 0) {
-                ExpectScene(renderer_->ComposeToImage(last_presented_));
+                ExpectScene(renderer_->ComposeToImage(last_presented_), false);
                 __android_log_print(
                     ANDROID_LOG_INFO, kLogTag, "NXR_DETACHED_VIEWS_RETAINED generation=%u", attachment_);
             }

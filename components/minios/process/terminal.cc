@@ -18,6 +18,7 @@
 #include "arch/platform.h"
 #include "process/descriptor.h"
 #include "process/io-wait.h"
+#include "net/local-socket.h"
 #include "process/pipe.h"
 #include "process/process.h"
 #include "process/signal.h"
@@ -449,14 +450,14 @@ bool LineReadable(const Terminal& terminal) noexcept {
  * @return Read byte count, EOF, a negative error or the I/O wait marker.
  */
 int64_t ReadLineInput(
-    Terminal&       terminal,
-    Thread&         thread,
-    uintptr_t       output,
-    size_t          size,
-    bool            nonblocking,
-    bool            hungUp,
-    const IoVector* vectors,
-    unsigned        entries) noexcept {
+    Terminal&        terminal,
+    Thread&          thread,
+    uintptr_t        output,
+    size_t           size,
+    bool             nonblocking,
+    bool             hungUp,
+    const IoVectors* vectors,
+    unsigned         entries) noexcept {
     if (size == 0 || (hungUp && terminal.count_ == 0)) {
         return 0;
     }
@@ -465,8 +466,8 @@ int64_t ReadLineInput(
     }
     const bool   canonical = HasMode(terminal, kLocalCanonical);
     const size_t limit     = size < kTransferSize ? size : kTransferSize;
-    const bool   ready     = canonical || nonblocking || hungUp ? terminal.count_ != 0
-                                                                : RawReadReady(terminal, thread, limit);
+    const bool   ready = canonical || nonblocking || hungUp ? terminal.count_ != 0
+                                                            : RawReadReady(terminal, thread, limit);
     if (!ready) {
         return nonblocking ? -kAgain : kWaitForIo;
     }
@@ -486,7 +487,7 @@ int64_t ReadLineInput(
             break;
         }
     }
-    if (vectors ? !ScatterInput(thread.process_->space_, vectors, entries, bytes, copied)
+    if (vectors ? !ScatterInput(thread.process_->space_, *vectors, entries, bytes, copied)
                 : !thread.process_->space_.Write(output, bytes, copied)) {
         return -kFault;
     }
@@ -550,12 +551,12 @@ bool TerminalReadable() noexcept {
  * @return Bytes copied, EOF, a negative error or the internal I/O wait marker.
  */
 int64_t ReadTerminal(
-    Thread&         thread,
-    uintptr_t       output,
-    size_t          size,
-    bool            nonblocking,
-    const IoVector* vectors,
-    unsigned        entries) noexcept {
+    Thread&          thread,
+    uintptr_t        output,
+    size_t           size,
+    bool             nonblocking,
+    const IoVectors* vectors,
+    unsigned         entries) noexcept {
     ReceiveTerminalInterrupt();
     return ReadLineInput(g_terminal, thread, output, size, nonblocking, false, vectors, entries);
 }
@@ -686,7 +687,7 @@ int64_t ControlLine(
 }
 
 /**
- * @brief Handles native and Linux-compatible serial terminal requests.
+ * @brief Handles native and compatible serial terminal requests.
  * @param thread Calling thread.
  * @param args Descriptor number, request and scalar value or user pointer.
  * @return Zero, a negative ABI error or the internal I/O wait marker.
@@ -695,6 +696,10 @@ int64_t ControlTerminal(Thread& thread, const uint64_t* args) noexcept {
     const Descriptor* slot = ResolveDescriptor(*thread.process_, args[0]);
     if (slot == nullptr) {
         return -kBadDescriptor;
+    }
+    if (slot->Get()->kind_ == DescriptorKind::LOCAL_SOCKET && args[1] == kTtyBytes) {
+        const int available = static_cast<int>(LocalAvailable(*slot->Get(), true));
+        return thread.process_->space_.Write(args[2], &available, sizeof(available)) ? 0 : -kFault;
     }
     if (slot->Get()->kind_ == DescriptorKind::EPOLL) {
         return ControlEpollPolling(*thread.process_, *slot->Get(), args[1], args[2]);

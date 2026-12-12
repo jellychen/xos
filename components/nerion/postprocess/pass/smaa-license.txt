@@ -35,7 +35,7 @@ The views and conclusions contained in the software and documentation are
 those of the authors and should not be interpreted as representing official
 policies, either expressed or implied, of the copyright holders.
 
-Three.js r187 WebGL reference and embedded bitmap source
+Three.js r187 SMAA reference and embedded bitmap source
 https://github.com/mrdoob/three.js/tree/r187
 
 The MIT License

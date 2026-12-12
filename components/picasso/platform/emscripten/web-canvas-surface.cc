@@ -14,6 +14,7 @@
 EM_JS_DEPS(picasso_canvas, "$UTF8ToString");
 #endif
 
+// clang-format off
 /**
  * @brief Queries the backing dimensions or publishes one packed frame.
  * @param selector Null-terminated selector, empty for the module canvas.
@@ -21,7 +22,6 @@ EM_JS_DEPS(picasso_canvas, "$UTF8ToString");
  * @param pixels Straight RGBA bytes, or null for a dimension query.
  * @return One on success, zero when the host cannot access or update the canvas.
  */
-// clang-format off
 EM_JS(int, PicassoWebCanvas, (const char* selector, int* size, const unsigned char* pixels), {
     try {
         const query = UTF8ToString(selector);

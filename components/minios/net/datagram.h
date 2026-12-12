@@ -18,6 +18,8 @@ struct Datagram {
      * @brief Sending address and port.
      */
     Endpoint source_;
+    /** @brief Next unread packet in arrival order. */
+    Datagram* next_;
     /**
      * @brief Payload length in bytes.
      */

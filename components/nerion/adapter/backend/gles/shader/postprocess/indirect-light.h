@@ -6,10 +6,10 @@
 #ifndef NXR_ADAPTER_GLES_INDIRECT_LIGHT_SHADER_H
 #define NXR_ADAPTER_GLES_INDIRECT_LIGHT_SHADER_H
 
-#include "../../../../glsl-emissive-diffuse.h"
-#include "../../../../glsl-screen-diffuse.h"
-#include "../../../../glsl-screen-response.h"
-#include "../../../../indirect-history-shading.h"
+#include "emissive-diffuse-kernel.h"
+#include "indirect-history-shading.h"
+#include "screen-diffuse-kernel.h"
+#include "screen-response-kernel.h"
 
 #include <string>
 
@@ -21,7 +21,7 @@ namespace XOS::Nerion::Detail {
  * @return Fully assembled GLSL source for the selected stage.
  */
 inline std::string GlesIndirectSource(const char* stage) {
-    return std::string{"#version 300 es\n#define NXR_GLES\n"}
+    return std::string{"#version 300 es\n"}
         .append(stage)
         .append(R"glsl(
 precision highp float;
@@ -45,13 +45,13 @@ vec4 ReadEmitter(uint index) {
 }
 #endif
 )glsl")
-        .append(glslScreenResponse).append(glslEmissiveDiffuse)
-        .append(glslScreenDiffuse)
-        .append(glslIndirectHistoryInputs)
+        .append(kGlesScreenResponse).append(kGlesEmissiveDiffuse)
+        .append(kGlesScreenDiffuse)
+        .append(kGlesIndirectHistoryInputs)
         .append("#ifdef NXR_GI_TEMPORAL\n")
-        .append(indirectHistoryKernel)
+        .append(kGlesIndirectHistoryKernel)
         .append("#endif\n")
-        .append(glslIndirectHistoryMain);
+        .append(kGlesIndirectHistoryMain);
 }
 
 }  // namespace XOS::Nerion::Detail

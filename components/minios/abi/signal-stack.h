@@ -1,6 +1,6 @@
 /**
  * @file signal-stack.h
- * @brief Linux AArch64 and native POSIX alternate signal stack ABI.
+ * @brief Compatibility AArch64 and native POSIX alternate signal stack ABI.
  */
 
 #ifndef MINIOS_ABI_SIGNAL_STACK_H

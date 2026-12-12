@@ -16,6 +16,34 @@ namespace XOS::Picasso::Detail {
 namespace {
 
 /**
+ * @brief Place a curve junction between its exact position and a quarter-pixel scan row.
+ * @param point Original device-space endpoint.
+ * @param budget Maximum allowed vertical movement in device pixels.
+ * @return Adjusted endpoint with its original abscissa.
+ */
+[[nodiscard]] Point AlignJunction(Point point, double budget) noexcept {
+    /*
+     * Keep half the original phase so nearby edges cannot collapse onto a
+     * common row. Quarter-pixel ties belong to the upper sample. Interpolate
+     * the last device subpixel before that boundary to avoid a jump in motion.
+     */
+    constexpr double kRowStep  = 0.25;
+    constexpr double kHalfStep = kRowStep * 0.5;
+    constexpr double kSubpixel = 1.0 / 256.0;
+    const double     nearest   = std::floor(point.y_ / kRowStep + 0.5) * kRowStep;
+    const double     phase     = point.y_ - nearest;
+    if (phase > kHalfStep - kSubpixel) {
+        const double start  = std::min((kHalfStep - kSubpixel) * 0.5, budget);
+        const double end    = std::min(kHalfStep * 0.5, budget);
+        const double weight = (phase - (kHalfStep - kSubpixel)) / kSubpixel;
+        point.y_ += (start + end) * weight - start;
+    } else {
+        point.y_ -= std::clamp(phase * 0.5, -budget, budget);
+    }
+    return point;
+}
+
+/**
  * @brief Tests whether a control lies within tolerance of the closed chord segment.
  * @param point Control point to test.
  * @param from Chord start.
@@ -120,8 +148,8 @@ std::size_t EstimateContourPoints(
             count >= kLimit) {
             break;
         }
-        const auto& p = command.points_;
-        if (command.verb_ == PathVerb::CUBIC) {
+        const auto p = command.CubicPoints(from);
+        if (command.IsCurve()) {
             const double bend = std::max(
                 {std::abs(from.x_ - 2 * p[0].x_ + p[1].x_),
                  std::abs(from.y_ - 2 * p[0].y_ + p[1].y_),
@@ -155,23 +183,30 @@ std::vector<Contour> FlattenPath(const Path& path, double tolerance) {
  * @param path Absolute path geometry.
  * @param tolerance Maximum cubic control deviation in path units.
  * @param contours Storage available for reuse until the next draw.
- * @param fixedCubics Whether the original control points lie exactly on the dash grid.
+ * @param sampling Coordinate treatment for this consumer. The dash grid requires aligned controls.
+ * @throws std::invalid_argument If tolerance is nonfinite or below 1/65536.
+ * @throws std::length_error If a curve exceeds the subdivision limit.
+ * @throws std::bad_alloc If the contour storage cannot grow.
  */
 void FlattenPath(
     const Path&           path,
     double                tolerance,
     std::vector<Contour>& contours,
-    bool                  fixedCubics) {
+    CurveSampling         sampling) {
     if (!std::isfinite(tolerance) || tolerance < 1.0 / 65536.0) {
         Detail::Fail<std::invalid_argument>("Picasso cubic tolerance out of range");
     }
 
     /*
-     * A command after Close starts at the closed contour's first point.
+     * Keep current and origin in source coordinates for degree elevation
+     * and commands following Close. Only the output vertices are aligned.
+     * Used counts live contours and budget limits their vertical correction.
      */
     Point       current{};
     const auto  commands = path.Commands();
     std::size_t used     = 0;
+    double      budget   = 0.0;
+    Point       origin{};
 
     /**
      * @brief Starts an independent contour, reusing its point array when possible.
@@ -188,11 +223,28 @@ void FlattenPath(
         if (vertices.capacity() == 0) {
             vertices.reserve(EstimateContourPoints(commands.subspan(next), current, tolerance));
         }
-        vertices.push_back(current);
+        /*
+         * Linear contours retain their exact positions, even in a compound
+         * path with curved neighbors. A close also ends this contour.
+         */
+        if (sampling == CurveSampling::COVERAGE) {
+            budget = 0.0;
+            for (const auto& segment : commands.subspan(next)) {
+                if (segment.verb_ == PathVerb::MOVE || segment.verb_ == PathVerb::CLOSE) {
+                    break;
+                }
+                if (segment.IsCurve()) {
+                    budget = std::min(tolerance * 0.5, tolerance - 1.0 / 65536.0);
+                    break;
+                }
+            }
+        }
+        origin = current;
+        vertices.push_back(budget > 0 ? AlignJunction(current, budget) : current);
     };
     for (std::size_t i = 0; i < commands.size(); ++i) {
         const auto& command = commands[i];
-        const auto& points  = command.points_;
+        const auto  points  = command.CubicPoints(current);
         if (command.verb_ == PathVerb::MOVE) {
             current = points[0];
             begin(i + 1);
@@ -201,7 +253,7 @@ void FlattenPath(
         if (command.verb_ == PathVerb::CLOSE) {
             auto& contour   = contours[used - 1];
             contour.closed_ = true;
-            current         = contour.points_.front();
+            current         = origin;
             continue;
         }
         if (contours[used - 1].closed_) {
@@ -209,8 +261,11 @@ void FlattenPath(
         }
         auto& polyline = contours[used - 1].points_;
         if (command.verb_ == PathVerb::LINE) {
-            polyline.push_back(points[0]);
-        } else if (fixedCubics) {
+            current = points[0];
+            polyline.push_back(budget > 0 ? AlignJunction(current, budget) : current);
+            continue;
+        }
+        if (sampling == CurveSampling::DASH_GRID) {
             FlattenFixedCubic(
                 [&](FixedPoint, FixedPoint end) {
                     polyline.push_back({end.x_ / 256.0, end.y_ / 256.0});
@@ -221,11 +276,23 @@ void FlattenPath(
                 FixedPoint::FromDevice(points[2]),
                 tolerance * tolerance * 65536.0,
                 0);
+        } else if (budget > 0) {
+            /*
+             * Bernstein weights are nonnegative and sum to one. Holding
+             * the controls fixed bounds displacement by the larger endpoint
+             * shift, leaving the rest of the tolerance for subdivision.
+             */
+            const Point  from = polyline.back();
+            const Point  end  = AlignJunction(points[2], budget);
+            const double shift =
+                std::max(std::abs(from.y_ - current.y_), std::abs(end.y_ - points[2].y_));
+            const double remaining = tolerance - shift;
+            FlattenCubic(polyline, from, points[0], points[1], end, remaining * remaining, 0);
         } else {
             FlattenCubic(
                 polyline, current, points[0], points[1], points[2], tolerance * tolerance, 0);
         }
-        current = polyline.back();
+        current = sampling == CurveSampling::DASH_GRID ? polyline.back() : points[2];
     }
     contours.resize(used);
 }

@@ -25,7 +25,13 @@ namespace {
  * @return Finite conservative extent, or empty if a position cannot be bounded.
  */
 std::optional<GeometryBounds> ComputeBounds(const auto& positions, auto project) noexcept {
-    // A single pass over immutable positions also detects streams that cannot be culled.
+    /*
+     * An editable mesh may not have received its first vertex yet. It has no
+     * culling volume until its initial attribute stream has been published.
+     */
+    if (positions.empty()) {
+        return std::nullopt;
+    }
     auto low  = std::invoke(project, positions.front());
     auto high = low;
     for (const auto& item : positions) {
@@ -393,6 +399,18 @@ Geometry::Geometry(
                 "Morph position, normal, tangent and color streams must match the vertex count");
         }
         NormalizeAbsoluteMorph(target);
+        /*
+         * Relative normal and tangent channels bypass position bounds. Check them here
+         * before a nonfinite vector can invalidate lighting on every linked instance.
+         */
+        const auto invalid = [](Vec3 v) {
+            return !std::isfinite(v.x_) || !std::isfinite(v.y_) || !std::isfinite(v.z_);
+        };
+        if (std::ranges::any_of(target.normals_, invalid) ||
+            std::ranges::any_of(target.tangents_, invalid) ||
+            (line && std::ranges::any_of(target.positions_, invalid))) {
+            throw std::invalid_argument("Morph vectors must be finite");
+        }
         if (!line && !target.positions_.empty()) {
             // Backends may flush subnormal deltas before multiplication. Include both outcomes.
             const auto flushable = [](float component) {
@@ -408,6 +426,12 @@ Geometry::Geometry(
                 delta->maximum_.Set(flushable(b.x_) ? std::max(b.x_, 0.0f) : b.x_,
                                     flushable(b.y_) ? std::max(b.y_, 0.0f) : b.y_,
                                     flushable(b.z_) ? std::max(b.z_, 0.0f) : b.z_);
+            } else {
+                /*
+                 * A nonempty stream without bounds contains a nonfinite value.
+                 * Reuse this scan rather than validating every position twice.
+                 */
+                throw std::invalid_argument("Morph positions must be finite");
             }
             if (streams.morph_position_bounds_.empty()) {
                 streams.morph_position_bounds_.resize(streams.morph_targets_.size());
@@ -697,6 +721,16 @@ void Mesh::SetGeometry(std::shared_ptr<const Geometry> geometry) {
 }
 
 /**
+ * @brief Publish complete geometry and weights together after validating all channels.
+ * @param targets Authored targets in base vertex order.
+ */
+void Mesh::SetMorphTargets(std::span<const MorphTarget> targets) {
+    if (!targets.empty() || !geometry_->MorphTargets().empty()) {
+        SetGeometry(geometry_->WithMorphTargets(targets));
+    }
+}
+
+/**
  * @brief Patch base vertices while preserving their index order, skin and Morph weight bindings.
  * @param vertices Replacement attributes in vertex order.
  * @param first Index at the start of the replacement range.
@@ -770,6 +804,19 @@ void Mesh::SetMorphWeights(const std::shared_ptr<MorphWeights>& weights) {
         throw std::invalid_argument("Morph weights must match mesh geometry");
     }
     morph_weights_ = weights;
+}
+
+/**
+ * @brief Resolve the authored name before changing the current pose.
+ * @param name Case-sensitive target name.
+ * @param weight Finite influence for the selected target.
+ */
+void Mesh::SetMorphWeight(std::string_view name, float weight) {
+    const auto index = GetMorphTargetIndex(name);
+    if (!index) {
+        throw std::out_of_range("Unknown Mesh morph target");
+    }
+    SetMorphWeight(*index, weight);
 }
 
 }  // namespace XOS::Nerion

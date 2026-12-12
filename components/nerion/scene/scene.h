@@ -194,12 +194,12 @@ public:
     }
 
     /**
-     * @brief Use the WebGL canvas coverage pattern for four-sample SceneViews.
-     * @details Set with SetMsaaSamples(4) when matching a Three.js WebGL capture. This applies
-     * to the scene geometry in both linear and display color. Devices without programmable
-     * sample positions use their native pattern. GLES already rasterizes in canvas order.
+     * @brief Mirror the four-sample coverage pattern along the framebuffer Y axis.
+     * @details Use with SetMsaaSamples(4) to match bottom-up rasterization in linear or display
+     * color. GLES already uses that orientation. Top-down backends use programmable
+     * sample positions or a supported reflected raster path, falling back to native samples.
      */
-    bool webgl_msaa_{};
+    bool mirrored_msaa_{};
 
     /**
      * @brief Request camera-jitter supersampling for each SceneView.

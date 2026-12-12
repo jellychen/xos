@@ -44,6 +44,9 @@ void ForgetKqueueSource(OpenDescription& file, Process* owner = nullptr, unsigne
  * @brief Coalesces changes across independent descriptors for the same inode.
  */
 void NotifyVnode(unsigned inode, uint32_t changes) noexcept;
+
+/** @brief Reports inodes that need mapped-write detection even without a data disk. */
+[[nodiscard]] uint64_t ObservedVnodes() noexcept;
 /**
  * @brief Samples peripheral sources and returns the next active timer deadline.
  */

@@ -9,6 +9,7 @@
 #include "counter-abi.h"
 #include "components/xcom/interface-view.h"
 #include "components/xcom/id.h"
+#include "components/xcom/method-table.h"
 
 #include <utility>
 
@@ -58,13 +59,39 @@ public:
     static constexpr ::XOS::Xcom::Id id_ = XOS_XCOM_TEST_COUNTER_XCOM_IID_INIT;
 
     /**
+     * @brief Fingerprint of the ordered native method table.
+     */
+    static constexpr ::XOS::Xcom::Id signature_ = XOS_XCOM_TEST_COUNTER_XCOM_SIGNATURE_INIT;
+
+    static_assert(
+        signature_ == ::XOS::Xcom::MakeId("7607d559-2d8f-54a8-9437-c06d2d28c9aa"),
+        "XCOM interface headers disagree. Regenerate both with xcom_idl.");
+
+    /**
+     * @brief Method identities paired with local native fields.
+     */
+    using Methods = ::XOS::Xcom::Detail::MethodTable<
+        VTable,
+        ::XOS::Xcom::Detail::MethodSlot<
+            ::XComId XOS_XCOM_TEST_COUNTER_XCOM_METHOD_0_INIT,
+            &VTable::add_>,
+        ::XOS::Xcom::Detail::MethodSlot<
+            ::XComId XOS_XCOM_TEST_COUNTER_XCOM_METHOD_1_INIT,
+            &VTable::read_>>;
+
+    /**
+     * @brief Metadata shared by every implementation of this view.
+     */
+    static constexpr ::XComInterfaceLayout layout_{id_, signature_, &Methods::Find};
+
+    /**
      * @brief Bind the component's member functions to native operations.
      * @tparam Object Component supplying identity and native bindings.
      * @tparam Implementation C++ type declaring the methods.
      */
     template <class Object, class Implementation = Object>
     static constexpr VTable table_{
-        Object::Operations(),
+        Object::Operations(&layout_),
         &Object::template Bind<&InvokeAddOnCounter<Implementation>>,
         &Object::template Bind<&InvokeReadOnCounter<Implementation>>,
     };

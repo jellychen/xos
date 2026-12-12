@@ -75,7 +75,7 @@ void Path::CubicTo(Point control1, Point control2, Point end) {
 }
 
 /**
- * @brief Elevates a quadratic to an exactly equivalent cubic.
+ * @brief Keeps a quadratic control in its native degree.
  * @param control Quadratic control point.
  * @param end Curve endpoint.
  */
@@ -83,30 +83,14 @@ void Path::QuadraticTo(Point control, Point end) {
     ValidatePoint(control);
     ValidatePoint(end);
 
-    /*
-     * A closed contour retains its origin. Other trailing verbs carry the
-     * current point in position zero for a move or line, and two for a cubic.
-     */
-    Point from = control;
-    if (!commands_.empty()) {
-        const auto& last = commands_.back();
-        if (last.verb_ == PathVerb::CLOSE) {
-            for (auto command = commands_.rbegin(); command != commands_.rend(); ++command) {
-                if (command->verb_ == PathVerb::MOVE) {
-                    from = command->points_[0];
-                    break;
-                }
-            }
-        } else {
-            from = last.points_[last.verb_ == PathVerb::CUBIC ? 2 : 0];
-        }
+    subdivision_.reset();
+    if (commands_.empty()) {
+        commands_.reserve(2);
+        commands_.push_back({PathVerb::MOVE, {control}});
     }
-
-    constexpr double kWeight = 2.0 / 3.0;
-    CubicTo(
-        {std::lerp(from.x_, control.x_, kWeight), std::lerp(from.y_, control.y_, kWeight)},
-        {std::lerp(end.x_, control.x_, kWeight), std::lerp(end.y_, control.y_, kWeight)},
-        end);
+    commands_.push_back({
+        PathVerb::QUADRATIC, {control, end}
+    });
 }
 
 /**
@@ -253,6 +237,7 @@ void Path::AddRectangle(Point origin, double width, double height) {
 void Path::Clear() noexcept {
     subdivision_.reset();
     commands_.clear();
+    fill_rule_ = FillRule::WINDING;
 }
 
 /**

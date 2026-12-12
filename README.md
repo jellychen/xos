@@ -42,6 +42,7 @@ UI 控件可在 [components/ui/xmake.config.lua](components/ui/xmake.config.lua)
 - TOML 使用 toml++ 3.5.1 的单头文件 `toml.hpp`，放在 `components/toml/vendor/toml.hpp`。[上游版本](https://github.com/marzer/tomlplusplus/releases/tag/v3.5.1)
 - UI 通过独立的 `flexbox-layouter` 库使用 Yoga 3.2.1。构建前将完整工作副本中包含本项目布局优化的源码复制到 `components/flexbox-layouter/yoga/`。[单独构建布局库](components/flexbox-layouter/README.md)
 - Interpreter 的内置后端使用 QuickJS-NG v0.15.1。构建前将完整工作副本中包含本项目修改的引擎源码复制到 `components/interpreter/quickjs/upstream/`。也可按模块说明配置外部 SDK。[Interpreter 构建说明](components/interpreter/README.md)
+- Picasso 的曲线布尔内核使用本地改写的 Skia chrome-m144 PathOps 代码。构建 Picasso 前，从完整工作副本恢复 `components/picasso/geometry/boolean/` 中 `.gitignore` 列出的文件和目录。[曲线布尔内核说明](components/picasso/geometry/boolean/README.md)
 - Nerion 的 cgltf 1.15、Draco 1.5.9、libwebp 1.6.0、libavif 1.4.2、dav1d 1.5.5、Basis Universal v2.50 和 Zstandard v1.6.0 放在 `components/nerion/asset/` 下各格式的 `vendor/` 目录。Meshopt v1.0 的头文件和三个编解码实现放在 `components/nerion/asset/meshopt/`。这些目录的项目本地版本包含编译配置、符号前缀或源码裁剪，请按原路径复制。
 - Nerion 的 SMAA 查找纹理可用 `python3 components/nerion/postprocess/pass/generate-smaa-lookup.py /path/to/SMAAPass.js` 生成。需要 FFmpeg 和 Three.js r187 的 `examples/jsm/postprocessing/SMAAPass.js`。[固定版本的源文件](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/postprocessing/SMAAPass.js)
 - RobotExpressive 模型和 Themesberg Dashboard 的参考图、字体、头像及图标用于可选样例。恢复路径和上游出处见 [桌面样例资料](benchmark/samples/desktop/assets/README.md)和 [Dashboard 验收文档](benchmark/ui/samples/design/dashboard/design-qa.md)。
@@ -705,7 +706,7 @@ PerspectiveCamera camera;
 camera.Frame(*model.scene_, size);
 
 Isolated renderer;
-renderer.SetOutputTransform(OutputTransform::WebGl(ToneMapping::ACES_FILMIC));
+renderer.SetOutputTransform(OutputTransform::DisplaySrgb(ToneMapping::ACES_FILMIC));
 renderer.SavePng(scene, camera, "preview.png", size);
 ```
 
@@ -720,7 +721,7 @@ scene->SetPostEffects({
     PostEffect::UnrealBloom(0.7f, 0.4f, 0.9f),
     PostEffect::Bokeh(5.0f, 0.025f, 0.06f),
 });
-renderer.SetOutputTransform(OutputTransform::WebGl(ToneMapping::ACES_FILMIC));
+renderer.SetOutputTransform(OutputTransform::DisplaySrgb(ToneMapping::ACES_FILMIC));
 renderer.SetPostEffects({PostEffect::OUTPUT, PostEffect::FXAA});
 
 const auto setImageEffects = [&](bool enabled) {
@@ -736,7 +737,7 @@ const auto setImageEffects = [&](bool enabled) {
 - `scene.SetMsaaSamples(4)` 开启 4× MSAA，传 `1` 关闭。FXAA 或 SMAA 选择一个放进后处理堆栈。可按 View 覆盖 MSAA。
 - `scene.SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{})`、`SetScreenSpaceAmbientOcclusion(ScreenSpaceAmbientOcclusionOptions{})` 和 `SetScreenSpaceReflections(ScreenSpaceReflectionOptions{})` 分别启用屏幕空间间接光、AO 和反射。各自传 `std::nullopt` 关闭。在堆栈中用 `PostEffect::Gtao(...)`、`PostEffect::Ssr(...)` 可控制对应效果的执行顺序。
 - `mesh->outline_ = ObjectOutline{.width_ = 2, .color_ = {1, 0.4f, 0, 1}}` 开启该物体的描边。场景后处理完成后绘制描边，再执行轮廓抗锯齿。`scene.object_outlines_enabled_ = false` 会跳过整个描边 Pass。 [物体描边](#物体描边)
-- `renderer.SetOutputTransform(OutputTransform::WebGl())` 关闭色调映射，保留 WebGL 风格的输出变换。`renderer.SetTransparentBackground(true)` 启用透明清屏，需要透明窗口时由宿主开启 Surface 的 Alpha 合成。
+- `renderer.SetOutputTransform(OutputTransform::DisplaySrgb())` 关闭色调映射，保留显示空间的 sRGB 输出变换。`renderer.SetTransparentBackground(true)` 启用透明清屏，需要透明窗口时由宿主开启 Surface 的 Alpha 合成。
 
 ### 7. Bullet 物理
 
@@ -992,18 +993,18 @@ renderer.Render(scene, camera);
 
 三个后端复用同尺寸、格式和采样数的 3D 附件，在 View 后处理和合成前把色彩与预乘 Alpha 解析到单采样纹理。玻璃读取已解析的透射背景，同时继续使用相机的深度样本做遮挡测试。支持的 Apple GPU 会对无需跨 Pass 保留样本的 View 使用 tile memory。使用深度预览、Bokeh 或有效的屏幕空间光照时，View 走单采样深度路径。 [Metal 多采样解析](https://developer.apple.com/documentation/Metal/improving-edge-rendering-quality-with-multisample-antialiasing-msaa)
 
-需要 Three.js 的画布色彩时，用 `OutputTransform::WebGl()`。默认曝光为 `1`，可选 ACES 色调映射。普通场景继续直接提交场景和相机。
+需要 Three.js 的画布色彩时，用 `OutputTransform::DisplaySrgb()`。默认曝光为 `1`，可选 ACES 色调映射。普通场景继续直接提交场景和相机。
 
 ```cpp
 scene.SetMsaaSamples(4);
-renderer.SetOutputTransform(XOS::Nerion::OutputTransform::WebGl(
+renderer.SetOutputTransform(XOS::Nerion::OutputTransform::DisplaySrgb(
     XOS::Nerion::ToneMapping::ACES_FILMIC));
 const auto status = renderer.Render(scene, camera);
 ```
 
 符合条件的单相机渲染会先对样本执行色调映射，再解析 MSAA。玻璃仍从线性 HDR 背板取样。涉及图层合成、有效后处理或其他线性输入时，渲染器自动在线性空间完成解析与合成。 [Three.js r187 画布输出色彩空间](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLPrograms.js#L164-L199)
 
-用 `scene.SetMsaaSamples(4)` 和 `scene.webgl_msaa_ = true` 可对齐 Three.js WebGL 的四重采样位置。此设置同样适用于 HDR、透射玻璃的背板和四重采样的镜面反射。GLES 沿用其画布坐标。Metal 和 Vulkan 在设备支持可编程采样位置时使用指定图案，其余设备沿用原生采样位置。
+用 `scene.SetMsaaSamples(4)` 和 `scene.mirrored_msaa_ = true` 将四重采样位置沿 Y 轴镜像，匹配从左下角开始的光栅坐标。此设置同样适用于 HDR、透射玻璃的背板和四重采样的镜面反射。GLES 沿用其画布坐标。Metal 和 Vulkan 在设备支持可编程采样位置时使用指定图案，其余设备沿用原生采样位置。
 
 Apple M4 上，Metal、GLES/ANGLE 和 Vulkan/MoltenVK 均通过了 Three.js r187 原始画布的两组灯具对照。各向异性灯的平均 RGB 误差为 `0.1089–0.1259/255`，虹彩灯为 `0.0215–0.0317/255`。任一通道偏差超过 `8/255` 的像素占比，在每个抽查姿势中均低于 `0.005%`。官方玻璃球也通过对照，三后端之间的平均 RGB 差最高为 `0.0013/255`。
 
@@ -1735,6 +1736,19 @@ python3 benchmark/tests/nerion-support-matrix.py
 
 最后一个命令使用 Clang 检查各目标的 C++ 语法，然后在本机执行经目标预处理的查询逻辑。实际窗口呈现和 GPU 性能需要另行在设备上验证。
 
+### 内置着色器的目录与验证
+
+每个光栅化后端在自己的 `shader/` 目录维护材质、阴影、几何和环境贴图程序，后处理放在该目录的 `postprocess/` 下。可以直接查阅 [Metal](components/nerion/adapter/backend/metal/shader/)、[GLES](components/nerion/adapter/backend/gles/shader/)、[Vulkan](components/nerion/adapter/backend/vulkan/shader/) 和 [D3D12](components/nerion/adapter/backend/d3d12/shader/)。公共层向各后端传递相同的材质参数和绘制命令。修改一种效果时，需要逐个后端验证绑定、坐标系和输出颜色。
+
+[光追后端](components/nerion/tracer/backend/)也各自维护 `shader/` 子目录。xmake 按启用的后端分别生成源码头。Vulkan 生成脚本只更新本后端的字节码。仓库根目录运行以下命令可检查目录边界。修改 Vulkan 源码后，用已安装的 `glslangValidator` 重新生成对应的字节码。
+
+```sh
+python3 benchmark/tests/nerion-shader-isolation.py
+python3 components/nerion/adapter/backend/vulkan/shader/generate-lit-spirv.py
+python3 components/nerion/adapter/backend/vulkan/shader/generate-capture-prefilter.py
+python3 components/nerion/tracer/backend/vulkan/shader/generate-vulkan-shaders.py
+```
+
 ### 编译时选择渲染后端
 
 `--nerion_backends` 控制 Nerion 静态库编入的实时渲染后端。取值为 `metal`、`gles`、`vulkan`、`d3d12`，多个名称用逗号连接。默认值 `auto` 沿用平台、SDK 和 `components/nerion/xmake.config.lua` 中的配置。显式选择仍要求相应功能已启用，并准备好目标平台 SDK。下面的命令均从仓库根目录运行。
@@ -1783,7 +1797,9 @@ D3D12 支持 `Line` 的独立线段、折线和闭合线环，保留 glTF 的顶
 
 D3D12 的基础网格、PBR、Phong、Lambert 和点精灵支持 MSAA Alpha-to-Coverage。基础网格、PBR、Phong 和 Lambert 可启用 `alpha_hash_`，以形变前的局部坐标确定片元覆盖并写入深度。两种覆盖模式的着色器均按需编译。材质的颜色、透明度和阈值作为绘制参数传入，编辑这些值可复用 PSO。
 
-设置 `scene.webgl_msaa_ = true` 并请求四倍 MSAA 后，支持可编程采样位置的 D3D12 设备会采用与 Metal 相同的 WebGL 采样位置。采样位置可在现有 PSO 上切换，玻璃背景生成后继续使用相同的深度采样位置。不支持此能力的设备使用原生采样位置。用 `render_tests --hdr-msaa-coverage --output=coverage.ppm` 导出覆盖图。 [D3D12 可编程采样位置](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12graphicscommandlist1-setsamplepositions)
+设置 `scene.mirrored_msaa_ = true` 并请求四倍 MSAA 后，支持可编程采样位置的 D3D12 设备会采用与 Metal 相同的镜像采样位置。采样位置可在现有 PSO 上切换，玻璃背景生成后继续使用相同的深度采样位置。用 `render_tests --hdr-msaa-coverage --output=coverage.ppm` 导出覆盖图。 [D3D12 可编程采样位置](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12graphicscommandlist1-setsamplepositions)
+
+D3D12 设备只有固定采样位置时，覆盖完整渲染目标的网格和细线可以借助上下翻转投影来匹配 WebGL 四倍采样。GPU 在已有 MSAA 纹理上一次完成颜色解析和行序还原，保留透明度。实例化绘制沿用缓存中的变换，玻璃背景可以直接解析到折射纹理。整次绘制共用一种坐标方向。裁剪到局部区域、需要读取深度、使用平面反射或含有线框、宽线、精灵和点云时沿用原生采样位置。
 
 D3D12 支持减色、正片叠底及自定义混合。RGB 和 Alpha 可独立设置因子、运算和常量。编辑混合常量时复用 PSO。单个 RGB 运算同时使用常量颜色和常量 Alpha 时，片元着色器计算源颜色项，输出合并器计算目标颜色项，整个过程只绘制一次。 [D3D12 混合因子](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_blend)
 
@@ -2004,6 +2020,61 @@ xmake run render_tests --fbx=/path/to/model.fbx --output=/tmp/NXR-FBX.ppm
 设置 `asset.SetMorphWeight("Smile", 0.75f)` 可按通道名控制 FBX 表情，`1.0f` 对应作者的 100%。有中间形状时自动在相邻形状之间插值。直接使用 `Mesh` 时，可以用 `GetMorphTargetIndex` 查找通道并用 `SetMorphWeight` 调节。
 
 FBX 剪辑支持平移、旋转、缩放和 `DeformPercent`。旋转包含 FBX 欧拉顺序及预旋转、后旋转和轴心变换。剪辑只更新自己绑定的表情权重。同 Three.js r187 的加载器一样，每个动画堆栈读取首层，源标量曲线按线性方式采样。需要按文件声明的 `LocalStart` 和 `LocalStop` 裁剪剪辑时，使用 `FBXLoader{}.Load(path, XOS::Nerion::FBXLoader::ClipRange::TAKE)`。 [Three.js r187 FBXLoader](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/loaders/FBXLoader.js)
+
+## 场景辅助线和分屏相机
+
+引入 `<nerion/scene/helpers.h>` 即可使用辅助节点。下面假定应用已有 `Isolated& renderer`。辅助节点与普通场景节点共用图层、可见性和移除接口。
+
+```cpp
+#include <nerion/isolated.h>
+#include <nerion/scene/helpers.h>
+#include <nerion/scene/scene.h>
+#include <nerion/scene/camera/orthographic.h>
+#include <nerion/scene/camera/stereo.h>
+
+using namespace XOS::Nerion;
+auto scene = std::make_shared<Scene>();
+auto mesh = scene->CreateChild<Mesh>(Geometry::Box(), MeshBasicMaterial{});
+scene->CreateChild<GridHelper>(12, 24)->position_.y_ = -0.5f;
+scene->CreateChild<AxesHelper>(2);
+auto box = scene->CreateChild<BoxHelper>(mesh);
+mesh->rotation_.y_ = 0.5f;
+box->Update();
+
+auto front = std::make_shared<PerspectiveCamera>(45);
+auto top = std::make_shared<OrthographicCamera>(-3, 3, 3, -3);
+top->position_.Set(0, 5, 0);
+top->LookAt(0, 0, 0);
+ArrayCamera split{scene};
+split.AddCamera(front, {0, 0, 480, 360});
+auto inset = split.AddCamera(top, {480, 0, 360, 360});
+const auto image = renderer.RenderToImage(split, {840, 360});
+```
+
+`ArrayCamera` 作为 `ViewGroup` 使用。每个 `AddCamera` 返回独立的 `SceneView`，保留相机、深度和后处理历史。矩形按左上角、宽高填写，单位为逻辑像素。用 `inset->SetBounds(...)` 改布局，重叠处按加入顺序合成。窗口模式每帧直接调用 `renderer.Render(split)`，仅在需要 CPU 图片时使用 `RenderToImage`。需要保留暗部颜色精度并最终输出 sRGB 时，可设置 `renderer.SetOutputTransform({.srgb_ = true, .linear_hdr_ = true})`。
+
+| 要观察的内容 | 可加入场景的节点 |
+| --- | --- |
+| 方向和坐标 | `AxesHelper`、`ArrowHelper`、`GridHelper`、`PolarGridHelper` |
+| 区域和投影 | `PlaneHelper`、`Box3Helper`、`BoxHelper`、`CameraHelper` |
+| 灯光 | `DirectionalLightHelper`、`PointLightHelper`、`SpotLightHelper`、`HemisphereLightHelper`、`RectAreaLightHelper` |
+| 关节与顶点 | `SkeletonHelper`、`VertexNormalsHelper`、`VertexTangentsHelper` |
+
+观察相机、灯光、骨架和网格的辅助节点使用弱引用。在变换、动画采样或换父节点后调用 `Update()` 再渲染，源对象释放后下次更新会清空线段。`SkeletonHelper` 按蒙皮绑定连接父子关节，共用骨架只画一次。法线和切线显示基础几何的顶点属性。`PlaneHelper` 和 `Box3Helper` 接受值，修改后使用 `Update(plane)` 或 `Update(bounds)`。普通 `Line` 可通过 `SetGeometry` 更换线段、折线和闭合折线。改用另一份几何会重置 Morph 权重。
+
+双目输出沿相机右轴平移，使用偏轴投影让焦平面上的点左右对齐。以下沿用前面的 `scene` 和 `front`。
+
+```cpp
+StereoCamera stereo;
+stereo.aspect_ = 0.5f;
+stereo.eye_sep_ = 0.064f;
+front->focus_ = 4;
+auto eyes = stereo.CreateView(scene, {1280, 720});
+stereo.Update(*front, 1280.0f / 720);
+const auto pair = renderer.RenderToImage(*eyes, {1280, 720});
+```
+
+主相机移动后只需重新调用 `stereo.Update`。给没有固定宽高比的相机传入完整画面的宽高比。左右眼默认都看第 0 层，分别额外看第 1 层和第 2 层。通过 `Left()`、`Right()` 获取相机并修改各自的图层。调整输出尺寸时，重新创建分屏组或更新两个子视口。
 
 ## 场景 LOD 与相机图层
 
@@ -2250,6 +2321,10 @@ scene.AppendChild(ribbon);
 
 ### 更新 Geometry
 
+用 `geometry->ToNonIndexed()` 将三角形或线的索引展开为独立顶点，方便逐面编辑。操作读取已发布的数据，保留顶点颜色、蒙皮、Morph、各套 UV、分组、绘制范围和用户数据。编辑新几何不会改变原几何。闭合折线保留自动生成的闭合索引。
+
+刚性几何可用 `RotateX`、`RotateY`、`RotateZ` 按弧度绕局部坐标轴旋转，法线和切线随顶点一起旋转。只需要改变一个实例的朝向时，直接修改 `mesh->rotation_`。
+
 #### 创建自定义网格
 
 直接构造 `Geometry` 创建空三角网格，再用 `SetData(vertices, indices)` 提交完整数据。顶点的位置 `position_`、法线 `normal_` 和切线 `tangent_` 使用模型本地空间，纹理坐标 `uv_` 以左上角为原点。索引从 0 开始，按三角形排列。省略索引时，每三个连续顶点组成一个三角形。传入的数组在调用时由 Geometry 接收数据，调用后可以继续修改或释放。
@@ -2307,8 +2382,11 @@ for (auto& vertex : geometry->EditVertices()) {
 }
 geometry->MarkNeedsUpdate();
 geometry->ComputeVertexNormals();
+geometry->ComputeTangents();
 geometry->Center();
 ```
+
+已有法线只需恢复单位长度时可调用 `NormalizeNormals()`。使用法线贴图前，给三角网格设置 UV 和法线，再调用 `ComputeTangents()`。它会提交待发布的顶点编辑，按共享索引累加切线，镜像 UV 用 `tangent_sign_` 标记方向。UV 接缝需要拆点。没有有效 UV 导数或法线的顶点会清空切线，避免沿用旧值。
 
 `ComputeVertexNormals()` 为索引网格生成面积加权的平滑法线，为无索引三角形生成平面法线，也会提交尚在编辑的顶点。只需更新顶点和法线时，可以直接在编辑后调用它。静态网格可用 `Translate`、`Scale`、`Center` 和 `ApplyMatrix4` 把变换烘焙到顶点与局部边界。骨骼或 Morph 模型的位置、旋转和缩放通过场景节点修改。
 
@@ -2461,11 +2539,25 @@ const auto asset = XOS::Nerion::GLTFLoader{}.Load(
     path, XOS::Nerion::GLTFLoader::TextureTransformConvention::THREE_JS_R187);
 ```
 
+该选项还会匹配 r187 对 `EXT_mesh_gpu_instancing` 的法线处理。缺少 `TANGENT` 时，实例网格与普通网格可以共享几何，但要独立转换基础层和清漆层的法线方向。切换或恢复 `KHR_materials_variants` 时沿用各自的转换。模型已提供切线时保留原始方向。
+
 设置 `scene.shadows_enabled_ = true`、`sun->cast_shadow_ = true`，并在网格分别设置 `cast_shadow_` 和 `receive_shadow_`。点光和聚光也提供相同的开关。`shadow_.radius_` 控制 PCF 滤波范围。方向光可再设置 `shadow_source_angle_`，以弧度指定光源角半径，半影随遮挡物到接收表面的距离增宽。
 
 给 `scene.environment_` 赋值即可启用 IBL。`Environment::Studio()` 提供棚拍光源，`Environment::LoadHdr(path)` 加载 Radiance HDR 或以 sRGB 为底图的 Ultra HDR JPEG 全景图。Ultra HDR 导入按增益图重建线性辐射值，适用于使用 XMP 或以底图色域为工作空间的 ISO 21496-1 图像。导入时按 sRGB 解码底图，其他 ICC 色域需在导入前转换。 [Ultra HDR 图像格式](https://developer.android.com/media/platform/hdr-image-format)
 
 从 Three.js r187 移植场景时，可用 `Environment::LoadHdr(path, Environment::Resolution::AUTO, Environment::HdrDecoding::THREE_JS_R187)` 复现其 Radiance RGBE 或 XMP Ultra HDR 加载策略，包括预滤前的半浮点取值。默认策略仍保留完整场景辐射值。
+
+在小窗口里显示高分辨率全景，或者旋转相机时天空的亮点闪烁，可以显式选择 `MIPMAPPED_SKY`。下例让场景照明和背景共用同一个环境对象。
+
+```cpp
+using XOS::Nerion::Environment;
+
+scene.environment_ = Environment::LoadHdr(
+    path, Environment::Resolution::MIPMAPPED_SKY, Environment::HdrDecoding::THREE_JS_R187);
+scene.background_environment_ = scene.environment_;
+```
+
+该模式在加载时逐面生成缩小层级，绘制时按一个屏幕像素覆盖的范围选择相邻两级。额外的天空图集最多约 73 MiB，`DETAILED_SKY` 仅保留最清晰的一级，最多约 49 MiB。普通 `AUTO` 模式省去独立天空图集。开启背景模糊、全景小于 1024×512 或设备纹理尺寸受限时，背景使用照明图集。
 
 CPU 在导入时预滤立方体反射贴图。达到 2048×1024 的全景图默认从每面 512×512 的镜面级生成七级过滤，较小的全景图从 256×256 生成六级过滤，两者均以每面 8×8 的漫反射级收尾。锐利级别按 GGX 分布和采样立体角选择源 mip，粗糙级别对低分辨率源立方体积分。各级用相邻面的边缘纹素做滤波，并打包至三个后端可使用的纹理。高分辨率图集使用线性 RGBA16F。256×256 模式在线性辐射值超过 16 时使用 RGBA16F，其余使用 RGBM。常量环境只占一个纹素。`environment_intensity_` 和 `environment_rotation_` 控制强度和方向。 [Three.js r187 PMREM](https://github.com/mrdoob/three.js/blob/r187/src/extras/PMREMGenerator.js)
 
@@ -2586,11 +2678,63 @@ node benchmark/tests/three-official-acceptance.mjs --site "$THREE_R187" \
 
 指定 `--pixels-only` 可专门复测官方画面。完整运行按 588 个范围内条目生成结果，缺少原生场景或任何后端像素超差都会使验收失败。`webgl_morphtargets_horse` 使用官网无 MSAA 的缓冲区和一秒 Morph 循环。`webgl_postprocessing_afterimage` 回放完整的历史帧序列。`webgl_loader_gltf_instancing` 用原始 Damaged Helmet 的外部纹理、摆放数据和 HDR 环境比较高光。
 
+#### 四端逐帧对照与全量场景重放
+
+固定姿态验收会检查完整用例约定的相机、帧序列和原始资源。诊断重放从官方页面另外提取一次场景提交，用同一份几何、材质、灯光、变换和相机数据定位后端差异。它可能缺少自定义着色器、后处理、环境、动画历史或其他视口。报告分开统计两种结果，重放成功不会补齐缺失的固定姿态验收。
+
+准备好上文的浏览器和驱动环境，使用已安装 NumPy 和 Pillow 的 Python 3。用 Xmake 分别为本机和 Windows 构建 `render_tests` 与 `nerion_scene_replay`。下面的 `WINDOWS_RUNNER` 和 `WINDOWS_REPLAY` 分别指向两个 Windows 程序的启动命令，需能访问相同的文件，跨系统执行时由启动命令转换绝对路径。每次全量运行使用独立的输出目录。
+
+```sh
+report="$PWD/build/model-reference/nerion-r187"
+work=$(mktemp -d)
+node benchmark/tests/three-examples-audit.mjs --site "$THREE_R187" \
+    --output "$report/browser" --nerion-scope --strict
+node benchmark/tests/three-official-acceptance.mjs --site "$THREE_R187" \
+    --browser-report "$report/browser/examples.json" --render-tests "$RENDER_TESTS" \
+    --angle-dir "$ANGLE_DIR" --d3d12-render-tests "$WINDOWS_RUNNER" --pixels-only \
+    --output "$report/strict.json" --images "$report/images/strict"
+node benchmark/tests/three-examples-audit.mjs --site "$THREE_R187" --nerion-scope \
+    --output "$report/scene-audit" --scene-output "$work/inputs"
+python3 benchmark/tests/three-scene-batch.py --runner "$REPLAY" --windows "$WINDOWS_REPLAY" \
+    --angle "$ANGLE_DIR" --scenes "$work/inputs" --report "$report/scene-audit/examples.json" \
+    --work "$work/frames" --jobs 3
+python3 benchmark/tests/three-scene-compare.py --output "$report" --work "$work/frames" --save
+python3 benchmark/tests/three-scene-gallery.py --output "$report"
+```
+
+逐条执行。验收缺项和后端执行失败都会返回非零状态，仍会写出记录。确认相应的 JSON 已生成再继续汇总。打开 `index.html` 查看原页预览、无损参考、四端画面和六组端间误差。`matrix.json` 保存每个场景的输入哈希、重放限制和失败原因。原页 JPEG 只供定位，渲染器只读取场景数据。确认图片归档完整后可清理本次创建的临时工作目录。
+
+六组比较均要求 RGB8 平均绝对误差不超过 0.35，任一通道绝对误差大于 8 的像素占比不超过 0.5%。空缺、尺寸不匹配及近纯色画面不计作一致。逐像素一致单独统计。给比较脚本加 `--strict` 后，全部 588 项都通过固定姿态参考验收和四端两两检查才返回成功。像素结果不代表帧耗时。
+
+修改单个后端后，保留同一批场景输入和其他后端的帧。以复测 D3D12 为例，先保留改动前的矩阵，在重新编译后执行下列命令。使用 Wine 时将 `--d3d12-runtime windows` 改为 `--d3d12-runtime wine`。
+
+```sh
+cp "$report/matrix.json" "$report/before.json"
+python3 benchmark/tests/three-scene-batch.py --backends d3d12 --windows "$WINDOWS_REPLAY" \
+    --scenes "$work/inputs" --report "$report/scene-audit/examples.json" --work "$work/frames"
+python3 benchmark/tests/three-scene-compare.py --output "$report" --work "$work/frames" \
+    --baseline "$report/before.json" --save --d3d12-runtime windows
+python3 benchmark/tests/three-scene-gallery.py --output "$report"
+```
+
+比较脚本会核对四端和基线的输入哈希及阈值。诊断重放丢帧、由有效画面变为近纯色、原先达标的端间组合超差或丢失原有的参考匹配时，脚本会保存结果并返回失败。页面可筛选新增达标与回退项。固定姿态结果取自 `strict.json`，变更渲染代码后也应重新执行上面的 `three-official-acceptance.mjs`。
+
+以下 Morph 场景可用 `--pixels-only --example 示例名` 单独复现。脚本校验 r187 原页、模型和贴图的 SHA-256，在 640×432 下比较第 1、44、98 帧。交互滑块由固定时间线驱动，浏览器与原生端取同一组值。
+
+| 示例名 | 覆盖的功能 |
+| --- | --- |
+| `webgl_morphtargets` | 在细分立方体上混合球化与扭转两个绝对目标，检查 Phong 平面法线 |
+| `webgl_morphtargets_sphere` | glTF 网格与点精灵共用权重，检查旋转、深度遮挡和贴图 Alpha 裁剪 |
+| `webgl_animation_skinning_morph` | RobotExpressive 播放 Walking 并改变 Surprised 表情，检查同一骨架下不同手部网格的顶点权重 |
+| `webgl_morphtargets_face` | 使用官网压缩版 Face Cap 的第一个动画片段、52 个表情通道、室内环境光和 ACES 映射 |
+
+用 `--pixels-only --example webgl_camera_array` 对照 6×6 个视口、旋转圆柱和投影。用 `--pixels-only --example webgl_helpers` 对照 LeePerrySmith 模型、网格、包围盒、线框、法线和切线。两个示例沿用原网页的单采样画布，采集第 1、44、98 帧。独立回归命令 `render_tests --backend=metal --scene-helpers --output=helpers.ppm` 还检查双目焦平面、左右图层、辅助节点释放和镜像 UV。
+
 `webgl_animation_multiple` 对照官网默认的独立骨骼模式。三个 Soldier 实例共享网格数据，保持各自的姿态和默认的待机、奔跑、行走动画。逐帧比较角色、地面阴影和雾，单项测试可用 `--example webgl_animation_multiple`。
 
 `webgl_loader_obj` 加载官网原始的 male02 OBJ、MTL 和 JPEG，保留镜头跟随的点光、环境光、4× MSAA 和 Phong 材质。用 `--example webgl_loader_obj` 可独立执行同画面的三个原生后端对照和性能测量。
 
-`webgl_loader_gltf_avif` 直接加载官方 Forest House 的 Draco 几何与 AVIF 纹理。原生和浏览器使用原页的 sRGB 背景、4× MSAA 与相同的环绕输入，比较树叶透明覆盖和建筑纹理。普通模式对不透明背景上的独立场景使用 `OutputTransform::WebGl()` 时，无色调映射的基础透明三角形先编码直通 RGB，再按片元 Alpha 混合，匹配 WebGL 画布。可用 `--example webgl_loader_gltf_avif` 单独运行。
+`webgl_loader_gltf_avif` 直接加载官方 Forest House 的 Draco 几何与 AVIF 纹理。原生和浏览器使用原页的 sRGB 背景、4× MSAA 与相同的环绕输入，比较树叶透明覆盖和建筑纹理。普通模式对不透明背景上的独立场景使用 `OutputTransform::DisplaySrgb()` 时，无色调映射的基础透明三角形先编码直通 RGB，再按片元 Alpha 混合，匹配 WebGL 画布。可用 `--example webgl_loader_gltf_avif` 单独运行。
 
 可附加 `--example webgl_instancing_performance` 单独复测这一项。选定用例仍执行三个后端的像素对照与三轮交错计时，报告会标明单项范围。全量验收使用相同命令并省略 `--example`。
 
@@ -4004,18 +4148,37 @@ node benchmark/tests/three-reference.mjs /path/to/three-r187 --animation-blend \
     benchmark/tests/assets/gltf-animation-blend.gltf single.ppm weighted.ppm fade.ppm end.ppm
 ```
 
-`Mesh::SetMorphWeight` 按索引调整实例权重，`GetMorphTargetIndex` 可查询 glTF 的 `extras.targetNames`。单个实例支持最多 128 个 Morph 目标，GPU 只读取本次绘制实际使用的非零权重。glTF 每个节点采用自己的权重，节点下的各个 primitive 同步更新。三个后端的受光材质在蒙皮前应用位置、法线和切线位移，阴影绘制沿用相同的变形数据。
+`Mesh`、`Line`、`Points` 都可以通过 `SetMorphWeight("Smile", 0.8f)` 或 `SetMorphWeight(0, 0.8f)` 调整当前实例。名称区分大小写，重名时选择第一项，未找到时抛出 `std::out_of_range`。不确定名称是否存在时先调用 `GetMorphTargetIndex`。单个实例支持最多 128 个 Morph 目标，GPU 只读取本次绘制实际使用的非零权重。glTF 每个节点采用自己的权重，节点下的各个 primitive 同步更新。四个后端的受光材质在蒙皮前应用位置、法线和切线位移，阴影绘制沿用相同的变形数据。
 
 应用自己提供 Morph 时，`MorphTarget::relative_` 默认接收增量。只有完整目标数据时，把它设为 `false`，构建 Geometry 时会转换为增量。网格可以同帧混合位置、法线、切线和线性 RGBA，点云支持位置和 RGBA。使用透明混合或 Alpha 裁剪的材质会从当前姿态读取 Alpha，裁剪也会反映到阴影里。 [Three.js r187 Morph 权重](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLMorphtargets.js#L129-L146)
 
 ```cpp
-XOS::Nerion::MorphTarget smile;
-smile.name_ = "Smile";
-smile.relative_ = false;
-smile.positions_ = std::move(smile_positions);
-smile.colors_ = std::move(smile_colors);
-// Pass the target to Geometry, then set its weight on the Mesh instance.
+using namespace XOS::Nerion;
+
+Scene scene;
+auto base = Geometry::Box(2, 2, 2, 16, 16, 16);
+auto mesh = scene.CreateChild<Mesh>(base);
+std::array<MorphTarget, 1> targets;
+targets[0].name_ = "Stretch";
+targets[0].relative_ = false;
+for (const auto& v : base->Vertices()) {
+    auto point = v.position_;
+    point.y_ *= 1.5f;
+    targets[0].positions_.push_back(point);
+}
+mesh->SetMorphTargets(targets);
+mesh->SetMorphWeight("Stretch", 0.8f);
+
+PointsMaterial dots;
+dots.size_ = 3;
+dots.size_attenuation_ = false;
+auto overlay = mesh->CreateChild<Points>(*mesh, dots);
+mesh->SetMorphWeight("Stretch", 0.4f);
 ```
+
+`SetMorphTargets` 只在替换整组目标时调用。非空属性必须按基础顶点顺序提供，每个顶点一个值。校验失败会保留原几何和姿态。成功后该 Mesh 拥有新的几何和全零权重，其他实例继续使用原几何。`mesh->SetMorphTargets({})` 清除目标。多个 Mesh 需要共用新几何时，先调用一次 `base->WithMorphTargets(targets)`，再用返回的智能指针分别构建 Mesh，各自拥有独立权重。
+
+示例中的 `Points` 按索引顺序展开未蒙皮网格，复制创建时的位置、颜色和变形数据，与网格共用当前权重。子节点继承网格变换，销毁网格后外部持有的点云仍可独立使用。默认每个点显示整张精灵贴图，构造时第三个参数传 `true` 可改用顶点 UV。更换几何或替换整组目标后，需要重建点云并重新绑定引用旧权重的动画轨道。逐帧改变表情只需调用 `SetMorphWeight`。
 
 使用 `render_tests --backend=metal --morph-colors --output=morph-colors.ppm` 采集绝对 Morph 图像并运行颜色、阴影和目标数测试，再用 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --morph-colors morph-colors.ppm` 对照。后端也可指定为 `gles` 或 `vulkan`。
 

@@ -1259,8 +1259,8 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
         const auto& attachment = frame.targets_[index];
         const auto  size       = attachment.size_;
         const auto  samples    = SceneSamples(attachment.hdr_, attachment.samples_);
-        const bool  webGlSamples = attachment.UsesWebGlSampleLocations() &&
-                                   samples == VK_SAMPLE_COUNT_4_BIT && context_.SupportsWebGlMsaa();
+        const bool  mirroredSamples = attachment.UsesMirroredSampleLocations() &&
+                                   samples == VK_SAMPLE_COUNT_4_BIT && context_.SupportsMirroredMsaa();
         if (attachment.hdr_ && !hdr_validated_) {
             if (!SupportsHdrComposition()) {
                 throw std::runtime_error(
@@ -1283,7 +1283,7 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
         // a fresh image.
         const bool reusable = target && target->color_.size_ == size &&
                               target->hdr_ == attachment.hdr_ && target->samples_ == samples &&
-                              target->webgl_samples_ == webGlSamples &&
+                              target->mirrored_samples_ == mirroredSamples &&
                               target->transmission_backdrop_ == attachment.transmission_backdrop_ &&
                               (!attachment.sample_depth_ || target->sample_depth_);
         if (!reusable) {
@@ -1293,7 +1293,7 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
                 attachment.hdr_,
                 attachment.sample_depth_,
                 samples,
-                webGlSamples,
+                mirroredSamples,
                 attachment.transmission_backdrop_);
         }
         slot.targets_[index] = target;

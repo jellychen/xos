@@ -3,6 +3,10 @@
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
 #include "user/include/sys/stat.h"
+#include "user/include/sys/un.h"
+#include "user/include/sys/mman.h"
+#include "user/include/sys/wait.h"
+#include "user/include/time.h"
 #include "user/include/unistd.h"
 
 #include <stdint.h>
@@ -129,9 +133,98 @@ static int verify(unsigned char first_byte) {
     return 0;
 }
 
+/* Exercise both snapshot slots, visible mapped writes and a delayed pipe read. */
+static int dirty_pages(int reload) {
+    const int fd = open("/dirty", reload ? O_RDONLY : O_CREAT | O_RDWR, 0600);
+    if (fd < 0 || (!reload && ftruncate(fd, 32768))) {
+        return 15;
+    }
+    const struct sockaddr_un address = {.sun_family = AF_UNIX, .sun_path = "/old.sock"};
+    const struct sockaddr* path = (const struct sockaddr*)&address;
+    int endpoint = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (endpoint < 0) {
+        return 41;
+    }
+    if (!reload && (bind(endpoint, path, sizeof(address)) || listen(endpoint, 1))) {
+        return 42;
+    }
+    if (reload) {
+        struct stat info;
+        if (stat(address.sun_path, &info) || !S_ISSOCK(info.st_mode) ||
+            connect(endpoint, path, sizeof(address)) != -1 || errno != ECONNREFUSED ||
+            unlink(address.sun_path) || bind(endpoint, path, sizeof(address)) ||
+            unlink(address.sun_path)) {
+            return 43;
+        }
+    }
+    if (close(endpoint)) {
+        return 44;
+    }
+    unsigned char byte;
+    if (reload) {
+        for (unsigned i = 0; i < 8; ++i) {
+            if (pread(fd, &byte, 1, i * 4096 + 33) != 1 || byte != 41 + i ||
+                pread(fd, &byte, 1, i * 4096 + 4095) != 1 || byte != (i % 2 ? 0 : 91 + i)) {
+                return 16;
+            }
+        }
+        report("dirty pages recovered\n");
+        return close(fd);
+    }
+    unsigned char* pages = mmap(0, 32768, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (pages == MAP_FAILED) {
+        return 17;
+    }
+    for (unsigned i = 0; i < 8; ++i) {
+        const unsigned offset = i * 4096 + 33;
+        if (i % 2) {
+            byte = 41 + i;
+            if (pwrite(fd, &byte, 1, offset) != 1 || pages[offset] != byte || fsync(fd)) {
+                return 18;
+            }
+        } else {
+            pages[offset] = 41 + i;
+            pages[i * 4096 + 4095] = 91 + i;
+            if (msync(pages + i * 4096, 4096, MS_SYNC)) {
+                return 19;
+            }
+        }
+    }
+    if (munmap(pages, 32768) || close(fd)) {
+        return 20;
+    }
+    int pipefd[2];
+    if (pipe(pipefd)) {
+        return 21;
+    }
+    for (unsigned i = 0; i < 2048; ++i) {
+        if (write(pipefd[1], "a", 1) != 1 || read(pipefd[0], &byte, 1) != 1 || byte != 'a') {
+            return 22;
+        }
+    }
+    if (read(-1, &byte, 1) != -1 || errno != EBADF) {
+        return 23;
+    }
+    const pid_t child = fork();
+    if (!child) {
+        const struct timespec pause = {0, 30000000};
+        _exit(nanosleep(&pause, 0) || write(pipefd[1], "b", 1) != 1);
+    }
+    int status;
+    if (child < 0 || close(pipefd[1]) || read(pipefd[0], &byte, 1) != 1 || byte != 'b' ||
+        waitpid(child, &status, 0) != child || status || close(pipefd[0])) {
+        return 24;
+    }
+    report("dirty pages committed\n");
+    return 0;
+}
+
 static int run(int argc, char** argv) {
     if (argc != 2) {
         return 13;
+    }
+    if (same(argv[1], "dirty") || same(argv[1], "reload")) {
+        return dirty_pages(same(argv[1], "reload"));
     }
     if (same(argv[1], "populate")) {
         return populate();

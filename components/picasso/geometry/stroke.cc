@@ -461,9 +461,8 @@ bool CanUseDashGrid(
     }
     bool hasCurve = false;
     for (const auto& command : path.Commands()) {
-        const bool cubic = command.verb_ == PathVerb::CUBIC;
-        hasCurve |= cubic;
-        const unsigned count = cubic ? 3 : command.verb_ == PathVerb::CLOSE ? 0 : 1;
+        hasCurve |= command.IsCurve();
+        const auto count = command.PointCount();
         for (unsigned i = 0; i < count; ++i) {
             const double x = command.points_[i].x_ * 256.0;
             const double y = command.points_[i].y_ * 256.0;
@@ -659,7 +658,8 @@ Path Detail::BuildStrokeOutline(
     const double         period    = ValidateStyle(style);
     const bool           fixedGrid = period > 0.0 && CanUseDashGrid(path, style.dashes_, tolerance);
     std::vector<Contour> contours;
-    FlattenPath(path, tolerance, contours, fixedGrid);
+    FlattenPath(
+        path, tolerance, contours, fixedGrid ? CurveSampling::DASH_GRID : CurveSampling::GEOMETRY);
     Path output;
     if (style.width_ == 0.0) {
         return output;

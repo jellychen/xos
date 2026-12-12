@@ -5,6 +5,7 @@
 
 #include "../../components/nerion/adapter/backend/d3d12/blend-state.h"
 #include "../../components/nerion/adapter/backend/d3d12/graphics.h"
+#include "../../components/nerion/adapter/backend/d3d12/mip-chain.h"
 #include "../../components/nerion/adapter/backend/d3d12/pipelines.h"
 #include "../../components/nerion/adapter/backend/d3d12/pose-uploads.h"
 #include "../../components/nerion/adapter/backend/d3d12/window.h"
@@ -18,6 +19,8 @@
 #include "../../components/nerion/postprocess/pass/emissive-lighting.h"
 #include "../../components/nerion/postprocess/pass/world-occluder-partitions.h"
 #include "../../components/nerion/renderable/instanced-mesh.h"
+#include "../../components/nerion/renderable/sprite.h"
+#include "../../components/nerion/scene/camera/cube.h"
 #include "../../components/nerion/scene/camera/orthographic.h"
 #include "../../components/nerion/scene/camera/perspective.h"
 #include "../../components/nerion/scene/light/rect-area.h"
@@ -748,6 +751,58 @@ void VerifyStylizedPipelineCache() {
 }
 
 /**
+ * @brief Detect lost RGB channels when six HDR tiles reuse the same capture attachment.
+ * @details Run with --headless. A neutral enclosure must stay neutral after convolution.
+ * A second, tinted capture also catches a stale atlas that would pass the neutral check.
+ */
+void VerifyCapturedSkyChannels() {
+    Isolated renderer{{.backend_ = Backend::D3D12}};
+    renderer.SetOutputTransform({});
+    const auto target = std::make_shared<CubeRenderTarget>(256, true);
+    CubeCamera probe{0.1f, 100, target};
+    Scene      room;
+    Scene      sky;
+    const auto box = room.CreateChild<Mesh>(Geometry::Box(4, 4, 4));
+    sky.background_environment_ = target->GetEnvironment();
+    PerspectiveCamera camera{70, 0.1f, 20};
+    camera.position_ = {};
+    camera.LookAt(1, 0.3f, 1);
+    const SceneView view{sky, camera};
+
+    /*
+     * Primary and convolved levels consume different areas of the atlas. The
+     * constant input must survive both filters, including across a cube seam.
+     */
+    constexpr std::array colors{Color{0.5f, 0.5f, 0.5f, 1}, Color{0.25f, 0.5f, 0.75f, 1}};
+    for (const auto& color : colors) {
+        MeshBasicMaterial walls{color};
+        walls.side_ = MaterialSide::BACK;
+        box->SetMaterial(walls);
+        probe.Update(renderer, room);
+        const std::array expected{color.r_, color.g_, color.b_};
+        for (const float blur : {0.0f, 1.0f}) {
+            sky.background_blurriness_ = blur;
+            const auto image = renderer.RenderToImage(view, {48, 32});
+            for (std::size_t pixel = 0; pixel < image.pixels_.size(); pixel += 4) {
+                for (std::size_t channel = 0; channel < expected.size(); ++channel) {
+                    /*
+                     * Allow rounding through half-float filtering and the final byte store.
+                     * Missing or stale channels differ by at least a quarter of full scale.
+                     */
+                    const auto actual = image.pixels_[pixel + channel];
+                    if (std::abs(actual - expected[channel] * 255.0f) > 2.0f) {
+                        throw std::runtime_error(
+                            "D3D12 captured sky channel " + std::to_string(channel) +
+                            " is " + std::to_string(actual) + " at blur " + std::to_string(blur));
+                    }
+                }
+            }
+        }
+    }
+    std::cout << "D3D12 HDR sky retained RGB across capture, convolution and refresh\n";
+}
+
+/**
  * @brief Verify PSO reuse while editing an explicit cube on individual and instanced meshes.
  */
 void VerifyMaterialCubeCache() {
@@ -900,9 +955,38 @@ void VerifyCoverageShaderCache() {
 }
 
 /**
- * @brief Verify WebGL sample placement and restore the native grid when the View is repainted.
+ * @brief Exercise both directions of half-byte rounding and linear filtering of sRGB alpha.
  */
-void VerifyWebGlSamples() {
+void VerifyMipRounding() {
+    const TextureSampling sampling{.mipmap_ = TextureSampling::Mipmap::LINEAR};
+    /*
+     * The two texels straddle even and odd ties. A one-row level repeats the
+     * same row twice and must produce exactly the same average as a 2x2 block.
+     */
+    const Image row{{2, 1}, {126, 127, 254, 128, 127, 128, 255, 129}};
+    const auto linear = Detail::D3D::GenerateMipChain(
+        Texture{row, TextureColorSpace::LINEAR, sampling});
+    if (linear.size() != 1 || linear[0].pixels_ != std::vector<std::uint8_t>{126, 128, 254, 128}) {
+        throw std::runtime_error("D3D12 linear mip introduced a half-byte bias");
+    }
+    /*
+     * A half-intensity linear signal encodes to 188 in sRGB. Alpha remains
+     * linear, even when color must pass through a transfer function.
+     */
+    const Image tile{{2, 2}, {0, 0, 0, 128, 255, 255, 255, 129,
+                              255, 255, 255, 129, 0, 0, 0, 128}};
+    const auto color = Detail::D3D::GenerateMipChain(
+        Texture{tile, TextureColorSpace::SRGB, sampling});
+    if (color.size() != 1 || color[0].pixels_ != std::vector<std::uint8_t>{188, 188, 188, 128}) {
+        throw std::runtime_error("D3D12 sRGB mip changed the linear alpha channel");
+    }
+    std::cout << "D3D12 mip rounding and sRGB alpha passed\n";
+}
+
+/**
+ * @brief Verify mirrored sample placement and restore the native grid when the View is repainted.
+ */
+void VerifyMirroredSamples() {
     auto [device, queue] = OpenHostQueue();
     D3D12_FEATURE_DATA_D3D12_OPTIONS2 options{};
     const bool programmable = SUCCEEDED(device->CheckFeatureSupport(
@@ -914,7 +998,7 @@ void VerifyWebGlSamples() {
     renderer.SetOutputTransform({});
 
     /*
-     * This rotated rectangle crosses four probe pixels between the standard and WebGL
+     * This rotated rectangle crosses four probe pixels between the standard and mirrored
      * sample locations. A ViewGroup follows the mesh pass with single-sample composition.
      */
     Scene scene;
@@ -924,36 +1008,69 @@ void VerifyWebGlSamples() {
     const auto plane    = scene.CreateChild<Mesh>(Geometry::Plane(1.1f, 0.9f));
     plane->rotation_.z_ = 0.37f;
     plane->position_.x_ = 0.04f;
+    /*
+     * A sprite outside the probe rectangle must leave its neighbor on the
+     * same sample grid. Its asymmetric position also detects a double Y flip.
+     */
+    const auto sprite = scene.CreateChild<Sprite>();
+    sprite->position_.Set(-0.8125f, 0.5625f, 0);
+    sprite->scale_.Set(0.25f, 0.25f, 1);
+    sprite->material_.color_ = {0, 0, 1, 1};
     ViewGroup root;
     root.Add(SceneView{scene, camera});
     const auto native = renderer.RenderToImage(root, kSize);
-    scene.webgl_msaa_ = true;
-    const auto webGl = renderer.RenderToImage(root, kSize);
+    scene.mirrored_msaa_ = true;
+    const auto mirrored = renderer.RenderToImage(root, kSize);
+    constexpr auto kTopBlue    = (3 * kSize.width_ + 3) * 4 + 2;
+    constexpr auto kBottomBlue = (20 * kSize.width_ + 3) * 4 + 2;
+    if (mirrored.pixels_[kTopBlue] != 255 || mirrored.pixels_[kBottomBlue] != 0) {
+        throw std::runtime_error("D3D12 sprite orientation changed during MSAA resolve");
+    }
 
     /*
-     * Two of the four WebGL samples cover each probe pixel. The native grid is
-     * implementation-selected on devices without programmable positions.
+     * The ordinary mesh path supports both programmable sample offsets and
+     * a reflected raster on fixed grids. Each must cover exactly two samples.
      */
-    if (programmable) {
-        constexpr std::array<unsigned, 4> kProbes{
-            6 * kSize.width_ + 10, 13 * kSize.width_ + 26,
-            17 * kSize.width_ + 9, 7 * kSize.width_ + 24};
-        for (const auto pixel : kProbes) {
-            const int red = webGl.pixels_[pixel * 4];
-            if (red < 127 || red > 128 || webGl.pixels_[pixel * 4 + 3] != 255) {
-                throw std::runtime_error("D3D12 WebGL MSAA used unexpected sample locations");
-            }
+    constexpr std::array<unsigned, 4> kProbes{
+        6 * kSize.width_ + 10, 13 * kSize.width_ + 26,
+        17 * kSize.width_ + 9, 7 * kSize.width_ + 24};
+    for (const auto pixel : kProbes) {
+        const int red = mirrored.pixels_[pixel * 4];
+        if (red < 127 || red > 128 || mirrored.pixels_[pixel * 4 + 3] != 255) {
+            throw std::runtime_error("D3D12 mirrored MSAA used unexpected sample locations");
         }
-    } else if (webGl.pixels_ != native.pixels_) {
-        throw std::runtime_error("D3D12 changed the native MSAA grid on an unsupported device");
     }
 
-    scene.webgl_msaa_ = false;
+    scene.mirrored_msaa_ = false;
     if (renderer.RenderToImage(root, kSize).pixels_ != native.pixels_) {
-        throw std::runtime_error("D3D12 WebGL MSAA changed the next native-grid frame");
+        throw std::runtime_error("D3D12 mirrored MSAA changed the next native-grid frame");
     }
     std::cout << "D3D12 MSAA grid and single-sample composition passed"
-              << (programmable ? " (programmable)\n" : " (native fallback)\n");
+              << (programmable ? " (programmable)\n" : " (reflected raster)\n");
+
+    /*
+     * A plane at depth three is halfway through this fog range. Its linear
+     * highlights must survive conversion until the visibility mix is complete.
+     * Clamping first would collapse both red and green to byte value 128.
+     */
+    Scene mist;
+    mist.SetMsaaSamples(4);
+    mist.mirrored_msaa_ = true;
+    mist.fog_           = Fog{.color_ = {0, 0, 0, 1}, .near_ = 2, .far_ = 4};
+    MeshStandardMaterial surface;
+    surface.color_    = {0, 0, 0, 1};
+    surface.emissive_ = {2, 1, 0, 1};
+    mist.CreateChild<Mesh>(Geometry::Plane(), surface);
+    renderer.SetOutputTransform(OutputTransform::DisplaySrgb());
+    const auto     fogged  = renderer.RenderToImage(mist, camera, kSize);
+    constexpr auto kCenter = (kSize.height_ / 2 * kSize.width_ + kSize.width_ / 2) * 4;
+    const int      red     = fogged.pixels_[kCenter];
+    const int      green   = fogged.pixels_[kCenter + 1];
+    if (std::abs(red - 173) > 1 || std::abs(green - 128) > 1 || fogged.pixels_[kCenter + 2] > 1) {
+        throw std::runtime_error("D3D12 fog lost highlight range, red=" + std::to_string(red) +
+                                 ", green=" + std::to_string(green));
+    }
+    std::cout << "D3D12 fog retained display highlights before sample storage\n";
 }
 
 /**
@@ -1820,6 +1937,10 @@ void VerifyWindow(const Scene& scene, const PerspectiveCamera& camera, bool alph
             throw std::runtime_error(
                 "D3D12 standalone MSAA could not resolve into the flip buffer");
         }
+        renderer.UseAutomaticOutput();
+    }
+    if (!renderer.GetOutputTransform().srgb_) {
+        throw std::runtime_error("D3D12 did not restore display RGB on the active HWND");
     }
 
     /*
@@ -1833,6 +1954,9 @@ void VerifyWindow(const Scene& scene, const PerspectiveCamera& camera, bool alph
     if (renderer.Render(root) != FrameStatus::SURFACE_LOST ||
         renderer.Render(root) != FrameStatus::SKIPPED) {
         throw std::runtime_error("D3D12 reused a destroyed HWND or repeated its loss status");
+    }
+    if (renderer.GetOutputTransform().srgb_) {
+        throw std::runtime_error("D3D12 left display encoding active after surface loss");
     }
 }
 
@@ -1874,8 +1998,10 @@ int main(int argc, char** argv) try {
     VerifyPipelineCache();
     VerifyStylizedPipelineCache();
     VerifyMaterialCubeCache();
+    VerifyCapturedSkyChannels();
     VerifyDepthBiasCache();
-    VerifyWebGlSamples();
+    VerifyMipRounding();
+    VerifyMirroredSamples();
     VerifyHost(scene, camera);
     VerifyBlendSourceRange();
     VerifyTransparentHostComposition();

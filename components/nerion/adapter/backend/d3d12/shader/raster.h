@@ -80,7 +80,7 @@ Varying MeshVertex(float3 position : POSITION, float4 color : COLOR, float2 uv :
     MorphVertex(index, morph.x, morph.y, position, normal, tangent, result.color);
 #endif
     result.position = InstanceClip(offset, compact, float4(position, 1),
-                                   float2(transform[0][0], transform[1][0]));
+                                   float3(transform[0][0], transform[1][0], transform[2][0]));
     result.instanceTint = InstanceTint(offset, compact);
 #else
 #ifdef NXR_DEFORM
@@ -265,6 +265,14 @@ float3 Neutral(float3 exposed) {
     return peak < shoulder ? color : mapped;
 }
 
+/*
+ * Convert nonnegative straight RGB to display space. A scene can still mix
+ * these highlights with fog before the attachment clamps individual samples.
+ */
+float3 DisplaySrgb(float3 rgb) {
+    return lerp(12.92*rgb,1.055*pow(rgb,1.0/2.4)-0.055,step(0.0031308,rgb));
+}
+
 float4 OutputColor(float4 color, float4 encoding) {
     /*
      * Floating-point additive passes can accumulate coverage above one.
@@ -287,7 +295,7 @@ float4 OutputColor(float4 color, float4 encoding) {
         if (encoding.y == 5) rgb = Agx(rgb);
         if (encoding.y == 6) rgb = Neutral(rgb);
         rgb = saturate(rgb);
-        if (encoding.z > 0) rgb = lerp(12.92*rgb,1.055*pow(rgb,1.0/2.4)-0.055,step(0.0031308,rgb));
+        if (encoding.z > 0) rgb = DisplaySrgb(rgb);
     }
     return float4(rgb*alpha,alpha);
 }
@@ -298,6 +306,16 @@ float4 SceneOutput(float4 color) {
      * View's transfer settings so the per-draw signature remains within 64 DWORDs.
      */
     if (fogRange.w >= 0) return color;
+    /*
+     * Positive fog modes use the direct sRGB resolve without a tone curve.
+     * Clipping the straight color here darkens bright surfaces in partial fog.
+     * Restore premultiplication before ApplySceneFog blends the two radiances.
+     */
+    if (fogColor.w > 0.0) {
+        const float alpha = saturate(color.a);
+        if (alpha <= 0.0) return 0.0;
+        return float4(DisplaySrgb(max(color.rgb / alpha, 0.0)) * alpha, alpha);
+    }
     const float curve = fogColor.w == -2 ? 1 : fogColor.w == -1 ? 6 : 0;
     return OutputColor(color,float4(fogDepth.x,curve,1,0));
 }
@@ -437,7 +455,31 @@ float4 OutputFragment(Varying input) : SV_Target {
  */
 inline constexpr char kOutputCopyShader[] = R"hlsl(
 float4 OutputCopyFragment(Varying input) : SV_Target {
-    return image.Load(int3(int2(input.position.xy), 0));
+    /*
+     * Position is atlas-relative. The fullscreen triangle interpolates UV from
+     * zero to one inside the destination viewport, including offset cube faces.
+     * Each covered pixel center maps to one source texel without filtering.
+     */
+    uint width, height;
+    image.GetDimensions(width, height);
+    return image.Load(int3(int2(input.uv * float2(width, height)), 0));
+}
+)hlsl";
+
+/**
+ * @brief Combine row reversal and the four-sample resolve in one GPU operation.
+ * @details The attachment already holds the scene's requested color encoding.
+ *          Average RGBA in that encoding, preserving premultiplied transparency.
+ */
+inline constexpr char kMirroredResolveShader[] = R"hlsl(
+Texture2DMS<float4, 4> samples : register(t0);
+
+float4 MirroredResolveFragment(float4 position : SV_Position) : SV_Target {
+    uint width, height, count;
+    samples.GetDimensions(width, height, count);
+    const int2 pixel = int2(int(position.x), int(height) - 1 - int(position.y));
+    return 0.25 * (samples.Load(pixel, 0) + samples.Load(pixel, 1)
+                 + samples.Load(pixel, 2) + samples.Load(pixel, 3));
 }
 )hlsl";
 

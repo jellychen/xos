@@ -489,8 +489,10 @@ int main(int argc, char** argv) {
                 options.backend_ = Backend::GLES;
             } else if (name == "vulkan") {
                 options.backend_ = Backend::VULKAN;
+            } else if (name == "d3d12") {
+                options.backend_ = Backend::D3D12;
             } else {
-                throw std::invalid_argument("Expected metal, gles or vulkan");
+                throw std::invalid_argument("Expected metal, gles, vulkan or d3d12");
             }
             bool domOnly = false;
             bool clearBenchmark = false;

@@ -7,6 +7,7 @@
 #define XOS_XCOM_XCOM_PTR_H
 
 #include "interface-view.h"
+#include "module-image.h"
 #include "supports.h"
 
 #include <cstddef>
@@ -26,15 +27,86 @@ namespace Detail {
  * @param value Handle returned by the callback.
  * @return The callback status, or XCOM_INVALID_COMPONENT for an invalid successful result.
  */
-[[nodiscard]] inline XcomStatus ValidateInterface(
-    XcomStatus           status,
-    const XcomInterface& value) noexcept {
+[[nodiscard]] inline XComStatus ValidateInterface(
+    XComStatus           status,
+    const XComInterface& value) noexcept {
     if (status != XCOM_OK) {
         return status;
     }
     if (!value.object_ || !value.ops_ || !value.ops_->query_interface_ || !value.ops_->add_ref_ ||
         !value.ops_->release_) {
         return XCOM_INVALID_COMPONENT;
+    }
+    return XCOM_OK;
+}
+
+/**
+ * @brief Adapt a mismatched table once, keeping the code and table in the same owner.
+ * @tparam Interface Expected generated view.
+ * @param value Owned interface with a validated prefix.
+ * @param image Native module lifetime, created on demand for a linked adapter.
+ * @return XCOM_OK with a bound local table, or a compatibility or allocation error.
+ */
+template <class Interface>
+[[nodiscard]] XComStatus AdaptInterface(
+    XComInterface&                value,
+    std::shared_ptr<ModuleImage>& image) noexcept {
+    if constexpr (requires {
+                      Interface::layout_;
+                      typename Interface::Methods;
+                  }) {
+        if (!value.ops_->layout_->find_) {
+            return XCOM_ABI_MISMATCH;
+        }
+#if XCOM_HAS_CXX_EXCEPTIONS
+        try {
+#endif
+            if (!image) {
+                image = std::make_shared<ModuleImage>();
+            }
+            if (const auto* adapted = image->Adapt<Interface>(value.ops_)) {
+                value.ops_ = adapted;
+                return XCOM_OK;
+            }
+#if XCOM_HAS_CXX_EXCEPTIONS
+        } catch (const std::bad_alloc&) {
+            return XCOM_OUT_OF_MEMORY;
+        } catch (...) {
+            return XCOM_INVALID_COMPONENT;
+        }
+#endif
+    }
+    return XCOM_ABI_MISMATCH;
+}
+
+/**
+ * @brief Validate or adapt an acquired handle before the first business method is called.
+ * @tparam Interface Expected view.
+ * @param value Validated owned handle, released and cleared on failure.
+ * @param image Owner pinning the provider and optional consumer table.
+ * @return XCOM_OK if the requested methods are callable, otherwise a binding error.
+ */
+template <class Interface>
+[[nodiscard]] XComStatus BindInterface(
+    XComInterface&                value,
+    std::shared_ptr<ModuleImage>& image) noexcept {
+    if constexpr (requires { Interface::signature_; }) {
+        /*
+         * Matching signatures include the IID. Keep this path free of callbacks, allocations
+         * and locks. Only a mismatch requires per-method binding.
+         */
+        const auto* layout        = value.ops_->layout_;
+        const bool  sameInterface = layout && layout->id_ == Interface::id_;
+        if (sameInterface && layout->signature_ == Interface::signature_) {
+            return XCOM_OK;
+        }
+        const auto status =
+            sameInterface ? AdaptInterface<Interface>(value, image) : XCOM_ABI_MISMATCH;
+        if (status != XCOM_OK) {
+            value.ops_->release_(value.object_);
+            value = {};
+        }
+        return status;
     }
     return XCOM_OK;
 }
@@ -82,14 +154,36 @@ public:
     }
 
     /**
-     * @brief Replace this pointer using a copy or move prepared by the caller.
-     * @param other Incoming ownership.
+     * @brief Retain the incoming object and image before releasing the previous ones.
+     * @param other Owner that remains valid after the assignment.
      * @return This pointer.
      */
-    XComPtr& operator=(XComPtr other) noexcept {
+    XComPtr& operator=(const XComPtr& other) noexcept {
+        if (this != &other) {
+            XComPtr(other).Swap(*this);
+        }
+        return *this;
+    }
+
+    /**
+     * @brief Transfer an existing reference without retaining the incoming object.
+     * @param other Source emptied on transfer. Self-move preserves the current reference.
+     * @return This pointer.
+     */
+    XComPtr& operator=(XComPtr&& other) noexcept {
+        if (this != &other) {
+            XComPtr(std::move(other)).Swap(*this);
+        }
+        return *this;
+    }
+
+    /**
+     * @brief Exchange complete ownership without invoking either object's callbacks.
+     * @param other Owner to exchange with this pointer.
+     */
+    void Swap(XComPtr& other) noexcept {
         std::swap(value_, other.value_);
         image_.swap(other.image_);
-        return *this;
     }
 
     /**
@@ -128,7 +222,7 @@ public:
      * @brief Borrow the C ABI handle for the life of this reference.
      * @return A borrowed interface handle, or an empty handle.
      */
-    [[nodiscard]] const XcomInterface& Borrow() const noexcept {
+    [[nodiscard]] const XComInterface& Borrow() const noexcept {
         return value_;
     }
 
@@ -159,7 +253,7 @@ public:
     template <auto Method, class... Args>
     decltype(auto) Call(Args&&... args) const
         noexcept(noexcept(Detail::InvokeInterface<typename Interface::VTable, Method>(
-            std::declval<const XcomInterface&>(),
+            std::declval<const XComInterface&>(),
             std::forward<Args>(args)...))) {
         return Detail::InvokeInterface<typename Interface::VTable, Method>(
             value_, std::forward<Args>(args)...);
@@ -172,15 +266,23 @@ public:
      * @return XCOM_OK, XCOM_NO_INTERFACE, or another XCOM error.
      */
     template <class Other>
-    [[nodiscard]] XcomStatus QueryInterface(XComPtr<Other>& result) const noexcept {
-        // The callback must finish before replacing result, which may alias this pointer.
-        XcomInterface value{};
-        const auto    status =
-            value_.ops_
-                   ? Detail::ValidateInterface(
-                      value_.ops_->query_interface_(value_.object_, &Other::id_, &value), value)
-                   : XCOM_INVALID_ARGUMENT;
-        result = status == XCOM_OK ? XComPtr<Other>(value, image_) : XComPtr<Other>{};
+    [[nodiscard]] XComStatus QueryInterface(XComPtr<Other>& result) const noexcept {
+        /*
+         * Complete both calls before replacing result, which may alias this pointer.
+         */
+        XComInterface value{};
+        auto          status = XComStatus{XCOM_INVALID_ARGUMENT};
+        if (value_.ops_) {
+            status = Detail::ValidateInterface(
+                value_.ops_->query_interface_(value_.object_, &Other::id_, &value), value);
+        }
+        if (status == XCOM_OK) {
+            auto image = image_;
+            status     = Detail::BindInterface<Other>(value, image);
+            result     = XComPtr<Other>(value, std::move(image));
+        } else {
+            result.Reset();
+        }
         return status;
     }
 
@@ -204,8 +306,13 @@ public:
      * @pre A nonempty handle belongs to the same image or is valid for the process lifetime.
      */
     template <class Other>
-    [[nodiscard]] XComPtr<Other> AdoptRelated(XcomInterface value) const noexcept {
-        return XComPtr<Other>(value, image_);
+    [[nodiscard]] XComPtr<Other> AdoptRelated(XComInterface value) const noexcept {
+        auto image = image_;
+        if (Detail::ValidateInterface(XCOM_OK, value) != XCOM_OK ||
+            Detail::BindInterface<Other>(value, image) != XCOM_OK) {
+            return {};
+        }
+        return XComPtr<Other>(value, std::move(image));
     }
 
 private:
@@ -221,19 +328,19 @@ private:
      * @param value Owned interface from a factory or query, or an empty handle.
      * @param image Shared loader lifetime, empty for static components.
      */
-    XComPtr(XcomInterface value, std::shared_ptr<const void> image) noexcept
+    XComPtr(XComInterface value, std::shared_ptr<Detail::ModuleImage> image) noexcept
         : value_(value), image_(value.ops_ ? std::move(image) : nullptr) {
     }
 
     /**
      * @brief Interface and object address covered by this reference.
      */
-    XcomInterface value_{};
+    XComInterface value_{};
 
     /**
      * @brief Shared loader reference held until the interface's Release call returns.
      */
-    std::shared_ptr<const void> image_;
+    std::shared_ptr<Detail::ModuleImage> image_;
 };
 
 }  // namespace XOS::Xcom

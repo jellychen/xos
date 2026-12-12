@@ -38,6 +38,38 @@ bool HasSubstrateMaps(const MeshStandardParameters* material) noexcept {
 }
 
 /**
+ * @brief Avoid repacking two independent images into a software-filtered atlas.
+ * @param layout Canonical image owners retained by the material.
+ * @return A native pair only when all active maps can use the same sampler state.
+ */
+SubstratePair NativeSubstratePair(const MaterialDataLayout& layout) noexcept {
+    if (layout.Direct()) {
+        return {};
+    }
+    SubstratePair pair{};
+    for (unsigned slot = 0; slot < MaterialDataLayout::COUNT; ++slot) {
+        const auto* image = layout.Source(slot);
+        if (!image) {
+            continue;
+        }
+        if (!pair[0]) {
+            pair[0] = image;
+        } else if (*image != *pair[0]) {
+            /*
+             * Use the existing atlas for mixed samplers or three or more
+             * owners. Neither case can be represented by the extra SRV.
+             */
+            if ((pair[1] && *pair[1] != *image) ||
+                (*image)->Sampling() != (*pair[0])->Sampling()) {
+                return {};
+            }
+            pair[1] = image;
+        }
+    }
+    return pair[1] ? pair : SubstratePair{};
+}
+
+/**
  * @brief Stage the optional scattering controls after the ordinary material block.
  * @param material Immutable Standard settings.
  * @param layout Packed image metadata borrowed from the current material.
@@ -54,6 +86,19 @@ SubstrateMaterial SubstrateMaterial::Pack(
      * binding here to preserve its UV set and transform even when images alias.
      */
     result.rows_ = layout.Rows();
+    const auto pair = NativeSubstratePair(layout);
+    if (pair[1]) {
+        /*
+         * Zero selects native filtering. A negative X offset is impossible
+         * in a packed atlas and identifies the paired texture without new uniforms.
+         */
+        result.rows_[map_count_].x = 0;
+        for (unsigned slot = 0; slot < map_count_; ++slot) {
+            if (const auto* image = layout.Source(slot)) {
+                result.rows_[slot].x = *image == *pair[1] ? -1.0f : 0.0f;
+            }
+        }
+    }
     const std::array bindings{
         &material.anisotropy_map_,
         &material.iridescence_map_,

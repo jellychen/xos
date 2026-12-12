@@ -27,7 +27,7 @@ class XComPtr;
  * @brief Implements the canonical identity and interface dispatch of a component.
  * @tparam Object Final class that is publicly derived from this helper.
  * @tparam Interfaces Tags with a UUID and a constexpr table_ initialized for Object.
- * @details Each table starts with an XcomInterfaceOps member named base_, initialized by
+ * @details Each table starts with an XComInterfaceOps member named base_, initialized by
  *          Operations(). The helper serializes lifetime changes across threads.
  */
 template <class Object, class... Interfaces>
@@ -41,10 +41,12 @@ public:
 
     /**
      * @brief Build the common prefix of any interface table for Object.
+     * @param layout Generated method metadata, null for a fixed handwritten table.
      * @return Compile-time lifetime and interface-discovery operations.
      */
-    [[nodiscard]] static constexpr XcomInterfaceOps Operations() noexcept {
-        return {&Query, &Retain, &Release};
+    [[nodiscard]] static constexpr XComInterfaceOps Operations(
+        const XComInterfaceLayout* layout = nullptr) noexcept {
+        return {&Query, &Retain, &Release, layout};
     }
 
     /**
@@ -68,7 +70,7 @@ public:
      * @param result Interface output, cleared on failure when provided.
      * @return XCOM_OK or an argument, allocation, construction or interface error.
      */
-    [[nodiscard]] static XcomStatus XCOM_CALL Create(const Id* id, XcomInterface* result) noexcept {
+    [[nodiscard]] static XComStatus XCOM_CALL Create(const Id* id, XComInterface* result) noexcept {
         if (!result) {
             return XCOM_INVALID_ARGUMENT;
         }
@@ -123,7 +125,7 @@ private:
      * @details Allocation and constructor exceptions propagate to the caller.
      */
     template <class Interface, class... Args>
-    [[nodiscard]] static XcomInterface ConstructLocal(Args&&... args) {
+    [[nodiscard]] static XComInterface ConstructLocal(Args&&... args) {
         static_assert(HasUniqueIds(), "XCOM interface IDs must be distinct and nonzero");
         if constexpr (std::is_same_v<Interface, Supports>) {
             return Construct(&base_operations_, std::forward<Args>(args)...);
@@ -144,22 +146,25 @@ private:
      * @details Allocation and constructor exceptions propagate to the caller.
      */
     template <class... Args>
-    [[nodiscard]] static XcomInterface Construct(const XcomInterfaceOps* table, Args&&... args) {
+    [[nodiscard]] static XComInterface Construct(const XComInterfaceOps* table, Args&&... args) {
         static_assert(std::is_final_v<Object> && std::is_nothrow_destructible_v<Object>);
 #if XCOM_HAS_CXX_EXCEPTIONS
         return {table, new Object(std::forward<Args>(args)...)};
 #else
         static_assert(std::is_nothrow_constructible_v<Object, Args...>);
         auto* object = new (std::nothrow) Object(std::forward<Args>(args)...);
-        return object ? XcomInterface{table, object} : XcomInterface{};
+        return object ? XComInterface{table, object} : XComInterface{};
 #endif
     }
 
     /**
-     * @brief Check that the interface set has one distinct, nonzero ID per table.
-     * @return True if all declared IDs are valid.
+     * @brief Check public interface identities at compile time.
+     * @return True for unique nonzero IIDs distinct from the base interface.
      */
     [[nodiscard]] static consteval bool HasUniqueIds() {
+        /*
+         * Each class exposes exactly one table per public interface.
+         */
         constexpr std::array ids{Supports::id_, Interfaces::id_...};
         for (std::size_t index = 1; index < ids.size(); ++index) {
             if (ids[index] == Id{}) {
@@ -180,7 +185,7 @@ private:
      * @return Address of the table's standard-layout ABI prefix.
      */
     template <class Interface>
-    [[nodiscard]] static constexpr const XcomInterfaceOps* GetOperations() noexcept {
+    [[nodiscard]] static constexpr const XComInterfaceOps* GetOperations() noexcept {
         using Table = typename Interface::VTable;
         static_assert(std::is_standard_layout_v<Table> && offsetof(Table, base_) == 0);
         if constexpr (requires { typename Object::XComImplementation; }) {
@@ -200,13 +205,13 @@ private:
      * @param id Interface ID to resolve.
      * @return Its operation prefix, or null for an unsupported ID.
      */
-    [[nodiscard]] static const XcomInterfaceOps* FindInterface(const Id& id) noexcept {
+    [[nodiscard]] static const XComInterfaceOps* FindInterface(const Id& id) noexcept {
         static_assert(HasUniqueIds(), "XCOM interface IDs must be distinct and nonzero");
         if (id == Supports::id_) {
             return &base_operations_;
         }
         // The fold is unrolled per concrete type and stops at the first match.
-        const XcomInterfaceOps* table = nullptr;
+        const XComInterfaceOps* table = nullptr;
         static_cast<void>(
             ((id == Interfaces::id_ && (table = GetOperations<Interfaces>()) != nullptr) || ...));
         return table;
@@ -219,8 +224,8 @@ private:
      * @param result Receives the queried interface or an empty handle.
      * @return XCOM_OK or an argument or interface error.
      */
-    [[nodiscard]] static XcomStatus XCOM_CALL
-    Query(void* object, const Id* id, XcomInterface* result) noexcept {
+    [[nodiscard]] static XComStatus XCOM_CALL
+    Query(void* object, const Id* id, XComInterface* result) noexcept {
         if (!result) {
             return XCOM_INVALID_ARGUMENT;
         }
@@ -271,7 +276,7 @@ private:
     /**
      * @brief One canonical base operation table for all interfaces on this Object type.
      */
-    static constexpr XcomInterfaceOps base_operations_ = Operations();
+    static constexpr XComInterfaceOps base_operations_ = Operations(nullptr);
 
     /**
      * @brief Shared owning reference count for all interfaces on this object.

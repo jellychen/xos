@@ -6,8 +6,8 @@
 #ifndef NXR_ADAPTER_GLES_OUTPUT_SHADER_H
 #define NXR_ADAPTER_GLES_OUTPUT_SHADER_H
 
-#include "../../../../aces-shading.h"
-#include "../../../../neutral-shading.h"
+#include "../aces-shading.h"
+#include "../neutral-shading.h"
 
 #include <string>
 
@@ -20,7 +20,7 @@ inline const std::string glesOutputFragment = std::string{R"glsl(#version 300 es
 precision highp float;
 #define float3 vec3
 #define float3x3 mat3
-)glsl"} + acesShading + neutralShading + R"glsl(
+)glsl"} + kGlesAcesShading + kGlesNeutralShading + R"glsl(
 
 
 vec3 NxrCineon(vec3 exposed) {

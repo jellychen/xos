@@ -61,7 +61,7 @@ MeshStandardParameters& ConfigureTransmission(
     PerspectiveCamera&           camera,
     const std::filesystem::path& panorama) {
     scene.SetMsaaSamples(4);
-    scene.webgl_msaa_   = true;
+    scene.mirrored_msaa_   = true;
     scene.environment_ = Environment::LoadHdr(panorama, Environment::Resolution::DETAILED_SKY);
     scene.background_environment_ = scene.environment_;
     camera.position_.z_           = 120;
@@ -169,7 +169,7 @@ public:
         scene_.Add(asset.scene_);
         mixer_.ClipAction(asset.animations_.front()).Play();
         scene_.SetMsaaSamples(4);
-        scene_.webgl_msaa_  = true;
+        scene_.mirrored_msaa_  = true;
         scene_.environment_ = Environment::LoadHdr(
             examples / "textures/equirectangular/royal_esplanade_2k.hdr.jpg",
             Environment::Resolution::AUTO,
@@ -223,7 +223,7 @@ private:
 /**
  * @brief Stock glTF page settings, applying ACES and sRGB before the canvas resolve.
  */
-constexpr auto kDishOutput = OutputTransform::WebGl(ToneMapping::ACES_FILMIC, 1.0f);
+constexpr auto kDishOutput = OutputTransform::DisplaySrgb(ToneMapping::ACES_FILMIC, 1.0f);
 
 }  // namespace
 

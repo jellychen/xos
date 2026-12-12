@@ -49,7 +49,7 @@ constexpr int kWaitForIo = -4095;
 [[nodiscard]] int TransferPipe(
     Process&         process,
     OpenDescription& endpoint,
-    const IoVector*  vectors,
+    const IoVectors& vectors,
     unsigned         entries,
     size_t           length) noexcept;
 

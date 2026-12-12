@@ -1,0 +1,32 @@
+/**
+ * @file capture-prefilter.h
+ * @brief Select the GLES cubemap filter stage for a captured environment.
+ */
+
+#ifndef NXR_ADAPTER_BACKEND_GLES_CAPTURE_PREFILTER_H
+#define NXR_ADAPTER_BACKEND_GLES_CAPTURE_PREFILTER_H
+
+#include "shader/capture-prefilter-kernel.h"
+#include "shader/capture-prefilter.h"
+
+#include <string>
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Prepare the GLES fragment stage for the fullscreen pass.
+ * @param convolution Integrate roughness when true, build the mip pyramid otherwise.
+ * @return Code for the requested stage, retained by the fullscreen program.
+ */
+inline std::string GlesCapturePrefilter(bool convolution) {
+    std::string source(capturePrefilterGlslPrelude);
+    source.append(convolution ? "#define NXR_FILTER_ENVIRONMENT 1\n"
+                              : "#define NXR_FILTER_ENVIRONMENT 0\n");
+    source.append(kGlesCapturePrefilterKernel);
+    source.append(capturePrefilterGlslMain);
+    return source;
+}
+
+}  // namespace XOS::Nerion::Detail
+
+#endif  // NXR_ADAPTER_BACKEND_GLES_CAPTURE_PREFILTER_H

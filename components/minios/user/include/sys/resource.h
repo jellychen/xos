@@ -34,7 +34,7 @@ int getrlimit(int resource, struct rlimit* value) MINIOS_POSIX_NOEXCEPT;
  */
 int setrlimit(int resource, const struct rlimit* value) MINIOS_POSIX_NOEXCEPT;
 /**
- * @brief Atomically exchanges the limits of this process (pid zero or self).
+ * @brief Exchanges limits of a live process. PID zero selects the caller.
  */
 int prlimit(pid_t pid, int resource, const struct rlimit* value, struct rlimit* previous)
     MINIOS_POSIX_NOEXCEPT;

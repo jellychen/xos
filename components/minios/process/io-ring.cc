@@ -1,6 +1,6 @@
 /**
  * @file io-ring.cc
- * @brief Shared AArch64 I/O rings with bounded completion storage and one-shot poll requests.
+ * @brief Shared AArch64 I/O rings with fixed buffers, ordered chains and deferred poll.
  */
 #include "process/io-ring.h"
 #include "arch/platform.h"
@@ -8,19 +8,25 @@
 #include "abi/poll.h"
 #include "abi/syscall.h"
 #include "arch/arm64/physical-pages.h"
+#include "drivers/dma.h"
+#include "drivers/virtio-block.h"
 #include "fs/file-system.h"
 #include "kernel/frame-allocator.h"
 #include "process/epoll.h"
 #include "process/event-fd.h"
 #include "process/event-wait.h"
 #include "process/io-wait.h"
+#include "net/local-socket.h"
 #include "process/pipe.h"
 #include "process/task.h"
+#include "process/subscription-list.h"
 #include "process/ring-area.h"
+#include "process/ring-link.h"
+#include "process/ring-buffers.h"
+#include "process/ready-queue.h"
 #include "user/include/sys/io_uring.h"
 
 namespace XOS::MiniOS::Detail {
-namespace {
 using namespace Abi;
 
 constexpr unsigned kMaximum  = RingArea::kMaximumPages * kUserPage / sizeof(io_uring_sqe);
@@ -35,12 +41,71 @@ class Ring : public OpenDescription {
 public:
 
     RingArea pages_[3];
-    unsigned completions_;
-    unsigned size_;
-    uint32_t head_;
-    uint32_t tail_;
-    uint32_t consumed_;
-    unsigned pending_;
+    /**
+     * @brief Private reference survives close or reuse of the registered number.
+     */
+    Descriptor notification_;
+
+    /**
+     * @brief Attaches or detaches the completion counter.
+     * @param process Owner of the supplied descriptor table.
+     * @param args Register arguments.
+     * @return Zero on success or a negative error.
+     */
+    int RegisterCounter(Process& process, const uint64_t* args) noexcept {
+        if (args[1] == IORING_UNREGISTER_EVENTFD) {
+            if (args[2] || args[3]) {
+                return -kInvalid;
+            }
+            if (!notification_.Get()) {
+                return -kNoEntry;
+            }
+            (void)notification_.Reset();
+            return 0;
+        }
+        if (args[3] != 1) {
+            return -kInvalid;
+        }
+        if (notification_.Get()) {
+            return -kBusy;
+        }
+        int fd;
+        if (!process.space_.Read(&fd, args[2], sizeof(fd))) {
+            return -kFault;
+        }
+        auto* slot = ResolveDescriptor(process, fd);
+        if (!slot) {
+            return -kBadDescriptor;
+        }
+        if (slot->Get()->kind_ != DescriptorKind::EVENT) {
+            return -kInvalid;
+        }
+        notification_.Attach(*slot->Get(), 0);
+        return 0;
+    }
+
+    /**
+     * @brief Drops the retained notification reference on final close.
+     */
+    void DropCounter() noexcept {
+        (void)notification_.Reset();
+    }
+
+    /**
+     * @brief Optional process-bound fixed buffers.
+     */
+    RingBuffers buffers_;
+    unsigned    completions_;
+    unsigned    size_;
+    uint32_t    head_;
+    uint32_t    tail_;
+    uint32_t    consumed_;
+    unsigned    pending_;
+    /** @brief Threads waiting for a minimum number of published completions. */
+    WaitQueue waiters_;
+    /** @brief Submission order for cancellation by user data, confined to this ring. */
+    RingRequest*  first_;
+    RingRequest** tail_link_;
 
     /**
      * @brief Accepts only consumer progress within the range actually published.
@@ -56,20 +121,135 @@ public:
 };
 
 /**
- * @brief One reserved CQ slot and a weak reference detached on final descriptor close.
+ * @brief One reserved CQ slot. Only the validated fields used on retry survive.
+ * @details Each request is indexed by submitting ring, source and address space.
  */
-struct Pending {
+struct RingRequest {
     Ring*            ring_;
     OpenDescription* target_;
     Process*         owner_;
-    io_uring_sqe     operation_;
-    Pending*         next_;
+    uint64_t         cookie_;
+    uintptr_t        address_;
+    uint32_t         length_;
+    uint16_t         mask_;
+    uint8_t          opcode_;
+    /**
+     * @brief Saved link policy and fixed buffer index for asynchronous retries.
+     */
+    uint8_t   flags_;
+    uint16_t  index_;
+    RingLink* next_;
+    /**
+     * @brief Device-owned page, detached on cancellation until DMA retires.
+     */
+    BlockRead* block_;
+    /** @brief Submission order, with an incoming link for cancellation. */
+    RingRequest*  ring_next_;
+    RingRequest** ring_link_;
+    /** @brief FIFO of all operations waiting on this open description. */
+    RingRequest*  source_next_;
+    RingRequest** source_link_;
+    /** @brief Pending operations bound to the same process address space. */
+    RingRequest*  owner_next_;
+    RingRequest** owner_link_;
 };
 
-constinit KernelObjectPool<Ring>    g_rings;
-constinit KernelObjectPool<Pending> g_requests;
-constinit Pending*                  g_pending = nullptr;
-constinit Pending**                 g_tail    = &g_pending;
+static_assert(sizeof(RingRequest) <= 120);
+
+/**
+ * @brief A FIFO shared by all aliases and rings waiting on one open description.
+ * @details Multiple state changes before a drain consume a single ready-list position.
+ */
+struct RingSource {
+    RingRequest*  first_;
+    RingRequest** tail_;
+    RingSource*   ready_next_;
+    RingSource**  ready_link_;
+    RingSource*   sampled_next_;
+    RingSource**  sampled_link_;
+};
+
+namespace {
+constinit KernelObjectPool<Ring>     g_rings;
+constinit KernelObjectPool<RingLink> g_links;
+constexpr unsigned                   kLinks = IOSQE_IO_LINK | IOSQE_IO_HARDLINK;
+
+/**
+ * @brief Identifies operations that bind to a registered vector.
+ * @param opcode Submission opcode.
+ * @return True for either fixed transfer direction.
+ */
+bool Fixed(unsigned opcode) noexcept {
+    return opcode == IORING_OP_READ_FIXED || opcode == IORING_OP_WRITE_FIXED;
+}
+
+/**
+ * @brief Checks whether a transfer reads into the caller's buffer.
+ * @param opcode Submission opcode.
+ * @return True for an ordinary or fixed read.
+ */
+bool Reading(unsigned opcode) noexcept {
+    return opcode == IORING_OP_READ || opcode == IORING_OP_READ_FIXED ||
+           opcode == MINIOS_OP_READ_SNAPSHOT;
+}
+
+/**
+ * @brief Identifies operations needing a stable target while waiting in a chain.
+ * @param opcode Submission opcode.
+ * @return True for descriptor-based operations.
+ */
+bool UsesTarget(unsigned opcode) noexcept {
+    return Fixed(opcode) || Reading(opcode) || opcode == IORING_OP_WRITE ||
+           opcode == IORING_OP_FSYNC || opcode == IORING_OP_POLL_ADD;
+}
+
+/**
+ * @brief Detaches a pending successor from a closing source.
+ * @param item Waiting operation.
+ */
+void Detach(RingLink& item) noexcept {
+    if (item.target_) {
+        UnlinkSubscription<&RingLink::source_next_, &RingLink::source_link_>(item);
+        item.target_ = nullptr;
+    }
+}
+
+constinit KernelObjectPool<RingRequest> g_requests;
+constinit KernelObjectPool<RingSource>  g_sources;
+constinit RingSource*                   g_sampled   = nullptr;
+constinit RingSource*                   g_ready     = nullptr;
+constinit RingSource**                  g_readyTail = &g_ready;
+
+/** @brief Schedules a source once, without allocating memory in a producer. */
+void Queue(RingSource& source) noexcept {
+    if (!source.ready_link_) {
+        source.ready_link_ = g_readyTail;
+        *g_readyTail       = &source;
+        g_readyTail        = &source.ready_next_;
+    }
+}
+
+/** @brief Detaches even a queued source on cancellation or final close. */
+void Dequeue(RingSource& source) noexcept {
+    if (!source.ready_next_) {
+        g_readyTail = source.ready_link_;
+    }
+    UnlinkSubscription<&RingSource::ready_next_, &RingSource::ready_link_>(source);
+    source.ready_link_ = nullptr;
+    source.ready_next_ = nullptr;
+}
+
+/** @brief Leaves device input and user-updated CQ heads on the sampling path. */
+bool NeedsSampling(DescriptorKind kind) noexcept {
+    switch (kind) {
+    case DescriptorKind::EVENT:
+    case DescriptorKind::TIMER:
+    case DescriptorKind::LOCAL_SOCKET:
+    case DescriptorKind::PIPE_READ:
+    case DescriptorKind::PIPE_WRITE:   return false;
+    default:                           return true;
+    }
+}
 
 /**
  * @brief Publishes a single complete record before updating the shared tail.
@@ -81,38 +261,88 @@ void Complete(Ring& ring, uint64_t cookie, int result) noexcept {
     *event      = {cookie, result, 0};
     auto* words = reinterpret_cast<uint32_t*>(ring.pages_[1].At());
     __atomic_store_n(words + 1, ++ring.tail_, __ATOMIC_RELEASE);
+    if (auto* counter = ring.notification_.Get()) {
+        SignalEventFd(*counter);
+    }
+    if (ring.waiters_.first_) {
+        const unsigned available = ring.Available();
+        for (Thread* waiter = ring.waiters_.first_; waiter;) {
+            Thread* next = waiter->wait_next_;
+            // The original min_complete argument is stable until the SVC restarts.
+            if (waiter->frame_.registers_[2] <= available) {
+                SetThreadState(*waiter, ThreadState::RUNNABLE);
+            }
+            waiter = next;
+        }
+    }
     NotifyReadiness(ring, kPollReadMask);
     WakeIoWaiters(MultiplexedIoWaitQueue());
 }
 
 /**
- * @brief Removes a weak request, optionally returning its reserved completion.
+ * @brief Drops a reserved suffix without recursive destruction.
+ * @param ring Ring with one pending count per link.
+ * @param item First successor.
+ * @param publish True for cancellation, false for rollback or final close.
  */
-void Remove(Pending*& link, int result, bool publish) noexcept {
-    Pending& request = *link;
-    link             = request.next_;
-    if (!link) {
-        g_tail = &link;
+void Discard(Ring& ring, RingLink* item, bool publish) noexcept {
+    while (item) {
+        auto* current = item;
+        item          = current->next_;
+        Detach(*current);
+        --ring.pending_;
+        if (publish) {
+            Complete(ring, current->operation_.user_data, -kCanceled);
+        }
+        g_links.Destroy(*current);
     }
-    --request.ring_->pending_;
-    if (publish) {
-        Complete(*request.ring_, request.operation_.user_data, result);
-    }
-    g_requests.Destroy(request);
 }
 
 /**
- * @brief Mappings retain their own frame references after the descriptor disappears.
+ * @brief Removes a weak request, optionally returning its reserved completion.
  */
+void Remove(RingRequest& request, int result, bool publish) noexcept {
+    if (request.block_) {
+        request.block_->cookie_ = nullptr;
+    }
+    Ring&       ring   = *request.ring_;
+    RingSource& source = *request.target_->ring_source_;
+    if (!request.ring_next_) {
+        ring.tail_link_ = request.ring_link_;
+    }
+    if (!request.source_next_) {
+        source.tail_ = request.source_link_;
+    }
+    UnlinkSubscription<&RingRequest::ring_next_, &RingRequest::ring_link_>(request);
+    UnlinkSubscription<&RingRequest::source_next_, &RingRequest::source_link_>(request);
+    UnlinkSubscription<&RingRequest::owner_next_, &RingRequest::owner_link_>(request);
+    if (!source.first_) {
+        if (source.ready_link_) {
+            Dequeue(source);
+        }
+        if (source.sampled_link_) {
+            UnlinkSubscription<&RingSource::sampled_next_, &RingSource::sampled_link_>(source);
+        }
+        request.target_->ring_source_ = nullptr;
+        g_sources.Destroy(source);
+    }
+    --ring.pending_;
+    if (publish) {
+        Complete(ring, request.cookie_, result);
+    }
+    Discard(ring, request.next_, publish);
+    g_requests.Destroy(request);
+}
+
+/** @brief Mappings retain their own frame references after the descriptor disappears. */
 void Release(OpenDescription& description) noexcept {
     auto& ring = static_cast<Ring&>(description);
-    for (Pending** link = &g_pending; *link;) {
-        if ((*link)->ring_ == &ring) {
-            Remove(*link, 0, false);
-        } else {
-            link = &(*link)->next_;
-        }
+    WakeIoWaiters(ring.waiters_);
+    while (ring.first_) {
+        Remove(*ring.first_, 0, false);
     }
+    ring.DropCounter();
+    ring.buffers_.Release();
     for (auto& region : ring.pages_) {
         region.Release();
     }
@@ -123,7 +353,7 @@ void Release(OpenDescription& description) noexcept {
  * @brief Performs immediately available byte I/O without blocking the submitting thread.
  */
 int Transfer(Process& process, OpenDescription& file, const io_uring_sqe& op) noexcept {
-    const bool read = op.opcode == IORING_OP_READ;
+    const bool read = Reading(op.opcode);
     if (op.rw_flags) {
         return -kUnsupported;
     }
@@ -136,12 +366,16 @@ int Transfer(Process& process, OpenDescription& file, const io_uring_sqe& op) no
     if (op.off && op.off != UINT64_MAX) {
         return -kIllegalSeek;
     }
+    if (file.kind_ == DescriptorKind::LOCAL_SOCKET) {
+        const IoVectors vector{op.addr, op.len};
+        return TransferLocal(process, file, vector, 1, op.len, read);
+    }
     if (file.kind_ == DescriptorKind::PIPE_READ || file.kind_ == DescriptorKind::PIPE_WRITE) {
         if (read != (file.kind_ == DescriptorKind::PIPE_READ)) {
             return -kBadDescriptor;
         }
-        const IoVector vector{op.addr, op.len};
-        return TransferPipe(process, file, &vector, 1, op.len);
+        const IoVectors vector{op.addr, op.len};
+        return TransferPipe(process, file, vector, 1, op.len);
     }
     if (file.kind_ == DescriptorKind::EVENT || file.kind_ == DescriptorKind::TIMER) {
         return TransferEventFd(process, file, op.addr, op.len, read);
@@ -151,25 +385,83 @@ int Transfer(Process& process, OpenDescription& file, const io_uring_sqe& op) no
 
 /**
  * @brief Captures the SQE so the submission slot can be reused immediately.
+ * @param owner Process retaining user addresses.
+ * @param ring Submission ring.
+ * @param file Weak target of the deferred request.
+ * @param op Head operation.
+ * @param next Successors reserved at submission.
+ * @param block Optional prevalidated device read page.
  * @return The internal deferred marker or an allocation error.
  */
-int Defer(Process& owner, Ring& ring, OpenDescription& file, const io_uring_sqe& op) noexcept {
+int Defer(
+    Process&            owner,
+    Ring&               ring,
+    OpenDescription&    file,
+    const io_uring_sqe& op,
+    RingLink*           next,
+    BlockRead*          block = nullptr) noexcept {
     auto* request = g_requests.Create();
     if (!request) {
         return -kNoMemory;
     }
-    *request = {&ring, &file, &owner, op, nullptr};
-    *g_tail  = request;
-    g_tail   = &request->next_;
+    if (!file.ring_source_) {
+        auto* source = g_sources.Create();
+        if (!source) {
+            g_requests.Destroy(*request);
+            return -kNoMemory;
+        }
+        source->tail_ = &source->first_;
+        if (NeedsSampling(file.kind_) && !block) {
+            InsertSubscription<&RingSource::sampled_next_, &RingSource::sampled_link_>(
+                g_sampled, *source);
+        }
+        file.ring_source_ = source;
+    }
+    auto& source          = *file.ring_source_;
+    request->ring_        = &ring;
+    request->target_      = &file;
+    request->owner_       = &owner;
+    request->cookie_      = op.user_data;
+    request->address_     = op.addr;
+    request->length_      = op.len;
+    request->opcode_      = op.opcode;
+    request->index_       = op.buf_index;
+    request->flags_       = op.flags;
+    request->next_        = next;
+    request->mask_        = op.opcode == IORING_OP_POLL_ADD
+                                ? op.poll_events
+                                : (Reading(op.opcode) ? kPollReadMask : kPollWriteMask);
+    request->ring_link_   = ring.tail_link_;
+    *ring.tail_link_      = request;
+    ring.tail_link_       = &request->ring_next_;
+    request->source_link_ = source.tail_;
+    *source.tail_         = request;
+    source.tail_          = &request->source_next_;
+    InsertSubscription<&RingRequest::owner_next_, &RingRequest::owner_link_>(
+        owner.ring_requests_, *request);
     ++ring.pending_;
+    if (block) {
+        block->cookie_ = request;
+        if (!QueueBlockRead(*block)) {
+            request->next_ = nullptr;
+            Remove(*request, 0, false);
+            return -kIo;
+        }
+        request->block_ = block;
+    }
     return kWaitForIo;
 }
 
 /**
- * @brief Runs an independent operation or reserves one deferred completion.
+ * @brief Runs an operation or reserves a deferred completion with its successors.
+ * @param process Submitting process.
+ * @param ring Ring receiving completions.
+ * @param op Validated submission snapshot.
+ * @param next Reserved suffix, transferred only on deferral.
+ * @return Immediate result or wait marker.
  */
-int Submit(Process& process, Ring& ring, const io_uring_sqe& op) noexcept {
-    if (op.flags || op.personality || op.ioprio) {
+int Submit(Process& process, Ring& ring, const io_uring_sqe& op, RingLink* next) noexcept {
+    if ((op.flags & ~kLinks) || (op.flags & kLinks) == kLinks || op.personality || op.ioprio) {
         return -kUnsupported;
     }
     if (op.opcode == IORING_OP_NOP) {
@@ -179,18 +471,16 @@ int Submit(Process& process, Ring& ring, const io_uring_sqe& op) noexcept {
         if (op.rw_flags) {
             return -kUnsupported;
         }
-        for (Pending** link = &g_pending; *link; link = &(*link)->next_) {
-            if ((*link)->ring_ == &ring && (*link)->operation_.user_data == op.addr &&
-                (op.opcode == IORING_OP_ASYNC_CANCEL ||
-                 (*link)->operation_.opcode == IORING_OP_POLL_ADD)) {
-                Remove(*link, -kCanceled, true);
+        for (auto* request = ring.first_; request; request = request->ring_next_) {
+            if (request->cookie_ == op.addr &&
+                (op.opcode == IORING_OP_ASYNC_CANCEL || request->opcode_ == IORING_OP_POLL_ADD)) {
+                Remove(*request, -kCanceled, true);
                 return 0;
             }
         }
         return -kNoEntry;
     }
-    if (op.opcode != IORING_OP_READ && op.opcode != IORING_OP_WRITE &&
-        op.opcode != IORING_OP_FSYNC && op.opcode != IORING_OP_POLL_ADD) {
+    if (!UsesTarget(op.opcode)) {
         return -kUnsupported;
     }
     Descriptor* slot = ResolveDescriptor(process, op.fd);
@@ -198,6 +488,9 @@ int Submit(Process& process, Ring& ring, const io_uring_sqe& op) noexcept {
         return -kBadDescriptor;
     }
     auto& file = *slot->Get();
+    if (Fixed(op.opcode) && !ring.buffers_.Contains(process, op.buf_index, op.addr, op.len)) {
+        return -kFault;
+    }
     if (op.opcode == IORING_OP_POLL_ADD) {
         if (op.len || op.poll32_events > UINT16_MAX || &file == &ring) {
             return -kUnsupported;
@@ -206,16 +499,196 @@ int Submit(Process& process, Ring& ring, const io_uring_sqe& op) noexcept {
         if (const auto events = DescriptionEvents(file, op.poll_events, arm)) {
             return events;
         }
-        return Defer(process, ring, file, op);
+        return Defer(process, ring, file, op, next);
+    }
+    if (op.opcode == MINIOS_OP_READ_SNAPSHOT) {
+        if (file.kind_ != DescriptorKind::FILE || op.rw_flags || !op.len || op.len > 3072) {
+            return -kInvalid;
+        }
+        const auto page = ClaimDmaFrame();
+        if (!page) {
+            return -kNoMemory;
+        }
+        auto* block  = new (reinterpret_cast<void*>(page)) BlockRead;
+        int   result = PlanFileRead(file, op.off, op.len, *block);
+        if (!result) {
+            result = Defer(process, ring, file, op, next, block);
+        }
+        if (result != kWaitForIo) {
+            ReleaseDmaFrame(page);
+        }
+        return result;
     }
     if (op.opcode == IORING_OP_FSYNC) {
         const uint64_t args[] = {static_cast<uint64_t>(op.fd), 0, 0, 0, 0, 0};
         return op.rw_flags ? -kUnsupported : DispatchFile(process, Syscall::FSYNC, args);
     }
     const int result = Transfer(process, file, op);
-    return result == kWaitForIo ? Defer(process, ring, file, op) : result;
+    return result == kWaitForIo ? Defer(process, ring, file, op, next) : result;
+}
+
+/**
+ * @brief Checks whether the next link must be cancelled.
+ * @param opcode Completed operation.
+ * @param flags Link policy.
+ * @param length Expected transfer length.
+ * @param result Completion status.
+ * @return True after a soft-linked failure or short byte transfer.
+ */
+bool Broken(unsigned opcode, unsigned flags, uint32_t length, int result) noexcept {
+    const bool bytes = Fixed(opcode) || Reading(opcode) || opcode == IORING_OP_WRITE;
+    return !(flags & IOSQE_IO_HARDLINK) &&
+           (result < 0 || (bytes && static_cast<unsigned>(result) != length));
+}
+
+/**
+ * @brief Runs ready successors iteratively, transferring ownership to a deferred head.
+ * @param process Original submitter.
+ * @param ring Submission ring.
+ * @param item First waiting successor.
+ */
+void Advance(Process& process, Ring& ring, RingLink* item) noexcept {
+    while (item) {
+        const auto op    = item->operation_;
+        auto*      next  = item->next_;
+        auto*      slot  = ResolveDescriptor(process, op.fd);
+        const bool stale = UsesTarget(op.opcode) && (!slot || slot->Get() != item->target_);
+        Detach(*item);
+        g_links.Destroy(*item);
+        --ring.pending_;
+        const int result = stale ? -kBadDescriptor : Submit(process, ring, op, next);
+        if (result == kWaitForIo) {
+            return;
+        }
+        Complete(ring, op.user_data, result);
+        if (Broken(op.opcode, op.flags, op.len, result)) {
+            Discard(ring, next, true);
+            return;
+        }
+        item = next;
+    }
+}
+
+/**
+ * @brief Copies a submitted entry before any completion can overwrite its storage.
+ * @param ring Submission ring.
+ * @param offset Sequence relative to the consumed head.
+ * @param op Output snapshot.
+ * @return False for a corrupt array index.
+ */
+bool Snapshot(Ring& ring, unsigned offset, io_uring_sqe& op) noexcept {
+    const auto indexOffset = kData + ((ring.head_ + offset) & (ring.size_ - 1)) * sizeof(uint32_t);
+    const unsigned index   = __atomic_load_n(
+        reinterpret_cast<uint32_t*>(ring.pages_[0].At(indexOffset)), __ATOMIC_RELAXED);
+    if (index >= ring.size_) {
+        return false;
+    }
+    op = *reinterpret_cast<const io_uring_sqe*>(ring.pages_[2].At(index * sizeof(io_uring_sqe)));
+    return true;
+}
+
+/**
+ * @brief Reserves all CQ slots and snapshots linked SQEs before the first side effect.
+ * @param process Submitting process.
+ * @param ring Submission ring.
+ * @param count Slots remaining in this enter call.
+ * @param room Available completion slots.
+ * @return Number of consumed entries or an error without consuming the chain.
+ */
+int SubmitGroup(Process& process, Ring& ring, unsigned count, unsigned room) noexcept {
+    io_uring_sqe first;
+    if (!Snapshot(ring, 0, first)) {
+        auto* words = reinterpret_cast<uint32_t*>(ring.pages_[0].At());
+        __atomic_add_fetch(words + 5, 1u, __ATOMIC_RELAXED);
+        return 1;
+    }
+    unsigned   used  = 1;
+    RingLink*  chain = nullptr;
+    RingLink** tail  = &chain;
+    unsigned   flags = first.flags;
+    while ((flags & kLinks) && used < count) {
+        if (used == room) {
+            Discard(ring, chain, false);
+            return -kBusy;
+        }
+        auto* item = g_links.Create();
+        if (!item) {
+            Discard(ring, chain, false);
+            return -kNoMemory;
+        }
+        if (!Snapshot(ring, used, item->operation_)) {
+            g_links.Destroy(*item);
+            Discard(ring, chain, false);
+            return -kInvalid;
+        }
+        auto& op = item->operation_;
+        if (UsesTarget(op.opcode)) {
+            if (auto* slot = ResolveDescriptor(process, op.fd)) {
+                item->target_ = slot->Get();
+                InsertSubscription<&RingLink::source_next_, &RingLink::source_link_>(
+                    item->target_->ring_links_, *item);
+            }
+        }
+        *tail = item;
+        tail  = &item->next_;
+        flags = op.flags;
+        ++used;
+        ++ring.pending_;
+    }
+    const int result = Submit(process, ring, first, chain);
+    if (result != kWaitForIo) {
+        Complete(ring, first.user_data, result);
+        if (chain) {
+            if (Broken(first.opcode, first.flags, first.len, result)) {
+                Discard(ring, chain, true);
+            } else {
+                Advance(process, ring, chain);
+            }
+        }
+    }
+    return static_cast<int>(used);
 }
 }  // namespace
+
+/**
+ * @brief Registers a completion counter or changes an idle vector table.
+ * @param process Caller.
+ * @param args Descriptor, opcode, iovec pointer and count.
+ * @return Zero or negative error.
+ */
+int RegisterRing(Process& process, const uint64_t* args) noexcept {
+    if (GetDescriptor(process, args[0]) != DescriptorKind::RING) {
+        return -kBadDescriptor;
+    }
+    auto& ring = static_cast<Ring&>(*process.descriptors_[args[0]].Get());
+    if (args[1] == IORING_REGISTER_EVENTFD || args[1] == IORING_UNREGISTER_EVENTFD) {
+        return ring.RegisterCounter(process, args);
+    }
+    if (args[1] != IORING_REGISTER_BUFFERS && args[1] != IORING_UNREGISTER_BUFFERS) {
+        return -kUnsupported;
+    }
+    if (ring.buffers_.Owner() && ring.buffers_.Owner() != &process) {
+        return -kPermission;
+    }
+    for (auto* head = ring.first_; head; head = head->ring_next_) {
+        if (Fixed(head->opcode_)) {
+            return -kBusy;
+        }
+        for (auto* item = head->next_; item; item = item->next_) {
+            if (Fixed(item->operation_.opcode)) {
+                return -kBusy;
+            }
+        }
+    }
+    if (args[1] == IORING_REGISTER_BUFFERS) {
+        return ring.buffers_.Register(process, args[2], args[3]);
+    }
+    if (args[2] || args[3] || !ring.buffers_.Owner()) {
+        return -kInvalid;
+    }
+    ring.buffers_.Release();
+    return 0;
+}
 
 int CreateRing(Process& process, uint64_t count, uintptr_t output) noexcept {
     io_uring_params params{};
@@ -252,6 +725,7 @@ int CreateRing(Process& process, uint64_t count, uintptr_t output) noexcept {
     if (!ring) {
         return -kNoMemory;
     }
+    ring->tail_link_   = &ring->first_;
     ring->kind_        = DescriptorKind::RING;
     ring->status_      = kReadWrite;
     ring->release_     = Release;
@@ -338,27 +812,18 @@ int EnterRing(Thread& thread, const uint64_t* args, bool retry) noexcept {
         const unsigned count = args[1] < ready ? args[1] : ready;
         while (thread.ring_submitted_ < count) {
             // Account for requests still awaiting a producer before consuming an SQ slot.
-            if (ring.Available() + ring.pending_ >= ring.completions_) {
+            const unsigned room = ring.completions_ - ring.Available() - ring.pending_;
+            const int      used =
+                room ? SubmitGroup(process, ring, count - thread.ring_submitted_, room) : -kBusy;
+            if (used < 0) {
                 if (!thread.ring_submitted_) {
-                    return -kBusy;
+                    return used;
                 }
                 break;
             }
-            const auto     offset = kData + (ring.head_ & (ring.size_ - 1)) * sizeof(uint32_t);
-            const unsigned index  = __atomic_load_n(
-                reinterpret_cast<uint32_t*>(ring.pages_[0].At(offset)), __ATOMIC_RELAXED);
-            if (index >= ring.size_) {
-                __atomic_add_fetch(words + 5, 1u, __ATOMIC_RELAXED);
-            } else {
-                const io_uring_sqe op = *reinterpret_cast<const io_uring_sqe*>(
-                    ring.pages_[2].At(index * sizeof(io_uring_sqe)));
-                const int result = Submit(process, ring, op);
-                if (result != kWaitForIo) {
-                    Complete(ring, op.user_data, result);
-                }
-            }
-            ++thread.ring_submitted_;
-            __atomic_store_n(words, ++ring.head_, __ATOMIC_RELEASE);
+            thread.ring_submitted_ += used;
+            ring.head_ += used;
+            __atomic_store_n(words, ring.head_, __ATOMIC_RELEASE);
         }
     }
     RefreshRingPolls();
@@ -369,6 +834,10 @@ int EnterRing(Thread& thread, const uint64_t* args, bool retry) noexcept {
     return thread.ring_submitted_;
 }
 
+WaitQueue& RingWaitQueue(OpenDescription& file) noexcept {
+    return static_cast<Ring&>(file).waiters_;
+}
+
 uint16_t RingEvents(OpenDescription& file) noexcept {
     auto&          ring  = static_cast<Ring&>(file);
     const unsigned ready = ring.Available();
@@ -376,63 +845,125 @@ uint16_t RingEvents(OpenDescription& file) noexcept {
            (ready + ring.pending_ < ring.completions_ ? kPollWriteMask : 0);
 }
 
+/** @brief Defers the work until the current syscall or device update has finished. */
+void NotifyRingSource(OpenDescription& file) noexcept {
+    if (file.ring_source_) {
+        Queue(*file.ring_source_);
+    }
+}
+
 /**
- * @brief Services poll and blocking data requests in submission order.
- * @details Revisit earlier waiters after a transfer changes pipe or counter readiness.
- * Each additional pass consumes at least one outstanding completion reservation.
+ * @brief Services only changed sources plus descriptors that require sampling.
+ * @details Dequeue before transfer so a write can schedule a dependent read. A final
+ * removal may reclaim the source. Never follow a link through the completed request.
  */
 void RefreshRingPolls() noexcept {
+    /*
+     * A device owns the page until its used index advances. Collect on the
+     * scheduler CPU so a cancelled request never touches a retired address space.
+     */
+    while (auto* block = CollectBlockRead()) {
+        auto& request = *static_cast<RingRequest*>(block->cookie_);
+        auto& owner   = *request.owner_;
+        auto& ring    = *request.ring_;
+        PrepareRingTransfer(owner);
+        int result = -kIo;
+        if (block->success_ && CheckFileRead(*request.target_, request.length_, *block)) {
+            result =
+                owner.space_.Write(request.address_, block->bytes_ + block->start_, request.length_)
+                    ? static_cast<int>(request.length_)
+                    : -kFault;
+        }
+        request.block_ = nullptr;
+        ReleaseDmaFrame(reinterpret_cast<uintptr_t>(block));
+        auto* chain = request.next_;
+        if (chain && !Broken(request.opcode_, request.flags_, request.length_, result)) {
+            request.next_ = nullptr;
+            Remove(request, result, true);
+            Advance(owner, ring, chain);
+        } else {
+            Remove(request, result, true);
+        }
+    }
+    for (auto* source = g_sampled; source; source = source->sampled_next_) {
+        Queue(*source);
+    }
     bool arm = false;
-    bool progress;
-    do {
-        progress = false;
-        for (Pending** link = &g_pending; *link;) {
-            auto&       request = **link;
-            const auto& op      = request.operation_;
-            const bool  poll    = op.opcode == IORING_OP_POLL_ADD;
-            const auto mask = poll ? op.poll_events
-                                   : (op.opcode == IORING_OP_READ ? kPollReadMask : kPollWriteMask);
-            const auto ready  = DescriptionEvents(*request.target_, mask, arm);
+    while (g_ready) {
+        auto* request = g_ready->first_;
+        Dequeue(*g_ready);
+        while (request) {
+            auto*      next   = request->source_next_;
+            if (request->block_) {
+                request = next;
+                continue;
+            }
+            auto&      target = *request->target_;
+            const auto ready  = DescriptionEvents(target, request->mask_, arm);
             int        result = kWaitForIo;
-            if (poll && ready) {
-                result = ready;
-            } else if (!poll && (ready || request.target_->kind_ == DescriptorKind::PIPE_WRITE)) {
-                PrepareRingTransfer(*request.owner_);
-                result = Transfer(*request.owner_, *request.target_, op);
+            if (request->opcode_ == IORING_OP_POLL_ADD) {
+                if (ready) {
+                    result = ready;
+                }
+            } else if (ready || target.kind_ == DescriptorKind::PIPE_WRITE) {
+                // Only non-seekable transports can defer. Use the retained open
+                // description, even if the original descriptor number was reused.
+                io_uring_sqe op{};
+                op.opcode = request->opcode_;
+                op.addr   = request->address_;
+                op.len    = request->length_;
+                PrepareRingTransfer(*request->owner_);
+                result = Fixed(op.opcode) && !request->ring_->buffers_.Contains(
+                                                 *request->owner_, request->index_, op.addr, op.len)
+                             ? -kFault
+                             : Transfer(*request->owner_, target, op);
             }
             if (result != kWaitForIo) {
-                Remove(*link, result, true);
-                progress = true;
-            } else {
-                link = &request.next_;
+                auto* chain = request->next_;
+                if (chain && !Broken(request->opcode_, request->flags_, request->length_, result)) {
+                    auto& ring  = *request->ring_;
+                    auto& owner = *request->owner_;
+                    /*
+                     * Advancing can cancel or complete another request on this source.
+                     * Revisit its queue instead of borrowing a potentially stale next.
+                     */
+                    if (next) {
+                        Queue(*target.ring_source_);
+                    }
+                    request->next_ = nullptr;
+                    Remove(*request, result, true);
+                    PrepareRingTransfer(owner);
+                    Advance(owner, ring, chain);
+                    break;
+                }
+                Remove(*request, result, true);
             }
+            request = next;
         }
-    } while (progress && g_pending);
+    }
     if (arm) {
         ArmConsoleInterrupt();
     }
 }
 
-/**
- * @brief Invalidates requests before a process relinquishes its address space.
- */
+/** @brief Invalidates only requests submitted by the retiring address space. */
 void ForgetRingOwner(Process& process) noexcept {
-    for (Pending** link = &g_pending; *link;) {
-        if ((*link)->owner_ == &process) {
-            Remove(*link, -kCanceled, true);
-        } else {
-            link = &(*link)->next_;
-        }
+    while (process.ring_requests_) {
+        Remove(*process.ring_requests_, -kCanceled, true);
+    }
+    while (process.ring_buffers_) {
+        process.ring_buffers_->Release();
     }
 }
 
+/** @brief Removes only requests referring to the closing open description. */
 void ForgetRingSource(OpenDescription& file) noexcept {
-    for (Pending** link = &g_pending; *link;) {
-        if ((*link)->target_ == &file) {
-            Remove(*link, -kCanceled, true);
-        } else {
-            link = &(*link)->next_;
-        }
+    while (file.ring_links_) {
+        Detach(*file.ring_links_);
+    }
+    while (file.ring_source_) {
+        Remove(*file.ring_source_->first_, -kCanceled, true);
     }
 }
+
 }  // namespace XOS::MiniOS::Detail

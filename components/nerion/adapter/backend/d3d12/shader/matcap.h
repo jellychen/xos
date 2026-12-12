@@ -1,12 +1,12 @@
 /**
  * @file matcap.h
- * @brief Compose the shared Matcap projection with native D3D12 mesh coverage.
+ * @brief Compose the Matcap projection with native D3D12 mesh coverage.
  */
 
 #ifndef NXR_ADAPTER_D3D12_SHADER_MATCAP_H
 #define NXR_ADAPTER_D3D12_SHADER_MATCAP_H
 
-#include "../../../matcap-shading.h"
+#include "matcap-shading.h"
 
 #include <string>
 
@@ -22,7 +22,7 @@ inline void AppendMatcap(std::string& source) {
 #define NXR_MATCAP_TRANSFORM(matrix, value) mul(matrix, value)
 #define NxrUnit Unit
 )hlsl");
-    source.append(matcapShading);
+    source.append(kD3D12MatcapShading);
     source.append(R"hlsl(
 #undef NxrUnit
 #undef NXR_MATCAP_PROJECTION_ONLY

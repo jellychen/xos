@@ -12,6 +12,8 @@
 #include "abi/file.h"
 #include "abi/syscall.h"
 #include "process/io-wait.h"
+#include "process/io-ring.h"
+#include "net/local-socket.h"
 #include "process/pipe.h"
 #include "process/task.h"
 #include "user/include/sys/resource.h"
@@ -37,8 +39,16 @@ bool ReleaseDescriptor(
     Descriptor&      slot        = process.descriptors_[fd];
     OpenDescription* description = slot.Get();
     WaitQueue*       pipe        = description == nullptr ? nullptr : PipeWaitQueue(*description);
+    if (description) {
+        if (auto* queue = LocalWaitQueue(*description)) {
+            WakeIoWaiters(*queue, &process, fd);
+        }
+    }
     if (description && description->notes_) {
         ForgetKqueueSource(*description, &process, fd);
+    }
+    if (description && description->kind_ == DescriptorKind::RING) {
+        WakeIoWaiters(RingWaitQueue(*description), &process, fd);
     }
     if (description && description->kind_ == DescriptorKind::KQUEUE) {
         WakeIoWaiters(KqueueWaitQueue(*description), &process, fd);
@@ -158,7 +168,7 @@ int CopyDescriptor(Process& process, uint64_t source, uint64_t target) noexcept 
  * @param process New process with no open descriptors.
  * @param parent Parent process, or null on kernel launch.
  */
-bool InitializeDescriptors(Process& process, const Process* parent) noexcept {
+bool InitializeDescriptors(Process& process, const Process* parent, bool isolate) noexcept {
     if (parent == nullptr) {
         if (g_input.references_ == 0) {
             g_input.status_ = Abi::kReadOnly;
@@ -174,6 +184,15 @@ bool InitializeDescriptors(Process& process, const Process* parent) noexcept {
     for (unsigned fd = original.Find(0, true); fd < kDescriptorCount;
          fd          = original.Find(fd + 1, true)) {
         const Descriptor& slot = original[fd];
+        if (isolate) {
+            // Explicit pipe channels and the console survive container creation.
+            // Never inherit a directory, file or queue that can reach the host root.
+            const auto kind = slot.Get()->kind_;
+            if (kind != DescriptorKind::PIPE_READ && kind != DescriptorKind::PIPE_WRITE &&
+                kind != DescriptorKind::CONSOLE_IN && kind != DescriptorKind::CONSOLE_OUT) {
+                continue;
+            }
+        }
         if (!process.descriptors_.Install(fd, *slot.Get(), slot.Flags())) {
             CloseDescriptors(process);
             return false;

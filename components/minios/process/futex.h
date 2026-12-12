@@ -10,10 +10,18 @@
 
 namespace XOS::MiniOS::Detail {
 
+class AddressSpace;
+
 /**
  * @brief Result reserved for a caller parked on a word wait.
  */
 constexpr int kParkOnFutex = -4097;
+
+/** @brief Verifies that the only user access of this futex call needs no page fault. */
+[[nodiscard]] bool ResidentFutex(const AddressSpace& space, const uint64_t* args) noexcept;
+
+/** @brief Completes a private futex call locally or queues an untimed worker wait. */
+[[nodiscard]] bool TryWorkerFutex(Thread& thread, uint64_t* args) noexcept;
 
 /**
  * @brief Sizes the private futex wait table in proportion to the thread table.

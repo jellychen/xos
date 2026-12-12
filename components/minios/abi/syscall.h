@@ -425,6 +425,24 @@ enum class Syscall : uint64_t {
     CLOSE_RANGE,
     MSYNC,
     CPU_COUNT,
+    SOCKETPAIR,
+    SYSCTLBYNAME,
+    MADVISE,
+    CONTAINER_FORK,
+    SEM_OPEN,
+    SEM_CLOSE,
+    SEM_UNLINK,
+    MQ_OPEN,
+    MQ_UNLINK,
+    MQ_SEND,
+    MQ_RECEIVE,
+    MQ_ATTR,
+    SYSTEM_SUSPEND,
+    SENDMSG,
+    RECVMSG,
+    ACCEPT4,
+    IO_URING_REGISTER,
+    SENDFILETO,
 };
 
 // Positive error values returned negated by syscalls.
@@ -465,7 +483,10 @@ constexpr int kOverflow            = 75;
 constexpr int kDestinationRequired = 89;
 constexpr int kMessageSize         = 90;
 constexpr int kNoProtocolOption    = 92;
+constexpr int kProtocolUnsupported = 93;
+constexpr int kSocketTypeUnsupported = 94;
 constexpr int kUnsupported         = 95;
+constexpr int kFamilyUnsupported = 97;
 constexpr int kAddressInUse        = 98;
 constexpr int kAddressUnavailable  = 99;
 constexpr int kNetworkUnreachable  = 101;
@@ -483,8 +504,17 @@ constexpr int kProtRead     = 1;
 constexpr int kProtWrite    = 2;
 constexpr int kMapShared    = 1;
 constexpr int kMapNoReserve = 0x4000;
+constexpr int kAdviseNormal   = 0;
+constexpr int kAdviseWillNeed = 3;
+constexpr int kAdviseCold     = 20;
+constexpr int kAdvisePageOut  = 21;
 constexpr int kMapPrivate   = 2;
 constexpr int kMapAnonymous = 0x20;
+constexpr int kUnix         = 1;
+constexpr int kSequencePacket = 5;
+constexpr int kPeek = 2;
+constexpr int kTruncated = 0x20;
+constexpr int kNoSignal = 0x4000;
 constexpr int kInet         = 2;
 constexpr int kInet6        = 10;
 constexpr int kStream       = 1;
@@ -493,6 +523,7 @@ constexpr int kSocketLevel  = 1;
 constexpr int kReuseAddress = 2;
 constexpr int kSocketType   = 3;
 constexpr int kSocketError  = 4;
+constexpr int kReceiveBuffer = 8;
 constexpr int kDatagram     = 2;
 constexpr int kUdp          = 17;
 constexpr int kDontWait     = 0x40;

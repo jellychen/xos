@@ -4,6 +4,8 @@
  */
 
 #include "curve-clip.h"
+#include "convex-turn.h"
+#include "curve-segment.h"
 
 #include <algorithm>
 #include <array>
@@ -15,161 +17,7 @@ namespace XOS::Picasso::Detail {
 
 namespace {
 
-/**
- * @brief One boundary segment from the original or clipped contour.
- */
-struct Segment {
-    /**
-     * @brief Segment starting point.
-     */
-    Point start_;
-
-    /**
-     * @brief First cubic control, ignored for a line.
-     */
-    Point first_;
-
-    /**
-     * @brief Second cubic control, ignored for a line.
-     */
-    Point second_;
-
-    /**
-     * @brief Segment ending point.
-     */
-    Point end_;
-
-    /**
-     * @brief Whether the segment is a cubic Bézier.
-     */
-    bool cubic_;
-};
-
-/**
- * @brief Compares exact points in the common source coordinate system.
- * @param a First point.
- * @param b Second point.
- * @return Whether the two coordinates agree.
- */
-bool Equal(Point a, Point b) noexcept {
-    return a.x_ == b.x_ && a.y_ == b.y_;
-}
-
-/**
- * @brief Interpolates two points in path units.
- * @param a Initial point.
- * @param b Final point.
- * @param t Parameter from zero to one.
- * @return Interpolated point.
- */
-Point Lerp(Point a, Point b, double t) noexcept {
-    return {std::lerp(a.x_, b.x_, t), std::lerp(a.y_, b.y_, t)};
-}
-
-/**
- * @brief Splits a line or cubic without changing its traced curve.
- * @param segment Original segment.
- * @param t Split parameter in [0, 1].
- * @return Left and right segments parameterized independently.
- */
-std::pair<Segment, Segment> Split(const Segment& segment, double t) noexcept {
-    if (!segment.cubic_) {
-        const auto at = Lerp(segment.start_, segment.end_, t);
-        return {
-            {segment.start_, {}, {},           at, false},
-            {            at, {}, {}, segment.end_, false}
-        };
-    }
-    const auto a  = Lerp(segment.start_, segment.first_, t);
-    const auto b  = Lerp(segment.first_, segment.second_, t);
-    const auto c  = Lerp(segment.second_, segment.end_, t);
-    const auto d  = Lerp(a, b, t);
-    const auto e  = Lerp(b, c, t);
-    const auto at = Lerp(d, e, t);
-    return {
-        {segment.start_, a, d,           at, true},
-        {            at, e, c, segment.end_, true}
-    };
-}
-
-/**
- * @brief Returns a cubic or line restricted to the requested parameter interval.
- * @param segment Original untrimmed segment.
- * @param begin Start parameter.
- * @param end End parameter, strictly greater than begin.
- * @return Subsegment with the original curve's endpoints at the new parameters.
- */
-Segment Trim(const Segment& segment, double begin, double end) noexcept {
-    const auto first  = end == 1.0 ? segment : Split(segment, end).first;
-    auto       result = begin == 0.0 ? first : Split(first, begin / end).second;
-    /*
-     * Adjacent fragments share endpoints evaluated from the same original
-     * segment and parameter, regardless of how each fragment was trimmed.
-     */
-    if (begin != 0.0) {
-        result.start_ = Split(segment, begin).first.end_;
-    }
-    return result;
-}
-
-/**
- * @brief Reads one coordinate of a point for the current half-plane.
- * @param point Source point.
- * @param horizontal Whether to use the x axis.
- * @return Coordinate along the chosen axis.
- */
-double Axis(Point point, bool horizontal) noexcept {
-    return horizontal ? point.x_ : point.y_;
-}
-
-/**
- * @brief Inserts interior derivative roots to partition a cubic into monotone pieces.
- * @param segment Original cubic or line segment.
- * @param horizontal Whether to test the x or y axis.
- * @param parts Output array for the endpoints and up to two roots.
- * @return Number of distinct sorted parameters.
- */
-std::size_t
-MonotoneParts(const Segment& segment, bool horizontal, std::array<double, 4>& parts) noexcept {
-    parts[0]          = 0.0;
-    std::size_t count = 1;
-    if (segment.cubic_) {
-        const double d0 = Axis(segment.first_, horizontal) - Axis(segment.start_, horizontal);
-        const double d1 = Axis(segment.second_, horizontal) - Axis(segment.first_, horizontal);
-        const double d2 = Axis(segment.end_, horizontal) - Axis(segment.second_, horizontal);
-        const double a  = d0 - 2.0 * d1 + d2;
-        const double b  = 2.0 * (d1 - d0);
-        const double c  = d0;
-
-        /**
-         * @brief Retains finite roots strictly inside the original segment.
-         * @param t Candidate derivative root.
-         */
-        const auto add = [&](double t) {
-            if (t > 0.0 && t < 1.0) {
-                parts[count++] = t;
-            }
-        };
-        if (a == 0.0) {
-            if (b != 0.0) {
-                add(-c / b);
-            }
-        } else {
-            const double discriminant = std::fma(-4.0 * a, c, b * b);
-            if (discriminant >= 0.0) {
-                const double q = -0.5 * (b + std::copysign(std::sqrt(discriminant), b));
-                if (q != 0.0) {
-                    add(q / a);
-                    add(c / q);
-                }
-            }
-        }
-    }
-    parts[count++] = 1.0;
-    std::sort(parts.begin(), parts.begin() + count);
-    return static_cast<std::size_t>(
-        std::unique(parts.begin(), parts.begin() + count) - parts.begin());
-}
+using namespace Bezier;
 
 /**
  * @brief Confirms that a contour's control polygon is convex and does not repeat a vertex.
@@ -191,37 +39,7 @@ bool IsConvex(const std::vector<Segment>& segments) {
         polygon.pop_back();
     }
 
-    /*
-     * A supporting half-plane test rejects both reflex corners and star
-     * polygons. The bound keeps the proof inexpensive for UI primitives.
-     */
-    if (polygon.size() < 3 || polygon.size() > 64) {
-        return false;
-    }
-    int direction = 0;
-    for (std::size_t i = 0; i < polygon.size(); ++i) {
-        const auto start = polygon[i];
-        const auto end   = polygon[(i + 1) % polygon.size()];
-        for (std::size_t j = 0; j < polygon.size(); ++j) {
-            const auto point = polygon[j];
-            if (i == j || (i + 1) % polygon.size() == j) {
-                continue;
-            }
-            if (Equal(start, point)) {
-                return false;
-            }
-            const double cross = (end.x_ - start.x_) * (point.y_ - start.y_) -
-                                 (end.y_ - start.y_) * (point.x_ - start.x_);
-            if (cross != 0.0) {
-                const int side = cross > 0.0 ? 1 : -1;
-                if (direction != 0 && direction != side) {
-                    return false;
-                }
-                direction = side;
-            }
-        }
-    }
-    return direction != 0;
+    return ConvexTurn(polygon, false) != 0;
 }
 
 /**
@@ -246,8 +64,15 @@ std::vector<Segment> ReadContour(const Path& path) {
             (command.verb_ == PathVerb::CLOSE && i + 1 != commands.size())) {
             return {};
         }
+        if (command.verb_ == PathVerb::QUADRATIC) {
+            return {};
+        }
         if (command.verb_ == PathVerb::CUBIC) {
-            segments.push_back({current, points[0], points[1], points[2], true});
+            const Segment cubic{current, points[0], points[1], points[2], true};
+            if (IsStraight(cubic) || IsQuadratic(cubic)) {
+                return {};
+            }
+            segments.push_back(cubic);
             current  = points[2];
             hasCurve = true;
         } else if (command.verb_ == PathVerb::LINE && !Equal(current, points[0])) {
@@ -318,11 +143,17 @@ bool ClipHalfPlane(std::vector<Segment>& contour, bool horizontal, double edge, 
         std::array<double, 4> parts{};
         const auto            count = MonotoneParts(segment, horizontal, parts);
         for (std::size_t i = 1; i < count; ++i) {
-            double     begin = parts[i - 1];
-            double     end   = parts[i];
-            const bool left  = distance(begin) >= 0.0;
-            const bool right = distance(end) >= 0.0;
-            if (!left && !right) {
+            double       begin = parts[i - 1];
+            double       end   = parts[i];
+            const double low = distance(begin), high = distance(end);
+            const bool   left  = low >= 0.0;
+            const bool   right = high >= 0.0;
+            /*
+             * An exterior monotone piece touching at just one endpoint has
+             * no interior. Searching for that root numerically would create
+             * a pair of tiny false arcs beside the tangency.
+             */
+            if (std::max(low, high) <= 0 && std::min(low, high) < 0) {
                 continue;
             }
             if (left != right) {
@@ -407,6 +238,17 @@ bool ClipHalfPlane(std::vector<Segment>& contour, bool horizontal, double edge, 
                 return false;
             }
         }
+    }
+    /*
+     * A surviving chain entirely on the clip line has zero signed area.
+     */
+    if (std::ranges::all_of(kept, [&](const Segment& s) {
+            return Axis(s.start_, horizontal) == edge && Axis(s.end_, horizontal) == edge &&
+                   (!s.cubic_ ||
+                    (Axis(s.first_, horizontal) == edge && Axis(s.second_, horizontal) == edge));
+        })) {
+        contour.clear();
+        return true;
     }
     contour = std::move(kept);
     if (gaps != 0) {

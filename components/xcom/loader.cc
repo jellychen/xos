@@ -54,7 +54,7 @@ bool Loader::IsSupported() noexcept {
  * @param diagnostic Optional loader or validation diagnostic.
  * @return XCOM_OK after publication, otherwise the failure with the previous plugin intact.
  */
-XcomStatus Loader::Load(const std::filesystem::path& path, std::string* diagnostic) noexcept {
+XComStatus Loader::Load(const std::filesystem::path& path, std::string* diagnostic) noexcept {
     if (diagnostic) {
         diagnostic->clear();
     }
@@ -123,7 +123,7 @@ Id Loader::GetModuleId() const noexcept {
  * @param classes Destination for the class IDs and aliases.
  * @return The metadata result, XCOM_UNSUPPORTED or XCOM_NOT_FOUND when detached.
  */
-XcomStatus Loader::GetClasses(std::vector<ClassInfo>& classes) const {
+XComStatus Loader::GetClasses(std::vector<ClassInfo>& classes) const {
     /*
      * Keep the registry and its ID paired even when another thread publishes a new module.
      */

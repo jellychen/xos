@@ -123,6 +123,36 @@ extern "C" [[noreturn]] void _start() noexcept {
     asm volatile("" : "+r"(address));
     reinterpret_cast<void (*)()>(address)();
     Exit(5);
+#elif defined(MINIOS_PROBE_WAIT)
+    static constexpr char waiting[] = "waiting\n";
+    static constexpr char reading[] = "reading\n";
+    char byte = 0;
+    const auto buffer = reinterpret_cast<uintptr_t>(&byte);
+    PollEntry input[] = {{0, kPollRead, 99}, {7, kPollRead, 99}};
+    const auto entries = reinterpret_cast<uintptr_t>(input);
+    if (InvokeForeground(Syscall::DUP2, 0, 7, 0) != 7 ||
+        InvokeForeground(Syscall::READ, 0, 0, 0) ||
+        InvokeForeground(Syscall::READ, 7, 1, 1) != -kFault ||
+        InvokeForeground(Syscall::POLL, entries, 2, 12) || input[0].result_ || input[1].result_ ||
+        InvokeForeground(Syscall::POLL, 0, 0, 65)) {
+        Exit(13);
+    }
+    InvokeForeground(Syscall::WRITE, 1, reinterpret_cast<uintptr_t>(waiting), sizeof(waiting) - 1);
+    if (InvokeForeground(Syscall::POLL, entries, 2, 1500) != 2 ||
+        input[0].result_ != kPollRead || input[1].result_ != kPollRead ||
+        InvokeForeground(Syscall::POLL, entries, 2, 0) != 2 ||
+        InvokeForeground(Syscall::READ, 7, buffer, 1) != 1 || byte != 'A' ||
+        InvokeForeground(Syscall::POLL, entries, 2, 0)) {
+        Exit(14);
+    }
+    InvokeForeground(Syscall::WRITE, 1, reinterpret_cast<uintptr_t>(reading), sizeof(reading) - 1);
+    if (InvokeForeground(Syscall::READ, 0, buffer, 1) != 1 || byte != 'B') {
+        Exit(15);
+    }
+    // The watchdog must resume after the UART wait.
+    for (;;) {
+        asm volatile("" ::: "memory");
+    }
 #elif defined(MINIOS_PROBE_SPIN)
     for (;;) {
         asm volatile("" ::: "memory");

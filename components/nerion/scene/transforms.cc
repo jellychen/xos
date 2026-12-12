@@ -2081,6 +2081,16 @@ namespace XOS::Nerion {
  * @return Empty for a subtree without visible geometry.
  */
 std::optional<SceneBounds> SceneBounds::From(const Object3D& root) {
+    return From(root, nullptr);
+}
+
+/**
+ * @brief Measure visible base geometry while ignoring an optional helper subtree.
+ * @param root Node to traverse, including the transforms of its ancestors.
+ * @param excluded Optional subtree excluded before its children enter the work list.
+ * @return World bounds or no value if every drawable is hidden or excluded.
+ */
+std::optional<SceneBounds> SceneBounds::From(const Object3D& root, const Object3D* excluded) {
     // Start from the actual parent transform so the result is in world space.
     const auto*                                             parent = root.Parent();
     std::vector<std::pair<const Object3D*, Detail::Matrix>> pending{
@@ -2094,7 +2104,7 @@ std::optional<SceneBounds> SceneBounds::From(const Object3D& root) {
     while (!pending.empty()) {
         const auto [node, parentMatrix] = pending.back();
         pending.pop_back();
-        if (!node->visible_) {
+        if (node == excluded || !node->visible_) {
             continue;
         }
         const auto world = parentMatrix * Detail::LocalTransform(*node);

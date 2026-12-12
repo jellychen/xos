@@ -55,6 +55,14 @@ MiniOSUserIrqVector:
 .Ldispatch:
     mov x0, sp
     bl MiniOSUserTrap
+    /* An in-place reply changes only GPRs. The exception registers still
+       describe the current EL0 context, with IRQs masked since entry. */
+    cmp sp, x0
+    b.ne .Lswitch_context
+    mov x30, x0
+    add sp, sp, #288
+    b .Lrestore_gpr
+.Lswitch_context:
     add sp, sp, #288
     cbz x0, .Lreturn_kernel
 
@@ -67,6 +75,7 @@ MiniOSUserIrqVector:
     msr sp_el0, x0
     ldr x0, [x30, #272]
     msr tpidr_el0, x0
+.Lrestore_gpr:
     ldp x0, x1, [x30, #0]
     ldp x2, x3, [x30, #16]
     ldp x4, x5, [x30, #32]

@@ -65,6 +65,14 @@ public:
     void SetGeometry(std::shared_ptr<const Geometry> geometry);
 
     /**
+     * @brief Replace this mesh's targets without modifying other instances of the geometry.
+     * @param targets New channels in base vertex order, or {} to clear the channels.
+     * @details Starts a fresh neutral pose. Rebind any animation tracks targeting the old weights.
+     *          Validation failures preserve both the geometry and the current pose.
+     */
+    void SetMorphTargets(std::span<const MorphTarget> targets);
+
+    /**
      * @brief Replace consecutive vertex attributes without changing connectivity.
      * @param vertices Finite replacement attributes, copied before the call returns.
      * @param first Zero-based index of the first vertex to replace.
@@ -115,6 +123,14 @@ public:
      * @brief Change one target's relative weight for this mesh instance.
      */
     void SetMorphWeight(std::size_t target, float weight);
+
+    /**
+     * @brief Set the first target with the supplied name, for example SetMorphWeight("Smile", 1).
+     * @param name Case-sensitive channel name from the asset or authored geometry.
+     * @param weight Finite influence. Negative values and extrapolation are allowed.
+     * @throws std::out_of_range If no channel has this name.
+     */
+    void SetMorphWeight(std::string_view name, float weight);
 
     /**
      * @brief Borrow the animatable state shared only by the primitives of this instance.

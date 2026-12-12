@@ -19,7 +19,7 @@ class GLTFLoader final {
 public:
 
     /**
-     * @brief Select how an imported KHR_texture_transform rotation is interpreted.
+     * @brief Select the texture rotation and derivative tangent frame convention.
      */
     enum class TextureTransformConvention {
         /**
@@ -27,7 +27,7 @@ public:
          */
         KHRONOS,
         /**
-         * @brief Match the sign used by the pinned Three.js r187 GLTFLoader.
+         * @brief Match r187 texture rotation and its second material assignment on GPU instances.
          */
         THREE_JS_R187,
     };
@@ -40,9 +40,9 @@ public:
     [[nodiscard]] GltfAsset Load(const std::filesystem::path& path) const;
 
     /**
-     * @brief Load an asset with a selected texture rotation convention for reference matching.
+     * @brief Load an asset with a selected texture convention for reference matching.
      * @param path Local .gltf or .glb asset path.
-     * @param convention Rotation convention applied to every imported texture binding.
+     * @param convention Texture rotation and tangent frame rules for this load only.
      * @return Scene and its associated clips.
      */
     [[nodiscard]] GltfAsset Load(

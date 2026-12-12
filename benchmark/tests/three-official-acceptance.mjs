@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { KnownExclusion, ObservedExclusion } from "./three-example-scope.mjs";
 
+import { OfficialCoverage, OfficialImageIndex } from "./three-official-coverage.mjs";
 import { OfficialExampleFrames } from "./three-official-example.mjs";
 
 const { values: args } = parseArgs({
@@ -71,6 +72,19 @@ for (const entry of official) {
 }
 
 const fixtures = new Map([
+    ["webgl_morphtargets", {
+        reference: "--official-morph-box", native: "--official-morph-box" }],
+    ["webgl_morphtargets_sphere", {
+        reference: "--official-morph-sphere", native: "--official-morph-sphere=" + join(site, "examples") }],
+    ["webgl_animation_skinning_morph", {
+        reference: "--official-morph-robot", native: "--official-morph-robot=" + join(site, "examples") }],
+    ["webgl_morphtargets_face", {
+        reference: "--official-morph-face", native: "--official-morph-face=" + join(site, "examples") }],
+    ["webgl_camera_array", {
+        reference: "--official-camera-array", native: "--official-camera-array" }],
+    ["webgl_helpers", {
+        reference: "--official-helpers",
+        native: "--official-helpers=" + join(site, "examples/models/gltf/LeePerrySmith/LeePerrySmith.glb") }],
     ["webgl_animation_multiple", {
         reference: "--official-animation-multiple",
         native: "--official-animation-multiple=" + join(site, "examples/models/gltf/Soldier.glb") }],
@@ -445,21 +459,10 @@ try {
     const scoped = results.filter(result => !result.exclusion);
     const passed = scoped.filter(result => result.passed).length;
     const referencePassed = scoped.filter(result => result.referencePassed).length;
-    const nativeImplemented = scoped.filter(result => result.native).length;
-    const nativePixelsPassed = scoped.filter(result => result.native?.pixels.passed).length;
-    // A measured speedup only counts toward coverage with a valid reference and visual match.
-    const passedByBackend = Object.fromEntries(backends.map(backend => [backend,
-        scoped.filter(result => result.referencePassed && result.native?.pixels.passed &&
-            (result.native.skin?.passed ?? true) &&
-            (result.native.baseline?.passedByBackend[backend] ?? true) &&
-            (pixelsOnly ? result.native.pixelsByBackend[backend]?.passed :
-                result.native.performanceByBackend[backend] === "passed" &&
-                result.native.qualityByBackend[backend] === "improved")).length]));
     const summary = {
-        inScope: scoped.length, referencePassed, nativeImplemented, nativePixelsPassed, passed,
-        missingNativeComparison: scoped.length - nativeImplemented, passedByBackend,
-        nativePixelsPassedByBackend: Object.fromEntries(backends.map(backend => [backend,
-            scoped.filter(row => row.referencePassed && row.native?.pixelsByBackend[backend]?.passed).length])),
+        inScope: scoped.length, referencePassed, passed,
+        ...OfficialCoverage(scoped, backends, pixelsOnly),
+        nativePixelsPassed: scoped.filter(result => result.native?.pixels.passed).length,
         nativeSpatialQualityPassed: scoped.filter(result => result.native?.qualityPassed).length,
         nativePerformancePassed: scoped.filter(result => result.native?.performancePassed).length,
         exclusions: Object.fromEntries(["xr", "video", "canvas2d"].map(reason =>
@@ -486,19 +489,7 @@ try {
     if (args.images) {
         const root = resolve(args.images);
         await mkdir(root, { recursive: true });
-        const lines = ["# Three.js r187 与 Nerion 画面对照", "",
-            `每张对照图上排依次为 Three.js、${backends.join("、")}。下排为各后端相对原图的绝对 RGB 差放大 8 倍。原始 PNG 均保留 640×432 像素。`, "",
-            "## 已执行原生对照", ""];
-        for (const row of scoped.filter(result => result.native)) {
-            const links = row.native.images?.frames?.map(frame =>
-                `[第 ${frame.frame} 帧](${row.id}/${frame.comparison})`).join(" · ");
-            lines.push(`- ${row.id}（${row.native.pixels.passed ? "像素通过" : "未通过"}） ${links ?? "图像导出失败"}`);
-        }
-        lines.push("", "## 待对照", "");
-        for (const row of scoped.filter(result => !result.native)) {
-            lines.push(`- ${row.id}（${row.visualStatus === "not-selected" ? "本次未选中" : "缺少原生场景"}）`);
-        }
-        await writeFile(join(root, "index.md"), lines.join("\n") + "\n");
+        await writeFile(join(root, "index.md"), OfficialImageIndex(scoped, backends));
     }
     if (args.example) {
         const selected = scoped.find(result => result.id === args.example);

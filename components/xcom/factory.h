@@ -52,7 +52,7 @@ template <class Object, class Interface = typename Object::XComPrimaryInterface,
  * @return Class descriptor borrowing the contract array.
  */
 template <class Object, class... Interfaces>
-[[nodiscard]] constexpr XcomClass MakeClass(Id id, std::span<const char* const> contracts = {}) {
+[[nodiscard]] constexpr XComClass MakeClass(Id id, std::span<const char* const> contracts = {}) {
     static_assert(
         sizeof...(Interfaces) == 0 || !requires { typename Object::XComPrimaryInterface; },
         "Use MakeClass<Object> for a component that already declares its interfaces");
@@ -75,26 +75,21 @@ template <class Object, class... Interfaces>
  * @return Descriptor using the component's declared class ID.
  */
 template <class Object, class... Interfaces>
-[[nodiscard]] constexpr XcomClass MakeClass(std::span<const char* const> contracts = {}) {
+[[nodiscard]] constexpr XComClass MakeClass(std::span<const char* const> contracts = {}) {
     return MakeClass<Object, Interfaces...>(GetCid<Object>(), contracts);
 }
 
 /**
- * @brief Build a versioned descriptor for static or dynamic registration.
+ * @brief Build a descriptor for static or dynamic registration.
  * @param id Globally unique module ID.
  * @param classes Stable array of class descriptors.
- * @return Versioned descriptor borrowing the class array.
+ * @return Descriptor borrowing the class array.
  */
-[[nodiscard]] constexpr XcomModule MakeModule(Id id, std::span<const XcomClass> classes) {
+[[nodiscard]] constexpr XComModule MakeModule(Id id, std::span<const XComClass> classes) {
     if (classes.size() > UINT32_MAX) {
-        return {XCOM_ABI_VERSION, sizeof(XcomModule), id, 0, nullptr};
+        return {sizeof(XComModule), id, 0, nullptr};
     }
-    return {
-        XCOM_ABI_VERSION,
-        sizeof(XcomModule),
-        id,
-        static_cast<uint32_t>(classes.size()),
-        classes.data()};
+    return {sizeof(XComModule), id, static_cast<uint32_t>(classes.size()), classes.data()};
 }
 
 }  // namespace XOS::Xcom
@@ -104,13 +99,13 @@ template <class Object, class... Interfaces>
  * @param moduleId Constant module UUID.
  * @param ... Comma-separated MakeClass expressions with static contract storage.
  * @details Use once at namespace scope in one source file per module. The C entry
- *          point returns an immutable descriptor only when the host requests this ABI.
+ *          point returns an immutable descriptor for the lifetime of the image.
  */
 #define XCOM_EXPORT_MODULE(moduleId, ...)                                                           \
-    XCOM_MODULE_ENTRY(uint32_t xcomAbiVersion) XCOM_NOEXCEPT {                                      \
-        static constexpr ::XcomClass xcomClasses[]{__VA_ARGS__};                                    \
+    XCOM_MODULE_ENTRY(void) XCOM_NOEXCEPT {                                                         \
+        static constexpr ::XComClass xcomClasses[]{__VA_ARGS__};                                    \
         static constexpr auto        xcomModule = ::XOS::Xcom::MakeModule((moduleId), xcomClasses); \
-        return xcomAbiVersion == XCOM_ABI_VERSION ? &xcomModule : nullptr;                          \
+        return &xcomModule;                                                                         \
     }
 
 #endif  // XOS_XCOM_FACTORY_H

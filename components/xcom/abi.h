@@ -1,21 +1,32 @@
 /**
  * @file abi.h
- * @brief Defines the calling convention, version and status codes of the native plugin ABI.
+ * @brief Defines the calling convention and status codes of the native plugin ABI.
  */
 
 #ifndef XOS_XCOM_ABI_H
 #define XOS_XCOM_ABI_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #if defined(__CYGWIN__)
 #define XCOM_CALL
 #define XCOM_EXPORT __declspec(dllexport)
 #elif defined(_WIN32)
+#if defined(__GNUC__) && defined(__x86_64__)
+#define XCOM_CALL __attribute__((ms_abi))
+#else
 #define XCOM_CALL __cdecl
+#endif
 #define XCOM_EXPORT __declspec(dllexport)
 #else
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+#define XCOM_CALL __attribute__((sysv_abi))
+#elif (defined(__GNUC__) || defined(__clang__)) && defined(__i386__)
+#define XCOM_CALL __attribute__((cdecl, regparm(0)))
+#else
 #define XCOM_CALL
+#endif
 #if defined(__GNUC__) || defined(__clang__)
 #define XCOM_EXPORT __attribute__((visibility("default")))
 #else
@@ -26,9 +37,15 @@
 #if defined(__cplusplus)
 #define XCOM_NOEXCEPT noexcept
 #define XCOM_EXTERN_C extern "C"
+#define XCOM_ABI_ASSERT(test) static_assert((test), "Incompatible XCOM layout: " #test)
 #else
 #define XCOM_NOEXCEPT
 #define XCOM_EXTERN_C extern
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#define XCOM_ABI_ASSERT(test) _Static_assert((test), "Incompatible XCOM layout: " #test)
+#else
+#define XCOM_ABI_ASSERT(test) extern char xcom_abi_layout_check[(test) ? 1 : -1]
+#endif
 #endif
 
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
@@ -40,12 +57,12 @@
 /**
  * @brief Fixed-width result of an operation across the native ABI.
  */
-typedef int32_t XcomStatus;
+typedef int32_t XComStatus;
 
 /**
- * @brief Results defined by version 1 of the native ABI.
+ * @brief Results of the native ABI.
  */
-enum XcomStatusCode {
+enum XComStatusCode {
     /**
      * @brief The operation completed.
      */
@@ -67,7 +84,7 @@ enum XcomStatusCode {
      */
     XCOM_ALREADY_REGISTERED = -4,
     /**
-     * @brief The module does not support the requested ABI version.
+     * @brief The descriptor or required interface methods are incompatible.
      */
     XCOM_ABI_MISMATCH = -5,
     /**
@@ -102,9 +119,12 @@ enum XcomStatusCode {
      * @brief The library opened but has no callable XCOM module entry.
      */
     XCOM_ENTRY_NOT_FOUND = -13,
+    /**
+     * @brief Multiple classes are available and no class ID or contract was supplied.
+     */
+    XCOM_AMBIGUOUS_CLASS = -14,
 };
 
-#define XCOM_ABI_VERSION 1u
-#define XCOM_MODULE_SYMBOL "XcomGetModule"
+#define XCOM_MODULE_SYMBOL "XComGetModule"
 
 #endif  // XOS_XCOM_ABI_H

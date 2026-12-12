@@ -18,6 +18,40 @@ namespace XOS::MiniOS::Detail {
  */
 void InitializeFileSystem() noexcept;
 
+/**
+ * @brief Creates and pins a socket inode, or resolves a peer in the caller's mount.
+ * @param process Caller providing the working directory and root.
+ * @param path Terminated pathname in kernel memory.
+ * @param bind True to create a pinned socket node.
+ * @return Inode index or negative error.
+ */
+int LocalSocketNode(const Process& process, const char* path, bool bind) noexcept;
+
+/**
+ * @brief Unpins a socket name after the last bound alias disappears.
+ * @param inode Socket node retained by the endpoint.
+ */
+void ReleaseSocketNode(unsigned inode) noexcept;
+
+/** @brief Reserves a private writable root and attaches the shared read-only mounts. */
+[[nodiscard]] int CreateMountView() noexcept;
+
+/** @brief Drops all private inodes after the final member closes its descriptors. */
+void ReleaseMountView(unsigned root) noexcept;
+
+/** @brief Scopes CPU 0 pathname traversal to the process currently issuing a syscall. */
+class MountScope {
+public:
+    explicit MountScope(unsigned root) noexcept;
+    ~MountScope() noexcept;
+
+private:
+    unsigned previous_;
+};
+
+/** @brief Establish the current contents as the baseline for a new vnode subscription. */
+void ObserveFilePages(unsigned inode) noexcept;
+
 /** @brief Commits pending filesystem changes before fsync or a power transition. */
 [[nodiscard]] int SyncFileSystem() noexcept;
 
@@ -30,6 +64,21 @@ void InitializeFileSystem() noexcept;
  */
 [[nodiscard]] int64_t
 DispatchFile(Process& process, Abi::Syscall call, const uint64_t* args) noexcept;
+
+/** @brief CPU 0 only. Read one extent into private writable memory without page faults. */
+[[nodiscard]] bool TryReadResident(const Process& process, uint64_t* args) noexcept;
+
+/** @brief Validates an msync interval. The resident path defers writeback with EAGAIN. */
+[[nodiscard]] int SyncMapping(const AddressSpace& space, const uint64_t* args,
+                              bool residentOnly = false) noexcept;
+
+/**
+ * @brief Copies a bounded pread from an immutable system file under a worker lease.
+ * @param process Caller with stable descriptors and destination mappings.
+ * @param args Saved syscall registers. Only x0 changes on success.
+ * @return False for mutable files, large transfers or destinations requiring a fault.
+ */
+[[nodiscard]] bool TryReadRom(const Process& process, uint64_t* args) noexcept;
 
 /**
  * @brief Maps a readable file using the shared inode cache.
@@ -100,7 +149,7 @@ OpenForProcess(Process& process, const char* path, unsigned flags, unsigned mode
 [[nodiscard]] int InspectDescriptor(Process& process, uint64_t fd, Abi::FileInfo& output) noexcept;
 
 /**
- * @brief Reads directory entries in the AArch64 Linux dirent64 ABI.
+ * @brief Reads directory entries in the AArch64 compatibility dirent64 ABI.
  * @param process Descriptor and output owner.
  * @param fd Open directory descriptor.
  * @param address User destination.
@@ -108,13 +157,47 @@ OpenForProcess(Process& process, const char* path, unsigned flags, unsigned mode
  * @return Bytes written, EOF, or a negative error.
  */
 [[nodiscard]] int64_t
-ReadLinuxDirectory(Process& process, uint64_t fd, uintptr_t address, size_t capacity) noexcept;
+ReadCompatDirectory(Process& process, uint64_t fd, uintptr_t address, size_t capacity) noexcept;
 
 /** @brief Stable identity retained by an open file across rename and unlink. */
 unsigned FileInode(const OpenDescription& file) noexcept;
 
 /** @brief Unread bytes from the current file offset. */
 size_t FileRemaining(const OpenDescription& file) noexcept;
+
+/**
+ * @brief Checks file access and reads an exact committed range without a staging copy.
+ * @param process Calling process.
+ * @param fd Input file descriptor.
+ * @param offset Nonnegative file position.
+ * @param length Requested payload bytes.
+ * @param storage Driver-owned coherent buffer.
+ * @param capacity Available DMA bytes.
+ * @return Payload displacement or negative error.
+ */
+[[nodiscard]] int ReadFileDma(Process& process, uint64_t fd, uint64_t offset, unsigned length,
+                uint8_t* storage, unsigned capacity) noexcept;
+
+struct BlockRead;
+
+/**
+ * @brief Resolves a clean file range into a DMA window.
+ * @param file Valid regular file description.
+ * @param offset First byte.
+ * @param length Requested byte count.
+ * @param read Exclusive request page to initialize.
+ * @return Zero or negative error.
+ */
+[[nodiscard]] int PlanFileRead(OpenDescription& file, uint64_t offset, unsigned length, BlockRead& read) noexcept;
+
+/**
+ * @brief Revalidates the live inode before disclosing any device bytes.
+ * @param file Original open description.
+ * @param length Exact requested size.
+ * @param read Completed sector window.
+ * @return True when the full range still belongs to the file and matches.
+ */
+[[nodiscard]] bool CheckFileRead(OpenDescription& file, unsigned length, const BlockRead& read) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

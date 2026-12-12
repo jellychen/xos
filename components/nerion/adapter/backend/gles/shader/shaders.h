@@ -6,10 +6,13 @@
 #ifndef NXR_ADAPTER_GLES_SHADERS_H
 #define NXR_ADAPTER_GLES_SHADERS_H
 
+#include "aces-shading.h"
+#include "fog-shading.h"
+#include "neutral-shading.h"
+#include "scene-raster-shading.h"
+#include "texture-uv-kernel.h"
 #include "deformation-shader.h"
 #include "mesh-instances.h"
-#include "../../../fog-shading.h"
-#include "../../../glsl-texture-uv.h"
 #include "../../../scene-raster-uniforms.h"
 
 #include <string>
@@ -28,7 +31,7 @@ inline std::string GlesSceneFragment(std::string source) {
     source.insert(offset, std::string{"#define float3 vec3\n#define float4 vec4\n#define float3x3 mat3\n"
                                      "#define NXR_FOG_BOTTOM_UP\n"
                                      "#define NXR_MULTISAMPLE_SRGB\n"} +
-        neutralShading + acesShading + fogShading + sceneRasterShading +
+        kGlesNeutralShading + kGlesAcesShading + kGlesFogShading + kGlesSceneRasterShading +
         "layout(std140) uniform SceneRasterBlock { NxrSceneRaster sceneRaster; };\n"
         "layout(std140) uniform RasterMaterialBlock { NxrRasterMaterial rasterMaterial; };\n");
     return source;
@@ -42,7 +45,7 @@ inline std::string GlesSceneFragment(std::string source) {
 inline std::string GlesMeshVertex(unsigned instanceCapacity = 0, bool instanceTexture = false) {
     return "#version 300 es\n" + GlesDeformationSource() +
         GlesMeshInstances(instanceCapacity, instanceTexture) +
-        glslTextureUv + R"glsl(
+        kGlesTextureUv + R"glsl(
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 uv;
 layout(location=6) in vec2 uv1;

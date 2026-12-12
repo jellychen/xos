@@ -5,6 +5,7 @@
 #ifndef XOS_PICASSO_OPT_FILL_H
 #define XOS_PICASSO_OPT_FILL_H
 
+#include <algorithm>
 #include <cstdint>
 #include <span>
 
@@ -16,6 +17,41 @@ namespace XOS::Picasso::Detail {
  * @param color Native ARGB word.
  */
 void FillPixels(std::span<std::uint32_t> output, std::uint32_t color) noexcept;
+
+/**
+ * @brief Replace a nonempty scanline interval with bounded overlapping stores.
+ * @param first First writable pixel in this row.
+ * @param width Positive number of contiguous destination pixels.
+ * @param color Premultiplied replacement color.
+ */
+inline void FillRun(std::uint32_t* first, std::size_t width, std::uint32_t color) noexcept {
+    /*
+     * Pair fixed-size stores at the two ends of a short span. Each store
+     * stays inside the interval and a shared middle receives the same word.
+     */
+    auto* const end = first + width;
+    if (width >= 32) {
+        if (width > 64) {
+            FillPixels({first, width}, color);
+            return;
+        }
+        std::fill_n(first, 32, color);
+        std::fill_n(end - 32, 32, color);
+    } else if (width >= 16) {
+        std::fill_n(first, 16, color);
+        std::fill_n(end - 16, 16, color);
+    } else if (width >= 8) {
+        std::fill_n(first, 8, color);
+        std::fill_n(end - 8, 8, color);
+    } else if (width >= 4) {
+        std::fill_n(first, 4, color);
+        std::fill_n(end - 4, 4, color);
+    } else {
+        first[0]         = color;
+        first[width / 2] = color;
+        end[-1]          = color;
+    }
+}
 
 /**
  * @brief Fills a strided rectangle, keeping every padding word unchanged.

@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -74,6 +75,21 @@ void CheckVulkan(VkResult result, const char* operation) {
 }
 
 /**
+ * @brief Create an optional driver cache without making rendering depend on its allocation.
+ * @param device Logical device used for all scene pipeline builds.
+ * @return A cache owned by this context or a null handle for uncached compilation.
+ */
+static VkPipelineCache CreateSceneCache(VkDevice device) noexcept {
+    const VkPipelineCacheCreateInfo info{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
+    };
+    VkPipelineCache cache{};
+    return vkCreatePipelineCache(device, &info, nullptr, &cache) == VK_SUCCESS
+               ? cache
+               : VK_NULL_HANDLE;
+}
+
+/**
  * @brief Initialize a private instance or adopt the application Vulkan device.
  * @param host Optional graphics handles supplied by the application.
  */
@@ -114,6 +130,7 @@ VulkanContext::VulkanContext(const HostGraphics& host)
         constant_alpha_color_blend_ = host.vulkan_constant_alpha_color_blend_ ||
             !HasExtension(DeviceExtensions(physical_), kPortabilitySubset);
         vkGetPhysicalDeviceMemoryProperties(physical_, &memory_);
+        pipeline_cache_ = CreateSceneCache(device_);
         return;
     }
 
@@ -155,6 +172,33 @@ VulkanContext::VulkanContext(const HostGraphics& host)
         extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
         flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
     }
+    const void* settings = nullptr;
+#if defined(__APPLE__) && defined(VK_EXT_layer_settings)
+    /*
+     * MoltenVK can bind our fixed, bounded descriptor sets directly. Avoid
+     * argument-buffer residency work on each submission. Keep this policy
+     * local to the owned instance and let a host override the driver's mode.
+     */
+    const VkBool32 useArguments = VK_FALSE;
+    const VkLayerSettingEXT binding{
+        "MoltenVK",
+        "MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS",
+        VK_LAYER_SETTING_TYPE_BOOL32_EXT,
+        1,
+        &useArguments,
+    };
+    const VkLayerSettingsCreateInfoEXT layer{
+        .sType        = VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT,
+        .settingCount = 1,
+        .pSettings    = &binding,
+    };
+    if (HasExtension(available, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME) &&
+        !std::getenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS")) {
+        extensions.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
+        settings = &layer;
+    }
+#endif
+
     const VkApplicationInfo app{
         .sType            = VK_STRUCTURE_TYPE_APPLICATION_INFO,
         .pApplicationName = "NXR",
@@ -163,6 +207,7 @@ VulkanContext::VulkanContext(const HostGraphics& host)
     };
     const VkInstanceCreateInfo create{
         .sType                   = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+        .pNext                   = settings,
         .flags                   = flags,
         .pApplicationInfo        = &app,
         .enabledExtensionCount   = static_cast<uint32_t>(extensions.size()),
@@ -175,6 +220,10 @@ VulkanContext::VulkanContext(const HostGraphics& host)
  * @brief Release the logical device and instance after child resources are destroyed.
  */
 VulkanContext::~VulkanContext() {
+    if (pipeline_cache_) {
+        vkDestroyPipelineCache(device_, pipeline_cache_, nullptr);
+    }
+
     /*
      * All external handles remain owned by the application after the last Nerion frame.
      */
@@ -298,14 +347,14 @@ void VulkanContext::OpenDevice(VkSurfaceKHR surface) {
             physical_, VulkanSceneTarget::depth_format_, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
             VK_IMAGE_CREATE_SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_BIT_EXT, &depth);
-        webgl_msaa_ = (locations.sampleLocationSampleCounts & VK_SAMPLE_COUNT_4_BIT) &&
+        mirrored_msaa_ = (locations.sampleLocationSampleCounts & VK_SAMPLE_COUNT_4_BIT) &&
                       locations.sampleLocationSubPixelBits >= 3 &&
                       locations.maxSampleLocationGridSize.width >= 1 &&
                       locations.maxSampleLocationGridSize.height >= 1 &&
                       locations.sampleLocationCoordinateRange[0] <= 0.125f &&
                       locations.sampleLocationCoordinateRange[1] >= 0.875f &&
                       depthStatus == VK_SUCCESS && (depth.sampleCounts & VK_SAMPLE_COUNT_4_BIT);
-        if (webgl_msaa_) {
+        if (mirrored_msaa_) {
             enabledExtensions.push_back(VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME);
         }
     }
@@ -369,6 +418,7 @@ void VulkanContext::OpenDevice(VkSurfaceKHR surface) {
     };
     CheckVulkan(
         vkCreateDevice(physical_, &create, nullptr, &device_), "Creating Vulkan logical device");
+    pipeline_cache_ = CreateSceneCache(device_);
     vkGetDeviceQueue(device_, graphics_family_, 0, &graphics_queue_);
     vkGetPhysicalDeviceMemoryProperties(physical_, &memory_);
 }

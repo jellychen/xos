@@ -145,9 +145,24 @@ public:
     /**
      * @brief Set the output transform for the composited View Tree.
      * @param transform Tone mapper, exposure and transfer function for subsequent frames.
-     * @details Use OutputTransform::WebGl() for WebGL-style canvas output.
+     * @details Overrides automatic output across resizes and surface replacements. An empty
+     *          transform explicitly requests linear output. Use UseAutomaticOutput() to reset.
      */
     void SetOutputTransform(OutputTransform transform);
+
+    /**
+     * @brief Restore the default transfer for the active destination.
+     * @details Attached windows and sRGB host textures use display RGB. Headless devices,
+     *          detached renderers and unmarked host textures use linear RGB. Readbacks and
+     *          saved frames follow the same transfer as the active destination.
+     */
+    void UseAutomaticOutput();
+
+    /**
+     * @brief Inspect the effective transform without making an override.
+     * @return Current display transfer, exposure, curve and intermediate precision settings.
+     */
+    [[nodiscard]] OutputTransform GetOutputTransform() const;
 
     /**
      * @brief Select sRGB display output for an initialized presentation or shared-device renderer.

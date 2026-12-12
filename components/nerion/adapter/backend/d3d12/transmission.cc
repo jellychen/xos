@@ -54,11 +54,25 @@ Target& Encoder::UniformBackdrop(DXGI_FORMAT format, const Color& color) {
 }
 
 /**
+ * @brief Resolve mirrored coverage to the regular color surface or the glass pyramid base.
+ * @param source Target with four active samples per pixel.
+ * @param destination Matching target with an independent single-sample color image.
+ */
+void Encoder::ResolveMirroredMsaa(Target& source, Target& destination) {
+    const PixelRect  extent{0, 0, source.size_.width_, source.size_.height_};
+    const std::array inputs{
+        ImageInput{source.msaa_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET}
+    };
+    DrawFullscreen(destination, extent, extent, Program::MIRRORED_RESOLVE, 0, {}, inputs);
+}
+
+/**
  * @brief Consume the opaque resolve and build a premultiplied color pyramid on the GPU.
  * @param source Resolved color produced by the opaque range or the rear-layer capture.
  * @param clip Source-local rectangle sampled by the forward pass.
  * @param reuseSource True when only this draw samples the existing full-view auxiliary image.
  * @param resolveMsaa True when the active source can resolve straight into the full-view pyramid.
+ * @param reflectRaster True if the active samples were rendered bottom-up.
  * @param scratch Cache for independent snapshots such as SSR. Null uses the glass cache.
  * @return Image containing the requested crop with all mips ready for sampling.
  */
@@ -67,6 +81,7 @@ Target& Encoder::CaptureBackdrop(
     const PixelRect& clip,
     bool             reuseSource,
     bool             resolveMsaa,
+    bool             reflectRaster,
     BackdropCache*   scratch) {
     auto* list    = slot_->list_.Get();
     auto* capture = &source;
@@ -79,7 +94,7 @@ Target& Encoder::CaptureBackdrop(
         auto&      cache  = scratch ? *scratch : transmission_backdrops_;
         const auto extent = clip.Size();
         const auto key    = (std::uint64_t(source.format_) << 32) |
-                            (std::uint64_t(extent.width_) << 16) | std::uint64_t(extent.height_);
+                         (std::uint64_t(extent.width_) << 16) | std::uint64_t(extent.height_);
         auto& entry = cache.Use(key);
 
         /*
@@ -91,7 +106,13 @@ Target& Encoder::CaptureBackdrop(
     }
     auto& target = *capture;
     auto* image  = target.color_.Get();
-    if (resolveMsaa) {
+    if (resolveMsaa && reflectRaster) {
+        /*
+         * Refraction uses top-down projected UVs even when the beauty pass
+         * uses the reflected grid. Preserve the MSAA samples for later glass.
+         */
+        ResolveMirroredMsaa(source, target);
+    } else if (resolveMsaa) {
         /*
          * A full-view resolve writes the pyramid base directly. Retain per-sample color
          * and depth so its beauty pass can resume without any extra linear color copy.

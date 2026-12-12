@@ -25,7 +25,7 @@
 #include "../../../postprocess/pass/emissive-lighting.h"
 #include "../../point-uniforms.h"
 #include "../../vertex-bytes.h"
-#include "../../webgl-msaa.h"
+#include "../../msaa-sample-locations.h"
 #include "../../wide-line-endpoints.h"
 #include "../../wide-line-uniforms.h"
 #include "../../../postprocess/pass/color-controls.h"
@@ -2860,14 +2860,15 @@ void MetalDevice::DrawSceneRange(
     const auto sampleIndex = std::countr_zero(samples);
     color.loadAction       = firstRange ? MTLLoadActionClear : MTLLoadActionLoad;
     color.clearColor       = AsMetal(pass.clear_color_);
-    if (samples == kWebGlSamples.size() && frame.targets_[pass.target_].UsesWebGlSampleLocations() &&
+    if (samples == kMirroredMsaa4xLocations.size() &&
+        frame.targets_[pass.target_].UsesMirroredSampleLocations() &&
         device_.programmableSamplePositionsSupported) {
         // Both halves of a transmission pass must use the sample positions of the saved depth.
         constexpr std::array<MTLSamplePosition, 4> kPositions{{
-            {kWebGlSamples[0][0], kWebGlSamples[0][1]},
-            {kWebGlSamples[1][0], kWebGlSamples[1][1]},
-            {kWebGlSamples[2][0], kWebGlSamples[2][1]},
-            {kWebGlSamples[3][0], kWebGlSamples[3][1]},
+            {kMirroredMsaa4xLocations[0][0], kMirroredMsaa4xLocations[0][1]},
+            {kMirroredMsaa4xLocations[1][0], kMirroredMsaa4xLocations[1][1]},
+            {kMirroredMsaa4xLocations[2][0], kMirroredMsaa4xLocations[2][1]},
+            {kMirroredMsaa4xLocations[3][0], kMirroredMsaa4xLocations[3][1]},
         }};
         [descriptor setSamplePositions:kPositions.data() count:kPositions.size()];
     }

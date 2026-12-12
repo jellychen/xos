@@ -66,8 +66,7 @@ std::span<const Contour> PathSubdivision::Get(
 #if defined(XOS_PICASSO_COVERAGE_CACHE)
     constexpr std::size_t kBytes = 8192;
     if (scratch.capacity() <= kBytes / sizeof(Contour) && path.Commands().size() <= 128 &&
-        std::ranges::any_of(
-            path.Commands(), [](const PathCommand& c) { return c.verb_ == PathVerb::CUBIC; })) {
+        std::ranges::any_of(path.Commands(), [](const PathCommand& c) { return c.IsCurve(); })) {
         std::size_t remaining = kBytes - scratch.capacity() * sizeof(Contour);
         for (const auto& contour : scratch) {
             if (contour.points_.capacity() > remaining / sizeof(Point)) {

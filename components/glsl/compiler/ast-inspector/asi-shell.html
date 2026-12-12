@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GLSL AST Inspector</title>
+<style>@ASTI_STYLE@</style>
+</head>
+<body>
+<header class="asti-header">
+    <div class="asti-title">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M12 8v4m-7 4v-4h14v4"/><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/>
+        </svg>
+        <h1>GLSL AST Inspector</h1>
+    </div>
+    <!-- ASTI_PLAYGROUND_HEADER -->
+    <span class="asti-count" id="asti-count"></span>
+</header>
+<main class="asti-workspace">
+    <section class="asti-pane" aria-labelledby="asti-source-heading">
+        <div class="asti-bar">
+            <h2 id="asti-source-heading">Source</h2>
+            <span id="asti-filename" class="asti-filename"></span>
+        </div>
+        <!-- ASTI_SOURCE_START -->
+        <div id="asti-source" class="asti-scroll asti-source" tabindex="0" aria-label="Source code"></div>
+        <!-- ASTI_SOURCE_END -->
+    </section>
+    <section class="asti-pane" aria-labelledby="asti-tree-heading">
+        <div class="asti-bar">
+            <div class="asti-pane-title"><h2 id="asti-tree-heading">Syntax tree</h2><span id="asti-visible"></span></div>
+            <div class="asti-controls">
+                <button id="asti-collapse" type="button">Collapse all</button>
+                <button id="asti-expand" type="button">Expand all</button>
+            </div>
+        </div>
+        <div id="asti-viewport" class="asti-viewport">
+            <canvas id="asti-tree" tabindex="0" aria-label="Syntax tree" aria-describedby="asti-tree-help">
+                This report requires Canvas to display the syntax tree.
+            </canvas>
+            <div class="asti-camera-controls" role="group" aria-label="Canvas view">
+                <button id="asti-zoom-out" type="button" aria-label="Zoom out" title="Zoom out (−)">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg>
+                </button>
+                <output id="asti-zoom" aria-label="Zoom level">100%</output>
+                <button id="asti-zoom-in" type="button" aria-label="Zoom in" title="Zoom in (+)">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg>
+                </button>
+                <button id="asti-fit" type="button" title="Fit visible tree (0)">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6m4 0h3.5V6m0 4v3.5H10m-4 0H2.5V10"/></svg>
+                    Fit
+                </button>
+            </div>
+        </div>
+    </section>
+</main>
+<footer class="asti-footer">
+    <span id="asti-selection" aria-live="polite"></span>
+    <button type="button" id="asti-reference" hidden>Show shared node</button>
+    <span id="asti-tree-help">Drag to pan · Scroll to zoom · Enter jumps to source</span>
+</footer>
+<!-- ASTI_PLAYGROUND_RUNTIME -->
+<script type="application/json" id="asti-data">@ASTI_DATA@</script>
+<script>@ASTI_SCRIPT@</script>
+</body>
+</html>

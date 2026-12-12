@@ -7,12 +7,17 @@
 #define MINIOS_ARCH_ARM64_SMP_H
 
 #include "arch/arm64/user-context.h"
-#include "arch/arm64/fpsimd.h"
-#include "arch/arm64/user-query.h"
 
 namespace XOS::MiniOS::Detail {
 
 class AddressSpace;
+
+/**
+ * @brief Returns the CPU's single returned frame slot. Access only via atomic operations.
+ * @param cpu Index of a discovered CPU.
+ * @return Storage in the boot-allocated CPU record.
+ */
+[[nodiscard]] uintptr_t& CpuFrameSlot(unsigned cpu) noexcept;
 struct Thread;
 
 /**
@@ -23,50 +28,6 @@ struct Thread;
 
 constexpr unsigned kVirtualTimerIrq = 27;
 constexpr unsigned kWorkerInterrupt = 1;
-
-/**
- * @brief Exclusive handoff of an EL0 slice and its resulting exception to the boot CPU.
- */
-struct CpuWork {
-    /** @brief Opaque to workers, used only by the boot scheduler. */
-    Thread* owner_;
-    /**
-     * @brief Borrowed address space, immutable and live until completion.
-     */
-    const AddressSpace* space_;
-    /**
-     * @brief Stable ID and ABI information for syscalls completed on this worker.
-     */
-    UserQueryIdentity identity_;
-    /**
-     * @brief User integers, PC, stack and thread pointer.
-     */
-    UserContext frame_;
-    /**
-     * @brief Entire user floating-point and vector state.
-     */
-    FpsimdContext fpsimd_;
-    /**
-     * @brief ESR_EL1 captured on a worker synchronous exception.
-     */
-    uint64_t syndrome_;
-    /**
-     * @brief FAR_EL1 captured at the original exception.
-     */
-    uintptr_t fault_;
-    /**
-     * @brief Worker-local start tick while executing, elapsed ticks once published.
-     */
-    uint64_t run_ticks_;
-    /**
-     * @brief True for a synchronous exception to dispatch on the boot CPU.
-     */
-    bool synchronous_;
-    /**
-     * @brief True if a worker completed its virtual timer slice.
-     */
-    bool expired_;
-};
 
 /**
  * @brief Powers on every discovered secondary CPU through PSCI.
@@ -141,21 +102,31 @@ void SetCpuInterruptTarget(unsigned cpu, uintptr_t target) noexcept;
 void RecallCpuWork(unsigned cpu) noexcept;
 
 /**
- * @brief Publishes one EL0 slice to an available secondary CPU.
- * @param cpu Online secondary CPU with no outstanding work.
- * @param owner Scheduler context retained until collection.
- * @param space User page tables retained by the boot scheduler until collection.
- * @param frame Initial user registers.
- * @param fpsimd Initial user FP/SIMD registers.
- * @param identity Stable ID and ABI information for local queries.
+ * @brief Selects a currently idle CPU or an unpublished ordinary queue with spare time.
+ * @param priority Zero for ordinary work, nonzero for dedicated real-time slices.
+ * @return Logical CPU or zero to leave the candidate in the global queue.
  */
-void QueueCpuWork(
-    unsigned                 cpu,
-    Thread&                  owner,
-    const AddressSpace&      space,
-    const UserContext&       frame,
-    const FpsimdContext&     fpsimd,
-    const UserQueryIdentity& identity) noexcept;
+[[nodiscard]] unsigned SelectWorker(unsigned priority) noexcept;
+
+/**
+ * @brief Stages an exclusively leased thread without waking a CPU mid-batch.
+ * @param cpu Logical CPU returned by SelectWorker.
+ * @param thread Borrowed context with stable mappings and saved FP registers.
+ */
+void QueueCpuWork(unsigned cpu, Thread& thread) noexcept;
+
+/**
+ * @brief Publishes all staged run queues with one dispatch interrupt per CPU.
+ * @param backlog True if runnable work remains on the scheduler CPU.
+ * @param sleeping True when CPU 0 has no local work and can take part of a busy queue.
+ */
+void DispatchWorkers(bool backlog, bool sleeping = false) noexcept;
+
+/**
+ * @brief Closes the idle-worker offers and reconciles all direct migrations on CPU 0.
+ * @details Called before draining completions or using a lease's CPU as an IRQ target.
+ */
+void FinishWorkerMigration() noexcept;
 
 /**
  * @brief Removes one CPU from the boot scheduler's completion queue.
@@ -164,25 +135,33 @@ void QueueCpuWork(
 [[nodiscard]] unsigned TakeCompletedCpu() noexcept;
 
 /**
- * @brief Acquires a completed slice, including ordered register and user-memory writes.
- * @param cpu Worker with an outstanding slice.
- * @return Borrowed result or null until completion. Valid until the next work is queued.
+ * @brief Checks whether a CPU has returned all of its borrowed contexts.
+ * @param cpu Secondary CPU with outstanding work.
+ * @return True after switching back to kernel mappings.
  */
-[[nodiscard]] const CpuWork* CompletedCpuWork(unsigned cpu) noexcept;
+[[nodiscard]] bool CompletedCpuWork(unsigned cpu) noexcept;
 
 /**
- * @brief Makes a completed worker available once the scheduler copied its result.
- * @param cpu Secondary CPU whose slice was collected.
+ * @brief Drains a completed worker after TakeCompletedCpu acquired its writes.
+ * @param cpu Logical CPU from the completion list.
+ * @return A thread with updated user registers or null at the end of the queue.
  */
-void ReleaseCpuWork(unsigned cpu) noexcept;
+[[nodiscard]] Thread* PopCpuWork(unsigned cpu) noexcept;
+
+/**
+ * @brief Returns a drained worker to the idle scheduler FIFO.
+ * @param cpu Logical index of a completed worker.
+ * @return Number of virtual timer expirations observed in this batch.
+ */
+[[nodiscard]] unsigned ReleaseCpuWork(unsigned cpu) noexcept;
 
 /**
  * @brief Handles a local worker syscall or IRQ, or records the outcome of a slice.
  * @param frame Saved EL0 register state.
  * @param irq True for an interrupt.
- * @return True when the worker should leave user mode and publish the saved result.
+ * @return Next register frame or null to leave user execution.
  */
-[[nodiscard]] bool RecordWorkerTrap(UserContext& frame, bool irq) noexcept;
+[[nodiscard]] const UserContext* RecordWorkerTrap(UserContext& frame, bool irq) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

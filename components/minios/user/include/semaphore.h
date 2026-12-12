@@ -25,7 +25,12 @@ typedef struct {
     uint64_t state_;
 } sem_t;
 
+#define SEM_FAILED ((sem_t*)0)
+
 MINIOS_POSIX_BEGIN
+sem_t* sem_open(const char* name, int flags, ...) MINIOS_POSIX_NOEXCEPT;
+int sem_close(sem_t* semaphore) MINIOS_POSIX_NOEXCEPT;
+int sem_unlink(const char* name) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Initializes an unnamed semaphore.

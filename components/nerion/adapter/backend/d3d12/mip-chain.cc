@@ -42,6 +42,12 @@ Image Downsample(const Image& source, bool srgb) {
     const auto& decode = SrgbDecode();
     const float scaleX = float(source.size_.width_) / size.width_;
     const float scaleY = float(source.size_.height_) / size.height_;
+    /*
+     * Exact halving places each filter center between two texels per axis.
+     * A unit axis repeats its only texel and keeps the same four-tap weights.
+     */
+    const bool uniform = (scaleX == 2.0f || scaleX == 1.0f) &&
+                         (scaleY == 2.0f || scaleY == 1.0f);
 
     /*
      * Odd extents use the same normalized footprint as a filtered texture copy. Keep the
@@ -64,6 +70,19 @@ Image Downsample(const Image& source, bool srgb) {
             const auto  output  = 4 * (std::size_t(y) * size.width_ + x);
             for (unsigned i = 0; i < 4; ++i) {
                 const bool nonlinear = srgb && i < 3;
+                /*
+                 * Round exact half-byte ties to even. Always rounding upward drifts
+                 * the signed normals at every mip and displaces specular highlights.
+                 * The two low bits hold the remainder. Add one extra unit for an
+                 * odd quotient so that only odd ties round up.
+                 */
+                if (uniform && !nonlinear) {
+                    const unsigned sum = source.pixels_[a + i] + source.pixels_[b + i] +
+                                         source.pixels_[c + i] + source.pixels_[d + i];
+                    const unsigned odd = (sum >> 2) & 1u;
+                    result.pixels_[output + i] = static_cast<std::uint8_t>((sum + 1u + odd) >> 2);
+                    continue;
+                }
                 const auto read      = [&](std::size_t offset) {
                     const auto value = source.pixels_[offset + i];
                     return nonlinear ? decode[value] : float(value) / 255.0f;

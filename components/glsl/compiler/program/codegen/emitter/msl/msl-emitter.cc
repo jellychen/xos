@@ -1,0 +1,25 @@
+/**
+ * @file msl-emitter.cc
+ * @brief Selects the Metal shading language lowering rules.
+ */
+
+#include "msl-emitter.h"
+#include "../source.h"
+
+namespace XOS::Glsl {
+
+/**
+ * @brief Emits Metal shading language from a checked translation unit.
+ * @param program Typed AST borrowed for this call only.
+ * @param source Caller-owned output replaced only on success.
+ * @param diagnostic Optional owned error, cleared on success.
+ * @return True when all declarations and operations can be represented.
+ * @throws std::bad_alloc If output allocation fails.
+ */
+bool MslEmitter::Generate(const GLSL::Program& program, std::string& source, Diagnostic* diagnostic)
+    const {
+    using namespace Detail::Source;
+    return Translate(program, Target::MSL, 200, source, diagnostic);
+}
+
+}

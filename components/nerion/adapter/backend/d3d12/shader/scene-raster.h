@@ -74,12 +74,28 @@ static const bool kAlphaToCoverage = true;
 static const bool kAlphaToCoverage = false;
 #endif
 
+/*
+ * World clip planes are all union planes. Their count lives in Z. A negative
+ * W in the D3D12 view block encodes the height of a bottom-up MSAA surface.
+ * Local material clipping keeps its independent intersection count.
+ */
+float RasterYSign() {
+    return clipViewport.w < 0.0 ? -1.0 : 1.0;
+}
+
+float4 ViewPosition(float4 position) {
+    if (clipViewport.w < 0.0) {
+        position.y = -clipViewport.w - position.y;
+    }
+    return position;
+}
+
 float4 ClipPosition(float4 position, float4 viewport, float4 offset) {
     /*
      * Match Metal's fused viewport transform. Separately rounding the product changes
      * the sign of a plane evaluation when a cut crosses a pixel center exactly.
      */
-    const float2 ndc = mad(position.xy-offset.xy,viewport.xy,-1.0);
+    const float2 ndc = mad(ViewPosition(position).xy-offset.xy,viewport.xy,-1.0);
     return float4(ndc.x,-ndc.y,position.z,1.0);
 }
 
@@ -240,7 +256,7 @@ float SceneFogVisibility(float4 position, float eyeDepth, bool disabled) {
      * A negative viewport height marks display-encoded color during MSAA resolve.
      */
     const float height = fogRange.w < 0.0 ? -fogRange.w-1.0 : fogRange.w;
-    const float depth = height > 0.0 ? dot(fogDepth,float4(position.xyz,1.0)) : eyeDepth;
+    const float depth = height > 0.0 ? dot(fogDepth,float4(ViewPosition(position).xyz,1.0)) : eyeDepth;
     const float density = fogRange.z*depth;
     return fogColor.w == 2.0 ? exp(-density*density)
         : 1.0-smoothstep(fogRange.x,fogRange.y,depth);

@@ -36,7 +36,8 @@ def build(source, sysroot, builtins, output, jobs):
     required_file(builtins)
 
     compiler = [executable(os.environ.get("CLANG", "clang")),
-                "--target=aarch64-linux-musl", f"--sysroot={sysroot}", "-mcpu=cortex-a53"]
+                "--target=" + os.environ.get("MUSL_TARGET", "aarch64-unknown-musl"),
+                "-isystem", str(sysroot / "include"), f"--sysroot={sysroot}", "-mcpu=cortex-a53"]
     linker = executable(os.environ.get("LD_LLD", "ld.lld"))
     link_prefix = [
         f"-fuse-ld={linker}", "-nostdlib", "-static", "-Wl,-z,max-page-size=4096",
@@ -64,9 +65,9 @@ def build(source, sysroot, builtins, output, jobs):
         )
         wrapper.chmod(0o755)
         image = scratch / "build"
-        # Pass Linux to the upstream build so a macOS host uses ELF linker flags.
+        # Pass Unix to the upstream build so a macOS host uses ELF linker flags.
         subprocess.run(
-            ["make", "-C", str(port), f"-j{jobs}", "UNAME_S=Linux",
+            ["make", "-C", str(port), f"-j{jobs}", "UNAME_S=Unix",
              "VARIANT=minimal", f"BUILD={image}", f"CC={shlex.quote(str(wrapper))}",
              f"CFLAGS_EXTRA={shlex.join(flags)}", "STRIP=",
              f"SIZE={shlex.quote(executable(os.environ.get('LLVM_SIZE', 'llvm-size')))}"],

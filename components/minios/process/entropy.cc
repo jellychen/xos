@@ -1,6 +1,6 @@
 /**
  * @file entropy.cc
- * @brief Validation and copyout for native and Linux entropy requests.
+ * @brief Validation and copyout for native and compatibility entropy requests.
  */
 
 #include "process/entropy.h"

@@ -3,7 +3,7 @@
  * @brief Serial line editing and commands for the MiniOS console.
  */
 
-#include "compat/linux/platform.h"
+#include "compat/driver/platform.h"
 #include "kernel/shell.h"
 
 #include "drivers/platform-bus.h"
@@ -22,6 +22,8 @@
 #endif
 #if defined(MINIOS_HAS_POSIX)
 #include "graphics/session.h"
+#include "drivers/virtio-block.h"
+#include "process/profile.h"
 #include "process/process.h"
 #include "arch/arm64/smp.h"
 #include "arch/arm64/virt-topology.h"
@@ -186,7 +188,9 @@ void RunCommand(char* line) noexcept {
 #if defined(MINIOS_HAS_POSIX)
         WriteText(
             "posix, sh, desktop, cpus, net, tcp, tcp-connect PORT, disk-save, disk-update, "
-            "disk-read, poweroff, reboot\n");
+            "disk-read, block-queues, profile on|show|reset|off, poweroff, reboot\n");
+    } else if (MatchesText(command, "profile")) {
+        ControlProfile(line);
     } else if ((MatchesText(command, "poweroff") || MatchesText(command, "reboot")) && !*line) {
         const bool restart = MatchesText(command, "reboot");
         if (SyncFileSystem() != 0) {
@@ -216,6 +220,8 @@ void RunCommand(char* line) noexcept {
         RunPosixProgram("/bin/tcp-echo");
     } else if (MatchesText(command, "tcp-connect")) {
         RunPosixProgram("/bin/tcp-connect", line);
+    } else if (MatchesText(command, "block-queues") && !*line) {
+        PrintBlockQueues();
     } else if (MatchesText(command, "disk-save") && *line == '\0') {
         RunPosixProgram("/bin/disk-save");
     } else if (MatchesText(command, "disk-update") && *line == '\0') {
@@ -251,10 +257,10 @@ void RunCommand(char* line) noexcept {
         }
 #endif
     } else if (MatchesText(command, "drivers") && !*line) {
-        ListLinuxDrivers();
+        ListCompatDrivers();
     } else if (MatchesText(command, "driver")) {
         const char* operation = TakeWord(line);
-        WriteText(ControlLinuxDriver(operation, line) ? "ok\n" : "driver error\n");
+        WriteText(ControlCompatDriver(operation, line) ? "ok\n" : "driver error\n");
 #if defined(__i386__) || defined(__x86_64__)
     } else if (MatchesText(command, "aux")) {
         WriteText(MiniOSAuxWrite(line) ? "unavailable\n" : "ok\n");

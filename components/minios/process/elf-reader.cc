@@ -39,13 +39,14 @@ bool ElfReader::Open(
     size_t               size,
     unsigned             machine,
     bool                 wide,
-    bool                 little) noexcept {
+    bool                 little,
+    bool                 pie) noexcept {
     *this               = {};
     const size_t header = wide ? 64 : 52;
     const size_t stride = wide ? 56 : 32;
     if (size < header || image[0] != 0x7f || image[1] != 'E' || image[2] != 'L' ||
         image[3] != 'F' || image[4] != (wide ? 2 : 1) || image[5] != (little ? 1 : 2) ||
-        image[6] != 1 || Field(image + 16, 2, little) != 2 ||
+        image[6] != 1 || Field(image + 16, 2, little) != (pie ? 3u : 2u) ||
         Field(image + 18, 2, little) != machine || Field(image + 20, 4, little) != 1 ||
         Field(image + (wide ? 52 : 40), 2, little) != header ||
         Field(image + (wide ? 54 : 42), 2, little) != stride) {
@@ -86,7 +87,7 @@ bool ElfReader::Read(size_t index, ElfSegment& segment) const noexcept {
     const auto           type   = static_cast<uint32_t>(Field(record, 4, little_));
     segment                     = {};
     segment.type_               = type;
-    if (type != 1) {
+    if (type != 1 && type != 3) {
         return true;
     }
 
@@ -95,7 +96,7 @@ bool ElfReader::Read(size_t index, ElfSegment& segment) const noexcept {
     const uint64_t address = Field(record + (wide_ ? 16 : 8), word, little_);
     const uint64_t bytes   = Field(record + (wide_ ? 32 : 16), word, little_);
     const uint64_t memory  = Field(record + (wide_ ? 40 : 20), word, little_);
-    if (offset > size_ || bytes > size_ - offset || bytes > memory || address > UINTPTR_MAX ||
+    if (offset > size_ || bytes > size_ - offset || (type == 1 && bytes > memory) || address > UINTPTR_MAX ||
         memory > UINTPTR_MAX) {
         return false;
     }

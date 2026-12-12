@@ -1,6 +1,6 @@
 /**
  * @file startup-stack.h
- * @brief Linux AArch64 ELF entry frame for standard libc startup.
+ * @brief compatibility AArch64 ELF entry frame for standard libc startup.
  */
 
 #ifndef MINIOS_COMPAT_AARCH64_STARTUP_STACK_H
@@ -13,7 +13,7 @@
 namespace XOS::MiniOS::Detail {
 
 /**
- * @brief Writes argc, argv, envp and the ELF auxiliary vector for a Linux executable.
+ * @brief Writes argc, argv, envp and the ELF auxiliary vector for a compatibility executable.
  * @param space Inactive destination address space with an allocated user stack.
  * @param frame Output ELF entry context.
  * @param top Initial stack top before any startup data.

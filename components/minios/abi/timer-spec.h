@@ -9,7 +9,7 @@
 
 namespace XOS::MiniOS::Abi {
 
-/** @brief Native and Linux AArch64 itimerspec layout. */
+/** @brief Native and compatibility AArch64 itimerspec layout. */
 struct TimerSpec {
     TimeValue interval_;
     TimeValue value_;

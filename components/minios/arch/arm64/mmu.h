@@ -6,6 +6,8 @@
 #ifndef MINIOS_ARCH_ARM64_MMU_H
 #define MINIOS_ARCH_ARM64_MMU_H
 
+#include "fs/file-view.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -13,18 +15,17 @@ namespace XOS::MiniOS::Detail {
 
 // Keep the original 2 MiB ABI window for the image, trampolines and initial mappings.
 constexpr uintptr_t kUserBase = 0x100000000;
-// The low Linux image aperture ends before the QEMU virt GIC's MMIO range.
+// The low compatibility image aperture ends before the QEMU virt GIC's MMIO range.
 constexpr uintptr_t kCompatLowFirst = 0x00200000;
 constexpr uintptr_t kCompatLowEnd   = 0x08000000;
 constexpr uintptr_t kCompatUserBase = 0xc0000000;
 constexpr size_t    kUserPage       = 4096;
 constexpr unsigned  kPageEntries    = 512;
-constexpr uintptr_t kImageEnd       = kUserBase + 32 * kUserPage;
-constexpr uintptr_t kMapStart       = kImageEnd;
+constexpr size_t    kNativeImageBytes = 32 * kUserPage;
 constexpr uintptr_t kMapEnd         = kUserBase + 256 * kUserPage;
 constexpr uintptr_t kUserEnd        = kUserBase + kPageEntries * kUserPage;
 constexpr size_t    kUserAperture   = kUserEnd - kUserBase;
-// Linux executables can have gaps between segments due to the linker's page alignment.
+// compatibility executables can have gaps between segments due to the linker's page alignment.
 constexpr size_t kCompatImageBytes = 512 * 1024;
 
 // Extended mappings and guarded native stacks use separate, sparse 1 GiB regions.
@@ -69,6 +70,11 @@ public:
     }
 
 
+    /** @brief Records that secondary CPUs may retain translations beyond a lease. */
+    void PublishToWorker() noexcept {
+        remote_tlb_ = true;
+    }
+
     /**
      * @brief Binds a process slot to an ASID for the lifetime of the slot.
      * @param slot Zero-based index of the slot, assigned before the process can run.
@@ -77,9 +83,10 @@ public:
 
     /**
      * @brief Installs shared kernel mappings and links the selected user aperture.
-     * @param base Beginning of the native or Linux user aperture.
+     * @param base Beginning of the native or compatibility user aperture.
+     * @param imageBytes Page-aligned extent of the validated load segments.
      */
-    void Initialize(uintptr_t base = kUserBase) noexcept;
+    void Initialize(uintptr_t base = kUserBase, size_t imageBytes = 0) noexcept;
 
     /**
      * @brief Returns the first address of the private user range.
@@ -102,7 +109,7 @@ public:
      * @return Beginning of the mmap region.
      */
     [[nodiscard]] uintptr_t MapStart() const noexcept {
-        return base_ + (base_ == kUserBase ? kMapStart - kUserBase : kCompatImageBytes);
+        return map_start_;
     }
 
     /**
@@ -144,10 +151,11 @@ public:
     /**
      * @brief Restores private write access to a copy-on-write page after a permission fault.
      * @param address User address reported by the CPU.
+     * @param fault Permit reclaim on hardware faults only, never during a multi-page copy.
      * @return True once the write can be retried, or false for other faults or exhaustion.
      * @pre CPU 0 has stopped other users of this address space.
      */
-    [[nodiscard]] bool ResolveCopyOnWrite(uintptr_t address) noexcept;
+    [[nodiscard]] bool ResolveCopyOnWrite(uintptr_t address, bool fault = false) noexcept;
 
     /**
      * @brief Replaces the user mappings with frames staged in a second address space.
@@ -162,12 +170,57 @@ public:
     [[nodiscard]] bool MapSharedFrame(uintptr_t address, uintptr_t frame,
         MemoryAccess access = MemoryAccess::READ_WRITE, bool mayWrite = true) noexcept;
 
+    /** @brief Reserves a shared file interval, retaining the inode until its last unmap. */
+    [[nodiscard]] bool ReserveFile(uintptr_t address, size_t pages, unsigned inode,
+                                   size_t offset, MemoryAccess access, bool mayWrite) noexcept;
+
+    /** @brief Resolves a file reservation or compressed page on data access. */
+    [[nodiscard]] bool ResolveDataPage(uintptr_t address, bool write, bool fault = false) noexcept;
+
+    /** @brief Applies a validated reclaim hint to a user mapping. */
+    [[nodiscard]] int Advise(uintptr_t address, size_t length, uint64_t advice) noexcept;
+
+    /** @brief Indicates that memory accesses may require serialized page-table changes. */
+    [[nodiscard]] bool NeedsPager() const noexcept {
+        return views_ || packed_pages_;
+    }
+
+    /** @brief Whether enough resident private pages are marked to try forming a pair. */
+    [[nodiscard]] bool HasColdPair() const noexcept {
+        return cold_pages_ >= 2;
+    }
+
+    /** @brief Starts a new idle period only if a pair of ordinary anonymous pages exists. */
+    [[nodiscard]] bool BeginIdleScan() noexcept {
+        idle_cursor_ = MapStart();
+        return anonymous_pages_ >= 2;
+    }
+
+    /** @brief Attempts one automatic eviction from an entirely blocked process. */
+    [[nodiscard]] uintptr_t ReclaimIdleFrame() noexcept;
+
+    /** @brief Returns one exclusive frame from a quiescent space, or zero without allocating. */
+    [[nodiscard]] uintptr_t ReclaimColdFrame() noexcept;
+
+    /** @brief Invalidates whole pages lost on truncation while retaining their reservations. */
+    void RevokeFilePages(unsigned inode, unsigned length) noexcept;
+
+    [[nodiscard]] bool HasFileViews() const noexcept { return views_ != nullptr; }
+
     /** @brief Returns the physical byte identity of a shared user mapping, or zero. */
     [[nodiscard]] uintptr_t SharedByte(uintptr_t address) const noexcept;
+
+    /**
+     * @brief Identifies a resident user page writable without a copy-on-write fault.
+     * @param address User byte within the page.
+     * @return Borrowed physical frame or zero if the translation cannot be pinned.
+     */
+    [[nodiscard]] uintptr_t WritableFrame(uintptr_t address) const noexcept;
 
     /** @brief Physical backing policy for anonymous mappings and private file snapshots. */
     enum class Mapping {
         PRIVATE,
+        ANONYMOUS,
         SHARED,
         DEFERRED
     };
@@ -179,6 +232,7 @@ public:
      * @param access Requested access for all backed pages.
      * @param pastEnd Number of trailing file pages reserved without backing frames.
      * @param mode Whether to share writes across fork or defer private allocation.
+     * @param reclaim Permit the scheduler to reclaim cold pages on a user mmap failure.
      * @return True if all mappings were installed atomically.
      */
     [[nodiscard]] bool Map(
@@ -186,7 +240,8 @@ public:
         size_t       pages,
         MemoryAccess access,
         size_t       pastEnd = 0,
-        Mapping      mode    = Mapping::PRIVATE) noexcept;
+        Mapping      mode    = Mapping::PRIVATE,
+        bool         reclaim = false) noexcept;
 
     /**
      * @brief Updates all backed leaves in one interval without replacing their data.
@@ -202,7 +257,10 @@ public:
      * @param address User virtual address reported by the CPU.
      * @return True when an access must raise SIGBUS instead of SIGSEGV.
      */
-    [[nodiscard]] bool IsPastFileEnd(uintptr_t address) const noexcept;
+    [[nodiscard]] bool IsPastFileEnd(uintptr_t address, bool write) const noexcept;
+
+    /** @brief Checks msync coverage without instantiating untouched cache pages. */
+    [[nodiscard]] bool CanSync(uintptr_t address, size_t length) const noexcept;
 
     /**
      * @brief Deletes all mappings in a page-aligned interval.
@@ -210,6 +268,14 @@ public:
      * @param pages Number of pages inside the user range.
      */
     void Unmap(uintptr_t address, size_t pages) noexcept;
+
+    /**
+     * @brief Removes one exclusively writable private leaf under a sole-thread lease.
+     * @param address User address in the mmap window.
+     * @param localPage Most recent page created during this exclusive lease, or zero.
+     * @return False without modification when shared accounting may be necessary.
+     */
+    [[nodiscard]] bool TryUnmapPrivatePage(uintptr_t address, uintptr_t localPage) noexcept;
 
     /**
      * @brief Tests whether a checked interval is fully mapped with the requested access.
@@ -235,6 +301,14 @@ public:
      * @return True when all bytes were copied.
      */
     [[nodiscard]] bool Read(void* output, uintptr_t address, size_t length) const noexcept;
+
+    /**
+     * @brief Acquires an aligned futex word while sibling users may update it.
+     * @param address Address in the caller's stable page tables.
+     * @param value Receives the indivisible load.
+     * @return False for an unaligned or unreadable address.
+     */
+    [[nodiscard]] bool ReadFutexWord(uintptr_t address, uint32_t& value) const noexcept;
 
     /**
      * @brief Makes the entire range hardware-writable before committing a syscall's side effects.
@@ -267,6 +341,17 @@ public:
     [[nodiscard]] bool WriteDirect(uintptr_t address, const void* input, size_t length)
         const noexcept;
 
+    /** @brief Publishes thread exit to an aligned futex without changing translations. */
+    [[nodiscard]] bool ClearTidDirect(uintptr_t address) const noexcept;
+
+    /** @brief Probes a source without faulting it in while sibling CPUs are active. */
+    [[nodiscard]] bool CanReadDirect(uintptr_t address, size_t length) const noexcept {
+        return CheckAccess(address, length, MemoryAccess::READ_ONLY, false);
+    }
+
+    /** @brief Copy into a resident private page without faulting or aliasing file storage. */
+    [[nodiscard]] bool WritePrivatePage(uintptr_t address, const void* input, size_t length) const noexcept;
+
     /** @brief Tests a destination without changing mappings while other threads run. */
     [[nodiscard]] bool CanWriteDirect(uintptr_t address, size_t length) const noexcept {
         return CheckAccess(address, length, MemoryAccess::READ_WRITE, false);
@@ -278,6 +363,26 @@ public:
     void Activate() const noexcept;
 
 private:
+
+    /** @brief Packs eligible pairs, optionally retaining one freed frame for the caller. */
+    enum class Eviction : unsigned char { PAGEOUT, COLD, IDLE };
+    uintptr_t PackCold(uintptr_t start, uintptr_t end, Eviction mode) noexcept;
+
+    /** @brief Uses free memory, local cold pages, then idle processes in that order. */
+    [[nodiscard]] uintptr_t ClaimWithReclaim() noexcept;
+
+    /** @brief Restores one immutable compressed snapshot. */
+    [[nodiscard]] bool RestorePage(uint64_t& entry, bool reclaim) noexcept;
+
+    /** @brief Removes a page's contribution to the reclaim counters. */
+    void ForgetPage(uint64_t entry) noexcept;
+
+    /**
+     * @brief Removes one leaf in the embedded table before recycling its backing page.
+     * @param address Aligned address in the initial user aperture.
+     * @param remote True if any other CPU may have used this translation.
+     */
+    void UnmapLeaf(uintptr_t address, bool remote) noexcept;
 
     /**
      * @brief Finds an existing hardware leaf slot without allocating missing tables.
@@ -370,17 +475,43 @@ private:
      * @brief Selected user aperture, or zero before initialization.
      */
     uintptr_t base_;
+    /** @brief First mmap byte after every image segment, including uninitialized storage. */
+    uintptr_t map_start_;
     /**
      * @brief Virtual pages charged, including reserved pages and file aliases.
      */
     size_t mapped_pages_;
     size_t limit_pages_;
+    /** @brief Counts resident candidates and invalid compressed leaves independently. */
+    unsigned cold_pages_;
+    unsigned packed_pages_;
+    /** @brief Ordinary private anonymous mappings, including compressed leaves. */
+    unsigned  anonymous_pages_;
+    uintptr_t idle_cursor_;
+    /** @brief Next page to examine during repeated allocation pressure. */
+    uintptr_t reclaim_cursor_;
 
     /**
      * @brief Dedicated or shared process tag, or zero for inactive exec staging.
      */
     uint16_t identifier_;
+    /** @brief Monotonic for this image until Reset flushes the entire address space. */
+    bool remote_tlb_;
+    /** @brief Shared file reservations, including pages not yet faulted in. */
+    FileView* views_;
 };
+
+/** @brief Cumulative page events, serialized by the boot scheduler. */
+struct PagingStatistics {
+    unsigned packed_;
+    unsigned restored_;
+    unsigned pressure_;
+    unsigned remote_;
+    unsigned automatic_;
+    uint64_t remote_ticks_;
+};
+
+inline constinit PagingStatistics g_paging{};
 
 /**
  * @brief Turns on EL1 address translation using the kernel root.

@@ -1,12 +1,13 @@
 /**
  * @file path-operation.cc
- * @brief Reconstructs exterior and hole contours after a path set operation.
+ * @brief Boolean solver selection, rectangle arrangements and boundary reconstruction.
  */
 
 #include "path-operation.h"
 #include "../core/failure.h"
 
 #include "curve-clip.h"
+#include "curve-operation.h"
 #include "path-geometry.h"
 
 #include <algorithm>
@@ -42,88 +43,6 @@ using HorizontalEvent = std::pair<Vertex, int>;
 Vertex MakeVertex(double x, double y) noexcept {
     constexpr double kScale = 33554432.0;
     return {std::round(y * kScale) / kScale, std::round(x * kScale) / kScale};
-}
-
-/**
- * @brief Evaluates rectangle interiors on at most nine elementary cells.
- * @param first First axis-aligned rectangle.
- * @param second Second axis-aligned rectangle.
- * @param operation Set operation on the interiors.
- * @return Winding contours following the resulting cell boundaries.
- */
-Path CombineRectangles(
-    const Detail::Trapezoid& first,
-    const Detail::Trapezoid& second,
-    PathOperation            operation) {
-    const auto            a0 = MakeVertex(first.top_left_, first.top_);
-    const auto            a1 = MakeVertex(first.top_right_, first.bottom_);
-    const auto            b0 = MakeVertex(second.top_left_, second.top_);
-    const auto            b1 = MakeVertex(second.top_right_, second.bottom_);
-    std::array<double, 4> x{a0.second, a1.second, b0.second, b1.second};
-    std::array<double, 4> y{a0.first, a1.first, b0.first, b1.first};
-    std::sort(x.begin(), x.end());
-    std::sort(y.begin(), y.end());
-    const auto columns = static_cast<int>(std::unique(x.begin(), x.end()) - x.begin()) - 1;
-    const auto rows    = static_cast<int>(std::unique(y.begin(), y.end()) - y.begin()) - 1;
-
-    /*
-     * A zero cell border permits the same exposed-edge test at the bounds.
-     */
-    std::array<std::array<bool, 5>, 5> filled{};
-    for (int j = 0; j < rows; ++j) {
-        for (int i = 0; i < columns; ++i) {
-            const bool inA = x[i] >= a0.second && x[i + 1] <= a1.second && y[j] >= a0.first &&
-                             y[j + 1] <= a1.first;
-            const bool inB = x[i] >= b0.second && x[i + 1] <= b1.second && y[j] >= b0.first &&
-                             y[j + 1] <= b1.first;
-            filled[j + 1][i + 1] = Detail::IncludesPathRegion(inA, inB, operation);
-        }
-    }
-
-    /*
-     * Include only exposed cell edges, with the interior on their right.
-     */
-    std::array<unsigned, 16> outgoing{};
-    for (int j = 0; j < rows; ++j) {
-        for (int i = 0; i < columns; ++i) {
-            if (!filled[j + 1][i + 1]) {
-                continue;
-            }
-            const int corner = j * 4 + i;
-            outgoing[corner] |= !filled[j][i + 1] ? 1u : 0u;
-            outgoing[corner + 1] |= !filled[j + 1][i + 2] ? 2u : 0u;
-            outgoing[corner + 5] |= !filled[j + 2][i + 1] ? 4u : 0u;
-            outgoing[corner + 4] |= !filled[j + 1][i] ? 8u : 0u;
-        }
-    }
-
-    constexpr std::array kAdvance{1, 4, -1, -4};
-    Path                 result;
-    for (int start = 0; start < static_cast<int>(outgoing.size()); ++start) {
-        while (outgoing[start] != 0) {
-            result.MoveTo({x[start % 4], y[start / 4]});
-            int      vertex   = start;
-            unsigned incoming = 4;
-            do {
-                /*
-                 * Turning right at a point contact leaves its two regions
-                 * in separate contours. Consecutive collinear edges merge.
-                 */
-                unsigned direction = incoming == 4 ? 0 : (incoming + 1) % 4;
-                while ((outgoing[vertex] & (1u << direction)) == 0) {
-                    direction = (direction + 3) % 4;
-                }
-                if (incoming != 4 && direction != incoming) {
-                    result.LineTo({x[vertex % 4], y[vertex / 4]});
-                }
-                outgoing[vertex] &= ~(1u << direction);
-                vertex += kAdvance[direction];
-                incoming = direction;
-            } while (vertex != start);
-            result.Close();
-        }
-    }
-    return result;
 }
 
 /**
@@ -473,6 +392,233 @@ bool TraceMonotone(std::span<const Detail::Trapezoid> spans, Path& output) {
     return true;
 }
 
+/**
+ * @brief Match binary32 coordinate precision at rectangle intersections.
+ * @param x Horizontal component.
+ * @param y Vertical component.
+ * @return Vertex ordered by row then column.
+ */
+std::pair<double, double> RoundVertex(double x, double y) noexcept {
+    return {float(y), float(x)};
+}
+
+/**
+ * @brief Evaluates rectangle interiors on at most nine elementary cells.
+ * @param first First axis-aligned rectangle.
+ * @param second Second axis-aligned rectangle.
+ * @param operation Set operation on the interiors.
+ * @return Even-odd contours following the exposed cell boundaries.
+ */
+Path CombineRectangles(
+    const Detail::Trapezoid& first,
+    const Detail::Trapezoid& second,
+    PathOperation            operation) {
+    const auto            a0 = RoundVertex(first.top_left_, first.top_);
+    const auto            a1 = RoundVertex(first.top_right_, first.bottom_);
+    const auto            b0 = RoundVertex(second.top_left_, second.top_);
+    const auto            b1 = RoundVertex(second.top_right_, second.bottom_);
+    std::array<double, 4> x{a0.second, a1.second, b0.second, b1.second};
+    std::array<double, 4> y{a0.first, a1.first, b0.first, b1.first};
+    std::sort(x.begin(), x.end());
+    std::sort(y.begin(), y.end());
+    const auto columns = static_cast<int>(std::unique(x.begin(), x.end()) - x.begin()) - 1;
+    const auto rows    = static_cast<int>(std::unique(y.begin(), y.end()) - y.begin()) - 1;
+
+    /*
+     * A zero cell border permits the same exposed-edge test at the bounds.
+     */
+    std::array<std::array<bool, 5>, 5> filled{};
+    for (int j = 0; j < rows; ++j) {
+        for (int i = 0; i < columns; ++i) {
+            const bool inA = x[i] >= a0.second && x[i + 1] <= a1.second && y[j] >= a0.first &&
+                             y[j + 1] <= a1.first;
+            const bool inB = x[i] >= b0.second && x[i + 1] <= b1.second && y[j] >= b0.first &&
+                             y[j + 1] <= b1.first;
+            filled[j + 1][i + 1] = Detail::IncludesPathRegion(inA, inB, operation);
+        }
+    }
+
+    /*
+     * Include only exposed cell edges, with the interior on their right.
+     */
+    std::array<unsigned, 16> outgoing{};
+    for (int j = 0; j < rows; ++j) {
+        for (int i = 0; i < columns; ++i) {
+            if (!filled[j + 1][i + 1]) {
+                continue;
+            }
+            const int corner = j * 4 + i;
+            outgoing[corner] |= !filled[j][i + 1] ? 1u : 0u;
+            outgoing[corner + 1] |= !filled[j + 1][i + 2] ? 2u : 0u;
+            outgoing[corner + 5] |= !filled[j + 2][i + 1] ? 4u : 0u;
+            outgoing[corner + 4] |= !filled[j + 1][i] ? 8u : 0u;
+        }
+    }
+
+    /*
+     * At a shared corner, trace each of the two rectangles separately.
+     * When there is area overlap, trace the outer cycle and then the hole.
+     */
+    const bool touches = std::max(a0.first, b0.first) == std::min(a1.first, b1.first) &&
+                         std::max(a0.second, b0.second) == std::min(a1.second, b1.second);
+    const int            turnFirst = touches ? 3 : 1;
+    constexpr std::array kAdvance{1, 4, -1, -4};
+    for (int v = 0; v < 16; ++v) {
+        const auto mask = outgoing[v];
+        for (int d = 0; d < 4; ++d) {
+            if (mask & (1u << d)) {
+                outgoing[v + kAdvance[d]] |= 1u << (d ^ 2);
+            }
+        }
+    }
+    Path       result;
+    const auto point = [&](int i) { return Point{x[i % 4], y[i / 4]}; };
+    for (int corner = 0; corner < 16; ++corner) {
+        while (outgoing[corner]) {
+            /*
+             * Start on the first horizontal edge. Skip collinear cuts from
+             * a rectangle whose top row does not coincide with this one.
+             */
+            int start = corner;
+            if (outgoing[start] & 1u) {
+                ++start;
+                while (outgoing[start] == 5u && y[corner / 4] != std::max(a0.first, b0.first)) {
+                    ++start;
+                }
+            }
+            int v         = start;
+            int direction = start == corner ? 1 : 2;
+            result.MoveTo(point(start));
+            do {
+                const int previous = direction;
+                if (v != start || !(outgoing[v] & (1u << direction))) {
+                    for (const int turn : {turnFirst, 0, 4 - turnFirst, 2}) {
+                        direction = (previous + turn) & 3;
+                        if (outgoing[v] & (1u << direction)) {
+                            break;
+                        }
+                    }
+                }
+                if (direction != previous && v != start) {
+                    result.LineTo(point(v));
+                }
+                outgoing[v] &= ~(1u << direction);
+                v += kAdvance[direction];
+                outgoing[v] &= ~(1u << (direction ^ 2));
+            } while (v != start);
+            result.LineTo(point(start));
+            result.Close();
+        }
+    }
+    return result;
+}
+
+/**
+ * @brief Intersect two sorted rectangles, keeping binary32 clipping endpoints.
+ * @param a First box.
+ * @param b Second box.
+ * @return Clockwise rectangular contour or an empty path.
+ */
+Path IntersectBoxes(const Detail::Trapezoid& a, const Detail::Trapezoid& b) {
+    const double left   = float(std::max(a.top_left_, b.top_left_));
+    const double top    = float(std::max(a.top_, b.top_));
+    const double right  = float(std::min(a.top_right_, b.top_right_));
+    const double bottom = float(std::min(a.bottom_, b.bottom_));
+    Path         out;
+    if (left < right && top < bottom) {
+        out.AddRectangle({left, top}, right - left, bottom - top);
+    }
+    return out;
+}
+
+/**
+ * @brief Run the most specific applicable set operation.
+ * @param first Left operand.
+ * @param second Right operand.
+ * @param operation Requested set predicate.
+ * @param left Resolved left fill.
+ * @param right Resolved right fill.
+ * @return Oriented boundary or an empty optional if topology is unresolved.
+ */
+std::optional<Path> Evaluate(
+    const Path&   first,
+    const Path&   second,
+    PathOperation operation,
+    FillRule      left,
+    FillRule      right) {
+    /*
+     * Empty annihilators never need intersection storage or a traversal of
+     * the other operand, even if its curve count exceeds the graph budget.
+     */
+    if ((operation == PathOperation::INTERSECTION &&
+         (first.Commands().empty() || second.Commands().empty())) ||
+        (operation == PathOperation::DIFFERENCE && first.Commands().empty())) {
+        return Path{};
+    }
+    auto a = Detail::FindPathRectangle(first), b = Detail::FindPathRectangle(second);
+    if (a && b) {
+        if (operation == PathOperation::INTERSECTION) {
+            return IntersectBoxes(*a, *b);
+        }
+        return CombineRectangles(*a, *b, operation);
+    }
+    if (operation == PathOperation::INTERSECTION) {
+        if (Detail::PathControlHull(first).Intersect(Detail::PathControlHull(second)).IsEmpty()) {
+            return Path{};
+        }
+        if (a || b) {
+            auto result = Detail::ClipConvexCurve(a ? second : first, a ? *a : *b);
+            if (result) {
+                return result;
+            }
+        }
+    }
+    auto result = Detail::CombineCurves(first, second, operation, left, right);
+    if (result) {
+        return result;
+    }
+    /*
+     * Straight segments already form a polygon, so the band sweep introduces
+     * no approximation of a curve when a large line arrangement exceeds budget.
+     */
+    const auto curved = [](const PathCommand& c) { return c.IsCurve(); };
+    if (std::ranges::any_of(first.Commands(), curved) ||
+        std::ranges::any_of(second.Commands(), curved)) {
+        return std::nullopt;
+    }
+    return Detail::BoundaryPath(Detail::Tessellate(first, &second, operation, left, right, 0.1));
+}
+}
+
+/**
+ * @brief Evaluate a pair of paths using the fill of each operand unless overridden.
+ * @param first Left path.
+ * @param second Right path.
+ * @param operation Set predicate.
+ * @param firstRule Left fill override.
+ * @param secondRule Right fill override.
+ * @return Contours in even-odd form, or no value if the graph could not be assembled.
+ */
+std::optional<Path> TryCombineSimplePaths(
+    const Path&   first,
+    const Path&   second,
+    PathOperation operation,
+    FillRule      firstRule,
+    FillRule      secondRule) {
+    if (operation == PathOperation::REVERSE_DIFFERENCE) {
+        return TryCombineSimplePaths(
+            second, first, PathOperation::DIFFERENCE, secondRule, firstRule);
+    }
+    auto result = Evaluate(
+        first,
+        second,
+        operation,
+        first.ResolveFillRule(firstRule),
+        second.ResolveFillRule(secondRule));
+    if (result) {
+        result->SetFillRule(FillRule::EVEN_ODD);
+    }
+    return result;
 }
 
 /**
@@ -482,8 +628,8 @@ bool TraceMonotone(std::span<const Detail::Trapezoid> spans, Path& output) {
  * @param operation Set operation.
  * @param firstRule Fill rule of the first operand.
  * @param secondRule Fill rule of the second operand.
- * @param tolerance Curve approximation in path units.
- * @return Closed contours with winding suitable for filling or stroking.
+ * @param tolerance Legacy curve tolerance checked for compatibility.
+ * @return Contours with their output fill rule.
  */
 Path CombinePaths(
     const Path&   first,
@@ -496,48 +642,11 @@ Path CombinePaths(
         Detail::Fail<std::invalid_argument>("Picasso path tolerance out of range");
     }
 
-    /*
-     * UI clipping frequently intersects two axis-aligned rectangles. The same
-     * snapping grid as the general boundary builder applies to its output.
-     */
-    const auto a = Detail::FindPathRectangle(first);
-    const auto b = Detail::FindPathRectangle(second);
-    if (operation != PathOperation::INTERSECTION && a && b) {
-        return CombineRectangles(*a, *b, operation);
+    auto result = TryCombinePaths(first, second, operation, firstRule, secondRule);
+    if (!result) {
+        Detail::Fail<std::runtime_error>("Picasso path operation failed");
     }
-    if (operation == PathOperation::INTERSECTION) {
-        if (a && b) {
-            const auto low =
-                MakeVertex(std::max(a->top_left_, b->top_left_), std::max(a->top_, b->top_));
-            const auto high = MakeVertex(
-                std::min(a->top_right_, b->top_right_), std::min(a->bottom_, b->bottom_));
-            Path rectangle;
-            if (low.first < high.first && low.second < high.second) {
-                rectangle.AddRectangle(
-                    ToPoint(low), high.second - low.second, high.first - low.first);
-            }
-            return rectangle;
-        }
-        /*
-         * Every curve lies inside its control hull. Disjoint or touching hulls
-         * therefore have no area in common, independently of the winding rules.
-         */
-        if (Detail::PathControlHull(first).Intersect(Detail::PathControlHull(second)).IsEmpty()) {
-            return {};
-        }
-        if (a) {
-            if (auto exact = Detail::ClipConvexCurve(second, *a)) {
-                return std::move(*exact);
-            }
-        } else if (b) {
-            if (auto exact = Detail::ClipConvexCurve(first, *b)) {
-                return std::move(*exact);
-            }
-        }
-    }
-
-    return Detail::BoundaryPath(
-        Detail::Tessellate(first, &second, operation, firstRule, secondRule, tolerance));
+    return std::move(*result);
 }
 
 /**

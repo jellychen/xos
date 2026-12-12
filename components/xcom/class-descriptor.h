@@ -14,16 +14,16 @@
  * @param result Output for the interface, cleared on failure.
  * @return XCOM_OK or a construction or interface error.
  */
-typedef XcomStatus(XCOM_CALL* XcomFactory)(const XcomId* id, XcomInterface* result) XCOM_NOEXCEPT;
+typedef XComStatus(XCOM_CALL* XComFactory)(const XComId* id, XComInterface* result) XCOM_NOEXCEPT;
 
 /**
  * @brief Lists the immutable registration details for one constructible class.
  */
-typedef struct XcomClass {
+typedef struct XComClass {
     /**
      * @brief Unique class ID used to find the factory.
      */
-    XcomId id_;
+    XComId id_;
 
     /**
      * @brief Number of optional contract aliases.
@@ -38,7 +38,7 @@ typedef struct XcomClass {
     /**
      * @brief Factory that may construct instances concurrently and reenter the host.
      */
-    XcomFactory create_;
-} XcomClass;
+    XComFactory create_;
+} XComClass;
 
 #endif  // XOS_XCOM_CLASS_DESCRIPTOR_H

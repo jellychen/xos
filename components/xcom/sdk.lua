@@ -8,6 +8,7 @@ target("xcom_sdk")
     add_includedirs("../..", {public = true})
     add_headerfiles("(abi.h)", "(atomic-xcom-ptr.h)", "(class-descriptor.h)", "(class-info.h)",
         "(component.h)", "(factory.h)", "(id.h)",
+        "(interface-layout.h)", "(method-table.h)", "(module-image.h)",
         "(implements.h)", "(interface-id.h)", "(interface-ops.h)", "(interface-view.h)", "(interface.h)",
         "(loader.h)", "(module-descriptor.h)", "(registry.h)", "(status.h)", "(supports.h)", "(synchronized-implements.h)",
         "(system-support.h)", "(thread-model.h)", "(xcom-ptr.h)", "(xcom.h)",

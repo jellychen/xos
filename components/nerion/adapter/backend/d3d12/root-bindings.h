@@ -86,5 +86,10 @@ inline constexpr unsigned kLitHeightSamplerRegister = 8;
  */
 inline constexpr unsigned kRectAreaTextureRegister = 26;
 
+/**
+ * @brief Second native substrate image in the existing core table, without another root slot.
+ */
+inline constexpr unsigned kPairedTextureRegister = 27;
+
 }  // namespace XOS::Nerion::Detail::D3D
 #endif

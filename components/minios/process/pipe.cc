@@ -4,10 +4,12 @@
  */
 
 #include "process/epoll.h"
+#include "process/profile.h"
 #include "process/ready-queue.h"
 #include "process/signal.h"
 #include "process/pipe.h"
 #include "process/pipe-buffer.h"
+#include "net/local-socket.h"
 
 #include "kernel/frame-allocator.h"
 #include "abi/file.h"
@@ -114,8 +116,8 @@ bool HandOff(Process& process, Pipe& pipe, const IoVector& source, size_t count)
         return false;
     }
     auto&              registers  = reader->frame_.registers_;
-    constexpr uint64_t kLinuxRead = 63;
-    if (registers[8] != (process.compat_abi_ ? kLinuxRead : static_cast<uint64_t>(Syscall::READ)) ||
+    constexpr uint64_t kCompatRead = 63;
+    if (registers[8] != (process.compat_abi_ ? kCompatRead : static_cast<uint64_t>(Syscall::READ)) ||
         !process.descriptors_.Contains(registers[0]) ||
         process.descriptors_[registers[0]].Get() != &pipe.reader_ || registers[2] < count) {
         return false;
@@ -129,7 +131,11 @@ bool HandOff(Process& process, Pipe& pipe, const IoVector& source, size_t count)
     SetThreadState(*reader, ThreadState::RUNNABLE);
     registers[0] = count;
     reader->frame_.pc_ += 4;
-    reader->parked_call_ = ThreadState::FREE;
+    reader->local_handoff_ = Handoff::PIPE;
+    reader->parked_call_   = ThreadState::FREE;
+    if (reader->io_begin_) {
+        CompleteProfileIo(*reader, false);
+    }
     return true;
 }
 
@@ -206,7 +212,7 @@ int OpenPipe(Process& process, uintptr_t output, unsigned flags) noexcept {
 int TransferPipe(
     Process&         process,
     OpenDescription& endpoint,
-    const IoVector*  vectors,
+    const IoVectors& vectors,
     unsigned         entries,
     size_t           length) noexcept {
     if (!length) {
@@ -233,41 +239,16 @@ int TransferPipe(
     if (!reading && !pipe.count_ && entries == 1 && HandOff(process, pipe, vectors[0], count)) {
         return static_cast<int>(count);
     }
-    size_t remaining = count;
-    // Writer data stays private in unused ring bytes until the final counter
-    // update. Read() validates each source as it copies, including wrapped chunks.
-    for (unsigned i = 0; reading && i < entries && remaining; ++i) {
-        const size_t part = vectors[i].size_ < remaining ? vectors[i].size_ : remaining;
-        if (!process.space_.PrepareWrite(vectors[i].address_, part)) {
-            return -kFault;
-        }
-        remaining -= part;
-    }
-
     size_t cursor =
         reading ? pipe.head_ : (pipe.head_ + pipe.count_) & (pipe.buffer_.Capacity() - 1);
     if (!reading && !pipe.buffer_.Reserve(cursor, count)) {
         return -kNoMemory;
     }
-    remaining = count;
-    for (unsigned i = 0; i < entries && remaining; ++i) {
-        size_t    part    = vectors[i].size_ < remaining ? vectors[i].size_ : remaining;
-        uintptr_t address = vectors[i].address_;
-        remaining -= part;
-        while (part) {
-            const size_t room  = kPageSize - cursor % kPageSize;
-            const size_t chunk = part < room ? part : room;
-            if (reading) {
-                static_cast<void>(
-                    process.space_.WriteDirect(address, pipe.buffer_.At(cursor), chunk));
-            } else if (!process.space_.Read(pipe.buffer_.At(cursor), address, chunk)) {
-                return -kFault;
-            }
-            address += chunk;
-            cursor = (cursor + chunk) & (pipe.buffer_.Capacity() - 1);
-            part -= chunk;
-        }
+    if (const int error = pipe.buffer_.CopyUser(
+            process.space_, cursor, vectors, entries, count, reading)) {
+        return error;
     }
+    cursor = (cursor + count) & (pipe.buffer_.Capacity() - 1);
     const bool ready = reading ? (pipe.buffer_.Capacity() - pipe.count_ < kAtomicWrite &&
                                   pipe.buffer_.Capacity() - pipe.count_ + count >= kAtomicWrite)
                                : !pipe.count_;
@@ -301,7 +282,7 @@ int TransferPipe(
 /**
  * @brief Exchanges complete rings without copying, or copies partial and wrapped prefixes.
  * @param process Owner of both pipe descriptors.
- * @param args Native or Linux AArch64 splice or tee registers.
+ * @param args Native or compatibility AArch64 splice or tee registers.
  * @param duplicate True for tee, which leaves input ownership and position unchanged.
  * @return Progress, EOF, error or a scheduler wait marker.
  */
@@ -319,12 +300,51 @@ int SplicePipes(Process& process, const uint64_t* args, bool duplicate) noexcept
     if (!source || !destination) {
         return -kBadDescriptor;
     }
-    if (source->Get()->kind_ != DescriptorKind::PIPE_READ ||
-        destination->Get()->kind_ != DescriptorKind::PIPE_WRITE) {
-        return -kInvalid;
-    }
+    const auto from = source->Get()->kind_;
+    const auto to = destination->Get()->kind_;
     if (!duplicate && (args[1] || args[3])) {
         return -kIllegalSeek;
+    }
+    if (!duplicate && ((from == DescriptorKind::PIPE_READ && to == DescriptorKind::LOCAL_SOCKET) ||
+                       (from == DescriptorKind::LOCAL_SOCKET && to == DescriptorKind::PIPE_WRITE))) {
+        const bool send = from == DescriptorKind::PIPE_READ;
+        auto& end = *static_cast<PipeEnd*>((send ? source : destination)->Get());
+        auto& pipe = *end.pipe_;
+        if (!send && !pipe.reader_.references_) {
+            return -kBrokenPipe;
+        }
+        if (send && !pipe.count_ && !pipe.writer_.references_) {
+            return 0;
+        }
+        const size_t capacity = pipe.buffer_.Capacity();
+        const size_t available = send ? pipe.count_ : capacity - pipe.count_;
+        const size_t offset = send ? pipe.head_ : (pipe.head_ + pipe.count_) & (capacity - 1);
+        const int moved = SpliceLocal(process, *(send ? destination : source)->Get(), pipe.buffer_,
+                                       offset, length < available ? length : available, send,
+                                       (flags & 2) || (end.status_ & kOpenNonblock));
+        if (moved <= 0) {
+            return moved;
+        }
+        if (send) {
+            pipe.head_ = (pipe.head_ + moved) & (capacity - 1);
+            pipe.count_ -= moved;
+            if (!pipe.count_) {
+                pipe.head_ = 0;
+                pipe.buffer_.Trim();
+            }
+            WakeIoWaiters(pipe.writer_.waiters_);
+        } else {
+            pipe.count_ += moved;
+            WakeIoWaiters(pipe.reader_.waiters_);
+            WakeIoWaiters(DisplayIoWaitQueue());
+        }
+        NotifyReadiness(pipe.reader_, send ? 0 : kPollReadMask);
+        NotifyReadiness(pipe.writer_, send ? kPollWriteMask : 0);
+        WakeIoWaiters(MultiplexedIoWaitQueue());
+        return moved;
+    }
+    if (from != DescriptorKind::PIPE_READ || to != DescriptorKind::PIPE_WRITE) {
+        return -kInvalid;
     }
     auto& input  = *static_cast<PipeEnd*>(source->Get())->pipe_;
     auto& output = *static_cast<PipeEnd*>(destination->Get())->pipe_;

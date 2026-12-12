@@ -11,7 +11,7 @@
  * @return Size of the descriptor interpreted as C.
  */
 uint32_t XCOM_CALL XcomCModuleSize(void) {
-    return (uint32_t)sizeof(XcomModule);
+    return (uint32_t)sizeof(XComModule);
 }
 
 /**
@@ -19,7 +19,7 @@ uint32_t XCOM_CALL XcomCModuleSize(void) {
  * @param interface Borrowed counter interface.
  * @return Current value of the counter.
  */
-uint32_t XCOM_CALL XcomCReadCounter(const XcomInterface* interface) {
+uint32_t XCOM_CALL XcomCReadCounter(const XComInterface* interface) {
     const XOS_Xcom_Test_Counter_VTable* table =
         (const XOS_Xcom_Test_Counter_VTable*)interface->ops_;
     return table->read_(interface->object_);

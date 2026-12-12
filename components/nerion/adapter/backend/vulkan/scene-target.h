@@ -30,7 +30,7 @@ public:
      * @param hdr Whether to store linear HDR color.
      * @param sampleDepth Whether a later pass needs to sample depth.
      * @param samples Native sample count before color resolve.
-     * @param webGlSamples Allocate a depth attachment compatible with the canvas pattern.
+     * @param mirroredSamples Allocate a depth attachment compatible with the canvas pattern.
      * @param transmissionBackdrop Whether to allocate the resolved image's lower mip levels.
      */
     VulkanSceneTarget(
@@ -39,7 +39,7 @@ public:
         bool                  hdr,
         bool                  sampleDepth,
         VkSampleCountFlagBits samples,
-        bool                  webGlSamples = false,
+        bool                  mirroredSamples = false,
         bool                  transmissionBackdrop = false);
 
     /**
@@ -147,9 +147,9 @@ public:
     const VkSampleCountFlagBits samples_;
 
     /**
-     * @brief Whether the depth attachment accepts the top-down WebGL coverage pattern.
+     * @brief Whether the depth attachment accepts the top-down mirrored coverage pattern.
      */
-    const bool webgl_samples_;
+    const bool mirrored_samples_;
 
     /**
      * @brief Whether the resolved color also stores its independently filtered lower levels.

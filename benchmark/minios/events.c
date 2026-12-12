@@ -1,4 +1,4 @@
-/* Shared Linux / native AArch64 regression for notification descriptors. */
+/* Shared reference and native AArch64 regression for notification descriptors. */
 #ifdef MINIOS_NATIVE_POSIX
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
@@ -6,6 +6,13 @@
 #include "user/include/pthread.h"
 #include "user/include/sys/epoll.h"
 #include "user/include/sys/ioctl.h"
+#include "user/include/sys/resource.h"
+#include "user/include/sys/select.h"
+#include "user/include/sys/socket.h"
+#include "user/include/sys/uio.h"
+#include "user/include/sys/un.h"
+#include "user/include/sys/stat.h"
+#include "user/include/sys/wait.h"
 #include "user/include/sys/eventfd.h"
 #include "user/include/sys/timerfd.h"
 #include "user/include/unistd.h"
@@ -19,6 +26,14 @@
 #include <stdint.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/resource.h>
+#include <sys/ioctl.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
+#include <sys/un.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <sys/syscall.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
@@ -89,7 +104,220 @@ static void CheckExclusive(void) {
     CHECK(!close(source));
 }
 
+/* Compare the native SDK and the same static musl ELF on MiniOS and the reference kernel. */
+static void CheckRuntimeLimits(void) {
+    struct rlimit original, observed;
+    CHECK(!getrlimit(RLIMIT_NOFILE, &original) && original.rlim_cur >= 32);
+    struct rlimit reduced = {32, original.rlim_max};
+    CHECK(!setrlimit(RLIMIT_NOFILE, &reduced));
+    CHECK(!getrlimit(RLIMIT_NOFILE, &observed) && observed.rlim_cur == 32);
+    int ends[2];
+    CHECK(!pipe(ends));
+    CHECK(fcntl(ends[0], F_DUPFD, 32) == -1 && errno == EINVAL);
+    CHECK(fcntl(ends[0], F_SETPIPE_SZ, 4097) == 8192);
+    CHECK(fcntl(ends[1], F_GETPIPE_SZ) == 8192);
+    CHECK(!close(ends[0]) && !close(ends[1]));
+    CHECK(!setrlimit(RLIMIT_NOFILE, &original));
+}
+
+/* The exact same local socket checks run in the reference kernel and MiniOS comparison images. */
+static void CheckLocalStreams(void) {
+    int pair[2];
+    CHECK(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, pair));
+    CHECK(fcntl(pair[0], F_GETFD) == FD_CLOEXEC && (fcntl(pair[1], F_GETFL) & O_NONBLOCK));
+    struct sockaddr_un name;
+    socklen_t size = sizeof(name);
+    CHECK(!getsockname(pair[0], (struct sockaddr*)&name, &size));
+    CHECK(size == sizeof(name.sun_family) && name.sun_family == AF_UNIX);
+    int type;
+    size = sizeof(type);
+    CHECK(!getsockopt(pair[1], SOL_SOCKET, SO_TYPE, &type, &size) && type == SOCK_STREAM);
+    char buf[8];
+    CHECK(read(pair[0], buf, 1) < 0 && errno == EAGAIN);
+    int set = epoll_create1(0);
+    struct epoll_event event = {.events = EPOLLIN | EPOLLRDHUP | EPOLLET, .data.fd = pair[1]};
+    CHECK(set >= 0 && !epoll_ctl(set, EPOLL_CTL_ADD, pair[1], &event));
+    CHECK(!epoll_wait(set, &event, 1, 0));
+    int copy = dup(pair[0]);
+    CHECK(copy >= 0 && !close(pair[0]));
+    CHECK(send(copy, "ping", 4, 0) == 4);
+    CHECK(epoll_wait(set, &event, 1, 100) == 1 && (event.events & EPOLLIN));
+    CHECK(!epoll_wait(set, &event, 1, 0));
+    CHECK(recv(pair[1], buf, 2, MSG_PEEK) == 2 && buf[1] == 'i');
+    int pending;
+    CHECK(!ioctl(pair[1], FIONREAD, &pending) && pending == 4);
+    CHECK(!shutdown(copy, SHUT_WR));
+    CHECK(epoll_wait(set, &event, 1, 100) == 1 && (event.events & EPOLLRDHUP));
+    CHECK(send(copy, "x", 1, MSG_NOSIGNAL) == -1 && errno == EPIPE);
+    CHECK(read(pair[1], buf, 8) == 4 && buf[3] == 'g' && !read(pair[1], buf, 1));
+    CHECK(write(pair[1], "reply", 5) == 5);
+    fd_set readable;
+    FD_ZERO(&readable);
+    FD_SET(copy, &readable);
+    struct timeval now = {0, 0};
+    CHECK(select(copy + 1, &readable, 0, 0, &now) == 1 && FD_ISSET(copy, &readable));
+    CHECK(read(copy, buf, 5) == 5 && buf[4] == 'y');
+    CHECK(!close(copy) && !close(pair[1]) && !close(set));
+}
+
+static void CheckLocalMessages(int kind) {
+    int pair[2];
+    CHECK(!socketpair(AF_LOCAL, kind, 0, pair));
+    char input[] = "123456";
+    char out[8] = {0};
+    struct iovec segments[] = {{input, 3}, {input + 3, 3}};
+    CHECK(writev(pair[1], segments, 2) == 6 && send(pair[1], "end", 3, 0) == 3);
+    CHECK(recv(pair[0], out, 2, MSG_PEEK | MSG_TRUNC) == 6 && out[1] == '2');
+    CHECK(recv(pair[0], out, 4, 0) == 4 && out[3] == '4');
+    struct iovec parts[] = {{out, 1}, {out + 5, 3}};
+    CHECK(readv(pair[0], parts, 2) == 3 && out[0] == 'e' && out[6] == 'd');
+    CHECK(!send(pair[1], "", 0, 0));
+    struct pollfd item = {.fd = pair[0], .events = POLLIN};
+    CHECK(poll(&item, 1, 0) == 1 && (item.revents & POLLIN));
+    CHECK(!recv(pair[0], out, 1, 0));
+    CHECK(recv(pair[0], out, 1, MSG_DONTWAIT) == -1 && errno == EAGAIN);
+    CHECK(!close(pair[0]) && !close(pair[1]));
+}
+
+static void CheckLocalFork(void) {
+    int pair[2];
+    CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+    int child = fork();
+    CHECK(child >= 0);
+    char data;
+    if (!child) {
+        CHECK(!close(pair[0]));
+        CHECK(read(pair[1], &data, 1) == 1 && data == 'A');
+        CHECK(write(pair[1], "B", 1) == 1 && !close(pair[1]));
+        _exit(0);
+    }
+    CHECK(!close(pair[1]) && write(pair[0], "A", 1) == 1);
+    CHECK(read(pair[0], &data, 1) == 1 && data == 'B' && !read(pair[0], &data, 1));
+    int status;
+    CHECK(waitpid(child, &status, 0) == child && !status && !close(pair[0]));
+}
+
+/* Use aligned control storage even when the payload is just one byte. */
+union RightsBuffer {
+    struct cmsghdr header;
+    unsigned char bytes[CMSG_SPACE(2 * sizeof(int))];
+};
+
+static int SendRights(int socketFd, int first, int second) {
+    union RightsBuffer control = {0};
+    char data[] = "AB";
+    struct iovec parts[] = {{data, 1}, {data + 1, 1}};
+    struct msghdr msg = {.msg_iov = parts, .msg_iovlen = 2, .msg_control = control.bytes,
+                         .msg_controllen = sizeof(control)};
+    struct cmsghdr* item = CMSG_FIRSTHDR(&msg);
+    item->cmsg_type = SCM_RIGHTS;
+    item->cmsg_level = SOL_SOCKET;
+    item->cmsg_len = CMSG_LEN(2 * sizeof(int));
+    const int descriptors[] = {first, second};
+    __builtin_memcpy(CMSG_DATA(item), descriptors, sizeof(descriptors));
+    return sendmsg(socketFd, &msg, MSG_NOSIGNAL);
+}
+
+static void ReceiveRights(int fd, int peek) {
+    union RightsBuffer control = {0};
+    char data[2] = {0};
+    struct iovec vector = {data, sizeof(data)};
+    struct msghdr msg = {.msg_iov = &vector, .msg_iovlen = 1, .msg_control = control.bytes,
+                         .msg_controllen = sizeof(control)};
+    CHECK(recvmsg(fd, &msg, MSG_CMSG_CLOEXEC | peek) == 2);
+    CHECK(data[0] == 'A' && data[1] == 'B' && !(msg.msg_flags & MSG_CTRUNC));
+    struct cmsghdr* item = CMSG_FIRSTHDR(&msg);
+    CHECK(item && item->cmsg_type == SCM_RIGHTS && item->cmsg_level == SOL_SOCKET);
+    CHECK(item->cmsg_len == CMSG_LEN(2 * sizeof(int)) && !CMSG_NXTHDR(&msg, item));
+    int received[2];
+    __builtin_memcpy(received, CMSG_DATA(item), sizeof(received));
+    CHECK(received[0] != received[1] && fcntl(received[0], F_GETFD) == FD_CLOEXEC);
+    CHECK(fcntl(received[1], F_GETFD) == FD_CLOEXEC);
+    if (!peek) {
+        char value;
+        CHECK(read(received[0], &value, 1) == 1 && value == 'x');
+        CHECK(read(received[1], &value, 1) == 1 && value == 'y');
+    }
+    CHECK(!close(received[0]) && !close(received[1]));
+}
+
+static void CheckPathListener(int type) {
+    const struct sockaddr_un address = {.sun_family = AF_UNIX, .sun_path = "/ipc.sock"};
+    const struct sockaddr* name = (const struct sockaddr*)&address;
+    int server = socket(AF_UNIX, type | SOCK_CLOEXEC, 0);
+    CHECK(server >= 0 && !bind(server, name, sizeof(address)) && !listen(server, 2));
+    struct stat info;
+    CHECK(!stat(address.sun_path, &info) && S_ISSOCK(info.st_mode));
+    int child = fork();
+    CHECK(child >= 0);
+    if (!child) {
+        CHECK(!close(server));
+        int client = socket(AF_UNIX, type, 0);
+        CHECK(client >= 0 && bind(client, name, sizeof(address)) == -1 && errno == EADDRINUSE);
+        CHECK(!connect(client, name, sizeof(address)));
+        struct sockaddr_un peer;
+        socklen_t length = sizeof(peer);
+        CHECK(!getpeername(client, (struct sockaddr*)&peer, &length));
+        CHECK(length == sizeof(peer.sun_family) + sizeof("/ipc.sock") && peer.sun_path[1] == 'i');
+        int file = open("/ipc.data", O_CREAT | O_TRUNC | O_RDWR, 0600);
+        CHECK(file >= 0 && !unlink("/ipc.data") && write(file, "xy", 2) == 2);
+        CHECK(lseek(file, 0, SEEK_SET) == 0 && SendRights(client, file, file) == 2);
+        CHECK(!close(file) && !close(client));
+        _exit(0);
+    }
+    struct pollfd pending = {.fd = server, .events = POLLIN};
+    CHECK(poll(&pending, 1, 3000) == 1 && (pending.revents & POLLIN));
+    struct rlimit limit, saved;
+    CHECK(!getrlimit(RLIMIT_NOFILE, &saved));
+    limit = saved;
+    limit.rlim_cur = 3;
+    CHECK(!setrlimit(RLIMIT_NOFILE, &limit));
+    CHECK(accept(server, 0, 0) == -1 && errno == EMFILE);
+    CHECK(!setrlimit(RLIMIT_NOFILE, &saved));
+    int client = accept4(server, 0, 0, SOCK_CLOEXEC | SOCK_NONBLOCK);
+    CHECK(client >= 0 && fcntl(client, F_GETFD) == FD_CLOEXEC);
+    CHECK((fcntl(client, F_GETFL) & O_NONBLOCK) && !poll(&pending, 1, 0));
+    int status;
+    CHECK(waitpid(child, &status, 0) == child && !status);
+    CHECK(!unlink(address.sun_path));
+    int fresh = socket(AF_UNIX, type | SOCK_NONBLOCK, 0);
+    CHECK(fresh >= 0 && !bind(fresh, name, sizeof(address)) && !listen(fresh, 1));
+    CHECK(accept(fresh, 0, 0) == -1 && errno == EAGAIN);
+    CHECK(!close(server) && !close(fresh));
+    int stale = socket(AF_UNIX, type, 0);
+    CHECK(stale >= 0 && connect(stale, name, sizeof(address)) == -1 && errno == ECONNREFUSED);
+    CHECK(!close(stale) && !unlink(address.sun_path));
+    ReceiveRights(client, MSG_PEEK);
+    ReceiveRights(client, 0);
+    char byte;
+    CHECK(!read(client, &byte, 1) && !close(client));
+}
+
+static void CheckRightsCleanup(void) {
+    int pair[2], channel[2];
+    CHECK(!socketpair(AF_UNIX, SOCK_DGRAM, 0, pair) && !pipe(channel));
+    CHECK(SendRights(pair[0], channel[1], -1) == -1 && errno == EBADF);
+    char data[2];
+    CHECK(recv(pair[1], data, 2, MSG_DONTWAIT) == -1 && errno == EAGAIN);
+    CHECK(SendRights(pair[0], channel[1], channel[1]) == 2);
+    CHECK(SendRights(pair[0], channel[1], channel[1]) == 2 && !close(channel[1]));
+    struct iovec vector = {data, 1};
+    struct msghdr msg = {.msg_iov = &vector, .msg_iovlen = 1};
+    CHECK(recvmsg(pair[1], &msg, 0) == 1 && data[0] == 'A');
+    CHECK((msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) == (MSG_TRUNC | MSG_CTRUNC));
+    CHECK(!close(pair[0]) && !close(pair[1]));
+    CHECK(!read(channel[0], data, 1) && !close(channel[0]));
+}
+
 void CheckEvents(void) {
+    CheckPathListener(SOCK_STREAM);
+    CheckPathListener(SOCK_SEQPACKET);
+    CheckRightsCleanup();
+    CheckLocalStreams();
+    CheckLocalMessages(SOCK_DGRAM);
+    CheckLocalMessages(SOCK_SEQPACKET);
+    CheckLocalFork();
+    CheckRuntimeLimits();
     CheckExclusive();
     struct epoll_event input = {.events = EPOLLIN | EPOLLET, .data.u64 = 0xabcdef1234567890ull};
     struct epoll_event output[4];
@@ -112,6 +340,9 @@ void CheckEvents(void) {
     CHECK(eventfd_write(fd, UINT64_MAX) == -1 && errno == EINVAL);
     CHECK(!epoll_ctl(set, EPOLL_CTL_ADD, fd, &input));
     CHECK(epoll_ctl(set, EPOLL_CTL_ADD, fd, &input) == -1 && errno == EEXIST);
+    /* A producer can become empty again before an immediate wait consumes its edge. */
+    CHECK(!eventfd_write(fd, 5) && !eventfd_read(fd, &value) && value == 5);
+    CHECK(!epoll_wait(set, output, 4, 0));
     CHECK(!eventfd_write(fd, 4));
     CHECK(epoll_wait(set, output, 4, 0) == 1 && output[0].data.u64 == input.data.u64);
     CHECK(!epoll_wait(set, output, 1, 0));

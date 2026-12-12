@@ -81,6 +81,11 @@ private:
         std::vector<SolidTileRow> rows_;
 
         /**
+         * @brief Fully opaque binary runs in path coordinates, used only for unclipped placements.
+         */
+        std::vector<RasterBounds> opaque_;
+
+        /**
          * @brief Color produced at every covered sample, with coverage baked into alpha.
          */
         std::unique_ptr<Image> image_;

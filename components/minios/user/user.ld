@@ -9,7 +9,11 @@ SECTIONS {
     . = 0x100000000;
     .text : { *(.text .text.*) } :text
     .rodata ALIGN(4096) : { *(.rodata .rodata.*) } :rodata
-    .data ALIGN(4096) : { *(.data .data.*) BYTE(0) } :data
-    .bss : { *(.bss .bss.* COMMON) } :data
+    .data ALIGN(4096) : { *(.data .data.*) *(.got .got.*) BYTE(0) } :data
+    .bss : {
+        __minios_bss_start = .;
+        *(.bss .bss.* COMMON)
+        __minios_bss_end = .;
+    } :data
     /DISCARD/ : { *(.eh_frame .note.GNU-stack) }
 }

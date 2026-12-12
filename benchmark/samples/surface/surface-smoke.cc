@@ -52,7 +52,8 @@ void ExpectPixel(
  * @param surface Optional native window supplied at device creation.
  */
 SurfaceSmoke::SurfaceSmoke(const IsolatedOptions& options, bool skia, std::optional<Surface> surface)
-    : renderer_(surface ? Isolated(std::move(*surface), options) : Isolated(options)) {
+    : renderer_(surface ? Isolated(std::move(*surface), options) : Isolated(options)),
+      attached_(surface.has_value()) {
     scene_.background_ = Color{0.125f, 0.1875f, 0.25f, 1};
     scene_.SetMsaaSamples(4);
     mesh_ = std::make_shared<Mesh>(
@@ -82,6 +83,7 @@ SurfaceSmoke::SurfaceSmoke(const IsolatedOptions& options, bool skia, std::optio
  */
 void SurfaceSmoke::Attach(const Surface& surface) {
     renderer_.AttachSurface(surface);
+    attached_ = true;
 }
 
 /**
@@ -124,8 +126,7 @@ bool SurfaceSmoke::PresentStandalone() {
     renderer_.SetOutputTransform({
         .tone_mapping_ = ToneMapping::NEUTRAL, .srgb_ = true, .srgb_before_resolve_ = true});
     const auto status = renderer_.Render(scene_, camera_);
-    // Return the independently retained scene and HUD to their linear presentation mode.
-    renderer_.SetOutputTransform({});
+    renderer_.UseAutomaticOutput();
     return status == FrameStatus::RENDERED;
 }
 
@@ -137,8 +138,7 @@ bool SurfaceSmoke::PresentStandalone() {
 bool SurfaceSmoke::PresentRetainedScene(bool paintScene) {
     renderer_.SetOutputTransform({.srgb_ = true, .srgb_before_resolve_ = true});
     const auto status = paintScene ? renderer_.Render(*scene_view_) : renderer_.Compose(*scene_view_);
-    // Subsequent layered checks use the original linear configuration.
-    renderer_.SetOutputTransform({});
+    renderer_.UseAutomaticOutput();
     return status == FrameStatus::RENDERED;
 }
 
@@ -161,18 +161,28 @@ void SurfaceSmoke::UpdateScene() {
  * @param updated Whether the expected geometry was repainted since the initial frame.
  */
 void SurfaceSmoke::VerifyRetained(bool updated) {
+    /*
+     * The same retained targets must yield display bytes while attached and linear bytes
+     * after detach. Midtones distinguish omission and double application of the transfer.
+     */
+    if (renderer_.GetOutputTransform().srgb_ != attached_) {
+        throw std::runtime_error("Automatic output did not follow the native drawable");
+    }
     const auto image = renderer_.ComposeToImage(extent_, scale_);
     if (image.size_ != extent_) {
         throw std::runtime_error("Surface smoke readback returned an incorrect extent");
     }
-    ExpectPixel(image, 1, 1, {32, 48, 64, 255}, "background");
+    const auto backdrop = attached_ ? std::array{99, 120, 137, 255} : std::array{32, 48, 64, 255};
+    const auto original = attached_ ? std::array{255, 137, 71, 255} : std::array{255, 64, 16, 255};
+    const auto modified = attached_ ? std::array{99, 240, 137, 255} : std::array{32, 223, 64, 255};
+    ExpectPixel(image, 1, 1, backdrop, "background");
     const auto hud = static_cast<int>(12 * scale_);
     ExpectPixel(image, hud, hud, {0, 255, 255, 255}, "retained HUD");
     ExpectPixel(
         image,
         extent_.width_ / 2,
         extent_.height_ / 2,
-        updated ? std::array{32, 223, 64, 255} : std::array{255, 64, 16, 255},
+        updated ? modified : original,
         "retained geometry");
 }
 
@@ -182,6 +192,7 @@ void SurfaceSmoke::VerifyRetained(bool updated) {
 void SurfaceSmoke::Detach() {
     renderer_.DetachSurface();
     renderer_.DetachSurface();
+    attached_ = false;
     if (Present(false)) {
         throw std::runtime_error("Detached surface still accepted a present");
     }

@@ -6,8 +6,8 @@
 #ifndef NXR_ADAPTER_D3D12_SHADER_RECT_AREA_H
 #define NXR_ADAPTER_D3D12_SHADER_RECT_AREA_H
 
-#include "../../../environment-shadow-shading.h"
-#include "../../../rect-area-shading.h"
+#include "environment-shadow-shading.h"
+#include "rect-area-shading.h"
 
 #include <string>
 
@@ -48,9 +48,9 @@ float2 NxrAreaFresnel(int index) {
     return (index & 1) != 0 ? pairs.zw : pairs.xy;
 }
 )hlsl")
-        .append(rectAreaShading)
-        .append(rectAreaContribution)
-        .append(environmentShadowShading)
+        .append(kD3D12RectAreaShading)
+        .append(kD3D12RectAreaContribution)
+        .append(kD3D12EnvironmentShadowShading)
         .append(R"hlsl(
 #undef mix
 #undef NxrUnit

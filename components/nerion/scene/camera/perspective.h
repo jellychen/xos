@@ -150,6 +150,12 @@ public:
      */
     [[nodiscard]] Vec2 ViewSize(float distance, float viewAspect = 1.0f) const;
 
+    /**
+     * @brief Positive distance to the zero-parallax plane for StereoCamera::Update.
+     * @details This does not change the projection of a single perspective view.
+     */
+    float focus_{10};
+
 private:
 
     /**

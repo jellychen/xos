@@ -58,6 +58,14 @@ bool AttachSensor(DriverBus& bus, uintptr_t base) noexcept {
 }  // namespace XOS::MiniOS::Detail
 ```
 
+## 块设备队列
+
+AArch64 [块驱动](virtio-block.cc)协商多队列，按设备公布的队列数、CPU 数和可用内存配置。第一个队列静态保留，其余队列使用按需分配的对象池。无多队列能力或分配失败时仍可用单队列。运行磁盘镜像时可以设置 `BLOCK_QUEUES=4 SMP=4`，启动后在串口输入 `block-queues` 查看各队列成功完成的异步 DMA 读取数。数据按硬件队列编号排列，计数包括已经发往设备后又被取消的读取，不含同步访问。
+
+每个队列有独立的描述符、可用环、已用环及软件 FIFO，同一队列一次向设备提交一条请求。同步读写和刷新在第一个队列上等待当前传输结束后执行，再继续分派排队的读取。异步读取轮流使用各队列，每个请求持有一个私有 DMA 页。中断处理只确认设备通知，调度器在 CPU 0 收集活动队列的完成项、推进等待队列并发布 CQE。当前没有每核中断分配或独立内核工作线程。
+
+[测试程序](../../../benchmark/minios/block-queues.c)让两个 io_uring 共用一个 eventfd，以标签识别乱序完成。用 `python3 benchmark/minios/smoke.py arm64 --timeout 60` 可运行单核单队列、四核单队列、四核四队列测试。
+
 ## 生命周期与内存
 
 - 总线借用设备和驱动，直到 `Remove` 和 `Unregister`。调用方在 CPU 0 屏蔽本地 IRQ，并确保已有消费者停止访问。回调不能递归修改同一总线。当前每条总线容纳 8 个驱动，每个设备内联 3 个释放动作。枚举节点由板级提供，核心不申请堆内存。
@@ -67,12 +75,12 @@ bool AttachSensor(DriverBus& bus, uintptr_t base) noexcept {
 
 ## Linux 和 Android 通用内核驱动源码
 
-[兼容头文件](../compat/linux/include/linux) 与 [C++20 适配器](../compat/linux/platform.cc) 覆盖 Linux 6.1 风格的 [platform_driver](https://docs.kernel.org/driver-api/driver-model/platform.html) 子集。以 [board-reg.c](linux/board-reg.c) 或 [pci-uart.c](linux/pci-uart.c) 为入口，在 `drivers/linux/` 增加 C 源文件，把文件名去掉 `.c` 后追加到 Makefile 的 `linux_drivers`。原有 `#include <linux/...>` 只在编译这些 C 文件时使用兼容头文件路径。内核继续以 `components/minios` 为 include 根。
+[兼容头文件](../compat/driver/include/driver) 与 [C++20 适配器](../compat/driver/platform.cc) 覆盖 Linux 6.1 风格的 [platform_driver](https://docs.kernel.org/driver-api/driver-model/platform.html) 子集。以 [board-reg.c](ported/board-reg.c) 或 [pci-uart.c](ported/pci-uart.c) 为入口，在 `drivers/ported/` 增加 C 源文件，把文件名去掉 `.c` 后追加到 Makefile 的 `ported_drivers`。移植源码时将驱动头文件改为 `#include <driver/...>`。仅编译这些 C 文件时添加 `compat/driver/include` 搜索路径。内核继续以 `components/minios` 为 include 根。
 
 - 用 `module_platform_driver` 将描述符放进静态注册表。启动时登记，运行时重新绑定。板级负责提供生命周期稳定的 `platform_device`、设备树 compatible 字符串、一个已映射的 MMIO 或端口区间和可选的专用 IRQ。匹配先检查 OF 表，再按名称匹配。当前只有 Arm virt 为兼容层开放了 PL031 的 IRQ 34。
 - `probe` 可使用 `platform_get_resource`、`platform_get_irq`、`devm_platform_ioremap_resource`、`devm_kzalloc`、`devm_kcalloc`、`devm_request_irq`、`devm_add_action_or_reset` 及 drvdata 接口。兼容总线有 8 个设备槽和 8 个驱动槽，每次探测有 512 字节内存和 6 个清理回调。探测失败和 `-EPROBE_DEFER` 都会回滚，成功解绑先屏蔽 IRQ，再调用 `remove_new` 或 `remove`，最后逆序清理。
-- [一致性 DMA](../compat/linux/include/linux/dma-mapping.h) 提供 `dma_set_mask_and_coherent`、`dma_alloc_coherent`、`dma_free_coherent` 和 `dmam_alloc_coherent`。Arm virt 每次可申请一个 4 KiB 页以内的缓冲区，使用至少 32 位的连续地址掩码。托管分配随设备解绑和探测回滚回收。其他板型尚未定义 DMA 地址转换和缓存策略。
-- Linux 和 Android 通用内核驱动需要用这里的头文件重新编译，超出子集的接口要移植。没有 Linux 模块装载器、[Android GKI 二进制接口](https://source.android.com/docs/core/architecture/kernel/stable-kmi)、HAL、流式 DMA、IOMMU 或电源管理框架。测试使用本仓库的 C 驱动和模拟板卡，尚未验证外部厂商驱动。
+- [一致性 DMA](../compat/driver/include/driver/dma-mapping.h) 提供 `dma_set_mask_and_coherent`、`dma_alloc_coherent`、`dma_free_coherent` 和 `dmam_alloc_coherent`。Arm virt 每次可申请一个 4 KiB 页以内的缓冲区，使用至少 32 位的连续地址掩码。托管分配随设备解绑和探测回滚回收。其他板型尚未定义 DMA 地址转换和缓存策略。
+- Linux 和 Android 通用内核驱动需要用这里的头文件重新编译，超出子集的接口要移植。没有 Linux 模块装载器、[Android GKI 二进制接口](https://source.android.com/docs/core/architecture/kernel/stable-kmi)、HAL、流式 DMA、IOMMU 或厂商电源管理回调。测试使用本仓库的 C 驱动和模拟板卡，尚未验证外部厂商驱动。
 
 ## 运行中卸载和设备热插拔
 

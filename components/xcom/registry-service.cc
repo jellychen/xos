@@ -86,7 +86,7 @@ public:
  * @param service Receives a pointer to the canonical interface owner.
  * @return XCOM_OK or a construction or dependency cycle error.
  */
-XcomStatus Registry::ResolveService(Detail::ClassEntry& entry, const XComPtr<>*& service) {
+XComStatus Registry::ResolveService(Detail::ClassEntry& entry, const XComPtr<>*& service) {
     // Published services stay immutable and bypass the construction lock.
     if (entry.service_ready_.load(std::memory_order_acquire)) {
         service = &entry.service_;
@@ -120,7 +120,7 @@ XcomStatus Registry::ResolveService(Detail::ClassEntry& entry, const XComPtr<>*&
 #endif
 
     // Component code can request other services in any registry.
-    XcomInterface value{};
+    XComInterface value{};
     const auto    status = Detail::ValidateInterface(entry.create_(&Supports::id_, &value), value);
 
 #if !XCOM_SINGLE_THREADED

@@ -101,6 +101,49 @@ public:
     void ComputeVertexNormals() const;
 
     /**
+     * @brief Normalize each nonzero vertex normal, preserving missing normals.
+     * @details Includes pending edits and publishes the entire result in one revision.
+     */
+    void NormalizeNormals() const;
+
+    /**
+     * @brief Generate unit tangents and handedness from positions, UVs and normals.
+     * @details Call after ComputeVertexNormals or assigning normals. Shared indices
+     * accumulate face derivatives. Split UV seams before computing a tangent frame.
+     * Degenerate UVs and missing normals leave a zero tangent for the shader fallback.
+     * @throws std::invalid_argument If the geometry is frozen or does not contain triangles.
+     */
+    void ComputeTangents() const;
+
+    /**
+     * @brief Expand indexed triangles or lines into independent vertices in draw order.
+     * @return An editable geometry with the published attributes, skin, Morph bindings,
+     * UV channels, colors, material groups, draw range and user data of the source.
+     * @details Publish pending vertex edits first. Closed loops retain the renderer's
+     * generated closing index. Editing the returned geometry never changes the original.
+     * @throws std::invalid_argument For points, wide lines and other instance streams.
+     */
+    [[nodiscard]] std::shared_ptr<Geometry> ToNonIndexed() const;
+
+    /**
+     * @brief Create an independent geometry with a new set of deformation channels.
+     * @param targets Relative or absolute targets in base vertex order. Pass {} to remove them.
+     * @return Triangle, native line or point geometry retaining draw ranges and base attributes.
+     * @throws std::invalid_argument If a stream is invalid or this topology cannot morph.
+     * @throws std::length_error If the target count exceeds MorphWeights::capacity_.
+     */
+    [[nodiscard]] std::shared_ptr<Geometry> WithMorphTargets(
+        std::span<const MorphTarget> targets) const;
+
+    /**
+     * @brief Expand a triangle draw into sprites in the same index order.
+     * @param useVertexUvs Use authored UVs instead of addressing a full sprite at each point.
+     * @return Point geometry with position and color targets in the original channel order.
+     * @throws std::invalid_argument If the source is empty, skinned or not a triangle mesh.
+     */
+    [[nodiscard]] std::shared_ptr<Geometry> ToPoints(bool useVertexUvs = false) const;
+
+    /**
      * @brief Bake an affine column-major transform into an undeformed mesh or native line.
      * @param matrix Finite nonsingular matrix to apply to positions, normals and tangents.
      * @details Use a node transform for skinned and Morph geometry. This publishes vertex data.
@@ -114,6 +157,27 @@ public:
      * @param z Z offset in local units.
      */
     void Translate(float x, float y, float z) const;
+
+    /**
+     * @brief Rotate rigid vertices and their surface frames around local X.
+     * @param radians Finite right-handed rotation angle in radians.
+     * @throws std::invalid_argument For a nonfinite angle or a non-rigid mesh.
+     */
+    void RotateX(float radians) const;
+
+    /**
+     * @brief Rotate rigid vertices and their surface frames around local Y.
+     * @param radians Finite right-handed rotation angle in radians.
+     * @throws std::invalid_argument For a nonfinite angle or a non-rigid mesh.
+     */
+    void RotateY(float radians) const;
+
+    /**
+     * @brief Rotate rigid vertices and their surface frames around local Z.
+     * @param radians Finite right-handed rotation angle in radians.
+     * @throws std::invalid_argument For a nonfinite angle or a non-rigid mesh.
+     */
+    void RotateZ(float radians) const;
 
     /**
      * @brief Bake a nonsingular scale and publish the updated surface frame.

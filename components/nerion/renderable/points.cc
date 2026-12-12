@@ -4,6 +4,7 @@
  */
 
 #include "points.h"
+#include "../scene/mesh.h"
 
 #include <algorithm>
 #include <bit>
@@ -14,6 +15,19 @@
 #include <utility>
 
 namespace XOS::Nerion {
+
+/**
+ * @brief Share a live pose across two different vertex layouts.
+ * @param mesh Source triangle geometry and weights.
+ * @param material Sprite appearance.
+ * @param useVertexUvs Select authored coordinates for textured sprites.
+ */
+Points::Points(const Mesh& mesh, const PointsMaterial& material, bool useVertexUvs)
+    : material_(material),
+      geometry_(mesh.GetGeometry()->ToPoints(useVertexUvs)),
+      morph_weights_(mesh.GetMorphWeights()) {
+}
+
 namespace {
 
 /**
@@ -234,6 +248,19 @@ void Points::SetMorphWeights(const std::shared_ptr<MorphWeights>& weights) {
         throw std::invalid_argument("Morph weights must match point geometry");
     }
     morph_weights_ = weights;
+}
+
+/**
+ * @brief Resolve the authored name before changing the current pose.
+ * @param name Case-sensitive target name.
+ * @param weight Finite influence for the selected target.
+ */
+void Points::SetMorphWeight(std::string_view name, float weight) {
+    const auto index = GetMorphTargetIndex(name);
+    if (!index) {
+        throw std::out_of_range("Unknown Points morph target");
+    }
+    SetMorphWeight(*index, weight);
 }
 
 }  // namespace XOS::Nerion

@@ -65,6 +65,14 @@ PointVarying RasterPoint(uint corner, uint index, bool quad) {
     PointVarying result;
     result.center = mul(pointTransform, float4(position, 1.0));
     result.position = result.center;
+    /*
+     * Reflect only the raster center. The signed reciprocal height below also
+     * reflects the corner offset, preserving the point texture after resolve.
+     * World clipping and attenuation keep the original projected center.
+     */
+    if (pointRaster.y < 0.0) {
+        result.position.y = -result.position.y;
+    }
     result.color = (flags & 1u) ? pointTint * color : pointTint;
     result.uv = float2(0.5, 0.5);
 

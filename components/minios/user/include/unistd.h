@@ -182,6 +182,12 @@ int execve(const char* path, char* const argv[], char* const envp[]) MINIOS_POSI
  */
 pid_t fork(void) MINIOS_POSIX_NOEXCEPT;
 
+/** @brief Forks PID 1 in a private PID namespace and an ephemeral writable root. */
+pid_t minios_container_fork(void) MINIOS_POSIX_NOEXCEPT;
+
+/** @brief Suspend to idle for 1 to 60000 ms and resume all bound transports. */
+int minios_suspend(unsigned milliseconds) MINIOS_POSIX_NOEXCEPT;
+
 /**
  * @brief Waits until a caught signal returns.
  * @return -1 with errno set to EINTR after a handler.

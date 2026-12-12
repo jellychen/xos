@@ -32,7 +32,7 @@ public:
             previous_->geometry_ == draw.geometry_ &&
             previous_->cube_target_ == draw.cube_target_ &&
             previous_->environment_background_ == draw.environment_background_ &&
-            previous_->background_blurriness_ == draw.background_blurriness_ &&
+            previous_->background_filter_ == draw.background_filter_ &&
             previous_->world_emitter_ == draw.world_emitter_) {
             // Matching geometry preserves UV layers, topology, edge treatment and face policy.
             // Translating a placement leaves its normal and local glass thickness intact.

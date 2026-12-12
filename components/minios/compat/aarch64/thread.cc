@@ -20,7 +20,7 @@ constexpr uint64_t kSystemVSem   = 0x00040000;
 constexpr uint64_t kSetTls       = 0x00080000;
 constexpr uint64_t kParentTid    = 0x00100000;
 constexpr uint64_t kClearTid     = 0x00200000;
-constexpr uint64_t kDetached     = 0x00400000;  // Historical flag ignored by Linux clone.
+constexpr uint64_t kDetached     = 0x00400000;  // Historical flag ignored by compatibility clone.
 constexpr uint64_t kChildTid     = 0x01000000;
 constexpr uint64_t kCloneFlags =
     kShareProcess | kSystemVSem | kSetTls | kParentTid | kClearTid | kDetached | kChildTid;
@@ -32,7 +32,7 @@ constexpr uint64_t kCloneFlags =
  * @param parent Running thread.
  * @param child Free scheduler slot.
  * @param tid New thread ID.
- * @param args Syscall arguments following the AArch64 Linux order.
+ * @param args Syscall arguments following the AArch64 compatibility order.
  * @return Positive TID or a negative ABI error.
  */
 int CloneCompatThread(
@@ -55,7 +55,7 @@ int CloneCompatThread(
         return -kFault;
     }
 
-    child                      = {};
+    child.ResetSlot();
     child.process_             = &process;
     child.id_                  = tid;
     child.frame_               = parent.frame_;
@@ -93,7 +93,7 @@ bool ClearChildThreadId(Thread& thread) noexcept {
     if (address == 0 || !space.Allows(address, sizeof(zero), MemoryAccess::READ_WRITE)) {
         return true;
     }
-    if (!space.Write(address, &zero, sizeof(zero))) {
+    if (!space.ClearTidDirect(address) && !space.Write(address, &zero, sizeof(zero))) {
         return false;
     }
     WakeFutexJoiner(*thread.process_, address);

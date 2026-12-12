@@ -1,29 +1,30 @@
 /**
  * @file lit-shaders.h
- * @brief Binds the shared lighting implementation to native Metal shader entry points.
+ * @brief Bind Metal lighting functions to the vertex and fragment entry points.
  */
 
 #ifndef NXR_ADAPTER_METAL_LIT_SHADERS_H
 #define NXR_ADAPTER_METAL_LIT_SHADERS_H
 
+#include "basic-cube-shading.h"
+#include "depth-material-shading.h"
+#include "environment-box-shading.h"
+#include "environment-shadow-shading.h"
+#include "matcap-shading.h"
+#include "pbr-shading.h"
+#include "punctual-light-shading.h"
+#include "rect-area-shading.h"
+#include "scene-lighting-type.h"
+#include "shadow-material-shading.h"
+#include "sprite-shading.h"
+#include "toon-shading.h"
+#include "transmission-shading.h"
 #include "lit-shading.h"
-#include "../../../basic-cube-shading.h"
 #include "normal-shaders.h"
 #include "lit-varying-msl.h"
 #include "shadow-shading.h"
 #include "../../../scene-lighting.h"
-#include "../../../environment-box-shading.h"
-#include "../../../matcap-shading.h"
-#include "../../../toon-shading.h"
-#include "../../../punctual-light-shading.h"
-#include "../../../environment-shadow-shading.h"
-#include "../../../rect-area-shading.h"
-#include "../../../pbr-shading.h"
-#include "../../../transmission-shading.h"
 #include "../../../shadow-uniforms.h"
-#include "../../../shadow-material-shading.h"
-#include "../../../depth-material-shading.h"
-#include "../../../sprite-shading.h"
 
 #include <string>
 #include <bit>
@@ -96,9 +97,6 @@ inline std::string MetalLitShaderSource() {
 #define NXR_SHADOW_COMPARE(uv,depth) shadowMap.sample_compare(nxrShadowSampler, uv, depth)
 #define NXR_SHADOW_READ(uv) NxrReadBlockerDepth(shadowMap, uv)
 #define NXR_SHADOW_PIXEL float2(input.position.x, shadowData.raster.x - input.position.y)
-#define NXR_SHADOW_MATERIAL_PARAMETERS constant Lighting& lighting, NXR_SHADOW_PARAMETERS
-#define NXR_SHADOW_MATERIAL_ARGUMENTS lighting, NXR_SHADOW_ARGUMENTS
-#define NXR_SHADOW_MATERIAL_TOP_DOWN
 constant bool nxrAlphaTest [[function_constant(0)]];
 constant bool nxrMayTransmit [[function_constant(1)]];
 constant bool nxrReceiveShadows [[function_constant(2)]];
@@ -120,20 +118,20 @@ float NxrReadBlockerDepth(depth2d<float> shadowMap, float2 uv) {
     source += "#define NXR_MAX_LIGHTS " + std::to_string(SceneLighting::capacity_) + '\n';
     source += "#define NXR_SHADOW_FACES " + std::to_string(ShadowUniforms::capacity_) + '\n';
     source.append(metalLitVaryingType)
-        .append(litLightingType)
-        .append(shadowLightingType)
-        .append(litNormalFunctions)
-        .append(kMaterialDataSampling)
-        .append(kPbrShadingFunctions)
-        .append(litDfgSampling)
-        .append(kPbrEnvironmentAlbedo)
+        .append(kMetalLitLightingType)
+        .append(kMetalShadowLightingType)
+        .append(kMetalLitNormalFunctions)
+        .append(kMetalMaterialDataSampling)
+        .append(kMetalPbrShadingFunctions)
+        .append(kMetalLitDfgSampling)
+        .append(kMetalPbrEnvironmentAlbedo)
         .append(metalLitEnvironmentSampling)
-        .append(basicCubeShading)
-        .append(environmentBoxShading)
-        .append(kTransmissionShadingFunctions)
-        .append(matcapShading)
-        .append(toonShading)
-        .append(punctualLightShading)
+        .append(kMetalBasicCubeShading)
+        .append(kMetalEnvironmentBoxShading)
+        .append(kMetalTransmissionShadingFunctions)
+        .append(kMetalMatcapShading)
+        .append(kMetalToonShading)
+        .append(kMetalPunctualLightShading)
         .append(R"msl(
 float4 NxrAreaMatrix(constant uint* areaWords, int index) {
     int word = index * 2;
@@ -145,13 +143,13 @@ float2 NxrAreaFresnel(constant uint* areaWords, int index) {
     return float2(as_type<half2>(areaWords[8192 + index]));
 }
 )msl")
-        .append(rectAreaShading)
-        .append(shadowLightingFunctions)
-        .append(rectAreaContribution)
-        .append(environmentShadowShading)
-        .append(kShadowMaterialShading)
-        .append(kDepthMaterialShading)
-        .append(kSpriteShading)
+        .append(kMetalRectAreaShading)
+        .append(kMetalShadowLightingFunctions)
+        .append(kMetalRectAreaContribution)
+        .append(kMetalEnvironmentShadowShading)
+        .append(kMetalShadowMaterialShading)
+        .append(kMetalDepthMaterialShading)
+        .append(kMetalSpriteShading)
         .append(R"msl(
 #if __METAL_VERSION__ >= 230
 struct LitFragmentVarying {
@@ -425,7 +423,7 @@ fragment void ShadowMask(LitVarying input [[stage_in]],
             .append(std::to_string(mask))
             .append(fragmentParameters)
             .append(declarations)
-            .append(litShadingBody)
+            .append(kMetalLitShadingBody)
             .append("}\n#undef NXR_OUTPUT\n");
         for (const auto macro : macros) {
             source.append("#undef ").append(macro).append("\n");
@@ -449,7 +447,26 @@ fragment void ShadowMask(LitVarying input [[stage_in]],
 #else
     const float3 ray = input.worldPosition;
 #endif
-    const float3 sky = NxrEnvironmentRadiance(environmentMap, radianceSampler, ray, material[9].y, material[10]);
+    NxrRadianceLayout atlas = NxrRadianceAtlas(environmentMap, material[10].w < 0.0);
+    float2 rotation = material[10].yz;
+    float mode = material[9].y;
+    float bandPosition = mode * (2.0 - mode) * atlas.lastBand;
+    if (mode < 0.0) {
+        /*
+         * Differentiate the continuous cube surface before unfolding faces into tiles.
+         * Adjacent pixels straddling a seam must not select the coarsest sky level.
+         */
+        float3 direction = float3(rotation.x * ray.x + rotation.y * ray.z, ray.y,
+                                  rotation.x * ray.z - rotation.y * ray.x);
+        float3 axis = abs(direction);
+        float3 surface = direction * (0.5 * atlas.base / max(max(axis.x, axis.y), max(axis.z, 1e-8)));
+        float3 dx = dfdx(surface);
+        float3 dy = dfdy(surface);
+        atlas.lastBand = -mode;
+        float area = max(dot(dx, dx), dot(dy, dy));
+        bandPosition = min(0.5 * log2(max(1.0, area)), atlas.lastBand);
+    }
+    float3 sky = NxrEnvironmentBands(environmentMap, radianceSampler, ray, bandPosition, material[10], atlas);
     const float4 color = NxrFogged(float4(sky * material[10].x, 1.0), lighting.raster.fog, 1.0);
 )msl");
         if (count == 0) {

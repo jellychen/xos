@@ -21,7 +21,7 @@
 #include "../../shadow-indices.h"
 #include "../../texture-uv.h"
 #include "../../vertex-bytes.h"
-#include "../../webgl-msaa.h"
+#include "../../msaa-sample-locations.h"
 #include "../../wireframe-indices.h"
 
 #include <algorithm>
@@ -36,21 +36,49 @@ namespace XOS::Nerion::Detail::D3D {
 namespace {
 
 /**
- * @brief Express the shared WebGL grid in D3D12's signed sixteenths from the pixel center.
+ * @brief Express the shared mirrored grid in D3D12's signed sixteenths from the pixel center.
  */
-constexpr auto kWebGlSamplePositions = [] {
-    std::array<D3D12_SAMPLE_POSITION, kWebGlSamples.size()> positions{};
+constexpr auto kMirroredSamplePositions = [] {
+    std::array<D3D12_SAMPLE_POSITION, kMirroredMsaa4xLocations.size()> positions{};
 
     /*
      * The shared values are exact multiples of one sixteenth in top-down coordinates.
      */
     for (std::size_t index = 0; index < positions.size(); ++index) {
-        const auto& point = kWebGlSamples[index];
+        const auto& point = kMirroredMsaa4xLocations[index];
         positions[index]  = {static_cast<INT8>(point[0] * 16.0f - 8.0f),
                              static_cast<INT8>(point[1] * 16.0f - 8.0f)};
     }
     return positions;
 }();
+
+/**
+ * @brief Identify forward passes that can keep the whole depth buffer bottom-up.
+ * @param frame Frame owning the draw packets and target descriptions.
+ * @param pass Scene pass about to begin on a fixed four-sample grid.
+ * @return True when every packet uses the ordinary local-to-clip transform.
+ */
+bool CanReflectRaster(const Frame& frame, const DrawPass& pass) {
+    const auto& target = frame.targets_[pass.target_];
+    /*
+     * A depth consumer must see top-down coordinates. A color-only backdrop
+     * can use the same row reversal as the final color resolve.
+     */
+    if (target.sample_depth_ || pass.screen_lighting_ ||
+        pass.clip_ != PixelRect{0, 0, target.size_.width_, target.size_.height_} || !pass.count_) {
+        return false;
+    }
+    /*
+     * Edge lists and camera-facing sprite quads use the mesh projection, including
+     * the alpha-map variant. Points reflect their expanded footprint separately.
+     * Splats, wide lines and mirrors still require a top-down pass.
+     */
+    const auto draws = std::span{frame.draws_}.subspan(pass.first_, pass.count_);
+    return std::ranges::all_of(draws, [](const Draw& draw) {
+        return draw.geometry_ && !draw.reflection_ &&
+               (!draw.geometry_->Vertices().empty() || !draw.geometry_->PointVertices().empty());
+    });
+}
 
 /**
  * @brief Match the effect selectors implemented by the fullscreen shaders.
@@ -93,14 +121,13 @@ bool SupportsImageEffect(PostEffect::Kind kind) noexcept {
 }
 
 /**
- * @brief Choose an exact texel load for full-size copies consumed by later passes.
+ * @brief Keep intermediate copies, including individual cube faces, on the graphics path.
  * @param frame Ordered attachment plan for this submission.
  * @param copy Validated transfer between two distinct attachments.
  * @return True when the destination stays in graphics use instead of leaving the graph.
  */
 [[nodiscard]] bool BlitWithinFrame(const Frame& frame, const CopyColorPass& copy) noexcept {
-    return copy.target_ != frame.output_target_ &&
-           frame.targets_[copy.source_].size_ == frame.targets_[copy.target_].size_;
+    return copy.target_ != frame.output_target_;
 }
 
 /**
@@ -183,6 +210,13 @@ UINT Encoder::CheckPlan(const Frame& frame, DXGI_FORMAT outputFormat, bool expor
     };
     for (const auto& pass : frame.passes_) {
         if (const auto* scene = std::get_if<DrawPass>(&pass)) {
+            /*
+             * The fixed-grid resolve reads the multisampled attachment through
+             * one SRV. Reserve its slot before command recording can begin.
+             */
+            const auto& raster = frame.targets_[scene->target_];
+            images += raster.samples_ >= kMirroredSamplePositions.size() &&
+                      raster.UsesMirroredSampleLocations();
             if (const auto& screen = scene->screen_lighting_) {
                 const auto& attachment = frame.targets_[scene->target_];
                 if ((!screen->occlusion_ && !screen->indirect_ && !screen->reflections_) ||
@@ -338,11 +372,17 @@ UINT Encoder::CheckPlan(const Frame& frame, DXGI_FORMAT outputFormat, bool expor
                     }
                 } else if (UsesForwardSurface(material) && !material.Shadow()) {
                     usesLighting |= !material.Matcap() && !material.Toon() && !hasCube;
-                    const auto maps = SurfaceMaps(material, activeCube);
-                    coreImages.insert(CoreImages(maps));
+                    auto maps = SurfaceMaps(material, activeCube);
                     if (HasSubstrateMaps(material.Standard())) {
+                        /*
+                         * Match the encoder's complete SRV tuple so materials with
+                         * distinct paired owners cannot under-reserve the frame heap.
+                         */
+                        const MaterialDataLayout layout{material.Standard()};
+                        maps[LitMaterial::paired_slot_] = NativeSubstratePair(layout)[1];
                         substrateImages.insert(&material);
                     }
+                    coreImages.insert(CoreImages(maps));
                     if (const auto* coat = ActiveClearcoat(material)) {
                         for (const auto* map : ClearcoatMaps(*coat)) {
                             if (*map) {
@@ -791,13 +831,14 @@ Target* Encoder::Record(
                 throw std::logic_error("D3D12 color copy has incompatible attachments or bounds");
             }
             /*
-             * A transfer followed immediately by sampling can expose stale data
-             * through translated D3D12 drivers. Keep these copies in the graphics
-             * pipeline with an unfiltered Load. Leave atlas tiles and readback
-             * copies on the transfer path.
+             * Cube cameras reuse the same face attachment six times, then sample the
+             * complete atlas immediately. Keep the face read, tile write and prefilter
+             * in graphics order. Restrict both viewport and scissor to the current
+             * tile so the other five faces survive without a clear or a staging image.
              */
             if (BlitWithinFrame(frame, *copy)) {
-                const auto region = Full(target.size_);
+                const PixelRect region{
+                    copy->destination_x_, copy->destination_y_, source.size_.width_, source.size_.height_};
                 DrawImage(source, target, region, region, Program::OUTPUT_COPY, 0, {});
                 continue;
             }
@@ -1580,12 +1621,14 @@ void Encoder::DrawGeometryRange(
  * @param pass Current scene pass, including physical scale and clip displacement.
  * @param draw Point geometry, material and optional active Morph.
  * @param target Color and depth extent for the expanded sprite.
+ * @param reflectRaster Whether the final MSAA resolve reverses the attachment rows.
  */
 void Encoder::DrawPoints(
     const Frame&    frame,
     const DrawPass& pass,
     const Draw&     draw,
-    const Target&   target) {
+    const Target&   target,
+    bool            reflectRaster) {
     const auto& geometry = *draw.geometry_;
     if (geometry.PointVertices().size_bytes() > UINT_MAX ||
         geometry.PointUvs().size_bytes() > UINT_MAX) {
@@ -1604,7 +1647,14 @@ void Encoder::DrawPoints(
         draw, pass, target.size_, target.samples_ > 1, light.eye_direction_.w > 0, {});
     const bool native     = diameter > 0;
     auto*      list       = slot_->list_.Get();
-    const auto parameters = MakePointUniforms(draw, pass, target.size_, light, diameter);
+    auto parameters = MakePointUniforms(draw, pass, target.size_, light, diameter);
+    if (reflectRaster) {
+        /*
+         * Carry orientation in the reciprocal height. The vertex shader can use
+         * its sign without an extra constant or changing the shared clip center.
+         */
+        parameters.raster_.y = -parameters.raster_.y;
+    }
     const auto data       = slot_->Upload(device_, sizeof(parameters), 256);
     std::memcpy(data.data_, &parameters, sizeof(parameters));
     list->SetGraphicsRootConstantBufferView(4, data.Address());
@@ -2003,21 +2053,24 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
         screen ? &PrepareScreenTargets(screen_guides_, target.size_, guideFormats) : nullptr;
 
     /*
-     * Only four-sample scene draws that request the WebGL grid need this interface.
+     * Only four-sample scene draws that request the mirrored grid need this interface.
      * Sample positions are dynamic command-list state, so both grids share one PSO.
      */
     ComPtr<ID3D12GraphicsCommandList1> sampleCommands;
-    if (supports_programmable_samples_ && target.samples_ == kWebGlSamplePositions.size() &&
-        frame.targets_[pass.target_].UsesWebGlSampleLocations()) {
+    if (supports_programmable_samples_ && target.samples_ == kMirroredSamplePositions.size() &&
+        frame.targets_[pass.target_].UsesMirroredSampleLocations()) {
         static_cast<void>(slot_->list_.As(&sampleCommands));
     }
+    const bool reflectRaster = !sampleCommands && target.samples_ == kMirroredSamplePositions.size() &&
+                               frame.targets_[pass.target_].UsesMirroredSampleLocations() &&
+                               CanReflectRaster(frame, pass);
     bool       customSamples    = false;
     const auto setSamplePattern = [&](bool custom) {
         if (!sampleCommands || customSamples == custom) {
             return;
         }
         if (custom) {
-            auto positions = kWebGlSamplePositions;
+            auto positions = kMirroredSamplePositions;
             sampleCommands->SetSamplePositions(UINT(positions.size()), 1, positions.data());
         } else {
             sampleCommands->SetSamplePositions(0, 0, nullptr);
@@ -2080,6 +2133,14 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
          * utility draw may use a single-sample pipeline.
          */
         setSamplePattern(false);
+        if (reflectRaster) {
+            /*
+             * Fold the vertical flip into the resolve. Both existing attachments
+             * keep their normal end states with no staging image or CPU readback.
+             */
+            ResolveMirroredMsaa(target, target);
+            return;
+        }
         if (multisample) {
             Transition(
                 list,
@@ -2134,6 +2195,19 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
     Clear(list, rtv, pass.clear_color_);
     list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
     const auto& viewLighting = frame.lighting_[pass.lighting_];
+
+    /*
+     * Only the D3D12 upload carries the raster orientation. Leave the shared
+     * scene data unchanged for other views, passes and shadow cameras.
+     */
+    const auto setRasterOrientation = [&](std::byte* destination) {
+        if (reflectRaster) {
+            constexpr auto offset = offsetof(SceneRasterUniforms, clipping_) +
+                                    offsetof(RasterClipping, viewport_) + 3 * sizeof(float);
+            const float height = -static_cast<float>(target.size_.height_);
+            std::memcpy(destination + offset, &height, sizeof(height));
+        }
+    };
 
     const Geometry*     bound             = nullptr;
     bool                rasterBound       = false;
@@ -2227,6 +2301,7 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
                                           : sizeof(viewLighting.raster_);
             const auto raster = slot_->Upload(device_, bytes, 256);
             std::memcpy(raster.data_, &viewLighting.raster_, sizeof(viewLighting.raster_));
+            setRasterOrientation(raster.data_);
             if (normalView) {
                 std::memcpy(raster.data_ + kViewOffset, &viewLighting.world_to_view_, sizeof(Matrix));
             }
@@ -2275,7 +2350,7 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
              * with single-sample pipelines before the beauty pass restores its grid.
              */
             setSamplePattern(false);
-            bindBackdrop(CaptureBackdrop(target, pass.clip_, false, directResolve));
+            bindBackdrop(CaptureBackdrop(target, pass.clip_, false, directResolve, reflectRaster));
             beginRange();
             lastMap           = nullptr;
             planarImagesBound = false;
@@ -2334,7 +2409,7 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
         }
         if (!geometry.PointVertices().empty()) {
             bindRaster();
-            DrawPoints(frame, pass, draw, target);
+            DrawPoints(frame, pass, draw, target, reflectRaster);
             /*
              * Point maps reuse the ordinary albedo and first coating table. A
              * following mesh must restore its own map and sampler bindings.
@@ -2376,12 +2451,27 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
                 ray[2] = glm::vec4(inverse * glm::vec3(-projected[3].x, -projected[3].y, 0), 0);
             }
             ray[3] = {forward, float(orthographic)};
+            /*
+             * The fullscreen sky reads a ray rather than a projected vertex.
+             * Reflect the coefficient of screen Y in its inverse transform.
+             */
+            if (reflectRaster) {
+                ray[1] = -ray[1];
+            }
+            /*
+             * The inverse projection consumes only xyz. Carry a one-pixel NDC step in
+             * the unused row so the sky can filter without reading helper lanes.
+             */
+            if (draw.background_filter_ < 0) {
+                ray[0].w =  2.0f / float(target.size_.width_);
+                ray[1].w = -2.0f / float(target.size_.height_);
+            }
             list->SetGraphicsRoot32BitConstants(0, 16, &ray, 0);
             SetColor(list, sky);
             const auto size = draw.cube_target_ ? frame.targets_[*draw.cube_target_].size_
                                                 : atlas->GetImage().size_;
             const float sampling[]{
-                draw.background_blurriness_, float(size.width_), float(size.height_), 0};
+                draw.background_filter_, float(size.width_), float(size.height_), 0};
             list->SetGraphicsRoot32BitConstants(0, 4, sampling, kCoverageWord);
             bindEnvironment(draw.cube_target_ ? captureImage(*draw.cube_target_)
                                               : textures_.Get(atlas, *slot_));
@@ -2540,6 +2630,7 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
                 const auto view =
                     slot_->Upload(device_, sizeof(viewLighting) + sizeof(extent), 256);
                 std::memcpy(view.data_, &viewLighting, sizeof(viewLighting));
+                setRasterOrientation(view.data_);
                 std::memcpy(view.data_ + sizeof(viewLighting), &extent, sizeof(extent));
                 list->SetGraphicsRootConstantBufferView(5, view.Address());
                 if (pass.shadows_) {
@@ -2552,7 +2643,7 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
                 }
                 lightingBound = rasterBound = true;
             }
-            const auto maps = SurfaceMaps(material, activeCube);
+            auto maps = SurfaceMaps(material, activeCube);
             if (!receiver && lastLitMaterial != &material) {
                 if (classicCube) {
                     bindMaterialCube(
@@ -2574,6 +2665,12 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
                     bindEnvironment(sceneEnvironment);
                 }
                 lastLitMaterial = &material;
+                SubstratePair pair{};
+                if (key.substrate_) {
+                    substrate.emplace(standard);
+                    pair = NativeSubstratePair(*substrate);
+                    maps[LitMaterial::paired_slot_] = pair[1];
+                }
                 BindCoreImages(maps);
                 const auto mapCount =
                     key.transmission_ ? LitMaterial::map_count_ : LitMaterial::raster_map_count_;
@@ -2610,8 +2707,7 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
                      * An empty layout still needs valid default descriptors on tier-1
                      * devices. One source uses its sampler, whereas an atlas uses texel loads.
                      */
-                    substrate.emplace(standard);
-                    const auto& image = material_data_.Get(*substrate);
+                    const auto& image = pair[0] ? *pair[0] : material_data_.Get(*substrate);
                     BindImage(
                         image ? textures_.Get(image, *slot_) : integration, kSubstrateImageRoot);
                     BindDescriptorTable(
@@ -2687,14 +2783,29 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
              * placements and keep the same immutable Morph deltas and influence registers.
              */
             list->SetGraphicsRootShaderResourceView(6, instance.placements_);
-            list->SetGraphicsRoot32BitConstants(0, 2, &pass.clip_shift_, 0);
+            /*
+             * Keep the raster sign beside jitter, outside the cached placement
+             * stream. A second view can reuse every instance on another grid.
+             */
+            const float raster[]{
+                pass.clip_shift_.x, pass.clip_shift_.y, reflectRaster ? -1.f : 1.f};
+            list->SetGraphicsRoot32BitConstants(0, 3, raster, 0);
             if (key.deformed_) {
                 const auto meshAddress = meshBuffer->resource_->GetGPUVirtualAddress();
                 list->SetGraphicsRootShaderResourceView(8, instance.morph_);
                 list->SetGraphicsRootShaderResourceView(9, meshAddress + meshBuffer->morph_offset_);
             }
         } else {
-            const auto transform = ShiftClip(draw.transform_, pass.clip_shift_);
+            auto transform = ShiftClip(draw.transform_, pass.clip_shift_);
+            if (reflectRaster) {
+                /*
+                 * Reflect clip Y before perspective division, including the
+                 * translation column and any subpixel camera shift.
+                 */
+                for (int column = 0; column < 4; ++column) {
+                    transform[column].y = -transform[column].y;
+                }
+            }
             list->SetGraphicsRoot32BitConstants(0, 16, &transform, 0);
             if (key.deformed_) {
                 BindPose(draw, *meshBuffer);
@@ -2778,6 +2889,11 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
                                  : !palette.empty()),
             sprite ? float(mapped) : float(morph.size())};
         list->SetGraphicsRoot32BitConstants(0, 4, coverage, kCoverageWord);
+        /*
+         * Flip only the raster winding. Tangent handedness in PackLighting
+         * still follows the original model transform.
+         */
+        key.mirrored_ ^= reflectRaster;
         const auto bias  = draw.DepthBias();
         const auto issue = [&](MaterialSide side) {
             key.side_ = side;

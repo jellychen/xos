@@ -4,6 +4,7 @@
  */
 
 #include "material-variants-fixture.h"
+#include "../../components/nerion/asset/gltf/gltf-loader.h"
 #include "nerion/asset/model/loader.h"
 #include "nerion/isolated.h"
 #include "nerion/renderable/line.h"
@@ -14,11 +15,61 @@
 #include "nerion/view/scene-view.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 
 namespace XOS::Nerion::test {
+namespace {
+
+/**
+ * @brief Verify derivative-frame conventions for a shared primitive and all its variants.
+ * @details The same primitive appears both directly and through GPU instancing. A third
+ * node supplies authored tangents, which must survive either loader convention unchanged.
+ */
+void VerifyInstanceNormalFrames() {
+    using Convention = GLTFLoader::TextureTransformConvention;
+    const auto path = std::filesystem::path{NXR_TEXTURE_FIXTURES} / "gltf-instance-normal-frames.gltf";
+    for (const auto convention : {Convention::KHRONOS, Convention::THREE_JS_R187}) {
+        const auto asset = convention == Convention::KHRONOS ? GLTFLoader{}.Load(path)
+                                                             : GLTFLoader{}.Load(path, convention);
+        const auto verify = [&](const char* name, float normal, float coat) {
+            const auto* node = asset.scene_->GetObjectByName(name);
+            const auto* mesh = node && node->Children().size() == 1
+                                   ? dynamic_cast<const Mesh*>(node->Children().front().get())
+                                   : nullptr;
+            const auto* material = mesh ? mesh->material_.Standard() : nullptr;
+            if (!material || !material->normal_map_ || !material->clearcoat_normal_map_ ||
+                material->normal_scale_.y_ != normal || material->clearcoat_normal_scale_.y_ != coat ||
+                material->normal_scale_.x_ != std::abs(normal) ||
+                material->clearcoat_normal_scale_.x_ != std::abs(coat)) {
+                throw std::runtime_error(std::string{"Unexpected glTF normal frame on "} + name);
+            }
+        };
+        const auto check = [&](float scale) {
+            const bool repeated = convention == Convention::THREE_JS_R187;
+            verify("Ordinary", -scale, scale);
+            verify("Instanced", repeated ? scale : -scale, repeated ? -scale : scale);
+            verify("Authored", scale, scale);
+        };
+
+        /*
+         * Replacing the material exercises the cached variant table. Restoring it
+         * must recover the original signs without applying another conversion.
+         */
+        check(0.5f);
+        if (!asset.SelectMaterialVariant("Alternate")) {
+            throw std::runtime_error("Missing normal-frame variant");
+        }
+        check(0.75f);
+        asset.ResetMaterialVariant();
+        check(0.5f);
+    }
+}
+
+}  // namespace
 
 /**
  * @brief Verify table lookup and independently render the unmodified and selected choices.
@@ -27,6 +78,9 @@ namespace XOS::Nerion::test {
  * @return Images in base, Glaze, Ink and Archive order.
  */
 std::array<Image, 4> CaptureGltfMaterialVariants(Isolated& renderer, bool binary) {
+    if (!binary) {
+        VerifyInstanceNormalFrames();
+    }
     // Decode twice to verify that selecting one asset cannot affect a separately loaded instance.
     const auto path = std::filesystem::path{NXR_TEXTURE_FIXTURES} /
         (binary ? "gltf-material-variants.glb" : "gltf-material-variants.gltf");

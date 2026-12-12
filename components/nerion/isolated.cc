@@ -50,17 +50,52 @@ public:
         : device_(Detail::MakeDevice(options, surface)),
           compositor_(*device_),
           transparent_background_(options.transparent_background_),
-          hosted_(options.host_.backend_ != Backend::AUTOMATIC) {
+          hosted_(options.host_.backend_ != Backend::AUTOMATIC),
+          display_texture_(hosted_ && options.host_.display_srgb_) {
+        RefreshOutput();
     }
 
     /**
      * @brief Construct fresh per-view state while sharing device-owned caches and bindings.
      * @param device Existing hosted GPU device used on this thread.
+     * @param displayTexture Encoding expected by the shared texture consumer.
      */
-    explicit Impl(const std::shared_ptr<Detail::Device>& device)
+    Impl(const std::shared_ptr<Detail::Device>& device, bool displayTexture)
         : device_(device),
           compositor_(*device_),
-          hosted_(true) {
+          hosted_(true),
+          display_texture_(displayTexture) {
+        RefreshOutput();
+    }
+
+    /**
+     * @brief Encode final RGB once and preserve dark linear colors on capable devices.
+     * @return Display transform for the active device, retaining linear alpha.
+     */
+    [[nodiscard]] OutputTransform DisplayOutput() const noexcept {
+        return {.srgb_ = true, .linear_hdr_ = device_->SupportsHdrComposition()};
+    }
+
+    /**
+     * @brief Resolve automatic output when a destination changes, outside the frame loop.
+     * @details Native swapchains and UI consumers expect display RGB in UNORM storage.
+     *          Internal scene targets remain linear until the compositor's output pass.
+     */
+    void RefreshOutput() noexcept {
+        if (automatic_output_) {
+            output_ = surface_ || display_texture_ ? DisplayOutput() : OutputTransform{};
+        }
+    }
+
+    /**
+     * @brief Release the drawable before its native owner and restore the offscreen transfer.
+     */
+    void RetirePresentation() {
+        if (surface_) {
+            device_->Detach();
+            surface_.reset();
+            RefreshOutput();
+        }
     }
 
     /**
@@ -223,6 +258,9 @@ public:
          * Keep the ownership contract of the newest successful attach, even for the same handle.
          */
         surface_ = surface;
+        if (!same) {
+            RefreshOutput();
+        }
         if (same && !layout_pending_ && size_ == size && pixel_ratio_ == ratio) {
             return;
         }
@@ -312,8 +350,7 @@ public:
             /*
              * Retire the driver's window resources before releasing the native lifetime token.
              */
-            device_->Detach();
-            surface_.reset();
+            RetirePresentation();
         }
         return result.status_;
     }
@@ -545,6 +582,11 @@ public:
     OutputTransform output_;
 
     /**
+     * @brief Follow destination changes until the caller explicitly selects a transform.
+     */
+    bool automatic_output_ = true;
+
+    /**
      * @brief Authored final effects and their optional output conversion marker.
      */
     std::vector<PostEffect> effects_;
@@ -568,6 +610,11 @@ public:
      * @brief True when the renderer borrows the application's offscreen graphics stream.
      */
     bool hosted_{};
+
+    /**
+     * @brief A hosted UI peer inherits its consumer's encoding independently of any override.
+     */
+    bool display_texture_{};
 };
 
 /**
@@ -635,7 +682,8 @@ Isolated::~Isolated() = default;
  * @brief Create a new compositor and retain the common backend for its submissions.
  * @param host Existing hosted renderer on the current submission thread.
  */
-Isolated::Isolated(Impl& host) : impl_(std::make_unique<Impl>(host.device_)) {
+Isolated::Isolated(Impl& host)
+    : impl_(std::make_unique<Impl>(host.device_, host.display_texture_)) {
 }
 
 /**
@@ -680,10 +728,7 @@ void Isolated::DetachSurface() {
     /*
      * A texture renderer has no presentation resources or surface-owned handles to retire.
      */
-    if (impl_->surface_) {
-        impl_->device_->Detach();
-        impl_->surface_.reset();
-    }
+    impl_->RetirePresentation();
 }
 
 /**
@@ -727,7 +772,25 @@ void Isolated::SetOutputTransform(OutputTransform transform) {
     if (!std::isfinite(transform.exposure_) || transform.exposure_ < 0) {
         throw std::invalid_argument("Output exposure must be finite and nonnegative");
     }
-    impl_->output_ = transform;
+    impl_->output_           = transform;
+    impl_->automatic_output_ = false;
+}
+
+/**
+ * @brief Drop an explicit override and follow the current and subsequent destinations.
+ */
+void Isolated::UseAutomaticOutput() {
+    impl_->RequireRenderThread();
+    impl_->automatic_output_ = true;
+    impl_->RefreshOutput();
+}
+
+/**
+ * @brief Return the same transform used to build the next frame and tag its PNG export.
+ */
+OutputTransform Isolated::GetOutputTransform() const {
+    impl_->RequireRenderThread();
+    return impl_->output_;
 }
 
 /**
@@ -735,7 +798,7 @@ void Isolated::SetOutputTransform(OutputTransform transform) {
  */
 void Isolated::UseDisplayOutput() {
     impl_->RequireRenderThread();
-    SetOutputTransform({.srgb_ = true, .linear_hdr_ = impl_->device_->SupportsHdrComposition()});
+    SetOutputTransform(impl_->DisplayOutput());
 }
 
 /**

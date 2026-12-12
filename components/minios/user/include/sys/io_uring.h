@@ -18,6 +18,15 @@
 #define IORING_ENTER_GETEVENTS 1
 #define IORING_SETUP_CQSIZE (1u << 3)
 #define IORING_SETUP_CLAMP (1u << 4)
+#define IORING_REGISTER_BUFFERS 0
+#define IORING_UNREGISTER_BUFFERS 1
+#define IORING_REGISTER_EVENTFD 4
+#define IORING_UNREGISTER_EVENTFD 5
+#define MINIOS_OP_READ_SNAPSHOT 240
+#define IOSQE_IO_LINK (1u << 2)
+#define IOSQE_IO_HARDLINK (1u << 3)
+#define IORING_OP_READ_FIXED 4
+#define IORING_OP_WRITE_FIXED 5
 #define IORING_OP_ASYNC_CANCEL 14
 #define IORING_OP_NOP 0
 #define IORING_OP_FSYNC 3
@@ -41,6 +50,15 @@ MINIOS_POSIX_STATIC_ASSERT(sizeof(struct io_uring_sqe) == 64, "submission layout
 MINIOS_POSIX_STATIC_ASSERT(sizeof(struct io_uring_cqe) == 16, "completion layout");
 
 MINIOS_POSIX_BEGIN
+/**
+ * @brief Registers writable vectors or an event counter for completion notifications.
+ * @param fd Open ring.
+ * @param opcode Register or unregister buffers or eventfd.
+ * @param arg Array of iovecs or one int descriptor, null on unregister.
+ * @param count Array length, zero on unregister.
+ * @return Zero or -1 with errno set.
+ */
+int io_uring_register(int fd, unsigned opcode, const void* arg, unsigned count) MINIOS_POSIX_NOEXCEPT;
 /**
  * @brief Creates a ring with up to 32768 submission slots subject to available RAM.
  */

@@ -76,8 +76,7 @@ float3 EnvironmentSample(float4 address, float band, float nominal, EnvLayout at
     return atlas.linearAtlas ? color.rgb : color.rgb*color.a*16;
 }
 
-float3 EnvironmentRadiance(float3 ray, float roughness, float2 rotation, EnvLayout atlas) {
-    float bandPosition = roughness*(2-roughness)*atlas.lastBand;
+float3 EnvironmentBands(float3 ray, float bandPosition, float2 rotation, EnvLayout atlas) {
     float band = floor(bandPosition);
     float nominal = atlas.base*exp2(-band);
     float4 address = atlas.base < 0 ? 0 : EnvironmentAddress(ray,rotation);
@@ -85,6 +84,11 @@ float3 EnvironmentRadiance(float3 ray, float roughness, float2 rotation, EnvLayo
     if (band >= atlas.lastBand || band == bandPosition || atlas.base < 0) return sharp;
     float3 soft = EnvironmentSample(address,band+1,nominal*0.5,atlas);
     return lerp(sharp,soft,bandPosition-band);
+}
+
+float3 EnvironmentRadiance(float3 ray, float roughness, float2 rotation, EnvLayout atlas) {
+    float bandPosition = roughness*(2-roughness)*atlas.lastBand;
+    return EnvironmentBands(ray, bandPosition, rotation, atlas);
 }
 
 float3 BoxProjected(float3 ray, float3 receiver, float4 origin, float3 low, float3 high) {
@@ -98,10 +102,25 @@ float3 BoxProjected(float3 ray, float3 receiver, float4 origin, float3 low, floa
     return exitDistance < 3e38 && dot(direction,direction) > 1e-20 ? direction : ray;
 }
 
+/*
+ * Project a ray differential onto the selected cube face. Compute the quotient
+ * derivative in direction space so neither tile offsets nor MSAA helper lanes
+ * can introduce jumps into the mip estimate.
+ */
+float3 SkyRotation(float3 ray, float2 rotation) {
+    return float3(rotation.x * ray.x + rotation.y * ray.z, ray.y,
+                  rotation.x * ray.z - rotation.y * ray.x);
+}
+
+float3 SkyGradient(float3 delta, float3 direction, float3 axis) {
+    return delta - direction * (dot(delta, axis) / dot(direction, axis));
+}
+
 NXR_COLOR_RESULT SkyFragment(Varying input) NXR_COLOR_SEMANTIC {
     const float2 ndc = input.uv * float2(2,-2) + float2(-1,1);
     float3 ray = mul(transform,float4(ndc,1,0)).xyz;
     float4 cameraRay = mul(transform,float4(0,0,0,1));
+    float3 exitAxis = 0;
     if (cameraRay.w != 0) {
         /*
          * Orthographic rays start on a plane through the environment cube. Match its
@@ -116,8 +135,39 @@ NXR_COLOR_RESULT SkyFragment(Varying input) NXR_COLOR_SEMANTIC {
         const float farHit = min(high.x,min(high.y,high.z));
         clip(farHit-nearHit);
         ray += forward*farHit;
+        exitAxis = farHit == high.x ? float3(1,0,0)
+                 : farHit == high.y ? float3(0,1,0) : float3(0,0,1);
     }
-    float3 color = EnvironmentRadiance(ray,coverage.x,tint.yz,AtlasLayout(coverage.yz,tint.w > 0));
+    EnvLayout atlas = AtlasLayout(coverage.yz, tint.w > 0);
+    float2 rotation = tint.yz;
+    float mode = coverage.x;
+    float bandPosition = mode * (2.0 - mode) * atlas.lastBand;
+    if (mode < 0.0) {
+        float4 columnX = mul(transform, float4(1,0,0,0));
+        float4 columnY = mul(transform, float4(0,1,0,0));
+        float3 stepX = columnX.xyz * columnX.w;
+        float3 stepY = columnY.xyz * columnY.w;
+        if (cameraRay.w != 0 && abs(dot(cameraRay.xyz, exitAxis)) > 1e-8) {
+            /*
+             * For an orthographic camera the origin moves across the exit plane.
+             * Remove the part of its displacement parallel to the viewing ray.
+             */
+            stepX = SkyGradient(stepX, cameraRay.xyz, exitAxis);
+            stepY = SkyGradient(stepY, cameraRay.xyz, exitAxis);
+        }
+        float3 direction = SkyRotation(ray, rotation);
+        float3 axis = abs(direction);
+        float major = max(axis.x, max(axis.y, axis.z));
+        float3 face = major == axis.x ? float3(1,0,0)
+                    : major == axis.y ? float3(0,1,0) : float3(0,0,1);
+        float scale = 0.5 * atlas.base / max(major, 1e-8);
+        float3 dx = SkyGradient(SkyRotation(stepX, rotation), direction, face) * scale;
+        float3 dy = SkyGradient(SkyRotation(stepY, rotation), direction, face) * scale;
+        atlas.lastBand = -mode;
+        float area = max(dot(dx, dx), dot(dy, dy));
+        bandPosition = min(0.5 * log2(max(1.0, area)), atlas.lastBand);
+    }
+    float3 color = EnvironmentBands(ray, bandPosition, rotation, atlas);
     float4 skyColor = float4(color*tint.x,1);
     return NXR_COLOR_OUT(SceneOutput(skyColor));
 }

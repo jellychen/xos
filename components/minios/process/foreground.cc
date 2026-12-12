@@ -13,6 +13,7 @@
 #include "process/descriptor-table.h"
 #include "arch/alarm.h"
 #include "fs/rom.h"
+#include "kernel/alarm.h"
 #include "kernel/console.h"
 #include "process/elf-reader.h"
 
@@ -204,10 +205,10 @@ unsigned char* Alias(uintptr_t address) noexcept {
  * @brief Samples an unaligned user pollfd array after validating the full writable range.
  * @param address Array in user memory, possibly spanning noncontiguous pages.
  * @param count Record count, bounded by the descriptor namespace.
- * @param timeout Milliseconds. A foreground program has no scheduler to sleep on.
- * @return Ready count or an ABI error when a blocking wait would be required.
+ * @param input Whether one or more entries watch the console.
+ * @return Ready count or a negative ABI error.
  */
-intptr_t PollForeground(uintptr_t address, uintptr_t count, int timeout) noexcept {
+intptr_t SampleForeground(uintptr_t address, uintptr_t count, bool& input) noexcept {
     if (count > kDefaultDescriptors) {
         return -kInvalid;
     }
@@ -226,7 +227,11 @@ intptr_t PollForeground(uintptr_t address, uintptr_t count, int timeout) noexcep
                 entry.result_ = kPollInvalid;
             } else {
                 const auto     kind   = g_table[entry.fd_].Get()->kind_;
-                const unsigned events = kind == DescriptorKind::FILE
+                const bool watch = kind == DescriptorKind::CONSOLE_IN &&
+                                   (entry.events_ & kPollReadMask);
+                input |= watch;
+                const unsigned events = watch && HasConsoleByte() ? kPollReadMask
+                                        : kind == DescriptorKind::FILE
                                             ? kPollReadMask | kPollWriteMask
                                         : kind == DescriptorKind::CONSOLE_OUT ? kPollWriteMask
                                                                               : 0;
@@ -238,7 +243,34 @@ intptr_t PollForeground(uintptr_t address, uintptr_t count, int timeout) noexcep
         }
         ready += entry.result_ != 0;
     }
-    return ready || !timeout ? ready : -kUnsupported;
+    return ready;
+}
+
+/** @brief Borrow the watchdog only while blocked, then resume a fresh user slice. */
+bool WaitForeground(bool input, int timeout) noexcept {
+    DisarmForegroundTimer();
+    bool received = false;
+    if (input) {
+        received = WaitKernelInput(timeout);
+    } else {
+        SleepKernel(static_cast<unsigned>(timeout));
+    }
+    static_cast<void>(ArmKernelAlarm(50));
+    return received;
+}
+
+/** @brief Resolves all aliases again after a UART interrupt, without consuming input. */
+intptr_t PollForeground(uintptr_t address, uintptr_t count, int timeout) noexcept {
+    bool input = false;
+    const intptr_t ready = SampleForeground(address, count, input);
+    if (ready || !timeout) {
+        return ready;
+    }
+    if (!input && timeout < 0) {
+        // No signal source exists in the single foreground address space.
+        return -kUnsupported;
+    }
+    return WaitForeground(input, timeout) ? SampleForeground(address, count, input) : 0;
 }
 
 /** @brief Closes the backend only when the last descriptor alias goes away. */
@@ -457,6 +489,22 @@ extern "C" intptr_t MiniOSForegroundSyscall(
     }
     if (file.kind_ == DescriptorKind::FILE) {
         return Transfer(static_cast<Handle&>(file), call == Syscall::WRITE, second, third);
+    }
+    if (file.kind_ == DescriptorKind::CONSOLE_IN && call == Syscall::READ) {
+        if (!UserRange(second, third, true)) {
+            return -kFault;
+        }
+        if (!third) {
+            return 0;
+        }
+        if (!HasConsoleByte()) {
+            WaitForeground(true, -1);
+        }
+        size_t count = 0;
+        do {
+            *Alias(second + count++) = ReadByte();
+        } while (count < third && HasConsoleByte());
+        return count;
     }
     if (file.kind_ != DescriptorKind::CONSOLE_OUT || call != Syscall::WRITE) {
         return -kBadDescriptor;

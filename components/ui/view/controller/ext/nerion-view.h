@@ -164,6 +164,11 @@ private:
     bool dirty_ = true;
 
     /**
+     * @brief Retry a deferred first paint when the window registers its shared GPU producer.
+     */
+    bool waiting_for_host_ = false;
+
+    /**
      * @brief Protects the active submission when a Skia painter replaces its own content.
      */
     bool drawing_ = false;

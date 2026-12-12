@@ -23,8 +23,8 @@ void ShowUsage(std::ostream& out) {
            "  xcom_idl uuid\n"
            "  xcom_idl iid <interface.xcom>\n"
            "  xcom_idl init <new-directory> [--sdk <directory>]\n"
-           "  xcom_idl generate <interface.xcom> [--out-dir <directory>] [--check]\n"
-           "\nGenerate writes both headers next to the input by default.\n";
+           "  xcom_idl generate <interface.xcom | directory> [--out-dir <directory>] [--check]\n"
+           "\nGenerate writes both headers beside each input. Directories are nonrecursive.\n";
 }
 
 /**
@@ -77,7 +77,8 @@ int Run(int argc, Char** argv) {
                     return 2;
                 }
             }
-            auto directory = destination.value_or(source.parent_path());
+            auto directory = destination.value_or(
+                std::filesystem::is_directory(source) ? source : source.parent_path());
             Generate(source, directory.empty() ? std::filesystem::path(".") : directory, check);
             return 0;
         }

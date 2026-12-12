@@ -11,6 +11,7 @@
 #include "../../components/nerion/scene/lod.h"
 #include "../../components/nerion/renderable/sprite.h"
 #include "../../components/nerion/renderable/line-2.h"
+#include "../../components/nerion/renderable/line.h"
 #include "../../components/nerion/renderable/points.h"
 #include "../../components/nerion/scene/query/raycaster.h"
 #include "../../components/nerion/scene/camera/orthographic.h"
@@ -27,6 +28,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 namespace {
@@ -759,6 +761,214 @@ void VerifyGeometryAttributes() {
 }
 
 /**
+ * @brief Verify runtime target replacement, independent weights and point overlay ownership.
+ */
+void VerifyRuntimeMorphTargets() {
+    auto base = Geometry::Plane();
+    base->SetDrawRange(0, 3);
+    base->AddGroup(0, 3);
+    std::array<MorphTarget, 2> targets;
+    targets[0].name_     = "Lift";
+    targets[0].relative_ = false;
+    targets[1].name_     = "Tilt";
+    for (const auto& vertex : base->Vertices()) {
+        auto position = vertex.position_;
+        position.z_ += 1 + position.x_;
+        targets[0].positions_.push_back(position);
+        targets[1].normals_.push_back({1, 0, 0});
+    }
+
+    auto mesh = std::make_shared<Mesh>(base);
+    mesh->SetMorphTargets(targets);
+    const auto geometry = mesh->GetGeometry();
+    Expect(
+        geometry != base && base->MorphTargets().empty() &&
+            geometry->GetDrawRange() == base->GetDrawRange() && geometry->Groups().size() == 1,
+        "Replacing targets changed the source or lost the draw range");
+    Mesh sibling(geometry);
+    mesh->SetMorphWeight("Lift", -0.5f);
+    Expect(
+        sibling.GetMorphWeights()->Values()[0] == 0, "Sibling meshes must own independent poses");
+
+    /*
+     * Index expansion must preserve repeated vertices and empty point channels.
+     * A normal-only slot still occupies an entry in the shared weights.
+     */
+    auto        overlay = mesh->CreateChild<Points>(*mesh, PointsMaterial{}, true);
+    const auto& points  = *overlay->GetGeometry();
+    Expect(
+        points.GetDrawRange() == base->GetDrawRange() &&
+            points.PointVertices().size() == base->Indices().size() &&
+            points.PointUvs().size() == points.PointVertices().size() &&
+            points.MorphTargets().size() == 2 && points.MorphTargets()[1].positions_.empty(),
+        "Point overlay lost indexed attributes or reordered channels");
+    for (std::size_t i = 0; i < base->Indices().size(); ++i) {
+        const auto& vertex = base->Vertices()[base->Indices()[i]];
+        Expect(
+            points.PointVertices()[i].position_.x_ == vertex.position_.x_ &&
+                points.PointUvs()[i].y_ == vertex.uv_.y_ &&
+                points.MorphTargets()[0].positions_[i].z_ == 1 + vertex.position_.x_,
+            "Point overlay drifted from the source vertex indices");
+    }
+    overlay->SetMorphWeight("Tilt", 1.25f);
+    const auto pose = mesh->GetMorphWeights();
+    Expect(
+        overlay->GetMorphWeights() == pose && pose->Values()[1] == 1.25f,
+        "Point overlay did not share the mesh pose");
+
+    /*
+     * A rejected edit must leave all previously submitted draw data usable.
+     */
+    const auto reject = [&] {
+        try {
+            mesh->SetMorphTargets(targets);
+        } catch (const std::invalid_argument&) {
+            return mesh->GetGeometry() == geometry && mesh->GetMorphWeights() == pose;
+        }
+        return false;
+    };
+    targets[1].normals_.front().x_ = std::numeric_limits<float>::infinity();
+    Expect(reject(), "A nonfinite morph normal reached a live geometry");
+    targets[1].normals_.clear();
+    targets[1].positions_.resize(base->Vertices().size());
+    targets[1].positions_.front().z_ = std::numeric_limits<float>::quiet_NaN();
+    Expect(reject(), "A nonfinite position replaced an active mesh pose");
+    targets[1].positions_.clear();
+    targets[0].positions_.pop_back();
+    Expect(reject(), "A partial target replaced an active mesh pose");
+    bool missing = false;
+    try {
+        mesh->SetMorphWeight("Unknown", 1);
+    } catch (const std::out_of_range&) {
+        missing = true;
+    }
+    Expect(missing && pose->Values()[0] == -0.5f, "An unknown name modified the current pose");
+    mesh->SetMorphTargets({});
+    Expect(
+        !mesh->GetMorphWeights() && mesh->GetGeometry()->MorphTargets().empty() &&
+            overlay->GetMorphWeights() == pose && sibling.GetGeometry() == geometry,
+        "Clearing a pose invalidated existing consumers");
+    const std::weak_ptr<Mesh> parent = mesh;
+    mesh.reset();
+    Expect(
+        parent.expired() && overlay->GetMorphWeights()->Values()[0] == -0.5f,
+        "Linked point weights must remain usable without retaining the source node");
+}
+
+/**
+ * @brief Check loop closure and point attributes after replacing a named target.
+ */
+void VerifyMorphDrawOrder() {
+    Geometry empty(PrimitiveTopology::TRIANGLES, {});
+    Expect(!empty.WithMorphTargets({})->LocalBounds(), "Empty geometry gained culling bounds");
+    Geometry loop(
+        PrimitiveTopology::LINE_LOOP,
+        std::vector<Vertex>{{{0, 0, 0}}, {{1, 0, 0}}, {{1, 1, 0}}},
+        std::vector<std::uint32_t>{1, 2, 0});
+    std::array<MorphTarget, 1> targets;
+    targets.front().name_      = "Rise";
+    targets.front().positions_ = {
+        {0, 1, 0},
+        {0, 2, 0},
+        {0, 3, 0}
+    };
+    auto path = loop.WithMorphTargets(targets);
+    Line line(path);
+    line.SetMorphWeight("Rise", 0.75f);
+    Expect(
+        line.GetMorphWeights()->Values().front() == 0.75f &&
+            std::ranges::equal(path->Indices(), loop.Indices()) && path->Indices().size() == 4,
+        "Replacing line targets duplicated a loop segment or lost the channel name");
+
+    Geometry cloud(
+        std::vector<PointVertex>(3),
+        std::vector<Vec2>{
+            {0, 0},
+            {1, 0},
+            {1, 1}
+    });
+    Points points(cloud.WithMorphTargets(targets));
+    points.SetMorphWeight("Rise", 0.25f);
+    Expect(
+        points.GetMorphWeights()->Values().front() == 0.25f &&
+            points.GetGeometry()->PointUvs().back().y_ == 1 && cloud.MorphTargets().empty(),
+        "Named point edits changed shared data or lost texture coordinates");
+}
+
+/**
+ * @brief Verify independent vertex copies across skinning, morphs and rigid rotations.
+ */
+void VerifyExpandedGeometry() {
+    std::vector<Vertex>                vertices{{{0, 0, 0}}, {{1, 0, 0}}, {{1, 1, 0}}, {{0, 1, 0}}};
+    std::vector<SkinVertex>            skin(vertices.size());
+    std::vector<Geometry::SecondaryUv> uv(vertices.size());
+    std::vector<Color>                 colors(vertices.size(), Color{1, 1, 1});
+    MorphTarget                        target;
+    target.name_     = "absolute";
+    target.relative_ = false;
+    /*
+     * The last vertex is referenced twice and must keep the same animation
+     * endpoint even after editing one of the two independent base positions.
+     */
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
+        skin[i].joints_[0]  = float(i);
+        skin[i].weights_[0] = 1;
+        uv[i][2].x_         = float(i);
+        colors[i].g_        = float(i) / 4;
+        target.positions_.push_back({float(i), 2, 0});
+        target.colors_.push_back({1, 1, 1, 1});
+    }
+    Geometry mesh{
+        std::move(vertices),
+        {0, 1, 3, 1, 2, 3},
+        std::move(skin),
+        {std::move(target)},
+        std::move(uv),
+        std::move(colors)
+    };
+    mesh.AddGroup(3, 3, 2);
+    mesh.SetDrawRange(3, 3);
+    mesh.user_data_ = 42;
+    const auto flat = mesh.ToNonIndexed();
+    Expect(
+        flat->Indices().empty() && flat->Vertices().size() == 6 && flat->Groups().size() == 1 &&
+            flat->Groups()[0].material_index_ == 2 && flat->GetDrawRange().first_ == 3 &&
+            std::any_cast<int>(flat->user_data_) == 42,
+        "Index expansion lost draw metadata");
+    Expect(
+        flat->SkinVertices()[5].joints_[0] == 3 && flat->SecondaryUvs()[2][2].x_ == 3 &&
+            flat->Colors()[5].g_ == 0.75f && flat->MorphTargets()[0].colors_[2].g_ == 0.25f,
+        "Index expansion permuted a secondary stream");
+    flat->EditVertices()[2].position_.x_ = 1;
+    flat->MarkNeedsUpdate();
+    const auto& expression = flat->MorphTargets()[0];
+    Expect(
+        expression.positions_[2].x_ == 2 && expression.positions_[5].x_ == 3 &&
+            mesh.Vertices()[3].position_.x_ == 0 && mesh.Indices().size() == 6,
+        "An expanded corner aliased its source or lost absolute Morph rebasing");
+
+    Geometry loop{
+        PrimitiveTopology::LINE_LOOP,
+        std::vector<Vertex>{{{0, 0, 0}}, {{1, 0, 0}}, {{0, 1, 0}}},
+        std::vector<std::uint32_t>{          2,           0,           1}
+    };
+    const auto path = loop.ToNonIndexed();
+    Expect(
+        path->Vertices().size() == 3 && path->Vertices().front().position_.y_ == 1 &&
+            path->Indices().size() == 4 && path->Indices().back() == 0,
+        "Loop expansion added a second closing segment");
+
+    const auto      plane        = Geometry::Plane()->ToNonIndexed();
+    constexpr float kQuarterTurn = std::numbers::pi_v<float> * 0.5f;
+    plane->RotateX(kQuarterTurn);
+    Expect(plane->Vertices()[0].normal_.y_ < -0.999f, "X rotation lost the normal");
+    plane->RotateZ(kQuarterTurn);
+    Expect(plane->Vertices()[0].normal_.x_ > 0.999f, "Z rotation lost the normal");
+    plane->RotateY(kQuarterTurn);
+    Expect(plane->Vertices()[0].normal_.z_ < -0.999f, "Y rotation lost the normal");
+}
+
+/**
  * @brief Check that shared geometry, material and texture owners release after detaching meshes.
  */
 void VerifySharedResourceLifetime() {
@@ -893,7 +1103,10 @@ int main(int argc, const char* argv[]) {
         VerifyPickingChunkOrder();
         VerifyVersionedData();
         VerifyMeshEditing();
+        VerifyRuntimeMorphTargets();
+        VerifyMorphDrawOrder();
         VerifyGeometryAttributes();
+        VerifyExpandedGeometry();
         VerifySharedResourceLifetime();
         VerifyViewLifetime();
         VerifyMissingInput();

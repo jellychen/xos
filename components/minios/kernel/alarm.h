@@ -15,6 +15,9 @@ namespace XOS::MiniOS::Detail {
  */
 void SleepKernel(unsigned milliseconds) noexcept;
 
+/** @brief Waits for UART input or a timeout. A negative duration has no deadline. */
+[[nodiscard]] bool WaitKernelInput(int milliseconds) noexcept;
+
 /**
  * @brief Completes a foreground wait after the architecture acknowledges its timer.
  * @return True if the timer belonged to a waiting kernel caller.

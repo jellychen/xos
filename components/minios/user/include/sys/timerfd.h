@@ -1,6 +1,6 @@
 /**
  * @file timerfd.h
- * @brief Linux-compatible descriptor timers.
+ * @brief ABI-compatible descriptor timers.
  */
 #ifndef MINIOS_USER_SYS_TIMERFD_H
 #define MINIOS_USER_SYS_TIMERFD_H

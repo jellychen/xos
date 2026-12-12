@@ -6,7 +6,7 @@
 #ifndef NXR_ADAPTER_D3D12_SHADER_SCENE_AO_H
 #define NXR_ADAPTER_D3D12_SHADER_SCENE_AO_H
 
-#include "../../../../horizon-occlusion-shading.h"
+#include "horizon-occlusion-shading.h"
 
 #include <string>
 
@@ -41,8 +41,8 @@ cbuffer SceneOcclusionControls : register(b1) {
 #define NXR_AO_LOOP [loop]
 #define mix lerp
 )hlsl")
-        .append(horizonOcclusionShading)
-        .append(horizonOcclusionFilter)
+        .append(kD3D12HorizonOcclusionShading)
+        .append(kD3D12HorizonOcclusionFilter)
         .append(R"hlsl(
 /*
  * Work in top-down integer pixels, matching the half-resolution guide centers

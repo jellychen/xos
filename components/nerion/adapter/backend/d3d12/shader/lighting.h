@@ -142,7 +142,7 @@ LitVarying LitVertex(float3 position : POSITION, float4 color : COLOR, float2 uv
     const float4x4 vertexModel = InstanceModel(offset, compact);
     const float4x4 vertexNormal = InstanceNormal(offset, compact);
     result.position = InstanceClip(offset, compact, local,
-                                   float2(transform[0][0], transform[1][0]));
+                                   float3(transform[0][0], transform[1][0], transform[2][0]));
     result.instanceTint = InstanceTint(offset, compact);
 #else
     const float4x4 vertexModel = model;
@@ -203,9 +203,9 @@ float2 MaterialUv(LitVarying input, uint slot) {
  */
 float DeriveTangentFrame(LitVarying input, float3 n, float2 uv,
                          out float3 tangent, out float3 bitangent) {
-    const float3 x = cross(-ddy(input.world),n);
+    const float3 x = cross(-RasterYSign()*ddy(input.world),n);
     const float3 y = cross(n,ddx(input.world));
-    const float2 du = ddx(uv), dv = ddy(uv);
+    const float2 du = ddx(uv), dv = RasterYSign()*ddy(uv);
     tangent = x*du.x-y*dv.x;
     bitangent = x*du.y-y*dv.y;
     return rsqrt(max(max(dot(tangent,tangent),dot(bitangent,bitangent)),1e-20));
@@ -244,12 +244,12 @@ float3 BumpMappedNormal(LitVarying input, float3 normal, float face, float2 uv,
     if (mapParameters.x == 0.0) {
         return normal;
     }
-    const float2 du = ddx_fine(uv), dv = ddy_fine(uv);
+    const float2 du = ddx_fine(uv), dv = RasterYSign()*ddy_fine(uv);
     const float height = heightMap.SampleGrad(heightSampler, uv, du, dv).r;
     const float2 gradient = float2(heightMap.SampleGrad(heightSampler, uv + du, du, dv).r,
                                    heightMap.SampleGrad(heightSampler, uv - dv, du, dv).r) - height;
     const float3 dx = Unit(ddx_fine(input.world));
-    const float3 dy = Unit(-ddy_fine(input.world));
+    const float3 dy = Unit(-RasterYSign()*ddy_fine(input.world));
     const float3 x = cross(dy, normal);
     const float3 y = cross(normal, dx);
     const float determinant = dot(dx, x) * face;
@@ -287,7 +287,16 @@ float4 LitBaseColor(LitVarying input, float4 texel) {
  * Flat and missing normals use the screen-oriented geometric derivative.
  */
 float LitFaceSign(bool front) {
-    return front == (materialRaster.z <= 0.0) ? 1.0 : -1.0;
+    /*
+     * Reflecting the viewport inverts triangle winding. A line has no winding,
+     * so its interpolated normals keep their original orientation.
+     */
+    if (materialRaster.y < 0.0) return 1.0;
+    /*
+     * PipelineKey folds winding into the cull side. SV_IsFrontFace still
+     * reports physical raster orientation after the bottom-up projection.
+     */
+    return (front == (materialRaster.z <= 0.0) ? 1.0 : -1.0) * RasterYSign();
 }
 
 bool LitFlatNormal(LitVarying input) {
@@ -295,7 +304,7 @@ bool LitFlatNormal(LitVarying input) {
 }
 
 float3 LitGeometricNormal(LitVarying input, float face, bool flat) {
-    return flat ? Unit(cross(ddx(input.world), -ddy(input.world))) : Unit(input.normal) * face;
+    return flat ? Unit(cross(ddx(input.world), -RasterYSign()*ddy(input.world))) : Unit(input.normal) * face;
 }
 
 #ifdef NXR_CLEARCOAT
@@ -314,6 +323,13 @@ float4 SubstrateSample(LitVarying input, uint slot) {
     if (region.z <= 0) return 1;
     const float2 uv = TextureUv(input.uv01,input.uv23,
                                substrateUvs[2*slot],substrateUvs[2*slot+1]);
+    /*
+     * A native pair retains both source mip chains and independent UVs.
+     * The offset is uniform across the draw, preserving implicit derivatives.
+     */
+    if (region.x < 0) {
+        return pairedSubstrateMap.Sample(substrateSampler, uv);
+    }
     return NxrDataSample(uv,region,int(substrateRows[7].x),
                          int(substrateRows[7+(slot+1)/4][(slot+1)%4]));
 }
@@ -403,7 +419,7 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
      * combined light visibility controls opacity independently of light color and energy.
      */
 #ifdef NXR_USE_SHADOWS
-    const float2 pixel = float2(input.position.x,shadowData.raster.x-input.position.y);
+    const float2 pixel = float2(input.position.x,shadowData.raster.x-ViewPosition(input.position).y);
     float visibility = 1.0;
     [loop]
     for (int i = 0; i < min(int(camera.w),NXR_MAX_LIGHTS); ++i) {
@@ -867,7 +883,7 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
 #endif
 #ifdef NXR_USE_SHADOWS
         incoming.attenuation *= NxrShadowVisibility(i,input.world,geometricNormal,lights[i].xyz,
-            float2(input.position.x,shadowData.raster.x-input.position.y));
+            float2(input.position.x,shadowData.raster.x-ViewPosition(input.position).y));
 #endif
         float3 direct = diffuse * (1-transmission);
         if (standard || phong) {

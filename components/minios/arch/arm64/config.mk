@@ -6,7 +6,7 @@ cpu := -mcpu=cortex-a53 -mgeneral-regs-only
 base := 0x40200000
 GIC ?= 3
 # Boot RAM allowance per logical CPU, including its stack.
-cpu_state_bytes := 5120
+cpu_state_bytes := 4352
 emulator = qemu-system-aarch64 -machine virt,gic-version=$(GIC) -cpu cortex-a53
 # Reserve the 2 MiB block immediately after the permitted kernel image range.
 system_base := 0x40400000

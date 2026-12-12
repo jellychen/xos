@@ -129,12 +129,19 @@ void Encoder::BindBasicMaps(const Draw& draw, const SceneLighting* cubeView, boo
         const auto              eye = cubeView->eye_direction_.w > 0
                                           ? glm::vec4{-glm::vec3(cubeView->eye_direction_), 0}
                                           : glm::vec4{glm::vec3(cubeView->camera_), 1};
-        const BasicCubeUniforms cube{
+        BasicCubeUniforms cube{
             .cube_     = MaterialCubeUniforms::Pack(draw, basic.environment_, true),
             .model_    = draw.model_,
             .normal_   = RasterNormalMatrix(draw.model_),
             .eye_      = eye,
             .strength_ = PackTextureUv(strength, secondary)};
+        /*
+         * Only the upper 3x3 transforms a normal. Reserve zero in the winding
+         * slot for lines, whose reflection ray is always the front ray.
+         */
+        if (draw.Wireframe()) {
+            cube.normal_[3][3] = 0.0f;
+        }
         std::memcpy(block.data_ + sizeof(parameters), &cube, sizeof(cube));
         if (bindTables) {
             bind(strength ? strength : fallback, kSubstrateImageRoot, kSubstrateSamplerRoot);

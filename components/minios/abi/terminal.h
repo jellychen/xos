@@ -1,6 +1,6 @@
 /**
  * @file terminal.h
- * @brief Serial terminal ioctl requests and the AArch64 Linux termios wire layout.
+ * @brief Serial terminal ioctl requests and the AArch64 compatibility termios wire layout.
  */
 
 #ifndef MINIOS_ABI_TERMINAL_H
@@ -10,7 +10,7 @@
 
 namespace XOS::MiniOS::Abi {
 
-// Terminal requests shared by the native libc shim and Linux AArch64.
+// Terminal requests shared by the native libc shim and compatibility AArch64.
 constexpr unsigned kTcGet             = 0x5401;
 constexpr unsigned kTcSet             = 0x5402;
 constexpr unsigned kTcSetDrain        = 0x5403;
@@ -45,7 +45,7 @@ constexpr unsigned kLocalNoFlush    = 0000200;
 constexpr unsigned kLocalStopOutput = 0000400;
 constexpr unsigned kLocalExtended   = 0100000;
 
-// Indices into the Linux kernel's nineteen control-character slots.
+// Indices into the compatibility kernel's nineteen control-character slots.
 constexpr unsigned kInterruptChar = 0;
 constexpr unsigned kQuitChar      = 1;
 constexpr unsigned kEraseChar     = 2;

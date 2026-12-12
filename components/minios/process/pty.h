@@ -36,11 +36,11 @@ bool OpenPtyDevice(Process& process, const char* path, unsigned flags, int& resu
  * @return Byte count, negative error or I/O wait marker.
  */
 [[nodiscard]] int64_t TransferPty(
-    Thread&         thread,
-    const uint64_t* args,
-    bool            reading,
-    const IoVector* vectors = nullptr,
-    unsigned        entries = 0) noexcept;
+    Thread&          thread,
+    const uint64_t*  args,
+    bool             reading,
+    const IoVectors* vectors = nullptr,
+    unsigned         entries = 0) noexcept;
 
 /**
  * @brief Returns pending read, write and hangup events for a pseudoterminal descriptor.

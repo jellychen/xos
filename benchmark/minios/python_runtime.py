@@ -12,7 +12,7 @@ def check_micropython(make, boot, settings, timeout, build, minios, executable):
     fixtures = Path(__file__).with_name("python-fixtures")
     subprocess.run(
         [sys.executable, str(minios / "tools" / "pack-system.py"), str(image),
-         "--base", str(root / "system.img"), "--linux-elf", "micropython", str(executable),
+         "--base", str(root / "system.img"), "--compat-elf", "micropython", str(executable),
          "--file", "verify_python.py", str(fixtures / "verify_python.py"),
          "--file", "minios_math.py", str(fixtures / "minios_math.py")],
         check=True,

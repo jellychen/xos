@@ -26,7 +26,7 @@ using LineBasicMaterial = MeshBasicMaterial;
  * @details Use PrimitiveTopology::LINE_SEGMENTS, LINE_STRIP or LINE_LOOP when creating the
  * geometry. Edit material or morph influences between rendering submissions.
  */
-class Line final : public Object3D {
+class Line : public Object3D {
 public:
 
     /**
@@ -36,6 +36,13 @@ public:
      * @throws std::invalid_argument If geometry is null or has non-line topology.
      */
     explicit Line(std::shared_ptr<const Geometry> geometry, const LineBasicMaterial& material = {});
+
+    /**
+     * @brief Replace the line streams while preserving the node and material.
+     * @param geometry New segments, strip or loop. New morph influences start at zero.
+     * @throws std::invalid_argument If the replacement is null or has a non-line topology.
+     */
+    void SetGeometry(const std::shared_ptr<const Geometry>& geometry);
 
     /**
      * @brief Borrow the immutable geometry owner for the lifetime of this line.
@@ -59,6 +66,14 @@ public:
      * @param weight Finite relative influence, where values outside [0, 1] extrapolate.
      */
     void SetMorphWeight(std::size_t target, float weight);
+
+    /**
+     * @brief Set the first target with the supplied name, for example SetMorphWeight("Smile", 1).
+     * @param name Case-sensitive channel name from the asset or authored geometry.
+     * @param weight Finite influence. Negative values and extrapolation are allowed.
+     * @throws std::out_of_range If no channel has this name.
+     */
+    void SetMorphWeight(std::string_view name, float weight);
 
     /**
      * @brief Borrow animation state, which is empty on static geometry.

@@ -55,11 +55,11 @@ bool Overlaps(const Segment& first, const Segment& second) noexcept {
 /**
  * @brief Checks whether ELF pages may use a given user aperture.
  * @param base Beginning of a 2 MiB aperture.
- * @param linuxAbi True for Linux ELF startup.
+ * @param compatAbi True for compatibility ELF startup.
  * @return True for a supported base that cannot overlap board hardware.
  */
-bool SupportsBase(uintptr_t base, bool linuxAbi) noexcept {
-    if (!linuxAbi) {
+bool SupportsBase(uintptr_t base, bool compatAbi) noexcept {
+    if (!compatAbi) {
         return base == kUserBase;
     }
     return base == kCompatUserBase || (base >= kCompatLowFirst && base < kCompatLowEnd);
@@ -72,7 +72,7 @@ bool SupportsBase(uintptr_t base, bool linuxAbi) noexcept {
  * @param space Empty destination address space.
  * @param image Borrowed ELF file.
  * @param size Number of readable file bytes.
- * @param linuxAbi True for a Linux executable.
+ * @param compatAbi True for a compatibility executable.
  * @param info Output metadata for process startup.
  * @return Zero, ENOEXEC for bad format, or ENOMEM for unavailable frames.
  */
@@ -80,12 +80,12 @@ int LoadElf(
     AddressSpace&        space,
     const unsigned char* image,
     size_t               size,
-    bool                 linuxAbi,
+    bool                 compatAbi,
     ElfImage&            info) noexcept {
     using namespace Abi;
 
     ElfReader elf{};
-    Segment plan[8];
+    Segment   plan[8];
     if (!elf.Open(image, size, 183, true, true) || elf.count_ > 64) {
         return -kExecFormat;
     }
@@ -95,6 +95,7 @@ int LoadElf(
     const size_t    stride = elf.stride_;
     const size_t    count  = elf.count_;
 
+    size_t    imageExtent     = 0;
     size_t    loaded          = 0;
     bool      executableEntry = false;
     uintptr_t phdr            = 0;
@@ -117,10 +118,10 @@ int LoadElf(
             continue;
         }
         // Keep all load segments inside the image prefix of one board-safe aperture.
-        const uintptr_t candidate  = address & ~(kUserAperture - 1);
-        const size_t    imageBytes = linuxAbi ? kCompatImageBytes : kImageEnd - kUserBase;
-        const uintptr_t relative   = address - candidate;
-        if (!SupportsBase(candidate, linuxAbi) || (loaded != 0 && candidate != base) || flags < 4 ||
+        const uintptr_t  candidate  = address & ~(kUserAperture - 1);
+        constexpr size_t imageBytes = kMapEnd - kUserBase;
+        const uintptr_t  relative   = address - candidate;
+        if (!SupportsBase(candidate, compatAbi) || (loaded != 0 && candidate != base) || flags < 4 ||
             flags > 6 || relative >= imageBytes || address % kUserPage != fileOffset % kUserPage ||
             memorySize > imageBytes - relative) {
             return -kExecFormat;
@@ -151,6 +152,10 @@ int LoadElf(
         if (loaded == sizeof(plan) / sizeof(plan[0])) {
             return -kExecFormat;
         }
+        const size_t end = segment.base_ - base + segment.pages_ * kUserPage;
+        if (end > imageExtent) {
+            imageExtent = end;
+        }
         plan[loaded++] = segment;
         executableEntry |=
             access == MemoryAccess::EXECUTE && start >= address && start - address < memorySize;
@@ -159,11 +164,25 @@ int LoadElf(
     if (!executableEntry || start % 4 != 0) {
         return -kExecFormat;
     }
-    space.Initialize(base);
+    space.Initialize(base, imageExtent);
     for (size_t index = 0; index < loaded; ++index) {
         const Segment& segment = plan[index];
-        if (!space.Map(segment.base_, segment.pages_, segment.access_) ||
-            !space.Write(segment.address_, image + segment.offset_, segment.bytes_, true)) {
+        // The partial last file page must be private while loading the payload.
+        // Entirely zero-filled pages can share one frame until their first write.
+        const size_t initialized =
+            segment.bytes_
+                ? (segment.address_ - segment.base_ + segment.bytes_ + kUserPage - 1) / kUserPage
+                : 0;
+        const size_t zeros = segment.pages_ - initialized;
+        if ((initialized &&
+             (!space.Map(segment.base_, initialized, segment.access_) ||
+              !space.Write(segment.address_, image + segment.offset_, segment.bytes_, true))) ||
+            (zeros && !space.Map(
+                          segment.base_ + initialized * kUserPage,
+                          zeros,
+                          segment.access_,
+                          0,
+                          AddressSpace::Mapping::DEFERRED))) {
             space.Reset();
             return -kNoMemory;
         }

@@ -4,12 +4,19 @@
  */
 #include "process/pipe-buffer.h"
 
+#include "abi/syscall.h"
+#include "arch/arm64/mmu.h"
+#include "process/io-vector.h"
+
 namespace XOS::MiniOS::Detail {
 
 /**
  * @brief Initializes an unowned ring and its first payload frame.
  */
 bool PipeBuffer::Initialize(size_t capacity) noexcept {
+    for (size_t i = 0; i < kDefault / kPageSize; ++i) {
+        local_[i] = nullptr;
+    }
     capacity_ = capacity;
     if (capacity > kDefault) {
         const auto frame = ClaimKernelFrame();
@@ -22,6 +29,29 @@ bool PipeBuffer::Initialize(size_t capacity) noexcept {
         Release();
         return false;
     }
+    return true;
+}
+
+/**
+ * @brief Promotes the unwrapped prefix only after reserving every needed page.
+ */
+bool PipeBuffer::ReserveMessage(size_t offset, size_t length) noexcept {
+    if (capacity_) {
+        return Reserve(offset, length);
+    }
+    if (offset + length <= sizeof(prefix_)) {
+        return true;
+    }
+
+    PipeBuffer staged{};
+    if (!staged.Initialize(kDefault) || !staged.Reserve(offset, length)) {
+        staged.Release();
+        return false;
+    }
+    if (offset) {
+        __builtin_memcpy(staged.At(0), prefix_, offset);
+    }
+    *this = staged;
     return true;
 }
 
@@ -59,6 +89,57 @@ bool PipeBuffer::Reserve(size_t offset, size_t length) noexcept {
 }
 
 /**
+ * @brief Copies a prefix across page boundaries and the ring wrap point.
+ * @param space Owner of the user ranges.
+ * @param cursor First reserved byte.
+ * @param vectors Kernel copy of the ranges.
+ * @param entries Number of ranges.
+ * @param count Payload bytes excluding any framing.
+ * @param reading True for output to user memory.
+ * @return Zero or a negative error with queue state unchanged.
+ */
+int PipeBuffer::CopyUser(
+    AddressSpace&    space,
+    size_t           cursor,
+    const IoVectors& vectors,
+    unsigned         entries,
+    size_t           count,
+    bool             reading) noexcept {
+    size_t remaining = count;
+    /*
+     * Prepare every destination before consuming data. Writer bytes stay private
+     * until the caller publishes the new tail, including on a late source fault.
+     */
+    for (unsigned i = 0; reading && i < entries && remaining; ++i) {
+        const size_t part = vectors[i].size_ < remaining ? vectors[i].size_ : remaining;
+        if (!space.PrepareWrite(vectors[i].address_, part)) {
+            return -Abi::kFault;
+        }
+        remaining -= part;
+    }
+
+    remaining = count;
+    for (unsigned i = 0; i < entries && remaining; ++i) {
+        size_t    part    = vectors[i].size_ < remaining ? vectors[i].size_ : remaining;
+        uintptr_t address = vectors[i].address_;
+        remaining -= part;
+        while (part) {
+            const size_t room  = kPageSize - cursor % kPageSize;
+            const size_t chunk = part < room ? part : room;
+            if (reading) {
+                static_cast<void>(space.WriteDirect(address, At(cursor), chunk));
+            } else if (!space.Read(At(cursor), address, chunk)) {
+                return -Abi::kFault;
+            }
+            address += chunk;
+            cursor = (cursor + chunk) & ((capacity_ ? capacity_ : kDefault) - 1);
+            part -= chunk;
+        }
+    }
+    return remaining ? -Abi::kFault : 0;
+}
+
+/**
  * @brief Keeps boundary fragments byte-exact and exchanges aligned full pages.
  */
 bool PipeBuffer::Transfer(
@@ -67,7 +148,7 @@ bool PipeBuffer::Transfer(
     size_t      to,
     size_t      count,
     bool        move) noexcept {
-    if (!Reserve(to, count)) {
+    if (!ReserveMessage(to, count)) {
         return false;
     }
     while (count) {
@@ -88,8 +169,8 @@ bool PipeBuffer::Transfer(
         } else {
             __builtin_memcpy(At(to), source.At(from), chunk);
         }
-        from = (from + chunk) & (source.capacity_ - 1);
-        to   = (to + chunk) & (capacity_ - 1);
+        from = (from + chunk) & ((source.capacity_ ? source.capacity_ : kDefault) - 1);
+        to   = (to + chunk) & ((capacity_ ? capacity_ : kDefault) - 1);
         count -= chunk;
     }
     return true;
@@ -122,6 +203,9 @@ void PipeBuffer::Trim() noexcept {
  * @brief Frees the page directory after the last payload reference is gone.
  */
 void PipeBuffer::Release() noexcept {
+    if (!capacity_) {
+        return;
+    }
     Trim();
     if (resident_) {
         ReleaseKernelFrame(reinterpret_cast<uintptr_t>(Pages()[0]));

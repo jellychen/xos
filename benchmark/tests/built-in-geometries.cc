@@ -287,6 +287,8 @@ int main(int argc, const char* argv[]) {
                 options.backend_ = Backend::GLES;
             } else if (argument == "vulkan") {
                 options.backend_ = Backend::VULKAN;
+            } else if (argument == "d3d12") {
+                options.backend_ = Backend::D3D12;
             } else if (argument.starts_with("--angle-dir=")) {
                 options.angle_library_directory_ = argument.substr(12);
             } else if (argument.starts_with("--output=")) {

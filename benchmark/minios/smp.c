@@ -4,7 +4,9 @@
  */
 
 #include "user/include/errno.h"
+#include "user/include/fcntl.h"
 #include "user/include/sched.h"
+#include "user/include/signal.h"
 #include "user/include/stdlib.h"
 #include "user/include/sys/resource.h"
 #include "user/include/pthread.h"
@@ -14,8 +16,8 @@
 #include <stdint.h>
 
 enum {
-    kLimit    = 4,
-    kRounds   = 64
+    kLimit  = 4,
+    kRounds = 64
 };
 
 // Main and workers synchronize without entering the kernel during the parallel phase.
@@ -26,10 +28,14 @@ static unsigned cpu_id[kLimit];
 
 // The coverage phase records which logical CPUs have executed either pthread.
 static unsigned* visited;
-static unsigned configured;
-static unsigned stop_scanning;
-static unsigned query_done;
-static pid_t query_pid;
+static unsigned  configured;
+static unsigned  stop_scanning;
+static unsigned  query_done;
+static pid_t     query_pid;
+static sigset_t  delivery_set;
+static unsigned  delivery_ready;
+static unsigned  delivery_sent;
+static volatile sig_atomic_t delivered;
 
 /**
  * @brief Reads the kernel-provided read-only identifier of this virtual CPU.
@@ -193,9 +199,9 @@ static int CheckWorkerQueries(pthread_t expected) {
         const int       clock_local      = ReadCpu() == cpu;
         const int       resolution_ok    = clock_getres(CLOCK_MONOTONIC, 0);
         const int       resolution_local = ReadCpu() == cpu;
-        struct rlimit files;
-        const int limit_ok = getrlimit(RLIMIT_NOFILE, &files);
-        const int limit_local = ReadCpu() == cpu;
+        struct rlimit   files;
+        const int       limit_ok    = getrlimit(RLIMIT_NOFILE, &files);
+        const int       limit_local = ReadCpu() == cpu;
         if (limit_ok || files.rlim_cur != 1024 || files.rlim_max != 1048576) {
             return 0;
         }
@@ -210,6 +216,16 @@ static int CheckWorkerQueries(pthread_t expected) {
             if (invalid != -1 || invalid_error != EINVAL || inaccessible != -1 || errno != EFAULT) {
                 return 0;
             }
+            sigset_t block, before, after;
+            if (sigemptyset(&block) || sigaddset(&block, SIGUSR1) || sigaddset(&block, SIGKILL) ||
+                sigaddset(&block, SIGSTOP) || pthread_sigmask(SIG_BLOCK, &block, &before) ||
+                pthread_sigmask(SIG_SETMASK, &before, &after) ||
+                !sigismember(&after, SIGUSR1) || sigismember(&after, SIGSTOP) ||
+                sigismember(&after, SIGKILL) ||
+                pthread_sigmask(SIG_SETMASK, (void*)(uintptr_t)1, 0) != EFAULT ||
+                pthread_sigmask(-1, &before, 0) != EINVAL) {
+                return 0;
+            }
             if (ReadCpu() == cpu) {
                 return 1;
             }
@@ -218,13 +234,39 @@ static int CheckWorkerQueries(pthread_t expected) {
     return 0;
 }
 
+/** @brief Records delivery before the interrupted worker returns to user code. */
+static void RecordSignal(int number) {
+    if (number == SIGUSR2) {
+        delivered = delivered + 1;
+    }
+}
+
+/** @brief Checks both thread and process pending sets while the other thread stays blocked. */
+static int CheckPendingDelivery(void) {
+    for (int round = 0; round < 2; ++round) {
+        if (pthread_sigmask(SIG_BLOCK, &delivery_set, 0)) {
+            return 0;
+        }
+        // Keep the recipient in user space while the other thread queues
+        // the signal. Scheduling is free to migrate either thread.
+        __atomic_store_n(&delivery_ready, round + 1, __ATOMIC_RELEASE);
+        while (__atomic_load_n(&delivery_sent, __ATOMIC_ACQUIRE) != (unsigned)round + 1) {
+        }
+        if (delivered != round || pthread_sigmask(SIG_UNBLOCK, &delivery_set, 0) ||
+            delivered != round + 1) {
+            _exit(22 + round);
+        }
+    }
+    return 1;
+}
+
 /**
  * @brief Runs the query trial and lets the boot CPU know it can stop spinning.
  * @param cookie Address of the worker ID written by pthread_create.
  * @return Cookie on success or null on failure.
  */
 static void* QueryWorker(void* cookie) {
-    const int passed = CheckWorkerQueries(*(pthread_t*)cookie);
+    const int passed = CheckWorkerQueries(*(pthread_t*)cookie) && CheckPendingDelivery();
     __atomic_store_n(&query_done, 1, __ATOMIC_RELEASE);
     return passed ? cookie : 0;
 }
@@ -236,13 +278,23 @@ static _Noreturn void CheckLocalQueries(void) {
     pthread_t worker;
     void*     result;
     query_pid = getpid();
-    if (pthread_create(&worker, 0, QueryWorker, &worker) != 0) {
+    if (sigemptyset(&delivery_set) || sigaddset(&delivery_set, SIGUSR2) ||
+        signal(SIGUSR2, RecordSignal) == SIG_ERR || pthread_sigmask(SIG_BLOCK, &delivery_set, 0) ||
+        pthread_create(&worker, 0, QueryWorker, &worker) != 0) {
         _exit(12);
     }
     uint64_t frequency;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
     const uint64_t deadline = ReadTicks() + 2 * frequency;
+    unsigned sent = 0;
     while (__atomic_load_n(&query_done, __ATOMIC_ACQUIRE) == 0) {
+        if (__atomic_load_n(&delivery_ready, __ATOMIC_ACQUIRE) != sent) {
+            if (sent ? kill(query_pid, SIGUSR2) : pthread_kill(worker, SIGUSR2)) {
+                _exit(20 + sent);
+            }
+            ++sent;
+            __atomic_store_n(&delivery_sent, sent, __ATOMIC_RELEASE);
+        }
         if (ReadTicks() >= deadline) {
             _exit(13);
         }
@@ -263,11 +315,11 @@ static void* ObserveLimits(void* cookie) {
     for (unsigned round = 1; round <= 8; ++round) {
         while (__atomic_load_n(&epoch, __ATOMIC_ACQUIRE) != round) {
         }
-        const int cpu = sched_getcpu();
+        const int     cpu = sched_getcpu();
         struct rlimit limit;
-        if (cpu < 0 || cpu >= sysconf(_SC_NPROCESSORS_ONLN) ||
-            getrlimit(RLIMIT_NOFILE, &limit) || limit.rlim_max != 1048576 ||
-            limit.rlim_cur != 1024 + round || sysconf(_SC_OPEN_MAX) != 1024 + round) {
+        if (cpu < 0 || cpu >= sysconf(_SC_NPROCESSORS_ONLN) || getrlimit(RLIMIT_NOFILE, &limit) ||
+            limit.rlim_max != 1048576 || limit.rlim_cur != 1024 + round ||
+            sysconf(_SC_OPEN_MAX) != 1024 + round) {
             _exit(16);
         }
         __atomic_fetch_add(&acknowledged, 1u, __ATOMIC_RELEASE);
@@ -311,17 +363,198 @@ static _Noreturn void CheckManyWorkers(unsigned count) {
 }
 
 /**
+ * @brief Checks register ownership and local queries across voluntary and timer switches.
+ * @param cookie Stable address of the calling thread ID.
+ * @return Original argument after every check has succeeded.
+ */
+static void* ExerciseQueue(void* cookie) {
+    while (!__atomic_load_n(&started, __ATOMIC_ACQUIRE)) {
+    }
+    const pthread_t self = *(const pthread_t*)cookie;
+    const uint64_t marker = 0x71230000ull + self;
+    const uint64_t control = ((uint64_t)self % 4) << 22;
+    errno = (int)self;
+    __asm__ volatile("msr fpcr, %0" : : "r"(control));
+    __atomic_fetch_add(&acknowledged, 1u, __ATOMIC_RELEASE);
+
+    /*
+     * The first barrier deliberately runs without a scheduling syscall. With
+     * more threads than CPUs it can only complete with timer-driven rotation.
+     */
+    while (!__atomic_load_n(&epoch, __ATOMIC_ACQUIRE)) {
+    }
+    for (unsigned i = 0; i < 128; ++i) {
+        struct sched_param param;
+        int policy = -1;
+        if (pthread_self() != self || sched_getscheduler(0) != SCHED_OTHER ||
+            pthread_getschedparam(self, &policy, &param) || policy != SCHED_OTHER ||
+            param.sched_priority || fcntl(STDOUT_FILENO, F_GETFD) != FD_CLOEXEC) {
+            _exit(22);
+        }
+        uint64_t saved, fpcr;
+        __asm__ volatile("fmov d8, %0" : : "r"(marker) : "v8");
+        if (sched_yield()) {
+            _exit(23);
+        }
+        __asm__ volatile("fmov %0, d8; mrs %1, fpcr" : "=r"(saved), "=r"(fpcr));
+        if (saved != marker || fpcr != control || errno != (int)self) {
+            _exit(24);
+        }
+    }
+    return cookie;
+}
+
+/**
+ * @brief Oversubscribes the workers and forces a descriptor update during rotation.
+ * @param count Number of competing worker threads.
+ */
+static _Noreturn void CheckQueues(unsigned count) {
+    if (count <= sysconf(_SC_NPROCESSORS_ONLN)) {
+        _exit(25);
+    }
+    pthread_t* workers = calloc(count, sizeof(*workers));
+    if (!workers) {
+        _exit(26);
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        if (pthread_create(&workers[i], 0, ExerciseQueue, &workers[i])) {
+            _exit(27);
+        }
+    }
+    __atomic_store_n(&started, 1u, __ATOMIC_RELEASE);
+    while (__atomic_load_n(&acknowledged, __ATOMIC_ACQUIRE) != count) {
+    }
+    if (fcntl(STDOUT_FILENO, F_SETFD, FD_CLOEXEC)) {
+        _exit(28);
+    }
+    __atomic_store_n(&epoch, 1u, __ATOMIC_RELEASE);
+    for (unsigned i = 0; i < count; ++i) {
+        void* result = 0;
+        if (pthread_join(workers[i], &result) || result != &workers[i]) {
+            _exit(29);
+        }
+    }
+    free(workers);
+    static const char passed[] = "smp: local run queues and register isolation OK\n";
+    (void)write(STDOUT_FILENO, passed, sizeof(passed) - 1);
+    _exit(0);
+}
+
+enum { kMaxSpinners = 21 };
+static unsigned spinners;
+static int balancePipe[2];
+static unsigned drainCpus;
+
+/**
+ * @brief Drains selected CPUs with blocking reads while the others keep yielding.
+ * @details The last few threads may finish anywhere once the queues are short.
+ * @param cookie Pointer returned to the joining thread.
+ * @return Original cookie.
+ */
+static void* BlockOnBootCpu(void* cookie) {
+    while (!__atomic_load_n(&started, __ATOMIC_ACQUIRE)) {
+    }
+    const pthread_t self = pthread_self();
+    if (drainCpus) {
+        const uint64_t marker = 0x12560000ull + self;
+        errno = (int)self;
+        while (ReadCpu() - 1u >= drainCpus &&
+               __atomic_load_n(&acknowledged, __ATOMIC_ACQUIRE) < spinners - 2) {
+            uint64_t saved;
+            __asm__ volatile("fmov d8, %0" : : "r"(marker) : "v8");
+            if (sched_yield()) {
+                _exit(57);
+            }
+            __asm__ volatile("fmov %0, d8" : "=r"(saved));
+            if (saved != marker || errno != (int)self || pthread_self() != self) {
+                _exit(58);
+            }
+        }
+    } else {
+        while (ReadCpu() != 0) {
+        }
+    }
+    char tokens[kMaxSpinners];
+    if (__atomic_fetch_add(&acknowledged, 1u, __ATOMIC_ACQ_REL) == spinners) {
+        for (unsigned i = 0; i < spinners; ++i) {
+            tokens[i] = (char)(i + 1);
+        }
+        if (write(balancePipe[1], tokens, spinners) != (ssize_t)spinners) {
+            _exit(51);
+        }
+    } else if (read(balancePipe[0], tokens, 1) != 1 || tokens[0] < 1 ||
+               (unsigned)tokens[0] > spinners) {
+        _exit(52);
+    }
+    return cookie;
+}
+
+/** @brief Verifies handoff progress and recovery of all participants and open pipes. */
+static unsigned CheckBalance(unsigned requested) {
+    pthread_t workers[kMaxSpinners];
+    started = acknowledged = 0;
+    if (pipe(balancePipe)) {
+        _exit(53);
+    }
+    for (spinners = 0; spinners < requested; ++spinners) {
+        const int error = pthread_create(&workers[spinners], 0, BlockOnBootCpu, &workers[spinners]);
+        if (error) {
+            // Keep the threads already created in the 8 MiB exhaustion test.
+            if (error != EAGAIN || spinners < 12) {
+                _exit(54);
+            }
+            break;
+        }
+    }
+    __atomic_store_n(&started, 1u, __ATOMIC_RELEASE);
+    BlockOnBootCpu(0);
+    for (unsigned i = 0; i < spinners; ++i) {
+        void* result = 0;
+        if (pthread_join(workers[i], &result) || result != &workers[i]) {
+            _exit(55);
+        }
+    }
+    if (close(balancePipe[0]) || close(balancePipe[1]) || acknowledged != spinners + 1) {
+        _exit(56);
+    }
+    return spinners + 1;
+}
+
+/**
  * @brief Runs a multi-core handoff on normal pthreads built independently of the kernel.
  * @param argc Number of arguments.
  * @param argv Expected participant count is the second argument.
  * @param envp Environment supplied by the loader.
  */
 _Noreturn void _start(int argc, char** argv, char** envp) {
+    if (argc == 3 && argv[1][0] == 'r') {
+        CheckQueues(ReadCount(argv[2]));
+    }
     if (argc == 3 && argv[1][0] == 'm') {
         CheckManyWorkers(ReadCount(argv[2]));
     }
     if (argc == 3 && argv[1][0] == 's') {
         ScanCpus(ReadCount(argv[2]));
+    }
+    if (argc == 2 && (argv[1][0] == 'b' || argv[1][0] == 'm' || argv[1][0] == 's')) {
+        const unsigned spread = argv[1][0] == 's';
+        drainCpus = spread ? 4 : argv[1][0] == 'm';
+        const unsigned requested = spread ? kMaxSpinners : 6;
+        const unsigned count = CheckBalance(requested);
+        if (spread) {
+            for (unsigned i = 1; i < 8; ++i) {
+                if (CheckBalance(requested) != count) {
+                    _exit(59);
+                }
+            }
+            char report[] = "00 participants\n";
+            report[0] = (char)('0' + count / 10);
+            report[1] = (char)('0' + count % 10);
+            (void)write(STDOUT_FILENO, report, sizeof(report) - 1);
+        }
+        static const char passed[] = "smp: idle CPU resumed queued threads OK\n";
+        (void)write(STDOUT_FILENO, passed, sizeof(passed) - 1);
+        _exit(0);
     }
     if (argc == 2 && argv[1][0] == 'q') {
         CheckLocalQueries();

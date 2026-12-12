@@ -390,35 +390,68 @@ std::shared_ptr<const Texture> BakeEnvironment(
  * @brief Write the sharp sky directly into GPU upload storage without a second float cubemap.
  * @param sample Thread-safe sampler of linear radiance in a unit world-space direction.
  * @param faceSize Interior width of each sky face, either 512 or 1024 texels.
- * @return Linear atlas containing one 1024-texel cubemap band.
+ * @param lastMip Last box-filtered level, zero to preserve the original sharp sky allocation.
+ * @return Linear atlas containing all requested sky levels with cross-face borders.
  */
 std::shared_ptr<const Texture> BakeDetailedSky(
     const std::function<glm::vec3(const glm::vec3&)>& sample,
-    int                                               faceSize) {
-    const int                  stride = faceSize + 2;
-    const PixelSize            atlasSize{kCubeColumns * stride, kCubeRows * stride};
+    int                                               faceSize,
+    int                                               lastMip) {
+    const auto atlasSize = lastMip ? CompactCubeAtlasSize(faceSize, lastMip, 8)
+                                   : PixelSize{kCubeColumns * (faceSize + 2),
+                                               kCubeRows * (faceSize + 2)};
     std::vector<std::uint16_t> pixels(std::size_t(atlasSize.width_) * atlasSize.height_ * 4);
-    const auto                 write = [&](int face, int x, int y, const glm::vec3& color) {
-        const auto packed = EncodeHalfRadiance(color);
-        std::ranges::copy(packed, pixels.begin() + CubeAtlasOffset(stride, face, x, y));
+
+    /*
+     * Downsample from the previous interior in the final upload allocation. A whole-atlas
+     * mip generator would mix unrelated faces and would also shrink the one-pixel borders.
+     */
+    const auto offset = [&](int level, int face, int x, int y) {
+        const int tile = (faceSize >> level) + 2;
+        const int left = level < 2 ? 0 : kCubeColumns * (faceSize / 2 + 2);
+        const int top  = CompactCubeBandTop(faceSize, level);
+        const int u    = left + (face % kCubeColumns) * tile + x + 1;
+        const int v    = top + (face / kCubeColumns) * tile + y + 1;
+        return std::size_t(v * atlasSize.width_ + u) * 4;
     };
-    const auto read = [&](int face, int x, int y) {
-        const auto offset = CubeAtlasOffset(stride, face, x, y);
+    const auto read = [&](int level, int face, int x, int y) {
+        const auto start = offset(level, face, x, y);
         return glm::vec3{
-            glm::unpackHalf1x16(pixels[offset]),
-            glm::unpackHalf1x16(pixels[offset + 1]),
-            glm::unpackHalf1x16(pixels[offset + 2])};
+            glm::unpackHalf1x16(pixels[start]),
+            glm::unpackHalf1x16(pixels[start + 1]),
+            glm::unpackHalf1x16(pixels[start + 2])};
     };
-    // Each worker writes a disjoint row. Gutter sampling starts after all interiors are ready.
-    ParallelFor(0, 6 * faceSize, [&](int row) {
-        const int face = row / faceSize;
-        const int y    = row % faceSize;
-        for (int x = 0; x < faceSize; ++x) {
-            const auto uv = (glm::vec2{x, y} + 0.5f) / static_cast<float>(faceSize);
-            write(face, x, y, sample(glm::normalize(CubeDirection(face, uv))));
-        }
-    });
-    FillCubeGutters(faceSize, read, write);
+
+    /*
+     * Finish each level before reading it. Interior rows are disjoint, and the gutter
+     * pass can safely borrow edge samples from any face once the workers have joined.
+     */
+    for (int level = 0; level <= lastMip; ++level) {
+        const int  size  = faceSize >> level;
+        const auto write = [&](int face, int x, int y, const glm::vec3& color) {
+            const auto packed = EncodeHalfRadiance(color);
+            std::ranges::copy(packed, pixels.begin() + offset(level, face, x, y));
+        };
+        ParallelFor(0, 6 * size, [&](int row) {
+            const int face = row / size;
+            const int y    = row % size;
+            for (int x = 0; x < size; ++x) {
+                if (level == 0) {
+                    const auto uv = (glm::vec2{x, y} + 0.5f) / static_cast<float>(size);
+                    write(face, x, y, sample(glm::normalize(CubeDirection(face, uv))));
+                    continue;
+                }
+                const auto a = read(level - 1, face, x * 2, y * 2);
+                const auto b = read(level - 1, face, x * 2 + 1, y * 2);
+                const auto c = read(level - 1, face, x * 2, y * 2 + 1);
+                const auto d = read(level - 1, face, x * 2 + 1, y * 2 + 1);
+                write(face, x, y, (a + b + c + d) * 0.25f);
+            }
+        });
+        FillCubeGutters(size, [&](int face, int x, int y) {
+            return read(level, face, x, y);
+        }, write);
+    }
     return Texture::FromRgba16f(atlasSize, std::move(pixels));
 }
 

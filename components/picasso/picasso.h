@@ -1,6 +1,6 @@
 /**
  * @file picasso.h
- * @brief Public entry point for Picasso CPU drawing.
+ * @brief Public entry point for Picasso drawing.
  */
 
 #ifndef XOS_PICASSO_PICASSO_H

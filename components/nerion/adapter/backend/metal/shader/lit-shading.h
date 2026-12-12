@@ -1,6 +1,6 @@
 /**
  * @file lit-shading.h
- * @brief Shared material and light evaluation compiled as GLSL and Metal Shading Language.
+ * @brief Metal forward material evaluation and light accumulation.
  */
 
 #ifndef NXR_ADAPTER_METAL_LIT_SHADING_H
@@ -11,7 +11,7 @@ namespace XOS::Nerion::Detail {
 /**
  * @brief Define normalization, derivatives and normal mapping for this backend.
  */
-inline constexpr auto litNormalFunctions = R"shader(
+inline constexpr auto kMetalLitNormalFunctions = R"shader(
 NXR_CONSTANT float nxrInvPi = 0.3183098861837907;
 NXR_CONSTANT float nxrEnvironmentMaxLevel = 5.0;
 
@@ -141,7 +141,7 @@ float3 NxrBumpedNormal(float3 n, float2x3 position, float2 heightGradient, float
 /**
  * @brief Read the packed Fresnel coefficients through this backend's material bindings.
  */
-inline constexpr auto litDfgSampling = R"shader(// Both Fresnel coefficients are stored as linearly filterable base-255 digit pairs.
+inline constexpr auto kMetalLitDfgSampling = R"shader(// Both Fresnel coefficients are stored as linearly filterable base-255 digit pairs.
 float2 NxrDfgLookup(float4 packedDfg) {
     return packedDfg.rb + packedDfg.ga * (1.0 / 255.0);
 }
@@ -235,9 +235,8 @@ float3 NxrEnvironmentIrradiance(texture2d<float> map, sampler filterSampler, flo
                                 atlas.base * exp2(-atlas.lastBand), atlas);
 }
 
-float3 NxrEnvironmentRadiance(texture2d<float> map, sampler filterSampler, float3 ray, float roughness,
+float3 NxrEnvironmentBands(texture2d<float> map, sampler filterSampler, float3 ray, float bandPosition,
                               float4 environment, NxrRadianceLayout atlas) {
-    float bandPosition = roughness * (2.0 - roughness) * atlas.lastBand;
     float band = floor(bandPosition);
     float nominal = atlas.base * exp2(-band);
     float4 address = NxrEnvironmentAddress(ray, environment.yz);
@@ -250,6 +249,12 @@ float3 NxrEnvironmentRadiance(texture2d<float> map, sampler filterSampler, float
     return mix(sharp, soft, bandPosition - band);
 }
 
+float3 NxrEnvironmentRadiance(texture2d<float> map, sampler filterSampler, float3 ray, float roughness,
+                              float4 environment, NxrRadianceLayout atlas) {
+    float bandPosition = roughness * (2.0 - roughness) * atlas.lastBand;
+    return NxrEnvironmentBands(map, filterSampler, ray, bandPosition, environment, atlas);
+}
+
 float3 NxrEnvironmentRadiance(texture2d<float> map, sampler filterSampler, float3 ray, float roughness, float4 environment) {
     return NxrEnvironmentRadiance(map, filterSampler, ray, roughness, environment,
                                   NxrRadianceAtlas(map, environment.w < 0.0));
@@ -260,7 +265,7 @@ float3 NxrEnvironmentRadiance(texture2d<float> map, sampler filterSampler, float
 /**
  * @brief Lighting evaluation shared by both fragment entry points.
  */
-inline constexpr auto litShadingBody = R"shader(
+inline constexpr auto kMetalLitShadingBody = R"shader(
     // A shadow receiver uses only its geometric normal. Skip gradients and material samples.
     int materialMaps = int(material[5].w);
     float4 rasterCoverage = float4(float(alphaToCoverage), rasterMaterial.coverage.y, clipCoverage, 0.0);
@@ -343,7 +348,7 @@ inline constexpr auto litShadingBody = R"shader(
         float4 color(0.0);
         // The unshadowed specialization has no atlas resources in its signature.
         if (NXR_RECEIVE_SHADOWS) {
-            color = NxrShadowMaterialColor(NXR_SHADOW_MATERIAL_ARGUMENTS input.position,
+            color = NxrShadowMaterialColor(lighting, shadowData, shadowMap, input.position,
                 worldPosition, normal, material[0].rgb, material[7].w, (materialMaps & 524288) != 0);
         if (alphaToCoverage) {
             color *= clipCoverage;

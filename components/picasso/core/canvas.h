@@ -1,10 +1,14 @@
 /**
  * @file canvas.h
- * @brief Stateful immediate drawing interface for CPU images.
+ * @brief Stateful immediate drawing interface for CPU and GPU targets.
  */
 
 #ifndef XOS_PICASSO_CORE_CANVAS_H
 #define XOS_PICASSO_CORE_CANVAS_H
+
+#if defined(XOS_PICASSO_HAS_XPU)
+#include "../xpu/backend/host-context.h"
+#endif
 
 #include "blend-operator.h"
 #include "canvas-info.h"
@@ -32,6 +36,12 @@
 
 namespace XOS::Picasso {
 
+#if defined(XOS_PICASSO_HAS_XPU)
+namespace Xpu::Detail {
+class Renderer;
+}
+#endif
+
 class CanvasRecorder;
 class ImageSnapshot;
 
@@ -55,6 +65,61 @@ public:
      * @param image Borrowed target that outlives this canvas.
      */
     explicit Canvas(Image& image) noexcept;
+
+#if defined(XOS_PICASSO_HAS_XPU)
+    /**
+     * @brief Create an offscreen GPU canvas.
+     * @param width Positive pixel width.
+     * @param height Positive pixel height.
+     * @param backend Requested API.
+     * @throws std::invalid_argument For invalid dimensions.
+     * @throws std::runtime_error If GPU initialization fails.
+     */
+    Canvas(int width, int height, Xpu::Backend backend = Xpu::Backend::AUTOMATIC)
+        : Canvas(width, height, Xpu::HostContext{backend}) {
+    }
+
+    /**
+     * @brief Reuse a graphics environment on the caller's submission thread.
+     * @param width Horizontal pixels.
+     * @param height Vertical pixels.
+     * @param host Matching native handles valid through canvas destruction.
+     * @throws std::invalid_argument For inconsistent dimensions or handles.
+     * @throws std::runtime_error If initialization fails.
+     */
+    Canvas(int width, int height, const Xpu::HostContext& host);
+
+    /**
+     * @brief Rebind required GLES state on the next submission after external GL calls.
+     */
+    void ResetStatus() noexcept;
+
+    /**
+     * @brief Host spelling for the GLES state invalidation hook.
+     */
+    void resetStatus() noexcept {
+        ResetStatus();
+    }
+
+    /**
+     * @brief Query the active adapter API.
+     * @return Device API or no value for a software canvas.
+     */
+    [[nodiscard]] std::optional<Xpu::Backend> GetBackend() const noexcept;
+
+    /**
+     * @brief Submit pending draws and synchronize the queue.
+     * @throws std::runtime_error On GPU failure.
+     */
+    void Wait();
+
+    /**
+     * @brief Submit and read back the full target.
+     * @return Owned premultiplied ARGB snapshot.
+     * @throws std::runtime_error On GPU failure.
+     */
+    [[nodiscard]] std::unique_ptr<Image> Readback();
+#endif
 
     /**
      * @brief Transfers the canvas, its drawing state and any saved layers.
@@ -105,13 +170,13 @@ public:
     [[nodiscard]] static Canvas ForMemory(PixelBuffer pixels);
 
     /**
-     * @brief Submits the current image to a window or external strided buffer.
+     * @brief Submits pending GPU work or presents to a window or external strided buffer.
      */
     void Flush();
 
     /**
      * @brief Borrows the current native raster before any presentation conversion.
-     * @details A recording canvas materializes the current root pixels on demand.
+     * @details A recording or GPU canvas materializes the current root pixels on demand.
      * @return Borrowed image. A recording preview is invalidated by Finish or destruction.
      */
     [[nodiscard]] const Image& Target() const;
@@ -295,7 +360,7 @@ public:
      * @param rule Interior rule for the clipping geometry.
      * @param tolerance Maximum control deviation in device pixels.
      */
-    void Clip(const Path& path, FillRule rule = FillRule::WINDING, double tolerance = 0.1);
+    void Clip(const Path& path, FillRule rule = FillRule::PATH, double tolerance = 0.1);
 
     /**
      * @brief Intersects the current clip using explicit fill and coverage settings.
@@ -347,6 +412,28 @@ public:
     void DrawImage(const ImageSnapshot& image, Point origin = {}, const Paint& paint = {});
 
 private:
+
+#if defined(XOS_PICASSO_HAS_XPU)
+    /**
+     * @brief Preserve painter order before software-only operations until a root Clear.
+     * @throws std::runtime_error On GPU readback failure.
+     */
+    void UseRaster();
+
+    /**
+     * @brief Submit an eligible solid rectangle or route complex geometry through Draw.
+     * @param rectangle User-space rectangle.
+     * @param paint Shared Picasso source and stroke settings.
+     * @throws std::invalid_argument On invalid geometry.
+     */
+    void DrawDeviceRect(Rect rectangle, const Paint& paint);
+
+    /**
+     * @brief Optional hardware queue and the current frame's software fallback status.
+     */
+    std::unique_ptr<Xpu::Detail::Renderer> device_;
+    bool                                   software_ = false;
+#endif
 
     friend class Platform;
     friend class CanvasRecorder;

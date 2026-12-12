@@ -61,8 +61,21 @@ void VerifyDevice(
     retained.ConfigureRenderer([&](XOS::Nerion::Isolated&) { ++setups; });
     retained.SetSize({32, 32});
     retained.Layout({32, 32});
+
+    /*
+     * A surface may be ready before its producer is registered. Repainting on the
+     * same device after registration must recover without changing the scene or size.
+     */
+    retained.Paint(*surface->getCanvas());
+    if (retained.GetRenderer() || setups != 0 || retained.GetLastError().empty()) {
+        throw std::runtime_error("A viewport without a host did not report the missing producer");
+    }
     {
         XOS::UI::Detail::NerionHost host(gpu, options);
+        retained.Paint(*surface->getCanvas());
+        if (!retained.GetRenderer() || setups != 1 || !retained.GetLastError().empty()) {
+            throw std::runtime_error("A late host registration did not recover the viewport");
+        }
         VerifyViewport(*surface);
         VerifySambaViewport(*surface, model);
         retained.Paint(*surface->getCanvas());

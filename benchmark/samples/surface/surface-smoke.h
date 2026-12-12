@@ -133,6 +133,11 @@ private:
     SkiaView*  skia_view_{};
 
     /**
+     * @brief Expected output encoding inferred solely from successful window operations.
+     */
+    bool attached_{};
+
+    /**
      * @brief Remember the actual host framebuffer and the scale of the manually painted HUD.
      */
     PixelSize extent_{};

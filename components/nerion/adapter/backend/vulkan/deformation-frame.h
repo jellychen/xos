@@ -105,7 +105,7 @@ public:
     }
 
     /**
-     * @brief Select only the packet charged with uploading each distinct pose.
+     * @brief Select the packet preparing each distinct geometry and pose binding.
      * @param index Draw index in the current frame.
      * @return True for the owning draw, false for rigid draws and borrowed poses.
      */

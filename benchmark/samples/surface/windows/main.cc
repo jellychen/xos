@@ -152,7 +152,7 @@ private:
 /**
  * @brief Start the Win32 Surface regression on the thread that owns the windows.
  * @param argc Number of native program arguments.
- * @param argv Optional GLES/Vulkan choice, ANGLE directory and Skia flag.
+ * @param argv Optional GLES, Vulkan or D3D12 selection, ANGLE directory and capture options.
  * @return One on failure or zero after rendering into both window generations.
  */
 int main(int argc, char** argv) {

@@ -9,6 +9,7 @@ on:
       - benchmark/xcom/**
       - common/json/**
       - common/numerics/secure-random.*
+      - common/numerics/sha1-block.h
       - common/strings/utf8.*
       - common/types/result.h
       - common/types/system-support.h
@@ -66,6 +67,20 @@ jobs:
           cmake -S benchmark/xcom -B out -DCMAKE_BUILD_TYPE=Release
           cmake --build out --parallel 4 --config Release
           ctest --test-dir out -C Release --output-on-failure
+      - name: Load plugins across the default Linux toolchain and Clang
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S benchmark/xcom -B out-clang -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build out-clang --parallel 4
+          check_pair() {
+            "$1/xcom_tests" "$2/libxcom_fixture.so"
+            "$1/xcom_loader_tests" "$2/libxcom_fixture.so" "$2/libxcom_fixture_foreign.so" \
+              "$2/libxcom_fixture_incompatible.so" "$2/libxcom_fixture_malformed.so" \
+              "$2/libxcom_fixture_data.so"
+          }
+          check_pair out out-clang
+          check_pair out-clang out
       - name: Test POSIX entry lookup without ELF export enumeration
         if: runner.os == 'Linux'
         run: |

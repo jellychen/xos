@@ -25,11 +25,43 @@ struct FutexBucket {
     /**
      * @brief First and last waiting thread, null when empty.
      */
-    Thread* first_;
-    Thread* last_;
+    Thread*  first_;
+    Thread*  last_;
+    unsigned lock_;
 };
 
-// CPU 0 serializes the compare-and-park, enqueue, wake, and requeue operations.
+/**
+ * @brief Protects the user-word comparison and matching waiter list as one operation.
+ * Only the scheduler takes a second lock for requeue. Workers never nest locks,
+ * and no owner may recall a worker while holding a bucket.
+ */
+class BucketGuard {
+public:
+
+    explicit BucketGuard(FutexBucket* bucket) noexcept : bucket_(bucket) {
+        if (bucket_) {
+            while (__atomic_exchange_n(&bucket_->lock_, 1u, __ATOMIC_ACQUIRE)) {
+                while (__atomic_load_n(&bucket_->lock_, __ATOMIC_RELAXED)) {
+                    asm volatile("yield");
+                }
+            }
+        }
+    }
+
+    ~BucketGuard() noexcept {
+        if (bucket_) {
+            __atomic_store_n(&bucket_->lock_, 0u, __ATOMIC_RELEASE);
+        }
+    }
+
+    BucketGuard(const BucketGuard&)            = delete;
+    BucketGuard& operator=(const BucketGuard&) = delete;
+
+private:
+
+    FutexBucket* bucket_;
+};
+
 constexpr unsigned     kSmallBucketCount = 32;
 constinit FutexBucket  g_smallBuckets[kSmallBucketCount]{};
 constinit FutexBucket* g_buckets    = g_smallBuckets;
@@ -78,8 +110,9 @@ FutexBucket& BucketFor(const Process& process, uintptr_t address) noexcept {
  */
 void InsertWaiter(FutexBucket& bucket, Thread& thread) noexcept {
     // Ordinary waiters append in constant time. RT waiters pass only lower priorities.
-    Thread* previous = bucket.last_;
-    while (previous != nullptr && previous->priority_ < thread.priority_) {
+    thread.futex_priority_ = static_cast<unsigned char>(thread.priority_);
+    Thread* previous       = bucket.last_;
+    while (previous != nullptr && previous->futex_priority_ < thread.futex_priority_) {
         previous = previous->futex_previous_;
     }
     Thread* next           = previous == nullptr ? bucket.first_ : previous->futex_next_;
@@ -125,18 +158,31 @@ void DetachWaiter(FutexBucket& bucket, Thread& thread) noexcept {
  * @param mask Bitset matched against each waiter.
  * @param requeue Maximum number to move without making them runnable.
  * @param target Second futex address, used when requeue is nonzero.
+ * @param compare Optional compare-requeue arguments, checked with both queues locked.
  * @return Number woken or requeued.
  */
 int WakeOrRequeue(
-    const Process& process,
-    uintptr_t      address,
-    unsigned       wakes,
-    uint32_t       mask,
-    unsigned       requeue = 0,
-    uintptr_t      target  = 0) noexcept {
+    const Process&  process,
+    uintptr_t       address,
+    unsigned        wakes,
+    uint32_t        mask,
+    unsigned        requeue = 0,
+    uintptr_t       target  = 0,
+    const uint64_t* compare = nullptr) noexcept {
     FutexBucket& source      = BucketFor(process, address);
     FutexBucket& destination = requeue != 0 ? BucketFor(process, target) : source;
-    int          affected    = 0;
+    BucketGuard  sourceGuard(&source);
+    BucketGuard  targetGuard(&source == &destination ? nullptr : &destination);
+    if (compare) {
+        uint32_t actual = 0;
+        if (!process.space_.ReadFutexWord(compare[0], actual)) {
+            return -kFault;
+        }
+        if (actual != static_cast<uint32_t>(compare[5])) {
+            return -kAgain;
+        }
+    }
+    int affected = 0;
     for (Thread* pending = source.first_; pending != nullptr && (wakes != 0 || requeue != 0);) {
         Thread& other = *pending;
         pending       = other.futex_next_;
@@ -148,9 +194,16 @@ int WakeOrRequeue(
             --wakes;
             DetachWaiter(source, other);
             AssignKey(other, 0);
-            other.futex_mask_          = 0;
+            other.futex_mask_ = 0;
+            if (other.worker_wait_) {
+                // Collection will publish the result once the worker has saved its frame.
+                ++affected;
+                continue;
+            }
             other.frame_.registers_[0] = 0;
             other.parked_call_         = ThreadState::FREE;
+            // The waker may immediately park on a reply or release more peers.
+            other.local_handoff_ = other.process_ == &process ? Handoff::FUTEX : Handoff::NONE;
             SetThreadState(other, ThreadState::RUNNABLE);
             other.deadline_ = 0;
         } else {
@@ -171,7 +224,7 @@ int WakeOrRequeue(
  * @param space Caller address space.
  * @param address User timespec pointer, or zero for an unbounded wait.
  * @param absolute True for FUTEX_WAIT_BITSET.
- * @param realtime True if the Linux realtime clock flag is set.
+ * @param realtime True if the compatibility realtime clock flag is set.
  * @param deadline Output expiration counter or zero.
  * @return Zero or a negative ABI error.
  */
@@ -239,7 +292,9 @@ void InitializeFutexQueues(unsigned capacity) noexcept {
  */
 void RemoveFutexWait(Thread& thread) noexcept {
     if (thread.futex_mask_ != 0) {
-        DetachWaiter(BucketFor(*thread.process_, thread.futex_), thread);
+        FutexBucket& bucket = BucketFor(*thread.process_, thread.futex_);
+        BucketGuard  guard(&bucket);
+        DetachWaiter(bucket, thread);
         AssignKey(thread, 0);
         thread.futex_mask_ = 0;
     }
@@ -252,13 +307,63 @@ void RemoveFutexWait(Thread& thread) noexcept {
 void ReorderFutexWait(Thread& thread) noexcept {
     if (thread.futex_mask_ != 0) {
         FutexBucket& bucket = BucketFor(*thread.process_, thread.futex_);
+        BucketGuard  guard(&bucket);
         DetachWaiter(bucket, thread);
         InsertWaiter(bucket, thread);
     }
 }
 
+bool ResidentFutex(const AddressSpace& space, const uint64_t* args) noexcept {
+    const unsigned op = args[1] & ~(kFutexPrivate | kFutexRealtime);
+    const bool wait = op == kFutexWait || op == kFutexWaitBitset;
+    const bool wake = op == kFutexWake || op == kFutexWakeBitset;
+    return (args[1] & kFutexPrivate) && (wake || (wait && !args[3])) &&
+           space.CanReadDirect(args[0], sizeof(uint32_t));
+}
+
 /**
- * @brief Serializes the compare-and-park or wake decision on the single kernel CPU.
+ * @brief Handles private untimed waits and uncontended wakeups on the calling CPU.
+ * @details Only CPU 0 changes scheduling state. A wake before collection removes
+ * the waiter and clears its mask, leaving the worker's register frame untouched.
+ */
+bool TryWorkerFutex(Thread& thread, uint64_t* args) noexcept {
+    const unsigned op   = args[1] & ~(kFutexPrivate | kFutexRealtime);
+    const bool     wait = op == kFutexWait || op == kFutexWaitBitset;
+    const bool     wake = op == kFutexWake || op == kFutexWakeBitset;
+    if (!(args[1] & kFutexPrivate) || args[0] % 4 ||
+        ((args[1] & kFutexRealtime) && op != kFutexWaitBitset) ||
+        (!(wait && !args[3]) && !(wake && args[2] <= INT32_MAX))) {
+        return false;
+    }
+    const uint32_t mask    = op == kFutexWaitBitset || op == kFutexWakeBitset
+                                 ? static_cast<uint32_t>(args[5])
+                                 : UINT32_MAX;
+    Process&       process = *thread.process_;
+    FutexBucket&   bucket  = BucketFor(process, args[0]);
+    BucketGuard    guard(&bucket);
+    if (!mask || (wake && bucket.first_)) {
+        return false;
+    }
+    uint32_t actual = 0;
+    if (!process.space_.ReadFutexWord(args[0], actual)) {
+        // A pending file or compressed leaf is resolved after releasing the
+        // bucket and returning to the scheduler. Keep syscall arguments intact.
+        return false;
+    } else if (wake) {
+        args[0] = 0;
+    } else if (actual != static_cast<uint32_t>(args[2])) {
+        args[0] = -kAgain;
+    } else {
+        thread.futex_       = args[0];
+        thread.futex_mask_  = mask;
+        thread.worker_wait_ = true;
+        InsertWaiter(bucket, thread);
+    }
+    return true;
+}
+
+/**
+ * @brief Performs a scheduler-side compare-and-park, wake or requeue.
  * @param thread Caller and futex address-space owner.
  * @param args Futex arguments, unchanged from EL0.
  * @return Number of affected waiters, negated error, or kParkOnFutex.
@@ -271,7 +376,7 @@ int WaitOnFutex(Thread& thread, const uint64_t* args) noexcept {
     }
     Process& process = *thread.process_;
     uint32_t actual  = 0;
-    if (!process.space_.Read(&actual, args[0], sizeof(actual))) {
+    if (!process.space_.ReadFutexWord(args[0], actual)) {
         return -kFault;
     }
     const bool      local  = (args[1] & kFutexPrivate) != 0;
@@ -284,6 +389,11 @@ int WaitOnFutex(Thread& thread, const uint64_t* args) noexcept {
     switch (operation) {
     case kFutexWait:
     case kFutexWaitBitset: {
+        FutexBucket& bucket = BucketFor(process, key);
+        BucketGuard  guard(&bucket);
+        if (!process.space_.ReadFutexWord(args[0], actual)) {
+            return -kFault;
+        }
         if (actual != static_cast<uint32_t>(args[2])) {
             return -kAgain;
         }
@@ -295,7 +405,7 @@ int WaitOnFutex(Thread& thread, const uint64_t* args) noexcept {
         AssignKey(thread, key);
         thread.futex_mask_ = mask;
         thread.deadline_   = deadline;
-        InsertWaiter(BucketFor(process, key), thread);
+        InsertWaiter(bucket, thread);
         SetThreadState(thread, ThreadState::FUTEX);
         return kParkOnFutex;
     }
@@ -310,14 +420,18 @@ int WaitOnFutex(Thread& thread, const uint64_t* args) noexcept {
         if (!process.space_.Allows(args[4], 4, MemoryAccess::READ_ONLY)) {
             return -kFault;
         }
-        if (operation == kFutexCompareRequeue && actual != static_cast<uint32_t>(args[5])) {
-            return -kAgain;
-        }
         const uintptr_t target = KeyFor(process, args[4], local);
         if (target == key || ((key ^ target) & kSharedKey)) {
             return -kInvalid;
         }
-        return WakeOrRequeue(process, key, args[2], UINT32_MAX, args[3], target);
+        return WakeOrRequeue(
+            process,
+            key,
+            args[2],
+            UINT32_MAX,
+            args[3],
+            target,
+            operation == kFutexCompareRequeue ? args : nullptr);
     }
     default: return -kNotImplemented;
     }

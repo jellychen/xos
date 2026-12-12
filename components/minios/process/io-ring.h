@@ -11,12 +11,20 @@ namespace XOS::MiniOS::Detail {
 
 struct Process;
 struct Thread;
+struct WaitQueue;
 struct OpenDescription;
 
 /**
  * @brief Creates a ring and publishes its ABI layout.
  */
 [[nodiscard]] int CreateRing(Process& process, uint64_t count, uintptr_t output) noexcept;
+/**
+ * @brief Registers or unregisters writable ranges or a completion counter in a ring.
+ * @param process Calling address space owner.
+ * @param args Ring descriptor, operation, vector address and count.
+ * @return Zero or negative error.
+ */
+[[nodiscard]] int RegisterRing(Process& process, const uint64_t* args) noexcept;
 /**
  * @brief Maps a shared ring region into the caller.
  */
@@ -25,12 +33,19 @@ struct OpenDescription;
  * @brief Submits operations or resumes a completion wait.
  */
 [[nodiscard]] int EnterRing(Thread& thread, const uint64_t* args, bool retry) noexcept;
+/** @brief Borrows this ring's private completion wait queue. */
+WaitQueue& RingWaitQueue(OpenDescription& file) noexcept;
 /**
  * @brief Returns poll readiness for the ring descriptor.
  */
 [[nodiscard]] uint16_t RingEvents(OpenDescription& file) noexcept;
 /**
- * @brief Samples outstanding transfers and polls at scheduler and device boundaries.
+ * @brief Marks a changed source for deferred service without entering the I/O path.
+ * @param file Open description publishing a change.
+ */
+void NotifyRingSource(OpenDescription& file) noexcept;
+/**
+ * @brief Drains changed sources and samples devices without explicit notifications.
  */
 void RefreshRingPolls() noexcept;
 /**

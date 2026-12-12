@@ -33,7 +33,7 @@ struct ElfImage {
  * @param space Inactive empty address space. A failed load leaves it empty.
  * @param image Borrowed ELF image bytes.
  * @param size Total image bytes.
- * @param linuxAbi True for a Linux executable with a supported low or legacy load base.
+ * @param compatAbi True for a compatibility executable with a supported low or legacy load base.
  * @param info Receives entry and program-header information.
  * @return Zero or a negative ABI error.
  */
@@ -41,7 +41,7 @@ struct ElfImage {
     AddressSpace&        space,
     const unsigned char* image,
     size_t               size,
-    bool                 linuxAbi,
+    bool                 compatAbi,
     ElfImage&            info) noexcept;
 
 }  // namespace XOS::MiniOS::Detail

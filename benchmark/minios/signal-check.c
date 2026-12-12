@@ -302,7 +302,7 @@ static int check_blocked_sigwait(void) {
 
     siginfo_t info;
     const struct timespec limit = {1, 0};
-    // musl's public sigtimedwait retries EINTR. Check the Linux syscall boundary directly,
+    // musl's public sigtimedwait retries EINTR. Check the reference kernel syscall boundary directly,
     // then use the unmodified libc wrapper to consume the queued signal.
 #if defined(MINIOS_NATIVE_POSIX)
     const long interrupted = sigtimedwait(&set, &info, &limit);

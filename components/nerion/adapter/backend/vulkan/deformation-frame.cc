@@ -11,6 +11,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <new>
 #include <stdexcept>
@@ -273,10 +274,18 @@ void VulkanDeformationFrame::Prepare(
     binding_writes_.clear();
 
     std::size_t bytes = 0;
-    // A whole pose shares its descriptors and offsets. Distinct per-placement morphs can still
-    // address the same immutable joint matrices using an independent palette offset.
-    std::unordered_map<const DrawPose*, std::size_t> firstDraw;
-    std::unordered_map<const Matrix*, std::uint32_t> paletteOffsets;
+    /*
+     * Primitives sharing a skeleton can have different vertex counts, joint
+     * indices and weights. Share the descriptor only for the exact geometry
+     * and pose pair. The separate palette table still uploads matrices once.
+     */
+    using BindingKey       = std::pair<const Geometry*, const DrawPose*>;
+    const auto hashBinding = [](const BindingKey& key) noexcept {
+        return std::hash<const Geometry*>{}(key.first) ^
+               std::rotl(std::hash<const DrawPose*>{}(key.second), 13);
+    };
+    std::unordered_map<BindingKey, std::size_t, decltype(hashBinding)> firstDraw;
+    std::unordered_map<const Matrix*, std::uint32_t>                   paletteOffsets;
     // Mesh shaders use per-draw pose offsets into the full slot buffer. All poses on one
     // geometry therefore need only one set, even when their influence ranges differ.
     std::unordered_map<const Geometry*, std::size_t> meshBindings;
@@ -290,8 +299,9 @@ void VulkanDeformationFrame::Prepare(
         if (draws_.empty()) {
             draws_.resize(draws.size());
         }
-        auto& prepared             = draws_[index];
-        const auto [source, first] = firstDraw.try_emplace(draw.pose_.get(), index);
+        auto& prepared = draws_[index];
+        const auto [source, first] =
+            firstDraw.try_emplace(BindingKey{draw.geometry_.get(), draw.pose_.get()}, index);
         if (!first) {
             prepared.pose_source_ = source->second;
             continue;

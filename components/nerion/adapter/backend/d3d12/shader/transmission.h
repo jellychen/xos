@@ -6,7 +6,7 @@
 #ifndef NXR_ADAPTER_D3D12_SHADER_TRANSMISSION_H
 #define NXR_ADAPTER_D3D12_SHADER_TRANSMISSION_H
 
-#include "../../../transmission-shading.h"
+#include "transmission-shading.h"
 
 #include <string>
 
@@ -48,7 +48,7 @@ float3 TransmissionUnit(float3 value) {
     return value*rsqrt(max(dot(value,value),1e-20));
 }
 )hlsl");
-    source.append(kTransmissionShadingFunctions);
+    source.append(kD3D12TransmissionShadingFunctions);
     source.append("\n#undef mix\n#undef NxrUnit\n#undef NXR_DX\n#undef NXR_DY\n");
 }
 

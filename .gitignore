@@ -36,7 +36,14 @@ CMakeCache.txt
 !/components/flexbox-layouter/yoga/LICENSE
 /components/interpreter/quickjs/upstream/*
 !/components/interpreter/quickjs/upstream/LICENSE
+/components/glsl/compiler/parser/syntax.y
 /components/toml/vendor/
+/components/picasso/geometry/boolean/curve/
+/components/picasso/geometry/boolean/graph/
+/components/picasso/geometry/boolean/intersection/
+/components/picasso/geometry/boolean/convexity.cc
+/components/picasso/geometry/boolean/rectangle.cc
+/components/picasso/geometry/boolean/sort.h
 /components/nerion/asset/*/vendor/
 /components/nerion/asset/meshopt/indexcodec.cc
 /components/nerion/asset/meshopt/vertexcodec.cc

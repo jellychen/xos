@@ -449,6 +449,7 @@ Region::Region(std::span<const PixelRect> rectangles) {
  * @return Filled pixels after intersection with the clip.
  */
 Region Region::FromPath(const Path& path, const Region& clip, FillRule rule, double tolerance) {
+    rule = path.ResolveFillRule(rule);
     Detail::RegionBuilder writer;
     Detail::RasterizePath(
         path,

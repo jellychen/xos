@@ -133,12 +133,19 @@ void ProfileOfficialGlassFrames(
 template <class SetPose>
 [[nodiscard]] Image CaptureOfficialFrames(
     Isolated&                 renderer,
-    const SceneView&          view,
+    const View&               view,
     const SetPose&            pose,
     std::span<const unsigned> frames = kOfficialCaptureFrames,
     OutputTransform           output = {.srgb_ = true, .srgb_before_resolve_ = true},
     bool                      standalone = false) {
-    // Match the physical canvas and default sRGB encoding used by the browser tests.
+    /*
+     * A group has no single lens. Keep the direct-scene path limited to
+     * actual SceneViews so a camera array always visits all child viewports.
+     */
+    const auto* single = standalone ? dynamic_cast<const SceneView*>(&view) : nullptr;
+    if (standalone && !single) {
+        throw std::invalid_argument("Standalone capture requires one scene view");
+    }
     renderer.SetClearColor({0, 0, 0, 1});
     renderer.SetOutputTransform(output);
     Image sheet{
@@ -149,8 +156,8 @@ template <class SetPose>
     sheet.pixels_.reserve(static_cast<std::size_t>(sheet.size_.width_) * sheet.size_.height_ * 4);
     for (const auto frame : frames) {
         pose(frame);
-        const auto image = standalone
-            ? renderer.RenderToImage(view.GetScene(), view.Camera(), kOfficialCaptureSize)
+        const auto image = single
+            ? renderer.RenderToImage(single->GetScene(), single->Camera(), kOfficialCaptureSize)
             : renderer.RenderToImage(view, kOfficialCaptureSize);
         sheet.pixels_.insert(sheet.pixels_.end(), image.pixels_.begin(), image.pixels_.end());
     }
@@ -170,7 +177,7 @@ template <class SetPose>
 template <class SetPose, class Setup = decltype([](Detail::Device&, Detail::Compositor&) {})>
 void BenchmarkOfficialFrames(
     const IsolatedOptions& options,
-    const SceneView&       view,
+    const View&            view,
     const SetPose&         pose,
     OutputTransform        output = {.srgb_ = true, .srgb_before_resolve_ = true},
     const Setup&           setup = {},

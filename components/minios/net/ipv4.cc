@@ -14,6 +14,7 @@
 #include "abi/syscall.h"
 #include "arch/arm64/clock.h"
 #include "drivers/virtio-net.h"
+#include "fs/file-system.h"
 #include "net/wire.h"
 
 namespace XOS::MiniOS::Detail {
@@ -505,6 +506,70 @@ int SendDhcpPacket(
         return SendFrame(source, destination, 17, udp, kUdpHeader + length, kBroadcast);
     }
     return SendIpv4(source, destination, 17, udp, kUdpHeader + length);
+}
+
+/**
+ * @brief Routes a committed file slice through a shared block and NIC DMA slot.
+ * @param process File owner.
+ * @param source Bound or wildcard local endpoint.
+ * @param destination External peer.
+ * @param fd Readable input descriptor.
+ * @param offset Explicit file position.
+ * @param length Number of application bytes.
+ * @return Queued payload length or negative error.
+ */
+int SendFileDatagram(Process& process, Endpoint source, Endpoint destination, uint64_t fd,
+                     uint64_t offset, unsigned length) noexcept {
+    using namespace Abi;
+    constexpr unsigned headroom = 64;
+    constexpr unsigned headers = kEthernet + kIpv4 + kUdpHeader;
+    static_assert(headroom >= headers + 12 && kTxStorage >= headroom + 3 * 512);
+    const auto& config = GetIpv4Config();
+    if (!GetEthernetAddress() || !config.address_ || destination.address_ == kLoopbackIpv4 ||
+        destination.address_ == config.address_ ||
+        (source.address_ && source.address_ != config.address_)) {
+        return -kNetworkUnreachable;
+    }
+    source.address_ = config.address_;
+    const bool onLink = ((destination.address_ ^ config.address_) & config.mask_) == 0;
+    const uint32_t hop = onLink ? destination.address_ : config.router_;
+    if (!hop) {
+        return -kNetworkUnreachable;
+    }
+    const auto* neighbor = FindNeighbor(hop);
+    if (!neighbor) {
+        SendArp(1, hop, nullptr);
+        return -kAgain;
+    }
+    unsigned slot;
+    auto* storage = ReserveEthernet(slot);
+    if (!storage) {
+        return -kAgain;
+    }
+    const int skip = ReadFileDma(process, fd, offset, length, storage + headroom,
+                                 kTxStorage - headroom);
+    if (skip < 0) {
+        static_cast<void>(CommitEthernet(slot, 0, 0));
+        return skip;
+    }
+    /*
+     * Prefix and suffix sectors may contain other files. Publish only the
+     * verified byte window, with fresh protocol headers and cleared padding.
+     */
+    const unsigned start = headroom + skip - headers;
+    auto* frame = storage + start;
+    __builtin_memset(frame, 0, headers);
+    SetFrame(frame, neighbor->mac_, kIpv4Type);
+    const auto packet = static_cast<uint16_t>(kUdpHeader + length);
+    SetIpv4(frame + kEthernet, source.address_, destination.address_, 17, packet);
+    auto* udp = frame + kEthernet + kIpv4;
+    WriteBe16(udp, source.port_);
+    WriteBe16(udp + 2, destination.port_);
+    WriteBe16(udp + 4, packet);
+    const auto checksum = FinishChecksum(AccumulateChecksum(
+        Ipv4PseudoSum(source.address_, destination.address_, packet, 17), udp, packet));
+    WriteBe16(udp + 6, checksum ? checksum : 0xffff);
+    return CommitEthernet(slot, start, headers + length) ? static_cast<int>(length) : -kIo;
 }
 
 }  // namespace XOS::MiniOS::Detail

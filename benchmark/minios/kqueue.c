@@ -9,6 +9,7 @@
 #include "user/include/sys/event.h"
 #include "user/include/sys/eventfd.h"
 #include "user/include/sys/select.h"
+#include "user/include/sys/mman.h"
 #include "user/include/sys/timerfd.h"
 #include "user/include/sys/wait.h"
 #include "user/include/unistd.h"
@@ -68,6 +69,20 @@ static void CheckPipes(int q) {
     event = Next(q, r, EVFILT_READ);
     CHECK((event.flags & EV_EOF) && event.data == 1);
     CHECK(!close(r) && Empty(q));
+}
+
+static void CheckLocalPair(int q) {
+    int ends[2];
+    CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, ends));
+    CHECK(!Modify(q, ends[0], EVFILT_READ, EV_ADD | EV_CLEAR));
+    CHECK(!Modify(q, ends[1], EVFILT_WRITE, EV_ADD | EV_ONESHOT));
+    CHECK(Next(q, ends[1], EVFILT_WRITE).data == 65536 && Empty(q));
+    CHECK(write(ends[1], "last", 4) == 4);
+    CHECK(Next(q, ends[0], EVFILT_READ).data == 4 && Empty(q));
+    CHECK(!shutdown(ends[1], SHUT_WR));
+    struct kevent eof = Next(q, ends[0], EVFILT_READ);
+    CHECK((eof.flags & EV_EOF) && eof.data == 4);
+    CHECK(!close(ends[0]) && !close(ends[1]) && Empty(q));
 }
 
 static void CheckTargets(int q) {
@@ -133,6 +148,32 @@ static void CheckVnode(int q) {
     CHECK(Next(q, fd, EVFILT_VNODE).fflags == NOTE_WRITE);
     CHECK(!unlink("/moved") && Next(q, fd, EVFILT_VNODE).fflags == NOTE_DELETE);
     CHECK(!close(fd) && write(writer, "c", 1) == 1 && Empty(q) && !close(writer));
+}
+
+/* An old memory-backed modification must not be reported to a new watcher. */
+static void CheckMappedVnode(int q) {
+    int fd = open("/watch-map", O_RDWR | O_CREAT | O_TRUNC, 0600);
+    CHECK(fd >= 0 && !ftruncate(fd, 4096));
+    unsigned char* view = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    CHECK(view != MAP_FAILED);
+    view[11] = 1;
+    CHECK(!msync(view, 4096, MS_SYNC));
+    struct kevent note;
+    EV_SET(&note, fd, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE, 0, 0);
+    CHECK(!kevent(q, &note, 1, 0, 0, 0));
+    CHECK(!msync(view, 4096, MS_SYNC) && Empty(q));
+    view[11] = 2;
+    view[4095] = 3;
+    CHECK(!msync(view, 4096, MS_SYNC));
+    CHECK(Next(q, fd, EVFILT_VNODE).fflags == NOTE_WRITE && Empty(q));
+    CHECK(!msync(view, 4096, MS_SYNC) && Empty(q));
+    CHECK(!Modify(q, fd, EVFILT_VNODE, EV_DELETE));
+    view[11] = 4;
+    CHECK(!msync(view, 4096, MS_SYNC) && Empty(q) && !munmap(view, 4096));
+    unsigned char value;
+    CHECK(pread(fd, &value, 1, 11) == 1 && value == 4);
+    CHECK(pread(fd, &value, 1, 4095) == 1 && value == 3);
+    CHECK(!close(fd) && !unlink("/watch-map"));
 }
 
 static void CheckSockets(int q, int type) {
@@ -270,8 +311,10 @@ _Noreturn void _start(void) {
     CHECK(q >= 0 && Empty(q));
     CheckChanges(q);
     CheckPipes(q);
+    CheckLocalPair(q);
     CheckTargets(q);
     CheckVnode(q);
+    CheckMappedVnode(q);
     CheckSockets(q, SOCK_DGRAM);
     CheckSockets(q, SOCK_STREAM);
     CheckQueues(q);

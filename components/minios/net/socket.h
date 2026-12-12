@@ -38,7 +38,7 @@ DispatchSocket(Process& process, Abi::Syscall call, const uint64_t* args) noexce
 [[nodiscard]] int ReadDatagram(
     Process&         process,
     OpenDescription& description,
-    const IoVector*  vectors,
+    const IoVectors& vectors,
     unsigned         entries,
     size_t           length) noexcept;
 
@@ -49,6 +49,10 @@ DispatchSocket(Process& process, Abi::Syscall call, const uint64_t* args) noexce
  * @return Supported readiness and error bits.
  */
 [[nodiscard]] uint16_t SocketEvents(OpenDescription& description, uint16_t requested) noexcept;
+
+/** @brief Reads or exchanges a named UDP receive budget on the scheduler CPU. */
+[[nodiscard]] int
+ConfigureReceiveBuffers(AddressSpace& space, const char* name, const uint64_t* args) noexcept;
 
 /** @brief Length of the next queued UDP datagram. */
 size_t DatagramLength(const OpenDescription& file) noexcept;

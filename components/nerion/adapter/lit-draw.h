@@ -372,7 +372,7 @@ struct LitDraw {
             const auto& atlas    = draw.Material().EnvironmentAtlas();
             parameters_[5].y     = environment_background_output_;
             // Use a material lane that native placement and screen lighting do not overwrite.
-            parameters_[9].y     = draw.background_blurriness_;
+            parameters_[9].y     = draw.background_filter_;
             parameters_[10]      = {
                 draw.Material().color_.r_,
                 std::cos(rotation),

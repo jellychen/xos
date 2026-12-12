@@ -18,7 +18,7 @@
 /**
  * @brief Stores a UUID in textual byte order, independent of host endianness.
  */
-typedef struct XcomId {
+typedef struct XComId {
     /**
      * @brief Sixteen bytes in the order written in the UUID string.
      */
@@ -30,7 +30,7 @@ typedef struct XcomId {
      * @param other UUID to compare.
      * @return True when both UUIDs have identical bytes.
      */
-    [[nodiscard]] constexpr bool operator==(const XcomId& other) const noexcept {
+    [[nodiscard]] constexpr bool operator==(const XComId& other) const noexcept {
         if (std::is_constant_evaluated()) {
             return (*this <=> other) == 0;
         }
@@ -42,7 +42,7 @@ typedef struct XcomId {
      * @param other UUID to compare.
      * @return The strong ordering of these two UUIDs.
      */
-    constexpr std::strong_ordering operator<=>(const XcomId& other) const noexcept {
+    constexpr std::strong_ordering operator<=>(const XComId& other) const noexcept {
         if (!std::is_constant_evaluated()) {
             return std::memcmp(bytes_, other.bytes_, sizeof(bytes_)) <=> 0;
         }
@@ -54,6 +54,6 @@ typedef struct XcomId {
         return std::strong_ordering::equal;
     }
 #endif
-} XcomId;
+} XComId;
 
 #endif  // XOS_XCOM_INTERFACE_ID_H

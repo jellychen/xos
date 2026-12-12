@@ -1,0 +1,67 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#if NXR_TRACE_NATIVE
+#extension GL_EXT_ray_query : require
+#endif
+
+struct TraceRay { vec4 origin; vec4 direction; };
+struct TraceHit { float distance; float u; float v; uint primitiveIndex; };
+
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer SceneData { uint sceneWords[]; };
+layout(std430, set = 0, binding = 1) buffer TileOutput { vec4 sums[]; };
+layout(push_constant)
+uniform PathDispatch {
+    uvec4 frame;
+    uvec4 tile;
+    uvec4 sampling;
+} dispatch;
+
+layout(constant_id = 0) const bool kPathTransmission = true;
+layout(constant_id = 1) const bool kPathEnvironment = true;
+layout(constant_id = 2) const bool kPathSky = true;
+layout(constant_id = 3) const bool kPathRectLight = true;
+
+#if NXR_TRACE_NATIVE
+layout(set = 0, binding = 2) uniform accelerationStructureEXT scene;
+#include "trace-native.glsl"
+#define PATH_QUERY(ray) QueryHardwareClosest(ray)
+#else
+struct TracePrimitive { vec4 a; vec4 b; vec4 c; };
+struct TraceNode { vec4 low; vec4 high; };
+
+layout(std430, set = 0, binding = 2) readonly buffer NodeBuffer { TraceNode nodes[]; };
+layout(std430, set = 0, binding = 3) readonly buffer TriangleBuffer { TracePrimitive primitives[]; };
+#include "trace-bvh.glsl"
+#define PATH_QUERY(ray) QueryClosest(ray, dispatch.tile.w)
+#endif
+
+#include "path-transport.glsl"
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= dispatch.tile.z) {
+        return;
+    }
+    uint pixel = dispatch.tile.x + index % dispatch.tile.y +
+                 (index / dispatch.tile.y) * dispatch.frame.x;
+    PathView view = PathLoadView();
+    vec4 sum = (dispatch.sampling.w & 1u) != 0u ? vec4(0) : sums[index];
+    uint pixelSeed = dispatch.frame.z ^ (pixel * 0x9e3779b9u);
+    uvec2 scramble = uvec2(PathPermute(pixelSeed ^ 0x68bc21ebu), PathPermute(pixelSeed ^ 0xc2b2ae35u));
+    const uint azimuthOffset = PathPermute(pixelSeed ^ 0x76d83af5u);
+    const uint radiusOffset = PathPermute(pixelSeed ^ 0x1b56c4e9u);
+    const uint lobeOffset = PathPermute(pixelSeed ^ 0xe7037ed1u);
+    for (uint sampleIndex = 0u; sampleIndex < dispatch.sampling.y; ++sampleIndex) {
+        uint absoluteSample = dispatch.sampling.x + sampleIndex;
+        uint rng = pixelSeed ^ (absoluteSample * 0x85ebca6bu);
+        uint azimuth = azimuthOffset + absoluteSample * 0xc13fa9a9u;
+        uint radius = radiusOffset + absoluteSample * 0x91e10da5u;
+        uint lobe = lobeOffset + absoluteSample * 0x9e3779b9u;
+        vec3 primaryScatter = vec3(float(lobe >> 8u), float(azimuth >> 8u), float(radius >> 8u)) * 5.960464477539063e-8f;
+        TraceRay ray = PathCameraRay(view, dispatch.frame.xy, pixel, absoluteSample, scramble);
+        sum += IntegrateVulkanPath(ray, dispatch.frame.w, dispatch.sampling.z, view,
+                                   pixelSeed, absoluteSample, primaryScatter, rng);
+    }
+    sums[index] = sum;
+}

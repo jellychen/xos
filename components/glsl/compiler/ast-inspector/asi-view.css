@@ -1,0 +1,191 @@
+:root {
+    color-scheme: dark;
+    --chrome: #20211c;
+    --paper: #242520;
+    --editor: #272822;
+    --gutter: #24251f;
+    --panel: #30312a;
+    --ink: #f4f3e9;
+    --muted: #b4b2a3;
+    --rule: #44463b;
+    --accent: #b2e96a;
+    --selection: #38462f;
+    --hover: #34362f;
+    --edge: #777e65;
+    --dot: #414437;
+    --badge: #424638;
+    --keyword: #ff86ae;
+    --type: #78d9e8;
+    --literal: #cdb0f3;
+    --control: #f4bb79;
+    --string: #e9df8a;
+    --comment: #b8b39e;
+    --source-span: #343d2c;
+    --text-selection: #4c523f;
+    --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; height: 100%; }
+
+body {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    background: var(--chrome);
+    color: var(--ink);
+    font: 14px/1.45 system-ui, sans-serif;
+}
+
+.asti-header, .asti-footer, .asti-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+}
+
+.asti-header {
+    min-height: 64px;
+    padding: 12px 24px;
+    border-bottom: 1px solid var(--rule);
+}
+
+.asti-title { display: flex; align-items: center; gap: 11px; }
+.asti-title svg { color: var(--accent); flex: none; }
+h1, h2 { margin: 0; }
+h1 { font-size: 20px; font-weight: 650; letter-spacing: -.02em; }
+h2 { font-size: 13px; font-weight: 700; white-space: nowrap; }
+
+.asti-count, .asti-footer, .asti-filename { color: var(--muted); font-size: 12px; }
+.asti-count, .asti-filename { font-family: var(--mono); }
+.asti-count { text-align: right; }
+.asti-filename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.asti-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 43fr) minmax(0, 57fr);
+    min-height: 0;
+}
+
+.asti-pane { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+.asti-pane + .asti-pane { border-left: 1px solid var(--rule); }
+
+.asti-bar {
+    min-height: 49px;
+    padding: 8px 17px;
+    border-bottom: 1px solid var(--rule);
+}
+
+.asti-controls { display: flex; gap: 6px; }
+button {
+    min-height: 30px;
+    padding: 3px 9px;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    background: var(--panel);
+    color: var(--ink);
+    font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+button:hover:not(:disabled) { background: var(--hover); border-color: var(--edge); }
+button:disabled { color: var(--muted); opacity: .65; cursor: default; }
+button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+::selection { background: var(--text-selection); color: var(--ink); }
+.asti-scroll { scrollbar-color: #626552 var(--gutter); }
+
+.asti-scroll { overflow: auto; min-height: 0; min-width: 0; }
+.asti-source { background: var(--editor); padding-block: 12px; font: 13px/24px var(--mono); tab-size: 4; }
+.asti-line { display: flex; width: max-content; min-width: 100%; min-height: 24px; }
+.asti-line:hover { background: #2e3027; }
+.asti-line.asti-selected { background: #2d3227; }
+
+.asti-number {
+    position: sticky;
+    left: 0;
+    flex: 0 0 52px;
+    padding-right: 12px;
+    border-right: 1px solid var(--rule);
+    background: var(--gutter);
+    color: var(--muted);
+    text-align: right;
+    user-select: none;
+}
+
+.asti-line code { white-space: pre; padding-inline: 14px 24px; font: inherit; }
+.asti-line mark { color: inherit; background: var(--source-span); box-shadow: inset 0 -1px #8aa753; }
+.asti-tok-keyword { color: var(--keyword); }
+.asti-tok-type { color: var(--type); }
+.asti-tok-number { color: var(--literal); }
+.asti-tok-string { color: var(--string); }
+.asti-tok-comment { color: var(--comment); }
+.asti-tok-directive { color: var(--control); }
+.asti-tok-call, .asti-tok-builtin { color: var(--accent); }
+.asti-line.asti-selected .asti-number { background: var(--selection); color: var(--accent); }
+.asti-empty { padding: 12px 18px; color: var(--muted); font: 13px/1.5 system-ui, sans-serif; }
+
+.asti-viewport { position: relative; overflow: hidden; min-width: 0; min-height: 0; background: var(--paper); }
+#asti-tree { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+#asti-tree[data-hit] { cursor: pointer; }
+#asti-tree[data-dragging] { cursor: grabbing; }
+.asti-pane-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+#asti-visible { color: var(--muted); font: 11px var(--mono); white-space: nowrap; }
+
+.asti-camera-controls {
+    position: absolute;
+    inset: auto auto 16px 16px;
+    display: flex;
+    align-items: center;
+    padding: 3px;
+    background: var(--panel);
+    border-radius: 8px;
+    box-shadow: 0 4px 14px #0006;
+    user-select: none;
+}
+
+.asti-camera-controls button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 34px;
+    min-height: 34px;
+    border-color: transparent;
+    background: transparent;
+}
+
+.asti-camera-controls button:hover:not(:disabled) { border-color: transparent; }
+.asti-camera-controls svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.35;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+#asti-zoom { min-width: 48px; text-align: center; font: 12px var(--mono); color: var(--muted); }
+#asti-fit { border-left: 1px solid var(--rule); border-radius: 0 4px 4px 0; padding-inline: 11px; }
+
+
+.asti-footer {
+    min-height: 41px;
+    padding: 7px 17px;
+    border-top: 1px solid var(--rule);
+}
+
+#asti-selection { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#asti-tree-help { flex: none; }
+
+@media (max-width: 650px) {
+    .asti-header { min-height: 57px; padding-inline: 12px; }
+    .asti-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 42fr) minmax(0, 58fr); }
+    .asti-pane + .asti-pane { border-left: 0; border-top: 1px solid var(--rule); }
+    .asti-bar, .asti-footer { padding-inline: 12px; }
+    #asti-tree-help, #asti-visible { display: none; }
+    .asti-camera-controls { inset: auto auto 10px 10px; }
+}

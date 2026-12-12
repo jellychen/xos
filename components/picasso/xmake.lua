@@ -12,6 +12,7 @@ end
 
 -- Register options on every configuration pass, including direct library consumers.
 includes("options.lua")
+includes("xpu/options.lua")
 
 -- The SDK and the application OS can differ, for example on iPadOS and Wear OS.
 -- Prefer the cross target over the host when a toolchain supplies both.
@@ -44,8 +45,8 @@ end
 if not table.contains(XOS_PICASSO_TARGETS, backend) then
     backend = "generic"
 end
-includes("platform/" .. backend .. "/profile.lua")
-local profile = XOS_PICASSO_PROFILE
+includes("platform/profiles.lua")
+local profile = XOS_PICASSO_PROFILES[backend]
 
 local function enabled_by_default(name, default)
     local value = get_config(name)
@@ -73,9 +74,64 @@ if use_glm_package then
     add_requires("glm 1.0.3", {configs = {header_only = true}})
 end
 
+XOS_PICASSO_XPU.enabled = exceptions and XOS_PICASSO_XPU.available
+
 target("picasso")
     set_kind("static")
     set_basename("xos_picasso")
+    add_installfiles("geometry/boolean/LICENSE", {prefixdir = "share/licenses/picasso/boolean"})
+    add_files("geometry/boolean/*.cc", "geometry/boolean/curve/*.cc",
+        "geometry/boolean/graph/*.cc", "geometry/boolean/intersection/*.cc",
+        {cxflags = is_plat("windows") and {"/fp:precise"} or {"-ffp-contract=off"}})
+    add_files("geometry/curve-clip.cc", "geometry/curve-contact.cc", "geometry/curve-operation.cc",
+        {cxflags = is_plat("windows") and {"/fp:precise"} or {"-ffp-contract=off"}})
+    if has_config("picasso_xpu_only") and not XOS_PICASSO_XPU.enabled then
+        on_load(function ()
+            raise("Picasso XPU requires --picasso_xpu=y, exceptions and a compatible target SDK")
+        end)
+    end
+    if XOS_PICASSO_XPU.enabled then
+        local include = get_config("picasso_xpu_include") or ""
+        local libdir = get_config("picasso_xpu_libdir") or ""
+
+        add_defines("XOS_PICASSO_HAS_XPU", {public = true})
+        add_headerfiles("(xpu/picasso-xpu.h)", "(xpu/backend/host-context.h)", "(xpu/backend/backend.h)",
+            {prefixdir = "components/picasso"})
+        add_files("xpu/core/*.cc", "xpu/geometry/*.cc", "xpu/platform/device.cc")
+        if include ~= "" then
+            add_sysincludedirs(include)
+        end
+        if libdir ~= "" then
+            add_linkdirs(libdir, {public = true})
+        end
+        if XOS_PICASSO_XPU.metal then
+            add_defines("XOS_XPU_METAL")
+            add_files("xpu/backend/metal/metal-device.mm", "xpu/platform/metal-context.mm", {mxxflags = {"-fobjc-arc", "-std=c++20"}})
+            add_frameworks("Foundation", "Metal", {public = true})
+        end
+        if XOS_PICASSO_XPU.d3d12 then
+            add_defines("XOS_XPU_D3D12", "NOMINMAX")
+            add_files("xpu/backend/d3d12/*.cc", "xpu/platform/d3d12-context.cc")
+            add_syslinks("dxgi", "d3d12", "d3dcompiler", {public = true})
+        end
+        if XOS_PICASSO_XPU.gles then
+            add_defines("XOS_XPU_GLES")
+            add_files("xpu/backend/gles/*.cc")
+            if has_config("picasso_xpu_gles_link") then
+                add_defines("XOS_XPU_LINK_GLES")
+                if is_plat("iphoneos", "appletvos") then
+                    add_frameworks("OpenGLES", {public = true})
+                else
+                    add_syslinks("GLESv2", {public = true})
+                end
+            end
+        end
+        if XOS_PICASSO_XPU.vulkan then
+            add_defines("XOS_XPU_VULKAN")
+            add_files("xpu/backend/vulkan/*.cc", "xpu/platform/vulkan-context.cc")
+            add_syslinks(is_plat("windows") and "vulkan-1" or "vulkan", {public = true})
+        end
+    end
     set_languages("cxx20")
     set_exceptions(exceptions and "cxx" or "no-cxx")
     add_defines('XOS_PICASSO_TARGET_NAME="' .. backend .. '"')
@@ -87,7 +143,7 @@ target("picasso")
         "images/image.cc", "images/image-sampler.cc", "images/pixel-import.cc",
         "images/pixel-buffer.cc", "images/pixel-export.cc", "images/png.cc",
         "effect/color-filter.cc", "effect/drop-shadow.cc", "opt/grayscale.cc", "opt/fill.cc", "opt/rgb565.cc", "opt/transpose.cc", "opt/invert.cc", "opt/saturation.cc", "effect/gaussian-blur.cc", "effect/cached-blur.cc",
-        "geometry/affine.cc", "geometry/binary-rasterizer.cc", "geometry/curve-clip.cc", "geometry/coverage.cc", "geometry/flatten.cc", "geometry/gradient-geometry.cc",
+        "geometry/affine.cc", "geometry/binary-rasterizer.cc", "geometry/coverage.cc", "geometry/flatten.cc", "geometry/gradient-geometry.cc",
         "geometry/path.cc", "geometry/region.cc", "geometry/pixel-rect.cc", "geometry/path-bounds.cc", "geometry/path-query.cc", "geometry/path-geometry.cc", "geometry/monotone-intersection.cc", "geometry/path-operation.cc", "geometry/path-subdivision.cc", "geometry/raster-bounds.cc", "geometry/rasterize.cc", "geometry/stroke.cc")
     add_headerfiles("(picasso.h)", "(core/canvas-recorder.h)", "(core/canvas-picture.h)", "(platform/platform.h)", "(images/image.h)", "(images/image-snapshot.h)", "(images/image-filter.h)", "(images/pixel-buffer.h)", "(images/subpixel-order.h)",
         "(effect/color-filter.h)", "(effect/drop-shadow.h)", "(effect/gaussian-blur.h)", "(effect/blur-workspace.h)",
@@ -104,7 +160,7 @@ target("picasso")
     end
 
     if optimized then
-        add_defines("XOS_PICASSO_POLYGON_GROUPS")
+        add_defines("XOS_PICASSO_POLYGON_GROUPS", "XOS_PICASSO_BOOLEAN_CACHE")
         add_files("geometry/polygon-groups.cc")
     end
 
@@ -260,4 +316,7 @@ target_end()
 
 if standalone then
     includes("../../benchmark/picasso/xmake.lua")
+    if XOS_PICASSO_XPU.enabled then
+        includes("../../benchmark/picasso/xpu/xmake.lua")
+    end
 end

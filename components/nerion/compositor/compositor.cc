@@ -815,7 +815,7 @@ void Compositor::EncodeSceneSamples(
     }
 
     // The opaque clear keeps destination alpha at one throughout ordinary source-over.
-    // A private WebGL canvas can therefore blend encoded unlit colors directly.
+    // A private opaque canvas can therefore blend encoded unlit colors directly.
     const auto entries   = std::span{frame_.draws_}.subspan(draw->first_, draw->count_);
     const bool supported = std::ranges::all_of(entries, [&](const Draw& item) {
         const auto& material = item.Material();
@@ -830,8 +830,13 @@ void Compositor::EncodeSceneSamples(
         // The tone-mapped private output currently uses only triangle shaders.
         const bool canvasTopology = topology == PrimitiveTopology::TRIANGLES ||
                                     (!toneMapped && (item.geometry_->IsLine() || item.Wireframe()));
+        /*
+         * Thin lines share the triangle unlit shader. In a private opaque
+         * display target they must also encode straight RGB before applying
+         * opacity, otherwise repeated wireframe edges accumulate in linear RGB.
+         */
         const bool canvasBlend = standalone && !toneMapped &&
-                                 topology == PrimitiveTopology::TRIANGLES &&
+                                 (topology == PrimitiveTopology::TRIANGLES || item.geometry_->IsLine()) &&
                                  !material.UsesSurfaceShader() &&
                                  material.RasterBlendMode() == MaterialBlendMode::NORMAL;
         return canvasTopology && !item.reflector_ && (!material.Transparent() || canvasBlend) &&
@@ -871,7 +876,7 @@ void Compositor::EncodeSceneSamples(
         }
         // The display preset covers the linear backdrop too, including a rear capture that
         // the scene planner recorded before the display resolve was selected.
-        frame_.targets_[*draw->transmission_source_].webgl_msaa_ = true;
+        frame_.targets_[*draw->transmission_source_].mirrored_msaa_ = true;
         // The linear capture retains the original lighting block. Only the beauty raster
         // sees the display curve, while both still use the same geometry and shadow map.
         const auto displayLighting = frame_.lighting_.size();
@@ -879,7 +884,7 @@ void Compositor::EncodeSceneSamples(
         draw->lighting_ = displayLighting;
     }
 
-    // Solid WebGL canvas clears receive the transfer function before the raster resolve.
+    // Solid display-space clears receive the transfer function before the raster resolve.
     // The material curve applies only to fragments that the scene actually draws.
     const auto encode = [](float value) {
         const float linear = std::max(value, 0.0f);
@@ -888,7 +893,7 @@ void Compositor::EncodeSceneSamples(
     };
     auto& clear = draw->clear_color_;
     clear       = {encode(clear.r_), encode(clear.g_), encode(clear.b_), clear.a_};
-    // WebGL blends its fog color after converting the surface to the canvas color space.
+    // Blend fog after converting the surface to display space.
     auto& fog  = frame_.lighting_[draw->lighting_].raster_.fog_;
     fog.color_ = {encode(fog.color_.r), encode(fog.color_.g), encode(fog.color_.b), fog.color_.w};
     fog.EncodeBeforeResolve(output.tone_mapping_, output.exposure_);
@@ -1499,8 +1504,10 @@ std::optional<Draw> Compositor::PrepareEnvironmentBackground(const Scene& scene)
         return std::nullopt;
     }
 
-    // Blurred backgrounds can use the same prefiltered radiance atlas as PBR lighting. The
-    // higher-resolution sharp sky has one band and must never be sampled at nonzero roughness.
+    /*
+     * Blurred backgrounds use the lighting atlas. Only a bound detailed sky can select
+     * box-filtered levels, including when the device cannot fit the larger allocation.
+     */
     const float       blur = std::isfinite(scene.background_blurriness_)
                                  ? std::clamp(scene.background_blurriness_, 0.0f, 1.0f)
                                  : 0.0f;
@@ -1513,13 +1520,15 @@ std::optional<Draw> Compositor::PrepareEnvironmentBackground(const Scene& scene)
     material.unlit_.environment_.env_map_ =
         environment->Background(maximum_texture_extent_, blur > 0.0f);
     material.unlit_.environment_.env_map_rotation_.y_ = scene.background_rotation_;
+    const bool detailed = environment->detailed_background_binding_ &&
+                          material.unlit_.environment_.env_map_ == environment->detailed_background_binding_;
     return Draw{
         .geometry_               = cube,
         .material_               = std::move(material),
         .transform_              = Matrix{1},
         .model_                  = Matrix{1},
         .environment_background_ = true,
-        .background_blurriness_  = blur,
+        .background_filter_      = detailed ? -float(environment->sky_last_mip_) : blur,
         .cube_target_            = capture};
 }
 
@@ -1774,8 +1783,8 @@ void Compositor::AppendContent(
         next.target_.samples_ = attachment.samples_;
         // Store the raster policy alongside the retained color so a compose-only submission
         // keeps the same backend attachment and does not discard its published pixels.
-        attachment.webgl_msaa_   = scene->GetScene().webgl_msaa_;
-        next.target_.webgl_msaa_ = attachment.webgl_msaa_;
+        attachment.mirrored_msaa_   = scene->GetScene().mirrored_msaa_;
+        next.target_.mirrored_msaa_ = attachment.mirrored_msaa_;
         const auto& environment  = scene->GetScene().environment_;
         const auto  environmentTarget =
             environment && environment->capture_

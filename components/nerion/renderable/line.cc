@@ -18,13 +18,32 @@ namespace XOS::Nerion {
  * @throws std::invalid_argument If the supplied geometry cannot be drawn as a line.
  */
 Line::Line(std::shared_ptr<const Geometry> geometry, const LineBasicMaterial& material)
-    : material_(material), geometry_(std::move(geometry)) {
-    if (!geometry_ || !geometry_->IsLine()) {
+    : material_(material) {
+    SetGeometry(geometry);
+}
+
+/**
+ * @brief Publish compatible streams and matching morph weights in one edit.
+ * @param geometry Immutable line data retained until the next replacement.
+ * @throws std::invalid_argument If the geometry cannot be drawn as a line.
+ */
+void Line::SetGeometry(const std::shared_ptr<const Geometry>& geometry) {
+    if (!geometry || !geometry->IsLine()) {
         throw std::invalid_argument("Line requires line geometry");
     }
-    if (!geometry_->MorphTargets().empty()) {
-        morph_weights_ = std::make_shared<MorphWeights>(geometry_->MorphTargets().size());
+    /*
+     * Rebinding the same source preserves a running animation. Allocate before
+     * publishing either field so a failed edit leaves the old line drawable.
+     */
+    if (geometry == geometry_) {
+        return;
     }
+    std::shared_ptr<MorphWeights> weights;
+    if (!geometry->MorphTargets().empty()) {
+        weights = std::make_shared<MorphWeights>(geometry->MorphTargets().size());
+    }
+    geometry_      = geometry;
+    morph_weights_ = std::move(weights);
 }
 
 /**
@@ -62,6 +81,19 @@ void Line::SetMorphWeights(const std::shared_ptr<MorphWeights>& weights) {
         throw std::invalid_argument("Morph weights must match line geometry");
     }
     morph_weights_ = weights;
+}
+
+/**
+ * @brief Resolve the authored name before changing the current pose.
+ * @param name Case-sensitive target name.
+ * @param weight Finite influence for the selected target.
+ */
+void Line::SetMorphWeight(std::string_view name, float weight) {
+    const auto index = GetMorphTargetIndex(name);
+    if (!index) {
+        throw std::out_of_range("Unknown Line morph target");
+    }
+    SetMorphWeight(*index, weight);
 }
 
 }  // namespace XOS::Nerion

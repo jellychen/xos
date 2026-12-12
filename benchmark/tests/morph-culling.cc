@@ -935,13 +935,38 @@ void VerifyMorphCulling(Isolated& renderer) {
         throw std::runtime_error("Camera culling dropped potential offscreen shadow casters");
     }
 
-    // An invalid delta can remain dormant. Its active pose must never produce a cullable box.
+    /*
+     * Geometry rejects nonfinite streams before upload, even at zero weight.
+     * Exercise that boundary separately from overflow during pose evaluation.
+     */
     relative.positions_.front().x_ = std::numeric_limits<float>::infinity();
-    const Geometry uncertain{std::vector<Vertex>{vertices.begin(), vertices.end()},
+    try {
+        const Geometry invalid{
+            std::vector<Vertex>{vertices.begin(), vertices.end()},
+            std::vector<std::uint32_t>{indices.begin(), indices.end()},
+            std::vector<SkinVertex>{},
+            std::vector{relative}
+        };
+        throw std::runtime_error("An infinite morph delta entered the geometry stream");
+    } catch (const std::invalid_argument&) {
+        /*
+         * A malformed position must be rejected before it can reach a device.
+         */
+    }
+
+    /*
+     * Finite inputs can still overflow the GPU's float arithmetic. Dormant
+     * targets keep the base bounds, while an unbounded pose must remain visible.
+     */
+    relative.positions_.front().x_ = std::numeric_limits<float>::max();
+    const Geometry uncertain{
+        std::vector<Vertex>{vertices.begin(), vertices.end()},
         std::vector<std::uint32_t>{indices.begin(), indices.end()},
-        std::vector<SkinVertex>{}, std::vector{std::move(relative)}};
+        std::vector<SkinVertex>{},
+        std::vector{std::move(relative)}
+    };
     if (!uncertain.TriangleBoundsForMorph(std::array{0.0f}) ||
-        uncertain.TriangleBoundsForMorph(std::array{1.0f})) {
+        uncertain.TriangleBoundsForMorph(std::array{2.0f})) {
         throw std::runtime_error("Active unbounded morph deltas must keep camera coverage");
     }
     VerifyInstanceRanges(renderer);

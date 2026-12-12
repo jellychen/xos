@@ -4,9 +4,12 @@
  */
 
 #include "components/picasso/picasso.h"
+#include "path-topology.h"
 #include "components/picasso/opt/fill.h"
 #include "components/picasso/geometry/rasterize.h"
+#include "components/picasso/geometry/convex-turn.h"
 #include "components/picasso/geometry/stroke.h"
+#include "../../components/picasso/geometry/flatten.h"
 #include "components/picasso/geometry/path-operation.h"
 
 #if defined(XOS_PICASSO_HAS_FONTS)
@@ -74,8 +77,27 @@ void Require(bool condition, const char* message) {
  * @brief Checks large strided replacements on unaligned row starts and partial vector tails.
  */
 void TestStridedRasterWrites() {
+    /*
+     * Cover all short-run store boundaries with unaligned addresses and
+     * verify that neither guard word is touched, even for a single pixel.
+     */
     constexpr int           kHeight = 193;
     constexpr std::uint32_t kGuard = 0xff125a94, kFill = 0xffa63c18;
+    for (std::size_t width = 1; width <= 129; ++width) {
+        for (std::size_t offset = 1; offset <= 8; ++offset) {
+            std::array<std::uint32_t, 138> pixels;
+            pixels.fill(kGuard);
+            Detail::FillRun(pixels.data() + offset, width, kFill);
+            for (std::size_t x = 0; x < pixels.size(); ++x) {
+                const auto expected = x >= offset && x < offset + width ? kFill : kGuard;
+                Require(pixels[x] == expected, "Bounded short scanline fill");
+            }
+        }
+    }
+
+    /*
+     * Check the strided kernels on both sides of their vector and row thresholds.
+     */
     for (std::size_t width : {63, 64, 65, 255, 256, 257, 511, 512, 513}) {
         const auto                 stride = width + 7;
         std::vector<std::uint32_t> words(stride * kHeight + 2, kGuard);
@@ -157,7 +179,7 @@ void TestWideSolidCoverage() {
  * @param rule Fill rule.
  * @return Configured paint.
  */
-Paint FillPaint(std::uint32_t color, FillRule rule = FillRule::WINDING) {
+Paint FillPaint(std::uint32_t color, FillRule rule = FillRule::PATH) {
     Paint paint;
     paint.SetColor(color);
     paint.SetFillRule(rule);
@@ -586,18 +608,166 @@ void TestPolygonConstruction() {
 }
 
 /**
+ * @brief Sample retained cubic boundaries at a common precision after independent splitting.
+ * @param source Original operand or combined outline.
+ * @return Independent double precision ray classifier with retained line segments.
+ */
+auto ProbeOutline(const Path& source) {
+    /*
+     * Path::Contains snaps to 1/256. Splitting before snapping changes boundary pixels.
+     */
+    return [edges = Detail::FlattenPath(source, 1.0 / 65536), fallback = source.ResolveFillRule()](
+               Point point, FillRule rule = FillRule::PATH) {
+        if (rule == FillRule::PATH) {
+            rule = fallback;
+        }
+        int winding = 0;
+        for (const auto& contour : edges) {
+            auto a = contour.points_.back();
+            for (const auto b : contour.points_) {
+                if ((a.y_ > point.y_) != (b.y_ > point.y_) &&
+                    a.x_ + (b.x_ - a.x_) * (point.y_ - a.y_) / (b.y_ - a.y_) > point.x_) {
+                    winding += b.y_ > a.y_ ? 1 : -1;
+                }
+                a = b;
+            }
+        }
+        return rule == FillRule::WINDING ? winding != 0 : winding % 2 != 0;
+    };
+}
+
+/**
+ * @brief Verify translated opaque spans on padded rows, including a clipped placement.
+ */
+void TestBinaryTiles() {
+    Image  image(73, 41);
+    Canvas canvas(image);
+    Path   path;
+    path.AddRectangle({-3, 1}, 17, 16);
+    path.AddRectangle({2, 4}, 7, 8);
+    Paint paint;
+    paint.SetAntialias(false);
+    paint.SetFillRule(FillRule::EVEN_ODD);
+    paint.SetColor(0xffcc7700);
+    canvas.Clear(0xff0000ff);
+    for (const int offset : {1, 23, 45, 66}) {
+        canvas.Draw(path, {double(offset), 3}, paint);
+    }
+    for (int y = 0; y < image.Height(); ++y) {
+        for (int x = 0; x < image.Width(); ++x) {
+            bool covered = false;
+            for (const int offset : {1, 23, 45, 66}) {
+                const int local = x - offset;
+                covered |= y >= 4 && y < 20 && local >= -3 && local < 14 &&
+                           !(local >= 2 && local < 9 && y >= 7 && y < 15);
+            }
+            Require(
+                image.Row(y)[x] == (covered ? 0xffcc7700u : 0xff0000ffu), "Opaque binary spans");
+        }
+    }
+}
+
+/**
+ * @brief Check all operations on overlapping, identical and tangent cubic circles.
+ */
+void TestCurveOperations() {
+    Path first, second;
+    first.Arc({0, 0}, 10, 0, 2 * std::numbers::pi);
+    second.Arc({10, 0}, 10, 0, 2 * std::numbers::pi);
+    first.Close();
+    second.Close();
+    const auto curved = [](const PathCommand& command) { return command.verb_ == PathVerb::CUBIC; };
+    for (const auto operation :
+         {PathOperation::UNION,
+          PathOperation::INTERSECTION,
+          PathOperation::DIFFERENCE,
+          PathOperation::REVERSE_DIFFERENCE,
+          PathOperation::XOR}) {
+        const auto path = first.Combine(second, operation);
+        Require(std::ranges::any_of(path.Commands(), curved), "Cubic arcs survive crossings");
+        const auto outline = ProbeOutline(path);
+        for (int y = -11; y <= 11; ++y) {
+            for (int x = -11; x <= 21; ++x) {
+                const Point  point{x + 0.31, y + 0.25};
+                const double a = std::hypot(point.x_, point.y_);
+                const double b = std::hypot(point.x_ - 10, point.y_);
+                /*
+                 * Cubic circle approximations deviate slightly from an exact circle.
+                 */
+                if (std::min(std::abs(a - 10), std::abs(b - 10)) > 0.004) {
+                    const bool inside = operation == PathOperation::UNION ? a < 10 || b < 10
+                                        : operation == PathOperation::INTERSECTION
+                                            ? a < 10 && b < 10
+                                        : operation == PathOperation::XOR ? (a < 10) != (b < 10)
+                                        : operation == PathOperation::DIFFERENCE ? a < 10 && b > 10
+                                                                                 : b < 10 && a > 10;
+                    Require(outline(point) == inside, "Cubic circle interiors");
+                }
+            }
+        }
+    }
+    Require(first.Combine(first, PathOperation::XOR).Commands().empty(), "Coincident XOR");
+    const auto same = first.Combine(first, PathOperation::UNION);
+    Require(std::ranges::any_of(same.Commands(), curved), "Coincident cubic union");
+    second.Clear();
+    second.Arc({20, 0}, 10, 0, 2 * std::numbers::pi);
+    Require(first.Combine(second, PathOperation::INTERSECTION).Commands().empty(), "Tangency");
+}
+
+/**
+ * @brief Probe changing cubic operands, including self-intersections and loops.
+ */
+void TestChangingCurves() {
+    /*
+     * Use deterministic integer controls and independent finely subdivided ray tests.
+     */
+    std::mt19937 engine(421);
+    const auto   point = [&]() { return Point{double(engine() % 51), double(engine() % 51)}; };
+    for (unsigned i = 0; i < 32; ++i) {
+        Path a, b;
+        for (auto* path : {&a, &b}) {
+            const auto start = point();
+            const auto c1 = point(), c2 = point(), end = point(), c3 = point(), c4 = point();
+            path->MoveTo(start);
+            path->CubicTo(c1, c2, end);
+            path->CubicTo(c3, c4, start);
+            path->Close();
+        }
+        const auto first = ProbeOutline(a), second = ProbeOutline(b);
+        for (auto op : {PathOperation::INTERSECTION, PathOperation::UNION, PathOperation::XOR}) {
+            const auto result =
+                ProbeOutline(a.Combine(b, op, FillRule::WINDING, FillRule::EVEN_ODD));
+            for (int y = 1; y < 51; y += 5) {
+                for (int x = 1; x < 51; x += 5) {
+                    const Point p{x + 0.194, y + 0.351};
+                    const bool  left = first(p), right = second(p, FillRule::EVEN_ODD);
+                    const bool  expected = op == PathOperation::INTERSECTION ? left && right
+                                           : op == PathOperation::UNION      ? left || right
+                                                                             : left != right;
+                    Require(result(p) == expected, "Changing cubic interiors");
+                }
+            }
+        }
+    }
+}
+
+/**
  * @brief Verifies independent fill classifications and all five set predicates on a grid.
  */
 void TestBooleanFixtures() {
+    /*
+     * Independent integer Bernstein subdivision of the original commands
+     * at all 3600 probe positions, before any scan conversion.
+     */
     constexpr std::array<std::array<std::uint64_t, 4>, 2> expected{
         {{0x4c5e7ebf15c771cdull,
           0xec948f486494dfedull,
           0x7904ca5b2c8d39e4ull,
           0x7904ca5b2c8d39e4ull},
-         {0xb9c8029fa398c59cull,
-          0xf3c2471f723a303aull,
-          0x64636c9dc1a3f125ull,
-          0x64636c9dc1a3f125ull}}
+         {0x705e44e7fc5450edull,
+          0xaa588967caf5bb8bull,
+          0xc70488d0e9f93e98ull,
+          0xc70488d0e9f93e98ull}}
     };
     constexpr std::array rules{FillRule::WINDING, FillRule::EVEN_ODD};
     constexpr std::array operations{
@@ -645,16 +815,42 @@ void TestBooleanFixtures() {
             }
             Require(hash == expected[curves][n], "Fixed fill-rule classifications");
         }
+        /*
+         * The independent hashes above validate the continuous input classifications.
+         * Re-evaluate both inputs and output at the same fine precision for split curves.
+         */
+        const auto continuous = interior;
+        if (curves) {
+            for (unsigned n = 0; n < interior.size(); ++n) {
+                const auto outline = ProbeOutline(n < 2 ? first : second);
+                for (std::size_t i = 0; i < interior[n].size(); ++i) {
+                    interior[n][i] = outline(probe(i), rules[n % 2]);
+                }
+            }
+        }
         for (unsigned ar = 0; ar < 2; ++ar) {
             for (unsigned br = 0; br < 2; ++br) {
                 for (unsigned op = 0; op < operations.size(); ++op) {
-                    const auto result = first.Combine(second, operations[op], rules[ar], rules[br]);
+                    const auto combined =
+                        first.Combine(second, operations[op], rules[ar], rules[br]);
+                    const auto simple =
+                        TryCombineSimplePaths(first, second, operations[op], rules[ar], rules[br]);
+                    Require(
+                        simple && !*Benchmark::Topology::Violation(*simple),
+                        "Simple boolean fixtures have no repeated junctions or crossings");
+                    const auto result = ProbeOutline(combined);
                     for (std::size_t i = 0; i < interior[0].size(); ++i) {
                         const bool       a = interior[ar][i];
                         const bool       b = interior[2 + br][i];
                         const std::array truth{a || b, a && b, a != b, a && !b, b && !a};
+                        const bool       u = continuous[ar][i], v = continuous[2 + br][i];
+                        const std::array expectedHit{u || v, u && v, u != v, u && !v, v && !u};
                         Require(
-                            result.Contains(probe(i)) == truth[op],
+                            combined.Contains(probe(i)) == expectedHit[op] &&
+                                simple->Contains(probe(i)) == expectedHit[op],
+                            "Continuous boolean membership matches the operand truth table");
+                        Require(
+                            (curves ? result(probe(i)) : combined.Contains(probe(i))) == truth[op],
                             "Boolean result matches the classified operands");
                     }
                 }
@@ -756,6 +952,176 @@ void TestInversion() {
     Require(
         std::ranges::all_of(std::span(storage).last(17), [](auto v) { return v == 0xffffffff; }),
         "Partially overlapping external mask");
+}
+
+/**
+ * @brief Verify tolerance, phase continuity and isolation of analytic junction handling.
+ * @throws std::runtime_error If a junction moves outside its error budget or affects another loop.
+ */
+void TestCoverageJunctions() {
+    /*
+     * Sweep a quarter-pixel midpoint in both positive and negative device
+     * space. The curve's exact closing point is also the next line's origin.
+     */
+    constexpr double             kStep = 1.0 / 65536.0;
+    std::vector<Detail::Contour> contours;
+    for (double tolerance : {kStep, 0.01, 0.1, 0.5}) {
+        for (double boundary : {-1.125, 0.125, 8.375}) {
+            double previous = 0.0;
+            for (int index = -320; index <= 32; ++index) {
+                const double height = boundary + index * kStep;
+                Path         path;
+                path.MoveTo({0, height});
+                path.QuadraticTo({1, height + 2}, {2, height});
+                path.CubicTo({1, height - 1}, {0, height - 1}, {0, height});
+                path.Close();
+                path.LineTo({3, height});
+                path.AddRectangle({4, height}, 2, 0.03125);
+                Detail::FlattenPath(path, tolerance, contours, Detail::CurveSampling::COVERAGE);
+                Require(contours.size() == 3, "Independent contours after close");
+
+                /*
+                 * The maximum slope in the transition is one plus the total
+                 * correction across one 1/256 pixel step, at most 33.
+                 */
+                const auto&  loop   = contours.front().points_;
+                const double placed = loop.front().y_;
+                Require(
+                    placed == loop.back().y_ &&
+                        std::abs(placed - height) <= tolerance * 0.5 + 1e-12,
+                    "Shared endpoints respect the sampling budget");
+                if (index > -320) {
+                    Require(
+                        placed > previous && placed - previous <= 33 * kStep + 1e-12,
+                        "A moving junction must remain continuous and ordered");
+                }
+                previous = placed;
+                Require(
+                    contours[1].points_.front().y_ == height &&
+                        contours[2].points_.front().y_ == height &&
+                        contours[2].points_[2].y_ == height + 0.03125,
+                    "Linear contours retain their exact heights");
+                if (index == 0) {
+                    const auto original = Detail::FlattenPath(path, tolerance);
+                    Require(
+                        original.front().points_.front().y_ == height,
+                        "Coverage placement never changes vector geometry");
+                }
+            }
+        }
+    }
+}
+
+/**
+ * @brief Clip a convex polygon against a counterclockwise triangle for area verification.
+ * @param polygon Convex vertices in traversal order, replaced with their intersection.
+ * @param triangle Three vertices with positive signed area in numeric coordinates.
+ * @throws std::bad_alloc If the clipped polygon cannot grow.
+ */
+void ClipToTriangle(std::vector<Point>& polygon, const std::array<Point, 3>& triangle) {
+    /*
+     * Intersect each directed half-plane independently of the renderer's
+     * scan conversion. A sign change locates the intersection by linearity.
+     */
+    Point a = triangle.back();
+    for (Point b : triangle) {
+        if (polygon.empty()) {
+            return;
+        }
+
+        /**
+         * @brief Compute signed area relative to the clipping edge.
+         * @param point Candidate polygon vertex.
+         * @return Nonnegative inside the current half-plane.
+         */
+        const auto side = [&](Point point) {
+            return (b.x_ - a.x_) * (point.y_ - a.y_) - (b.y_ - a.y_) * (point.x_ - a.x_);
+        };
+        std::vector<Point> clipped;
+        Point              previous = polygon.back();
+        double             last     = side(previous);
+        for (Point next : polygon) {
+            const double current = side(next);
+            if ((last < 0) != (current < 0)) {
+                const double t = last / (last - current);
+                clipped.push_back(
+                    {std::lerp(previous.x_, next.x_, t), std::lerp(previous.y_, next.y_, t)});
+            }
+            if (current >= 0) {
+                clipped.push_back(next);
+            }
+            previous = next;
+            last     = current;
+        }
+        polygon.swap(clipped);
+        a = b;
+    }
+}
+
+/**
+ * @brief Check the thin leading edge of a reverse difference against exact pixel areas.
+ * @throws std::runtime_error If the CPU loses coverage or shades the wrong side of an edge.
+ */
+void TestReverseDifferenceArea() {
+    /*
+     * Stress case 9336 leaves a short edge whose ends share a quarter-pixel
+     * scan row. Both triangles below are ordered with positive signed area.
+     */
+    constexpr std::array left{
+        Point{11.6875,    59.5},
+        Point{ 3.3125,  6.9375},
+        Point{11.0625, 39.4375}
+    };
+    constexpr std::array right{
+        Point{ 5.4375, 16.9375},
+        Point{51.4375,   48.25},
+        Point{  48.75,  60.375}
+    };
+    Path a, b;
+    a.AddPolygon(left);
+    b.AddPolygon(right);
+    const auto result = CombinePaths(a, b, PathOperation::REVERSE_DIFFERENCE);
+    Image      image(64, 64);
+    Canvas(image).Draw(result, FillPaint(0xffffffff));
+
+    /**
+     * @brief Integrate one convex clipped polygon using the shoelace formula.
+     * @param vertices Ordered points in the current pixel.
+     * @return Unsigned area in square pixels, zero for an empty intersection.
+     */
+    const auto area = [](const std::vector<Point>& vertices) {
+        double twice = 0;
+        if (!vertices.empty()) {
+            Point previous = vertices.back();
+            for (Point next : vertices) {
+                twice += previous.x_ * next.y_ - previous.y_ * next.x_;
+                previous = next;
+            }
+        }
+        return std::abs(twice) * 0.5;
+    };
+
+    /*
+     * Subtract the overlap of the original operands in each unit square.
+     * No boolean output coordinates enter the expected coverage.
+     */
+    for (int y = 0; y < image.Height(); ++y) {
+        for (int x = 0; x < image.Width(); ++x) {
+            const double       u = x, v = y;
+            std::vector<Point> pixel{
+                {    u,     v},
+                {u + 1,     v},
+                {u + 1, v + 1},
+                {    u, v + 1}
+            };
+            ClipToTriangle(pixel, right);
+            const double whole = area(pixel);
+            ClipToTriangle(pixel, left);
+            const int expected = static_cast<int>(std::lround(255 * (whole - area(pixel))));
+            const int actual   = static_cast<int>(image.Row(y)[x] >> 24);
+            Require(std::abs(actual - expected) <= 1, "Reverse difference analytic coverage");
+        }
+    }
 }
 
 /**
@@ -1051,8 +1417,8 @@ void TestCoverageModes() {
         image.Pixels()[0] == 0x0a0a0000 && image.Pixels()[1] == 0, "Analytic rectangle coverage");
 
     /*
-     * The diagonal passes through three pixel centers. The fixed-point row
-     * sample lies just above the center and includes these three pixels.
+     * The right edge passes through three pixel centers. Rounding each
+     * crossing up at a half tie includes all three pixels.
      */
     Path triangle;
     triangle.MoveTo({0.0, 0.0});
@@ -2016,12 +2382,15 @@ void TestIntersectionReuse() {
         for (double tolerance : {0.125, 0.125, 0.125, 0.01}) {
             const auto result = a.Combine(
                 b, PathOperation::INTERSECTION, FillRule::WINDING, FillRule::EVEN_ODD, tolerance);
+            const auto outline = ProbeOutline(result);
+            const auto source  = ProbeOutline(a);
+            const auto other   = ProbeOutline(b);
             for (int y = 1; y < 34; y += 2) {
                 for (int x = 0; x < 23; x += 2) {
                     const Point p{x + 0.371, y + 0.693};
                     Require(
-                        result.Contains(p) == (a.Contains(p, FillRule::WINDING, tolerance) &&
-                                               b.Contains(p, FillRule::EVEN_ODD, tolerance)),
+                        outline(p) ==
+                            (source(p, FillRule::WINDING) && other(p, FillRule::EVEN_ODD)),
                         "Intersection preserves both interiors");
                 }
             }
@@ -2037,6 +2406,502 @@ void TestIntersectionReuse() {
     Require(
         !a.Combine(b, PathOperation::INTERSECTION).Commands().empty(),
         "Copy assignment replaces prepared geometry");
+}
+
+/**
+ * @brief Check every overlap, containment, contact and separation of small integer boxes.
+ */
+void TestRectangleArrangements() {
+    constexpr std::array operations{
+        PathOperation::UNION,
+        PathOperation::INTERSECTION,
+        PathOperation::DIFFERENCE,
+        PathOperation::XOR,
+        PathOperation::REVERSE_DIFFERENCE};
+    Path outer;
+    outer.AddRectangle({1, 1}, 3, 3);
+    for (int x0 = 0; x0 < 5; ++x0) {
+        for (int x1 = x0 + 1; x1 <= 5; ++x1) {
+            for (int y0 = 0; y0 < 5; ++y0) {
+                for (int y1 = y0 + 1; y1 <= 5; ++y1) {
+                    Path other;
+                    other.AddRectangle({double(x1), double(y0)}, x0 - x1, y1 - y0);
+                    for (size_t k = 0; k < operations.size(); ++k) {
+                        const auto result = TryCombinePaths(outer, other, operations[k]);
+                        Require(
+                            result && result->ResolveFillRule() == FillRule::EVEN_ODD,
+                            "Rectangle operation and default fill");
+                        for (int y = 0; y < 5; ++y) {
+                            for (int x = 0; x < 5; ++x) {
+                                const bool       a = x >= 1 && x < 4 && y >= 1 && y < 4;
+                                const bool       b = x >= x0 && x < x1 && y >= y0 && y < y1;
+                                const std::array truth{a || b, a && b, a && !b, a != b, b && !a};
+                                Require(
+                                    result->Contains({x + 0.5, y + 0.5}) == truth[k],
+                                    "Rectangle set truth table");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * @brief Check the shared convexity proof, inherited fill and failed-operation contract.
+ */
+void TestContourContracts() {
+    std::array<Point, 5> star{
+        {{0, -5}, {3, 4}, {-5, -2}, {5, -2}, {-3, 4}}
+    };
+    Require(Detail::ConvexTurn(star, true) == 0, "A star turns twice and cannot use a fan");
+    std::array<Point, 5> flat{
+        {{0, 0}, {2, 0}, {4, 0}, {4, 4}, {0, 4}}
+    };
+    Require(
+        Detail::ConvexTurn(flat, false) > 0 && Detail::ConvexTurn(flat, true) == 0,
+        "Only the clipping proof admits collinear vertices");
+    std::ranges::reverse(flat);
+    Require(Detail::ConvexTurn(flat, false) < 0, "Reversing a convex outline changes orientation");
+
+    Path a, b;
+    a.AddRectangle({0, 0}, 10, 10);
+    b.AddRectangle({2, 2}, 5, 5);
+    const auto ring    = a.Combine(b, PathOperation::DIFFERENCE);
+    Path       copy    = ring;
+    auto       shifted = TransformPath(copy, {.tx_ = 1, .ty_ = 1});
+    Require(!shifted.Contains({4, 4}) && shifted.Contains({1.5, 1.5}), "Transform retains holes");
+    auto clipped = copy.Combine(b, PathOperation::INTERSECTION);
+    Require(!clipped.Contains({3, 3}), "Chained operations inherit both fills");
+    copy.Clear();
+    Require(copy.ResolveFillRule() == FillRule::WINDING, "Clear restores default fill");
+    Image  pixels(10, 10);
+    Canvas canvas(pixels);
+    canvas.Clip(ring);
+    canvas.DrawRect({0, 0, 10, 10}, FillPaint(0xffffffff));
+    Require(pixels.Row(1)[1] == 0xffffffff && pixels.Row(3)[3] == 0, "Clip preserves a hole");
+
+    Path large;
+    for (int i = 0; i < 1030; ++i) {
+        large.MoveTo({0, 0});
+        large.CubicTo({2, 3}, {4, 5}, {6, 2});
+        large.Close();
+    }
+    Require(
+        CombinePaths(Path{}, large, PathOperation::DIFFERENCE).Commands().empty() &&
+            CombinePaths(large, Path{}, PathOperation::INTERSECTION).Commands().empty(),
+        "Empty annihilators do not need the other operand's graph");
+    Require(
+        !TryCombinePaths(large, b, PathOperation::UNION),
+        "Unresolved curves cannot become polygons");
+    Require(
+        TryCombinePaths(a, a, PathOperation::DIFFERENCE)->Commands().empty(),
+        "A successful empty result differs from unresolved topology");
+}
+
+/**
+ * @brief Verify that reusing a result never aliases path storage or hides input mutations.
+ */
+void TestBooleanResultOwnership() {
+    /*
+     * Two nested contours run in the same direction. Their center distinguishes
+     * winding from parity without relying on samples at an antialiased edge.
+     */
+    Path rings;
+    rings.AddRectangle({0, 0}, 32, 32);
+    rings.AddRectangle({8, 8}, 16, 16);
+    Path probe;
+    probe.AddRectangle({12, 12}, 8, 8);
+    const Point center{16, 16};
+
+    /*
+     * Repeat past admission and discard the returned storage each time. A later
+     * hit must still reconstruct all commands with the original output rule.
+     */
+    for (int pass = 0; pass < 5; ++pass) {
+        auto result = TryCombinePaths(rings, probe, PathOperation::INTERSECTION);
+        Require(result && result->Contains(center), "Winding includes the inner ring");
+        Require(result->ResolveFillRule() == FillRule::EVEN_ODD, "Result retains output parity");
+        result->Clear();
+    }
+    rings.SetFillRule(FillRule::EVEN_ODD);
+    Require(
+        CombinePaths(rings, probe, PathOperation::INTERSECTION).Commands().empty(),
+        "Changing the preferred rule invalidates the cached classification");
+    Require(
+        CombinePaths(rings, probe, PathOperation::UNION).Contains(center),
+        "Changing the predicate selects a different face");
+    Require(
+        CombinePaths(rings, probe, PathOperation::INTERSECTION, FillRule::WINDING).Contains(center),
+        "Explicit rule takes precedence over the path preference");
+
+    /*
+     * Rebuild at the same address with the same command count. Only the
+     * interior control changes, moving the arch across the probe point.
+     */
+    Path arch;
+    for (double height : {0.0, 40.0, 0.0}) {
+        arch.Clear();
+        arch.MoveTo({0, 24});
+        arch.QuadraticTo({16, height}, {32, 24});
+        arch.Close();
+        for (int pass = 0; pass < 4; ++pass) {
+            const auto cut = TryCombinePaths(arch, probe, PathOperation::INTERSECTION);
+            Require(
+                cut && cut->Contains(center) == (height == 0),
+                "Quadratic control changes invalidate previous hits");
+        }
+    }
+}
+
+/**
+ * @brief Exercise repeated masks against a fresh CPU canvas through paint and geometry changes.
+ */
+void TestRepeatedBooleanCoverage() {
+    Path loop, box;
+    loop.MoveTo({5, 30});
+    loop.CubicTo({58, -10}, {58, 70}, {5, 30});
+    loop.Close();
+    box.AddRectangle({20.25, 15.5}, 26.5, 31);
+    Image  image(64, 64), control(64, 64);
+    Canvas cached(image);
+    for (auto operation :
+         {PathOperation::UNION,
+          PathOperation::XOR,
+          PathOperation::DIFFERENCE,
+          PathOperation::INTERSECTION,
+          PathOperation::REVERSE_DIFFERENCE}) {
+        const auto mask   = CombinePaths(loop, box, operation);
+        const auto replay = CombinePaths(loop, box, operation);
+        Require(std::ranges::equal(mask.Commands(), replay.Commands()), "Stable junction tracing");
+        for (bool aa : {true, false}) {
+            for (int frame = 0; frame < 12; ++frame) {
+                Paint paint;
+                paint.SetAntialias(aa);
+                paint.SetColor(frame < 5 ? 0xffc7512a : 0xff2c89df);
+                if (frame >= 9) {
+                    paint.SetFillRule(FillRule::WINDING);
+                }
+                Canvas     direct(control);
+                const auto background = frame % 2 ? 0x80441061u : 0xff1872aeu;
+                cached.Clear(background);
+                direct.Clear(background);
+                cached.Draw(mask, paint);
+                direct.Draw(mask, paint);
+                Require(
+                    std::ranges::equal(image.Pixels(), control.Pixels()),
+                    "Warm and cold boolean coverage must agree byte for byte");
+            }
+        }
+    }
+}
+
+/**
+ * @brief Compare displaced coverage against fresh draws as geometry and paint change.
+ * @throws std::runtime_error If any pixel differs from the first-use renderer.
+ */
+void TestCoverageHistory() {
+    /*
+     * Keep one canvas alive while its paths are repeatedly destroyed and rebuilt.
+     * The smaller batch permits reuse. The larger batch forces set replacement.
+     */
+    Image  image(73, 67), reference(73, 67);
+    Canvas cached(image);
+    Path   clip;
+    clip.AddRectangle({7, 9}, 53, 47);
+    for (int count : {43, 683, 43}) {
+        for (int frame = 0; frame < 13; ++frame) {
+            /*
+             * Vary the source and background independently of the mask. Switch
+             * between unordered opaque replay and ordered translucent compositing.
+             */
+            Paint paint;
+            paint.SetColor(frame % 2 ? 0xff1c3087 : 0xffc76419);
+            paint.SetOpacity(frame == 3 || frame == 4 ? 133 : 255);
+            paint.SetAntialias(frame < 8 || frame == 12);
+            paint.SetFillRule(frame < 5 ? FillRule::EVEN_ODD : FillRule::WINDING);
+            paint.SetTolerance(frame < 6 ? 0.25 : 0.125);
+            const bool clipped = frame >= 7 && frame < 11;
+            if (clipped) {
+                cached.Clip(clip);
+            }
+            for (int index = 0; index < count; ++index) {
+                /*
+                 * Change only a control coordinate, leaving endpoints and the
+                 * inner rectangle fixed so endpoint-only comparisons would fail.
+                 */
+                Path path;
+                path.MoveTo({2.25, 32});
+                path.CubicTo({6, -11 + index / 32.0}, {65, 3}, {68.5, 34});
+                path.QuadraticTo({37, 83}, {2.25, 32});
+                path.Close();
+                path.AddRectangle({21.25, 19.5}, 18.75, 19);
+
+                /*
+                 * The fresh canvas cannot reuse any previously painted mask.
+                 * Check the entire target, including pixels outside the clip.
+                 */
+                Canvas cold(reference);
+                if (clipped) {
+                    cold.Clip(clip);
+                }
+                const auto background = index % 2 ? 0x80311522u : 0xff1c3087u;
+                cached.Clear(background);
+                cold.Clear(background);
+                cached.Draw(path, paint);
+                cold.Draw(path, paint);
+                Require(
+                    std::ranges::equal(image.Pixels(), reference.Pixels()),
+                    "Displaced coverage must match an independent cold draw");
+            }
+            cached.ResetClip();
+        }
+    }
+}
+
+/**
+ * @brief Verify a loop remains curved and an inflection split preserves its two filled lobes.
+ */
+void TestCurveBranches() {
+    Path bent;
+    bent.MoveTo({2, 20});
+    bent.CubicTo({10, -10}, {30, 50}, {38, 20});
+    bent.Close();
+    Path outer;
+    outer.AddRectangle({-5, -15}, 55, 75);
+    const auto merged = CombinePaths(bent, Path{}, PathOperation::UNION);
+    Require(
+        std::ranges::count_if(
+            merged.Commands(),
+            [](const PathCommand& command) { return command.verb_ == PathVerb::CUBIC; }) >= 2,
+        "Inflection retains both cubic branches");
+    Require(
+        merged.Contains({10, 16}) && merged.Contains({30, 24}) && !merged.Contains({10, 24}) &&
+            !merged.Contains({30, 16}),
+        "Crossing the closing chord preserves both lobes");
+    const auto inverted = CombinePaths(outer, bent, PathOperation::DIFFERENCE);
+    Require(
+        !inverted.Contains({10, 16}) && !inverted.Contains({30, 24}) &&
+            inverted.Contains({10, 24}) && inverted.Contains({30, 16}),
+        "A two-lobed hole retains both sides of the crossing");
+    for (const auto& command : inverted.Commands()) {
+        for (const auto& point : command.points_) {
+            Require(
+                std::isfinite(point.x_) && std::isfinite(point.y_),
+                "Curve operation produces finite controls");
+        }
+    }
+}
+
+/**
+ * @brief Reject unsplit crossings, then exercise loop removal and asymmetric tangencies.
+ */
+void TestSimpleContours() {
+    using Benchmark::Topology::Violation;
+    Path bow, loop;
+    bow.MoveTo({0, 0});
+    bow.LineTo({24, 24});
+    bow.LineTo({0, 24});
+    bow.LineTo({24, 0});
+    bow.Close();
+    loop.MoveTo({0, 0});
+    loop.CubicTo({36, 36}, {-12, 36}, {24, 0});
+    loop.Close();
+    Require(
+        std::string_view(Violation(bow)) == "crossing" &&
+            std::string_view(Violation(loop)) == "loop",
+        "Independent topology check detects line and cubic self-intersections");
+    for (const auto* source : {&bow, &loop}) {
+        const auto output = TryCombineSimplePaths(*source, Path{}, PathOperation::UNION);
+        Require(output && !*Violation(*output), "Rebuild each lobe as its own contour");
+        for (int y = 0; y < 30; ++y) {
+            for (int x = 0; x < 25; ++x) {
+                const Point p{x + 0.17, y + 0.31};
+                Require(
+                    output->Contains(p) == source->Contains(p),
+                    "Rebuilt lobes preserve membership");
+            }
+        }
+    }
+    Path a, b;
+    a.MoveTo({26, 32});
+    a.QuadraticTo({32, 31}, {38, 34});
+    a.Close();
+    b.MoveTo({26, 30});
+    b.QuadraticTo({35, 34.5}, {44, 30});
+    b.Close();
+    const auto empty = TryCombineSimplePaths(a, b, PathOperation::INTERSECTION);
+    Require(empty && empty->Commands().empty(), "Sheared parabola tangency has zero area");
+    const auto caps = TryCombineSimplePaths(a, b, PathOperation::UNION);
+    Require(
+        caps && !*Violation(*caps) && caps->Contains({32, 32.5}) && caps->Contains({32, 31}),
+        "Tangent quadratic caps meet without crossing");
+    Path c, d;
+    c.MoveTo({8, 8});
+    c.CubicTo({16, 16}, {32, 40}, {56, 60});
+    c.Close();
+    d.MoveTo({8, 8});
+    d.CubicTo({24, 24}, {40, 24}, {56, 52});
+    d.Close();
+    const auto pair = TryCombineSimplePaths(c, d, PathOperation::UNION);
+    Require(
+        pair && !pair->Commands().empty() && !*Violation(*pair),
+        "Parallel cubic endpoint derivatives do not exhaust subdivision");
+}
+
+/**
+ * @brief Preserve real contacts inside a monotone cubic and a thin upper lobe.
+ */
+void TestBooleanJunctions() {
+    Path arc, triangle;
+    arc.MoveTo({0, 0});
+    arc.CubicTo({4, 8}, {12, 12}, {16, 16});
+    arc.LineTo({16, 0});
+    arc.Close();
+    triangle.MoveTo({8, 9.5});
+    triangle.LineTo({6, 14});
+    triangle.LineTo({10, 14});
+    triangle.Close();
+    const auto combined = CombinePaths(arc, triangle, PathOperation::UNION);
+    Require(
+        std::ranges::count_if(
+            combined.Commands(),
+            [](const PathCommand& command) { return command.verb_ == PathVerb::CUBIC; }) == 2,
+        "A contact inside a single monotone interval must survive reconstruction");
+    Require(
+        combined.Contains({8, 7}) && combined.Contains({8, 12}) && !combined.Contains({5, 12}),
+        "The joined contours retain both filled sides");
+
+    /*
+     * Differential seed 1477 contains a narrow lobe near the top of the
+     * second operand. Its membership is also checked by exact subdivision.
+     */
+    Path a, b;
+    a.MoveTo({33.875, 60.375});
+    a.CubicTo({12.625, 55.25}, {46.75, 18.8125}, {10.0625, 33.5625});
+    a.CubicTo({20.9375, 16.5625}, {61.4375, 39.6875}, {3.5625, 61.1875});
+    a.CubicTo({19.4375, 2.8125}, {6, 35.625}, {3.9375, 45.625});
+    a.Close();
+    a.AddRectangle({32.4375, 23.1875}, 10, 11);
+    b.MoveTo({14.25, 60.625});
+    b.LineTo({39.1875, 10.375});
+    b.CubicTo({58.4375, 48.375}, {54.0625, 46.125}, {40.9375, 24.25});
+    b.CubicTo({54.6875, 58.3125}, {27.4375, 52.75}, {36.375, 11.9375});
+    b.Close();
+    b.AddRectangle({7.875, 45.5}, 10, 11);
+    constexpr Point probe{39.193000793457031, 11.35099983215332};
+    Require(!a.Contains(probe) && b.Contains(probe), "Input lobe membership");
+    for (auto operation :
+         {PathOperation::UNION, PathOperation::REVERSE_DIFFERENCE, PathOperation::XOR}) {
+        Require(
+            TryCombineSimplePaths(a, b, operation).value().Contains(probe),
+            "Simple operation keeps upper lobe");
+    }
+    for (auto operation : {PathOperation::INTERSECTION, PathOperation::DIFFERENCE}) {
+        Require(
+            !TryCombineSimplePaths(a, b, operation).value().Contains(probe),
+            "Simple operation excludes upper lobe");
+    }
+}
+
+/**
+ * @brief Test true quadratic commands through the path, raster and boolean APIs.
+ */
+void TestQuadraticContours() {
+    Path point;
+    point.MoveTo({5, 7});
+    point.QuadraticTo({5, 7}, {5, 7});
+    point.CubicTo({5, 7}, {5, 7}, {5, 7});
+    Require(!point.Contains({5, 7}), "Zero-length curves have no filled boundary");
+
+    Path curve;
+    curve.MoveTo({0, 0});
+    curve.QuadraticTo({30, 60}, {60, 0});
+    curve.Close();
+    const auto bounds = curve.Bounds();
+    Require(
+        bounds && bounds->height_ == 30 && curve.Commands()[1].verb_ == PathVerb::QUADRATIC &&
+            curve.Commands()[1].PointCount() == 2,
+        "Native quadratic bounds and storage");
+    Require(
+        curve.Contains({30, 30}) && curve.Contains({30, 29.99999}) &&
+            !curve.Contains({30, 30.00001}),
+        "Quadratic extremum separates nearby points");
+    Require(
+        curve.Contains({15, 22.5}) && !curve.Contains({15, 22.50001}),
+        "Continuous quadratic tangent hit");
+    Path cutter;
+    cutter.AddRectangle({30, -1}, 31, 32);
+    const auto part = CombinePaths(curve, cutter, PathOperation::INTERSECTION);
+    Require(
+        std::ranges::count_if(
+            part.Commands(), [](const auto& c) { return c.verb_ == PathVerb::QUADRATIC; }) == 1 &&
+            part.Contains({45, 22.5}) && !part.Contains({45, 22.50001}),
+        "Split quadratic keeps its control and endpoint tangents");
+    const auto shifted = TransformPath(part, {.tx_ = 2, .ty_ = 1});
+    Require(
+        shifted.Contains({47, 23.5}) && !shifted.Contains({47, 23.50001}),
+        "Affine translation preserves a clipped quadratic");
+    Path elevated;
+    elevated.MoveTo({0, 0});
+    elevated.CubicTo({20, 40}, {40, 40}, {60, 0});
+    elevated.Close();
+    Require(
+        CombinePaths(curve, elevated, PathOperation::XOR).Commands().empty(),
+        "Native and degree-elevated quadratics cancel");
+    for (bool aa : {false, true}) {
+        Image a(64, 64), b(64, 64);
+        Paint paint;
+        paint.SetColor(0xff96471a);
+        paint.SetAntialias(aa);
+        Canvas(a).Draw(curve, paint);
+        Canvas(b).Draw(elevated, paint);
+        Require(
+            std::ranges::equal(a.Pixels(), b.Pixels()), "Quadratic raster equals degree elevation");
+    }
+    Path small;
+    small.AddRectangle({20, 20}, 1. / 4096, 1. / 4096);
+    Require(
+        small.Contains({20.0001, 20.0001}) && !small.Contains({20.0003, 20.0001}),
+        "Continuous hit testing retains a rectangle narrower than the raster grid");
+}
+
+/**
+ * @brief Cover partial overlap, tangency, reversed parameterization and near coincidence.
+ */
+void TestCurveContacts() {
+    Path arch, quarter, tangent, close;
+    arch.MoveTo({8, 48});
+    arch.CubicTo({8, 8}, {56, 8}, {56, 48});
+    arch.Close();
+    quarter.MoveTo({15.5, 25.5});
+    quarter.CubicTo({11, 30.5}, {8, 38}, {8, 48});
+    quarter.Close();
+    const auto shared = CombinePaths(arch, quarter, PathOperation::INTERSECTION);
+    Require(
+        shared.Contains({11, 35}) && !shared.Contains({32, 35}),
+        "Partial reversed polynomial overlap clips to the smaller cap");
+    Require(
+        CombinePaths(quarter, arch, PathOperation::DIFFERENCE).Commands().empty(),
+        "Coincident boundary leaves no sliver");
+    tangent.AddRectangle({2, 2}, 60, 16);
+    Require(
+        CombinePaths(arch, tangent, PathOperation::INTERSECTION).Commands().empty(),
+        "External tangency has zero area");
+    close.MoveTo({8, 48});
+    close.CubicTo({8, 8}, {56, 8.0009765625}, {56, 48});
+    close.Close();
+    Require(
+        CombinePaths(arch, close, PathOperation::DIFFERENCE).Commands().empty(),
+        "m144 classifies these nearly coincident boundaries as shared");
+    const auto strip = TryCombineSimplePaths(arch, close, PathOperation::DIFFERENCE);
+    Require(
+        strip && strip->Contains({32, 18.00015}) && !strip->Contains({32, 18.0006}),
+        "A narrow region between almost coincident curves is preserved");
+    Require(
+        CombinePaths(close, arch, PathOperation::DIFFERENCE).Commands().empty(),
+        "A common projection has no spurious reversed sliver");
 }
 
 /**
@@ -2070,12 +2935,26 @@ void TestCurveBoolean() {
 
     Path touching;
     touching.AddRectangle({6, 6}, 3, 3);
-    const auto pointUnion = CombinePaths(a, touching, PathOperation::UNION);
+    const auto compatible = CombinePaths(a, touching, PathOperation::UNION);
     Require(
-        std::ranges::count_if(
-            pointUnion.Commands(),
-            [](const PathCommand& command) { return command.verb_ == PathVerb::CLOSE; }) == 2,
-        "A point contact keeps independent rectangle contours");
+        compatible.Commands().size() == 10 && compatible.Commands()[3].points_[0].x_ == 6 &&
+            compatible.Commands()[3].points_[0].y_ == 6 &&
+            compatible.Commands()[7] == compatible.Commands()[3] &&
+            compatible.Commands().back().verb_ == PathVerb::CLOSE && compatible.Contains({3, 3}) &&
+            compatible.Contains({7, 7}) && !compatible.Contains({3, 7}) &&
+            !compatible.Contains({7, 3}),
+        "Compatible traversal visits the shared corner twice");
+    const auto simple = TryCombineSimplePaths(a, touching, PathOperation::UNION);
+    Require(simple.has_value(), "Simple corner union");
+    const auto& pointUnion = *simple;
+    Require(
+        pointUnion.Commands().size() == 12 && pointUnion.Commands()[5].verb_ == PathVerb::CLOSE &&
+            pointUnion.Commands()[6].verb_ == PathVerb::MOVE &&
+            !*Benchmark::Topology::Violation(pointUnion) &&
+            pointUnion.Commands().back().verb_ == PathVerb::CLOSE && pointUnion.Contains({3, 3}) &&
+            pointUnion.Contains({7, 7}) && !pointUnion.Contains({3, 7}) &&
+            !pointUnion.Contains({7, 3}),
+        "Corner contact preserves two simple rectangular boundaries");
 
     Path curve;
     curve.MoveTo({9, 2});
@@ -2886,10 +3765,15 @@ int main() {
         XOS::Picasso::Benchmark::TestPixelBuffers();
 #endif
         TestPolygonConstruction();
+        TestBinaryTiles();
+        TestCurveOperations();
+        TestChangingCurves();
         TestBooleanFixtures();
         TestShadowEdges();
         TestInversion();
         TestAntialias();
+        TestCoverageJunctions();
+        TestReverseDifferenceArea();
         TestPaths();
         TestStroke();
         TestGradientAndCanvas();
@@ -2921,6 +3805,16 @@ int main() {
         TestSvgPathAndErrors();
 #endif
         TestPathPlacement();
+        TestRectangleArrangements();
+        TestContourContracts();
+        TestCurveContacts();
+        TestQuadraticContours();
+        TestSimpleContours();
+        TestBooleanJunctions();
+        TestCurveBranches();
+        TestBooleanResultOwnership();
+        TestRepeatedBooleanCoverage();
+        TestCoverageHistory();
         TestCurveBoolean();
         TestIntersectionReuse();
         TestMemoryAndPaint();

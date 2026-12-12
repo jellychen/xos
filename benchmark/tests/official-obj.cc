@@ -31,7 +31,7 @@ auto WithObj(const std::filesystem::path& model, const auto& render) {
     }
     Scene scene;
     scene.SetMsaaSamples(4);
-    scene.webgl_msaa_ = true;
+    scene.mirrored_msaa_ = true;
     asset.scene_->position_.y_ = -0.95f;
     asset.scene_->scale_.Set(0.01f, 0.01f, 0.01f);
     scene.Add(asset.scene_);
@@ -61,7 +61,7 @@ auto WithObj(const std::filesystem::path& model, const auto& render) {
 Image CaptureOfficialObj(Isolated& renderer, const std::filesystem::path& model) {
     return WithObj(model, [&](const SceneView& view, const auto& pose) {
         return CaptureOfficialFrames(
-            renderer, view, pose, kOfficialCaptureFrames, OutputTransform::WebGl(), true);
+            renderer, view, pose, kOfficialCaptureFrames, OutputTransform::DisplaySrgb(), true);
     });
 }
 
@@ -72,7 +72,7 @@ Image CaptureOfficialObj(Isolated& renderer, const std::filesystem::path& model)
  */
 void BenchmarkOfficialObj(const IsolatedOptions& options, const std::filesystem::path& model) {
     WithObj(model, [&](const SceneView& view, const auto& pose) {
-        BenchmarkOfficialFrames(options, view, pose, OutputTransform::WebGl(), {}, true);
+        BenchmarkOfficialFrames(options, view, pose, OutputTransform::DisplaySrgb(), {}, true);
     });
 }
 

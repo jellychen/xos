@@ -6,7 +6,7 @@
 #include "official-gltf-instancing.h"
 #include "official-frame-sequence.h"
 
-#include "../../components/nerion/asset/model/loader.h"
+#include "../../components/nerion/asset/gltf/gltf-loader.h"
 #include "../../components/nerion/scene/camera/perspective.h"
 #include "../../components/nerion/scene/ibl/environment.h"
 #include "../../components/nerion/scene/scene.h"
@@ -20,7 +20,7 @@ namespace {
 /**
  * @brief Match the original page's ACES exposure and canvas output.
  */
-constexpr auto kOutput = OutputTransform::WebGl(ToneMapping::ACES_FILMIC);
+constexpr auto kOutput = OutputTransform::DisplaySrgb(ToneMapping::ACES_FILMIC);
 
 /**
  * @brief Load the stock external textures, instances and environment before timing.
@@ -29,18 +29,19 @@ constexpr auto kOutput = OutputTransform::WebGl(ToneMapping::ACES_FILMIC);
  * @return Capture or timing result returned by run.
  */
 auto WithHelmets(const std::filesystem::path& examples, const auto& run) {
-    const auto asset = ModelLoader{}.Load(
-        examples / "models/gltf/DamagedHelmet/glTF-instancing/DamagedHelmetGpuInstancing.gltf");
+    const auto asset = GLTFLoader{}.Load(
+        examples / "models/gltf/DamagedHelmet/glTF-instancing/DamagedHelmetGpuInstancing.gltf",
+        GLTFLoader::TextureTransformConvention::THREE_JS_R187);
     if (!asset.scene_ || asset.scene_->Children().empty()) {
         throw std::runtime_error("The official instancing model did not load");
     }
     Scene scene;
     scene.Add(asset.scene_);
     scene.SetMsaaSamples(4);
-    scene.webgl_msaa_ = true;
+    scene.mirrored_msaa_ = true;
     scene.environment_ = Environment::LoadHdr(
         examples / "textures/equirectangular/royal_esplanade_2k.hdr.jpg",
-        Environment::Resolution::DETAILED_SKY,
+        Environment::Resolution::MIPMAPPED_SKY,
         Environment::HdrDecoding::THREE_JS_R187);
     scene.background_environment_ = scene.environment_;
     PerspectiveCamera camera{45, 0.25f, 20};

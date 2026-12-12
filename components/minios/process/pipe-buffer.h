@@ -9,6 +9,9 @@
 
 namespace XOS::MiniOS::Detail {
 
+class AddressSpace;
+class IoVectors;
+
 /**
  * @brief Owns ring frames and an optional extended directory under the I/O serializer.
  * @details The first frame stays resident for direct hand-off. Further frames are lazy.
@@ -28,6 +31,14 @@ public:
     bool Initialize(size_t capacity) noexcept;
 
     /**
+     * @brief Stores short local messages inside the unused page directory.
+     * @param offset Append position in a default-size socket ring.
+     * @param length Framed bytes to reserve.
+     * @return False if promotion or growth failed, preserving existing input.
+     */
+    bool ReserveMessage(size_t offset, size_t length) noexcept;
+
+    /**
      * @brief Reserves all pages before exposing any bytes of a write.
      * @param offset First ring byte, within the logical capacity.
      * @param length Number of bytes, at most one complete ring.
@@ -41,6 +52,9 @@ public:
      * @return Pointer valid through the end of this physical page.
      */
     uint8_t* At(size_t offset) noexcept {
+        if (!capacity_) {
+            return prefix_ + offset;
+        }
         offset &= capacity_ - 1;
         return Pages()[offset / kPageSize] + offset % kPageSize;
     }
@@ -51,6 +65,24 @@ public:
     size_t Capacity() const noexcept {
         return capacity_;
     }
+
+    /**
+     * @brief Transfers validated scatter/gather data without changing queue indices.
+     * @param space Address space retaining the user buffers.
+     * @param cursor Start offset in the allocated ring.
+     * @param vectors Stable snapshot of user ranges.
+     * @param entries Number of ranges.
+     * @param count Total bytes in the prefix.
+     * @param reading Copy to user memory when true, otherwise fill unused ring space.
+     * @return Zero or a negative error before queue publication.
+     */
+    [[nodiscard]] int CopyUser(
+        AddressSpace&    space,
+        size_t           cursor,
+        const IoVectors& vectors,
+        unsigned         entries,
+        size_t           count,
+        bool             reading) noexcept;
 
     /**
      * @brief Transfers a prefix of another ring, exchanging frames at page boundaries.
@@ -87,8 +119,16 @@ private:
         return extended_ ? extended_ : local_;
     }
 
-    size_t    capacity_;
-    uint8_t*  local_[kDefault / kPageSize];
+    size_t capacity_;
+
+    /**
+     * @brief Zero capacity denotes an inline prefix. Initialize activates the directory.
+     */
+    union {
+        uint8_t* local_[kDefault / kPageSize];
+        uint8_t  prefix_[sizeof(local_)]{};
+    };
+
     uint8_t** extended_;
     unsigned  resident_;
 };

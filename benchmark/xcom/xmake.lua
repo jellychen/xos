@@ -1,5 +1,6 @@
 local platform = XOS_DLL_TARGET
 local interface = path.join(os.scriptdir(), "counter.xcom")
+local reordered = path.join(os.scriptdir(), "reordered-counter.xcom")
 local runner = path.join(os.scriptdir(), "../mimalloc/run-wasi.mjs")
 
 if platform.native then
@@ -109,7 +110,8 @@ target("xcom_tests")
         add_tests("xcom", {timeout = 30})
         on_test(function (target)
             local idl = path.absolute(target:dep("xcom_idl"):targetfile())
-            if os.execv(idl, {"generate", interface, "--check"}) ~= 0 then
+            if os.execv(idl, {"generate", interface, "--check"}) ~= 0 or
+                    os.execv(idl, {"generate", reordered, "--check"}) ~= 0 then
                 return false
             end
             local iid = os.iorunv(idl, {"iid", interface})

@@ -37,7 +37,7 @@ typedef union epoll_data {
     uint64_t u64;
 } epoll_data_t;
 
-/** @brief Naturally aligned Linux AArch64 event record. */
+/** @brief Naturally aligned compatibility AArch64 event record. */
 struct epoll_event {
     uint32_t     events;
     epoll_data_t data;

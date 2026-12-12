@@ -148,7 +148,7 @@ unsigned ExtractSources(
 /**
  * @brief Retain the baked atlases for lazy upload by each device.
  * @param atlas Prefiltered linear environment, also usable as a compact background.
- * @param detailedSky Optional higher-resolution first band used only by the sky.
+ * @param detailedSky Optional higher-resolution atlas used only by the sky.
  */
 Environment::Environment(
     std::shared_ptr<const Texture> atlas,
@@ -312,12 +312,22 @@ std::shared_ptr<const Environment> Environment::FromEquirectangular(
         Detail::BakeEnvironment(sample, peak > Detail::kRgbmEnvironmentMaximum, highResolution);
     // The visible cube can use twice the lighting face size for a 2:1 panorama. Preserve
     // 512-texel sky detail for 1K panoramas as well, while smaller sources share the atlas.
-    const bool supportsDetailedSky = size.width_ >= 1024 && size.height_ >= 512;
-    auto       detailedSky         = supportsDetailedSky && resolution == Resolution::DETAILED_SKY
-                                         ? Detail::BakeDetailedSky(sample, highResolution ? 1024 : 512)
-                                         : nullptr;
+    const bool detailed = resolution == Resolution::DETAILED_SKY ||
+                          resolution == Resolution::MIPMAPPED_SKY;
+    const bool useSky   = detailed && size.width_ >= 1024 && size.height_ >= 512;
+    const int  faceSize = highResolution ? 1024 : 512;
+
+    /*
+     * The folded layout addresses down to eight texels per face. Smaller sources and
+     * the sharp-only policy need no extra levels or temporary downsampling buffers.
+     */
+    const int lastMip = useSky && resolution == Resolution::MIPMAPPED_SKY
+                            ? (highResolution ? 7 : 6)
+                            : 0;
+    auto sky = useSky ? Detail::BakeDetailedSky(sample, faceSize, lastMip) : nullptr;
     auto result = std::shared_ptr<Environment>{
-        new Environment(std::move(lighting), std::move(detailedSky))};
+        new Environment(std::move(lighting), std::move(sky))};
+    result->sky_last_mip_ = lastMip;
     /*
      * Small probes undersample the angular extent of a source. They still
      * provide the full prefiltered radiance, with no additional shadow cost.

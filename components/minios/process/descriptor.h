@@ -47,6 +47,10 @@ enum class DescriptorKind {
      */
     STREAM,
     /**
+     * @brief Local endpoint including pathname listeners and connected pairs.
+     */
+    LOCAL_SOCKET,
+    /**
      * @brief Anonymous pipe read end.
      */
     PIPE_READ,
@@ -67,6 +71,7 @@ enum class DescriptorKind {
     EPOLL,
     RING,
     KQUEUE,
+    MESSAGE_QUEUE,
 };
 
 /**
@@ -78,7 +83,7 @@ struct OpenDescription {
      */
     DescriptorKind kind_;
     /**
-     * @brief Number of occupied descriptor slots.
+     * @brief Number of occupied descriptor slots and retained in-flight rights.
      */
     unsigned references_;
     /**
@@ -94,9 +99,16 @@ struct OpenDescription {
     /** @brief Reverse links for descriptor-backed kqueue subscriptions. */
     struct Knote* notes_ = nullptr;
 
+    /** @brief Allocated only while asynchronous operations await this description. */
+    struct RingSource* ring_source_ = nullptr;
+    /**
+     * @brief Waiting chain members invalidated on the last close.
+     */
+    struct RingLink* ring_links_ = nullptr;
+
     /** @brief Checks whether a direct transfer needs to publish readiness changes. */
     bool Watched() const noexcept {
-        return observers_ || notes_;
+        return observers_ || notes_ || ring_source_;
     }
 };
 
@@ -127,6 +139,8 @@ public:
 private:
 
     friend class DescriptorTable;
+    friend class Ring;
+    friend struct LocalRight;
 
     /**
      * @brief Installs a resource in an empty slot and acquires a reference.
@@ -204,7 +218,7 @@ private:
  * @param parent Parent to inherit from, or null to install the console.
  * @return False after rolling back a failed inheritance allocation.
  */
-[[nodiscard]] bool InitializeDescriptors(Process& process, const Process* parent) noexcept;
+[[nodiscard]] bool InitializeDescriptors(Process& process, const Process* parent, bool isolate = false) noexcept;
 
 /**
  * @brief Drops all process descriptors, optionally restricted to FD_CLOEXEC slots.

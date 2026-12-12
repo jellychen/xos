@@ -12,6 +12,50 @@
 
 namespace XOS::MiniOS::Detail {
 
+/**
+ * @brief One page owned by the block driver from enqueue through collection.
+ * @details Cancellation clears the caller cookie without freeing in-flight DMA.
+ */
+struct BlockRead {
+    /**
+     * @brief Software queue link, optional consumer and sector range.
+     */
+    BlockRead* next_;
+    void*      cookie_;
+    uint64_t   sector_;
+    unsigned   sectors_;
+    /**
+     * @brief Payload position within the window, file position and completion status.
+     */
+    unsigned start_;
+    unsigned offset_;
+    bool     success_;
+    /**
+     * @brief Private sector window, never directly mapped into a process.
+     */
+    alignas(16) uint8_t bytes_[3584];
+};
+
+static_assert(sizeof(BlockRead) <= 4096);
+
+/**
+ * @brief Queues a validated read on the next transport queue.
+ * @param read Exclusive coherent page, retained until completion on success.
+ * @return False if the device or range is unavailable.
+ */
+[[nodiscard]] bool QueueBlockRead(BlockRead& read) noexcept;
+
+/**
+ * @brief Collects one completed read, reclaiming cancelled pages internally.
+ * @return Completed page owned by the caller, or null when no result is ready.
+ */
+[[nodiscard]] BlockRead* CollectBlockRead() noexcept;
+
+/**
+ * @brief Prints asynchronous completion counts in device queue order.
+ */
+void PrintBlockQueues() noexcept;
+
 // VirtIO block requests address the disk in 512-byte sectors.
 constexpr unsigned kSectorBytes = 512;
 

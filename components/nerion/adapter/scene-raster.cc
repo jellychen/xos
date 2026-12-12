@@ -41,7 +41,7 @@ void AppendSceneRaster(Frame& frame, const DrawPass& pass) {
     const bool     hdr          = beautyTarget.hdr_;
     const bool     guides       = pass.screen_lighting_.has_value();
     const unsigned samples      = guides ? 1u : std::max(4u, beautyTarget.samples_);
-    const bool     webGlSamples = samples == 4 && beautyTarget.webgl_msaa_;
+    const bool     mirroredSamples = samples == 4 && beautyTarget.mirrored_msaa_;
     // Screen lighting samples the base image before refraction generates its mips, and a clipped
     // View cannot let its mips filter outside the rectangle. Keep either path on a separate copy.
     const bool wholeBackdrop = !guides &&
@@ -50,7 +50,7 @@ void AppendSceneRaster(Frame& frame, const DrawPass& pass) {
     const auto reusable = std::ranges::find_if(frame.transmission_scratch_, [&](unsigned slot) {
         const auto& target = frame.targets_[slot];
         return target.size_ == extent && target.hdr_ == hdr && target.samples_ == samples &&
-               target.sample_depth_ == guides && target.webgl_msaa_ == webGlSamples &&
+               target.sample_depth_ == guides && target.mirrored_msaa_ == mirroredSamples &&
                target.transmission_backdrop_ == wholeBackdrop;
     });
     unsigned   target;
@@ -64,7 +64,7 @@ void AppendSceneRaster(Frame& frame, const DrawPass& pass) {
              .hdr_          = hdr,
              .sample_depth_ = guides,
              .samples_      = samples,
-             .webgl_msaa_   = webGlSamples,
+             .mirrored_msaa_   = mirroredSamples,
              .transmission_backdrop_ = wholeBackdrop});
         frame.transmission_scratch_.push_back(target);
     }

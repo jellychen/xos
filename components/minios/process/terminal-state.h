@@ -113,14 +113,14 @@ void ReceiveLineByte(Terminal& terminal, uint8_t byte) noexcept;
  * @return Read byte count, EOF, a negative error or the I/O wait marker.
  */
 [[nodiscard]] int64_t ReadLineInput(
-    Terminal&       terminal,
-    Thread&         thread,
-    uintptr_t       output,
-    size_t          size,
-    bool            nonblocking,
-    bool            hungUp  = false,
-    const IoVector* vectors = nullptr,
-    unsigned        entries = 0) noexcept;
+    Terminal&        terminal,
+    Thread&          thread,
+    uintptr_t        output,
+    size_t           size,
+    bool             nonblocking,
+    bool             hungUp  = false,
+    const IoVectors* vectors = nullptr,
+    unsigned         entries = 0) noexcept;
 
 /**
  * @brief Routes user output through the terminal settings.

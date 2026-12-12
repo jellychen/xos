@@ -71,11 +71,15 @@ std::optional<Affine> Affine::Inverse() const noexcept {
  */
 Path TransformPath(const Path& path, const Affine& matrix) {
     Path result;
+    result.SetFillRule(path.ResolveFillRule());
     for (const auto& command : path.Commands()) {
         const auto& points = command.points_;
         switch (command.verb_) {
         case PathVerb::MOVE: result.MoveTo(matrix.Map(points[0])); break;
         case PathVerb::LINE: result.LineTo(matrix.Map(points[0])); break;
+        case PathVerb::QUADRATIC:
+            result.QuadraticTo(matrix.Map(points[0]), matrix.Map(points[1]));
+            break;
         case PathVerb::CUBIC:
             result.CubicTo(matrix.Map(points[0]), matrix.Map(points[1]), matrix.Map(points[2]));
             break;

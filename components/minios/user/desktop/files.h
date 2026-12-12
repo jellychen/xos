@@ -33,7 +33,7 @@ void PaintFiles(const Surface& target, Rect bounds) noexcept;
 
 /**
  * @brief Handles selection, directory traversal and return to the parent by keyboard.
- * @param code Linux input key code.
+ * @param code VirtIO input key code.
  * @return True when the view changed.
  */
 [[nodiscard]] bool KeyFiles(uint16_t code) noexcept;

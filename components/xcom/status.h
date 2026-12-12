@@ -15,7 +15,7 @@ namespace XOS::Xcom {
  * @param status Result from an XCOM operation or component callback.
  * @return Process-lifetime name, including a fallback for custom or unrecognized results.
  */
-[[nodiscard]] constexpr const char* StatusName(XcomStatus status) noexcept {
+[[nodiscard]] constexpr const char* StatusName(XComStatus status) noexcept {
     switch (status) {
     case XCOM_OK:                 return "XCOM_OK";
     case XCOM_INVALID_ARGUMENT:   return "XCOM_INVALID_ARGUMENT";
@@ -31,6 +31,7 @@ namespace XOS::Xcom {
     case XCOM_SERVICE_CYCLE:      return "XCOM_SERVICE_CYCLE";
     case XCOM_SHUTDOWN:           return "XCOM_SHUTDOWN";
     case XCOM_ENTRY_NOT_FOUND:    return "XCOM_ENTRY_NOT_FOUND";
+    case XCOM_AMBIGUOUS_CLASS:    return "XCOM_AMBIGUOUS_CLASS";
     default:                      return "XCOM_UNKNOWN_STATUS";
     }
 }

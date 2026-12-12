@@ -7,9 +7,8 @@
 
 /**
  * @brief Publish the counter's generated descriptor for a compatible host.
- * @param abiVersion ABI requested by the host.
- * @return Descriptor or null for an incompatible ABI.
+ * @return Module descriptor with static storage.
  */
-XCOM_MODULE_ENTRY(uint32_t abiVersion) XCOM_NOEXCEPT {
-    return abiVersion == XCOM_ABI_VERSION ? &XOS::Xcom::Test::kCounterDescriptor : nullptr;
+XCOM_MODULE_ENTRY(void) XCOM_NOEXCEPT {
+    return &XOS::Xcom::Test::kCounterDescriptor;
 }

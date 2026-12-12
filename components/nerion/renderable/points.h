@@ -16,6 +16,8 @@
 
 namespace XOS::Nerion {
 
+class Mesh;
+
 /**
  * @brief Attach a point cloud to a Scene with Add, then edit its transform or material normally.
  * @details Set frustum_culled_ to false to submit the entire authored interval in every View.
@@ -31,6 +33,15 @@ public:
      * @throws std::invalid_argument If the geometry is empty or contains triangles.
      */
     explicit Points(std::shared_ptr<const Geometry> geometry, const PointsMaterial& material = {});
+
+    /**
+     * @brief Create a point overlay that follows the source mesh's morph pose.
+     * @param mesh Unskinned source. Add the points as a child to follow its transform.
+     * @param material Sprite appearance and depth settings.
+     * @param useVertexUvs Sample the original UVs instead of full sprite coordinates.
+     * @details Captures geometry once and shares the current weights without retaining the mesh.
+     */
+    explicit Points(const Mesh& mesh, const PointsMaterial& material = {}, bool useVertexUvs = false);
 
     /**
      * @brief Borrow the point buffer owner for reuse by another node.
@@ -56,6 +67,14 @@ public:
      * @throws std::invalid_argument If the influence is not finite.
      */
     void SetMorphWeight(std::size_t target, float weight);
+
+    /**
+     * @brief Set the first target with the supplied name, for example SetMorphWeight("Smile", 1).
+     * @param name Case-sensitive channel name from the asset or authored geometry.
+     * @param weight Finite influence. Negative values and extrapolation are allowed.
+     * @throws std::out_of_range If no channel has this name.
+     */
+    void SetMorphWeight(std::string_view name, float weight);
 
     /**
      * @brief Borrow the instance's animation state, which is empty for static point clouds.

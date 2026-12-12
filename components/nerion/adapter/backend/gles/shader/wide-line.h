@@ -6,8 +6,8 @@
 #ifndef NXR_ADAPTER_GLES_WIDE_LINE_H
 #define NXR_ADAPTER_GLES_WIDE_LINE_H
 
-#include "../../../glsl-wide-line.h"
-#include "../../../wide-line-cap-shading.h"
+#include "wide-line-cap-shading.h"
+#include "wide-line-kernel.h"
 
 #include <string>
 
@@ -24,9 +24,9 @@ inline std::string GlesWideLineSource(const char* stage, bool quad) {
     if (quad) {
         source.append("#define NXR_WIDE_LINE_QUAD\n");
     }
-    source.append(glslWideLineControls);
-    if (stage == glslWideLineFragment) {
-        source.append("#define float2 vec2\n").append(kWideLineCapShading).append("#undef float2\n");
+    source.append(kGlesWideLineControls);
+    if (stage == kGlesWideLineFragment) {
+        source.append("#define float2 vec2\n").append(kGlesWideLineCapShading).append("#undef float2\n");
     }
     return source + stage;
 }

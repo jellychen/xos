@@ -3,6 +3,7 @@
  * @brief Local UDP demultiplexing and access-checked POSIX socket operations.
  */
 
+#include "net/local-socket.h"
 #include "process/pipe.h"
 
 #include "net/socket.h"
@@ -26,7 +27,10 @@ using namespace Abi;
 // Port buckets hold bound sockets only. Queue storage follows actual ingress.
 constexpr unsigned kPortBuckets    = 128;
 constexpr unsigned kFirstEphemeral = 49152;
-constexpr unsigned kPackets        = 4;
+// A slab holds two full datagrams. Even an empty payload consumes one slot.
+constexpr int kPacketCharge = kPageSize / 2;
+constinit int g_receiveDefault = 4 * kPacketCharge;
+constinit int g_receiveMaximum = 1024 * 1024;
 
 /**
  * @brief One process-owned descriptor and its bounded receive queue.
@@ -38,16 +42,11 @@ struct Socket : OpenDescription {
     Endpoint local_;
     /** @brief IPv6 local transport uses its own namespace and accepts only :: and ::1. */
     bool ipv6_;
-    /**
-     * @brief Oldest pending datagram index.
-     */
-    unsigned head_;
-    /**
-     * @brief Number of queued datagrams.
-     */
-    unsigned count_;
-    /** @brief Only queued packets own payload storage. */
-    Datagram* packets_[kPackets];
+    /** @brief Shared byte budget and current packet charges, including empty datagrams. */
+    int       budget_;
+    int       used_;
+    Datagram* head_;
+    Datagram* tail_;
     /** @brief Next socket in the same port bucket. */
     Socket* next_;
     /** @brief Incoming link, null until explicitly or implicitly bound. */
@@ -85,10 +84,13 @@ void Register(Socket& socket, Endpoint local) noexcept {
 
 /** @brief Discards the oldest datagram after successful delivery or final close. */
 void Pop(Socket& socket) noexcept {
-    g_packets.Destroy(*socket.packets_[socket.head_]);
-    socket.packets_[socket.head_] = nullptr;
-    socket.head_                  = (socket.head_ + 1) % kPackets;
-    --socket.count_;
+    Datagram* packet = socket.head_;
+    socket.head_     = packet->next_;
+    if (!socket.head_) {
+        socket.tail_ = nullptr;
+    }
+    socket.used_ -= kPacketCharge;
+    g_packets.Destroy(*packet);
 }
 
 /** @brief Drops the port reservation and all unread payloads on last close. */
@@ -100,7 +102,7 @@ void ReleaseSocket(OpenDescription& description) noexcept {
             socket.next_->link_ = socket.link_;
         }
     }
-    while (socket.count_) {
+    while (socket.head_) {
         Pop(socket);
     }
     g_sockets.Destroy(socket);
@@ -139,6 +141,7 @@ int Open(Process& process, const uint64_t* args) noexcept {
     if (!socket) {
         return -kNoMemory;
     }
+    socket->budget_  = g_receiveDefault;
     socket->ipv6_    = args[0] == kInet6;
     socket->kind_    = DescriptorKind::SOCKET;
     socket->release_ = ReleaseSocket;
@@ -297,12 +300,12 @@ int Receive(Socket& socket, Process& process, Syscall call, const uint64_t* args
     if ((flags & ~static_cast<uint64_t>(kDontWait)) != 0) {
         return -kUnsupported;
     }
-    if (socket.count_ == 0) {
+    if (!socket.head_) {
         return (flags & kDontWait) != 0 || (socket.status_ & kOpenNonblock) != 0 ? -kAgain
                                                                                  : kWaitForIo;
     }
 
-    const Datagram& packet = *socket.packets_[socket.head_];
+    const Datagram& packet = *socket.head_;
     const size_t    copied = packet.length_ < args[2] ? packet.length_ : args[2];
     if (!process.space_.PrepareWrite(args[1], copied) ||
         (call == Syscall::RECVFROM &&
@@ -329,14 +332,14 @@ int Receive(Socket& socket, Process& process, Syscall call, const uint64_t* args
 int ReadDatagram(
     Process&         process,
     OpenDescription& description,
-    const IoVector*  vectors,
+    const IoVectors& vectors,
     unsigned         entries,
     size_t           length) noexcept {
     auto& socket = static_cast<Socket&>(description);
-    if (!socket.count_) {
+    if (!socket.head_) {
         return (socket.status_ & kOpenNonblock) ? -kAgain : kWaitForIo;
     }
-    const Datagram& packet = *socket.packets_[socket.head_];
+    const Datagram& packet = *socket.head_;
     const size_t    copied = packet.length_ < length ? packet.length_ : length;
     if (!ScatterInput(process.space_, vectors, entries, packet.bytes_, copied)) {
         return -kFault;
@@ -364,7 +367,7 @@ bool DeliverDatagram(
         return false;
     }
     Socket* socket = Lookup(destination, ipv6);
-    if (!socket || socket->count_ == kPackets) {
+    if (!socket || socket->used_ > socket->budget_ - kPacketCharge) {
         return false;
     }
     Datagram* packet = g_packets.Create();
@@ -376,8 +379,13 @@ bool DeliverDatagram(
     for (size_t index = 0; index < length; ++index) {
         packet->bytes_[index] = payload[index];
     }
-    socket->packets_[(socket->head_ + socket->count_) % kPackets] = packet;
-    ++socket->count_;
+    if (socket->tail_) {
+        socket->tail_->next_ = packet;
+    } else {
+        socket->head_ = packet;
+    }
+    socket->tail_ = packet;
+    socket->used_ += kPacketCharge;
     NotifyReadiness(*socket, kPollReadMask);
     return true;
 }
@@ -390,6 +398,12 @@ bool DeliverDatagram(
  * @return Signed ABI result.
  */
 int64_t DispatchSocket(Process& process, Syscall call, const uint64_t* args) noexcept {
+    if (call == Syscall::SOCKET && args[0] == kUnix) {
+        return OpenLocalSocket(process, args);
+    }
+    if (call != Syscall::SOCKET && GetDescriptor(process, args[0]) == DescriptorKind::LOCAL_SOCKET) {
+        return DispatchLocalSocket(process, *process.descriptors_[args[0]].Get(), call, args);
+    }
     if ((call == Syscall::SOCKET && (args[1] & ~kSocketCreationFlags) == kStream) ||
         (call != Syscall::SOCKET && GetDescriptor(process, args[0]) == DescriptorKind::STREAM)) {
         const int64_t result = DispatchTcpSocket(process, call, args);
@@ -411,6 +425,30 @@ int64_t DispatchSocket(Process& process, Syscall call, const uint64_t* args) noe
     switch (call) {
     case Syscall::BIND:     return Bind(*socket, process, args);
     case Syscall::SENDTO:   return Send(*socket, process, args);
+    case Syscall::SENDFILETO: {
+        if (socket->ipv6_) {
+            return -kUnsupported;
+        }
+        if (!args[3] || args[3] > 1024) {
+            return -kMessageSize;
+        }
+        Endpoint target{};
+        if (const int error = ReadUdpAddress(*socket, process.space_, args[4], args[5],
+                                             target, false)) {
+            return error;
+        }
+        if (!target.address_ || !target.port_) {
+            return -kInvalid;
+        }
+        if (!socket->local_.port_) {
+            const uint16_t port = AllocatePort(false);
+            if (!port) {
+                return -kAddressInUse;
+            }
+            Register(*socket, {0, port});
+        }
+        return SendFileDatagram(process, socket->local_, target, args[1], args[2], args[3]);
+    }
     case Syscall::READ:
     case Syscall::RECV:
     case Syscall::RECVFROM: return Receive(*socket, process, call, args);
@@ -421,7 +459,30 @@ int64_t DispatchSocket(Process& process, Syscall call, const uint64_t* args) noe
                    ? 0
                    : -kFault;
     case Syscall::GETPEERNAME: return -kNotConnected;
+    case Syscall::SETSOCKOPT: {
+        if (args[1] != kSocketLevel || args[2] != kReceiveBuffer) {
+            return -kNoProtocolOption;
+        }
+        int bytes;
+        if (args[4] < sizeof(bytes)) {
+            return -kInvalid;
+        }
+        if (!process.space_.Read(&bytes, args[3], sizeof(bytes))) {
+            return -kFault;
+        }
+        if (bytes < 0) {
+            return -kInvalid;
+        }
+        // Reserve the same allowance for overhead as for payload. Reducing
+        // the budget stops new arrivals without discarding queued datagrams.
+        bytes = 2 * (bytes < g_receiveMaximum ? bytes : g_receiveMaximum);
+        socket->budget_ = bytes < kPacketCharge ? kPacketCharge : bytes;
+        return 0;
+    }
     case Syscall::GETSOCKOPT:
+        if (args[1] == kSocketLevel && args[2] == kReceiveBuffer) {
+            return WriteSocketOption(process.space_, socket->budget_, args[3], args[4]);
+        }
         if (args[1] == kSocketLevel && (args[2] == kSocketType || args[2] == kSocketError)) {
             return WriteSocketOption(
                 process.space_, args[2] == kSocketType ? kDatagram : 0, args[3], args[4]);
@@ -442,12 +503,63 @@ uint16_t SocketEvents(OpenDescription& description, uint16_t requested) noexcept
         return TcpSocketEvents(description, requested);
     }
     const auto& socket = static_cast<const Socket&>(description);
-    return kPollWriteMask | (socket.count_ != 0 ? kPollReadMask : 0);
+    return kPollWriteMask | (socket.head_ ? kPollReadMask : 0);
+}
+
+int ConfigureReceiveBuffers(
+    AddressSpace& space, const char* name, const uint64_t* args) noexcept {
+    const auto matches = [name](const char* key) {
+        const char* cursor = name;
+        while (*key && *cursor == *key) {
+            ++cursor;
+            ++key;
+        }
+        return *cursor == *key;
+    };
+    const bool maximum = matches("net.core.rmem_max");
+    if (!maximum && !matches("net.core.rmem_default")) {
+        return -kNoEntry;
+    }
+    int& setting = maximum ? g_receiveMaximum : g_receiveDefault;
+    int  value   = setting;
+    if ((args[1] && !args[2]) || args[4] != (args[3] ? sizeof(value) : 0)) {
+        return -kInvalid;
+    }
+    if (args[3]) {
+        if (!space.Read(&value, args[3], sizeof(value))) {
+            return -kFault;
+        }
+        const int minimum = maximum ? g_receiveDefault : kPacketCharge;
+        const int limit   = maximum ? INT32_MAX / 2 : g_receiveMaximum;
+        if (value < minimum || value > limit) {
+            return -kInvalid;
+        }
+    }
+    // Commit only after returning the previous value. A short buffer or a
+    // failed user copy must leave the global setting unchanged.
+    if (args[2]) {
+        size_t capacity = 0;
+        if (args[1] && !space.Read(&capacity, args[2], sizeof(capacity))) {
+            return -kFault;
+        }
+        const size_t required = sizeof(setting);
+        if (!space.Write(args[2], &required, sizeof(required))) {
+            return -kFault;
+        }
+        if (args[1] && capacity < required) {
+            return -kNoMemory;
+        }
+        if (args[1] && !space.Write(args[1], &setting, required)) {
+            return -kFault;
+        }
+    }
+    setting = value;
+    return 0;
 }
 
 size_t DatagramLength(const OpenDescription& file) noexcept {
     const auto& socket = static_cast<const Socket&>(file);
-    return socket.count_ ? socket.packets_[socket.head_]->length_ : 0;
+    return socket.head_ ? socket.head_->length_ : 0;
 }
 
 }  // namespace XOS::MiniOS::Detail

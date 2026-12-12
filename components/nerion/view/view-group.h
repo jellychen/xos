@@ -18,7 +18,7 @@ namespace XOS::Nerion {
  * @brief Ordered collection of child views with a shared clip. Add later children to paint above
  * earlier ones.
  */
-class ViewGroup final : public View {
+class ViewGroup : public View {
 public:
 
     /**

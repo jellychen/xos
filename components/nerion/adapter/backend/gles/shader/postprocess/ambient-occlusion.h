@@ -6,9 +6,9 @@
 #ifndef NXR_ADAPTER_GLES_AMBIENT_OCCLUSION_SHADER_H
 #define NXR_ADAPTER_GLES_AMBIENT_OCCLUSION_SHADER_H
 
-#include "../../../../glsl-ambient-occlusion.h"
-#include "../../../../glsl-screen-response.h"
-#include "../../../../horizon-occlusion-shading.h"
+#include "ambient-occlusion-kernel.h"
+#include "horizon-occlusion-shading.h"
+#include "screen-response-kernel.h"
 
 #include <string>
 #include <string_view>
@@ -48,14 +48,14 @@ ivec2 AoOutputPixel(ivec2 extent) {
 }
 )glsl";
     auto           source =
-        std::string{"#version 300 es\n"}.append(stage).append(inputs).append(glslScreenResponse);
+        std::string{"#version 300 es\n"}.append(stage).append(inputs).append(kGlesScreenResponse);
     if (stage.find("NXR_AO_RESOLVE") == std::string_view::npos) {
-        source.append(glslHorizonOcclusionInputs).append(horizonOcclusionShading);
+        source.append(kGlesHorizonOcclusionInputs).append(kGlesHorizonOcclusionShading);
     }
     if (stage.find("NXR_AO_FILTER") != std::string_view::npos) {
-        source.append(horizonOcclusionFilter);
+        source.append(kGlesHorizonOcclusionFilter);
     }
-    return source.append(glslAmbientOcclusion);
+    return source.append(kGlesAmbientOcclusion);
 }
 
 /**

@@ -8,6 +8,7 @@
 #include "process/io-ring.h"
 #include "process/event-fd.h"
 #include "process/event-wait.h"
+#include "process/named-ipc.h"
 
 #include "abi/poll.h"
 #include "abi/syscall.h"
@@ -15,6 +16,7 @@
 #include "arch/arm64/clock.h"
 #include "arch/platform.h"
 #include "net/socket.h"
+#include "net/local-socket.h"
 #include "process/pipe.h"
 #include "process/pty.h"
 #include "process/signal.h"
@@ -66,6 +68,7 @@ DescriptionEvents(OpenDescription& description, uint16_t requested, bool& armCon
     case DescriptorKind::PTY_SLAVE:   events = PtyEvents(description); break;
     case DescriptorKind::PIPE_READ:
     case DescriptorKind::PIPE_WRITE:  events = PipeEvents(description); break;
+    case DescriptorKind::LOCAL_SOCKET: events = LocalSocketEvents(description); break;
     case DescriptorKind::SOCKET:
     case DescriptorKind::STREAM:      events = SocketEvents(description, requested); break;
     case DescriptorKind::KQUEUE:      events = KqueueEvents(description, armConsole); break;
@@ -73,6 +76,7 @@ DescriptionEvents(OpenDescription& description, uint16_t requested, bool& armCon
     case DescriptorKind::EPOLL:       events = EpollEvents(description, armConsole); break;
     case DescriptorKind::EVENT:
     case DescriptorKind::TIMER:       events = EventFdEvents(description); break;
+    case DescriptorKind::MESSAGE_QUEUE: events = MessageEvents(description); break;
     case DescriptorKind::FREE:        events = kPollInvalid; break;
     }
     return static_cast<uint16_t>(events & (requested | kPollAlways));

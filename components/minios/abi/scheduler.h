@@ -1,6 +1,6 @@
 /**
  * @file scheduler.h
- * @brief Native and Linux-compatible constants for scheduling policy syscalls.
+ * @brief Native and compatible constants for scheduling policy syscalls.
  */
 
 #ifndef MINIOS_ABI_SCHEDULER_H
@@ -9,7 +9,7 @@
 namespace XOS::MiniOS::Abi {
 
 /**
- * @brief Ordinary and fixed-priority round-robin policies, with Linux ABI values.
+ * @brief Ordinary and fixed-priority round-robin policies, with compatibility ABI values.
  */
 constexpr int kSchedOther      = 0;
 constexpr int kSchedRoundRobin = 2;
@@ -27,7 +27,7 @@ constexpr unsigned kThreadSliceNanoseconds = 10'000'000;
 
 /**
  * @brief Checks whether a scheduling policy is implemented by the kernel.
- * @param policy Native or Linux scheduling policy value.
+ * @param policy Native or compatibility scheduling policy value.
  * @return True for ordinary and round-robin scheduling.
  */
 [[nodiscard]] constexpr bool IsSchedulingPolicy(int policy) noexcept {
@@ -36,7 +36,7 @@ constexpr unsigned kThreadSliceNanoseconds = 10'000'000;
 
 /**
  * @brief Validates a static priority against the selected policy.
- * @param policy Native or Linux scheduling policy value.
+ * @param policy Native or compatibility scheduling policy value.
  * @param priority Static priority requested by the caller.
  * @return True when the pair is supported.
  */

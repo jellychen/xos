@@ -8,7 +8,7 @@
 #include "frame-slot.h"
 #include "lit-textures.h"
 #include "mesh-push.h"
-#include "webgl-msaa.h"
+#include "msaa-sample-locations.h"
 #include "../../morph-deltas.h"
 #include "../../mesh-index-storage.h"
 #include "../../wireframe-indices.h"
@@ -353,7 +353,7 @@ constexpr VkCullModeFlags MeshCullMode(unsigned facing, bool backFaces) noexcept
  * @param alphaCoverage Whether fragment alpha controls the multisample mask.
  * @param normalInput Whether to declare only position and normal in the mesh's vertex buffer.
  * @param fragmentSpecialization Optional shader specialization valid until pipeline creation returns.
- * @param webGlSamples Whether to use the four-sample canvas coverage pattern.
+ * @param mirroredSamples Whether to use the four-sample canvas coverage pattern.
  * @return The pipeline owned by the caller for the requested raster state.
  */
 VkPipeline CreateMeshRaster(
@@ -384,7 +384,7 @@ VkPipeline CreateMeshRaster(
     bool                           alphaCoverage      = false,
     bool                           normalInput        = false,
     const VkSpecializationInfo*     fragmentSpecialization = nullptr,
-    bool                           webGlSamples = false) {
+    bool                           mirroredSamples = false) {
     const auto device = context.device_;
     std::array<VkShaderModule, 2> modules{};
     VkPipeline                    native{};
@@ -537,11 +537,11 @@ VkPipeline CreateMeshRaster(
         constexpr VkPipelineSampleLocationsStateCreateInfoEXT kCanvasSamples{
             .sType                 = VK_STRUCTURE_TYPE_PIPELINE_SAMPLE_LOCATIONS_STATE_CREATE_INFO_EXT,
             .sampleLocationsEnable = VK_TRUE,
-            .sampleLocationsInfo   = kVulkanWebGlSampleInfo,
+            .sampleLocationsInfo   = kVulkanMirroredSampleInfo,
         };
         const VkPipelineMultisampleStateCreateInfo multisample{
             .sType                 = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-            .pNext                 = webGlSamples ? &kCanvasSamples : nullptr,
+            .pNext                 = mirroredSamples ? &kCanvasSamples : nullptr,
             .rasterizationSamples  = samples,
             .alphaToCoverageEnable = VkBool32(alphaCoverage),
         };
@@ -632,7 +632,7 @@ VkPipeline CreateMeshRaster(
             .renderPass          = renderPass,
         };
         CheckVulkan(
-            vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline, nullptr, &native),
+            vkCreateGraphicsPipelines(device, context.pipeline_cache_, 1, &pipeline, nullptr, &native),
             "Creating Vulkan mesh pipeline");
     } catch (...) {
         for (const auto module : modules) {
@@ -1097,10 +1097,10 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
     const bool sampleDepth = guideMode || target.sample_depth_;
     const bool shadows = drawPass.shadows_ != nullptr;
     const bool orthographic = frame.lighting_[drawPass.lighting_].eye_direction_.w > 0;
-    const bool  webGlSamples = target.UsesWebGlSampleLocations() &&
-                              samples == VK_SAMPLE_COUNT_4_BIT && context_.SupportsWebGlMsaa();
+    const bool  mirroredSamples = target.UsesMirroredSampleLocations() &&
+                              samples == VK_SAMPLE_COUNT_4_BIT && context_.SupportsMirroredMsaa();
     const auto raster =
-        webGlSamples ? webgl_raster_ + unsigned(hdr) : RasterIndex(hdr, samples, guideMode);
+        mirroredSamples ? mirrored_raster_ + unsigned(hdr) : RasterIndex(hdr, samples, guideMode);
     auto& base = render_passes_[raster];
     if (!base) {
         base = VulkanSceneTarget::CreateRenderPass(
@@ -1196,7 +1196,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
                     false,
                     false,
                     nullptr,
-                    webGlSamples);
+                    mirroredSamples);
             }
             continue;
         }
@@ -1233,7 +1233,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
                     false,
                     false,
                     nullptr,
-                    webGlSamples);
+                    mirroredSamples);
             }
             continue;
         }
@@ -1278,7 +1278,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
                     alphaCoverage,
                     false,
                     nullptr,
-                    webGlSamples);
+                    mirroredSamples);
             }
             continue;
         }
@@ -1341,7 +1341,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
                     alphaCoverage,
                     false,
                     nullptr,
-                    webGlSamples);
+                    mirroredSamples);
             }
             continue;
         }
@@ -1419,7 +1419,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
                     alphaCoverage,
                     normalOutput,
                     materialVariant,
-                    webGlSamples);
+                    mirroredSamples);
             }
         };
         prepare(backFaces, line);
@@ -1457,7 +1457,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
  * @param alphaCoverage Whether fragment alpha controls the multisample mask.
  * @param normalOutput Whether the shader only encodes untextured surface normals.
  * @param materialVariant Cache offset identifying the fragment shader's material family.
- * @param webGlSamples Whether to create the opaque canvas-coverage pipeline.
+ * @param mirroredSamples Whether to create the opaque canvas-coverage pipeline.
  */
 void VulkanScenePipeline::CreateRaster(
     VkRenderPass               renderPass,
@@ -1484,7 +1484,7 @@ void VulkanScenePipeline::CreateRaster(
     bool                       alphaCoverage,
     bool                       normalOutput,
     unsigned                   materialVariant,
-    bool                       webGlSamples) {
+    bool                       mirroredSamples) {
     using ShaderWords = std::span<const std::uint32_t>;
     constexpr std::array<std::array<ShaderWords, 2>, 2> unlitFragments{
         {
@@ -1571,7 +1571,7 @@ void VulkanScenePipeline::CreateRaster(
         alphaCoverage,
         normalOutput,
         lit && !normalOutput && !sky ? &specialization : nullptr,
-        webGlSamples);
+        mirroredSamples);
     if (lit) {
         ++forward_pipeline_builds_;
     }
@@ -2141,8 +2141,8 @@ void VulkanScenePipeline::Draw(
                                         : effects->occlusion_                         ? 2u
                                                                                       : 0u)
                                      : 0u;
-    const auto     raster      = target.webgl_samples_
-                                     ? webgl_raster_ + unsigned(target.hdr_)
+    const auto     raster      = target.mirrored_samples_
+                                     ? mirrored_raster_ + unsigned(target.hdr_)
                                      : RasterIndex(target.hdr_, target.samples_, guideMode);
     const auto     renderPass  = resume ? resume_passes_[raster][sampleDepth]
                                  : !guideMode && (sampleDepth || phase == Phase::OPAQUE_DRAW)
@@ -2164,8 +2164,8 @@ void VulkanScenePipeline::Draw(
     // The depth attachment is index 1. When drawing glass after an opaque capture, its
     // loaded depth samples must be associated with the same grid as the preceding pass.
     static constexpr VkAttachmentSampleLocationsEXT kPreviousDepthSamples{
-        1, kVulkanWebGlSampleInfo};
-    static constexpr VkSubpassSampleLocationsEXT  kSubpassSamples{0, kVulkanWebGlSampleInfo};
+        1, kVulkanMirroredSampleInfo};
+    static constexpr VkSubpassSampleLocationsEXT  kSubpassSamples{0, kVulkanMirroredSampleInfo};
     const VkRenderPassSampleLocationsBeginInfoEXT kPassSamples{
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_SAMPLE_LOCATIONS_BEGIN_INFO_EXT,
         .attachmentInitialSampleLocationsCount = resume ? 1u : 0u,
@@ -2175,7 +2175,7 @@ void VulkanScenePipeline::Draw(
     };
     const VkRenderPassBeginInfo begin{
         .sType      = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-        .pNext      = target.webgl_samples_ ? &kPassSamples : nullptr,
+        .pNext      = target.mirrored_samples_ ? &kPassSamples : nullptr,
         .renderPass = renderPass,
         .framebuffer =
             guideMode ? target.ambient_framebuffers_[guideMode == 3u] : target.scene_framebuffer_,

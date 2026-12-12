@@ -21,7 +21,7 @@ constexpr unsigned kLegacySlotSectors   = 1 + kLegacyInodeCount * kLegacyRecordS
 constexpr unsigned kModernBase          = 2 * kLegacySlotSectors;
 constexpr unsigned kTableSectors        = kInodeCount * sizeof(Inode) / kSectorBytes;
 constexpr unsigned kModernSlotSectors   = 1 + kTableSectors + kStorageBytes / kSectorBytes;
-constexpr unsigned kWriteChunk          = 8 * 1024;
+constexpr unsigned kWriteChunk          = 2 * kFileBlock;
 constexpr uint64_t kLegacyMagic         = 0x3153464f494e494dull;
 constexpr uint64_t kModernMagic         = 0x3253464f494e494dull;
 
@@ -86,6 +86,12 @@ constinit unsigned g_slot     = 0;
 constinit bool     g_writable = false;
 constinit bool     g_attached = false;
 constinit bool     g_modern   = true;
+constinit bool     g_packedCommit = false;
+
+// A bit stays set until that particular slot has a durable commit header.
+// Mounts start cold because the inactive generation may have a different layout.
+static_assert(kStorageBytes == 64 * kFileBlock);
+constinit uint64_t g_dirtyBlocks[2]{UINT64_MAX, UINT64_MAX};
 
 alignas(kSectorBytes) constinit Inode g_staging[kInodeCount]{};
 alignas(kSectorBytes) constinit uint8_t g_write_chunk[kWriteChunk]{};
@@ -158,9 +164,11 @@ bool ValidateNodes(unsigned limit, const FileArena& data) noexcept {
             }
             continue;
         }
-        if ((node.kind_ != kDirectory && node.kind_ != kRegular && node.kind_ != kSymbolicLink) ||
+        if ((node.kind_ != kDirectory && node.kind_ != kRegular &&
+             node.kind_ != kSymbolicLink && node.kind_ != kSocketNode) ||
             node.linked_ != 1 || node.reserved_ != 0 ||
-            (node.kind_ == kDirectory && node.size_ != 0) || node.parent_ >= limit ||
+            ((node.kind_ == kDirectory || node.kind_ == kSocketNode) && node.size_ != 0) ||
+            node.parent_ >= limit ||
             !ValidName(node.name_)) {
             return false;
         }
@@ -342,7 +350,7 @@ void StageNodes(const Inode (&nodes)[kInodeCount]) noexcept {
     for (unsigned index = 0; index < kInodeCount; ++index) {
         const Inode& source = nodes[index];
         Inode&       target = g_staging[index];
-        if (source.linked_ == 0) {
+        if (!source.linked_ || source.reserved_) {
             target = {};
             continue;
         }
@@ -352,6 +360,25 @@ void StageNodes(const Inode (&nodes)[kInodeCount]) noexcept {
             used += source.size_;
         }
     }
+}
+
+/** @brief Submits just the stale halves of a two-page staging buffer. */
+bool WriteChunk(unsigned sector, unsigned bytes, uint64_t dirty) noexcept {
+    unsigned count = SectorsFor(bytes);
+    if (!count) {
+        return true;
+    }
+    constexpr unsigned sectorsPerPage = kFileBlock / kSectorBytes;
+    unsigned start = 0;
+    if (!(dirty & 1)) {
+        if (!(dirty & 2) || count <= sectorsPerPage) {
+            return true;
+        }
+        start = sectorsPerPage;
+    } else if (!(dirty & 2) && count > sectorsPerPage) {
+        count = sectorsPerPage;
+    }
+    return TransferBlocks(sector + start, g_write_chunk + start * kSectorBytes, count - start, true);
 }
 
 /**
@@ -374,9 +401,10 @@ bool WriteModern(
     }
     sector += kTableSectors;
 
+    uint64_t dirty = g_dirtyBlocks[g_slot ^ 1];
     unsigned buffered = 0;
     for (const Inode& node : nodes) {
-        if (node.linked_ == 0) {
+        if (!node.linked_ || node.reserved_) {
             continue;
         }
         for (unsigned copied = 0; copied < node.size_;) {
@@ -388,9 +416,10 @@ bool WriteModern(
             buffered += count;
             if (buffered == kWriteChunk) {
                 checksum = Checksum(g_write_chunk, buffered, checksum);
-                if (!TransferBlocks(sector, g_write_chunk, kWriteChunk / kSectorBytes, true)) {
+                if (!WriteChunk(sector, buffered, dirty)) {
                     return false;
                 }
+                dirty >>= 2;
                 sector += kWriteChunk / kSectorBytes;
                 buffered = 0;
             }
@@ -402,7 +431,7 @@ bool WriteModern(
         g_write_chunk[index] = 0;
     }
     checksum = Checksum(g_write_chunk, buffered, checksum);
-    return sectors == 0 || TransferBlocks(sector, g_write_chunk, sectors, true);
+    return WriteChunk(sector, buffered, dirty);
 }
 
 /**
@@ -422,7 +451,7 @@ bool WriteLegacy(
     for (unsigned index = 0; index < kLegacyInodeCount; ++index) {
         const Inode& node = nodes[index];
         g_legacy          = {};
-        if (node.linked_ != 0) {
+        if (node.linked_ && !node.reserved_) {
             g_legacy.size_   = node.size_;
             g_legacy.parent_ = node.parent_;
             g_legacy.mode_   = node.mode_;
@@ -451,6 +480,11 @@ bool WriteLegacy(
  * @return Occupied arena bytes, or zero when there is no recoverable snapshot.
  */
 unsigned MountSnapshot(Inode (&nodes)[kInodeCount], FileArena& data) noexcept {
+    InvalidateSnapshotLayout();
+    g_slot = 0;
+    g_revision = 0;
+    g_packedCommit = false;
+    g_writable = false;
     const uint64_t capacity = GetBlockCapacity();
     g_attached              = capacity != 0;
     g_modern                = !g_attached || capacity >= kModernBase + 2 * kModernSlotSectors;
@@ -460,6 +494,7 @@ unsigned MountSnapshot(Inode (&nodes)[kInodeCount], FileArena& data) noexcept {
 
     unsigned          used   = 0;
     const MountResult modern = g_modern ? MountFormat(true, data, used) : MountResult::UNKNOWN;
+    g_packedCommit = modern == MountResult::MOUNTED;
     if (modern != MountResult::MOUNTED) {
         const MountResult legacy = MountFormat(false, data, used);
 
@@ -480,6 +515,10 @@ unsigned MountSnapshot(Inode (&nodes)[kInodeCount], FileArena& data) noexcept {
     return used;
 }
 
+bool HasSnapshotDisk() noexcept {
+    return g_attached;
+}
+
 /**
  * @brief Returns the writable inode count for the mounted format.
  * @return Inode count including the root inode.
@@ -496,13 +535,37 @@ unsigned SnapshotFileLimit() noexcept {
     return g_modern ? kStorageBytes : kLegacyFileBytes;
 }
 
+void InvalidateSnapshotLayout() noexcept {
+    g_dirtyBlocks[0] = UINT64_MAX;
+    g_dirtyBlocks[1] = UINT64_MAX;
+}
+
+void MarkSnapshotWrite(
+    const Inode (&nodes)[kInodeCount], unsigned inode, unsigned offset, unsigned size) noexcept {
+    if (!g_attached || !g_modern || !size || !nodes[inode].linked_ || nodes[inode].reserved_) {
+        return;
+    }
+    // The snapshot omits unlinked files and packs the remaining bytes in
+    // inode order, independently of their location in the in-memory arena.
+    for (unsigned i = 0; i < inode; ++i) {
+        if (nodes[i].linked_ && !nodes[i].reserved_) {
+            offset += nodes[i].size_;
+        }
+    }
+    const unsigned first = offset / kFileBlock;
+    const unsigned last  = (offset + size - 1) / kFileBlock;
+    const uint64_t mask  = (UINT64_MAX << first) & (UINT64_MAX >> (63 - last));
+    g_dirtyBlocks[0] |= mask;
+    g_dirtyBlocks[1] |= mask;
+}
+
 /**
  * @brief Flushes the inactive snapshot before publishing its commit record.
  * @param nodes Current inode table.
  * @param data Current file arena.
  * @return True when durable, or when running in RAM-only mode.
  */
-bool CommitSnapshot(const Inode (&nodes)[kInodeCount], const FileArena& data) noexcept {
+static bool WriteSnapshot(const Inode (&nodes)[kInodeCount], const FileArena& data) noexcept {
     if (!g_attached) {
         return true;
     }
@@ -528,9 +591,78 @@ bool CommitSnapshot(const Inode (&nodes)[kInodeCount], const FileArena& data) no
     if (!TransferBlocks(sector, &header, 1, true) || !FlushBlockDevice()) {
         return false;
     }
+    g_dirtyBlocks[slot] = 0;
+    g_packedCommit = g_modern;
     g_revision = header.revision_;
     g_slot     = slot;
     return true;
+}
+
+bool CommitSnapshot(const Inode (&nodes)[kInodeCount], const FileArena& data) noexcept {
+    // Retry the entire inactive slot once. A persistent error preserves the
+    // previous generation and both dirty masks for a later explicit sync.
+    return WriteSnapshot(nodes, data) || WriteSnapshot(nodes, data);
+}
+
+/**
+ * @brief Locates a committed range without issuing a device request.
+ * @param nodes Clean inode table.
+ * @param inode Validated linked regular file.
+ * @param offset Byte offset within that file.
+ * @param length File bytes requested.
+ * @param first Output starting sector.
+ * @param sectors Output transfer count.
+ * @param capacity Available bytes including sector padding.
+ * @return Displacement to the first requested byte, or -1 on failure.
+ */
+int LocateSnapshotWindow(
+    const Inode (&nodes)[kInodeCount],
+    unsigned  inode,
+    unsigned  offset,
+    unsigned  length,
+    unsigned& first,
+    unsigned& sectors,
+    unsigned  capacity) noexcept {
+    if (!g_packedCommit || inode >= kInodeCount || !nodes[inode].linked_ ||
+        nodes[inode].reserved_ || offset > nodes[inode].size_ || !length ||
+        length > nodes[inode].size_ - offset) {
+        return -1;
+    }
+    for (unsigned i = 0; i < inode; ++i) {
+        if (nodes[i].linked_ && !nodes[i].reserved_) {
+            offset += nodes[i].size_;
+        }
+    }
+    const unsigned start = offset % kSectorBytes;
+    sectors              = SectorsFor(start + length);
+    first                = SlotSector(true, g_slot) + 1 + kTableSectors + offset / kSectorBytes;
+    return sectors > capacity / kSectorBytes ? -1 : static_cast<int>(start);
+}
+
+/**
+ * @brief Reads aligned sectors of a committed packed file into reserved DMA memory.
+ * @param nodes Clean inode table.
+ * @param inode Validated linked regular file.
+ * @param offset Byte offset within that file.
+ * @param length File bytes requested.
+ * @param storage Exclusive destination sector window.
+ * @param capacity Available bytes including sector padding.
+ * @return Displacement to the first requested byte, or -1 on failure.
+ */
+int ReadSnapshotWindow(
+    const Inode (&nodes)[kInodeCount],
+    unsigned inode,
+    unsigned offset,
+    unsigned length,
+    uint8_t* storage,
+    unsigned capacity) noexcept {
+    unsigned  first;
+    unsigned  sectors;
+    const int start = LocateSnapshotWindow(nodes, inode, offset, length, first, sectors, capacity);
+    if (start < 0 || !TransferBlocks(first, storage, sectors, false)) {
+        return -1;
+    }
+    return static_cast<int>(start);
 }
 
 }  // namespace XOS::MiniOS::Detail

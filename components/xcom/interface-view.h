@@ -27,7 +27,7 @@ namespace Detail {
  * @return The method's result.
  */
 template <class Table, auto Method, class... Args>
-decltype(auto) InvokeInterface(const XcomInterface& value, Args&&... args) noexcept(
+decltype(auto) InvokeInterface(const XComInterface& value, Args&&... args) noexcept(
     noexcept((std::declval<const Table&>().*Method)(value.object_, std::forward<Args>(args)...))) {
     // The base operation pointer is pointer-interconvertible with its enclosing table.
     const auto* table = reinterpret_cast<const Table*>(value.ops_);
@@ -65,7 +65,7 @@ protected:
     template <auto Method, class... Args>
     decltype(auto) Invoke(Args&&... args) const
         noexcept(noexcept(Detail::InvokeInterface<typename Interface::VTable, Method>(
-            std::declval<const XcomInterface&>(),
+            std::declval<const XComInterface&>(),
             std::forward<Args>(args)...))) {
         return Detail::InvokeInterface<typename Interface::VTable, Method>(
             handle_, std::forward<Args>(args)...);
@@ -78,7 +78,7 @@ private:
     /**
      * @brief Borrowed handle populated by the owning XComPtr.
      */
-    XcomInterface handle_{};
+    XComInterface handle_{};
 };
 
 }  // namespace XOS::Xcom

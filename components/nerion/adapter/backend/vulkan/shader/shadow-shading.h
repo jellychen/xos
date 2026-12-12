@@ -11,7 +11,7 @@ namespace XOS::Nerion::Detail {
 /**
  * @brief Constants mirrored by ShadowUniforms in the device's shadow binding.
  */
-inline constexpr auto shadowLightingType = R"shader(
+inline constexpr auto kVulkanShadowLightingType = R"shader(
 struct ShadowData {
     float4 atlas;
     float4 raster;
@@ -60,7 +60,7 @@ float NxrShadowCompare(float2 uv, float receiver) {
 /**
  * @brief Depth sampling functions specialized by the surrounding backend shader.
  */
-inline constexpr auto shadowLightingFunctions = R"shader(
+inline constexpr auto kVulkanShadowLightingFunctions = R"shader(
 // Select the atlas face using the same axis order as the point shadow cameras.
 int NxrShadowFace(float3 ray) {
     float3 magnitude = abs(ray);

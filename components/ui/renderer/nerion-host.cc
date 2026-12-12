@@ -48,7 +48,12 @@ thread_local std::vector<NerionHost*> hosts;
  */
 NerionHost::NerionHost(GrDirectContext& context, Nerion::IsolatedOptions options)
     : context_(context), options_(std::move(options)) {
+    /*
+     * MakeSurface tags the borrowed image as sRGB. Declare that consumer once so every
+     * peer can restore the right transfer after a temporary application override.
+     */
     options_.transparent_background_ = true;
+    options_.host_.display_srgb_     = true;
     hosts.push_back(this);
 }
 
@@ -165,7 +170,6 @@ sk_sp<SkImage> NerionHost::Draw(
          */
         candidate = renderer_->CreateHostedPeer();
         candidate->SetTransparentBackground(true);
-        candidate->UseDisplayOutput();
         if (setup) {
             (*setup)(*candidate);
         }

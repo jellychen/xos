@@ -62,7 +62,7 @@ target("interfaces")
     on_build(function (target)
         local idl = path.join(sdk, "bin", os.host() == "windows" and "xcom_idl.exe" or "xcom_idl")
         if target:plat() == os.host() and os.isfile(idl) then
-            os.vrunv(idl, {"generate", path.join(os.projectdir(), "counter.xcom")})
+            os.vrunv(idl, {"generate", os.projectdir()})
         end
     end)
 target_end()

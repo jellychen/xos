@@ -1,6 +1,6 @@
 /**
  * @file dlfcn.h
- * @brief Local loading of independent AArch64 shared libraries.
+ * @brief Local loading of AArch64 modules and their dependencies.
  */
 #ifndef MINIOS_USER_DLFCN_H
 #define MINIOS_USER_DLFCN_H
@@ -10,9 +10,9 @@
 #define RTLD_NOW 2
 
 MINIOS_POSIX_BEGIN
-/** @brief Maps and eagerly relocates an independent shared object by path. */
+/** @brief Maps and eagerly relocates a shared object and its dependencies by path. */
 void* dlopen(const char* path, int flags) MINIOS_POSIX_NOEXCEPT;
-/** @brief Resolves a defined, visible object or function within this library. */
+/** @brief Resolves an exported function, object or thread-local address in dependency order. */
 void* dlsym(void* handle, const char* name) MINIOS_POSIX_NOEXCEPT;
 /** @brief Drops a reference and unmaps the final instance. */
 int dlclose(void* handle) MINIOS_POSIX_NOEXCEPT;

@@ -24,7 +24,7 @@ namespace XOS::Nerion::Benchmark {
  * @brief Run the same native-window acceptance sequence with either desktop host.
  * @tparam Window Host owning a window and exposing its surface, layout and event pump.
  * @param argc Number of host program arguments.
- * @param argv Command line supporting an explicit backend, ANGLE path and a Skia probe.
+ * @param argv Backend, ANGLE path, Skia probe and optional Samba model and capture directory.
  * @param defaultBackend Native backend selected without a command-line override.
  * @return Zero after the lifecycle has been presented and retained pixels checked.
  */
@@ -34,9 +34,10 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
     constexpr int   initialHeight = 276;
     constexpr int   finalWidth    = 321;
     constexpr int   finalHeight   = 459;
-    IsolatedOptions options{.backend_ = defaultBackend};
-    bool            skia = false;
+    IsolatedOptions       options{.backend_ = defaultBackend};
+    bool                  skia = false;
     std::filesystem::path model;
+    std::filesystem::path captures;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument{argv[index]};
         if (argument == "--backend=auto") {
@@ -47,10 +48,14 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
             options.backend_ = Backend::GLES;
         } else if (argument == "--backend=vulkan") {
             options.backend_ = Backend::VULKAN;
+        } else if (argument == "--backend=d3d12") {
+            options.backend_ = Backend::D3D12;
         } else if (argument.starts_with("--angle-dir=")) {
             options.angle_library_directory_ = argument.substr(12);
         } else if (argument.starts_with("--samba=")) {
             model = argument.substr(8);
+        } else if (argument.starts_with("--captures=")) {
+            captures = argument.substr(11);
         } else if (argument == "--skia") {
             skia = true;
         } else {
@@ -58,7 +63,13 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
         }
     }
 
-    // Destroy the renderer before the currently borrowed window on every exit path.
+    if (!captures.empty() && model.empty()) {
+        throw std::invalid_argument("--captures requires --samba=Michelle.glb");
+    }
+
+    /*
+     * Destroy the renderer before the currently borrowed window on every exit path.
+     */
     auto         window = std::make_unique<Window>(initialWidth, initialHeight);
     SurfaceSmoke smoke{options, skia, window->PresentationSurface()};
     const auto   until = [&](std::string_view stage, const auto& ready) {
@@ -155,18 +166,39 @@ int RunDesktopLifecycle(int argc, char** argv, Backend defaultBackend) {
     until("reattached compose-only presentation", [&] { return smoke.Present(false); });
     window->VerifyLayout(resized, resizedScale);
     verify("replacement window", true);
+
+    /*
+     * Applications may feed a linear compositor or select their own tone curve. Retiring
+     * and recreating the drawable must preserve this explicit choice until reset.
+     */
+    smoke.Renderer().SetOutputTransform({.tone_mapping_ = ToneMapping::NEUTRAL, .exposure_ = 0.5f});
+    smoke.Detach();
+    smoke.Attach(window->PresentationSurface());
+    const auto custom = smoke.Renderer().GetOutputTransform();
+    if (custom.srgb_ || custom.tone_mapping_ != ToneMapping::NEUTRAL || custom.exposure_ != 0.5f) {
+        throw std::runtime_error("Surface replacement lost the caller's output transform");
+    }
+    smoke.Renderer().UseAutomaticOutput();
+    until("restored display output", [&] { return smoke.Present(false); });
+    verify("restored display output", true);
+
     if (!model.empty()) {
         SambaPlayback playback(model);
+        smoke.Renderer().SetTransparentBackground(true);
         for (unsigned frame = 0; frame < 120; ++frame) {
             until("Samba animation", [&] { return playback.Present(smoke.Renderer(), frame); });
         }
         playback.VerifyPoses(smoke.Renderer());
+        if (!captures.empty()) {
+            playback.SavePoses(smoke.Renderer(), captures);
+        }
         std::cout << "NXR_SAMBA_HOST_PASSED submitted=120\n";
     }
     smoke.Detach();
-    const auto backend = smoke.SelectedBackend() == Backend::METAL  ? "metal"
-                         : smoke.SelectedBackend() == Backend::GLES ? "gles"
-                                                                    : "vulkan";
+    const auto backend = smoke.SelectedBackend() == Backend::METAL   ? "metal"
+                         : smoke.SelectedBackend() == Backend::GLES  ? "gles"
+                         : smoke.SelectedBackend() == Backend::D3D12 ? "d3d12"
+                                                                     : "vulkan";
     std::cout << "NXR_SURFACE_SMOKE_PASSED backend=" << backend;
     if (!smoke.Driver().empty()) {
         std::cout << " driver=\"" << smoke.Driver() << '"';

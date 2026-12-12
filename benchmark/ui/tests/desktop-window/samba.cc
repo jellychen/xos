@@ -86,6 +86,17 @@ void VerifySambaWindow(
                     }
                 }
             }
+            /*
+             * Capture a final control on this window before closing it. The same device,
+             * camera and pose isolate the studio contribution from display conversion.
+             */
+            if (!captures.empty()) {
+                scene->environment_intensity_ = 0;
+                mixer.SetTime(0.25);
+                present();
+                window.Renderer().SavePng(
+                    character, captures / ("run-" + std::to_string(generation) + "-ibl-off.png"));
+            }
         };
         if (stills) {
             capturePoses();

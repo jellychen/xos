@@ -107,6 +107,13 @@ int main() {
     assert(bus.RetryDeferred() == 1 && bus.RetryDeferred() == 0);
     assert(first.Owner() == &driver && first.Dispatch() && g_irqs == 1);
     assert(!first.Manage(ReleaseFirst));
+    assert(!bus.Resume() && bus.Suspend() && !bus.Suspend() && bus.Suspended());
+    assert(!first.Dispatch() && !first.Owner() && !first.Data() && !bus.Remove(first));
+    assert(!bus.Unregister(driver) && !bus.Add(second, {7, 10, 0x1020, 1}));
+    g_ready = false;
+    assert(!bus.Resume() && bus.Suspended() && !first.Dispatch() && !first.Data());
+    g_ready = true;
+    assert(bus.Resume() && !bus.Suspended() && first.Dispatch() && g_irqs == 2);
     g_trace = 0;
     assert(bus.Unregister(driver) && g_trace == 321 && !bus.Unregister(driver));
     assert(first.Owner() == &fallback && !first.Dispatch());

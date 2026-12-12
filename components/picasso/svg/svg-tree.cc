@@ -90,7 +90,7 @@ void CombineClip(
     FillRule      sourceRule,
     PathOperation operation) {
     destination     = CombinePaths(destination, source, operation, destinationRule, sourceRule);
-    destinationRule = FillRule::WINDING;
+    destinationRule = destination.ResolveFillRule();
 }
 
 /**

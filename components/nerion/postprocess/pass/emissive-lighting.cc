@@ -5,6 +5,7 @@
 
 #include "emissive-lighting.h"
 #include "diffuse-bounces.h"
+#include "emissive-volume.h"
 #include "world-occluder-partitions.h"
 #include "../../adapter/morph-deltas.h"
 #include "../../adapter/raster-instance.h"
@@ -253,6 +254,119 @@ std::array<glm::vec3, 3> WorldTriangle(
         points[corner] = WorldPosition<Deformed>(draw, vertex, morphs, palette);
     }
     return points;
+}
+
+/**
+ * @brief Keep a contiguous bank of emissive surfaces inside the existing gather budget.
+ * @param opaque Opaque draw list including emitters removed from screen-space transport.
+ * @param emission Exact triangle prefix to replace only after validating the complete union.
+ * @param sources Draw indices whose radiance is represented by the resulting volume list.
+ */
+void CompactEmitters(
+    std::span<const Draw>     opaque,
+    std::vector<glm::vec4>&   emission,
+    std::vector<std::size_t>& sources) {
+    /*
+     * Keep the fallback bounded. Four closed volumes fill the exact GPU budget.
+     * Separate meshes or more complex emitters keep their original triangle path.
+     */
+    constexpr std::size_t                capacity = 64;
+    std::array<EmissiveVolume, capacity> volumes;
+    std::array<std::size_t, capacity>    sourceIndices;
+    std::size_t                          count = 0;
+    glm::mat3                            basis{1.0f};
+    glm::vec3                            origin{};
+    for (std::size_t i = 0; i < opaque.size();) {
+        const auto& draw     = opaque[i];
+        const auto& material = draw.Material();
+        const auto* surface  = EmitterSurface(material);
+        const auto  radiance = EmitterRadiance(material, surface);
+        if (!radiance || !RigidOpaque(draw, surface)) {
+            i += RigidInstanceAdvance(draw, opaque.size() - i);
+            continue;
+        }
+        if (count == capacity || TriangleCount(draw) != 12 || !material.DoubleSided() ||
+            !HasOpaqueVisibilityCoverage(draw)) {
+            return;
+        }
+        if (count == 0) {
+            /*
+             * A shared frame handles rotated groups while rejecting sheared volumes.
+             */
+            origin = glm::vec3{draw.model_[3]};
+            for (int axis = 0; axis < 3; ++axis) {
+                const glm::vec3 column{draw.model_[axis]};
+                const auto      length = glm::length(column);
+                if (!(length > 0.0f)) {
+                    return;
+                }
+                basis[axis] = column / length;
+            }
+            if (std::abs(glm::dot(basis[0], basis[1])) > 1e-5f ||
+                std::abs(glm::dot(basis[1], basis[2])) > 1e-5f ||
+                std::abs(glm::dot(basis[0], basis[2])) > 1e-5f) {
+                return;
+            }
+        }
+        const auto                inverse = glm::transpose(basis);
+        std::array<glm::vec3, 36> points;
+        for (std::size_t triangle = 0; triangle < 12; ++triangle) {
+            const auto vertices = WorldTriangle(draw, triangle);
+            for (std::size_t k = 0; k < 3; ++k) {
+                points[3 * triangle + k] = inverse * (vertices[k] - origin);
+            }
+        }
+        if (!volumes[count].Fit(points)) {
+            return;
+        }
+        volumes[count].radiance_ = *radiance;
+        sourceIndices[count++]   = i++;
+    }
+    if (count <= maxEmitters / 12) {
+        return;
+    }
+
+    /*
+     * Prefer small adjacent regions. The two widths are proportional to the
+     * coverage of the merged outer faces and weight radiance in linear space.
+     */
+    std::size_t active = count;
+    while (active > maxEmitters / 12) {
+        int         axis = -1;
+        std::size_t left = 0, right = 0;
+        float       width = std::numeric_limits<float>::infinity();
+        for (std::size_t i = 0; i < active; ++i) {
+            const auto& a = volumes[i];
+            for (std::size_t j = i + 1; j < active; ++j) {
+                const auto& b = volumes[j];
+                const int   k = a.SharedFace(b);
+                if (k < 0) {
+                    continue;
+                }
+                const float span = (a.high_[k] - a.low_[k]) + (b.high_[k] - b.low_[k]);
+                if (span < width) {
+                    left  = i;
+                    right = j;
+                    width = span;
+                    axis  = k;
+                }
+            }
+        }
+        if (axis < 0) {
+            return;
+        }
+        auto&       a  = volumes[left];
+        const auto& b  = volumes[right];
+        a.radiance_    = glm::mix(a.radiance_, b.radiance_, (b.high_[axis] - b.low_[axis]) / width);
+        a.low_         = glm::min(a.low_, b.low_);
+        a.high_        = glm::max(a.high_, b.high_);
+        volumes[right] = volumes[--active];
+    }
+    emission.clear();
+    for (std::size_t i = 0; i < active; ++i) {
+        volumes[i].Append(basis, origin, emission);
+    }
+    sources.assign(sourceIndices.begin(), sourceIndices.begin() + count);
 }
 
 /**
@@ -721,6 +835,15 @@ EmissiveLighting::EmissiveLighting(
         // Eligible placements can differ in world position or contain degenerate triangles.
         // Advance individually so every accepted source uses its own geometry and budget.
         ++index;
+    }
+    /*
+     * Do not scan a second time for ordinary lighting or partial budgets.
+     * Only densely tiled high-quality emitters can benefit from consolidation.
+     */
+    if (indirect && indirect->refine_world_diffuse_patches_ &&
+        emission.size() == maxEmitters * 4 && emitter_draws_.size() == maxEmitters / 12 &&
+        emitter_draws_.back() + 1 < opaque.size()) {
+        CompactEmitters(opaque, emission, emitter_draws_);
     }
     // Relays keep their existing diffuse budget. Specular-only records are appended once
     // they can share the same visibility hierarchy without entering the diffuse integral.

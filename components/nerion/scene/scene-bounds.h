@@ -36,6 +36,15 @@ struct SceneBounds {
      * @return Empty for a subtree without visible geometry.
      */
     [[nodiscard]] static std::optional<SceneBounds> From(const Object3D& root);
+
+    /**
+     * @brief Measure a subtree without including a visualization of the result.
+     * @param root Node whose visible geometry is measured.
+     * @param excluded Optional subtree to omit, for example the live BoxHelper itself.
+     * @return World-space bounds or an empty result when no geometry remains.
+     */
+    [[nodiscard]] static std::optional<SceneBounds> From(
+        const Object3D& root, const Object3D* excluded);
 };
 
 }  // namespace XOS::Nerion

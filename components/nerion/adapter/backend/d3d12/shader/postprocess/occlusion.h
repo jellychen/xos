@@ -1,15 +1,15 @@
 /**
  * @file occlusion.h
- * @brief Expose the shared geometry post-processing kernels to D3D12.
+ * @brief Expose the geometry post-processing kernels to D3D12.
  */
 
 #ifndef NXR_ADAPTER_D3D12_SHADER_OCCLUSION_H
 #define NXR_ADAPTER_D3D12_SHADER_OCCLUSION_H
 
-#include "../../../../gtao-shader.h"
-#include "../../../../sao-shader.h"
-#include "../../../../ssao-shader.h"
-#include "../../../../ssr-shader.h"
+#include "gtao-shader.h"
+#include "sao-shader.h"
+#include "ssao-shader.h"
+#include "ssr-shader.h"
 
 #include <string>
 
@@ -85,15 +85,15 @@ float NxrD3dSaoSeedPhase(int2 pixel, int2 extent) {
     return mad(-turns, 3.141592653589793, phase);
 }
 )hlsl")
-        .append(ssaoShaderCore)
-        .append(saoShaderCore)
-        .append(gtaoShaderCore)
-        .append(ssrShaderCore)
+        .append(kD3D12SsaoShaderCore)
+        .append(kD3D12SaoShaderCore)
+        .append(kD3D12GtaoShaderCore)
+        .append(kD3D12SsrShaderCore)
         .append(R"hlsl(
 float4 OcclusionFragment(Varying input) : SV_Target {
     /*
      * SSR can trace at a reduced resolution. Its raster height differs from the depth
-     * extent that the shared kernel uses for texture loads.
+     * extent that the filtering kernel uses for texture loads.
      */
     const float rasterHeight = occlusionParameters[1].w == 7.0
         ? occlusionParameters[3].y : occlusionExtent.y;

@@ -1,6 +1,6 @@
 /**
  * @file signal.h
- * @brief Fixed-width signal actions and flags shared with Linux AArch64 userspace.
+ * @brief Fixed-width signal actions and flags shared with compatibility AArch64 userspace.
  */
 
 #ifndef MINIOS_ABI_SIGNAL_H

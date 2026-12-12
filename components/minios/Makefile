@@ -49,10 +49,10 @@ out := $(BUILD)/$(ARCH)
 objects := $(patsubst %.cc,$(out)/%.o,$(wildcard kernel/*.cc))
 objects += $(out)/arch/$(ARCH)/boot.o
 objects += $(out)/drivers/device.o $(out)/drivers/dma.o $(out)/drivers/driver-bus.o $(out)/drivers/platform-bus.o
-objects += $(out)/compat/linux/platform.o $(out)/compat/linux/io.o $(out)/compat/linux/builtins.o
-objects += $(out)/arch/$(platform)/linux-board.o
-linux_drivers := $(if $(filter pc,$(board)),pci-uart,board-reg)
-objects += $(addprefix $(out)/drivers/linux/,$(addsuffix .o,$(linux_drivers)))
+objects += $(out)/compat/driver/platform.o $(out)/compat/driver/io.o $(out)/compat/driver/builtins.o
+objects += $(out)/arch/$(platform)/driver-board.o
+ported_drivers := $(if $(filter pc,$(board)),pci-uart,board-reg)
+objects += $(addprefix $(out)/drivers/ported/,$(addsuffix .o,$(ported_drivers)))
 kernel := $(out)/minios.elf
 common_flags := --target=$(triple) -I"$(CURDIR)" $(cpu) $(defines) -DMINIOS_ARCH_NAME=\"$(ARCH)\"
 cxx_flags := -std=c++20 -O2 -g -Wall -Wextra -Werror -ffreestanding -fno-exceptions \
@@ -105,7 +105,7 @@ $(foreground_program): $(out)/user/hello.o $(out)/kernel/runtime.o user/foregrou
 
 ifneq ($(FOREGROUND_TEST_SOURCE),)
 .PHONY: foreground-probes
-foreground-probes: $(addprefix $(out)/user/probe-,CHECKS.elf FAULT.elf CODE.elf GUARD.elf SPIN.elf)
+foreground-probes: $(addprefix $(out)/user/probe-,CHECKS.elf FAULT.elf CODE.elf GUARD.elf SPIN.elf WAIT.elf)
 ifneq ($(board),malta)
 foreground-probes: $(out)/user/probe-NOEXEC.elf
 endif
@@ -135,8 +135,8 @@ endif
 ifeq ($(ARCH),arm64)
 objects += $(patsubst %.cc,$(out)/%.o,$(filter-out process/foreground.cc,$(wildcard process/*.cc)) $(wildcard compat/aarch64/*.cc arch/arm64/*.cc net/*.cc fs/*.cc graphics/*.cc) $(wildcard drivers/virtio-*.cc) drivers/ramfb.cc)
 objects += $(out)/arch/arm64/user-entry.o $(out)/arch/arm64/fpsimd-entry.o
-user_common := $(out)/user/dynamic-loader.o $(out)/user/posix.o $(out)/user/heap.o $(out)/user/pthread-sync.o $(out)/user/semaphore.o $(out)/kernel/runtime.o
-user_programs := sh echo cat wc ls env pwd mkdir mv host desktop
+user_common := $(out)/arch/arm64/tls-resolver.o $(out)/user/dynamic-loader.o $(out)/user/posix.o $(out)/user/heap.o $(out)/user/pthread-sync.o $(out)/user/semaphore.o $(out)/kernel/runtime.o
+user_programs := sh echo cat wc ls env pwd mkdir mv host desktop box ld-mini
 user_images := $(addprefix $(out)/user/,$(addsuffix .elf,$(user_programs)))
 user_check := $(out)/user/check.elf
 user_library := $(out)/user/libminios-posix.a
@@ -177,6 +177,12 @@ all: $(image) $(boot_assets)
 	    done; \
 	    test "$$bytes" -lt 10000000
 
+PERF_CPUS ?= 1 4
+.PHONY: performance-check
+performance-check:
+	@test -n "$(REFERENCE_IMAGE)" || { echo 'Provide REFERENCE_IMAGE=/path/to/AArch64/Image'; exit 2; }
+	$(PYTHON) ../../benchmark/minios/compare-kernels.py --reference "$(REFERENCE_IMAGE)" --cpus $(PERF_CPUS) --runs 5 --target 10
+
 matrix:
 	@set -e; for arch in $(arches); do $(MAKE) all ARCH=$$arch; done
 
@@ -195,7 +201,8 @@ run-net: all
 run-net-command:
 	@echo "$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none $(network) $(serial) -no-reboot $(boot)"
 
-storage := -device virtio-blk-device,drive=data0
+block_comma := ,
+storage := -device virtio-blk-device,drive=data0$(if $(BLOCK_QUEUES),$(block_comma)num-queues=$(BLOCK_QUEUES))
 storage += -drive if=none,format=raw,id=data0,file=$(DISK)
 
 $(DISK):
@@ -284,7 +291,7 @@ micropython-image: $(micropython_image)
 
 $(micropython_image): $(out)/system.img $(MICROPYTHON_ELF) tools/pack-system.py
 	$(PYTHON) tools/pack-system.py "$@" --capacity $(system_capacity) \
-	    --base "$(out)/system.img" --linux-elf micropython "$(MICROPYTHON_ELF)"
+	    --base "$(out)/system.img" --compat-elf micropython "$(MICROPYTHON_ELF)"
 
 run-micropython: $(micropython_image)
 	$(MAKE) run SYSTEM_IMAGE="$(micropython_image)"
@@ -304,9 +311,9 @@ list-archs:
 run-command:
 	@echo "$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none -nic none $(serial) -no-reboot $(boot)"
 
-$(out)/drivers/linux/%.o: drivers/linux/%.c $(config_files)
+$(out)/drivers/ported/%.o: drivers/ported/%.c $(config_files)
 	@mkdir -p "$(@D)"
-	$(CLANGXX) $(common_flags) -I"$(CURDIR)/compat/linux/include" -x c -std=gnu11 \
+	$(CLANGXX) $(common_flags) -I"$(CURDIR)/compat/driver/include" -x c -std=gnu11 \
 	    $(filter-out -std=c++20 -fno-rtti,$(cxx_flags)) -MMD -MP -c "$<" -o "$@"
 
 $(out)/%.o: %.cc $(config_files)
@@ -329,6 +336,10 @@ $(out)/user/%.o: user/%.cc $(config_files)
 $(user_check): $(user_check_objects) $(user_common) user/user.ld
 	$(LD_LLD) --gc-sections --strip-debug --build-id=none -z max-page-size=4096 \
 	    -T user/user.ld $(user_check_objects) $(user_common) -o "$@"
+
+$(out)/user/ld-mini.elf: $(out)/user/programs/ld-mini.o $(user_common) user/user.ld
+	$(LD_LLD) --gc-sections --strip-debug --build-id=none -z max-page-size=4096 \
+	    -T user/user.ld "$<" $(user_common) -o "$@"
 
 $(out)/user/%.elf: $(out)/user/programs/%.o $(out)/user/crt.o $(user_common) user/user.ld
 	$(LD_LLD) --gc-sections --strip-debug --build-id=none -z max-page-size=4096 \

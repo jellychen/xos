@@ -8,6 +8,7 @@
 #include "path-geometry.h"
 
 #include <algorithm>
+#include <bit>
 
 namespace XOS::Picasso::Detail {
 
@@ -19,6 +20,55 @@ namespace {
 constexpr std::size_t kMaxRuns     = 8192;
 constexpr std::size_t kMaxCommands = 1024;
 
+/**
+ * @brief Limit the long-lived working set to short outlines and small masks.
+ */
+constexpr std::size_t kHistoryCommands = 32;
+constexpr std::size_t kHistoryRuns     = 512;
+
+/**
+ * @brief Select a history bucket from the command stream, ignoring padding and unused points.
+ * @param commands Borrowed path commands in drawing order.
+ * @return Nonzero admission hint. A hit still requires an exact key comparison.
+ */
+[[nodiscard]] std::uint64_t HashCommands(std::span<const PathCommand> commands) noexcept {
+    /*
+     * Rotate high coordinate bits into the low half so whole-pixel and
+     * subpixel changes influence the result even on axis-aligned paths.
+     */
+    constexpr std::uint64_t kMix = 0x9e3779b97f4a7c15ULL;
+    std::uint64_t           hash = commands.size();
+    for (const auto& command : commands) {
+        hash ^= static_cast<std::uint64_t>(command.verb_);
+        for (std::size_t i = 0; i < command.PointCount(); ++i) {
+            const auto& point = command.points_[i];
+            hash              = std::rotl(hash ^ std::bit_cast<std::uint64_t>(point.x_), 23) * kMix;
+            hash              = std::rotl(hash ^ std::bit_cast<std::uint64_t>(point.y_), 29) * kMix;
+        }
+    }
+    return ((hash ^ (hash >> 32)) * kMix) | 1;
+}
+
+}
+
+/**
+ * @brief Admit small repeated paths without creating a tile on the first draw.
+ * @param path Original geometry in device coordinates.
+ * @param rule Resolved fill rule.
+ * @param antialias Sampling mode.
+ * @param tolerance Allowed curve deviation in pixels.
+ * @return Whether to attempt tile reuse. The tile cache checks its own complete key.
+ */
+bool CoverageCache::Repeated(const Path& path, FillRule rule, Antialias antialias, double tolerance)
+    const noexcept {
+    const auto& entry = entries_[recent_];
+    if (!entry.valid_ || !entry.recorded_ || entry.overflow_ || entry.runs_.size() < 32 ||
+        entry.rule_ != rule || entry.antialias_ != antialias || entry.tolerance_ != tolerance ||
+        !std::ranges::equal(entry.commands_, path.Commands())) {
+        return false;
+    }
+    const auto bounds = PathControlHull(path);
+    return std::int64_t(bounds.right_ - bounds.left_) * (bounds.bottom_ - bounds.top_) <= 8192;
 }
 
 /**
@@ -30,6 +80,8 @@ constexpr std::size_t kMaxCommands = 1024;
  * @param tolerance Curve approximation tolerance.
  * @param data Writer state for the current draw.
  * @param writer Function consuming covered rectangles.
+ * @param batch Optional consumer of the entire mask during replay.
+ * @throws std::bad_alloc If recording or scanning needs more storage.
  */
 void CoverageCache::Rasterize(
     const Path&    path,
@@ -38,13 +90,15 @@ void CoverageCache::Rasterize(
     Antialias      antialias,
     double         tolerance,
     void*          data,
-    CoverageWriter writer) {
+    CoverageWriter writer,
+    CoverageBatch  batch) {
     const auto commands = path.Commands();
+
     /**
      * @brief Scans the original geometry through the current coverage writer.
      */
     const auto uncached = [&] {
-        RasterizePath(path, clip, rule, antialias, tolerance, data, writer, nullptr, &workspace_);
+        ScanPath(path, clip, rule, antialias, tolerance, data, writer, &workspace_);
     };
     if (commands.size() > kMaxCommands ||
         static_cast<std::int64_t>(clip.right_) - clip.left_ > 65535 ||
@@ -53,60 +107,128 @@ void CoverageCache::Rasterize(
         return;
     }
 
-    /*
-     * A bounded two-entry cache avoids hashing path geometry and exploits
-     * repeated and alternating draws. Compare actual geometry for safe reuse.
+    /**
+     * @brief Check all raster inputs independently of object lifetime and fingerprint.
+     * @param entry Candidate owned by this canvas.
+     * @return True when replay produces identical disjoint regions.
      */
-    std::size_t destination = recent_ ^ 1u;
-    bool        matched     = false;
+    const auto matches = [&](const CoverageCacheEntry& entry) {
+        return entry.valid_ && entry.rule_ == rule && entry.antialias_ == antialias &&
+               entry.tolerance_ == tolerance && entry.clip_ == clip &&
+               std::ranges::equal(entry.commands_, commands);
+    };
+
+    /**
+     * @brief Apply the current paint to previously recorded coverage.
+     * @param entry Complete mask with a validated geometry and clip key.
+     */
+    const auto replay = [&](const CoverageCacheEntry& entry) {
+        if (batch) {
+            const auto regions = std::span(entry.runs_);
+            batch(data, clip, regions.first(entry.edge_count_), regions.subspan(entry.edge_count_));
+            return;
+        }
+        for (const auto& run : entry.runs_) {
+            writer(
+                data,
+                {clip.left_ + run.left_,
+                 clip.top_ + run.top_,
+                 clip.left_ + run.right_,
+                 clip.top_ + run.bottom_},
+                run.coverage_);
+        }
+    };
+
+    /*
+     * Repeated and alternating draws stay on the two-slot path without hashing.
+     * A missing destination means neither recent key matched.
+     */
+    CoverageCacheEntry* destination = nullptr;
     for (const std::size_t index : {recent_, recent_ ^ 1u}) {
-        const auto& entry = entries_[index];
-        if (!entry.valid_ || entry.rule_ != rule || entry.antialias_ != antialias ||
-            entry.tolerance_ != tolerance || entry.clip_.left_ != clip.left_ ||
-            entry.clip_.top_ != clip.top_ || entry.clip_.right_ != clip.right_ ||
-            entry.clip_.bottom_ != clip.bottom_ || !std::ranges::equal(entry.commands_, commands)) {
+        auto& entry = entries_[index];
+        if (!matches(entry)) {
             continue;
         }
         recent_ = index;
         if (!entry.recorded_) {
-            destination = index;
-            matched     = true;
+            destination = &entry;
             break;
         }
         if (entry.overflow_) {
             uncached();
         } else {
-            for (const auto& run : entry.runs_) {
-                writer(
-                    data,
-                    {clip.left_ + run.left_,
-                     clip.top_ + run.top_,
-                     clip.left_ + run.right_,
-                     clip.top_ + run.bottom_},
-                    run.coverage_);
-            }
+            replay(entry);
         }
         return;
     }
 
-    auto& slot = entries_[destination];
-    if (!matched) {
+    /*
+     * Only a second sighting can request a longer-lived mask. A collision
+     * may trigger extra work, but can never substitute another path's pixels.
+     */
+    CoverageCacheEntry* promoted = nullptr;
+    if (!destination && commands.size() <= kHistoryCommands && entries_[recent_ ^ 1u].valid_) {
         /*
-         * A first draw registers only its key. Streaming unrelated paths never allocate
-         * or write a run list. Record coverage only once reuse has been demonstrated.
+         * The first two distinct paths fit in the recent slots. Delay even
+         * the fingerprint table until a draw would displace one of them.
          */
-        slot.valid_ = false;
-        slot.commands_.assign(commands.begin(), commands.end());
-        slot.clip_      = clip;
-        slot.rule_      = rule;
-        slot.antialias_ = antialias;
-        slot.tolerance_ = tolerance;
-        slot.recorded_  = false;
-        slot.valid_     = true;
-        recent_         = destination;
-        uncached();
-        return;
+        if (!history_) {
+            history_ = std::make_unique<History>();
+        }
+        const auto hash   = HashCommands(commands);
+        const auto tag    = static_cast<std::uint32_t>(hash);
+        auto&      bucket = (*history_)[(hash >> 32) % history_->size()];
+        const auto found  = std::ranges::find(bucket.tags_, tag);
+        if (found == bucket.tags_.end()) {
+            const auto index    = bucket.next_;
+            bucket.next_        = (index + 1) % bucket.tags_.size();
+            bucket.tags_[index] = tag;
+            if (bucket.masks_) {
+                (*bucket.masks_)[index].valid_ = false;
+            }
+        } else {
+            if (!bucket.masks_) {
+                bucket.masks_ = std::make_unique<Bucket::Masks>();
+            }
+            promoted = &(*bucket.masks_)[found - bucket.tags_.begin()];
+            if (matches(*promoted) && promoted->recorded_ &&
+                (batch || promoted->edge_count_ == 0)) {
+                if (promoted->overflow_) {
+                    uncached();
+                    return;
+                }
+                replay(*promoted);
+                return;
+            }
+        }
     }
+
+    if (!destination) {
+        if (promoted) {
+            destination = promoted;
+        } else {
+            recent_ ^= 1u;
+            destination = &entries_[recent_];
+        }
+        destination->valid_ = false;
+        destination->commands_.assign(commands.begin(), commands.end());
+        destination->clip_      = clip;
+        destination->rule_      = rule;
+        destination->antialias_ = antialias;
+        destination->tolerance_ = tolerance;
+        destination->recorded_  = false;
+        destination->valid_     = true;
+        if (!promoted) {
+            uncached();
+            return;
+        }
+    }
+    /*
+     * Record directly into the selected slot. Keep the larger budget for
+     * consecutive draws and avoid copying masks after committing pixels.
+     */
+    const auto limit = promoted ? kHistoryRuns : kMaxRuns;
+    auto&      slot  = *destination;
     slot.runs_.clear();
     slot.overflow_          = false;
     const std::int64_t area = std::int64_t(clip.right_ - clip.left_) * (clip.bottom_ - clip.top_);
@@ -118,7 +240,7 @@ void CoverageCache::Rasterize(
         antialias == Antialias::NONE
             ? std::min<std::int64_t>(area, 2LL * (clip.bottom_ - clip.top_) + commands.size())
             : area;
-    slot.runs_.reserve(static_cast<std::size_t>(std::min<std::int64_t>(kMaxRuns, estimate)));
+    slot.runs_.reserve(static_cast<std::size_t>(std::min<std::int64_t>(limit, estimate)));
 
     /**
      * @brief Records a covered region while forwarding the current draw.
@@ -126,7 +248,7 @@ void CoverageCache::Rasterize(
      * @param coverage Analytic or binary coverage byte.
      */
     auto record = [&](RasterBounds region, unsigned coverage) {
-        if (slot.runs_.size() < kMaxRuns && !slot.overflow_) {
+        if (slot.runs_.size() < limit && !slot.overflow_) {
             slot.runs_.push_back(
                 {static_cast<std::uint16_t>(region.left_ - clip.left_),
                  static_cast<std::uint16_t>(region.top_ - clip.top_),
@@ -138,7 +260,7 @@ void CoverageCache::Rasterize(
         }
         writer(data, region, coverage);
     };
-    RasterizePath(
+    ScanPath(
         path,
         clip,
         rule,
@@ -148,8 +270,24 @@ void CoverageCache::Rasterize(
         [](void* state, RasterBounds region, unsigned coverage) {
             (*static_cast<decltype(record)*>(state))(region, coverage);
         },
-        nullptr,
         &workspace_);
+    /*
+     * Group isolated edge samples only for consumers allowing reordered
+     * output. Ordered writers rebuild once on a switch back to scan order.
+     */
+    slot.edge_count_ = 0;
+    if (batch && promoted && !slot.overflow_ && antialias == Antialias::GRAY) {
+        /**
+         * @brief Identify rows that can be composited with a single pixel operation.
+         * @param run Disjoint clip-relative rectangle.
+         * @return Whether the rectangle contains exactly one pixel.
+         */
+        const auto single = [](const CoverageRun& run) {
+            return run.right_ == run.left_ + 1 && run.bottom_ == run.top_ + 1;
+        };
+        const auto remaining = std::ranges::partition(slot.runs_, single);
+        slot.edge_count_     = static_cast<std::size_t>(remaining.begin() - slot.runs_.begin());
+    }
     slot.recorded_ = true;
 }
 
@@ -248,7 +386,7 @@ bool CoverageCache::RasterizeTranslated(
             writer(data, visible, coverage);
         }
     };
-    Rasterize(
+    RasterizePath(
         path,
         hull,
         rule,
@@ -257,7 +395,8 @@ bool CoverageCache::RasterizeTranslated(
         &place,
         [](void* state, RasterBounds local, unsigned coverage) {
             (*static_cast<decltype(place)*>(state))(local, coverage);
-        });
+        },
+        this);
     return true;
 }
 

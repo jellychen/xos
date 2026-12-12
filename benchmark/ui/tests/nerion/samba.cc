@@ -53,36 +53,48 @@ void VerifySambaViewport(SkSurface& surface, const std::filesystem::path& model)
     view->Layout(size);
 
     /*
-     * Arbitrary intervening updates must not alter the result of seeking back to the same pose.
-     * Read the destination after UI composition to also detect a stale or missing borrowed texture.
+     * Read the destination after UI composition to detect a stale or missing borrowed texture.
+     * Intermediate animation frames never need a readback.
      */
-    std::vector<SkColor> first;
-    for (int sample = 0; sample <= 60; ++sample) {
-        mixer.SetTime(sample == 60 ? 0.25 : 0.25 + sample / 30.0);
+    const auto paint = [&](double time) {
+        mixer.SetTime(time);
         view->Invalidate();
         target.getCanvas()->clear(SK_ColorTRANSPARENT);
         view->Paint(*target.getCanvas());
         if (!view->GetLastError().empty()) {
             throw std::runtime_error(view->GetLastError());
         }
-        if (sample != 0 && sample != 30 && sample != 60) {
-            continue;
-        }
+    };
+    const auto read = [&](const char* file) {
         SkBitmap pixels;
         pixels.allocN32Pixels(target.width(), target.height());
         if (!target.readPixels(pixels, 0, 0)) {
             throw std::runtime_error("Could not read the final Samba UI target");
         }
-        if (capture && sample != 60) {
-            const auto name =
-                std::filesystem::path(directory) / (sample == 0 ? "pose-0.png" : "pose-1.png");
+        if (capture && file) {
+            const auto    name = std::filesystem::path(directory) / file;
             const auto    utf8 = name.u8string();
             SkFILEWStream stream(reinterpret_cast<const char*>(utf8.c_str()));
             if (!stream.isValid() || !SkPngEncoder::Encode(&stream, pixels.pixmap(), {})) {
                 throw std::runtime_error("Failed to export Samba UI comparison frame");
             }
         }
+        return pixels;
+    };
+
+    /*
+     * Arbitrary intervening updates must not alter the result of seeking back to the same pose.
+     */
+    std::vector<SkColor> first;
+    for (int sample = 0; sample <= 60; ++sample) {
+        paint(sample == 60 ? 0.25 : 0.25 + sample / 30.0);
+        if (sample != 0 && sample != 30 && sample != 60) {
+            continue;
+        }
+        const auto pixels =
+            read(sample == 0 ? "pose-0.png" : sample == 30 ? "pose-1.png" : nullptr);
         std::vector<SkColor> colors;
+        colors.reserve(static_cast<std::size_t>(pixels.width()) * pixels.height());
         for (int y = 0; y < pixels.height(); ++y) {
             for (int x = 0; x < pixels.width(); ++x) {
                 colors.push_back(pixels.getColor(x, y));
@@ -105,5 +117,15 @@ void VerifySambaViewport(SkSurface& surface, const std::filesystem::path& model)
                 throw std::runtime_error("Embedded Samba pose did not advance or repeat correctly");
             }
         }
+    }
+
+    /*
+     * Only the environment changes here. A retained image or a stale lighting uniform
+     * would leave this control frame identical to the first capture.
+     */
+    if (capture) {
+        scene->environment_intensity_ = 0;
+        paint(0.25);
+        read("ibl-off.png");
     }
 }

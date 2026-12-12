@@ -37,12 +37,12 @@ struct ClassEntry {
     /**
      * @brief Factory for the requested interface.
      */
-    XcomFactory create_ = nullptr;
+    XComFactory create_ = nullptr;
 
     /**
      * @brief Loader reference retained while the factory may be called.
      */
-    std::shared_ptr<const void> image_;
+    std::shared_ptr<ModuleImage> image_;
 
     /**
      * @brief Cached canonical service, immutable after successful construction.

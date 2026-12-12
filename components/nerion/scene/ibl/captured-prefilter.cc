@@ -1,21 +1,29 @@
 /**
  * @file captured-prefilter.cc
- * @brief Configure the portable fullscreen programs that filter captured environments.
+ * @brief Configure the fullscreen programs that filter captured environments.
  */
 
 #include "captured-prefilter.h"
 #include "../cube-layout.h"
-#include "../../adapter/backend/d3d12/shader/capture-prefilter.h"
-#include "../../adapter/backend/gles/shader/capture-prefilter.h"
-#include "../../adapter/backend/metal/shader/capture-prefilter.h"
-#include "../../adapter/backend/vulkan/shader/capture-prefilter-spirv.h"
-#include "../../adapter/capture-prefilter-kernel.h"
 #include "../../adapter/frame.h"
 #include "../../postprocess/fullscreen-shader.h"
 
+#if defined(NXR_HAS_METAL)
+#include "../../adapter/backend/metal/capture-prefilter.h"
+#endif
+#if defined(NXR_HAS_GLES)
+#include "../../adapter/backend/gles/capture-prefilter.h"
+#endif
+#if defined(NXR_HAS_VULKAN)
+#include "../../adapter/backend/vulkan/capture-prefilter.h"
+#endif
+#if defined(NXR_HAS_D3D12)
+#include "../../adapter/backend/d3d12/capture-prefilter.h"
+#endif
+
 #include <algorithm>
 #include <bit>
-#include <iterator>
+#include <utility>
 
 namespace XOS::Nerion::Detail {
 namespace {
@@ -45,19 +53,24 @@ int SourceBase(int capturedFace) noexcept {
  * @return Shared programs compiled lazily by the active backend.
  */
 const std::shared_ptr<const FullscreenShader>& FilterProgram(bool convolution) {
-    const auto make = [](const char* specialization, auto& spirv) {
-        return std::make_shared<const FullscreenShader>(ShaderSources{
-            .gles_   = std::string(capturePrefilterGlslPrelude).append(specialization)
-                         .append(capturePrefilterKernel).append(capturePrefilterGlslMain),
-            .metal_  = std::string(capturePrefilterMetalPrelude).append(specialization)
-                         .append(capturePrefilterKernel).append(capturePrefilterMetalMain),
-            .vulkan_ = {std::begin(spirv), std::end(spirv)},
-            .d3d12_  = std::string(capturePrefilterD3D12Prelude).append(specialization)
-                          .append(capturePrefilterKernel).append(capturePrefilterD3D12Main)
-        });
+    const auto make = []([[maybe_unused]] bool filter) {
+        ShaderSources sources;
+#if defined(NXR_HAS_METAL)
+        sources.metal_ = MetalCapturePrefilter(filter);
+#endif
+#if defined(NXR_HAS_GLES)
+        sources.gles_ = GlesCapturePrefilter(filter);
+#endif
+#if defined(NXR_HAS_VULKAN)
+        sources.vulkan_ = VulkanCapturePrefilter(filter);
+#endif
+#if defined(NXR_HAS_D3D12)
+        sources.d3d12_ = D3D12CapturePrefilter(filter);
+#endif
+        return std::make_shared<const FullscreenShader>(std::move(sources));
     };
-    static const auto pyramid = make("#define NXR_FILTER_ENVIRONMENT 0\n", capturePyramidSpirv);
-    static const auto filter  = make("#define NXR_FILTER_ENVIRONMENT 1\n", capturePrefilterSpirv);
+    static const auto pyramid = make(false);
+    static const auto filter  = make(true);
     return convolution ? filter : pyramid;
 }
 

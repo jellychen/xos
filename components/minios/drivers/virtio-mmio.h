@@ -15,10 +15,14 @@ namespace XOS::MiniOS::Detail {
  * @param device Enumerated MMIO transport.
  * @param required Mandatory low feature bits.
  * @param forbidden Low feature bits incompatible with this driver.
+ * @param optional Optional low feature bits, replaced with the accepted subset.
  * @return True if the requested features were accepted.
  */
-[[nodiscard]] bool
-BeginVirtio(Device& device, uint32_t required = 0, uint32_t forbidden = 0) noexcept;
+[[nodiscard]] bool BeginVirtio(
+    Device&   device,
+    uint32_t  required  = 0,
+    uint32_t  forbidden = 0,
+    uint32_t* optional  = nullptr) noexcept;
 
 /**
  * @brief Publishes configured queues and enables the dedicated interrupt.

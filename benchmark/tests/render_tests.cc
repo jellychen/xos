@@ -46,6 +46,7 @@
 #include "mesh-instance-bench.h"
 #include "draw-range.h"
 #include "morph-culling.h"
+#include "emissive-volume-fixture.h"
 #include "normal-tangent-fixture.h"
 #include "material-variants-fixture.h"
 #include "animation-blend-fixture.h"
@@ -59,6 +60,9 @@
 #include "official-instancing-morph.h"
 #include "official-instancing-performance.h"
 #include "official-rect-area.h"
+#include "official-camera-array.h"
+#include "official-helpers.h"
+#include "official-morph.h"
 #include "official-transmission.h"
 #include "official-gltf-lamp.h"
 #include "official-gltf-instancing.h"
@@ -68,6 +72,7 @@
 #include "object-outline-fixture.h"
 #include "official-soldier.h"
 #include "batch-guide-fixture.h"
+#include "scene-helpers-fixture.h"
 #include "rect-area-fixture.h"
 #include "cube-camera-fixture.h"
 #include "dense-world-visibility.h"
@@ -2941,10 +2946,61 @@ void TestShadowFilterAlignment(XOS::Nerion::Isolated& renderer) {
 }
 
 /**
+ * @brief Exercise the full forward fragment with a live depth atlas and refraction backdrop.
+ * @param renderer Device that must keep ordinary and layered materials in separate pipelines.
+ */
+void TestLayeredGlassShadows(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    Scene scene;
+    scene.shadow_map_size_ = 128;
+    scene.shadows_enabled_ = true;
+    scene.background_      = Color{0.18f, 0.21f, 0.28f, 1};
+    const auto light       = scene.CreateChild<DirectionalLight>(Color{1, 1, 1, 1}, 3);
+    light->position_.Set(1, 2, 3);
+    light->cast_shadow_ = true;
+    const auto blocker =
+        scene.CreateChild<Mesh>(Geometry::Box(0.25f, 0.25f, 0.25f), MeshStandardMaterial{});
+    blocker->position_.Set(0.35f, 0.4f, 1);
+    blocker->cast_shadow_ = true;
+    const auto pane =
+        scene.CreateChild<Mesh>(Geometry::Sphere(0.8f, 24, 16), MeshStandardMaterial{});
+    pane->receive_shadow_ = true;
+    PerspectiveCamera camera;
+    camera.position_.Set(0, 0, 3);
+    const SceneView      view{scene, camera};
+    MeshStandardMaterial glass;
+    glass.transmission_          = 0.8f;
+    glass.thickness_             = 1.6f;
+    glass.roughness_             = 0.2f;
+    MeshStandardMaterial layered = glass;
+    layered.anisotropy_          = 0.5f;
+    layered.dispersion_          = 0.25f;
+    layered.iridescence_         = 0.6f;
+    layered.clearcoat_           = 0.5f;
+    layered.sheen_color_         = {0.2f, 0.4f, 0.9f, 1};
+    layered.sheen_roughness_     = 0.4f;
+    for (bool high : {false, true}) {
+        /*
+         * Keep the same geometry and light across PSO changes. A blank image
+         * or a stale standard-material pipeline cannot satisfy both captures.
+         */
+        scene.SetHighQualityRendering(high);
+        pane->SetMaterial(glass);
+        const auto simple = renderer.RenderToImage(view, {96, 96});
+        pane->SetMaterial(layered);
+        const auto coated = renderer.RenderToImage(view, {96, 96});
+        Expect(
+            ImageByteDifference(simple, coated) > 256,
+            "Layered transmissive PBR did not change the shadowed receiver");
+    }
+}
+
+/**
  * @brief Verify isolated lighting, depth, coverage and filter controls for every punctual light.
  * @param renderer Renderer instance used by the test or capture.
  */
 void TestShadowMaps(XOS::Nerion::Isolated& renderer) {
+    TestLayeredGlassShadows(renderer);
     using namespace XOS::Nerion;
     Scene scene;
     scene.shadow_map_size_ = 256;
@@ -3609,7 +3665,7 @@ void AddCoverageTriangles(XOS::Nerion::Scene& scene, XOS::Nerion::PixelSize size
 void TestDisplayMsaa(XOS::Nerion::Isolated& renderer) {
     using namespace XOS::Nerion;
     constexpr PixelSize       kSize{8, 8};
-    constexpr OutputTransform kDisplay = OutputTransform::WebGl();
+    constexpr OutputTransform kDisplay = OutputTransform::DisplaySrgb();
     constexpr OutputTransform kLinear{.srgb_ = true, .linear_hdr_ = true};
     Scene                     scene;
     scene.SetMsaaSamples(4);
@@ -3785,7 +3841,7 @@ XOS::Nerion::Image TestHdrMsaaCoverage(XOS::Nerion::Isolated& renderer) {
     using namespace XOS::Nerion;
     constexpr PixelSize       kSize{32, 24};
     constexpr Color           kBlack{0, 0, 0, 1};
-    constexpr OutputTransform kDisplay = OutputTransform::WebGl();
+    constexpr OutputTransform kDisplay = OutputTransform::DisplaySrgb();
     constexpr OutputTransform kLinear{.linear_hdr_ = true};
     Scene                     scene;
     scene.SetMsaaSamples(4);
@@ -3800,7 +3856,7 @@ XOS::Nerion::Image TestHdrMsaaCoverage(XOS::Nerion::Isolated& renderer) {
     renderer.SetOutputTransform(kDisplay);
     const auto display = renderer.RenderToImage(view, kSize);
     // Only black and white enter the resolve, so a pixel measures coverage in either space.
-    scene.webgl_msaa_ = true;
+    scene.mirrored_msaa_ = true;
     renderer.SetOutputTransform(kLinear);
     const auto linear = renderer.RenderToImage(view, kSize);
     Expect(
@@ -3814,7 +3870,7 @@ XOS::Nerion::Image TestHdrMsaaCoverage(XOS::Nerion::Isolated& renderer) {
                 linear.pixels_,
                 [](auto a, auto b) { return std::abs(int(a) - int(b)) <= 1; }),
         "Linear HDR and the WebGL display path did not use the same four-sample coverage");
-    scene.webgl_msaa_ = false;
+    scene.mirrored_msaa_ = false;
     Expect(
         renderer.ComposeToImage(view, kSize).pixels_ == linear.pixels_,
         "Changing the scene's sample grid discarded the last published image");
@@ -11797,9 +11853,9 @@ XOS::Nerion::Image TestTransmissionBackfaces(XOS::Nerion::Isolated& renderer) {
     ExpectPixel(blocked, 42, 24, kBlocker);
     record(blocked);
 
-    // Both glass phases use the WebGL pattern and must reload matching opaque depth in HDR.
+    // Both glass phases use the mirrored pattern and must reload matching opaque depth in HDR.
     scene.SetMsaaSamples(4);
-    scene.webgl_msaa_       = true;
+    scene.mirrored_msaa_       = true;
     const auto multisampled = capture();
     ExpectPixel(multisampled, 28, 24, kRearTint);
     ExpectPixel(multisampled, 42, 24, kBlocker);
@@ -11809,8 +11865,8 @@ XOS::Nerion::Image TestTransmissionBackfaces(XOS::Nerion::Isolated& renderer) {
 
     // Both variants keep glass in linear light until the final camera raster. The normal
     // SceneView paint remains available for composition after rendering a private scene.
-    constexpr auto kForwardAces = OutputTransform::WebGl(ToneMapping::ACES_FILMIC, 1.2f);
-    scene.webgl_msaa_ = false;
+    constexpr auto kForwardAces = OutputTransform::DisplaySrgb(ToneMapping::ACES_FILMIC, 1.2f);
+    scene.mirrored_msaa_ = false;
     renderer.SetOutputTransform(kForwardAces);
     for (const bool rearCapture : {true, false}) {
         scene.transmission_backfaces_enabled_ = rearCapture;
@@ -11821,7 +11877,7 @@ XOS::Nerion::Image TestTransmissionBackfaces(XOS::Nerion::Isolated& renderer) {
         Expect(
             plan.passes_.size() == 2 && cameraDraw && cameraDraw->transmission_source_ &&
                 plan.targets_[*cameraDraw->transmission_source_].hdr_ &&
-                plan.targets_[*cameraDraw->transmission_source_].UsesWebGlSampleLocations() &&
+                plan.targets_[*cameraDraw->transmission_source_].UsesMirroredSampleLocations() &&
                 plan.targets_[plan.output_target_].srgb_resolved_ &&
                 !plan.targets_[plan.output_target_].hdr_,
             "Forward ACES mixed the display color with the linear transmission backdrop");
@@ -11835,7 +11891,7 @@ XOS::Nerion::Image TestTransmissionBackfaces(XOS::Nerion::Isolated& renderer) {
             "Standalone forward ACES changed the retained scene layer");
     }
     scene.transmission_backfaces_enabled_ = true;
-    scene.webgl_msaa_ = true;
+    scene.mirrored_msaa_ = true;
     renderer.SetOutputTransform({.linear_hdr_ = true});
     scene.SetMsaaSamples(1);
     scene.SetSsaa({.samples_ = 4});
@@ -11850,7 +11906,7 @@ XOS::Nerion::Image TestTransmissionBackfaces(XOS::Nerion::Isolated& renderer) {
     scene.background_ = Color{1, 1, 1, 1};
     Scene alternate;
     alternate.SetSsaa({.samples_ = 4});
-    alternate.webgl_msaa_ = true;
+    alternate.mirrored_msaa_ = true;
     alternate.background_ = Color{0.25f, 0.5f, 0.75f, 1.0f};
     // Fractional LOD forces the second View to sample the regenerated lower levels.
     MeshStandardMaterial frosted = glass;
@@ -14856,6 +14912,7 @@ int main(int argc, char** argv) {
         bool                  ssaoCapture = false;
         bool                  saoCapture = false;
         bool                  batchGuideCapture = false;
+        bool                  sceneHelpersCapture = false;
         bool                  gtaoCapture = false;
         bool                  ssrCapture = false;
         bool                  planarCapture      = false;
@@ -14925,6 +14982,10 @@ int main(int argc, char** argv) {
         bool officialMorphStandalone = true;
         bool officialMorphCullCasters = true;
         bool                  officialRectArea = false;
+        bool                  officialCameraArray = false;
+        std::filesystem::path officialHelpers;
+        std::optional<XOS::Nerion::test::OfficialMorph> officialMorph;
+        std::filesystem::path                           morphExamples;
         std::filesystem::path officialTransmissionPanorama;
         // Stock examples directory for the animated Draco glass dish and its panorama.
         std::filesystem::path officialGltfTransmissionExamples;
@@ -15011,6 +15072,24 @@ int main(int argc, char** argv) {
                 officialCubeTexture = argument.substr(std::string_view("--official-cube=").size());
                 Expect(
                     !officialCubeTexture.empty(), "Official cube requires the path to crate.gif");
+            } else if (argument == "--official-camera-array") {
+                officialCameraArray = true;
+            } else if (argument == "--official-morph-box") {
+                officialMorph = XOS::Nerion::test::OfficialMorph::BOX;
+            } else if (argument.starts_with("--official-morph-sphere=") ||
+                       argument.starts_with("--official-morph-robot=") ||
+                       argument.starts_with("--official-morph-face=")) {
+                using XOS::Nerion::test::OfficialMorph;
+                const auto split = argument.find('=');
+                const auto mode  = argument.substr(0, split);
+                officialMorph    = mode == "--official-morph-sphere" ? OfficialMorph::SPHERE
+                                 : mode == "--official-morph-robot"  ? OfficialMorph::ROBOT
+                                                                    : OfficialMorph::FACE;
+                morphExamples    = argument.substr(split + 1);
+                Expect(!morphExamples.empty(), "Official morph samples require the examples root");
+            } else if (argument.starts_with("--official-helpers=")) {
+                officialHelpers = argument.substr(std::string_view("--official-helpers=").size());
+                Expect(!officialHelpers.empty(), "Official helpers require LeePerrySmith.glb");
             } else if (argument == "--official-rect-area") {
                 officialRectArea = true;
             } else if (argument == "--official-transmission-profile") {
@@ -15448,6 +15527,8 @@ int main(int argc, char** argv) {
                 saoCapture = true;
             } else if (argument == "--batch-guide") {
                 batchGuideCapture = true;
+            } else if (argument == "--scene-helpers") {
+                sceneHelpersCapture = true;
             } else if (argument == "--gtao") {
                 gtaoCapture = true;
             } else if (argument == "--ssr") {
@@ -15516,6 +15597,7 @@ int main(int argc, char** argv) {
         TestFbxAnimationImport();
         TestGltfSpecular();
         TestMorphAnimation();
+        XOS::Nerion::test::VerifyEmissiveVolumes();
         // Device shared by the headless image tests.
         TestAfterimagePlanning();
         TestGlitchPlanning();
@@ -15634,6 +15716,35 @@ int main(int argc, char** argv) {
                 XOS::Nerion::Isolated renderer(options);
                 WritePpm(
                     XOS::Nerion::test::CaptureOfficialCube(renderer, officialCubeTexture), output);
+            }
+            return 0;
+        }
+        if (officialMorph) {
+            if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialMorph(options, *officialMorph, morphExamples);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                WritePpm(XOS::Nerion::test::CaptureOfficialMorph(
+                             renderer, *officialMorph, morphExamples),
+                         output);
+            }
+            return 0;
+        }
+        if (officialCameraArray) {
+            if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialCameraArray(options);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                WritePpm(XOS::Nerion::test::CaptureOfficialCameraArray(renderer), output);
+            }
+            return 0;
+        }
+        if (!officialHelpers.empty()) {
+            if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialHelpers(options, officialHelpers);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                WritePpm(XOS::Nerion::test::CaptureOfficialHelpers(renderer, officialHelpers), output);
             }
             return 0;
         }
@@ -15935,6 +16046,11 @@ int main(int argc, char** argv) {
         if (ssrCapture) {
             Expect(!output.empty(), "SSR reference capture requires --output=FILE");
             WritePpm(CaptureSsr(renderer), output);
+            return 0;
+        }
+        if (sceneHelpersCapture) {
+            Expect(!output.empty(), "Scene helper capture requires --output=FILE");
+            WritePpm(XOS::Nerion::test::CaptureSceneHelpers(renderer), output);
             return 0;
         }
         if (batchGuideCapture) {

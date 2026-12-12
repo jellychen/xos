@@ -19,7 +19,8 @@ namespace {
 constexpr size_t kSlots      = 8;
 constexpr size_t kHeader     = 12;
 constexpr size_t kFrameLimit = 1514;
-constexpr size_t kBufferSize = 1536;
+constexpr size_t kBufferSize = 2048;
+static_assert(kBufferSize == kTxStorage);
 
 /**
  * @brief Device-visible split-queue descriptor.
@@ -148,12 +149,10 @@ public:
     }
 
     /**
-     * @brief Queues a frame once a device-readable TX buffer is available.
-     * @param frame Borrowed data to copy.
-     * @param length Frame length excluding the VirtIO header.
-     * @return True if queued.
+     * @brief Claims one unused coherent slot for a CPU or DMA producer.
+     * @return Slot index, or kSlots on backpressure.
      */
-    bool Send(const uint8_t* frame, size_t length) noexcept {
+    unsigned Reserve() noexcept {
         const uint16_t published = Published();
         while (consumed_ != published) {
             const uint32_t index = used_[1 + (consumed_++ % kSlots) * 2];
@@ -166,23 +165,60 @@ public:
             if (in_flight_[index]) {
                 continue;
             }
-            size_t byte = 0;
-            for (; byte < kHeader; ++byte) {
-                Buffer(index)[byte] = 0;
-            }
-            for (; byte < kHeader + length; ++byte) {
-                Buffer(index)[byte] = frame[byte - kHeader];
-            }
-            for (; byte < kHeader + 60; ++byte) {
-                Buffer(index)[byte] = 0;
-            }
-            descriptors_[index].count_ = byte;
-            in_flight_[index]          = true;
-            Ring(index);
-            Notify();
-            return true;
+            in_flight_[index] = true;
+            return index;
         }
-        return false;
+        return kSlots;
+    }
+
+    /**
+     * @brief Returns exclusive storage before publishing a TX descriptor.
+     * @param index Previously reserved slot.
+     * @return Kernel alias to the entire coherent slot.
+     */
+    uint8_t* Storage(unsigned index) noexcept {
+        return const_cast<uint8_t*>(Buffer(index));
+    }
+
+    /**
+     * @brief Commits an Ethernet slice, or rolls back an unused reservation.
+     * @param index Reserved slot.
+     * @param start Byte offset of the Ethernet header.
+     * @param length Frame bytes excluding the transport header, zero to abort.
+     * @return True if the frame was published.
+     */
+    bool Commit(unsigned index, size_t start, size_t length) noexcept {
+        if (index >= kSlots || !in_flight_[index]) {
+            return false;
+        }
+        const size_t padded = length < 60 ? 60 : length;
+        if (!length || start < kHeader || length > kFrameLimit || start > kBufferSize - padded) {
+            in_flight_[index] = false;
+            return false;
+        }
+        auto* frame = Storage(index) + start;
+        __builtin_memset(frame - kHeader, 0, kHeader);
+        __builtin_memset(frame + length, 0, padded - length);
+        descriptors_[index].address_ = reinterpret_cast<uintptr_t>(frame - kHeader);
+        descriptors_[index].count_ = kHeader + padded;
+        Ring(index);
+        Notify();
+        return true;
+    }
+
+    /**
+     * @brief Copies an ordinary Ethernet packet into a reserved transmit slot.
+     * @param frame Source bytes.
+     * @param length Frame byte count.
+     * @return True when queued.
+     */
+    bool Send(const uint8_t* frame, size_t length) noexcept {
+        const unsigned index = Reserve();
+        if (index == kSlots) {
+            return false;
+        }
+        __builtin_memcpy(Storage(index) + kHeader, frame, length);
+        return Commit(index, kHeader, length);
     }
 
 private:
@@ -340,6 +376,27 @@ void ReceiveEthernet(void (*receive)(const uint8_t*, size_t) noexcept, unsigned 
  */
 bool TransmitEthernet(const uint8_t* bytes, size_t length) noexcept {
     return g_nic != 0 && length <= kFrameLimit && g_tx.Send(bytes, length);
+}
+
+/**
+ * @brief Claims a NIC transmit buffer until commit or cancellation on CPU 0.
+ * @param index Returned driver slot identifier.
+ * @return Exclusive coherent storage or null if the queue is full.
+ */
+uint8_t* ReserveEthernet(unsigned& index) noexcept {
+    index = g_nic ? g_tx.Reserve() : kSlots;
+    return index == kSlots ? nullptr : g_tx.Storage(index);
+}
+
+/**
+ * @brief Publishes an initialized Ethernet slice or cancels a reservation.
+ * @param index Reserved slot identifier.
+ * @param start Frame offset with at least 12 bytes of transport headroom.
+ * @param length Ethernet bytes, zero for cancellation.
+ * @return True if a descriptor was published.
+ */
+bool CommitEthernet(unsigned index, size_t start, size_t length) noexcept {
+    return g_nic && g_tx.Commit(index, start, length);
 }
 
 }  // namespace XOS::MiniOS::Detail

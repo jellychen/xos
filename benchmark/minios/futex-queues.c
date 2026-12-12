@@ -1,4 +1,4 @@
-/* Verifies private Linux futex keys, bitsets, requeueing and waiter cleanup. */
+/* Verifies private the reference kernel futex keys, bitsets, requeueing and waiter cleanup. */
 
 #include <errno.h>
 #include <pthread.h>

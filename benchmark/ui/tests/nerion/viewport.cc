@@ -59,6 +59,14 @@ void VerifyRendererControl(SkSurface& surface) {
     });
     first.ConfigureRenderer([&](Nerion::Isolated& renderer) {
         ++setups;
+        /*
+         * A UI peer must remember its consuming texture even after a manual override.
+         */
+        Require(renderer.GetOutputTransform().srgb_, "UI peer did not select display RGB");
+        renderer.SetOutputTransform({});
+        Require(!renderer.GetOutputTransform().srgb_, "UI peer ignored explicit linear output");
+        renderer.UseAutomaticOutput();
+        Require(renderer.GetOutputTransform().srgb_, "UI peer lost its sRGB consumer");
         renderer.SetTransparentBackground(false);
         renderer.SetClearColor({1, 0, 0, 1});
         renderer.CreateSceneView(scene, camera);

@@ -17,6 +17,12 @@ namespace XOS::Picasso {
  * @param paint Rendering options.
  */
 void Canvas::DrawRegion(const Region& region, const Paint& paint) {
+#if defined(XOS_PICASSO_HAS_XPU)
+    if (device_ && !software_) {
+        Draw(region.ToPath(), paint);
+        return;
+    }
+#endif
     if (recorder_) [[unlikely]] {
         recorder_->Add({Detail::RecordedOp::REGION, region, paint});
         return;
@@ -54,6 +60,9 @@ void Canvas::DrawRegion(const Region& region, const Paint& paint) {
  * @param color Premultiplied native ARGB, transparent black by default.
  */
 void Canvas::Clear(const Region& region, std::uint32_t color) {
+#if defined(XOS_PICASSO_HAS_XPU)
+    UseRaster();
+#endif
     if (recorder_) [[unlikely]] {
         recorder_->Add({Detail::RecordedOp::CLEAR_REGION, region, {}, {}, color});
         return;

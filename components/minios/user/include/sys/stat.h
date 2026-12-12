@@ -11,6 +11,8 @@
 #include "user/include/sys/types.h"
 #include "user/include/time.h"
 
+#define S_IFSOCK 0140000
+#define S_ISSOCK(mode) (((mode) & S_IFMT) == S_IFSOCK)
 #define S_IFMT 0170000
 #define S_IFDIR 0040000
 #define S_IFCHR 0020000

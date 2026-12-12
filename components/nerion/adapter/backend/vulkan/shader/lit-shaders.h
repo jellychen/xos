@@ -296,7 +296,26 @@ inline constexpr auto vulkanSkyFragment = R"glsl(
 layout(early_fragment_tests) in;
 
 void main() {
-    vec3 sky = NxrEnvironmentRadiance(environmentMap, worldPosition, material[9].y, material[10]);
+    NxrRadianceLayout atlas = NxrRadianceAtlas(environmentMap, material[10].w < 0.0);
+    vec2 rotation = material[10].yz;
+    float mode = material[9].y;
+    float bandPosition = mode * (2.0 - mode) * atlas.lastBand;
+    if (mode < 0.0) {
+        /*
+         * Differentiate the continuous cube surface before unfolding faces into tiles.
+         * Adjacent pixels straddling a seam must not select the coarsest sky level.
+         */
+        vec3 direction = vec3(rotation.x * worldPosition.x + rotation.y * worldPosition.z, worldPosition.y,
+                                  rotation.x * worldPosition.z - rotation.y * worldPosition.x);
+        vec3 axis = abs(direction);
+        vec3 surface = direction * (0.5 * atlas.base / max(max(axis.x, axis.y), max(axis.z, 1e-8)));
+        vec3 dx = dFdx(surface);
+        vec3 dy = dFdy(surface);
+        atlas.lastBand = -mode;
+        float area = max(dot(dx, dx), dot(dy, dy));
+        bandPosition = min(0.5 * log2(max(1.0, area)), atlas.lastBand);
+    }
+    vec3 sky = NxrEnvironmentBands(environmentMap, worldPosition, bandPosition, material[10], atlas);
     outputColor = NxrFogged(vec4(sky * material[10].x, 1.0), lighting.raster.fog, 1.0);
 #ifdef NXR_AMBIENT_GUIDES
     // Empty camera depth has neither a geometric normal nor a lighting response.

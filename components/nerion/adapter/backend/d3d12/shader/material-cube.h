@@ -6,14 +6,14 @@
 #ifndef NXR_ADAPTER_D3D12_SHADER_MATERIAL_CUBE_H
 #define NXR_ADAPTER_D3D12_SHADER_MATERIAL_CUBE_H
 
-#include "../../../basic-cube-shading.h"
+#include "basic-cube-shading.h"
 
 #include <string>
 
 namespace XOS::Nerion::Detail::D3D {
 
 /**
- * @brief Define the shared ray routines before compiling the native vertex and pixel entries.
+ * @brief Define the ray routines before compiling the native vertex and pixel entries.
  * @param source Shader body using the material cube row layout.
  */
 inline void PrependMaterialCube(std::string& source) {
@@ -27,7 +27,7 @@ struct MaterialCubeRows {
 
 #define mix lerp
 )hlsl";
-    source.insert(0, std::string{layout} + basicCubeShading + "\n#undef mix\n");
+    source.insert(0, std::string{layout} + kD3D12BasicCubeShading + "\n#undef mix\n");
 }
 
 /**

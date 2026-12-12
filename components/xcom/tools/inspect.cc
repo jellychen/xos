@@ -7,7 +7,6 @@
 #include "../status.h"
 #include "common/json/codec.h"
 
-#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <utility>
@@ -21,7 +20,7 @@ namespace {
  * @param classes Class metadata in registration order.
  */
 void PrintText(const Id& id, const std::vector<ClassInfo>& classes) {
-    std::printf("Module %s (ABI %u)\n", FormatId(id).data(), XCOM_ABI_VERSION);
+    std::printf("Module %s\n", FormatId(id).data());
     for (const auto& entry : classes) {
         std::printf("  %s\n", FormatId(entry.id_).data());
         for (const auto& contract : entry.contracts_) {
@@ -52,7 +51,6 @@ int PrintJson(const Id& id, const std::vector<ClassInfo>& classes) {
         entries.emplace_back(std::move(item));
     }
     Value::Object module;
-    module.entries_.emplace("abi_version", Value(static_cast<std::int64_t>(XCOM_ABI_VERSION)));
     module.entries_.emplace("module_id", Value(FormatId(id).data()));
     module.entries_.emplace("classes", Value(std::move(entries)));
     const auto serialized = Common::WriteJson(Value(std::move(module)));

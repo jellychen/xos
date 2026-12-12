@@ -5,6 +5,9 @@
 
 #include "arch/arm64/mmu.h"
 
+#include "abi/syscall.h"
+#include "kernel/compressed-page.h"
+#include "process/process.h"
 #include "arch/arm64/boot-system.h"
 #include "arch/arm64/virt-topology.h"
 #include "arch/arm64/physical-pages.h"
@@ -37,7 +40,25 @@ constexpr uint64_t kCopyOnWrite = 1ull << 56;
 // Software-only attribute retained across fork and protection changes.
 constexpr uint64_t kSharedMapping = 1ull << 57;
 constexpr uint64_t kNoSharedWrite = 1ull << 58;
-constexpr uint64_t kFrameMask     = 0xfffff000;
+// Bit 58 is available for reclaim hints only on private resident leaves.
+// The high slot bits are used solely on invalid descriptors, never in the TLB.
+constexpr uint64_t kCold       = kNoSharedWrite;
+constexpr uint64_t kPacked     = 1ull << 59;
+constexpr uint64_t kUpperHalf  = 1ull << 60;
+// Ordinary private anonymous mmap only. Excludes executable images, native
+// stacks, guard reservations, shared memory and file-backed snapshots.
+constexpr uint64_t kAnonymous  = 1ull << 61;
+constexpr uint64_t kFrameMask  = 0xfffff000;
+
+// Only CPU 0 packs pages, after sibling leases have returned. Reclaim must
+// succeed even when the allocator has no workspace left to lend.
+static_assert(kUserPage == 2 * sizeof(CompressedPage));
+constinit CompressedPage g_scratch[2]{};
+
+bool Cold(uint64_t leaf) noexcept {
+    return (leaf & (kValid | kSharedMapping | kCold)) == (kValid | kCold);
+}
+
 constexpr uint64_t kKernelRam     = 0x40000000;
 constexpr uint64_t kBlockSize    = kUserAperture;
 constexpr unsigned kRootShift    = 30;
@@ -86,10 +107,11 @@ void InvalidateSpace(uint16_t identifier) noexcept {
  * @brief Removes cached translations for one user leaf on all online CPUs.
  * @param identifier ASID of the address space owning the leaf.
  * @param address Any address within the affected page.
+ * @param remote True after any secondary CPU has borrowed this address space.
  */
-void InvalidateLeaf(uint16_t identifier, uintptr_t address) noexcept {
+void InvalidateLeaf(uint16_t identifier, uintptr_t address, bool remote) noexcept {
     const uint64_t operand = (static_cast<uint64_t>(identifier) << kAsidShift) | (address >> 12);
-    if (CpuCount() == 1) {
+    if (!remote) {
         asm volatile("dsb nshst; tlbi vae1, %0; dsb nsh; isb" : : "r"(operand) : "memory");
     } else {
         asm volatile("dsb ishst; tlbi vae1is, %0; dsb ish; isb" : : "r"(operand) : "memory");
@@ -101,10 +123,11 @@ void InvalidateLeaf(uint16_t identifier, uintptr_t address) noexcept {
  * @param identifier Process ASID or zero for unpublished staging tables.
  * @param address First page of the modified range.
  * @param pages Modified leaf count. Table removal still uses a full ASID invalidation.
+ * @param remote Whether other CPUs may cache these mappings.
  */
-void InvalidateRange(uint16_t identifier, uintptr_t address, size_t pages) noexcept {
+void InvalidateRange(uint16_t identifier, uintptr_t address, size_t pages, bool remote) noexcept {
     if (pages == 1 && identifier != 0) {
-        InvalidateLeaf(identifier, address);
+        InvalidateLeaf(identifier, address, remote);
     } else {
         InvalidateSpace(identifier);
     }
@@ -257,7 +280,7 @@ void InitializeMemory() noexcept {
     g_kernelRoot[1] = reinterpret_cast<uintptr_t>(g_kernelRam) | kTable;
     for (unsigned index = 0; index < kPageEntries; ++index) {
         const uintptr_t device = index * kBlockSize;
-        // A low Linux aperture can replace these blocks. A global device translation would
+        // A low compatibility aperture can replace these blocks. A global device translation would
         // continue to match there even after entering a process with a different ASID.
         const uint64_t deviceScope =
             device >= kCompatLowFirst && device < kCompatLowEnd ? kNotGlobal : 0;
@@ -337,9 +360,12 @@ void AddressSpace::BindIdentifier(unsigned slot) noexcept {
 /**
  * @brief Links the shared kernel mapping alongside the selected private user table.
  * @param base Starting user address of the selected ABI.
+ * @param imageBytes Page-rounded high-water mark relative to the load base.
  */
-void AddressSpace::Initialize(uintptr_t base) noexcept {
+void AddressSpace::Initialize(uintptr_t base, size_t imageBytes) noexcept {
     base_ = base;
+    const size_t prefix = base == kUserBase ? kNativeImageBytes : kCompatImageBytes;
+    map_start_ = base + (prefix > imageBytes ? prefix : imageBytes);
     for (unsigned index = 0; index < kPageEntries; ++index) {
         root_[index] = g_kernelRoot[index];
     }
@@ -455,6 +481,9 @@ uint64_t* AddressSpace::EnsureLeaf(uintptr_t address) noexcept {
  * @brief Releases all private user frames and sparse tables.
  */
 void AddressSpace::Reset() noexcept {
+    if (views_) {
+        RemoveFileViews(views_, 0, kNativeStackEnd / kUserPage);
+    }
     const uint64_t mapped = root_[kExtendedRoot];
     const uint64_t stacks = root_[kStackRoot];
     root_[kExtendedRoot]  = 0;
@@ -463,6 +492,12 @@ void AddressSpace::Reset() noexcept {
     ReleaseRegion(mapped);
     ReleaseRegion(stacks);
     mapped_pages_ = 0;
+    packed_pages_ = 0;
+    cold_pages_   = 0;
+    anonymous_pages_ = 0;
+    idle_cursor_ = 0;
+    reclaim_cursor_ = 0;
+    remote_tlb_   = false;
 }
 
 /**
@@ -479,7 +514,13 @@ bool AddressSpace::ShareLeaf(uintptr_t address, uint64_t& descriptor) noexcept {
     if (target == nullptr) {
         return false;
     }
-    if ((descriptor & kValid) != 0) {
+    anonymous_pages_ += (descriptor & kAnonymous) != 0;
+    if (descriptor & kPacked) {
+        // Compressed halves are immutable. Each child obtains its own reference.
+        RetainPhysicalPage(descriptor & kFrameMask);
+        ++packed_pages_;
+    } else if (descriptor & kValid) {
+        cold_pages_ += Cold(descriptor);
         RetainPhysicalPage(descriptor & kFrameMask);
         if ((descriptor & (kUserAccess | kReadOnly | kSharedMapping)) == kUserAccess) {
             descriptor |= kReadOnly | kCopyOnWrite;
@@ -528,8 +569,11 @@ bool AddressSpace::ShareLeaves(AddressSpace& source) noexcept {
  * @return True once the child owns a complete snapshot.
  */
 bool AddressSpace::ShareFrom(AddressSpace& source) noexcept {
-    Initialize(source.base_);
-    const bool complete = ShareLeaves(source);
+    Initialize(source.base_, source.map_start_ - source.base_);
+    bool complete = ShareLeaves(source);
+    for (const FileView* view = source.views_; complete && view; view = view->next_) {
+        complete = AddFileView(views_, *view);
+    }
     InvalidateSpace(source.identifier_);
     if (!complete) {
         // Any changed parent leaf still permits writes and can recover exclusivity on demand.
@@ -553,6 +597,304 @@ bool AddressSpace::MapSharedFrame(uintptr_t address, uintptr_t frame, MemoryAcce
     return true;
 }
 
+bool AddressSpace::ReserveFile(uintptr_t address, size_t pages, unsigned inode, size_t offset,
+                               MemoryAccess access, bool mayWrite) noexcept {
+    static_assert(kUserPage == kFileBlock);
+    if (!Map(address, pages, access, pages)) {
+        return false;
+    }
+    if (offset >= kStorageBytes) {
+        return true;
+    }
+    const size_t maximum = (kStorageBytes - offset) / kUserPage;
+    const size_t count = pages < maximum ? pages : maximum;
+    const uint64_t mask = UINT64_MAX >> (64 - count);
+    if (!AddFileView(views_, {nullptr, address, mask, inode, static_cast<unsigned>(offset)})) {
+        Unmap(address, pages);
+        return false;
+    }
+    const uint64_t flags = (UserFlags(access) & ~kValid) | kFilePastEnd | kSharedMapping |
+                           (mayWrite ? 0 : kNoSharedWrite);
+    for (size_t i = 0; i < count; ++i) {
+        *Leaf(address + i * kUserPage) = flags;
+    }
+    return true;
+}
+
+void AddressSpace::ForgetPage(uint64_t entry) noexcept {
+    anonymous_pages_ -= (entry & kAnonymous) != 0;
+    if (entry & kPacked) {
+        --packed_pages_;
+    } else if (Cold(entry)) {
+        --cold_pages_;
+    }
+}
+
+/**
+ * @brief Compresses pairs of private, exclusive frames before recycling either page.
+ * @details Each invalid leaf owns one reference to the packed frame. A failed
+ * encode preserves the original data. Explicit pageout has already removed
+ * the translations in one batch. Pressure reclaim invalidates only the pair.
+ */
+uintptr_t AddressSpace::PackCold(uintptr_t start, uintptr_t end, Eviction mode) noexcept {
+    const bool take = mode != Eviction::PAGEOUT;
+    const bool idle = mode == Eviction::IDLE;
+    uintptr_t first = 0;
+    size_t firstBytes = 0;
+    for (uintptr_t page = start; page < end; page += kUserPage) {
+        if (page == MapEnd()) {
+            page = kExtendedMapStart;
+            if (page >= end) {
+                break;
+            }
+        }
+        uint64_t* slot = Leaf(page);
+        if (!slot) {
+            page = (page & ~(kBlockSize - 1)) + kBlockSize - kUserPage;
+            continue;
+        }
+        constexpr uint64_t normal = kValid | kAnonymous | kUserAccess | kUserNeverExecute;
+        const uint64_t expected = idle ? normal : (take ? kCold | kValid : kCold);
+        const uint64_t mask = (idle ? normal : kValid) | kCold | kSharedMapping;
+        if ((*slot & mask) != expected) {
+            continue;
+        }
+        const uintptr_t frame = *slot & kFrameMask;
+        const size_t bytes = IsPhysicalPageShared(frame) ? 0 :
+            g_scratch[first != 0].Encode(reinterpret_cast<const uint64_t*>(frame));
+        if (!bytes) {
+            *slot |= kValid;
+            continue;
+        }
+        if (!first) {
+            first      = page;
+            firstBytes = bytes;
+            continue;
+        }
+        uint64_t&       prior   = *Leaf(first);
+        const uintptr_t storage = prior & kFrameMask;
+        const auto snapshot = [storage](uint64_t value) {
+            if (value & kCopyOnWrite) {
+                value &= ~(kCopyOnWrite | kReadOnly);
+            }
+            return (value & ~(kFrameMask | kValid | kCold)) | storage | kPacked;
+        };
+        prior = snapshot(prior);
+        *slot = snapshot(*slot) | kUpperHalf;
+        if (take) {
+            InvalidateLeaf(identifier_, first, remote_tlb_);
+            InvalidateLeaf(identifier_, page, remote_tlb_);
+        }
+        // Only the prefix ending at the last set bit's value belongs to each
+        // encoding. Unused bytes remain inaccessible through the invalid PTEs.
+        __builtin_memcpy(reinterpret_cast<void*>(storage), &g_scratch[0], firstBytes);
+        __builtin_memcpy(reinterpret_cast<void*>(storage + sizeof(CompressedPage)),
+                         &g_scratch[1], bytes);
+        RetainPhysicalPage(storage);
+        if (!idle) {
+            cold_pages_ -= 2;
+        }
+        packed_pages_ += 2;
+        g_paging.packed_ += 2;
+        if (take) {
+            ++g_paging.pressure_;
+            if (idle) {
+                idle_cursor_ = page + kUserPage;
+                ++g_paging.automatic_;
+            } else {
+                reclaim_cursor_ = page + kUserPage;
+            }
+            return frame;
+        }
+        ReleasePhysicalPage(frame);
+        first = 0;
+    }
+    if (first) {
+        *Leaf(first) |= kValid;
+    }
+    return 0;
+}
+
+uintptr_t AddressSpace::ClaimWithReclaim() noexcept {
+    const uintptr_t frame = ClaimPhysicalPage();
+    if (frame || CpuIndex() != 0) {
+        return frame;
+    }
+    if (const uintptr_t local = ReclaimColdFrame()) {
+        return local;
+    }
+    return ReclaimOtherFrame(*this);
+}
+
+uintptr_t AddressSpace::ReclaimIdleFrame() noexcept {
+    // Each idle interval makes at most one pass. Do not repeatedly encode
+    // incompressible pages or revisit pairs that have already been reclaimed.
+    return PackCold(idle_cursor_, kExtendedMapEnd, Eviction::IDLE);
+}
+
+uintptr_t AddressSpace::ReclaimColdFrame() noexcept {
+    if (cold_pages_ < 2) {
+        return 0;
+    }
+    // Avoid rescanning every previously compressed page during a large mmap.
+    // Retry from the start to pair a final singleton with an earlier candidate.
+    if (reclaim_cursor_ > MapStart() && reclaim_cursor_ < kExtendedMapEnd) {
+        if (const uintptr_t spare = PackCold(reclaim_cursor_, kExtendedMapEnd, Eviction::COLD)) {
+            return spare;
+        }
+    }
+    reclaim_cursor_ = 0;
+    return PackCold(MapStart(), kExtendedMapEnd, Eviction::COLD);
+}
+
+bool AddressSpace::RestorePage(uint64_t& entry, bool reclaim) noexcept {
+    const uintptr_t storage = entry & kFrameMask;
+    const bool      shared  = IsPhysicalPageShared(storage);
+    uintptr_t       target  = storage;
+    if (shared) {
+        target = reclaim ? ClaimWithReclaim() : ClaimPhysicalPage();
+        if (!target) {
+            return false;
+        }
+    }
+    // The last owner can expand in place, even with no free frames.
+    const uintptr_t source = storage + ((entry & kUpperHalf) ? sizeof(CompressedPage) : 0);
+    const auto* encoded = reinterpret_cast<const CompressedPage*>(source);
+    if (!shared) {
+        // In-place expansion must not overwrite its own masks or exceptions.
+        __builtin_memcpy(g_scratch, encoded, sizeof(CompressedPage));
+        encoded = g_scratch;
+    }
+    encoded->Decode(reinterpret_cast<uint64_t*>(target));
+    entry = (entry & ~(kFrameMask | kPacked | kUpperHalf)) | target | kValid;
+    asm volatile("dsb ishst; isb" ::: "memory");
+    --packed_pages_;
+    ++g_paging.restored_;
+    if (shared) {
+        ReleasePhysicalPage(storage);
+    }
+    return true;
+}
+
+int AddressSpace::Advise(uintptr_t address, size_t length, uint64_t advice) noexcept {
+    using namespace Abi;
+    if (address % kUserPage || (advice != kAdviseNormal && advice != kAdviseWillNeed &&
+                                advice != kAdviseCold && advice != kAdvisePageOut)) {
+        return -kInvalid;
+    }
+    if (!length) {
+        return 0;
+    }
+    if (!ContainsMapping(address, length)) {
+        return -kNoMemory;
+    }
+    const uintptr_t end = address + length;
+    for (uintptr_t page = address; page < end; page += kUserPage) {
+        const uint64_t* slot = Leaf(page);
+        if (!slot || !*slot) {
+            return -kNoMemory;
+        }
+    }
+    const bool cold  = advice == kAdviseCold || advice == kAdvisePageOut;
+    bool       evict = false;
+    for (uintptr_t page = address; page < end; page += kUserPage) {
+        uint64_t& entry = *Leaf(page);
+        if (entry & kPacked) {
+            if (advice == kAdviseWillNeed && !RestorePage(entry, false)) {
+                return -kNoMemory;
+            }
+            continue;
+        }
+        // Leave aliases, file reservations and executable translations alone.
+        if ((entry & (kValid | kSharedMapping | kUserNeverExecute)) !=
+            (kValid | kUserNeverExecute)) {
+            continue;
+        }
+        if (cold && !Cold(entry)) {
+            entry |= kCold;
+            ++cold_pages_;
+        } else if (!cold && Cold(entry)) {
+            entry &= ~kCold;
+            --cold_pages_;
+        }
+        if (advice == kAdvisePageOut) {
+            entry &= ~kValid;
+            evict = true;
+        }
+    }
+    if (evict) {
+        // No sibling is running. Break all candidate translations once before
+        // reusing frames, then republish every unpaired or incompressible page.
+        InvalidateRange(identifier_, address, (length + kUserPage - 1) / kUserPage, remote_tlb_);
+        PackCold(address, end, Eviction::PAGEOUT);
+        asm volatile("dsb ishst; isb" ::: "memory");
+    }
+    return 0;
+}
+
+bool AddressSpace::ResolveDataPage(uintptr_t address, bool write, bool fault) noexcept {
+    if ((!packed_pages_ && !views_) || CpuIndex() != 0) {
+        return false;
+    }
+    uint64_t* leaf = Leaf(address);
+    if (leaf && (*leaf & kPacked)) {
+        return (*leaf & kUserAccess) && !(write && (*leaf & kReadOnly)) &&
+               RestorePage(*leaf, fault);
+    }
+    constexpr uint64_t pending = kFilePastEnd | kSharedMapping | kUserAccess;
+    if (!leaf || (*leaf & (pending | kValid)) != pending || (write && (*leaf & kReadOnly))) {
+        return false;
+    }
+    const uintptr_t page = address & ~(kUserPage - 1);
+    for (const FileView* view = views_; view; view = view->next_) {
+        if (!view->Covers(page)) {
+            continue;
+        }
+        const uintptr_t frame = view->Load(page);
+        if (!frame) {
+            return false;
+        }
+        RetainPhysicalPage(frame);
+        *leaf = (*leaf & ~kFilePastEnd) | frame | kValid;
+        asm volatile("dsb ishst; isb" ::: "memory");
+        return true;
+    }
+    return false;
+}
+
+void AddressSpace::RevokeFilePages(unsigned inode, unsigned length) noexcept {
+    for (const FileView* view = views_; view; view = view->next_) {
+        if (view->inode_ != inode) {
+            continue;
+        }
+        for (uint64_t mask = view->mask_; mask; mask &= mask - 1) {
+            const unsigned index = __builtin_ctzll(mask);
+            if (view->offset_ + index * kUserPage < length) {
+                continue;
+            }
+            const uintptr_t address = view->start_ + index * kUserPage;
+            uint64_t& leaf = *Leaf(address);
+            if (leaf & kValid) {
+                const uintptr_t frame = leaf & kFrameMask;
+                leaf = (leaf & ~(kFrameMask | kValid)) | kFilePastEnd;
+                InvalidateLeaf(identifier_, address, remote_tlb_);
+                ReleasePhysicalPage(frame);
+            }
+        }
+    }
+}
+
+/**
+ * @brief Identifies a resident user page writable without a copy-on-write fault.
+ * @param address User byte within the page.
+ * @return Borrowed physical frame or zero if the translation cannot be pinned.
+ */
+uintptr_t AddressSpace::WritableFrame(uintptr_t address) const noexcept {
+    const auto* leaf = RegionEnd(address) ? Leaf(address) : nullptr;
+    constexpr uint64_t mask = kValid | kUserAccess | kReadOnly;
+    return leaf && (*leaf & mask) == (kValid | kUserAccess) ? *leaf & kFrameMask : 0;
+}
+
 uintptr_t AddressSpace::SharedByte(uintptr_t address) const noexcept {
     const auto* leaf = Leaf(address);
     constexpr uint64_t mask = kSharedMapping | kValid | kUserAccess;
@@ -564,7 +906,7 @@ uintptr_t AddressSpace::SharedByte(uintptr_t address) const noexcept {
  * @param address Faulting user virtual address.
  * @return True when the page now permits writes.
  */
-bool AddressSpace::ResolveCopyOnWrite(uintptr_t address) noexcept {
+bool AddressSpace::ResolveCopyOnWrite(uintptr_t address, bool fault) noexcept {
     uint64_t* leaf = Leaf(address);
     if (leaf == nullptr || (*leaf & kCopyOnWrite) == 0) {
         return false;
@@ -573,11 +915,11 @@ bool AddressSpace::ResolveCopyOnWrite(uintptr_t address) noexcept {
     const uintptr_t source  = current & kFrameMask;
     if (!IsPhysicalPageShared(source)) {
         *leaf = current & ~(kCopyOnWrite | kReadOnly);
-        InvalidateLeaf(identifier_, address);
+        InvalidateLeaf(identifier_, address, remote_tlb_);
         return true;
     }
 
-    const uintptr_t target = ClaimPhysicalPage();
+    const uintptr_t target = fault ? ClaimWithReclaim() : ClaimPhysicalPage();
     if (target == 0) {
         return false;
     }
@@ -586,7 +928,7 @@ bool AddressSpace::ResolveCopyOnWrite(uintptr_t address) noexcept {
 
     // Break before make when changing the output address of a valid translation.
     *leaf = 0;
-    InvalidateLeaf(identifier_, address);
+    InvalidateLeaf(identifier_, address, remote_tlb_);
     *leaf = target | (current & ~(kFrameMask | kCopyOnWrite | kReadOnly));
     asm volatile("dsb ishst; isb" ::: "memory");
     ReleasePhysicalPage(source);
@@ -599,9 +941,19 @@ bool AddressSpace::ResolveCopyOnWrite(uintptr_t address) noexcept {
  */
 void AddressSpace::ReplaceWith(AddressSpace& staged) noexcept {
     Reset();
-    Initialize(staged.base_);
+    Initialize(staged.base_, staged.map_start_ - staged.base_);
+    views_ = staged.views_;
+    staged.views_ = nullptr;
     mapped_pages_ = staged.mapped_pages_;
     staged.mapped_pages_ = 0;
+    reclaim_cursor_      = 0;
+    cold_pages_          = staged.cold_pages_;
+    packed_pages_        = staged.packed_pages_;
+    staged.cold_pages_   = 0;
+    staged.packed_pages_ = 0;
+    anonymous_pages_ = staged.anonymous_pages_;
+    staged.anonymous_pages_ = 0;
+    idle_cursor_ = 0;
     for (unsigned index = 0; index < kPageEntries; ++index) {
         leaves_[index]        = staged.leaves_[index];
         staged.leaves_[index] = 0;
@@ -620,6 +972,7 @@ void AddressSpace::ReplaceWith(AddressSpace& staged) noexcept {
  * @param access Requested permission.
  * @param pastEnd Trailing pages beyond the file end, reserved without physical frames.
  * @param mode Determines write sharing and private backing allocation.
+ * @param reclaim Allow reclaim during mmap on the scheduler CPU.
  * @return True if the entire requested interval was allocated or reserved.
  */
 bool AddressSpace::Map(
@@ -627,7 +980,8 @@ bool AddressSpace::Map(
     size_t       pages,
     MemoryAccess access,
     size_t       pastEnd,
-    Mapping      mode) noexcept {
+    Mapping      mode,
+    bool         reclaim) noexcept {
     const uintptr_t end = RegionEnd(address);
     if (end == 0 || address % kUserPage != 0 || pages == 0 || pages > (end - address) / kUserPage ||
         pastEnd > pages || mapped_pages_ >= limit_pages_ || pages > limit_pages_ - mapped_pages_) {
@@ -641,7 +995,9 @@ bool AddressSpace::Map(
     }
 
     uint64_t flags = UserFlags(access);
-    if (mode == Mapping::SHARED) {
+    if (mode == Mapping::ANONYMOUS) {
+        flags |= kAnonymous;
+    } else if (mode == Mapping::SHARED) {
         flags |= kSharedMapping;
     } else if (mode == Mapping::DEFERRED && access == MemoryAccess::READ_WRITE) {
         flags |= kCopyOnWrite | kReadOnly;
@@ -667,12 +1023,13 @@ bool AddressSpace::Map(
             *slot = zero | flags;
             continue;
         }
-        const uintptr_t frame = ClaimPhysicalPage();
+        const uintptr_t frame = reclaim ? ClaimWithReclaim() : ClaimPhysicalPage();
         if (frame == 0) {
             Unmap(address, index + 1);
             return false;
         }
         ClearFrame(frame);
+        anonymous_pages_ += mode == Mapping::ANONYMOUS;
         if (mode == Mapping::DEFERRED) {
             zero = frame;
         }
@@ -699,13 +1056,20 @@ bool AddressSpace::Protect(uintptr_t address, size_t pages, MemoryAccess access)
     }
     for (size_t index = 0; index < pages; ++index) {
         const uint64_t* slot = Leaf(address + index * kUserPage);
-        if (slot == nullptr || (*slot & kValid) == 0 ||
-            (access == MemoryAccess::READ_WRITE && (*slot & kNoSharedWrite)) ||
+        if (slot == nullptr || !(*slot & (kValid | kSharedMapping | kPacked)) ||
+            (access == MemoryAccess::READ_WRITE && (*slot & kSharedMapping) &&
+             (*slot & kNoSharedWrite)) ||
             (access == MemoryAccess::EXECUTE && (*slot & kSharedMapping))) {
             return false;
         }
     }
     if (access == MemoryAccess::EXECUTE) {
+        for (size_t index = 0; index < pages; ++index) {
+            auto& entry = *Leaf(address + index * kUserPage);
+            if ((entry & kPacked) && !RestorePage(entry, false)) {
+                return false;
+            }
+        }
         // Publish code written through a writable alias before granting instruction fetches.
         uint64_t ctr;
         asm volatile("mrs %0, ctr_el0" : "=r"(ctr));
@@ -722,12 +1086,25 @@ bool AddressSpace::Protect(uintptr_t address, size_t pages, MemoryAccess access)
     for (size_t index = 0; index < pages; ++index) {
         uint64_t&       leaf   = *Leaf(address + index * kUserPage);
         const uintptr_t frame  = leaf & kFrameMask;
-        const uint64_t  shared = leaf & (kSharedMapping | kNoSharedWrite);
+        if (leaf & kPacked) {
+            leaf = frame | (flags & ~kValid) | kPacked | (leaf & (kUpperHalf | kAnonymous));
+            continue;
+        }
+        const bool shared = leaf & kSharedMapping;
+        uint64_t metadata = leaf & (kSharedMapping | kNoSharedWrite);
+        if (Cold(leaf) && access == MemoryAccess::EXECUTE) {
+            --cold_pages_;
+            metadata = 0;
+        }
+        if (leaf & kFilePastEnd) {
+            leaf = (flags & ~kValid) | metadata | kFilePastEnd;
+            continue;
+        }
         const bool      copy =
             !shared && access == MemoryAccess::READ_WRITE && IsPhysicalPageShared(frame);
-        leaf = frame | flags | shared | (copy ? kCopyOnWrite | kReadOnly : 0);
+        leaf = frame | flags | metadata | (leaf & kAnonymous) | (copy ? kCopyOnWrite | kReadOnly : 0);
     }
-    InvalidateRange(identifier_, address, pages);
+    InvalidateRange(identifier_, address, pages, remote_tlb_);
     return true;
 }
 
@@ -736,9 +1113,26 @@ bool AddressSpace::Protect(uintptr_t address, size_t pages, MemoryAccess access)
  * @param address Faulting user virtual address.
  * @return True for a reserved file page without physical backing.
  */
-bool AddressSpace::IsPastFileEnd(uintptr_t address) const noexcept {
+bool AddressSpace::IsPastFileEnd(uintptr_t address, bool write) const noexcept {
     const uint64_t* slot = Leaf(address);
-    return slot != nullptr && *slot == kFilePastEnd;
+    if (!slot || !(*slot & kFilePastEnd)) {
+        return false;
+    }
+    // Access violations take priority over a demand fault on an unpopulated leaf.
+    return *slot == kFilePastEnd || ((*slot & kUserAccess) && !(write && (*slot & kReadOnly)));
+}
+
+bool AddressSpace::CanSync(uintptr_t address, size_t length) const noexcept {
+    if (!ContainsMapping(address, length)) {
+        return false;
+    }
+    for (size_t offset = 0; offset < length; offset += kUserPage) {
+        const uint64_t* slot = Leaf(address + offset);
+        if (!slot || !(*slot & kUserAccess) || !(*slot & (kValid | kSharedMapping | kPacked))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /**
@@ -782,30 +1176,65 @@ void AddressSpace::PruneTables(uintptr_t address, size_t pages) noexcept {
     }
 }
 
+void AddressSpace::UnmapLeaf(uintptr_t address, bool remote) noexcept {
+    uint64_t& slot = leaves_[(address - base_) / kUserPage];
+    const uintptr_t frame = slot & kFrameMask;
+    ForgetPage(slot);
+    mapped_pages_ -= slot != 0;
+    slot = 0;
+    InvalidateRange(identifier_, address, 1, remote);
+    if (frame) {
+        ReleasePhysicalPage(frame);
+    }
+}
+
+bool AddressSpace::TryUnmapPrivatePage(uintptr_t address, uintptr_t localPage) noexcept {
+    if (address % kUserPage || !ContainsMapping(address, kUserPage)) {
+        return false;
+    }
+    // Fork write-protects private aliases. Shared file and ring leaves, deferred
+    // copies, guards and holes all require the serialized path.
+    constexpr uint64_t required = kValid | kUserAccess;
+    constexpr uint64_t mask = required | kSharedMapping | kCopyOnWrite | kReadOnly;
+    const uint64_t*    slot = Leaf(address);
+    /*
+     * A writable mapping can also have a registration pin. Only the scheduler
+     * CPU releases shared frames and runs the last-alias hooks.
+     */
+    if (!slot || (*slot & mask) != required || IsPhysicalPageShared(*slot & kFrameMask)) {
+        return false;
+    }
+    // No other CPU could have cached a translation installed since this lease began.
+    // Extended regions may also retire page tables and retain the full shootdown.
+    if (address == localPage && address < MapEnd()) {
+        UnmapLeaf(address, false);
+    } else {
+        Unmap(address, 1);
+    }
+    return true;
+}
+
 /**
  * @brief Removes translations before returning their backing pages to the allocator.
  * @param address First page to unmap.
  * @param pages Number of leaves to clear.
  */
 void AddressSpace::Unmap(uintptr_t address, size_t pages) noexcept {
+    if (views_ && pages) {
+        RemoveFileViews(views_, address, pages);
+    }
     if (pages == 1 && address >= base_ && address - base_ < kUserAperture) {
-        uint64_t& slot = leaves_[(address - base_) / kUserPage];
-        const uintptr_t frame = slot & kFrameMask;
-        mapped_pages_ -= slot != 0;
-        slot = 0;
-        InvalidateRange(identifier_, address, 1);
-        if (frame) {
-            ReleasePhysicalPage(frame);
-        }
+        UnmapLeaf(address, remote_tlb_);
         return;
     }
     for (size_t index = 0; index < pages; ++index) {
         if (uint64_t* slot = Leaf(address + index * kUserPage); slot != nullptr) {
+            ForgetPage(*slot);
             mapped_pages_ -= *slot != 0;
             *slot &= ~kValid;
         }
     }
-    InvalidateRange(identifier_, address, pages);
+    InvalidateRange(identifier_, address, pages, remote_tlb_);
     for (size_t index = 0; index < pages; ++index) {
         if (uint64_t* slot = Leaf(address + index * kUserPage); slot != nullptr) {
             if (const uintptr_t frame = *slot & kFrameMask; frame != 0) {
@@ -841,6 +1270,11 @@ bool AddressSpace::CheckAccess(
     const uint64_t  writeMask = kReadOnly | (allowCopyOnWrite ? kCopyOnWrite : 0);
     for (uintptr_t page = address & ~(kUserPage - 1); page <= last; page += kUserPage) {
         const uint64_t* slot = Leaf(page);
+        if (slot && (*slot & (kFilePastEnd | kPacked)) && allowCopyOnWrite && access != MemoryAccess::EXECUTE) {
+            if (!const_cast<AddressSpace*>(this)->ResolveDataPage(page, access == MemoryAccess::READ_WRITE)) {
+                return false;
+            }
+        }
         if (slot == nullptr || (*slot & kValid) == 0 || (*slot & kUserAccess) == 0 ||
             (access == MemoryAccess::READ_WRITE && (*slot & writeMask) == kReadOnly) ||
             (access == MemoryAccess::EXECUTE && (*slot & kUserNeverExecute) != 0)) {
@@ -891,6 +1325,32 @@ uintptr_t AddressSpace::FindFree(size_t pages) const noexcept {
     return low != 0 ? low : FindRun(kExtendedMapStart, kExtendedMapEnd, pages);
 }
 
+bool AddressSpace::ClearTidDirect(uintptr_t address) const noexcept {
+    if (address % sizeof(uint32_t) || !CanWriteDirect(address, sizeof(uint32_t))) {
+        return false;
+    }
+    auto* word = reinterpret_cast<uint32_t*>(PhysicalByte(*Leaf(address), address));
+    __atomic_store_n(word, 0u, __ATOMIC_RELEASE);
+    return true;
+}
+
+bool AddressSpace::ReadFutexWord(uintptr_t address, uint32_t& value) const noexcept {
+    if (address % sizeof(value) || !RegionEnd(address)) {
+        return false;
+    }
+    const uint64_t* leaf = Leaf(address);
+    if (leaf && (*leaf & (kFilePastEnd | kPacked)) &&
+        !const_cast<AddressSpace*>(this)->ResolveDataPage(address, false)) {
+        return false;
+    }
+    if (!leaf || (*leaf & (kValid | kUserAccess)) != (kValid | kUserAccess)) {
+        return false;
+    }
+    const auto* word = reinterpret_cast<const uint32_t*>(PhysicalByte(*leaf, address));
+    value = __atomic_load_n(word, __ATOMIC_ACQUIRE);
+    return true;
+}
+
 /**
  * @brief Reads an entire user range through the kernel's physical alias.
  * @param output Writable kernel buffer.
@@ -901,6 +1361,10 @@ uintptr_t AddressSpace::FindFree(size_t pages) const noexcept {
 bool AddressSpace::Read(void* output, uintptr_t address, size_t length) const noexcept {
     if (length && length <= kUserPage - address % kUserPage && RegionEnd(address)) {
         const uint64_t* slot = Leaf(address);
+        if (slot && (*slot & (kFilePastEnd | kPacked)) &&
+            !const_cast<AddressSpace*>(this)->ResolveDataPage(address, false)) {
+            return false;
+        }
         if (!slot || (*slot & (kValid | kUserAccess)) != (kValid | kUserAccess)) {
             return false;
         }
@@ -985,6 +1449,19 @@ bool AddressSpace::Write(
         }
     }
     WriteMapped(address, input, length);
+    return true;
+}
+
+bool AddressSpace::WritePrivatePage(uintptr_t address, const void* input, size_t length) const noexcept {
+    if (length > kUserPage - address % kUserPage || !RegionEnd(address)) {
+        return false;
+    }
+    const auto* slot = Leaf(address);
+    constexpr uint64_t mask = kValid | kUserAccess | kReadOnly | kSharedMapping;
+    if (!slot || (*slot & mask) != (kValid | kUserAccess)) {
+        return false;
+    }
+    __builtin_memcpy(PhysicalByte(*slot, address), input, length);
     return true;
 }
 

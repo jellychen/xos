@@ -77,15 +77,16 @@ std::optional<Rect> PathBounds(const Path& path) noexcept {
             current = start;
             continue;
         }
-        const bool cubic = command.verb_ == PathVerb::CUBIC;
-        const auto end   = command.points_[cubic ? 2 : 0];
+        const bool cubic = command.IsCurve();
+        const auto end   = command.points_[command.PointCount() - 1];
         left             = std::min({left, current.x_, end.x_});
         top              = std::min({top, current.y_, end.y_});
         right            = std::max({right, current.x_, end.x_});
         bottom           = std::max({bottom, current.y_, end.y_});
         if (cubic) {
-            const auto c1 = command.points_[0];
-            const auto c2 = command.points_[1];
+            const auto controls = command.CubicPoints(current);
+            const auto c1       = controls[0];
+            const auto c2       = controls[1];
             ExpandCubic(current.x_, c1.x_, c2.x_, end.x_, left, right);
             ExpandCubic(current.y_, c1.y_, c2.y_, end.y_, top, bottom);
         }

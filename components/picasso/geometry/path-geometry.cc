@@ -21,37 +21,12 @@ namespace XOS::Picasso::Detail {
 namespace {
 
 /**
- * @brief A directed nonhorizontal edge normalized to increasing y.
- */
-struct Edge {
-    /**
-     * @brief Endpoint at the smaller vertical coordinate.
-     */
-    Point top_;
-
-    /**
-     * @brief Endpoint at the larger vertical coordinate.
-     */
-    Point bottom_;
-
-    /**
-     * @brief Signed winding contribution of a left-to-right crossing.
-     */
-    int winding_;
-
-    /**
-     * @brief Index of the path the edge belongs to.
-     */
-    std::size_t operand_;
-};
-
-/**
  * @brief Interpolates an edge boundary at a band coordinate.
- * @param edge Edge spanning the coordinate.
+ * @param edge BandEdge spanning the coordinate.
  * @param y Vertical location.
  * @return Boundary x coordinate.
  */
-double EdgeX(const Edge& edge, double y) noexcept {
+double EdgeX(const BandEdge& edge, double y) noexcept {
     return std::lerp(
         edge.top_.x_, edge.bottom_.x_, (y - edge.top_.y_) / (edge.bottom_.y_ - edge.top_.y_));
 }
@@ -63,7 +38,7 @@ double EdgeX(const Edge& edge, double y) noexcept {
  * @param to End of the directed segment.
  * @param operand Index used to accumulate winding independently.
  */
-void AddEdge(std::vector<Edge>& edges, Point from, Point to, std::size_t operand) {
+void AddEdge(std::vector<BandEdge>& edges, Point from, Point to, unsigned operand) {
     if (from.y_ < to.y_) {
         edges.push_back({from, to, 1, operand});
     } else if (from.y_ > to.y_) {
@@ -77,10 +52,16 @@ void AddEdge(std::vector<Edge>& edges, Point from, Point to, std::size_t operand
  * @param contours Flattened contours in traversal order.
  * @param operand Index of the path for winding accumulation.
  */
-void AppendEdges(std::vector<Edge>& edges, std::span<const Contour> contours, std::size_t operand) {
+void AppendEdges(
+    std::vector<BandEdge>&   edges,
+    std::span<const Contour> contours,
+    unsigned                 operand) {
     for (const auto& contour : contours) {
-        const auto& points   = contour.points_;
-        Point       previous = points.back();
+        const auto& points = contour.points_;
+        if (points.empty()) {
+            continue;
+        }
+        Point previous = points.back();
         for (Point point : points) {
             AddEdge(edges, previous, point, operand);
             previous = point;
@@ -91,10 +72,9 @@ void AppendEdges(std::vector<Edge>& edges, std::span<const Contour> contours, st
 /**
  * @brief Collects event heights where the left-to-right ordering can change.
  * @param edges All edges sorted by their upper endpoint.
- * @return Sorted unique vertical breakpoints.
+ * @param levels Empty scratch array receiving sorted unique vertical breakpoints.
  */
-std::vector<double> FindBands(const std::vector<Edge>& edges) {
-    std::vector<double> levels;
+void FindBands(const std::vector<BandEdge>& edges, std::vector<double>& levels) {
     levels.reserve(edges.size() * 2);
 
     /*
@@ -123,7 +103,6 @@ std::vector<double> FindBands(const std::vector<Edge>& edges) {
     }
     std::sort(levels.begin(), levels.end());
     levels.erase(std::unique(levels.begin(), levels.end()), levels.end());
-    return levels;
 }
 
 /**
@@ -147,30 +126,30 @@ bool IsInside(std::int64_t winding, FillRule rule) noexcept {
  * @param operation Predicate applied to the two interiors.
  */
 void EmitBand(
-    std::vector<Trapezoid>&                            output,
-    const std::vector<std::pair<double, const Edge*>>& crossings,
-    double                                             top,
-    double                                             bottom,
-    FillRule                                           firstRule,
-    FillRule                                           secondRule,
-    PathOperation                                      operation) {
+    std::vector<Trapezoid>&                                output,
+    const std::vector<std::pair<double, const BandEdge*>>& crossings,
+    double                                                 top,
+    double                                                 bottom,
+    FillRule                                               firstRule,
+    FillRule                                               secondRule,
+    PathOperation                                          operation) {
     /*
      * Apply all coincident crossings together so coincident or canceled edges
      * leave no visible boundary. Each closed contour finishes with zero winding.
      */
     std::array<std::int64_t, 2> winding{};
-    const Edge*                 left = nullptr;
+    const BandEdge*             left = nullptr;
     for (auto group = crossings.begin(); group != crossings.end();) {
         auto next = group;
         do {
-            const Edge& edge = *next->second;
+            const BandEdge& edge = *next->second;
             winding[edge.operand_] += edge.winding_;
             ++next;
         } while (next != crossings.end() && next->first == group->first);
 
         const bool inside = IncludesPathRegion(
             IsInside(winding[0], firstRule), IsInside(winding[1], secondRule), operation);
-        const Edge& boundary = *group->second;
+        const BandEdge& boundary = *group->second;
         if (inside && left == nullptr) {
             left = &boundary;
         } else if (!inside && left != nullptr) {
@@ -227,9 +206,7 @@ RasterBounds PathControlHull(const Path& path) noexcept {
     double right  = -left;
     double bottom = right;
     for (const auto& command : path.Commands()) {
-        const std::size_t count = command.verb_ == PathVerb::CUBIC   ? 3
-                                  : command.verb_ == PathVerb::CLOSE ? 0
-                                                                     : 1;
+        const std::size_t count = command.PointCount();
         for (std::size_t i = 0; i < count; ++i) {
             const auto point = command.points_[i];
             left             = std::min(left, point.x_);
@@ -245,6 +222,150 @@ RasterBounds PathControlHull(const Path& path) noexcept {
         static_cast<int>(std::ceil(bottom))};
 }
 
+namespace {
+
+/**
+ * @brief Resolve edge order between successive event heights.
+ * @param edges Normalized edges of one or two operands.
+ * @param output Destination for disjoint bands.
+ * @param binary Whether two operands contribute winding counts.
+ * @param operation Interior selection predicate.
+ * @param firstRule First winding convention.
+ * @param secondRule Second winding convention.
+ * @param workspace Optional bounded scratch storage.
+ * @throws std::bad_alloc On allocation failure.
+ */
+void SweepBands(
+    std::vector<BandEdge>&  edges,
+    std::vector<Trapezoid>& output,
+    bool                    binary,
+    PathOperation           operation,
+    FillRule                firstRule,
+    FillRule                secondRule,
+    CoverageWorkspace*      workspace) {
+    /*
+     * Edge pointers in the active set are formed only after the last insertion.
+     * Neither sorting nor the rest of the sweep can reallocate their backing store.
+     */
+    std::sort(edges.begin(), edges.end(), [](const BandEdge& a, const BandEdge& b) {
+        return a.top_.y_ < b.top_.y_;
+    });
+
+    /*
+     * Heights include all pairwise crossings. Between two consecutive heights
+     * midpoint order remains valid throughout the band's open interval.
+     */
+    std::vector<std::pair<double, const BandEdge*>> active;
+    std::vector<double>                             levels;
+    if (workspace) {
+        levels.swap(workspace->levels_);
+        active.swap(workspace->crossings_);
+    }
+    FindBands(edges, levels);
+    output.reserve(edges.size());
+    auto start = edges.begin();
+    for (std::size_t index = 1; index < levels.size(); ++index) {
+        const double top    = levels[index - 1];
+        const double bottom = levels[index];
+        const double middle = std::midpoint(top, bottom);
+        std::erase_if(
+            active, [top](const auto& crossing) { return crossing.second->bottom_.y_ <= top; });
+        while (start != edges.end() && start->top_.y_ <= top) {
+            if (start->bottom_.y_ > top) {
+                active.emplace_back(0.0, &*start);
+            }
+            ++start;
+        }
+        for (auto& [position, edge] : active) {
+            position = EdgeX(*edge, middle);
+        }
+        /*
+         * Adjacent bands usually retain their left-to-right order. For a single
+         * interval a strict comparison also preserves the order of tied edges.
+         */
+        if (active.size() == 2) {
+            if (active[1].first < active[0].first) {
+                std::swap(active[0], active[1]);
+            }
+            /*
+             * Two distinct crossings of a single closed fill enclose exactly
+             * one interval for both winding and parity. Coincident crossings
+             * cancel. A binary predicate still needs both operand counts.
+             */
+            if (!binary && operation == PathOperation::UNION) {
+                if (active[0].first != active[1].first) {
+                    const auto& left  = *active[0].second;
+                    const auto& right = *active[1].second;
+                    output.push_back(
+                        {top,
+                         bottom,
+                         EdgeX(left, top),
+                         EdgeX(right, top),
+                         EdgeX(left, bottom),
+                         EdgeX(right, bottom)});
+                }
+                continue;
+            }
+        } else if (active.size() > 2) {
+            std::sort(active.begin(), active.end(), [](const auto& a, const auto& b) {
+                return a.first < b.first;
+            });
+        }
+        EmitBand(output, active, top, bottom, firstRule, secondRule, operation);
+    }
+    /*
+     * Drop all borrowed edge addresses before returning any storage to the canvas.
+     * Large jobs release their allocations at scope exit.
+     */
+    if (workspace) {
+        active.clear();
+        if (active.capacity() <= 128) {
+            active.swap(workspace->crossings_);
+        }
+        if (levels.capacity() <= 1024) {
+            levels.clear();
+            levels.swap(workspace->levels_);
+        }
+        if (edges.capacity() <= 512) {
+            edges.clear();
+            edges.swap(workspace->bands_);
+        }
+    }
+}
+
+}
+
+/**
+ * @brief Sweep already flattened contours without repeating curve subdivision.
+ * @param contours Nonempty point chains in device space.
+ * @param rule Interior rule shared by all contours.
+ * @return Disjoint monotone bands split at vertices and crossings.
+ * @throws std::bad_alloc When sweep storage cannot grow.
+ */
+std::vector<Trapezoid> TessellateContours(std::span<const Contour> contours, FillRule rule) {
+    std::vector<Trapezoid> output;
+    if (contours.size() == 1) {
+        const auto& points = contours.front().points_;
+        if (const auto range = FindMonotoneRange(points)) {
+            if (TessellateMonotone(points, *range, output)) {
+                return output;
+            }
+        }
+    }
+    /*
+     * Reserve once before normalizing all contours into a single winding sweep.
+     */
+    std::size_t count = 0;
+    for (const auto& contour : contours) {
+        count += contour.points_.size();
+    }
+    std::vector<BandEdge> edges;
+    edges.reserve(count);
+    AppendEdges(edges, contours, 0);
+    SweepBands(edges, output, false, PathOperation::UNION, rule, FillRule::WINDING, nullptr);
+    return output;
+}
+
 /**
  * @brief Evaluates path coverage geometry before any pixels are changed.
  * @param first First operand.
@@ -254,6 +375,7 @@ RasterBounds PathControlHull(const Path& path) noexcept {
  * @param secondRule Interior rule for the second operand.
  * @param tolerance Minimum accepted bound is 1/65536 path units.
  * @param workspace Optional reusable canvas scratch for a single filled path.
+ * @param alignCoverage Whether a single operand is being scanned for analytic CPU coverage.
  * @return Nonoverlapping filled trapezoids in band order.
  */
 std::vector<Trapezoid> Tessellate(
@@ -263,11 +385,12 @@ std::vector<Trapezoid> Tessellate(
     FillRule           firstRule,
     FillRule           secondRule,
     double             tolerance,
-    CoverageWorkspace* workspace) {
+    CoverageWorkspace* workspace,
+    bool               alignCoverage) {
     /*
      * Sort by activation height so each edge enters the active list once.
      */
-    std::vector<Edge>      edges;
+    std::vector<BandEdge>  edges;
     std::vector<Trapezoid> output;
     if (second != nullptr) {
         std::shared_ptr<const PathSubdivision> firstOwner, secondOwner;
@@ -297,7 +420,11 @@ std::vector<Trapezoid> Tessellate(
             contours.swap(workspace->contours_);
             output.swap(workspace->spans_);
         }
-        FlattenPath(first, tolerance, contours);
+        FlattenPath(
+            first,
+            tolerance,
+            contours,
+            alignCoverage ? CurveSampling::COVERAGE : CurveSampling::GEOMETRY);
         bool finished = false;
         if (contours.size() == 1 && IncludesPathRegion(true, false, operation) &&
             contours.front().points_.size() >= 8) {
@@ -311,48 +438,35 @@ std::vector<Trapezoid> Tessellate(
             for (const auto& contour : contours) {
                 count += contour.points_.size();
             }
+            if (workspace) {
+                edges.swap(workspace->bands_);
+            }
             edges.reserve(count);
             AppendEdges(edges, contours, 0);
         }
-        if (workspace && contours.size() == 1 && contours.front().points_.capacity() <= 512) {
-            contours.swap(workspace->contours_);
+        /*
+         * Boolean operations frequently produce a small set of separate loops.
+         * Bound the combined capacity so that a single large outline cannot pin
+         * all of its vertex allocations on this canvas.
+         */
+        if (workspace && contours.capacity() <= 16) {
+            std::size_t remaining = 512;
+            for (const auto& contour : contours) {
+                if (contour.points_.capacity() > remaining) {
+                    remaining = 0;
+                    break;
+                }
+                remaining -= contour.points_.capacity();
+            }
+            if (remaining != 0) {
+                contours.swap(workspace->contours_);
+            }
         }
         if (finished) {
             return output;
         }
     }
-    std::sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) {
-        return a.top_.y_ < b.top_.y_;
-    });
-
-    /*
-     * Heights include all pairwise crossings. Between two consecutive heights
-     * midpoint order remains valid throughout the band's open interval.
-     */
-    const std::vector<double> levels = FindBands(edges);
-    output.reserve(edges.size());
-    std::vector<std::pair<double, const Edge*>> active;
-    auto                                        start = edges.begin();
-    for (std::size_t index = 1; index < levels.size(); ++index) {
-        const double top    = levels[index - 1];
-        const double bottom = levels[index];
-        const double middle = std::midpoint(top, bottom);
-        std::erase_if(
-            active, [top](const auto& crossing) { return crossing.second->bottom_.y_ <= top; });
-        while (start != edges.end() && start->top_.y_ <= top) {
-            if (start->bottom_.y_ > top) {
-                active.emplace_back(0.0, &*start);
-            }
-            ++start;
-        }
-        for (auto& [position, edge] : active) {
-            position = EdgeX(*edge, middle);
-        }
-        std::sort(active.begin(), active.end(), [](const auto& a, const auto& b) {
-            return a.first < b.first;
-        });
-        EmitBand(output, active, top, bottom, firstRule, secondRule, operation);
-    }
+    SweepBands(edges, output, second != nullptr, operation, firstRule, secondRule, workspace);
     return output;
 }
 

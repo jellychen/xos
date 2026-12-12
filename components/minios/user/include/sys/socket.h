@@ -1,6 +1,6 @@
 /**
  * @file socket.h
- * @brief POSIX IPv4 socket operations provided by the MiniOS runtime.
+ * @brief POSIX local and Internet socket operations provided by the MiniOS runtime.
  */
 
 #ifndef MINIOS_USER_SYS_SOCKET_H
@@ -9,17 +9,27 @@
 #include "user/include/features.h"
 
 #include "user/include/sys/types.h"
+#include "user/include/sys/message.h"
 
+#define AF_UNIX 1
+#define AF_LOCAL AF_UNIX
+#define PF_UNIX AF_UNIX
+#define PF_LOCAL AF_LOCAL
 #define AF_INET 2
 #define AF_INET6 10
 #define SOL_SOCKET 1
 #define SO_REUSEADDR 2
 #define SO_TYPE 3
 #define SO_ERROR 4
+#define SO_RCVBUF 8
 #define SOCK_NONBLOCK 0x800
 #define SOCK_CLOEXEC 0x80000
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
+#define SOCK_SEQPACKET 5
+#define MSG_PEEK 2
+#define MSG_TRUNC 0x20
+#define MSG_NOSIGNAL 0x4000
 #define SHUT_RD 0
 #define SHUT_WR 1
 #define SHUT_RDWR 2
@@ -44,9 +54,60 @@ struct sockaddr {
 MINIOS_POSIX_BEGIN
 
 /**
- * @brief Opens an IPv4 stream or datagram socket.
- * @param domain AF_INET.
- * @param type SOCK_STREAM or SOCK_DGRAM.
+ * @brief Sends an exact range from a synced packed file to an external IPv4 UDP peer.
+ * @param socket Output datagram descriptor.
+ * @param input Readable ordinary file.
+ * @param offset Explicit position, leaving the shared file offset intact.
+ * @param length Payload size between 1 and 1024 bytes.
+ * @param destination Peer IPv4 socket address.
+ * @param size Address length.
+ * @return Payload bytes or -1 with errno set. Retry EAGAIN after neighbor discovery.
+ */
+ssize_t minios_sendfileto(int socket, int input, off_t offset, size_t length,
+                          const struct sockaddr* destination, socklen_t size) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Sends local payload vectors with optional SCM_RIGHTS.
+ * @param fd Connected endpoint.
+ * @param message User message and ancillary records.
+ * @param flags Per-operation send flags.
+ * @return Payload count or -1 with errno set.
+ */
+ssize_t sendmsg(int fd, const struct msghdr* message, int flags) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Receives a local message and installs any transferred descriptors.
+ * @param fd Connected endpoint.
+ * @param message User buffers and receive status.
+ * @param flags Per-operation flags including MSG_CMSG_CLOEXEC.
+ * @return Payload count or -1 with errno set.
+ */
+ssize_t recvmsg(int fd, struct msghdr* message, int flags) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Accepts a local connection with atomic descriptor flags.
+ * @param fd Local listener.
+ * @param address Optional peer address.
+ * @param length Address capacity and actual size.
+ * @param flags SOCK_NONBLOCK and SOCK_CLOEXEC.
+ * @return Descriptor or -1 with errno set.
+ */
+int accept4(int fd, struct sockaddr* address, socklen_t* length, int flags) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Creates connected, unnamed local sockets.
+ * @param domain AF_UNIX or AF_LOCAL.
+ * @param type Stream, datagram or sequenced packet type and optional creation flags.
+ * @param protocol Zero for the default local transport.
+ * @param pair Receives two descriptors only when both endpoints are ready.
+ * @return Zero on success or -1 with errno set.
+ */
+int socketpair(int domain, int type, int protocol, int pair[2]) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Opens a local or Internet socket.
+ * @param domain AF_UNIX, AF_INET or AF_INET6.
+ * @param type Transport type and optional creation flags.
  * @param protocol Zero or the matching transport protocol.
  * @return Descriptor or -1 with errno set.
  */
@@ -55,14 +116,14 @@ int socket(int domain, int type, int protocol) MINIOS_POSIX_NOEXCEPT;
 /**
  * @brief Attaches a local address to a socket.
  * @param fd Socket descriptor.
- * @param address IPv4 address in sockaddr_in form.
+ * @param address Local or Internet address.
  * @param length Size of the supplied address.
  * @return Zero or -1 with errno set.
  */
 int bind(int fd, const struct sockaddr* address, socklen_t length) MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Connects an IPv4 stream socket to an endpoint.
+ * @brief Connects a local or Internet stream to an endpoint.
  * @param fd Stream descriptor.
  * @param address Remote socket address.
  * @param length Supplied address size in bytes.
@@ -92,7 +153,7 @@ int accept(int fd, struct sockaddr* address, socklen_t* length) MINIOS_POSIX_NOE
  * @param fd Connected stream descriptor.
  * @param buffer Borrowed readable bytes.
  * @param length Requested byte count.
- * @param flags Zero or MSG_DONTWAIT.
+ * @param flags Zero or MSG_DONTWAIT, with MSG_NOSIGNAL supported for local sends.
  * @return Actual byte count or -1 with errno set.
  */
 ssize_t send(int fd, const void* buffer, size_t length, int flags) MINIOS_POSIX_NOEXCEPT;
@@ -102,7 +163,7 @@ ssize_t send(int fd, const void* buffer, size_t length, int flags) MINIOS_POSIX_
  * @param fd Connected stream descriptor.
  * @param buffer Writable destination.
  * @param length Destination capacity in bytes.
- * @param flags Zero or MSG_DONTWAIT.
+ * @param flags Zero or MSG_DONTWAIT. Local receives also support MSG_PEEK and record MSG_TRUNC.
  * @return Copied byte count, zero at EOF or -1 with errno set.
  */
 ssize_t recv(int fd, void* buffer, size_t length, int flags) MINIOS_POSIX_NOEXCEPT;

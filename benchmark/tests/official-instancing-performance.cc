@@ -113,7 +113,7 @@ void ConfigureInstances(Scene& scene, const std::filesystem::path& asset) {
     constexpr std::size_t kCount = 1000;
     constexpr double      kTurn  = 2.0 * std::numbers::pi;
     scene.SetMsaaSamples(4);
-    scene.webgl_msaa_ = true;
+    scene.mirrored_msaa_ = true;
     scene.background_ = Color{1, 1, 1, 1};
     const auto mesh = scene.CreateChild<InstancedMesh>(
         LoadSuzanne(asset), MeshNormalMaterial{}, kCount);

@@ -30,6 +30,11 @@ struct GlesShaderProgram {
      */
     GLuint name_{};
     GLint  controls_{-1};
+
+    /**
+     * @brief Linked auxiliary inputs. Optimized-out samplers require no fallback image.
+     */
+    unsigned auxiliary_mask_{};
 };
 
 }  // namespace XOS::Nerion::Detail

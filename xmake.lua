@@ -10,7 +10,14 @@ includes("components/comet/options.lua")
 includes("components/nerion/options.lua")
 includes("components/onnx/options.lua")
 includes("components/picasso/options.lua")
+includes("components/picasso/xpu/options.lua")
 includes("components/rtc/options.lua")
+
+option("glsl_compiler_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure the GLSL compiler, SPIR-V emitter and tests")
+option_end()
 
 option("picasso")
     set_default("auto")
@@ -766,6 +773,7 @@ XOS_CAPTURE_TARGET = xos_capture_target(get_config("plat") or os.host(), common_
 })
 
 local component_paths = {
+    ["glsl-compiler"] = "components/glsl",
     common = "common",
     audio = "components/av/audio",
     mimalloc = "common/mimalloc",
@@ -810,7 +818,12 @@ local function include_component(name, with_benchmarks)
     end
     local benchmark = "benchmark/" .. (benchmark_paths[name] or name) .. "/xmake.lua"
     if with_benchmarks ~= false and os.isfile(path.join(os.projectdir(), benchmark)) then
-        includes(benchmark)
+        if name ~= "picasso" or not has_config("picasso_xpu_only") then
+            includes(benchmark)
+        end
+        if name == "picasso" and XOS_PICASSO_XPU.enabled then
+            includes("benchmark/picasso/xpu/xmake.lua")
+        end
     end
     return true
 end
@@ -845,8 +858,10 @@ end
 
 -- Single-component builds load just the requested target and its prerequisites.
 local profiles = {
+    {"glsl_compiler_only", "glsl-compiler"},
     {"rtc_only", "rtc"},
     {"picasso_only", "picasso"},
+    {"picasso_xpu_only", "picasso"},
     {"mimalloc_only", "mimalloc"}, {"torrent_only", "torrent"},
     {"sensors_only", "sensors"}, {"io_bluetooth_only", "io-bluetooth"},
     {"location_only", "location"}, {"clipboard_only", "clipboard"},

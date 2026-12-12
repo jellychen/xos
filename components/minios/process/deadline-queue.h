@@ -10,11 +10,8 @@ namespace XOS::MiniOS::Detail {
 
 struct Thread;
 
-/**
- * @brief Installs boot-owned storage with one entry for every available thread slot.
- * @param storage Stable pointer array as large as the scheduler's thread table.
- */
-void InitializeDeadlines(Thread** storage) noexcept;
+/** @brief Borrows a timer heap entry from the scheduler's stable slot directory. */
+[[nodiscard]] Thread*& DeadlineSlot(unsigned index) noexcept;
 
 /**
  * @brief Updates a thread's deadline membership after its scheduler state changes.

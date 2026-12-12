@@ -6,7 +6,7 @@
 #ifndef NXR_ADAPTER_D3D12_SHADER_TOON_H
 #define NXR_ADAPTER_D3D12_SHADER_TOON_H
 
-#include "../../../toon-shading.h"
+#include "toon-shading.h"
 
 #include <string>
 
@@ -20,7 +20,7 @@ inline void AppendToon(std::string& source) {
     source.append(
         "#define NXR_TOON 1\n"
         "#define NXR_SAMPLE(map, uv) propertyMap.Sample(propertySampler, uv)\n");
-    source.append(toonShading).append("\n#undef NXR_SAMPLE\n");
+    source.append(kD3D12ToonShading).append("\n#undef NXR_SAMPLE\n");
 }
 
 }  // namespace XOS::Nerion::Detail::D3D

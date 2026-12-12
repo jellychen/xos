@@ -35,6 +35,12 @@ void InitializePhysicalPages() noexcept;
  */
 [[nodiscard]] uintptr_t ClaimPhysicalPage() noexcept;
 
+/** @brief Claims adjacent identity-mapped frames or leaves the pool intact on failure. */
+[[nodiscard]] uintptr_t ClaimPhysicalRun(size_t count) noexcept;
+
+/** @brief Releases a whole ClaimPhysicalRun allocation that was never shared. */
+void ReleasePhysicalRun(uintptr_t base, size_t count) noexcept;
+
 /**
  * @brief Adds another owner of an allocated frame.
  * @param page Allocated physical frame address.
@@ -50,7 +56,7 @@ void RetainPhysicalPage(uintptr_t page) noexcept;
 
 /**
  * @brief Optional callback when a shared frame returns to its sole cache owner.
- * @details CPU 0 serializes both frame accounting and cache detachment.
+ * @details CPU 0 serializes shared references and file cache detachment.
  */
 inline constinit void (*g_exclusiveFrameHook)(uintptr_t) noexcept = nullptr;
 

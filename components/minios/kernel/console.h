@@ -16,6 +16,9 @@ namespace XOS::MiniOS::Detail {
  */
 [[nodiscard]] uint8_t ReadByte() noexcept;
 
+/** @brief Tests the UART without losing the next byte to a readiness check. */
+[[nodiscard]] bool HasConsoleByte() noexcept;
+
 /**
  * @brief Writes a console character, expanding LF to CRLF.
  * @param character Character to transmit.

@@ -1,4 +1,4 @@
-"""Build the Vulkan fullscreen stage for the shared capture filter."""
+"""Build the Vulkan fullscreen stage for the Vulkan capture filter."""
 
 import argparse
 from pathlib import Path
@@ -9,7 +9,7 @@ import tempfile
 
 
 def source(path, symbol):
-    """Extract the complete C++ shader literal used by the GLES backend."""
+    """Extract the complete C++ shader literal used by this backend."""
     return re.search(
         rf'{symbol} = R"\w+\((.*?)\)\w+";', path.read_text(), re.S
     ).group(1)
@@ -22,12 +22,10 @@ def main():
     parser.add_argument("--validator")
     options = parser.parse_args()
     shader = Path(__file__).resolve().parent
-    adapter = shader.parents[2]
-    wrapper = shader.parents[1] / "gles/shader/capture-prefilter.h"
-    prelude = source(wrapper, "capturePrefilterGlslPrelude")
-    prelude = prelude.replace("#version 300 es", "#version 450\n#define NXR_VULKAN 1")
-    kernel = source(adapter / "capture-prefilter-kernel.h", "capturePrefilterKernel")
-    main_stage = source(wrapper, "capturePrefilterGlslMain")
+    wrapper = shader / "capture-prefilter.h"
+    prelude = source(wrapper, "capturePrefilterVulkanPrelude")
+    kernel = source(shader / "capture-prefilter-kernel.h", "kVulkanCapturePrefilterKernel")
+    main_stage = source(wrapper, "capturePrefilterVulkanMain")
     stages = []
     with tempfile.TemporaryDirectory(prefix="nxr-capture-filter-") as directory:
         fragment = Path(directory) / "prefilter.frag"

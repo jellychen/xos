@@ -56,6 +56,13 @@ struct HostGraphics {
     bool vulkan_constant_alpha_color_blend_{};
 
     /**
+     * @brief Request display-encoded RGB when the consuming host labels its texture as sRGB.
+     * @details UI windows set this for their Skia textures. Leave it disabled for a linear
+     *          render graph that owns the final display conversion. Alpha always stays linear.
+     */
+    bool display_srgb_{};
+
+    /**
      * @brief Render using the host's existing Windows direct queue.
      * @param queue Borrowed ID3D12CommandQueue on a direct graphics queue. The device retains it.
      * @return Configuration to pass through IsolatedOptions before submitting host textures.

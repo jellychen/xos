@@ -74,7 +74,7 @@ public:
     [[nodiscard]] static Region FromPath(
         const Path&   path,
         const Region& clip,
-        FillRule      rule      = FillRule::WINDING,
+        FillRule      rule      = FillRule::PATH,
         double        tolerance = 0.1);
 
     /**

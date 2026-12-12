@@ -6,11 +6,13 @@
 #ifndef XOS_PICASSO_GEOMETRY_PATH_GEOMETRY_H
 #define XOS_PICASSO_GEOMETRY_PATH_GEOMETRY_H
 
+#include "contour.h"
 #include "path-operation.h"
 #include "raster-bounds.h"
 #include "trapezoid.h"
 
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace XOS::Picasso::Detail {
@@ -58,6 +60,17 @@ IncludesPathRegion(bool first, bool second, PathOperation operation) noexcept {
 [[nodiscard]] RasterBounds PathControlHull(const Path& path) noexcept;
 
 /**
+ * @brief Sweep already flattened contours without repeating curve subdivision.
+ * @param contours Nonempty point chains in device space.
+ * @param rule Interior rule shared by all contours.
+ * @return Disjoint monotone bands split at vertices and crossings.
+ * @throws std::bad_alloc When sweep storage cannot grow.
+ */
+[[nodiscard]] std::vector<Trapezoid> TessellateContours(
+    std::span<const Contour> contours,
+    FillRule                 rule);
+
+/**
  * @brief Splits the filled interior at vertices and edge crossings.
  * @param first First operand in path units.
  * @param second Second operand, or null for a single-path fill.
@@ -66,6 +79,7 @@ IncludesPathRegion(bool first, bool second, PathOperation operation) noexcept {
  * @param secondRule Interior rule for the second operand.
  * @param tolerance Cubic flattening tolerance in path units, at least 1/65536.
  * @param workspace Optional canvas storage for a single-operand fill.
+ * @param alignCoverage Reserve part of the curve tolerance for CPU antialiasing in device space.
  * @return Nonoverlapping filled trapezoids ordered by increasing top coordinate.
  */
 [[nodiscard]] std::vector<Trapezoid> Tessellate(
@@ -75,7 +89,8 @@ IncludesPathRegion(bool first, bool second, PathOperation operation) noexcept {
     FillRule           firstRule,
     FillRule           secondRule,
     double             tolerance,
-    CoverageWorkspace* workspace = nullptr);
+    CoverageWorkspace* workspace     = nullptr,
+    bool               alignCoverage = false);
 
 }
 

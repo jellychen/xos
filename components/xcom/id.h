@@ -18,7 +18,7 @@ namespace XOS::Xcom {
 /**
  * @brief UUID representation used by the native ABI.
  */
-using Id = XcomId;
+using Id = XComId;
 
 namespace Detail {
 

@@ -1,0 +1,139 @@
+# GLSL／ESSL 前端支持说明
+
+前端将着色器源码依次预处理、扫描为 token，再构建带类型和源位置的 AST。生产构建使用 C++17 和 xmake，可独立运行。参考文法与差分基准使用 glslang 16.0.0。 [项目说明](../README.md) · [解析器接口](parser/parser-cxxwrap.h)
+
+## 语言版本
+
+- 桌面 GLSL 支持 `#version 110`、`120`、`130`、`140`、`150`、`330`、`400`、`410`、`420`、`430`、`440`、`450`、`460`。从 `150` 开始可显式指定 `core` 或 `compatibility`。
+- OpenGL ES GLSL 支持 `#version 100`、`#version 300 es`、`#version 310 es` 和 `#version 320 es`。其中 ESSL 1.00 和 3.00 用于 WebGL 1.0 和 2.0 的着色器源码。WebGL 还有浏览器 API、链接和运行时规则。
+- `#version` 覆盖初始版本。接入时让预处理器和词法分析器使用一致的初始版本、语言家族与着色器阶段。扩展可用性取决于版本、扩展指令、着色器阶段和目标环境。
+
+[版本检查实现](preprocesser/preprocess.cc) 识别上述 13 个桌面 GLSL 版本和 4 个 ESSL 版本。使用同一份含宏展开和函数调用的顶点着色器，逐一验证了早期桌面版本、`150` 至 `460` 的显式 `core` 与 `compatibility` 配置，以及所有四个 ESSL 版本。26 个组合均得到与 glslang 16.0.0 匹配的 AST 投影。该验证针对版本与 profile 的入口，特定功能的覆盖见下方差分语料。
+
+[桌面 GLSL 标准](https://registry.khronos.org/OpenGL/index_gl.php) · [OpenGL ES GLSL 标准](https://registry.khronos.org/OpenGL/index_es.php) · [WebGL 1.0](https://registry.khronos.org/webgl/specs/latest/1.0/) · [WebGL 2.0](https://registry.khronos.org/webgl/specs/latest/2.0/)
+
+## 语法与语义范围
+
+- 声明和类型包括函数原型与定义、变量、参数、结构体、数组、接口块，以及存储、精度、插值和 `layout` 限定符。
+- 表达式包括构造器、初始化列表、下标、成员访问、swizzle、函数调用、隐式数值转换、赋值及条件表达式。AST 保留表达式的类型、运算符和可求值的常量。
+- ESSL 的 32 位 `int` 和 `uint` 常量左移或右移在位移量不在 `[0, 31]` 时按 ANGLE 的行为折叠为同类型的零。向量逐分量应用。`Parser::UsedAngleShiftFallback()` 报告本次解析是否使用了该规则。Shadertoy 差分用独立的 `angle_shift_compatible` 结果记录经参考 AST 验证的兼容用例。[ANGLE 常量折叠实现](https://chromium.googlesource.com/angle/angle/+/34bf2d937d5435597b5962dc543308b20974b440/src/compiler/translator/ConstantUnion.cpp)
+- 有限负浮点常量转换为无符号整数时折叠为零。GLSL 和 ESSL 未定义该转换的结果，零值与 macOS arm64 上的 glslang 16.0.0 一致。`Parser::UsedNegativeFloatToUnsignedFallback()` 可查询本次解析是否使用了此规则。参考 AST 与本地 AST 一致时，报告将此类用例单列为 `negative_float_to_uint_compatible`。 [GLSL ES 标量构造器规范](https://registry.khronos.org/OpenGL/specs/es/3.2/GLSL_ES_Specification_3.20.html)
+- ESSL 和 Vulkan GLSL 的声明会填入显式或默认精度。数值默认精度随块作用域恢复，采样器默认精度按 glslang 16.0.0 的行为保留到本次编译结束。声明和函数签名的精度在常规差分中比较。`sp-corpus.py` 和 `sp-shadertoy.py` 的 `--compare-expression-precision` 进一步比较表达式结果精度、运算精度、同名变量的绑定和调用选择的重载。
+- `precise` 从受限定的写入和函数返回值逆向传播到相关运算。分析沿结构体成员追踪依赖，数组访问按基对象归并。严格 AST 差分同时对比运算和声明上的 `precise` 标记。参考编译器崩溃经独立的 glslang 命令复现后单独记录，不计入匹配数。
+- 语句包括复合语句、`if`、`switch`、`for`、`while`、`do`、`break`、`continue`、`return` 和 `discard`。保留函数体和控制流的子节点关系。
+- 默认匹配 glslang 16.0.0 的 `do-while` 绑定规则，无花括号的循环体声明在测试条件中仍可见。设置 `CompileOptions::standard_do_while_scope_ = true`，或在独立解析器上调用 `Parser::SetStandardDoWhileScope(true)`，会按 Khronos 规则在条件前结束循环体作用域。有花括号的循环体声明在两种模式下都限于块内。 [GLSL 作用域规则](https://registry.khronos.org/OpenGL/specs/gl/GLSLangSpec.4.60.html)
+- 前端可指定顶点、片元、几何、细分控制、细分求值、计算、网格、任务及各光线追踪阶段。扩展语义的覆盖以对应版本和阶段的差分报告为准。
+
+## 目标模式与验证
+
+`GLSLTarget` 提供 `source`、`opengl` 和 `vulkan1.0` 至 `vulkan1.4`。`source` 使用普通 GLSL／ESSL 源码规则，`opengl` 和 `vulkan*` 选择相应的 SPIR-V 客户端规则，例如目标宏、关键字及内建类型。各模式的前端输出都是 AST。 [目标定义](common/glsl-target.h)
+
+冻结语料包含 34,768 条记录。glslang 16.0.0 接受并生成 AST 的用例在源码模式为 14,963 条，其中桌面 GLSL 5,655 条、ESSL 9,308 条。OpenGL SPIR-V 和 Vulkan 五个版本合计 8,245 次。严格比较匹配全部 23,208 次参考接受记录。不同目标重复使用同一源码时分别计数。参考拒绝、参考崩溃和未核验条目单独记录。
+
+```sh
+xmake parser-differential --target=source
+xmake parser-differential --target=opengl
+xmake parser-differential --target=vulkan1.4
+```
+
+这份验证涵盖冻结语料和生成测试。接口比较的内容包括变量的类型形状、位置、绑定、精度、内存限定词、接口块成员、数组尺寸和有效布局。严格函数体比较包括表达式类型及精度、常量值、运算符、参数方向、符号绑定及其存储限定符、调用选择的重载和控制流。参数写回和返回值的内部临时量以符号标识比较别名关系。使用本地归档时，可通过 `xmake parser-shadertoy --archive=PATH --compare-expression-precision` 启用同一严格比较。 [语料来源和核验方法](../benchmark/lexical/README.md) · [解析器差分说明](parser/sp-readme.md)
+
+glslang 兼容模式保留主文件和 include 的原始换行。单独的 CR 会结束注释或指令，只有 LF 会推进 `__LINE__` 使用的行计数。编译入口为后续词法分析保留指令边界。差分测试覆盖 LF、CRLF、CR、LFCR、注释扫描边界、`#line` 和 include。
+
+## 编译实例与 Program 查询
+
+根目录下的 `Compiler` 负责预处理、流式词法分析、语法分析和可选的优化责任链。`Compile()` 返回借用当前 AST 和预处理文本的 `Program`。可直接枚举源码顺序的函数、函数原型、全局变量、结构体和接口块。重载和逗号连接的变量有独立记录。查询过程不复制名称、类型或节点。
+
+`Program::GetVersion()` 和 `Program::IsEssl()` 返回构建 AST 时采用的有效版本和语言家族。`#version 450` 对应 `450` 和 `false`，`#version 300 es` 对应 `300` 和 `true`，`#version 100` 也属于 GLSL ES。省略指令时使用编译选项指定的默认版本。独立使用解析器时，也可在成功解析后调用同名接口。
+
+```cpp
+#include "compiler/compiler.h"
+#include "compiler/ast/ir-nodes.h"
+#include <iostream>
+#include <string_view>
+
+void InspectShader(GLSL::Compiler& compiler, std::string_view source) {
+    const auto program = compiler.Compile(source);
+    if (!program) {
+        std::cerr << compiler.GetDiagnostics() << '\n';
+        return;
+    }
+
+    for (const auto declaration : program) {
+        std::cout << declaration.GetName() << '\n';
+    }
+
+    if (const auto main = program.FindFunction("main"); main) {
+        std::cout << program.GetText(*main.GetNode()) << '\n';
+    }
+}
+```
+
+使用 `GetRoot()` 读取原始 AST，`GetParameters()` 和 `GetBody()` 读取函数结构。`FindGlobal()` 查找全局变量和有名字的接口块实例。变量的数组维度和布局限定词保留在 `GetType()` 对应的 `IrType` 中。
+
+每个 `Compiler` 独立拥有预处理器、词法分析器、解析器、AST 池及 pass 顺序。不同实例可在不同线程并行编译，同一实例可在同步交接后换线程复用。下一次 `Compile()` 会结束上一棵树及其 `Program`、节点和字符串视图的生命周期。实例复用池中已分配的页，析构会销毁活对象并释放池。跨次保留的信息应复制到调用方自己的对象。 [编译入口](compiler.h) · [Program 接口](program/program.h)
+
+## Program 语义与链接检查
+
+`Program::CheckSemantics()` 显式检查降级后 AST 中的符号和函数绑定、函数声明、初始化、赋值、参数、返回值、控制条件与写入目标。预处理或语法分析失败时，通过 `Compiler::GetDiagnostics()` 读取前端诊断。 [校验器](program/program-semantic-checker.h)
+
+```cpp
+if (const auto error = fragment.CheckSemantics()) {
+    std::cerr << error->file_ << ':' << error->line_ << ':' << error->column_
+              << ": " << error->message_ << '\n';
+}
+
+if (const auto error = GLSL::Program::CheckLink({vertex, fragment})) {
+    std::cerr << error->message_ << '\n';
+}
+```
+
+有诊断时返回第一项失败。诊断拥有消息与文件名，包含阶段、逻辑源码编号和行列，以及预处理文本中的字节区间。可以用 `CompileOptions::source_name_` 为没有文件名的源码位置提供默认名称。`#line` 产生的坐标优先。校验仅读取 AST，建议在配置优化前检查原始着色器。
+
+链接检查按实际管线顺序处理传入阶段，每个阶段使用一个编译实例保留它的 AST。检查范围包括 `void main()`、调用图中的递归和可达的缺失函数体、传统图形阶段之间按名称或显式位置匹配的输入输出，以及跨阶段接口块的类型和成员。驱动资源限制、同阶段多个编译单元、任务与网格或光线追踪管线、版本和扩展专属链接规则需要对应的完整链接器验证。 [GLSL 4.60](https://registry.khronos.org/OpenGL/specs/gl/GLSLangSpec.4.60.html) · [GLSL ES 3.20](https://registry.khronos.org/OpenGL/specs/es/3.2/GLSL_ES_Specification_3.20.html)
+
+## JavaScript 与 C++ 代码生成
+
+`Codegen::Generate(program, source, &diagnostic)` 接收编译器返回的 `Program`。生成器读取已绑定的 AST，直接输出目标语言的函数、表达式和控制流。遇到目标尚未实现的构造时返回错误原因和源码位置。 [公共接口](program/codegen/codegen.h)
+
+- `JavaScriptCodegen` 输出 ES5 函数表达式。执行所得函数接收输入字典和可选的内建函数回调字典，返回 `{outputs, discarded}`。例如 `run({gain: 2, gl_FragCoord: [3, 4, 0, 1]})`。向量用数组表示，矩阵按列表示，结构体按成员声明顺序表示。 [ES5 后端](program/codegen/javascript/javascript.h)
+- `CxxCodegen` 输出 C++17 源码，入口为 `glsl_generated::Run(const Inputs&)`。输入和输出字段使用 `glsl_` 加原 GLSL 名称，例如 `inputs.glsl_gain` 和 `result.outputs.glsl_color`。向量和矩阵使用 `std::array`，结构体使用 `std::tuple`。 [C++ 后端](program/codegen/cxx/cxx.h)
+
+两个入口每次执行一次着色器调用。ES5 取样交给宿主回调，C++ 后端目前覆盖普通数值运算和控制流。着色器共享存储、未实现的内建函数及扩展类型会产生诊断。
+
+## AST 二进制归档
+
+`glsl-ast-bundle` 提供独立的 `AstBundle` 接口。传入 `Program::GetRoot()` 取得的根节点即可保存 AST。加载时由 `AstBundle` 自己持有内存池，调用方可以立即释放输入缓冲区。根指针在下一次成功加载或对象销毁前有效。 [接口](ast/bundle/bundle.h)
+
+- `AstBundle::Serialize(*root, bytes, &error)` 写入 `std::vector<std::byte>`，`AstBundle::WriteFile(*root, path, &error)` 写入文件。
+- `bundle.Load(bytes.data(), bytes.size(), &error)` 和 `bundle.LoadFile(path, &error)` 成功时返回根节点，失败时返回空指针并保留上一次的 AST。
+- 二进制格式包含版本头、字符串表、对象目录、节点和元数据记录以及 CRC-32。整数使用变长编码，布尔字段和默认值用掩码表示。引用保存为记录编号，以还原共享节点、函数绑定和类型图。源位置保存在 AST 里，读取对应源码片段时需要同时提供原来的预处理文本。
+- 版本 2 新增初始化赋值结果的 `precise` 标记，读取器兼容版本 1。
+
+## AST 优化责任链
+
+`SetOptimizationPasses({&fold, &prune})` 按列表顺序运行提供的 `OptPass`。每个 pass 接收上一个 pass 返回的根节点及同一 `IrArena`，可保留根、替换根或返回空指针中止链。自定义 pass 由调用方持有。默认链为空，`UseDefaultOptimization()` 依次配置条件折叠和死代码移除。 [Pass 接口](opt/opt-pass.h)
+
+- 条件折叠保留被选分支的求值和作用域。零迭代的 `for` 保留初始化语句，专门化常量保留到可确定其值的阶段。
+- 死代码移除删除明确终止路径后的语句。保留 switch 入口及相应作用域。
+
+glslang 16.0.0 在构建 AST 时折叠常量，在链接阶段分析函数可达性。更大的一批优化由生成 SPIR-V 后的 SPIRV-Tools 执行。LLVM 的 `simplifycfg` 与 `sccp` 提供了化简控制流和传播常量的参考。Mesa 衍生的 glsl-optimizer 在其 GLSL IR 上组合内联、常量折叠、复制传播、死代码移除及循环优化。当前责任链直接使用本项目的 AST 和池。 [glslang 16.0.0](https://github.com/KhronosGroup/glslang/tree/16.0.0) · [LLVM Passes](https://llvm.org/docs/Passes.html) · [glsl-optimizer 的 pass 顺序](https://github.com/aras-p/glsl-optimizer/blob/master/src/glsl/glsl_optimizer.cpp)
+
+## 性能复测
+
+使用同一套通过 AST 差分的源文件、profile、版本和目标环境。性能脚本在进程内计时，从源码开始到 AST 可用为止。分别测量新进程的首次解析和连续请求的复用耗时，并独立记录 C++ 分配次数与进程峰值 RSS。参考使用未插桩的 glslang 16.0.0 Release 静态库。
+
+```sh
+xmake f -m release
+xmake build parser-corpus-driver parser-frontend-perf parser-frontend-allocations
+xmake parser-differential --target=source
+
+cmake -S .cache/glslang-16.0.0 -B .cache/glslang-perf-release \
+    -DCMAKE_BUILD_TYPE=Release -DENABLE_SPIRV=OFF -DENABLE_OPT=OFF \
+    -DENABLE_HLSL=OFF -DENABLE_GLSLANG_BINARIES=OFF -DGLSLANG_TESTS=OFF
+cmake --build .cache/glslang-perf-release --target glslang glslang-default-resource-limits
+
+python3 benchmark/sp-frontend-perf.py --ast-report build/benchmark/parser-interfaces.json
+```
+
+重复传入 `--ast-report` 可加入其他目标的报告。用 `--shadertoy-archive` 和 `--shadertoy-report` 可加入同一份归档中已通过 AST 差分的 pass。性能报告记录逐项数据、样本选择和达到 10 倍目标的样本数。 [性能脚本](../benchmark/sp-frontend-perf.py)

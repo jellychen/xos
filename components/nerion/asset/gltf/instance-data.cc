@@ -117,7 +117,7 @@ std::shared_ptr<InstanceData> LoadGltfInstanceData(const cgltf_node& source) {
         std::copy_n(glm::value_ptr(matrix), instance.matrix_.size(), instance.matrix_.data());
         if (!colors.empty()) {
             const auto* rgb = colors.data() + colorWidth * index;
-            // Match WebGLRenderer's instance color multiplication, leaving alpha to the material.
+            // Multiply instance RGB while leaving alpha to the material.
             instance.color_ = {rgb[0], rgb[1], rgb[2]};
         }
     }

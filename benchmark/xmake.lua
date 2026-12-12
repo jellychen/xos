@@ -180,6 +180,12 @@ if is_plat("macosx", "windows", "mingw", "linux") then
         end
         add_tests("nerion-composition")
     target_end()
+    target("nerion_scene_replay")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("tests/three-scene-replay.cc", "tests/official-room.cc")
+    target_end()
     target("render_tests")
         set_kind("binary")
         set_default(false)
@@ -190,11 +196,14 @@ if is_plat("macosx", "windows", "mingw", "linux") then
                   "tests/material-variants-fixture.cc", "tests/animation-blend-fixture.cc",
                   "tests/animation-warp-fixture.cc",
                   "tests/world-line-benchmark.cc", "tests/rect-area-fixture.cc", "tests/batch-guide-fixture.cc",
+                  "tests/scene-helpers-fixture.cc",
                   "tests/asset-lifetime-fixture.cc", "tests/skin-state-fixture.cc",
                   "tests/cube-camera-fixture.cc", "tests/indirect-history-fixture.cc",
                   "tests/dense-world-visibility.cc",
                   "tests/reflection-history-fixture.cc", "tests/glass-benchmark.cc",
                   "tests/official-cube.cc", "tests/official-rect-area.cc", "tests/official-soldier.cc",
+                  "tests/official-camera-array.cc", "tests/official-helpers.cc",
+                  "tests/official-morph.cc",
                   "tests/official-horse.cc", "tests/official-gltf-instancing.cc",
                   "tests/official-afterimage.cc", "tests/official-obj.cc",
                   "tests/official-instancing-dynamic.cc", "tests/official-instancing-morph.cc",
@@ -248,7 +257,7 @@ if desktop_viewer then
     target_end()
 end
 
-if is_plat("macosx", "windows", "linux") and (not NXR_FEATURES or NXR_FEATURES.path_tracing) then
+if is_plat("macosx", "windows", "mingw", "linux") and (not NXR_FEATURES or NXR_FEATURES.path_tracing) then
     target("nerion_tracer_tests")
         set_kind("binary")
         set_default(false)

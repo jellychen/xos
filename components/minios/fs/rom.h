@@ -37,7 +37,7 @@ struct RomFile {
      */
     bool executable_;
     /**
-     * @brief True when the executable uses the AArch64 Linux user ABI.
+     * @brief True when the executable uses the AArch64 compatibility user ABI.
      */
     bool compat_abi_;
 

@@ -119,7 +119,7 @@ std::array<double, 2> Measure(const auto& first, const auto& second, int iterati
     }
     std::ranges::sort(a);
     std::ranges::sort(b);
-    return {a[a.size()/2], b[b.size()/2]};
+    return {a[a.size() / 2], b[b.size() / 2]};
 }
 
 /**
@@ -527,8 +527,8 @@ void ComparePathBoolean(Image& image, Canvas& canvas, SkSurface& surface) {
         kIntersect_SkPathOp);
 
     /*
-     * Changing both retained inputs forces both engines to rebuild their geometry.
-     * Construction and result allocation are included. Verify with matching final phases.
+     * Rebuild both operands over a repeating animation cycle. Cached results
+     * can be reused here. Measure unique input pairs separately below.
      */
     unsigned              phaseA = 0, phaseB = 0;
     Path                  changing;
@@ -568,6 +568,41 @@ void ComparePathBoolean(Image& image, Canvas& canvas, SkSurface& surface) {
         throw std::runtime_error("Changing path pixels unavailable");
     }
     ReportTiming("Cubic intersection, changing both paths", times);
+    ReportPathCoverage(image, actual);
+
+    /*
+     * No pair repeats during the timed batches. A common translation keeps
+     * the intersection difficulty comparable while defeating result reuse.
+     */
+    phaseA = phaseB  = 0;
+    const auto fresh = [&] {
+        const int shift = static_cast<int>(++phaseA);
+        curved(290 + shift, a);
+        curved(470 + shift, b);
+        changing = a.Combine(b, PathOperation::INTERSECTION);
+    };
+    const auto freshReference = [&] {
+        const int shift = static_cast<int>(++phaseB);
+        referenceCurve(290 + shift, moving);
+        const auto left = moving.detach();
+        referenceCurve(470 + shift, moving);
+        changingReference = Op(left, moving.detach(), kIntersect_SkPathOp);
+    };
+    const auto freshTimes = Measure(fresh, freshReference, 128);
+    if (!changingReference || phaseA != phaseB || changing.Commands().empty()) {
+        throw std::runtime_error("Fresh cubic intersection failed");
+    }
+    ReportTiming("Cubic intersection, unique inputs", freshTimes);
+    phaseA = phaseB = 6;
+    fresh();
+    freshReference();
+    canvas.Clear();
+    surface.getCanvas()->clear(SK_ColorTRANSPARENT);
+    canvas.Draw(changing, fill);
+    surface.getCanvas()->drawPath(*changingReference, ink);
+    if (!surface.peekPixels(&actual)) {
+        throw std::runtime_error("Fresh path pixels unavailable");
+    }
     ReportPathCoverage(image, actual);
 
     /*
@@ -1045,19 +1080,26 @@ void CompareText(const char* path, Image& image, Canvas& canvas, SkSurface& surf
 /**
  * @brief Compares opaque and translucent CPU raster workloads on equal-sized targets.
  * @param argc Command-line argument count.
- * @param argv Optional --blur-sweep for dense two-axis filters and --require-3x to enforce the
+ * @param argv Optional --pathops, --blur-sweep or --require-3x to enforce the
  * speed floor.
  * @return Success if every enabled requirement passes.
  */
 int main(int argc, char* argv[]) {
     bool enforce   = false;
     bool blurSweep = false;
+#if defined(XOS_PICASSO_BENCH_SKIA_PATHOPS)
+    bool pathOps = false;
+#endif
 #if defined(XOS_PICASSO_BENCH_SKIA_TEXT)
     const char* fontPath = nullptr;
 #endif
     for (int i = 1; i < argc; ++i) {
         if (std::string_view(argv[i]) == "--require-3x") {
             enforce = true;
+#if defined(XOS_PICASSO_BENCH_SKIA_PATHOPS)
+        } else if (std::string_view(argv[i]) == "--pathops") {
+            pathOps = true;
+#endif
         } else if (std::string_view(argv[i]) == "--blur-sweep") {
             blurSweep = true;
 #if defined(XOS_PICASSO_BENCH_SKIA_TEXT)
@@ -1083,7 +1125,14 @@ int main(int argc, char* argv[]) {
     auto&  sk = *reference->getCanvas();
     Image  image(kWidth, kHeight);
     Canvas canvas(image);
-    Paint  drawPaint;
+#if defined(XOS_PICASSO_BENCH_SKIA_PATHOPS)
+    if (pathOps) {
+        std::cout << std::fixed << std::setprecision(3);
+        ComparePathBoolean(image, canvas, *reference);
+        return enforce && belowTarget ? EXIT_FAILURE : EXIT_SUCCESS;
+    }
+#endif
+    Paint drawPaint;
     drawPaint.SetColor(kTranslucentColor);
     SkPaint paint;
     paint.setColor(kSkColor);

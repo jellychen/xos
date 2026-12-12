@@ -40,6 +40,11 @@ enum class CanvasTarget {
      * @brief Captures commands without a physical presentation buffer.
      */
     RECORDING,
+
+    /**
+     * @brief Offscreen hardware surface with a native readback raster.
+     */
+    GPU,
 };
 
 /**

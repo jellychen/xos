@@ -95,11 +95,13 @@ if (auto* renderer = viewport->GetRenderer()) {
 
 XML 可用 `<NerionView id="scene" width="100%" height="320"/>`。使用 `SetContent(viewTree)` 可嵌入包含多个 SceneView、SkiaView 的 Nerion 树，`SetContent({})` 可清空。首次显示、尺寸或像素密度变化、窗口设备更换会自动更新。其他控件变化只需重新合成已有纹理。
 
-嵌入场景与自有窗口默认在合成后将线性 RGB 转为显示用 sRGB，Alpha 保持线性。设备支持时，合成前的颜色使用半精度浮点，保留人物肤色等暗部的层次。macOS 上若同时使用桌面 OpenGL 和 ANGLE，构建 Skia 时设置 `skia_use_gl=true` 和 `skia_gl_standard=""`，使 Ganesh 能使用窗口提供的 GLES 接口。
+嵌入场景、直接挂接原生窗口和自有窗口默认在合成后把线性 RGB 转为显示用 sRGB，Alpha 保持线性。设备支持时，合成前的颜色使用半精度浮点，保留人物肤色等暗部的层次。使用 `renderer.GetOutputTransform()` 查看当前设置。若先前用 `SetOutputTransform({})` 强制了线性输出，用 `renderer.UseAutomaticOutput()` 恢复当前窗口的默认设置。通过 `GetRenderer()` 修改后调用 `Invalidate()`，让下一次绘制使用新设置。
+
+macOS 上若同时使用桌面 OpenGL 和 ANGLE，构建 Skia 时设置 `skia_use_gl=true` 和 `skia_gl_standard=""`，使 Ganesh 能使用窗口提供的 GLES 接口。
 
 Metal、ANGLE/GLES 3、Vulkan 及启用了 Nerion D3D12 的 Windows Ganesh Direct3D 宿主，将结果写入离屏颜色纹理供 UI 直接采样。D3D12 使用窗口的直接队列，并在提交后恢复 Ganesh 的资源状态。同一窗口的组件共享 GPU 设备、管线缓存和命令队列。每个组件独立保存清屏色、色调映射、后处理堆栈和历史。尚被 UI 或 GPU 使用的纹理由持有者保活，控件缓存至多三个可复用目标。纯 CPU 或未注册的宿主无法共享这些纹理，控件保持透明并返回诊断。嵌入模式全程使用 GPU 纹理。初始化或绘制出错时可查看 `GetLastError()`，条件恢复后调用 `Invalidate()` 重试。
 
-发生绘制错误时，控件会停止自己的动画循环。修复错误后可调用 `SetAnimationLoop()` 重新启动。集成回归目标为 `ui_nerion_tests`。参数 `metal`、`vulkan` 或 `gles /path/to/angle` 验证纹理像素和延后回放，`window` 和 `layered` 测量普通及透明 GPU 窗口中 3D 与 UI 动画的提交节奏。
+GPU 画布先于宿主就绪时，控件在宿主注册后的下一次绘制自动重试。等待期间不会自行请求重绘。实际提交失败时，控件会停止自己的动画循环。修复错误后可调用 `SetAnimationLoop()` 重新启动。集成回归目标为 `ui_nerion_tests`。参数 `metal`、`vulkan` 或 `gles /path/to/angle` 验证纹理像素和延后回放，`window` 和 `layered` 测量普通及透明 GPU 窗口中 3D 与 UI 动画的提交节奏。
 
 运行普通 UI 窗口里的桑巴舞示例，可以在人物前方点击播放按钮、拖动进度条，或切换人物背后的 UI 底色。传入 Three.js 示例仓库里的原始模型路径。人物使用内置摄影棚 IBL，暂停时仍可操作控件。共享 Vulkan 设备使用 Ganesh 的默认内存分配器时，Skia SDK 需启用 `skia_use_vma=true`。
 
@@ -108,7 +110,7 @@ xmake build ui_samba_demo
 xmake run ui_samba_demo /path/to/three.js/examples/models/gltf/Michelle.glb
 ```
 
-固定舞姿比对使用同一份 GLB、相机和摄影棚光照。`benchmark/tests/three-samba-viewport.mjs` 接收 Three.js r187 目录、模型路径和输出目录，用 Playwright 在 Chromium 中生成 0.25 秒、1.25 秒的 WebGL 参考帧。运行 `ui_nerion_tests` 时设置 `NXR_SAMBA_CAPTURE_DIR` 并传入 `--samba=模型路径`，可导出 UI 合成后的两帧。在 Retina 2× 的 480 × 400 自有窗口，用 `nerion_desktop_tests 后端 --samba=模型路径 --stills --captures=输出目录` 生成相同尺寸的导出图，并停留在每个舞姿供系统截图。使用 `python3 benchmark/tests/compare-samba-viewport.py 参考.png 实际.png` 检查轮廓和颜色。脚本使用 Pillow，并按截图内嵌的显示器 ICC 配置转换到 sRGB。
+固定舞姿比对使用同一份 GLB、相机和摄影棚光照。`benchmark/tests/three-samba-viewport.mjs` 接收 Three.js r187 目录、模型路径和输出目录，用 Playwright 在 Chromium 中生成 0.25 秒、1.25 秒的 WebGL 参考帧。运行 `ui_nerion_tests` 时设置 `NXR_SAMBA_CAPTURE_DIR` 并传入 `--samba=模型路径`，可导出 UI 合成后的两帧和一张 0.25 秒、仅关闭 IBL 的对照图。在 Retina 2× 的 480 × 400 自有窗口，用 `nerion_desktop_tests 后端 --samba=模型路径 --stills --captures=输出目录` 生成相同尺寸的导出图，并停留在每个舞姿供系统截图。使用 `python3 benchmark/tests/compare-samba-viewport.py 参考.png 实际.png` 检查轮廓、透明度、颜色和暗部。脚本使用 Pillow，并按截图内嵌的显示器 ICC 配置转换到 sRGB。完整运行命令见[三种接入方式的同帧对照](../../benchmark/samples/surface/README.md#三种接入方式的同帧对照)。
 
 ### VideoView
 

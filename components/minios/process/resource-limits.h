@@ -18,15 +18,17 @@ struct ResourceLimits {
     rlimit file_size_;
     rlimit address_space_;
 
+    using Member = rlimit ResourceLimits::*;
+
     /**
-     * @brief Selects a supported resource for a read-only query.
+     * @brief Selects a supported resource for an exchange or a read-only query.
      * @return The requested bound, or null for an unsupported resource.
      */
-    [[nodiscard]] const rlimit* Find(uint64_t resource) const noexcept {
+    [[nodiscard]] static Member Find(uint64_t resource) noexcept {
         switch (resource) {
-        case RLIMIT_NOFILE: return &descriptors_;
-        case RLIMIT_AS:     return &address_space_;
-        case RLIMIT_FSIZE:  return &file_size_;
+        case RLIMIT_NOFILE: return &ResourceLimits::descriptors_;
+        case RLIMIT_AS:     return &ResourceLimits::address_space_;
+        case RLIMIT_FSIZE:  return &ResourceLimits::file_size_;
         default:            return nullptr;
         }
     }
@@ -42,9 +44,9 @@ constexpr ResourceLimits kInitialLimits{
 };
 
 /**
- * @brief Queries or updates a supported limit on the calling process.
+ * @brief Queries or updates a target limit using buffers in the caller.
  */
-int ChangeResourceLimit(Process& process, const uint64_t* args) noexcept;
+int ChangeResourceLimit(Process& caller, Process& target, const uint64_t* args) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 #endif

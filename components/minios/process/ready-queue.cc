@@ -4,9 +4,11 @@
  */
 
 #include "process/ready-queue.h"
+#include "process/process.h"
 
 #include "process/deadline-queue.h"
 #include "process/futex.h"
+#include "process/ready-index.h"
 #include "process/wait-queue.h"
 #include "process/task.h"
 
@@ -32,34 +34,7 @@ constinit uint64_t   g_nonempty[(Abi::kSchedMaximumPriority + 64) / 64]{};
 constinit uint64_t g_fairClock  = 0;
 constinit uint64_t g_wakeCredit = 0;
 
-/**
- * @brief Finds the insertion predecessor for an ordinary thread, keeping equal keys FIFO.
- * @param queue Ordinary ready list.
- * @param runtime Virtual runtime of the inserting thread.
- * @return Predecessor or null for insertion at the head.
- */
-Thread* FairPredecessor(const ReadyQueue& queue, uint64_t runtime) noexcept {
-    if (queue.last_ == nullptr || runtime >= queue.last_->virtual_runtime_) {
-        return queue.last_;
-    }
-    if (runtime < queue.first_->virtual_runtime_) {
-        return nullptr;
-    }
-
-    // Wakes usually land near the head and expired slices near the tail.
-    if (runtime - queue.first_->virtual_runtime_ < queue.last_->virtual_runtime_ - runtime) {
-        Thread* previous = queue.first_;
-        while (previous->ready_next_->virtual_runtime_ <= runtime) {
-            previous = previous->ready_next_;
-        }
-        return previous;
-    }
-    Thread* previous = queue.last_->ready_previous_;
-    while (previous->virtual_runtime_ > runtime) {
-        previous = previous->ready_previous_;
-    }
-    return previous;
-}
+constinit ReadyIndex<Thread> g_fairIndex{};
 
 /**
  * @brief Finds the highest occupied priority below the supplied limit.
@@ -99,6 +74,9 @@ void RemoveReadyThread(Thread& thread) noexcept {
         thread.ready_next_->ready_previous_ = thread.ready_previous_;
     } else {
         queue.last_ = thread.ready_previous_;
+    }
+    if (!priority) {
+        g_fairIndex.Unlink(thread, queue.first_);
     }
     if (queue.first_ == nullptr) {
         g_nonempty[priority / 64] &= ~(uint64_t{1} << (priority % 64));
@@ -209,6 +187,16 @@ void SetThreadState(Thread& thread, ThreadState state) noexcept {
             LinkProcessThread(thread);
             thread.virtual_runtime_ = g_fairClock;
         }
+        Process& process = *thread.process_;
+        if (state == ThreadState::RUNNABLE) {
+            if (!process.runnable_threads_++ && process.idle_since_) {
+                UpdateProcessIdle(process, false);
+            }
+        } else if (thread.state_ == ThreadState::RUNNABLE && !--process.runnable_threads_ &&
+                   state != ThreadState::FREE && state != ThreadState::ZOMBIE &&
+                   state != ThreadState::VFORK && !process.workers_) {
+            UpdateProcessIdle(process, true);
+        }
         thread.state_ = state;
     }
     if (thread.deadline_ != 0 || thread.deadline_index_ != 0) {
@@ -239,8 +227,9 @@ void RefreshReadyThread(Thread& thread) noexcept {
             thread.virtual_runtime_ = floor;
         }
     }
-    Thread* previous =
-        priority == 0 ? FairPredecessor(queue, thread.virtual_runtime_) : queue.last_;
+    Thread* previous = priority == 0
+                           ? g_fairIndex.Predecessor(queue.first_, queue.last_, thread.virtual_runtime_)
+                           : queue.last_;
     Thread* next           = previous == nullptr ? queue.first_ : previous->ready_next_;
     thread.ready_previous_ = previous;
     thread.ready_next_     = next;
@@ -254,6 +243,9 @@ void RefreshReadyThread(Thread& thread) noexcept {
         next->ready_previous_ = &thread;
     } else {
         queue.last_ = &thread;
+    }
+    if (!priority) {
+        g_fairIndex.Link(thread, queue.first_);
     }
 }
 

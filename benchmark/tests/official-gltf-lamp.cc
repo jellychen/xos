@@ -68,7 +68,7 @@ public:
         }
         scene_.Add(model.scene_);
         scene_.SetMsaaSamples(4);
-        scene_.webgl_msaa_ = true;
+        scene_.mirrored_msaa_ = true;
         scene_.environment_ = Environment::LoadHdr(
             examples / "textures/equirectangular" /
                 (anisotropy_ ? "royal_esplanade_2k.hdr.jpg" : "venice_sunset_1k.hdr"),
@@ -115,7 +115,7 @@ public:
         // The reference diagnostic can move the color transform after the linear resolve on
         // both sides. The default capture follows the original WebGL canvas.
         const auto* linearResolve = std::getenv("NXR_REFERENCE_LINEAR_RESOLVE");
-        auto output = OutputTransform::WebGl(ToneMapping::ACES_FILMIC, anisotropy_ ? 1.35f : 1.0f);
+        auto output = OutputTransform::DisplaySrgb(ToneMapping::ACES_FILMIC, anisotropy_ ? 1.35f : 1.0f);
         if (linearResolve && std::string_view{linearResolve} == "1") {
             output.srgb_before_resolve_ = false;
         }

@@ -65,6 +65,17 @@ public:
      */
     unsigned RetryDeferred() noexcept;
 
+    /** @brief Quiesce every binding while retaining enumeration and resource claims. */
+    [[nodiscard]] bool Suspend() noexcept;
+
+    /** @brief Reprobe all bindings atomically. A failed attempt stays suspended for retry. */
+    [[nodiscard]] bool Resume() noexcept;
+
+    /** @brief True after successful quiescence and until every binding resumes. */
+    [[nodiscard]] bool Suspended() const noexcept {
+        return suspended_;
+    }
+
     /**
      * @brief Starts read-only enumeration in discovery order.
      * @return Borrowed head or null for an empty bus.
@@ -85,6 +96,7 @@ private:
     Device*  first_ = nullptr;
     unsigned count_ = 0;
     bool     busy_  = false;
+    bool suspended_ = false;
 
     /**
      * @brief Attempts one candidate and rolls back partial state on failure.

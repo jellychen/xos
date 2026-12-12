@@ -7,7 +7,7 @@
 
 #include "kernel/frame-allocator.h"
 #include "abi/directory.h"
-#include "abi/linux-dirent.h"
+#include "abi/compat-dirent.h"
 #include "abi/file.h"
 #include "arch/arm64/boot-system.h"
 #include "drivers/virtio-block.h"
@@ -60,6 +60,9 @@ constinit KernelObjectPool<FileHandle> g_files;
 // Count independent opens of mutable inodes, excluding dup and fork aliases.
 constinit unsigned g_open_counts[kInodeCount]{};
 constinit bool     g_dirty = false;
+// Path walks are serialized by the boot CPU. Worker pread uses an already
+// resolved immutable ROM handle and does not inspect this state.
+constinit unsigned g_root = 0;
 
 /**
  * @brief Borrows an inode's current bytes until the next arena resize.
@@ -72,9 +75,12 @@ uint8_t* InodeData(const Inode& node) noexcept {
 
 constexpr unsigned kFrameBuckets = 64;
 constinit KernelObjectPool<FilePage> g_pages;
+constinit KernelObjectPool<FileView> g_views;
+constinit unsigned g_viewCounts[kInodeCount]{};
 constinit FilePage* g_mapped[kInodeCount]{};
 constinit FilePage* g_byFrame[kFrameBuckets]{};
-constinit unsigned g_cachedPages = 0;
+static_assert(kInodeCount <= 64);
+constinit uint64_t g_cachedInodes = 0;
 
 /**
  * @brief Copies changed bytes back into the packed snapshot image, excluding the EOF tail.
@@ -89,13 +95,36 @@ void WriteBack(FilePage& page) noexcept {
     const auto count = left < kPageSize ? left : kPageSize;
     auto* dst = InodeData(node) + page.offset_;
     const auto* src = reinterpret_cast<const uint8_t*>(page.frame_);
-    for (size_t i = 0; i < count; ++i) {
-        if (src[i] != dst[i]) {
-            __builtin_memcpy(dst+i, src+i, count-i);
-            g_dirty = true;
-            NotifyVnode(page.inode_, NOTE_WRITE);
-            break;
+    // Snapshot payloads may begin at odd offsets. On aligned files compare
+    // four words at a time and copy only the groups that actually changed.
+    size_t first = count;
+    size_t end = 0;
+    size_t i = 0;
+    if (!(reinterpret_cast<uintptr_t>(dst) & 7)) {
+        const auto* source = static_cast<const uint8_t*>(__builtin_assume_aligned(src, 8));
+        auto* target = static_cast<uint8_t*>(__builtin_assume_aligned(dst, 8));
+        for (; i + 32 <= count; i += 32) {
+            uint64_t a[4], b[4];
+            __builtin_memcpy(a, source + i, sizeof(a));
+            __builtin_memcpy(b, target + i, sizeof(b));
+            if ((a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2]) | (a[3] ^ b[3])) {
+                __builtin_memcpy(target + i, a, sizeof(a));
+                first = first < i ? first : i;
+                end = i + sizeof(a);
+            }
         }
+    }
+    for (; i < count; ++i) {
+        if (src[i] != dst[i]) {
+            dst[i] = src[i];
+            first = first < i ? first : i;
+            end = i + 1;
+        }
+    }
+    if (end) {
+        MarkSnapshotWrite(g_nodes, page.inode_, page.offset_ + first, end - first);
+        g_dirty = true;
+        NotifyVnode(page.inode_, NOTE_WRITE);
     }
 }
 
@@ -146,6 +175,9 @@ void ResizeContent(Inode& node, unsigned length) noexcept {
     if (previous == length) {
         return;
     }
+    if (node.linked_) {
+        InvalidateSnapshotLayout();
+    }
     const unsigned begin  = previous == 0 ? g_data_used : node.data_offset_;
     const unsigned oldEnd = begin + previous;
     const unsigned newEnd = begin + length;
@@ -195,7 +227,7 @@ unsigned Parent(unsigned inode) noexcept {
         return g_nodes[inode].parent_;
     }
     if (inode == kRomDirectory || inode == kEtcDirectory) {
-        return 0;
+        return g_root;
     }
     return inode < kRomFileBase ? kEtcDirectory : kRomDirectory;
 }
@@ -246,7 +278,7 @@ int ReadPath(const AddressSpace& space, uintptr_t address, char (&output)[kPathB
  * @return Inode number or a negative error.
  */
 int FindChild(unsigned directory, const char* name) noexcept {
-    if (directory == 0 && MatchesText(name, "bin")) {
+    if (directory == g_root && MatchesText(name, "bin")) {
         return kRomDirectory;
     }
     if (directory == kRomDirectory) {
@@ -265,7 +297,7 @@ int FindChild(unsigned directory, const char* name) noexcept {
             return static_cast<int>(index);
         }
     }
-    if (directory == 0 && MatchesText(name, "etc")) {
+    if (directory == g_root && MatchesText(name, "etc")) {
         return kEtcDirectory;
     }
     return -kNoEntry;
@@ -308,7 +340,7 @@ int Resolve(
     char     pending[kPathBytes];
     for (;;) {
         if (*path == '/') {
-            directory = 0;
+            directory = g_root;
             while (*path == '/') {
                 ++path;
             }
@@ -428,6 +460,7 @@ int CreateIn(unsigned parent, const char* name, uint8_t kind, unsigned mode) noe
         if (node.kind_ == 0) {
             node         = {};
             node.kind_   = kind;
+            node.reserved_ = g_nodes[parent].reserved_;
             node.linked_ = 1;
             node.parent_ = static_cast<uint16_t>(parent);
             node.mode_   = static_cast<uint16_t>(mode & 0777);
@@ -466,7 +499,7 @@ int Create(unsigned origin, const char* path, uint8_t kind, unsigned mode) noexc
  * @return True if an open file description holds the inode.
  */
 bool IsOpen(unsigned inode) noexcept {
-    return inode < kInodeCount && (g_open_counts[inode] || g_mapped[inode]);
+    return inode < kInodeCount && (g_open_counts[inode] || g_mapped[inode] || g_viewCounts[inode]);
 }
 
 /**
@@ -501,13 +534,35 @@ void DropView(uintptr_t frame) noexcept {
         member = &(*member)->next_;
     }
     *member = page.next_;
-    if (!--g_cachedPages) {
-        g_exclusiveFrameHook = nullptr;
+    if (!g_mapped[inode]) {
+        g_cachedInodes &= ~(uint64_t{1} << inode);
+        if (!g_cachedInodes) {
+            g_exclusiveFrameHook = nullptr;
+        }
     }
     WriteBack(page);
     ReleaseKernelFrame(frame);
     g_pages.Destroy(page);
     Reap(inode);
+}
+
+/** @brief Read a single extent from its resident page or the packed backing store. */
+const uint8_t* ReadExtent(unsigned inode, unsigned offset) noexcept {
+    auto** head = &g_mapped[inode];
+    for (auto** link = head; *link; link = &(*link)->next_) {
+        FilePage* page = *link;
+        if (offset - page->offset_ >= kPageSize) {
+            continue;
+        }
+        // The inode chain belongs to CPU 0. Repeated reads should cost one lookup.
+        if (link != head) {
+            *link = page->next_;
+            page->next_ = *head;
+            *head = page;
+        }
+        return reinterpret_cast<const uint8_t*>(page->frame_) + (offset - page->offset_);
+    }
+    return InodeData(g_nodes[inode]) + offset;
 }
 
 /**
@@ -539,7 +594,7 @@ uintptr_t CachePage(unsigned inode, unsigned offset) noexcept {
     auto& bucket = g_byFrame[frame / kPageSize % kFrameBuckets];
     *page = {inode, offset, frame, g_mapped[inode], bucket};
     bucket = g_mapped[inode] = page;
-    ++g_cachedPages;
+    g_cachedInodes |= uint64_t{1} << inode;
     g_exclusiveFrameHook = DropView;
     return frame;
 }
@@ -589,6 +644,9 @@ int SetFileLength(Process& process, unsigned inode, int64_t length) noexcept {
     }
     if (size != node.size_) {
         const bool extended = size > node.size_;
+        if (!extended && g_viewCounts[inode]) {
+            RevokeFilePages(inode, size);
+        }
         g_dirty = true;
         ResizeContent(node, size);
         NotifyVnode(inode, NOTE_WRITE | (extended ? NOTE_EXTEND : 0));
@@ -634,6 +692,9 @@ int Open(
     if (inode >= 0) {
         if (exclusive) {
             return -kExists;
+        }
+        if (NodeKind(inode) == kSocketNode) {
+            return -kNoDevice;
         }
         if (NodeKind(inode) == kSymbolicLink) {
             return -kLinkLoop;
@@ -724,6 +785,7 @@ int Remove(unsigned origin, const char* path, bool directory) noexcept {
             return status;
         }
     }
+    InvalidateSnapshotLayout();
     node.linked_ = 0;
     NotifyVnode(inode, NOTE_DELETE);
     NotifyVnode(node.parent_, NOTE_WRITE);
@@ -767,7 +829,7 @@ int Rename(
     const bool directory = node.kind_ == kDirectory;
     if (directory) {
         // Root is its own parent. No source directory can become one of its descendants.
-        for (unsigned ancestor = newParent; ancestor != 0; ancestor = Parent(ancestor)) {
+        for (unsigned ancestor = newParent; ancestor != g_root; ancestor = Parent(ancestor)) {
             if (ancestor == static_cast<unsigned>(inode)) {
                 return -kInvalid;
             }
@@ -795,6 +857,7 @@ int Rename(
             }
         }
         // An open description of the old destination still owns its original inode.
+        InvalidateSnapshotLayout();
         replaced.linked_ = 0;
         NotifyVnode(destination, NOTE_DELETE);
         Reap(destination);
@@ -842,16 +905,17 @@ FileInfo InspectInode(unsigned inode) noexcept {
             {}};
     }
     const Inode&   node  = g_nodes[inode];
-    const unsigned type  = node.kind_ == kSymbolicLink
-                               ? kModeSymbolicLink
-                               : (node.kind_ == kDirectory ? kModeDirectory : kModeRegular);
+    const unsigned type = node.kind_ == kSocketNode   ? kModeSocket
+                        : node.kind_ == kSymbolicLink ? kModeSymbolicLink
+                        : node.kind_ == kDirectory    ? kModeDirectory
+                                                      : kModeRegular;
     unsigned       links = node.linked_;
     if (node.kind_ == kDirectory) {
-        links = inode == 0 ? 3 + (FindChild(0, "etc") == kEtcDirectory) : 2;
+        links = inode == g_root ? 3 + (FindChild(g_root, "etc") == kEtcDirectory) : 2;
         for (unsigned index = 1; index < kInodeCount; ++index) {
             if (g_nodes[index].linked_ && g_nodes[index].kind_ == kDirectory &&
                 g_nodes[index].parent_ == inode &&
-                (inode != 0 || !MatchesText(g_nodes[index].name_, "bin"))) {
+                index != g_root && (inode != g_root || !MatchesText(g_nodes[index].name_, "bin"))) {
                 ++links;
             }
         }
@@ -909,7 +973,7 @@ int DirectoryFromDescriptor(const Process& process, uint64_t fd) noexcept {
  */
 int PathOrigin(const Process& process, uint64_t fd, const char* path) noexcept {
     if (*path == '/') {
-        return 0;
+        return process.mount_root_;
     }
     return fd == static_cast<uint64_t>(kAtCurrentDirectory)
                ? static_cast<int>(process.working_directory_)
@@ -947,7 +1011,7 @@ int GetWorkingDirectory(Process& process, uintptr_t output, size_t capacity) noe
     *next            = '\0';
 
     // A renamed ancestor changes the displayed path without changing the process's inode.
-    for (unsigned inode = process.working_directory_; inode != 0; inode = Parent(inode)) {
+    for (unsigned inode = process.working_directory_; inode != g_root; inode = Parent(inode)) {
         const char* name = inode == kRomDirectory
                                ? "bin"
                                : (inode == kEtcDirectory ? "etc" : g_nodes[inode].name_);
@@ -1126,6 +1190,29 @@ int64_t DispatchPath(Process& process, Syscall call, const uint64_t* args) noexc
 }
 
 /**
+ * @brief Reads a single resident extent without a snapshot walk or a user fault.
+ * @return The byte count or a negative value to request the full copy path.
+ */
+int64_t ReadResident(const AddressSpace& space, unsigned inode, uintptr_t output,
+                     size_t length, size_t offset) noexcept {
+    if (inode >= kInodeCount || (ObservedVnodes() & (uint64_t{1} << inode))) {
+        return -1;
+    }
+    const size_t size = g_nodes[inode].size_;
+    if (offset >= size || !length) {
+        return 0;
+    }
+    const size_t available = size - offset;
+    const size_t bytes = available < length ? available : length;
+    if (bytes > kPageSize - offset % kPageSize) {
+        return -1;
+    }
+    // Cache frames remain authoritative until the last mapping is released.
+    const auto* source = ReadExtent(inode, static_cast<unsigned>(offset));
+    return space.WritePrivatePage(output, source, bytes) ? static_cast<int64_t>(bytes) : -1;
+}
+
+/**
  * @brief Copies regular-file bytes without changing the open description's offset.
  * @param process Caller owning the destination.
  * @param handle Open file description.
@@ -1150,8 +1237,14 @@ int64_t ReadAt(
         return -kIsDirectory;
     }
 
+    const auto inode = handle.inode_;
+    const auto copied = ReadResident(process.space_, inode, output, length, offset);
+    if (copied >= 0) {
+        return copied;
+    }
+    // Faulting, overlapping or multi-page copies need a stable contiguous source.
     size_t         size;
-    const uint8_t* data = FileData(handle.inode_, size);
+    const uint8_t* data = FileData(inode, size);
     if (static_cast<uint64_t>(offset) >= size || length == 0) {
         return 0;
     }
@@ -1222,6 +1315,7 @@ int64_t WriteAt(
     if (!process.space_.Read(InodeData(node) + begin, input, count)) {
         return -kFault;
     }
+    MarkSnapshotWrite(g_nodes, handle.inode_, begin, count);
     g_dirty = true;
     UpdateViews(handle.inode_, begin, end);
     NotifyVnode(handle.inode_, NOTE_WRITE | (extended ? NOTE_EXTEND : 0));
@@ -1276,7 +1370,11 @@ int64_t Seek(FileHandle& handle, int64_t delta, unsigned origin) noexcept {
         return -kInvalid;
     }
     size_t size;
-    static_cast<void>(FileData(handle.inode_, size));
+    if (handle.inode_ < kInodeCount) {
+        size = g_nodes[handle.inode_].size_;
+    } else {
+        static_cast<void>(FileData(handle.inode_, size));
+    }
     const int64_t base =
         origin == 0 ? 0 : (origin == 1 ? handle.offset_ : static_cast<int64_t>(size));
     int64_t next;
@@ -1319,31 +1417,32 @@ int NextDirectory(const FileHandle& handle, DirectoryInfo& info, int64_t& after)
             }
             index = next == 2 ? kResolverInode : kNetworkInode;
             name  = next == 2 ? "resolv.conf" : "network";
-        } else if (next == 2 && directory == 0) {
+        } else if (next == 2 && directory == g_root) {
             index = kRomDirectory;
             name  = "bin";
-        } else if (next == 3 && directory == 0) {
+        } else if (next == 3 && directory == g_root) {
             // A previously stored /etc entry takes precedence over the generated directory.
-            if (FindChild(0, "etc") != kEtcDirectory) {
+            if (FindChild(g_root, "etc") != kEtcDirectory) {
                 continue;
             }
             index = kEtcDirectory;
             name  = "etc";
         } else if (next >= 2) {
-            index = static_cast<unsigned>(next - 2 - (directory == 0 ? 2 : 0));
+            index = static_cast<unsigned>(next - 2 - (directory == g_root ? 2 : 0));
             if (index >= kInodeCount) {
                 return 0;
             }
             const Inode& candidate = g_nodes[index];
-            if (index == 0 || !candidate.linked_ || candidate.parent_ != directory ||
-                (directory == 0 && MatchesText(candidate.name_, "bin"))) {
+            if (index == g_root || !candidate.linked_ || candidate.parent_ != directory ||
+                (directory == g_root && MatchesText(candidate.name_, "bin"))) {
                 continue;
             }
             name = candidate.name_;
         }
         info.inode_        = index + 1;
         const uint8_t kind = NodeKind(index);
-        info.type_         = kind == kSymbolicLink ? 10 : (kind == kDirectory ? 4 : 8);
+        info.type_         = kind == kSocketNode ? 12 : kind == kSymbolicLink ? 10
+                             : kind == kDirectory ? 4 : 8;
         CopyText(info.name_, name);
         after = next + 1;
         return 1;
@@ -1373,6 +1472,112 @@ int ReadDirectory(AddressSpace& space, FileHandle& handle, uintptr_t output) noe
 
 }  // namespace
 
+bool AddFileView(FileView*& head, const FileView& source) noexcept {
+    FileView* view = g_views.Create();
+    if (!view) {
+        return false;
+    }
+    *view = source;
+    view->next_ = head;
+    head = view;
+    ++g_viewCounts[view->inode_];
+    return true;
+}
+
+void RemoveFileViews(FileView*& head, uintptr_t start, size_t pages) noexcept {
+    const uintptr_t end = start + pages * kFileBlock;
+    for (FileView** link = &head; *link;) {
+        FileView& view = **link;
+        if (start < view.start_ + 64 * kFileBlock && end > view.start_) {
+            const auto first = start > view.start_ ? (start - view.start_) / kFileBlock : 0;
+            const auto last = (end - view.start_) / kFileBlock;
+            const uint64_t high = last < 64 ? UINT64_MAX << last : 0;
+            view.mask_ &= high | ((uint64_t{1} << first) - 1);
+        }
+        if (view.mask_) {
+            link = &view.next_;
+            continue;
+        }
+        const unsigned inode = view.inode_;
+        *link = view.next_;
+        g_views.Destroy(view);
+        --g_viewCounts[inode];
+        Reap(inode);
+    }
+}
+
+uintptr_t FileView::Load(uintptr_t page) const noexcept {
+    const unsigned offset = offset_ + static_cast<unsigned>(page - start_);
+    return offset < g_nodes[inode_].size_ ? CachePage(inode_, offset) : 0;
+}
+
+bool TryReadResident(const Process& process, uint64_t* args) noexcept {
+    if (args[3] > INT64_MAX || GetDescriptor(process, args[0]) != DescriptorKind::FILE) {
+        return false;
+    }
+    const auto& handle = static_cast<const FileHandle&>(*process.descriptors_[args[0]].Get());
+    if (handle.inode_ >= kInodeCount || g_nodes[handle.inode_].kind_ != kRegular ||
+        (handle.status_ & kAccessMask) == kWriteOnly) {
+        return false;
+    }
+    const auto copied = ReadResident(process.space_, handle.inode_, args[1], args[2], args[3]);
+    if (copied < 0) {
+        return false;
+    }
+    args[0] = copied;
+    return true;
+}
+
+int SyncMapping(const AddressSpace& space, const uint64_t* args, bool residentOnly) noexcept {
+    if (args[0] % kUserPage || (args[2] & ~7ull) || (args[2] & 5) == 5) {
+        return -kInvalid;
+    }
+    if (!args[1]) {
+        return 0;
+    }
+    const bool publish = (args[2] & 4) && (HasSnapshotDisk() || ObservedVnodes());
+    if (residentOnly && publish) {
+        return -kAgain;
+    }
+    if (!space.CanSync(args[0], args[1])) {
+        return -kNoMemory;
+    }
+    if (publish) {
+        return SyncFileSystem();
+    }
+    if (args[2] & 4) {
+        // All aliases already address the same normal, shareable frame.
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    }
+    return 0;
+}
+
+bool TryReadRom(const Process& process, uint64_t* args) noexcept {
+    if (args[2] > kUserPage || args[3] > INT64_MAX ||
+        GetDescriptor(process, args[0]) != DescriptorKind::FILE) {
+        return false;
+    }
+    const auto& file = static_cast<const FileHandle&>(*process.descriptors_[args[0]].Get());
+    // System files can only be opened read-only. Neither the status flags nor
+    // the cursor shared by dup/fork aliases are needed for a positioned read.
+    if (file.inode_ < kRomFileBase) {
+        return false;
+    }
+    const RomFile& source = *GetRomFile(file.inode_ - kRomFileBase);
+    const size_t   offset = args[3];
+    const size_t   size   = source.Size();
+    if (offset >= size || !args[2]) {
+        args[0] = 0;
+        return true;
+    }
+    const size_t count = args[2] < size - offset ? args[2] : size - offset;
+    if (!process.space_.WriteDirect(args[1], source.bytes_ + offset, count)) {
+        return false;
+    }
+    args[0] = count;
+    return true;
+}
+
 /**
  * @brief Establishes an empty root and mounts a durable snapshot when present.
  */
@@ -1387,13 +1592,86 @@ void InitializeFileSystem() noexcept {
     g_data_used = MountSnapshot(g_nodes, g_file_data);
 }
 
-int SyncFileSystem() noexcept {
-    if (g_cachedPages) {
-        for (unsigned inode = 0; inode < kInodeCount; ++inode) {
-            FlushViews(inode);
+/**
+ * @brief Creates and pins a socket inode, or resolves a peer in the caller's mount.
+ * @param process Caller providing the working directory and root.
+ * @param path Terminated pathname in kernel memory.
+ * @param bind True to create a pinned socket node.
+ * @return Inode index or negative error.
+ */
+int LocalSocketNode(const Process& process, const char* path, bool bind) noexcept {
+    const int origin = PathOrigin(process, kAtCurrentDirectory, path);
+    const int inode = bind ? Create(origin, path, kSocketNode, 0777) : Resolve(origin, path);
+    if (inode < 0) {
+        return inode == -kExists ? -kAddressInUse : inode;
+    }
+    if (NodeKind(inode) != kSocketNode) {
+        return -kConnectionRefused;
+    }
+    if (bind) {
+        ++g_open_counts[inode];
+    }
+    return inode;
+}
+
+/**
+ * @brief Unpins a socket name after the last bound alias disappears.
+ * @param inode Socket node retained by the endpoint.
+ */
+void ReleaseSocketNode(unsigned inode) noexcept {
+    --g_open_counts[inode];
+    Reap(inode);
+}
+
+MountScope::MountScope(unsigned root) noexcept : previous_(g_root) {
+    g_root = root;
+}
+
+MountScope::~MountScope() noexcept {
+    g_root = previous_;
+}
+
+int CreateMountView() noexcept {
+    for (unsigned i = 1; i < SnapshotInodeLimit(); ++i) {
+        if (g_nodes[i].kind_) {
+            continue;
+        }
+        Inode& node = g_nodes[i];
+        node = {};
+        node.kind_ = kDirectory;
+        node.mode_ = 0755;
+        node.parent_ = i;
+        node.reserved_ = i;
+        node.linked_ = 1;
+        return static_cast<int>(i);
+    }
+    return -kNoSpace;
+}
+
+void ReleaseMountView(unsigned root) noexcept {
+    if (root) {
+        for (unsigned i = 1; i < kInodeCount; ++i) {
+            if (g_nodes[i].reserved_ == root) {
+                g_nodes[i].linked_ = 0;
+                Reap(i);
+            }
         }
     }
-    if (g_dirty && !CommitSnapshot(g_nodes, g_file_data)) {
+}
+
+void ObserveFilePages(unsigned inode) noexcept {
+    FlushViews(inode);
+}
+
+int SyncFileSystem() noexcept {
+    // Memory volumes only need change detection for watched files. A disk
+    // snapshot includes every live inode, even for a single descriptor's fsync.
+    const bool persistent = HasSnapshotDisk();
+    uint64_t mask = persistent ? g_cachedInodes : g_cachedInodes & ObservedVnodes();
+    for (; mask; mask &= mask - 1) {
+        FlushViews(static_cast<unsigned>(__builtin_ctzll(mask)));
+    }
+    if (persistent && g_dirty && !CommitSnapshot(g_nodes, g_file_data)) {
         return -kIo;
     }
     g_dirty = false;
@@ -1468,6 +1746,7 @@ int InspectDescriptor(Process& process, uint64_t fd, Abi::FileInfo& output) noex
     case DescriptorKind::CONSOLE_OUT: mode = 0020000; break;
     case DescriptorKind::PIPE_READ:
     case DescriptorKind::PIPE_WRITE:  mode = 0010000; break;
+    case DescriptorKind::LOCAL_SOCKET:
     case DescriptorKind::SOCKET:
     case DescriptorKind::STREAM:      mode = 0140000; break;
     default:                          return -kBadDescriptor;
@@ -1480,7 +1759,7 @@ int InspectDescriptor(Process& process, uint64_t fd, Abi::FileInfo& output) noex
 }
 
 /**
- * @brief Writes aligned Linux getdents64 records into a bounded user buffer.
+ * @brief Writes aligned compatibility getdents64 records into a bounded user buffer.
  * @param process Current descriptor and output owner.
  * @param fd Open directory descriptor.
  * @param address User output buffer.
@@ -1488,7 +1767,7 @@ int InspectDescriptor(Process& process, uint64_t fd, Abi::FileInfo& output) noex
  * @return Bytes copied, zero at EOF, or a negative ABI error.
  */
 int64_t
-ReadLinuxDirectory(Process& process, uint64_t fd, uintptr_t address, size_t capacity) noexcept {
+ReadCompatDirectory(Process& process, uint64_t fd, uintptr_t address, size_t capacity) noexcept {
     Descriptor* slot = ResolveDescriptor(process, fd);
     if (slot == nullptr) {
         return -kBadDescriptor;
@@ -1506,7 +1785,7 @@ ReadLinuxDirectory(Process& process, uint64_t fd, uintptr_t address, size_t capa
             return written != 0 ? static_cast<int64_t>(written) : status;
         }
 
-        LinuxDirent record{};
+        CompatDirent record{};
         record.inode_     = info.inode_;
         record.next_      = after;
         record.type_      = info.type_;
@@ -1515,7 +1794,7 @@ ReadLinuxDirectory(Process& process, uint64_t fd, uintptr_t address, size_t capa
             record.name_[nameLength] = info.name_[nameLength];
             ++nameLength;
         }
-        const size_t bytes = (offsetof(LinuxDirent, name_) + nameLength + 1 + 7) & ~size_t{7};
+        const size_t bytes = (offsetof(CompatDirent, name_) + nameLength + 1 + 7) & ~size_t{7};
         if (bytes > capacity - written) {
             return written != 0 ? static_cast<int64_t>(written) : -kInvalid;
         }
@@ -1559,6 +1838,8 @@ int FindExecutable(unsigned origin, const char* path, RomFile& executable) noexc
     if ((node.mode_ & 0111) == 0) {
         return -kAccess;
     }
+    // The ELF reader borrows a contiguous image, including any still-mapped writes.
+    FlushViews(inode);
     const uint8_t* data = InodeData(node);
     executable          = {node.name_, data, data + node.size_, Program::EXTERNAL, true, false};
     return 0;
@@ -1675,7 +1956,7 @@ int64_t DispatchFile(Process& process, Syscall call, const uint64_t* args) noexc
 }
 
 /**
- * @brief Installs shared references or rolls the complete interval back on failure.
+ * @brief Reserves shared file pages without populating the inode cache.
  */
 int64_t MapSharedFile(Process& process, unsigned fd, size_t offset,
                      size_t pages, MemoryAccess access) noexcept {
@@ -1693,24 +1974,8 @@ int64_t MapSharedFile(Process& process, unsigned fd, size_t offset,
     if (!start) {
         return -kNoMemory;
     }
-    for (size_t i = 0; i < pages; ++i) {
-        const uintptr_t address = start + i * kUserPage;
-        if (offset >= g_nodes[inode].size_) {
-            if (space.Map(address, pages-i, access, pages-i)) {
-                return start;
-            }
-            space.Unmap(start, i);
-            return -kNoMemory;
-        }
-        const uintptr_t frame = CachePage(inode, offset);
-        if (!frame || !space.MapSharedFrame(address, frame, access, mayWrite)) {
-            if (frame && !IsPhysicalPageShared(frame)) {
-                DropView(frame);
-            }
-            space.Unmap(start, i);
-            return -kNoMemory;
-        }
-        offset += kUserPage;
+    if (!space.ReserveFile(start, pages, inode, offset, access, mayWrite)) {
+        return -kNoMemory;
     }
     return start;
 }
@@ -1725,9 +1990,127 @@ size_t FileRemaining(const OpenDescription& file) noexcept {
         return 1;
     }
     size_t length = 0;
-    FileData(handle.inode_, length);
+    if (handle.inode_ < kInodeCount) {
+        length = g_nodes[handle.inode_].size_;
+    } else {
+        FileData(handle.inode_, length);
+    }
     const auto offset = static_cast<size_t>(handle.offset_);
     return offset < length ? length - offset : 0;
+}
+
+/**
+ * @brief Checks file access and reads an exact committed range without a staging copy.
+ * @param process Calling process.
+ * @param fd Input file descriptor.
+ * @param offset Nonnegative file position.
+ * @param length Requested payload bytes.
+ * @param storage Driver-owned coherent buffer.
+ * @param capacity Available DMA bytes.
+ * @return Payload displacement or negative error.
+ */
+int ReadFileDma(Process& process, uint64_t fd, uint64_t offset, unsigned length,
+                uint8_t* storage, unsigned capacity) noexcept {
+    if (GetDescriptor(process, fd) != DescriptorKind::FILE) {
+        return -kBadDescriptor;
+    }
+    const auto& file = static_cast<const FileHandle&>(*process.descriptors_[fd].Get());
+    if ((file.status_ & kAccessMask) == kWriteOnly) {
+        return -kBadDescriptor;
+    }
+    const unsigned inode = file.inode_;
+    if (!HasSnapshotDisk() || inode >= kInodeCount || g_nodes[inode].kind_ != kRegular ||
+        !g_nodes[inode].linked_ || g_nodes[inode].reserved_) {
+        return -kUnsupported;
+    }
+    const auto& node = g_nodes[inode];
+    if (offset > node.size_ || length > node.size_ - offset) {
+        return -kInvalid;
+    }
+    FlushViews(inode);
+    if (g_dirty) {
+        return -kBusy;
+    }
+    const int start = ReadSnapshotWindow(g_nodes, inode, offset, length, storage, capacity);
+    if (start < 0) {
+        return -kIo;
+    }
+    /*
+     * Storage may change after mount. Never expose stale or unrelated sectors,
+     * including when a device returns a short or corrupted payload.
+     */
+    const auto* expected = InodeData(node) + offset;
+    for (unsigned i = 0; i < length; ++i) {
+        if (storage[start + i] != expected[i]) {
+            return -kIo;
+        }
+    }
+    return start;
+}
+
+/**
+ * @brief Resolves a clean file range into a DMA window.
+ * @param file Valid regular file description.
+ * @param offset First byte.
+ * @param length Requested byte count.
+ * @param read Exclusive request page to initialize.
+ * @return Zero or negative error.
+ */
+int PlanFileRead(
+    OpenDescription& file,
+    uint64_t         offset,
+    unsigned         length,
+    BlockRead&       read) noexcept {
+    const auto& handle = static_cast<const FileHandle&>(file);
+    if ((handle.status_ & kAccessMask) == kWriteOnly) {
+        return -kBadDescriptor;
+    }
+    const unsigned inode = handle.inode_;
+    if (!HasSnapshotDisk() || inode >= kInodeCount || g_nodes[inode].kind_ != kRegular ||
+        !g_nodes[inode].linked_ || g_nodes[inode].reserved_) {
+        return -kUnsupported;
+    }
+    const auto& node = g_nodes[inode];
+    if (!length || offset > node.size_ || length > node.size_ - offset) {
+        return -kInvalid;
+    }
+    FlushViews(inode);
+    if (g_dirty) {
+        return -kBusy;
+    }
+    unsigned  first;
+    const int start = LocateSnapshotWindow(
+        g_nodes, inode, offset, length, first, read.sectors_, sizeof(read.bytes_));
+    if (start < 0) {
+        return -kInvalid;
+    }
+    read.start_  = start;
+    read.sector_ = first;
+    read.offset_ = offset;
+    return 0;
+}
+
+/**
+ * @brief Revalidates the live inode before disclosing any device bytes.
+ * @param file Original open description.
+ * @param length Exact requested size.
+ * @param read Completed sector window.
+ * @return True when the full range still belongs to the file and matches.
+ */
+bool CheckFileRead(OpenDescription& file, unsigned length, const BlockRead& read) noexcept {
+    const unsigned inode = static_cast<const FileHandle&>(file).inode_;
+    FlushViews(inode);
+    const auto& node = g_nodes[inode];
+    if (!node.linked_ || read.offset_ > node.size_ || length > node.size_ - read.offset_) {
+        return false;
+    }
+    const auto* data = InodeData(node) + read.offset_;
+    for (unsigned i = 0; i < length; ++i) {
+        if (read.bytes_[read.start_ + i] != data[i]) {
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace XOS::MiniOS::Detail

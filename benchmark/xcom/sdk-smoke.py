@@ -89,11 +89,17 @@ def main() -> None:
     run([idl, "generate", project / "counter.xcom", "--check"], directory=scratch, environment=environment)
 
     # Fresh builds of either target must wait for the shared interface headers.
+    extra = dict(first, name="Reader", iid=str(uuid.uuid4()),
+                 methods=[{"name": "Read", "returns": "u32", "params": []}])
+    (project / "reader.xcom").write_text(json.dumps(extra), encoding="utf-8")
+    run([idl, "generate", project, "--check"], directory=scratch, environment=environment, expected=1)
+    assert not (project / "reader.h").exists()
     (project / "counter.h").unlink()
     (project / "counter-abi.h").unlink()
     first_run = run(["xmake", "run", "-P", ".", "host"], directory=project, environment=environment)
     assert "XCOM counter value: 3" in first_run, first_run
-    run([idl, "generate", project / "counter.xcom", "--check"], directory=scratch, environment=environment)
+    run([idl, "generate", project, "--check"], directory=scratch, environment=environment)
+    assert (project / "reader.h").is_file() and (project / "reader-abi.h").is_file()
 
     # CMake discovers the SDK that initialized this project without any user settings.
     run(
@@ -132,12 +138,14 @@ def main() -> None:
     )
     inspect = moved / "bin" / inspect.name
     report = json.loads(run([inspect, "--json", image], directory=scratch, environment=environment))
-    assert report["abi_version"] == 1 and uuid.UUID(report["module_id"]).version == 4
+    assert set(report) == {"module_id", "classes"} and uuid.UUID(report["module_id"]).version == 4
     (entry,) = report["classes"]
     assert uuid.UUID(entry["cid"]).version == 4
     assert entry["contracts"] == [f"@xcom.starter/{report['module_id']}/counter;1"]
 
     cmake_build = project / "cmake-build"
+    (project / "reader.h").unlink()
+    (project / "reader-abi.h").unlink()
     (project / "counter.h").unlink()
     (project / "counter-abi.h").unlink()
     run(
@@ -148,7 +156,8 @@ def main() -> None:
     build = ["cmake", "--build", cmake_build, "--config", "Release", "--parallel", "4"]
     run(build, directory=scratch, environment=environment)
     run([idl, "generate", project / "counter.xcom", "--check"], directory=scratch, environment=environment)
-    headers = [project / "counter.h", project / "counter-abi.h"]
+    run([idl, "generate", project, "--check"], directory=scratch, environment=environment)
+    headers = [project / name for name in ("counter.h", "counter-abi.h", "reader.h", "reader-abi.h")]
     timestamps = [header.stat().st_mtime_ns for header in headers]
     run(build, directory=scratch, environment=environment)
     assert [header.stat().st_mtime_ns for header in headers] == timestamps
@@ -162,6 +171,50 @@ def main() -> None:
     xmake_host = image.with_name(f"host{extension}")
     reverse = run([xmake_host, cmake_image], directory=scratch, environment=environment)
     assert "XCOM counter value: 3" in reverse, reverse
+
+    # The separately built host still expects Add in the first slot. Insert a method
+    # before it and use the alternate x86-64 convention inside the implementation.
+    declaration = project / "counter.xcom"
+    original = declaration.read_bytes()
+    implementation = project / "counter-impl.h"
+    cpp = implementation.read_text(encoding="utf-8")
+    alternate = """
+    [[nodiscard]] std::uint32_t Read() const noexcept { return value_; }
+
+#if defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__)) && !defined(_MSC_VER)
+#if defined(_WIN32)
+    __attribute__((sysv_abi))
+#else
+    __attribute__((ms_abi))
+#endif
+#endif
+    std::uint32_t Add("""
+    implementation.write_text(
+        cpp.replace("[[nodiscard]] std::uint32_t Add(", alternate), encoding="utf-8"
+    )
+    extended = json.loads(original)
+    extended["methods"].insert(0, {"name": "Read", "returns": "u32", "params": []})
+    declaration.write_text(json.dumps(extended), encoding="utf-8")
+    # Each ABI fixture must be a fresh binary. Some Make implementations compare only
+    # whole seconds and can otherwise reuse an object built for the preceding layout.
+    rebuild_plugin = [*build, "--clean-first", "--target", "plugin"]
+    run(rebuild_plugin, directory=scratch, environment=environment)
+    run([idl, "generate", declaration, "--check"], directory=scratch, environment=environment)
+    adapted = run([xmake_host, cmake_image], directory=scratch, environment=environment)
+    assert "XCOM counter value: 3" in adapted, adapted
+    implementation.write_text(cpp, encoding="utf-8")
+
+    # Reuse the IID and change only the binary argument type in the plugin. The existing
+    # host must reject activation before it calls the incompatible method.
+    changed = json.loads(original)
+    changed["methods"][0]["params"][0]["type"] = "u16"
+    declaration.write_text(json.dumps(changed), encoding="utf-8")
+    run(rebuild_plugin, directory=scratch, environment=environment)
+    run([idl, "generate", declaration, "--check"], directory=scratch, environment=environment)
+    mismatch = run([xmake_host, cmake_image], directory=scratch, environment=environment, expected=1)
+    assert "XCOM_ABI_MISMATCH" in mismatch, mismatch
+    declaration.write_bytes(original)
+    run([idl, "generate", declaration], directory=scratch, environment=environment)
 
     # Rebuild the very same sources without loading an image from disk.
     run(["xmake", "f", "-P", ".", "-y", "--xcom_static_plugin=y", f"--xcom_sdk={moved}"],

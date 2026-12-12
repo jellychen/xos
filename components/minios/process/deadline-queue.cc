@@ -10,9 +10,8 @@
 namespace XOS::MiniOS::Detail {
 namespace {
 
-// The heap uses boot-time storage. A thread keeps its one-based index for direct removal.
-constinit Thread** g_waiters = nullptr;
-constinit unsigned g_count   = 0;
+// The task table owns a distinct heap entry for each exposed slot.
+constinit unsigned g_count = 0;
 
 /**
  * @brief Places an entry, keeping its index in sync with the heap.
@@ -20,7 +19,7 @@ constinit unsigned g_count   = 0;
  * @param thread Entry moved into that position.
  */
 void PlaceWaiter(unsigned index, Thread& thread) noexcept {
-    g_waiters[index]       = &thread;
+    DeadlineSlot(index)    = &thread;
     thread.deadline_index_ = index + 1;
 }
 
@@ -32,10 +31,10 @@ void PlaceWaiter(unsigned index, Thread& thread) noexcept {
 void SiftUp(unsigned index, Thread& thread) noexcept {
     while (index != 0) {
         const unsigned parent = (index - 1) / 2;
-        if (g_waiters[parent]->deadline_ <= thread.deadline_) {
+        if (DeadlineSlot(parent)->deadline_ <= thread.deadline_) {
             break;
         }
-        PlaceWaiter(index, *g_waiters[parent]);
+        PlaceWaiter(index, *DeadlineSlot(parent));
         index = parent;
     }
     PlaceWaiter(index, thread);
@@ -49,13 +48,14 @@ void SiftUp(unsigned index, Thread& thread) noexcept {
 void SiftDown(unsigned index, Thread& thread) noexcept {
     while (index < g_count / 2) {
         unsigned child = index * 2 + 1;
-        if (child + 1 < g_count && g_waiters[child + 1]->deadline_ < g_waiters[child]->deadline_) {
+        if (child + 1 < g_count &&
+            DeadlineSlot(child + 1)->deadline_ < DeadlineSlot(child)->deadline_) {
             ++child;
         }
-        if (thread.deadline_ <= g_waiters[child]->deadline_) {
+        if (thread.deadline_ <= DeadlineSlot(child)->deadline_) {
             break;
         }
-        PlaceWaiter(index, *g_waiters[child]);
+        PlaceWaiter(index, *DeadlineSlot(child));
         index = child;
     }
     PlaceWaiter(index, thread);
@@ -74,8 +74,8 @@ void RemoveWaiter(Thread& thread) noexcept {
     }
 
     // The final entry can belong above or below the hole after an arbitrary removal.
-    Thread& replacement = *g_waiters[last];
-    if (index != 0 && replacement.deadline_ < g_waiters[(index - 1) / 2]->deadline_) {
+    Thread& replacement = *DeadlineSlot(last);
+    if (index != 0 && replacement.deadline_ < DeadlineSlot((index - 1) / 2)->deadline_) {
         SiftUp(index, replacement);
     } else {
         SiftDown(index, replacement);
@@ -83,14 +83,6 @@ void RemoveWaiter(Thread& thread) noexcept {
 }
 
 }  // namespace
-
-/**
- * @brief Records the stable backing array allocated with the thread table.
- * @param storage Array with room for one pointer per scheduler thread slot.
- */
-void InitializeDeadlines(Thread** storage) noexcept {
-    g_waiters = storage;
-}
 
 /**
  * @brief Inserts or cancels a timed wait without searching other scheduler slots.
@@ -113,7 +105,7 @@ void UpdateWaitDeadline(Thread& thread) noexcept {
  * @return Earliest waiter or null while the queue is empty.
  */
 Thread* NextTimedWaiter() noexcept {
-    return g_count == 0 ? nullptr : g_waiters[0];
+    return g_count == 0 ? nullptr : DeadlineSlot(0);
 }
 
 }  // namespace XOS::MiniOS::Detail

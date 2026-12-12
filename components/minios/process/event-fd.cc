@@ -33,7 +33,13 @@ struct Counter : OpenDescription {
 };
 
 constinit KernelObjectPool<Counter> g_counters;
-constinit Counter*                  g_next = nullptr;
+// Separate time domains avoid walking every live timer on resume.
+constinit Counter* g_monotonic = nullptr;
+constinit Counter* g_boot = nullptr;
+
+uint64_t TimerNow(const Counter& timer) noexcept {
+    return CounterNow() + (timer.clock_ == kClockMonotonic ? 0 : SuspendedTicks());
+}
 
 /** @brief Notifies direct waiters and subscribed multiplexers without waking unrelated devices. */
 void Changed(Counter& counter, uint16_t bits) noexcept {
@@ -67,7 +73,7 @@ void Arm(Counter& timer) noexcept {
     if (!timer.expires_ || timer.value_) {
         return;
     }
-    Counter** link = &g_next;
+    Counter** link = timer.clock_ == kClockMonotonic ? &g_monotonic : &g_boot;
     while (*link && (*link)->expires_ <= timer.expires_) {
         link = &(*link)->next_;
     }
@@ -107,7 +113,7 @@ void Release(OpenDescription& file) noexcept {
     g_counters.Destroy(counter);
 }
 
-/** @brief Opens a counter with Linux flag validation and shared status flags. */
+/** @brief Opens a counter with compatibility flag validation and shared status flags. */
 int Create(Process& process, bool timer, const uint64_t* args) noexcept {
     const unsigned flags = args[1];
     const int      clock = static_cast<int>(args[0]);
@@ -161,8 +167,7 @@ int Configure(Counter& timer, const TimerSpec& spec, unsigned flags, uint64_t no
     }
     if (flags & kTimerAbsolute) {
         TimeValue time{};
-        if (!ReadClock(
-                timer.clock_ == kClockRealtime ? kClockRealtime : kClockMonotonic, false, time)) {
+        if (!ReadClock(timer.clock_, false, time)) {
             return -kInvalid;
         }
         uint64_t elapsed;
@@ -191,16 +196,28 @@ WaitQueue* CounterWaitQueue(OpenDescription& file) noexcept {
                : nullptr;
 }
 
-uint64_t UpdateEventTimers() noexcept {
-    if (!g_next) {
-        return 0;
+void UpdateEventTimers() noexcept {
+    if (!g_monotonic && !g_boot) {
+        return;
     }
     const uint64_t now = CounterNow();
-    while (g_next && g_next->expires_ <= now) {
-        Counter& timer = *g_next;
-        Expire(timer, now);
+    while (g_monotonic && g_monotonic->expires_ <= now) {
+        Expire(*g_monotonic, now);
     }
-    return g_next ? g_next->expires_ : 0;
+    const uint64_t boot = now + SuspendedTicks();
+    while (g_boot && g_boot->expires_ <= boot) {
+        Expire(*g_boot, boot);
+    }
+}
+
+uint64_t NextEventDeadline() noexcept {
+    const uint64_t first = g_monotonic ? g_monotonic->expires_ : 0;
+    if (!g_boot) {
+        return first;
+    }
+    const uint64_t offset = SuspendedTicks();
+    const uint64_t boot = g_boot->expires_ > offset ? g_boot->expires_ - offset : 1;
+    return first && first < boot ? first : boot;
 }
 
 int ControlEventFd(Process& process, Syscall call, const uint64_t* args) noexcept {
@@ -214,7 +231,7 @@ int ControlEventFd(Process& process, Syscall call, const uint64_t* args) noexcep
     auto&          timer  = static_cast<Counter&>(*slot->Get());
     const bool     set    = call == Syscall::TIMERFD_SETTIME;
     const auto     output = args[set ? 3 : 1];
-    const uint64_t now    = CounterNow();
+    const uint64_t now    = TimerNow(timer);
     Counter        replacement{};
     if (set) {
         if (args[1] & ~3ull) {
@@ -254,12 +271,25 @@ int ControlEventFd(Process& process, Syscall call, const uint64_t* args) noexcep
     return 0;
 }
 
+/**
+ * @brief Publishes one completion credit and saturates on kernel overflow.
+ * @param file Registered event counter.
+ */
+void SignalEventFd(OpenDescription& file) noexcept {
+    auto& counter = static_cast<Counter&>(file);
+    if (counter.value_ != UINT64_MAX) {
+        ++counter.value_;
+        Changed(counter, kPollReadMask);
+    }
+}
+
 uint16_t EventFdEvents(OpenDescription& file) noexcept {
     auto& counter = static_cast<Counter&>(file);
     if (file.kind_ == DescriptorKind::TIMER) {
         return counter.value_ ? kPollRead : 0;
     }
-    return (counter.value_ ? kPollRead : 0) | (counter.value_ < UINT64_MAX - 1 ? kPollWrite : 0);
+    return (counter.value_ == UINT64_MAX ? kPollError : 0) | (counter.value_ ? kPollRead : 0) |
+           (counter.value_ < UINT64_MAX - 1 ? kPollWrite : 0);
 }
 
 int TransferEventFd(
@@ -268,7 +298,7 @@ int TransferEventFd(
     uintptr_t        address,
     size_t           size,
     bool             read,
-    const IoVector*  vectors,
+    const IoVectors* vectors,
     unsigned         entries) noexcept {
     auto&      counter = static_cast<Counter&>(file);
     const bool timer   = file.kind_ == DescriptorKind::TIMER;
@@ -278,14 +308,14 @@ int TransferEventFd(
     const int wait = file.status_ & kOpenNonblock ? -kAgain : kWaitForIo;
     if (read) {
         if (timer) {
-            Expire(counter, CounterNow());
+            Expire(counter, TimerNow(counter));
         }
         if (!counter.value_) {
             return wait;
         }
         const uint64_t result = counter.semaphore_ ? 1 : counter.value_;
         const auto*    data   = reinterpret_cast<const uint8_t*>(&result);
-        if (vectors ? !ScatterInput(process.space_, vectors, entries, data, sizeof(result))
+        if (vectors ? !ScatterInput(process.space_, *vectors, entries, data, sizeof(result))
                     : !process.space_.Write(address, &result, sizeof(result))) {
             return -kFault;
         }

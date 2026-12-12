@@ -274,7 +274,7 @@ bool ClickFiles(Rect bounds, int x, int y) noexcept {
 
 /**
  * @brief Moves selection or opens a directory from the keyboard.
- * @param code Linux input key code.
+ * @param code VirtIO input key code.
  * @return True if the view changed.
  */
 bool KeyFiles(uint16_t code) noexcept {

@@ -19,7 +19,7 @@ namespace XOS::Nerion::Detail {
  * @param hdr Whether the target stores HDR color.
  * @param sampleDepth Whether later passes must sample the depth attachment.
  * @param samples Native sample count of the scene framebuffer.
- * @param webGlSamples Whether depth is used with the programmable WebGL positions.
+ * @param mirroredSamples Whether depth is used with the programmable mirrored positions.
  * @param transmissionBackdrop Whether the separate opaque resolve will be filtered in place.
  */
 VulkanSceneTarget::VulkanSceneTarget(
@@ -28,12 +28,12 @@ VulkanSceneTarget::VulkanSceneTarget(
     bool                  hdr,
     bool                  sampleDepth,
     VkSampleCountFlagBits samples,
-    bool                  webGlSamples,
+    bool                  mirroredSamples,
     bool                  transmissionBackdrop)
     : hdr_(hdr),
       sample_depth_(sampleDepth),
       samples_(samples),
-      webgl_samples_(webGlSamples),
+      mirrored_samples_(mirroredSamples),
       transmission_backdrop_(transmissionBackdrop),
       color_(
           context,
@@ -206,7 +206,7 @@ void VulkanSceneTarget::PrepareScene(const VulkanContext& context, VkRenderPass 
             const VkImageUsageFlags use =
                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
                 (sample_depth_ ? VkImageUsageFlags{VK_IMAGE_USAGE_SAMPLED_BIT} : 0u);
-            const VkImageCreateFlags flags = webgl_samples_
+            const VkImageCreateFlags flags = mirrored_samples_
                 ? VkImageCreateFlags{VK_IMAGE_CREATE_SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_BIT_EXT} : 0u;
             depth_.emplace(context, color_.size_, depth_format_, use, 1, 1, samples_, flags);
         }

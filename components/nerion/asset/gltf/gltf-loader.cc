@@ -716,7 +716,7 @@ std::optional<PrimitiveTopology> LineTopology(cgltf_primitive_type mode) noexcep
 }
 
 /**
- * @brief Convert the glTF base layer to the unlit line material used by WebGLRenderer.
+ * @brief Convert the glTF base layer to an unlit line material.
  * @param source Source record supplying its alpha mode and cutoff, or null for defaults.
  * @param surface Decoded material supplying the base color and shared map.
  * @return Color, map and coverage controls for one line object.
@@ -744,13 +744,25 @@ LineBasicMaterial LoadLineMaterial(const cgltf_material* source, const MeshMater
  * @brief Adapt a triangle material to the primitive supplying its tangent frame.
  * @param primitive Source primitive that may supply explicit tangents.
  * @param material Per-primitive snapshot, safe to change without modifying shared textures.
+ * @param repeatAdjustment Reproduce the second r187 material assignment for GPU instances.
  */
-void AdjustMeshMaterial(const cgltf_primitive& primitive, MeshMaterial& material) {
-    if (auto* standard = material.Standard();
-        standard && standard->normal_map_ &&
-        !cgltf_find_accessor(&primitive, cgltf_attribute_type_tangent, 0)) {
-        // The derivative frame follows increasing image rows, unlike authored tangents.
+void AdjustMeshMaterial(
+    const cgltf_primitive& primitive, MeshMaterial& material, bool repeatAdjustment) {
+    auto* standard = material.Standard();
+    if (!standard || cgltf_find_accessor(&primitive, cgltf_attribute_type_tangent, 0)) {
+        return;
+    }
+    /*
+     * Without tangents the derivative frame follows increasing image rows.
+     * The r187 instancing extension assigns the material again after wrapping
+     * the original mesh. Its two Y reversals cancel. The clearcoat shader
+     * already performs one reversal, so compensate only in that second case.
+     */
+    if (standard->normal_map_ && !repeatAdjustment) {
         standard->normal_scale_.y_ = -standard->normal_scale_.y_;
+    }
+    if (standard->clearcoat_normal_map_ && repeatAdjustment) {
+        standard->clearcoat_normal_scale_.y_ = -standard->clearcoat_normal_scale_.y_;
     }
 }
 
@@ -799,6 +811,7 @@ using VariantTables =
  * @param object Imported drawable whose topology selects the material representation.
  * @param variants Current load's variant bindings, or null when no names were declared.
  * @param tables Import-local cache for meshes instantiated by multiple glTF nodes.
+ * @param repeatAdjustment Apply the same derivative frame to every alternative as to the base.
  * @throws std::runtime_error For a missing variant or material, or repeated variant index.
  */
 template <typename Object>
@@ -808,7 +821,8 @@ void BindMaterialVariants(
     std::span<const MeshMaterial>      materials,
     const std::shared_ptr<Object>&     object,
     Detail::MaterialVariantSet*        variants,
-    VariantTables&                     tables) {
+    VariantTables&                     tables,
+    bool                               repeatAdjustment = false) {
     if (!primitive.mappings_count) {
         return;
     }
@@ -828,7 +842,7 @@ void BindMaterialVariants(
             const auto& surface = materials[cgltf_material_index(&file, mapping.material)];
             if constexpr (std::is_same_v<Object, Mesh>) {
                 auto material = surface;
-                AdjustMeshMaterial(primitive, material);
+                AdjustMeshMaterial(primitive, material, repeatAdjustment);
                 table->alternatives_.emplace_back(mapping.variant, std::move(material));
             } else if constexpr (std::is_same_v<Object, Points>) {
                 table->alternatives_.emplace_back(
@@ -1410,6 +1424,11 @@ GltfAsset GLTFLoader::Load(const std::filesystem::path& path, TextureTransformCo
     // Cache immutable geometry by primitive while storing independent animation state by node.
     std::map<const cgltf_primitive*, std::shared_ptr<const Geometry>> geometries;
     VariantTables                                                     variantTables;
+    /*
+     * One glTF primitive may appear on both regular and instanced nodes. Their
+     * reference-mode material variants cannot share a derivative tangent frame.
+     */
+    VariantTables instanceVariantTables;
     std::vector<std::shared_ptr<MorphWeights>>                        morphs(nodes.size());
     MeshStandardMaterial                                              defaultStandard;
     defaultStandard.metalness_ = 1;
@@ -1504,7 +1523,9 @@ GltfAsset GLTFLoader::Load(const std::filesystem::path& path, TextureTransformCo
             } else {
                 mesh = std::make_shared<Mesh>(geometry->second, material);
             }
-            AdjustMeshMaterial(primitive, mesh->material_);
+            const bool repeatAdjustment =
+                instanceData && convention == TextureTransformConvention::THREE_JS_R187;
+            AdjustMeshMaterial(primitive, mesh->material_, repeatAdjustment);
             bindMorphWeights(*mesh);
             if (source.skin && !geometry->second->SkinVertices().empty()) {
                 mesh->skin_ = skins[cgltf_skin_index(file.get(), source.skin)];
@@ -1514,7 +1535,8 @@ GltfAsset GLTFLoader::Load(const std::filesystem::path& path, TextureTransformCo
                 }
             }
             BindMaterialVariants(
-                *file, primitive, materials, mesh, materialVariants.get(), variantTables);
+                *file, primitive, materials, mesh, materialVariants.get(),
+                repeatAdjustment ? instanceVariantTables : variantTables, repeatAdjustment);
             node->Add(std::move(mesh));
         }
     }

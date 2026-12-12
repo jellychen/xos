@@ -1,6 +1,6 @@
 /**
  * @file startup-stack.cc
- * @brief Linux-compatible AArch64 process input stack and auxiliary vector.
+ * @brief compatible AArch64 process input stack and auxiliary vector.
  */
 
 #include "compat/aarch64/startup-stack.h"
@@ -44,7 +44,7 @@ bool CopyStrings(
 /**
  * @brief Appends an aux vector tag and value.
  * @param output In/out kernel buffer cursor.
- * @param type Linux ELF auxiliary tag.
+ * @param type compatibility ELF auxiliary tag.
  * @param value Associated machine-word value.
  */
 void Append(uintptr_t*& output, uintptr_t type, uintptr_t value) noexcept {
@@ -55,7 +55,7 @@ void Append(uintptr_t*& output, uintptr_t type, uintptr_t value) noexcept {
 }  // namespace
 
 /**
- * @brief Encodes the Linux initial stack with a 16-byte aligned SP and zeroed registers.
+ * @brief Encodes the compatibility initial stack with a 16-byte aligned SP and zeroed registers.
  * @param space Destination for startup words and strings.
  * @param frame Frame receiving the entry and stack pointer.
  * @param top Top of the mapped initial stack.

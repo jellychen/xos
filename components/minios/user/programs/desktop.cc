@@ -671,7 +671,7 @@ void CommitPointer() noexcept {
 
 /**
  * @brief Translates the printable portion of a US keyboard layout.
- * @param code Linux key code supplied by the VirtIO keyboard.
+ * @param code input key code supplied by the VirtIO keyboard.
  * @return Printable ASCII, newline, backspace or zero.
  */
 char Character(uint16_t code) noexcept {

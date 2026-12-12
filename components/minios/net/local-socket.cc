@@ -1,0 +1,736 @@
+/**
+ * @file local-socket.cc
+ * @brief Page-backed local streams, datagrams, sequenced packets and pathname listeners.
+ */
+
+#include "net/local-socket.h"
+
+#include "abi/poll.h"
+#include "fs/file-system.h"
+#include "fs/node.h"
+#include "net/local-message.h"
+#include "user/include/sys/un.h"
+#include "net/socket.h"
+#include "net/socket-address.h"
+#include "process/epoll.h"
+#include "process/io-wait.h"
+#include "process/pipe-buffer.h"
+#include "process/pipe.h"
+
+namespace XOS::MiniOS::Detail {
+namespace {
+
+using namespace Abi;
+
+/**
+ * @brief Logical receive capacity. Aligned record lengths never straddle a page.
+ */
+constexpr size_t kCapacity = PipeBuffer::kDefault;
+constexpr size_t kHeader   = sizeof(uint32_t);
+constexpr size_t kMask     = kCapacity - 1;
+
+/**
+ * @brief One owned receive ring and a weak link broken on final peer close.
+ */
+struct LocalEndpoint : OpenDescription {
+    /**
+     * @brief Opposite endpoint while it has a descriptor, including aliases after fork.
+     */
+    LocalEndpoint* peer_;
+
+    /**
+     * @brief Pending connections are owned by their listener until accept succeeds.
+     */
+    LocalEndpoint* first_;
+    LocalEndpoint* last_;
+    LocalEndpoint* next_;
+    unsigned       pending_;
+    unsigned       backlog_;
+
+    /**
+     * @brief Only the binding endpoint pins the inode, accepted names are snapshots.
+     */
+    unsigned    inode_;
+    sockaddr_un local_;
+    sockaddr_un remote_;
+    unsigned    local_size_  = sizeof(sa_family_t);
+    unsigned    remote_size_ = sizeof(sa_family_t);
+    bool        connected_;
+
+    /**
+     * @brief Absolute byte cursor and ancillary records independent of ring wrap.
+     */
+    size_t       sequence_;
+    LocalMessage rights_;
+
+    /**
+     * @brief Direct I/O waiters and receive storage promoted to pages on demand.
+     */
+    WaitQueue  waiters_;
+    PipeBuffer input_;
+
+    /**
+     * @brief First readable offset and occupied bytes, including record padding.
+     */
+    size_t head_;
+    size_t used_;
+
+    /**
+     * @brief Socket type and independently closed directions.
+     */
+    unsigned type_;
+    bool     read_closed_;
+    bool     write_closed_;
+
+    /**
+     * @brief Checks for end of input once queued data is drained.
+     * @return True if no more writes can arrive.
+     */
+    [[nodiscard]] bool Eof() const noexcept {
+        return read_closed_ || !peer_ || peer_->write_closed_;
+    }
+
+    /**
+     * @brief Checks the connection before attempting to publish more bytes.
+     * @return True if the other endpoint can still receive.
+     */
+    [[nodiscard]] bool CanSend() const noexcept {
+        return !write_closed_ && peer_ && !peer_->read_closed_;
+    }
+
+    /**
+     * @brief Reads the amount available without consuming data.
+     * @return Stream length or the payload of the first record.
+     */
+    [[nodiscard]] size_t Pending() noexcept {
+        if (type_ == kStream || !used_) {
+            return used_;
+        }
+        uint32_t size;
+        __builtin_memcpy(&size, input_.At(head_), sizeof(size));
+        return size;
+    }
+};
+
+/**
+ * @brief Each alias group retains one endpoint, independently of the peer.
+ */
+constinit KernelObjectPool<LocalEndpoint> g_endpoints;
+constinit LocalEndpoint*                  g_bound[kInodeCount]{};
+
+/**
+ * @brief Counts bytes occupied by one message in the circular buffer.
+ * @param length Payload length bounded by receive capacity.
+ * @return Header plus payload rounded up to the next header boundary.
+ */
+size_t RecordBytes(size_t length) noexcept {
+    return kHeader + ((length + kHeader - 1) & ~(kHeader - 1));
+}
+
+/**
+ * @brief Refreshes edge observers before waking direct and multiplexed waiters.
+ * @param socket LocalEndpoint whose state changed.
+ * @param posted Newly produced events, zero for consumption only.
+ */
+void Publish(LocalEndpoint& socket, uint16_t posted) noexcept {
+    NotifyReadiness(socket, posted);
+    if (posted) {
+        WakeIoWaiters(socket.waiters_);
+        WakeIoWaiters(MultiplexedIoWaitQueue());
+    }
+}
+
+/**
+ * @brief Leaves queued input on the surviving peer intact for reads before EOF.
+ * @param file Last alias of a local endpoint.
+ */
+void Release(OpenDescription& file) noexcept {
+    auto& socket = static_cast<LocalEndpoint&>(file);
+    if (socket.inode_) {
+        g_bound[socket.inode_] = nullptr;
+        ReleaseSocketNode(socket.inode_);
+    }
+    if (socket.backlog_) {
+        while (socket.first_) {
+            auto* child   = socket.first_;
+            socket.first_ = child->next_;
+            Release(*child);
+        }
+        WakeIoWaiters(MultiplexedIoWaitQueue());
+    }
+    if (socket.peer_) {
+        socket.peer_->peer_ = nullptr;
+        Publish(*socket.peer_, kPollHangup | kPollReadMask | kPollPeerClosed | kPollWriteMask);
+    }
+    WakeIoWaiters(socket.waiters_);
+    socket.input_.Release();
+    g_endpoints.Destroy(socket);
+}
+
+/**
+ * @brief Copies a possibly truncated socket address and its full length.
+ * @param name Stored address.
+ * @param size Address length including family.
+ * @param space Caller address space.
+ * @param address User sockaddr location.
+ * @param length Pointer to the input capacity and returned full size.
+ * @return Zero or a negative errno.
+ */
+int WriteName(
+    const sockaddr_un& name,
+    uint32_t           size,
+    AddressSpace&      space,
+    uintptr_t          address,
+    uintptr_t          length) noexcept {
+    uint32_t capacity;
+    if (!space.Read(&capacity, length, sizeof(capacity))) {
+        return -kFault;
+    }
+    const uint32_t count = capacity < size ? capacity : size;
+    if (!space.PrepareWrite(address, count) || !space.PrepareWrite(length, sizeof(size))) {
+        return -kFault;
+    }
+    static_cast<void>(space.WriteDirect(address, &name, count));
+    static_cast<void>(space.WriteDirect(length, &size, sizeof(size)));
+    return 0;
+}
+
+/**
+ * @brief Allocates an endpoint without publishing a descriptor.
+ * @param type Transport and optional creation flags.
+ * @return Owned endpoint or null.
+ */
+LocalEndpoint* NewEndpoint(unsigned type) noexcept {
+    auto* socket = g_endpoints.Create();
+    if (socket) {
+        socket->kind_             = DescriptorKind::LOCAL_SOCKET;
+        socket->status_           = kReadWrite | (type & kOpenNonblock);
+        socket->type_             = type & ~kSocketCreationFlags;
+        socket->release_          = Release;
+        socket->local_.sun_family = socket->remote_.sun_family = kUnix;
+    }
+    return socket;
+}
+
+/**
+ * @brief Reads one bounded pathname and performs bind or connect.
+ * @param process Caller and filesystem view.
+ * @param socket Endpoint being named or connected.
+ * @param args User address and length in slots one and two.
+ * @param bind True to create an inode.
+ * @return Zero, negative error or wait marker for a full queue.
+ */
+int AddressOperation(
+    Process&        process,
+    LocalEndpoint&  socket,
+    const uint64_t* args,
+    bool            bind) noexcept {
+    sockaddr_un name{};
+    if (args[2] <= sizeof(name.sun_family) || args[2] > sizeof(name)) {
+        return -kInvalid;
+    }
+    if (!process.space_.Read(&name, args[1], args[2])) {
+        return -kFault;
+    }
+    if (name.sun_family != kUnix || !name.sun_path[0] || socket.type_ == kDatagram) {
+        return -kUnsupported;
+    }
+    unsigned length = 0;
+    while (length < sizeof(name.sun_path) && name.sun_path[length]) {
+        ++length;
+    }
+    if (length == sizeof(name.sun_path)) {
+        return -kNameTooLong;
+    }
+    if (socket.backlog_ || (bind && socket.inode_)) {
+        return -kInvalid;
+    }
+    if (socket.connected_) {
+        return -kIsConnected;
+    }
+    const int node = LocalSocketNode(process, name.sun_path, bind);
+    if (node < 0) {
+        return node;
+    }
+    if (bind) {
+        socket.local_      = name;
+        socket.local_size_ = sizeof(name.sun_family) + length + 1;
+        socket.inode_      = node;
+        g_bound[node]      = &socket;
+        return 0;
+    }
+    auto* listener = g_bound[node];
+    if (!listener || !listener->backlog_ || listener->type_ != socket.type_) {
+        return -kConnectionRefused;
+    }
+    if (listener->pending_ >= listener->backlog_) {
+        return socket.status_ & kOpenNonblock ? -kAgain : kWaitForIo;
+    }
+    auto* child = NewEndpoint(socket.type_);
+    if (!child) {
+        return -kNoMemory;
+    }
+    __builtin_memcpy(&child->local_, &listener->local_, sizeof(child->local_));
+    __builtin_memcpy(&socket.remote_, &listener->local_, sizeof(socket.remote_));
+    child->local_size_ = socket.remote_size_ = listener->local_size_;
+    __builtin_memcpy(&child->remote_, &socket.local_, sizeof(child->remote_));
+    child->remote_size_ = socket.local_size_;
+    child->connected_ = socket.connected_ = true;
+    child->peer_                          = &socket;
+    socket.peer_                          = child;
+    if (listener->last_) {
+        listener->last_->next_ = child;
+    } else {
+        listener->first_ = child;
+    }
+    listener->last_ = child;
+    ++listener->pending_;
+    Publish(*listener, kPollReadMask);
+    Publish(socket, kPollWriteMask);
+    return 0;
+}
+
+/**
+ * @brief Accepts a queued endpoint only after all fallible operations.
+ * @param process Owner of the new slot.
+ * @param listener Named listening socket.
+ * @param args Listener and optional output address.
+ * @param flags Atomic socket creation flags.
+ * @return Descriptor, negative error or wait marker.
+ */
+int AcceptLocal(
+    Process&        process,
+    LocalEndpoint&  listener,
+    const uint64_t* args,
+    uint64_t        flags) noexcept {
+    if (!listener.backlog_ || (flags & ~kSocketCreationFlags)) {
+        return -kInvalid;
+    }
+    auto* child = listener.first_;
+    if (!child) {
+        return listener.status_ & kOpenNonblock ? -kAgain : kWaitForIo;
+    }
+    if (args[1]) {
+        const int error =
+            WriteName(child->remote_, child->remote_size_, process.space_, args[1], args[2]);
+        if (error) {
+            return error;
+        }
+    }
+    const int fd = ClaimDescriptor(process, *child, flags & kOpenCloseOnExec ? kCloseOnExec : 0);
+    if (fd < 0) {
+        return fd;
+    }
+    child->status_ |= flags & kOpenNonblock;
+    listener.first_ = child->next_;
+    child->next_    = nullptr;
+    if (!--listener.pending_) {
+        listener.last_ = nullptr;
+    }
+    Publish(listener, 0);
+    WakeIoWaiters(MultiplexedIoWaitQueue());
+    return fd;
+}
+
+}  // namespace
+
+/**
+ * @brief Opens an unbound endpoint for pathname connection or listening.
+ * @param process Caller owning the new descriptor.
+ * @param args Domain, type and protocol.
+ * @return New descriptor or negative error.
+ */
+int OpenLocalSocket(Process& process, const uint64_t* args) noexcept {
+    const auto type = args[1] & ~kSocketCreationFlags;
+    if (type != kStream && type != kSequencePacket) {
+        return -kSocketTypeUnsupported;
+    }
+    if (args[2]) {
+        return -kProtocolUnsupported;
+    }
+    auto* socket = NewEndpoint(args[1]);
+    if (!socket) {
+        return -kNoMemory;
+    }
+    const int fd = ClaimDescriptor(process, *socket, args[1] & kOpenCloseOnExec ? kCloseOnExec : 0);
+    if (fd < 0) {
+        g_endpoints.Destroy(*socket);
+    }
+    return fd;
+}
+
+/**
+ * @brief Creates both endpoints before publishing any user-visible descriptor numbers.
+ * @param process Caller retaining its descriptor table and user memory.
+ * @param args Socketpair arguments.
+ * @return Zero or a negative error after undoing partial installation.
+ */
+int OpenLocalPair(Process& process, const uint64_t* args) noexcept {
+    if (args[0] != kUnix) {
+        return -kFamilyUnsupported;
+    }
+    const uint64_t type = args[1] & ~kSocketCreationFlags;
+    if (type != kStream && type != kDatagram && type != kSequencePacket) {
+        return -kSocketTypeUnsupported;
+    }
+    if (args[2]) {
+        return -kProtocolUnsupported;
+    }
+    int pair[2];
+    if (!process.space_.PrepareWrite(args[3], sizeof(pair))) {
+        return -kFault;
+    }
+    LocalEndpoint* ends[2];
+    const unsigned flags = (args[1] & kOpenCloseOnExec) ? kCloseOnExec : 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        ends[i] = NewEndpoint(args[1]);
+        if (ends[i]) {
+            auto& socket      = *ends[i];
+            socket.connected_ = true;
+            pair[i]           = ClaimDescriptor(process, socket, flags);
+            if (pair[i] < 0) {
+                g_endpoints.Destroy(socket);
+            }
+        } else {
+            pair[i] = -kNoMemory;
+        }
+        if (pair[i] < 0) {
+            if (i) {
+                process.descriptors_.Reset(pair[0]);
+            }
+            return pair[i];
+        }
+    }
+    ends[0]->peer_ = ends[1];
+    ends[1]->peer_ = ends[0];
+    static_cast<void>(process.space_.WriteDirect(args[3], pair, sizeof(pair)));
+    return 0;
+}
+
+/**
+ * @brief Copies one logical operation and publishes indices only after successful validation.
+ * @param process Owner of user buffers.
+ * @param file Local endpoint.
+ * @param vectors User scatter/gather ranges.
+ * @param entries Range count.
+ * @param length Total byte capacity.
+ * @param reading True for a receive.
+ * @param flags Per-call message flags.
+ * @param message Optional ancillary data snapshot.
+ * @return Completed length or an error or restart marker.
+ */
+int TransferLocal(
+    Process&         process,
+    OpenDescription& file,
+    const IoVectors& vectors,
+    unsigned         entries,
+    size_t           length,
+    bool             reading,
+    uint64_t         flags,
+    LocalMessage*    message) noexcept {
+    auto&          socket = static_cast<LocalEndpoint&>(file);
+    const bool     record = socket.type_ != kStream;
+    const unsigned supported =
+        kDontWait | (reading ? kPeek | (record ? kTruncated : 0) : kNoSignal);
+    if (flags & ~static_cast<uint64_t>(supported)) {
+        return -kUnsupported;
+    }
+    const int wait = (flags & kDontWait) || (file.status_ & kOpenNonblock) ? -kAgain : kWaitForIo;
+    if (!socket.connected_) {
+        return -kNotConnected;
+    }
+    if (!record && !length) {
+        if (reading && message) {
+            message->header_.msg_controllen = 0;
+        }
+        return 0;
+    }
+    if (reading) {
+        if (!socket.used_) {
+            if (message) {
+                message->header_.msg_controllen = 0;
+            }
+            return socket.Eof() ? 0 : wait;
+        }
+        const size_t available =
+            record ? socket.Pending() : socket.rights_.Prefix(socket.sequence_, socket.used_);
+        const size_t count    = length < available ? length : available;
+        const size_t cursor   = (socket.head_ + (record ? kHeader : 0)) & kMask;
+        const size_t consumed = record ? RecordBytes(available) : count;
+        const size_t end      = socket.sequence_ + consumed;
+        if (!socket.rights_.Prepare(process, end, message)) {
+            return -kFault;
+        }
+        if (const int error =
+                socket.input_.CopyUser(process.space_, cursor, vectors, entries, count, true)) {
+            return error;
+        }
+        if (record && count < available && message) {
+            message->header_.msg_flags |= kTruncated;
+        }
+        if (message || socket.rights_.first_) {
+            socket.rights_.Deliver(process, end, message, flags & kPeek);
+        }
+        if (!(flags & kPeek)) {
+            socket.sequence_ = end;
+            socket.head_     = (socket.head_ + consumed) & kMask;
+            socket.used_ -= consumed;
+            if (!socket.used_) {
+                socket.head_ = 0;
+                socket.input_.Release();
+            }
+            Publish(socket, 0);
+            if (socket.peer_) {
+                Publish(*socket.peer_, kPollWriteMask);
+            }
+        }
+        return static_cast<int>((flags & kTruncated) ? available : count);
+    }
+
+    if (!socket.CanSend()) {
+        return !socket.peer_ && socket.type_ == kDatagram ? -kConnectionRefused : -kBrokenPipe;
+    }
+    if (record && length > kCapacity - kHeader) {
+        return -kMessageSize;
+    }
+    LocalEndpoint& peer  = *socket.peer_;
+    const size_t   room  = kCapacity - peer.used_;
+    const size_t   count = length < room ? length : room;
+    const size_t   total = record ? RecordBytes(length) : count;
+    if (!room || total > room) {
+        return wait;
+    }
+    const size_t tail = (peer.head_ + peer.used_) & kMask;
+    if (!peer.input_.ReserveMessage(tail, total)) {
+        return -kNoMemory;
+    }
+    const size_t cursor = (tail + (record ? kHeader : 0)) & kMask;
+    if (const int error =
+            peer.input_.CopyUser(process.space_, cursor, vectors, entries, count, false)) {
+        return error;
+    }
+    if (record) {
+        const uint32_t payload = count;
+        __builtin_memcpy(peer.input_.At(tail), &payload, sizeof(payload));
+    }
+    if (message) {
+        peer.rights_.Append(*message, peer.sequence_ + peer.used_, total);
+    }
+    peer.used_ += total;
+    Publish(socket, 0);
+    Publish(peer, kPollReadMask);
+    return static_cast<int>(count);
+}
+
+/**
+ * @brief Exchanges a pipe prefix with a local stream, moving aligned pages.
+ * @param process Caller for releasing ancillary data on consumption.
+ * @param file Connected local stream.
+ * @param buffer Pipe ring with stable ownership.
+ * @param offset First readable or writable pipe byte.
+ * @param limit Maximum transferable bytes after applying pipe bounds.
+ * @param toSocket True to send, false to receive.
+ * @param nonblock Return EAGAIN instead of waiting.
+ * @return Byte count, EOF, negative error or wait marker.
+ */
+int SpliceLocal(Process& process, OpenDescription& file, PipeBuffer& buffer,
+                size_t offset, size_t limit, bool toSocket, bool nonblock) noexcept {
+    auto& socket = static_cast<LocalEndpoint&>(file);
+    if (socket.type_ != kStream || !socket.connected_) {
+        return -kInvalid;
+    }
+    const int wait = nonblock || (file.status_ & kOpenNonblock) ? -kAgain : kWaitForIo;
+    if (toSocket) {
+        if (!socket.CanSend()) {
+            return -kBrokenPipe;
+        }
+        auto& peer = *socket.peer_;
+        const size_t room = kCapacity - peer.used_;
+        const size_t count = limit < room ? limit : room;
+        if (!count) {
+            return wait;
+        }
+        const size_t tail = (peer.head_ + peer.used_) & kMask;
+        if (!peer.input_.Transfer(buffer, offset, tail, count, true)) {
+            return -kNoMemory;
+        }
+        peer.used_ += count;
+        Publish(socket, 0);
+        Publish(peer, kPollReadMask);
+        return static_cast<int>(count);
+    }
+    if (!socket.used_) {
+        return socket.Eof() ? 0 : wait;
+    }
+    if (!limit) {
+        return wait;
+    }
+    const size_t available = socket.rights_.Prefix(socket.sequence_, socket.used_);
+    const size_t count = limit < available ? limit : available;
+    if (!buffer.Transfer(socket.input_, socket.head_, offset, count, true)) {
+        return -kNoMemory;
+    }
+    socket.sequence_ += count;
+    socket.rights_.Deliver(process, socket.sequence_, nullptr, false);
+    socket.used_ -= count;
+    socket.head_ = (socket.head_ + count) & kMask;
+    if (!socket.used_) {
+        socket.head_ = 0;
+        socket.input_.Release();
+    }
+    Publish(socket, 0);
+    if (socket.peer_) {
+        Publish(*socket.peer_, kPollWriteMask);
+    }
+    return static_cast<int>(count);
+}
+
+/**
+ * @brief Applies connection operations to an existing local endpoint.
+ * @param process Calling process.
+ * @param file Borrowed endpoint.
+ * @param call Translated operation.
+ * @param args Original syscall arguments.
+ * @return Byte count, status, negative errno or restart marker.
+ */
+int DispatchLocalSocket(
+    Process&         process,
+    OpenDescription& file,
+    Syscall          call,
+    const uint64_t*  args) noexcept {
+    auto& socket = static_cast<LocalEndpoint&>(file);
+    switch (call) {
+    case Syscall::BIND:
+    case Syscall::CONNECT: return AddressOperation(process, socket, args, call == Syscall::BIND);
+    case Syscall::LISTEN:
+        if (!socket.inode_ || socket.connected_) {
+            return -kInvalid;
+        }
+        socket.backlog_ = static_cast<int>(args[1]) < 0
+                              ? 4097
+                              : (args[1] >= 4096 ? 4097 : static_cast<unsigned>(args[1]) + 1);
+        Publish(socket, 0);
+        WakeIoWaiters(MultiplexedIoWaitQueue());
+        return 0;
+    case Syscall::ACCEPT:
+    case Syscall::ACCEPT4:
+        return AcceptLocal(process, socket, args, call == Syscall::ACCEPT4 ? args[3] : 0);
+    case Syscall::SENDMSG:
+    case Syscall::RECVMSG:  return TransferMessage(process, file, args, call == Syscall::RECVMSG);
+    case Syscall::READ:
+    case Syscall::WRITE:
+    case Syscall::SEND:
+    case Syscall::RECV:
+    case Syscall::SENDTO:
+    case Syscall::RECVFROM: {
+        const bool read =
+            call == Syscall::READ || call == Syscall::RECV || call == Syscall::RECVFROM;
+        const bool scalar = call == Syscall::READ || call == Syscall::WRITE;
+        if (call == Syscall::SENDTO && args[4]) {
+            return -kIsConnected;
+        }
+        const bool     address = call == Syscall::RECVFROM && args[4];
+        const uint32_t unnamed = 0;
+        if (address && !process.space_.PrepareWrite(args[5], sizeof(unnamed))) {
+            return -kFault;
+        }
+        const IoVectors buffer{args[1], args[2]};
+        const int       result =
+            TransferLocal(process, file, buffer, 1, args[2], read, scalar ? 0 : args[3]);
+        if (result >= 0 && address) {
+            static_cast<void>(process.space_.WriteDirect(args[5], &unnamed, sizeof(unnamed)));
+        }
+        return result;
+    }
+    case Syscall::GETPEERNAME:
+        return socket.connected_
+                   ? WriteName(
+                         socket.remote_, socket.remote_size_, process.space_, args[1], args[2])
+                   : -kNotConnected;
+    case Syscall::GETSOCKNAME:
+        return WriteName(socket.local_, socket.local_size_, process.space_, args[1], args[2]);
+    case Syscall::GETSOCKOPT:
+        if (args[1] != kSocketLevel || (args[2] != kSocketType && args[2] != kSocketError)) {
+            return -kNoProtocolOption;
+        }
+        return WriteSocketOption(
+            process.space_, args[2] == kSocketType ? socket.type_ : 0, args[3], args[4]);
+    case Syscall::SHUTDOWN: {
+        if (!socket.connected_) {
+            return -kNotConnected;
+        }
+        if (args[1] > 2) {
+            return -kInvalid;
+        }
+        const bool read  = args[1] != 1 && !socket.read_closed_;
+        const bool write = args[1] != 0 && !socket.write_closed_;
+        if (read || write) {
+            socket.read_closed_ |= read;
+            socket.write_closed_ |= write;
+            constexpr uint16_t eof = kPollReadMask | kPollPeerClosed;
+            Publish(socket, (read ? eof : 0) | (write ? kPollWriteMask : 0));
+            if (socket.peer_) {
+                Publish(*socket.peer_, (write ? eof : 0) | (read ? kPollWriteMask : 0));
+            }
+        }
+        return 0;
+    }
+    default: return -kUnsupported;
+    }
+}
+
+/**
+ * @brief Computes EOF and backpressure from both halves of the connection.
+ * @param file Borrowed endpoint.
+ * @return Poll-compatible readiness mask.
+ */
+uint16_t LocalSocketEvents(OpenDescription& file) noexcept {
+    auto& socket = static_cast<LocalEndpoint&>(file);
+    if (socket.backlog_) {
+        return socket.pending_ ? kPollReadMask : 0;
+    }
+    if (!socket.connected_) {
+        return kPollWriteMask | kPollHangup;
+    }
+    uint16_t events = socket.used_ ? kPollReadMask : 0;
+    if (socket.Eof()) {
+        events |= kPollReadMask | kPollPeerClosed;
+    }
+    if (!socket.CanSend() || LocalAvailable(file, false)) {
+        events |= kPollWriteMask;
+    }
+    if (!socket.peer_ || (socket.Eof() && !socket.CanSend())) {
+        events |= kPollHangup;
+    }
+    return events;
+}
+
+/**
+ * @brief Reads payload capacity without exposing internal framing.
+ * @param file Borrowed endpoint.
+ * @param reading True to return the next receive length.
+ * @return Available byte count.
+ */
+size_t LocalAvailable(OpenDescription& file, bool reading) noexcept {
+    auto& socket = static_cast<LocalEndpoint&>(file);
+    if (reading) {
+        return socket.backlog_ ? socket.pending_ : socket.Pending();
+    }
+    if (!socket.CanSend()) {
+        return 0;
+    }
+    const size_t room = kCapacity - socket.peer_->used_;
+    return socket.type_ == kStream ? room : (room > kHeader ? room - kHeader : 0);
+}
+
+/**
+ * @brief Selects the endpoint queue for blocking I/O and descriptor changes.
+ * @param file Open resource.
+ * @return LocalEndpoint queue or null.
+ */
+WaitQueue* LocalWaitQueue(OpenDescription& file) noexcept {
+    return file.kind_ == DescriptorKind::LOCAL_SOCKET ? &static_cast<LocalEndpoint&>(file).waiters_
+                                                      : nullptr;
+}
+
+}  // namespace XOS::MiniOS::Detail

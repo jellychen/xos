@@ -4,6 +4,7 @@
  */
 
 #include "process/signal.h"
+#include "process/profile.h"
 
 #include "abi/syscall.h"
 #include "arch/arm64/clock.h"
@@ -68,7 +69,7 @@ SignalInfo Dequeue(Thread& thread, uint64_t eligible) noexcept {
                                 ? thread.pending_signals_
                                 : thread.process_->pending_signals_;
     if (number < kFirstRealtimeSignal) {
-        queue.pending_ &= ~bit;
+        __atomic_store_n(&queue.pending_, queue.pending_ & ~bit, __ATOMIC_RELEASE);
         return queue.info_[number - 1];
     }
 
@@ -86,7 +87,7 @@ SignalInfo Dequeue(Thread& thread, uint64_t eligible) noexcept {
     }
     queue.realtime_count_ = retained;
     if (!more) {
-        queue.pending_ &= ~bit;
+        __atomic_store_n(&queue.pending_, queue.pending_ & ~bit, __ATOMIC_RELEASE);
     }
     return result;
 }
@@ -131,7 +132,9 @@ bool QueueSignal(SignalQueue& queue, SignalInfo info) noexcept {
     } else if ((queue.pending_ & bit) == 0) {
         queue.info_[info.number_ - 1] = info;
     }
-    queue.pending_ |= bit;
+    // CPU 0 is the only writer. Leased threads sample only the bitset,
+    // never queue payloads, before changing their own masks.
+    __atomic_store_n(&queue.pending_, queue.pending_ | bit, __ATOMIC_RELEASE);
     return true;
 }
 
@@ -141,7 +144,7 @@ bool QueueSignal(SignalQueue& queue, SignalInfo info) noexcept {
  * @param mask Set of signals to discard.
  */
 void DiscardSignals(SignalQueue& queue, uint64_t mask) noexcept {
-    queue.pending_ &= ~mask;
+    __atomic_store_n(&queue.pending_, queue.pending_ & ~mask, __ATOMIC_RELEASE);
     unsigned retained = 0;
     for (unsigned index = 0; index < queue.realtime_count_; ++index) {
         const SignalInfo entry = queue.realtime_[index];
@@ -167,8 +170,9 @@ uint64_t PendingSignals(const Thread& thread) noexcept {
  * @return Unblocked signals outside the synchronous wait set.
  */
 uint64_t DeliverableSignals(const Thread& thread) noexcept {
-    const uint64_t available =
-        PendingSignals(thread) & ~(thread.signal_mask_ | thread.wait_signals_);
+    // CPU 0 may inspect a leased thread while its worker changes the mask.
+    const uint64_t mask = __atomic_load_n(&thread.signal_mask_, __ATOMIC_ACQUIRE);
+    const uint64_t available = PendingSignals(thread) & ~(mask | thread.wait_signals_);
     return thread.process_->stopped_ ? available & SignalBit(kSigKill) : available;
 }
 
@@ -276,20 +280,33 @@ int ChangeSignalMask(Thread& thread, const uint64_t* args) noexcept {
     if (args[1] != 0 && !space.Read(&incoming, args[1], sizeof(incoming))) {
         return -kFault;
     }
-    if (args[2] != 0 && !space.Write(args[2], &thread.signal_mask_, sizeof(thread.signal_mask_))) {
+    const uint64_t previous = __atomic_load_n(&thread.signal_mask_, __ATOMIC_RELAXED);
+    if (args[2] != 0 && !space.Write(args[2], &previous, sizeof(previous))) {
         return -kFault;
     }
     if (args[1] != 0) {
         if (args[0] == 0) {
-            thread.signal_mask_ |= incoming;
+            incoming |= previous;
         } else if (args[0] == 1) {
-            thread.signal_mask_ &= ~incoming;
-        } else {
-            thread.signal_mask_ = incoming;
+            incoming = previous & ~incoming;
         }
-        thread.signal_mask_ &= ~Abi::kUnblockableSignals;
+        __atomic_store_n(&thread.signal_mask_, incoming & ~Abi::kUnblockableSignals, __ATOMIC_RELEASE);
     }
     return 0;
+}
+
+bool TryWorkerSignalMask(Thread& thread, uint64_t* args) noexcept {
+    const Process& process = *thread.process_;
+    // Unblocking a pending signal requires delivery before resuming user
+    // execution. Leave both the user buffer and the old mask intact on fallback.
+    if (__atomic_load_n(&thread.pending_signals_.pending_, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&process.pending_signals_.pending_, __ATOMIC_ACQUIRE) ||
+        process.space_.NeedsPager() ||
+        (args[2] && !process.space_.CanWriteDirect(args[2], sizeof(thread.signal_mask_)))) {
+        return false;
+    }
+    args[0] = ChangeSignalMask(thread, args);
+    return true;
 }
 
 /**
@@ -417,6 +434,11 @@ uint64_t InterruptForSignal(Thread& thread, const SignalAction& action) noexcept
         return mask;
     }
 
+    // A signal handler can perform its own I/O. Close the interrupted
+    // attempt before entering it, even when SA_RESTART will reissue the call.
+    if (thread.io_begin_) {
+        CompleteProfileIo(thread, true);
+    }
     const uint64_t call      = thread.frame_.registers_[8];
     const bool     multiplex = thread.process_->compat_abi_
                                    ? call == 22 || call == 441 || call == static_cast<uint64_t>(CompatCall::PPOLL) ||

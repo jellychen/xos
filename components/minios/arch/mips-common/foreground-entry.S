@@ -140,12 +140,25 @@ MiniOSMipsForegroundException:
     nop
     mfc0 $t0, $14
     addiu $t0, $t0, 4
-    mtc0 $t0, $14
+    /* Nested timer and UART IRQs must use the kernel wait shim. Preserve
+       the user EPC and return mode before allowing a syscall to sleep. */
+    sw $t0, 104($sp)
+    mfc0 $t1, $12
+    sw $t1, 108($sp)
+    addiu $t2, $zero, -32
+    and $t1, $t1, $t2
+    mtc0 $t1, $12
+    ehb
     move $a3, $a2
     move $a2, $a1
     move $a1, $a0
     jal MiniOSForegroundSyscall
     move $a0, $v0
+    lw $t0, 104($sp)
+    lw $t1, 108($sp)
+    mtc0 $t0, $14
+    mtc0 $t1, $12
+    ehb
     b .Lrestore
     sw $v0, 24($sp)
 

@@ -1,15 +1,15 @@
 /**
  * @file scene-ssr.h
- * @brief Adapt the common screen reflection kernels to native D3D12 resources.
+ * @brief Adapt the screen reflection kernels to native D3D12 resources.
  */
 
 #ifndef NXR_ADAPTER_D3D12_SHADER_POSTPROCESS_SCENE_SSR_H
 #define NXR_ADAPTER_D3D12_SHADER_POSTPROCESS_SCENE_SSR_H
 
-#include "../../../../glsl-screen-reflections.h"
-#include "../../../../reflection-history-shading.h"
-#include "../../../../rough-reflection-sampling.h"
-#include "../../../../world-reflection-shading.h"
+#include "reflection-history-shading.h"
+#include "rough-reflection-sampling.h"
+#include "screen-reflections-kernel.h"
+#include "world-reflection-shading.h"
 #include "../environment.h"
 
 #include <string>
@@ -70,7 +70,6 @@ cbuffer SceneReflectionControls : register(b1) {
 #define environmentImage environmentAtlas
 #define texelFetch(source, pixel, level) source.Load(int3(pixel, level))
 #define textureLod(source, uv, level) source.SampleLevel(linearClamp, uv, level)
-#define NXR_HLSL_REFLECTION
 #define NXR_REFLECTION_LOOP [loop]
 #define NXR_REFLECTION_ENTRY float4 NXR_SSR_STAGE(Varying input) : SV_Target
 #define NXR_REFLECTION_OUTPUT(color) return (color)
@@ -108,11 +107,11 @@ float3 ReflectionEnvironment(float3 ray, float roughness, float4 settings) {
         AtlasLayout(float2(width, height), settings.w < 0.0));
 }
 )hlsl")
-        .append(glslScreenReflectionTools)
-        .append(reflectionHistoryShading)
-        .append(worldReflectionShading)
-        .append(roughReflectionSampling)
-        .append(glslScreenReflections);
+        .append(kD3D12ScreenReflectionTools)
+        .append(kD3D12ReflectionHistoryShading)
+        .append(kD3D12WorldReflectionShading)
+        .append(kD3D12RoughReflectionSampling)
+        .append(kD3D12ScreenReflections);
 }
 
 }  // namespace XOS::Nerion::Detail::D3D

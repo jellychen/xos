@@ -8,6 +8,7 @@
 #include "composite.h"
 #include "rasterizer.h"
 #include "../opt/composite-opt.h"
+#include "../opt/fill.h"
 #include "../geometry/path-geometry.h"
 
 #include <algorithm>
@@ -74,6 +75,22 @@ bool SolidTileCache::Draw(
                                              entry.bounds_.bottom_ + yOffset > clip.bottom_)) {
             return false;
         }
+
+        /*
+         * Binary tiles reach this point only after the full hull passes the clip test.
+         * Opaque spans replace the destination without loading either bitmap.
+         */
+        if (!entry.opaque_.empty()) {
+            const auto  stride = target.StridePixels();
+            auto* const base   = target.Pixels().data();
+            for (const auto& run : entry.opaque_) {
+                for (int y = run.top_ + yOffset; y < run.bottom_ + yOffset; ++y) {
+                    FillRun(
+                        base + y * stride + (run.left_ + xOffset), run.right_ - run.left_, color);
+                }
+            }
+            return true;
+        }
         const auto visible = clip.Intersect(
             {entry.content_.left_ + xOffset,
              entry.content_.top_ + yOffset,
@@ -85,7 +102,7 @@ bool SolidTileCache::Draw(
             }
             const int  tileX = entry.bounds_.left_ + xOffset;
             const int  tileY = entry.bounds_.top_ + yOffset;
-            const auto src   = entry.image_->Pixels();
+            const auto src   = std::as_const(*entry.image_).Pixels();
             const auto dst   = target.Pixels();
 #if defined(XOS_PICASSO_SIMD)
             static const auto blend = SelectImageBlendKernel();
@@ -107,7 +124,8 @@ bool SolidTileCache::Draw(
                                 static_cast<std::size_t>(y) * target.StridePixels() + left + tileX,
                                 right - left),
                             src.subspan(
-                                static_cast<std::size_t>(y - tileY) * entry.image_->Width() + left,
+                                static_cast<std::size_t>(y - tileY) * entry.image_->StridePixels() +
+                                    left,
                                 right - left));
                     }
                 };
@@ -158,6 +176,7 @@ bool SolidTileCache::Draw(
     if (!InPathDomain(bounds, xOffset, yOffset)) {
         return false;
     }
+
     /*
      * Binary gap merging projects crossings onto the physical clip edges.
      * A tile rasterized before that projection is reusable only when fully visible.
@@ -197,7 +216,13 @@ bool SolidTileCache::Draw(
     tile.tolerance_ = tolerance;
     tile.opacity_   = opacity;
 
-    int nontransparent = 0;
+    /*
+     * Bound interval metadata independently from the bitmap. Complex masks
+     * continue to use the existing dense or sparse tile blitter.
+     */
+    bool opaque         = antialias == Antialias::NONE && opacity == 255 && (color >> 24) == 255;
+    int  nontransparent = 0;
+
     /**
      * @brief Stores the premultiplied source values corresponding to exact geometric coverage.
      * @param region Covered source-local pixels.
@@ -208,6 +233,14 @@ bool SolidTileCache::Draw(
         const auto masked = weight == 255 ? color : ScalePixel(color, weight);
         if (masked == 0) {
             return;
+        }
+        if (opaque) {
+            if (coverage == 255 && tile.opaque_.size() < 256) {
+                tile.opaque_.push_back(region);
+            } else {
+                opaque = false;
+                tile.opaque_.clear();
+            }
         }
         nontransparent += (region.right_ - region.left_) * (region.bottom_ - region.top_);
         tile.content_.left_   = std::min(tile.content_.left_, region.left_);
@@ -234,6 +267,7 @@ bool SolidTileCache::Draw(
         [](void* data, RasterBounds region, unsigned coverage) {
             (*static_cast<decltype(shade)*>(data))(region, coverage);
         });
+
     /*
      * Analyze small reusable masks once. Sparse strokes often cover a few
      * edge pixels with a wide empty interior. Keep the ordinary rectangle
@@ -243,13 +277,13 @@ bool SolidTileCache::Draw(
                                 ? 0
                                 : (tile.content_.right_ - tile.content_.left_) *
                                       (tile.content_.bottom_ - tile.content_.top_);
-    if (width >= 16 && contentArea >= 256 && 2 * nontransparent < contentArea) {
+    if (!opaque && width >= 16 && contentArea >= 256 && 2 * nontransparent < contentArea) {
         std::vector<SolidTileRow> rows(static_cast<std::size_t>(height));
         int                       covered = 0;
         for (int y = 0; y < height; ++y) {
-            auto pixels = tile.image_->Pixels().subspan(static_cast<std::size_t>(y) * width, width);
-            int  left   = 0;
-            int  right  = width;
+            const auto pixels = std::as_const(*tile.image_).Row(y);
+            int        left   = 0;
+            int        right  = width;
             while (left < right && pixels[left] == 0) {
                 ++left;
             }

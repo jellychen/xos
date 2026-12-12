@@ -1,12 +1,13 @@
 /**
  * @file shadows.h
- * @brief Connect native depth comparison and shader bindings to the shared shadow filter.
+ * @brief Connect native depth comparison and shader bindings to the shadow filter.
  */
 
 #ifndef NXR_ADAPTER_D3D12_SHADER_SHADOWS_H
 #define NXR_ADAPTER_D3D12_SHADER_SHADOWS_H
 
-#include "../../../shadow-lighting.h"
+#include "shadow-lighting.h"
+
 #include <string>
 #include <string_view>
 
@@ -70,7 +71,7 @@ void ShadowAlphaFragment(ShadowAlphaVarying input) {
 )hlsl";
 
 /**
- * @brief Compile one shared sampling algorithm with HLSL syntax and native comparison sampling.
+ * @brief Compile one depth sampling algorithm with HLSL syntax and native comparison sampling.
  * @param source Raster shader text to which the shadow declarations and lookups are appended.
  */
 inline void AppendShadowSampling(std::string& source) {
@@ -94,14 +95,14 @@ SamplerComparisonState shadowSampler : register(s7);
 float3 NxrUnit(float3 value) { return value * rsqrt(max(dot(value,value),1e-20)); }
 
 )hlsl");
-    source.append(shadowLightingType);
+    source.append(kD3D12ShadowLightingType);
     source.append("cbuffer ShadowConstants : register(b3) { ShadowData shadowData; };\n");
 
     /*
      * HLSL uses a scalar cast for broadcast. Metal and GLSL spell the same operation as
      * a vector constructor. Translate just those scalar constructors before compilation.
      */
-    std::string filters{shadowLightingFunctions};
+    std::string filters{kD3D12ShadowLightingFunctions};
     for (const auto scalar : {"0.0", "0.5", "-0.002", "0.002", "shadowData.atlas.w - 0.5"}) {
         const auto from = "float2(" + std::string{scalar} + ")";
         const auto to   = "(float2)(" + std::string{scalar} + ")";

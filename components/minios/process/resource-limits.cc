@@ -11,22 +11,20 @@ namespace XOS::MiniOS::Detail {
 
 /**
  * @brief Validates new limits before copying out the old values or changing either bound.
- * @param process Current process, shared by all its threads.
+ * @param caller Owner of both user buffers.
+ * @param target Process selected and synchronized by the scheduler.
  * @param args PID, resource, optional new limits, optional old limits.
  * @return Zero or a negative errno.
  */
-int ChangeResourceLimit(Process& process, const uint64_t* args) noexcept {
-    auto* bound = const_cast<rlimit*>(process.limits_.Find(args[1]));
+int ChangeResourceLimit(Process& caller, Process& target, const uint64_t* args) noexcept {
+    const auto bound = ResourceLimits::Find(args[1]);
     if (!bound) {
         return -Abi::kInvalid;
     }
-    if (args[0] && args[0] != process.id_) {
-        return -Abi::kNoThread;
-    }
-    const rlimit previous = *bound;
+    const rlimit previous = target.limits_.*bound;
     rlimit       value    = previous;
     if (args[2]) {
-        if (!process.space_.Read(&value, args[2], sizeof(value))) {
+        if (!caller.space_.Read(&value, args[2], sizeof(value))) {
             return -Abi::kFault;
         }
         if (value.rlim_cur > value.rlim_max) {
@@ -36,12 +34,14 @@ int ChangeResourceLimit(Process& process, const uint64_t* args) noexcept {
             return -Abi::kPermission;
         }
     }
-    if (args[3] && !process.space_.Write(args[3], &previous, sizeof(previous))) {
+    if (args[3] && !caller.space_.Write(args[3], &previous, sizeof(previous))) {
         return -Abi::kFault;
     }
-    *bound = value;
-    if (args[1] == RLIMIT_AS) {
-        process.space_.SetLimit(value.rlim_cur);
+    if (args[2]) {
+        target.limits_.*bound = value;
+        if (args[1] == RLIMIT_AS) {
+            target.space_.SetLimit(value.rlim_cur);
+        }
     }
     return 0;
 }

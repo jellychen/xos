@@ -28,6 +28,8 @@
 #include "user/include/sched.h"
 #include "user/include/signal.h"
 #include "user/include/spawn.h"
+#include "user/include/semaphore.h"
+#include "user/include/mqueue.h"
 #include "user/include/stdio.h"
 #include "user/include/stdlib.h"
 #include "user/include/sys/ioctl.h"
@@ -35,6 +37,7 @@
 #include "user/include/sys/select.h"
 #include "user/include/sys/resource.h"
 #include "user/include/sys/socket.h"
+#include "user/include/sys/sysctl.h"
 #include "user/include/sys/stat.h"
 #include "user/include/sys/uio.h"
 #include "user/include/sys/wait.h"
@@ -532,11 +535,16 @@ extern "C" int pthread_detach(pthread_t thread) noexcept {
     return static_cast<int>(-Invoke(Syscall::DETACH_THREAD, thread));
 }
 
+extern "C" void MiniOSReleaseDynamicTls() noexcept __attribute__((weak));
+
 /**
  * @brief Finishes the caller while retaining its result for collection.
  * @param result User pointer value to return to the joiner.
  */
 extern "C" [[noreturn]] void pthread_exit(void* result) noexcept {
+    if (MiniOSReleaseDynamicTls) {
+        MiniOSReleaseDynamicTls();
+    }
     MiniOSCollectHeap();
     Invoke(Syscall::EXIT_THREAD, reinterpret_cast<uintptr_t>(result));
     __builtin_unreachable();
@@ -820,6 +828,12 @@ extern "C" int msync(void* address, size_t length, int flags) noexcept {
         reinterpret_cast<uintptr_t>(address), length, flags)));
 }
 
+/** @brief Changes reclaim hints for a mapped range. */
+extern "C" int madvise(void* address, size_t length, int advice) noexcept {
+    return static_cast<int>(PosixResult(Invoke(
+        Syscall::MADVISE, reinterpret_cast<uintptr_t>(address), length, advice)));
+}
+
 /** @brief Updates an existing page range without transferring ownership. */
 extern "C" int mprotect(void* address, size_t length, int protection) noexcept {
     return static_cast<int>(PosixResult(Invoke(Syscall::MPROTECT,
@@ -846,6 +860,19 @@ extern "C" int munmap(void* address, size_t length) noexcept {
  */
 extern "C" int socket(int domain, int type, int protocol) noexcept {
     return static_cast<int>(PosixResult(Invoke(Syscall::SOCKET, domain, type, protocol)));
+}
+
+/**
+ * @brief Creates two local endpoints in one descriptor transaction.
+ * @param domain Local address family.
+ * @param type Communication semantics and descriptor creation flags.
+ * @param protocol Default transport selector.
+ * @param pair Writable array of two descriptor numbers.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int socketpair(int domain, int type, int protocol, int pair[2]) noexcept {
+    return static_cast<int>(PosixResult(
+        Invoke(Syscall::SOCKETPAIR, domain, type, protocol, reinterpret_cast<uintptr_t>(pair))));
 }
 
 /**
@@ -1210,6 +1237,57 @@ extern "C" int accept(int fd, sockaddr* address, socklen_t* length) noexcept {
 }
 
 /**
+ * @brief Accepts a local socket with flags applied before publication.
+ * @param fd Listening endpoint.
+ * @param address Optional peer address.
+ * @param length Address capacity and actual length.
+ * @param flags New descriptor flags.
+ * @return Descriptor or -1 with errno set.
+ */
+extern "C" int accept4(int fd, sockaddr* address, socklen_t* length, int flags) noexcept {
+    return static_cast<int>(PosixResult(Invoke(Syscall::ACCEPT4, fd,
+        reinterpret_cast<uintptr_t>(address), reinterpret_cast<uintptr_t>(length), flags)));
+}
+
+/**
+ * @brief Sends an exact range from a synced packed file to an external IPv4 UDP peer.
+ * @param socket Output datagram descriptor.
+ * @param input Readable ordinary file.
+ * @param offset Explicit position, leaving the shared file offset intact.
+ * @param length Payload size between 1 and 1024 bytes.
+ * @param destination Peer IPv4 socket address.
+ * @param size Address length.
+ * @return Payload bytes or -1 with errno set. Retry EAGAIN after neighbor discovery.
+ */
+extern "C" ssize_t minios_sendfileto(int socket, int input, off_t offset, size_t length,
+                                      const sockaddr* destination, socklen_t size) noexcept {
+    return PosixResult(Invoke(Syscall::SENDFILETO, socket, input, offset, length,
+                              reinterpret_cast<uintptr_t>(destination), size));
+}
+
+/**
+ * @brief Sends payload and control data in one operation.
+ * @param fd Local endpoint.
+ * @param message Borrowed message.
+ * @param flags Send flags.
+ * @return Payload count or -1 with errno set.
+ */
+extern "C" ssize_t sendmsg(int fd, const msghdr* message, int flags) noexcept {
+    return PosixResult(Invoke(Syscall::SENDMSG, fd, reinterpret_cast<uintptr_t>(message), flags));
+}
+
+/**
+ * @brief Receives payload and control data in one operation.
+ * @param fd Local endpoint.
+ * @param message Writable message.
+ * @param flags Receive flags.
+ * @return Payload count or -1 with errno set.
+ */
+extern "C" ssize_t recvmsg(int fd, msghdr* message, int flags) noexcept {
+    return PosixResult(Invoke(Syscall::RECVMSG, fd, reinterpret_cast<uintptr_t>(message), flags));
+}
+
+/**
  * @brief Sends through a connected TCP stream.
  * @param fd Stream descriptor.
  * @param buffer Borrowed bytes.
@@ -1309,6 +1387,14 @@ extern "C" int close_range(unsigned first, unsigned last, int flags) noexcept {
     return static_cast<int>(PosixResult(Invoke(Syscall::CLOSE_RANGE, first, last, flags)));
 }
 
+/** @brief Reads or exchanges a named system setting. */
+extern "C" int sysctlbyname(
+    const char* name, void* output, size_t* length, const void* input, size_t bytes) noexcept {
+    return static_cast<int>(PosixResult(Invoke(
+        Syscall::SYSCTLBYNAME, reinterpret_cast<uintptr_t>(name), reinterpret_cast<uintptr_t>(output),
+        reinterpret_cast<uintptr_t>(length), reinterpret_cast<uintptr_t>(input), bytes)));
+}
+
 /** @brief Opens a descriptor-backed kernel event queue. */
 extern "C" int kqueue(void) noexcept {
     return static_cast<int>(PosixResult(Invoke(Syscall::KQUEUE)));
@@ -1320,6 +1406,19 @@ extern "C" int kevent(int fd, const struct kevent* changes, int count, struct ke
     return static_cast<int>(PosixResult(Invoke(
         Syscall::KEVENT, fd, reinterpret_cast<uintptr_t>(changes), count,
         reinterpret_cast<uintptr_t>(events), capacity, reinterpret_cast<uintptr_t>(timeout))));
+}
+
+/**
+ * @brief Registers or releases fixed buffers on a mapped ring.
+ * @param fd Ring descriptor.
+ * @param opcode Registration operation.
+ * @param arg User vector metadata or null.
+ * @param count Number of vectors.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int io_uring_register(int fd, unsigned opcode, const void* arg, unsigned count) noexcept {
+    return static_cast<int>(PosixResult(Invoke(Syscall::IO_URING_REGISTER, fd, opcode,
+                                                reinterpret_cast<uintptr_t>(arg), count)));
 }
 
 /** @brief Creates the descriptor and copies negotiated queue geometry. */
@@ -1898,9 +1997,18 @@ extern "C" int getpeername(int fd, sockaddr* address, socklen_t* length) noexcep
         reinterpret_cast<uintptr_t>(length))));
 }
 
+extern "C" int minios_suspend(unsigned milliseconds) noexcept {
+    return static_cast<int>(PosixResult(Invoke(Syscall::SYSTEM_SUSPEND, milliseconds)));
+}
+
 /**
  * @brief Forks the calling process with POSIX parent and child return values.
  */
+extern "C" pid_t minios_container_fork() noexcept {
+    return static_cast<pid_t>(PosixResult(Invoke(Syscall::CONTAINER_FORK)));
+}
+
+/** @brief Creates a child in the current namespaces. */
 extern "C" pid_t fork() noexcept {
     return static_cast<pid_t>(PosixResult(Invoke(Syscall::FORK)));
 }
@@ -2618,4 +2726,66 @@ extern "C" int epoll_pwait2(
         reinterpret_cast<uintptr_t>(timeout),
         reinterpret_cast<uintptr_t>(mask),
         sizeof(sigset_t)));
+}
+
+extern "C" sem_t* sem_open(const char* name, int flags, ...) noexcept {
+    unsigned initial = 0;
+    if (flags & O_CREAT) {
+        va_list options;
+        va_start(options, flags);
+        static_cast<void>(va_arg(options, unsigned));
+        initial = va_arg(options, unsigned);
+        va_end(options);
+    }
+    const auto result = PosixResult(Invoke(Syscall::SEM_OPEN, reinterpret_cast<uintptr_t>(name),
+                                           flags, initial));
+    return result < 0 ? SEM_FAILED : reinterpret_cast<sem_t*>(result);
+}
+
+extern "C" int sem_close(sem_t* value) noexcept {
+    return PosixResult(Invoke(Syscall::SEM_CLOSE, reinterpret_cast<uintptr_t>(value)));
+}
+
+extern "C" int sem_unlink(const char* name) noexcept {
+    return PosixResult(Invoke(Syscall::SEM_UNLINK, reinterpret_cast<uintptr_t>(name)));
+}
+
+extern "C" mqd_t mq_open(const char* name, int flags, ...) noexcept {
+    const mq_attr* attr = nullptr;
+    if (flags & O_CREAT) {
+        va_list options;
+        va_start(options, flags);
+        static_cast<void>(va_arg(options, unsigned));
+        attr = va_arg(options, const mq_attr*);
+        va_end(options);
+    }
+    return PosixResult(Invoke(Syscall::MQ_OPEN, reinterpret_cast<uintptr_t>(name), flags,
+                              reinterpret_cast<uintptr_t>(attr)));
+}
+
+extern "C" int mq_close(mqd_t queue) noexcept {
+    return close(queue);
+}
+
+extern "C" int mq_unlink(const char* name) noexcept {
+    return PosixResult(Invoke(Syscall::MQ_UNLINK, reinterpret_cast<uintptr_t>(name)));
+}
+
+extern "C" int mq_send(mqd_t queue, const char* data, size_t size, unsigned priority) noexcept {
+    return PosixResult(Invoke(Syscall::MQ_SEND, queue, reinterpret_cast<uintptr_t>(data),
+                              size, priority));
+}
+
+extern "C" ssize_t mq_receive(mqd_t queue, char* data, size_t size, unsigned* priority) noexcept {
+    return PosixResult(Invoke(Syscall::MQ_RECEIVE, queue, reinterpret_cast<uintptr_t>(data),
+                              size, reinterpret_cast<uintptr_t>(priority)));
+}
+
+extern "C" int mq_getattr(mqd_t queue, mq_attr* attr) noexcept {
+    return PosixResult(Invoke(Syscall::MQ_ATTR, queue, 0, reinterpret_cast<uintptr_t>(attr)));
+}
+
+extern "C" int mq_setattr(mqd_t queue, const mq_attr* attr, mq_attr* old) noexcept {
+    return PosixResult(Invoke(Syscall::MQ_ATTR, queue, reinterpret_cast<uintptr_t>(attr),
+                              reinterpret_cast<uintptr_t>(old)));
 }

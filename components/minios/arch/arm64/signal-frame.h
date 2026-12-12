@@ -15,13 +15,13 @@ namespace XOS::MiniOS::Detail {
 /**
  * @brief Maps the executable user trampoline used when a handler returns.
  * @param space Address space being prepared for its initial entry.
- * @param linuxAbi True when the restorer should use Linux rt_sigreturn.
+ * @param compatAbi True when the restorer should use compatibility rt_sigreturn.
  * @return True when the executable page and trampoline were installed.
  */
-[[nodiscard]] bool InstallSignalTrampoline(AddressSpace& space, bool linuxAbi) noexcept;
+[[nodiscard]] bool InstallSignalTrampoline(AddressSpace& space, bool compatAbi) noexcept;
 
 /**
- * @brief Writes one Linux-shaped siginfo_t record for a synchronous wait.
+ * @brief Writes one compatible siginfo_t record for a synchronous wait.
  * @param space Calling address space.
  * @param output Checked user destination.
  * @param info Kernel-owned signal metadata.
@@ -31,7 +31,7 @@ namespace XOS::MiniOS::Detail {
 WriteUserSignalInfo(AddressSpace& space, uintptr_t output, const SignalInfo& info) noexcept;
 
 /**
- * @brief Saves the interrupted context in the Linux AArch64 signal-frame layout.
+ * @brief Saves the interrupted context in the compatibility AArch64 signal-frame layout.
  * @param thread Selected thread, with its FPSIMD registers live.
  * @param action Handler action.
  * @param info Signal metadata.

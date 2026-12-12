@@ -105,7 +105,7 @@ void Encoder::ResolveScreenLighting(
          * Independent scratch preserves the rear layer already bound by transmission.
          */
         const PixelRect full{0, 0, target.size_.width_, target.size_.height_};
-        auto& source = CaptureBackdrop(target, full, false, false, &reflection_backdrops_);
+        auto& source = CaptureBackdrop(target, full, false, false, false, &reflection_backdrops_);
         ResolveReflections(frame, pass, lighting, target, source, guides, environment);
         opaque = source.color_.Get();
     }

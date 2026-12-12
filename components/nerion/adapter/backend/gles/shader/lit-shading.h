@@ -11,7 +11,7 @@ namespace XOS::Nerion::Detail {
 /**
  * @brief Define normalization, derivatives and normal mapping for this backend.
  */
-inline constexpr auto litNormalFunctions = R"shader(
+inline constexpr auto kGlesLitNormalFunctions = R"shader(
 NXR_CONSTANT float nxrInvPi = 0.3183098861837907;
 
 float NxrSaturate(float x) {
@@ -63,7 +63,7 @@ float3 NxrBumpedNormal(float3 n, float3 position, float2 heightGradient, float f
 /**
  * @brief Read the packed Fresnel coefficients through this backend's material bindings.
  */
-inline constexpr auto litDfgSampling = R"shader(// Interpolate the same base-255 coefficients as the hardware lookup. This path is used
+inline constexpr auto kGlesLitDfgSampling = R"shader(// Interpolate the same base-255 coefficients as the hardware lookup. This path is used
 // when the direction map borrows its texture slot on hardware with 16 fragment samplers.
 float2 NxrDfgTexel(ivec2 texel) {
     ivec2 edge = clamp(texel, ivec2(0), ivec2(15));
@@ -93,7 +93,7 @@ float2 NxrDfgLookup(float2 uv, bool mappedAnisotropy) {
 /**
  * @brief Lighting evaluation shared by both fragment entry points.
  */
-inline constexpr auto litShadingBody = R"shader(
+inline constexpr auto kGlesLitShadingBody = R"shader(
     // These flags are uniform per draw. Missing maps evaluate to their exact white fallback.
     int materialMaps = int(material[5].w);
     float4 rasterCoverage = float4(float(alphaToCoverage), rasterMaterial.coverage.y, clipCoverage, 0.0);
@@ -187,7 +187,7 @@ inline constexpr auto litShadingBody = R"shader(
         float roughness = 1.0;
         float coatTransmittance = 1.0;
 #endif
-        float4 color = NxrShadowMaterialColor(NXR_SHADOW_MATERIAL_ARGUMENTS gl_FragCoord,
+        float4 color = NxrShadowMaterialColor(gl_FragCoord,
             worldPosition, normal, material[0].rgb, material[7].w, (materialMaps & 524288) != 0);
         if (alphaToCoverage) {
             color *= clipCoverage;

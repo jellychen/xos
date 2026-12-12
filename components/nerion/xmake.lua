@@ -179,7 +179,7 @@ target("nerion")
         "(adapter/backend/backend.h)", "(compositor/frame-status.h)",
         "(adapter/backend/gles/gles-binding.h)",
         "(platform/*.h)", "(platform/apple/*.h)",
-        "(renderable/*.h)",
+        "(renderable/*.h)", "(scene/helper/*.h)", "(scene/helpers.h)",
         "(scene/geometry.h)", "(scene/primitives.h)", "(scene/primitive/*.h)", "(scene/query/*.h)", "(scene/group.h)", "(scene/mesh.h)",
         "(scene/geometry-attributes.h)", "(scene/geometry-bounds.h)", "(scene/geometry-group.h)",
         "(scene/draw-range.h)",
@@ -188,7 +188,7 @@ target("nerion")
         "(scene/morph-channel.h)", "(scene/morph-target.h)", "(scene/morph-weights.h)",
         "(scene/material/*.h)", "(scene/ibl/environment.h)",
         "(scene/ibl/environment-box.h)", "(scene/ibl/environment-lobe.h)",
-        "(scene/object-3d.h)",
+        "(scene/object-3d.h)", "(scene/object-transform.h)",
         "(scene/object-outline.h)",
         "(scene/light/*.h)", "(scene/camera/*.h)", "(scene/scene.h)", "(scene/scene-bounds.h)",
         "(scene/clipping-plane.h)",
@@ -210,7 +210,7 @@ target("nerion")
         "asset/geometry/*.cc", "asset/image/*.cc", "asset/model/*.cc",
         "utils/*.cc", "animation/*.cc", "scene/ibl/*.cc",
         "scene/camera/*.cc", "scene/light/*.cc", "scene/primitive/*.cc", "scene/query/*.cc",
-        "scene/material/*.cc", "renderable/*.cc")
+        "scene/material/*.cc", "scene/helper/*.cc", "renderable/*.cc")
     on_load(function (target)
         if selection_error then
             raise("%s", selection_error)
@@ -243,28 +243,22 @@ target("nerion")
         before_build(function (target)
             local available = table.wrap(target:get("defines"))
             local root = path.join(target:scriptdir(), "tracer", "backend")
-            local shaders = {
-                {"NXR_TRACER_HAS_METAL", "apple/trace-compute.metal", "kMetalComputeSource"},
-                {"NXR_TRACER_HAS_METAL", "apple/trace-raytracing.metal", "kMetalRayTracingSource"},
-                {"NXR_TRACER_HAS_METAL", "apple/path-trace.metal", "kMetalPathSource"},
-                {"NXR_TRACER_HAS_CUDA", "cuda/trace-compute.cu", "kCudaTraceSource"},
-                {"NXR_TRACER_HAS_CUDA", "cuda/path-trace.cu", "kCudaPathSource"},
-                {"NXR_TRACER_HAS_DIRECTX", "windows/trace-compute.hlsl", "kDirectXTraceSource"},
-                {"NXR_TRACER_HAS_DIRECTX", "windows/path-trace.hlsl", "kDirectXPathSource"},
-                {"NXR_TRACER_HAS_WEBGPU", "webassembly/trace-compute.wgsl", "kWebGpuTraceShader"},
-                {"NXR_TRACER_HAS_WEBGPU", "webassembly/path-trace.wgsl", "kWebGpuPathShader"}
-            }
-            local sources = {}
-            for _, shader in ipairs(shaders) do
-                if table.contains(available, shader[1]) then
-                    local source = io.readfile(path.join(root, shader[2]))
-                    table.insert(sources, 'inline constexpr char ' .. shader[3] ..
+            --[[
+                Pack only one backend per generated header. Windows may enable
+                Direct3D and CUDA together, with separate shader dependencies.
+            ]]
+            local function package_shaders(define, backend, stages)
+                if not table.contains(available, define) then
+                    return
+                end
+                local dir = path.join(target:autogendir(), "tracer", backend, "shader")
+                local output = path.join(dir, "trace-sources.h")
+                local sources = {}
+                for _, stage in ipairs(stages) do
+                    local source = io.readfile(path.join(root, backend, "shader", stage[1]))
+                    table.insert(sources, 'inline constexpr char ' .. stage[2] ..
                         '[] = R"nxr_shader(\n' .. source .. ')nxr_shader";\n')
                 end
-            end
-            if #sources ~= 0 then
-                local dir = path.join(target:autogendir(), "tracer")
-                local output = path.join(dir, "trace-shader-sources.h")
                 local content = "#pragma once\n\nnamespace XOS::Nerion::Detail {\n" ..
                     table.concat(sources, "\n") .. "}  // namespace XOS::Nerion::Detail\n"
                 if not os.isfile(output) or io.readfile(output) ~= content then
@@ -272,6 +266,24 @@ target("nerion")
                     io.writefile(output, content)
                 end
             end
+
+            package_shaders("NXR_TRACER_HAS_METAL", "apple", {
+                {"trace-compute.metal", "kMetalComputeSource"},
+                {"trace-raytracing.metal", "kMetalRayTracingSource"},
+                {"path-trace.metal", "kMetalPathSource"}
+            })
+            package_shaders("NXR_TRACER_HAS_CUDA", "cuda", {
+                {"trace-compute.cu", "kCudaTraceSource"},
+                {"path-trace.cu", "kCudaPathSource"}
+            })
+            package_shaders("NXR_TRACER_HAS_DIRECTX", "windows", {
+                {"trace-compute.hlsl", "kDirectXTraceSource"},
+                {"path-trace.hlsl", "kDirectXPathSource"}
+            })
+            package_shaders("NXR_TRACER_HAS_WEBGPU", "webassembly", {
+                {"trace-compute.wgsl", "kWebGpuTraceShader"},
+                {"path-trace.wgsl", "kWebGpuPathShader"}
+            })
         end)
         add_files("tracer/*.cc")
         -- iPadOS and Wear OS use the iOS and Android ABIs respectively.
@@ -431,10 +443,14 @@ target("nerion")
             add_packages("tbb", {public = true})
         end
     end
+    --[[
+        The public Scene and Environment headers expose GLM types. Applications
+        depending only on Nerion must inherit the selected headers in either mode.
+    ]]
     if glm_root and glm_root ~= "" then
-        add_includedirs(path.join(glm_root, "include"))
+        add_includedirs(path.join(glm_root, "include"), {public = true})
     else
-        add_packages("glm")
+        add_packages("glm", {public = true})
     end
     if stb_root and stb_root ~= "" then
         add_sysincludedirs(path.join(stb_root, "include"))

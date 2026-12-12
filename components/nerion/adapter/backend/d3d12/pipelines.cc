@@ -3,9 +3,11 @@
  * @brief Material-independent Direct3D 12 pipeline creation and shader bytecode reuse.
  */
 
+#include "shader/pbr-shading.h"
+#include "shader/postprocess/post-noise-shading.h"
+#include "shader/punctual-light-shading.h"
+#include "shader/wide-line-cap-shading.h"
 #include "pipelines.h"
-#include "../../pbr-shading.h"
-#include "../../../postprocess/post-noise-shading.h"
 #include "lit-material.h"
 #include "root-bindings.h"
 #include "substrate-material.h"
@@ -28,8 +30,6 @@
 #include "shader/sprites.h"
 #include "shader/deformation.h"
 #include "shader/vertex-height.h"
-#include "../../punctual-light-shading.h"
-#include "../../wide-line-cap-shading.h"
 #include "../../../scene/vertex.h"
 #include "shader/postprocess/bokeh.h"
 #include "shader/postprocess/color-effects.h"
@@ -111,6 +111,7 @@ Pipelines::Pipelines(ID3D12Device* device, std::size_t capacity)
     constexpr D3D12_DESCRIPTOR_RANGE coreMaps[]{
         {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, LitMaterial::map_count_, kSurfaceTextureRegister, 0, 0},
         {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, kLitHeightTextureRegister, 0, LitMaterial::height_slot_},
+        {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, kPairedTextureRegister, 0, LitMaterial::paired_slot_},
         {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, kRectAreaTextureRegister, 0, LitMaterial::binding_count_}};
     parameters[kCoreImagesRoot].ParameterType     = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameters[kCoreImagesRoot].ShaderVisibility  = D3D12_SHADER_VISIBILITY_ALL;
@@ -300,8 +301,11 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
     constexpr unsigned kSceneGiHistoryEntry   = kSceneGiEntry + 3;
     constexpr unsigned kSceneSsrSlot          = kSceneGiSlot + 4;
     constexpr unsigned kSceneSsrEntry         = kSceneGiHistoryEntry + 1;
-    constexpr unsigned kOutputCopySlot        = kSceneSsrSlot + 2;
-    constexpr unsigned kOutputCopyEntry       = kSceneSsrEntry + 2;
+    constexpr unsigned kMirroredResolveSlot   = kSceneSsrSlot + 2;
+    constexpr unsigned kMirroredResolveEntry  = kSceneSsrEntry + 2;
+    constexpr unsigned kOutputCopySlot        = kMirroredResolveSlot + 1;
+    constexpr unsigned kOutputCopyEntry       = kMirroredResolveEntry + 1;
+    static_assert(kOutputCopySlot < std::tuple_size_v<decltype(shaders_)>);
     constexpr unsigned kLitShaderIndices[]{10, 11, 17, 18, 20, 21, 22, 23};
     const auto         shader = [&](unsigned cacheSlot) -> D3D12_SHADER_BYTECODE {
         const bool substrate = cacheSlot >= kSubstrateShaderBase && cacheSlot < kColorEffectShader;
@@ -413,6 +417,7 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
             "SceneGiHistoryFragment",
             "SceneSsrTraceFragment",
             "SceneSsrResolveFragment",
+            "MirroredResolveFragment",
             "OutputCopyFragment"};
         const bool vertex = index < 3 || index == 9 || (index >= 12 && index <= 14) ||
                             (index >= 42 && index <= 45) || index == 48 || index == 50 ||
@@ -486,7 +491,7 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
             } else if (index == 16 || index == 24) {
                 source.append(kShadowMaskShader);
             } else if (index == 25) {
-                source.append(kPostNoiseShading).append(kColorEffectsShader);
+                source.append(kD3D12PostNoiseShading).append(kColorEffectsShader);
             } else if (index == 26) {
                 source = kUnrealBloomCompositeShader;
             } else if (index == 27) {
@@ -498,16 +503,22 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
             } else if (index == 31 || index == 32) {
                 source = kOutlineShader;
             } else if (index == 36 || index == 37) {
-                source.append(kPostNoiseShading).append(kHalftoneShader);
+                source.append(kD3D12PostNoiseShading).append(kHalftoneShader);
             } else if (index == 38) {
                 source.append(kRenderPixelatedShader);
             } else if (index == 39 || index == 40) {
-                source.append(punctualLightShading)
+                source.append(kD3D12PunctualLightShading)
                     .append(kEnvironmentShader)
                     .append(kLitSurfaceShader)
                     .append(kNormalShader);
             } else if (index == 41) {
                 AppendOcclusionShader(source);
+            } else if (index == kMirroredResolveEntry) {
+                /*
+                 * A multisample SRV occupies the standard image slot. Use
+                 * its own declaration so no Texture2D alias can be sampled.
+                 */
+                source = kMirroredResolveShader;
             } else if (index == kOutputCopyEntry) {
                 source.append(kOutputCopyShader);
             } else if (index >= kSceneSsrEntry) {
@@ -525,13 +536,13 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
                  */
                 PrependMaterialCube(source);
                 source.insert(0, "#define NXR_LIT_CUBE 1\n");
-                source.append(punctualLightShading)
+                source.append(kD3D12PunctualLightShading)
                     .append(kEnvironmentShader)
                     .append(kMaterialCubeSampling);
                 if (index >= kClassicCubeEntry + 2) {
                     AppendShadowSampling(source);
                 }
-                source.append(kLitSurfaceShader).append(kPbrEnvironmentAlbedo).append(kLitShader);
+                source.append(kLitSurfaceShader).append(kD3D12PbrEnvironmentAlbedo).append(kLitShader);
             } else if (basicCube) {
                 if (index == kBasicCubeEntry) {
                     source.append(kEnvironmentShader)
@@ -543,13 +554,13 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
                  * Toon needs the same punctual and shadow geometry as Lambert but
                  * uses its own ramp and skips the glossy and environment lobes.
                  */
-                source.append(punctualLightShading).append(kEnvironmentShader);
+                source.append(kD3D12PunctualLightShading).append(kEnvironmentShader);
                 if (index >= kToonEntry + 2) {
                     AppendShadowSampling(source);
                 }
                 source.append(kLitSurfaceShader);
                 AppendToon(source);
-                source.append(kPbrEnvironmentAlbedo).append(kLitShader);
+                source.append(kD3D12PbrEnvironmentAlbedo).append(kLitShader);
             } else if (index >= kMatcapEntry) {
                 source.append(kLitSurfaceShader);
                 AppendMatcap(source);
@@ -570,7 +581,7 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
             } else if (index >= 50) {
                 const bool quad = index == 51 || index == 53;
                 source.append(kWideLineControlsShader)
-                    .append(kWideLineCapShading)
+                    .append(kD3D12WideLineCapShading)
                     .append(quad ? kWideLineQuadShader : kWideLineShader);
             } else if (index == 48 || index == 49) {
                 source.append(kGaussianShader);
@@ -582,7 +593,7 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
             } else if (index >= 33) {
                 source.append(kSmaaShader);
             } else if (index >= 9 && index != 19) {
-                source.append(punctualLightShading).append(kEnvironmentShader);
+                source.append(kD3D12PunctualLightShading).append(kEnvironmentShader);
                 if (index == 17 || index == 18 || index >= 22) {
                     AppendShadowSampling(source);
                 }
@@ -600,7 +611,7 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
                      */
                     AppendRectArea(source);
                 }
-                source.append(kPbrEnvironmentAlbedo).append(kLitShader);
+                source.append(kD3D12PbrEnvironmentAlbedo).append(kLitShader);
             }
             /*
              * Ordinary meshes carry no hash varying and skip the fractional
@@ -785,6 +796,7 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
         kSceneGiSlot + 2,
         kSceneSsrSlot,
         kSceneSsrSlot + 1,
+        kMirroredResolveSlot,
         kOutputCopySlot};
     static_assert(std::size(kFragmentEntry) == unsigned(Program::OUTPUT_COPY) + 1);
     if (key.program_ != Program::SHADOW) {

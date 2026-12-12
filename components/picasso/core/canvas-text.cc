@@ -26,6 +26,12 @@ void Canvas::DrawText(
     GlyphCache&        cache,
     const Paint&       paint,
     const TextOptions& options) {
+#if defined(XOS_PICASSO_HAS_XPU)
+    if (device_ && !software_) {
+        DrawText(*cache.Layout(text, options), baseline, paint);
+        return;
+    }
+#endif
     if (recorder_) [[unlikely]] {
         DrawText(*cache.Layout(text, options), baseline, paint);
         return;
@@ -38,7 +44,7 @@ void Canvas::DrawText(
     const auto transform = RasterTransform();
     if (paint.antialias_ == Antialias::GRAY && transform.xx_ == 1 && transform.yy_ == 1 &&
         transform.xy_ == 0 && transform.yx_ == 0 && paint.style_ == PaintStyle::FILL &&
-        paint.fill_rule_ == FillRule::WINDING && paint.operation_ == BlendOperator::SOURCE_OVER &&
+        paint.fill_rule_ != FillRule::EVEN_ODD && paint.operation_ == BlendOperator::SOURCE_OVER &&
         !paint.pattern_ && !paint.gradient_ && !PathClip() &&
         Detail::TextTile::Draw(
             *raster_,

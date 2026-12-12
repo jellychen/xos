@@ -1,18 +1,18 @@
 /**
  * @file screen-reflections.h
- * @brief GLES texture bindings for the shared opaque screen-reflection shader.
+ * @brief GLES texture bindings for the opaque screen-reflection shader.
  */
 
 #ifndef NXR_ADAPTER_GLES_SCREEN_REFLECTIONS_SHADER_H
 #define NXR_ADAPTER_GLES_SCREEN_REFLECTIONS_SHADER_H
 
-#include "../../../../environment-box-shading.h"
-#include "../../../../glsl-environment-radiance.h"
-#include "../../../../glsl-screen-reflections.h"
-#include "../../../../glsl-screen-response.h"
-#include "../../../../reflection-history-shading.h"
-#include "../../../../rough-reflection-sampling.h"
-#include "../../../../world-reflection-shading.h"
+#include "../environment-box-shading.h"
+#include "../environment-radiance-kernel.h"
+#include "reflection-history-shading.h"
+#include "rough-reflection-sampling.h"
+#include "screen-reflections-kernel.h"
+#include "screen-response-kernel.h"
+#include "world-reflection-shading.h"
 
 #include <string>
 
@@ -27,7 +27,6 @@ namespace XOS::Nerion::Detail {
     constexpr auto inputs = R"glsl(
 precision highp float;
 precision highp int;
-#define NXR_GLES
 #define float2 vec2
 #define float3 vec3
 #define float4 vec4
@@ -58,15 +57,15 @@ vec4 NxrReadReflectionEmitter(uint index) {
     return std::string{"#version 300 es\n"}
         .append(composite ? "#define NXR_SSR_COMPOSITE\n" : "")
         .append(inputs)
-        .append(glslScreenResponse)
-        .append(glslEnvironmentRadiance)
-        .append(environmentBoxShading)
-        .append(glslScreenReflectionTools)
-        .append(glslReflectionHistoryInputs)
-        .append(reflectionHistoryShading)
-        .append(worldReflectionShading)
-        .append(roughReflectionSampling)
-        .append(glslScreenReflections);
+        .append(kGlesScreenResponse)
+        .append(kGlesEnvironmentRadiance)
+        .append(kGlesEnvironmentBoxShading)
+        .append(kGlesScreenReflectionTools)
+        .append(kGlesReflectionHistoryInputs)
+        .append(kGlesReflectionHistoryShading)
+        .append(kGlesWorldReflectionShading)
+        .append(kGlesRoughReflectionSampling)
+        .append(kGlesScreenReflections);
 }
 
 }  // namespace XOS::Nerion::Detail

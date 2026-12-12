@@ -12,6 +12,7 @@ XOS_COMPONENTS = {
     crypto                    = true,
     dll                       = true,
     ["flexbox-layouter"]      = true,
+    ["glsl-compiler"]         = true,
     hooker                    = true,
     ["include-blob"]           = true,
     ini                       = true,

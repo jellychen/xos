@@ -65,7 +65,7 @@ public:
         ConfigureOfficialRoom(room_);
         scene_.Add(model.scene_);
         scene_.SetMsaaSamples(4);
-        scene_.webgl_msaa_  = true;
+        scene_.mirrored_msaa_  = true;
         scene_.environment_ = target_->GetEnvironment();
         if (dispersion_) {
             // The glass grid uses the same room for reflection and the blurred backdrop.
@@ -106,7 +106,7 @@ public:
      * @return WebGL canvas output transform.
      */
     [[nodiscard]] OutputTransform Output() const noexcept {
-        return OutputTransform::WebGl(
+        return OutputTransform::DisplaySrgb(
             dispersion_ ? ToneMapping::NEUTRAL : ToneMapping::ACES_FILMIC);
     }
 

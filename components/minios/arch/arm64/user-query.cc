@@ -1,16 +1,19 @@
 /**
  * @file user-query.cc
- * @brief Handles immutable identity and clock queries without a scheduling round trip.
+ * @brief Handles queries on stable process state without a scheduling round trip.
  */
 
 #include "arch/arm64/user-query.h"
 
+#include "abi/file.h"
+#include "abi/scheduler.h"
 #include "abi/syscall.h"
 #include "arch/arm64/clock.h"
 #include "arch/arm64/mmu.h"
 #include "arch/arm64/smp.h"
 #include "compat/aarch64/call.h"
-#include "process/resource-limits.h"
+#include "process/task.h"
+#include "process/thread.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
@@ -41,6 +44,10 @@ bool ReadUserClock(
         result = 0;
         return true;
     }
+    // A missing file page must be resolved by the scheduler after recalling siblings.
+    if (space.NeedsPager()) {
+        return false;
+    }
     if (!space.Allows(output, sizeof(value), MemoryAccess::READ_WRITE)) {
         result = -kFault;
         return true;
@@ -50,50 +57,135 @@ bool ReadUserClock(
 
 }  // namespace
 
+bool TryWorkerMapping(Thread& thread, UserContext& frame) noexcept {
+    auto* args = frame.registers_;
+    if (!thread.exclusive_space_ || args[1] == 0 || args[1] > kUserPage) {
+        return false;
+    }
+    Process&      process = *thread.process_;
+    AddressSpace& space   = process.space_;
+    const bool    compat  = process.compat_abi_;
+    if (compat ? args[8] == static_cast<uint64_t>(CompatCall::MUNMAP)
+               : args[8] == static_cast<uint64_t>(Syscall::MUNMAP)) {
+        if (!space.TryUnmapPrivatePage(args[0], thread.lease_page_)) {
+            return false;
+        }
+        if (args[0] == thread.lease_page_) {
+            thread.lease_page_ = 0;
+        }
+        args[0] = 0;
+        return true;
+    }
+    const bool map = compat ? args[8] == static_cast<uint64_t>(CompatCall::MMAP)
+                            : args[8] == static_cast<uint64_t>(Syscall::MMAP);
+    if (!map || args[0] || args[2] != (kProtRead | kProtWrite) ||
+        args[3] != (kMapAnonymous | kMapPrivate) || (!compat && args[4] != UINT64_MAX) || args[5]) {
+        return false;
+    }
+    const uintptr_t address = space.FindFree(1);
+    if (address && space.Map(address, 1, MemoryAccess::READ_WRITE, 0,
+                             AddressSpace::Mapping::ANONYMOUS)) {
+        thread.lease_page_ = address;
+        args[0] = address;
+    } else {
+        // A failed local allocation may still succeed after CPU 0 reclaims cold pages.
+        return false;
+    }
+    return true;
+}
+
 /**
- * @brief Handles a whitelisted identity or clock call without accessing scheduler state.
- * @param identity Caller identity for the current CPU lease.
- * @param space Page mappings protected from change for the duration of the query.
- * @param frame User trap registers, with syscall number in x8 and result in x0.
- * @return True when the syscall is complete, including negative ABI results.
+ * @brief Reads thread-local state and process fields protected by the worker lease.
+ * @param thread Calling thread, retained until collection.
+ * @param frame Saved SVC registers. A fallback leaves every argument intact.
+ * @return True if the syscall is complete, including negative ABI results.
  */
-bool TryUserQuery(
-    const UserQueryIdentity& identity,
-    const AddressSpace&      space,
-    UserContext&             frame) noexcept {
-    auto*   registers = frame.registers_;
-    Syscall call      = static_cast<Syscall>(registers[8]);
-    if (identity.linux_abi_) {
+bool TryUserQuery(const Thread& thread, UserContext& frame) noexcept {
+    const Process&      process   = *thread.process_;
+    const AddressSpace& space     = process.space_;
+    auto*               registers = frame.registers_;
+    Syscall             call      = static_cast<Syscall>(registers[8]);
+    if (process.compat_abi_) {
         switch (static_cast<CompatCall>(registers[8])) {
-        case CompatCall::PRLIMIT64: call = Syscall::PRLIMIT; break;
-        case CompatCall::GETPID:        call = Syscall::GETPID; break;
-        case CompatCall::GETTID:        call = Syscall::GETTID; break;
-        case CompatCall::CLOCK_GETTIME: call = Syscall::CLOCK_GETTIME; break;
-        case CompatCall::CLOCK_GETRES:  call = Syscall::CLOCK_GETRES; break;
-        default:                        return false;
+        case CompatCall::FCNTL:                 call = Syscall::FCNTL; break;
+        case CompatCall::SCHED_GETSCHEDULER:    call = Syscall::SCHED_GETSCHEDULER; break;
+        case CompatCall::SCHED_GETPARAM:        call = Syscall::SCHED_GETPARAM; break;
+        case CompatCall::SCHED_RR_GET_INTERVAL: call = Syscall::SCHED_RR_GET_INTERVAL; break;
+        case CompatCall::PRLIMIT64:             call = Syscall::PRLIMIT; break;
+        case CompatCall::GETPID:                call = Syscall::GETPID; break;
+        case CompatCall::GETTID:                call = Syscall::GETTID; break;
+        case CompatCall::CLOCK_GETTIME:         call = Syscall::CLOCK_GETTIME; break;
+        case CompatCall::CLOCK_GETRES:          call = Syscall::CLOCK_GETRES; break;
+        default:                                return false;
         }
     }
     switch (call) {
+    case Syscall::FCNTL: {
+        /*
+         * Per-slot flags are only mutated after recalling this process. Status flags
+         * belong to open descriptions shared across processes and remain serialized.
+         */
+        if (registers[1] != kFcntlGetFd) {
+            return false;
+        }
+        const auto fd = registers[0];
+        registers[0]  = process.descriptors_.Contains(fd) ? process.descriptors_[fd].Flags()
+                                                          : static_cast<uint64_t>(-kBadDescriptor);
+        return true;
+    }
+    case Syscall::SCHED_GETSCHEDULER:
+    case Syscall::SCHED_GETPARAM:
+    case Syscall::SCHED_RR_GET_INTERVAL: {
+        if (registers[0] && registers[0] != thread.id_) {
+            return false;
+        }
+        const int policy = SchedulingPolicy(thread.priority_);
+        if (call == Syscall::SCHED_GETSCHEDULER) {
+            registers[0] = policy;
+            return true;
+        }
+        if (call == Syscall::SCHED_RR_GET_INTERVAL) {
+            const TimeValue interval{0, kThreadSliceNanoseconds};
+            if (!space.WriteDirect(registers[1], &interval, sizeof(interval))) {
+                return false;
+            }
+        } else {
+            const uintptr_t output = process.compat_abi_ ? 0 : registers[2];
+            if (output && !space.CanWriteDirect(output, sizeof(policy))) {
+                return false;
+            }
+            const int priority = static_cast<int>(thread.priority_);
+            if (!space.WriteDirect(registers[1], &priority, sizeof(priority))) {
+                return false;
+            }
+            if (output) {
+                static_cast<void>(space.WriteDirect(output, &policy, sizeof(policy)));
+            }
+        }
+        registers[0] = 0;
+        return true;
+    }
     case Syscall::CPU_COUNT:
         registers[0] = registers[0] ? OnlineCpuCount() : CpuCount();
         return true;
     case Syscall::PRLIMIT: {
-        if (registers[2] || (registers[0] && registers[0] != identity.process_id_)) {
+        if (registers[2] || (registers[0] && registers[0] != process.LocalId(process.id_))) {
             return false;
         }
-        const rlimit* limit = identity.limits_->Find(registers[1]);
+        const auto limit = ResourceLimits::Find(registers[1]);
         if (!limit) {
             registers[0] = -kInvalid;
             return true;
         }
-        if (registers[3] && !space.WriteDirect(registers[3], limit, sizeof(*limit))) {
+        if (registers[3] &&
+            !space.WriteDirect(registers[3], &(process.limits_.*limit), sizeof(rlimit))) {
             return false;
         }
         registers[0] = 0;
         return true;
     }
-    case Syscall::GETPID: registers[0] = identity.process_id_; return true;
-    case Syscall::GETTID: registers[0] = identity.thread_id_; return true;
+    case Syscall::GETPID:        registers[0] = process.LocalId(process.id_); return true;
+    case Syscall::GETTID:        registers[0] = thread.id_; return true;
     case Syscall::CLOCK_GETTIME:
     case Syscall::CLOCK_GETRES:
         return ReadUserClock(

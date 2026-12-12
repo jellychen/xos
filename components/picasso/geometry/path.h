@@ -27,7 +27,7 @@ enum class PathOperation;
 struct StrokeStyle;
 
 /**
- * @brief Stores contours in absolute coordinates and retains cubic control points.
+ * @brief Stores contours in absolute coordinates and retains quadratic and cubic controls.
  * @details Coordinates must be finite and in the interval [-1048576, 1048576].
  */
 class Path {
@@ -39,10 +39,27 @@ public:
     Path() = default;
 
     /**
+     * @brief Selects the default interior convention for subsequent draws and queries.
+     * @param rule Path default, with PATH resetting to winding.
+     */
+    void SetFillRule(FillRule rule) noexcept {
+        fill_rule_ = rule == FillRule::PATH ? FillRule::WINDING : rule;
+    }
+
+    /**
+     * @brief Applies an optional explicit interior convention.
+     * @param rule Requested convention.
+     * @return Concrete winding or even-odd rule.
+     */
+    [[nodiscard]] FillRule ResolveFillRule(FillRule rule = FillRule::PATH) const noexcept {
+        return rule == FillRule::PATH ? fill_rule_ : rule;
+    }
+
+    /**
      * @brief Copies the commands while allowing other readers to prepare the source geometry.
      * @param other Path to copy.
      */
-    Path(const Path& other) : commands_(other.commands_) {
+    Path(const Path& other) : commands_(other.commands_), fill_rule_(other.fill_rule_) {
     }
 
     /**
@@ -52,7 +69,8 @@ public:
      */
     Path& operator=(const Path& other) {
         if (this != &other) {
-            commands_ = other.commands_;
+            commands_  = other.commands_;
+            fill_rule_ = other.fill_rule_;
             subdivision_.reset();
         }
         return *this;
@@ -104,7 +122,7 @@ public:
     void CubicTo(Point control1, Point control2, Point end);
 
     /**
-     * @brief Adds a quadratic Bézier by elevating it to a cubic.
+     * @brief Appends a native quadratic Bézier without rounding its control point.
      * @param control Quadratic control point, also used as the origin of an empty path.
      * @param end Curve endpoint.
      * @throws std::invalid_argument If a coordinate is outside the supported range.
@@ -161,7 +179,7 @@ public:
      * @return Binary coverage clipped to the supplied region.
      */
     [[nodiscard]] Region
-    ToRegion(const Region& clip, FillRule rule = FillRule::WINDING, double tolerance = 0.1) const;
+    ToRegion(const Region& clip, FillRule rule = FillRule::PATH, double tolerance = 0.1) const;
 
     /**
      * @brief Borrows the commands in insertion order.
@@ -170,7 +188,7 @@ public:
     [[nodiscard]] std::span<const PathCommand> Commands() const noexcept;
 
     /**
-     * @brief Computes tight local bounds including extrema inside cubic segments.
+     * @brief Computes tight local bounds including extrema inside Bézier segments.
      * @return Segment bounds in path units or an empty optional for a move-only path.
      */
     [[nodiscard]] std::optional<Rect> Bounds() const noexcept;
@@ -179,11 +197,11 @@ public:
      * @brief Tests a point against the implicitly closed path in local coordinates.
      * @param point Query in path units.
      * @param rule Interior winding convention.
-     * @param tolerance Curve subdivision tolerance in path units.
+     * @param tolerance Legacy tolerance checked for compatibility.
      * @return Whether the point lies on a drawn edge or inside the path.
      */
-    [[nodiscard]] bool
-    Contains(Point point, FillRule rule = FillRule::WINDING, double tolerance = 0.1) const;
+    [[nodiscard]] bool Contains(Point point, FillRule rule = FillRule::PATH, double tolerance = 0.1)
+        const;
 
     /**
      * @brief Tests a point against the drawable stroke including caps, joins and dashes.
@@ -204,19 +222,19 @@ public:
     [[nodiscard]] Path ToStrokePath(const StrokeStyle& style, double tolerance = 0.1) const;
 
     /**
-     * @brief Constructs closed winding contours from a pair of path interiors.
+     * @brief Constructs contours with their fill rule from a pair of path interiors.
      * @param other Second operand in the same coordinates.
      * @param operation Set operation on the interiors.
      * @param rule Fill rule for this path.
      * @param otherRule Fill rule for the second path.
-     * @param tolerance Curve subdivision tolerance in path units.
+     * @param tolerance Legacy tolerance validated for compatibility.
      * @return Combined path suitable for drawing and further operations.
      */
     [[nodiscard]] Path Combine(
         const Path&   other,
         PathOperation operation,
-        FillRule      rule      = FillRule::WINDING,
-        FillRule      otherRule = FillRule::WINDING,
+        FillRule      rule      = FillRule::PATH,
+        FillRule      otherRule = FillRule::PATH,
         double        tolerance = 0.1) const;
 
 private:
@@ -225,6 +243,11 @@ private:
      * @brief Retained commands in traversal order.
      */
     std::vector<PathCommand> commands_;
+
+    /**
+     * @brief Winding by default, even-odd for normalized boolean results.
+     */
+    FillRule fill_rule_ = FillRule::WINDING;
 
     friend struct Detail::PathSubdivision;
 

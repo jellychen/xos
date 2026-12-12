@@ -13,7 +13,7 @@ HEADER = struct.Struct("<8sIIII")
 ENTRY = struct.Struct("<32sIIII")
 MAX_FILES = 128
 EXECUTABLE = 1
-LINUX_ABI = 2
+COMPAT_ABI = 2
 
 # Stable Abi::Program values used by the built-in diagnostic multicall ELF.
 DIAGNOSTICS = (
@@ -42,8 +42,8 @@ def unpack_base(source, capacity):
         )
         terminator = name.find(b"\0")
         if (terminator <= 0 or offset < data_start or offset > size or length > size - offset
-                or launch > EXTERNAL or flags & ~(EXECUTABLE | LINUX_ABI)
-                or (flags & LINUX_ABI and (not flags & EXECUTABLE or launch != EXTERNAL))):
+                or launch > EXTERNAL or flags & ~(EXECUTABLE | COMPAT_ABI)
+                or (flags & COMPAT_ABI and (not flags & EXECUTABLE or launch != EXTERNAL))):
             raise ValueError(f"invalid base image entry {index}")
         entries.append((name[:terminator].decode("utf-8"),
                         data[offset:offset + length], launch, flags))
@@ -109,15 +109,15 @@ def main():
     parser.add_argument("--capacity", type=lambda number: int(number, 0), default=0x200000)
     parser.add_argument("--base", type=Path, help="include entries from an existing image")
     parser.add_argument("--elf", nargs=2, metavar=("NAME", "PATH"), action="append", default=[])
-    parser.add_argument("--linux-elf", nargs=2, metavar=("NAME", "PATH"), action="append",
-                        default=[], help="use the AArch64 Linux process-entry and syscall ABI")
+    parser.add_argument("--compat-elf", nargs=2, metavar=("NAME", "PATH"), action="append",
+                        default=[], help="use the AArch64 compatibility process-entry and syscall ABI")
     parser.add_argument("--file", nargs=2, metavar=("NAME", "PATH"), action="append", default=[])
     parser.add_argument("--diagnostics", type=Path, help="include aliases for the built-in checks")
     options = parser.parse_args()
 
     entries = [(name, path, EXTERNAL, EXECUTABLE) for name, path in options.elf]
-    entries.extend((name, path, EXTERNAL, EXECUTABLE | LINUX_ABI)
-                   for name, path in options.linux_elf)
+    entries.extend((name, path, EXTERNAL, EXECUTABLE | COMPAT_ABI)
+                   for name, path in options.compat_elf)
     entries.extend((name, path, EXTERNAL, 0) for name, path in options.file)
     if options.diagnostics:
         entries.extend((name, options.diagnostics, code, EXECUTABLE)

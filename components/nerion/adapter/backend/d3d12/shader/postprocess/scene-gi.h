@@ -6,9 +6,9 @@
 #ifndef NXR_ADAPTER_D3D12_SHADER_SCENE_GI_H
 #define NXR_ADAPTER_D3D12_SHADER_SCENE_GI_H
 
-#include "../../../../glsl-emissive-diffuse.h"
-#include "../../../../glsl-screen-diffuse.h"
-#include "../../../../indirect-history-shading.h"
+#include "emissive-diffuse-kernel.h"
+#include "indirect-history-shading.h"
+#include "screen-diffuse-kernel.h"
 
 #include <string>
 
@@ -73,8 +73,8 @@ float4 ReadEmitter(uint index) {
     return asfloat(emitterRecords.Load4(index * 16u));
 }
 )hlsl")
-        .append(glslEmissiveDiffuse)
-        .append(glslScreenDiffuse);
+        .append(kD3D12EmissiveDiffuse)
+        .append(kD3D12ScreenDiffuse);
 }
 
 /**
@@ -103,7 +103,7 @@ cbuffer SceneIndirectHistoryControls : register(b1) {
 #define fract frac
 #define mix lerp
 )hlsl")
-        .append(indirectHistoryKernel)
+        .append(kD3D12IndirectHistoryKernel)
         .append(R"hlsl(
 float4 SceneGiHistoryFragment(Varying input) : SV_Target {
     uint width, height, fullWidth, fullHeight;

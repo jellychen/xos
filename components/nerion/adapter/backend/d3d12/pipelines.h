@@ -94,7 +94,7 @@ private:
     /**
      * @brief Bytecode shared by fixed-state variants, indexed by entry, coverage and height layout.
      */
-    std::array<std::array<ComPtr<ID3DBlob>, 48>, 124> shaders_;
+    std::array<std::array<ComPtr<ID3DBlob>, 48>, 125> shaders_;
 
     /**
      * @brief Compile MRT pixel variants only for materials drawn into the requested guides.

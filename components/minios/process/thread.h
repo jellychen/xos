@@ -66,15 +66,37 @@ enum class ThreadState {
     ZOMBIE,
 };
 
+/** @brief Source of a possible short handoff between ordinary threads. */
+enum class Handoff : unsigned char {
+    NONE,
+    PIPE,
+    FUTEX,
+    START,
+};
+
 /**
  * @brief A scheduled thread and its reference to the owning address space.
  */
 struct Thread {
+    /** @brief Stable task-table index retained across reuse of this slot. */
+    unsigned slot_index_;
+
+    /** @brief Clears a recycled context without changing its scheduler index. */
+    void ResetSlot() noexcept {
+        const unsigned index = slot_index_;
+        *this = {};
+        slot_index_ = index;
+    }
+
     /**
      * @brief Queue links for the boot CPU's runnable list at this priority.
      */
     Thread* ready_previous_;
     Thread* ready_next_;
+    /** @brief AVL links used only while the ordinary queue has an active index. */
+    Thread* ready_parent_;
+    Thread* ready_child_[2];
+    unsigned ready_height_;
     /**
      * @brief Static round-robin priority, or zero for ordinary scheduling.
      */
@@ -86,19 +108,34 @@ struct Thread {
     /**
      * @brief Next context held by a secondary CPU in the boot CPU's lease list.
      */
-    Thread* next_lease_;
+    Thread*  next_lease_;
     Thread** lease_link_;
     /** @brief Process-local worker list for address space quiescence. */
-    Thread* next_worker_;
+    Thread*  next_worker_;
     Thread** worker_link_;
     /**
      * @brief Logical worker CPU currently holding this context, or zero.
      */
     unsigned leased_cpu_;
+    /** @brief CPU 0 granted the sole thread exclusive use of the page tables for this lease. */
+    bool exclusive_space_;
+    /** @brief Most recent private page installed within the current worker lease, or zero. */
+    uintptr_t lease_page_;
+
+    /**
+     * @brief Worker-private run queue link and accumulated execution ticks for this dispatch.
+     */
+    Thread* next_slice_;
+    uint64_t slice_ticks_;
+
     /**
      * @brief True for a synchronous exception published by a secondary CPU.
      */
     bool remote_trap_;
+    /** @brief Completed an ordinary yield with only global peers available. */
+    bool yielded_;
+    /** @brief Short local handoff for a new sibling, pipe delivery or futex wake. */
+    Handoff local_handoff_;
     /**
      * @brief ESR_EL1 captured by the secondary CPU at the user exception.
      */
@@ -145,6 +182,9 @@ struct Thread {
      * @brief One-based index of the current wait in the deadline heap, or zero when unqueued.
      */
     unsigned deadline_index_;
+    /** @brief Timing channel and first dispatch tick, kept across I/O restarts. */
+    unsigned io_channel_;
+    uint64_t io_begin_;
     /**
      * @brief Owning resource wait queue and neighboring waits while this context is parked.
      */
@@ -209,6 +249,10 @@ struct Thread {
      * @brief Wake bitset for that futex wait, zero when not linked in a wait queue.
      */
     uint32_t futex_mask_;
+    /** @brief Queue priority captured under the bucket lock. */
+    unsigned char futex_priority_;
+    /** @brief Worker has queued a wait but still owns the saved register frame. */
+    bool worker_wait_;
     /**
      * @brief Neighboring waiters in the futex bucket's FIFO list.
      */

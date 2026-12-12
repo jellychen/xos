@@ -71,9 +71,10 @@ struct Draw {
     bool environment_background_{};
 
     /**
-     * @brief Perceptual roughness used by the sky packet to sample prefiltered radiance.
+     * @brief Sky roughness in [0, 1], or the negative last mip for footprint-filtered skies.
+     * @details The sign keeps both mutually exclusive filters in one existing uniform.
      */
-    float background_blurriness_{};
+    float background_filter_{};
 
     /**
      * @brief Depth-write policy when geometry uses native line topology.
@@ -405,7 +406,7 @@ struct Draw {
     }
 
     /**
-     * @brief Resolve WebGL-style polygon offset for the native topology of this camera draw.
+     * @brief Resolve polygon offset for the native topology of this camera draw.
      * @return Finite factor and units for filled polygons, or zero bias for other draws.
      */
     [[nodiscard]] RasterDepthBias DepthBias() const noexcept {

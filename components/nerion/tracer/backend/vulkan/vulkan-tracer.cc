@@ -8,9 +8,9 @@
 #include "../../trace-device-scene.h"
 #include "../../trace-exception.h"
 #include "../../trace-gpu-work.h"
-#include "vulkan-path-spirv.h"
+#include "shader/vulkan-path-spirv.h"
 #include "vulkan-trace-buffer.h"
-#include "vulkan-trace-spirv.h"
+#include "shader/vulkan-trace-spirv.h"
 
 #include <algorithm>
 #include <array>

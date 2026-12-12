@@ -117,7 +117,7 @@ constexpr MaterialBlendState MaterialBlendFactors(
 }
 
 /**
- * @brief Match the WebGL blend constant's clamped RGBA representation.
+ * @brief Clamp the blend constant to normalized RGBA before binding it.
  * @param constant Authored linear color and independent alpha components.
  * @return Unpremultiplied values suitable for dynamic native state.
  */

@@ -1,6 +1,6 @@
 /**
  * @file eventfd.h
- * @brief Linux-compatible 64-bit counter descriptors.
+ * @brief ABI-compatible 64-bit counter descriptors.
  */
 #ifndef MINIOS_USER_SYS_EVENTFD_H
 #define MINIOS_USER_SYS_EVENTFD_H

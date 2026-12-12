@@ -6,7 +6,7 @@
 #include "official-rect-area.h"
 #include "official-frame-sequence.h"
 
-#include "../../components/nerion/renderable/line.h"
+#include "../../components/nerion/scene/helper/rect-area-light.h"
 #include "../../components/nerion/scene/camera/perspective.h"
 #include "../../components/nerion/scene/light/rect-area.h"
 #include "../../components/nerion/scene/mesh.h"
@@ -65,17 +65,6 @@ std::array<RectAreaLight*, 3> ConfigureOfficialRectArea(Scene& scene, Perspectiv
     camera.position_.Set(0, 5, -15);
     camera.LookAt(0, 5.5f, 0);
 
-    // All three helpers use the same closed outline and back-facing fill mesh.
-    const auto outline = std::make_shared<const Geometry>(
-        PrimitiveTopology::LINE_STRIP,
-        std::vector<Vertex>{
-            {{2, 5, 0}},
-            {{-2, 5, 0}},
-            {{-2, -5, 0}},
-            {{2, -5, 0}},
-            {{2, 5, 0}},
-        });
-    const auto                     fill = Geometry::Plane(4, 10);
     constexpr std::array<Color, 3> kTints{
         {{1, 0, 0, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}}
     };
@@ -84,11 +73,11 @@ std::array<RectAreaLight*, 3> ConfigureOfficialRectArea(Scene& scene, Perspectiv
     for (std::size_t i = 0; i < lights.size(); ++i) {
         const auto light = std::make_shared<RectAreaLight>(kTints[i], 5, 4, 10);
         light->position_.Set(kHorizontalPositions[i], 6, 5);
-        MeshBasicMaterial helper{kTints[i]};
-        helper.fog_ = false;
-        light->Add(std::make_shared<Line>(outline, helper));
-        helper.side_ = MaterialSide::BACK;
-        light->Add(std::make_shared<Mesh>(fill, helper));
+        /*
+         * Retain the public guide under its emitter. Only the parent's rotation
+         * changes each frame, so the initial local transform remains valid.
+         */
+        light->CreateChild<RectAreaLightHelper>(light)->Update();
         lights[i] = light.get();
         scene.Add(light);
     }

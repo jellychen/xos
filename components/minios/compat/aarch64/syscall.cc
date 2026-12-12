@@ -1,11 +1,13 @@
 /**
  * @file syscall.cc
- * @brief Linux AArch64 syscall translation and ABI-specific memory and metadata operations.
+ * @brief compatibility AArch64 syscall translation and ABI-specific memory and metadata operations.
  */
 
 #include "compat/aarch64/syscall.h"
 
-#include "abi/linux-stat.h"
+#include "compat/aarch64/call.h"
+
+#include "abi/compat-stat.h"
 #include "abi/time.h"
 #include "fs/file-system.h"
 #include "process/entropy.h"
@@ -15,25 +17,25 @@ namespace {
 
 using namespace Abi;
 
-// AArch64 Linux follows the asm-generic syscall table, with its own fcntl flag values.
-constexpr unsigned kLinuxDirectory = 040000;
-constexpr unsigned kLinuxLargeFile = 0400000;
-constexpr unsigned kLinuxNoFollow  = 0100000;
-constexpr unsigned kLinuxMapFixed  = 0x10;
-constexpr unsigned kLinuxProtExec  = 4;
-constexpr unsigned kLinuxReadv     = 65;
-constexpr unsigned kLinuxWritev    = 66;
+// AArch64 compatibility follows the asm-generic syscall table, with its own fcntl flag values.
+constexpr unsigned kCompatDirectory = 040000;
+constexpr unsigned kCompatLargeFile = 0400000;
+constexpr unsigned kCompatNoFollow  = 0100000;
+constexpr unsigned kCompatMapFixed  = 0x10;
+constexpr unsigned kCompatProtExec  = 4;
+constexpr unsigned kCompatReadv     = 65;
+constexpr unsigned kCompatWritev    = 66;
 constexpr size_t   kHeapPages      = 96;
 
 /**
- * @brief Copies internal metadata into the Linux arm64 UAPI record.
+ * @brief Copies internal metadata into the compatibility arm64 UAPI record.
  * @param space User output address space.
  * @param address Destination struct stat pointer.
  * @param info Kernel metadata.
  * @return Zero or EFAULT.
  */
-int WriteLinuxStat(AddressSpace& space, uintptr_t address, const FileInfo& info) noexcept {
-    LinuxStat stat{};
+int WriteCompatStat(AddressSpace& space, uintptr_t address, const FileInfo& info) noexcept {
+    CompatStat stat{};
     stat.device_     = info.device_;
     stat.inode_      = info.inode_;
     stat.mode_       = info.mode_;
@@ -52,7 +54,7 @@ int WriteLinuxStat(AddressSpace& space, uintptr_t address, const FileInfo& info)
 
 /**
  * @brief Moves the break within its private virtual range without changing it on failure.
- * @param process Linux process with its own heap.
+ * @param process compatibility process with its own heap.
  * @param next Requested byte address, or zero to query.
  * @return Actual break following the operation.
  */
@@ -79,8 +81,8 @@ uintptr_t SetBreak(Process& process, uintptr_t next) noexcept {
 }
 
 /**
- * @brief Validates Linux protection bits against the kernel's W^X policy.
- * @param flags Linux PROT_* bits.
+ * @brief Validates compatibility protection bits against the kernel's W^X policy.
+ * @param flags compatibility PROT_* bits.
  * @param access Decoded permission.
  * @return True if the combination is representable.
  */
@@ -90,16 +92,16 @@ bool DecodeProtection(uint64_t flags, MemoryAccess& access) noexcept {
     case kProtRead:                  access = MemoryAccess::READ_ONLY; return true;
     case kProtWrite:
     case kProtRead | kProtWrite:     access = MemoryAccess::READ_WRITE; return true;
-    case kLinuxProtExec:
-    case kProtRead | kLinuxProtExec: access = MemoryAccess::EXECUTE; return true;
+    case kCompatProtExec:
+    case kProtRead | kCompatProtExec: access = MemoryAccess::EXECUTE; return true;
     default:                         return false;
     }
 }
 
 /**
  * @brief Handles anonymous mmap with protection unavailable in the older native ABI.
- * @param process Linux process.
- * @param args Six Linux mmap arguments.
+ * @param process compatibility process.
+ * @param args Six compatibility mmap arguments.
  * @return User virtual address or a negative ABI error.
  */
 int64_t MapAnonymous(Process& process, const uint64_t* args) noexcept {
@@ -110,7 +112,7 @@ int64_t MapAnonymous(Process& process, const uint64_t* args) noexcept {
         return -kInvalid;
     }
     const size_t pages = (args[1] + kUserPage - 1) / kUserPage;
-    if (args[3] == (anonymous | kLinuxMapFixed)) {
+    if (args[3] == (anonymous | kCompatMapFixed)) {
         // Musl installs a one-page inaccessible guard at the start of an expanded heap.
         const uintptr_t address = args[0];
         if (access != MemoryAccess::NONE || pages != 1 || address < process.space_.MapEnd() ||
@@ -120,24 +122,28 @@ int64_t MapAnonymous(Process& process, const uint64_t* args) noexcept {
         return process.space_.Protect(address, 1, MemoryAccess::NONE) ? address : -kNoMemory;
     }
     using Mapping = AddressSpace::Mapping;
-    Mapping mode = Mapping::PRIVATE;
+    Mapping mode = Mapping::ANONYMOUS;
     if (args[3] == (kMapShared | kMapAnonymous)) {
         mode = Mapping::SHARED;
     } else if (args[3] == (anonymous | kMapNoReserve)) {
         mode = Mapping::DEFERRED;
     } else if (args[3] != anonymous) {
         return -kInvalid;
+    } else if (access == MemoryAccess::NONE) {
+        // Guarded stacks reserve an inaccessible extent before enabling the stack.
+        // Protect installs copy-on-write for every still-shared writable leaf.
+        mode = Mapping::DEFERRED;
     }
     const uintptr_t address = process.space_.FindFree(pages);
-    if (address == 0 || !process.space_.Map(address, pages, access, 0, mode)) {
+    if (address == 0 || !process.space_.Map(address, pages, access, 0, mode, true)) {
         return -kNoMemory;
     }
     return address;
 }
 
 /**
- * @brief Changes permissions on a mapped Linux user range.
- * @param process Linux process.
+ * @brief Changes permissions on a mapped compatibility user range.
+ * @param process compatibility process.
  * @param args Address, byte length and PROT flags.
  * @return Zero or a negative ABI error.
  */
@@ -157,7 +163,7 @@ int64_t Protect(Process& process, const uint64_t* args) noexcept {
 /**
  * @brief Reports MiniOS and the current user architecture.
  * @param space Calling address space.
- * @param output Linux utsname record.
+ * @param output compatibility utsname record.
  * @return Zero or EFAULT.
  */
 int64_t Uname(AddressSpace& space, uintptr_t output) noexcept {
@@ -170,7 +176,7 @@ int64_t Uname(AddressSpace& space, uintptr_t output) noexcept {
 /**
  * @brief Converts syscall numbers and the few scalar values that differ from the native ABI.
  * @param process Caller and descriptor namespace.
- * @param number Linux syscall number.
+ * @param number compatibility syscall number.
  * @param args Six syscall arguments, normalized in place.
  * @param native Output native call number.
  * @return True for an available shared handler.
@@ -192,7 +198,8 @@ bool TranslateCompatSyscall(
         args[0] = 0;
         native = Syscall::PRLIMIT;
         break;
-    case 227: native = Syscall::MSYNC; break;
+    case static_cast<uint64_t>(CompatCall::MSYNC): native = Syscall::MSYNC; break;
+    case 233: native = Syscall::MADVISE; break;
     case 261: native = Syscall::PRLIMIT; break;
     case 436: native = Syscall::CLOSE_RANGE; break;
     case 17: native = Syscall::GETCWD; break;
@@ -205,11 +212,12 @@ bool TranslateCompatSyscall(
     case 87: native = Syscall::TIMERFD_GETTIME; break;
     case 425: native = Syscall::IO_URING_SETUP; break;
     case 426: native = Syscall::IO_URING_ENTER; break;
+    case 427: native = Syscall::IO_URING_REGISTER; break;
     case 441: native = Syscall::EPOLL_PWAIT2; break;
     case 23: native = Syscall::DUP; break;
     case 25: native = Syscall::FCNTL; break;
     case 29:
-        // Linux ioctl takes an unsigned 32-bit command even when libc passes an int.
+        // compatibility ioctl takes an unsigned 32-bit command even when libc passes an int.
         args[1] = static_cast<uint32_t>(args[1]);
         native  = Syscall::TERMINAL;
         break;
@@ -223,13 +231,13 @@ bool TranslateCompatSyscall(
     case 50: native = Syscall::FCHDIR; break;
     case 56: {
         native = Syscall::OPENAT;
-        // The native O_NOFOLLOW bit overlaps the Linux O_LARGEFILE value.
-        const uint64_t linuxFlags = args[2];
-        args[2] &= ~uint64_t{kLinuxDirectory | kLinuxLargeFile | kLinuxNoFollow};
-        if ((linuxFlags & kLinuxDirectory) != 0) {
+        // The native O_NOFOLLOW bit overlaps the compatibility O_LARGEFILE value.
+        const uint64_t compatFlags = args[2];
+        args[2] &= ~uint64_t{kCompatDirectory | kCompatLargeFile | kCompatNoFollow};
+        if ((compatFlags & kCompatDirectory) != 0) {
             args[2] |= kOpenDirectory;
         }
-        if ((linuxFlags & kLinuxNoFollow) != 0) {
+        if ((compatFlags & kCompatNoFollow) != 0) {
             args[2] |= kOpenNoFollow;
         }
         break;
@@ -241,8 +249,8 @@ bool TranslateCompatSyscall(
     case 62: native = Syscall::LSEEK; break;
     case 63: native = Syscall::READ; break;
     case 64: native = Syscall::WRITE; break;
-    case kLinuxReadv:  native = Syscall::READV; break;
-    case kLinuxWritev: native = Syscall::WRITEV; break;
+    case kCompatReadv:  native = Syscall::READV; break;
+    case kCompatWritev: native = Syscall::WRITEV; break;
     case 67: native = Syscall::PREAD; break;
     case 68: native = Syscall::PWRITE; break;
     case 78: native = Syscall::READLINKAT; break;
@@ -268,7 +276,20 @@ bool TranslateCompatSyscall(
     case 125: native = Syscall::SCHED_GET_PRIORITY_MAX; break;
     case 126: native = Syscall::SCHED_GET_PRIORITY_MIN; break;
     case 127: native = Syscall::SCHED_RR_GET_INTERVAL; break;
+    case 180:  // mq_open receives the creation mode before the optional attributes.
+        args[2] = args[3];
+        native = Syscall::MQ_OPEN;
+        break;
+    case 181: native = Syscall::MQ_UNLINK; break;
+    case 182:
+    case 183:
+        if (args[4]) {
+            return false;
+        }
+        native = number == 182 ? Syscall::MQ_SEND : Syscall::MQ_RECEIVE;
+        break;
     case 198: native = Syscall::SOCKET; break;
+    case 199: native = Syscall::SOCKETPAIR; break;
     case 200: native = Syscall::BIND; break;
     case 201: native = Syscall::LISTEN; break;
     case 202: native = Syscall::ACCEPT; break;
@@ -288,6 +309,9 @@ bool TranslateCompatSyscall(
     case 208: native = Syscall::SETSOCKOPT; break;
     case 209: native = Syscall::GETSOCKOPT; break;
     case 210: native = Syscall::SHUTDOWN; break;
+    case 211: native = Syscall::SENDMSG; break;
+    case 212: native = Syscall::RECVMSG; break;
+    case 242: native = Syscall::ACCEPT4; break;
     case 215: native = Syscall::MUNMAP; break;
     case 221: native = Syscall::EXECVE; break;
     case 222:
@@ -308,9 +332,9 @@ bool TranslateCompatSyscall(
 }
 
 /**
- * @brief Handles calls with Linux-specific contracts or records.
+ * @brief Handles calls with ABI-specific contracts or records.
  * @param process Current process.
- * @param number Linux syscall number.
+ * @param number compatibility syscall number.
  * @param args Input registers.
  * @return Signed ELF user ABI result.
  */
@@ -328,13 +352,13 @@ int64_t DispatchCompatSyscall(Process& process, uint64_t number, const uint64_t*
         }
         return fd;
     }
-    case 61: return ReadLinuxDirectory(process, args[0], args[1], args[2]);
+    case 61: return ReadCompatDirectory(process, args[0], args[1], args[2]);
     case 79:
     case 80: {
         FileInfo  info{};
         const int status = number == 79 ? InspectPath(process, args[0], args[1], args[3], info)
                                         : InspectDescriptor(process, args[0], info);
-        return status == 0 ? WriteLinuxStat(process.space_, args[number == 79 ? 2 : 1], info)
+        return status == 0 ? WriteCompatStat(process.space_, args[number == 79 ? 2 : 1], info)
                            : status;
     }
     case 160: return Uname(process.space_, args[0]);
@@ -347,7 +371,7 @@ int64_t DispatchCompatSyscall(Process& process, uint64_t number, const uint64_t*
     case 222: return MapAnonymous(process, args);
     case 226: return Protect(process, args);
     case 278: {
-        // The trusted VirtIO source supplies the same bytes for the Linux GRND_RANDOM mode.
+        // The trusted VirtIO source supplies the same bytes for the compatibility GRND_RANDOM mode.
         constexpr uint64_t nonblock = 1;
         constexpr uint64_t random   = 2;
         if ((args[2] & ~(nonblock | random)) != 0) {

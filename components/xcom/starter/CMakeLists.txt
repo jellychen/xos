@@ -33,7 +33,7 @@ set_target_properties(plugin PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_
 if(TARGET XCOM::idl)
     # One generator invocation precedes both compilers, even in parallel builds.
     add_custom_target(interfaces
-        COMMAND XCOM::idl generate "${CMAKE_CURRENT_SOURCE_DIR}/counter.xcom"
+        COMMAND XCOM::idl generate "${CMAKE_CURRENT_SOURCE_DIR}"
         VERBATIM)
     add_dependencies(plugin interfaces)
     add_dependencies(host interfaces)

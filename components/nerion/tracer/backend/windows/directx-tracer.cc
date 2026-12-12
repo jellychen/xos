@@ -7,7 +7,7 @@
 #include "../../trace-device-scene.h"
 #include "../../trace-exception.h"
 #include "../../trace-gpu-work.h"
-#include <trace-shader-sources.h>
+#include <windows/shader/trace-sources.h>
 
 #include <d3d11.h>
 #include <d3dcompiler.h>

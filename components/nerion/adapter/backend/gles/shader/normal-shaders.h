@@ -6,9 +6,11 @@
 #ifndef NXR_ADAPTER_GLES_SHADER_NORMAL_SHADERS_H
 #define NXR_ADAPTER_GLES_SHADER_NORMAL_SHADERS_H
 
+#include "fog-shading.h"
+#include "scene-lighting-type.h"
+#include "scene-raster-shading.h"
 #include "deformation-shader.h"
 #include "mesh-instances.h"
-#include "../../../fog-shading.h"
 #include "../../../scene-lighting.h"
 #include "../../../scene-raster-uniforms.h"
 
@@ -72,7 +74,7 @@ precision highp int;
 #define NXR_FOG_BOTTOM_UP
 )glsl";
     source += "#define NXR_MAX_LIGHTS " + std::to_string(SceneLighting::capacity_) + '\n';
-    source.append(fogShading).append(sceneRasterShading).append(litLightingType);
+    source.append(kGlesFogShading).append(kGlesSceneRasterShading).append(kGlesLitLightingType);
     return source + R"glsl(
 layout(std140) uniform RasterMaterialBlock { NxrRasterMaterial rasterMaterial; };
 layout(std140) uniform SceneLighting { Lighting lighting; };

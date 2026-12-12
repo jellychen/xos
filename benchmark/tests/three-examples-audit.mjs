@@ -12,6 +12,7 @@ import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
 import { KnownExclusion, ObservedExclusion } from "./three-example-scope.mjs";
+import { ObserveScenes, SaveScene } from "./three-scene-capture.mjs";
 
 const args = parseArgs({
     options: {
@@ -19,6 +20,7 @@ const args = parseArgs({
         manifest: { type: "string" },
         "example-base": { type: "string" },
         output: { type: "string" },
+        "scene-output": { type: "string" },
         select: { type: "string", multiple: true },
         jobs: { type: "string", default: "4" },
         timeout: { type: "string", default: "7500" },
@@ -160,9 +162,28 @@ function InstallRenderEvidence() {
             });
         }
     };
+    /*
+     * BatchedMesh can draw exclusively through the extension. Count its real
+     * submissions once, even if several canvases share an extension prototype.
+     */
+    const tracked = new WeakSet();
     for (const context of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
         monitor(context?.prototype, ["drawArrays", "drawElements", "drawRangeElements",
             "drawArraysInstanced", "drawElementsInstanced"], "webgl");
+        if (!context) continue;
+        const getExtension = context.prototype.getExtension;
+        context.prototype.getExtension = function (...args) {
+            const extension = Reflect.apply(getExtension, this, args);
+            if (extension && String(args[0]).toLowerCase() === "webgl_multi_draw") {
+                const prototype = Object.getPrototypeOf(extension);
+                if (prototype && !tracked.has(prototype)) {
+                    tracked.add(prototype);
+                    monitor(prototype, ["multiDrawArraysWEBGL", "multiDrawElementsWEBGL",
+                        "multiDrawArraysInstancedWEBGL", "multiDrawElementsInstancedWEBGL"], "webgl");
+                }
+            }
+            return extension;
+        };
     }
     monitor(window.GPUQueue?.prototype, ["submit"], "webgpu");
     monitor(window.CanvasRenderingContext2D?.prototype, ["drawImage", "fillRect", "fill", "stroke",
@@ -250,6 +271,7 @@ async function AuditPage(context, example, frames) {
     let status = "navigation-error";
     let evidence = {};
     let screenshot = null;
+    let sceneCapture;
     let initiated = false;
     try {
         const response = await page.goto(example.href, { waitUntil: "domcontentloaded", timeout: 12000 });
@@ -261,7 +283,10 @@ async function AuditPage(context, example, frames) {
             let stable = 0;
             while (performance.now() < deadline) {
                 evidence = await page.evaluate(ReadEvidence);
-                const drew = evidence.webgl || evidence.webgpu || evidence.canvas2d;
+                // Stats can draw into Canvas2D before the first asynchronous GPU submission.
+                // Do not mistake that overlay for the output of a GPU example.
+                const gpuExample = /^(webgl|webgpu)_/.test(example.id);
+                const drew = evidence.webgl || evidence.webgpu || (!gpuExample && evidence.canvas2d);
                 const hasScene = evidence.vector > 1 || evidence.transformed > 2;
                 if (!initiated && !drew && !hasScene) {
                     // This effect starts behind a photosensitivity notice. Only capture a still frame.
@@ -280,7 +305,8 @@ async function AuditPage(context, example, frames) {
                 else if (hasScene) status = "dom-rendered";
                 else if (evidence.workers && evidence.canvases) status = "worker-canvas";
                 const observed = ["rendered", "dom-rendered", "worker-canvas", "video-rendered",
-                    "platform-required"].includes(status);
+                    "platform-required"].includes(status) && (!gpuExample || drew ||
+                    evidence.workers || evidence.platformMessage);
                 stable = observed && active.size === 0 ? stable + 1 : 0;
                 if (stable >= 2 || (failures.some(item => item.category === "script") && active.size === 0)) break;
                 await new Promise(resolve => setTimeout(resolve, 160));
@@ -295,14 +321,17 @@ async function AuditPage(context, example, frames) {
         }
         const capture = example.id + ".jpg";
         await page.screenshot({ path: resolve(frames, capture), type: "jpeg", quality: 72,
-            timeout: Math.min(12000, Math.max(4000, settleLimit)) })
+            timeout: Math.min(30000, Math.max(4000, settleLimit)) })
             .then(() => { screenshot = capture; }).catch(failure => error("screenshot", failure.message));
+        if (args["scene-output"]) {
+            sceneCapture = await SaveScene(page, example.id, args["scene-output"], resolve(output, "reference"));
+        }
     } catch (failure) {
         error("navigation", failure.message.split("\n")[0]);
     } finally {
         await page.close({ runBeforeUnload: false }).catch(() => {});
     }
-    return { ...example, status, evidence, failures, initiated, screenshot, pendingResources: active.size,
+    return { ...example, status, evidence, failures, initiated, screenshot, sceneCapture, pendingResources: active.size,
         seconds: Number(((performance.now() - started) / 1000).toFixed(2)) };
 }
 
@@ -351,6 +380,12 @@ try {
     const pending = entries.filter(example => {
         if (args["nerion-scope"] && KnownExclusion(example)) return false;
         const existing = completed.get(example.id);
+        if (existing && args["scene-output"] && !existing.sceneCapture) return true;
+        if (existing && args["scene-output"] && args["retry-failed"]) {
+            return !existing.sceneCapture.length;
+        }
+        if (existing && args["retry-failed"] && /^(webgl|webgpu)_/.test(example.id) &&
+            !existing.evidence.webgl && !existing.evidence.webgpu && !existing.evidence.workers) return true;
         if (existing && args["retry-failed"] && !ReferencePassed(existing) &&
             (!args["nerion-scope"] || !ObservedExclusion(existing.evidence))) return true;
         // Older journals can still prove GPU draws. Collect visible media evidence
@@ -362,6 +397,7 @@ try {
     const lane = async () => {
         const context = await browser.newContext({ viewport: { width: 640, height: 432 }, deviceScaleFactor: 1 });
         await context.addInitScript(InstallRenderEvidence);
+        if (args["scene-output"]) await context.addInitScript(ObserveScenes);
         try {
             while (next < pending.length) {
                 const example = pending[next++];

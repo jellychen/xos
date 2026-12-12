@@ -12,6 +12,18 @@
 namespace XOS::Nerion::Detail::D3D {
 
 /**
+ * @brief Borrowed image owners for a native two-image substrate.
+ */
+using SubstratePair = std::array<const std::shared_ptr<const Texture>*, 2>;
+
+/**
+ * @brief Select two images that can share one hardware sampler.
+ * @param layout Active map sources, including aliases with independent UV transforms.
+ * @return Two borrowed owners, or two nulls for the default single-image or atlas path.
+ */
+[[nodiscard]] SubstratePair NativeSubstratePair(const MaterialDataLayout& layout) noexcept;
+
+/**
  * @brief Append these constants to the full LitMaterial only for the substrate variant.
  */
 struct SubstrateMaterial {

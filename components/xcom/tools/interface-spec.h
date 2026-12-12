@@ -47,10 +47,10 @@ struct InterfaceSpec {
 [[nodiscard]] InterfaceSpec ReadSpec(const std::filesystem::path& source);
 
 /**
- * @brief Generate or check the C and C++ headers for one interface.
- * @param source Interface declaration path and naming source for the generated headers.
- * @param destination Directory for both generated headers.
- * @param check Whether to verify the current pair without writing files.
+ * @brief Generate or check the C and C++ headers for one file or directory.
+ * @param source One declaration or a directory containing immediate .xcom files.
+ * @param destination Directory for all generated headers.
+ * @param check Whether to verify every pair without writing files.
  * @throws std::exception If validation, rendering or a filesystem operation fails.
  */
 void Generate(

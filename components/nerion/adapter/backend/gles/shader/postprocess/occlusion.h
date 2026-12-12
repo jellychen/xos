@@ -6,17 +6,17 @@
 #ifndef NXR_ADAPTER_GLES_OCCLUSION_SHADER_H
 #define NXR_ADAPTER_GLES_OCCLUSION_SHADER_H
 
-#include "../../../../gtao-shader.h"
-#include "../../../../sao-shader.h"
-#include "../../../../ssao-shader.h"
-#include "../../../../ssr-shader.h"
+#include "gtao-shader.h"
+#include "sao-shader.h"
+#include "ssao-shader.h"
+#include "ssr-shader.h"
 
 #include <string>
 
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Assemble the shared gather with native GLES lower-left texel coordinates.
+ * @brief Assemble the occlusion gather with native GLES lower-left texel coordinates.
  * @return GLSL ES 3 shader text, ready to link with the fullscreen vertex stage.
  */
 [[nodiscard]] inline std::string GlesOcclusionSource() {
@@ -70,10 +70,10 @@ bool NxrSsrReceives(ivec2 pixel, ivec2 extent) {
     return texelFetch(selectionImage, pixel, 0).r > 0.0;
 }
 )glsl")
-        .append(ssaoShaderCore)
-        .append(saoShaderCore)
-        .append(gtaoShaderCore)
-        .append(ssrShaderCore)
+        .append(kGlesSsaoShaderCore)
+        .append(kGlesSaoShaderCore)
+        .append(kGlesGtaoShaderCore)
+        .append(kGlesSsrShaderCore)
         .append(R"glsl(
 void main() {
     outputColor = NxrGeometryPost(gl_FragCoord.xy, textureSize(depthImage, 0), parameters[0], parameters[1],

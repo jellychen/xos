@@ -212,7 +212,7 @@ private:
      * @param alphaCoverage Whether fragment alpha controls multisample coverage.
      * @param normalOutput Whether the shader only evaluates the untextured normal material.
      * @param materialVariant Cache offset identifying the fragment shader's material family.
-     * @param webGlSamples Whether to create the opaque canvas-coverage pipeline.
+     * @param mirroredSamples Whether to create the opaque canvas-coverage pipeline.
      */
     void CreateRaster(
         VkRenderPass               renderPass,
@@ -239,7 +239,7 @@ private:
         bool                       alphaCoverage   = false,
         bool                       normalOutput    = false,
         unsigned                   materialVariant = 0,
-        bool                       webGlSamples    = false);
+        bool                       mirroredSamples    = false);
 
     /**
      * @brief Select a cache slot for common mesh state or an alternate depth and face policy.
@@ -320,14 +320,14 @@ private:
     const VulkanContext& context_;
 
     /**
-     * @brief First cache slot for the four-sample WebGL pattern in RGBA8 and RGBA16F.
+     * @brief First cache slot for the four-sample mirrored pattern in RGBA8 and RGBA16F.
      */
-    static constexpr unsigned webgl_raster_ = 12;
+    static constexpr unsigned mirrored_raster_ = 12;
 
     /**
-     * @brief Regular scene, guide and optional WebGL coverage variants.
+     * @brief Regular scene, guide and optional mirrored coverage variants.
      */
-    static constexpr unsigned raster_count_ = webgl_raster_ + 2;
+    static constexpr unsigned raster_count_ = mirrored_raster_ + 2;
 
     /** @brief Scene render passes indexed by sample count, format and ambient guide output. */
     std::array<VkRenderPass, raster_count_> render_passes_{};

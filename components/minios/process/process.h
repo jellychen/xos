@@ -6,14 +6,26 @@
 #ifndef MINIOS_PROCESS_PROCESS_H
 #define MINIOS_PROCESS_PROCESS_H
 
+#include <stdint.h>
+
 namespace XOS::MiniOS::Detail {
 
+class AddressSpace;
 struct Process;
+
+/** @brief Updates automatic reclaim eligibility when the last thread parks or the first wakes. */
+void UpdateProcessIdle(Process& process, bool idle) noexcept;
+
+/** @brief On CPU 0, reclaim one cold frame outside the requesting address space. */
+[[nodiscard]] uintptr_t ReclaimOtherFrame(const AddressSpace& requester) noexcept;
 
 /**
  * @brief Configures the EL0 MMU and its scheduler interrupt.
  */
 void InitializeProcesses() noexcept;
+
+/** @brief Stops affected workers and invalidates shared aliases beyond the new EOF. */
+void RevokeFilePages(unsigned inode, unsigned length) noexcept;
 
 /**
  * @brief Launches the named program and runs its process tree until completion.

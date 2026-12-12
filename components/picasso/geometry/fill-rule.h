@@ -21,6 +21,11 @@ enum class FillRule {
      * @brief Fill where the crossing count is odd.
      */
     EVEN_ODD,
+
+    /**
+     * @brief Use the path's own fill convention, winding for newly constructed paths.
+     */
+    PATH,
 };
 
 }

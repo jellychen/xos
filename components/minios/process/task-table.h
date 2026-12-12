@@ -1,92 +1,148 @@
 /**
  * @file task-table.h
- * @brief A stable task array sized at boot and initialized as the scheduler uses it.
+ * @brief Stable scheduler slots with an inline prefix and paged overflow.
  */
 
 #ifndef MINIOS_PROCESS_TASK_TABLE_H
 #define MINIOS_PROCESS_TASK_TABLE_H
 
+#include "arch/arm64/mmu.h"
+#include "arch/arm64/physical-pages.h"
 #include "kernel/placement.h"
 
 namespace XOS::MiniOS::Detail {
 
 /**
- * @brief Exposes occupied or previously used slots from stable boot-time storage.
- * @tparam Task Trivial process or thread record whose zero state is available.
+ * @brief Keeps task addresses and indices stable across growth and tail reclamation.
+ * @details Only the scheduler mutates this table. Each thread slot also supplies one
+ * heap position independent of the thread's lifetime, so parking cannot fail.
  */
-template <typename Task>
+template <typename Task, unsigned Inline, unsigned Limit>
 class TaskTable {
+    struct Entry {
+        Task* task_;
+        Task* timer_;
+    };
+
+    static constexpr unsigned kEntries = kUserPage / sizeof(Entry);
+    static constexpr unsigned kPages   = (sizeof(Task) + kUserPage - 1) / kUserPage;
+
+    struct Block {
+        Entry entries_[kEntries];
+    };
+
+    static_assert(Inline <= Limit && sizeof(Block) <= kUserPage && alignof(Task) <= kUserPage);
+
 public:
 
-    /**
-     * @brief Uses the small fallback or a memory-sized allocation for stable slot addresses.
-     * @param fallback Zero-initialized fallback array.
-     * @param fallbackCount Number of elements in the fallback array.
-     * @param storage Optional aligned boot allocation.
-     * @param count Capacity of the boot allocation.
-     */
-    void
-    Initialize(Task* fallback, unsigned fallbackCount, void* storage, unsigned count) noexcept {
-        slots_    = storage != nullptr ? new (storage) Task[count] : fallback;
-        capacity_ = storage != nullptr ? count : fallbackCount;
+    /** @brief Iterates the exposed prefix without assuming contiguous records. */
+    class Iterator {
+    public:
+
+        Iterator(TaskTable& table, unsigned index) noexcept : table_(table), index_(index) {
+        }
+
+        Task& operator*() const noexcept {
+            return table_[index_];
+        }
+
+        Iterator& operator++() noexcept {
+            ++index_;
+            return *this;
+        }
+
+        bool operator!=(const Iterator& other) const noexcept {
+            return index_ != other.index_;
+        }
+
+    private:
+
+        TaskTable& table_;
+        unsigned   index_;
+    };
+
+    Iterator begin() noexcept {
+        return {*this, 0};
     }
 
-    /**
-     * @brief Publishes one more initialized slot unless the backing array is full.
-     * @return New available slot, or null when capacity is exhausted.
-     */
+    Iterator end() noexcept {
+        return {*this, size_};
+    }
+
+    unsigned Size() const noexcept {
+        return size_;
+    }
+
+    Task& operator[](unsigned index) noexcept {
+        return index < Inline ? local_[index] : *Overflow(index).task_;
+    }
+
+    Task*& Timer(unsigned index) noexcept {
+        return index < Inline ? timers_[index] : Overflow(index).timer_;
+    }
+
+    /** @brief Publishes a slot only after both storage allocations succeed. */
     [[nodiscard]] Task* Grow() noexcept {
-        if (size_ == capacity_) {
+        if (size_ == Limit) {
             return nullptr;
         }
-        Task* slot = slots_ + size_++;
-        __builtin_memset(slot, 0, sizeof(Task));
-        return slot;
+        if (size_ < Inline) {
+            return &local_[size_++];
+        }
+        const unsigned offset = size_ - Inline;
+        Block*&        block  = blocks_[offset / kEntries];
+        const bool     fresh  = !block;
+        if (fresh) {
+            const uintptr_t page = ClaimPhysicalPage();
+            if (!page) {
+                return nullptr;
+            }
+            block = new (reinterpret_cast<void*>(page)) Block{};
+        }
+        const uintptr_t base = ClaimPhysicalRun(kPages);
+        if (!base) {
+            if (fresh) {
+                ReleasePhysicalPage(reinterpret_cast<uintptr_t>(block));
+                block = nullptr;
+            }
+            return nullptr;
+        }
+        Task* task                               = new (reinterpret_cast<void*>(base)) Task{};
+        block->entries_[offset % kEntries].task_ = task;
+        ++size_;
+        return task;
     }
 
-    /**
-     * @brief Returns the first exposed slot for traversal.
-     * @return Contiguous array start.
-     */
-    [[nodiscard]] Task* begin() noexcept {
-        return slots_;
-    }
-
-    /**
-     * @brief Returns the end of the exposed portion of the array.
-     * @return One-past-the-end pointer.
-     */
-    [[nodiscard]] Task* end() noexcept {
-        return slots_ + size_;
-    }
-
-    /**
-     * @brief Gets a slot by its stable index.
-     * @param index Existing exposed index.
-     * @return Writable task slot.
-     */
-    [[nodiscard]] Task& operator[](unsigned index) noexcept {
-        return slots_[index];
-    }
-
-    /**
-     * @brief Reports how many slots have been exposed for reuse.
-     * @return Number of occupied or previously occupied slots.
-     */
-    [[nodiscard]] unsigned Size() const noexcept {
-        return size_;
+    /** @brief Drops free suffix records and any index pages no longer in use. */
+    template <typename Unused>
+    void Trim(Unused unused) noexcept {
+        while (size_ > Inline && unused((*this)[size_ - 1])) {
+            const unsigned  offset = --size_ - Inline;
+            Block*&         block  = blocks_[offset / kEntries];
+            Entry&          entry  = block->entries_[offset % kEntries];
+            const uintptr_t base   = reinterpret_cast<uintptr_t>(entry.task_);
+            entry                  = {};
+            ReleasePhysicalRun(base, kPages);
+            if (offset % kEntries == 0) {
+                ReleasePhysicalPage(reinterpret_cast<uintptr_t>(block));
+                block = nullptr;
+            }
+        }
     }
 
 private:
 
-    /**
-     * @brief Stable storage, reserved capacity, and exposed prefix size.
-     */
-    Task*    slots_;
-    unsigned capacity_;
+    Entry& Overflow(unsigned index) noexcept {
+        const unsigned offset = index - Inline;
+        return blocks_[offset / kEntries]->entries_[offset % kEntries];
+    }
+
+    Task     local_[Inline];
+    Task*    timers_[Inline];
+    Block*   blocks_[(Limit - Inline + kEntries - 1) / kEntries];
     unsigned size_;
 };
 
 }  // namespace XOS::MiniOS::Detail
 
-#endif
+#endif  // MINIOS_PROCESS_TASK_TABLE_H

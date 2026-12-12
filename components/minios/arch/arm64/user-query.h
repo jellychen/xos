@@ -7,40 +7,46 @@
 #define MINIOS_ARCH_ARM64_USER_QUERY_H
 
 #include "arch/arm64/user-context.h"
+#include "abi/syscall.h"
+#include "compat/aarch64/call.h"
 
 namespace XOS::MiniOS::Detail {
 
 class AddressSpace;
-struct ResourceLimits;
+struct Thread;
+
+/** @brief Recognizes the shared futex entry in either syscall namespace. */
+constexpr bool IsUserFutex(bool compat, uint64_t number) noexcept {
+    return number == (compat ? static_cast<uint64_t>(CompatCall::FUTEX)
+                             : static_cast<uint64_t>(Abi::Syscall::FUTEX));
+}
 
 /**
- * @brief Stable identity copied to a worker with its leased user context.
+ * @brief Recognizes the voluntary scheduler handoff in either syscall namespace.
+ * @param compat True for the compatibility AArch64 ABI.
+ * @param number User syscall number.
+ * @return True for sched_yield.
  */
-struct UserQueryIdentity {
-    /**
-     * @brief Process and thread IDs, unchanged until the context has left all workers.
-     */
-    unsigned process_id_;
-    unsigned thread_id_;
-    /**
-     * @brief True for the Linux AArch64 syscall ABI.
-     */
-    bool linux_abi_;
-    /** @brief Immutable during a lease, since limit updates quiesce the owning process. */
-    const ResourceLimits* limits_;
-};
+constexpr bool IsUserYield(bool compat, uint64_t number) noexcept {
+    return number == (compat ? static_cast<uint64_t>(CompatCall::SCHED_YIELD)
+                             : static_cast<uint64_t>(Abi::Syscall::YIELD));
+}
 
 /**
- * @brief Completes a query using only its stable identity, page mappings and platform clock.
- * @param identity Caller identity for the current CPU lease.
- * @param space Borrowed page mappings retained until the worker stops.
- * @param frame User trap registers to receive the result.
- * @return True when the syscall is complete and can return on this CPU.
+ * @brief Handles one private page operation on a worker with exclusive page table access.
+ * @param thread Retained process thread.
+ * @param frame Saved user registers, unchanged on fallback.
+ * @return True when the worker has completed the syscall.
  */
-[[nodiscard]] bool TryUserQuery(
-    const UserQueryIdentity& identity,
-    const AddressSpace&      space,
-    UserContext&             frame) noexcept;
+[[nodiscard]] bool TryWorkerMapping(Thread& thread, UserContext& frame) noexcept;
+
+/**
+ * @brief Handles local queries using only state stable for the current dispatch.
+ * @param thread Current thread whose address space and descriptor table are retained.
+ * @param frame Saved user registers receiving the result on success.
+ * @return True after handling the query, or false when serialized processing is required.
+ */
+[[nodiscard]] bool TryUserQuery(const Thread& thread, UserContext& frame) noexcept;
 
 /**
  * @brief Completes a clock query when its output may need copy-on-write resolution.

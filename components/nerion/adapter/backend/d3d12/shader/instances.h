@@ -35,13 +35,14 @@ float4x4 InstanceMatrix(uint basis, float4 origin) {
  * Keep the view's jitter independent of cached placement bytes. Shift the
  * matrix rows before multiplication, as the individual mesh path does.
  */
-float4 InstanceClip(uint offset, bool compact, float4 local, float2 shift) {
+float4 InstanceClip(uint offset, bool compact, float4 local, float3 raster) {
     float4x4 clipMatrix = InstanceMatrix(compact ? 0 : offset,
                                          InstanceVector(compact ? offset : offset + 48));
-    if (any(shift != 0.0)) {
-        clipMatrix[0] += shift.x * clipMatrix[3];
-        clipMatrix[1] += shift.y * clipMatrix[3];
+    if (any(raster.xy != 0.0)) {
+        clipMatrix[0] += raster.x * clipMatrix[3];
+        clipMatrix[1] += raster.y * clipMatrix[3];
     }
+    clipMatrix[1] *= raster.z;
     return mul(clipMatrix, local);
 }
 

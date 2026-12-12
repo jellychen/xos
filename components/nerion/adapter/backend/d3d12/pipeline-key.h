@@ -326,6 +326,11 @@ enum class Program : unsigned {
     SCENE_SSR_RESOLVE,
 
     /**
+     * @brief Resolve a bottom-up four-sample raster on fixed-grid devices.
+     */
+    MIRRORED_RESOLVE,
+
+    /**
      * @brief Transfer resolved color between native output formats without applying a curve.
      */
     OUTPUT_COPY

@@ -6,11 +6,13 @@
 #ifndef XOS_PICASSO_GEOMETRY_COVERAGE_WORKSPACE_H
 #define XOS_PICASSO_GEOMETRY_COVERAGE_WORKSPACE_H
 
+#include "band-edge.h"
 #include "scan-edge.h"
 #include "contour.h"
 #include "trapezoid.h"
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace XOS::Picasso::Detail {
@@ -20,9 +22,24 @@ namespace XOS::Picasso::Detail {
  */
 struct CoverageWorkspace {
     /**
-     * @brief Reusable single-contour subdivision and its ordered vertices.
+     * @brief Reusable contour list and the vertex capacity of each retained loop.
      */
     std::vector<Contour> contours_;
+
+    /**
+     * @brief Directed edges sorted by activation height, empty between draws.
+     */
+    std::vector<BandEdge> bands_;
+
+    /**
+     * @brief Event heights of vertices and intersections in device pixels.
+     */
+    std::vector<double> levels_;
+
+    /**
+     * @brief Midpoint abscissas and borrowed edges cleared before the sweep returns.
+     */
+    std::vector<std::pair<double, const BandEdge*>> crossings_;
 
     /**
      * @brief Trapezoid capacity recovered after painting the previous shape.

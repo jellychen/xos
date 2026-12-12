@@ -1,6 +1,6 @@
 /**
  * @file signal-frame.cc
- * @brief AArch64 signal frames compatible with Linux's siginfo and ucontext layouts.
+ * @brief AArch64 signal frames compatible with compatibility's siginfo and ucontext layouts.
  */
 
 #include "arch/arm64/signal-frame.h"
@@ -13,7 +13,7 @@ namespace {
 
 using namespace Abi;
 
-// Offsets in Linux arm64's rt_sigframe: siginfo, ucontext and its reserved extension chain.
+// Offsets in compatibility arm64's rt_sigframe: siginfo, ucontext and its reserved extension chain.
 constexpr size_t   kInfoBytes       = kSignalInfoSize;
 constexpr size_t   kStackOffset     = 144;
 constexpr size_t   kMaskOffset      = 168;
@@ -27,7 +27,7 @@ constexpr size_t   kFrameBytes      = kExtensions + 4096;
 constexpr uint32_t kFpsimdMagic     = 0x46508001;
 constexpr uint32_t kFpsimdBytes     = 528;
 constexpr uint64_t kUserNzcv        = 0xf0000000;
-constexpr unsigned kLinuxSigreturn  = 139;
+constexpr unsigned kCompatSigreturn  = 139;
 
 // Scratch storage is used only with IRQs masked on the single scheduler CPU.
 alignas(16) constinit unsigned char g_frame[kFrameBytes]{};
@@ -106,11 +106,11 @@ uintptr_t Trampoline(const AddressSpace& space) noexcept {
 /**
  * @brief Installs the immutable EL0 signal-return entry in a reserved page.
  * @param space New image being prepared.
- * @param linuxAbi Selects the Linux or native syscall number.
+ * @param compatAbi Selects the compatibility or native syscall number.
  * @return True after mapping and writing the trampoline.
  */
-bool InstallSignalTrampoline(AddressSpace& space, bool linuxAbi) noexcept {
-    const unsigned  number = linuxAbi ? kLinuxSigreturn : static_cast<unsigned>(Syscall::SIGRETURN);
+bool InstallSignalTrampoline(AddressSpace& space, bool compatAbi) noexcept {
+    const unsigned  number = compatAbi ? kCompatSigreturn : static_cast<unsigned>(Syscall::SIGRETURN);
     const uint32_t  code[] = {0xd2800008u | (number << 5), 0xd4000001u, 0xd4200000u};
     const uintptr_t address = Trampoline(space);
     return space.Map(address, 1, MemoryAccess::EXECUTE) &&
@@ -118,7 +118,7 @@ bool InstallSignalTrampoline(AddressSpace& space, bool linuxAbi) noexcept {
 }
 
 /**
- * @brief Copies a native and Linux ABI siginfo_t to checked user storage.
+ * @brief Copies a native and compatibility ABI siginfo_t to checked user storage.
  * @param space Address space owning the result.
  * @param output User destination address.
  * @param info Signal metadata to encode.

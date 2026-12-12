@@ -17,7 +17,7 @@ struct CounterReader::VTable {
     /**
      * @brief Common identity and reference counting operations.
      */
-    XcomInterfaceOps base_;
+    XComInterfaceOps base_;
 
     /**
      * @brief Read the counter.

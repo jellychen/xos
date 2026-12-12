@@ -15,6 +15,7 @@
 #include "net/ipv4.h"
 #include "drivers/virtio-net.h"
 #include "process/io-wait.h"
+#include "process/io-ring.h"
 #include "process/pipe.h"
 #include "process/ready-queue.h"
 #include "process/signal.h"
@@ -33,7 +34,7 @@ constexpr unsigned kAdd       = 1;
 constexpr unsigned kDelete    = 2;
 constexpr unsigned kModify    = 3;
 
-/** @brief Linux AArch64 records include four bytes of padding before the opaque payload. */
+/** @brief compatibility AArch64 records include four bytes of padding before the opaque payload. */
 struct Event {
     uint32_t mask_;
     uint32_t padding_;
@@ -111,7 +112,7 @@ void Update(Watch& watch, uint16_t posted, bool& armConsole, bool allow = true) 
             }
         }
     }
-    if (queued != watch.queued_ || (edge && watch.queued_)) {
+    if (watch.owner_->Watched() && (queued != watch.queued_ || (edge && watch.queued_))) {
         NotifyReadiness(*watch.owner_, watch.queued_ ? kPollReadMask : 0);
     }
 }
@@ -249,13 +250,14 @@ int Wait(Thread& thread, PollSet& set, const uint64_t* args, bool precise) noexc
     if (count <= 0 || count > static_cast<int>(INT32_MAX / sizeof(Event))) {
         return -kInvalid;
     }
+    const bool immediate = !precise && static_cast<int>(args[3]) == 0;
     if (precise) {
         if (int error = ReadWaitDeadline(thread, args[3])) {
             return error;
         }
     } else {
         const int ms = static_cast<int>(args[3]);
-        if (ms >= 0 && !thread.deadline_ &&
+        if (ms > 0 && !thread.deadline_ &&
             !ClockDeadline({ms / 1000, ms % 1000 * 1000000}, false, thread.deadline_)) {
             return -kOverflow;
         }
@@ -267,13 +269,22 @@ int Wait(Thread& thread, PollSet& set, const uint64_t* args, bool precise) noexc
     if (set.nested_ && g_peripherals) {
         RefreshPeripheralEvents();
     }
-    EpollEvents(set, arm);
-    BusyPoll(set, thread);
+    if (set.peripherals_ || set.nested_) {
+        EpollEvents(set, arm);
+        if (!immediate) {
+            BusyPoll(set, thread);
+        }
+    }
     int      copied    = 0;
     unsigned remaining = set.ready_;
     while (remaining-- && set.first_ && copied < count) {
-        Watch&         watch = *set.first_;
-        const uint16_t ready = DescriptionEvents(*watch.file_, watch.mask_, arm);
+        Watch& watch = *set.first_;
+        // Direct producers publish all transitions under the same serializer.
+        // Devices and nested pollers can also change while sampling other sources.
+        const uint16_t ready = (watch.peripheral_link_ || (watch.mask_ & kExclusive) ||
+                                watch.file_->kind_ == DescriptorKind::EPOLL)
+                                   ? DescriptionEvents(*watch.file_, watch.mask_, arm)
+                                   : watch.observed_;
         watch.observed_      = ready;
         if (!ready) {
             Dequeue(watch);
@@ -292,10 +303,15 @@ int Wait(Thread& thread, PollSet& set, const uint64_t* args, bool precise) noexc
             Enqueue(watch);
         }
     }
-    if (!set.ready_) {
+    if (!set.ready_ && set.Watched()) {
         NotifyReadiness(set, 0);
     }
-    return !copied && WaitForReadiness(thread, arm) ? kWaitForIo : copied;
+    if (copied) {
+        return copied;
+    }
+    // Keep the temporary signal mask installed until an interrupting signal is handled.
+    const bool wait = immediate ? DeliverableSignals(thread) != 0 : WaitForReadiness(thread, arm);
+    return wait ? kWaitForIo : 0;
 }
 
 }  // namespace
@@ -331,6 +347,9 @@ WaitQueue& EpollWaitQueue(OpenDescription& file) noexcept {
 }
 
 void NotifyReadiness(OpenDescription& file, uint16_t events) noexcept {
+    if (file.ring_source_) {
+        NotifyRingSource(file);
+    }
     if (file.notes_) {
         NotifyKqueue(file, events);
     }

@@ -233,6 +233,114 @@ const examples = {
             render();
         `,
     },
+    "morph-box": {
+        name: "webgl_morphtargets",
+        sha256: "2a5cbfd0de2950224c2ce792d09b87536e0b606031112e552db81d4a2157a006",
+        addons: ["libs/lil-gui.module.min.js", "controls/OrbitControls.js"],
+        ready: "Boolean(mesh && mesh.morphTargetInfluences.length === 2)",
+        prepare: "",
+        render: `
+            const t = (frame - 1) % 194 / 97;
+            mesh.morphTargetInfluences[0] = Math.abs(Math.sin(Math.PI * t));
+            mesh.morphTargetInfluences[1] = 1 - Math.abs(t - 1);
+            renderer.render(scene, camera);
+        `,
+    },
+    "morph-sphere": {
+        name: "webgl_morphtargets_sphere",
+        sha256: "a55e9abd43d38d768a4e2794597c8d18942baed688ce6d67fc9ed596cfd876e6",
+        assets: [{
+            relative: "models/gltf/AnimatedMorphSphere/glTF/AnimatedMorphSphere.gltf", mime: "model/gltf+json",
+            sha256: "3513fe07ad24f9a8bbb47a961d2d7474b5ff22dbbf87f9273e5982562ced2aee",
+        }, {
+            relative: "models/gltf/AnimatedMorphSphere/glTF/AnimatedMorphSphere.bin", mime: "application/octet-stream",
+            sha256: "ce13772de449d2c577cc960bc5f74a7c572e886c15046c73eb028023f9c7d167",
+        }, {
+            relative: "textures/sprites/disc.png", mime: "image/png",
+            sha256: "1f3816715f028ac32065a10f40f5ef218b4efc67eb46f0d908a8d503f25b69cb",
+        }],
+        addons: ["loaders/GLTFLoader.js", "utils/BufferGeometryUtils.js", "utils/SkeletonUtils.js",
+            "controls/OrbitControls.js"],
+        samples: 0,
+        ready: "Boolean(mesh && mesh.children.some(n => n.isPoints && n.material.map.image?.complete))",
+        prepare: "timer.getDelta = () => 0;",
+        render: `
+            mesh.rotation.y = frame / 120;
+            mesh.morphTargetInfluences[1] = 1 - Math.abs(frame % 240 / 120 - 1);
+            render();
+        `,
+    },
+    "morph-robot": {
+        name: "webgl_animation_skinning_morph",
+        sha256: "f91f205125aba93ca5c248415c96f68366a410e68a41b0aa601e8cb89de46e1a",
+        assets: [{
+            relative: "models/gltf/RobotExpressive/RobotExpressive.glb", mime: "model/gltf-binary",
+            sha256: "047f5e5fb3bb6d378bd1df16ca6137f2a596c99b3a1b5690b4020c05aaf6f319",
+        }],
+        addons: ["loaders/GLTFLoader.js", "utils/BufferGeometryUtils.js", "utils/SkeletonUtils.js",
+            "libs/lil-gui.module.min.js", "libs/stats.module.js"],
+        ready: "Boolean(face && mixer && face.morphTargetDictionary.Surprised !== undefined)",
+        prepare: "",
+        render: `
+            mixer.setTime(frame / 60);
+            face.morphTargetInfluences[face.morphTargetDictionary.Surprised] =
+                1 - Math.abs(frame % 196 / 98 - 1);
+            renderer.render(scene, camera);
+        `,
+    },
+    "morph-face": {
+        name: "webgl_morphtargets_face",
+        sha256: "61f1b2210d4591d7be198275299e602f0e18181d06d1766d1441ac0de13d5ad5",
+        assets: [{
+            relative: "models/gltf/facecap.glb", mime: "model/gltf-binary",
+            sha256: "6bfce6d0fcbb5839f5102b79733007859fef7c5df6d9eb49e2264542810b5f64",
+        }, {
+            relative: "jsm/libs/basis/basis_transcoder.js", mime: "text/javascript",
+            sha256: "8478b5b6d6b74e7d3082b89f6417321d8d1dc0307f2b30d4484bb11b441696a1",
+        }, {
+            relative: "jsm/libs/basis/basis_transcoder.wasm", mime: "application/wasm",
+            sha256: "6cf17dc889352c42e9acf8897107978d127005fe3386c36a0e3845e27967630a",
+        }],
+        addons: ["loaders/GLTFLoader.js", "utils/BufferGeometryUtils.js", "utils/SkeletonUtils.js",
+            "libs/lil-gui.module.min.js", "libs/stats.module.js", "controls/OrbitControls.js",
+            "libs/meshopt_decoder.module.js", "environments/RoomEnvironment.js", "loaders/KTX2Loader.js",
+            "utils/WorkerPool.js", "libs/ktx-parse.module.js", "libs/zstddec.module.js", "math/ColorSpaces.js"],
+        ready: "Boolean(mixer)",
+        prepare: "controls.update();",
+        render: `
+            mixer.setTime(frame / 60);
+            renderer.render(scene, camera);
+        `,
+    },
+    "camera-array": {
+        name: "webgl_camera_array",
+        sha256: "481047a13ecb55c4ce578d881d256998167aa143a713322c78e4d631dd02a780",
+        samples: 0,
+        ready: "Boolean(renderer && mesh && camera.cameras.length === 36)",
+        prepare: "",
+        render: `
+            mesh.rotation.set((frame - 1) * 0.005, 0, (frame - 1) * 0.01);
+            animate();
+        `,
+    },
+    helpers: {
+        name: "webgl_helpers",
+        sha256: "8c7fe346aeb456b512ea32bdbdbe10e59a251ba4c8dbf7a26e8154ce6b961bcf",
+        assets: [{
+            relative: "models/gltf/LeePerrySmith/LeePerrySmith.glb", mime: "model/gltf-binary",
+            sha256: "402b8a8ac9f03232e6d64b5962929703a069daf99d3c49ac8eb0e48bedc9c576",
+        }],
+        addons: ["loaders/GLTFLoader.js", "utils/BufferGeometryUtils.js", "utils/SkeletonUtils.js",
+            "helpers/VertexNormalsHelper.js", "helpers/VertexTangentsHelper.js"],
+        samples: 0,
+        ready: "Boolean(renderer && vnh && vth)",
+        prepare: "let nxrTime = 0;",
+        deterministicSource: source => source.replace("performance.now() * 0.0003", "nxrTime * 0.0003"),
+        render: `
+            nxrTime = frame * 1000 / 60;
+            animate();
+        `,
+    },
     cube: {
         name: "webgl_geometry_cube",
         sha256: "022a3727ba58f70020ab9a48ac27d510e4881426f75db6d5838f044e1ed18430",

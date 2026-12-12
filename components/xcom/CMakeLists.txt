@@ -19,7 +19,7 @@ if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Emscripten|WASI|Generic)$")
                     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
                 MODULEINFO info{};
                 K32GetModuleInformation(GetCurrentProcess(), image, &info, sizeof(info));
-                GetProcAddress(image, "XcomGetModule");
+                GetProcAddress(image, "XComGetModule");
                 return FreeLibrary(image);
             }
         ]=] XCOM_HAS_WIN32_LOADER)
@@ -38,7 +38,7 @@ if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Emscripten|WASI|Generic)$")
             #include <dlfcn.h>
             int main() {
                 void* handle = dlopen(nullptr, RTLD_NOW);
-                dlsym(handle, "XcomGetModule");
+                dlsym(handle, "XComGetModule");
                 dlerror();
                 return dlclose(handle);
             }
@@ -109,7 +109,8 @@ option(XCOM_BUILD_TOOLS "Build the native xcom_idl and xcom_inspect utilities" O
 if(XCOM_BUILD_TOOLS)
     add_executable(xcom_idl tools/idl-main.cc tools/interface-spec.cc tools/generate.cc
         tools/project.cc tools/tool-files.cc ../../common/json/parser.cc ../../common/types/value.cc
-        ../../common/uuid/uuid.cc ../../common/numerics/secure-random.cc)
+        ../../common/uuid/uuid.cc ../../common/uuid/name.cc ../../common/uuid/value.cc
+        ../../common/numerics/secure-random.cc)
     add_executable(XCOM::idl ALIAS xcom_idl)
     target_link_libraries(xcom_idl PRIVATE XCOM::sdk)
     add_executable(xcom_inspect tools/inspect.cc ../../common/json/writer.cc
@@ -131,6 +132,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     install(TARGETS xcom xcom_loader ARCHIVE DESTINATION lib)
     install(FILES abi.h atomic-xcom-ptr.h class-descriptor.h class-info.h component.h factory.h
         id.h implements.h interface-id.h interface-ops.h interface-view.h interface.h loader.h
+        interface-layout.h method-table.h module-image.h
         module-descriptor.h registry.h status.h supports.h synchronized-implements.h
         system-support.h thread-model.h xcom-ptr.h xcom.h DESTINATION include/components/xcom)
     install(FILES ../dll/error.h ../dll/export.h ../dll/library.h ../dll/system-support.h

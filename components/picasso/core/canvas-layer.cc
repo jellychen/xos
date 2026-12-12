@@ -41,10 +41,8 @@ Detail::RasterBounds CropBounds(const Path* clip, const Image& parent) noexcept 
     double right  = 0;
     double bottom = 0;
     for (const auto& command : clip->Commands()) {
-        const int count = command.verb_ == PathVerb::CLOSE   ? 0
-                          : command.verb_ == PathVerb::CUBIC ? 3
-                                                             : 1;
-        for (int i = 0; i < count; ++i) {
+        const auto count = command.PointCount();
+        for (std::size_t i = 0; i < count; ++i) {
             const auto point = command.points_[i];
             left             = std::min(left, point.x_);
             top              = std::min(top, point.y_);
@@ -176,6 +174,9 @@ void Canvas::SaveLayer(Rect bounds, const Paint& paint) {
  * @param paint Drawing configuration retained until restoration.
  */
 void Canvas::BeginLayer(std::optional<Rect> bounds, const Paint& paint) {
+#if defined(XOS_PICASSO_HAS_XPU)
+    UseRaster();
+#endif
     auto  layer         = std::make_unique<Layer>();
     auto& record        = *layer;
     record.target_      = raster_;
@@ -327,7 +328,7 @@ void Canvas::CompositeLayer(const Layer& record) {
     Detail::RasterizePath(
         local,
         bounds,
-        FillRule::WINDING,
+        local.ResolveFillRule(),
         paint.antialias_,
         paint.tolerance_,
         &compose,

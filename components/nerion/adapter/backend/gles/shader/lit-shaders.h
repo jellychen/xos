@@ -1,33 +1,37 @@
 /**
  * @file lit-shaders.h
- * @brief Binds the shared lighting implementation to GLES 3.0 shader entry points.
+ * @brief Binds the lighting implementation to GLES 3.0 shader entry points.
  */
 
 #ifndef NXR_ADAPTER_GLES_LIT_SHADERS_H
 #define NXR_ADAPTER_GLES_LIT_SHADERS_H
 
+#include "aces-shading.h"
+#include "basic-cube-shading.h"
+#include "depth-material-shading.h"
+#include "environment-box-shading.h"
+#include "environment-radiance-kernel.h"
+#include "environment-shadow-shading.h"
+#include "fog-shading.h"
+#include "matcap-shading.h"
+#include "neutral-shading.h"
+#include "pbr-shading.h"
+#include "postprocess/screen-response-kernel.h"
+#include "punctual-light-shading.h"
+#include "rect-area-shading.h"
+#include "scene-lighting-type.h"
+#include "scene-raster-shading.h"
+#include "shadow-material-shading.h"
+#include "sprite-shading.h"
+#include "texture-uv-kernel.h"
+#include "toon-shading.h"
+#include "transmission-shading.h"
 #include "lit-shading.h"
-#include "../../../basic-cube-shading.h"
-#include "../../../environment-box-shading.h"
-#include "../../../fog-shading.h"
-#include "../../../matcap-shading.h"
-#include "../../../toon-shading.h"
-#include "../../../punctual-light-shading.h"
-#include "../../../environment-shadow-shading.h"
-#include "../../../rect-area-shading.h"
-#include "../../../pbr-shading.h"
-#include "../../../transmission-shading.h"
-#include "../../../glsl-environment-radiance.h"
-#include "../../../glsl-screen-response.h"
 #include "deformation-shader.h"
 #include "mesh-instances.h"
 #include "shadow-shading.h"
 #include "../../../scene-lighting.h"
-#include "../../../glsl-texture-uv.h"
 #include "../../../shadow-uniforms.h"
-#include "../../../shadow-material-shading.h"
-#include "../../../depth-material-shading.h"
-#include "../../../sprite-shading.h"
 
 #include <string>
 
@@ -43,8 +47,8 @@ inline std::string GlesLitVertex(unsigned instanceCapacity = 0, bool instanceTex
         GlesMeshInstances(instanceCapacity, instanceTexture) +
         "#define NXR_MAX_LIGHTS " + std::to_string(SceneLighting::capacity_) + "\n" +
         "#define float3 vec3\n#define float4 vec4\n#define float4x4 mat4\n"
-        "#define NXR_RASTER_TYPES_ONLY\n" + fogShading + sceneRasterShading +
-        litLightingType + basicCubeShading + glslTextureUv + R"glsl(
+        "#define NXR_RASTER_TYPES_ONLY\n" + kGlesFogShading + kGlesSceneRasterShading +
+        kGlesLitLightingType + kGlesBasicCubeShading + kGlesTextureUv + R"glsl(
 layout(std140) uniform SceneLighting { Lighting lighting; };
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 uv;
@@ -230,13 +234,13 @@ precision highp sampler2DShadow;
     source += "#define NXR_SHADOW_FACES " + std::to_string(ShadowUniforms::capacity_) + '\n';
     source.append("#define NXR_FOG_BOTTOM_UP\n")
         .append("#define NXR_MULTISAMPLE_SRGB\n")
-        .append(neutralShading)
-        .append(acesShading)
-        .append(fogShading)
-        .append(sceneRasterShading)
+        .append(kGlesNeutralShading)
+        .append(kGlesAcesShading)
+        .append(kGlesFogShading)
+        .append(kGlesSceneRasterShading)
         .append("layout(std140) uniform RasterMaterialBlock { NxrRasterMaterial rasterMaterial; };\n")
-        .append(litLightingType)
-        .append(shadowLightingType)
+        .append(kGlesLitLightingType)
+        .append(kGlesShadowLightingType)
         .append(R"glsl(
 layout(std140) uniform SceneLighting { Lighting lighting; };
 layout(std140) uniform DfgTable { uvec4 dfgTable[64]; };
@@ -286,29 +290,29 @@ layout(location=1) out vec4 guideNormal;
 layout(location=2) out uvec4 guideResponse;
 #endif
 )glsl")
-        .append(glslTextureUv)
-        .append(litNormalFunctions)
-        .append(kMaterialDataSampling)
-        .append(kPbrShadingFunctions)
-        .append(litDfgSampling)
-        .append(kPbrEnvironmentAlbedo)
-        .append(kTransmissionShadingFunctions)
-        .append(matcapShading)
-        .append(toonShading)
-        .append(punctualLightShading)
-        .append(glslRectAreaTables)
-        .append(rectAreaShading)
-        .append(glslEnvironmentRadiance)
-        .append(basicCubeShading)
-        .append(environmentBoxShading)
-        .append(glslScreenResponse)
-        .append(shadowLightingFunctions)
-        .append(rectAreaContribution)
+        .append(kGlesTextureUv)
+        .append(kGlesLitNormalFunctions)
+        .append(kGlesMaterialDataSampling)
+        .append(kGlesPbrShadingFunctions)
+        .append(kGlesLitDfgSampling)
+        .append(kGlesPbrEnvironmentAlbedo)
+        .append(kGlesTransmissionShadingFunctions)
+        .append(kGlesMatcapShading)
+        .append(kGlesToonShading)
+        .append(kGlesPunctualLightShading)
+        .append(kGlesRectAreaTables)
+        .append(kGlesRectAreaShading)
+        .append(kGlesEnvironmentRadiance)
+        .append(kGlesBasicCubeShading)
+        .append(kGlesEnvironmentBoxShading)
+        .append(kGlesScreenResponse)
+        .append(kGlesShadowLightingFunctions)
+        .append(kGlesRectAreaContribution)
         .append(environmentShadows ? "#define NXR_ENVIRONMENT_SHADOWS 1\n" : "")
-        .append(environmentShadows ? environmentShadowShading : "")
-        .append(kShadowMaterialShading)
-        .append(kDepthMaterialShading)
-        .append(kSpriteShading)
+        .append(environmentShadows ? kGlesEnvironmentShadowShading : "")
+        .append(kGlesShadowMaterialShading)
+        .append(kGlesDepthMaterialShading)
+        .append(kGlesSpriteShading)
         .append(R"glsl(
 void NxrDiscardHardClip(vec4 position, NxrRasterClipping clipping) {
     int count = int(clipping.viewport.z);
@@ -356,7 +360,7 @@ void main() {
         NxrDiscardHardClip(position, rasterMaterial.clipping);
     }
 )glsl");
-    return source.append(litShadingBody).append("}\n");
+    return source.append(kGlesLitShadingBody).append("}\n");
 }
 
 /**
@@ -382,12 +386,12 @@ precision highp sampler2D;
 #define NXR_RASTER_TYPES_ONLY
 #define NXR_MULTISAMPLE_SRGB
 )glsl")
-        .append(neutralShading)
-        .append(acesShading)
-        .append(fogShading)
-        .append(sceneRasterShading)
-        .append(litLightingType)
-        .append(glslEnvironmentRadiance)
+        .append(kGlesNeutralShading)
+        .append(kGlesAcesShading)
+        .append(kGlesFogShading)
+        .append(kGlesSceneRasterShading)
+        .append(kGlesLitLightingType)
+        .append(kGlesEnvironmentRadiance)
         .append(R"glsl(
 layout(std140) uniform SceneLighting { Lighting lighting; };
 uniform vec4 material[64];
@@ -400,7 +404,26 @@ layout(location=2) out uvec4 guideResponse;
 #endif
 
 void main() {
-    vec3 sky = NxrEnvironmentRadiance(environmentMap, worldPosition, material[9].y, material[10]);
+    NxrRadianceLayout atlas = NxrRadianceAtlas(environmentMap, material[10].w < 0.0);
+    vec2 rotation = material[10].yz;
+    float mode = material[9].y;
+    float bandPosition = mode * (2.0 - mode) * atlas.lastBand;
+    if (mode < 0.0) {
+        /*
+         * Differentiate the continuous cube surface before unfolding faces into tiles.
+         * Adjacent pixels straddling a seam must not select the coarsest sky level.
+         */
+        vec3 direction = vec3(rotation.x * worldPosition.x + rotation.y * worldPosition.z, worldPosition.y,
+                                  rotation.x * worldPosition.z - rotation.y * worldPosition.x);
+        vec3 axis = abs(direction);
+        vec3 surface = direction * (0.5 * atlas.base / max(max(axis.x, axis.y), max(axis.z, 1e-8)));
+        vec3 dx = dFdx(surface);
+        vec3 dy = dFdy(surface);
+        atlas.lastBand = -mode;
+        float area = max(dot(dx, dx), dot(dy, dy));
+        bandPosition = min(0.5 * log2(max(1.0, area)), atlas.lastBand);
+    }
+    vec3 sky = NxrEnvironmentBands(environmentMap, worldPosition, bandPosition, material[10], atlas);
     outputColor = NxrFogged(vec4(sky * material[10].x, 1.0), lighting.raster.fog, 1.0);
 #ifdef NXR_AMBIENT_GUIDES
     // A sky pixel has a color but no surface to light.
@@ -438,7 +461,7 @@ void main() {
 inline std::string GlesShadowMask() {
     return std::string{R"glsl(#version 300 es
 precision highp float;
-)glsl"} + glslTextureUv + R"glsl(
+)glsl"} + kGlesTextureUv + R"glsl(
 uniform vec4 coverage;
 uniform highp sampler2D baseMap;
 uniform highp sampler2D alphaMap;
