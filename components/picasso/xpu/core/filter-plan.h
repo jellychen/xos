@@ -72,7 +72,8 @@ public:
             throw UnsupportedOperation("GPU filter input exceeds byte addressing");
         }
         words_ = unsigned(bytes / 4);
-        if (!effects || (!effects->matrix_ && !effects->content_ && !effects->backdrop_)) {
+        if (!effects || (!effects->matrix_ && !effects->content_ && !effects->backdrop_ &&
+                         !effects->shadow_color_)) {
             return;
         }
         /*
@@ -81,12 +82,18 @@ public:
          * in the same intermediate plane.
          */
         const auto     columns = unsigned(plan.crop_[2]), rows = unsigned(plan.crop_[3]);
-        const unsigned guard  = effects->fraction_[0] != 0 || effects->fraction_[1] != 0;
-        const auto     front  = Capacity(effects->content_, columns + guard, rows + guard);
-        const auto     back   = Capacity(effects->backdrop_, width, height);
-        const auto     stride = std::max(front, back);
-        const auto     first  = Allocate(stride);
-        const auto     second = Allocate(stride);
+        const unsigned guard = effects->fraction_[0] != 0 || effects->fraction_[1] != 0;
+        /*
+         * A zero-radius shadow still needs a translated input plane. A
+         * one-tap window copies the source with transparent extension.
+         */
+        const bool translate = effects->shadow_color_ && !effects->content_;
+        const auto front     = translate ? std::uint64_t(columns + guard) * (rows + guard)
+                                         : Capacity(effects->content_, columns + guard, rows + guard);
+        const auto back      = Capacity(effects->backdrop_, width, height);
+        const auto stride    = std::max(front, back);
+        const auto first     = Allocate(stride);
+        const auto second    = Allocate(stride);
         const std::array<unsigned, 2> scratch{first, second};
         if (back) {
             const auto saved = front ? Allocate(std::uint64_t(width) * height) : 0u;
@@ -99,8 +106,9 @@ public:
             plan.planes_[2] = width;
         }
         if (front) {
+            constexpr Picasso::Detail::BoxKernel kIdentity{};
             plan.planes_[0] = Append(
-                *effects->content_,
+                translate ? kIdentity : *effects->content_,
                 {0, plan.rows_[0], columns, rows},
                 scratch,
                 0,
@@ -229,11 +237,11 @@ private:
         unsigned       slot = 0;
         for (int axis = 0; axis < 2; ++axis) {
             const auto& radii = axis ? kernel.vertical_ : kernel.horizontal_;
-            if (!radii[0]) {
+            if (!radii[0] && !guard && !shift[axis] && (axis || kernel.vertical_[0])) {
                 continue;
             }
             const double sigma   = kernel.direct_[axis];
-            const int    windows = sigma ? 1 : 3;
+            const int    windows = sigma || !radii[0] ? 1 : 3;
             int          padding = 0;
             for (int i = 0; i < windows; ++i) {
                 const int      remaining = i == 0 ? radii[1] + radii[2] : i == 1 ? radii[2] : 0;

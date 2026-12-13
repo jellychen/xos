@@ -48,20 +48,29 @@ PICASSO_TEST_SCOPE=shared xmake run picasso-xpu-vulkan-host
 xmake run picasso-xpu-vulkan-host
 ```
 
-The shared run compares against CPU pixels for 96 aligned sources, 120
-layer compositions, 120 image or mask compositions, 120 solid paint cases,
-a clipped region clear and 60 filter combinations. It includes nested
-layers, motion, cropped halos, queued restores, backdrop changes, the
-210-case blur sweep and 1,152 binary viewports from the Skia fixture.
-The integer compositor covers the first 15 operators through multiply.
-Metal additionally runs the matrix and artistic modes in the halo and
-backdrop sweeps. A successful shared run prints `scope=shared`.
+The shared run compares against CPU pixels for 96 aligned sources and
+232 cases each for layers, sampled images or masks, and solid paints.
+All 29 operators run on every backend. The first 15 require identical
+bytes. The remaining artistic modes permit a one-unit channel difference
+in these three sweeps. The suite also checks 60 filter combinations,
+a clipped region clear, nested layers, 163 cropped halos, 96 queued
+restores, 174 backdrop changes, 210 blur windows and 1,152 binary
+viewports from the Skia fixture. A successful run prints `scope=shared`.
 
-Leave the variable unset for the full test. It also requires gradient and
-pattern sources, transformed images, all blend modes and general effect
-chains. An unsupported operation fails this run. Record the native driver
-and adapter alongside the result. A software Vulkan driver can validate
-shader output but cannot establish hardware throughput.
+Use `PICASSO_TEST_SCOPE=paint` to isolate the sampled-source scene, 54
+transformed paint cases and 64 ordered image effect chains. These also
+run in the shared and full suites. They cover repeated gradient positions,
+both interpolation modes, inverse transforms, reflected images, nearest
+and bilinear pattern taps, and mask tints. Chains contain one to eight
+stages, including zero-radius and fractional shadows. The CPU applies the
+chain before drawing the reference. The device receives the original image
+and an immutable sequence, with no intermediate readback.
+
+Leave the variable unset for the full test. It additionally runs 254 layer
+effects and 108 image filters. An unsupported operation fails this run.
+Record the native driver and adapter alongside the result. A software
+Vulkan driver can validate shader output but cannot establish hardware
+throughput.
 
 ## Compare with Skia
 

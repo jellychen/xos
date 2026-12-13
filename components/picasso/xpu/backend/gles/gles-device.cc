@@ -635,7 +635,7 @@ GLuint GlesDevice::Filter(
     unsigned slot = 0;
     for (int axis = 0; axis < 2; ++axis) {
         const auto& windows = axis ? kernel.vertical_ : kernel.horizontal_;
-        if (!windows[0]) {
+        if (!windows[0] && !guard && !shift[axis]) {
             continue;
         }
         const double sigma = kernel.direct_[axis];
@@ -643,7 +643,7 @@ GLuint GlesDevice::Filter(
             gl_.uniform4uiv_(taps_, windows[0] + 1, weights_.Resolve(sigma));
         }
         int padding = 0;
-        for (int pass = 0; pass < (sigma ? 1 : 3); ++pass) {
+        for (int pass = 0; pass < (sigma || !windows[0] ? 1 : 3); ++pass) {
             /*
              * Extend the original input once. Intermediate windows retain
              * precisely the samples consumed by the following passes.
@@ -764,16 +764,21 @@ bool GlesDevice::SubmitMesh(
             auxiliary = background_;
         }
     }
-    if (plan.content_) {
+    if (plan.content_ || plan.shadow_color_) {
+        /*
+         * An unblurred shadow only translates its alpha mask. The zero
+         * radius pass also supplies the extra row for fractional sampling.
+         */
+        constexpr Picasso::Detail::BoxKernel kIdentity{};
         texture = Filter(
             texture,
             width,
             height,
-            *plan.content_,
+            plan.content_ ? *plan.content_ : kIdentity,
             plan.shift_,
             plan.fraction_[0] != 0 || plan.fraction_[1] != 0);
     }
-    if (plan.backdrop_ || plan.content_) {
+    if (plan.backdrop_ || plan.content_ || plan.shadow_color_) {
         gl_.active_texture_(GL_TEXTURE2);
         gl_.bind_texture_(GL_TEXTURE_2D, auxiliary);
         gl_.active_texture_(GL_TEXTURE0);

@@ -221,9 +221,10 @@ def main() -> None:
         count = verify_matrix(report / "matrix.csv")
         for name in ("metal", "external"):
             device_log = (report / f"{name}.log").read_text().splitlines()
-            for expected in ("aligned_sources=96 peak=0", "layer_operators=120 peak=0",
-                             "sample_operators=120 peak=0", "solid_operators=120 peak=0",
-                             "clipped_damage=1 peak=0", "shared_filters=60 peak=0"):
+            for expected in ("aligned_sources=96 peak=0", "layer_operators=232 peak=0",
+                             "sample_operators=232 peak=0", "solid_operators=232 peak=0",
+                             "clipped_damage=1 peak=0", "shared_filters=60 peak=0",
+                             "transformed_paints=54 peak=0", "filter_chains=64 peak=0"):
                 if device_log.count(expected) != 1:
                     raise ValueError(f"Expected {expected} on {name}")
             if device_log.count("layer_halo=163 peak=0") != 1:

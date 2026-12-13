@@ -366,7 +366,7 @@ Device* Renderer::FilterImage(const Image& image, std::span<const LayerEffects> 
      * opacity or final operator belongs to the source-space filter passes.
      */
     for (const auto& step : steps) {
-        if (!SupportsEffects(step) || (step.shadow_color_ && !step.content_)) {
+        if (!SupportsEffects(step)) {
             throw UnsupportedOperation("GPU image chain contains an unsupported filter");
         }
     }

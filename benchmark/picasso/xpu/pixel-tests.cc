@@ -727,7 +727,7 @@ void CheckFilterChains(const HostContext& host) {
      * Odd and even lengths alternate the last input attachment. Keep a
      * nontrivial stride, nonzero placement and partial alpha at every stage.
      */
-    for (int count = 1; count <= 6; ++count) {
+    for (int count = 1; count <= 8; ++count) {
         CPU::ImageEffects steps;
         steps.Add(CPU::ColorFilter::Invert());
         if (count >= 2) {
@@ -744,6 +744,12 @@ void CheckFilterChains(const HostContext& host) {
         }
         if (count >= 6) {
             steps.Add(CPU::ColorFilter::Grayscale());
+        }
+        if (count >= 7) {
+            steps.Add(CPU::DropShadow({2.5, -1.25}, 0, 0xab6a5013));
+        }
+        if (count >= 8) {
+            steps.Add(CPU::DropShadow({-4, 3}, 0, 0x76232451));
         }
         const auto filtered = steps.Apply(source);
         for (int mode = 0; mode < 4; ++mode) {
