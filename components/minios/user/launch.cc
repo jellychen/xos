@@ -15,6 +15,11 @@
 
 constinit char** environ = nullptr;
 
+/**
+ * @brief Looks up an exact environment key without allocating storage.
+ * @param name Null-terminated key without an equals sign.
+ * @return Borrowed value valid until the environment changes, or null.
+ */
 extern "C" char* getenv(const char* name) noexcept {
     if (!name || !*name) {
         return nullptr;
@@ -37,7 +42,10 @@ using XOS::MiniOS::Abi::kExecutablePath;
 using XOS::MiniOS::Abi::kStartupStrings;
 
 /**
- * @brief Try candidates directly so lookup never relies on a prior access check.
+ * @brief Tries candidates directly to avoid separate access checks.
+ * @param file Basename or explicit path.
+ * @param launch Callback returning a positive lookup error or a negative setup error.
+ * @return Zero or the final signed error.
  */
 int Search(const char* file, auto&& launch) noexcept {
     if (!file || !*file) {
@@ -88,7 +96,10 @@ int Search(const char* file, auto&& launch) noexcept {
 }
 
 /**
- * @brief ENOEXEC terminates the search. Only exec*p invokes the command interpreter.
+ * @brief Invokes the command interpreter on an unrecognized executable format.
+ * @param path Candidate pathname.
+ * @param argv Original null-terminated argument vector.
+ * @return Positive lookup error or negative interpreter error.
  */
 int Replace(const char* path, char* const argv[]) noexcept {
     execve(path, argv, environ);
@@ -110,14 +121,33 @@ int Replace(const char* path, char* const argv[]) noexcept {
     return errno;
 }
 
+/**
+ * @brief Interpretation of the variadic argument list.
+ */
 enum class Mode {
-    Direct,
-    SearchPath,
-    Environment
+    /**
+     * @brief Explicit path with inherited environment.
+     */
+    DIRECT,
+
+    /**
+     * @brief Search PATH and inherit the environment.
+     */
+    SEARCH_PATH,
+
+    /**
+     * @brief Explicit path and explicit environment.
+     */
+    ENVIRONMENT
 };
 
 /**
- * @brief Collect the variadic list within the same bounds as the kernel startup vector.
+ * @brief Collects the argument list within the kernel startup bounds.
+ * @param mode Path and environment selection.
+ * @param file Executable file name.
+ * @param first Initial argument or null.
+ * @param values Remaining list ending in a null pointer, optionally followed by envp.
+ * @return Minus one with errno on failure. Success does not return.
  */
 int List(Mode mode, const char* file, const char* first, va_list values) noexcept {
     char*  args[kStartupStrings + 1];
@@ -130,24 +160,46 @@ int List(Mode mode, const char* file, const char* first, va_list values) noexcep
         args[count++] = const_cast<char*>(value);
     }
     args[count] = nullptr;
-    if (mode == Mode::SearchPath) {
+    if (mode == Mode::SEARCH_PATH) {
         return execvp(file, args);
     }
 
-    return execve(file, args, mode == Mode::Environment ? va_arg(values, char**) : environ);
+    return execve(file, args, mode == Mode::ENVIRONMENT ? va_arg(values, char**) : environ);
 }
 }  // namespace
 
+/**
+ * @brief Replaces this program using the current environment.
+ * @param path Executable pathname.
+ * @param argv Null-terminated argument vector.
+ * @return Minus one on failure with errno set. Success does not return.
+ */
 extern "C" int execv(const char* path, char* const argv[]) noexcept {
     return execve(path, argv, environ);
 }
 
+/**
+ * @brief Searches PATH for an executable or an interpreter input.
+ * @param file Basename or explicit executable pathname.
+ * @param argv Null-terminated argument vector.
+ * @return Minus one on failure with errno set. Success does not return.
+ */
 extern "C" int execvp(const char* file, char* const argv[]) noexcept {
     const int result = Search(file, [argv](const char* path) { return Replace(path, argv); });
     errno            = result < 0 ? -result : result;
     return -1;
 }
 
+/**
+ * @brief Searches PATH until a candidate loads or a setup error occurs.
+ * @param pid Receives the child identifier on success.
+ * @param file Basename or explicit executable pathname.
+ * @param actions Optional ordered descriptor operations.
+ * @param attributes Optional initial process settings.
+ * @param argv Null-terminated argument vector.
+ * @param envp Optional environment for the new image.
+ * @return Zero or a positive error number.
+ */
 extern "C" int posix_spawnp(
     pid_t*                            pid,
     const char*                       file,
@@ -161,26 +213,44 @@ extern "C" int posix_spawnp(
     return result < 0 ? -result : result;
 }
 
+/**
+ * @brief Collects a terminated argument list and replaces this program.
+ * @param path Executable pathname.
+ * @param first First argument in the null-terminated list.
+ * @return Minus one on failure with errno set. Success does not return.
+ */
 extern "C" int execl(const char* file, const char* first, ...) noexcept {
     va_list values;
     va_start(values, first);
-    const int result = List(Mode::Direct, file, first, values);
+    const int result = List(Mode::DIRECT, file, first, values);
     va_end(values);
     return result;
 }
 
+/**
+ * @brief Collects a terminated argument list and searches PATH.
+ * @param file Basename or explicit executable pathname.
+ * @param first First argument in the null-terminated list.
+ * @return Minus one on failure with errno set. Success does not return.
+ */
 extern "C" int execlp(const char* file, const char* first, ...) noexcept {
     va_list values;
     va_start(values, first);
-    const int result = List(Mode::SearchPath, file, first, values);
+    const int result = List(Mode::SEARCH_PATH, file, first, values);
     va_end(values);
     return result;
 }
 
+/**
+ * @brief Uses the explicit environment following the null argument sentinel.
+ * @param path Executable pathname.
+ * @param first First argument in the null-terminated list.
+ * @return Minus one on failure with errno set. Success does not return.
+ */
 extern "C" int execle(const char* file, const char* first, ...) noexcept {
     va_list values;
     va_start(values, first);
-    const int result = List(Mode::Environment, file, first, values);
+    const int result = List(Mode::ENVIRONMENT, file, first, values);
     va_end(values);
     return result;
 }

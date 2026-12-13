@@ -41,6 +41,8 @@ int shm_unlink(const char* name) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Maps zero-filled memory or a private copy of a readable regular file.
+ * @details Foreground targets support private and shared anonymous pages, allocated eagerly.
+ * File mappings and deferred commitment require the full virtual memory backend.
  * @param address Null to let the kernel choose the address.
  * @param length Positive length in bytes, rounded up to a page.
  * @param protection PROT_READ, optionally with PROT_WRITE, or PROT_NONE for private anonymous

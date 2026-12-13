@@ -25,9 +25,9 @@ struct ForegroundStart {
     uintptr_t argument_;
 
     /**
-     * @brief Nonzero requests automatic stack reclamation on exit.
+     * @brief Bit zero requests detachment. Upper bits hold priority plus one, or zero to inherit.
      */
-    uintptr_t detached_;
+    uintptr_t options_;
 };
 
 }  // namespace XOS::MiniOS::Abi

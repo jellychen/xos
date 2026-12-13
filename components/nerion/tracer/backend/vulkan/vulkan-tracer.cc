@@ -1030,18 +1030,20 @@ private:
             shader = path_features_ ? std::span<const std::uint32_t>{kTraceVulkanPathSoftware}
                                     : std::span<const std::uint32_t>{kTraceVulkanSoftware};
         }
-        constexpr std::array<VkSpecializationMapEntry, 4> entries{
+        constexpr std::array<VkSpecializationMapEntry, 5> entries{
             {{0, 0, sizeof(VkBool32)},
              {1, sizeof(VkBool32), sizeof(VkBool32)},
              {2, 2 * sizeof(VkBool32), sizeof(VkBool32)},
-             {3, 3 * sizeof(VkBool32), sizeof(VkBool32)}}
+             {3, 3 * sizeof(VkBool32), sizeof(VkBool32)},
+             {4, 4 * sizeof(VkBool32), sizeof(VkBool32)}}
         };
         const auto                    flags = path_features_.value_or(0u);
-        const std::array<VkBool32, 4> features{
+        const std::array<VkBool32, 5> features{
             bool(flags & TraceDeviceScene::transmission_feature_),
             bool(flags & TraceDeviceScene::environment_feature_),
             bool(flags & TraceDeviceScene::sky_feature_),
-            bool(flags & TraceDeviceScene::rect_light_feature_)};
+            bool(flags & TraceDeviceScene::rect_light_feature_),
+            bool(flags & TraceDeviceScene::color_map_feature_)};
         const VkSpecializationInfo specialization{
             static_cast<std::uint32_t>(entries.size()),
             entries.data(),
@@ -1079,7 +1081,10 @@ private:
         VkPipelineCache                               cache = VK_NULL_HANDLE;
         std::shared_ptr<const std::vector<std::byte>> binary;
         if (path_features_) {
-            cache_key_.variant_ = *path_features_ | (native_ ? 8u : 0u);
+            /**
+             * Reserve a separate bit for traversal. Bit three selects area lights.
+             */
+            cache_key_.variant_ = *path_features_ | (native_ ? 1u << 7 : 0u);
             binary              = TracePipelineBinary(cache_key_);
             VkPipelineCacheCreateInfo create{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
             if (binary) {

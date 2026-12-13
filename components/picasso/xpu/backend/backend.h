@@ -13,7 +13,9 @@ namespace XOS::Picasso::Xpu {
  */
 enum class Backend {
     /**
-     * @brief Choose a hardware adapter available in this build.
+     * @brief Select the first compiled, self-initializing API before opening a device.
+     * @details Priority is Metal, D3D12, Vulkan and linked GLES. Driver errors propagate
+     * to the caller without opening a different API.
      */
     AUTOMATIC,
 

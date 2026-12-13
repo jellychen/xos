@@ -5,6 +5,7 @@
 
 #include "metal-device.h"
 #include "metal-layer.h"
+#include "../pipeline-store.h"
 #include "shader/effects.h"
 #include "shader/paint.h"
 #include "shader/gradient.h"
@@ -149,7 +150,7 @@ public:
      * @return True if paint and destination blending are supported by the tile shader.
      */
     [[nodiscard]] bool SupportsPaint() const noexcept override {
-        return paint_ != nil;
+        return states_->paint_ != nil;
     }
 
     /**
@@ -220,6 +221,11 @@ private:
     MetalContext context_;
 
     /**
+     * @brief Compiled stages retained through destruction of the queue-local layer encoder.
+     */
+    std::shared_ptr<const MetalPipelines> states_;
+
+    /**
      * @brief Tracked effect resources shared by successive draws on this queue.
      */
     std::shared_ptr<MetalLayer> layer_;
@@ -231,31 +237,6 @@ private:
      * @throws std::runtime_error If attachment allocation fails.
      */
     void AllocateTarget(int width, int height);
-
-    /**
-     * @brief Pipeline for drawing coverage geometry into the color target.
-     */
-    id<MTLRenderPipelineState> pipeline_ = nil;
-
-    /**
-     * @brief Unblended strips for exact replacement of selected device pixels.
-     */
-    id<MTLRenderPipelineState> replace_ = nil;
-
-    /**
-     * @brief Apply source pixels or mask alpha inside the interpolated mesh.
-     */
-    id<MTLRenderPipelineState> sampled_ = nil;
-
-    /**
-     * @brief Analytic gradient, image, mask and programmable blending pipeline.
-     */
-    id<MTLRenderPipelineState> paint_ = nil;
-
-    /**
-     * @brief Replace the full attachment with the submitted source image.
-     */
-    id<MTLRenderPipelineState> upload_ = nil;
 
     /**
      * @brief Render a small mesh once at its original subpixel phase.
@@ -271,11 +252,6 @@ private:
         id<MTLBuffer>              buffer,
         std::span<const Instance>  mesh,
         std::span<const Placement> placements);
-
-    /**
-     * @brief Pipeline for compositing the reusable coverage mask.
-     */
-    id<MTLRenderPipelineState> cover_ = nil;
 
     /**
      * @brief Most recent coverage texture retained for pixel-aligned placement.
@@ -321,14 +297,7 @@ private:
  * @throws std::runtime_error On allocation failure.
  */
 MetalDevice::MetalDevice(int width, int height, const MetalDevice& parent)
-    : context_(parent.context_),
-      layer_(parent.layer_),
-      pipeline_(parent.pipeline_),
-      replace_(parent.replace_),
-      sampled_(parent.sampled_),
-      paint_(parent.paint_),
-      upload_(parent.upload_),
-      cover_(parent.cover_) {
+    : context_(parent.context_), states_(parent.states_), layer_(parent.layer_) {
     center_bias_ = parent.center_bias_;
     AllocateTarget(width, height);
 }
@@ -356,16 +325,13 @@ void MetalDevice::AllocateTarget(int width, int height) {
 }
 
 /**
- * @brief Prepare attachments and source-over blending.
- * @param width Physical width.
- * @param height Physical height.
- * @param host Optional external device and queue.
- * @throws std::runtime_error On Metal initialization failure.
+ * @brief Build a complete BGRA pipeline set without allocating canvas-specific storage.
+ * @param gpu Device owning the shader library and all compiled states.
+ * @return Compiled stages ready for publication in the device cache.
+ * @throws std::runtime_error When the device cannot compile a required stage.
  */
-MetalDevice::MetalDevice(int width, int height, const HostContext& host) : context_(host) {
-    AllocateTarget(width, height);
-    layer_ = std::make_shared<MetalLayer>();
-
+[[nodiscard]] std::shared_ptr<MetalPipelines> CompilePipelines(id<MTLDevice> gpu) {
+    auto states = std::make_shared<MetalPipelines>();
     /*
      * Create one strip pipeline for both solid and interpolated coverage.
      */
@@ -378,7 +344,7 @@ MetalDevice::MetalDevice(int width, int height, const HostContext& host) : conte
      */
     id<MTLLibrary> library = nil;
     if (@available(macOS 11.0, iOS 14.0, tvOS 14.0, *)) {
-        if ([context_.gpu_ supportsFamily:MTLGPUFamilyApple7]) {
+        if ([gpu supportsFamily:MTLGPUFamilyApple7]) {
             auto options = [MTLCompileOptions new];
             /*
              * The low terms in compensated gradient arithmetic rely on the
@@ -401,12 +367,12 @@ MetalDevice::MetalDevice(int width, int height, const HostContext& host) : conte
             options.preprocessorMacros =
                 @{@"XOS_PICASSO_SIMD_SCAN" : @1,
                   @"XOS_PICASSO_FETCH" : @1};
-            library = [context_.gpu_ newLibraryWithSource:text options:options error:&error];
+            library = [gpu newLibraryWithSource:text options:options error:&error];
         }
     }
     const bool fetch = library != nil;
     if (!library) {
-        library = [context_.gpu_ newLibraryWithSource:text options:nil error:&error];
+        library = [gpu newLibraryWithSource:text options:nil error:&error];
     }
     if (!library) {
         throw std::runtime_error(
@@ -422,49 +388,66 @@ MetalDevice::MetalDevice(int width, int height, const HostContext& host) : conte
     descriptor.vertexFunction    = [library newFunctionWithName:@"Expand"];
     descriptor.fragmentFunction  = [library newFunctionWithName:(fetch ? @"ShadeOver" : @"Shade")];
     auto color                   = descriptor.colorAttachments[0];
-    color.pixelFormat            = target_.pixelFormat;
+    color.pixelFormat            = MTLPixelFormatBGRA8Unorm;
     color.blendingEnabled        = !fetch;
     color.sourceRGBBlendFactor   = MTLBlendFactorOne;
     color.sourceAlphaBlendFactor = MTLBlendFactorOne;
     color.destinationRGBBlendFactor   = MTLBlendFactorOneMinusSourceAlpha;
     color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-    pipeline_ = [context_.gpu_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
-    if (!pipeline_) {
+    states->solid_ = [gpu newRenderPipelineStateWithDescriptor:descriptor error:&error];
+    if (!states->solid_) {
         throw std::runtime_error(
             error.localizedDescription.UTF8String ?: "Metal pipeline creation failed");
     }
-    layer_->Initialize(library, target_.pixelFormat, fetch, pipeline_);
+    states->InitializeEffects(library, MTLPixelFormatBGRA8Unorm, fetch);
     color.blendingEnabled       = NO;
     descriptor.fragmentFunction = [library newFunctionWithName:@"Shade"];
-    replace_ = [context_.gpu_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
-    if (!replace_) {
+    states->replace_ = [gpu newRenderPipelineStateWithDescriptor:descriptor error:&error];
+    if (!states->replace_) {
         throw std::runtime_error(
             error.localizedDescription.UTF8String ?: "Metal replacement pipeline failed");
     }
     descriptor.fragmentFunction = [library newFunctionWithName:@"SampleSource"];
-    upload_ = [context_.gpu_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
+    states->upload_       = [gpu newRenderPipelineStateWithDescriptor:descriptor error:&error];
     color.blendingEnabled = !fetch;
     if (fetch) {
         descriptor.fragmentFunction = [library newFunctionWithName:@"PaintOver"];
-        paint_ = [context_.gpu_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
-        if (!paint_) {
+        states->paint_ = [gpu newRenderPipelineStateWithDescriptor:descriptor error:&error];
+        if (!states->paint_) {
             throw std::runtime_error(
                 error.localizedDescription.UTF8String ?: "Metal paint pipeline failed");
         }
         descriptor.fragmentFunction = [library newFunctionWithName:@"SampleOver"];
     }
-    sampled_ = [context_.gpu_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
-    if (!sampled_ || !upload_) {
+    states->sampled_ = [gpu newRenderPipelineStateWithDescriptor:descriptor error:&error];
+    if (!states->sampled_ || !states->upload_) {
         throw std::runtime_error(
             error.localizedDescription.UTF8String ?: "Metal sample pipeline failed");
     }
     descriptor.vertexFunction   = [library newFunctionWithName:@"Place"];
     descriptor.fragmentFunction = [library newFunctionWithName:(fetch ? @"CoverOver" : @"Cover")];
-    cover_ = [context_.gpu_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
-    if (!cover_) {
+    states->cover_ = [gpu newRenderPipelineStateWithDescriptor:descriptor error:&error];
+    if (!states->cover_) {
         throw std::runtime_error(
             error.localizedDescription.UTF8String ?: "Metal coverage pipeline failed");
     }
+    return states;
+}
+
+/**
+ * @brief Prepare attachments and source-over blending.
+ * @param width Physical width.
+ * @param height Physical height.
+ * @param host Optional external device and queue.
+ * @throws std::runtime_error On Metal initialization failure.
+ */
+MetalDevice::MetalDevice(int width, int height, const HostContext& host) : context_(host) {
+    AllocateTarget(width, height);
+    states_ = PipelineStore::Acquire<MetalPipelines>(
+        host, Backend::METAL, (__bridge void*)context_.gpu_, [&] {
+            return CompilePipelines(context_.gpu_);
+        });
+    layer_ = std::make_shared<MetalLayer>(*states_);
 }
 
 /**
@@ -559,7 +542,7 @@ bool MetalDevice::PrepareMask(
         throw std::runtime_error("Metal mask encoder unavailable");
     }
     const unsigned count = 0;
-    [encoder setRenderPipelineState:pipeline_];
+    [encoder setRenderPipelineState:states_->solid_];
     [encoder setVertexBuffer:buffer offset:0 atIndex:0];
     [encoder setVertexBytes:&count length:sizeof(count) atIndex:1];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
@@ -682,7 +665,9 @@ bool MetalDevice::SubmitMesh(
         if (source && source->paint_ && !source->paint_->steps_.empty()) {
             foreground = layer_->ProcessImage(command, *source, foreground);
         }
-        if (source && source->layer_) {
+        const bool inlineLayer =
+            source && source->layer_ && layer_->CanInline(*source, mesh, target_);
+        if (source && source->layer_ && !inlineLayer) {
             /*
              * The child stores into a private texture. Tracked resources and
              * the shared queue order this read after its last render pass.
@@ -694,15 +679,17 @@ bool MetalDevice::SubmitMesh(
                     direct = child;
                 }
             }
-            foreground = layer_->Prepare(command, target_, *source, foreground, child);
+            foreground = layer_->Prepare(command, target_, *source, direct, foreground, child);
         }
         auto encoder = [command renderCommandEncoderWithDescriptor:pass];
         if (!encoder) {
             mask_ = nil;
             throw std::runtime_error("Metal render encoder unavailable");
         }
-        if (tiled) {
-            [encoder setRenderPipelineState:cover_];
+        if (inlineLayer) {
+            layer_->DrawInline(encoder, *source);
+        } else if (tiled) {
+            [encoder setRenderPipelineState:states_->cover_];
             [encoder setVertexBuffer:slot.buffer_ offset:mesh.size_bytes() atIndex:0];
             [encoder setVertexBytes:bounds_.data() length:sizeof(bounds_) atIndex:1];
             [encoder setFragmentTexture:mask_ atIndex:0];
@@ -727,7 +714,7 @@ bool MetalDevice::SubmitMesh(
                      */
                     constexpr auto kParameters = offsetof(PaintSource, stops_);
                     static_assert(kParameters == 192);
-                    [encoder setRenderPipelineState:paint_];
+                    [encoder setRenderPipelineState:states_->paint_];
                     [encoder setFragmentBytes:source->paint_ length:kParameters atIndex:2];
                     const auto* brush = source->paint_->brush_;
                     [encoder setFragmentBuffer:(brush ? slot.brush_ : foreground)
@@ -749,11 +736,12 @@ bool MetalDevice::SubmitMesh(
                 } else {
                     const unsigned mode[] = {
                         source->mask_, source->clip_after_blend_, source->mask_opacity_};
-                    [encoder setRenderPipelineState:(replace ? upload_ : sampled_)];
+                    [encoder
+                        setRenderPipelineState:(replace ? states_->upload_ : states_->sampled_)];
                     [encoder setFragmentBytes:mode length:sizeof(mode) atIndex:2];
                 }
             } else {
-                [encoder setRenderPipelineState:(replace ? replace_ : pipeline_)];
+                [encoder setRenderPipelineState:(replace ? states_->replace_ : states_->solid_)];
             }
             if (bytes <= kInlineLimit && placements.empty()) {
                 [encoder setVertexBytes:mesh.data() length:bytes atIndex:0];

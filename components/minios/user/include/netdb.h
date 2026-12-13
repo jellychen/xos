@@ -77,11 +77,67 @@ struct addrinfo {
 
 MINIOS_POSIX_BEGIN
 /**
- * @brief Return borrowed records. Callers must not modify or release them.
+ * @brief Rewinds the protocol enumeration.
+ * @param stayopen Connection hint for a permanently resident database.
  */
-struct servent*  getservbyname(const char* name, const char* protocol) MINIOS_POSIX_NOEXCEPT;
-struct servent*  getservbyport(int port, const char* protocol) MINIOS_POSIX_NOEXCEPT;
+void setprotoent(int stayopen) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads the next protocol entry from the process cursor.
+ * @return Borrowed record or null at end of enumeration.
+ */
+struct protoent* getprotoent(void) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Closes and resets the protocol enumeration.
+ */
+void endprotoent(void) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Rewinds the service enumeration.
+ * @param stayopen Connection hint for a permanently resident database.
+ */
+void setservent(int stayopen) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads the next service entry from the process cursor.
+ * @return Borrowed record or null at end of enumeration.
+ */
+struct servent* getservent(void) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Closes and resets the service enumeration.
+ */
+void endservent(void) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Looks up a service by name.
+ * @param name Canonical service name.
+ * @param protocol Transport filter or null.
+ * @return Borrowed record or null if absent.
+ */
+struct servent* getservbyname(const char* name, const char* protocol) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Looks up a service by port.
+ * @param port Network-order port.
+ * @param protocol Transport filter or null.
+ * @return Borrowed record or null if absent.
+ */
+struct servent* getservbyport(int port, const char* protocol) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Looks up a protocol by name.
+ * @param name Canonical name or alias.
+ * @return Borrowed record or null if absent.
+ */
 struct protoent* getprotobyname(const char* name) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Looks up a protocol by number.
+ * @param number Host-order protocol number.
+ * @return Borrowed record or null if absent.
+ */
 struct protoent* getprotobynumber(int number) MINIOS_POSIX_NOEXCEPT;
 
 /**

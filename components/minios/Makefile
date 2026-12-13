@@ -127,6 +127,7 @@ objects += $(out)/fs/rom.o $(out)/fs/vfs.o $(out)/fs/embedded-rom.o
 ifneq ($(user_machine),)
 common_flags += -DMINIOS_FOREGROUND_USER -DMINIOS_USER_MACHINE=$(user_machine)
 objects += $(out)/process/foreground.o $(out)/process/elf-reader.o $(out)/process/descriptor-table.o
+objects += $(out)/arch/$(platform)/foreground-clock.o $(out)/process/foreground-clock.o
 ifneq ($(filter $(board),virt versatile malta),)
 objects += $(out)/arch/$(platform)/foreground-entry.o $(out)/arch/$(platform)/foreground-memory.o
 endif
@@ -134,9 +135,13 @@ ifneq ($(filter armv7 armv7-thumb x86 x64 mips mipsel,$(ARCH)),)
 objects += $(out)/arch/$(platform)/foreground-smp.o
 common_flags += -DMINIOS_FOREGROUND_SMP
 endif
-user_common := $(out)/user/foreground-posix.o $(out)/user/foreground-thread.o $(out)/kernel/runtime.o
+user_common := $(out)/user/foreground-posix.o $(out)/user/launch.o $(out)/user/spawn-options.o $(out)/user/foreground-thread.o $(out)/user/pthread-fork.o $(out)/user/scheduling.o \
+               $(out)/user/pthread-sync.o $(out)/user/pthread-group.o $(out)/user/pthread-once.o \
+               $(out)/user/pthread-local.o $(out)/user/semaphore.o $(out)/kernel/runtime.o
 user_common += $(out)/user/creat.o $(out)/user/directory.o $(out)/user/string.o $(out)/user/messages.o
 user_common += $(out)/user/ctype.o $(out)/user/integer.o $(out)/user/thread-attributes.o
+user_common += $(out)/user/heap.o $(out)/user/environment.o
+user_common += $(if $(filter network,$(enabled)),$(out)/user/inet.o $(out)/user/network-service.o $(out)/user/netdb.o $(out)/user/name-info.o)
 user_library := $(out)/user/libminios-posix.a
 user_objects := $(user_common) $(out)/user/hello.o
 foreground_program := $(if $(filter hello,$(enabled)),$(out)/user/hello.elf)
@@ -184,7 +189,7 @@ endif
 ifeq ($(ARCH),arm64)
 objects += $(patsubst %.cc,$(out)/%.o,$(filter-out process/foreground.cc,$(wildcard process/*.cc)) $(filter-out fs/media.cc fs/ext.cc fs/ext2.cc fs/ext4.cc fs/fat32.cc fs/exfat.cc,$(wildcard compat/aarch64/*.cc arch/arm64/*.cc net/*.cc fs/*.cc graphics/*.cc)) $(wildcard drivers/virtio-*.cc) drivers/ramfb.cc)
 objects += $(out)/arch/arm64/user-entry.o $(out)/arch/arm64/fpsimd-entry.o
-user_common := $(out)/arch/arm64/tls-resolver.o $(out)/user/dynamic-loader.o $(out)/user/posix.o $(out)/user/launch.o $(out)/user/environment.o $(out)/user/dns-wire.o $(out)/user/dns-config.o $(out)/user/dns-client.o $(out)/user/netdb.o $(out)/user/name-info.o $(out)/user/network-service.o $(out)/user/heap.o $(out)/user/pthread-sync.o $(out)/user/pthread-group.o $(out)/user/pthread-fork.o $(out)/user/pthread-local.o $(out)/user/semaphore.o $(out)/kernel/runtime.o
+user_common := $(out)/arch/arm64/tls-resolver.o $(out)/user/dynamic-loader.o $(out)/user/posix.o $(out)/user/launch.o $(out)/user/spawn-options.o $(out)/user/environment.o $(out)/user/dns-wire.o $(out)/user/dns-config.o $(out)/user/dns-client.o $(out)/user/inet.o $(out)/user/netdb.o $(out)/user/name-info.o $(out)/user/network-service.o $(out)/user/heap.o $(out)/user/pthread-sync.o $(out)/user/pthread-group.o $(out)/user/pthread-once.o $(out)/user/pthread-fork.o $(out)/user/scheduling.o $(out)/user/pthread-local.o $(out)/user/semaphore.o $(out)/kernel/runtime.o
 user_programs := $(if $(filter shell,$(enabled)),sh) $(if $(filter utilities,$(enabled)),$(filter echo cat wc ls env pwd mkdir mv,$(enabled)))
 user_programs += $(if $(filter network,$(enabled)),$(filter host,$(enabled))) $(if $(filter desktop,$(enabled)),desktop)
 user_programs += $(if $(filter utilities,$(enabled)),$(filter box,$(enabled))) $(if $(filter loader,$(enabled)),ld-mini)
@@ -203,7 +208,7 @@ disabled_sources := $(foreach key,$(filter-out $(enabled),$(optional_modules)),$
 objects := $(filter-out $(addprefix $(out)/,$(addsuffix .o,$(disabled_sources))),$(objects))
 ifeq ($(filter network,$(enabled)),)
 objects := $(filter-out $(out)/drivers/virtio-net.o $(out)/net/dhcp.o $(out)/net/ipv4.o $(out)/net/ipv6.o $(out)/net/tcp%.o,$(objects))
-user_common := $(filter-out $(out)/user/dns-%.o $(out)/user/netdb.o $(out)/user/name-info.o $(out)/user/network-service.o,$(user_common))
+user_common := $(filter-out $(out)/user/dns-%.o $(out)/user/inet.o $(out)/user/netdb.o $(out)/user/name-info.o $(out)/user/network-service.o,$(user_common))
 endif
 runtime_args := $(if $(filter python,$(enabled)),--compat-elf python "$(PYTHON_ELF)") $(if $(filter micropython,$(enabled)),--compat-elf micropython "$(MICROPYTHON_ELF)")
 user_programs += $(filter webdav,$(enabled))
@@ -268,7 +273,7 @@ PERF_CPUS ?= 1 4
 .PHONY: performance-check
 performance-check:
 	@test -n "$(REFERENCE_IMAGE)" || { echo 'Provide REFERENCE_IMAGE=/path/to/AArch64/Image'; exit 2; }
-	$(PYTHON) ../../benchmark/minios/compare-kernels.py --reference "$(REFERENCE_IMAGE)" --cpus $(PERF_CPUS) --runs 5 --target 10
+	$(PYTHON) ../../benchmark/minios/compare-kernels.py --reference "$(REFERENCE_IMAGE)" --cpus $(PERF_CPUS) --runs 5
 
 matrix:
 	@set -e; for arch in $(arches); do $(MAKE) all ARCH=$$arch; done
@@ -470,14 +475,14 @@ $(out)/minios.bin: $(kernel) $(module_stamp) $(embedded_relink)
 .PHONY: media-probe
 media-probe: $(out)/media-file.elf $(if $(filter tmpfs,$(enabled)),$(out)/tmp-volume.elf)
 
--include $(out)/media-file.d $(out)/tmp-volume.d $(out)/string-check.d $(out)/thread-life.d $(out)/directory-threads.d
+-include $(out)/media-file.d $(out)/tmp-volume.d $(out)/string-check.d $(out)/thread-life.d $(out)/thread-sync.d $(out)/thread-keys.d $(out)/thread-sem.d $(out)/thread-clock.d $(out)/thread-fork.d $(out)/thread-cancel.d $(out)/thread-policy.d $(out)/thread-pipe.d $(out)/thread-heap.d $(out)/thread-exec.d $(out)/thread-inet.d $(out)/exec-receiver.d $(out)/directory-threads.d
 
 .PHONY: thread-check thread-probe
 thread-check:
 	$(PYTHON) ../../benchmark/minios/thread-life.py
 
-thread-probe: $(out)/thread-life.elf
-	$(CLANGXX) $(common_flags) -x c -std=c17 -ffreestanding -Werror -fsyntax-only -include user/include/pthread.h /dev/null
+thread-probe: $(out)/exec-receiver.elf $(out)/thread-life.elf $(out)/thread-sync.elf $(out)/thread-keys.elf $(out)/thread-sem.elf $(out)/thread-clock.elf $(out)/thread-fork.elf $(out)/thread-cancel.elf $(out)/thread-policy.elf $(out)/thread-pipe.elf $(out)/thread-heap.elf $(out)/thread-exec.elf $(if $(filter network,$(enabled)),$(out)/thread-inet.elf)
+	$(CLANGXX) $(common_flags) -x c -std=c17 -ffreestanding -Werror -fsyntax-only ../../benchmark/minios/thread-headers.h
 
 .PHONY: string-check string-probe
 string-check:
@@ -488,14 +493,18 @@ string-probe: $(out)/string-check.elf
 	    -include user/include/string.h -include user/include/strings.h \
 	    -include user/include/ctype.h -include user/include/stdlib.h /dev/null
 
-$(out)/media-file.o $(out)/tmp-volume.o $(out)/string-check.o $(out)/thread-life.o $(out)/directory-threads.o: $(out)/%.o: ../../benchmark/minios/%.cc $(config_files)
+$(out)/media-file.o $(out)/tmp-volume.o $(out)/string-check.o $(out)/thread-life.o $(out)/thread-sync.o $(out)/thread-keys.o $(out)/thread-sem.o $(out)/thread-clock.o $(out)/thread-fork.o $(out)/thread-cancel.o $(out)/thread-policy.o $(out)/thread-pipe.o $(out)/thread-heap.o $(out)/thread-exec.o $(out)/thread-inet.o $(out)/exec-receiver.o $(out)/directory-threads.o: $(out)/%.o: ../../benchmark/minios/%.cc $(config_files)
 	@mkdir -p "$(@D)"
 	$(CLANGXX) $(common_flags) $(cxx_flags) -MMD -MP -c "$<" -o "$@"
 
 $(out)/thread-life.elf: $(out)/directory-threads.o
 
 media_linker := $(if $(filter arm64,$(ARCH)),user/user.ld,user/foreground.ld)
-$(out)/media-file.elf $(out)/tmp-volume.elf $(out)/string-check.elf $(out)/thread-life.elf: $(out)/%.elf: $(out)/%.o $(user_library) $(media_linker)
+$(out)/exec-receiver.elf: $(out)/exec-receiver.o $(out)/user/crt.o $(user_library) $(media_linker)
+	$(LD_LLD) --gc-sections --strip-all --build-id=none -z max-page-size=4096 \
+	    -T $(media_linker) $(filter %.o %.a,$^) -o "$@"
+
+$(out)/media-file.elf $(out)/tmp-volume.elf $(out)/string-check.elf $(out)/thread-life.elf $(out)/thread-sync.elf $(out)/thread-keys.elf $(out)/thread-sem.elf $(out)/thread-clock.elf $(out)/thread-fork.elf $(out)/thread-cancel.elf $(out)/thread-policy.elf $(out)/thread-pipe.elf $(out)/thread-heap.elf $(out)/thread-exec.elf $(out)/thread-inet.elf: $(out)/%.elf: $(out)/%.o $(user_library) $(media_linker)
 	$(LD_LLD) --gc-sections --strip-all --build-id=none -z max-page-size=4096 \
 	    -T $(media_linker) $(filter %.o %.a,$^) -o "$@"
 

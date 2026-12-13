@@ -10,23 +10,29 @@
 
 namespace XOS::MiniOS::Abi {
 
-constexpr unsigned kCloseOnFork           = 2;
-constexpr unsigned kOpenCloseOnFork       = 0x1000000;
-constexpr unsigned kFcntlDuplicateClofork = 1039;
-constexpr unsigned kCloseOnExec           = 1;
-constexpr unsigned kFcntlSetPipeSize      = 1031;
-constexpr unsigned kFcntlGetPipeSize      = 1032;
-constexpr unsigned kFcntlDuplicate        = 0;
-constexpr unsigned kFcntlGetLock          = 5;
-constexpr unsigned kFcntlSetLock          = 6;
-constexpr unsigned kFcntlGetFd            = 1;
-constexpr unsigned kFcntlGetFl            = 3;
-constexpr unsigned kFcntlSetFl            = 4;
-constexpr unsigned kFcntlSetFd            = 2;
-constexpr unsigned kFcntlDuplicateCloexec = 1030;
-constexpr unsigned kOpenNoCtty            = 0x100;
-constexpr unsigned kOpenCloseOnExec       = 0x80000;
-constexpr unsigned kOpenNonblock          = 0x800;
+/*
+ * The foreground ABI uses the initial soft limit throughout its lifetime.
+ * The sparse descriptor namespace also supports larger configurable limits.
+ */
+constexpr unsigned kInitialDescriptorLimit = 1024;
+constexpr unsigned kDescriptorCapacity     = 1u << 20;
+constexpr unsigned kCloseOnFork            = 2;
+constexpr unsigned kOpenCloseOnFork        = 0x1000000;
+constexpr unsigned kFcntlDuplicateClofork  = 1039;
+constexpr unsigned kCloseOnExec            = 1;
+constexpr unsigned kFcntlSetPipeSize       = 1031;
+constexpr unsigned kFcntlGetPipeSize       = 1032;
+constexpr unsigned kFcntlDuplicate         = 0;
+constexpr unsigned kFcntlGetLock           = 5;
+constexpr unsigned kFcntlSetLock           = 6;
+constexpr unsigned kFcntlGetFd             = 1;
+constexpr unsigned kFcntlGetFl             = 3;
+constexpr unsigned kFcntlSetFl             = 4;
+constexpr unsigned kFcntlSetFd             = 2;
+constexpr unsigned kFcntlDuplicateCloexec  = 1030;
+constexpr unsigned kOpenNoCtty             = 0x100;
+constexpr unsigned kOpenCloseOnExec        = 0x80000;
+constexpr unsigned kOpenNonblock           = 0x800;
 
 /**
  * @brief Converts creation flags to independent descriptor inheritance flags.

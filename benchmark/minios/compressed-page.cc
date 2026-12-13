@@ -30,6 +30,7 @@ int main() {
             CompressedPage stored;
             __builtin_memset(&stored, 0xa5, sizeof(stored));
             __builtin_memcpy(&stored, &slot, bytes);
+            assert(stored.EncodedSize() == bytes);
             stored.Decode(result);
             for (size_t i = 0; i < words; ++i) {
                 assert(source[i] == result[i]);

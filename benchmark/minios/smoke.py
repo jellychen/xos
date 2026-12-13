@@ -37,7 +37,9 @@ KERNEL_WORKLOADS = ("malloc-free-64", "map-touch-unmap", "pipe-writev-readv",
                     "ring-notify", "splice-stream-page", "mq-deadline-cycle",
                     "udp-message-pair", "tcp-message-pair", "tcp-waitall", "local-waitall",
                     "socket-timeouts", "mq-signal-pair", "lock-range-pair", "nice-set-query",
-                    "mlock-pair", "descriptor-alias", "thread-detach")
+                    "mlock-pair", "descriptor-alias", "thread-detach", "condition-handoff",
+                    "clock-expired", "fork-cow-writers", "cancel-cleanup", "policy-roundtrip",
+                    "fork-exec-wait")
 PTY_REPORT = b"pty: allocation, isolation, termios, window signal and hangup OK\r\n"
 POSIX_READY_REPORT = (b"posix-ready: descriptors, mutexes, condition variables, semaphores, "
                       b"detach and spawn attributes OK\r\n")

@@ -4,6 +4,7 @@
  */
 
 #include "gles-device.h"
+#include "../pipeline-store.h"
 #include "../../platform/gles-functions.h"
 #include "../../core/gaussian-weights.h"
 #include "../../core/paint-packet.h"
@@ -18,6 +19,48 @@
 namespace XOS::Picasso::Xpu::Detail {
 
 namespace {
+
+/**
+ * @brief Linked programs and uniform locations valid only on the originating GL context.
+ */
+struct GlesPrograms {
+    /**
+     * @brief Release completed or partially linked names through the original dispatch.
+     */
+    ~GlesPrograms() {
+        if (effects_) {
+            release_(effects_);
+        }
+        if (program_) {
+            release_(program_);
+        }
+    }
+
+    /**
+     * @brief Provider entry point retained for program destruction.
+     */
+    decltype(&glDeleteProgram) release_ = nullptr;
+
+    /**
+     * @brief Coverage drawing and optional layer composition executables.
+     */
+    GLuint program_ = 0, effects_ = 0;
+
+    /**
+     * @brief Fractional inverse shadow translation, packed as float bits.
+     */
+    GLint fraction_ = -1;
+
+    /**
+     * @brief Locations of pass parameters, sampling window and direct coefficients.
+     */
+    GLint operation_ = -1, crop_ = -1, taps_ = -1;
+
+    /**
+     * @brief Color adjustments and channel selection uniform locations.
+     */
+    GLint adjustment_ = -1, channels_ = -1;
+};
 
 /**
  * @brief Own only renderer-created names. The host keeps its context current until destruction.
@@ -36,8 +79,10 @@ public:
     /**
      * @brief Reuse the parent's validated dispatch on the same current context.
      * @param functions Complete GLES procedure table borrowed for copying.
+     * @param programs Linked stages shared with the parent framebuffer.
      */
-    explicit GlesDevice(const Functions& functions) : gl_(functions) {
+    GlesDevice(const Functions& functions, const std::shared_ptr<GlesPrograms>& programs)
+        : gl_(functions), programs_(programs) {
     }
 
     /**
@@ -57,21 +102,16 @@ public:
         } else {
             gl_.delete_renderbuffers_(1, &color_);
         }
-        if (effects_) {
-            gl_.delete_program_(effects_);
-        }
-        if (program_) {
-            gl_.delete_program_(program_);
-        }
     }
 
     /**
      * @brief Allocate resources after establishing RAII cleanup.
      * @param width Physical width.
      * @param height Physical height.
+     * @param host Current context for the root, empty when inheriting the parent programs.
      * @throws std::runtime_error On initialization failure.
      */
-    void Initialize(int width, int height);
+    void Initialize(int width, int height, const HostContext& host);
 
     /**
      * @brief Invalidate bindings after the host issues GL commands on this context.
@@ -114,9 +154,9 @@ public:
      * @throws std::runtime_error On resource failure.
      */
     [[nodiscard]] std::unique_ptr<Device> CreateLayer(int width, int height) override {
-        auto child = std::make_unique<GlesDevice>(gl_);
+        auto child = std::make_unique<GlesDevice>(gl_, programs_);
         dirty_     = true;
-        child->Initialize(width, height);
+        child->Initialize(width, height, {});
         return child;
     }
 
@@ -150,10 +190,10 @@ public:
     /**
      * @brief Replace every target pixel directly from an input image.
      * @param image Borrowed matching premultiplied ARGB image in top-down row order.
-     * @return True after submission, false to request the strip fallback without side effects.
+     * @throws UnsupportedOperation If texture uploads are unavailable.
      * @throws std::runtime_error On transfer failure.
      */
-    [[nodiscard]] bool Write(const Picasso::Image& image) override;
+    void Write(const Picasso::Image& image) override;
 
     /**
      * @brief Synchronize previous submissions.
@@ -219,6 +259,13 @@ private:
         int                               guard = 0);
 
     /**
+     * @brief Link compatible strip stages and resolve their uniform locations once.
+     * @return Programs owned by this canvas and optionally its host cache.
+     * @throws std::runtime_error On shader compilation, linking or uniform failure.
+     */
+    [[nodiscard]] std::shared_ptr<GlesPrograms> LinkPrograms();
+
+    /**
      * @brief Link a strip program with a selected fragment stage.
      * @param program Owned name receiving the linked object.
      * @param fragment Null-terminated fragment source.
@@ -273,6 +320,11 @@ private:
     Functions gl_;
 
     /**
+     * @brief Linked stages retained independently of transient framebuffer storage.
+     */
+    std::shared_ptr<GlesPrograms> programs_;
+
+    /**
      * @brief Pixel dimensions.
      */
     int width_ = 0, height_ = 0;
@@ -293,14 +345,14 @@ private:
     std::vector<std::uint8_t> rgba_;
 
     /**
-     * @brief Linked program, private vertex array and streamed instance buffer.
+     * @brief Private vertex array and streamed instance buffer.
      */
-    GLuint program_ = 0, vao_ = 0, buffer_ = 0;
+    GLuint vao_ = 0, buffer_ = 0;
 
     /**
-     * @brief Layer program and temporary framebuffer used for alternating blur passes.
+     * @brief Temporary framebuffer used for alternating blur passes.
      */
-    GLuint effects_ = 0, filter_frame_ = 0;
+    GLuint filter_frame_ = 0;
 
     /**
      * @brief Original destination and uploaded source texture names.
@@ -325,21 +377,6 @@ private:
     std::array<std::array<int, 2>, 2> sizes_{};
 
     /**
-     * @brief Fractional inverse shadow translation, packed as float bits.
-     */
-    GLint fraction_ = -1;
-
-    /**
-     * @brief Locations of pass parameters, sampling window and direct coefficients.
-     */
-    GLint operation_ = -1, crop_ = -1, taps_ = -1;
-
-    /**
-     * @brief Color adjustments and channel selection uniform locations.
-     */
-    GLint adjustment_ = -1, channels_ = -1;
-
-    /**
      * @brief Retained normalized coefficients for a discrete Gaussian axis.
      */
     GaussianWeights weights_;
@@ -351,12 +388,43 @@ private:
 };
 
 /**
- * @brief Allocate framebuffer objects and link the strip shaders once.
+ * @brief Initialize the program set for this provider before publishing it.
+ * @return Linked names with sampler bindings and uniform locations.
+ * @throws std::runtime_error If an entry fails to compile or a GL error remains.
+ */
+std::shared_ptr<GlesPrograms> GlesDevice::LinkPrograms() {
+    auto result      = std::make_shared<GlesPrograms>();
+    result->release_ = gl_.delete_program_;
+    Link(result->program_, kGlesFragment);
+    /*
+     * The reduced interface can submit strips without texture operations.
+     * Give each sampled attachment its own unit in the full program.
+     */
+    if (SupportsLayers()) {
+        Link(result->effects_, kGlesEffects);
+        gl_.use_program_(result->effects_);
+        gl_.uniform1i_(gl_.get_uniform_location_(result->effects_, "sourceImage"), 0);
+        gl_.uniform1i_(gl_.get_uniform_location_(result->effects_, "parentImage"), 1);
+        gl_.uniform1i_(gl_.get_uniform_location_(result->effects_, "auxiliaryImage"), 2);
+        result->operation_  = gl_.get_uniform_location_(result->effects_, "operation");
+        result->fraction_   = gl_.get_uniform_location_(result->effects_, "shadowOffset");
+        result->crop_       = gl_.get_uniform_location_(result->effects_, "crop");
+        result->taps_       = gl_.get_uniform_location_(result->effects_, "coefficients[0]");
+        result->adjustment_ = gl_.get_uniform_location_(result->effects_, "adjustment");
+        result->channels_   = gl_.get_uniform_location_(result->effects_, "channels");
+    }
+    Check();
+    return result;
+}
+
+/**
+ * @brief Allocate framebuffer objects and acquire compatible linked programs.
  * @param width Pixel width.
  * @param height Pixel height.
+ * @param host Borrowed root context, unused by child targets.
  * @throws std::runtime_error On incompatible or missing current context.
  */
-void GlesDevice::Initialize(int width, int height) {
+void GlesDevice::Initialize(int width, int height, const HostContext& host) {
     /*
      * Query the current context once before submitting binary geometry.
      */
@@ -365,7 +433,6 @@ void GlesDevice::Initialize(int width, int height) {
     center_bias_ = 1.0 / (1u << std::clamp(precision, 0, 8));
     width_       = width;
     height_      = height;
-    Link(program_, kGlesFragment);
 
     /*
      * Coverage arrives with each vertex. No multisample attachment is needed.
@@ -401,21 +468,17 @@ void GlesDevice::Initialize(int width, int height) {
         throw std::runtime_error("Incomplete GLES color attachment");
     }
     /*
-     * All samplers use complete single-level textures. Bind distinct units so
-     * no filter pass ever samples from its active draw attachment.
+     * Programs and their uniform locations are context state. Children
+     * inherit them, while root canvases may share a host-owned cache.
      */
+    if (!programs_) {
+        programs_ = PipelineStore::Acquire<GlesPrograms>(
+            host, Backend::GLES, host.context_, [&] { return LinkPrograms(); });
+        if (bool(programs_->effects_) != SupportsLayers()) {
+            throw std::invalid_argument("GLES pipeline cache requires a stable function provider");
+        }
+    }
     if (SupportsLayers()) {
-        Link(effects_, kGlesEffects);
-        gl_.use_program_(effects_);
-        gl_.uniform1i_(gl_.get_uniform_location_(effects_, "sourceImage"), 0);
-        gl_.uniform1i_(gl_.get_uniform_location_(effects_, "parentImage"), 1);
-        gl_.uniform1i_(gl_.get_uniform_location_(effects_, "auxiliaryImage"), 2);
-        operation_  = gl_.get_uniform_location_(effects_, "operation");
-        fraction_   = gl_.get_uniform_location_(effects_, "shadowOffset");
-        crop_       = gl_.get_uniform_location_(effects_, "crop");
-        taps_       = gl_.get_uniform_location_(effects_, "coefficients[0]");
-        adjustment_ = gl_.get_uniform_location_(effects_, "adjustment");
-        channels_   = gl_.get_uniform_location_(effects_, "channels");
         gl_.gen_framebuffers_(1, &filter_frame_);
     }
     gl_.gen_vertex_arrays_(1, &vao_);
@@ -427,7 +490,7 @@ void GlesDevice::Initialize(int width, int height) {
  * @brief Restore raster, blend and input state used by every draw and clear.
  */
 void GlesDevice::Bind() {
-    if (!dirty_ && !effects_) {
+    if (!dirty_ && !programs_->effects_) {
         return;
     }
 
@@ -454,7 +517,7 @@ void GlesDevice::Bind() {
     gl_.bind_framebuffer_(GL_FRAMEBUFFER, frame_);
     constexpr GLenum kColor = GL_COLOR_ATTACHMENT0;
     gl_.draw_buffers_(1, &kColor);
-    gl_.use_program_(program_);
+    gl_.use_program_(programs_->program_);
     gl_.bind_vertex_array_(vao_);
     gl_.bind_buffer_(GL_ARRAY_BUFFER, buffer_);
 
@@ -520,18 +583,17 @@ void GlesDevice::Wait() {
 /**
  * @brief Copy a complete premultiplied image to the color texture in one transfer.
  * @param image Matching source with arbitrary native stride.
- * @return False only when the external provider lacks texture support.
+ * @throws UnsupportedOperation If the provider lacks texture upload functions.
  * @throws std::runtime_error On a GL error.
  * @throws std::bad_alloc On staging allocation failure.
  */
-bool GlesDevice::Write(const Picasso::Image& image) {
+void GlesDevice::Write(const Picasso::Image& image) {
     if (!texture_) {
-        return false;
+        throw UnsupportedOperation("GLES image upload unavailable");
     }
     Upload(image, color_);
     gl_.flush_();
     Check();
-    return true;
 }
 
 /**
@@ -638,12 +700,12 @@ GLuint GlesDevice::Filter(
         if (!windows[0] && !guard && !shift[axis]) {
             continue;
         }
-        const double sigma = kernel.direct_[axis];
-        if (sigma) {
-            gl_.uniform4uiv_(taps_, windows[0] + 1, weights_.Resolve(sigma));
+        const auto coefficients = kernel.direct_[axis];
+        if (coefficients) {
+            gl_.uniform4uiv_(programs_->taps_, windows[0] + 1, weights_.Resolve(coefficients));
         }
         int padding = 0;
-        for (int pass = 0; pass < (sigma || !windows[0] ? 1 : 3); ++pass) {
+        for (int pass = 0; pass < (coefficients || !windows[0] ? 1 : 3); ++pass) {
             /*
              * Extend the original input once. Intermediate windows retain
              * precisely the samples consumed by the following passes.
@@ -660,9 +722,10 @@ GLuint GlesDevice::Filter(
             }
             gl_.viewport_(0, 0, w, h);
             gl_.bind_texture_(GL_TEXTURE_2D, texture);
-            gl_.uniform4i_(operation_, sigma ? 2 : 1, axis, windows[pass], kernel.clamp_);
             gl_.uniform4i_(
-                crop_,
+                programs_->operation_, coefficients ? 2 : 1, axis, windows[pass], kernel.clamp_);
+            gl_.uniform4i_(
+                programs_->crop_,
                 axis ? 0 : delta,
                 axis ? delta : 0,
                 width + (axis ? guard : 2 * padding) + (!axis && pass ? guard : 0),
@@ -692,7 +755,7 @@ bool GlesDevice::SubmitMesh(
     std::optional<std::uint32_t> clear,
     bool                         replace,
     const PixelSource*           source) {
-    if (!source || !effects_ || !placements.empty() || replace || mesh.empty()) {
+    if (!source || !programs_->effects_ || !placements.empty() || replace || mesh.empty()) {
         return false;
     }
     const PaintPacket  packet(*source, width_, height_);
@@ -714,7 +777,7 @@ bool GlesDevice::SubmitMesh(
     }
     dirty_ = true;
     gl_.disable_(GL_BLEND);
-    gl_.use_program_(effects_);
+    gl_.use_program_(programs_->effects_);
     gl_.active_texture_(GL_TEXTURE1);
     gl_.bind_sampler_(1, 0);
     Reserve(previous_, previous_size_, width_, height_);
@@ -793,7 +856,7 @@ bool GlesDevice::SubmitMesh(
     if (const auto* paint = source->paint_) {
         const auto parameters = packet.Parameters();
         if (!parameters.empty()) {
-            gl_.uniform4uiv_(taps_, GLsizei(parameters.size() / 4), parameters.data());
+            gl_.uniform4uiv_(programs_->taps_, GLsizei(parameters.size() / 4), parameters.data());
         }
         if (paint->brush_ && paint->brush_->bitmap_) {
             const auto& pattern = *paint->brush_->bitmap_;
@@ -805,21 +868,21 @@ bool GlesDevice::SubmitMesh(
             gl_.bind_texture_(GL_TEXTURE_2D, texture);
         }
         gl_.uniform4i_(
-            operation_,
+            programs_->operation_,
             0,
             int(paint->DrawMode()),
             std::bit_cast<int>(paint->ink_[0]),
             int(paint->ink_[1]));
     } else if (source->mask_) {
         gl_.uniform4i_(
-            operation_,
+            programs_->operation_,
             0,
             3 + int(plan.operation_),
             std::bit_cast<int>(mesh.front().color_),
             source->mask_opacity_);
     } else {
         gl_.uniform4i_(
-            operation_,
+            programs_->operation_,
             0,
             plan.backdrop_       ? 1
             : plan.shadow_color_ ? 2
@@ -827,15 +890,16 @@ bool GlesDevice::SubmitMesh(
             int(plan.operation_),
             int(mesh.front().color_ >> 24));
     }
-    gl_.uniform4i_(crop_, source->x_, source->y_, width, height);
-    gl_.uniform4i_(adjustment_, plan.saturation_, plan.gain_, plan.bias_, plan.alpha_scale_);
+    gl_.uniform4i_(programs_->crop_, source->x_, source->y_, width, height);
+    gl_.uniform4i_(
+        programs_->adjustment_, plan.saturation_, plan.gain_, plan.bias_, plan.alpha_scale_);
     /*
      * The previous convolution has consumed its tap table. Reuse those
      * slots for the straight RGBA matrix in the final composition pass.
      */
     if (plan.shadow_color_) {
         gl_.uniform4i_(
-            fraction_,
+            programs_->fraction_,
             std::bit_cast<int>(plan.fraction_[0]),
             std::bit_cast<int>(plan.fraction_[1]),
             0,
@@ -844,10 +908,10 @@ bool GlesDevice::SubmitMesh(
     if (plan.matrix_) {
         std::array<unsigned, LayerEffects::matrix_words_> matrix;
         plan.PackMatrix(matrix.data());
-        gl_.uniform4uiv_(taps_, GLsizei(matrix.size() / 4), matrix.data());
+        gl_.uniform4uiv_(programs_->taps_, GLsizei(matrix.size() / 4), matrix.data());
     }
     gl_.uniform4i_(
-        channels_,
+        programs_->channels_,
         plan.matrix_ ? -1 : int(plan.shifts_[0]),
         plan.shifts_[1],
         plan.shifts_[2],
@@ -904,7 +968,7 @@ void GlesDevice::Read(Picasso::Image& image) {
  */
 std::unique_ptr<Device> MakeGlesDevice(int width, int height, const HostContext& host) {
     auto device = std::make_unique<GlesDevice>(host);
-    device->Initialize(width, height);
+    device->Initialize(width, height, host);
     return device;
 }
 

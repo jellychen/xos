@@ -103,6 +103,17 @@ void* Map(size_t bytes) noexcept {
         if (memory != MAP_FAILED) {
             return memory;
         }
+#if defined(MINIOS_FOREGROUND_USER)
+        /*
+         * The guarded foreground window can fill with idle size classes. Release
+         * their cache references once, leaving live blocks pinned during the retry.
+         */
+        MiniOSCollectHeap();
+        memory = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (memory != MAP_FAILED) {
+            return memory;
+        }
+#endif
     }
     errno = ENOMEM;
     return nullptr;
@@ -338,7 +349,7 @@ extern "C" int posix_memalign(void** result, size_t alignment, size_t size) noex
  * @return Owned pointer or null with errno set.
  */
 extern "C" void* aligned_alloc(size_t alignment, size_t size) noexcept {
-    if (!alignment || (alignment & (alignment - 1)) || size % alignment) {
+    if (!alignment || (alignment & (alignment - 1)) || (size & (alignment - 1))) {
         errno = EINVAL;
         return nullptr;
     }

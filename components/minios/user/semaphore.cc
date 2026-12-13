@@ -14,6 +14,14 @@ namespace {
 using XOS::MiniOS::User::WaitThreadWord;
 using XOS::MiniOS::User::WakeThreadWord;
 
+#if UINTPTR_MAX == UINT32_MAX
+/*
+ * The high bit of the second word is immutable while the semaphore is live.
+ */
+constexpr uint32_t kShared = uint32_t{1} << 31;
+constexpr uint32_t kWake = uint32_t{1} << 31;
+static_assert(SEM_VALUE_MAX == kWake - 1);
+#else
 /*
  * A single CAS publishes a token and captures the waiter count before another thread can destroy
  * it.
@@ -24,6 +32,7 @@ constexpr uint64_t kOneWaiter = uint64_t{1} << 32;
  * The high bit is immutable for the semaphore lifetime and preserves the original ABI size.
  */
 constexpr uint64_t kShared = uint64_t{1} << 63;
+#endif
 
 /**
  * @brief Gets the address of the token count used by the kernel's 32-bit futex comparison.
@@ -32,7 +41,7 @@ constexpr uint64_t kShared = uint64_t{1} << 63;
  */
 const uint32_t* FutexAddress(const sem_t& semaphore) noexcept {
     auto address = reinterpret_cast<uintptr_t>(&semaphore.state_);
-#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#if UINTPTR_MAX > UINT32_MAX && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
     address += sizeof(uint32_t);
 #endif
     return reinterpret_cast<const uint32_t*>(address);
@@ -54,8 +63,8 @@ int Fail(int error) noexcept {
  * @return True if a token was acquired.
  */
 bool TryAcquire(sem_t& semaphore) noexcept {
-    uint64_t state = __atomic_load_n(&semaphore.state_, __ATOMIC_RELAXED);
-    while (static_cast<uint32_t>(state) != 0) {
+    auto state = __atomic_load_n(&semaphore.state_, __ATOMIC_RELAXED);
+    while ((state & SEM_VALUE_MAX) != 0) {
         if (__atomic_compare_exchange_n(
                 &semaphore.state_, &state, state - 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
             return true;
@@ -84,6 +93,30 @@ int Wait(sem_t& semaphore, clockid_t clock, const timespec* deadline) noexcept {
      * Register before retesting the count. A post either sees the registration or supplies a token
      * visible to the retest or to the futex comparison.
      */
+#if UINTPTR_MAX == UINT32_MAX
+    const bool shared = (__atomic_add_fetch(&semaphore.waiters_, 1u, __ATOMIC_RELAXED) & kShared)!=0;
+    MiniOSCleanup cleanup{
+        [](void* data) {
+            __atomic_sub_fetch(&static_cast<sem_t*>(data)->waiters_, 1u, __ATOMIC_RELAXED);
+        },
+        &semaphore,
+        nullptr};
+    MiniOSPushCleanup(&cleanup);
+    int status = 0;
+    while (!TryAcquire(semaphore)) {
+        /*
+         * Park only while the value is exactly the wake bit. A racing post
+         * either observes the bit or makes the kernel reject the comparison.
+         */
+        __atomic_fetch_or(&semaphore.state_, kWake, __ATOMIC_RELAXED);
+        status = WaitThreadWord(FutexAddress(semaphore), kWake, deadline, clock, shared, true);
+        if (status != 0 && status != EAGAIN) {
+            break;
+        }
+        status = 0;
+    }
+    MiniOSPopCleanup(1);
+#else
     const bool shared =
         (__atomic_add_fetch(&semaphore.state_, kOneWaiter, __ATOMIC_RELAXED) & kShared) != 0;
     int           status = 0;
@@ -104,6 +137,7 @@ int Wait(sem_t& semaphore, clockid_t clock, const timespec* deadline) noexcept {
         status = 0;
     }
     MiniOSPopCleanup(1);
+#endif
     return status == 0 ? 0 : Fail(status);
 }
 
@@ -120,7 +154,11 @@ extern "C" int sem_init(sem_t* semaphore, int shared, unsigned value) noexcept {
     if (semaphore == nullptr || value > SEM_VALUE_MAX) {
         return Fail(EINVAL);
     }
+#if UINTPTR_MAX == UINT32_MAX
+    *semaphore = {value, shared ? kShared : 0};
+#else
     *semaphore = {value | (shared ? kShared : 0)};
+#endif
     return 0;
 }
 
@@ -134,9 +172,13 @@ extern "C" int sem_destroy(sem_t* semaphore) noexcept {
         return Fail(EINVAL);
     }
 
+#if UINTPTR_MAX == UINT32_MAX
+    return (__atomic_load_n(&semaphore->waiters_, __ATOMIC_RELAXED) & ~kShared) ? Fail(EBUSY) : 0;
+#else
     return (__atomic_load_n(&semaphore->state_, __ATOMIC_RELAXED) & ~kShared) < kOneWaiter
                ? 0
                : Fail(EBUSY);
+#endif
 }
 
 /**
@@ -150,7 +192,32 @@ extern "C" int sem_post(sem_t* semaphore) noexcept {
     }
 
     const uint32_t* word  = FutexAddress(*semaphore);
-    uint64_t        state = __atomic_load_n(&semaphore->state_, __ATOMIC_RELAXED);
+    auto            state = __atomic_load_n(&semaphore->state_, __ATOMIC_RELAXED);
+#if UINTPTR_MAX == UINT32_MAX
+    /*
+     * Capture the mode before releasing the token. A successful waiter may
+     * immediately retire the semaphore when there are no other users.
+     */
+    const bool shared = (__atomic_load_n(&semaphore->waiters_, __ATOMIC_RELAXED)&kShared)!=0;
+    do {
+        if ((state & SEM_VALUE_MAX) == SEM_VALUE_MAX) {
+            return Fail(EOVERFLOW);
+        }
+    } while (!__atomic_compare_exchange_n(
+        &semaphore->state_,
+        &state,
+        (state & SEM_VALUE_MAX) + 1,
+        false,
+        __ATOMIC_RELEASE,
+        __ATOMIC_RELAXED));
+    if (state & kWake) {
+        /*
+         * The successful publication consumed the shared wake request.
+         * All parked contenders must retry, but only one can take this token.
+         */
+        WakeThreadWord(word, INT32_MAX, shared);
+    }
+#else
     do {
         if (static_cast<uint32_t>(state) == SEM_VALUE_MAX) {
             return Fail(EOVERFLOW);
@@ -160,6 +227,7 @@ extern "C" int sem_post(sem_t* semaphore) noexcept {
     if ((state & ~kShared) >= kOneWaiter) {
         WakeThreadWord(word, 1, (state & kShared) != 0);
     }
+#endif
     return 0;
 }
 
@@ -221,7 +289,7 @@ extern "C" int sem_getvalue(sem_t* semaphore, int* value) noexcept {
     if (semaphore == nullptr || value == nullptr) {
         return Fail(EINVAL);
     }
-    *value = static_cast<int>(
-        static_cast<uint32_t>(__atomic_load_n(&semaphore->state_, __ATOMIC_RELAXED)));
+    *value =
+        static_cast<int>(__atomic_load_n(&semaphore->state_, __ATOMIC_RELAXED) & SEM_VALUE_MAX);
     return 0;
 }

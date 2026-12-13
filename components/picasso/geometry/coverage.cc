@@ -84,11 +84,40 @@ void VisitRowAreas(
     if (begin >= limit) {
         return;
     }
-    const int fullBegin =
-        std::clamp(static_cast<int>(std::ceil(std::max(leftTop, leftBottom))), begin, limit);
-    const int fullEnd =
-        std::clamp(static_cast<int>(std::floor(std::min(rightTop, rightBottom))), fullBegin, limit);
-
+    const double leftMin = std::min(leftTop, leftBottom), leftMax = std::max(leftTop, leftBottom);
+    const double rightMin = std::min(rightTop, rightBottom),
+                 rightMax = std::max(rightTop, rightBottom);
+    const int fullBegin   = std::clamp(static_cast<int>(std::ceil(leftMax)), begin, limit);
+    const int fullEnd     = std::clamp(static_cast<int>(std::floor(rightMin)), fullBegin, limit);
+    /*
+     * Most sides touch at most two adjacent pixels. When the edge columns
+     * do not overlap, the area at a crossing is a triangle on one side
+     * and the complement of a triangle on the other. Reuse the slope
+     * division and leave clipped or overlapping ramps to the general walk.
+     */
+    if (leftMin >= begin && rightMax <= limit && leftMax <= begin + 2 && rightMin >= limit - 2 &&
+        rightMin >= fullBegin) {
+        if (fullBegin == begin + 1) {
+            write(begin, fullBegin, height * (1.0 - ((leftMin - begin) + (leftMax - begin)) * 0.5));
+        } else if (fullBegin == begin + 2) {
+            const double a = (begin + 1) - leftMin, b = leftMax - (begin + 1);
+            const double factor = 0.5 / (leftMax - leftMin);
+            write(begin, begin + 1, height * (a * a * factor));
+            write(begin + 1, fullBegin, height * (1.0 - b * b * factor));
+        }
+        if (fullBegin < fullEnd) {
+            write(fullBegin, fullEnd, height);
+        }
+        if (fullEnd == limit - 1) {
+            write(fullEnd, limit, height * ((rightMin - fullEnd) + (rightMax - fullEnd)) * 0.5);
+        } else if (fullEnd == limit - 2) {
+            const double a = (limit - 1) - rightMin, b = rightMax - (limit - 1);
+            const double factor = 0.5 / (rightMax - rightMin);
+            write(fullEnd, limit - 1, height * (1.0 - a * a * factor));
+            write(limit - 1, limit, height * (b * b * factor));
+        }
+        return;
+    }
     /*
      * A whole interior column separates the two ramps. On its left the right
      * integral is exactly one, and on its right the left integral is zero.
@@ -147,6 +176,11 @@ void AccumulateRow(
     std::span<double>        coverage,
     std::span<double>        deltas,
     std::span<std::uint64_t> touched) noexcept {
+    /*
+     * Small masks fit a single word including their sentinel column.
+     * Keep changes in a register across the entire edge walk.
+     */
+    std::uint64_t local = 0;
     VisitAreas(
         span,
         y,
@@ -155,8 +189,12 @@ void AccumulateRow(
         [&](int begin, int end, double area) {
             const auto first = static_cast<unsigned>(begin - left);
             const auto last  = static_cast<unsigned>(end - left);
-            touched[first / 64] |= std::uint64_t{1} << (first % 64);
-            touched[last / 64] |= std::uint64_t{1} << (last % 64);
+            if (coverage.size() < 64) {
+                local |= (std::uint64_t{1} << first) | (std::uint64_t{1} << last);
+            } else {
+                touched[first / 64] |= std::uint64_t{1} << (first % 64);
+                touched[last / 64] |= std::uint64_t{1} << (last % 64);
+            }
             if (end == begin + 1) {
                 coverage[begin - left] += area;
             } else {
@@ -164,6 +202,9 @@ void AccumulateRow(
                 deltas[end - left] -= area;
             }
         });
+    if (coverage.size() < 64) {
+        touched.front() |= local;
+    }
 }
 
 /**

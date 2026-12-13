@@ -254,6 +254,11 @@ struct LayerEffects {
     std::optional<Picasso::Detail::BoxKernel> content_;
 
     /**
+     * @brief Foreground resolution divisor when the device fuses reconstruction with restore.
+     */
+    unsigned scale_ = 1;
+
+    /**
      * @brief Filter the saved attachment including samples outside the layer crop.
      */
     std::optional<Picasso::Detail::BoxKernel> backdrop_;

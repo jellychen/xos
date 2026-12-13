@@ -4,6 +4,7 @@
  */
 
 #include "../backend/device.h"
+#include "../backend/unsupported-operation.h"
 #if defined(XOS_XPU_METAL)
 #include "../backend/metal/metal-device.h"
 #endif
@@ -22,16 +23,17 @@
 namespace XOS::Picasso::Xpu::Detail {
 
 /**
- * @brief Try available APIs in platform order only for automatic selection.
+ * @brief Resolve one compiled API and propagate every failure from that device.
  * @param width Horizontal pixels.
  * @param height Vertical pixels.
  * @param host User selection.
  * @return Exclusive queue and target.
- * @throws std::invalid_argument On invalid size.
+ * @throws std::invalid_argument On invalid size or ambiguous host handles.
+ * @throws UnsupportedOperation When the requested API is unavailable.
  * @throws std::runtime_error On unavailable hardware.
  */
 std::unique_ptr<Device> OpenDevice(int width, int height, const HostContext& host) {
-    const auto backend = host.backend_;
+    auto backend = host.backend_;
     if (host.IsExternal()) {
         const bool valid = backend == Backend::GLES
                                ? host.get_proc_ && !host.device_ && !host.queue_
@@ -47,51 +49,44 @@ std::unique_ptr<Device> OpenDevice(int width, int height, const HostContext& hos
     }
 
     /*
-     * Retain the last driver diagnostic if every automatic candidate fails.
+     * Resolve the platform default before calling a driver. Initialization
+     * errors belong to that API and must never trigger another factory.
      */
-    using Factory = std::unique_ptr<Device> (*)(int, int, const HostContext&);
-    std::exception_ptr failure;
-    for (auto api : {Backend::METAL, Backend::D3D12, Backend::VULKAN, Backend::GLES}) {
-        if (backend != Backend::AUTOMATIC && backend != api) {
-            continue;
-        }
-
-        /*
-         * Only compiled backends participate in discovery.
-         */
-        Factory factory = nullptr;
-        switch (api) {
+    if (backend == Backend::AUTOMATIC) {
 #if defined(XOS_XPU_METAL)
-        case Backend::METAL: factory = MakeMetalDevice; break;
+        backend = Backend::METAL;
+#elif defined(XOS_XPU_D3D12)
+        backend = Backend::D3D12;
+#elif defined(XOS_XPU_VULKAN)
+        backend = Backend::VULKAN;
+#elif defined(XOS_XPU_GLES) && defined(XOS_XPU_LINK_GLES)
+        backend = Backend::GLES;
+#else
+        throw UnsupportedOperation("No GPU backend available for automatic initialization");
+#endif
+    }
+
+    switch (backend) {
+#if defined(XOS_XPU_METAL)
+    case Backend::METAL: return MakeMetalDevice(width, height, host);
 #endif
 #if defined(XOS_XPU_D3D12)
-        case Backend::D3D12: factory = MakeD3D12Device; break;
+    case Backend::D3D12: return MakeD3D12Device(width, height, host);
 #endif
 #if defined(XOS_XPU_VULKAN)
-        case Backend::VULKAN: factory = MakeVulkanDevice; break;
+    case Backend::VULKAN: return MakeVulkanDevice(width, height, host);
 #endif
 #if defined(XOS_XPU_GLES)
-        case Backend::GLES:
+    case Backend::GLES:
 #if !defined(XOS_XPU_LINK_GLES)
-            if (!host.get_proc_) {
-                continue;
-            }
-#endif
-            factory = MakeGlesDevice;
-            break;
-#endif
-        default: continue;
+        if (!host.get_proc_) {
+            throw UnsupportedOperation("GLES requires a current context and function resolver");
         }
-        try {
-            return factory(width, height, host);
-        } catch (const std::runtime_error&) {
-            failure = std::current_exception();
-        }
+#endif
+        return MakeGlesDevice(width, height, host);
+#endif
+    default: throw UnsupportedOperation("Requested GPU backend is not compiled");
     }
-    if (failure) {
-        std::rethrow_exception(failure);
-    }
-    throw std::runtime_error("No compatible GPU backend or current GLES provider");
 }
 
 }

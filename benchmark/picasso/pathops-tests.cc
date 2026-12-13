@@ -525,9 +525,10 @@ void DrawCairo(Pixels& pixels, const Path& path, bool aa) {
  * @param canvas Reusable target.
  * @param backing CPU target if present, otherwise read back GPU pixels.
  * @param path Picasso result.
- * @param mode Stage under test.
  * @param reference Skia result.
  * @param aa Whether to smooth contours.
+ * @param mode Stage under test.
+ * @param dump Inspect the largest alpha discrepancy on a single replayed path.
  * @return Counts of unequal and visibly different pixels, total absolute error and peak.
  */
 std::array<int, 4> ComparePixels(
@@ -536,7 +537,8 @@ std::array<int, 4> ComparePixels(
     const Path&   path,
     const SkPath& reference,
     bool          aa,
-    Comparison    mode) {
+    Comparison    mode,
+    bool          dump = false) {
     Pixels pixels{};
     Pixels geometry{};
 #if defined(XOS_COMPARE_CAIRO)
@@ -569,6 +571,7 @@ std::array<int, 4> ComparePixels(
         throw std::runtime_error("Missing readback");
     }
     int changed = 0, large = 0, total = 0, peak = 0;
+    int peakX = 0, peakY = 0, observed = 0;
     for (int y = 0; y < kSize; ++y) {
         const auto* row = mode == Comparison::GEOMETRY ? geometry.data() + y * kSize
                                                        : std::as_const(*backing).Row(y).data();
@@ -579,9 +582,42 @@ std::array<int, 4> ComparePixels(
             }
             changed += delta != 0;
             large += delta > 16;
-            peak = std::max(peak, delta);
+            if (delta > peak) {
+                peak     = delta;
+                peakX    = x;
+                peakY    = y;
+                observed = int(row[x] >> 24);
+            }
             total += delta;
         }
+    }
+    if (dump && aa && peak > 1 && mode == Comparison::END_TO_END) {
+        /*
+         * Probe the two returned paths independently of the rasterizers.
+         * This estimate helps locate coverage errors without replacing
+         * either reference or relaxing the channel limit.
+         */
+        constexpr int kGrid      = 64;
+        int           actualHits = 0, referenceHits = 0;
+        for (int j = 0; j < kGrid; ++j) {
+            const double y = peakY + (j + 0.5) / kGrid;
+            for (int i = 0; i < kGrid; ++i) {
+                const double x = peakX + (i + 0.5) / kGrid;
+                actualHits += path.Contains({x, y});
+                referenceHits += reference.contains(float(x), float(y));
+            }
+        }
+        std::fprintf(
+            stderr,
+            "peak=%d at=(%d,%d) alpha=%d/%u grid=%d hits=%d/%d\n",
+            peak,
+            peakX,
+            peakY,
+            observed,
+            pixels[peakY * kSize + peakX] >> 24,
+            kGrid * kGrid,
+            actualHits,
+            referenceHits);
     }
     return {changed, large, total, peak};
 }
@@ -1164,8 +1200,8 @@ int main(int argc, char** argv) {
                     }
                     ++images;
                     for (int aa = 0; aa < modes; ++aa) {
-                        auto [unequal, n, sum, maximum] =
-                            ComparePixels(*canvas, gpu ? nullptr : &image, *actual, *ref, aa, mode);
+                        auto [unequal, n, sum, maximum] = ComparePixels(
+                            *canvas, gpu ? nullptr : &image, *actual, *ref, aa, mode, dump);
                         changed[aa] += unequal;
                         large[aa] += n;
                         total[aa] += sum;

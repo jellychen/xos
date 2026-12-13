@@ -232,6 +232,7 @@ MetalTracePipeline(id<MTLDevice> device, bool native, std::optional<unsigned> pa
         feature("NXR_PATH_RECT_LIGHT", TraceDeviceScene::rect_light_feature_);
         feature("NXR_PATH_DISTANT", kDistantLighting);
         feature("NXR_PATH_DIFFUSE", kDiffuseOnly);
+        feature("NXR_PATH_COLOR_MAP", TraceDeviceScene::color_map_feature_);
         code += kMetalPathSource;
     }
     const auto source  = [NSString stringWithUTF8String:code.c_str()];

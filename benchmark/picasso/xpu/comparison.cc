@@ -13,6 +13,7 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -25,10 +26,12 @@
 #include "skia-device.h"
 
 #include <include/core/SkColorFilter.h>
+#include <include/core/SkImage.h>
 #include <include/core/SkPaint.h>
 #include <include/core/SkPathBuilder.h>
 #include <include/core/SkRegion.h>
 #include <include/effects/SkImageFilters.h>
+#include <include/gpu/graphite/Image.h>
 
 namespace {
 
@@ -58,14 +61,16 @@ std::size_t ComparePixels(
     const XOS::Picasso::Image& pixels,
     const void*                data,
     std::size_t                stride) {
-    std::size_t differences = 0, large = 0, partial = 0;
-    int         peak = 0;
+    std::size_t   differences = 0, large = 0, partial = 0;
+    std::uint32_t present = 0;
+    int           peak    = 0;
     for (int y = 0; y < kHeight; ++y) {
         const auto  row = pixels.Row(y);
         const auto* ref = static_cast<const std::byte*>(data) + y * stride;
         for (int x = 0; x < kWidth; ++x) {
             std::uint32_t value;
             std::memcpy(&value, ref + x * 4, 4);
+            present |= value;
             partial += (value >> 24) > 0 && (value >> 24) < 255;
             if (value == row[x]) {
                 continue;
@@ -89,6 +94,13 @@ std::size_t ComparePixels(
         peak,
         partial);
     if (std::string_view(label).starts_with("Skia")) {
+        /*
+         * A missing Graphite image provider can leave the reference blank.
+         * Never accept that missing work as a timing or pixel measurement.
+         */
+        if (differences && !present) {
+            throw std::runtime_error("Empty Skia reference frame");
+        }
         failedFrames += peak > 1;
     }
     return differences;
@@ -549,7 +561,7 @@ double CompareRegions(
 
 /**
  * @brief Draw one deterministic moving group on both implementations.
- * @param canvas Target canvas with its background already initialized.
+ * @param canvas Target canvas or unfiltered image fixture with initialized background.
  * @param frame Frame number changing the input pixels between measurements.
  * @param varying Move primitives independently and vary colors on every frame.
  * @details The same integer bounds and opaque colors isolate filter error from edge sampling.
@@ -570,6 +582,14 @@ void DrawEffectInput(Target& canvas, int frame, bool varying) {
             SkPaint ink;
             ink.setColor(color);
             canvas.drawRect(SkRect::MakeXYWH(x, y, width, 74), ink);
+        } else if constexpr (std::is_same_v<Target, XOS::Picasso::Image>) {
+            /*
+             * All fixture rectangles are opaque and inside the image.
+             * Assign identical raw input bytes before timing either API.
+             */
+            for (int row = y; row < y + 74; ++row) {
+                std::fill_n(canvas.Row(row).begin() + x, width, color);
+            }
         } else {
             XOS::Picasso::Paint ink;
             ink.SetColor(color);
@@ -661,22 +681,20 @@ void ProfileBlur(int batch) {
  * @param backdrop Filter existing parent pixels before drawing the group.
  * @param color Optional Picasso color operation borrowed through setup.
  * @param matrix Matching Skia matrix, null unless color is supplied.
- * @param shadow Exercise a shadow with the same offset, sigma and color on both targets.
- * @param drawShadow Submit the image effect directly instead of requesting a CPU image.
+ * @param shadow Optional image shadow offset in source pixels, identical for both APIs.
  * @return Smaller of the CPU and GPU median speed ratios.
  * @throws std::runtime_error On setup, synchronization or layer restoration failure.
  */
 double CompareEffect(
-    Reference&                       reference,
-    XOS::Picasso::Canvas&            gpu,
-    bool                             varying,
-    const char*                      label,
-    float                            sigma,
-    bool                             backdrop   = false,
-    const XOS::Picasso::ColorFilter* color      = nullptr,
-    const float*                     matrix     = nullptr,
-    bool                             shadow     = false,
-    bool                             drawShadow = false) {
+    Reference&                         reference,
+    XOS::Picasso::Canvas&              gpu,
+    bool                               varying,
+    const char*                        label,
+    float                              sigma,
+    bool                               backdrop = false,
+    const XOS::Picasso::ColorFilter*   color    = nullptr,
+    const float*                       matrix   = nullptr,
+    std::optional<XOS::Picasso::Point> shadow   = std::nullopt) {
     using namespace XOS::Picasso;
     Image      pixels(kWidth, kHeight);
     Canvas     cpu(pixels);
@@ -684,24 +702,18 @@ double CompareEffect(
         SkImageInfo::Make(kWidth, kHeight, kBGRA_8888_SkColorType, kPremul_SkAlphaType));
     Require(bool(surface));
 
-    /*
-     * Keep the explicit CPU image path as a separate baseline. The direct
-     * shadow case gives the target the source pixels and the same filter.
-     */
     const GaussianBlur blur(
         sigma, BlurQuality::FAST, backdrop ? BlurEdge::CLAMP : BlurEdge::TRANSPARENT);
-    const DropShadow     drop({7, 5}, sigma, 0x80000000);
     Paint                group;
     Paint                shadowPaint;
     SkPaint              other;
     sk_sp<SkImageFilter> background;
     if (shadow) {
-        if (drawShadow) {
-            ImageEffects sequence;
-            sequence.Add(drop);
-            shadowPaint.SetImageEffects(&sequence);
-        }
-        other.setImageFilter(SkImageFilters::DropShadow(7, 5, sigma, sigma, 0x80000000u, nullptr));
+        ImageEffects sequence;
+        sequence.Add(DropShadow(*shadow, sigma, 0x80000000));
+        shadowPaint.SetImageEffects(&sequence);
+        other.setImageFilter(SkImageFilters::DropShadow(
+            float(shadow->x_), float(shadow->y_), sigma, sigma, 0x80000000u, nullptr));
     } else if (backdrop) {
         group.SetBackgroundBlur(&blur);
         background = SkImageFilters::Blur(sigma, sigma, SkTileMode::kClamp, nullptr);
@@ -720,6 +732,20 @@ double CompareEffect(
      */
     std::array<std::vector<double>, 4> samples;
     for (int frame = 0; frame < 14; ++frame) {
+        /*
+         * Both renderers receive a fresh unfiltered image. Time the upload,
+         * device filter, composition and completion without CPU preparation.
+         */
+        std::optional<Image> input;
+        sk_sp<SkImage>       referenceImage;
+        if (shadow) {
+            input.emplace(kWidth, kHeight);
+            std::ranges::fill(input->Pixels(), 0u);
+            DrawEffectInput(*input, frame, varying);
+            const SkPixmap source(surface->imageInfo(), input->Pixels().data(), input->RowBytes());
+            referenceImage = SkImages::RasterFromPixmapCopy(source);
+            Require(bool(referenceImage));
+        }
         for (int phase = 0; phase < 4; ++phase) {
             const int  id    = (phase + frame) % 4;
             const auto start = Clock::now();
@@ -727,14 +753,7 @@ double CompareEffect(
                 auto& canvas = id == 0 ? cpu : gpu;
                 canvas.Clear(backdrop ? 0xff203040 : 0);
                 if (shadow) {
-                    Image  input(kWidth, kHeight);
-                    Canvas layer(input);
-                    DrawEffectInput(layer, frame, varying);
-                    if (drawShadow) {
-                        canvas.DrawImage(input, {}, shadowPaint);
-                    } else {
-                        canvas.DrawImage(*drop.Apply(input));
-                    }
+                    canvas.DrawImage(*input, {}, shadowPaint);
                 } else {
                     if (backdrop) {
                         DrawEffectInput(canvas, frame, varying);
@@ -751,14 +770,27 @@ double CompareEffect(
             } else {
                 auto& canvas = id == 1 ? *surface->getCanvas() : reference.Target();
                 canvas.clear(backdrop ? 0xff203040 : 0);
-                if (backdrop) {
-                    DrawEffectInput(canvas, frame, varying);
+                if (shadow) {
+                    /*
+                     * The Graphite recorder has no implicit image provider.
+                     * Include its explicit texture upload in the device timer.
+                     */
+                    auto source = id == 3
+                                      ? SkImages::TextureFromImage(
+                                            reference.Surface().recorder(), referenceImage.get())
+                                      : referenceImage;
+                    Require(bool(source));
+                    canvas.drawImage(source.get(), 0, 0, SkSamplingOptions(), &other);
+                } else {
+                    if (backdrop) {
+                        DrawEffectInput(canvas, frame, varying);
+                    }
+                    canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &other, background.get(), 0));
+                    if (!backdrop) {
+                        DrawEffectInput(canvas, frame, varying);
+                    }
+                    canvas.restore();
                 }
-                canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &other, background.get(), 0));
-                if (!backdrop) {
-                    DrawEffectInput(canvas, frame, varying);
-                }
-                canvas.restore();
                 if (id == 3) {
                     reference.Flush();
                     reference.Wait();
@@ -869,9 +901,25 @@ double CompareEffects(Reference& reference, XOS::Picasso::Canvas& canvas, bool v
          CompareEffect(reference, canvas, varying, "matrix", 0, false, &swap, kSwap),
          CompareEffect(reference, canvas, varying, "blur-invert", 4, false, &invert, kInvert),
          CompareEffect(
-             reference, canvas, varying, "shadow-image", 4, false, nullptr, nullptr, true),
+             reference,
+             canvas,
+             varying,
+             "shadow-fractional",
+             4,
+             false,
+             nullptr,
+             nullptr,
+             XOS::Picasso::Point{7.5, 5.25}),
          CompareEffect(
-             reference, canvas, varying, "shadow-draw", 4, false, nullptr, nullptr, true, true)});
+             reference,
+             canvas,
+             varying,
+             "shadow-integer",
+             4,
+             false,
+             nullptr,
+             nullptr,
+             XOS::Picasso::Point{7, 5})});
 }
 
 }

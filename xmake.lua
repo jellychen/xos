@@ -124,6 +124,12 @@ option("clipboard_only")
     set_description("Configure only the clipboard and drag-and-drop component")
 option_end()
 
+option("asm_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only executable memory and assembler tests")
+option_end()
+
 option("hooker_only")
     set_default(false)
     set_showmenu(true)
@@ -304,6 +310,12 @@ option("val_only")
     set_default(false)
     set_showmenu(true)
     set_description("Configure only the packed value component and its verification targets")
+option_end()
+
+option("gl_context_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only GL state snapshots and their tests")
 option_end()
 
 option("ini_only")
@@ -704,6 +716,12 @@ option("net_p2p_openssl_root")
     set_description("Use a target OpenSSL 3.6+ SDK with QUIC and raw public keys enabled")
 option_end()
 
+option("memora_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the Memora shared heap and its tests")
+option_end()
+
 option("subscriber_only")
     set_default(false)
     set_showmenu(true)
@@ -871,6 +889,7 @@ local profiles = {
     {"mimalloc_only", "mimalloc"}, {"torrent_only", "torrent"},
     {"sensors_only", "sensors"}, {"io_bluetooth_only", "io-bluetooth"},
     {"location_only", "location"}, {"clipboard_only", "clipboard"},
+    {"asm_only", "asm"},
     {"hooker_only", "hooker"}, {"barcode_only", "barcode"},
     {"barcode_creator_only", "barcode-creator"}, {"printer_slicer_only", "printer-slicer"},
     {"onnx_only", "onnx"},
@@ -878,9 +897,11 @@ local profiles = {
     {"link_probe_only", "link-probe"}, {"net_icmp_tracer_only", "net-icmp-tracer"},
     {"net_proxy_only", "net-proxy"}, {"lanhello_only", "lanhello"},
     {"memberlist_only", "memberlist"}, {"interpreter_only", "interpreter"},
+    {"gl_context_only", "gl-context"},
     {"val_only", "val"}, {"ini_only", "ini"}, {"toml_only", "toml"}, {"timer_only", "timer"},
     {"include_blob_only", "include-blob"},
     {"net_p2p_only", "net-p2p"}, {"dll_only", "dll"}, {"xcom_only", "xcom", "dll"},
+    {"memora_only", "memora"},
     {"subscriber_only", "subscriber"},
     {"seal_only", "seal", "crypto"},
     {"crypto_only", "crypto"}, {"io_only", "io"}, {"local_store_only", "store"},
@@ -1055,6 +1076,7 @@ local components = {
     {"sensors", enabled("sensors")},
     {"platform", (common_enabled or wasi) and enabled("platform")},
     {"ipc", enabled("ipc"), common_enabled},
+    {"memora", enabled("memora")},
     {"subscriber", enabled("subscriber")},
     {"dll", enabled("dll")},
     {"xcom", enabled("dll") and enabled("xcom")},
@@ -1063,6 +1085,7 @@ local components = {
     {"net-p2p", enabled("net-p2p")},
     {"net-proxy", enabled("net-proxy")},
     {"val", enabled("val")},
+    {"gl-context", enabled("gl-context")},
     {"ini", enabled("ini")},
     {"include-blob", enabled("include-blob")},
     {"toml", enabled("toml")},
@@ -1073,6 +1096,7 @@ local components = {
     {"printer-slicer", enabled("printer-slicer")},
     {"onnx", enabled("onnx")},
     {"clipboard", enabled("clipboard")},
+    {"asm", enabled("asm")},
     {"hooker", enabled("hooker")},
     {"location", enabled("location")},
 }

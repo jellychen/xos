@@ -6,6 +6,10 @@
 #include "user/include/pthread.h"
 
 #include "abi/foreground-start.h"
+#include "abi/scheduler.h"
+#include "abi/futex.h"
+#include "abi/foreground-wait.h"
+#include "user/thread-word.h"
 #include "user/foreground-call.h"
 #include "user/include/errno.h"
 #include "user/thread-attributes.h"
@@ -25,7 +29,156 @@ using XOS::MiniOS::User::InvokeForeground;
     pthread_exit(start(reinterpret_cast<void*>(payload->argument_)));
 }
 
+/**
+ * @brief Finds the per-thread cleanup chain in the cleared stack prefix.
+ * @return Reference to the innermost active handler.
+ */
+MiniOSCleanup*& CleanupHead() noexcept {
+    return *reinterpret_cast<MiniOSCleanup**>(
+        reinterpret_cast<uintptr_t>(MiniOSErrno()) + XOS::MiniOS::Abi::kCleanupHeadOffset);
+}
+
+/**
+ * @brief Completes cancellation on the target stack through normal cleanup and key release.
+ */
+[[noreturn]] void Cancelled() noexcept {
+    pthread_exit(PTHREAD_CANCELED);
+}
+
+/**
+ * @brief Exchanges one cancellation policy without altering output on error.
+ * @param operation State or delivery type selector.
+ * @param value New policy bit.
+ * @param previous Optional destination for the previous policy.
+ * @return Zero or a positive error number.
+ */
+int SetCancellation(unsigned operation, int value, int* previous) noexcept {
+    const auto result = InvokeForeground(Syscall::THREAD_CANCEL, operation, value, 0);
+    if (result < 0) {
+        return static_cast<int>(-result);
+    }
+    if (previous) {
+        *previous = static_cast<int>(result);
+    }
+    return 0;
+}
+
 }  // namespace
+
+/**
+ * @brief Requests cancellation in a peer's own user context.
+ * @param thread Process-local target identifier.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_cancel(pthread_t thread) noexcept {
+    return static_cast<int>(-InvokeForeground(
+        Syscall::THREAD_CANCEL, 0, thread, reinterpret_cast<uintptr_t>(Cancelled)));
+}
+
+/**
+ * @brief Enables or defers delivery of outstanding cancellation requests.
+ * @param state New cancelability state.
+ * @param previous Optional destination for the previous state.
+ * @return Zero or EINVAL.
+ */
+extern "C" int pthread_setcancelstate(int state, int* previous) noexcept {
+    return SetCancellation(1, state, previous);
+}
+
+/**
+ * @brief Selects asynchronous or deferred delivery.
+ * @param type Requested type.
+ * @param previous Optional destination for the previous type.
+ * @return Zero or EINVAL.
+ */
+extern "C" int pthread_setcanceltype(int type, int* previous) noexcept {
+    return SetCancellation(2, type, previous);
+}
+
+/**
+ * @brief Avoids a kernel transition when the thread has no pending request.
+ */
+extern "C" void pthread_testcancel() noexcept {
+    const auto address =
+        reinterpret_cast<uintptr_t>(MiniOSErrno()) + XOS::MiniOS::Abi::kCancellationPendingOffset;
+    if (__atomic_load_n(reinterpret_cast<const uint8_t*>(address), __ATOMIC_ACQUIRE)) {
+        InvokeForeground(Syscall::THREAD_CANCEL, 3, 0, 0);
+    }
+}
+
+/**
+ * @brief Links a handler until the matching pop or thread termination.
+ * @param handler Stack record owned by the caller.
+ */
+extern "C" void MiniOSPushCleanup(MiniOSCleanup* handler) noexcept {
+    handler->previous = CleanupHead();
+    CleanupHead()     = handler;
+}
+
+/**
+ * @brief Unlinks the top handler before calling user code.
+ * @param execute Nonzero to run the removed handler.
+ */
+extern "C" void MiniOSPopCleanup(int execute) noexcept {
+    auto* handler = CleanupHead();
+    CleanupHead() = handler->previous;
+    if (execute) {
+        handler->routine(handler->argument);
+    }
+}
+
+namespace XOS::MiniOS::User {
+
+/**
+ * @brief Parks on an unchanged private word without consuming a runnable slot.
+ * @param word Aligned address in this process.
+ * @param expected Value observed before entering the kernel.
+ * @param deadline Optional absolute deadline.
+ * @param clock Validated clock selected by the caller.
+ * @param shared Whether the address requires an interprocess key.
+ * @param cancellable Whether the caller permits cancellation.
+ * @return Zero on wake or a positive error number.
+ */
+int WaitThreadWord(
+    const uint32_t* word,
+    uint32_t        expected,
+    const timespec* deadline,
+    clockid_t       clock,
+    bool            shared,
+    bool            cancellable) noexcept {
+    const unsigned flags = (shared ? 0u : Abi::kFutexPrivate) | (cancellable ? Abi::kForegroundCancellable : 0);
+    if (deadline) {
+        if (deadline->tv_sec < 0) {
+            return ETIMEDOUT;
+        }
+        const Abi::ForegroundWait wait{deadline->tv_sec, deadline->tv_nsec, expected};
+        const unsigned            operation =
+            flags | Abi::kFutexWaitBitset | (clock == CLOCK_REALTIME ? Abi::kFutexRealtime : 0);
+        return static_cast<int>(-InvokeForeground(
+            Abi::Syscall::FUTEX,
+            reinterpret_cast<uintptr_t>(word),
+            operation,
+            reinterpret_cast<uintptr_t>(&wait)));
+    }
+    return static_cast<int>(-InvokeForeground(
+        Abi::Syscall::FUTEX, reinterpret_cast<uintptr_t>(word), flags | Abi::kFutexWait, expected));
+}
+
+/**
+ * @brief Resumes eligible waiters on the caller's word.
+ * @param word Wait key in this process.
+ * @param count Maximum number of peers to resume.
+ * @param shared True to select the shared backing identity.
+ */
+void WakeThreadWord(const uint32_t* word, unsigned count, bool shared) noexcept {
+    InvokeForeground(
+        Abi::Syscall::FUTEX,
+        reinterpret_cast<uintptr_t>(word),
+        (shared ? 0u : Abi::kFutexPrivate) | Abi::kFutexWake,
+        count);
+}
+
+}  // namespace XOS::MiniOS::User
 
 /**
  * @brief Obtains the current scheduler identity without modifying errno.
@@ -53,20 +206,18 @@ extern "C" int pthread_create(
         return EINVAL;
     }
 
-    const int flags = attributes ? *attributes : PTHREAD_CREATE_JOINABLE;
+    const int flags   = attributes ? *attributes : PTHREAD_CREATE_JOINABLE;
+    uintptr_t options = flags & kAttrDetached;
     if (flags & kAttrExplicit) {
-        if (flags & kAttrRoundRobin) {
-            return ENOTSUP;
-        }
-        if (flags & kAttrPriorityMask) {
+        const int priority = (flags & kAttrPriorityMask) >> kAttrPriorityShift;
+        if (!XOS::MiniOS::Abi::IsSchedulingPriority(ThreadAttributePolicy(flags), priority)) {
             return EINVAL;
         }
+        options |= static_cast<uintptr_t>(priority + 1) << 1;
     }
 
     const ForegroundStart payload{
-        reinterpret_cast<uintptr_t>(start),
-        reinterpret_cast<uintptr_t>(argument),
-        static_cast<uintptr_t>(flags & kAttrDetached)};
+        reinterpret_cast<uintptr_t>(start), reinterpret_cast<uintptr_t>(argument), options};
     const auto result = InvokeForeground(
         Syscall::CREATE_FOREGROUND_THREAD,
         reinterpret_cast<uintptr_t>(thread),
@@ -95,11 +246,27 @@ extern "C" int pthread_detach(pthread_t thread) noexcept {
     return static_cast<int>(-InvokeForeground(Syscall::DETACH_THREAD, thread, 0, 0));
 }
 
+extern "C" void MiniOSReleaseThreadKeys() noexcept __attribute__((weak));
+
+/**
+ * @brief Drops cached pages only when the program linked the native allocator.
+ */
+extern "C" void MiniOSCollectHeap() noexcept __attribute__((weak));
+
 /**
  * @brief Terminates the caller and preserves its result until collection.
  * @param result Opaque return value for a future join.
  */
 extern "C" [[noreturn]] void pthread_exit(void* result) noexcept {
+    while (CleanupHead()) {
+        MiniOSPopCleanup(1);
+    }
+    if (MiniOSReleaseThreadKeys) {
+        MiniOSReleaseThreadKeys();
+    }
+    if (MiniOSCollectHeap) {
+        MiniOSCollectHeap();
+    }
     InvokeForeground(Syscall::EXIT_THREAD, reinterpret_cast<uintptr_t>(result), 0, 0);
     __builtin_unreachable();
 }

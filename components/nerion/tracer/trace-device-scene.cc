@@ -5,6 +5,7 @@
 
 #include "trace-device-scene.h"
 #include "trace-environment.h"
+#include "trace-device-attributes.h"
 
 #include <glm/common.hpp>
 #include <glm/vector_relational.hpp>
@@ -28,19 +29,17 @@ glm::vec3 Rgb(Color color) noexcept {
 }
 
 /**
- * @brief Pack one untextured fixed material when all its active lobes are supported.
+ * @brief Pack one fixed material when all its active lobes are supported.
  * @param draw Captured material and per-instance tint.
  * @return Material records matching the device PathMaterial structure.
  */
 std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(const Draw& draw) {
     const auto& material = draw.Material();
-    if (material.map_ || material.AlphaMap()) {
+    if (material.AlphaMap()) {
         return {};
     }
     const auto* surface = material.Surface();
-    if (surface && (surface->normal_map_ || surface->bump_map_ ||
-                    (surface->emissive_intensity_ > 0 &&
-                     glm::any(glm::greaterThan(Rgb(surface->emissive_), glm::vec3{0}))))) {
+    if (surface && surface->bump_map_ && !surface->normal_map_) {
         return {};
     }
     const auto cutoff = surface ? surface->alpha_test_ : material.UnlitAlphaThreshold();
@@ -87,7 +86,7 @@ std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(const Draw& draw
         }
         kind = 2;
     } else if (const auto* phong = material.Phong()) {
-        if (phong->specular_map_ || phong->light_map_ || phong->ao_map_) {
+        if (phong->light_map_ || phong->ao_map_) {
             return {};
         }
         tint.w =
@@ -139,15 +138,17 @@ PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_v
     const auto&      lighting = scene.lighting_;
     TraceDeviceScene packed;
     bool             vertexColors{};
+    bool             extended{};
     packed.materials_.reserve(scene.draws_.size() * 5);
     for (const auto& draw : scene.draws_) {
         if (stop.stop_requested()) {
             return {};
         }
+        extended |= NeedsTraceAttributes(draw);
         const auto material = PackDeviceTraceMaterial(draw);
         if (!material) {
             unsupported =
-                "GPU integration does not support a texture, emissive surface or "
+                "GPU integration does not support a texture or "
                 "shading lobe used by a scene material";
             return {};
         }
@@ -169,6 +170,8 @@ PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_v
     std::ranges::copy(lighting.diffuse_gradient_, packed.view_.begin() + 7);
     // Gradient lighting consumes RGB only. All transport kernels read the filter strength from W.
     packed.view_[7].w = scene.filter_glossy_;
+    packed.view_[8].w = 0;
+    packed.view_[9].w = 0;
     std::ranges::copy(lighting.diffuse_curvature_, packed.view_.begin() + 10);
     if (scene.ggx_) {
         std::ranges::copy(*scene.ggx_, packed.view_.begin() + 17);
@@ -229,7 +232,17 @@ PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_v
     if (vertexColors && vertexCount > packed.vertices_.max_size() / 2) {
         throw std::length_error("Trace vertex colors exceed addressable storage");
     }
-    packed.vertices_.resize(vertexColors ? vertexCount * 2 : vertexCount);
+    const auto uvBase = vertexColors ? vertexCount * 2 : vertexCount;
+    /**
+     * Empty geometry has no texture fetches or emitter hits. Avoid allocating
+     * unused bindings for draws with a zero-length index range.
+     */
+    if (!extended || scene.faces_.empty()) {
+        packed.vertices_.resize(uvBase);
+    } else if (!PackTraceAttributes(scene, packed, uvBase, stop)) {
+        unsupported = "GPU material attributes exceed the record budget or require non-RGBA8 data";
+        return {};
+    }
     for (std::size_t index = 0; index < scene.vertices_.size(); ++index) {
         if ((index & 4095u) == 0 && stop.stop_requested()) {
             return {};

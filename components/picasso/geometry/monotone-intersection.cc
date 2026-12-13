@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <numeric>
 
 namespace XOS::Picasso::Detail {
 namespace {
@@ -222,14 +221,13 @@ bool TessellateMonotone(
         }
 
         /*
-         * A pair of coincident edges cancels for either fill rule. Use the
-         * general sweep's midpoint test even when rounding collapses a thin slab.
+         * Each side is linear and the order at the two endpoints agrees.
+         * Only two matching endpoints cancel the interval. A shared tip
+         * still contributes a triangle on either side of an extremum.
          */
-        const double middle = std::midpoint(top, bottom);
-        const double am = a.X(middle), bm = b.X(middle);
-        if (am < bm) {
+        if (ax < bx || ay < by) {
             spans.push_back({top, bottom, ax, bx, ay, by});
-        } else if (bm < am) {
+        } else if (bx < ax || by < ay) {
             spans.push_back({top, bottom, bx, ax, by, ay});
         }
         if (bottom == limit) {
@@ -296,29 +294,27 @@ bool TessellateNested(
         }
 
         /*
-         * Order at the midpoint determines winding. Order at both endpoints
-         * proves that no pair of linear sides crosses inside this open band.
+         * The difference between linear sides has no interior extremum.
+         * Endpoint order certifies the entire band, including a shared tip.
+         * Intersecting, coincident or touching loops use the general sweep.
          */
-        const auto   middle = std::midpoint(top, bottom);
-        const auto   ax = a.Edge().X(middle), bx = b.Edge().X(middle);
-        const bool   reverse = ax > bx;
-        const auto&  left    = reverse ? b.Edge() : a.Edge();
-        const auto&  right   = reverse ? a.Edge() : b.Edge();
-        const double lt = left.X(top), lb = left.X(bottom);
-        const double rt = right.X(top), rb = right.X(bottom);
-        if (ax == bx || lt > rt || lb > rb) {
+        const double at = a.Edge().X(top), ab = a.Edge().X(bottom);
+        const double bt = b.Edge().X(top), bb = b.Edge().X(bottom);
+        const bool   reverse = at > bt || ab > bb;
+        const double lt = reverse ? bt : at, lb = reverse ? bb : ab;
+        const double rt = reverse ? at : bt, rb = reverse ? ab : bb;
+        if (lt > rt || lb > rb || (lt == rt && lb == rb)) {
             spans.clear();
             return false;
         }
         if (active) {
-            const auto   cx = c.Edge().X(middle), dx = d.Edge().X(middle);
-            const bool   reversedInner = cx > dx;
-            const auto&  start         = reversedInner ? d.Edge() : c.Edge();
-            const auto&  stop          = reversedInner ? c.Edge() : d.Edge();
-            const double st = start.X(top), sb = start.X(bottom);
-            const double et = stop.X(top), eb = stop.X(bottom);
-            if (cx == dx || lt >= st || lb >= sb || et >= rt || eb >= rb || st > et || sb > eb ||
-                std::min(ax, bx) >= std::min(cx, dx) || std::max(cx, dx) >= std::max(ax, bx)) {
+            const double ct = c.Edge().X(top), cb = c.Edge().X(bottom);
+            const double dt = d.Edge().X(top), db = d.Edge().X(bottom);
+            const bool   reversedInner = ct > dt || cb > db;
+            const double st = reversedInner ? dt : ct, sb = reversedInner ? db : cb;
+            const double et = reversedInner ? ct : dt, eb = reversedInner ? cb : db;
+            if (st > et || sb > eb || (st == et && sb == eb) || lt >= st || lb >= sb || et >= rt ||
+                eb >= rb) {
                 spans.clear();
                 return false;
             }

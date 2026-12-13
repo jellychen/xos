@@ -14,6 +14,9 @@ namespace {
 using XOS::MiniOS::Detail::MatchesText;
 using XOS::MiniOS::User::kServices;
 
+/*
+ * Names and aliases remain valid for the lifetime of the process.
+ */
 constinit char     g_tcp[]         = "tcp";
 constinit char     g_udp[]         = "udp";
 constinit char     g_ip[]          = "ip";
@@ -46,9 +49,17 @@ struct ServiceRecords {
      */
     unsigned count_{};
 
+    /**
+     * @brief Builds network-order records without runtime initialization.
+     */
     consteval ServiceRecords() {
         for (const auto& item : kServices) {
-            const auto port = __builtin_bswap16(static_cast<uint16_t>(item.port_));
+            /*
+             * Record ports must have the same byte layout on both MIPS variants.
+             */
+            const auto host = static_cast<uint16_t>(item.port_);
+            const auto port =
+                __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__ ? host : __builtin_bswap16(host);
 
             /*
              * The POSIX record predates const-qualified names. Storage is borrowed.
@@ -64,8 +75,39 @@ struct ServiceRecords {
     }
 };
 
+/*
+ * Process-local cursors are independent of direct lookups. No file descriptors are used.
+ */
 constinit ServiceRecords g_records{};
+constinit unsigned       g_serviceIndex  = 0;
+constinit unsigned       g_protocolIndex = 0;
 
+/**
+ * @brief Claims one record without advancing beyond the end of the database.
+ * @param cursor Shared index for this database.
+ * @param limit Number of initialized entries.
+ * @return Unique index since the last reset, or limit at end.
+ */
+unsigned Advance(unsigned& cursor, unsigned limit) noexcept {
+    /*
+     * The records are constant-initialized, so only the index requires atomic access.
+     */
+    unsigned index = __atomic_load_n(&cursor, __ATOMIC_RELAXED);
+    while (index < limit) {
+        if (__atomic_compare_exchange_n(
+                &cursor, &index, index + 1, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+            break;
+        }
+    }
+    return index;
+}
+
+/**
+ * @brief Searches the built-in service table in declaration order.
+ * @param protocol Optional transport filter.
+ * @param matches Name or port predicate.
+ * @return Borrowed record or null.
+ */
 servent* FindService(const char* protocol, auto matches) noexcept {
     for (unsigned i = 0; i < g_records.count_; ++i) {
         auto& entry = g_records.entries_[i];
@@ -77,15 +119,32 @@ servent* FindService(const char* protocol, auto matches) noexcept {
 }
 }  // namespace
 
+/**
+ * @brief Looks up a service by name.
+ * @param name Canonical service name.
+ * @param protocol Transport filter or null.
+ * @return Borrowed record or null if absent.
+ */
 extern "C" servent* getservbyname(const char* name, const char* protocol) noexcept {
     return FindService(
         protocol, [name](const servent& entry) { return name && MatchesText(name, entry.s_name); });
 }
 
+/**
+ * @brief Looks up a service by port.
+ * @param port Network-order port.
+ * @param protocol Transport filter or null.
+ * @return Borrowed record or null if absent.
+ */
 extern "C" servent* getservbyport(int port, const char* protocol) noexcept {
     return FindService(protocol, [port](const servent& entry) { return port == entry.s_port; });
 }
 
+/**
+ * @brief Looks up a protocol by name.
+ * @param name Canonical name or alias.
+ * @return Borrowed record or null if absent.
+ */
 extern "C" protoent* getprotobyname(const char* name) noexcept {
     if (!name) {
         return nullptr;
@@ -103,6 +162,11 @@ extern "C" protoent* getprotobyname(const char* name) noexcept {
     return nullptr;
 }
 
+/**
+ * @brief Looks up a protocol by number.
+ * @param number Host-order protocol number.
+ * @return Borrowed record or null if absent.
+ */
 extern "C" protoent* getprotobynumber(int number) noexcept {
     for (auto& entry : g_protocols) {
         if (number == entry.p_proto) {
@@ -110,4 +174,62 @@ extern "C" protoent* getprotobynumber(int number) noexcept {
         }
     }
     return nullptr;
+}
+
+/**
+ * @brief Rewinds the protocol enumeration.
+ * @param stayopen Connection hint for a permanently resident database.
+ */
+extern "C" void setprotoent(int stayopen) noexcept {
+    static_cast<void>(stayopen);
+    __atomic_store_n(&g_protocolIndex, 0u, __ATOMIC_RELAXED);
+}
+
+/**
+ * @brief Reads the next protocol entry from the process cursor.
+ * @return Borrowed record or null at end of enumeration.
+ */
+extern "C" struct protoent* getprotoent(void) noexcept {
+    /*
+     * Never form a pointer to an unused record at end of enumeration.
+     */
+    const unsigned limit = sizeof(g_protocols) / sizeof(g_protocols[0]);
+    const unsigned index = Advance(g_protocolIndex, limit);
+    return index < limit ? &g_protocols[index] : nullptr;
+}
+
+/**
+ * @brief Closes and resets the protocol enumeration.
+ */
+extern "C" void endprotoent(void) noexcept {
+    __atomic_store_n(&g_protocolIndex, 0u, __ATOMIC_RELAXED);
+}
+
+/**
+ * @brief Rewinds the service enumeration.
+ * @param stayopen Connection hint for a permanently resident database.
+ */
+extern "C" void setservent(int stayopen) noexcept {
+    static_cast<void>(stayopen);
+    __atomic_store_n(&g_serviceIndex, 0u, __ATOMIC_RELAXED);
+}
+
+/**
+ * @brief Reads the next service entry from the process cursor.
+ * @return Borrowed record or null at end of enumeration.
+ */
+extern "C" struct servent* getservent(void) noexcept {
+    /*
+     * Never form a pointer to an unused record at end of enumeration.
+     */
+    const unsigned limit = g_records.count_;
+    const unsigned index = Advance(g_serviceIndex, limit);
+    return index < limit ? &g_records.entries_[index] : nullptr;
+}
+
+/**
+ * @brief Closes and resets the service enumeration.
+ */
+extern "C" void endservent(void) noexcept {
+    __atomic_store_n(&g_serviceIndex, 0u, __ATOMIC_RELAXED);
 }

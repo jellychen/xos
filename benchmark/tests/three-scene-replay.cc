@@ -35,7 +35,10 @@
 #include "../../components/nerion/scene/mesh.h"
 #include "../../components/nerion/scene/scene.h"
 
+#include "../tracer/trace-replay.h"
+
 #include <algorithm>
+#include <charconv>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -150,7 +153,9 @@ public:
     /**
      * @brief Submit the frozen camera and its visible renderables to the requested backend.
      */
-    Image Render(Isolated& renderer, const IsolatedOptions* benchmark, Image& movingFrame) {
+    Image Render(
+        Isolated& renderer, const IsolatedOptions* benchmark, Image& movingFrame,
+        [[maybe_unused]] const TraceReplay& trace) {
         const auto protocol = Word();
         const bool fields   = protocol == 0x4152584e;
         const bool optical  = fields || protocol == 0x3952584e;
@@ -364,6 +369,15 @@ public:
         if (cursor_ != bytes_.size() || (!nodes && !volumes && !scene.background_environment_)) {
             throw std::runtime_error("Invalid scene table length");
         }
+#if defined(NXR_REPLAY_TRACING)
+        /*
+         * Trace the decoded scene before any raster probe or postprocessing pass.
+         * Record packet-only content so that a missing primitive cannot pass as an empty match.
+         */
+        if (trace.samples_) {
+            return trace.Render(scene, *camera, size, nodes, volumes, bool(views), bool(probe));
+        }
+#endif
         if (probe && !receivers.empty()) {
             /*
              * Hide the reflective surfaces during capture to prevent
@@ -1358,11 +1372,44 @@ void WriteFrame(const Image& image, const std::filesystem::path& path) {
 int Replay(int argc, char** argv) {
     IsolatedOptions options;
     bool benchmark = false;
+    TraceReplay trace;
     std::filesystem::path directory, output, list;
     for (int i = 1; i < argc; ++i) {
         const std::string_view argument{argv[i]};
         if (argument == "--benchmark") {
             benchmark = true;
+#if defined(NXR_REPLAY_TRACING)
+        } else if (argument.starts_with("--trace-runs=")) {
+            const auto value = argument.substr(13);
+            const auto end   = value.data() + value.size();
+            const auto count = std::from_chars(value.data(), end, trace.runs_);
+            if (count.ec != std::errc{} || count.ptr != end || !trace.runs_ || trace.runs_ > 100) {
+                throw std::invalid_argument("Expected 1 to 100 timed runs");
+            }
+        } else if (argument.starts_with("--trace-spp=")) {
+            const auto value = argument.substr(12);
+            const auto end   = value.data() + value.size();
+            const auto count = std::from_chars(value.data(), end, trace.samples_);
+            if (count.ec != std::errc{} || count.ptr != end || !trace.samples_ || trace.samples_ > 4096) {
+                throw std::invalid_argument("Expected 1 to 4096 samples");
+            }
+        } else if (argument == "--trace-direct") {
+            trace.direct_only_ = true;
+        } else if (argument == "--trace-cpu" || argument == "--trace-backend=cpu") {
+            trace.backend_ = TraceBackend::CPU;
+        } else if (argument == "--trace-backend=metal-native") {
+            trace.backend_ = TraceBackend::METAL_RAY_TRACING;
+        } else if (argument == "--trace-backend=metal-compute") {
+            trace.backend_ = TraceBackend::METAL_COMPUTE;
+        } else if (argument == "--trace-backend=vulkan-native") {
+            trace.backend_ = TraceBackend::VULKAN_RAY_TRACING;
+        } else if (argument == "--trace-backend=vulkan-compute") {
+            trace.backend_ = TraceBackend::VULKAN_COMPUTE;
+        } else if (argument == "--trace-backend=directx-compute") {
+            trace.backend_ = TraceBackend::DIRECTX_COMPUTE;
+        } else if (argument == "--trace-backend=cuda") {
+            trace.backend_ = TraceBackend::CUDA;
+#endif
         } else if (argument == "--backend=metal") {
             options.backend_ = Backend::METAL;
         } else if (argument == "--backend=gles") {
@@ -1383,6 +1430,12 @@ int Replay(int argc, char** argv) {
             throw std::invalid_argument("Unknown replay option");
         }
     }
+#if defined(NXR_REPLAY_TRACING)
+    const bool tracing = trace.backend_ != TraceBackend::AUTO || trace.direct_only_ || trace.runs_;
+    if ((tracing && !trace.samples_) || (trace.samples_ && benchmark)) {
+        throw std::invalid_argument("Trace replay requires --trace-spp without --benchmark");
+    }
+#endif
     std::ifstream input(list);
     if (!input || directory.empty() || output.empty()) {
         throw std::invalid_argument("Missing replay paths");
@@ -1399,8 +1452,11 @@ int Replay(int argc, char** argv) {
         std::cout << "START " << id << std::endl;
         try {
             Image moving;
-            const auto frame = SceneReader(directory / (id + ".nxr"))
-                                   .Render(renderer, benchmark ? &options : nullptr, moving);
+            SceneReader reader(directory / (id + ".nxr"));
+            if (trace.samples_) {
+                trace.path_ = output / id;
+            }
+            const auto frame = reader.Render(renderer, benchmark ? &options : nullptr, moving, trace);
             if (benchmark && !moving.pixels_.empty()) {
                 std::filesystem::create_directories(output / "moving");
                 WriteFrame(moving, output / "moving" / (id + ".ppm"));

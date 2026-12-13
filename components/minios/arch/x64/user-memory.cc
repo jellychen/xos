@@ -48,6 +48,7 @@ bool InitializePcUserMemory() noexcept {
     /*
      * Supervisor-only uncached xAPIC window at 10 MiB.
      */
+    MiniOSPcPageDirectory[4] = 0xfec0009b;
     MiniOSPcPageDirectory[5] = 0xfee0009b;
     MiniOSPcPageRoot[0] |= 4;
     MiniOSPcPageDirectoryPointer[0] |= 4;

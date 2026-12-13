@@ -24,7 +24,7 @@ struct TraceDeviceScene {
     std::array<glm::vec4, 17 + std::tuple_size_v<TraceGgxTable>> view_;
 
     /**
-     * @brief Vertex normals followed by optional vertex colors, five vectors per material,
+     * @brief Normals, optional colors, UVs and texture blocks. Five vectors per material,
      *        four per light and two per face. The last face word stores the color plane offset.
      */
     std::vector<glm::vec4>  vertices_, materials_, lighting_;
@@ -48,6 +48,10 @@ struct TraceDeviceScene {
     static constexpr unsigned environment_feature_  = 2u;
     static constexpr unsigned sky_feature_          = 4u;
     static constexpr unsigned rect_light_feature_   = 8u;
+    /**
+     * @brief Bits four and five are reserved for Metal lighting specializations.
+     */
+    static constexpr unsigned color_map_feature_ = 1u << 6;
     unsigned                  shader_features_{};
 };
 
@@ -56,7 +60,7 @@ struct TraceDeviceScene {
  * @param scene Prepared geometry and immutable material data.
  * @param stop Cancellation during packing.
  * @param unsupported Diagnostic on the first unsupported scene feature, if any.
- * @return Device inputs, or an empty value when a feature needs the host integrator.
+ * @return Device inputs, or an empty value when the device cannot represent a feature.
  */
 [[nodiscard]] std::optional<TraceDeviceScene>
 PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_view& unsupported);

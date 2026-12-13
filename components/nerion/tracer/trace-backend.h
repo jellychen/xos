@@ -9,11 +9,11 @@
 namespace XOS::Nerion {
 
 /**
- * @brief Select a device for closest-hit and visibility queries.
+ * @brief Lock traversal, shading and path integration to one execution backend.
  */
 enum class TraceBackend {
     /**
-     * @brief Try hardware ray tracing, GPU BVH traversal, then the multicore CPU.
+     * @brief Select one GPU before rendering. Prefer hardware ray tracing over compute.
      */
     AUTO,
     /**

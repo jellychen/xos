@@ -7,6 +7,7 @@
 #define XOS_PICASSO_CORE_CANVAS_LAYER_H
 
 #include "canvas.h"
+#include "../effect/layer-blur.h"
 
 #if defined(XOS_PICASSO_HAS_XPU)
 #include "../xpu/core/layer-effects.h"
@@ -66,7 +67,21 @@ public:
      */
     Paint paint_;
 
+    /**
+     * @brief Optional reduced foreground shared by both rendering paths.
+     */
+    std::optional<Detail::LayerBlur> reduction_;
+
 #if defined(XOS_PICASSO_HAS_XPU)
+    /**
+     * @brief Encode progressive resampling and a separable low-resolution Gaussian.
+     * @param child Original foreground, retained until all child passes are submitted.
+     * @return Borrowed reconstructed attachment on the same queue.
+     * @pre A reduction was selected and the device supports transformed attachments.
+     * @throws std::runtime_error If an intermediate cannot be created or submitted.
+     */
+    [[nodiscard]] Xpu::Detail::Renderer& FilterReduced(Xpu::Detail::Renderer& child) const;
+
     /**
      * @brief Matched foreground and backdrop kernels retained across the save stack.
      */

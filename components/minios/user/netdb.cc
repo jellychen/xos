@@ -16,98 +16,6 @@ namespace {
 using XOS::MiniOS::Detail::MatchesText;
 using namespace XOS::MiniOS::User;
 
-bool ParseFour(const char* p, uint8_t* bytes) noexcept {
-    for (int i = 0; i < 4; ++i) {
-        const char* start = p;
-        unsigned    value = 0;
-        while (*p >= '0' && *p <= '9') {
-            value = value * 10 + (*p++ - '0');
-            if (value > 255 || (p - start > 1 && *start == '0')) {
-                return false;
-            }
-        }
-        if (start == p || *p != (i == 3 ? 0 : '.')) {
-            return false;
-        }
-        bytes[i] = value;
-        ++p;
-    }
-    return true;
-}
-
-/**
- * @brief Track one compression gap and expand it only after validating the suffix.
- */
-bool ParseSix(const char* p, uint8_t* bytes) noexcept {
-    int used = 0;
-    int gap  = -1;
-    if (*p == ':') {
-        if (*++p != ':') {
-            return false;
-        }
-        ++p;
-        gap = 0;
-    }
-    while (*p) {
-        if (used == 16) {
-            return false;
-        }
-
-        const char* start = p;
-        unsigned    value = 0;
-        while (*p && *p != ':' && *p != '.') {
-            const unsigned char c     = *p++;
-            const int           lower = c | 32;
-            if (p - start > 4) {
-                return false;
-            }
-            if (c >= '0' && c <= '9') {
-                value = value * 16 + c - '0';
-            } else if (lower >= 'a' && lower <= 'f') {
-                value = value * 16 + lower - 'a' + 10;
-            } else {
-                return false;
-            }
-        }
-        if (p == start) {
-            return false;
-        }
-        if (*p == '.') {
-            if (used > 12 || !ParseFour(start, bytes + used)) {
-                return false;
-            }
-            used += 4;
-            break;
-        }
-        bytes[used++] = value >> 8;
-        bytes[used++] = value;
-        if (!*p) {
-            break;
-        }
-        if (!*++p) {
-            return false;
-        }
-        if (*p == ':') {
-            if (gap >= 0) {
-                return false;
-            }
-            gap = used;
-            ++p;
-        }
-    }
-    if (gap < 0) {
-        return used == 16;
-    }
-    if (used == 16) {
-        return false;
-    }
-    for (int i = used - 1; i >= gap; --i) {
-        bytes[16 - used + i] = bytes[i];
-    }
-    __builtin_memset(bytes + gap, 0, 16 - used);
-    return true;
-}
-
 /**
  * @brief Parse a numeric zone only for getaddrinfo. inet_pton accepts bare addresses.
  */
@@ -203,95 +111,6 @@ bool Local(const char* name) noexcept {
 }
 }  // namespace
 
-extern "C" int inet_pton(int family, const char* text, void* address) noexcept {
-    uint8_t bytes[16]{};
-    if (family != AF_INET && family != AF_INET6) {
-        errno = EAFNOSUPPORT;
-        return -1;
-    }
-    if (!text || !address ||
-        !(family == AF_INET ? ParseFour(text, bytes) : ParseSix(text, bytes))) {
-        return 0;
-    }
-    __builtin_memcpy(address, bytes, family == AF_INET ? 4 : 16);
-    return 1;
-}
-
-/**
- * @brief Format locally so a short output buffer remains untouched.
- */
-extern "C" const char*
-inet_ntop(int family, const void* address, char* text, socklen_t size) noexcept {
-    if (family != AF_INET && family != AF_INET6) {
-        errno = EAFNOSUPPORT;
-        return nullptr;
-    }
-    if (!address || !text) {
-        errno = EFAULT;
-        return nullptr;
-    }
-
-    const auto* bytes = static_cast<const uint8_t*>(address);
-    char        buffer[INET6_ADDRSTRLEN];
-    unsigned    used   = 0;
-    auto        number = [&](unsigned value, unsigned base) {
-        char     digits[4];
-        unsigned n = 0;
-        do {
-            digits[n++] = "0123456789abcdef"[value % base];
-            value /= base;
-        } while (value);
-        while (n) {
-            buffer[used++] = digits[--n];
-        }
-    };
-    auto dotted = [&](const uint8_t* p) {
-        for (unsigned i = 0; i < 4; ++i) {
-            if (i) {
-                buffer[used++] = '.';
-            }
-            number(p[i], 10);
-        }
-    };
-    if (family == AF_INET) {
-        dotted(bytes);
-    } else {
-        unsigned words[8];
-        unsigned start = 8, best = 1, run = 0;
-        for (unsigned i = 0; i < 8; ++i) {
-            words[i] = bytes[2 * i] * 256u + bytes[2 * i + 1];
-            run      = words[i] ? 0 : run + 1;
-            if (run > best) {
-                best  = run;
-                start = i + 1 - run;
-            }
-        }
-        for (unsigned i = 0; i < 8;) {
-            if (i == start) {
-                buffer[used++] = ':';
-                buffer[used++] = ':';
-                i += best;
-                continue;
-            }
-            if (used && buffer[used - 1] != ':') {
-                buffer[used++] = ':';
-            }
-            if (i == 6 && !start && best == 5 && words[5] == 0xffff) {
-                dotted(bytes + 12);
-                break;
-            }
-            number(words[i++], 16);
-        }
-    }
-    if (size <= used) {
-        errno = ENOSPC;
-        return nullptr;
-    }
-    buffer[used] = 0;
-    __builtin_memcpy(text, buffer, used + 1);
-    return text;
-}
-
 extern "C" void freeaddrinfo(addrinfo* list) noexcept {
     while (list) {
         auto* next = list->ai_next;
@@ -358,6 +177,13 @@ extern "C" int getaddrinfo(
         if (h.ai_flags & AI_NUMERICHOST) {
             return EAI_NONAME;
         }
+#if defined(MINIOS_FOREGROUND_USER)
+        /*
+         * The foreground database has only local names. Never redirect an
+         * unrecognized host to loopback or claim that a DNS request succeeded.
+         */
+        return EAI_NONAME;
+#else
         uint32_t servers[kServers]{};
         ReadResolvers(servers);
         DnsResult a = DnsResult::NO_ADDRESS, aaaa = DnsResult::NO_ADDRESS;
@@ -377,6 +203,7 @@ extern "C" int getaddrinfo(
                        : EAI_NONAME;
         }
         canonicalName = four.count_ && !(mapped && six.count_) ? four.owner_ : six.owner_;
+#endif
     }
     if (mapped && six.count_ && !(h.ai_flags & AI_ALL)) {
         four.count_ = 0;

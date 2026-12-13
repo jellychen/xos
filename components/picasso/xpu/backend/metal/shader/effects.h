@@ -14,6 +14,172 @@ namespace XOS::Picasso::Xpu::Detail {
  */
 inline constexpr char kMetalEffects[] = R"msl(
 /**
+ * @brief Read a premultiplied texel with explicit extension at the logical crop.
+ * @param layer Private attachment, possibly larger than the current level.
+ * @param p Signed sample coordinate on this level.
+ * @param level Input dimensions, clamp flag and signed axis radius.
+ * @return Four integer channels in RGBA order.
+ */
+inline uint4 LayerTap(texture2d<float, access::read> layer, int2 p, int4 level) {
+    if (!level.z && any(uint2(p) >= uint2(level.xy))) {
+        return uint4(0);
+    }
+    uint2 q = uint2(clamp(p, int2(0), level.xy - 1));
+    return uint4(round(layer.read(q) * 255.0f));
+}
+
+/**
+ * @brief Load symmetric byte pairs with one conversion for an interior kernel.
+ * @param layer Source BGRA8Unorm attachment.
+ * @param p Center including the crop offset.
+ * @param offset Distance to either tap along the active axis.
+ * @param level Extent and edge extension at this resolution.
+ * @param inside Whether the complete kernel lies inside the logical input.
+ * @return Exact channel sums from zero to 510.
+ */
+inline uint4 LayerPair(texture2d<float, access::read> layer, int2 p, int2 offset,
+                       int4 level, bool inside) {
+    if (inside) {
+        float4 pair = layer.read(uint2(p - offset)) + layer.read(uint2(p + offset));
+        return uint4(round(pair * 255.0f));
+    }
+    return LayerTap(layer, p - offset, level) + LayerTap(layer, p + offset, level);
+}
+
+/**
+ * @brief Halve the input dimensions while preserving the last partial block.
+ * @param input Center in the reduced viewport.
+ * @param layer Foreground or previous private reduction.
+ * @param level Input extent and clamp flag.
+ * @return Average of the four samples, with byte ties rounded down.
+ */
+fragment half4 ReduceLayer(Varying input [[stage_in]],
+                           texture2d<float, access::read> layer [[texture(0)]],
+                           constant int4& level [[buffer(0)]]) {
+    int2 p = int2(input.position.xy) * 2;
+    uint4 sum = LayerTap(layer, p, level) + LayerTap(layer, p + int2(1, 0), level)
+              + LayerTap(layer, p + int2(0, 1), level) + LayerTap(layer, p + 1, level);
+    return half4((sum + 1u) >> 2) / 255.0h;
+}
+
+/**
+ * @brief Apply one low-resolution Gaussian axis within the render queue.
+ * @param input Pixel center on the active level.
+ * @param layer Reduced texture or horizontally convolved samples.
+ * @param level Logical extent, edge rule and radius, negative for the vertical axis.
+ * @param taps Symmetric weights in three fractional limbs.
+ * @param origin Source texture coordinate at the top left of the padded output.
+ * @return Rounded convolution in premultiplied attachment order.
+ */
+fragment half4 FilterLevel(Varying input [[stage_in]],
+                           texture2d<float, access::read> layer [[texture(0)]],
+                           constant int4& level [[buffer(0)]],
+                           constant uint4* taps [[buffer(1)]],
+                           constant int2& origin [[buffer(2)]]) {
+    int2 p = int2(input.position.xy) + origin;
+    int2 axis = level.w < 0 ? int2(0, 1) : int2(1, 0);
+    int2 halo = abs(level.w) * axis;
+    bool inside = all(p >= halo) && all(p + halo < level.xy);
+    uint4 value = LayerTap(layer, p, level);
+    uint4 low = taps[0].x * value;
+    uint4 middle = taps[0].y * value;
+    uint4 high = taps[0].z * value;
+    /*
+     * Round once per axis. Symmetric taps share their coefficients while
+     * each side receives its own edge extension.
+     */
+    for (int i = 1; i <= abs(level.w); ++i) {
+        int2 offset = int(i) * axis;
+        uint4 pair = LayerPair(layer, p, offset, level, inside);
+        low += taps[i].x * pair;
+        middle += taps[i].y * pair;
+        high += taps[i].z * pair;
+    }
+    middle += low >> 16;
+    high += middle >> 16;
+    return half4((high + 32768u) >> 16) / 255.0h;
+}
+
+/**
+ * @brief Evaluate short box cascades without intermediate surfaces or fractional limbs.
+ * @param input Destination center on this axis.
+ * @param layer Original attachment or filtered first axis.
+ * @param level Logical width, height, edge rule and signed total radius.
+ * @param taps Integer multiplicities starting at the center, followed by the divisor.
+ * @param origin Signed offset into the input plane, including any transparent halo.
+ * @return Premultiplied channels normalized once after all three windows.
+ */
+fragment half4 FilterWindows(Varying input [[stage_in]],
+                             texture2d<float, access::read> layer [[texture(0)]],
+                             constant int4& level [[buffer(0)]],
+                             constant ushort* taps [[buffer(1)]],
+                             constant int2& origin [[buffer(2)]]) {
+    int2 p = int2(input.position.xy) + origin;
+    int2 axis = level.w < 0 ? int2(0, 1) : int2(1, 0);
+    int2 halo = abs(level.w) * axis;
+    bool inside = all(p >= halo) && all(p + halo < level.xy);
+    ushort4 sum = ushort4(LayerTap(layer, p, level)) * taps[0];
+    /*
+     * The largest numerator including bias is 64385. After truncation,
+     * every quotient is exact even for an input exactly halfway between bytes.
+     */
+    for (int i = 1; i <= abs(level.w); ++i) {
+        int2 distance = i * axis;
+        ushort4 pair = ushort4(LayerPair(layer, p, distance, level, inside));
+        sum += pair * taps[i];
+    }
+    ushort divisor = taps[9];
+    return half4((sum + ushort((divisor - 1) / 2)) / divisor) / 255.0h;
+}
+
+/**
+ * @brief Average one odd-width interval in the render pass.
+ * @param input Destination pixel center.
+ * @param layer Input attachment for this pass.
+ * @param level Logical size, input extension and signed window radius.
+ * @param origin Coordinate of the output origin within the current input.
+ * @return Normalized premultiplied channel averages.
+ */
+fragment float4 FilterBox(Varying input [[stage_in]],
+                         texture2d<float, access::read> layer [[texture(0)]],
+                         constant int4& level [[buffer(0)]],
+                         constant int2& origin [[buffer(2)]]) {
+    int2 p = int2(input.position.xy) + origin;
+    int2 axis = level.w < 0 ? int2(0, 1) : int2(1, 0);
+    int radius = abs(level.w);
+    int2 halo = radius * axis;
+    /*
+     * The second and third passes already have the complete halo.
+     * Issue their independent reads together without per-tap clipping.
+     * For odd widths the nearest rounding boundary is at least 1/18
+     * of a byte away, so regrouping float additions preserves every byte.
+     */
+    if ((radius == 3 || radius == 4) && all(p >= halo) && all(p + halo < level.xy)) {
+        float4 sum = layer.read(uint2(p));
+        #pragma unroll
+        for (int i = 1; i <= 3; ++i) {
+            sum += layer.read(uint2(p - i * axis)) + layer.read(uint2(p + i * axis));
+        }
+        if (radius == 4) {
+            sum += layer.read(uint2(p - halo)) + layer.read(uint2(p + halo));
+        }
+        return sum / float(2 * radius + 1);
+    }
+    /*
+     * Up to nine samples cannot produce a half-byte tie. The unorm
+     * attachment rounds the normalized result at the end of this pass.
+     */
+    float4 sum(0);
+    for (int i = -radius; i <= radius; ++i) {
+        int2 q = p + i * axis;
+        if (level.z || all(uint2(q) < uint2(level.xy))) {
+            sum += layer.read(uint2(clamp(q, int2(0), level.xy - 1)));
+        }
+    }
+    return sum / float(2 * radius + 1);
+}
+
+/**
  * @brief Convert a private render target into packed premultiplied filter samples.
  * @param layer Resolved RGBA values in top-down order.
  * @param pixels Native BGRA output without row alignment padding.
@@ -140,6 +306,184 @@ inline ushort4 ReadStrip(texture2d<float, access::read> source, int2 origin, uin
 }
 
 /**
+ * @brief Resolve a full-coverage rectangle sample in painter order before the first average.
+ * @param bands Packed horizontal bounds and colors followed by one active mask per band.
+ * @param origin Unused because bounds already include the transparent padding.
+ * @param layout Padded width, unique row count, pitch and horizontal axis.
+ * @param line Band index after collapsing identical rows.
+ * @param p Horizontal coordinate including the strip halo.
+ * @param edge Unused for an unshifted, transparent layer.
+ * @return Native premultiplied BGRA channels with per-draw byte rounding.
+ */
+inline ushort4 ReadStrip(constant uint2* bands, int2 origin, uint4 layout,
+                         uint line, int p, uint edge) {
+    /*
+     * Each bit identifies a rectangle covering this band. Lower indices
+     * are earlier draws. Bounds are half open even at a shared edge.
+     */
+    uint2 active = bands[64 + line];
+    uint4 pixel(0);
+    while (any(active != 0u)) {
+        uint word = uint(active.x == 0u);
+        uint index = word * 32u + ctz(active[word]);
+        active[word] &= active[word] - 1u;
+        uint2 rect = bands[index];
+        if (p >= int(rect.x & 65535u) && p < int(rect.x >> 16)) {
+            uint4 color = uint4(as_type<uchar4>(rect.y));
+            pixel = color + Modulate(pixel, 255u - color.a);
+        }
+    }
+    return ushort4(pixel);
+}
+
+/**
+ * @brief Bind a compressed horizontal pass to the original vertical sample grid.
+ */
+struct BandPixels {
+    /**
+     * @brief One horizontally filtered scanline per distinct band.
+     */
+    device const uchar4* pixels_;
+
+    /**
+     * @brief Original padded row to band index, borrowed for one dispatch.
+     */
+    constant uchar* rows_;
+};
+
+/**
+ * @brief Expand only the vertical samples required by the current strip.
+ * @param source Horizontal pass and the original row map.
+ * @param origin Unused for the normalized buffer.
+ * @param layout Padded width, original height, pitch and vertical axis.
+ * @param line Horizontal coordinate of the column.
+ * @param p Original row including the strip halo.
+ * @param edge Unused for transparent, unshifted samples.
+ * @return Horizontal result at the original coordinate or transparent black outside.
+ */
+inline ushort4 ReadStrip(BandPixels source, int2 origin, uint4 layout,
+                         uint line, int p, uint edge) {
+    if (uint(p) >= layout.y) {
+        return ushort4(0);
+    }
+    return ushort4(source.pixels_[uint(source.rows_[p]) * layout.z + line]);
+}
+
+/**
+ * @brief Evaluate three odd-width moving averages within a full SIMD group.
+ * @tparam N Consecutive values handled by each lane.
+ * @tparam Sample Unsigned scalar alpha or four unsigned short channels.
+ * @tparam Packed One or two 32-bit words for the prefix scan.
+ * @tparam Real Matching float type for the final reciprocal multiplication.
+ * @param colors Per-lane input, overwritten by the rounded prefix differences.
+ * @param radii Window half widths, excluding the encoded sample offset.
+ * @param lane Index within the SIMD group.
+ */
+template <uint N, typename Sample, typename Packed, typename Real>
+inline void AverageStrip(thread Sample (&colors)[N], uint4 radii, uint lane) {
+    #pragma unroll
+    for (uint pass = 0; pass < 3; ++pass) {
+        Sample total(0);
+        #pragma unroll
+        for (uint i = 0; i < N; ++i) {
+            total += colors[i];
+            colors[i] = total;
+        }
+        /*
+         * Each prefix contains at most 256 bytes per channel. The low
+         * half can never carry into its neighbor during the packed scan.
+         */
+        Sample offset = as_type<Sample>(simd_prefix_exclusive_sum(as_type<Packed>(total)));
+        uint taps = radii[pass] * 2 + 1;
+        float scale = 1.0f / float(taps);
+        uint distance = taps / N;
+        uint remainder = taps % N;
+        Sample low[N];
+        #pragma unroll
+        for (uint i = 0; i < N; ++i) {
+            colors[i] += offset;
+            /*
+             * A sliding window ends at this prefix. Route each earlier
+             * prefix to its consumer, borrowing a lane across a carry.
+             */
+            uint delta = distance + uint(i + remainder >= N);
+            Sample prev = simd_shuffle_up(colors[i], ushort(delta));
+            low[i] = lane >= delta ? prev : Sample(0);
+        }
+        #pragma unroll
+        for (uint i = 0; i < N; ++i) {
+            /*
+             * Odd window widths give only two or four possible source
+             * registers. Constant indices avoid a thread-local array spill.
+             */
+            Sample earlier = (remainder & 2u) ? low[(i + N - 3) % N] : low[(i + N - 1) % N];
+            if (N == 8 && (remainder & 4u)) {
+                earlier = (remainder & 2u) ? low[(i + N - 7) % N] : low[(i + N - 5) % N];
+            }
+            Sample sum = colors[i] - earlier;
+            colors[i] = Sample(Real(sum) * scale + 0.5f);
+        }
+    }
+}
+
+/**
+ * @brief Filter only shadow coverage, retaining one byte per intermediate sample.
+ * @param source Uploaded BGRA for the first axis or compact alpha for the second.
+ * @param result Compact alpha or native mask with the blurred byte in its alpha lane.
+ * @param layout Width, height, pixel pitch and vertical flag.
+ * @param radii Three window radii followed by twice the signed displacement.
+ * @param lane Index within one 32-lane strip.
+ * @param line Index of the independent strip in the workgroup.
+ * @param group Four adjacent rows or columns and the strip's position on this axis.
+ */
+kernel void BlurAlpha(device const uchar* source [[buffer(0)]],
+                      device uchar* result [[buffer(1)]],
+                      constant uint4& layout [[buffer(2)]],
+                      constant uint4& radii [[buffer(3)]],
+                      uint lane [[thread_index_in_simdgroup]],
+                      uint line [[simdgroup_index_in_threadgroup]],
+                      uint2 group [[threadgroup_position_in_grid]]) {
+    bool vertical = layout.w != 0;
+    uint scan = (vertical ? group.x : group.y) * 4 + line;
+    if (scan >= (vertical ? layout.x : layout.y)) {
+        return;
+    }
+    uint extent = vertical ? layout.y : layout.x;
+    uint stride = vertical ? layout.z : 1u;
+    uint base = vertical ? scan : scan * layout.z;
+    uint halo = radii.x + radii.y + radii.z;
+    uint tile = 128u - 2u * halo;
+    uint first = (vertical ? group.y : group.x) * tile;
+    uint alpha[4];
+    /*
+     * Shadow samples outside the image are transparent. Apply the offset
+     * only on the active axis to keep both source halos independent.
+     */
+    #pragma unroll
+    for (uint i = 0; i < 4; ++i) {
+        int p = int(first + lane * 4 + i) - int(halo) - (as_type<int>(radii.w) >> 1);
+        uint index = base + uint(p) * stride;
+        alpha[i] = uint(p) < extent ? source[vertical ? index : 4u * index + 3u] : 0u;
+    }
+    uint value = simd_broadcast_first(alpha[0]);
+    if (!simd_all(all(uint4(alpha[0], alpha[1], alpha[2], alpha[3]) == value))) {
+        AverageStrip<4, uint, uint, float>(alpha, radii, lane);
+    }
+    /*
+     * Discard the incomplete prefix. The final consumer reads only alpha,
+     * so the mask can share the existing packed-image binding.
+     */
+    #pragma unroll
+    for (uint i = 0; i < 4; ++i) {
+        uint p = lane * 4 + i - 2u * halo;
+        if (p < tile && first + p < extent) {
+            uint index = base + (first + p) * stride;
+            result[vertical ? 4u * index + 3u : index] = uchar(alpha[i]);
+        }
+    }
+}
+
+/**
  * @brief Filter one strip per SIMD group, retaining intermediate pixels in registers.
  * @tparam N Number of adjacent input pixels held by each SIMD lane.
  * @tparam Input Packed plane or single-sample input texture.
@@ -177,49 +521,7 @@ inline void FilterStrip(Input source, int2 origin, device uchar4* result, uint4 
      */
     uint value = as_type<uint>(uchar4(colors[0]));
     if (!simd_all((different | (value ^ simd_broadcast_first(value))) == 0)) {
-        #pragma unroll
-        for (uint pass = 0; pass < 3; ++pass) {
-            ushort4 total(0);
-            #pragma unroll
-            for (uint i = 0; i < N; ++i) {
-                total += colors[i];
-                colors[i] = total;
-            }
-            /*
-             * Each prefix contains at most 256 bytes per channel. The low
-             * half can never carry into its neighbor during the packed scan.
-             */
-            ushort4 offset = as_type<ushort4>(simd_prefix_exclusive_sum(as_type<uint2>(total)));
-            uint taps = radii[pass] * 2 + 1;
-            float scale = 1.0f / float(taps);
-            uint distance = taps / N;
-            uint remainder = taps % N;
-            ushort4 low[N];
-            #pragma unroll
-            for (uint i = 0; i < N; ++i) {
-                colors[i] += offset;
-                /*
-                 * A sliding window ends at this prefix. Route each earlier
-                 * prefix to its consumer, borrowing a lane across a carry.
-                 */
-                uint delta = distance + uint(i + remainder >= N);
-                ushort4 prev = simd_shuffle_up(colors[i], ushort(delta));
-                low[i] = lane >= delta ? prev : ushort4(0);
-            }
-            #pragma unroll
-            for (uint i = 0; i < N; ++i) {
-                /*
-                 * Odd window widths give only two or four possible source
-                 * registers. Constant indices avoid a thread-local array spill.
-                 */
-                ushort4 earlier = (remainder & 2u) ? low[(i + N - 3) % N] : low[(i + N - 1) % N];
-                if (N == 8 && (remainder & 4u)) {
-                    earlier = (remainder & 2u) ? low[(i + N - 7) % N] : low[(i + N - 5) % N];
-                }
-                ushort4 sum = colors[i] - earlier;
-                colors[i] = ushort4(float4(sum) * scale + 0.5f);
-            }
-        }
+        AverageStrip<N, ushort4, uint2, float4>(colors, radii, lane);
     }
     /*
      * Each average ends at the current sample. The first twice-halo
@@ -266,6 +568,48 @@ inline void RunStrip(Input source, int2 origin, device uchar4* result, uint4 lay
     } else {
         FilterStrip<8>(source, origin, result, layout, radii, lane, group);
     }
+}
+
+/**
+ * @brief Fuse rectangle rasterization with the horizontal filter on distinct rows.
+ * @param bands Bounds, colors and ordered active sets for up to 64 rectangles.
+ * @param result Compressed horizontal output in native order.
+ * @param layout Padded width, band count, pitch and horizontal axis.
+ * @param radii Horizontal window radii and transparent edge mode.
+ * @param lane Sample lane within the SIMD group.
+ * @param line Independent band within the group.
+ * @param group Horizontal tile and group of four bands.
+ */
+kernel void BlurBands(constant uint2* bands [[buffer(0)]],
+                      device uchar4* result [[buffer(1)]],
+                      constant uint4& layout [[buffer(2)]],
+                      constant uint4& radii [[buffer(3)]],
+                      uint lane [[thread_index_in_simdgroup]],
+                      uint line [[simdgroup_index_in_threadgroup]],
+                      uint2 group [[threadgroup_position_in_grid]]) {
+    RunStrip(bands, int2(0), result, layout, radii, lane, line, group);
+}
+
+/**
+ * @brief Apply the vertical windows using the full uncompressed row distances.
+ * @param pixels Horizontally filtered bands.
+ * @param result Full resolution destination with both halos.
+ * @param layout Original padded width, height, pitch and vertical axis.
+ * @param radii Vertical window radii and transparent edge mode.
+ * @param rows Band index of each padded row.
+ * @param lane Sample lane within the SIMD group.
+ * @param line Independent column within the group.
+ * @param group Group of four columns and vertical tile.
+ */
+kernel void BlurColumns(device const uchar4* pixels [[buffer(0)]],
+                        device uchar4* result [[buffer(1)]],
+                        constant uint4& layout [[buffer(2)]],
+                        constant uint4& radii [[buffer(3)]],
+                        constant uchar* rows [[buffer(4)]],
+                        uint lane [[thread_index_in_simdgroup]],
+                        uint line [[simdgroup_index_in_threadgroup]],
+                        uint2 group [[threadgroup_position_in_grid]]) {
+    RunStrip(BandPixels{pixels, rows}, int2(0), result, layout, radii, lane, line, group);
 }
 
 /**
@@ -550,6 +894,23 @@ inline uint4 Adjust(uchar4 pixel, constant int* effect) {
 }
 
 /**
+ * @brief Apply a pointwise, opacity-preserving effect once per solid vertex.
+ * @param bands Fully covered opaque strips in original painter order.
+ * @param effect Color parameters with no spatial or alpha-changing operation.
+ * @param id Strip index in the parent pass.
+ * @param corner Corner index within the current strip.
+ * @return Unchanged position and an adjusted flat color for the replacement shader.
+ */
+vertex Varying AdjustSolid(device const uint* bands [[buffer(0)]],
+                           constant int* effect [[buffer(1)]],
+                           uint id [[instance_id]], uint corner [[vertex_id]]) {
+    device const uint* band = bands + id * 10u;
+    float2 p(as_type<float>(band[corner]), as_type<float>(band[4u + corner]));
+    uint color = as_type<uint>(uchar4(Adjust(as_type<uchar4>(band[8]), effect)));
+    return {float4(p, 0, 1), color, 255.0f, float2(0)};
+}
+
+/**
  * @brief Quantize one image pass, or pad and composite a translated shadow.
  * @param pixels Packed BGRA samples for the current pass.
  * @param mask One extra row and column for the bilinear neighborhood.
@@ -595,6 +956,41 @@ kernel void FilterImage(device uchar4* pixels [[buffer(0)]],
 }
 
 /**
+ * @brief Reconstruct a reduced layer at the original pixel center.
+ * @param pixels Low-resolution Gaussian result.
+ * @param p Original pixel position relative to the crop.
+ * @param size Original extent in pixels.
+ * @param scale Resolution divisor, a power of two between two and sixteen.
+ * @param pad True to replicate missing samples instead of extending with zero.
+ * @return Premultiplied native channels rounded before any group effects.
+ */
+inline uchar4 ExpandLayer(texture2d<float, access::read> pixels, uint2 p, uint2 size,
+                          uint scale, bool pad) {
+    /*
+     * A doubled grid represents the fractional distance to each center
+     * exactly. Fold reconstruction into the existing restore fragment.
+     */
+    uint unit = scale * 2u;
+    uint shift = ctz(scale);
+    uint2 extent = (size + scale - 1u) >> shift;
+    uint2 center = p * 2u + 1u + scale;
+    int2 base = int2(center >> (shift + 1u)) - 1;
+    uint2 fraction = center & (unit - 1u);
+    uint4 sum(unit * unit / 2u - 1u);
+    #pragma unroll
+    for (uint i = 0; i < 4; ++i) {
+        int2 q = base + int2(i & 1u, i >> 1);
+        if (pad || all(uint2(q) < extent)) {
+            uint2 loc = uint2(clamp(q, int2(0), int2(extent) - 1));
+            uint weight = (i & 1u ? fraction.x : unit - fraction.x)
+                        * (i & 2u ? fraction.y : unit - fraction.y);
+            sum += uint4(round(pixels.read(loc).bgra * 255.0f)) * weight;
+        }
+    }
+    return uchar4(sum >> (2u * shift + 2u));
+}
+
+/**
  * @brief Apply clip and group opacity to the filtered source before source-over.
  * @param input Device position and integrated coverage.
  * @param pixels Foreground in native byte order.
@@ -618,7 +1014,9 @@ fragment half4 RestoreLayer(Varying input [[stage_in]],
      * and destination-dependent operators still apply to those samples.
      */
     uchar4 pixel(0);
-    if (all(p < uint2(layout.zw))) pixel = pixels[p.y * uint(layout.z) + p.x];
+    if (all(p < uint2(layout.zw))) {
+        pixel = pixels[p.y * uint(layout.z) + p.x];
+    }
     uint4 color = Adjust(pixel, effect);
     uint opacity = (uint(round(input.coverage)) * (input.color >> 24) + 127u) / 255u;
     uint4 source = Modulate(color.bgra, opacity);
@@ -627,6 +1025,52 @@ fragment half4 RestoreLayer(Varying input [[stage_in]],
         uint4 before = uint4(round(float4(destination) * 255.0f));
         return half4(Composite(color.bgra,before,opacity,uint(effect[11]))) / 255.0h;
     }
+    return SourceOver(source, destination);
+#else
+    return half4(source) / 255.0h;
+#endif
+}
+
+/**
+ * @brief Sample a texture-backed foreground within its logical bounds.
+ * @param layer Child or reconstructed layer, possibly larger than the crop.
+ * @param p Relative position with negative offsets converted to large unsigned values.
+ * @param size Full-resolution coverage of the retained plane.
+ * @param effect Resolution divisor and edge extension settings.
+ * @return Premultiplied BGRA bytes, including transparent padding.
+ */
+inline uchar4 Foreground(texture2d<float, access::read> layer, uint2 p,
+                         uint2 size, constant int* effect) {
+    if (any(p >= size)) {
+        return uchar4(0);
+    }
+    return effect[1] > 1
+        ? ExpandLayer(layer, p, size, uint(effect[1]), effect[2] != 0)
+        : uchar4(round(layer.read(p).bgra * 255.0f));
+}
+
+/**
+ * @brief Restore an unadjusted texture without allocating registers for color transforms.
+ * @param input Device position, opacity and clip coverage.
+ * @param layer Rendered foreground or final private filter level.
+ * @param layout Layer origin and unreduced dimensions.
+ * @param effect Sampling scale and edge policy.
+ * @param destination Previous attachment for framebuffer fetch.
+ * @return Premultiplied source or the composed attachment value.
+ */
+fragment half4 RestoreOver(Varying input [[stage_in]],
+                           texture2d<float, access::read> layer [[texture(0)]],
+                           constant int4& layout [[buffer(1)]],
+                           constant int* effect [[buffer(2)]]
+#ifdef XOS_PICASSO_FETCH
+                           , half4 destination [[color(0)]]
+#endif
+                           ) {
+    uint2 p = uint2(int2(input.position.xy) - layout.xy);
+    uint4 color = uint4(Foreground(layer, p, uint2(layout.zw), effect).bgra);
+    uint opacity = (uint(round(input.coverage)) * (input.color >> 24) + 127u) / 255u;
+    uint4 source = opacity == 255u ? color : Modulate(color, opacity);
+#ifdef XOS_PICASSO_FETCH
     return SourceOver(source, destination);
 #else
     return half4(source) / 255.0h;
@@ -651,10 +1095,29 @@ fragment half4 RestoreTexture(Varying input [[stage_in]],
 #endif
                             ) {
     uint2 p = uint2(int2(input.position.xy) - layout.xy);
-    if (any(p >= uint2(layout.zw))) {
-        discard_fragment();
+#ifdef XOS_PICASSO_FETCH
+    /*
+     * Empty source-over groups replace the original backdrop at the clip
+     * coverage. Keep both terms independently rounded at partial opacity.
+     */
+    if (effect[74]) {
+        uint2 q = p + uint2(effect[1], effect[2]);
+        uint opacity = (uint(round(input.coverage)) * (input.color >> 24) + 127u) / 255u;
+        float4 sample = layer.read(q);
+        if (opacity == 255u) {
+            return half4(sample);
+        }
+        uint4 after = uint4(round(sample * 255.0f));
+        uint4 before = uint4(round(float4(destination) * 255.0f));
+        return half4(Modulate(after, opacity) + Modulate(before, 255u - opacity)) / 255.0h;
     }
-    uint4 color = Adjust(uchar4(round(layer.read(p).bgra * 255.0f)), effect);
+#endif
+    /*
+     * An isolated texture can cover a strict subset of the restore quad.
+     * Color adjustment and blending still apply outside its storage.
+     */
+    uchar4 pixel = Foreground(layer, p, uint2(layout.zw), effect);
+    uint4 color = Adjust(pixel, effect);
     uint opacity = (uint(round(input.coverage)) * (input.color >> 24) + 127u) / 255u;
     uint4 source = Modulate(color.bgra, opacity);
 #ifdef XOS_PICASSO_FETCH

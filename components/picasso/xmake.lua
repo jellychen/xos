@@ -147,7 +147,7 @@ target("picasso")
     add_files("platform/platform.cc", "core/canvas.cc", "core/canvas-recorder.cc", "core/canvas-picture.cc", "core/canvas-region.cc", "core/canvas-layer.cc", "core/composite.cc", "core/blend-color.cc", "core/framebuffer-surface.cc", "core/failure.cc", "core/gradient.cc", "core/paint.cc", "core/rasterizer.cc",
         "images/image.cc", "images/image-sampler.cc", "images/pixel-import.cc",
         "images/pixel-buffer.cc", "images/pixel-export.cc", "images/png.cc",
-        "effect/image-effects.cc", "effect/color-filter.cc", "effect/drop-shadow.cc", "opt/grayscale.cc", "opt/fill.cc", "opt/rgb565.cc", "opt/transpose.cc", "opt/invert.cc", "opt/saturation.cc", "effect/gaussian-blur.cc", "effect/cached-blur.cc",
+        "effect/image-effects.cc", "effect/color-filter.cc", "effect/drop-shadow.cc", "opt/grayscale.cc", "opt/fill.cc", "opt/rgb565.cc", "opt/transpose.cc", "opt/invert.cc", "opt/saturation.cc", "effect/gaussian-blur.cc", "effect/layer-blur.cc", "effect/cached-blur.cc",
         "geometry/affine.cc", "geometry/coverage.cc", "geometry/flatten.cc", "geometry/gradient-geometry.cc",
         "geometry/path.cc", "geometry/region.cc", "geometry/pixel-rect.cc", "geometry/path-bounds.cc", "geometry/path-query.cc", "geometry/path-geometry.cc", "geometry/monotone-intersection.cc", "geometry/path-operation.cc", "geometry/path-subdivision.cc", "geometry/raster-bounds.cc", "geometry/rasterize.cc", "geometry/stroke.cc")
     add_headerfiles("(picasso.h)", "(core/canvas-recorder.h)", "(core/canvas-picture.h)", "(platform/platform.h)", "(images/image.h)", "(images/image-snapshot.h)", "(images/image-filter.h)", "(images/pixel-buffer.h)", "(images/subpixel-order.h)",

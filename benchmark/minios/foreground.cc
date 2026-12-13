@@ -307,8 +307,15 @@ extern "C" [[noreturn]] void _start() noexcept {
             Exit(74);
         }
     }
-    if (__atomic_load_n(&g_done, __ATOMIC_ACQUIRE) != 6 ||
-        __atomic_load_n(&g_seen, __ATOMIC_RELAXED) != (1u << count) - 1) {
+    if (__atomic_load_n(&g_done, __ATOMIC_ACQUIRE) != 6) {
+        Exit(75);
+    }
+    const unsigned seen = __atomic_load_n(&g_seen, __ATOMIC_RELAXED);
+    if (seen != (1u << count) - 1) {
+        constexpr char kDigits[] = "0123456789abcdef";
+        const char     mask[]    = {
+            'c', 'p', 'u', ' ', kDigits[(seen >> 4) & 15], kDigits[seen & 15], '\n'};
+        InvokeForeground(Syscall::WRITE, 1, reinterpret_cast<uintptr_t>(mask), sizeof(mask));
         Exit(75);
     }
     const char report[] = {static_cast<char>('0' + count), '\n'};

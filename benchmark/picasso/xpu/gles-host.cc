@@ -41,6 +41,78 @@ HostContext::Proc LegacyLookup(void* data, const char* name) {
 }
 
 /**
+ * @brief Number of driver link calls observed on the current test thread.
+ */
+thread_local int programLinks = 0;
+
+/**
+ * @brief Count actual GLES links, including those caused by child framebuffers.
+ * @param program Name created on the test context.
+ */
+void GL_APIENTRY CountLink(GLuint program) {
+    ++programLinks;
+    reinterpret_cast<PFNGLLINKPROGRAMPROC>(eglGetProcAddress("glLinkProgram"))(program);
+}
+
+/**
+ * @brief Intercept only program linking while preserving the driver's other entry points.
+ * @param data Optional entry counter.
+ * @param name Null-terminated GLES function name.
+ * @return Link observer or the native driver function.
+ */
+HostContext::Proc CountedLookup(void* data, const char* name) {
+    return std::strcmp(name, "glLinkProgram") == 0 ? reinterpret_cast<HostContext::Proc>(CountLink)
+                                                   : Lookup(data, name);
+}
+
+/**
+ * @brief Verify driver links, cache lifetime across canvases and dispatch isolation.
+ * @throws std::runtime_error If a child recompiles or another provider can reuse a program.
+ */
+void CheckProgramReuse() {
+    PipelineCache cache;
+    auto          host   = HostContext::ForGles(CountedLookup);
+    host.pipeline_cache_ = &cache;
+    programLinks         = 0;
+    for (int i = 0; i < 3; ++i) {
+        Canvas canvas(51 + i, 43, host);
+        canvas.Clear();
+        Paint paint;
+        paint.SetOpacity(157);
+        canvas.SaveLayer(paint);
+        canvas.DrawRect(2, 2, 19, 19, paint);
+        canvas.Flush();
+        if (!canvas.Restore() || !canvas.Readback()->Row(5)[5]) {
+            throw std::runtime_error("GLES cached layer produced no output");
+        }
+    }
+    if (cache.Hits() != 2 || programLinks != 2) {
+        throw std::runtime_error("GLES recompiled a retained program");
+    }
+    /*
+     * A provider without texture support has a different program set.
+     * Reject it until the owner explicitly releases the old association.
+     */
+    host.get_proc_ = LegacyLookup;
+    bool rejected  = false;
+    try {
+        Canvas invalid(7, 7, host);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    if (!rejected || cache.Hits() != 2) {
+        throw std::runtime_error("GLES cache accepted an incompatible provider");
+    }
+    cache.Reset();
+    Canvas legacy(7, 7, host);
+    legacy.Clear(0xff123456);
+    if (legacy.Readback()->Row(2)[3] != 0xff123456) {
+        throw std::runtime_error("GLES cache rebind failed");
+    }
+    std::printf("gles_program_links=%d cached_targets=3 provider_rejected=1\n", programLinks);
+}
+
+/**
  * @brief Change bindings and raster state while a canvas is idle.
  * @param host Host-provided interface.
  * @throws std::runtime_error If renderer state is not recovered.
@@ -90,11 +162,34 @@ void CheckState(const HostContext& host) {
     store(GL_UNPACK_SKIP_PIXELS, 4);
     canvas.resetStatus();
     canvas.Clear();
-    canvas.DrawImage(*pixels);
+    bool rejected = false;
+    try {
+        canvas.DrawImage(*pixels);
+    } catch (const UnsupportedOperation&) {
+        rejected = true;
+    }
     canvas.Flush();
     const auto restored = canvas.Readback();
     bind(GL_PIXEL_UNPACK_BUFFER, 0);
     reinterpret_cast<PFNGLDELETEBUFFERSPROC>(Lookup(nullptr, "glDeleteBuffers"))(1, &buffer);
+    if (canvas.GetBackend() != Backend::GLES || rejected != (host.get_proc_ == LegacyLookup)) {
+        throw std::runtime_error("GLES upload changed the requested backend or capability");
+    }
+    if (rejected) {
+        /*
+         * A missing upload entry must leave the queued clear intact. The
+         * same context must still accept geometry after the rejected draw.
+         */
+        if (restored->Row(3)[2] || restored->Row(20)[38]) {
+            throw std::runtime_error("Missing GLES upload modified the target");
+        }
+        canvas.DrawRect(1, 1, 4, 4, paint);
+        if (canvas.Readback()->Row(2)[2] != 0xff11aa99) {
+            throw std::runtime_error("GLES geometry lost after failed upload");
+        }
+        std::puts("gles_missing_upload=rejected backend=gles");
+        return;
+    }
     if (restored->Row(3)[2] != 0xff11aa99 || restored->Row(20)[38] != 0xff123456) {
         throw std::runtime_error("External GL unpack state leaked into texture transfer");
     }
@@ -142,6 +237,7 @@ int main() {
             }
         }
         XOS::Picasso::Benchmark::CheckDevice(HostContext::ForGles(Lookup));
+        CheckProgramReuse();
         CheckState(HostContext::ForGles(LegacyLookup));
         int calls = 0;
         CheckState(HostContext::ForGles(Lookup, &calls));

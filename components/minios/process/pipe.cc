@@ -184,7 +184,7 @@ void ReleasePipeEnd(OpenDescription& description) noexcept {
  * @return Zero or a negative ABI error.
  */
 int OpenPipe(Process& process, uintptr_t output, unsigned flags) noexcept {
-    if ((flags & ~(kOpenCloseOnExec | kOpenNonblock)) != 0) {
+    if ((flags & ~(kOpenCloseOnExec | kOpenCloseOnFork | kOpenNonblock)) != 0) {
         return -kInvalid;
     }
     int descriptors[2];
@@ -192,7 +192,7 @@ int OpenPipe(Process& process, uintptr_t output, unsigned flags) noexcept {
         return -kFault;
     }
 
-    const unsigned slotFlags = (flags & kOpenCloseOnExec) != 0 ? kCloseOnExec : 0;
+    const unsigned slotFlags = InheritanceFlags(flags);
     Pipe*          pipe      = g_pipes.Create();
     if (!pipe) {
         return -kNoMemory;

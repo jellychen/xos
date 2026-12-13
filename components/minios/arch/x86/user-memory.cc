@@ -57,6 +57,7 @@ uintptr_t PreparePae() noexcept {
     asm volatile("wrmsr" : : "a"(low), "d"(high), "c"(efer) : "memory");
 
     g_paeRoot[0]                          = reinterpret_cast<uintptr_t>(g_paeDirectory) | 1;
+    g_paeDirectory[4]                     = 0xfec0009b;
     g_paeDirectory[5]                     = 0xfee0009b;
     g_paeDirectory[0]                     = 0x83;
     g_paeDirectory[kForegroundBase >> 21] = reinterpret_cast<uintptr_t>(g_paeTable) | 7;

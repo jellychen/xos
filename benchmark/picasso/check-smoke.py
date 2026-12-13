@@ -221,7 +221,11 @@ def main() -> None:
         count = verify_matrix(report / "matrix.csv")
         for name in ("metal", "external"):
             device_log = (report / f"{name}.log").read_text().splitlines()
-            for expected in ("aligned_sources=96 peak=0", "layer_operators=232 peak=0",
+            if name == "external" and sum(line.startswith("pipeline_cache=5 ")
+                                          for line in device_log) != 1:
+                raise ValueError("Missing host pipeline reuse and eviction checks")
+            for expected in ("backend_isolation=passed", "aligned_sources=96 peak=0",
+                             "layer_operators=232 peak=0",
                              "sample_operators=232 peak=0", "solid_operators=232 peak=0",
                              "clipped_damage=1 peak=0", "shared_filters=60 peak=0",
                              "transformed_paints=54 peak=0", "filter_chains=64 peak=0"):
@@ -233,8 +237,14 @@ def main() -> None:
                 raise ValueError(f"Incomplete strip window checks on {name}")
             if device_log.count("backdrop_inputs=174 peak=0") != 1:
                 raise ValueError(f"Incomplete backdrop input checks on {name}")
+            if device_log.count("backdrop_crops=24 peak=0") != 1:
+                raise ValueError(f"Incomplete backdrop crop checks on {name}")
             if device_log.count("queued_layers=96 batches=8 peak=0") != 1:
                 raise ValueError(f"Incomplete queued layer checks on {name}")
+            if device_log.count("rectangle_blur=50 peak=0") != 1:
+                raise ValueError(f"Incomplete rectangle blur checks on {name}")
+            if device_log.count("layer_sampling=40 peak=0") != 1:
+                raise ValueError(f"Incomplete layer sampling checks on {name}")
         samples = 513 * sum(range(1, 257))
         matrix_log = (report / "matrix.log").read_text().splitlines()
         if f"saturate_samples={256**3}" not in matrix_log:

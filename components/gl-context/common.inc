@@ -1,0 +1,20 @@
+/*
+ * Shared core entries. Expanded for storage and lookup.
+ */
+XOS_GL_ENTRY(void, ClearColor, (GLfloat, GLfloat, GLfloat, GLfloat))
+XOS_GL_ENTRY(void, ClearStencil, (GLint))
+XOS_GL_ENTRY(void, ColorMask, (GLboolean, GLboolean, GLboolean, GLboolean))
+XOS_GL_ENTRY(void, CullFace, (GLenum))
+XOS_GL_ENTRY(void, DepthFunc, (GLenum))
+XOS_GL_ENTRY(void, DepthMask, (GLboolean))
+XOS_GL_ENTRY(void, Disable, (GLenum))
+XOS_GL_ENTRY(void, Enable, (GLenum))
+XOS_GL_ENTRY(void, FrontFace, (GLenum))
+XOS_GL_ENTRY(void, GetBooleanv, (GLenum, GLboolean*))
+XOS_GL_ENTRY(void, GetFloatv, (GLenum, GLfloat*))
+XOS_GL_ENTRY(void, GetIntegerv, (GLenum, GLint*))
+XOS_GL_ENTRY(GLboolean, IsEnabled, (GLenum))
+XOS_GL_ENTRY(void, LineWidth, (GLfloat))
+XOS_GL_ENTRY(void, PixelStorei, (GLenum, GLint))
+XOS_GL_ENTRY(void, Scissor, (GLint, GLint, GLsizei, GLsizei))
+XOS_GL_ENTRY(void, Viewport, (GLint, GLint, GLsizei, GLsizei))

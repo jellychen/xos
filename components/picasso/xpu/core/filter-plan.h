@@ -164,7 +164,7 @@ public:
             if (pass.coefficients_) {
                 const unsigned offset = pass.coefficients_ - (words_ - tables_);
                 std::copy_n(
-                    weights.Resolve(sigmas_[i]), 4 * (pass.window_[1] + 1), data.data() + offset);
+                    weights.Resolve(axes_[i]), 4 * (pass.window_[1] + 1), data.data() + offset);
             }
         }
     }
@@ -240,9 +240,9 @@ private:
             if (!radii[0] && !guard && !shift[axis] && (axis || kernel.vertical_[0])) {
                 continue;
             }
-            const double sigma   = kernel.direct_[axis];
-            const int    windows = sigma || !radii[0] ? 1 : 3;
-            int          padding = 0;
+            const auto coefficients = kernel.direct_[axis];
+            const int  windows      = coefficients || !radii[0] ? 1 : 3;
+            int        padding      = 0;
             for (int i = 0; i < windows; ++i) {
                 const int      remaining = i == 0 ? radii[1] + radii[2] : i == 1 ? radii[2] : 0;
                 const int      delta     = remaining - padding + (i ? 0 : shift[axis]);
@@ -254,11 +254,11 @@ private:
                 pass.output_             = {last && saved ? saved : scratch[slot], w, w, h};
                 pass.window_             = {axis, radii[i], delta, int(kernel.clamp_)};
                 pass.coefficients_       = 0;
-                if (sigma) {
+                if (coefficients) {
                     const unsigned size = 4 * (radii[i] + 1);
                     pass.coefficients_  = Allocate(size);
                     tables_ += size;
-                    sigmas_[count_] = sigma;
+                    axes_[count_] = coefficients;
                 }
                 ++count_;
                 input = pass.output_;
@@ -275,9 +275,9 @@ private:
     std::array<FilterPass, 12> passes_;
 
     /**
-     * @brief Direct Gaussian deviation for each pass with coefficients.
+     * @brief Direct coefficient key for each pass with a table.
      */
-    std::array<double, 12> sigmas_;
+    std::array<Picasso::Detail::BlurAxis, 12> axes_;
 
     /**
      * @brief Number of valid entries in the pass array.

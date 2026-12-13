@@ -202,6 +202,9 @@ struct NxrTransmittedLight {
 
 /**
  * @brief Reconstruct an optical backdrop while preserving per-wavelength absorption.
+ * @details Keep the optical path out of the inlined lighting loop. On Apple M4 the
+ * compiler service can terminate while building the combined shadow, transmission
+ * and clearcoat pipeline. A separate function retains all three material features.
  * @param origin World-space surface entry point.
  * @param view Unit direction toward the eye.
  * @param normal Unit normal at the interface.
@@ -217,7 +220,7 @@ struct NxrTransmittedLight {
  * @param attenuation Initial transmittance from the surface color and metallic fraction.
  * @return Incoming backdrop and attenuation after volume absorption.
  */
-NxrTransmittedLight NxrTransmitBackdrop(
+__attribute__((noinline)) NxrTransmittedLight NxrTransmitBackdrop(
     NXR_BACKDROP_PARAMETERS float3 origin, float3 view, float3 normal, NXR_GLASS_VIEW_PARAMETER float4x4 worldToClip,
     float4 backdropUv, float3 modelScale, float thickness, float ior, float roughness,
     float spread, float inverseDistance, float3 volumeColor, float3 attenuation) {

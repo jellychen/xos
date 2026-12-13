@@ -92,9 +92,8 @@ struct TraceOptions {
     bool require_gpu_integration_{};
 
     /**
-     * @brief Allow host shading when a selected GPU cannot integrate the scene.
-     * @details GPU selection uses device integration by default. Automatic selection uses the
-     *          CPU when no compatible GPU is detected. Require-GPU mode takes precedence.
+     * @brief Legacy compatibility flag, ignored. GPU jobs always use the selected integrator.
+     * @details Select TraceBackend::CPU explicitly for host tracing.
      */
     bool allow_host_fallback_{};
 

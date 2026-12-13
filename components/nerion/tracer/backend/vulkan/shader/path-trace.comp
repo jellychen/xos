@@ -21,6 +21,7 @@ layout(constant_id = 0) const bool kPathTransmission = true;
 layout(constant_id = 1) const bool kPathEnvironment = true;
 layout(constant_id = 2) const bool kPathSky = true;
 layout(constant_id = 3) const bool kPathRectLight = true;
+layout(constant_id = 4) const bool kPathColorMap = true;
 
 #if NXR_TRACE_NATIVE
 layout(set = 0, binding = 2) uniform accelerationStructureEXT scene;

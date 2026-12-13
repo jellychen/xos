@@ -50,6 +50,79 @@ void CheckBoxWindows() {
 }
 
 /**
+ * @brief Rebuild the short three-box filter by enumerating every tap combination.
+ * @throws std::runtime_error If the halo, extension or final rounding differs.
+ */
+void CheckCompactBoxes() {
+    /*
+     * Widths four and six place the first two centers half a pixel apart.
+     * A single normalization after the last window must retain integer ties.
+     * Reuse one workspace across widths, axes and boundary rules.
+     */
+    BlurWorkspace workspace;
+    for (unsigned window : {4u, 5u, 6u}) {
+        const double   sigma      = window == 4 ? 2.0 : window == 5 ? 2.5 : 3.25;
+        const int      finalWidth = static_cast<int>(window | 1u);
+        const int      radius     = static_cast<int>(window) - 1 + finalWidth / 2;
+        const unsigned divisor    = window * window * finalWidth;
+        for (int length : {1, 2, 7, 16, 17, 41}) {
+            for (bool vertical : {false, true}) {
+                for (auto edge : {BlurEdge::TRANSPARENT, BlurEdge::CLAMP}) {
+                    Image                 image(vertical ? 1 : length, vertical ? length : 1);
+                    std::vector<unsigned> input(length);
+                    for (int i = 0; i < length; ++i) {
+                        /*
+                         * Include isolated high bytes and nonuniform premultiplied lanes.
+                         */
+                        input[i]                                      = i == 0 ? 0xffffffffu
+                                                                               : 0xff000000u | ((0x793fa1u * i + 0x28157eu) & 0xffffffu);
+                        image.Row(vertical ? i : 0)[vertical ? 0 : i] = input[i];
+                    }
+                    GaussianBlur blur(
+                        vertical ? 0 : sigma, vertical ? sigma : 0, BlurQuality::FAST, edge);
+                    if (blur.PixelSupport() !=
+                        std::pair{vertical ? 0 : radius, vertical ? radius : 0}) {
+                        throw std::runtime_error("Combined box support mismatch");
+                    }
+                    blur.Apply(image, image, workspace);
+                    for (int x = 0; x < length; ++x) {
+                        std::array<unsigned, 4> sums{};
+                        for (int i = 0; i < static_cast<int>(window); ++i) {
+                            for (int j = 0; j < static_cast<int>(window); ++j) {
+                                for (int k = 0; k < finalWidth; ++k) {
+                                    const int at = x + i + j + k - radius;
+                                    if ((at < 0 || at >= length) && edge == BlurEdge::TRANSPARENT) {
+                                        continue;
+                                    }
+                                    const unsigned pixel = input[std::clamp(at, 0, length - 1)];
+                                    for (int lane = 0; lane < 4; ++lane) {
+                                        sums[lane] += (pixel >> (8 * lane)) & 255u;
+                                    }
+                                }
+                            }
+                        }
+
+                        /*
+                         * Evaluate the scaled reciprocal independently of the optimized
+                         * integer division and the device coefficient representation.
+                         */
+                        const auto factor   = std::uint64_t(std::llround(0x1p32 / divisor));
+                        unsigned   expected = 0;
+                        for (int lane = 0; lane < 4; ++lane) {
+                            const auto value = (sums[lane] + (divisor + 1) / 2) * factor;
+                            expected |= unsigned(value >> 32) << (8 * lane);
+                        }
+                        if (image.Row(vertical ? x : 0)[vertical ? 0 : x] != expected) {
+                            throw std::runtime_error("Combined box pixel mismatch");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * @brief Verify edge extension, retained halos and in-place filtering independently.
  * @throws std::runtime_error On a mismatch with three complete one-dimensional convolutions.
  */
@@ -315,6 +388,7 @@ void CheckHalfByte(double crossing, unsigned lower) {
 void TestVerifiedBlur() {
     CheckBoxWindows();
     CheckBoxHalos();
+    CheckCompactBoxes();
     BlurWorkspace workspace;
     CheckHalfByte(8.15268534691291, 12);
     CheckHalfByte(67.99935605304981, 1);

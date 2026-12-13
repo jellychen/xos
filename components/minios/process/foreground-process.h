@@ -6,7 +6,7 @@
 #ifndef MINIOS_PROCESS_FOREGROUND_PROCESS_H
 #define MINIOS_PROCESS_FOREGROUND_PROCESS_H
 
-#include "arch/foreground.h"
+#include "process/foreground-image.h"
 #include "fs/vfs.h"
 #include "process/descriptor-table.h"
 
@@ -17,9 +17,9 @@ namespace XOS::MiniOS::Detail {
  */
 struct ForegroundProcess {
     /**
-     * @brief Zero entries name shared or absent mappings in the original program.
+     * @brief Current mappings including private pages after successful replacement.
      */
-    uintptr_t frames_[kForegroundPageCount];
+    ForegroundImage image_;
 
     /**
      * @brief Independent slots referring to inherited open descriptions.

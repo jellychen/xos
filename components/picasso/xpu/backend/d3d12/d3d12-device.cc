@@ -4,6 +4,7 @@
  */
 
 #include "d3d12-device.h"
+#include "../pipeline-store.h"
 #include "../../platform/d3d12-context.h"
 #include "shader/solid.h"
 #include "shader/filter.h"
@@ -33,6 +34,11 @@ using Microsoft::WRL::ComPtr;
 constexpr auto kFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
 
 /**
+ * @brief Single-sample targets and PSOs use the same geometry-derived edge coverage.
+ */
+constexpr DXGI_SAMPLE_DESC kSamples{1, 0};
+
+/**
  * @brief Compile a shader during pipeline initialization.
  * @tparam N Number of source bytes including the trailing null.
  * @param source Backend-local shader source.
@@ -60,6 +66,109 @@ ComPtr<ID3DBlob> Compile(const char (&source)[N], const char* entry, const char*
 }
 
 /**
+ * @brief Device-scoped compiled stages for single-sample BGRA targets.
+ */
+struct D3D12Pipelines {
+    /**
+     * @brief Compile the common graphics variants once per pipeline set.
+     * @param gpu Native owner of the root signature and compiled shader states.
+     * @throws std::runtime_error If a shader or pipeline cannot be created.
+     */
+    explicit D3D12Pipelines(ID3D12Device* gpu);
+
+    /**
+     * @brief Root signature shared by graphics and compute stages on this device.
+     */
+    ComPtr<ID3D12RootSignature> root_;
+
+    /**
+     * @brief Immutable pipeline state retained for the offscreen target.
+     */
+    ComPtr<ID3D12PipelineState> pipeline_;
+
+    /**
+     * @brief Unblended strips for exact replacement of selected device pixels.
+     */
+    ComPtr<ID3D12PipelineState> replace_;
+
+    /**
+     * @brief Explicit composition over premultiplied parent samples.
+     */
+    ComPtr<ID3D12PipelineState> sampled_;
+
+    /**
+     * @brief Convolution stage compiled on first use by any canvas sharing this set.
+     */
+    ComPtr<ID3D12PipelineState> filter_;
+};
+
+/**
+ * @brief Build the strip input layout and optional pixel shader root arguments.
+ * @param gpu Validated device receiving the root signature and all graphics states.
+ * @throws std::runtime_error On shader or pipeline failure.
+ */
+D3D12Pipelines::D3D12Pipelines(ID3D12Device* gpu) {
+    D3D12_ROOT_PARAMETER parameters[3]{};
+    parameters[0].ParameterType            = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    parameters[0].ShaderVisibility         = D3D12_SHADER_VISIBILITY_PIXEL;
+    parameters[1].ParameterType            = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    parameters[1].Constants.Num32BitValues = sizeof(SamplePlan) / sizeof(UINT);
+    parameters[1].ShaderVisibility         = D3D12_SHADER_VISIBILITY_ALL;
+    parameters[2].ParameterType            = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    parameters[2].ShaderVisibility         = D3D12_SHADER_VISIBILITY_ALL;
+    D3D12_ROOT_SIGNATURE_DESC signature{};
+    signature.NumParameters = 3;
+    signature.pParameters   = parameters;
+    signature.Flags         = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+    ComPtr<ID3DBlob> blob;
+    CheckD3D12(
+        D3D12SerializeRootSignature(&signature, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr));
+    CheckD3D12(gpu->CreateRootSignature(
+        0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root_)));
+
+    /*
+     * Use SV_VertexID for strip corners and advance the input slot once per instance.
+     */
+    const auto                     vertex   = Compile(kD3D12Solid, "Expand", "vs_5_0");
+    const auto                     fragment = Compile(kD3D12Solid, "Shade", "ps_5_0");
+    constexpr auto                 kStep    = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
+    const D3D12_INPUT_ELEMENT_DESC inputs[] = {
+        {"XCOORD", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0,  0, kStep, 1},
+        {"YCOORD", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16, kStep, 1},
+        {  "DATA", 0,        DXGI_FORMAT_R32G32_UINT, 0, 32, kStep, 1}
+    };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
+    desc.pRootSignature           = root_.Get();
+    desc.VS                       = {vertex->GetBufferPointer(), vertex->GetBufferSize()};
+    desc.PS                       = {fragment->GetBufferPointer(), fragment->GetBufferSize()};
+    desc.InputLayout              = {inputs, 3};
+    desc.PrimitiveTopologyType    = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    desc.SampleMask               = UINT_MAX;
+    desc.SampleDesc               = kSamples;
+    desc.NumRenderTargets         = 1;
+    desc.RTVFormats[0]            = kFormat;
+    desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    desc.RasterizerState.DepthClipEnable = TRUE;
+
+    /*
+     * Premultiplied source-over applies identically to color and alpha.
+     */
+    auto& blend       = desc.BlendState.RenderTarget[0];
+    blend.BlendEnable = TRUE;
+    blend.SrcBlend = blend.SrcBlendAlpha = D3D12_BLEND_ONE;
+    blend.DestBlend = blend.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+    blend.BlendOp = blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    blend.RenderTargetWriteMask        = D3D12_COLOR_WRITE_ENABLE_ALL;
+    CheckD3D12(gpu->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pipeline_)));
+    blend.BlendEnable = FALSE;
+    CheckD3D12(gpu->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&replace_)));
+    const auto sampled = Compile(kD3D12Solid, "SampleSource", "ps_5_0");
+    desc.PS            = {sampled->GetBufferPointer(), sampled->GetBufferSize()};
+    CheckD3D12(gpu->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&sampled_)));
+}
+
+/**
  * @brief Own private resources and retain the host device and direct queue when supplied.
  */
 class D3D12Device final : public Device {
@@ -70,9 +179,14 @@ public:
      * @param width Target width.
      * @param height Target height.
      * @param host Optional matching queue and device.
+     * @param states Compiled stages of the parent or null for a root target.
      * @throws std::runtime_error On native failure.
      */
-    D3D12Device(int width, int height, const HostContext& host);
+    D3D12Device(
+        int                             width,
+        int                             height,
+        const HostContext&              host,
+        std::shared_ptr<D3D12Pipelines> states = {});
 
     /**
      * @brief Wait for private queue work before releasing COM references.
@@ -117,7 +231,7 @@ public:
      */
     [[nodiscard]] std::unique_ptr<Device> CreateLayer(int width, int height) override {
         HostContext host{Backend::D3D12, nullptr, context_.gpu_.Get(), context_.queue_.Get()};
-        return std::make_unique<D3D12Device>(width, height, host);
+        return std::make_unique<D3D12Device>(width, height, host, states_);
     }
 
     /**
@@ -150,10 +264,9 @@ public:
     /**
      * @brief Replace every target pixel directly from an input image.
      * @param image Borrowed matching premultiplied ARGB image in top-down row order.
-     * @return True after submission, false to request the strip fallback without side effects.
      * @throws std::runtime_error On transfer failure.
      */
-    [[nodiscard]] bool Write(const Picasso::Image& image) override;
+    void Write(const Picasso::Image& image) override;
 
     /**
      * @brief Synchronize previous submissions.
@@ -185,12 +298,6 @@ private:
      * @throws std::runtime_error On resource allocation failure.
      */
     void Reserve(UINT64 bytes);
-
-    /**
-     * @brief Create the root signature and fixed pipeline.
-     * @throws std::runtime_error On pipeline failure.
-     */
-    void Prepare();
 
     /**
      * @brief Allocate a committed resource.
@@ -232,6 +339,11 @@ private:
     D3D12Context context_;
 
     /**
+     * @brief Retain the root signature and all states until the command list retires.
+     */
+    std::shared_ptr<D3D12Pipelines> states_;
+
+    /**
      * @brief Private completion fence protecting command and upload reuse.
      */
     ComPtr<ID3D12Fence> fence_;
@@ -250,31 +362,6 @@ private:
      * @brief Reusable direct command list submitted to the graphics queue.
      */
     ComPtr<ID3D12GraphicsCommandList> list_;
-
-    /**
-     * @brief Root signature shared by all batches on this surface.
-     */
-    ComPtr<ID3D12RootSignature> root_;
-
-    /**
-     * @brief Immutable pipeline state retained for the offscreen target.
-     */
-    ComPtr<ID3D12PipelineState> pipeline_;
-
-    /**
-     * @brief Unblended strips for exact replacement of selected device pixels.
-     */
-    ComPtr<ID3D12PipelineState> replace_;
-
-    /**
-     * @brief Explicit composition over premultiplied parent samples.
-     */
-    ComPtr<ID3D12PipelineState> sampled_;
-
-    /**
-     * @brief Lazy single-axis convolution pipeline on the shared direct queue.
-     */
-    ComPtr<ID3D12PipelineState> filter_;
 
     /**
      * @brief Reusable symmetric convolution coefficients.
@@ -365,9 +452,15 @@ ComPtr<ID3D12Resource> D3D12Device::Allocate(
  * @param width Pixel width.
  * @param height Pixel height.
  * @param host Optional external handles.
+ * @param states Shared stages of the parent layer on this device.
  * @throws std::runtime_error On invalid queue or resource failure.
  */
-D3D12Device::D3D12Device(int width, int height, const HostContext& host) : context_(host) {
+D3D12Device::D3D12Device(
+    int                             width,
+    int                             height,
+    const HostContext&              host,
+    std::shared_ptr<D3D12Pipelines> states)
+    : context_(host), states_(std::move(states)) {
     /*
      * The draw surface stays in render-target state between submissions.
      */
@@ -377,7 +470,7 @@ D3D12Device::D3D12Device(int width, int height, const HostContext& host) : conte
     texture_.DepthOrArraySize = 1;
     texture_.MipLevels        = 1;
     texture_.Format           = kFormat;
-    texture_.SampleDesc.Count = 1;
+    texture_.SampleDesc       = kSamples;
     texture_.Flags            = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     color_ = Allocate(texture_, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_RENDER_TARGET);
     const D3D12_DESCRIPTOR_HEAP_DESC heap{
@@ -385,7 +478,12 @@ D3D12Device::D3D12Device(int width, int height, const HostContext& host) : conte
     CheckD3D12(context_.gpu_->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&heap_)));
     context_.gpu_->CreateRenderTargetView(
         color_.Get(), nullptr, heap_->GetCPUDescriptorHandleForHeapStart());
-    Prepare();
+    if (!states_) {
+        states_ =
+            PipelineStore::Acquire<D3D12Pipelines>(host, Backend::D3D12, context_.gpu_.Get(), [&] {
+                return std::make_shared<D3D12Pipelines>(context_.gpu_.Get());
+            });
+    }
 
     /*
      * Start closed so every pass follows the same allocator reset sequence.
@@ -397,74 +495,9 @@ D3D12Device::D3D12Device(int width, int height, const HostContext& host) : conte
         0,
         D3D12_COMMAND_LIST_TYPE_DIRECT,
         allocator_.Get(),
-        pipeline_.Get(),
+        states_->pipeline_.Get(),
         IID_PPV_ARGS(&list_)));
     CheckD3D12(list_->Close());
-}
-
-/**
- * @brief Build the strip input layout and optional pixel shader root arguments.
- * @throws std::runtime_error On shader or pipeline failure.
- */
-void D3D12Device::Prepare() {
-    D3D12_ROOT_PARAMETER parameters[3]{};
-    parameters[0].ParameterType            = D3D12_ROOT_PARAMETER_TYPE_SRV;
-    parameters[0].ShaderVisibility         = D3D12_SHADER_VISIBILITY_PIXEL;
-    parameters[1].ParameterType            = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    parameters[1].Constants.Num32BitValues = sizeof(SamplePlan) / sizeof(UINT);
-    parameters[1].ShaderVisibility         = D3D12_SHADER_VISIBILITY_ALL;
-    parameters[2].ParameterType            = D3D12_ROOT_PARAMETER_TYPE_UAV;
-    parameters[2].ShaderVisibility         = D3D12_SHADER_VISIBILITY_ALL;
-    D3D12_ROOT_SIGNATURE_DESC signature{};
-    signature.NumParameters = 3;
-    signature.pParameters   = parameters;
-    signature.Flags         = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
-    ComPtr<ID3DBlob> blob;
-    CheckD3D12(
-        D3D12SerializeRootSignature(&signature, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr));
-    CheckD3D12(context_.gpu_->CreateRootSignature(
-        0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root_)));
-
-    /*
-     * Use SV_VertexID for strip corners and advance the input slot once per instance.
-     */
-    const auto                     vertex   = Compile(kD3D12Solid, "Expand", "vs_5_0");
-    const auto                     fragment = Compile(kD3D12Solid, "Shade", "ps_5_0");
-    constexpr auto                 kStep    = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
-    const D3D12_INPUT_ELEMENT_DESC inputs[] = {
-        {"XCOORD", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0,  0, kStep, 1},
-        {"YCOORD", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16, kStep, 1},
-        {  "DATA", 0,        DXGI_FORMAT_R32G32_UINT, 0, 32, kStep, 1}
-    };
-    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
-    desc.pRootSignature           = root_.Get();
-    desc.VS                       = {vertex->GetBufferPointer(), vertex->GetBufferSize()};
-    desc.PS                       = {fragment->GetBufferPointer(), fragment->GetBufferSize()};
-    desc.InputLayout              = {inputs, 3};
-    desc.PrimitiveTopologyType    = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-    desc.SampleMask               = UINT_MAX;
-    desc.SampleDesc               = texture_.SampleDesc;
-    desc.NumRenderTargets         = 1;
-    desc.RTVFormats[0]            = kFormat;
-    desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-    desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-    desc.RasterizerState.DepthClipEnable = TRUE;
-
-    /*
-     * Premultiplied source-over applies identically to color and alpha.
-     */
-    auto& blend       = desc.BlendState.RenderTarget[0];
-    blend.BlendEnable = TRUE;
-    blend.SrcBlend = blend.SrcBlendAlpha = D3D12_BLEND_ONE;
-    blend.DestBlend = blend.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
-    blend.BlendOp = blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
-    blend.RenderTargetWriteMask        = D3D12_COLOR_WRITE_ENABLE_ALL;
-    CheckD3D12(context_.gpu_->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pipeline_)));
-    blend.BlendEnable = FALSE;
-    CheckD3D12(context_.gpu_->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&replace_)));
-    const auto sampled = Compile(kD3D12Solid, "SampleSource", "ps_5_0");
-    desc.PS            = {sampled->GetBufferPointer(), sampled->GetBufferSize()};
-    CheckD3D12(context_.gpu_->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&sampled_)));
 }
 
 /**
@@ -486,7 +519,7 @@ void D3D12Device::Wait() {
 void D3D12Device::Begin() {
     Wait();
     CheckD3D12(allocator_->Reset());
-    CheckD3D12(list_->Reset(allocator_.Get(), pipeline_.Get()));
+    CheckD3D12(list_->Reset(allocator_.Get(), states_->pipeline_.Get()));
 }
 
 /**
@@ -516,10 +549,9 @@ void D3D12Device::Reserve(UINT64 bytes) {
 /**
  * @brief Replace the complete BGRA render target using the adapter's copy layout.
  * @param image Top-down premultiplied pixels matching the target size.
- * @return True after queuing the copy and restoring render-target access.
  * @throws std::runtime_error On synchronization, mapping or submission failure.
  */
-bool D3D12Device::Write(const Picasso::Image& image) {
+void D3D12Device::Write(const Picasso::Image& image) {
     /*
      * Begin retires any vertex references before the upload is reused. The
      * footprint may end at the final visible byte rather than the full pitch.
@@ -556,7 +588,6 @@ bool D3D12Device::Write(const Picasso::Image& image) {
     list_->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
     Transition(color_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET);
     Commit();
-    return true;
 }
 
 /**
@@ -572,7 +603,7 @@ void D3D12Device::Submit(
     bool                         replace) {
     Begin();
     if (replace) {
-        list_->SetPipelineState(replace_.Get());
+        list_->SetPipelineState(states_->replace_.Get());
     }
     if (!bands.empty()) {
         /*
@@ -666,12 +697,13 @@ bool D3D12Device::SubmitMesh(
     }
     const FilterPlan filters(plan, source->layer_, base, UINT(texture_.Width), texture_.Height);
     const auto       bytes = filters.Bytes();
-    if (!filters.Passes().empty() && !filter_) {
+    if (!filters.Passes().empty() && !states_->filter_) {
         const auto                        shader = Compile(kD3D12Filter, "Filter", "cs_5_0");
         D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
-        desc.pRootSignature = root_.Get();
+        desc.pRootSignature = states_->root_.Get();
         desc.CS             = {shader->GetBufferPointer(), shader->GetBufferSize()};
-        CheckD3D12(context_.gpu_->CreateComputePipelineState(&desc, IID_PPV_ARGS(&filter_)));
+        CheckD3D12(
+            context_.gpu_->CreateComputePipelineState(&desc, IID_PPV_ARGS(&states_->filter_)));
     }
     filters.Pack(weights_, tables_);
     Begin();
@@ -741,8 +773,8 @@ bool D3D12Device::SubmitMesh(
     if (!filters.Passes().empty()) {
         Transition(samples_.Get(), state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        list_->SetPipelineState(filter_.Get());
-        list_->SetComputeRootSignature(root_.Get());
+        list_->SetPipelineState(states_->filter_.Get());
+        list_->SetComputeRootSignature(states_->root_.Get());
         list_->SetComputeRootUnorderedAccessView(2, samples_->GetGPUVirtualAddress());
         for (const auto& pass : filters.Passes()) {
             list_->SetComputeRoot32BitConstants(1, sizeof(pass) / sizeof(UINT), &pass, 0);
@@ -760,7 +792,7 @@ bool D3D12Device::SubmitMesh(
         }
     }
     Transition(samples_.Get(), state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    list_->SetPipelineState(sampled_.Get());
+    list_->SetPipelineState(states_->sampled_.Get());
     Draw(UINT(mesh.size_bytes()), clear, &plan);
     return true;
 }
@@ -793,7 +825,7 @@ void D3D12Device::Draw(UINT bytes, std::optional<std::uint32_t> clear, const Sam
             upload_->GetGPUVirtualAddress(), bytes, sizeof(Instance)};
         list_->RSSetViewports(1, &viewport);
         list_->RSSetScissorRects(1, &scissor);
-        list_->SetGraphicsRootSignature(root_.Get());
+        list_->SetGraphicsRootSignature(states_->root_.Get());
         if (plan) {
             list_->SetGraphicsRootShaderResourceView(0, samples_->GetGPUVirtualAddress());
             list_->SetGraphicsRoot32BitConstants(1, sizeof(*plan) / sizeof(UINT), plan, 0);

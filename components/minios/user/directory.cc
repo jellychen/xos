@@ -8,19 +8,13 @@
 #include "user/include/fcntl.h"
 #include "user/include/sys/stat.h"
 #include "user/include/unistd.h"
-#if !defined(MINIOS_FOREGROUND_USER)
+#if defined(MINIOS_FOREGROUND_USER)
+#include "user/include/stdlib.h"
+#else
 #include "user/include/sys/mman.h"
 #endif
 
 namespace {
-
-#if defined(MINIOS_FOREGROUND_USER)
-/*
- * Foreground programs have no anonymous mappings. Keep stream buffers separate
- * from descriptor numbers so a high numbered duplicate can still be adopted.
- */
-constinit DIR g_streams[32]{};
-#endif
 
 /**
  * @brief Allocates private entry storage without closing the descriptor on failure.
@@ -29,16 +23,15 @@ constinit DIR g_streams[32]{};
  */
 DIR* Adopt(int fd) noexcept {
 #if defined(MINIOS_FOREGROUND_USER)
-    for (auto& stream : g_streams) {
-        unsigned available = 0;
-        if (__atomic_compare_exchange_n(
-                &stream.reserved_, &available, 1U, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
-            stream.fd_ = fd;
-            return &stream;
-        }
+    /*
+     * Store several independently owned records per slab in the small address window.
+     */
+    auto* stream = static_cast<DIR*>(malloc(sizeof(DIR)));
+    if (!stream) {
+        return nullptr;
     }
-    errno = EMFILE;
-    return nullptr;
+    stream->fd_ = fd;
+    return stream;
 #else
     auto* stream = static_cast<DIR*>(
         mmap(nullptr, sizeof(DIR), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
@@ -144,7 +137,7 @@ extern "C" void rewinddir(DIR* directory) noexcept {
 extern "C" int closedir(DIR* directory) noexcept {
     const int result = close(directory->fd_);
 #if defined(MINIOS_FOREGROUND_USER)
-    __atomic_store_n(&directory->reserved_, 0U, __ATOMIC_RELEASE);
+    free(directory);
     return result;
 #else
     const int saved    = errno;

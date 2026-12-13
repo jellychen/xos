@@ -5,6 +5,7 @@
 
 #include "canvas-layer.h"
 #if defined(XOS_PICASSO_HAS_XPU)
+#include "../xpu/core/paint-source.h"
 #include "../xpu/core/renderer.h"
 #endif
 #include "canvas-recorder.h"
@@ -276,8 +277,24 @@ void Canvas::BeginLayer(std::optional<Rect> bounds, const Paint& paint) {
     record.paint_  = paint;
     record.x_      = crop.left_;
     record.y_      = crop.top_;
+    if (!paint.background_blur_) {
+        record.reduction_ = Detail::LayerBlur::Resolve(paint.content_blur_.get(), width, height);
+    }
 #if defined(XOS_PICASSO_HAS_XPU)
-    record.parent_  = device_;
+    record.parent_ = device_;
+    if (keepDevice && record.reduction_) {
+        if (device_->GetBackend() == Xpu::Backend::METAL) {
+            operations.scale_ = record.reduction_->scale_;
+            operations.content_ =
+                Detail::BoxKernel::ForBlur(&record.reduction_->kernel_, operations.halo_);
+        } else {
+            /*
+             * Explicit attachment passes reconstruct at full resolution
+             * before the original clip, color filter and blend are applied.
+             */
+            operations.content_.reset();
+        }
+    }
     record.effects_ = operations;
 #endif
     if (!aligned) {
@@ -303,6 +320,77 @@ void Canvas::BeginLayer(std::optional<Rect> bounds, const Paint& paint) {
     ResetClip();
 }
 
+#if defined(XOS_PICASSO_HAS_XPU)
+/**
+ * @brief Submit the layer pyramid using the device's existing attachment samplers.
+ * @param child Renderer holding the input layer on the parent's queue.
+ * @return Final full-sized renderer owned transitively by the input child.
+ * @throws Xpu::UnsupportedOperation If any intermediate attachment is unavailable.
+ * @throws std::runtime_error On device failure.
+ */
+Xpu::Detail::Renderer& Canvas::Layer::FilterReduced(Xpu::Detail::Renderer& child) const {
+    using Source      = Xpu::Detail::PaintSource;
+    const auto& plan  = *reduction_;
+    int         width = content_.Width(), height = content_.Height();
+    auto*       current = &child;
+
+    /**
+     * @brief Encode one dependency between two distinct private targets.
+     * @param columns Destination width in pixels.
+     * @param rows Destination height in pixels.
+     * @param ratio Inverse sampling scale or zero for the convolution pass.
+     * @throws std::runtime_error On allocation or submission failure.
+     */
+    const auto submit = [&](int columns, int rows, double ratio) {
+        Image                    descriptor(width, height, std::nullopt);
+        Xpu::Detail::PixelSource input{descriptor, 0, 0};
+        current->BindLayer(input);
+        auto* target = current->BeginLayer(columns, rows);
+        if (!target) {
+            throw Xpu::UnsupportedOperation("GPU resolution change");
+        }
+
+        /*
+         * The pattern path interpolates in premultiplied space and rounds
+         * half ties down. Both power-of-two transforms are exact in FP32.
+         */
+        Source                    brush;
+        Xpu::Detail::LayerEffects filter;
+        if (ratio) {
+            brush.mode_ = {
+                Source::PATTERN,
+                unsigned(BlendOperator::SOURCE),
+                unsigned(plan.clamp_),
+                unsigned(ImageFilter::BILINEAR)};
+            brush.ink_ = {0xffffffffu, 255, 0, 0};
+            brush.Map({.xx_ = ratio, .yy_ = ratio});
+            input.paint_ = &brush;
+        } else {
+            filter.content_ = Detail::BoxKernel::ForBlur(&plan.kernel_, filter.halo_);
+            input.layer_    = &filter;
+        }
+        target->DrawSource(
+            input,
+            {0, 0, columns, rows},
+            nullptr,
+            FillRule::WINDING,
+            false,
+            0.1,
+            0xffffffffu,
+            false);
+        current = target;
+        width   = columns;
+        height  = rows;
+    };
+    for (int level = 1; level < plan.scale_; level *= 2) {
+        submit((width + 1) / 2, (height + 1) / 2, 2);
+    }
+    submit(width, height, 0);
+    submit(content_.Width(), content_.Height(), 1.0 / plan.scale_);
+    return *current;
+}
+#endif
+
 /**
  * @brief Filters the isolated image and blends it against the optionally blurred backdrop.
  * @param record Saved layer with parent destination and drawing configuration.
@@ -322,7 +410,11 @@ void Canvas::CompositeLayer(const Layer& record) {
         const auto&              content = record.content_;
         const auto*              clip    = record.output_clip_.get();
         Xpu::Detail::PixelSource source{content, record.x_, record.y_, false, &record.effects_};
-        device_->BindLayer(source);
+        auto*                    current = device_;
+        if (record.reduction_ && record.effects_.scale_ == 1) {
+            current = &record.FilterReduced(*current);
+        }
+        current->BindLayer(source);
         record.parent_->DrawSource(
             source,
             {record.x_, record.y_, record.x_ + content.Width(), record.y_ + content.Height()},
@@ -341,7 +433,9 @@ void Canvas::CompositeLayer(const Layer& record) {
      * Keeping the original layer intact also permits retrying a failed Restore.
      */
     std::unique_ptr<Image> filtered;
-    if (paint.content_blur_) {
+    if (record.reduction_) {
+        filtered = record.reduction_->Apply(record.content_);
+    } else if (paint.content_blur_) {
         filtered = paint.content_blur_->Apply(record.content_);
     }
     if (paint.layer_color_filter_) {

@@ -41,7 +41,7 @@ int sched_getcpu(void) MINIOS_POSIX_NOEXCEPT;
  * @param pid Thread ID, or zero for the caller.
  * @param policy Requested scheduling policy.
  * @param parameters Priority in the requested policy.
- * @return Zero or -1 with errno set.
+ * @return Previous policy or -1 with errno set.
  */
 int sched_setscheduler(pid_t pid, int policy, const struct sched_param* parameters)
     MINIOS_POSIX_NOEXCEPT;

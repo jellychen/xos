@@ -116,6 +116,15 @@ void DispatchForegroundSlice(unsigned cpu, uintptr_t* frame, unsigned id) noexce
     SendVirtSgi(1, cpu);
 }
 
+/**
+ * @brief Samples the worker's release publication without touching borrowed registers.
+ * @param cpu Nonzero CPU with an outstanding frame.
+ * @return True once the worker has published its trap result.
+ */
+bool ForegroundSliceReady(unsigned cpu) noexcept {
+    return __atomic_load_n(&g_workers[cpu - 1].state_, __ATOMIC_ACQUIRE) == kReturned;
+}
+
 unsigned FinishForegroundSlice(unsigned cpu) noexcept {
     auto& worker = g_workers[cpu - 1];
     Wait(worker, kReturned);

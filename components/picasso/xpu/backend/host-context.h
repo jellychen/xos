@@ -9,8 +9,15 @@
 #include "backend.h"
 
 #include <cstdint>
+#include <memory>
 
 namespace XOS::Picasso::Xpu {
+
+namespace Detail {
+struct PipelineStore;
+}
+
+class PipelineCache;
 
 /**
  * @brief Borrow native handles from one API until canvas destruction on its recording thread.
@@ -58,6 +65,12 @@ struct HostContext {
     Resolver get_proc_ = nullptr;
 
     /**
+     * @brief Optional pipeline owner for successive canvases on one borrowed device.
+     * @details Consulted during construction only. Use one cache per current GL context.
+     */
+    PipelineCache* pipeline_cache_ = nullptr;
+
+    /**
      * @brief Borrow a current GLES 3 context without linking or loading a driver.
      * @param resolver Supplies every entry point. The provider must outlive the canvas.
      * @param data Optional resolver argument borrowed during initialization.
@@ -78,6 +91,82 @@ struct HostContext {
     [[nodiscard]] bool IsExternal() const noexcept {
         return context_ || device_ || queue_ || get_proc_;
     }
+};
+
+/**
+ * @brief Retain compiled pipelines across canvases on a single external graphics device.
+ * @details Confine access to the recording thread. Reset or destroy before releasing the
+ * native device. For GLES, keep the original context current during use and teardown.
+ * Existing canvases retain their own references after the cache is cleared.
+ */
+class PipelineCache {
+public:
+
+    /**
+     * @brief Create an empty cache without allocating native resources.
+     */
+    PipelineCache() = default;
+
+    /**
+     * @brief Keep the owner local to one recording thread.
+     * @param other Cache whose native resources cannot be copied.
+     */
+    PipelineCache(const PipelineCache& other) = delete;
+
+    /**
+     * @brief Prevent replacing a live device association by assignment.
+     * @param other Cache associated with a separate lifetime.
+     * @return Assignment is unavailable.
+     */
+    PipelineCache& operator=(const PipelineCache& other) = delete;
+
+    /**
+     * @brief Drop the retained pipeline set and allow binding a new device.
+     */
+    void Reset() noexcept {
+        states_.reset();
+        backend_  = Backend::AUTOMATIC;
+        device_   = nullptr;
+        resolver_ = nullptr;
+        hits_     = 0;
+    }
+
+    /**
+     * @brief Query reuse by independent root canvases since the last reset.
+     * @return Number of constructions that skipped building the pipeline set.
+     */
+    [[nodiscard]] std::uint64_t Hits() const noexcept {
+        return hits_;
+    }
+
+private:
+
+    friend struct Detail::PipelineStore;
+
+    /**
+     * @brief Exactly one type of native pipeline set per compiled backend.
+     */
+    std::shared_ptr<void> states_;
+
+    /**
+     * @brief Concrete API identifying the stored type.
+     */
+    Backend backend_ = Backend::AUTOMATIC;
+
+    /**
+     * @brief Logical device identity or opaque callback data for the current GL context.
+     */
+    void* device_ = nullptr;
+
+    /**
+     * @brief GLES provider identity, null for explicit devices.
+     */
+    HostContext::Resolver resolver_ = nullptr;
+
+    /**
+     * @brief Successful lookups on the recording thread.
+     */
+    std::uint64_t hits_ = 0;
 };
 
 }

@@ -152,7 +152,7 @@ std::vector<TraceDeviceInfo> CandidateDevices(
     std::vector<TraceDeviceInfo> devices;
     if (options.backend_ == TraceBackend::AUTO) {
         for (const auto backend : kTraceBackends) {
-            if (tier && BackendTier(backend) != *tier) {
+            if (backend == TraceBackend::CPU || (tier && BackendTier(backend) != *tier)) {
                 continue;
             }
             auto status = Tracer::CheckBackend(backend);
@@ -180,91 +180,49 @@ std::vector<TraceDeviceInfo> CandidateDevices(
 }
 
 /**
- * @brief Attempt candidates in priority order without opening unused lower-tier runtimes.
- * @tparam Visit Callback returning true after an accepted attempt.
- * @param options Requested selection policy or device.
- * @param stop Cancellation observed between discovery and attempts.
- * @param visit Operation to try on a compatible adapter.
+ * @brief Resolve the adapter once before dispatch. Never retry a failed render elsewhere.
+ * @tparam Visit Operation on the selected adapter.
+ * @param options Explicit device or automatic GPU preference.
+ * @param stop Cancellation observed before dispatch.
+ * @param visit Receives the only device allowed to execute this job.
  */
 template <class Visit>
 void VisitTraceDevices(const TraceOptions& options, TraceStopToken stop, const Visit& visit) {
-    const auto attempt = [&](std::span<const TraceDeviceInfo> devices) {
-        for (const auto& device : devices) {
-            if (stop.stop_requested() || visit(device)) {
-                return true;
-            }
-        }
-        return false;
-    };
-    if (options.backend_ != TraceBackend::AUTO) {
-        if (!stop.stop_requested()) {
-            (void)attempt(CandidateDevices(options));
-        }
+    if (stop.stop_requested()) {
         return;
     }
-    auto       native = CandidateDevices(options, 0);
-    const auto accelerated =
-        std::ranges::find_if(native, [](const auto& device) { return DeviceTier(device) != 0; });
-    if (attempt(std::span{native.begin(), accelerated}) || stop.stop_requested()) {
-        return;
+    auto devices = options.backend_ == TraceBackend::AUTO ? CandidateDevices(options, 0)
+                                                          : CandidateDevices(options);
+    /**
+     * Skip compute runtime discovery when a hardware ray tracing adapter is available.
+     * Otherwise compare driver-managed traversal and compute before committing to one.
+     */
+    if (options.backend_ == TraceBackend::AUTO &&
+        (devices.empty() || DeviceTier(devices.front()) != 0)) {
+        auto compute = CandidateDevices(options, 1);
+        devices.insert(
+            devices.end(),
+            std::make_move_iterator(compute.begin()),
+            std::make_move_iterator(compute.end()));
+        SortDevices(devices);
     }
-    // Driver-managed ray tracing without dedicated hardware competes in the GPU compute tier.
-    auto compute = CandidateDevices(options, 1);
-    compute.insert(
-        compute.begin(),
-        std::make_move_iterator(accelerated),
-        std::make_move_iterator(native.end()));
-    SortDevices(compute);
-    if (!attempt(compute) && !stop.stop_requested()) {
-        (void)attempt(CandidateDevices(options, 2));
+    if (!devices.empty() && !stop.stop_requested()) {
+        visit(devices.front());
     }
 }
 
 /**
- * @brief Select the compiled runtime adapter for this job.
- * @param device Explicit adapter and device index.
- * @param scene Prepared world triangles.
- * @param nodes Software BVH, empty for native ray tracing.
- * @return Batch intersection callable with resources owned for the duration of the render.
+ * @brief Bind host queries exclusively to explicit CPU jobs.
+ * @param scene Captured world triangles retained by the integrator.
+ * @param nodes Host traversal acceleration structure.
+ * @return Callable used only by the CPU integrator.
  */
-TraceQueries CreateTraceQueries(
-    const TraceDeviceInfo&     device,
-    const TraceScene&          scene,
-    std::span<const TraceNode> nodes) {
-    const auto backend = device.backend_;
-    switch (backend) {
-    case TraceBackend::CPU:
-        return [&scene, nodes](std::span<const TraceRay> rays, std::span<TraceHit> hits) {
-            for (std::size_t i = 0; i < rays.size(); ++i) {
-                hits[i] = TraceClosest(nodes, scene.primitives_, rays[i]);
-            }
-        };
-#if defined(NXR_TRACER_HAS_METAL)
-    case TraceBackend::METAL_COMPUTE:
-    case TraceBackend::METAL_RAY_TRACING:
-        return MakeMetalTracer(
-            scene.primitives_, nodes, backend == TraceBackend::METAL_RAY_TRACING, device.index_);
-#endif
-#if defined(NXR_TRACER_HAS_VULKAN)
-    case TraceBackend::VULKAN_COMPUTE:
-    case TraceBackend::VULKAN_RAY_TRACING:
-        return MakeVulkanTracer(
-            scene.primitives_, nodes, backend == TraceBackend::VULKAN_RAY_TRACING, device.index_);
-#endif
-#if defined(NXR_TRACER_HAS_CUDA)
-    case TraceBackend::CUDA: return MakeCudaTracer(scene.primitives_, nodes, device.index_);
-#endif
-#if defined(NXR_TRACER_HAS_DIRECTX)
-    case TraceBackend::DIRECTX_COMPUTE:
-        return MakeDirectXTracer(scene.primitives_, nodes, device.index_);
-#endif
-#if defined(NXR_TRACER_HAS_WEBGPU) && NXR_TRACER_COOPERATIVE
-    case TraceBackend::WEBGPU_COMPUTE:
-        return MakeWebGpuTracer(scene.primitives_, nodes, device.index_);
-#endif
-    default:
-        throw std::runtime_error("Requested path tracing backend is unavailable in this build");
-    }
+TraceQueries CreateCpuQueries(const TraceScene& scene, std::span<const TraceNode> nodes) {
+    return [&scene, nodes](std::span<const TraceRay> rays, std::span<TraceHit> hits) {
+        for (std::size_t i = 0; i < rays.size(); ++i) {
+            hits[i] = TraceClosest(nodes, scene.primitives_, rays[i]);
+        }
+    };
 }
 
 /**
@@ -568,7 +526,7 @@ void ScheduleTraceWork(
  * @brief Verify selection by running a known triangle through the path or CPU query kernel.
  * @param options Device selection, with all unrelated fields at their defaults.
  * @param stop Cancellation for preparation and dispatch.
- * @return Initialized device or the first failure reported by a candidate.
+ * @return Selected device or its initialization error.
  */
 TraceInitialization InitializeTraceDevice(const TraceOptions& options, TraceStopToken stop) {
     ValidateTraceOptions(options);
@@ -609,12 +567,15 @@ TraceInitialization InitializeTraceDevice(const TraceOptions& options, TraceStop
     };
     const auto          nodes = BuildTraceBvh(scene.primitives_, stop);
     TraceInitialization result;
+    result.error_code_ = TraceError::BACKEND_UNAVAILABLE;
+    result.error_      = "No compatible GPU is available";
     VisitTraceDevices(options, stop, [&](const TraceDeviceInfo& device) {
+        result = {};
         try {
             const auto tree =
                 BackendTier(device.backend_) == 0 ? std::span<const TraceNode>{} : std::span{nodes};
             if (device.backend_ == TraceBackend::CPU) {
-                const auto query = CreateTraceQueries(device, scene, tree);
+                const auto query = CreateCpuQueries(scene, tree);
                 TraceHit   hit;
                 query(std::span{&ray, 1}, std::span{&hit, 1});
                 if (hit.triangle_ != 0 || !(std::abs(hit.distance_ - 1.0f) <= 1e-4f)) {
@@ -625,7 +586,7 @@ TraceInitialization InitializeTraceDevice(const TraceOptions& options, TraceStop
                 const auto render = CreateTraceTileRenderer(
                     device, scene.primitives_, probe, probeOptions, tree, stop);
                 if (stop.stop_requested()) {
-                    return true;
+                    return;
                 }
                 if (!render) {
                     throw std::runtime_error("Trace initialization could not create a path kernel");
@@ -643,14 +604,10 @@ TraceInitialization InitializeTraceDevice(const TraceOptions& options, TraceStop
             }
             result         = {};
             result.device_ = device;
-            return true;
         } catch (const std::exception&) {
-            if (result.error_code_ == TraceError::NONE) {
-                auto failure       = TraceDeviceFailure(device, std::current_exception());
-                result.error_code_ = failure.error_code_;
-                result.error_      = std::move(failure.error_);
-            }
-            return options.device_index_.has_value();
+            auto failure       = TraceDeviceFailure(device, std::current_exception());
+            result.error_code_ = failure.error_code_;
+            result.error_      = std::move(failure.error_);
         }
     });
     return result;
@@ -680,7 +637,7 @@ void DeliverTraceResult(
 #if !NXR_TRACER_COOPERATIVE
 
 /**
- * @brief Render an owned capture, trying the next ranked adapter on recoverable runtime failures.
+ * @brief Render on one adapter for the entire lifetime of the captured scene.
  * @param scene Snapshot whose acceleration data is prepared on this worker.
  * @param options Render controls.
  * @param callbacks Progress delivery for complete sampling passes.
@@ -695,62 +652,44 @@ TraceResult RenderCaptured(
     if (stop.stop_requested()) {
         return {};
     }
-    bool                                  prepared{};
-    bool                                  packedOnce{};
-    bool                                  gpuAvailable{};
-    std::optional<TraceDeviceScene>       packed;
-    std::optional<TraceResult>            result, failure;
-    std::optional<std::vector<TraceNode>> software;
-    std::string_view                      unsupported;
-    const auto interval = callbacks.progress_ && options.progress_interval_spp_
-                              ? options.progress_interval_spp_
-                              : options.samples_per_pixel_;
-    unsigned   lastPreview{};
-    const bool allowHost = options.allow_host_fallback_ && !options.require_gpu_integration_;
+    std::optional<TraceResult> result;
+    const auto                 interval = callbacks.progress_ && options.progress_interval_spp_
+                                              ? options.progress_interval_spp_
+                                              : options.samples_per_pixel_;
+    unsigned                   lastPreview{};
     VisitTraceDevices(options, stop, [&](const TraceDeviceInfo& device) {
         const auto cpu = device.backend_ == TraceBackend::CPU;
-        if (cpu && (options.require_gpu_integration_ || (gpuAvailable && !allowHost))) {
-            return false;
+        if (cpu && options.require_gpu_integration_) {
+            return;
         }
-        gpuAvailable = gpuAvailable || !cpu;
-        if (!prepared) {
-            PrepareTraceGeometry(scene, stop);
-            prepared = true;
-        }
-        if (!cpu && !packedOnce) {
-            packed     = PackTraceDeviceScene(scene, stop, unsupported);
-            packedOnce = true;
+        PrepareTraceGeometry(scene, stop);
+        std::string_view                unsupported;
+        std::optional<TraceDeviceScene> packed;
+        if (!cpu) {
+            packed = PackTraceDeviceScene(scene, stop, unsupported);
         }
         if (stop.stop_requested()) {
-            return true;
+            return;
         }
-        if (!cpu && !packed && !allowHost) {
+        if (!cpu && !packed) {
             result = TraceDeviceFailure(device, TraceError::INTEGRATION_UNAVAILABLE, unsupported);
-            return true;
+            return;
         }
         const auto native = BackendTier(device.backend_) == 0;
-        if (!native && !software) {
-            software = BuildTraceBvh(scene.primitives_, stop);
-        }
+        const auto nodes =
+            native ? std::vector<TraceNode>{} : BuildTraceBvh(scene.primitives_, stop);
         if (stop.stop_requested()) {
-            return true;
+            return;
         }
-        const auto nodes = native ? std::span<const TraceNode>{} : std::span{*software};
         try {
             TraceTileRenderer renderTile;
-            if (!cpu && packed) {
-                try {
-                    renderTile = CreateTraceTileRenderer(
-                        device, scene.primitives_, *packed, options, nodes, stop);
-                } catch (const std::exception&) {
-                    if (!allowHost) {
-                        throw;
-                    }
-                }
+            if (!cpu) {
+                renderTile = CreateTraceTileRenderer(
+                    device, scene.primitives_, *packed, options, nodes, stop);
                 if (stop.stop_requested()) {
-                    return true;
+                    return;
                 }
-                if (!renderTile && !allowHost) {
+                if (!renderTile) {
                     throw TraceException{
                         TraceError::INTEGRATION_UNAVAILABLE,
                         "The selected device could not initialize the path integrator"};
@@ -759,7 +698,7 @@ TraceResult RenderCaptured(
             TraceIntegrator integrator{
                 scene,
                 options,
-                renderTile ? TraceQueries{} : CreateTraceQueries(device, scene, nodes),
+                cpu ? CreateCpuQueries(scene, nodes) : TraceQueries{},
                 cpu,
                 !renderTile && NeedsTraceGuides(options),
                 stop,
@@ -782,22 +721,16 @@ TraceResult RenderCaptured(
                 }
             }
             result = FinishTrace(integrator, options, device, samples, stop);
-            return true;
+            return;
         } catch (const std::exception&) {
             if (cpu) {
                 throw;
             }
-            if (!failure) {
-                failure = TraceDeviceFailure(device, std::current_exception());
-            }
-            return options.device_index_.has_value();
+            result = TraceDeviceFailure(device, std::current_exception());
         }
     });
     if (result) {
         return std::move(*result);
-    }
-    if (failure) {
-        return std::move(*failure);
     }
     if (!stop.stop_requested()) {
         throw TraceException{
@@ -810,7 +743,7 @@ TraceResult RenderCaptured(
 #else
 
 /**
- * @brief Retain incremental CPU work between callbacks on the submitting event loop.
+ * @brief Retain incremental render work between callbacks on the submitting event loop.
  */
 class CooperativeTrace final : public std::enable_shared_from_this<CooperativeTrace> {
 public:
@@ -846,7 +779,7 @@ public:
 private:
 
     /**
-     * @brief Initialize the CPU adapter or advance the current sampling pass for a few
+     * @brief Initialize the chosen adapter or advance the current sampling pass for a few
      * milliseconds.
      */
     void Advance() {
@@ -856,8 +789,6 @@ private:
                 std::rethrow_exception(failure_);
             }
             if (!stop_.stop_requested()) {
-                const bool allowHost =
-                    options_.allow_host_fallback_ && !options_.require_gpu_integration_;
                 if (devices_.empty()) {
 #if defined(NXR_TRACER_HAS_WEBGPU)
                     if (options_.backend_ == TraceBackend::AUTO ||
@@ -866,11 +797,15 @@ private:
                     }
 #endif
                     devices_ = CandidateDevices(options_);
+                    if (devices_.empty()) {
+                        throw TraceException{
+                            TraceError::BACKEND_UNAVAILABLE, "No compatible GPU is available"};
+                    }
                     PrepareTraceGeometry(*capture_, stop_);
                     if (devices_.front().backend_ != TraceBackend::CPU) {
                         std::string_view unsupported;
                         packed_ = PackTraceDeviceScene(*capture_, stop_, unsupported);
-                        if (!packed_ && !allowHost && !stop_.stop_requested()) {
+                        if (!packed_ && !stop_.stop_requested()) {
                             DeliverTraceResult(
                                 callbacks_,
                                 TraceDeviceFailure(
@@ -883,32 +818,20 @@ private:
                     }
                     bvh_ = BuildTraceBvh(capture_->primitives_, stop_);
                 }
-                const auto& device = devices_[device_index_];
+                const auto& device = devices_.front();
                 try {
                     if (!integrator_) {
-                        const bool        gpu    = device.backend_ != TraceBackend::CPU;
-                        const bool        hasGpu = devices_.front().backend_ != TraceBackend::CPU;
+                        const bool        gpu = device.backend_ != TraceBackend::CPU;
                         TraceTileRenderer renderTile;
                         if (gpu && packed_) {
-                            try {
-                                renderTile = CreateTraceTileRenderer(
-                                    device, capture_->primitives_, *packed_, options_, bvh_, stop_);
-                            } catch (const std::exception&) {
-                                if (!allowHost) {
-                                    throw;
-                                }
-                            }
+                            renderTile = CreateTraceTileRenderer(
+                                device, capture_->primitives_, *packed_, options_, bvh_, stop_);
                         }
                         if (stop_.stop_requested()) {
                             DeliverTraceResult(callbacks_, std::move(result), stop_);
                             return;
                         }
-                        if (!renderTile &&
-                            (options_.require_gpu_integration_ || (hasGpu && !allowHost))) {
-                            if (device_failure_) {
-                                DeliverTraceResult(callbacks_, std::move(*device_failure_), stop_);
-                                return;
-                            }
+                        if (!renderTile && (gpu || options_.require_gpu_integration_)) {
                             throw TraceException{
                                 TraceError::INTEGRATION_UNAVAILABLE,
                                 "No selected GPU can initialize the path integrator"};
@@ -916,8 +839,7 @@ private:
                         integrator_.emplace(
                             *capture_,
                             options_,
-                            renderTile ? TraceQueries{}
-                                       : CreateTraceQueries(device, *capture_, bvh_),
+                            gpu ? TraceQueries{} : CreateCpuQueries(*capture_, bvh_),
                             device.backend_ == TraceBackend::CPU,
                             !renderTile && NeedsTraceGuides(options_),
                             stop_,
@@ -934,19 +856,7 @@ private:
                     if (device.backend_ == TraceBackend::CPU) {
                         throw;
                     }
-                    auto failure = TraceDeviceFailure(device, std::current_exception());
-                    if (!options_.device_index_ && device_index_ + 1 < devices_.size()) {
-                        if (!device_failure_) {
-                            device_failure_ = std::move(failure);
-                        }
-                        ++device_index_;
-                        integrator_.reset();
-                        cursor_ = {};
-                        sample_ = 0;
-                        Schedule();
-                        return;
-                    }
-                    result = std::move(failure);
+                    result = TraceDeviceFailure(device, std::current_exception());
                 }
             }
         } catch (...) {
@@ -985,7 +895,7 @@ private:
                         *integrator_,
                         options_,
                         callbacks_,
-                        devices_[device_index_].backend_,
+                        devices_.front().backend_,
                         sample_,
                         stop_);
                     if (preview && sample_ % preview == 0) {
@@ -1009,11 +919,9 @@ private:
     TraceStopToken            stop_;
 
     /**
-     * @brief CPU device and owned BVH, which outlive the integrator's query references.
+     * @brief Selected device and owned BVH, which outlive the integrator's query references.
      */
     std::vector<TraceDeviceInfo>    devices_;
-    std::size_t                     device_index_{};
-    std::optional<TraceResult>      device_failure_;
     std::optional<TraceDeviceScene> packed_;
     std::vector<TraceNode>          bvh_;
     std::optional<TraceIntegrator>  integrator_;
@@ -1036,7 +944,7 @@ private:
  */
 TraceBackendSupport Tracer::CheckBackend(TraceBackend backend) {
     TraceBackendSupport status;
-    status.backend_ = backend;
+    status.backend_  = backend;
     status.compiled_ = GetTraceSupport(backend) == SystemSupport::SUPPORTED;
     if (!status.compiled_) {
         status.reason_ = "unsupported";
@@ -1046,9 +954,11 @@ TraceBackendSupport Tracer::CheckBackend(TraceBackend backend) {
         VisitTraceDevices(
             TraceOptions{}, TraceStopSource{}.get_token(), [&](const TraceDeviceInfo& device) {
                 status.devices_.push_back(device);
-                return true;
             });
         status.available_ = !status.devices_.empty();
+        if (!status.available_) {
+            status.reason_ = "Automatic selection requires a compatible GPU";
+        }
         return status;
     }
     try {
@@ -1076,7 +986,7 @@ TraceCapabilities Tracer::GetCapabilities() {
         caps.backends_.push_back(std::move(status));
     }
     SortDevices(devices);
-    if (devices.empty()) {
+    if (devices.empty() || devices.front().backend_ == TraceBackend::CPU) {
         caps.preferred_backend_         = TraceBackend::AUTO;
         caps.preferred_device_.backend_ = TraceBackend::AUTO;
         return caps;

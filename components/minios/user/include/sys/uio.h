@@ -7,9 +7,8 @@
 #define MINIOS_USER_SYS_UIO_H
 
 #include "user/include/features.h"
+#include "user/include/limits.h"
 #include "user/include/sys/types.h"
-
-#define IOV_MAX 1024
 
 /**
  * @brief One user buffer, laid out identically for the two AArch64 ABIs.

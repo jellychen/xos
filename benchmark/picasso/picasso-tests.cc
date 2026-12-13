@@ -1174,6 +1174,65 @@ void TestCoverageJunctions() {
 }
 
 /**
+ * @brief Check the geometric error of both coverage subdivision strategies.
+ * @throws std::runtime_error If a curve sample falls outside the requested error band.
+ */
+void TestCoverageCubics() {
+    std::mt19937                 random(4821);
+    std::vector<Detail::Contour> contours;
+    for (int trial = 0; trial < 256; ++trial) {
+        std::array<Point, 4> controls;
+        for (auto& point : controls) {
+            point.x_ = static_cast<int>(random() % 8193) / 32.0 - 128;
+            point.y_ = static_cast<int>(random() % 8193) / 32.0 - 128;
+        }
+        if (trial % 4 == 0) {
+            controls[3] = controls[0];
+        } else if (trial % 4 == 1) {
+            controls[1] = controls[0];
+        }
+        Path path;
+        path.MoveTo(controls[0]);
+        path.CubicTo(controls[1], controls[2], controls[3]);
+        for (const double tolerance : {0.01, 0.1, 0.5, 2.0}) {
+            Detail::FlattenPath(path, tolerance, contours, Detail::CurveSampling::COVERAGE);
+            Require(contours.size() == 1, "Cubic coverage contour count");
+            const auto& line = contours.front().points_;
+            /*
+             * Evaluate the original curve by de Casteljau interpolation,
+             * independently of the polynomial used for uniform sampling.
+             * A zero chord can still represent a valid endpoint.
+             */
+            for (int sample = 0; sample <= 128; ++sample) {
+                const double t      = sample / 128.0;
+                auto         points = controls;
+                for (int count = 3; count > 0; --count) {
+                    for (int i = 0; i < count; ++i) {
+                        points[i].x_ = std::lerp(points[i].x_, points[i + 1].x_, t);
+                        points[i].y_ = std::lerp(points[i].y_, points[i + 1].y_, t);
+                    }
+                }
+                bool covered = false;
+                for (std::size_t i = 1; i < line.size(); ++i) {
+                    const double x      = points[0].x_ - line[i - 1].x_;
+                    const double y      = points[0].y_ - line[i - 1].y_;
+                    const double dx     = line[i].x_ - line[i - 1].x_;
+                    const double dy     = line[i].y_ - line[i - 1].y_;
+                    const double length = dx * dx + dy * dy;
+                    const double u  = length ? std::clamp((x * dx + y * dy) / length, 0.0, 1.0) : 0;
+                    const double ex = x - u * dx, ey = y - u * dy;
+                    if (ex * ex + ey * ey <= tolerance * tolerance) {
+                        covered = true;
+                        break;
+                    }
+                }
+                Require(covered, "Cubic coverage tolerance");
+            }
+        }
+    }
+}
+
+/**
  * @brief Clip a convex polygon against a counterclockwise triangle for area verification.
  * @param polygon Convex vertices in traversal order, replaced with their intersection.
  * @param triangle Three vertices with positive signed area in numeric coordinates.
@@ -3956,6 +4015,7 @@ int main() {
         TestAntialias();
         TestNestedBands();
         TestCoverageJunctions();
+        TestCoverageCubics();
         TestReverseDifferenceArea();
         TestPaths();
         TestCoincidentStrokeUnion();

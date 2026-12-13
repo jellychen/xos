@@ -12,6 +12,9 @@ namespace {
 using XOS::MiniOS::User::WaitThreadWord;
 using XOS::MiniOS::User::WakeThreadWord;
 
+constexpr unsigned  kGenerationShift = sizeof(uintptr_t) * 4;
+constexpr uintptr_t kArrivalMask     = (uintptr_t{1} << kGenerationShift) - 1;
+
 constexpr uint32_t kWriter  = 1u << 31;
 constexpr uint32_t kWake    = 1u << 30;
 constexpr uint32_t kReaders = kWake - 1;
@@ -223,7 +226,7 @@ extern "C" int pthread_barrier_init(
     pthread_barrier_t*           barrier,
     const pthread_barrierattr_t* attr,
     unsigned                     count) noexcept {
-    if (!barrier || !count || (attr && !ValidSharing(*attr))) {
+    if (!barrier || !count || count > kArrivalMask || (attr && !ValidSharing(*attr))) {
         return EINVAL;
     }
     *barrier = {0, count, attr ? *attr : PTHREAD_PROCESS_PRIVATE};
@@ -234,7 +237,7 @@ extern "C" int pthread_barrier_destroy(pthread_barrier_t* barrier) noexcept {
     if (!barrier || !barrier->count_) {
         return EINVAL;
     }
-    if (static_cast<uint32_t>(__atomic_load_n(&barrier->phase_, __ATOMIC_RELAXED))) {
+    if (__atomic_load_n(&barrier->phase_, __ATOMIC_RELAXED) & kArrivalMask) {
         return EBUSY;
     }
 
@@ -258,12 +261,12 @@ extern "C" int pthread_barrier_wait(pthread_barrier_t* barrier) noexcept {
 
     auto* word = reinterpret_cast<const uint32_t*>(
         reinterpret_cast<uintptr_t>(&barrier->phase_) +
-        (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ ? 4 : 0));
-    uint64_t phase = __atomic_load_n(&barrier->phase_, __ATOMIC_RELAXED);
+        (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ ? sizeof(uintptr_t) - sizeof(uint32_t) : 0));
+    uintptr_t phase = __atomic_load_n(&barrier->phase_, __ATOMIC_RELAXED);
     for (;;) {
-        const uint32_t generation = phase >> 32;
-        const bool     last       = static_cast<uint32_t>(phase) == count - 1;
-        const uint64_t next       = last ? (uint64_t{generation + 1} << 32) : phase + 1;
+        const uint32_t  generation = phase >> kGenerationShift;
+        const bool      last       = (phase & kArrivalMask) == count - 1;
+        const uintptr_t next = last ? (uintptr_t{generation + 1} << kGenerationShift) : phase + 1;
         if (!__atomic_compare_exchange_n(
                 &barrier->phase_, &phase, next, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
             continue;
@@ -272,11 +275,20 @@ extern "C" int pthread_barrier_wait(pthread_barrier_t* barrier) noexcept {
             WakeThreadWord(word, INT32_MAX, shared);
             return PTHREAD_BARRIER_SERIAL_THREAD;
         }
-        while ((__atomic_load_n(&barrier->phase_, __ATOMIC_ACQUIRE) >> 32) == generation) {
+        for (;;) {
+            const auto snapshot = __atomic_load_n(&barrier->phase_, __ATOMIC_ACQUIRE);
+            if ((snapshot >> kGenerationShift) != generation) {
+                break;
+            }
             /*
              * Once counted, a participant cannot withdraw on signal interruption.
              */
-            WaitThreadWord(word, generation, nullptr, CLOCK_MONOTONIC, shared);
+            WaitThreadWord(
+                word,
+                sizeof(uintptr_t) == 4 ? static_cast<uint32_t>(snapshot) : generation,
+                nullptr,
+                CLOCK_MONOTONIC,
+                shared);
         }
         return 0;
     }

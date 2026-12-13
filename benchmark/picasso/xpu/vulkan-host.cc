@@ -29,6 +29,8 @@ void Verify(vk::PhysicalDevice physical, unsigned index) {
     const auto                      queue  = device->getQueue(index, 0);
     HostContext                     host{
         Backend::VULKAN, VkPhysicalDevice(physical), VkDevice(*device), VkQueue(queue), index};
+    PipelineCache cache;
+    host.pipeline_cache_ = &cache;
     {
         Canvas canvas(67, 31, host);
         Paint  red;
@@ -43,6 +45,39 @@ void Verify(vk::PhysicalDevice physical, unsigned index) {
             throw std::runtime_error("Vulkan host pixel mismatch");
         }
     }
+    /*
+     * Logical devices on the same physical adapter cannot share pipeline
+     * handles. Keep both devices alive while testing rejection and rebinding.
+     */
+    {
+        auto other        = physical.createDeviceUnique({{}, 1, &request});
+        auto alternate    = host;
+        alternate.device_ = VkDevice(*other);
+        alternate.queue_  = VkQueue(other->getQueue(index, 0));
+        bool rejected     = false;
+        try {
+            Canvas invalid(7, 7, alternate);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        if (!rejected || cache.Hits() != 0) {
+            throw std::runtime_error("Vulkan cache accepted another logical device");
+        }
+        /*
+         * A local owner guarantees destruction before the second logical
+         * device even if a driver call throws during validation.
+         */
+        PipelineCache rebound;
+        alternate.pipeline_cache_ = &rebound;
+        Canvas canvas(7, 7, alternate);
+        canvas.Clear(0xff471235);
+        if (canvas.Readback()->Row(3)[3] != 0xff471235) {
+            throw std::runtime_error("Vulkan alternate device readback failed");
+        }
+        std::puts("vulkan_logical_devices=2 incompatible_rejected=1");
+    }
+    cache.Reset();
+    host.pipeline_cache_ = nullptr;
     XOS::Picasso::Benchmark::CheckDevice(host);
     queue.waitIdle();
 }

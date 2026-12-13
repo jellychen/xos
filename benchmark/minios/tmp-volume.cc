@@ -8,6 +8,8 @@
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
 #include "user/include/stdio.h"
+#include "user/include/stdlib.h"
+#include "user/include/sys/mman.h"
 #include "user/include/sys/mount.h"
 #include "user/include/sys/stat.h"
 #include "user/include/sys/uio.h"
@@ -156,18 +158,37 @@ bool CheckStreams(int directory, int fd, ino_t inode) noexcept {
 
 #if defined(MINIOS_FOREGROUND_USER)
     /*
-     * Exhaust the small foreground stream pool, then reclaim every reservation.
+     * Open more streams than the former fixed table could hold.
      */
-    DIR* streams[32]{};
+    DIR* streams[40]{};
     for (auto& slot : streams) {
         slot = fdopendir(dup(directory));
         if (!slot) {
             return false;
         }
     }
-    if (fdopendir(directory) || errno != EMFILE || fcntl(directory, F_GETFD) < 0 || opendir("/") ||
-        errno != EMFILE) {
+    /*
+     * Force allocation failure and verify that fdopendir leaves the input descriptor live.
+     */
+    MiniOSCollectHeap();
+    void*    pages[32]{};
+    unsigned count = 0;
+    while (count < 32) {
+        void* memory =
+            mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (memory == MAP_FAILED) {
+            break;
+        }
+        pages[count++] = memory;
+    }
+    if (!count || count == 32 || errno != ENOMEM || fdopendir(directory) || errno != ENOMEM ||
+        fcntl(directory, F_GETFD) < 0 || opendir("/") || errno != ENOMEM) {
         return false;
+    }
+    while (count) {
+        if (munmap(pages[--count], 4096)) {
+            return false;
+        }
     }
     for (auto* slot : streams) {
         if (closedir(slot)) {

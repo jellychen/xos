@@ -196,10 +196,17 @@ int LoadElf(
             segment.bytes_
                 ? (segment.address_ - segment.base_ + segment.bytes_ + kUserPage - 1) / kUserPage
                 : 0;
-        const size_t zeros = segment.pages_ - initialized;
-        if ((initialized &&
-             (!space.Map(segment.base_, initialized, segment.access_) ||
-              !space.Write(segment.address_, image + segment.offset_, segment.bytes_, true))) ||
+        const size_t     zeros = segment.pages_ - initialized;
+        const ImageRange payload{
+            image + segment.offset_, segment.bytes_, segment.address_ - segment.base_};
+        if ((initialized && !space.Map(
+                                segment.base_,
+                                initialized,
+                                segment.access_,
+                                0,
+                                AddressSpace::Mapping::PRIVATE,
+                                false,
+                                &payload)) ||
             (zeros && !space.Map(
                           segment.base_ + initialized * kUserPage,
                           zeros,

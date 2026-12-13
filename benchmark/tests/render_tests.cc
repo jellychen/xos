@@ -6459,11 +6459,64 @@ void TestScreenLighting(XOS::Nerion::Isolated& renderer) {
 }
 
 /**
+ * @brief Check the direct-light estimate and its interaction with ambient fill and View overrides.
+ * @details Reuse the same Scene so a stale pass or a mutated quality preset fails on reentry.
+ */
+void TestScreenDiffuseReturns() {
+    using namespace XOS::Nerion;
+    Scene              scene;
+    PerspectiveCamera  camera{45, 0.1f, 30};
+    const auto         fill = std::make_shared<AmbientLight>();
+    SceneView          view{scene, camera};
+    Detail::Compositor planner;
+    camera.position_.Set(0, 0, 4);
+    scene.Add(std::make_shared<Mesh>(Geometry::Box(), MeshStandardMaterial{}));
+    scene.Add(std::make_shared<DirectionalLight>());
+    scene.Add(fill);
+    scene.SetHighQualityRendering();
+
+    /*
+     * Inspect the actual diffuse pass. Missing GI must fail even when the expected
+     * value is false, since disabling extra returns should preserve the first bounce.
+     */
+    const auto check = [&](bool expected) {
+        const auto& frame = planner.Build(view, {481, 321}, 1, {});
+        Expect(std::ranges::any_of(frame.passes_, [&](const auto& operation) {
+                   const auto* draw = std::get_if<Detail::DrawPass>(&operation);
+                   return draw && draw->screen_lighting_ && draw->screen_lighting_->indirect_ &&
+                          draw->screen_lighting_->indirect_->screen_diffuse_multibounce_ == expected;
+               }),
+               "Diffuse returns must follow the effective lighting of this View");
+        planner.Finish(false);
+    };
+
+    /*
+     * Ambient fill and IBL each supply indirect energy. Removing both must restore
+     * the direct-light estimate without requiring another change to the preset.
+     */
+    check(false);
+    scene.Remove(*fill);
+    check(true);
+    scene.environment_ = Environment::Studio();
+    check(false);
+    scene.environment_.reset();
+    check(true);
+
+    auto options = *scene.ScreenSpaceIndirectLight();
+    options.screen_diffuse_multibounce_ = false;
+    view.SetScreenSpaceIndirectLight(options);
+    check(false);
+    Expect(scene.ScreenSpaceIndirectLight()->screen_diffuse_multibounce_,
+           "A View override must leave the Scene preset intact");
+}
+
+/**
  * @brief Verify the quality preset's raster output, per-View bypass and restart.
  * @param renderer Renderer instance used by the test and its history updates.
  */
 void TestHighQualityRendering(XOS::Nerion::Isolated& renderer) {
     using namespace XOS::Nerion;
+    TestScreenDiffuseReturns();
     Scene               scene;
     const auto          camera = sample::ConfigureIndirectLight(scene);
     constexpr PixelSize size{481, 321};

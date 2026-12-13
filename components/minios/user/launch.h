@@ -10,6 +10,16 @@
 
 namespace XOS::MiniOS::User {
 
+/**
+ * @brief Tries one spawn candidate while preserving the origin of errors.
+ * @param pid Receives the child identifier on success.
+ * @param path Executable path.
+ * @param actions Optional descriptor actions.
+ * @param attributes Optional initial process attributes.
+ * @param argv Null-terminated argument strings.
+ * @param envp Optional environment strings.
+ * @return Zero, a positive lookup error or a negative setup error.
+ */
 int SpawnCandidate(
     pid_t*                            pid,
     const char*                       path,

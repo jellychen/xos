@@ -1,0 +1,31 @@
+/*
+ * Entry points used by GLES 1.1. Expanded for storage and lookup.
+ */
+#include "../../common.inc"
+
+XOS_GL_ENTRY(void, ActiveTexture, (GLenum))
+XOS_GL_ENTRY(void, AlphaFunc, (GLenum, GLfloat))
+XOS_GL_ENTRY(void, BindBuffer, (GLenum, GLuint))
+XOS_GL_ENTRY(void, BindTexture, (GLenum, GLuint))
+XOS_GL_ENTRY(void, BlendFunc, (GLenum, GLenum))
+XOS_GL_ENTRY(void, ClearDepthf, (GLfloat))
+XOS_GL_ENTRY(void, Color4f, (GLfloat, GLfloat, GLfloat, GLfloat))
+XOS_GL_ENTRY(void, DepthRangef, (GLfloat, GLfloat))
+XOS_GL_ENTRY(void, Hint, (GLenum, GLenum))
+XOS_GL_ENTRY(void, LoadMatrixf, (const GLfloat*))
+XOS_GL_ENTRY(void, MatrixMode, (GLenum))
+XOS_GL_ENTRY(void, Normal3f, (GLfloat, GLfloat, GLfloat))
+XOS_GL_ENTRY(void, PolygonOffset, (GLfloat, GLfloat))
+XOS_GL_ENTRY(void, SampleCoverage, (GLfloat, GLboolean))
+XOS_GL_ENTRY(void, ShadeModel, (GLenum))
+XOS_GL_ENTRY(void, StencilFunc, (GLenum, GLint, GLuint))
+XOS_GL_ENTRY(void, StencilMask, (GLuint))
+XOS_GL_ENTRY(void, StencilOp, (GLenum, GLenum, GLenum))
+XOS_GL_ENTRY(void, Fogf, (GLenum, GLfloat))
+XOS_GL_ENTRY(void, Fogfv, (GLenum, const GLfloat *))
+XOS_GL_ENTRY(void, PointParameterf, (GLenum, GLfloat))
+XOS_GL_ENTRY(void, PointParameterfv, (GLenum, const GLfloat *))
+XOS_GL_ENTRY(void, PointSize, (GLfloat))
+XOS_GL_ENTRY(void, LogicOp, (GLenum))
+XOS_GL_ENTRY(void, ClientActiveTexture, (GLenum))
+XOS_GL_ENTRY(void, LightModelfv, (GLenum, const GLfloat *))

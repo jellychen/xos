@@ -15,7 +15,7 @@ typedef struct MiniOSBarrier {
     /**
      * @brief Packed generation and participant count.
      */
-    uint64_t phase_;
+    uintptr_t phase_;
 
     /**
      * @brief Number of arrivals required to release a generation.

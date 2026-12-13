@@ -27,6 +27,16 @@ namespace {
  * @return Boundary x coordinate.
  */
 double EdgeX(const BandEdge& edge, double y) noexcept {
+    /*
+     * Activation and retirement events already carry exact abscissas.
+     * Avoid normalizing the ordinate again at those two boundaries.
+     */
+    if (y == edge.top_.y_) {
+        return edge.top_.x_;
+    }
+    if (y == edge.bottom_.y_) {
+        return edge.bottom_.x_;
+    }
     return std::lerp(
         edge.top_.x_, edge.bottom_.x_, (y - edge.top_.y_) / (edge.bottom_.y_ - edge.top_.y_));
 }
@@ -306,7 +316,18 @@ void SweepBands(
                 }
                 continue;
             }
-        } else if (active.size() > 2) {
+        } else if (active.size() > 2 && active.size() <= 8) {
+            /*
+             * A short active list changes order only at crossings and
+             * newly inserted edges. Repair adjacent inversions in place,
+             * retaining equal positions for the winding group below.
+             */
+            for (std::size_t i = 1; i < active.size(); ++i) {
+                for (auto j = i; j && active[j].first < active[j - 1].first; --j) {
+                    std::swap(active[j], active[j - 1]);
+                }
+            }
+        } else if (active.size() > 8) {
             std::sort(active.begin(), active.end(), [](const auto& a, const auto& b) {
                 return a.first < b.first;
             });

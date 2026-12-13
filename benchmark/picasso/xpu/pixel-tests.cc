@@ -964,6 +964,26 @@ void CheckIsolation(const HostContext& host) {
     Canvas     cpu(image), gpu(51, 39, host);
     const auto backend = gpu.GetBackend();
     Check(!cpu.GetBackend() && backend.has_value(), "Independent target selection");
+    Check(
+        *backend != Backend::AUTOMATIC &&
+            (host.backend_ == Backend::AUTOMATIC || host.backend_ == *backend),
+        "Requested backend changed during initialization");
+    /*
+     * The default GPU must never handle an invalid explicit selection.
+     * Try a value outside every public enum case on every host build.
+     */
+    bool invalidRejected = false;
+    try {
+        Canvas invalid(5, 3, static_cast<Backend>(127));
+    } catch (const UnsupportedOperation&) {
+        invalidRejected = true;
+    }
+    Check(invalidRejected, "Unknown backend must fail before opening a device");
+    gpu.SaveLayer(Paint{});
+    Check(gpu.GetBackend() == backend, "Child backend changed");
+    gpu.SaveLayer(Paint{});
+    Check(gpu.GetBackend() == backend, "Nested child backend changed");
+    Check(gpu.Restore() && gpu.Restore() && gpu.GetBackend() == backend, "Restore changed backend");
     Paint                   group, ink;
     const CPU::GaussianBlur unsupported(100);
     group.SetContentBlur(&unsupported);
@@ -981,12 +1001,14 @@ void CheckIsolation(const HostContext& host) {
         rejected = true;
     }
     Check(rejected && !gpu.Restore(), "Hardware-only save changed the stack");
+    Check(!cpu.GetBackend() && gpu.GetBackend() == backend, "Failed draw changed backend");
     gpu.DrawRect(43, 35, 2, 2, ink);
     const auto result = gpu.Readback();
     Check(
         gpu.GetBackend() == backend && result->Row(1)[3] == 0xffbf7432 &&
             result->Row(35)[43] == 0xffbf7432 && result->Row(23)[33] == 0xff203040,
         "Rejected group damaged pending GPU work");
+    std::puts("backend_isolation=passed");
 }
 
 /**
@@ -1458,6 +1480,148 @@ void CheckBackdropInputs(const HostContext& host) {
 }
 
 /**
+ * @brief Check large empty layers whose backdrop extends outside a fractional clip.
+ * @param host Device and queue providing the parent texture.
+ * @throws std::runtime_error If restoring or reading the filtered parent changes any byte.
+ */
+void CheckBackdropCrops(const HostContext& host) {
+    constexpr int kWidth = 359, kHeight = 293;
+    CPU::Image    image(kWidth, kHeight), source(kWidth, kHeight);
+    Canvas        cpu(image), gpu(kWidth, kHeight, host);
+    std::mt19937  random(7319);
+    for (auto& pixel : source.Pixels()) {
+        const unsigned color = 0xff000000u | random();
+        pixel                = CPU::Detail::ScalePixel(color, random() & 255);
+    }
+    Paint layer;
+    int   trial = 0;
+    for (const auto edge : {CPU::BlurEdge::CLAMP, CPU::BlurEdge::TRANSPARENT}) {
+        for (const auto& blur :
+             {CPU::GaussianBlur(2, 2.5, CPU::BlurQuality::FAST, edge),
+              CPU::GaussianBlur(4, 3.25, CPU::BlurQuality::FAST, edge),
+              CPU::GaussianBlur(4, 4, CPU::BlurQuality::FAST, edge)}) {
+            layer.SetBackgroundBlur(&blur);
+            /*
+             * Keep the interior crop beyond the widest halo. The other
+             * crop touches two physical edges, so it must extend those
+             * samples according to the requested edge rule.
+             */
+            for (const bool inset : {false, true}) {
+                CPU::Path clip;
+                clip.AddRectangle(inset ? CPU::Point{23.25, 15.5} : CPU::Point{}, 301.5, 253.25);
+                for (const auto opacity : {93, 255}) {
+                    layer.SetOpacity(static_cast<std::uint8_t>(opacity));
+                    for (auto* canvas : {&cpu, &gpu}) {
+                        canvas->Clear();
+                        canvas->DrawImage(source);
+                        canvas->Clip(clip);
+                        canvas->SaveLayer(layer);
+                        Check(canvas->Restore(), "Restore clipped empty backdrop");
+                        canvas->ResetClip();
+                    }
+                    CheckEffectFrame(image, gpu, 16000 + trial++, 0);
+                }
+            }
+        }
+    }
+    std::printf("backdrop_crops=%d peak=0\n", trial);
+}
+
+/**
+ * @brief Check reduced layer edges and direct color restores against independent CPU draws.
+ * @param host Provider of the private attachment and parent target.
+ * @throws std::runtime_error When any sample differs, including a partial reduction block.
+ */
+void CheckLayerSampling(const HostContext& host) {
+    /*
+     * Odd dimensions retain a partial block at each reduction level.
+     * Opaque input may bypass isolation only in the unfiltered spatial case.
+     */
+    constexpr int kWidth = 301, kHeight = 227;
+    CPU::Image    image(kWidth, kHeight);
+    Canvas        cpu(image), gpu(kWidth, kHeight, host);
+    Paint         group, ink;
+    int           trial = 0;
+    for (const auto& adjust :
+         {CPU::ColorFilter::Grayscale(),
+          CPU::ColorFilter::Invert(),
+          CPU::ColorFilter::Contrast(1.25),
+          CPU::ColorFilter::Saturation(0.75)}) {
+        group.SetLayerColorFilter(&adjust);
+        for (const int sigma : {0, 8, 12, 24, 43}) {
+            for (const bool clamp : {false, true}) {
+                const CPU::GaussianBlur blur(
+                    sigma,
+                    CPU::BlurQuality::FAST,
+                    clamp ? CPU::BlurEdge::CLAMP : CPU::BlurEdge::TRANSPARENT);
+                group.SetContentBlur(sigma ? &blur : nullptr);
+                for (auto* canvas : {&cpu, &gpu}) {
+                    canvas->Clear(0x9b243619);
+                    canvas->SaveLayer(group);
+                    ink.SetColor(0xff5b8063);
+                    canvas->DrawRect(0, 0, 237, 127, ink);
+                    ink.SetColor(clamp ? 0xb5732939 : 0xff49a935);
+                    canvas->DrawRect(69, 17, 232, 210, ink);
+                    ink.SetColor(0xff012aff);
+                    canvas->DrawRect(300, 0, 1, 227, ink);
+                    Check(canvas->Restore(), "Restore reduced or adjusted layer");
+                }
+                CheckEffectFrame(image, gpu, 16000 + trial++, 0);
+            }
+        }
+    }
+    std::printf("layer_sampling=%d peak=0\n", trial);
+}
+
+/**
+ * @brief Exercise both active-mask words and the ordinary pass above the rectangle limit.
+ * @param host Device providing the filtered layer and its parent.
+ * @throws std::runtime_error If ordering, edge multiplicity or padding changes a byte.
+ */
+void CheckRectangleBlur(const HostContext& host) {
+    /*
+     * Odd dimensions leave partial strips on both axes. The tall crop fits
+     * all 128 distinct rectangle edges with space for both transparent halos.
+     */
+    constexpr int kWidth = 287, kHeight = 521;
+    Canvas        gpu(kWidth, kHeight, host);
+    CPU::Image    image(kWidth, kHeight);
+    Canvas        cpu(image);
+    Paint         layer, ink;
+    int           trial = 0;
+    for (const auto& blur :
+         {CPU::GaussianBlur(2, 2.5),
+          CPU::GaussianBlur(3.25, 4),
+          CPU::GaussianBlur(4, 4),
+          CPU::GaussianBlur(24, 4),
+          CPU::GaussianBlur(24, 24)}) {
+        layer.SetContentBlur(&blur);
+        for (int count : {1, 32, 33, 64, 65}) {
+            /*
+             * Alternate unique endpoints and coincident top/bottom events.
+             * Semitransparent overlaps expose changes to painter order, even
+             * when the last rectangle occupies the high bit of the mask.
+             */
+            for (const bool shared : {false, true}) {
+                for (auto* canvas : {&cpu, &gpu}) {
+                    canvas->Clear(0xb1374115);
+                    canvas->SaveLayer(layer);
+                    for (int i = 0; i < count; ++i) {
+                        const int x = (i * 17) % 172;
+                        const int y = shared ? (i % 8) * 64 : i * 7;
+                        ink.SetColor(i % 2 ? 0x93661943 : 0xbb477521);
+                        canvas->DrawRect(x, y, 115, shared ? 64 : 31, ink);
+                    }
+                    Check(canvas->Restore(), "Restore overlapping rectangle blur");
+                }
+                CheckEffectFrame(image, gpu, 15000 + trial++, 0);
+            }
+        }
+    }
+    std::printf("rectangle_blur=%d peak=0\n", trial);
+}
+
+/**
  * @brief Reuse private planes across overlapping restores without synchronizing each draw.
  * @param host Device provider for the queue shared by the parent and its children.
  * @throws std::runtime_error If a queued reader observes a later layer's samples.
@@ -1762,17 +1926,66 @@ void CheckPaths(const HostContext& host) {
     Check(matches, "coverage deviation");
 }
 
+/**
+ * @brief Compare cold and retained initialization and release the cache between live canvases.
+ * @param host Borrowed native context with serialized submission.
+ * @throws std::runtime_error If acquisition, reuse or resource retention fails.
+ */
+void CheckPipelineCache(HostContext host) {
+    using Clock = std::chrono::steady_clock;
+    PipelineCache cache;
+    host.pipeline_cache_ = &cache;
+    std::array<double, 5>   cold{}, warm{};
+    const CPU::GaussianBlur blur(2.5);
+    Paint                   layer, ink;
+    layer.SetContentBlur(&blur);
+    ink.SetColor(0xff3254a1);
+    for (int i = 0; i < 5; ++i) {
+        /*
+         * Size changes must reuse compiled stages but never the target.
+         * Keep the first canvas alive across eviction and a second draw.
+         */
+        const auto start = Clock::now();
+        Canvas     first(37, 29, host);
+        const auto built = Clock::now();
+        Canvas     second(47 + i, 39, host);
+        const auto reused = Clock::now();
+        cold[i]           = std::chrono::duration<double, std::micro>(built - start).count();
+        warm[i]           = std::chrono::duration<double, std::micro>(reused - built).count();
+        Check(cache.Hits() == 1, "Pipeline reuse across target sizes");
+        cache.Reset();
+        Check(cache.Hits() == 0, "Pipeline eviction");
+        first.Clear(0xff135724);
+        second.Clear();
+        second.SaveLayer(layer);
+        second.DrawRect(4, 4, 30, 30, ink);
+        Check(second.Restore(), "Retained pipeline layer restore");
+        Check(second.Readback()->Row(19)[19] == 0xff3254a1, "Retained filter after eviction");
+        first.ResetStatus();
+        Check(first.Readback()->Row(8)[9] == 0xff135724, "Independent cached targets");
+    }
+    std::ranges::sort(cold);
+    std::ranges::sort(warm);
+    std::printf("pipeline_cache=5 cold_us=%.2f warm_us=%.2f\n", cold[2], warm[2]);
+}
+
 }
 
 namespace XOS::Picasso::Benchmark {
 
 /**
  * @brief Run drawing and readback checks through the selected adapter.
- * @param host Borrowed context or automatic device selection.
+ * @param provider Borrowed context or automatic device selection.
  * @throws std::runtime_error On driver or pixel failure.
  */
-void CheckDevice(const Xpu::HostContext& host) {
-    const auto* scope = std::getenv("PICASSO_TEST_SCOPE");
+void CheckDevice(const Xpu::HostContext& provider) {
+    Xpu::PipelineCache cache;
+    auto               host  = provider;
+    const auto*        scope = std::getenv("PICASSO_TEST_SCOPE");
+    if (host.IsExternal()) {
+        CheckPipelineCache(host);
+        host.pipeline_cache_ = &cache;
+    }
     if (scope && std::string_view(scope) == "filters") {
         CheckEffects(host);
         return;
@@ -1793,8 +2006,11 @@ void CheckDevice(const Xpu::HostContext& host) {
     CheckDeviceLayers(host);
     CheckLayerMotion(host);
     CheckLayerHalo(host);
+    CheckLayerSampling(host);
+    CheckRectangleBlur(host);
     CheckQueuedLayers(host);
     CheckBackdropInputs(host);
+    CheckBackdropCrops(host);
     CheckBlurStrips(host);
     CheckTransfers(host);
     CheckPixels(host);

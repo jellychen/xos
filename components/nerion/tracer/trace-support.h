@@ -14,7 +14,7 @@ namespace XOS::Nerion {
 
 /**
  * @brief Check whether the current package implements the requested tracing backend.
- * @param backend AUTO accepts the CPU fallback in a full tracer build.
+ * @param backend AUTO selects a GPU at runtime. CPU tracing requires explicit selection.
  * @return UNSUPPORTED for absent backends, unknown values and support-only builds.
  * @details No graphics SDK, driver, runtime or C++ standard library is needed for this query.
  *          In a full build, use Tracer::CheckBackend to probe actual devices.

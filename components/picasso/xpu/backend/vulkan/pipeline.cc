@@ -5,12 +5,14 @@
 
 #include "pipeline.h"
 #include "../../core/instance.h"
+#include "../../core/sample-plan.h"
 
 namespace XOS::Picasso::Xpu::Detail {
 
 /**
  * @brief Create a shared strip pipeline from offline SPIR-V.
  * @param gpu Submission device.
+ * @param cache Driver compilation cache for this logical device.
  * @param pass Compatible pass.
  * @param layout Layout shared by solid and sampled draws.
  * @param samples Coverage samples.
@@ -21,6 +23,7 @@ namespace XOS::Picasso::Xpu::Detail {
  */
 vk::UniquePipeline MakeStripPipeline(
     vk::Device              gpu,
+    vk::PipelineCache       cache,
     vk::RenderPass          pass,
     vk::PipelineLayout      layout,
     vk::SampleCountFlagBits samples,
@@ -96,7 +99,83 @@ vk::UniquePipeline MakeStripPipeline(
         &dynamic,
         layout,
         pass};
-    return gpu.createGraphicsPipelineUnique({}, pipeline).value;
+    return gpu.createGraphicsPipelineUnique(cache, pipeline).value;
+}
+
+/**
+ * @brief Prepare compatible load and clear render passes and the fixed graphics variants.
+ * @param gpu Logical device retained by the owning context until all stages are released.
+ * @throws std::runtime_error On a native allocation or pipeline failure.
+ */
+VulkanPipelines::VulkanPipelines(vk::Device gpu) {
+    constexpr auto            kColor = vk::ImageLayout::eColorAttachmentOptimal;
+    constexpr auto            kRead  = vk::ImageLayout::eTransferSrcOptimal;
+    vk::AttachmentDescription desc;
+    desc.format         = format_;
+    desc.samples        = samples_;
+    desc.loadOp         = vk::AttachmentLoadOp::eLoad;
+    desc.storeOp        = vk::AttachmentStoreOp::eStore;
+    desc.stencilLoadOp  = vk::AttachmentLoadOp::eDontCare;
+    desc.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
+    desc.initialLayout = desc.finalLayout = kRead;
+    cache_                                = gpu.createPipelineCacheUnique({});
+    /*
+     * External dependencies make prior attachment writes visible to loads and later
+     * copies.
+     */
+    const vk::AttachmentReference color{0, kColor};
+    const vk::SubpassDescription  subpass{
+         {}, vk::PipelineBindPoint::eGraphics, 0, nullptr, 1, &color};
+    using Stage       = vk::PipelineStageFlagBits;
+    using Access      = vk::AccessFlagBits;
+    const auto access = Access::eColorAttachmentWrite | Access::eColorAttachmentRead;
+    const vk::SubpassDependency dependencies[] = {
+        {VK_SUBPASS_EXTERNAL,
+         0,           Stage::eAllCommands,
+         Stage::eColorAttachmentOutput,
+         Access::eMemoryWrite,
+         access                     },
+        {                  0,
+         VK_SUBPASS_EXTERNAL, Stage::eColorAttachmentOutput,
+         Stage::eAllCommands,
+         access, Access::eMemoryRead}
+    };
+    const vk::RenderPassCreateInfo pass{{}, 1, &desc, 1, &subpass, 2, dependencies};
+    load_              = gpu.createRenderPassUnique(pass);
+    desc.loadOp        = vk::AttachmentLoadOp::eClear;
+    desc.initialLayout = vk::ImageLayout::eUndefined;
+    clear_             = gpu.createRenderPassUnique(pass);
+    const vk::DescriptorSetLayoutBinding binding{0, storage_type_, 1, sample_stages_};
+    bindings_ = gpu.createDescriptorSetLayoutUnique({{}, 1, &binding});
+    const vk::PushConstantRange constants{sample_stages_, 0, sizeof(SamplePlan)};
+    layout_   = gpu.createPipelineLayoutUnique({{}, 1, &*bindings_, 1, &constants});
+    pipeline_ = MakeStripPipeline(gpu, *cache_, *load_, *layout_, desc.samples, true);
+    replace_  = MakeStripPipeline(gpu, *cache_, *load_, *layout_, desc.samples, false);
+}
+
+/**
+ * @brief Populate the shared sampled stages only for batches that need them.
+ * @param gpu Logical device owning the fixed stages and native compiler cache.
+ * @param filter True for an action requiring one or more compute passes.
+ * @throws std::runtime_error On a driver failure during pipeline creation.
+ */
+void VulkanPipelines::PrepareSampling(vk::Device gpu, bool filter) {
+    /*
+     * Compile the programmable pipeline once, only for targets that use it.
+     * The parent and every child submit compatible single-sample BGRA passes.
+     */
+    if (!sampled_) {
+        sampled_ = MakeStripPipeline(gpu, *cache_, *load_, *layout_, samples_, false, true);
+    }
+    if (filter && !filter_) {
+        static constexpr std::uint32_t kFilter[] = {
+#include "shader/filter.inc"
+        };
+        auto module = gpu.createShaderModuleUnique({{}, sizeof(kFilter), kFilter});
+        const vk::PipelineShaderStageCreateInfo stage{
+            {}, vk::ShaderStageFlagBits::eCompute, *module, "main"};
+        filter_ = gpu.createComputePipelineUnique(*cache_, {{}, stage, *layout_}).value;
+    }
 }
 
 }

@@ -148,11 +148,10 @@ void Scheduling() noexcept {
     }
 
     pthread_t id = ~0UL;
-#if defined(MINIOS_FOREGROUND_USER)
-    if (pthread_create(&id, &attr, Nested, nullptr) != ENOTSUP || id != ~0UL || errno != EBUSY) {
+    if (pthread_attr_setschedpolicy(&attr, SCHED_OTHER) ||
+        pthread_create(&id, &attr, Nested, nullptr) != EINVAL || id != ~0UL || errno != EBUSY) {
         _exit(31);
     }
-#endif
     parameters.sched_priority = 0;
     void* value               = reinterpret_cast<void*>(UINTPTR_MAX - 17);
     void* result              = nullptr;

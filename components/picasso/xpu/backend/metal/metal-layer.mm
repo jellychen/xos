@@ -168,15 +168,9 @@ PixelRect NonzeroBounds(const Image& image) noexcept {
  * @param library Device shader library borrowed during initialization.
  * @param format Parent attachment format.
  * @param fetch Whether the foreground shader composites against the current tile.
- * @param solid Pipeline shared with inline geometry on the parent device.
  * @throws std::runtime_error If compilation or tile support is unavailable.
  */
-void MetalLayer::Initialize(
-    id<MTLLibrary>             library,
-    MTLPixelFormat             format,
-    bool                       fetch,
-    id<MTLRenderPipelineState> solid) {
-    solid_ = solid;
+void MetalPipelines::InitializeEffects(id<MTLLibrary> library, MTLPixelFormat format, bool fetch) {
     /*
      * The portable kernel has 128 outputs and at most 192 guard pixels per side.
      */
@@ -231,6 +225,11 @@ void MetalLayer::Initialize(
         };
         strip_         = makeStrip(@"BlurStrip");
         texture_strip_ = makeStrip(@"BlurAttachment");
+        alpha_strip_   = makeStrip(@"BlurAlpha");
+#if defined(XOS_PICASSO_COVERAGE_CACHE)
+        bands_   = makeStrip(@"BlurBands");
+        columns_ = makeStrip(@"BlurColumns");
+#endif
     }
 
     /*
@@ -242,7 +241,11 @@ void MetalLayer::Initialize(
     descriptor.vertexFunction    = [library newFunctionWithName:@"Expand"];
     auto color                   = descriptor.colorAttachments[0];
     color.pixelFormat            = format;
-    descriptor.fragmentFunction  = [library newFunctionWithName:@"RestoreBackdrop"];
+    descriptor.fragmentFunction  = [library newFunctionWithName:@"ReduceLayer"];
+    reduce_ = [gpu newRenderPipelineStateWithDescriptor:descriptor error:&error];
+    descriptor.fragmentFunction = [library newFunctionWithName:@"FilterLevel"];
+    level_ = [gpu newRenderPipelineStateWithDescriptor:descriptor error:&error];
+    descriptor.fragmentFunction = [library newFunctionWithName:@"RestoreBackdrop"];
     backdrop_                  = [gpu newRenderPipelineStateWithDescriptor:descriptor error:&error];
     color.blendingEnabled      = !fetch;
     color.sourceRGBBlendFactor = MTLBlendFactorOne;
@@ -255,10 +258,80 @@ void MetalLayer::Initialize(
     shadow_ = [gpu newRenderPipelineStateWithDescriptor:descriptor error:&error];
     descriptor.fragmentFunction = [library newFunctionWithName:@"RestoreTexture"];
     direct_ = [gpu newRenderPipelineStateWithDescriptor:descriptor error:&error];
-    if (!backdrop_ || !layer_ || !shadow_ || !direct_) {
+    if (!reduce_ || !level_ || !backdrop_ || !layer_ || !shadow_ || !direct_) {
         throw std::runtime_error(
             error.localizedDescription.UTF8String ?: "Metal layer unavailable");
     }
+    descriptor.fragmentFunction = [library newFunctionWithName:@"RestoreOver"];
+    over_                       = [gpu newRenderPipelineStateWithDescriptor:descriptor error:nil];
+    color.blendingEnabled       = NO;
+    descriptor.fragmentFunction = [library newFunctionWithName:@"FilterWindows"];
+    windows_                    = [gpu newRenderPipelineStateWithDescriptor:descriptor error:nil];
+    descriptor.fragmentFunction = [library newFunctionWithName:@"FilterBox"];
+    box_                        = [gpu newRenderPipelineStateWithDescriptor:descriptor error:nil];
+    descriptor.vertexFunction   = [library newFunctionWithName:@"AdjustSolid"];
+    descriptor.fragmentFunction = [library newFunctionWithName:@"Shade"];
+    adjusted_                   = [gpu newRenderPipelineStateWithDescriptor:descriptor error:nil];
+}
+
+/**
+ * @brief Elide isolation only when it cannot affect coverage or the destination.
+ * @param source Complete child stream including its original clear.
+ * @param mesh Parent geometry used to prove an unclipped opaque restore.
+ * @param target Attachment whose dimensions determine the clip-space mapping.
+ * @return Whether all surviving fragments can replace their destination directly.
+ */
+bool MetalLayer::CanInline(
+    const PixelSource&        source,
+    std::span<const Instance> mesh,
+    id<MTLTexture>            target) const noexcept {
+    const auto& effects = *source.layer_;
+    if (!states_.adjusted_ || effects.content_ || effects.backdrop_ || effects.shadow_color_ ||
+        effects.matrix_ || effects.alpha_scale_ != 512 ||
+        effects.operation_ != BlendOperator::SOURCE_OVER || source.initial_ != 0u ||
+        source.strips_.empty() || source.x_ || source.y_ || mesh.size() != 1 ||
+        source.image_.Width() != int(target.width) ||
+        source.image_.Height() != int(target.height)) {
+        return false;
+    }
+
+    /*
+     * A full-screen restore has no additional edge coverage or group alpha.
+     * Partial coverage or translucency would require blending within the
+     * isolated group before applying the filter to overlapping fragments.
+     */
+    const auto& quad = mesh.front();
+    if (quad.color_ != 0xffffffffu || quad.coverage_ != 0xffffffffu) {
+        return false;
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (quad.x_[i] != (i & 1 ? 1.f : -1.f) || quad.y_[i] != (i & 2 ? -1.f : 1.f)) {
+            return false;
+        }
+    }
+    for (const auto& strip : source.strips_) {
+        if (strip.coverage_ != 0xffffffffu || strip.color_ >> 24 != 255) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Encode the original ordered strips with a pointwise vertex adjustment.
+ * @param encoder Active parent encoder retaining the inline copies.
+ * @param source Validated opaque group with the same dimensions as the parent.
+ */
+void MetalLayer::DrawInline(id<MTLRenderCommandEncoder> encoder, const PixelSource& source)
+    const noexcept {
+    const auto settings = ColorSettings(*source.layer_, 0, 0, 0);
+    [encoder setRenderPipelineState:states_.adjusted_];
+    [encoder setVertexBytes:source.strips_.data() length:source.strips_.size_bytes() atIndex:0];
+    [encoder setVertexBytes:settings.data() length:sizeof(settings) atIndex:1];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
+                vertexStart:0
+                vertexCount:4
+              instanceCount:source.strips_.size()];
 }
 
 /**
@@ -292,7 +365,7 @@ void MetalLayer::DrawChild(
         throw std::runtime_error("Metal child encoder unavailable");
     }
     if (!source.strips_.empty()) {
-        [encoder setRenderPipelineState:solid_];
+        [encoder setRenderPipelineState:states_.solid_];
         /*
          * Zero selects direct strips with no trailing placement table.
          */
@@ -354,7 +427,7 @@ id<MTLBuffer> MetalLayer::Capture(
     if (!encoder) {
         throw std::runtime_error("Metal layer capture unavailable");
     }
-    [encoder setComputePipelineState:pack_];
+    [encoder setComputePipelineState:states_.pack_];
     [encoder setTexture:texture atIndex:0];
     [encoder setBuffer:captured_ offset:0 atIndex:0];
     [encoder setBytes:region.data() length:sizeof(region) atIndex:1];
@@ -362,6 +435,164 @@ id<MTLBuffer> MetalLayer::Capture(
             threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
     [encoder endEncoding];
     return captured_;
+}
+
+/**
+ * @brief Check that both axes can stay on the render queue.
+ * @param kernel Separable Gaussian or rounded box windows.
+ * @param width Maximum number of output columns before padding.
+ * @param height Maximum number of output rows before padding.
+ * @return True for supported kernels and sizes with room for both intermediate halos.
+ */
+bool MetalLayer::CanRenderBlur(const Picasso::Detail::BoxKernel& kernel, int width, int height)
+    const noexcept {
+    /*
+     * The largest remaining halo after the first sliding pass is eight
+     * samples per side. Keep small layers on the lower-overhead compute path.
+     */
+    if (width > 8192 - 16 || height > 8192 - 16 || width * height < 65536) {
+        return false;
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto& radii = i ? kernel.vertical_ : kernel.horizontal_;
+        if (kernel.direct_[i]) {
+            if (radii[0] > 8 || (kernel.direct_[i].window_ && !states_.windows_)) {
+                return false;
+            }
+        } else if (!states_.box_ || !radii[0] || radii[2] > 4) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Keep the reduction and both Gaussian axes on the render queue.
+ * @param command Pending command retaining the input and private destinations.
+ * @param child Readable input attachment at the original resolution.
+ * @param kernel Separable weights and edge extension rule.
+ * @param scale Power-of-two divisor of the full-resolution image.
+ * @param crop Optional signed origin and output size for a full-resolution padded blur.
+ * @return Borrowed texture valid through the immediately following restore.
+ * @throws std::runtime_error If a target or encoder is unavailable.
+ */
+id<MTLTexture> MetalLayer::FilterTexture(
+    id<MTLCommandBuffer>              command,
+    id<MTLTexture>                    child,
+    const Picasso::Detail::BoxKernel& kernel,
+    unsigned                          scale,
+    std::array<int, 4>                crop) {
+    /*
+     * Size each target for its first use. Smaller viewports reuse
+     * their upper-left corners with explicit logical bounds at every tap.
+     */
+    int width = int(child.width), height = int(child.height);
+#if defined(XOS_PICASSO_COVERAGE_CACHE)
+    /*
+     * Both paths reuse the same private targets. Invalidate the
+     * texture key before any command can replace a retained level.
+     */
+    if (rectangle_texture_) {
+        rectangle_command_ = nil;
+        rectangle_texture_ = nil;
+    }
+#endif
+    const unsigned steps = std::countr_zero(scale);
+    const Instance quad{
+        {-1, 1, -1,  1},
+        { 1, 1, -1, -1},
+        0xffffffffu
+    };
+    const unsigned count    = 0;
+    auto           previous = child;
+    /*
+     * A direct kernel consumes one pass. Wider axes shrink a padded
+     * interval after each box, preserving every intermediate byte in the
+     * halo. Only the first pass on each axis sees the chosen edge policy.
+     */
+    const unsigned split  = steps + (kernel.direct_[0] ? 1u : 3u);
+    const unsigned passes = split + (kernel.direct_[1] ? 1u : 3u);
+    for (unsigned i = 0; i < passes; ++i) {
+        const bool         reduce   = i < steps;
+        const bool         vertical = i >= split;
+        const auto&        axis     = kernel.direct_[vertical];
+        const bool         boxes    = !reduce && axis.window_;
+        const bool         sliding  = !reduce && !axis;
+        const auto&        radii    = vertical ? kernel.vertical_ : kernel.horizontal_;
+        const unsigned     part     = reduce ? 0 : i - (vertical ? split : steps);
+        const int          radius   = reduce ? 0 : vertical ? -radii[part] : radii[part];
+        const int          level[]  = {width, height, int(kernel.clamp_), radius};
+        std::array<int, 2> origin   = i == 0 ? std::array{crop[0], crop[1]} : std::array{0, 0};
+        if (i == 0 && crop[2]) {
+            width  = crop[2];
+            height = crop[3];
+        }
+        if (reduce) {
+            width  = (width + 1) / 2;
+            height = (height + 1) / 2;
+        } else if (sliding) {
+            const int inset = part ? radii[part] : -(radii[1] + radii[2]);
+            origin[vertical] += inset;
+            (vertical ? height : width) -= 2 * inset;
+        }
+        auto& output = levels_[i & 1];
+        if (output.width < NSUInteger(width) || output.height < NSUInteger(height)) {
+            auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:child.pixelFormat
+                                                                           width:width
+                                                                          height:height
+                                                                       mipmapped:NO];
+            desc.storageMode = MTLStorageModePrivate;
+            desc.usage       = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+            output           = [command.device newTextureWithDescriptor:desc];
+            if (!output) {
+                throw std::runtime_error("Metal layer level allocation failed");
+            }
+        }
+        /*
+         * Every pixel in the logical viewport is replaced. No subsequent
+         * sample may escape it even when the retained texture is larger.
+         */
+        auto pass         = [MTLRenderPassDescriptor renderPassDescriptor];
+        auto color        = pass.colorAttachments[0];
+        color.texture     = output;
+        color.loadAction  = MTLLoadActionDontCare;
+        color.storeAction = MTLStoreActionStore;
+        auto encoder      = [command renderCommandEncoderWithDescriptor:pass];
+        if (!encoder) {
+            throw std::runtime_error("Metal filter pass unavailable");
+        }
+        [encoder setViewport:MTLViewport{0, 0, double(width), double(height), 0, 1}];
+        [encoder setRenderPipelineState:(reduce    ? states_.reduce_
+                                         : sliding ? states_.box_
+                                         : boxes   ? states_.windows_
+                                                   : states_.level_)];
+        [encoder setVertexBytes:&quad length:sizeof(quad) atIndex:0];
+        [encoder setVertexBytes:&count length:sizeof(count) atIndex:1];
+        [encoder setFragmentTexture:previous atIndex:0];
+        [encoder setFragmentBytes:level length:sizeof(level) atIndex:0];
+        if (!reduce) {
+            [encoder setFragmentBytes:origin.data() length:sizeof(origin) atIndex:2];
+        }
+        if (boxes) {
+            /*
+             * The last word is independent of the tap count so the shader
+             * can use a fixed offset for the integer normalizer.
+             */
+            const auto                    counts = axis.Counts();
+            std::array<std::uint16_t, 10> taps;
+            std::copy(counts.begin(), counts.end(), taps.begin());
+            taps.back() = static_cast<std::uint16_t>(axis.Divisor());
+            [encoder setFragmentBytes:taps.data() length:sizeof(taps) atIndex:1];
+        } else if (!reduce && !sliding) {
+            [encoder setFragmentBytes:weights_.Resolve(kernel.direct_[vertical])
+                               length:(std::abs(radius) + 1) * 4 * sizeof(unsigned)
+                              atIndex:1];
+        }
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+        [encoder endEncoding];
+        previous = output;
+    }
+    return previous;
 }
 
 /**
@@ -375,6 +606,7 @@ id<MTLBuffer> MetalLayer::Capture(
  * @param shift Displacement to apply while reading each input axis, in pixels.
  * @param texture Optional first-axis input attachment with a tightly packed logical plane.
  * @param origin Signed attachment coordinate of the first logical pixel.
+ * @param mask True when only the final alpha channel will be sampled.
  * @throws std::runtime_error If allocation or command encoding fails.
  */
 void MetalLayer::Filter(
@@ -386,14 +618,24 @@ void MetalLayer::Filter(
     const Picasso::Detail::BoxKernel& kernel,
     std::array<int, 2>                shift,
     id<MTLTexture>                    texture,
-    std::array<int, 2>                origin) {
+    std::array<int, 2>                origin,
+    bool                              mask) {
     /*
      * Across two axes the tracked intermediate is read only after the first
      * encoder ends. Single-axis operations never need this allocation.
      */
     const bool separate = kernel.horizontal_[0] && kernel.vertical_[0];
+    /*
+     * Both dispatches must agree on the scratch layout. Single-axis,
+     * clamped, direct or wide kernels retain the full-color representation.
+     */
+    const bool alpha =
+        mask && separate && states_.alpha_strip_ && !texture && !kernel.clamp_ &&
+        !kernel.direct_[0] && !kernel.direct_[1] &&
+        std::accumulate(kernel.horizontal_.begin(), kernel.horizontal_.end(), 0) <= 32 &&
+        std::accumulate(kernel.vertical_.begin(), kernel.vertical_.end(), 0) <= 32;
     if (separate) {
-        Reserve(command.device, scratch_, pitch * size.height * 4);
+        Reserve(command.device, scratch_, pitch * size.height * (alpha ? 1 : 4));
     }
     for (unsigned axis = 0; axis < 2; ++axis) {
         const auto& windows = axis ? kernel.vertical_ : kernel.horizontal_;
@@ -415,10 +657,12 @@ void MetalLayer::Filter(
          * Each strip consumes the combined halo from both ends before
          * writing its nonoverlapping interior. Wide halos use the portable scan.
          */
-        const int    halo     = windows[0] + windows[1] + windows[2];
-        const double sigma    = kernel.direct_[axis];
-        const auto   pipeline = texture ? texture_strip_ : strip_;
-        const bool   compact  = !sigma && pipeline && halo <= 80;
+        const int  halo         = windows[0] + windows[1] + windows[2];
+        const auto coefficients = kernel.direct_[axis];
+        const auto pipeline     = texture ? states_.texture_strip_
+                                  : alpha ? states_.alpha_strip_
+                                          : states_.strip_;
+        const bool compact      = !coefficients && pipeline && halo <= 80;
         if (texture && !compact) {
             source = Capture(
                 command, texture, {origin[0], origin[1], int(size.width), int(size.height)});
@@ -429,7 +673,9 @@ void MetalLayer::Filter(
             throw std::runtime_error("Metal blur encoder unavailable");
         }
         const int span = compact ? (halo <= 32 ? 128 : 256) - 2 * halo : 128;
-        [encoder setComputePipelineState:(sigma ? gaussian_ : compact ? pipeline : blur_)];
+        [encoder setComputePipelineState:(coefficients ? states_.gaussian_
+                                          : compact    ? pipeline
+                                                       : states_.blur_)];
         if (texture) {
             [encoder setTexture:texture atIndex:0];
             [encoder setBytes:origin.data() length:sizeof(origin) atIndex:0];
@@ -441,12 +687,12 @@ void MetalLayer::Filter(
         [encoder setBytes:layout length:sizeof(layout) atIndex:2];
         [encoder setBytes:radii length:sizeof(radii) atIndex:3];
 
-        if (sigma) {
+        if (coefficients) {
             /*
              * Preserve 48 fractional bits without requiring 64-bit shader ALU.
              * Pair symmetric taps in the shader and upload only the positive half.
              */
-            [encoder setBytes:weights_.Resolve(sigma)
+            [encoder setBytes:weights_.Resolve(coefficients)
                        length:(halo + 1) * 4 * sizeof(unsigned)
                       atIndex:4];
             [encoder
@@ -469,17 +715,132 @@ void MetalLayer::Filter(
 
 #if defined(XOS_PICASSO_COVERAGE_CACHE)
 /**
+ * @brief Partition an inline layer at rectangle edges before the first axis.
+ * @param command Pending command on the layer queue.
+ * @param rectangles Integer bounds and premultiplied colors in painter order.
+ * @param kernel Transparent box windows for both axes.
+ * @param dx Horizontal halo in pixels on each side.
+ * @param dy Vertical halo in pixels on each side.
+ * @return True when both passes wrote the retained output, false before any GPU work.
+ * @throws std::runtime_error If device storage or the encoder is unavailable.
+ */
+bool MetalLayer::FilterBands(
+    id<MTLCommandBuffer>              command,
+    std::span<const Instance>         rectangles,
+    const Picasso::Detail::BoxKernel& kernel,
+    int                               dx,
+    int                               dy) {
+    /*
+     * A wide horizontal halo consumes at least half the 256-sample strip.
+     * Smaller windows favor direct texture reads in the attachment pass.
+     * Two words per band encode 64 ordered draws. One byte per physical row
+     * fits up to 129 bands and keeps the complete map in Metal inline storage.
+     */
+    constexpr unsigned kDraws = 64, kMaxRows = 4096;
+    const unsigned     width = placement_[2], height = placement_[3];
+    if (!states_.bands_ || !states_.columns_ || rectangles.size() > kDraws || width > 65535 ||
+        height > kMaxRows || dx < 64 || !dy || dx > 80 || dy > 80 || kernel.direct_[0] ||
+        kernel.direct_[1]) {
+        return false;
+    }
+
+    /*
+     * Pack each top and bottom with the same draw index. Toggling both
+     * endpoints at a shared boundary produces half-open intervals without
+     * temporarily exposing an empty or doubly covered row.
+     */
+    std::array<std::array<unsigned, 2>, 3 * kDraws + 1> bands{};
+    std::array<unsigned, 2 * kDraws>                    edges;
+    unsigned                                            count = 0;
+    for (unsigned i = 0; i < rectangles.size(); ++i) {
+        const auto&    rect = rectangles[i];
+        const unsigned left = unsigned(rect.x_[0]) + dx, right = unsigned(rect.x_[1]) + dx;
+        bands[i]       = {left | (right << 16), rect.color_};
+        edges[count++] = (unsigned(rect.y_[0]) + dy) * kDraws + i;
+        edges[count++] = (unsigned(rect.y_[1]) + dy) * kDraws + i;
+    }
+    std::sort(edges.begin(), edges.begin() + count);
+
+    /*
+     * Every row between two events sees the same ordered list of draws.
+     * Only the GPU evaluates the colors and the three rounded averages.
+     */
+    std::array<std::uint8_t, kMaxRows> rows;
+    unsigned                           first = 0, distinct = 0, visits = 0;
+    std::uint64_t                      active = 0;
+    for (unsigned i = 0; first < height; ++distinct) {
+        const unsigned end       = i < count ? edges[i] / kDraws : height;
+        bands[kDraws + distinct] = {unsigned(active), unsigned(active >> 32)};
+        visits += std::popcount(active);
+        std::fill(rows.begin() + first, rows.begin() + end, std::uint8_t(distinct));
+        while (i < count && edges[i] / kDraws == end) {
+            active ^= std::uint64_t{1} << (edges[i++] % kDraws);
+        }
+        first = end;
+    }
+
+    /*
+     * Bound both the intermediate and repeated per-sample rectangle tests.
+     * Dense overlapping layers are cheaper to rasterize into a texture.
+     */
+    if (distinct * 3 > height || visits > 2 * height) {
+        return false;
+    }
+
+    /*
+     * The default serial compute encoder orders horizontal writes before
+     * the vertical dispatch. The second axis samples the original grid, so
+     * duplicate rows keep their exact multiplicity at every window boundary.
+     */
+    Reserve(command.device, scratch_, NSUInteger(width) * distinct * 4);
+    auto encoder = [command computeCommandEncoder];
+    if (!encoder) {
+        throw std::runtime_error("Metal rectangle filter encoder unavailable");
+    }
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        const auto&    windows  = axis ? kernel.vertical_ : kernel.horizontal_;
+        const unsigned layout[] = {width, axis ? height : distinct, width, axis};
+        const int      radii[]  = {windows[0], windows[1], windows[2], 0};
+        [encoder setComputePipelineState:(axis ? states_.columns_ : states_.bands_)];
+        if (axis) {
+            [encoder setBuffer:scratch_ offset:0 atIndex:0];
+            [encoder setBytes:rows.data() length:height atIndex:4];
+        } else {
+            [encoder setBytes:bands.data() length:(kDraws + distinct) * sizeof(bands[0]) atIndex:0];
+        }
+        [encoder setBuffer:(axis ? rectangle_pixels_ : scratch_) offset:0 atIndex:1];
+        [encoder setBytes:layout length:sizeof(layout) atIndex:2];
+        [encoder setBytes:radii length:sizeof(radii) atIndex:3];
+
+        /*
+         * Each group owns four lines and discards the incomplete halo at
+         * each end of the 128- or 256-sample SIMD strip.
+         */
+        const unsigned halo  = axis ? dy : dx;
+        const unsigned span  = (halo <= 32 ? 128 : 256) - 2 * halo;
+        const unsigned tiles = ((axis ? height : width) + span - 1) / span;
+        const unsigned lines = ((axis ? width : distinct) + 3) / 4;
+        const auto     grid  = axis ? MTLSizeMake(lines, tiles, 1) : MTLSizeMake(tiles, lines, 1);
+        [encoder dispatchThreadgroups:grid threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+    }
+    [encoder endEncoding];
+    return true;
+}
+
+/**
  * @brief Filter complete solid passes while retaining results with an uncut halo.
  * @param command Command owning the pending restore.
  * @param source Inline strips, parent placement and device filter coefficients.
  * @param child Private attachment to populate only on a cache miss.
- * @return Cached or newly filtered pixels, or nil when the pass cannot be retained.
+ * @param direct Receives the texture for short render passes and matching cache hits.
+ * @return Filtered buffer, or nil for a texture or an inapplicable cache.
  * @throws std::runtime_error On filter or texture conversion failure.
  */
 id<MTLBuffer> MetalLayer::FilterRectangles(
-    id<MTLCommandBuffer> command,
-    const PixelSource&   source,
-    id<MTLTexture>       child) {
+    id<MTLCommandBuffer>     command,
+    const PixelSource&       source,
+    id<MTLTexture>           child,
+    id<MTLTexture> __strong& direct) {
     /*
      * Never read a shadow raster for a private attachment. Only the complete
      * inline stream over transparent black is sufficient to prove equality.
@@ -556,31 +917,42 @@ id<MTLBuffer> MetalLayer::FilterRectangles(
         rectangle_kernel_.vertical_ == kernel.vertical_ &&
         rectangle_kernel_.direct_ == kernel.direct_ && rectangles_.size() == count &&
         !std::memcmp(rectangles_.data(), normalized.data(), count * sizeof(Instance))) {
-        return rectangle_pixels_;
+        direct = rectangle_texture_;
+        return direct ? nil : rectangle_pixels_;
     }
     /*
      * Tracked resources order pending readers on the same queue. A command
      * that fails before commit cannot make a new entry eligible for reuse.
      */
     rectangle_command_ = nil;
-    Reserve(command.device, rectangle_pixels_, storage);
-    DrawChild(command, source, child);
-    Filter(
-        command,
-        nil,
-        rectangle_pixels_,
-        MTLSizeMake(columns, rows, 1),
-        columns,
-        kernel,
-        {},
-        child,
-        {x - dx, y - dy});
+    rectangle_texture_ = nil;
+
+    if (CanRenderBlur(kernel, columns, rows)) {
+        DrawChild(command, source, child);
+        direct = FilterTexture(command, child, kernel, 1, {x - dx, y - dy, columns, rows});
+        rectangle_texture_ = direct;
+    } else {
+        Reserve(command.device, rectangle_pixels_, storage);
+        if (!FilterBands(command, {normalized.data(), count}, kernel, dx, dy)) {
+            DrawChild(command, source, child);
+            Filter(
+                command,
+                nil,
+                rectangle_pixels_,
+                MTLSizeMake(columns, rows, 1),
+                columns,
+                kernel,
+                {},
+                child,
+                {x - dx, y - dy});
+        }
+    }
     rectangles_.assign(normalized.begin(), normalized.begin() + count);
     rectangle_kernel_  = kernel;
     rectangle_width_   = columns;
     rectangle_height_  = rows;
     rectangle_command_ = command;
-    return rectangle_pixels_;
+    return direct ? nil : rectangle_pixels_;
 }
 
 /**
@@ -635,9 +1007,10 @@ id<MTLBuffer> MetalLayer::FilterTranslated(
     const auto               rowBytes = NSUInteger(columns) * sizeof(std::uint32_t);
     const std::array<int, 4> placement{
         source.x_ + bounds.left_ - dx, source.y_ + bounds.top_ - dy, width, height};
-    if (producer_ && width == cached_width_ && height == cached_height_ &&
-        h == cached_kernel_.horizontal_ && v == cached_kernel_.vertical_ &&
-        kernel.direct_ == cached_kernel_.direct_) {
+    const bool mask = source.layer_->shadow_color_ != 0;
+    if (producer_ && (!cached_mask_ || mask) && width == cached_width_ &&
+        height == cached_height_ && h == cached_kernel_.horizontal_ &&
+        v == cached_kernel_.vertical_ && kernel.direct_ == cached_kernel_.direct_) {
         /*
          * The padding is known zero by construction. Compare the complete
          * remaining rectangle, including holes and partially transparent pixels.
@@ -686,7 +1059,18 @@ id<MTLBuffer> MetalLayer::FilterTranslated(
         std::fill_n(packed + dx + columns, dx, 0u);
     }
     std::fill_n(input + (rows + dy) * width, dy * width, 0u);
-    Filter(command, cached_input_, cached_output_, MTLSizeMake(width, height, 1), width, kernel);
+    Filter(
+        command,
+        cached_input_,
+        cached_output_,
+        MTLSizeMake(width, height, 1),
+        width,
+        kernel,
+        {},
+        nil,
+        {},
+        mask);
+    cached_mask_   = mask;
     cached_kernel_ = kernel;
     cached_width_  = width;
     cached_height_ = height;
@@ -752,7 +1136,7 @@ id<MTLBuffer> MetalLayer::ProcessImage(
             if (!encoder) {
                 throw std::runtime_error("Metal image encoder unavailable");
             }
-            [encoder setComputePipelineState:image_];
+            [encoder setComputePipelineState:states_.image_];
             [encoder setBuffer:active offset:0 atIndex:0];
             [encoder setBuffer:(shadow ? filtered_ : active) offset:0 atIndex:1];
             [encoder setBytes:settings.data() length:sizeof(settings) atIndex:2];
@@ -763,7 +1147,16 @@ id<MTLBuffer> MetalLayer::ProcessImage(
             [encoder endEncoding];
             if (pad && step.content_) {
                 Filter(
-                    command, filtered_, filtered_, target, width + 1, *step.content_, step.shift_);
+                    command,
+                    filtered_,
+                    filtered_,
+                    target,
+                    width + 1,
+                    *step.content_,
+                    step.shift_,
+                    nil,
+                    {},
+                    true);
             }
         }
     }
@@ -775,17 +1168,19 @@ id<MTLBuffer> MetalLayer::ProcessImage(
  * @param command Command scheduled after any pending clear or earlier geometry.
  * @param target Parent surface, in native BGRA order.
  * @param source Borrowed layer details and parent-relative crop.
+ * @param direct Receives the private texture for a sampled restore.
  * @param pixels Foreground upload whose slot is protected by the submission fence.
  * @param child Private layer attachment or nil for a packed image input.
  * @return Filtered foreground, or nil when the parent can sample the child directly.
  * @throws std::runtime_error If the GPU cannot capture or filter a layer.
  */
 id<MTLBuffer> MetalLayer::Prepare(
-    id<MTLCommandBuffer> command,
-    id<MTLTexture>       target,
-    const PixelSource&   source,
-    id<MTLBuffer>        pixels,
-    id<MTLTexture>       child) {
+    id<MTLCommandBuffer>     command,
+    id<MTLTexture>           target,
+    const PixelSource&       source,
+    id<MTLTexture> __strong& direct,
+    id<MTLBuffer>            pixels,
+    id<MTLTexture>           child) {
 #if defined(XOS_PICASSO_COVERAGE_CACHE)
     placement_ = {};
 #endif
@@ -814,13 +1209,29 @@ id<MTLBuffer> MetalLayer::Prepare(
          * fragment. Read the first axis directly from the target and keep
          * a tight pitch even if that axis requires a packed fallback.
          */
-        const bool direct = texture_strip_ && (dx || dy);
-        pitch_            = direct ? columns : (columns + 63) & ~63;
-        const auto bytes  = NSUInteger(pitch_) * rows * 4;
+        const bool sampleParent = states_.texture_strip_ && (dx || dy);
+        /*
+         * A transparent foreground under source-over leaves only the
+         * filtered parent. Texture fetch preserves the original parent
+         * for a partial clip. Include the full source halo before restoring.
+         */
+        if (sampleParent && empty_foreground_ && !effects.matrix_ &&
+            effects.operation_ == BlendOperator::SOURCE_OVER &&
+            CanRenderBlur(*effects.backdrop_, columns, rows)) {
+            direct = FilterTexture(
+                command,
+                target,
+                *effects.backdrop_,
+                1,
+                {source.x_ - x_, source.y_ - y_, columns, rows});
+            return nil;
+        }
+        pitch_           = sampleParent ? columns : (columns + 63) & ~63;
+        const auto bytes = NSUInteger(pitch_) * rows * 4;
         if (dx || dy) {
             Reserve(command.device, filtered_, bytes);
         }
-        if (!direct) {
+        if (!sampleParent) {
             Reserve(command.device, original_, bytes);
             auto blit = [command blitCommandEncoder];
             if (!blit) {
@@ -839,13 +1250,13 @@ id<MTLBuffer> MetalLayer::Prepare(
         }
         Filter(
             command,
-            direct ? nil : original_,
+            sampleParent ? nil : original_,
             filtered_,
             MTLSizeMake(columns, rows, 1),
             pitch_,
             *effects.backdrop_,
             {},
-            direct ? target : nil,
+            sampleParent ? target : nil,
             {source.x_ - x_, source.y_ - y_});
         if (empty_foreground_) {
             /*
@@ -856,10 +1267,22 @@ id<MTLBuffer> MetalLayer::Prepare(
             return (dx || dy) ? filtered_ : original_;
         }
     }
+    if (child && effects.scale_ > 1) {
+        /*
+         * Integer translations generally change the phase of a reduced
+         * image. Never reuse the translation-only full-resolution cache.
+         */
+        if (source.initial_) {
+            DrawChild(command, source, child);
+        }
+        direct = FilterTexture(command, child, *effects.content_, effects.scale_);
+        return nil;
+    }
     if (child) {
 #if defined(XOS_PICASSO_COVERAGE_CACHE)
         if (effects.content_ && !effects.backdrop_ && !effects.content_->clamp_) {
-            if (auto retained = FilterRectangles(command, source, child)) {
+            auto retained = FilterRectangles(command, source, child, direct);
+            if (direct || retained) {
                 return retained;
             }
         }
@@ -873,6 +1296,11 @@ id<MTLBuffer> MetalLayer::Prepare(
         }
         if (!effects.content_) {
             return effects.backdrop_ ? Capture(command, child) : nil;
+        }
+        if (!effects.backdrop_ && !effects.shadow_color_ && !effects.shift_[0] &&
+            !effects.shift_[1] && CanRenderBlur(*effects.content_, width, height)) {
+            direct = FilterTexture(command, child, *effects.content_, 1);
+            return nil;
         }
         pixels = nil;
     }
@@ -918,7 +1346,9 @@ id<MTLBuffer> MetalLayer::Prepare(
         width,
         kernel,
         effects.shift_,
-        child);
+        child,
+        {},
+        effects.shadow_color_ != 0);
     return result;
 }
 
@@ -938,19 +1368,37 @@ void MetalLayer::Bind(id<MTLRenderCommandEncoder> encoder, const LayerEffects& e
         [encoder setFragmentBytes:placement_.data() length:sizeof(placement_) atIndex:1];
     }
 #endif
-    auto settings = ColorSettings(effects, x_, y_, pitch_);
-    settings[74]  = empty_foreground_;
+    /*
+     * Foreground-only restores reuse the otherwise inactive backdrop origin
+     * for the resolution divisor and the low-resolution sampling edge rule.
+     */
+    auto settings = effects.backdrop_ ? ColorSettings(effects, x_, y_, pitch_)
+                                      : ColorSettings(
+                                            effects,
+                                            int(effects.scale_),
+                                            int(effects.content_ && effects.content_->clamp_),
+                                            0);
+    settings[74]  = effects.backdrop_ && empty_foreground_;
     [encoder setFragmentBytes:settings.data() length:sizeof(settings) atIndex:2];
-    if (effects.backdrop_) {
-        [encoder setRenderPipelineState:backdrop_];
+    if (effects.backdrop_ && !direct) {
+        [encoder setRenderPipelineState:states_.backdrop_];
         [encoder setFragmentBuffer:original_ offset:0 atIndex:3];
         const auto& blur     = *effects.backdrop_;
         const bool  identity = !blur.horizontal_[0] && !blur.vertical_[0];
         [encoder setFragmentBuffer:(identity ? original_ : filtered_) offset:0 atIndex:4];
     } else if (direct) {
-        [encoder setRenderPipelineState:direct_];
+        /*
+         * Keep the full color pipeline for channel routing and transforms.
+         * Plain source-over needs only reconstruction and clip modulation.
+         */
+        const bool simple = states_.over_ && !effects.backdrop_ && !effects.matrix_ &&
+                            effects.operation_ == BlendOperator::SOURCE_OVER &&
+                            effects.saturation_ == 256 && effects.gain_ == 512 &&
+                            effects.bias_ == 0 && effects.alpha_scale_ == 512 &&
+                            effects.shifts_ == std::array<unsigned, 3>{0, 8, 16};
+        [encoder setRenderPipelineState:(simple ? states_.over_ : states_.direct_)];
     } else {
-        [encoder setRenderPipelineState:(effects.shadow_color_ ? shadow_ : layer_)];
+        [encoder setRenderPipelineState:(effects.shadow_color_ ? states_.shadow_ : states_.layer_)];
     }
 }
 

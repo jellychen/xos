@@ -249,7 +249,9 @@ extern "C" [[noreturn]] void _start() noexcept {
             _exit(3);
         }
     }
-#if defined(__aarch64__)
+    /*
+     * All native targets now own heap-backed duplicates independent of the literals.
+     */
     char* full = strdup("native");
     char* part = strndup("bounded", 3);
     if (!full || !part || strcmp(full, "native") || strcmp(part, "bou")) {
@@ -257,6 +259,5 @@ extern "C" [[noreturn]] void _start() noexcept {
     }
     free(part);
     free(full);
-#endif
     _exit(0);
 }

@@ -4,6 +4,9 @@
  */
 
 #include "arch/foreground.h"
+#include "abi/file.h"
+#include "abi/foreground-spawn.h"
+#include "user/launch.h"
 #include "abi/path-arguments.h"
 #include "abi/positioned-io.h"
 #include "user/directory-stream.h"
@@ -11,12 +14,15 @@
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
 #include "user/include/poll.h"
+#include "user/include/pthread.h"
 #include "user/include/sched.h"
 #include "user/include/stdio.h"
 #include "user/include/sys/wait.h"
 #include "user/include/sys/mount.h"
+#include "user/include/sys/mman.h"
 #include "user/include/sys/stat.h"
 #include "user/include/sys/uio.h"
+#include "user/include/time.h"
 #include "user/include/unistd.h"
 
 #include <stdarg.h>
@@ -53,6 +59,74 @@ extern "C" int* MiniOSErrno() noexcept {
         (reinterpret_cast<uintptr_t>(&marker) - kForegroundBase) / kForegroundPageBytes;
     const auto first = page - page % kForegroundStackStride;
     return reinterpret_cast<int*>(kForegroundBase + first * kForegroundPageBytes);
+}
+
+/**
+ * @brief Reads a native clock into caller storage.
+ * @param clock Clock identifier.
+ * @param output Receives seconds and nanoseconds.
+ * @return Zero or minus one with errno set.
+ */
+extern "C" int clock_gettime(clockid_t clock, timespec* output) noexcept {
+    return Result(
+        InvokeForeground(Syscall::CLOCK_GETTIME, clock, reinterpret_cast<uintptr_t>(output), 0));
+}
+
+/**
+ * @brief Reads a clock's resolution or checks its availability.
+ * @param clock Clock identifier.
+ * @param output Optional timestamp destination.
+ * @return Zero or minus one with errno set.
+ */
+extern "C" int clock_getres(clockid_t clock, timespec* output) noexcept {
+    return Result(
+        InvokeForeground(Syscall::CLOCK_GETRES, clock, reinterpret_cast<uintptr_t>(output), 0));
+}
+
+/**
+ * @brief Sleeps to a relative or absolute clock deadline.
+ * @param clock Clock identifier.
+ * @param flags Zero or TIMER_ABSTIME.
+ * @param request Requested duration or absolute timestamp.
+ * @param remaining Reserved for interrupted relative sleeps.
+ * @return Zero or a positive error number without changing errno.
+ */
+extern "C" int clock_nanosleep(
+    clockid_t                  clock,
+    int                        flags,
+    const timespec*            request,
+    [[maybe_unused]] timespec* remaining) noexcept {
+    return static_cast<int>(-InvokeForeground(
+        Syscall::CLOCK_NANOSLEEP, clock, flags, reinterpret_cast<uintptr_t>(request)));
+}
+
+/**
+ * @brief Blocks only the calling thread for the requested duration.
+ * @param request Relative duration.
+ * @param remaining Optional interrupted sleep remainder.
+ * @return Zero or minus one with errno set.
+ */
+extern "C" int nanosleep(const timespec* request, timespec* remaining) noexcept {
+    return Result(-clock_nanosleep(CLOCK_MONOTONIC, 0, request, remaining));
+}
+
+/**
+ * @brief Reports limits for the current foreground execution model.
+ * @param name Query identifier from unistd.h.
+ * @return Configured value or minus one with errno set for an unknown name.
+ */
+extern "C" long sysconf(int name) noexcept {
+    switch (name) {
+    case _SC_OPEN_MAX:                     return XOS::MiniOS::Abi::kInitialDescriptorLimit;
+    case _SC_SEM_VALUE_MAX:                return SEM_VALUE_MAX;
+    case _SC_THREAD_DESTRUCTOR_ITERATIONS: return PTHREAD_DESTRUCTOR_ITERATIONS;
+    case _SC_THREAD_KEYS_MAX:              return PTHREAD_KEYS_MAX;
+    case _SC_PAGESIZE:                     return XOS::MiniOS::Detail::kForegroundPageBytes;
+    case _SC_IOV_MAX:                      return IOV_MAX;
+    case _SC_NPROCESSORS_CONF:
+    case _SC_NPROCESSORS_ONLN: return Result(InvokeForeground(Syscall::CPU_COUNT, 0, 0, 0));
+    default:                   return Result(-EINVAL);
+    }
 }
 
 /**
@@ -97,6 +171,25 @@ extern "C" int fcntl(int fd, int command, ...) noexcept {
     default: errno = EINVAL; return -1;
     }
     return Result(InvokeForeground(Syscall::FCNTL, fd, command, value));
+}
+
+/**
+ * @brief Creates a pipe with atomically installed inheritance flags.
+ * @param fds Output pair in reader, writer order.
+ * @param flags Combination of O_CLOEXEC, O_CLOFORK and O_NONBLOCK.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int pipe2(int fds[2], int flags) noexcept {
+    return Result(InvokeForeground(Syscall::PIPE2, reinterpret_cast<uintptr_t>(fds), flags, 0));
+}
+
+/**
+ * @brief Creates a blocking pipe with both endpoints inheritable.
+ * @param fds Output pair in reader, writer order.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int pipe(int fds[2]) noexcept {
+    return pipe2(fds, 0);
 }
 
 /**
@@ -182,11 +275,16 @@ extern "C" int poll(pollfd* descriptors, nfds_t count, int timeout) noexcept {
 }
 
 /**
- * @brief Creates a direct child of the foreground task.
+ * @brief Creates a direct child without invoking registered fork callbacks.
  * @return Child identifier, zero in the child, or -1.
  */
-extern "C" pid_t fork() noexcept {
-    return Result(InvokeForeground(Syscall::FORK, 0, 0, 0));
+extern "C" pid_t _Fork() noexcept {
+    const auto result = InvokeForeground(Syscall::FORK, 0, 0, 0);
+    /*
+     * Foreground tasks cannot duplicate a live peer group or a direct child.
+     * Report the process creation limit through the public fork interface.
+     */
+    return Result(result == -EBUSY || result == -ENOTSUP ? -EAGAIN : result);
 }
 
 /**
@@ -560,4 +658,127 @@ renameat(int old_dirfd, const char* old_path, int new_dirfd, const char* new_pat
  */
 extern "C" int rename(const char* old_path, const char* new_path) noexcept {
     return renameat(AT_FDCWD, old_path, AT_FDCWD, new_path);
+}
+
+/**
+ * @brief Replaces the current executable after staging both startup vectors.
+ * @param path Executable path relative to the current directory or absolute.
+ * @param argv Null-terminated argument vector.
+ * @param envp Optional null-terminated environment vector.
+ * @return Minus one with errno set on failure. Success enters the replacement.
+ */
+extern "C" int execve(const char* path, char* const argv[], char* const envp[]) noexcept {
+    return Result(InvokeForeground(
+        Syscall::EXECVE,
+        reinterpret_cast<uintptr_t>(path),
+        reinterpret_cast<uintptr_t>(argv),
+        reinterpret_cast<uintptr_t>(envp)));
+}
+
+/**
+ * @brief Attempts one candidate without retrying file action errors as lookup failures.
+ * @param pid Optional output child identifier.
+ * @param path Candidate executable name.
+ * @param actions Optional ordered actions.
+ * @param attributes Optional scheduling settings.
+ * @param argv Null-terminated arguments.
+ * @param envp Optional environment.
+ * @return Zero, positive lookup errno or negative setup errno.
+ */
+int XOS::MiniOS::User::SpawnCandidate(
+    pid_t*                            pid,
+    const char*                       path,
+    const posix_spawn_file_actions_t* actions,
+    const posix_spawnattr_t*          attributes,
+    char* const                       argv[],
+    char* const                       envp[]) noexcept {
+    const Abi::ForegroundSpawn request{
+        reinterpret_cast<uintptr_t>(argv),
+        reinterpret_cast<uintptr_t>(envp),
+        reinterpret_cast<uintptr_t>(actions),
+        reinterpret_cast<uintptr_t>(attributes)};
+    return static_cast<int>(InvokeForeground(
+        Abi::Syscall::SPAWN_CANDIDATE,
+        reinterpret_cast<uintptr_t>(pid),
+        reinterpret_cast<uintptr_t>(path),
+        reinterpret_cast<uintptr_t>(&request)));
+}
+
+/**
+ * @brief Creates a direct child using the named executable.
+ * @param pid Optional output child identifier.
+ * @param path Executable pathname.
+ * @param actions Optional ordered actions.
+ * @param attributes Optional process settings.
+ * @param argv Null-terminated arguments.
+ * @param envp Optional environment.
+ * @return Zero or a positive error without changing errno.
+ */
+extern "C" int posix_spawn(
+    pid_t*                            pid,
+    const char*                       path,
+    const posix_spawn_file_actions_t* actions,
+    const posix_spawnattr_t*          attributes,
+    char* const                       argv[],
+    char* const                       envp[]) noexcept {
+    const int result =
+        XOS::MiniOS::User::SpawnCandidate(pid, path, actions, attributes, argv, envp);
+    return result < 0 ? -result : result;
+}
+
+/**
+ * @brief Maps a zero-filled region in the native foreground window.
+ * @param address Optional placement hint.
+ * @param length Nonzero byte count.
+ * @param protection Requested data permissions.
+ * @param flags Private or shared anonymous mapping flags.
+ * @param fd Unused descriptor, must be minus one.
+ * @param offset Anonymous mappings require a zero offset.
+ * @return Page-aligned storage or MAP_FAILED with errno set.
+ */
+extern "C" void*
+mmap(void* address, size_t length, int protection, int flags, int fd, off_t offset) noexcept {
+    if (!length || !(flags & (MAP_PRIVATE | MAP_SHARED)) ||
+        (flags & (MAP_PRIVATE | MAP_SHARED)) == (MAP_PRIVATE | MAP_SHARED)) {
+        errno = EINVAL;
+        return MAP_FAILED;
+    }
+    if (flags != (MAP_PRIVATE | MAP_ANONYMOUS) && flags != (MAP_SHARED | MAP_ANONYMOUS)) {
+        errno = ENOTSUP;
+        return MAP_FAILED;
+    }
+    if (fd != -1 || offset) {
+        errno = EINVAL;
+        return MAP_FAILED;
+    }
+    /*
+     * The allocator always chooses the first free interval. Use the first
+     * register for the sharing mode after discarding the optional hint.
+     */
+    static_cast<void>(address);
+    return reinterpret_cast<void*>(Result(
+        InvokeForeground(Syscall::MMAP,flags & (MAP_PRIVATE|MAP_SHARED), length, protection)));
+}
+
+/**
+ * @brief Updates anonymous page permissions without losing page contents.
+ * @param address Page-aligned base.
+ * @param length Positive span in bytes.
+ * @param protection Requested data permissions.
+ * @return Zero on success or minus one with errno set.
+ */
+extern "C" int mprotect(void* address, size_t length, int protection) noexcept {
+    return Result(InvokeForeground(
+        Syscall::MPROTECT, reinterpret_cast<uintptr_t>(address), length, protection));
+}
+
+/**
+ * @brief Releases anonymous pages, ignoring already unmapped holes.
+ * @param address Page-aligned base.
+ * @param length Positive span in bytes.
+ * @return Zero on success or minus one with errno set.
+ */
+extern "C" int munmap(void* address, size_t length) noexcept {
+    return Result(
+        InvokeForeground(Syscall::MUNMAP, reinterpret_cast<uintptr_t>(address), length, 0));
 }

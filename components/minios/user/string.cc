@@ -5,9 +5,7 @@
 
 #include "user/include/string.h"
 #include "user/include/strings.h"
-#if defined(__aarch64__)
 #include "user/include/stdlib.h"
-#endif
 
 #include <stdint.h>
 
@@ -579,7 +577,6 @@ extern "C" size_t strxfrm(char* destination, const char* source, size_t capacity
     return strlcpy(destination, source, capacity);
 }
 
-#if defined(__aarch64__)
 /**
  * @brief Duplicates a string on the native heap.
  * @param text NUL-terminated byte string.
@@ -604,4 +601,3 @@ extern "C" char* strndup(const char* text, size_t count) noexcept {
 extern "C" char* strdup(const char* text) noexcept {
     return strndup(text, SIZE_MAX);
 }
-#endif

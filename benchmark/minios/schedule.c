@@ -14,6 +14,7 @@
 #include "user/include/unistd.h"
 #define GetPolicy sched_getscheduler
 #define SetPolicy sched_setscheduler
+#define PREVIOUS_RR SCHED_RR
 #define GetPriority sched_getparam
 #define SetPriority sched_setparam
 #else
@@ -27,6 +28,7 @@
 /*
  * musl 1.2.5 stubs these four process wrappers but implements its pthread policy functions.
  */
+#define PREVIOUS_RR 0
 #define GetPolicy(pid) syscall(SYS_sched_getscheduler, (pid))
 #define SetPolicy(pid, policy, parameters) \
     syscall(SYS_sched_setscheduler, (pid), (policy), (parameters))
@@ -106,7 +108,7 @@ static int CheckScheduling(void) {
      * Lowering the caller makes all four workers outrank it immediately.
      */
     parameter.sched_priority = 0;
-    if (SetPolicy(0, SCHED_OTHER, &parameter) != 0 ||
+    if (SetPolicy(0, SCHED_OTHER, &parameter) != PREVIOUS_RR ||
         __atomic_load_n(&eventCount, __ATOMIC_RELAXED) != 8) {
         return 6;
     }
@@ -171,7 +173,7 @@ static int CheckThreadAttributes(void) {
     const struct sched_param ordinary = {0};
     if (pthread_attr_setschedparam(&attributes, &ordinary) != 0 ||
         !CreateWithPriority(&attributes, 0) || pthread_attr_destroy(&attributes) != 0 ||
-        SetPolicy(0, SCHED_OTHER, &ordinary) != 0) {
+        SetPolicy(0, SCHED_OTHER, &ordinary) != PREVIOUS_RR) {
         return 4;
     }
     return 0;
@@ -217,7 +219,7 @@ static int CheckSemaphorePriority(void) {
         sem_post(&priorityGate) != 0 || sem_wait(&priorityDone) != 0 || priorityWinner != 2 ||
         pthread_join(waiters[0], 0) != 0 || pthread_join(waiters[1], 0) != 0 ||
         sem_destroy(&priorityGate) != 0 || sem_destroy(&priorityDone) != 0 ||
-        SetPolicy(0, SCHED_OTHER, &normal) != 0) {
+        SetPolicy(0, SCHED_OTHER, &normal) != PREVIOUS_RR) {
         return 9;
     }
     return 0;
@@ -245,7 +247,7 @@ static int CheckSpawnAttributes(void) {
         posix_spawnattr_getschedpolicy(&attributes, &policy) != 0 || policy != SCHED_OTHER ||
         posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSCHEDPARAM) != 0 ||
         SetPolicy(0, SCHED_RR, &parent) != 0 || !SpawnWithPriority(&attributes, "31") ||
-        SetPolicy(0, SCHED_OTHER, &ordinary) != 0) {
+        SetPolicy(0, SCHED_OTHER, &ordinary) != PREVIOUS_RR) {
         return 5;
     }
 
@@ -264,7 +266,8 @@ static int CheckSpawnAttributes(void) {
         waitpid(-1, 0, WNOHANG) != -1 || errno != ECHILD ||
         posix_spawnattr_setschedparam(&attributes, &ordinary) != 0 ||
         SetPolicy(0, SCHED_RR, &parent) != 0 || !SpawnWithPriority(&attributes, "0") ||
-        SetPolicy(0, SCHED_OTHER, &ordinary) != 0 || posix_spawnattr_destroy(&attributes) != 0) {
+        SetPolicy(0, SCHED_OTHER, &ordinary) != PREVIOUS_RR ||
+        posix_spawnattr_destroy(&attributes) != 0) {
         return 7;
     }
     return 0;
@@ -319,8 +322,9 @@ static int CheckFairWake(void) {
     struct timespec       before;
     struct timespec       after;
     const struct timespec sleep = {.tv_nsec = 125000000};
-    if (SetPolicy(0, SCHED_OTHER, &ordinary) != 0 || clock_gettime(CLOCK_MONOTONIC, &before) != 0 ||
-        nanosleep(&sleep, 0) != 0 || clock_gettime(CLOCK_MONOTONIC, &after) != 0) {
+    if (SetPolicy(0, SCHED_OTHER, &ordinary) != PREVIOUS_RR ||
+        clock_gettime(CLOCK_MONOTONIC, &before) != 0 || nanosleep(&sleep, 0) != 0 ||
+        clock_gettime(CLOCK_MONOTONIC, &after) != 0) {
         return 3;
     }
     const unsigned visited = __atomic_load_n(&activeHogs, __ATOMIC_RELAXED);

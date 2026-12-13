@@ -45,12 +45,29 @@ struct Registration {
 };
 
 constinit Registration* g_first = nullptr;
-}  // namespace
 
-extern "C" int pthread_atfork(Handler prepare, Handler parent, Handler child) noexcept {
+/**
+ * @brief Reserves one permanent entry without inheriting a held allocator lock.
+ * @return Exclusive storage or null on exhaustion, preserving caller errno.
+ */
+Registration* ReserveRegistration() noexcept {
     const int saved = errno;
     auto*     node  = static_cast<Registration*>(malloc(sizeof(Registration)));
     errno           = saved;
+    return node;
+}
+
+}  // namespace
+
+/**
+ * @brief Publishes one callback group after initializing its links.
+ * @param prepare Optional handler before duplication.
+ * @param parent Optional handler after the parent returns or duplication fails.
+ * @param child Optional handler in the child.
+ * @return Zero or ENOMEM without changing errno.
+ */
+extern "C" int pthread_atfork(Handler prepare, Handler parent, Handler child) noexcept {
+    auto* node = ReserveRegistration();
     if (!node) {
         return ENOMEM;
     }
@@ -68,6 +85,10 @@ extern "C" int pthread_atfork(Handler prepare, Handler parent, Handler child) no
     }
 }
 
+/**
+ * @brief Calls prepare handlers in reverse order and completion handlers in order.
+ * @return Child identifier, zero in the child, or -1 with the duplication error.
+ */
 extern "C" pid_t fork() noexcept {
     auto* first = __atomic_load_n(&g_first, __ATOMIC_ACQUIRE);
     if (!first) {

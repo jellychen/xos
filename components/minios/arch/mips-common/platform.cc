@@ -8,6 +8,7 @@
 #include "arch/alarm.h"
 #include "arch/entry.h"
 #include "arch/foreground.h"
+#include "arch/foreground-clock.h"
 #include "drivers/mmio.h"
 #include "drivers/uart16550.h"
 #include "kernel/alarm.h"
@@ -88,6 +89,14 @@ void ArmConsoleInterrupt() noexcept {
 }
 
 /**
+ * @brief Uses the same 24Kf Count rate for timestamps and one-shot interrupts.
+ * @return Native counter ticks per second.
+ */
+uint32_t StartBoardCounter() noexcept {
+    return kTicksPerMillisecond * 1000;
+}
+
+/**
  * @brief Arms the CP0 Count/Compare interrupt for the requested interval.
  * @param milliseconds Requested interval.
  * @return Milliseconds loaded into the comparator.
@@ -95,14 +104,32 @@ void ArmConsoleInterrupt() noexcept {
 unsigned ArmKernelAlarm(unsigned milliseconds) noexcept {
     constexpr unsigned limit    = INT32_MAX / kTicksPerMillisecond;
     const unsigned     interval = milliseconds < limit ? milliseconds : limit;
-    uint32_t           count;
-    uint32_t           status;
-    asm volatile("mfc0 %0, $9; mfc0 %1, $12" : "=r"(count), "=r"(status));
-    asm volatile("mtc0 %0, $11; mtc0 %1, $12; ehb"
-                 :
-                 : "r"(count + interval * kTicksPerMillisecond), "r"(status | kTimerMask)
-                 : "memory");
-    return interval;
+    const uint32_t     ticks    = interval * kTicksPerMillisecond;
+    for (;;) {
+        uint32_t count;
+        uint32_t status;
+        asm volatile("mfc0 %0, $9; mfc0 %1, $12" : "=r"(count), "=r"(status));
+        asm volatile("mtc0 %0, $11; mtc0 %1, $12; ehb"
+                     :
+                     : "r"(count + ticks), "r"(status | kTimerMask)
+                     : "memory");
+
+        /*
+         * A vCPU can be descheduled between reading Count and writing Compare.
+         * If the match was missed, waiting for a full counter wrap would stall
+         * both preemption and idle wakeups. Preserve an already pending IRQ.
+         */
+        uint32_t now;
+        asm volatile("mfc0 %0, $9" : "=r"(now));
+        if (!ticks || now - count < ticks) {
+            return interval;
+        }
+        uint32_t cause;
+        asm volatile("mfc0 %0, $13" : "=r"(cause));
+        if (cause & kTimerPending) {
+            return interval;
+        }
+    }
 }
 
 /**

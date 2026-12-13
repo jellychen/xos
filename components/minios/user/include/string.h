@@ -261,7 +261,6 @@ int strcoll(const char* left, const char* right) MINIOS_POSIX_NOEXCEPT;
  */
 size_t strxfrm(char* destination, const char* source, size_t capacity) MINIOS_POSIX_NOEXCEPT;
 
-#if defined(__aarch64__)
 /**
  * @brief Duplicates a string on the native heap.
  * @param text NUL-terminated byte string.
@@ -269,16 +268,13 @@ size_t strxfrm(char* destination, const char* source, size_t capacity) MINIOS_PO
  * @return Owned terminated copy or null with ENOMEM.
  */
 char* strndup(const char* text, size_t count) MINIOS_POSIX_NOEXCEPT;
-#endif
 
-#if defined(__aarch64__)
 /**
  * @brief Duplicates a string on the native heap.
  * @param text NUL-terminated byte string.
  * @return Owned terminated copy or null with ENOMEM.
  */
 char* strdup(const char* text) MINIOS_POSIX_NOEXCEPT;
-#endif
 
 /**
  * @brief Looks up the C locale text for an error.

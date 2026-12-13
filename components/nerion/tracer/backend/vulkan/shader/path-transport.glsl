@@ -52,6 +52,7 @@ struct PathSurface {
     bool thinWalled;
     bool front;
     vec3 glossScale;
+    vec4 emission;
 };
 
 struct PathScatter {
@@ -165,13 +166,84 @@ vec3 PathBarycentric(TraceHit hit) {
     return vec3(1 - hit.u - hit.v, hit.u, hit.v);
 }
 
-vec4 PathVertexColor(uvec3 indices, vec3 weights, uint colorBase) {
-    if (colorBase == 0u) {
-        return vec4(1);
+/**
+ * Resolve both taps independently at a wrap seam, including negative UVs.
+ */
+int PathTexel(int index, int size, uint wrap) {
+    if (wrap == 0u) return clamp(index, 0, size - 1);
+    int period = wrap == 1u ? size : 2 * size;
+    int tap = index % period;
+    if (tap < 0) tap += period;
+    return tap < size ? tap : period - 1 - tap;
+}
+
+/**
+ * Read a packed RGBA8 texel. Decode only RGB before filtering, keeping coverage linear.
+ */
+vec4 PathTexelColor(uint base, ivec2 pixel, ivec2 size, uint flags) {
+    int x = PathTexel(pixel.x, size.x, flags & 3u);
+    int y = PathTexel(pixel.y, size.y, (flags >> 2u) & 3u);
+    uint index = uint(y * size.x + x);
+    vec4 color = unpackUnorm4x8(sceneWords[sceneWords[1] + 4u * base + index]);
+    if ((flags & 32u) != 0u) {
+        vec3 high = pow((color.rgb + 0.055f) / 1.055f, vec3(2.4f));
+        color.rgb = mix(high, color.rgb / 12.92f, lessThanEqual(color.rgb, vec3(0.04045f)));
     }
-    return PathLoadAttribute(colorBase + indices.x) * weights.x +
-           PathLoadAttribute(colorBase + indices.y) * weights.y +
-           PathLoadAttribute(colorBase + indices.z) * weights.z;
+    return color;
+}
+
+/**
+ * Reduce unbounded coordinates before integer conversion, matching the host sampler.
+ */
+float PathCoordinate(float value, uint wrap) {
+    if (isnan(value) || isinf(value)) return 0.0f;
+    if (wrap == 0u) return clamp(value, 0.0f, 1.0f);
+    float period = wrap == 1u ? 1.0f : 2.0f;
+    return mod(value, period);
+}
+
+/**
+ * Interpolate the draw's selected UV set and sample at texel centers.
+ */
+vec4 PathBaseMap(uint block, uvec3 indices, vec3 weights) {
+    vec4 header = PathLoadAttribute(block);
+    ivec2 size = ivec2(header.xy);
+    uint uvBase = uint(header.z);
+    uint flags = uint(header.w);
+    vec2 uv = PathLoadAttribute(uvBase + indices.x).xy * weights.x +
+              PathLoadAttribute(uvBase + indices.y).xy * weights.y +
+              PathLoadAttribute(uvBase + indices.z).xy * weights.z;
+    float u = dot(PathLoadAttribute(block + 1u).xyz, vec3(uv, 1));
+    float v = dot(PathLoadAttribute(block + 2u).xyz, vec3(uv, 1));
+    vec2 st = vec2(PathCoordinate(u, flags & 3u), PathCoordinate(v, (flags >> 2u) & 3u));
+    vec2 point = st * vec2(size) - 0.5f;
+    uint base = block + 3u;
+    if ((flags & 16u) == 0u) {
+        return PathTexelColor(base, ivec2(floor(point + 0.5f)), size, flags);
+    }
+    ivec2 lo = ivec2(floor(point));
+    vec2 t = fract(point);
+    vec4 a = PathTexelColor(base, lo, size, flags);
+    vec4 b = PathTexelColor(base, lo + ivec2(1, 0), size, flags);
+    vec4 c = PathTexelColor(base, lo + ivec2(0, 1), size, flags);
+    vec4 d = PathTexelColor(base, lo + ivec2(1, 1), size, flags);
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
+/**
+ * Unmapped draws retain their normal vertex tint even in a mixed scene.
+ */
+vec4 PathVertexColor(uvec3 indices, vec3 weights, uint colorBase, uint block) {
+    vec4 tint = vec4(1);
+    if (colorBase != 0u) {
+        tint = PathLoadAttribute(colorBase + indices.x) * weights.x +
+               PathLoadAttribute(colorBase + indices.y) * weights.y +
+               PathLoadAttribute(colorBase + indices.z) * weights.z;
+    }
+    if (kPathColorMap && block != 0u) {
+        tint *= PathBaseMap(block, indices, weights);
+    }
+    return tint;
 }
 
 TraceHit PathIntersect(
@@ -194,7 +266,8 @@ TraceHit PathIntersect(
                 return hit;
             }
             float alpha = material.coverageFlagsModel.y *
-                          PathVertexColor(face.verticesAndMaterial.xyz, PathBarycentric(hit), face.geometricBits.w).a;
+                          PathVertexColor(face.verticesAndMaterial.xyz, PathBarycentric(hit), face.geometricBits.w,
+                                          uint(material.transmissionIorThin.w)).a;
             if (alpha >= cutoff &&
                 (!blend || alpha >= 1 || (alpha > 0 && PathRandom(rng) < alpha))) {
                 return hit;
@@ -205,6 +278,64 @@ TraceHit PathIntersect(
         ray.origin.w = uintBitsToFloat(max(nearBits + 1u, 0x00800000u));
     }
     return TraceHit(ray.direction.w, 0, 0, kPathMiss);
+}
+
+/**
+ * Tangents are interpolated after deformation. When absent, derive the frame from
+ * the selected UV plane and world edges. Degenerate UVs retain the smooth normal.
+ */
+vec3 PathMappedNormal(uint extra, uvec3 ids, vec3 weights, vec3 normal, bool front) {
+    vec4 maps = PathLoadAttribute(extra);
+    uint image = uint(maps.x);
+    vec4 frame = PathLoadAttribute(extra + 1u);
+    vec3 mapped = PathBaseMap(image, ids, weights).xyz * 2.0f - 1.0f;
+    vec3 result;
+    if (frame.z != 0.0f) {
+        result = PathLoadAttribute(extra + 3u).xyz * mapped.x +
+                 PathLoadAttribute(extra + 4u).xyz * mapped.y +
+                 PathLoadAttribute(extra + 5u).xyz * mapped.z;
+        if (!front) result = -result;
+    } else {
+        uint base = uint(frame.x);
+        vec4 tangent = vec4(0);
+        if (base != 0u) {
+            tangent = PathLoadAttribute(base + ids.x) * weights.x + PathLoadAttribute(base + ids.y) * weights.y +
+                      PathLoadAttribute(base + ids.z) * weights.z;
+        }
+        if (dot(tangent.xyz, tangent.xyz) < 1e-12f || tangent.w == 0.0f) {
+            uint uv = uint(PathLoadAttribute(image).z);
+            vec2 a = PathLoadAttribute(uv + ids.x).xy;
+            vec2 b = PathLoadAttribute(uv + ids.y).xy - a;
+            vec2 c = PathLoadAttribute(uv + ids.z).xy - a;
+            float det = b.x * c.y - c.x * b.y;
+            if (abs(det) <= 1e-12f) return normal;
+            uint start = uint(frame.y);
+            vec3 p = PathLoadAttribute(start + ids.x).xyz;
+            vec3 e1 = PathLoadAttribute(start + ids.y).xyz - p;
+            vec3 e2 = PathLoadAttribute(start + ids.z).xyz - p;
+            tangent.xyz = (c.y * e1 - b.y * e2) / det;
+            vec3 second = (b.x * e2 - c.x * e1) / det;
+            tangent.w = dot(cross(normal, tangent.xyz), second) < 0.0f ? -1.0f : 1.0f;
+        }
+        vec3 axis = tangent.xyz - normal * dot(normal, tangent.xyz);
+        if (dot(axis, axis) <= 0.0f) return normal;
+        axis = normalize(axis);
+        vec3 second = cross(normal, axis) * (tangent.w < 0.0f ? -1.0f : 1.0f);
+        result = axis * (mapped.x * maps.z) + second * (mapped.y * maps.w) + normal * mapped.z;
+    }
+    float norm2 = dot(result, result);
+    return norm2 > 0.0f && PathIsFinite(norm2) ? result * inversesqrt(norm2) : normal;
+}
+
+/**
+ * RGB is emitted radiance. Alpha carries the area density for the reverse MIS weight.
+ */
+vec4 PathEmission(uint extra, uvec3 ids, vec3 weights) {
+    vec4 light = PathLoadAttribute(extra + 2u);
+    if (light.w > 0.0f) {
+        light.xyz *= PathBaseMap(uint(light.w), ids, weights).xyz;
+    }
+    return vec4(light.xyz, PathLoadAttribute(extra + 1u).w);
 }
 
 PathSurface PathReadSurface(
@@ -230,11 +361,27 @@ PathSurface PathReadSurface(
             }
         }
     }
+    vec4 emission = vec4(0);
+    uint extra = uint(material.absorption.w);
+    if (kPathColorMap && extra != 0u) {
+        vec4 maps = PathLoadAttribute(extra);
+        if (maps.x != 0.0f) {
+            normal = PathMappedNormal(extra, indices, weights, normal, front);
+            if (!(dot(normal, geometric) > 0.0f && dot(normal, ray.direction.xyz) < 0.0f)) {
+                normal = geometric;
+            }
+        }
+        if (maps.y != 0.0f) {
+            material.specularMetalness.xyz *= PathBaseMap(uint(maps.y), indices, weights).r;
+        }
+        emission = PathEmission(extra, indices, weights);
+    }
     return PathSurface(
         ray.origin.xyz + hit.distance * ray.direction.xyz,
         normal,
         geometric,
-        max(material.colorRoughness.xyz * PathVertexColor(indices, weights, face.geometricBits.w).xyz, 0.0f),
+        max(material.colorRoughness.xyz * PathVertexColor(indices, weights, face.geometricBits.w,
+                                                           uint(material.transmissionIorThin.w)).xyz, 0.0f),
         material.specularMetalness.xyz,
         material.colorRoughness.w,
         material.specularMetalness.w,
@@ -244,7 +391,8 @@ PathSurface PathReadSurface(
         material.transmissionIorThin.y,
         material.transmissionIorThin.z != 0,
         front,
-        vec3(1)
+        vec3(1),
+        emission
     );
 }
 
@@ -709,6 +857,8 @@ vec4 IntegrateVulkanPath(
     float minimumPdf = view.gradient[0].w;
     bool hasEnvironment = kPathEnvironment;
     bool uniformEnvironment = hasEnvironment && sceneWords[8] == 1u && sceneWords[9] == 1u;
+    uint previousLightChoices = 0u;
+    uint emitterCount = kPathColorMap ? uint(view.gradient[2].w) : 0u;
     uint previousEnvironmentChoices = 0;
     for (uint bounce = 0; bounce <= maxBounces; ++bounce) {
         TraceHit hit = PathIntersect(ray, rng);
@@ -731,6 +881,18 @@ vec4 IntegrateVulkanPath(
         coverage = 1;
         throughput *= PathTransmittance(absorption, hit.distance);
         PathSurface surface = PathReadSurface(ray, hit);
+        /**
+         * Weight an emitter reached through BSDF sampling against direct light sampling.
+         */
+        if (emitterCount > 0u && surface.emission.w > 0.0f) {
+            float weight = 1.0f;
+            float cosine = abs(dot(surface.geometric, ray.direction.xyz));
+            if (scatteringPdf > 0.0f && previousLightChoices > 0u && cosine > 1e-8f) {
+                float pdf = surface.emission.w * hit.distance * hit.distance / cosine;
+                weight = PathMisWeight(scatteringPdf, pdf / float(previousLightChoices));
+            }
+            radiance += throughput * surface.emission.xyz * weight;
+        }
         if (surface.model == 0) {
             radiance += throughput * surface.color;
             break;
@@ -743,7 +905,9 @@ vec4 IntegrateVulkanPath(
             surface.roughness = max(surface.roughness, roughnessFloor);
         }
         bool sampleEnvironment = hasEnvironment && (!uniformEnvironment || bounce == maxBounces);
-        uint lightChoices = lightCount + uint(sampleEnvironment);
+        uint lightChoices = lightCount + uint(sampleEnvironment) + uint(emitterCount > 0u);
+        previousLightChoices = lightChoices;
+        uint lightTriangle = kPathMiss;
         previousEnvironmentChoices = sampleEnvironment ? lightChoices : 0;
         vec3 viewDirection = -ray.direction.xyz;
         radiance += throughput * surface.color * PathAmbient(view, surface.normal) *
@@ -761,6 +925,62 @@ vec4 IntegrateVulkanPath(
             if (light < lightCount) {
                 direct = throughput * PathDirect(surface, viewDirection, PathLoadLight(light), absorption, shadow, rng) *
                          float(lightChoices);
+            } else if (emitterCount > 0u && light + 1u == lightChoices) {
+                /**
+                 * Select a triangle by emitted power and sample its area uniformly.
+                 * Keep the endpoint ID to avoid treating the sampled emitter as an occluder.
+                 */
+                uint start = uint(view.gradient[1].w);
+                uint lo = 0u;
+                uint hi = emitterCount - 1u;
+                float selector = PathRandom(rng);
+                while (lo < hi) {
+                    uint mid = (lo + hi) / 2u;
+                    if (PathLoadAttribute(start + mid).x > selector) hi = mid;
+                    else lo = mid + 1u;
+                }
+                vec4 entry = PathLoadAttribute(start + lo);
+                lightTriangle = uint(entry.y);
+                uint pos = uint(entry.z);
+                PathFace source = PathLoadFace(lightTriangle);
+                PathMaterial lamp = PathLoadMaterial(source.verticesAndMaterial.w);
+                uvec3 ids = source.verticesAndMaterial.xyz;
+                float u = PathRandom(rng);
+                float v = PathRandom(rng);
+                if (u + v > 1.0f) {
+                    u = 1.0f - u;
+                    v = 1.0f - v;
+                }
+                vec3 bary = vec3(1.0f - u - v, u, v);
+                vec3 delta = PathLoadAttribute(pos + ids.x).xyz * bary.x + PathLoadAttribute(pos + ids.y).xyz * bary.y +
+                             PathLoadAttribute(pos + ids.z).xyz * bary.z - surface.position;
+                float distanceToLight = length(delta);
+                if (distanceToLight > 1e-6f && PathIsFinite(distanceToLight)) {
+                    vec3 direction = delta / distanceToLight;
+                    float cosine = dot(uintBitsToFloat(source.geometricBits).xyz, direction);
+                    uint flags = uint(lamp.coverageFlagsModel.z);
+                    uint side = flags & 3u;
+                    if (abs(cosine) > 1e-8f && (side != 0u || cosine < 0.0f) &&
+                        (side != 1u || cosine > 0.0f)) {
+                        vec4 emitted = PathEmission(uint(lamp.absorption.w), ids, bary);
+                        float alpha = lamp.coverageFlagsModel.y * PathVertexColor(
+                            ids, bary, source.geometricBits.w, uint(lamp.transmissionIorThin.w)).a;
+                        float opacity = alpha < lamp.coverageFlagsModel.x ? 0.0f :
+                                        ((flags & 8u) != 0u ? clamp(alpha, 0.0f, 1.0f) : 1.0f);
+                        float pdf = emitted.w * distanceToLight * distanceToLight / abs(cosine);
+                        if (pdf > 0.0f) {
+                            float bsdfPdf;
+                            vec3 response = PathEvaluate(surface, viewDirection, direction, bsdfPdf);
+                            float weight = bounce < maxBounces
+                                ? PathMisWeight(pdf / float(lightChoices), bsdfPdf) : 1.0f;
+                            vec3 medium = PathCrossesVolume(surface, direction)
+                                ? (surface.front ? surface.absorption : vec3(0)) : absorption;
+                            direct = throughput * response * PathTransmittance(medium, distanceToLight) *
+                                     emitted.xyz * (opacity * weight * float(lightChoices) / pdf);
+                            shadow = PathSpawnRay(surface, direction, distanceToLight);
+                        }
+                    }
+                }
             } else {
                 vec3 direction = PathSampleEnvironment(rng, uniformEnvironment);
                 float pdf = PathEnvironmentPdf(direction, uniformEnvironment);
@@ -824,10 +1044,10 @@ vec4 IntegrateVulkanPath(
                 ray = PathSpawnRay(surface, normalize(next), kPathInfinity);
             }
         }
-        if (any(notEqual(direct, vec3(0))) &&
-            PathIntersect(shadow, rng)
-                .primitiveIndex == kPathMiss) {
-            radiance += direct;
+        if (any(notEqual(direct, vec3(0)))) {
+            uint blocker = PathIntersect(shadow, rng)
+                .primitiveIndex;
+            if (blocker == kPathMiss || blocker == lightTriangle) radiance += direct;
         }
         if (!continues) {
             break;

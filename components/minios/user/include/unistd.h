@@ -13,6 +13,7 @@
 #define _SC_OPEN_MAX 4
 #define _SC_PAGESIZE 30
 #define _SC_PAGE_SIZE _SC_PAGESIZE
+#define _SC_SEM_VALUE_MAX 33
 #define _SC_IOV_MAX 60
 #define _SC_THREAD_DESTRUCTOR_ITERATIONS 73
 #define _SC_THREAD_KEYS_MAX 74
@@ -161,9 +162,9 @@ int rmdir(const char* path) MINIOS_POSIX_NOEXCEPT;
 int pipe(int fds[2]) MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Creates a pipe with optional nonblocking or close-on-exec descriptors.
+ * @brief Creates a pipe with optional nonblocking and inheritance flags.
  * @param fds Writable array receiving the read end and then the write end.
- * @param flags Zero or O_NONBLOCK and O_CLOEXEC.
+ * @param flags Combination of O_NONBLOCK, O_CLOEXEC and O_CLOFORK.
  * @return Zero or -1 with errno set.
  */
 int pipe2(int fds[2], int flags) MINIOS_POSIX_NOEXCEPT;

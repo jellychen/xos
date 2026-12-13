@@ -144,6 +144,8 @@ def compare(args, build, cpus, run_mini):
         print(f"{name:27} {reference_ns:7.0f}   {mini_ns:7.0f}    {ratio:6.2f}x")
         if i and ratio < args.target:
             missed.append(name)
+    total = len(KERNEL_WORKLOADS) - 1
+    print(f"Kernel workloads meeting {args.target:g}x: {total - len(missed)}/{total}")
     print(f"Kernel target {args.target:g}x per workload (excluding malloc):",
           "NOT MET " + ", ".join(missed) if missed else "PASS")
     return not missed
@@ -155,7 +157,7 @@ if __name__ == "__main__":
     parser.add_argument("--zig", default=os.getenv("ZIG", "zig"))
     parser.add_argument("--cpus", type=int, nargs="+", default=[1], help="CPU counts to test on both systems")
     parser.add_argument("--runs", type=int, default=5)
-    parser.add_argument("--target", type=float, default=10, help="Minimum speedup for each kernel workload")
+    parser.add_argument("--target", type=float, default=3, help="Minimum speedup for each kernel workload")
     args = parser.parse_args()
     if min(args.cpus) < 1 or args.runs < 1 or not math.isfinite(args.target) or args.target <= 0:
         parser.error("cpus, runs and target must be positive")

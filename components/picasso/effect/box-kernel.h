@@ -6,7 +6,7 @@
 #ifndef XOS_PICASSO_EFFECT_BOX_KERNEL_H
 #define XOS_PICASSO_EFFECT_BOX_KERNEL_H
 
-#include "gaussian-blur.h"
+#include "blur-axis.h"
 
 #include <array>
 #include <optional>
@@ -60,9 +60,9 @@ struct BoxKernel {
     bool clamp_;
 
     /**
-     * @brief Direct convolution sigma per axis, zero for a box pass or inactive axis.
+     * @brief Direct Gaussian or combined box weights per axis. Empty for sliding scans.
      */
-    std::array<double, 2> direct_{};
+    std::array<BlurAxis, 2> direct_{};
 };
 
 }

@@ -1010,7 +1010,7 @@ void CheckFinalDenoise(TraceBackend backend) {
 /**
  * @brief Verify direct emitter sampling with no analytic lights, environment, or secondary rays.
  */
-void CheckMeshEmitter() {
+void CheckMeshEmitter(TraceBackend backend) {
     Scene               scene;
     MeshLambertMaterial matte;
     matte.color_ = {0.8f, 0.8f, 0.8f, 1};
@@ -1029,8 +1029,10 @@ void CheckMeshEmitter() {
                    .size_              = {16, 16},
                    .samples_per_pixel_ = 16,
                    .max_bounces_       = 0,
-                   .backend_           = TraceBackend::CPU
+                   .backend_           = backend
     });
+    Require(result.gpu_integration_ == (backend != TraceBackend::CPU),
+            "Mesh emitter left the selected integrator");
     const auto pixel = result.linear_pixels_[8 * 16 + 8];
     Require(
         pixel.r_ > 0.08f && pixel.r_ > 4 * pixel.g_ && pixel.g_ > 0,
@@ -1696,10 +1698,76 @@ void CheckGpuTileRecovery() {
 }
 
 /**
+ * @brief Exercise shared RGBA8 textures, signed wrap seams, alpha and tangent reconstruction.
+ * @param backend Explicit device backend under test.
+ */
+void CheckMappedSurface(TraceBackend backend) {
+    for (const bool linear : {false, true}) {
+        TextureSampling sampler;
+        sampler.wrap_u_ = TextureSampling::Wrap::REPEAT;
+        sampler.wrap_v_ = TextureSampling::Wrap::MIRRORED_REPEAT;
+        sampler.magnification_ =
+            linear ? TextureSampling::Filter::LINEAR : TextureSampling::Filter::NEAREST;
+        const auto color = Texture::WithCoordinates(
+            std::make_shared<Texture>(
+                Image{
+                    {3, 1},
+                    {255, 32, 128, 255, 128, 160, 255, 0, 32, 255, 64, 255}
+        },
+                TextureColorSpace::SRGB,
+                sampler),
+            TextureCoordinates{
+                .offset_ = {-0.71f, -1.2f}, .scale_ = {2.6f, 2.7f}, .rotation_ = 0.17f});
+        MeshPhongMaterial material;
+        material.map_        = color;
+        material.normal_map_ = std::make_shared<Texture>(
+            Image{
+                {2, 2},
+                {192, 96, 245, 255, 116, 209, 192, 255, 154, 127, 225, 255, 62, 146, 210, 255}
+        },
+            TextureColorSpace::LINEAR,
+            sampler);
+        material.specular_map_ = color;
+        material.specular_     = {0.25f, 0.15f, 0.3f, 1};
+        material.alpha_test_   = 0.36f;
+        Scene      scene;
+        const auto plane = Geometry::Plane(1, 2);
+        scene.CreateChild<Mesh>(plane, material)->position_.Set(-0.5f, 0, 0);
+        scene.CreateChild<Mesh>(plane, material)->position_.Set(0.5f, 0, 0);
+        auto light = scene.CreateChild<DirectionalLight>(Color{1, 1, 1, 1}, 3);
+        light->position_.Set(0.25f, 0.3f, 1);
+        OrthographicCamera camera{-0.97f, 0.97f, 0.97f, -0.97f};
+        TraceOptions       options{
+                  .size_              = {32, 19},
+                  .samples_per_pixel_ = 4,
+                  .max_bounces_       = 0,
+                  .backend_           = TraceBackend::CPU
+        };
+        const auto cpu   = RenderFixture(scene, camera, options);
+        options.backend_ = backend;
+        const auto gpu   = RenderFixture(scene, camera, options);
+        Require(gpu.gpu_integration_ && gpu.backend_ == backend, "Mapped surface changed backend");
+        double error{}, energy{};
+        for (std::size_t i = 0; i < cpu.linear_pixels_.size(); ++i) {
+            const auto a = cpu.linear_pixels_[i];
+            const auto b = gpu.linear_pixels_[i];
+            energy += a.r_ + a.g_ + a.b_;
+            error += std::abs(a.r_ - b.r_) + std::abs(a.g_ - b.g_) + std::abs(a.b_ - b.b_) +
+                     std::abs(a.a_ - b.a_);
+        }
+        Require(
+            energy > 1 && error < 0.003 * cpu.linear_pixels_.size(),
+            "Device texture color, alpha or mapped lighting differs from CPU");
+    }
+}
+
+/**
  * @brief Compare shader-integrated paths to the CPU on common untextured materials.
  * @param backend GPU path backend to compare.
  */
 void CheckDeviceIntegration(TraceBackend backend) {
+    CheckMappedSurface(backend);
+    CheckMeshEmitter(backend);
     CheckZeroDistanceCrossing(backend);
     CheckStratifiedCoverage(backend);
     CheckMetalEnergy(backend);
@@ -1887,10 +1955,25 @@ void CheckDeviceIntegration(TraceBackend backend) {
         RenderFixture(scene, camera, options, TraceError::INTEGRATION_UNAVAILABLE);
     Require(defaultRejected.linear_pixels_.empty(), "Default GPU mode used host shading");
     options.allow_host_fallback_ = true;
-    const auto fallback          = RenderFixture(scene, camera, options);
+    const auto locked = RenderFixture(scene, camera, options, TraceError::INTEGRATION_UNAVAILABLE);
     Require(
-        !fallback.gpu_integration_ && fallback.backend_ == backend,
-        "Explicit host fallback did not retain GPU intersection");
+        !locked && locked.linear_pixels_.empty() && locked.backend_ == backend,
+        "Legacy host fallback flag changed the selected GPU integrator");
+
+    /**
+     * Automatic selection commits to the preferred adapter before material packing.
+     * A rejected material must not restart the job on a lower-tier adapter.
+     */
+    const auto automatic = Tracer::CheckBackend(TraceBackend::AUTO);
+    Require(automatic.available_ && !automatic.devices_.empty(), "No automatic GPU candidate");
+    options.device_index_.reset();
+    options.backend_ = TraceBackend::AUTO;
+    const auto pinned = RenderFixture(scene, camera, options, TraceError::INTEGRATION_UNAVAILABLE);
+    Require(
+        pinned.device_ && pinned.device_->index_ == automatic.devices_.front().index_ &&
+            pinned.backend_ == automatic.devices_.front().backend_ &&
+            pinned.backend_ != TraceBackend::CPU && pinned.linear_pixels_.empty(),
+        "Automatic device selection retried a different backend");
 }
 
 /**
@@ -2075,7 +2158,7 @@ int main(int argc, char** argv) {
         CheckAdaptivePrecision(TraceBackend::CPU);
         CheckAdaptivePixelOrder(TraceBackend::CPU);
         CheckPbrLobes();
-        CheckMeshEmitter();
+        CheckMeshEmitter(TraceBackend::CPU);
         CheckIndirectBounce();
         CheckDiffuseMaterialResponse();
         CheckCombinedQueries();

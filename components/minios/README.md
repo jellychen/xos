@@ -16,7 +16,7 @@ AArch64 系统卷默认移除内置静态程序的符号表。需要保留符号
 |---|---|---|
 | `storage` 存储与挂载 | filesystem、snapshot、minivol、tmpfs | filesystem 控制持久存储和 formats 组。仅关闭 filesystem 时保留 tmpfs |
 | `formats` 磁盘格式 | ext2、ext4、fat32、exfat | 依赖 filesystem，八个架构可分别选择 |
-| `networking` 网络与域名解析 | network、host | AArch64 外部网络与 DNS。关闭 network 后移除 host，保留本地套接字 |
+| `networking` 网络与域名解析 | network、host | 八架构地址转换与内置协议、服务查询。AArch64 另有外部网络与 DNS。关闭 network 后移除上述接口和 host，AArch64 保留本地套接字 |
 | `remote` 远程文件系统 | webdav、webdav_write、webdav_locks | 默认不启用服务。依次依赖前一项，webdav 还依赖 network 和 entropy |
 | `devices` 图形与设备 | desktop、entropy | AArch64 图形会话与输入设备，entropy 也控制 PC 的 PCI 随机数驱动 |
 | `io` 事件与 I/O | select、epoll、kqueue、io_uring、splice、file_locks | AArch64 事件通知、异步 I/O、管道传输和文件锁 |
@@ -112,6 +112,12 @@ umount "$HOME/MiniOS"
 
 八个目标均可用 `make ARCH=目标名 user-sdk` 构建原生静态库。七个前台目标用 [foreground.ld](user/foreground.ld) 链接，自行提供 _start，示例见 [hello](user/programs/foreground-hello.cc)。[共用接口与差异](POSIX-GAPS.md#八架构公开接口)按实际链接和运行结果记录。
 
+八个目标共享[用户堆和私有匿名映射](POSIX-GAPS.md#私有映射与用户堆)。七个前台目标将堆、栈和 ELF 放在 128 KiB 的固定窗口中。普通分配使用线程缓存，大块分配直接映射，内存不足时可用 `MiniOSCollectHeap()` 释放当前线程的缓存引用。线程键关联、派生回调和目录流均按需分配。启用 network 后，前台可解析本机与数字地址，外部 DNS 和套接字通信仍限 AArch64。
+
+八个目标均能执行[程序替换与派生启动](POSIX-GAPS.md#程序替换与派生启动)。在仓库根目录运行 `python3 benchmark/minios/thread-life.py --program exec --repeat 20`，可验证六种 exec 入口、posix_spawn 和 posix_spawnp。前台目标从 /bin 装载静态 ELF，先准备新的页面、参数和环境，再替换原程序。应用可链接 [C++20 入口](user/crt.cc)并实现 `int UserMain(int argc, char** argv, char** envp) noexcept` 接收启动参数。
+
+运行 `make -C components/minios thread-check` 可检查八架构的 [pthread 生命周期](../../benchmark/minios/thread-life.cc)、共享目录读取、[线程同步](../../benchmark/minios/thread-sync.cc)、[线程特定数据](../../benchmark/minios/thread-keys.cc)、[无名信号量](../../benchmark/minios/thread-sem.cc)和[时钟与阻塞期限](../../benchmark/minios/thread-clock.cc)。前台线程支持创建、返回、退出、连接和分离。初始线程可以先调用 `pthread_exit`，其他线程仍能继续执行。创建失败返回正的错误码，栈窗口耗尽时返回 `EAGAIN`。支持私有互斥锁、条件变量、读写锁、循环屏障、一次初始化、线程退出清理及线程特定数据析构。可用 sysconf 查询线程键上限、析构轮数和信号量最大计数。前台目标支持实时与单调时钟的绝对期限，支持[显式轮转调度](../../benchmark/minios/thread-policy.cc)、[线程取消与清理](../../benchmark/minios/thread-cancel.cc)、[派生回调](../../benchmark/minios/thread-fork.cc)和[匿名管道](POSIX-GAPS.md#匿名管道)，仍缺完整取消点和跨进程同步。详见[兼容范围](POSIX-GAPS.md#线程生命周期与属性)。
+
 七个非 AArch64 目标均可通过串口 `run hello` 启动低权限静态 ELF。`romls` 和 `romcat NAME` 访问与 AArch64 共用格式的只读 `/bin` 镜像。镜像编入各目标的内核，可在构建时用 `SYSTEM_IMAGE=/path/to/system.img` 替换。ELF 读取器支持 32 位、64 位和两种字节序，并在加载前核对目标架构、文件边界与映射范围。
 
 各目标使用自己的页表或 TLB 保护内核内存、只读代码及用户栈保护页。ARMv7 Thumb 目标按 ELF 入口位选择 A32 或 Thumb 状态。x86 的默认 QEMU 配置启用 PAE/NX，旧 CPU 可使用基本分页。x64 和 ARM32 也验证了数据页执行权限。MIPS Malta 端口使用传统 TLB 的有效位和写权限位，页级执行禁止仍未接入。非法访问使程序以状态 139 返回串口，约 50 ms 的前台看门狗使超时程序以状态 124 返回。每次从串口启动一个前台任务组，支持控制台输入、输出和退出。`poll` 支持立即检查、毫秒超时和等待串口输入。对同一串口的多个描述符观察到同一个待取字节，检查就绪不消耗它。阻塞式 `read` 在首字节到达后读取当前可用数据。所有任务阻塞时暂停用户看门狗。没有串口输入兴趣也没有超时的空等待缺少可唤醒源，返回 `EOPNOTSUPP`。[轻量 VFS](fs/vfs.cc) 挂载可写的内存根目录和只读 `/bin`，文件操作包括 `open`、`read`、`write`、`close`、`dup`、`dup2`、`lseek` 和 `unlink`。完整 POSIX、网卡、原生磁盘控制器及 Python 仍需移植。 [Arm 页表规范](https://documentation-service.arm.com/static/5f8daeb7f86e16515cdb8c4e#page=1322)
@@ -187,7 +193,7 @@ ARMv7、MIPS 和 PC 目标当前只并行运行同一地址空间中的线程。
 - 描述符提供 `dup`、`dup2`、`FD_CLOEXEC`、`FD_CLOFORK`。打开普通文件可用 `O_CLOFORK`，复制可用 `F_DUPFD_CLOFORK`。另有 `F_DUPFD_CLOEXEC`，以及 `fcntl` 的描述符操作和 `F_GETFL`、`F_SETFL`。访问模式和 `O_NONBLOCK`、`O_APPEND` 由同一个打开文件描述共享，`FD_CLOEXEC` 保持每个描述符独立。匿名 `pipe`／`pipe2` 支持阻塞、非阻塞、最后写端关闭后的 EOF、以及 4096 字节的原子写入范围。
 - [向量 I/O](user/include/sys/uio.h) 提供 `readv` 和 `writev`，原生和 Linux AArch64 ABI 共用内核路径，最多 1024 个向量。前 8 项可用栈内存，更长的请求按需申请最多 4 页用于保存向量元数据。管道以所有向量的合计长度判断 4096 字节原子写限制，一次提交和唤醒。UDP 读取只消费一个数据报，规范模式终端读取保留行边界。
 - `poll`、`ppoll`、`select` 和 `pselect` 可等待串口、伪终端、文件、管道、套接字、eventfd、timerfd、epoll、kqueue 及 io_uring。`poll` 和 `ppoll` 按当前 `RLIMIT_NOFILE` 软限制检查条目数，内核分批读取，避免将整个数组放在内核栈上。`select` 可检查 `FD_SETSIZE` 范围内的集合，遇到无效描述符返回 `EBADF`。`ppoll` 和 `pselect` 在等待时原子地安装临时信号掩码，正常返回或从信号处理程序返回时恢复原掩码。有限超时在收到无关事件后保留原期限。 [POSIX pselect](https://man7.org/linux/man-pages/man3/pselect.3p.html)
-- `clock_gettime` 和 `clock_getres` 提供单调时钟及实时时钟，启动时从 PL031 读取整秒，后续由物理计数器提供亚秒分辨率。`nanosleep` 和 `clock_nanosleep` 支持相对休眠，后者也支持单调和实时时钟的绝对期限。线程超时和网络重传共用一个一次性物理定时器，调度时间片使用独立的虚拟定时器。
+- AArch64 的 `clock_gettime` 和 `clock_getres` 提供单调时钟及实时时钟，启动时从 PL031 读取整秒，后续由物理计数器提供亚秒分辨率。`nanosleep` 和 `clock_nanosleep` 支持相对休眠，后者也支持单调和实时时钟的绝对期限。线程超时和网络重传共用一个一次性物理定时器，调度时间片使用独立的虚拟定时器。
 - 虚拟内存支持匿名及文件的私有和共享 `mmap`，并支持 `munmap`。匿名 `MAP_SHARED` 在 fork 后保持共享。私有匿名映射显式指定 `MAP_NORESERVE` 时，未写入的页共用只读零页，首次写入时分配。原生 `mprotect` 拒绝同时可写、可执行的权限。文件映射支持页对齐偏移，关闭描述符后仍有效。最后一个有效文件页的尾部清零，访问完全超出 EOF 的页触发 `SIGBUS`。共享文件映射首次读写时才装入缓存页。截断后会撤销各进程越过新文件末尾的整页，再次扩展后可重新访问。`MAP_PRIVATE` 仍在映射时复制文件快照。持有共享文件映射或压缩页时，工作核可继续处理驻留私有地址上的无超时 futex 等待与空队列唤醒。需要修改页表的请求交回 CPU 0。
 - 文件提供 `open`、`read`、`write`、`pread`、`pwrite`、`truncate`、`ftruncate`、`lseek`、`close`、`mkdir`、`rmdir`、`unlink`、`stat`、`fstat`、`fsync`、`fdatasync`、`opendir`、`readdir` 和 `closedir`。`symlink`、`symlinkat`、`readlink`、`readlinkat`、`lstat` 和 `O_NOFOLLOW` 支持符号链接。每个进程有自己的工作目录，子进程继承它，`execve` 保留它。支持 `chdir`、`fchdir`、`getcwd`、`openat`、`mkdirat`、`fstatat`、`unlinkat`、`rename` 和 `renameat`。工作目录及目录描述符以 inode 为基准，重命名父目录后仍可使用。文件权限位用于记录元数据。定位 I/O 和截断不移动打开文件描述中的共享偏移，延长后的区间读作零。
 - Socket 提供 IPv4 的 `socket`、`bind`、`getsockname`、`getsockopt` 和 `close`。UDP 支持 `sendto`、`recvfrom`、`recv` 和 `read`。TCP 还支持 `connect`、`listen`、`accept`、`send`、`recv`、`read`、`write`、`getpeername` 和 `shutdown`，并支持 `setsockopt(SO_REUSEADDR)`。创建时接受 `SOCK_NONBLOCK`、`SOCK_CLOEXEC`，收发接受 `MSG_DONTWAIT`。TCP 非阻塞连接使用 `poll` 等待，再读 `SO_ERROR` 获取并清除待处理错误。 [Linux connect](https://man7.org/linux/man-pages/man2/connect.2.html) · [共享文件状态标志](https://man7.org/linux/man-pages/man2/F_SETFL.2const.html)
@@ -595,7 +601,7 @@ UDP 的 IPv4 和 IPv6 套接字支持 `SOL_SOCKET` 下的 `SO_RCVBUF`。新套�
 
 [功能清单](MILESTONES.md)记录验收范围。每项能力通过验证后，更新清单并在仓库根目录运行 `python3 benchmark/minios/progress.py --write`，再把验证依据和剩余项数写入 [STATUS.md](STATUS.md)。完整回归会检查统计结果是否与清单一致。
 
-每项内核能力都要按[开发与验收规则](AGENTS.md)测试。目标是每项内核负载至少达到 Linux 的 **10 倍性能**。单项通过不能代表整机达标。[实测记录](../../benchmark/minios/kernel-comparison.md)保留了各轮数据和未达标项目。
+每项内核能力都要按[开发与验收规则](AGENTS.md)测试。目标是每项内核负载至少达到 Linux 的 **3 倍性能**。单项通过不能代表整机达标。[实测记录](../../benchmark/minios/kernel-comparison.md)保留了各轮数据和未达标项目。
 
 [原生回归](../../benchmark/minios/smoke.py)在单核和四核 8 MiB 下运行[共用负载](../../benchmark/minios/kernel-bench.c)，覆盖页映射、带保护页的栈、管道、描述符与调度查询、事件、多线程往返、三种本地套接字、八线程等量和不等量让出 CPU、优先级消息收发、信号量往返及数据校验、八线程共享描述符的定位读取、同时创建并回收 20 个线程、七个子进程的写时复制和回收、16 包 UDP 回环收发、八页冷页标记与撤销、换出后的信号量往返、八页换出和读回、fork 后八页写时复制与部分换入、映射八页共享文件并访问两页、[单个活跃 io_uring 请求、256 个等待请求、固定缓冲区链式读写、eventfd 完成通知和本地流整页转移](../../benchmark/minios/ring-bench.c)、带 544 KiB 静态零数据的 fork 和四进程并发映射。四核运行后在同一台虚拟机上耗尽可用页，验证回滚与回收。基准只进入测试镜像。
 

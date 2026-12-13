@@ -124,6 +124,14 @@ static void ExpiredBootTimer(void) {
 
 void MeasureResources(void (*measure)(const char*, void (*)(void)));
 void MeasureDetach(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
+void MeasureSync(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
+void MeasureFork(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
+void MeasureCancel(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
+void CheckReplacement(int argc, char** argv, char** envp);
+void MeasureExec(
+    void (*measure)(const char*, void (*)(void), unsigned, unsigned),
+    const char* path);
+void MeasurePolicy(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
 void MeasureNetwork(void (*measure)(const char*, void (*)(void)));
 void MeasureTimedQueue(void (*measure)(const char*, void (*)(void)));
 
@@ -1149,15 +1157,28 @@ static int Run(void) {
     MeasureNetwork(Measure);
     MeasureResources(Measure);
     MeasureDetach(MeasureBatches);
+    MeasureSync(MeasureBatches);
+    MeasureFork(MeasureBatches);
+    MeasureCancel(MeasureBatches);
+    MeasurePolicy(MeasureBatches);
+#ifdef MINIOS_NATIVE_POSIX
+    MeasureExec(MeasureBatches, "/bin/kernel-bench");
+#elif defined(MINIOS_COMPARE)
+    MeasureExec(MeasureBatches, "/bin/benchmark");
+#else
+    MeasureExec(MeasureBatches, "/proc/self/exe");
+#endif
     return 0;
 }
 
 #ifdef MINIOS_NATIVE_POSIX
-_Noreturn void _start(void) {
+_Noreturn void _start(int argc, char** argv, char** envp) {
+    CheckReplacement(argc, argv, envp);
     _exit(Run());
 }
 #else
-int main(void) {
+int main(int argc, char** argv, char** envp) {
+    CheckReplacement(argc, argv, envp);
     int status = Run();
 #ifdef MINIOS_COMPARE
     if (!status) {

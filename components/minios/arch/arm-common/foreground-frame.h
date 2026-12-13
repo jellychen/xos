@@ -35,6 +35,33 @@ inline void Initialize(
     frame[16] = entry & 1 ? 0x70 : 0x50;
 }
 
+/**
+ * @brief Enters a nonreturning cleanup routine below the interrupted stack.
+ * @param frame Saved user context owned by the scheduler.
+ * @param entry Validated user cancellation trampoline.
+ */
+inline void RedirectCancellation(uintptr_t* frame, uintptr_t entry) noexcept {
+    frame[13] &= ~uintptr_t{7};
+    frame[15] = entry & ~uintptr_t{1};
+    frame[16] = entry & 1 ? 0x70 : 0x50;
+}
+
+/**
+ * @brief Supplies the two native startup vectors after initializing argc.
+ * @param frame New user register frame.
+ * @param arguments Virtual argv address.
+ * @param environment Virtual envp address.
+ * @param alias Kernel alias just above the argument spill area.
+ */
+inline void SetVectors(
+    [[maybe_unused]] uintptr_t*     frame,
+    uintptr_t                       arguments,
+    uintptr_t                       environment,
+    [[maybe_unused]] unsigned char* alias) noexcept {
+    frame[kSecond] = arguments;
+    frame[kThird]  = environment;
+}
+
 }  // namespace XOS::MiniOS::Detail::ForegroundFrame
 
 #endif

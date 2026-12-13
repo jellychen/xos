@@ -113,12 +113,11 @@ std::optional<BoxKernel> BoxKernel::ForBlur(const GaussianBlur* blur, int limit)
         return std::nullopt;
     }
     /*
-     * Small sigmas and exact quality use normalized Gaussian taps independently
+     * Small sigmas and exact quality use normalized direct taps independently
      * on each axis. Keep the support sum available to backdrop crop calculations.
      */
-    const bool   exact      = blur->quality_ == BlurQuality::EXACT;
-    const double horizontal = exact || blur->sigma_x_ < 2 ? blur->sigma_x_ : 0;
-    const double vertical   = exact || blur->sigma_y_ < 2 ? blur->sigma_y_ : 0;
+    const auto horizontal = BlurAxis::Resolve(blur->sigma_x_, blur->quality_);
+    const auto vertical   = BlurAxis::Resolve(blur->sigma_y_, blur->quality_);
     return BoxKernel{
         horizontal ? std::array<int, 3>{x, 0, 0}
            : Radii(blur->sigma_x_),
@@ -171,6 +170,47 @@ void Pad(
     std::ranges::fill(padded.first(padding), edge == BlurEdge::CLAMP ? input.front() : 0);
     std::ranges::copy(input, padded.begin() + padding);
     std::ranges::fill(padded.last(padding), edge == BlurEdge::CLAMP ? input.back() : 0);
+}
+
+/**
+ * @brief Evaluate three short box filters with one integer normalization.
+ * @tparam Window Base width of four, five or six pixels.
+ * @param source Padded input, including a complete halo on each side.
+ * @param output Disjoint row of normalized premultiplied pixels.
+ */
+template <unsigned Window>
+void ConvolveBoxes(
+    std::span<const std::uint32_t> source,
+    std::span<std::uint32_t>       output) noexcept {
+    constexpr Detail::BlurAxis kAxis{0, Window};
+    constexpr auto             kRadius  = kAxis.Radius();
+    constexpr auto             kDivisor = kAxis.Divisor();
+    constexpr auto             kCounts  = kAxis.Counts();
+    /*
+     * For divisors 80, 125 and 252, the rounded 32-bit reciprocal is
+     * slightly below the exact value. Rounding half ties down reproduces
+     * that normalizer without a wide multiply per channel.
+     */
+    constexpr unsigned kBias = (kDivisor - 1) / 2;
+    static_assert(kDivisor * 255 + kBias <= 65535);
+
+    /*
+     * Two packed channel pairs stay independent even after adding the
+     * rounding bias. Compile-time taps remove the per-pixel box divisions.
+     */
+    constexpr unsigned kPair = 0x00ff00ffu;
+    for (std::size_t x = 0; x < output.size(); ++x) {
+        const auto* center = source.data() + x + kRadius;
+        unsigned    rb     = (*center & kPair) * kCounts[0] + kBias * 0x10001u;
+        unsigned    ag     = ((*center >> 8) & kPair) * kCounts[0] + kBias * 0x10001u;
+        for (unsigned tap = 1; tap <= kRadius; ++tap) {
+            const auto a = *(center - tap), b = center[tap];
+            rb += ((a & kPair) + (b & kPair)) * kCounts[tap];
+            ag += (((a >> 8) & kPair) + ((b >> 8) & kPair)) * kCounts[tap];
+        }
+        output[x] = (rb & 65535u) / kDivisor | (((ag & 65535u) / kDivisor) << 8) |
+                    (((rb >> 16) / kDivisor) << 16) | (((ag >> 16) / kDivisor) << 24);
+    }
 }
 
 /**
@@ -244,9 +284,9 @@ void BlurWorkspace::FilterRows(
     BlurQuality                    quality,
     BlurEdge                       edge,
     bool                           transposeOutput) {
-    const bool fast  = quality == BlurQuality::FAST && sigma >= 2.0;
-    const auto radii = fast ? Detail::BoxKernel::Radii(sigma) : std::array<int, 3>{};
-    if (!fast && (sigma != sigma_ || weights_.empty())) {
+    const auto axis  = Detail::BlurAxis::Resolve(sigma, quality);
+    const auto radii = axis ? std::array<int, 3>{} : Detail::BoxKernel::Radii(sigma);
+    if (axis.sigma_ && (sigma != sigma_ || weights_.empty())) {
         sigma_ = -1;
         Detail::BoxKernel::MakeWeights(sigma, weights_);
 #if defined(XOS_PICASSO_EXACT_BLUR_NEON)
@@ -255,15 +295,15 @@ void BlurWorkspace::FilterRows(
         sigma_ = sigma;
     }
 #if defined(XOS_PICASSO_GAUSSIAN_MATRIX)
-    if (!fast &&
+    if (axis.sigma_ &&
         Detail::TryGaussianMatrix(
             input, output, width, weights_, edge, transposeOutput, matrix_scratch_, padded_)) {
         return;
     }
 #endif
     const auto& weights = weights_;
-    const auto  padding = static_cast<std::size_t>(
-        fast ? radii[0] + radii[1] + radii[2] : static_cast<int>(weights.size() / 2));
+    const auto  padding =
+        static_cast<std::size_t>(axis ? axis.Radius() : radii[0] + radii[1] + radii[2]);
     const auto  rowCount = input.size() / width;
     std::size_t jobs     = 1;
 #if defined(XOS_PICASSO_PARALLEL_BLUR)
@@ -272,7 +312,7 @@ void BlurWorkspace::FilterRows(
      * Large rasters provide enough independent, contiguous rows to offset
      * worker startup. Small UI effects stay on the requesting thread.
      */
-    if (input.size() >= 256 * 1024 && rowCount >= 32 && (fast || weights.size() >= 7)) {
+    if (input.size() >= 256 * 1024 && rowCount >= 32 && (!axis.sigma_ || weights.size() >= 7)) {
         const auto hardware = std::thread::hardware_concurrency();
         jobs                = std::clamp(std::size_t(hardware), std::size_t(1), kMaxWorkers);
     }
@@ -282,7 +322,7 @@ void BlurWorkspace::FilterRows(
     bands_.resize(transposeOutput ? width * bandRows * jobs : 0);
     const auto rowLength = width + 2 * padding;
     padded_.resize(rowLength * jobs);
-    boxes_.resize(fast ? padded_.size() : 0);
+    boxes_.resize(!axis ? padded_.size() : 0);
 
     /**
      * @brief Processes one disjoint band with private padded and temporary scanlines.
@@ -290,8 +330,8 @@ void BlurWorkspace::FilterRows(
      */
     const auto process = [&](std::size_t job) noexcept {
         auto       local      = std::span(padded_).subspan(job * rowLength, rowLength);
-        auto       temporary  = fast ? std::span(boxes_).subspan(job * rowLength, rowLength)
-                                     : std::span<std::uint32_t>{};
+        auto       temporary  = !axis ? std::span(boxes_).subspan(job * rowLength, rowLength)
+                                      : std::span<std::uint32_t>{};
         const auto rowsPerJob = rowCount / jobs;
         const auto remainder  = rowCount % jobs;
         const auto first      = rowsPerJob * job + std::min(job, remainder);
@@ -319,10 +359,23 @@ void BlurWorkspace::FilterRows(
                     input.data() + offset - width,
                     width * sizeof(std::uint32_t)) == 0) {
                 std::copy_n(row.data() - width, width, row.data());
-            } else if (fast) {
+            } else if (axis.window_) {
                 /*
-                 * Each pass consumes only its own halo. All radii are positive
-                 * at sigma >= 2. Write the third average directly to the tile.
+                 * Use the complete input halo once for all three windows.
+                 * The fixed widths keep every intermediate in two packed lanes.
+                 */
+                Pad(input.subspan(offset, width), local, padding, edge);
+                if (axis.window_ == 4) {
+                    ConvolveBoxes<4>(local, row);
+                } else if (axis.window_ == 5) {
+                    ConvolveBoxes<5>(local, row);
+                } else {
+                    ConvolveBoxes<6>(local, row);
+                }
+            } else if (!axis) {
+                /*
+                 * Each wide pass consumes only its own halo. Write the third
+                 * average directly to the tile.
                  */
                 Pad(input.subspan(offset, width), local, padding, edge);
                 const auto firstPass  = temporary.first(rowLength - 2 * radii[0]);
@@ -503,11 +556,11 @@ std::pair<int, int> GaussianBlur::PixelSupport() const noexcept {
      * @details Map the axis sigma in pixels to the required input halo on each side.
      */
     const auto radius = [this](double sigma) {
-        if (quality_ == BlurQuality::FAST && sigma >= 2.0) {
-            const auto boxes = Detail::BoxKernel::Radii(sigma);
-            return boxes[0] + boxes[1] + boxes[2];
+        if (const auto axis = Detail::BlurAxis::Resolve(sigma, quality_)) {
+            return static_cast<int>(axis.Radius());
         }
-        return static_cast<int>(std::ceil(3.0 * sigma));
+        const auto boxes = Detail::BoxKernel::Radii(sigma);
+        return boxes[0] + boxes[1] + boxes[2];
     };
     return {radius(sigma_x_), radius(sigma_y_)};
 }

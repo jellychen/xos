@@ -1,3 +1,14 @@
+-- Exercise the real selector with failing factories and no driver dependencies.
+target("picasso-xpu-selection-tests")
+    set_default(false)
+    set_kind("binary")
+    set_languages("cxx20")
+    set_exceptions("cxx")
+    add_defines("XOS_PICASSO_HAS_XPU", "XOS_XPU_METAL", "XOS_XPU_VULKAN")
+    add_files("backend-selection.cc", "../../../components/picasso/xpu/platform/device.cc")
+    add_tests("selection")
+target_end()
+
 target("picasso-xpu-tests")
     set_default(false)
     set_kind("binary")

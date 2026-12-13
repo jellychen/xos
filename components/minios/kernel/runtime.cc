@@ -94,6 +94,16 @@ extern "C" void __aeabi_memcpy(void* destination, const void* source, size_t cou
 }
 
 /**
+ * @brief Copies a four-byte-aligned range for ARM EABI callers.
+ * @param destination Aligned writable range.
+ * @param source Aligned nonoverlapping source.
+ * @param count Byte count, including any unaligned tail.
+ */
+extern "C" void __aeabi_memcpy4(void* destination, const void* source, size_t count) noexcept {
+    memcpy(destination, source, count);
+}
+
+/**
  * @brief Copies an eight-byte-aligned range for ARM EABI callers.
  * @param destination Aligned writable range.
  * @param source Aligned nonoverlapping source.

@@ -30,22 +30,4 @@ CMakeCache.txt
 *.class
 /benchmark/net-p2p/iroh-peer/target/
 
-# Third-party source and assets supplied locally
-/common/json/nlohmann/*
-!/common/json/nlohmann/LICENSE.MIT
-/components/flexbox-layouter/yoga/*
-!/components/flexbox-layouter/yoga/LICENSE
-/components/interpreter/quickjs/upstream/*
-!/components/interpreter/quickjs/upstream/LICENSE
-/components/glsl/compiler/parser/syntax.y
-/components/toml/vendor/
-/components/nerion/asset/*/vendor/
-/components/nerion/asset/meshopt/indexcodec.cc
-/components/nerion/asset/meshopt/vertexcodec.cc
-/components/nerion/asset/meshopt/vertexfilter.cc
-/components/nerion/asset/meshopt/meshoptimizer.h
-/components/nerion/postprocess/pass/smaa-lookup-png.h
-/benchmark/samples/desktop/assets/RobotExpressive.glb
-/benchmark/ui/samples/design/dashboard/reference.png
-/benchmark/ui/samples/design/dashboard/assets/*
-!/benchmark/ui/samples/design/dashboard/assets/OFL-Inter.txt
+

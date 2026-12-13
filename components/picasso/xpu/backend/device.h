@@ -7,6 +7,7 @@
 #define XOS_PICASSO_XPU_BACKEND_DEVICE_H
 
 #include "host-context.h"
+#include "unsupported-operation.h"
 #include "../core/instance.h"
 #include "../core/layer-effects.h"
 #include "../core/placement.h"
@@ -127,12 +128,12 @@ public:
     /**
      * @brief Replace every target pixel directly from an input image.
      * @param image Borrowed matching premultiplied ARGB image in top-down row order.
-     * @return True after submission, false to request the strip fallback without side effects.
+     * @throws UnsupportedOperation When the device lacks a native upload path.
      * @throws std::runtime_error On transfer failure.
      */
-    [[nodiscard]] virtual bool Write(const Picasso::Image& image) {
+    virtual void Write(const Picasso::Image& image) {
         (void)image;
-        return false;
+        throw UnsupportedOperation("GPU image transfer unavailable");
     }
 
     /**

@@ -9,6 +9,8 @@
 #include "trace-scene.h"
 #include "trace-hit.h"
 
+#include <span>
+
 namespace XOS::Nerion::Detail {
 
 /**
@@ -47,6 +49,14 @@ public:
      */
     [[nodiscard]] bool Available() const noexcept {
         return !entries_.empty();
+    }
+
+    /**
+     * @brief Borrow the exact power distribution for a device upload.
+     * @return Entries in primitive order, valid for this sampler's lifetime.
+     */
+    [[nodiscard]] std::span<const TraceEmitter> Entries() const noexcept {
+        return entries_;
     }
 
     /**

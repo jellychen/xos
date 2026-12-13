@@ -6,6 +6,7 @@
 #ifndef MINIOS_ARCH_ARM64_MMU_H
 #define MINIOS_ARCH_ARM64_MMU_H
 
+#include "arch/arm64/image-range.h"
 #include "fs/file-view.h"
 
 #include <stddef.h>
@@ -318,22 +319,24 @@ public:
     };
 
     /**
-     * @brief Claims a contiguous virtual range of cleared frames.
+     * @brief Claims a contiguous virtual range of initialized frames.
      * @param address Page-aligned address within the user range.
      * @param pages Number of pages to allocate.
      * @param access Requested access for all backed pages.
      * @param pastEnd Number of trailing file pages reserved without backing frames.
      * @param mode Whether to share writes across fork or defer private allocation.
      * @param reclaim Permit the scheduler to reclaim cold pages on a user mmap failure.
+     * @param image Optional private segment bytes, with all remaining bytes zeroed.
      * @return True if all mappings were installed atomically.
      */
     [[nodiscard]] bool Map(
-        uintptr_t    address,
-        size_t       pages,
-        MemoryAccess access,
-        size_t       pastEnd = 0,
-        Mapping      mode    = Mapping::PRIVATE,
-        bool         reclaim = false) noexcept;
+        uintptr_t         address,
+        size_t            pages,
+        MemoryAccess      access,
+        size_t            pastEnd = 0,
+        Mapping           mode    = Mapping::PRIVATE,
+        bool              reclaim = false,
+        const ImageRange* image   = nullptr) noexcept;
 
     /**
      * @brief Updates all backed leaves in one interval without replacing their data.

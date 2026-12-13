@@ -133,6 +133,7 @@ int WaitCondition(
         !ValidDeadline(deadline)) {
         return EINVAL;
     }
+    pthread_testcancel();
     __atomic_add_fetch(&condition->waiters_, 1, __ATOMIC_RELAXED);
 
     /*

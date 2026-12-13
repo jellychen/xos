@@ -6,6 +6,7 @@
 #include "vulkan-device.h"
 #include "../../platform/vulkan-context.h"
 #include "pipeline.h"
+#include "../pipeline-store.h"
 #include "../../core/filter-plan.h"
 #include "../../core/paint-packet.h"
 #include "../unsupported-operation.h"
@@ -18,12 +19,6 @@
 namespace XOS::Picasso::Xpu::Detail {
 
 namespace {
-
-/**
- * @brief Reuse the same push constant range across successive compute and fragment stages.
- */
-constexpr auto kSampleStages =
-    vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eCompute;
 
 /**
  * @brief Keep bound allocations alive until their dependent objects have been destroyed.
@@ -56,10 +51,14 @@ public:
      * @param width Pixel width.
      * @param height Pixel height.
      * @param host Optional Vulkan objects.
-     * @param root Owning renderer device for a child, null for an independent canvas.
+     * @param states Compatible parent stages or null for an independent canvas.
      * @throws std::runtime_error On initialization failure.
      */
-    VulkanDevice(int width, int height, const HostContext& host, VulkanDevice* root = nullptr);
+    VulkanDevice(
+        int                              width,
+        int                              height,
+        const HostContext&               host,
+        std::shared_ptr<VulkanPipelines> states = nullptr);
 
     /**
      * @brief Drain only this canvas's fence before automatic handle destruction.
@@ -111,7 +110,7 @@ public:
             VkDevice(context_.gpu_),
             VkQueue(context_.queue_),
             context_.family_};
-        return std::make_unique<VulkanDevice>(width, height, host, &root_);
+        return std::make_unique<VulkanDevice>(width, height, host, states_);
     }
 
     /**
@@ -144,10 +143,9 @@ public:
     /**
      * @brief Replace every target pixel directly from an input image.
      * @param image Borrowed matching premultiplied ARGB image in top-down row order.
-     * @return True after submission, false to request the strip fallback without side effects.
      * @throws std::runtime_error On transfer failure.
      */
-    [[nodiscard]] bool Write(const Picasso::Image& image) override;
+    void Write(const Picasso::Image& image) override;
 
     /**
      * @brief Synchronize previous submissions.
@@ -213,9 +211,10 @@ private:
 
     /**
      * @brief Prepare compatible render passes and framebuffer views.
+     * @param host Native device and optional host pipeline cache.
      * @throws std::runtime_error On unsupported formats.
      */
-    void Prepare();
+    void Prepare(const HostContext& host);
 
     /**
      * @brief Close the command buffer and track completion with a private fence.
@@ -229,9 +228,9 @@ private:
     VulkanContext context_;
 
     /**
-     * @brief Root canvas owning shared pipelines, always destroyed after its layer renderers.
+     * @brief Compatible pipeline set destroyed before the logical device.
      */
-    VulkanDevice& root_;
+    std::shared_ptr<VulkanPipelines> states_;
 
     /**
      * @brief Offscreen color attachment dimensions in pixels.
@@ -249,19 +248,9 @@ private:
     std::shared_ptr<Attachment> input_;
 
     /**
-     * @brief Compatible load and clear passes share one framebuffer and pipeline.
-     */
-    vk::UniqueRenderPass load_, clear_;
-
-    /**
      * @brief Framebuffer shared by the compatible load and clear passes.
      */
     vk::UniqueFramebuffer frame_;
-
-    /**
-     * @brief Packed storage shared by compute and sampled graphics passes.
-     */
-    vk::UniqueDescriptorSetLayout bindings_;
 
     /**
      * @brief Private pool owning the submission's reusable descriptor set.
@@ -274,16 +263,6 @@ private:
     vk::DescriptorSet samples_;
 
     /**
-     * @brief Pipeline layout retained until the graphics pipeline is released.
-     */
-    vk::UniquePipelineLayout layout_;
-
-    /**
-     * @brief Source and target sampling with explicit integer composition.
-     */
-    vk::UniquePipeline sampled_;
-
-    /**
      * @brief Whether the host supplied a queue supporting compute dispatches.
      */
     bool compute_ = false;
@@ -294,25 +273,10 @@ private:
     vk::DeviceSize alignment_ = 4, range_ = 0;
 
     /**
-     * @brief Lazily created convolution pipeline using the sampled descriptor set.
-     */
-    vk::UniquePipeline filter_;
-
-    /**
      * @brief Reusable coefficient cache and packed direct-axis tables.
      */
     GaussianWeights       weights_;
     std::vector<unsigned> tables_;
-
-    /**
-     * @brief Graphics pipeline compatible with both render passes.
-     */
-    vk::UniquePipeline pipeline_;
-
-    /**
-     * @brief Unblended strips for exact replacement of selected device pixels.
-     */
-    vk::UniquePipeline replace_;
 
     /**
      * @brief Coherent reusable upload and its current capacity in bytes.
@@ -386,30 +350,21 @@ vk::UniqueDeviceMemory VulkanDevice::Bind(vk::Buffer buffer) {
 
 /**
  * @brief Create color targets and compatible clear/load variants.
+ * @param host Native device and optional host pipeline cache.
  * @throws std::runtime_error On allocation or pipeline failure.
  */
-void VulkanDevice::Prepare() {
+void VulkanDevice::Prepare(const HostContext& host) {
     /*
      * The same color attachment accepts image uploads and exports completed pixels.
      */
-    constexpr auto            kFormat = vk::Format::eB8G8R8A8Unorm;
-    constexpr auto            kColor  = vk::ImageLayout::eColorAttachmentOptimal;
-    constexpr auto            kRead   = vk::ImageLayout::eTransferSrcOptimal;
-    vk::AttachmentDescription desc;
-    desc.format         = kFormat;
-    desc.samples        = vk::SampleCountFlagBits::e1;
-    desc.loadOp         = vk::AttachmentLoadOp::eLoad;
-    desc.storeOp        = vk::AttachmentStoreOp::eStore;
-    desc.stencilLoadOp  = vk::AttachmentLoadOp::eDontCare;
-    desc.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
-    desc.initialLayout = desc.finalLayout = kRead;
-    auto&      image                      = *image_;
-    const auto usage                      = vk::ImageUsageFlagBits::eColorAttachment |
+    constexpr auto kFormat = VulkanPipelines::format_;
+    auto&          image   = *image_;
+    const auto     usage   = vk::ImageUsageFlagBits::eColorAttachment |
                        vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst;
     const auto limits = context_.physical_.getImageFormatProperties(
         kFormat, vk::ImageType::e2D, vk::ImageTiling::eOptimal, usage);
-    if (!(limits.sampleCounts & desc.samples) || extent_.width > limits.maxExtent.width ||
-        extent_.height > limits.maxExtent.height) {
+    if (!(limits.sampleCounts & VulkanPipelines::samples_) ||
+        extent_.width > limits.maxExtent.width || extent_.height > limits.maxExtent.height) {
         throw std::runtime_error("Unsupported Vulkan color target");
     }
     image.image_  = context_.gpu_.createImageUnique({
@@ -419,7 +374,7 @@ void VulkanDevice::Prepare() {
         {extent_.width, extent_.height, 1},
         1,
         1,
-        desc.samples,
+        VulkanPipelines::samples_,
         vk::ImageTiling::eOptimal,
         usage
     });
@@ -437,45 +392,18 @@ void VulkanDevice::Prepare() {
     });
     const auto view = *image.view_;
 
-    /*
-     * External dependencies make prior attachment writes visible to loads and later copies.
-     */
-    const vk::AttachmentReference color{0, kColor};
-    const vk::SubpassDescription  subpass{
-         {}, vk::PipelineBindPoint::eGraphics, 0, nullptr, 1, &color};
-    using Stage       = vk::PipelineStageFlagBits;
-    using Access      = vk::AccessFlagBits;
-    const auto access = Access::eColorAttachmentWrite | Access::eColorAttachmentRead;
-    const vk::SubpassDependency dependencies[] = {
-        {VK_SUBPASS_EXTERNAL,
-         0,           Stage::eAllCommands,
-         Stage::eColorAttachmentOutput,
-         Access::eMemoryWrite,
-         access                     },
-        {                  0,
-         VK_SUBPASS_EXTERNAL, Stage::eColorAttachmentOutput,
-         Stage::eAllCommands,
-         access, Access::eMemoryRead}
-    };
-    const vk::RenderPassCreateInfo pass{{}, 1, &desc, 1, &subpass, 2, dependencies};
-    load_              = context_.gpu_.createRenderPassUnique(pass);
-    desc.loadOp        = vk::AttachmentLoadOp::eClear;
-    desc.initialLayout = vk::ImageLayout::eUndefined;
-    clear_             = context_.gpu_.createRenderPassUnique(pass);
-    frame_             = context_.gpu_.createFramebufferUnique(
-        {{}, *load_, 1, &view, extent_.width, extent_.height, 1});
-    constexpr auto                       kStorage = vk::DescriptorType::eStorageBuffer;
-    const vk::DescriptorSetLayoutBinding binding{0, kStorage, 1, kSampleStages};
-    if (this == &root_) {
-        bindings_ = context_.gpu_.createDescriptorSetLayoutUnique({{}, 1, &binding});
-        const vk::PushConstantRange constants{kSampleStages, 0, sizeof(SamplePlan)};
-        layout_   = context_.gpu_.createPipelineLayoutUnique({{}, 1, &*bindings_, 1, &constants});
-        pipeline_ = MakeStripPipeline(context_.gpu_, *load_, *layout_, desc.samples, true);
-        replace_  = MakeStripPipeline(context_.gpu_, *load_, *layout_, desc.samples, false);
+    if (!states_) {
+        states_ = PipelineStore::Acquire<VulkanPipelines>(
+            host, Backend::VULKAN, VkDevice(context_.gpu_), [&] {
+                return std::make_shared<VulkanPipelines>(context_.gpu_);
+            });
     }
-    const vk::DescriptorPoolSize storage{kStorage, 1};
+    frame_ = context_.gpu_.createFramebufferUnique(
+        {{}, *states_->load_, 1, &view, extent_.width, extent_.height, 1});
+    const vk::DescriptorPoolSize storage{VulkanPipelines::storage_type_, 1};
     descriptors_ = context_.gpu_.createDescriptorPoolUnique({{}, 1, 1, &storage});
-    samples_ = context_.gpu_.allocateDescriptorSets({*descriptors_, 1, &*root_.bindings_}).front();
+    samples_ =
+        context_.gpu_.allocateDescriptorSets({*descriptors_, 1, &*states_->bindings_}).front();
 }
 
 /**
@@ -483,11 +411,15 @@ void VulkanDevice::Prepare() {
  * @param width Pixel width.
  * @param height Pixel height.
  * @param host Optional initialized Vulkan device.
- * @param root Parent pipeline owner, or null to initialize an independent set.
+ * @param states Parent stages on the same logical device or null for a root.
  * @throws std::runtime_error On incompatible hardware.
  */
-VulkanDevice::VulkanDevice(int width, int height, const HostContext& host, VulkanDevice* root)
-    : context_(host), root_(root ? *root : *this), extent_(width, height) {
+VulkanDevice::VulkanDevice(
+    int                              width,
+    int                              height,
+    const HostContext&               host,
+    std::shared_ptr<VulkanPipelines> states)
+    : context_(host), states_(std::move(states)), extent_(width, height) {
     /*
      * Some Vulkan rasterizers quantize to fewer than eight fractional bits.
      */
@@ -498,7 +430,7 @@ VulkanDevice::VulkanDevice(int width, int height, const HostContext& host, Vulka
     const auto families  = context_.physical_.getQueueFamilyProperties();
     compute_     = bool(families[context_.family_].queueFlags & vk::QueueFlagBits::eCompute);
     center_bias_ = 1.0 / (1u << std::min(precision, 8u));
-    Prepare();
+    Prepare(host);
     pool_ = context_.gpu_.createCommandPoolUnique({{}, context_.family_});
     command_ =
         context_.gpu_.allocateCommandBuffers({*pool_, vk::CommandBufferLevel::ePrimary, 1}).front();
@@ -578,10 +510,9 @@ vk::BufferImageCopy VulkanDevice::BeginCopy() {
 /**
  * @brief Replace a complete BGRA attachment without rasterizing per-pixel geometry.
  * @param image Top-down source with matching dimensions and optional row padding.
- * @return True after the transfer has been queued.
  * @throws std::runtime_error On resource or submission failure.
  */
-bool VulkanDevice::Write(const Picasso::Image& image) {
+void VulkanDevice::Write(const Picasso::Image& image) {
     const auto copy  = BeginCopy();
     const auto bytes = std::size_t(extent_.width) * extent_.height * 4;
     auto*      data  = static_cast<std::uint8_t*>(context_.gpu_.mapMemory(*memory_, 0, bytes));
@@ -616,7 +547,6 @@ bool VulkanDevice::Write(const Picasso::Image& image) {
     barrier.newLayout     = Layout::eTransferSrcOptimal;
     command_.pipelineBarrier(Stage::eTransfer, Stage::eAllCommands, {}, {}, {}, barrier);
     Commit();
-    return true;
 }
 
 /**
@@ -642,7 +572,10 @@ void VulkanDevice::Submit(
 
     context_.gpu_.resetCommandPool(*pool_);
     command_.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-    Draw(static_cast<unsigned>(bands.size()), clear, replace ? *root_.replace_ : *root_.pipeline_);
+    Draw(
+        static_cast<unsigned>(bands.size()),
+        clear,
+        replace ? *states_->replace_ : *states_->pipeline_);
 }
 
 /**
@@ -686,24 +619,7 @@ bool VulkanDevice::SubmitMesh(
     if (bytes > range_) {
         throw UnsupportedOperation("Vulkan sampled image exceeds storage buffer range");
     }
-    /*
-     * Compile the programmable pipeline once, only for targets that use it.
-     * The parent and every child submit compatible single-sample BGRA passes.
-     */
-    if (!root_.sampled_) {
-        root_.sampled_ = MakeStripPipeline(
-            context_.gpu_, *root_.load_, *root_.layout_, vk::SampleCountFlagBits::e1, false, true);
-    }
-    if (!filters.Passes().empty() && !root_.filter_) {
-        static constexpr std::uint32_t kFilter[] = {
-#include "shader/filter.inc"
-        };
-        auto module = context_.gpu_.createShaderModuleUnique({{}, sizeof(kFilter), kFilter});
-        const vk::PipelineShaderStageCreateInfo stage{
-            {}, vk::ShaderStageFlagBits::eCompute, *module, "main"};
-        root_.filter_ =
-            context_.gpu_.createComputePipelineUnique({}, {{}, stage, *root_.layout_}).value;
-    }
+    states_->PrepareSampling(context_.gpu_, !filters.Passes().empty());
     filters.Pack(weights_, tables_);
     Wait();
     Reserve(offset + bytes);
@@ -769,11 +685,12 @@ bool VulkanDevice::SubmitMesh(
             {});
     }
     if (!passes.empty()) {
-        command_.bindPipeline(vk::PipelineBindPoint::eCompute, *root_.filter_);
+        command_.bindPipeline(vk::PipelineBindPoint::eCompute, *states_->filter_);
         command_.bindDescriptorSets(
-            vk::PipelineBindPoint::eCompute, *root_.layout_, 0, samples_, {});
+            vk::PipelineBindPoint::eCompute, *states_->layout_, 0, samples_, {});
         for (const auto& pass : passes) {
-            command_.pushConstants(*root_.layout_, kSampleStages, 0, sizeof(pass), &pass);
+            command_.pushConstants(
+                *states_->layout_, VulkanPipelines::sample_stages_, 0, sizeof(pass), &pass);
             command_.dispatch((pass.output_[2] + 7) / 8, (pass.output_[3] + 7) / 8, 1);
             /*
              * Retire reads before the next dispatch reuses a scratch plane.
@@ -790,7 +707,7 @@ bool VulkanDevice::SubmitMesh(
                 {});
         }
     }
-    Draw(unsigned(mesh.size()), clear, *root_.sampled_, &plan);
+    Draw(unsigned(mesh.size()), clear, *states_->sampled_, &plan);
     return true;
 }
 
@@ -818,7 +735,7 @@ void VulkanDevice::Draw(
         (value >> 24) / 255.f})};
     command_.beginRenderPass(
         {
-            clear ? *clear_ : *load_, *frame_, {{0, 0}, extent_},
+            clear ? *states_->clear_ : *states_->load_, *frame_, {{0, 0}, extent_},
                   1, &initial
     },
         vk::SubpassContents::eInline);
@@ -835,8 +752,9 @@ void VulkanDevice::Draw(
         command_.bindVertexBuffers(0, *upload_, vk::DeviceSize(0));
         if (plan) {
             command_.bindDescriptorSets(
-                vk::PipelineBindPoint::eGraphics, *root_.layout_, 0, samples_, {});
-            command_.pushConstants(*root_.layout_, kSampleStages, 0, sizeof(*plan), plan);
+                vk::PipelineBindPoint::eGraphics, *states_->layout_, 0, samples_, {});
+            command_.pushConstants(
+                *states_->layout_, VulkanPipelines::sample_stages_, 0, sizeof(*plan), plan);
         }
         command_.draw(4, count, 0, 0);
     }

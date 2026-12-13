@@ -128,6 +128,59 @@ void FlattenCubic(
     FlattenCubic(points, middle, e, c, to, toleranceSquared, depth + 1);
 }
 
+/**
+ * @brief Sample a short device-space curve at uniform parameter intervals.
+ * @param points Contour already ending at the adjusted first endpoint.
+ * @param from Adjusted first endpoint.
+ * @param first First cubic control.
+ * @param second Second cubic control.
+ * @param to Adjusted final endpoint.
+ * @param tolerance Remaining deviation budget after positioning the junctions.
+ * @throws std::bad_alloc If the output contour cannot grow.
+ * @throws std::length_error If adaptive subdivision reaches the recursion limit.
+ */
+void SampleCoverageCubic(
+    std::vector<Point>& points,
+    Point               from,
+    Point               first,
+    Point               second,
+    Point               to,
+    double              tolerance) {
+    /*
+     * Wang's bound for a cubic is 3/4 times the larger second difference
+     * divided by the squared segment count. Keep long or nearly straight
+     * curves on the adaptive walk to avoid excessive uniform subdivision.
+     */
+    const double ax       = from.x_ - 2 * first.x_ + second.x_;
+    const double ay       = from.y_ - 2 * first.y_ + second.y_;
+    const double bx       = first.x_ - 2 * second.x_ + to.x_;
+    const double by       = first.y_ - 2 * second.y_ + to.y_;
+    const double bend     = std::sqrt(std::max(ax * ax + ay * ay, bx * bx + by * by));
+    const double estimate = std::sqrt(0.75 * bend / tolerance);
+    if (estimate < 3 || estimate > 64) {
+        FlattenCubic(points, from, first, second, to, tolerance * tolerance, 0);
+        return;
+    }
+
+    /*
+     * Keep the midpoint and evaluate the Bernstein basis with integer
+     * numerators. Reflected sides then share parameter heights, including
+     * when one side is traversed in reverse. Store the exact junction last.
+     */
+    const unsigned count   = (static_cast<unsigned>(std::ceil(estimate)) + 1u) & ~1u;
+    const double   inverse = 1.0 / (count * count * count);
+    const auto     start   = points.size();
+    points.resize(start + count);
+    for (unsigned i = 1; i < count; ++i) {
+        const double u = count - i, v = i;
+        const double a = u * u * u, b = 3 * u * u * v, c = 3 * u * v * v, d = v * v * v;
+        points[start + i - 1] = {
+            ((a * from.x_ + d * to.x_) + (b * first.x_ + c * second.x_)) * inverse,
+            ((a * from.y_ + d * to.y_) + (b * first.y_ + c * second.y_)) * inverse};
+    }
+    points.back() = to;
+}
+
 }
 
 /**
@@ -135,7 +188,7 @@ void FlattenCubic(
  * @param commands Remaining commands beginning with the first segment of this contour.
  * @param from Current point.
  * @param tolerance Maximum control deviation in path units.
- * @return Bounded reservation hint. Actual subdivision still uses the original chord test.
+ * @return Bounded reservation hint independent of the final subdivision strategy.
  */
 std::size_t EstimateContourPoints(
     std::span<const PathCommand> commands,
@@ -287,7 +340,7 @@ void FlattenPath(
             const double shift =
                 std::max(std::abs(from.y_ - current.y_), std::abs(end.y_ - points[2].y_));
             const double remaining = tolerance - shift;
-            FlattenCubic(polyline, from, points[0], points[1], end, remaining * remaining, 0);
+            SampleCoverageCubic(polyline, from, points[0], points[1], end, remaining);
         } else {
             FlattenCubic(
                 polyline, current, points[0], points[1], points[2], tolerance * tolerance, 0);

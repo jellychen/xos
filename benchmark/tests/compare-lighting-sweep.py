@@ -62,7 +62,35 @@ def StudioDetail(frames, images):
     detail.save(images / "studio-edges.png")
 
 
-def Compare(reference, captures, output, film=False):
+def CheckRegression(previous, name, frames, areas, scores):
+    """Rescore the original images against the same Cycles pixels and preserve each passing region."""
+    baseline = {key: frames[key] for key in ("cycles", "eevee")}
+    normal_changed = {}
+    for backend in BACKENDS:
+        baseline[backend] = metrics["Read"](previous, name, f"high-{backend}", unique=True)
+        normal = metrics["Read"](previous, name, f"normal-{backend}", unique=True)
+        different = np.asarray(normal) != np.asarray(frames[f"normal-{backend}"])
+        normal_changed[backend] = int(different.any(axis=2).sum())
+    old = metrics["CheckHighQuality"](name, baseline, BACKENDS)
+    lost, worse = [], []
+    for backend in BACKENDS:
+        # A tie passes a regional check, but the full frame must beat Eevee strictly.
+        target = scores["eevee"]["mean"]
+        if old["frame"]["backends"][backend]["mae"] < target <= scores[backend]["mean"]:
+            lost.append(["lower_frame_mae", backend])
+    for region, result in areas.items():
+        for backend, score in result["backends"].items():
+            prior = old[region]["backends"][backend]
+            if prior["passed"] and not score["passed"]:
+                lost.append([region, backend])
+            if score["mae"] > prior["mae"] or score["p95"] > prior["p95"]:
+                worse.append([region, backend])
+    return {"previous_areas": old, "lost_passes": lost, "higher_mae_or_p95": worse,
+            "normal_changed_pixels": normal_changed,
+            "preserved": not lost and not any(normal_changed.values())}
+
+
+def Compare(reference, captures, output, film=False, previous=None):
     """Require all four backends. Never select a preferred mode or discard a failing case."""
     images = output / "images"
     images.mkdir(parents=True, exist_ok=True)
@@ -103,6 +131,8 @@ def Compare(reference, captures, output, film=False):
         report["scenes"][name] = {
             "inputs_sha256": {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in inputs},
             "vs_cycles": scores, "vs_metal": parity, "areas": areas, "passed": passed}
+        if previous:
+            report["scenes"][name]["regression"] = CheckRegression(previous, name, frames, areas, scores)
         if film:
             report["scenes"][name]["edges"] = EdgeMetrics(frames)
         if not passed:
@@ -119,6 +149,11 @@ def Compare(reference, captures, output, film=False):
         if row % 5 == 4 or row + 1 == len(SCENES):
             sheet.save(images / f"lighting-{row // 5 + 1}.png")
     report["passed"] = not report["failed"]
+    if previous:
+        report["regressions"] = [name for name, scene in report["scenes"].items()
+                                 if not scene["regression"]["preserved"]]
+        report["passed"] &= not report["regressions"]
+        print("Lost regional passes or changed NORMAL pixels", report["regressions"])
     report["lower_frame_mae"] = [name for name, scene in report["scenes"].items()
         if all(scene["vs_cycles"][b]["mean"] < scene["vs_cycles"]["eevee"]["mean"] for b in BACKENDS)]
     if film:
@@ -141,13 +176,17 @@ if __name__ == "__main__":
     mode.add_argument("--compare", type=Path, metavar="OUTPUT")
     mode.add_argument("--capture", choices=BACKENDS)
     parser.add_argument("--runner", type=Path)
+    parser.add_argument("--previous", type=Path,
+                        help="Check matching pre-change HIGH and NORMAL captures on every backend")
     parser.add_argument("--angle-dir", type=Path)
     parser.add_argument("--film", action="store_true",
                         help="also capture or compare separate 32-sample progressive stills")
     args = parser.parse_args()
+    if args.previous and (args.capture or args.previous.resolve() == args.captures.resolve()):
+        parser.error("--previous requires --compare and a separate baseline capture directory")
     if args.capture:
         if not args.runner:
             parser.error("--capture requires --runner")
         Capture(args.runner, args.reference, args.captures, args.capture, args.angle_dir, args.film)
     else:
-        raise SystemExit(0 if Compare(args.reference, args.captures, args.compare, args.film) else 1)
+        raise SystemExit(0 if Compare(args.reference, args.captures, args.compare, args.film, args.previous) else 1)

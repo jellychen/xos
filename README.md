@@ -1515,6 +1515,16 @@ GI 对可见表面的一次漫反射去噪，并在世界空间对均匀发光�
 
 `render_tests --backend=metal --dense-world-visibility --output=FILE.ppm` 对比同一个离屏挡板在两种细分密度下的门洞、打开和关闭后首帧，并校验绘制范围和索引发布。可改用 `gles` 或 `vulkan`。`--dense-world-visibility-bench` 在画面验证后单独测量完整帧。
 
+高质量预设默认启用 `screen_diffuse_multibounce_`。场景有直接光且没有环境贴图照明、环境光或探针补光时，屏幕空间 GI 会细化深度交点，用命中面的漫反射率估算后续两次反弹。它复用当前帧的颜色和材质数据，不额外分配渲染目标。遮挡和离屏传输仍有近似误差。如果模型已烘焙间接光，可以保留当前 GI 参数，单独关掉这项估算。
+
+```cpp
+scene.SetHighQualityRendering();
+if (auto indirect = scene.ScreenSpaceIndirectLight()) {
+    indirect->screen_diffuse_multibounce_ = false;
+    scene.SetScreenSpaceIndirectLight(*indirect);
+}
+```
+
 `world_diffuse_bounces_` 可设为 1 至 3。独立 GI 设置默认使用一次反弹，高质量预设使用两次。额外反弹使用世界空间的常量色 Lambert 或 PBR 刚性不透明三角形，每一段检查遮挡与距离。每个 View 的发光体和反弹面共用 48 个三角形名额，其中额外反弹面最多占 24 个。高质量档默认启用 `refine_world_diffuse_patches_`，用预算中剩余的位置细分较大的反弹面，使被挡住和仍受光的区域分别计算。启用世界空间反射时，也可采样这些反弹面上的漫反射辐射。
 
 ```cpp

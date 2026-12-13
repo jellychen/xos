@@ -59,9 +59,9 @@ int clock_getres(clockid_t clock, struct timespec* resolution) MINIOS_POSIX_NOEX
 int nanosleep(const struct timespec* request, struct timespec* remaining) MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Sleeps for an interval or to an absolute monotonic deadline.
+ * @brief Sleeps for an interval or to an absolute clock deadline.
  * @param clock Clock to use.
- * @param flags Zero for a relative sleep or TIMER_ABSTIME for an absolute monotonic sleep.
+ * @param flags Zero for a relative sleep or TIMER_ABSTIME for an absolute sleep.
  * @param request Duration or deadline.
  * @param remaining Optional relative interruption result.
  * @return Zero or an error number directly.

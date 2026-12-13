@@ -96,6 +96,15 @@ void DispatchForegroundSlice(unsigned cpu, uintptr_t* frame, unsigned id) noexce
     __atomic_store_n(&worker.state_, kRunning, __ATOMIC_RELEASE);
 }
 
+/**
+ * @brief Samples the worker's release publication without touching borrowed registers.
+ * @param cpu Nonzero CPU with an outstanding frame.
+ * @return True once the worker has published its trap result.
+ */
+bool ForegroundSliceReady(unsigned cpu) noexcept {
+    return __atomic_load_n(&g_workers[cpu - 1].state_, __ATOMIC_ACQUIRE) == kDone;
+}
+
 unsigned FinishForegroundSlice(unsigned cpu) noexcept {
     auto& worker = g_workers[cpu - 1];
     while (__atomic_load_n(&worker.state_, __ATOMIC_RELAXED) != kDone) {
@@ -120,7 +129,7 @@ extern "C" [[noreturn]] void MiniOSMipsWorker(unsigned cpu) noexcept {
          * reads while other CPUs contend for the emulated timer. Retain the
          * same two millisecond idle threshold and one millisecond wakeup.
          */
-        constexpr unsigned kPollBatch = 65536;
+        constexpr unsigned kPollBatch = 1024;
         constexpr unsigned kIdleTicks = 320000;
         const unsigned     start      = Count();
         unsigned           polls      = 0;

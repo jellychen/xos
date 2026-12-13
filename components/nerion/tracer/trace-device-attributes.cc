@@ -1,0 +1,269 @@
+/**
+ * @file trace-device-attributes.cc
+ * @brief Assemble optional shading records in one immutable attribute buffer.
+ */
+
+#include "trace-device-attributes.h"
+#include "trace-emitters.h"
+
+#include <glm/gtc/matrix_inverse.hpp>
+
+#include <cstring>
+#include <unordered_map>
+
+namespace XOS::Nerion::Detail {
+namespace {
+
+/**
+ * @brief Keep vector indices exact when passed through floating point material fields.
+ */
+constexpr std::size_t kRecordLimit = 1u << 24;
+
+/**
+ * @brief Compute the constant component of mesh radiance in linear space.
+ * @param draw Captured surface and material flags.
+ * @return Emission before optional texture modulation.
+ */
+glm::vec3 Emission(const Draw& draw) noexcept {
+    const auto* surface = draw.Material().Surface();
+    if (!surface || !draw.Material().Lit() || !(surface->emissive_intensity_ > 0)) {
+        return {};
+    }
+    const auto e = surface->emissive_;
+    return glm::max(glm::vec3{e.r_, e.g_, e.b_}, 0.0f) * surface->emissive_intensity_;
+}
+
+/**
+ * @brief Resolve the Phong specular intensity map without retaining additional owners.
+ * @param draw Captured draw.
+ * @return Optional texture borrowed from this draw.
+ */
+const Texture* SpecularMap(const Draw& draw) noexcept {
+    const auto* phong = draw.Material().Phong();
+    return phong ? phong->specular_map_.get() : nullptr;
+}
+
+/**
+ * @brief Collect shared textures and reserve one tightly packed block for each image.
+ * @param map Optional image with immutable sampling settings.
+ * @param offsets Address of the first descriptor vector, keyed by sampler identity.
+ * @param count Running address of the next free vector.
+ * @param channels UV channels referenced by this scene.
+ * @return False when the texture cannot be addressed safely.
+ */
+bool RegisterMap(
+    const Texture*                                   map,
+    std::unordered_map<const Texture*, std::size_t>& offsets,
+    std::size_t&                                     count,
+    std::array<std::size_t, 4>&                      channels) {
+    if (!map || !offsets.try_emplace(map, count).second) {
+        return true;
+    }
+    const auto size    = map->GetImage().size_;
+    const auto channel = map->Coordinates().channel_;
+    if (map->IsRgba16f() || size.width_ <= 0 || size.height_ <= 0 || channel >= channels.size() ||
+        count > kRecordLimit - 3) {
+        return false;
+    }
+    const auto pixels = std::uint64_t(size.width_) * size.height_;
+    if (pixels > (kRecordLimit - count - 3) * 4 || map->PixelBytes().size() != pixels * 4) {
+        return false;
+    }
+    channels[channel] = 1;
+    count += 3 + (pixels + 3) / 4;
+    return true;
+}
+
+}  // namespace
+
+bool NeedsTraceAttributes(const Draw& draw) noexcept {
+    const auto* surface = draw.Material().Surface();
+    return draw.Material().map_ || SpecularMap(draw) ||
+           (surface && (surface->normal_map_ || Emission(draw) != glm::vec3{}));
+}
+
+bool PackTraceAttributes(
+    const TraceScene& scene,
+    TraceDeviceScene& packed,
+    std::size_t       first,
+    TraceStopToken    stop) {
+    std::size_t                                     count = first;
+    std::unordered_map<const Texture*, std::size_t> offsets;
+    std::array<std::size_t, 4>                      channels{};
+    bool                                            normals{}, lights{};
+    if (!first || first > kRecordLimit) {
+        return false;
+    }
+    for (std::size_t i = 0; i < scene.draws_.size(); ++i) {
+        if ((i & 1023u) == 0 && stop.stop_requested()) {
+            return false;
+        }
+        const auto& draw     = scene.draws_[i];
+        const auto* surface  = draw.Material().Surface();
+        const auto* normal   = surface ? surface->normal_map_.get() : nullptr;
+        const auto* specular = SpecularMap(draw);
+        const bool  emissive = Emission(draw) != glm::vec3{};
+        const auto* color    = draw.Material().map_.get();
+        if (!RegisterMap(color, offsets, count, channels) ||
+            !RegisterMap(normal, offsets, count, channels) ||
+            !RegisterMap(specular, offsets, count, channels) ||
+            !RegisterMap(
+                emissive ? surface->emissive_map_.get() : nullptr, offsets, count, channels)) {
+            return false;
+        }
+        if (color) {
+            packed.materials_[5 * i + 3].w = float(offsets.at(color));
+        }
+        if (normal || specular || emissive) {
+            if (count > kRecordLimit - 6) {
+                return false;
+            }
+            packed.materials_[5 * i + 4].w = float(count);
+            count += 6;
+            normals |= normal != nullptr;
+            lights |= emissive;
+        }
+    }
+    /**
+     * Each active plane is indexed by the same vertex IDs as the geometry.
+     * Reconstruct positions from the already deformed triangles, including skinning.
+     */
+    const auto vertices = scene.vertices_.size();
+    for (auto& channel : channels) {
+        if (channel) {
+            channel = count;
+            count += vertices;
+        }
+    }
+    const auto tangentBase = count;
+    count += normals ? vertices : 0;
+    const auto positionBase = count;
+    count += normals || lights ? vertices : 0;
+    if (count > kRecordLimit) {
+        return false;
+    }
+    const auto emitters = lights ? TraceEmitters{scene, stop} : TraceEmitters{};
+    const auto entries  = emitters.Entries();
+    if (entries.size() > kRecordLimit - count || stop.stop_requested()) {
+        return false;
+    }
+    packed.vertices_.resize(count + entries.size());
+    for (std::size_t i = 0; i < vertices; ++i) {
+        if ((i & 4095u) == 0 && stop.stop_requested()) {
+            return false;
+        }
+        const auto& vertex = scene.vertices_[i];
+        for (std::size_t channel = 0; channel < channels.size(); ++channel) {
+            if (channels[channel]) {
+                packed.vertices_[channels[channel] + i] = {vertex.uv_[channel], 0, 0};
+            }
+        }
+        if (normals) {
+            packed.vertices_[tangentBase + i] = {vertex.tangent_, vertex.tangent_sign_};
+        }
+    }
+    if (normals || lights) {
+        for (std::size_t i = 0; i < scene.faces_.size(); ++i) {
+            if ((i & 4095u) == 0 && stop.stop_requested()) {
+                return false;
+            }
+            for (unsigned j = 0; j < 3; ++j) {
+                packed.vertices_[positionBase + scene.faces_[i].vertices_[j]] =
+                    scene.primitives_[i].positions_[j];
+            }
+        }
+    }
+    for (const auto& [map, offset] : offsets) {
+        if (stop.stop_requested()) {
+            return false;
+        }
+        const auto  size     = map->GetImage().size_;
+        const auto& sampling = map->Sampling();
+        const auto& uv       = map->UvTransform();
+        const auto  flags    = unsigned(sampling.wrap_u_) | (unsigned(sampling.wrap_v_) << 2) |
+                           (sampling.magnification_ == TextureSampling::Filter::LINEAR ? 16u : 0u) |
+                           (map->ColorSpace() == TextureColorSpace::SRGB ? 32u : 0u);
+        auto* block = packed.vertices_.data() + offset;
+        block[0]    = {
+            float(size.width_),
+            float(size.height_),
+            float(channels[map->Coordinates().channel_]),
+            float(flags)};
+        block[1]         = {uv[0], uv[1], uv[2], 0};
+        block[2]         = {uv[4], uv[5], uv[6], 0};
+        const auto bytes = map->PixelBytes();
+        std::memcpy(block + 3, bytes.data(), bytes.size());
+    }
+    /**
+     * The auxiliary block stores material maps, frame offsets, radiance and an
+     * optional inverse transpose for object-space normal maps.
+     */
+    const auto address = [&](const Texture* map) { return map ? float(offsets.at(map)) : 0.0f; };
+    for (std::size_t i = 0; i < scene.draws_.size(); ++i) {
+        if ((i & 1023u) == 0 && stop.stop_requested()) {
+            return false;
+        }
+        const auto offset = std::size_t(packed.materials_[5 * i + 4].w);
+        if (!offset) {
+            continue;
+        }
+        const auto& draw    = scene.draws_[i];
+        const auto& surface = *draw.Material().Surface();
+        const auto* normal  = surface.normal_map_.get();
+        auto*       block   = packed.vertices_.data() + offset;
+        block[0]            = {
+            address(normal),
+            address(SpecularMap(draw)),
+            surface.normal_scale_.x_,
+            surface.normal_scale_.y_};
+        block[1] = {float(tangentBase), float(positionBase), 0, 0};
+        /**
+         * A singular model cannot transform normals. Leave the inverse transpose
+         * zeroed so the device retains the unperturbed surface normal.
+         */
+        if (normal && surface.normal_map_space_ == NormalMapSpace::OBJECT) {
+            const glm::mat3 model{draw.model_};
+            block[1].z = 1;
+            if (glm::determinant(model) != 0) {
+                const auto matrix = glm::inverseTranspose(model);
+                for (unsigned column = 0; column < 3; ++column) {
+                    block[3 + column] = {matrix[column], 0};
+                }
+            }
+        } else if (normal && normal->Coordinates().channel_ != 0) {
+            block[1].x = 0;
+        }
+        const auto emission = Emission(draw);
+        if (emission != glm::vec3{}) {
+            block[2]   = {emission, address(surface.emissive_map_.get())};
+            block[1].w = entries.empty()
+                             ? 0
+                             : float(
+                                   glm::dot(emission, glm::vec3{0.2126f, 0.7152f, 0.0722f}) /
+                                   entries.back().cumulative_);
+        }
+    }
+    /**
+     * Gradient alpha is unused by diffuse lighting. Store the normalized emitter
+     * CDF location there so kernels can sample one triangle without a new binding.
+     */
+    if (!entries.empty()) {
+        packed.view_[8].w = float(count);
+        packed.view_[9].w = float(entries.size());
+        for (const auto& entry : entries) {
+            if (entry.triangle_ >= kRecordLimit ||
+                ((count & 4095u) == 0 && stop.stop_requested())) {
+                return false;
+            }
+            packed.vertices_[count++] = {
+                float(entry.cumulative_ / entries.back().cumulative_),
+                float(entry.triangle_),
+                float(positionBase),
+                0};
+        }
+    }
+    packed.shader_features_ |= TraceDeviceScene::color_map_feature_;
+    return true;
+}
+
+}  // namespace XOS::Nerion::Detail

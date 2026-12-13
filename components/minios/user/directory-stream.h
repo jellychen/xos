@@ -17,13 +17,6 @@ struct MiniOSDir {
      */
     int fd_;
 
-#if defined(MINIOS_FOREGROUND_USER)
-    /**
-     * @brief Atomic reservation held until the backing descriptor is closed.
-     */
-    unsigned reserved_;
-#endif
-
     /**
      * @brief Borrowed by readdir until refreshed.
      */

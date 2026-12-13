@@ -6,6 +6,7 @@
 #ifndef MINIOS_PROCESS_DESCRIPTOR_H
 #define MINIOS_PROCESS_DESCRIPTOR_H
 
+#include "abi/file.h"
 #include "abi/poll.h"
 
 #include <stdint.h>
@@ -15,8 +16,8 @@ namespace XOS::MiniOS::Detail {
 struct Process;
 struct Watch;
 
-constexpr unsigned kDefaultDescriptors = 1024;
-constexpr unsigned kDescriptorCount    = 1u << 20;
+constexpr unsigned kDefaultDescriptors = Abi::kInitialDescriptorLimit;
+constexpr unsigned kDescriptorCount    = Abi::kDescriptorCapacity;
 
 /**
  * @brief Kernel resource referenced by an open file descriptor.

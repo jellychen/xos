@@ -9,6 +9,12 @@
 namespace XOS::MiniOS::Abi {
 
 /*
+ * Foreground waits carry the cancellation point in the operation word
+ * because the third and final argument already holds the expected value.
+ */
+constexpr unsigned kForegroundCancellable = 512;
+
+/*
  * Match the compatibility private futex operation numbers at the syscall boundary.
  */
 constexpr unsigned kFutexPrivate        = 128;

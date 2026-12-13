@@ -7,22 +7,31 @@
 #define MINIOS_USER_SEMAPHORE_H
 
 #include "user/include/features.h"
+#include "user/include/limits.h"
 #include "user/include/time.h"
 
 #include <stdint.h>
-
-#ifndef SEM_VALUE_MAX
-#define SEM_VALUE_MAX 2147483647
-#endif
 
 /**
  * @brief Unnamed semaphore in writable memory shared by threads or processes.
  */
 typedef struct {
+#if UINTPTR_MAX == UINT32_MAX
+    /**
+     * @brief Token count in the low 31 bits and a wake request in the high bit.
+     */
+    uint32_t state_;
+
+    /**
+     * @brief Active wait count in the low 31 bits and sharing mode in the high bit.
+     */
+    uint32_t waiters_;
+#else
     /**
      * @brief Atomic token count, 31-bit waiter count and process-sharing flag.
      */
     uint64_t state_;
+#endif
 } sem_t;
 
 #define SEM_FAILED ((sem_t*)0)

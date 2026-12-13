@@ -15,6 +15,7 @@ namespace XOS::Picasso {
 
 namespace Detail {
 struct BoxKernel;
+struct LayerBlur;
 }
 
 class ImageSnapshot;
@@ -134,6 +135,11 @@ private:
      * @brief Resolve device eligibility without exposing the filter representation.
      */
     friend struct Detail::BoxKernel;
+
+    /**
+     * @brief Choose the same reduced sampling grid for raster and device layers.
+     */
+    friend struct Detail::LayerBlur;
 
     /**
      * @brief Reuses a filtered result only after comparing all visible source pixels.

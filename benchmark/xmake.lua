@@ -192,6 +192,10 @@ if is_plat("macosx", "windows", "mingw", "linux") then
         set_default(false)
         add_deps("nerion")
         add_files("tests/three-scene-replay.cc", "tests/official-room.cc")
+        if not NXR_FEATURES or NXR_FEATURES.path_tracing then
+            add_defines("NXR_REPLAY_TRACING")
+            add_files("tracer/trace-replay.cc")
+        end
     target_end()
     target("render_tests")
         set_kind("binary")

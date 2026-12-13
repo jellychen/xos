@@ -1,0 +1,9 @@
+// Generated feature selection equivalent to upstream DRACO_GLTF_BITSTREAM.
+#ifndef DRACO_FEATURES_H_
+#define DRACO_FEATURES_H_
+
+#define DRACO_MESH_COMPRESSION_SUPPORTED
+#define DRACO_NORMAL_ENCODING_SUPPORTED
+#define DRACO_STANDARD_EDGEBREAKER_SUPPORTED
+
+#endif  // DRACO_FEATURES_H_

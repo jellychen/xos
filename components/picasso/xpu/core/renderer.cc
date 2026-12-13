@@ -60,6 +60,9 @@ Renderer* Renderer::BeginLayer(int width, int height) {
         if (!device) {
             return nullptr;
         }
+        if (device->GetBackend() != GetBackend()) {
+            throw UnsupportedOperation("Layer must use the parent GPU backend");
+        }
         child_.reset(new Renderer(std::move(device), width, height));
     }
     child_->Clear(0);
@@ -424,6 +427,9 @@ void Renderer::DrawSource(
     if (bounds.IsEmpty() || source.image_.Width() == 0 || source.image_.Height() == 0) {
         return;
     }
+    if (source.attachment_ && source.attachment_->GetBackend() != GetBackend()) {
+        throw UnsupportedOperation("Sampled attachment must use the target GPU backend");
+    }
     /*
      * A backdrop samples the previous attachment before the new render pass.
      * Commit a pending clear even if no geometry has been issued yet.
@@ -441,41 +447,8 @@ void Renderer::DrawSource(
             width_ != source.image_.Width() || height_ != source.image_.Height()) {
             throw UnsupportedOperation("GPU image sampling");
         }
-        if (device_->Write(source.image_)) {
-            clear_.reset();
-            return;
-        }
-
-        /*
-         * Bound transient storage while coalescing equal colors for providers
-         * without a native pixel transfer path.
-         */
-        constexpr std::size_t kBatch = 16384;
-        bands_.reserve(kBatch);
-        clear_ = 0;
-        for (int y = 0; y < height_; ++y) {
-            const auto row = source.image_.Row(y);
-            const auto c = float(y * scale_y_ + 1), d = float((y + 1) * scale_y_ + 1);
-            for (int x = 0; x < width_;) {
-                const int  start = x;
-                const auto pixel = row[x++];
-                while (x < width_ && row[x] == pixel) {
-                    ++x;
-                }
-                if (pixel) {
-                    const auto a = float(start * scale_x_ - 1), b = float(x * scale_x_ - 1);
-                    bands_.push_back({
-                        {a, b, a, b},
-                        {c, c, d, d},
-                        pixel
-                    });
-                    if (bands_.size() == kBatch) {
-                        Flush();
-                    }
-                }
-            }
-        }
-        Flush();
+        device_->Write(source.image_);
+        clear_.reset();
         return;
     }
     /*
@@ -520,7 +493,7 @@ void Renderer::DrawSource(
             resolved.attachment_ = FilterImage(source.image_, source.paint_->steps_);
         }
         if (!device_->SubmitMesh(bands_, {}, clear_, replace, &resolved)) {
-            throw std::runtime_error("Device rejected pixel source");
+            throw UnsupportedOperation("Device rejected pixel source");
         }
         clear_.reset();
         bands_.clear();

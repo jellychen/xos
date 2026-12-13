@@ -2648,7 +2648,11 @@ int DispatchScheduling(Thread& caller, Syscall call, const uint64_t* args) noexc
             ReorderFutexWait(*target);
         }
         g_signalSelectionPending |= PendingSignals(*target) != 0;
-        return 0;
+        /*
+         * The native process API returns the previous policy. The pthread
+         * and compatibility entry points retain their zero success result.
+         */
+        return changesPolicy && !withinProcess && !process.compat_abi_ ? policy : 0;
     }
     default: return -kNotImplemented;
     }
@@ -2804,8 +2808,14 @@ int64_t ChangeCancellation(Thread& caller, const uint64_t* args) noexcept {
             return -kInvalid;
         }
         for (auto* peer = caller.process_->threads_; peer; peer = peer->process_next_) {
-            if (peer->id_ != args[1] || peer->state_ == ThreadState::ZOMBIE) {
+            if (peer->id_ != args[1]) {
                 continue;
+            }
+            /*
+             * An uncollected exit still owns its identity but has no live TLS.
+             */
+            if (peer->state_ == ThreadState::ZOMBIE) {
+                return 0;
             }
 
             const uint8_t pending = 1;

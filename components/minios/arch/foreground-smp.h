@@ -39,6 +39,13 @@ void InvalidateForegroundSlices() noexcept;
 void DispatchForegroundSlice(unsigned cpu, uintptr_t* frame, unsigned id) noexcept;
 
 /**
+ * @brief Tests whether a worker has stopped without waiting for its slice.
+ * @param cpu CPU with an outstanding slice.
+ * @return True when the frame can be collected immediately.
+ */
+[[nodiscard]] bool ForegroundSliceReady(unsigned cpu) noexcept;
+
+/**
  * @brief Reacquire the frame after the worker stops using it.
  * @param cpu CPU with an outstanding slice.
  * @return Zero for a syscall, one for preemption, two for a user fault.

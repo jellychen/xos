@@ -7,6 +7,7 @@
 #define MINIOS_USER_PTHREAD_H
 
 #include "user/include/features.h"
+#include "user/include/limits.h"
 #include "user/include/pthread-cond.h"
 #include "user/include/pthread-group.h"
 #include "user/include/pthread-mutex.h"
@@ -19,8 +20,6 @@ typedef uint32_t pthread_once_t;
 typedef uint64_t pthread_key_t;
 
 #define PTHREAD_ONCE_INIT 0
-#define PTHREAD_KEYS_MAX 128
-#define PTHREAD_DESTRUCTOR_ITERATIONS 4
 
 #define PTHREAD_CREATE_JOINABLE 0
 #define PTHREAD_CREATE_DETACHED 1

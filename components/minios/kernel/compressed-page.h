@@ -64,6 +64,21 @@ public:
     }
 
     /**
+     * @brief Computes the live prefix before expanding over the source frame.
+     * @return Encoded byte count, including the fill word and position masks.
+     */
+    [[nodiscard]] size_t EncodedSize() const noexcept {
+        size_t words = 1 + kMasks;
+        for (uint64_t bits : masks_) {
+            while (bits) {
+                bits &= bits - 1;
+                ++words;
+            }
+        }
+        return words * sizeof(uint64_t);
+    }
+
+    /**
      * @brief Restores all words into a non-overlapping destination frame.
      */
     void Decode(uint64_t* target) const noexcept {

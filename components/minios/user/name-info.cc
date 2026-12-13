@@ -50,13 +50,19 @@ int Reverse(int family, const uint8_t* bytes, char (&host)[kDnsNameBytes]) noexc
             bytes += 12;
         }
     }
+    if (family == AF_INET && bytes[0] == 127 && !bytes[1] && !bytes[2] && bytes[3] == 1) {
+        CopyText(host, "localhost");
+        return 0;
+    }
+#if defined(MINIOS_FOREGROUND_USER)
+    /*
+     * Unknown names use numeric fallback unless the caller requires a name.
+     */
+    return EAI_NONAME;
+#else
     char  question[80];
     char* out = question;
     if (family == AF_INET) {
-        if (bytes[0] == 127 && !bytes[1] && !bytes[2] && bytes[3] == 1) {
-            CopyText(host, "localhost");
-            return 0;
-        }
         for (unsigned i = 4; i; --i) {
             out    = Decimal(out, bytes[i - 1]);
             *out++ = '.';
@@ -81,6 +87,7 @@ int Reverse(int family, const uint8_t* bytes, char (&host)[kDnsNameBytes]) noexc
     case DnsResult::NO_ADDRESS: return EAI_NONAME;
     default:                    return EAI_AGAIN;
     }
+#endif
 }
 
 /**

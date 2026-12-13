@@ -926,7 +926,7 @@ bool AddressSpace::RestorePage(uint64_t& entry, bool reclaim) noexcept {
         /*
          * In-place expansion must not overwrite its own masks or exceptions.
          */
-        __builtin_memcpy(g_scratch, encoded, sizeof(CompressedPage));
+        __builtin_memcpy(g_scratch, encoded, encoded->EncodedSize());
         encoded = g_scratch;
     }
     encoded->Decode(reinterpret_cast<uint64_t*>(target));
@@ -1085,12 +1085,23 @@ uintptr_t AddressSpace::SharedByte(uintptr_t address) const noexcept {
 /**
  * @brief Resolves a protected write using the existing frame or a fresh private copy.
  * @param address Faulting user virtual address.
+ * @param fault Whether this is a hardware fault, possibly queued on another CPU.
  * @return True when the page now permits writes.
  */
 bool AddressSpace::ResolveCopyOnWrite(uintptr_t address, bool fault) noexcept {
-    uint64_t* leaf = Leaf(address);
-    if (leaf == nullptr || (*leaf & kCopyOnWrite) == 0) {
+    uint64_t*          leaf     = Leaf(address);
+    constexpr uint64_t required = kValid | kUserAccess;
+    if (!leaf || (*leaf & required) != required) {
         return false;
+    }
+
+    /*
+     * Two CPUs can fault on the same protected page before either trap is
+     * serviced. After the first copy, retry the queued store only if the
+     * current user mapping already grants write access.
+     */
+    if (!(*leaf & kCopyOnWrite)) {
+        return fault && !(*leaf & kReadOnly);
     }
 
     const uint64_t  current = *leaf;
@@ -1159,19 +1170,31 @@ void AddressSpace::ReplaceWith(AddressSpace& staged) noexcept {
  * @param pastEnd Trailing pages beyond the file end, reserved without physical frames.
  * @param mode Determines write sharing and private backing allocation.
  * @param reclaim Allow reclaim during mmap on the scheduler CPU.
+ * @param image Optional private executable segment in kernel memory.
  * @return True if the entire requested interval was allocated or reserved.
  */
 bool AddressSpace::Map(
-    uintptr_t    address,
-    size_t       pages,
-    MemoryAccess access,
-    size_t       pastEnd,
-    Mapping      mode,
-    bool         reclaim) noexcept {
+    uintptr_t         address,
+    size_t            pages,
+    MemoryAccess      access,
+    size_t            pastEnd,
+    Mapping           mode,
+    bool              reclaim,
+    const ImageRange* image) noexcept {
     const uintptr_t end = RegionEnd(address);
     if (end == 0 || address % kUserPage != 0 || pages == 0 || pages > (end - address) / kUserPage ||
         pastEnd > pages || !CanPopulate(pages - pastEnd) || mapped_pages_ >= limit_pages_ ||
         pages > limit_pages_ - mapped_pages_) {
+        return false;
+    }
+
+    /*
+     * Bound the payload before claiming pages. The region check above bounds
+     * pages * kUserPage and guarantees space for the first partial page.
+     */
+    if (image &&
+        (mode != Mapping::PRIVATE || pastEnd || !image->data_ || image->offset_ >= kUserPage ||
+         image->size_ > pages * kUserPage - image->offset_)) {
         return false;
     }
     for (size_t index = 0; index < pages; ++index) {
@@ -1197,6 +1220,7 @@ bool AddressSpace::Map(
      * One zero-filled frame backs untouched leaves of this mapping. It has no hidden
      * reference, so a final write can reuse it and the last unmap returns the frame.
      */
+    size_t       copied      = 0;
     uintptr_t    zero        = 0;
     const size_t backedPages = pages - pastEnd;
     for (size_t index = 0; index < pages; ++index) {
@@ -1224,7 +1248,24 @@ bool AddressSpace::Map(
             Unmap(address, index + 1);
             return false;
         }
-        ClearFrame(frame);
+
+        /*
+         * Initialize through the private kernel alias before publishing the
+         * leaf. A complete file page needs no zero pass or second page walk.
+         */
+        if (image && copied < image->size_) {
+            const size_t offset    = index ? 0 : image->offset_;
+            const size_t remaining = image->size_ - copied;
+            const size_t available = kUserPage - offset;
+            const size_t bytes     = remaining < available ? remaining : available;
+            if (bytes != kUserPage) {
+                ClearFrame(frame);
+            }
+            __builtin_memcpy(reinterpret_cast<void*>(frame + offset), image->data_ + copied, bytes);
+            copied += bytes;
+        } else {
+            ClearFrame(frame);
+        }
         anonymous_pages_ += charged;
         if (lazy) {
             zero = frame;
