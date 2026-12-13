@@ -13,6 +13,18 @@ includes("components/picasso/options.lua")
 includes("components/picasso/xpu/options.lua")
 includes("components/rtc/options.lua")
 
+option("tscc_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build the TypeScript compiler frontend and tests")
+option_end()
+
+if has_config("tscc_only") then
+    includes("components/tscc/xmake.lua")
+    includes("benchmark/tscc/xmake.lua")
+    return
+end
+
 option("glsl_compiler_only")
     set_default(false)
     set_showmenu(true)

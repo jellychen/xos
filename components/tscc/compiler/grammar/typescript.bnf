@@ -1,0 +1,301 @@
+# TypeScript productions. Quoted spellings are terminals. An empty alternative is epsilon.
+# The @kind annotation records the public TypeScript discriminant. @fields lists fixed children in traversal order.
+# @parse marks a predictive production. Contextual productions use dedicated C++ recognizers.
+
+<SourceFile> ::= <Statements> <EndOfFile> # Owns the file's ordered statements and the EOF token, including trailing trivia. @kind 307
+<Statements> ::= <Statement> <Statements> |
+<Statement> ::= <Block> | <VariableStatement> | <ExpressionStatement> | <IfStatement> | <WhileStatement> | <DoStatement> | <ForLoop> | <Jump> | <Declaration> | <SwitchStatement> | <TryStatement> | <WithStatement> | <LabeledStatement> | <EmptyStatement> | <DebuggerStatement>
+<Declaration> ::= <FunctionDeclaration> | <InterfaceDeclaration> | <ClassDeclaration> | <ModuleDeclaration> | <TypeAliasDeclaration> | <EnumDeclaration> | <ImportDeclaration> | <ExportDeclaration> | <ExportAssignment> | <ImportEqualsDeclaration> | <NamespaceExportDeclaration>
+<Jump> ::= <ReturnStatement> | <ThrowStatement> | <ContinueStatement> | <BreakStatement>
+<Block> ::= "{" <Statements> "}" # Groups statements under a lexical scope and preserves their execution order. @kind 242
+<EmptyStatement> ::= ";" # Occupies a statement position without evaluating an expression. @parse @kind 243
+<VariableStatement> ::= <Modifiers> <VariableDeclarationList> <Semi> # Introduces bindings, evaluating initializers from left to right. @kind 244
+<ExpressionStatement> ::= <Expression> <Semi> # Evaluates an expression for its side effects. @fields Expression @kind 245
+<IfStatement> ::= "if" "(" <Expression> ")" <Statement> <Else> # Evaluates the condition once and selects at most one statement. @fields Condition ThenBranch ElseBranch @parse @kind 246
+<Else> ::= "else" <Statement> |
+<DoStatement> ::= "do" <Statement> "while" "(" <Expression> ")" <OptionalSemi> # Runs the body at least once and repeats while the condition is truthy. @fields Body Condition @parse @kind 247
+<WhileStatement> ::= "while" "(" <Expression> ")" <Statement> # Tests the condition before each iteration of the body. @fields Condition Body @parse @kind 248
+<ForLoop> ::= <ForStatement> | <ForOfStatement> | <ForInStatement>
+<ForStatement> ::= "for" "(" <Initializer> ";" <OptionalExpression> ";" <OptionalExpression> ")" <Statement> # Sequences initialization, condition, body and update with a loop scope. @kind 249
+<ForInStatement> ::= "for" "(" <Initializer> "in" <Expression> ")" <Statement> # Binds each enumerable property key before executing the body. @fields Binding Object Body @kind 250
+<ForOfStatement> ::= "for" <OptionalAwait> "(" <Initializer> "of" <Assignment> ")" <Statement> # Iterates values from the iterable, optionally awaiting each step. @kind 251
+<Initializer> ::= <VariableDeclarationList> | <Expression> |
+<ContinueStatement> ::= "continue" <OptionalLabel> <Semi> # Transfers control to the next iteration of the nearest or named loop. @fields Label @kind 252
+<BreakStatement> ::= "break" <OptionalLabel> <Semi> # Exits the nearest breakable construct or named statement. @fields Label @kind 253
+<ReturnStatement> ::= "return" <OptionalExpression> <Semi> # Ends the current function with the optional result or undefined. @fields Result @kind 254
+<WithStatement> ::= "with" "(" <Expression> ")" <Statement> # Introduces an object environment during body evaluation in non-strict code. @fields Object Body @parse @kind 255
+<SwitchStatement> ::= "switch" "(" <Expression> ")" <CaseBlock> # Evaluates the selector once and transfers control to a matching clause. @fields Selector Clauses @kind 256
+<LabeledStatement> ::= <Identifier> ":" <Statement> # Names a statement as a target for control transfers. @fields Label Statement @kind 257
+<ThrowStatement> ::= "throw" <Expression> <Semi> # Raises the evaluated exception and leaves normal control flow. @fields Exception @parse @kind 258
+<TryStatement> ::= "try" <Block> <OptionalCatch> <OptionalFinally> # Runs protected statements with optional exception handling and cleanup. @kind 259
+<DebuggerStatement> ::= "debugger" <Semi> # Requests a debugger breakpoint when debugging is enabled. @parse @kind 260
+<OptionalCatch> ::= <CatchClause> |
+<OptionalFinally> ::= "finally" <Block> |
+<OptionalLabel> ::= <Identifier> |
+<OptionalAwait> ::= "await" |
+<OptionalExpression> ::= <Expression> |
+<OptionalSemi> ::= ";" |
+<Semi> ::= ";" | <AutomaticSemicolon>
+<VariableDeclaration> ::= <Binding> <Annotation> <Default> # Binds a name or pattern to an optional initializer under an optional type annotation. @fields Binding @kind 261
+<VariableDeclarationList> ::= <VariableKeyword> <Variables> # Shares binding and disposal rules across comma-separated declarations. @kind 262
+<VariableKeyword> ::= "let" | "const" | "var" | "using" | "await" "using"
+<Variables> ::= <VariableDeclaration> | <VariableDeclaration> "," <Variables>
+<FunctionDeclaration> ::= <Modifiers> "function" <Identifier> <Signature> <FunctionBody> # Binds a named callable with parameters, result type and optional implementation. @kind 263
+<FunctionBody> ::= <Block> | <Semi>
+<ClassDeclaration> ::= <Modifiers> "class" <Identifier> <TypeParameters> <Heritage> "{" <Members> "}" # Introduces a constructor value and the instance type described by its members. @kind 264
+<InterfaceDeclaration> ::= <Modifiers> "interface" <Identifier> <TypeParameters> <Heritage> <TypeLiteral> # Describes a mergeable structural contract without a runtime constructor. @kind 265
+<TypeAliasDeclaration> ::= <Modifiers> "type" <Identifier> <TypeParameters> "=" <Type> <Semi> # Gives a type expression a reusable name with optional type parameters. @kind 266
+<EnumDeclaration> ::= <Modifiers> "enum" <Identifier> "{" <EnumMembers> "}" # Groups named constants and their optional explicit values. @kind 267
+<EnumMembers> ::= <EnumMember> | <EnumMember> "," <EnumMembers> |
+<ModuleDeclaration> ::= <Modifiers> <ModuleIntroducer> <Entity> <ModuleBlock> | <Modifiers> "global" <ModuleBlock> | <Modifiers> "module" <StringLiteral> <ModuleBlock> # Introduces a namespace or ambient module that scopes its declarations. @kind 268
+<ModuleIntroducer> ::= "namespace" | "module"
+<ModuleBlock> ::= "{" <Statements> "}" # Contains module declarations and statements in source order. @kind 269
+<CaseBlock> ::= "{" <Clauses> "}" # Preserves the ordered switch clauses so fallthrough remains observable. @kind 270
+<Clauses> ::= <CaseClause> <Clauses> | <DefaultClause> <Clauses> |
+<CaseClause> ::= "case" <Expression> ":" <Statements> # Supplies a comparison expression and the statements reached on a match. @fields Test @kind 297
+<DefaultClause> ::= "default" ":" <Statements> # Selects the fallback statements when no case matches. @kind 298
+<Heritage> ::= <HeritageClause> <Heritage> |
+<HeritageClause> ::= "extends" <Bases> | "implements" <Bases> # Records base types or implemented contracts in declaration order. @kind 299
+<Bases> ::= <ExpressionWithTypeArguments> | <ExpressionWithTypeArguments> "," <Bases>
+<CatchClause> ::= "catch" <Block> | "catch" "(" <VariableDeclaration> ")" <Block> # Optionally binds a thrown value before running the handler. @kind 300
+<EnumMember> ::= <Name> <Default> # Declares one enum constant with an inferred or explicit value. @fields Name Initializer @kind 306
+
+# Bindings and signatures
+<QualifiedName> ::= "." <Identifier> <QualifiedName> | # Resolves a member within a namespace or type-qualified name. @fields Left Right @kind 167
+# Qualified names fold dot suffixes into a left-nested tree.
+<Entity> ::= <Identifier> <QualifiedName>
+<Name> ::= <Identifier> | <BigIntLiteral> | <PrivateIdentifier> | <StringLiteral> | <NumericLiteral> | <ComputedPropertyName>
+<ComputedPropertyName> ::= "[" <Expression> "]" # Evaluates an expression to determine a property key. @fields Expression @kind 168
+<TypeParameter> ::= <Modifiers> <Identifier> <Constraint> <DefaultType> # Binds a generic type variable with an optional bound and default. @kind 169
+<Constraint> ::= "extends" <Type> |
+<DefaultType> ::= "=" <Type> |
+<TypeParameters> ::= "<" <ParameterTypes> ">" |
+<ParameterTypes> ::= <TypeParameter> | <TypeParameter> "," <ParameterTypes>
+<TypeArguments> ::= "<" <Types> ">" |
+<Types> ::= <Type> | <Type> "," <Types>
+<Parameter> ::= <Modifiers> <Rest> <Binding> <OptionalMark> <Annotation> <Default> # Binds an argument to a local name or pattern and describes defaults and rest arguments. @kind 170
+<Rest> ::= "..." |
+<OptionalMark> ::= "?" |
+<Annotation> ::= ":" <Type> |
+<Default> ::= "=" <Assignment> |
+<Signature> ::= <TypeParameters> "(" <Parameters> ")" <Annotation>
+<Parameters> ::= <Parameter> | <Parameter> "," <Parameters> |
+<Modifiers> ::= <Modifier> <Modifiers> | <Decorator> <Modifiers> |
+<Modifier> ::= "export" | "abstract" | "private" | "protected" | "public" | "readonly" | "default" | "async" | "static" | "declare" | "accessor" | "override" | "const"
+<Decorator> ::= "@" <UnaryOperand> # Applies a decorator expression to its enclosing declaration. @fields Expression @kind 171
+<MemberEnd> ::= "," | <Semi>
+<Members> ::= <Member> <Members> |
+<Member> ::= <MethodSignature> | <MethodDeclaration> | <PropertySignature> | <PropertyDeclaration> | <ClassStaticBlockDeclaration> | <Constructor> | <GetAccessor> | <SetAccessor> | <CallSignature> | <ConstructSignature> | <IndexSignature> | <SemicolonClassElement>
+<PropertySignature> ::= <Modifiers> <Name> <OptionalMark> <Annotation> <Default> <MemberEnd> # Specifies a member type and optionality without allocating storage. @kind 172
+<PropertyDeclaration> ::= <Modifiers> <Name> <OptionalMark> <Annotation> <Default> <MemberEnd> # Declares a field and its optional class or instance initializer. @kind 173
+<MethodSignature> ::= <Name> <OptionalMark> <Signature> <MemberEnd> # Declares the callable shape of an object member. @kind 174
+<MethodDeclaration> ::= <Modifiers> <Name> <Signature> <FunctionBody> # Defines a named method with its own parameter scope and body. @kind 175
+<ClassStaticBlockDeclaration> ::= <Modifiers> "static" <Block> # Runs a block once during class evaluation. @fields Body @kind 176
+<Constructor> ::= "constructor" "(" <Parameters> ")" <FunctionBody> # Initializes instances and may introduce parameter properties. @kind 177
+<GetAccessor> ::= <Modifiers> "get" <Name> <Signature> <FunctionBody> # Invokes the getter body when the property is read. @kind 178
+<SetAccessor> ::= <Modifiers> "set" <Name> <Signature> <FunctionBody> # Receives an assigned property value through the setter parameter. @kind 179
+<CallSignature> ::= <Signature> <MemberEnd> # Describes how a value can be called and what the call returns. @kind 180
+<ConstructSignature> ::= "new" <Signature> <MemberEnd> # Describes a constructible value and the resulting instance type. @kind 181
+<IndexSignature> ::= "[" <Parameters> "]" <Annotation> <MemberEnd> # Specifies the value type for a family of property keys. @kind 182
+<Binding> ::= <Identifier> | <ObjectBindingPattern> | <ArrayBindingPattern>
+<ObjectBindingPattern> ::= "{" <Bindings> "}" # Extracts named properties into local bindings. @kind 207
+<ArrayBindingPattern> ::= "[" <Bindings> "]" # Binds iterable elements by position, including holes and rest elements. @kind 208
+<Bindings> ::= <BindingElement> | <BindingElement> "," <Bindings> |
+<BindingElement> ::= <Rest> <Binding> <Default> | <Name> ":" <Binding> <Default> | # Selects a value from a destructured source and applies an optional default. @kind 209
+
+# Type grammar
+# Suffixes extend the previously parsed operand. Repeated tails are iterative.
+<Type> ::= <UnionType> <ConditionalType>
+<UnionTail> ::= "|" <IntersectionType> <UnionTail> |
+<IntersectionTail> ::= "&" <PostfixType> <IntersectionTail> |
+<PostfixType> ::= <PrimaryType> <TypeSuffix>
+<TypeSuffix> ::= <ArrayType> <TypeSuffix> | <IndexedAccessType> <TypeSuffix> |
+<PrimaryType> ::= <Primitive> | <TypeReference> | <FunctionType> | <ConstructorType> | <TypeQuery> | <TypeLiteral> | <TupleType> | <InferType> | <ParenthesizedType> | <ThisType> | <TypeOperator> | <MappedType> | <LiteralType> | <TemplateLiteralType> | <ImportType> | <TypePredicate>
+<Primitive> ::= "string" | "number" | "boolean" | "symbol" | "object" | "undefined" | "bigint" | "void" | "never" | "unknown" | "any" | "intrinsic"
+<TypePredicate> ::= <Identifier> "is" <Type> | "this" "is" <Type> | "asserts" <Identifier> | "asserts" <Identifier> "is" <Type> | "asserts" "this" "is" <Type> # Narrows the referenced parameter on a successful type guard. @fields Parameter Target @kind 183
+<TypeReference> ::= <Entity> <TypeArguments> # Resolves a named type and instantiates its optional type arguments. @fields Name @kind 184
+<ResultType> ::= <TypePredicate> | <Type>
+<FunctionType> ::= <TypeParameters> "(" <Parameters> ")" "=>" <ResultType> # Describes a callable value through its parameters and result type. @kind 185
+<ConstructorType> ::= "new" <FunctionType> | "abstract" "new" <FunctionType> # Describes the signature and produced instance type of a constructor. @kind 186
+<TypeQuery> ::= "typeof" <Entity> <TypeArguments> # Obtains the static type of a value without evaluating it. @fields Name @kind 187
+<TypeLiteral> ::= "{" <Members> "}" # Collects member signatures into an anonymous structural type. @kind 188
+<ArrayType> ::= "[" "]" # Constructs an array type from its element type. @fields Element @kind 189
+<TupleType> ::= "[" <TupleMembers> "]" # Preserves positional types, optional slots and rest elements. @kind 190
+<TupleMembers> ::= <TupleMember> | <TupleMember> "," <TupleMembers> |
+<TupleMember> ::= <Type> | <OptionalType> | <RestType> | <NamedTupleMember>
+<OptionalType> ::= <Type> "?" # Allows a tuple element to be omitted. @fields Element @kind 191
+<RestType> ::= "..." <Type> # Expands a variadic sequence of tuple elements. @fields Element @kind 192
+<UnionType> ::= <IntersectionType> <UnionTail> | "|" <IntersectionType> <UnionTail> # Accepts values assignable to at least one constituent type. @kind 193
+<IntersectionType> ::= <PostfixType> <IntersectionTail> | "&" <PostfixType> <IntersectionTail> # Requires values to satisfy every constituent type. @kind 194
+<ConditionalType> ::= "extends" <UnionType> "?" <Type> ":" <Type> | # Selects one of two result types by testing assignability. @fields Check Constraint TrueType FalseType @kind 195
+<InferType> ::= "infer" <TypeParameter> # Introduces a type variable inferred while matching a conditional type. @fields Parameter @kind 196
+<ParenthesizedType> ::= "(" <Type> ")" # Preserves grouping and changes type-operator precedence. @fields Inner @kind 197
+<ThisType> ::= "this" # Refers to the polymorphic receiver type in a member declaration. @kind 198
+<UnaryOperand> ::= <Primary> <ExpressionSuffix>
+<TypeOperator> ::= "keyof" <PostfixType> | "readonly" <PostfixType> | "unique" <PostfixType> # Computes property keys, immutability or a unique symbol type. @fields Operand @kind 199
+<IndexedAccessType> ::= "[" <Type> "]" # Selects a property type using another type as its key. @fields Object Index @kind 200
+<MappedType> ::= "{" "[" <TypeParameter> "in" <Type> "]" <OptionalMark> <Annotation> "}" # Projects keys into a new object shape with per-key value types. @kind 201
+<LiteralType> ::= <Literal> # Restricts values to the represented literal. @fields Literal @kind 202
+<NamedTupleMember> ::= <Rest> <Identifier> <OptionalMark> ":" <Type> # Gives a positional tuple element a descriptive label. @fields Label @kind 203
+<TemplateLiteralType> ::= <TemplateHead> <TypeSpans> # Constructs string literal types by combining fixed text and type substitutions. @fields Head @kind 204
+<TypeSpans> ::= <TemplateLiteralTypeSpan> | <TemplateLiteralTypeSpan> <TypeSpans>
+<TemplateLiteralTypeSpan> ::= <Type> <TemplateFragment> # Substitutes one type and appends the following string fragment. @fields Substitution Fragment @kind 205
+<ImportType> ::= "import" "(" <Type> ")" <TypeArguments> | "import" "(" <Type> ")" "." <Entity> <TypeArguments> | "typeof" <ImportType> # Refers to a type exported by another module without a runtime import. @kind 206
+
+# Expressions
+# Binary tails use @rank for precedence. Power and assignment associate to the right.
+<Expression> ::= <Assignment> <CommaTail>
+<CommaTail> ::= "," <Assignment> <CommaTail> |
+<AssignmentTail> ::= <AssignmentOperator> <Assignment> |
+<ExpressionSuffix> ::= <PropertyAccessExpression> <ExpressionSuffix> | <ElementAccessExpression> <ExpressionSuffix> | <CallExpression> <ExpressionSuffix> | <TaggedTemplateExpression> <ExpressionSuffix> | <NonNullExpression> <ExpressionSuffix> | <PostfixUnaryExpression> |
+<BinaryTail> ::= <BinaryOperator> <BinaryExpression> | <AsExpression> <BinaryTail> | <SatisfiesExpression> <BinaryTail> |
+<Assignment> ::= <BinaryExpression> <ConditionalExpression> <AssignmentTail>
+<Primary> ::= <Identifier> | <Literal> | <ArrayLiteralExpression> | <ObjectLiteralExpression> | <NewExpression> | <TypeAssertionExpression> | <ParenthesizedExpression> | <FunctionExpression> | <ClassExpression> | <DeleteExpression> | <TypeOfExpression> | <VoidExpression> | <AwaitExpression> | <PrefixUnaryExpression> | <TemplateExpression> | <MetaProperty> | <Jsx> | "this" | "super" | <ArrowFunction> | <YieldExpression>
+<Literal> ::= <NumericLiteral> | <StringLiteral> | <BigIntLiteral> | <RegularExpressionLiteral> | <NoSubstitutionTemplateLiteral> | "true" | "false" | "null"
+<Arguments> ::= "(" <Elements> ")"
+<Elements> ::= <Element> | <Element> "," <Elements> |
+<Element> ::= <Assignment> | <SpreadElement> | <OmittedExpression>
+<ArrayLiteralExpression> ::= "[" <Elements> "]" # Builds an array by evaluating elements and expanding iterables from left to right. @kind 210
+<ObjectLiteralExpression> ::= "{" <Properties> "}" # Creates an object with properties evaluated in source order. @kind 211
+<Properties> ::= <Property> | <Property> "," <Properties> |
+<Property> ::= <PropertyAssignment> | <ShorthandPropertyAssignment> | <SpreadAssignment> | <MethodDeclaration>
+<PropertyAccessExpression> ::= "." <Name> | "?." <Name> # Reads a named property, short-circuiting the optional chain for nullish receivers. @fields Receiver @kind 212
+<ElementAccessExpression> ::= "[" <Expression> "]" | "?." "[" <Expression> "]" # Evaluates a receiver and key to select a property dynamically. @fields Receiver @kind 213
+<CallExpression> ::= <TypeArguments> <Arguments> | "?." <TypeArguments> <Arguments> # Invokes a callee with type arguments and evaluated runtime arguments. @fields Callee @kind 214
+<MemberPath> ::= <Primary> <MemberPathTail>
+<MemberPathTail> ::= <PropertyAccessExpression> <MemberPathTail> | <ElementAccessExpression> <MemberPathTail> |
+<NewExpression> ::= "new" <MemberPath> <TypeArguments> <Arguments> | "new" <MemberPath> <TypeArguments> # Allocates an instance by calling the target constructor. @fields ConstructorTarget @kind 215
+<TaggedTemplateExpression> ::= <TemplateExpression> | <NoSubstitutionTemplateLiteral> # Calls the tag with cooked and raw template fragments and substitutions. @fields Tag Template @kind 216
+<TypeAssertionExpression> ::= "<" <Type> ">" <UnaryOperand> # Changes the static view of a value without converting it at runtime. @fields AssertedType Operand @kind 217
+<ParenthesizedExpression> ::= "(" <Expression> ")" # Preserves explicit grouping and evaluation order. @fields Inner @kind 218
+<FunctionExpression> ::= "function" <OptionalLabel> <Signature> <Block> # Produces a callable value with a dynamic receiver and local parameter scope. @kind 219
+<ArrowFunction> ::= <Signature> "=>" <ArrowBody> | <Identifier> "=>" <ArrowBody> | "async" <Signature> "=>" <ArrowBody> | "async" <Identifier> "=>" <ArrowBody> # Captures the lexical receiver and returns either an expression or a block result. @kind 220
+<ArrowBody> ::= <Assignment> | <Block>
+<DeleteExpression> ::= "delete" <UnaryOperand> # Attempts to remove a property and reports whether deletion succeeded. @fields Operand @kind 221
+<TypeOfExpression> ::= "typeof" <UnaryOperand> # Computes the runtime type tag of the operand. @fields Operand @kind 222
+<VoidExpression> ::= "void" <UnaryOperand> # Evaluates the operand for effects and produces undefined. @fields Operand @kind 223
+<AwaitExpression> ::= "await" <UnaryOperand> # Suspends the async computation until its operand settles. @fields Operand @kind 224
+<PrefixUnaryExpression> ::= <UnaryOperator> <UnaryOperand> # Applies a prefix operator and yields its computed value. @fields Operand @kind 225
+<UnaryOperator> ::= "+" | "-" | "!" | "~" | "++" | "--"
+<PostfixUnaryExpression> ::= "++" | "--" # Updates a reference after capturing its previous value. @fields Operand @kind 226
+<BinaryExpression> ::= <UnaryOperand> <BinaryTail> # Combines left and right operands according to the operator, including short-circuit evaluation. @fields Left Operator Right @kind 227
+<BinaryOperator> ::= <LogicalOr> | <LogicalAnd> | <BitOr> | <BitXor> | <BitAnd> | <Equality> | <Relational> | <Shift> | <Additive> | <Multiplicative> | <Power>
+<AssignmentOperator> ::= "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "**=" | "&=" | "|=" | "^=" | "&&=" | "||=" | "??=" | "<<=" | ">>=" | ">>>=" # @rank 2
+<LogicalOr> ::= "||" | "??" # @rank 4
+<LogicalAnd> ::= "&&" # @rank 5
+<BitOr> ::= "|" # @rank 6
+<BitXor> ::= "^" # @rank 7
+<BitAnd> ::= "&" # @rank 8
+<Equality> ::= "==" | "!=" | "===" | "!==" # @rank 9
+<Relational> ::= "<" | ">" | "<=" | ">=" | "instanceof" | "in" # @rank 10
+<TypeRelation> ::= "as" | "satisfies" # @rank 10
+<Shift> ::= "<<" | ">>" | ">>>" # @rank 11
+<Additive> ::= "+" | "-" # @rank 12
+<Multiplicative> ::= "*" | "/" | "%" # @rank 13
+<Power> ::= "**" # @rank 14
+<ConditionalExpression> ::= "?" <Assignment> ":" <Assignment> | # Evaluates exactly one branch after testing the condition. @fields Condition QuestionToken WhenTrue ColonToken WhenFalse @kind 228
+<TemplateExpression> ::= <TemplateHead> <Spans> # Produces a string from literal fragments and evaluated substitutions. @fields Head @kind 229
+<Spans> ::= <TemplateSpan> | <TemplateSpan> <Spans>
+<TemplateFragment> ::= <TemplateMiddle> | <TemplateTail>
+<YieldExpression> ::= "yield" <OptionalExpression> # Suspends a generator and exposes the yielded value to its consumer. @kind 230
+<SpreadElement> ::= "..." <Assignment> # Expands an iterable into array elements or call arguments. @fields Operand @kind 231
+<ClassExpression> ::= "class" <OptionalLabel> <TypeParameters> <Heritage> "{" <Members> "}" # Evaluates a class definition as a constructor value. @kind 232
+<OmittedExpression> ::= # Reserves a hole in an array literal or destructuring pattern. @kind 233
+<ExpressionWithTypeArguments> ::= <MemberPath> <TypeArguments> # Instantiates a base or generic expression with explicit type arguments. @fields Expression @kind 234
+<AsExpression> ::= "as" <Type> # Asserts a static type while preserving the runtime operand. @fields Operand AssertedType @kind 235
+<NonNullExpression> ::= "!" # Excludes null and undefined from the static type without a runtime check. @fields Operand @kind 236
+<MetaProperty> ::= "new" "." "target" | "import" "." "meta" # Reads the active constructor target or module metadata. @kind 237
+<SyntheticExpression> ::= <Synthetic> # Represents a checker-created expression with no directly parsed source construct. @kind 238
+<SatisfiesExpression> ::= "satisfies" <Type> # Checks assignability while retaining the expression's inferred type. @fields Operand Constraint @kind 239
+<TemplateSpan> ::= <Expression> <TemplateFragment> # Evaluates one substitution and appends its following literal fragment. @fields Substitution Fragment @kind 240
+<SemicolonClassElement> ::= ";" # Retains an empty class member without adding a property. @kind 241
+<PropertyAssignment> ::= <Name> ":" <Assignment> # Initializes the named object property from the value expression. @fields Name Initializer @kind 303
+<ShorthandPropertyAssignment> ::= <Identifier> # Initializes a property from the same-named binding. @fields Name @kind 304
+<SpreadAssignment> ::= "..." <Assignment> # Copies enumerable own properties into the object being built. @fields Operand @kind 305
+
+# Modules
+<NamespaceExportDeclaration> ::= "export" "as" "namespace" <Identifier> <Semi> # Makes a module visible as a global namespace in declaration files. @fields Name @kind 271
+<ImportEqualsDeclaration> ::= <Modifiers> "import" <Identifier> "=" <ExternalModuleReference> <Semi> | <Modifiers> "import" <Identifier> "=" <Entity> <Semi> # Binds a local alias to a module reference. @kind 272
+<ImportDeclaration> ::= "import" <ImportBody> <OptionalAttributes> <Semi> # Loads a module and optionally binds its exported names. @kind 273
+<ImportBody> ::= <StringLiteral> | <ImportClause> "from" <StringLiteral>
+<ImportClause> ::= <Identifier> | <NamedImports> | <NamespaceImport> | <Identifier> "," <NamedImports> # Describes the default, namespace or named bindings of an import. @kind 274
+<NamespaceImport> ::= "*" "as" <Identifier> # Binds the module namespace object to one local name. @fields Name @kind 275
+<NamedImports> ::= "{" <ImportList> "}" # Groups the explicitly imported bindings of a module. @kind 276
+<ImportList> ::= <ImportSpecifier> | <ImportSpecifier> "," <ImportList> |
+<ImportSpecifier> ::= <Identifier> | <Identifier> "as" <Identifier> | <StringLiteral> "as" <Identifier> | "type" <Identifier> | "type" <Identifier> "as" <Identifier> | "type" <StringLiteral> "as" <Identifier> # Selects an exported name and its optional local alias. @kind 277
+<ExportAssignment> ::= "export" "=" <Assignment> <Semi> | "export" "default" <Assignment> <Semi> # Exports the value of one expression as the module assignment or default. @kind 278
+<ExportDeclaration> ::= "export" <NamedExports> <Semi> | "export" <NamedExports> "from" <StringLiteral> <OptionalAttributes> <Semi> | "export" <NamespaceExport> "from" <StringLiteral> <OptionalAttributes> <Semi> | "export" "*" "from" <StringLiteral> <OptionalAttributes> <Semi> # Publishes bindings from the current module or re-exports another module. @kind 279
+<NamedExports> ::= "{" <ExportList> "}" # Groups the named exports in a declaration. @kind 280
+<ExportList> ::= <ExportSpecifier> | <ExportSpecifier> "," <ExportList> |
+<NamespaceExport> ::= "*" "as" <Identifier> # Re-exports a namespace under one public name. @fields Name @kind 281
+<ExportSpecifier> ::= <Identifier> | <Identifier> "as" <Identifier> # Publishes a binding with an optional external alias. @kind 282
+<MissingDeclaration> ::= <Recovery> # Keeps a declaration position in the tree after a syntax error. @kind 283
+<ExternalModuleReference> ::= "require" "(" <StringLiteral> ")" # Identifies a required module by its string specifier. @fields Specifier @kind 284
+<OptionalAttributes> ::= <ImportAttributes> |
+<ImportAttributes> ::= "with" "{" <AttributeList> "}" # Carries metadata that controls module loading. @kind 301
+<AttributeList> ::= <ImportAttribute> | <ImportAttribute> "," <AttributeList> |
+<ImportAttribute> ::= <Name> ":" <StringLiteral> # Associates one loader attribute name with its required value. @fields Name Value @kind 302
+
+# JSX
+<Jsx> ::= <JsxElement> | <JsxSelfClosingElement> | <JsxFragment>
+<JsxName> ::= <Identifier> | <JsxNamespacedName>
+<JsxElement> ::= <JsxOpeningElement> <JsxChildren> <JsxClosingElement> # Pairs a start tag with its children and closing tag. @fields Opening @kind 285
+<JsxSelfClosingElement> ::= "<" <JsxName> <TypeArguments> <JsxAttributes> "/" ">" # Creates an element without a separate closing tag or children. @fields Tag Attributes @kind 286
+<JsxOpeningElement> ::= "<" <JsxName> <TypeArguments> <JsxAttributes> ">" # Supplies the tag and attributes for an element with children. @fields Tag Attributes @kind 287
+<JsxClosingElement> ::= "</" <JsxName> ">" # Ends the current element and identifies the matching tag. @fields Tag @kind 288
+<JsxFragment> ::= <JsxOpeningFragment> <JsxChildren> <JsxClosingFragment> # Groups sibling elements without adding a named wrapper. @kind 289
+<JsxOpeningFragment> ::= "<" ">" # Starts an unnamed JSX fragment. @kind 290
+<JsxClosingFragment> ::= "</" ">" # Ends an unnamed JSX fragment. @kind 291
+<JsxChildren> ::= <JsxChild> <JsxChildren> |
+<JsxChild> ::= <JsxText> | <JsxExpression> | <Jsx>
+<JsxAttribute> ::= <JsxName> | <JsxName> "=" <JsxValue> # Assigns a literal or embedded expression to an element property. @fields Name Value @kind 292
+<JsxValue> ::= <StringLiteral> | <JsxExpression> | <Jsx>
+<JsxAttributes> ::= <JsxAttribute> <JsxAttributes> | <JsxSpreadAttribute> <JsxAttributes> | # Preserves attribute order so later values can override earlier ones. @kind 293
+<JsxSpreadAttribute> ::= "{" "..." <Expression> "}" # Expands an object's properties into the current attribute list. @fields Operand @kind 294
+<JsxExpression> ::= "{" <OptionalExpression> "}" # Embeds a TypeScript expression in JSX content or an attribute. @fields Expression @kind 295
+<JsxNamespacedName> ::= <Identifier> ":" <Identifier> # Separates the namespace prefix from the local JSX name. @fields Namespace LocalName @kind 296
+
+# Documentation, recovery and compiler-created nodes are outside source productions.
+<JSDocTypeExpression> ::= <Documentation> # Wraps a braced documentation type for the checker. @kind 308
+<JSDocNameReference> ::= <Documentation> # Names a declaration referenced by a documentation tag. @kind 309
+<JSDocAllType> ::= "*" # Accepts values of any type in a documentation annotation. @kind 310
+<JSDocNullableType> ::= "?" <PostfixType> | <PostfixType> "?" # Adds null to the annotated type. @kind 311
+<JSDocNonNullableType> ::= "!" <PostfixType> | <PostfixType> "!" # Removes null from a documentation type. @kind 312
+<JSDocOptionalType> ::= <Type> "=" # Allows an omitted argument in a documented signature. @kind 313
+<JSDocVariadicType> ::= "..." <Type> # Collects repeated arguments of the documented element type. @kind 314
+<JSDoc> ::= <Documentation> # Groups a documentation comment with the tags that describe its declaration. @kind 315
+<JSDocText> ::= <Documentation> # Keeps prose between structured documentation tags. @kind 316
+<JSDocTypeLiteral> ::= <Documentation> # Combines documented properties into a structural object type. @kind 317
+<JSDocSignature> ::= <Documentation> # Records the documented parameters and result of a callable. @kind 318
+<JSDocLink> ::= <Documentation> # Links to a symbol or URL from documentation prose. @kind 319
+<JSDocLinkCode> ::= <Documentation> # Displays a documentation link using code formatting. @kind 320
+<JSDocLinkPlain> ::= <Documentation> # Displays a documentation link as plain text. @kind 321
+<JSDocUnknownTag> ::= <Documentation> # Preserves an unrecognized tag and its payload for downstream tools. @kind 322
+<JSDocAugmentsTag> ::= <Documentation> # Names a documented base class for inheritance checking. @kind 323
+<JSDocImplementsTag> ::= <Documentation> # Lists a contract implemented by a documented class. @kind 324
+<JSDocDeprecatedTag> ::= <Documentation> # Marks a declaration as deprecated for editor diagnostics. @kind 325
+<JSDocPublicTag> ::= <Documentation> # Documents a member as publicly accessible. @kind 326
+<JSDocPrivateTag> ::= <Documentation> # Restricts documented access to the containing class. @kind 327
+<JSDocProtectedTag> ::= <Documentation> # Allows documented access in the containing class and its subclasses. @kind 328
+<JSDocReadonlyTag> ::= <Documentation> # Marks a documented property as immutable after initialization. @kind 329
+<JSDocOverrideTag> ::= <Documentation> # Identifies an inherited member replaced by this declaration. @kind 330
+<JSDocCallbackTag> ::= <Documentation> # Names a documented function type with a callback signature. @kind 331
+<JSDocOverloadTag> ::= <Documentation> # Introduces an alternative documented call signature. @kind 332
+<JSDocParameterTag> ::= <Documentation> # Associates a parameter name with its documented type and description. @kind 333
+<JSDocReturnTag> ::= <Documentation> # Specifies the result type of a documented function. @kind 334
+<JSDocThisTag> ::= <Documentation> # Specifies the receiver type within a documented function. @kind 335
+<JSDocTypeTag> ::= <Documentation> # Annotates the static type of a JavaScript declaration. @kind 336
+<JSDocTemplateTag> ::= <Documentation> # Introduces documented generic parameters and optional bounds. @kind 337
+<JSDocTypedefTag> ::= <Documentation> # Creates a reusable type name from a documentation comment. @kind 338
+<JSDocSeeTag> ::= <Documentation> # Points readers to a related symbol or reference. @kind 339
+<JSDocPropertyTag> ::= <Documentation> # Defines one property of a documented object type. @kind 340
+<JSDocThrowsTag> ::= <Documentation> # Describes an exception that a function may throw. @kind 341
+<JSDocSatisfiesTag> ::= <Documentation> # Checks a documented value against a type while preserving inference. @kind 342
+<JSDocImportTag> ::= <Documentation> # Makes a type from another module available in documentation. @kind 343
+<SyntaxList> ::= <Synthetic> # Groups syntactic siblings for tooling without adding a runtime scope. @kind 344
+<JSTypeAliasDeclaration> ::= <Synthetic> # Represents a JavaScript type alias inferred from documentation. @kind 345
+<JSImportDeclaration> ::= <Synthetic> # Represents an import introduced by JavaScript documentation. @kind 346
+<NotEmittedStatement> ::= <Synthetic> # Preserves source associations for a statement omitted during emission. @kind 347
+<PartiallyEmittedExpression> ::= <Synthetic> # Connects a transformed expression to its original source expression. @kind 348
+<SyntheticReferenceExpression> ::= <Synthetic> # Represents a compiler-created reference used during transformation. @kind 349
+<NotEmittedTypeElement> ::= <Synthetic> # Keeps source metadata for a type member omitted during emission. @kind 350

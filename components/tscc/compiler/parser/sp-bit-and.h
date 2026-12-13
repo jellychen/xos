@@ -1,0 +1,27 @@
+/**
+ * @file sp-bit-and.h
+ * @brief Match the BitAnd operator group.
+ */
+
+#ifndef TSCC_PARSER_SP_BIT_AND_H
+#define TSCC_PARSER_SP_BIT_AND_H
+
+#include "../ast/ir-kind.h"
+
+namespace XOS::TSCC::Detail {
+
+/**
+ * @brief Match the BitAnd group at binding power 8.
+ * @code
+ * <BitAnd> ::= "&"
+ * @endcode
+ * @param kind Reassembled operator token.
+ * @return True for a member of this group.
+ */
+[[nodiscard]] constexpr bool BitAnd(Kind kind) noexcept {
+    return kind == Kind::AMPERSAND_TOKEN;
+}
+
+}
+
+#endif
