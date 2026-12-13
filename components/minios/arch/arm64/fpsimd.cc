@@ -29,6 +29,7 @@ void MiniOSLoadFpsimd(const XOS::MiniOS::Detail::FpsimdContext* context) noexcep
 }
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 constinit FpsimdContext* g_owner = nullptr;

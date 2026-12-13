@@ -69,6 +69,7 @@ def main():
     stages.add_argument("--planar-only", action="store_true")
     stages.add_argument("--points-only", action="store_true")
     stages.add_argument("--wide-lines-only", action="store_true")
+    stages.add_argument("--volumes-only", action="store_true")
     stages.add_argument("--gaussians-only", action="store_true")
     stages.add_argument("--bokeh-only", action="store_true")
     stages.add_argument("--render-pixelated-only", action="store_true")
@@ -396,6 +397,12 @@ def main():
         ("wideLineQuadFragment", "frag", quad_prefix + raster_uniforms + wide_caps +
          literal(wide, "kVulkanWideLineFragment"), "wide-line-quad-fragment-spirv.h"),
     )
+    volume = (backend / "volume.h").read_text()
+    volume_variants = (("volumeVertex", "vert", prefix + literal(volume, "kVulkanVolumeVertex"),
+                        "volume-vertex-spirv.h"),) + tuple(
+        (f"volume{mode}Fragment", "frag", prefix + f"#define NXR_VOLUME_MODE {mode}\n"
+         + raster_uniforms + literal(volume, "kVulkanVolumeFragment"),
+         f"volume-{mode}-fragment-spirv.h") for mode in range(4))
     gaussian = (backend / "gaussian-kernel.h").read_text()
     gaussian_variants = (
         ("gaussianVertex", "vert", prefix + literal(gaussian, "kVulkanGaussianVertex"), "gaussian-vertex-spirv.h"),
@@ -487,6 +494,8 @@ void main() {
     # The final camera shaders may resolve display samples. During a linear backdrop paint
     # the same shader receives a disabled display transform in the View uniforms.
     display_fragments = {
+        *(f"volume{mode}Fragment" for mode in range(4)),
+        "pointFragment", "mappedPointFragment",
         "basicFragment", "coloredBasicFragment", "texturedFragment", "coloredTexturedFragment",
         "litFragment", "coloredLitFragment", "shadowedFragment", "coloredShadowedFragment",
         "transmissionFragment", "coloredTransmissionFragment", "shadowedTransmissionFragment",
@@ -496,7 +505,9 @@ void main() {
         literal((backend / "shadow-instances.h").read_text(), "vulkanShadowInstancesVertex"),
         "shadow-instances-vertex-spirv.h"),)
     composite_variants = (("compositeFragment", "frag", literal(basic, "compositeFragment"),
-                           "composite-fragment-spirv.h"),)
+                           "composite-fragment-spirv.h"),
+                          ("canvasResolveFragment", "frag", literal(basic, "canvasResolveFragment"),
+                           "canvas-resolve-fragment-spirv.h"))
     if options.composite_only:
         variants = composite_variants
     elif options.sky_only:
@@ -533,6 +544,8 @@ void main() {
     elif options.wide_lines_only:
         variants = wide_variants + tuple(
             variant for variant in ambient_mesh_variants if variant[0] == "ambientWideLineFragment")
+    elif options.volumes_only:
+        variants = volume_variants
     elif options.gaussians_only:
         variants = gaussian_variants
     elif options.horizon_only:
@@ -564,7 +577,7 @@ void main() {
     else:
         variants = (composite_variants + mesh_variants + color_variants + shadow_clip + instance_variants + normal_variants + canvas_variants + output_variants
                     + effect_variants + bokeh_variants + occlusion_variants + pixelated_variants + outline_variants
-                    + point_variants + wide_variants + gaussian_variants
+                    + point_variants + wide_variants + gaussian_variants + volume_variants
                     + ambient_mesh_variants + ambient_pass_variants + indirect_variants
                     + reflection_variants + mirror_variants + sky_variants + shadow_instance_variants)
     variants = tuple(

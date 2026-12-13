@@ -12,6 +12,10 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+namespace XOS::Nerion {
+class Reflector;
+}
+
 namespace XOS::Nerion::Detail {
 
 /**
@@ -59,6 +63,13 @@ public:
      * @return Projection with unchanged projected X, Y and W.
      */
     [[nodiscard]] Matrix ClipProjection(const Matrix& projection, const Matrix& view) const;
+
+    /**
+     * @brief Optional second surface visible to this capture only.
+     * @details Borrowed during draw recording. A secondary camera leaves
+     * this null to prevent self-sampling and unbounded mirror recursion.
+     */
+    const Reflector* secondary_{};
 
 private:
 

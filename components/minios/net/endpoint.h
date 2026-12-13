@@ -12,7 +12,9 @@
 
 namespace XOS::MiniOS::Detail {
 
-// Independently available local route.
+/*
+ * Independently available local route.
+ */
 constexpr uint32_t kLoopbackIpv4 = 0x7f000001;
 
 /**
@@ -23,10 +25,16 @@ struct Endpoint {
      * @brief IPv4 address, or zero for a wildcard local bind.
      */
     uint32_t address_;
+
     /**
      * @brief TCP or UDP port.
      */
     uint16_t port_;
+
+    /**
+     * @brief IPv6 uses a checked on-link prefix and the host part in address_.
+     */
+    bool ipv6_ = false;
 };
 
 /**
@@ -45,7 +53,8 @@ struct Endpoint {
  * @return True when both fields match.
  */
 [[nodiscard]] inline bool SameEndpoint(Endpoint left, Endpoint right) noexcept {
-    return left.address_ == right.address_ && left.port_ == right.port_;
+    return left.ipv6_ == right.ipv6_ && left.address_ == right.address_ &&
+           left.port_ == right.port_;
 }
 
 }  // namespace XOS::MiniOS::Detail

@@ -20,10 +20,12 @@ struct PayloadHeader {
      * @brief MiniOS flat-kernel payload format.
      */
     uint64_t magic_;
+
     /**
      * @brief Exact number of file-backed kernel bytes.
      */
     uint32_t bytes_;
+
     /**
      * @brief CRC-32 of the kernel bytes following this header.
      */

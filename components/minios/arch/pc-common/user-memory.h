@@ -16,6 +16,11 @@ namespace XOS::MiniOS::Detail {
  */
 [[nodiscard]] bool InitializePcUserMemory() noexcept;
 
+/**
+ * @brief Fill the per-CPU task state and its GDT entry before LTR.
+ */
+void PreparePcTss(unsigned char* tss, unsigned char* descriptor, uintptr_t top) noexcept;
+
 }  // namespace XOS::MiniOS::Detail
 
 #endif

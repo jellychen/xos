@@ -8,6 +8,7 @@
 #include "gfx/font.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 /**
@@ -92,6 +93,7 @@ void Surface::DrawText(const char* text, int x, int y, int right, uint32_t color
         if (x + advance <= bounds_.x_ || x >= bounds_.x_ + bounds_.width_) {
             continue;
         }
+
         const uint8_t* glyph = GetGlyph(static_cast<unsigned char>(*text));
         for (int row = 0; row < 8; ++row) {
             for (int column = 0; column < 8; ++column) {

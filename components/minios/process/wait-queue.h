@@ -21,6 +21,10 @@ struct WaitQueue {
      * @brief Longest and newest waits, both null when empty.
      */
     Thread* first_;
+
+    /**
+     * @brief Tail of the queue for constant-time waiter insertion.
+     */
     Thread* last_;
 };
 

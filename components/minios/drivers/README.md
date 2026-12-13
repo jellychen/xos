@@ -71,7 +71,7 @@ AArch64 [块驱动](virtio-block.cc)协商多队列，按设备公布的队列�
 - 总线借用设备和驱动，直到 `Remove` 和 `Unregister`。调用方在 CPU 0 屏蔽本地 IRQ，并确保已有消费者停止访问。回调不能递归修改同一总线。当前每条总线容纳 8 个驱动，每个设备内联 3 个释放动作。枚举节点由板级提供，核心不申请堆内存。
 - 探测返回 `BOUND` 后才发布中断处理函数。`REJECT` 会逆序回滚并尝试下一个匹配项。`DEFER` 同样回滚，但保留等待状态。解绑先停止分发，再调用 `remove_`，随后逆序释放资源并清空私有数据。失败的探测不会调用 `remove_`。
 - VirtIO 驱动先登记 DMA 存储清理，再调用 `BeginVirtio` 登记传输复位，完成队列后调用 `StartVirtio`。回滚时先屏蔽 IRQ 并等待设备完成复位，再归还物理页。网卡使用 8 个 4 KiB 页，每个输入设备使用 1 页。没有对应设备时不分配这些页。
-- AArch64 当前绑定一块可写磁盘、一张网卡、一个随机数设备和至多两个输入设备。只读启动盘不会作为可写数据盘绑定。这些 VirtIO 设备仍在启动期枚举。通用 PCI 枚举、共享 IRQ 和打开文件的设备引用回收仍未实现。
+- AArch64 当前绑定一块可写磁盘、一张网卡、一个随机数设备和至多两个输入设备。只读启动盘不会作为可写数据盘绑定。这些 VirtIO 设备仍在启动期枚举。本板 PCI 枚举、共享 IRQ 和打开文件的设备引用回收仍未实现。
 
 ## Linux 和 Android 通用内核驱动源码
 
@@ -79,8 +79,10 @@ AArch64 [块驱动](virtio-block.cc)协商多队列，按设备公布的队列�
 
 - 用 `module_platform_driver` 将描述符放进静态注册表。启动时登记，运行时重新绑定。板级负责提供生命周期稳定的 `platform_device`、设备树 compatible 字符串、一个已映射的 MMIO 或端口区间和可选的专用 IRQ。匹配先检查 OF 表，再按名称匹配。当前只有 Arm virt 为兼容层开放了 PL031 的 IRQ 34。
 - `probe` 可使用 `platform_get_resource`、`platform_get_irq`、`devm_platform_ioremap_resource`、`devm_kzalloc`、`devm_kcalloc`、`devm_request_irq`、`devm_add_action_or_reset` 及 drvdata 接口。兼容总线有 8 个设备槽和 8 个驱动槽，每次探测有 512 字节内存和 6 个清理回调。探测失败和 `-EPROBE_DEFER` 都会回滚，成功解绑先屏蔽 IRQ，再调用 `remove_new` 或 `remove`，最后逆序清理。
-- [一致性 DMA](../compat/driver/include/driver/dma-mapping.h) 提供 `dma_set_mask_and_coherent`、`dma_alloc_coherent`、`dma_free_coherent` 和 `dmam_alloc_coherent`。Arm virt 每次可申请一个 4 KiB 页以内的缓冲区，使用至少 32 位的连续地址掩码。托管分配随设备解绑和探测回滚回收。其他板型尚未定义 DMA 地址转换和缓存策略。
-- Linux 和 Android 通用内核驱动需要用这里的头文件重新编译，超出子集的接口要移植。没有 Linux 模块装载器、[Android GKI 二进制接口](https://source.android.com/docs/core/architecture/kernel/stable-kmi)、HAL、流式 DMA、IOMMU 或厂商电源管理回调。测试使用本仓库的 C 驱动和模拟板卡，尚未验证外部厂商驱动。
+- [一致性 DMA](../compat/driver/include/driver/dma-mapping.h) 提供 `dma_set_mask_and_coherent`、`dma_alloc_coherent`、`dma_free_coherent` 和 `dmam_alloc_coherent`。Arm virt 和 PC 每次可申请一个 4 KiB 页以内的缓冲区，使用至少 32 位的连续地址掩码。托管分配随设备解绑和探测回滚回收。其他板型尚未定义 DMA 地址转换和缓存策略。
+- Linux 和 Android 通用内核驱动需要用这里的头文件重新编译，超出子集的接口要移植。没有 Linux 模块装载器、[Android GKI 二进制接口](https://source.android.com/docs/core/architecture/kernel/stable-kmi)、HAL、IOMMU 或厂商电源管理回调。测试使用本仓库的 C 驱动和模拟板卡，尚未验证外部厂商驱动。
+
+`dma_map_single` 通过单页中转区支持 TO_DEVICE、FROM_DEVICE 和 BIDIRECTIONAL。先检查 `dma_mapping_error`，设备完成后用 `dma_sync_single_for_cpu` 取回所有权，再交还时使用 `dma_sync_single_for_device`。最后一次 `dma_unmap_single` 应使用原设备、长度和方向。当前不提供散列表 DMA 或跨页直映。
 
 ## 运行中卸载和设备热插拔
 
@@ -95,7 +97,9 @@ driver load board-reg
 driver retry
 ```
 
-x86 和 x64 的 QEMU `pc` 机型为单个 `pci-serial` 保留根总线 `00:05.0` 和端口 `0xd800–0xd807`。在 QMP 中用 `device_add` 指定 `addr=0x5` 和独立 chardev。内核控制台空闲时每 40 ms 轮询一次，前台程序运行期间推迟处理。使用 `aux TEXT` 发出字符串，`aux-read` 读取一个字节的十进制值。支持 `driver unload pci-uart` 和 `driver load pci-uart`。收到 `device_del` 后先解绑并恢复 PCI 配置，再按 [QEMU ACPI PCI 热插拔协议](https://www.qemu.org/docs/master/specs/acpi_pci_hotplug.html) 确认弹出。自动化双向收发和复插示例见 [hotplug.py](../../../benchmark/minios/hotplug.py)。
+x86 和 x64 的 QEMU `pc` 使用配置机制 1。`pci` 遍历多功能设备和已经配置的 PCI 桥，按总线位图避免重复访问。只对根总线受支持的设备编程 BAR，各允许一个串口和一个传统接口的 VirtIO 随机数设备。串口使用 0xd800，随机数设备使用 0xd820。设备复位、解绑并恢复原配置后，再确认 ACPI 弹出。尚无通用 BAR 分配器或桥后热插拔。
+
+[热插拔验证](../../../benchmark/minios/hotplug.py)用 QMP 检查整个设备列表，串口在槽 5、6 收发，随机数设备在槽 8、9 分别通过 `pci-rng` 读取 16 批数据。每次弹出后检查页池恢复。兼容层按本仓库自研 C 驱动验证，外部厂商设备和二进制模块不在本轮验收范围。
 
 ## 验证
 

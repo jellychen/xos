@@ -2,6 +2,7 @@
  * @file local-message.cc
  * @brief Atomic local descriptor passing over streams and record sockets.
  */
+
 #include "net/local-message.h"
 
 #include "net/local-socket.h"
@@ -21,13 +22,21 @@ struct LocalRight {
     /**
      * @brief Retained resource and next alias in receive order.
      */
-    Descriptor  slot_;
+    Descriptor slot_;
+
+    /**
+     * @brief Next pending descriptor transfer.
+     */
     LocalRight* next_;
 
     /**
      * @brief Half-open ring sequence range of the associated send.
      */
     size_t start_;
+
+    /**
+     * @brief Exclusive stream position after the associated payload.
+     */
     size_t end_;
 
     /**
@@ -47,6 +56,7 @@ struct LocalRight {
 };
 
 namespace {
+
 constinit KernelObjectPool<LocalRight> g_rights;
 constexpr size_t                       kMaxRights = 253;
 }
@@ -84,6 +94,7 @@ int LocalMessage::Import(Process& process) noexcept {
             (control.cmsg_len - CMSG_LEN(0)) % sizeof(int)) {
             return -kInvalid;
         }
+
         const size_t count = (control.cmsg_len - CMSG_LEN(0)) / sizeof(int);
         if (count > kMaxRights - total) {
             return -kInvalid;
@@ -94,10 +105,12 @@ int LocalMessage::Import(Process& process) noexcept {
             if (!process.space_.Read(&fd, cursor + CMSG_LEN(i * sizeof(fd)), sizeof(fd))) {
                 return -kFault;
             }
+
             auto* slot = ResolveDescriptor(process, fd);
             if (!slot) {
                 return -kBadDescriptor;
             }
+
             /*
              * Local endpoints can recursively own queued rights. Reject cycles
              * until the transport has a collector for unreachable socket graphs.
@@ -105,6 +118,7 @@ int LocalMessage::Import(Process& process) noexcept {
             if (slot->Get()->kind_ == DescriptorKind::LOCAL_SOCKET) {
                 return -kUnsupported;
             }
+
             auto* item = g_rights.Create();
             if (!item) {
                 return -kNoMemory;
@@ -235,13 +249,15 @@ void LocalMessage::Deliver(Process& process, size_t end, LocalMessage* output, b
  * @param file Borrowed local endpoint.
  * @param args Descriptor, message address and flags.
  * @param reading True for receive.
+ * @param progress Optional cumulative byte count for a blocking stream receive.
  * @return Transfer status or restart marker.
  */
 int TransferMessage(
     Process&         process,
     OpenDescription& file,
     const uint64_t*  args,
-    bool             reading) noexcept {
+    bool             reading,
+    size_t*          progress) noexcept {
     LocalMessage message;
     auto&        header = message.header_;
     if (!process.space_.Read(&header, args[1], sizeof(header))) {
@@ -264,11 +280,19 @@ int TransferMessage(
         }
         length += vectors[i].size_;
     }
+    if (progress && *progress) {
+        if (*progress >= length) {
+            return 0;
+        }
+        vectors.Skip(header.msg_iovlen, *progress);
+        length -= *progress;
+    }
     uint64_t flags = args[2];
     if (reading) {
         if (!process.space_.PrepareWrite(args[1], sizeof(header))) {
             return -kFault;
         }
+
         message.flags_ = flags & MSG_CMSG_CLOEXEC ? kCloseOnExec : 0;
         flags &= ~static_cast<uint64_t>(MSG_CMSG_CLOEXEC);
         header.msg_namelen = 0;
@@ -278,8 +302,9 @@ int TransferMessage(
     } else if (const int error = message.Import(process)) {
         return error;
     }
-    const int result =
-        TransferLocal(process, file, vectors, header.msg_iovlen, length, reading, flags, &message);
+
+    const int result = TransferLocal(
+        process, file, vectors, header.msg_iovlen, length, reading, flags, &message, progress);
     if (reading && result >= 0) {
         static_cast<void>(process.space_.WriteDirect(args[1], &header, sizeof(header)));
     }

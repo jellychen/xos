@@ -302,6 +302,14 @@ public:
     ~VulkanDevice() override;
 
     /**
+     * @brief Constrain opaque scalar draws to filterable grids on all selectable devices.
+     * @return Maximum supported dimension or zero to use portable projection.
+     */
+    [[nodiscard]] int MaxVolumeTextureExtent() const noexcept override {
+        return VulkanVolumeCache::MaxExtent(context_);
+    }
+
+    /**
      * @brief Identify the Vulkan implementation through the public Isolated interface.
      * @return Graphics backend implemented by this device.
      */
@@ -689,6 +697,11 @@ private:
     std::unique_ptr<VulkanCompositePipeline> fxaa_;
 
     /**
+     * @brief Lazy byte-canvas resolve shared by compatible frame slots.
+     */
+    std::unique_ptr<VulkanCompositePipeline> canvas_resolve_;
+
+    /**
      * @brief Cached replacement pipeline shared by configurable color effects.
      */
     std::unique_ptr<VulkanCompositePipeline> color_effects_;
@@ -791,6 +804,11 @@ private:
 
     /** @brief Common color and depth sample counts for each scene format, queried on demand. */
     std::array<VkSampleCountFlags, 2> scene_sample_masks_{};
+
+    /**
+     * @brief Four-sample color supports both rendering and sampled image reads.
+     */
+    bool sampled_canvas_{};
 
     /**
      * @brief Formats verified for the linear blits used to build transmission mipmaps.
@@ -1167,6 +1185,15 @@ VkSampleCountFlagBits VulkanDevice::SceneSamples(bool hdr, unsigned requested) {
             CheckVulkan(result, "Querying Vulkan scene sample counts");
             return properties.sampleCounts;
         };
+        if (!hdr) {
+            /*
+             * Some devices can rasterize at 4x but cannot sample that format.
+             * Preserve the normal hardware resolve on those devices.
+             */
+            sampled_canvas_ = (counts(VulkanSceneTarget::ColorFormat(false),
+                                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT) &
+                               VK_SAMPLE_COUNT_4_BIT) != 0;
+        }
         mask =
             VK_SAMPLE_COUNT_1_BIT |
             (counts(VulkanSceneTarget::ColorFormat(hdr), VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) &
@@ -1261,6 +1288,7 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
         const auto  samples    = SceneSamples(attachment.hdr_, attachment.samples_);
         const bool  mirroredSamples = attachment.UsesMirroredSampleLocations() &&
                                    samples == VK_SAMPLE_COUNT_4_BIT && context_.SupportsMirroredMsaa();
+        const bool canvasAverage = attachment.canvas_average_ && sampled_canvas_ && mirroredSamples;
         if (attachment.hdr_ && !hdr_validated_) {
             if (!SupportsHdrComposition()) {
                 throw std::runtime_error(
@@ -1284,6 +1312,7 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
         const bool reusable = target && target->color_.size_ == size &&
                               target->hdr_ == attachment.hdr_ && target->samples_ == samples &&
                               target->mirrored_samples_ == mirroredSamples &&
+                              target->canvas_average_ == canvasAverage &&
                               target->transmission_backdrop_ == attachment.transmission_backdrop_ &&
                               (!attachment.sample_depth_ || target->sample_depth_);
         if (!reusable) {
@@ -1294,7 +1323,8 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
                 attachment.sample_depth_,
                 samples,
                 mirroredSamples,
-                attachment.transmission_backdrop_);
+                attachment.transmission_backdrop_,
+                canvasAverage);
         }
         slot.targets_[index] = target;
         // Only previously published retained images are known to start in shader-read layout.
@@ -1376,7 +1406,16 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
                     split,
                     draws.subspan(opaque),
                     target.samples_,
-                    slot.deformation_.get()));
+                    slot.deformation_.get(),
+                    0,
+                    target.canvas_average_));
+            if (target.canvas_average_) {
+                if (!canvas_resolve_) {
+                    canvas_resolve_ = std::make_unique<VulkanCompositePipeline>(
+                        context_.device_, VulkanCompositePipeline::Mode::CANVAS_RESOLVE);
+                }
+                target.PrepareCanvasResolve(*canvas_resolve_);
+            }
             if (guideMode) {
                 // Only the opaque prefix records guide images; glass and alpha blending resume
                 // the normal color/depth framebuffer after the AO resolve.
@@ -1774,6 +1813,9 @@ unsigned VulkanDevice::EncodeScene(
     VulkanFrameSlot&       slot,
     bool                   transferOutput,
     const ReadbackProfile* profile) {
+    if (!slot.volume_indices_.empty()) {
+        scene_pipeline_->UploadVolumes(frame, slot);
+    }
     if (slot.textures_) {
         texture_cache_->EncodeUploads(slot.commands_, *slot.textures_);
     }
@@ -1829,7 +1871,8 @@ unsigned VulkanDevice::EncodeScene(
     std::size_t reflectionIndex   = 0;
     // Reuse the atlas across camera samples. Each draw still binds its own scene descriptors.
     const ShadowPlan* residentShadow = nullptr;
-    for (const auto& pass : frame.passes_) {
+    for (std::size_t step = 0; step < frame.passes_.size(); ++step) {
+        const auto& pass = frame.passes_[step];
         if (const auto* clear = std::get_if<ClearPass>(&pass)) {
             const bool measure = startInterval(6);
             const auto image  = slot.targets_[clear->target_]->color_.image_;
@@ -2040,6 +2083,17 @@ unsigned VulkanDevice::EncodeScene(
                 const auto phase =
                     measure && profile->scene_single_pixel_ ? Phase::ALL_SINGLE_PIXEL : Phase::ALL;
                 scene_pipeline_->Draw(frame, *draw, slot, phase, shadows);
+                const auto& target = *slot.targets_[draw->target_];
+                if (target.canvas_average_) {
+                    /*
+                     * Only the sample image changes layout. The single-sample
+                     * destination remains writable until the next graph pass.
+                     */
+                    ColorLayout(slot.commands_, target.CanvasSamples(),
+                                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                    canvas_resolve_->DrawCanvasResolve(slot.commands_, target, target.canvas_samples_);
+                }
                 if (measure) {
                     endInterval(8);
                 }
@@ -2208,16 +2262,23 @@ unsigned VulkanDevice::EncodeScene(
             TransitionDepth(slot.commands_, target.Depth().image_, false);
         } else {
             const auto& composite = std::get<CompositePass>(pass);
-            transition(composite.source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            const auto count = frame.CompositeCount(step);
+            /*
+             * Complete all source barriers before beginning the shared render
+             * pass. The blend equation selects a separate descriptor sequence.
+             */
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto& layer = std::get<CompositePass>(frame.passes_[step + i]);
+                transition(layer.source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
             transition(composite.target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             auto& pipeline = composite.accumulate_ ? accumulator_ : compositor_;
-            const auto set = composite.accumulate_ ? slot.samples_[sampleIndex++]
-                                                   : slot.composites_[compositeIndex++];
-            pipeline->Draw(
-                slot.commands_,
-                composite,
-                *slot.targets_[composite.target_],
-                set);
+            auto& cursor = composite.accumulate_ ? sampleIndex : compositeIndex;
+            const auto& sets = composite.accumulate_ ? slot.samples_ : slot.composites_;
+            pipeline->DrawLayers(slot.commands_, frame, step, *slot.targets_[composite.target_],
+                                 std::span{sets}.subspan(cursor, count));
+            cursor += count;
+            step += count - 1;
         }
     }
     // Return every retained color image to its documented layout for a later compose-only
@@ -2303,6 +2364,9 @@ void VulkanDevice::Begin(const VulkanFrameSlot& slot) const {
         // unpublished atlas candidate that the reset below is about to discard.
         slot.shadows_->DiscardUnsubmittedDepth();
     }
+    if (slot.volumes_) {
+        slot.volumes_->Begin();
+    }
     CheckVulkan(vkResetCommandBuffer(slot.commands_, 0), "Resetting Vulkan frame commands");
     constexpr VkCommandBufferBeginInfo begin{
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -2335,6 +2399,9 @@ void VulkanDevice::Submit(VulkanFrameSlot& slot, VkSemaphore signal) {
         "Submitting Vulkan frame");
     // A rejected submit leaves no fence waiter, even if it already reset the native fence.
     slot.pending_ = true;
+    if (slot.volumes_) {
+        slot.volumes_->Commit();
+    }
     if (slot.shadows_) {
         slot.shadows_->CommitDepth();
     }
@@ -2695,6 +2762,13 @@ PresentResult VulkanDevice::Present(const Frame& frame) {
  * @param frame Recorded frame and the resources referenced by its passes.
  */
 void VulkanDevice::Update(const Frame& frame) {
+    /*
+     * No paint implies no layout transition. Keep the next update slot free
+     * for a real writer, even when the previous frame is still in flight.
+     */
+    if (frame.passes_.empty() && frame.skia_.empty()) {
+        return;
+    }
     // Consecutive View updates share the graphics queue, but each keeps independent resources.
     // Paints on retained targets remain ordered with later updates, readback and presentation.
     SubmitOffscreen(frame, update_slots_[next_update_], false);
@@ -2786,6 +2860,24 @@ void VulkanDevice::RenderToTexture(const Frame& frame, const HostTexture& target
  */
 void VulkanDevice::RenderOffscreenAndWait(
     const Frame& frame, OffscreenCompletionProfile* profile) {
+    /*
+     * An unchanged retained image is already in sampling layout. Retire the
+     * possible writers without submitting an empty command buffer. A window
+     * present or external transfer still consumes the image on every request.
+     */
+    if (frame.passes_.empty() && frame.skia_.empty() && frame.HasRetainedOutput() &&
+        frame.targets_[frame.output_target_].initialized_ &&
+        retained_targets_.contains(frame.targets_[frame.output_target_].image_)) {
+        const auto wait = profile ? ReadbackProfile::Clock::now() : ReadbackProfile::Clock::time_point{};
+        for (auto* slot : FrameSlots()) {
+            static_cast<void>(CanBegin(*slot, true));
+        }
+        if (profile) {
+            *profile = {};
+            profile->wait_ms_ = ReadbackProfile::Elapsed(wait);
+        }
+        return;
+    }
     SubmitOffscreen(frame, readback_slot_, true, profile);
     const auto wait = profile ? ReadbackProfile::Clock::now() : ReadbackProfile::Clock::time_point{};
     static_cast<void>(CanBegin(readback_slot_, true));
@@ -2930,7 +3022,21 @@ Image VulkanDevice::Readback(const Frame& frame, ReadbackProfile* profile) {
     }
     static_cast<void>(CanBegin(readback_slot_, true));
     const auto bytes = readback_bytes_->Bytes().first(byteCount);
-    Image result{size, {bytes.begin(), bytes.end()}};
+    Image result{size, {}};
+    if (frame.targets_[frame.output_target_].bottom_up_readback_) {
+        /*
+         * Copy each row directly from staging. Reversing rows here needs
+         * neither another image allocation nor a GPU conversion pass.
+         */
+        const auto stride = std::size_t(size.width_) * 4;
+        result.pixels_.reserve(byteCount);
+        for (int y = size.height_; y > 0; --y) {
+            const auto row = bytes.subspan((y - 1) * stride, stride);
+            result.pixels_.insert(result.pixels_.end(), row.begin(), row.end());
+        }
+    } else {
+        result.pixels_.assign(bytes.begin(), bytes.end());
+    }
     if (profile) {
         profile->encode_ms_ = std::chrono::duration<double, std::milli>(submitted - start).count();
         profile->complete_ms_ = ReadbackProfile::Elapsed(submitted);

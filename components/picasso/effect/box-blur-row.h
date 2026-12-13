@@ -13,8 +13,8 @@ namespace XOS::Picasso::Detail {
 
 /**
  * @brief Filters one padded row over a moving odd-width window.
- * @param source Padded source row. Samples outside this row are zero.
- * @param destination Separate destination row of the same length.
+ * @param source Padded input containing destination.size() + 2 * radius pixels.
+ * @param destination Disjoint output for all complete windows.
  * @param radius Half width of the window, from 1 to 256.
  */
 void BoxBlurRow(
@@ -25,8 +25,8 @@ void BoxBlurRow(
 #if defined(XOS_PICASSO_BLUR_NEON)
 /**
  * @brief NEON moving-window box kernel with identical rounding to the scalar kernel.
- * @param source Padded source row. Samples outside this row are zero.
- * @param destination Separate destination row of the same length.
+ * @param source Padded input containing destination.size() + 2 * radius pixels.
+ * @param destination Disjoint output for all complete windows.
  * @param radius Half width of the window, from 1 to 256.
  */
 void BoxBlurRowNeon(

@@ -1,6 +1,6 @@
 /**
  * @file stdlib.h
- * @brief Native heap and POSIX pseudoterminal allocation functions.
+ * @brief Native integer conversions, heap and pseudoterminal allocation.
  */
 
 #ifndef MINIOS_USER_STDLIB_H
@@ -11,6 +11,72 @@
 #include "user/include/features.h"
 
 MINIOS_POSIX_BEGIN
+
+/**
+ * @brief Parses a long integer in the C locale.
+ * @param text Input with optional leading white space and sign.
+ * @param end Optional output for the first unconsumed byte.
+ * @param base Radix from 2 to 36, or zero for automatic detection.
+ * @return Converted value, zero on invalid input or a range limit with ERANGE.
+ */
+long strtol(const char* text, char** end, int base) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Parses an unsigned long integer in the C locale.
+ * @param text Input with optional leading white space and sign.
+ * @param end Optional output for the first unconsumed byte.
+ * @param base Radix from 2 to 36, or zero for automatic detection.
+ * @return Converted value, zero on invalid input or a range limit with ERANGE.
+ */
+unsigned long strtoul(const char* text, char** end, int base) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Parses a long long integer in the C locale.
+ * @param text Input with optional leading white space and sign.
+ * @param end Optional output for the first unconsumed byte.
+ * @param base Radix from 2 to 36, or zero for automatic detection.
+ * @return Converted value, zero on invalid input or a range limit with ERANGE.
+ */
+long long strtoll(const char* text, char** end, int base) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Parses an unsigned long long integer in the C locale.
+ * @param text Input with optional leading white space and sign.
+ * @param end Optional output for the first unconsumed byte.
+ * @param base Radix from 2 to 36, or zero for automatic detection.
+ * @return Converted value, zero on invalid input or a range limit with ERANGE.
+ */
+unsigned long long strtoull(const char* text, char** end, int base) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Converts a decimal prefix to int.
+ * @param text Input string.
+ * @return Representable value or zero if no digits were consumed.
+ */
+int atoi(const char* text) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Converts a decimal prefix to long.
+ * @param text Input string.
+ * @return Representable value or zero if no digits were consumed.
+ */
+long atol(const char* text) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Converts a decimal prefix to long long.
+ * @param text Input string.
+ * @return Representable value or zero if no digits were consumed.
+ */
+long long atoll(const char* text) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Borrows the current value of a named environment variable.
+ */
+char* getenv(const char* name) MINIOS_POSIX_NOEXCEPT;
+int   setenv(const char* name, const char* value, int overwrite) MINIOS_POSIX_NOEXCEPT;
+int   unsetenv(const char* name) MINIOS_POSIX_NOEXCEPT;
+int   putenv(char* assignment) MINIOS_POSIX_NOEXCEPT;
+int   clearenv(void) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Allocates storage aligned for any fundamental type.

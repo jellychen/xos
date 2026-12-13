@@ -16,12 +16,18 @@ namespace XOS::MiniOS::Detail {
  * @param process Owner of the descriptor and user buffers.
  * @param call Requested syscall.
  * @param args Saved syscall argument registers.
+ * @param progress Optional cumulative byte count for a blocking stream receive.
  * @return Signed syscall result or the internal socket wait marker.
  */
-[[nodiscard]] int64_t
-DispatchTcpSocket(Process& process, Abi::Syscall call, const uint64_t* args) noexcept;
+[[nodiscard]] int64_t DispatchTcpSocket(
+    Process&        process,
+    Abi::Syscall    call,
+    const uint64_t* args,
+    size_t*         progress = nullptr) noexcept;
 
-/** @brief Bytes ready for a transfer, or one pending accept. */
+/**
+ * @brief Bytes ready for a transfer, or one pending accept.
+ */
 size_t TcpAvailable(OpenDescription& file, bool read) noexcept;
 
 /**

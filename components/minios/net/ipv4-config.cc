@@ -6,9 +6,12 @@
 #include "net/ipv4-config.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// Network processing and descriptor I/O are serialized by the boot CPU's kernel.
+/*
+ * Network processing and descriptor I/O are serialized by the boot CPU's kernel.
+ */
 constinit Ipv4Config g_config{};
 constinit char       g_resolver[64]{};
 constinit char       g_status[96]    = "unconfigured\n";

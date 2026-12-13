@@ -18,10 +18,12 @@ struct InputEvent {
      * @brief Event class such as key, absolute axis or synchronization.
      */
     uint16_t type_;
+
     /**
      * @brief Input code within the event class.
      */
     uint16_t code_;
+
     /**
      * @brief Key state or axis value.
      */

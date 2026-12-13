@@ -3,12 +3,14 @@
  * @brief User-visible clocks, timed sleeps and descriptor readiness scans.
  */
 
+#include "process/event-wait.h"
+
 #include "process/epoll.h"
 #include "process/kqueue.h"
 #include "process/io-ring.h"
 #include "process/event-fd.h"
-#include "process/event-wait.h"
 #include "process/named-ipc.h"
+#include "process/wait-deadline.h"
 
 #include "abi/poll.h"
 #include "abi/syscall.h"
@@ -23,6 +25,30 @@
 #include "process/task.h"
 
 namespace XOS::MiniOS::Detail {
+
+/**
+ * @brief Publishes readiness only to compiled notification mechanisms.
+ * @param file Open description whose state changed.
+ * @param events Posted events or zero to sample the source.
+ */
+void NotifyReadiness(
+    [[maybe_unused]] OpenDescription& file,
+    [[maybe_unused]] uint16_t         events) noexcept {
+#if MINIOS_MODULE_io_uring
+    if (file.ring_source_) {
+        NotifyRingSource(file);
+    }
+#endif
+#if MINIOS_MODULE_kqueue
+    if (file.notes_) {
+        NotifyKqueue(file, events);
+    }
+#endif
+#if MINIOS_MODULE_epoll
+    PublishEpoll(file, events);
+#endif
+}
+
 namespace {
 
 using namespace Abi;
@@ -62,22 +88,35 @@ DescriptionEvents(OpenDescription& description, uint16_t requested, bool& armCon
             }
         }
         break;
-    case DescriptorKind::CONSOLE_OUT: events = kPollWriteMask; break;
-    case DescriptorKind::FILE:        events = kPollReadMask | kPollWriteMask; break;
+    case DescriptorKind::CONSOLE_OUT:  events = kPollWriteMask; break;
+    case DescriptorKind::MEDIA:
+    case DescriptorKind::FILE:         events = kPollReadMask | kPollWriteMask; break;
     case DescriptorKind::PTY_MASTER:
-    case DescriptorKind::PTY_SLAVE:   events = PtyEvents(description); break;
+    case DescriptorKind::PTY_SLAVE:    events = PtyEvents(description); break;
     case DescriptorKind::PIPE_READ:
-    case DescriptorKind::PIPE_WRITE:  events = PipeEvents(description); break;
+    case DescriptorKind::PIPE_WRITE:   events = PipeEvents(description); break;
     case DescriptorKind::LOCAL_SOCKET: events = LocalSocketEvents(description); break;
     case DescriptorKind::SOCKET:
-    case DescriptorKind::STREAM:      events = SocketEvents(description, requested); break;
-    case DescriptorKind::KQUEUE:      events = KqueueEvents(description, armConsole); break;
-    case DescriptorKind::RING:        events = RingEvents(description); break;
-    case DescriptorKind::EPOLL:       events = EpollEvents(description, armConsole); break;
+    case DescriptorKind::STREAM:       events = SocketEvents(description, requested); break;
+#if MINIOS_MODULE_kqueue
+    case DescriptorKind::KQUEUE: events = KqueueEvents(description, armConsole); break;
+#else
+    case DescriptorKind::KQUEUE: return kPollInvalid;
+#endif
+#if MINIOS_MODULE_io_uring
+    case DescriptorKind::RING: events = RingEvents(description); break;
+#else
+    case DescriptorKind::RING: return kPollInvalid;
+#endif
+#if MINIOS_MODULE_epoll
+    case DescriptorKind::EPOLL: events = EpollEvents(description, armConsole); break;
+#else
+    case DescriptorKind::EPOLL: return kPollInvalid;
+#endif
     case DescriptorKind::EVENT:
-    case DescriptorKind::TIMER:       events = EventFdEvents(description); break;
+    case DescriptorKind::TIMER:         events = EventFdEvents(description); break;
     case DescriptorKind::MESSAGE_QUEUE: events = MessageEvents(description); break;
-    case DescriptorKind::FREE:        events = kPollInvalid; break;
+    case DescriptorKind::FREE:          events = kPollInvalid; break;
     }
     return static_cast<uint16_t>(events & (requested | kPollAlways));
 }
@@ -100,6 +139,7 @@ int ReadWaitDeadline(Thread& thread, uintptr_t address) noexcept {
         static_cast<uint64_t>(interval.nanoseconds_) >= kNanosecondsPerSecond) {
         return -kInvalid;
     }
+
     return ClockDeadline(interval, false, thread.deadline_) ? 0 : -kOverflow;
 }
 
@@ -110,7 +150,9 @@ int ReadWaitDeadline(Thread& thread, uintptr_t address) noexcept {
  * @return True to enter the scheduler instead of returning a timeout.
  */
 bool WaitForReadiness(Thread& thread, bool armConsole) noexcept {
-    // A pending signal is delivered with the wait mask still installed, even for a zero timeout.
+    /*
+     * A pending signal is delivered with the wait mask still installed, even for a zero timeout.
+     */
     if (DeliverableSignals(thread) != 0) {
         return true;
     }
@@ -147,6 +189,7 @@ int ScanPoll(Thread& thread, uintptr_t address, uint64_t count) noexcept {
     bool armConsole = false;
     bool publish    = false;
     int  ready      = 0;
+
     /*
      * Keep a fixed stack footprint even for a million pollfds. Probe until the first
      * ready batch, then publish in bounded chunks. A parked caller retains its input.
@@ -204,21 +247,19 @@ int SleepUntil(Thread& thread, const uint64_t* args) noexcept {
     if ((args[0] != kClockRealtime && args[0] != kClockMonotonic) || (args[1] != 0 && !absolute)) {
         return -kInvalid;
     }
-    if (absolute && args[0] != kClockMonotonic) {
-        return -kUnsupported;
-    }
-
     if (thread.deadline_ == 0) {
-        TimeValue request;
-        if (!thread.process_->space_.Read(&request, args[2], sizeof(request))) {
+        if (!args[2]) {
             return -kFault;
         }
-        if (request.seconds_ < 0 || request.nanoseconds_ < 0 ||
-            static_cast<uint64_t>(request.nanoseconds_) >= kNanosecondsPerSecond) {
-            return -kInvalid;
-        }
-        if (!ClockDeadline(request, absolute, thread.deadline_)) {
-            return -kOverflow;
+
+        const int status = WaitDeadline(
+            thread.process_->space_,
+            args[2],
+            absolute,
+            args[0] == kClockRealtime,
+            thread.deadline_);
+        if (status) {
+            return status == -kTimedOut ? 0 : status;
         }
     }
     return CounterNow() >= thread.deadline_ ? 0 : kWaitForIo;
@@ -253,6 +294,7 @@ int PollSignalDescriptors(Thread& thread, const uint64_t* args) noexcept {
     if (timeoutStatus != 0) {
         return timeoutStatus;
     }
+
     const int maskStatus = SetTemporarySignalMask(thread, args[3], args[4]);
     return maskStatus != 0 ? maskStatus : ScanPoll(thread, args[0], args[1]);
 }
@@ -274,10 +316,12 @@ int SelectDescriptors(
     if (count > kSelectSetSize) {
         return -kInvalid;
     }
+
     const int timeoutStatus = ReadWaitDeadline(thread, args[4]);
     if (timeoutStatus != 0) {
         return timeoutStatus;
     }
+
     const int maskStatus = SetTemporarySignalMask(thread, mask, maskBytes);
     if (maskStatus != 0) {
         return maskStatus;
@@ -298,8 +342,10 @@ int SelectDescriptors(
         }
     }
 
-    // EOF is readable and stream errors unblock both readers and writers. Exceptional
-    // conditions represent priority data, not ordinary descriptor errors or EOF.
+    /*
+     * EOF is readable and stream errors unblock both readers and writers. Exceptional
+     * conditions represent priority data, not ordinary descriptor errors or EOF.
+     */
     constexpr uint16_t request[]  = {kPollRead, kPollWrite, kPollPriority};
     constexpr uint16_t response[] = {
         kPollRead | kPollHangup | kPollError, kPollWrite | kPollError, kPollPriority};

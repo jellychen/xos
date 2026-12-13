@@ -3,11 +3,12 @@
  * @brief Byte queues with inherited endpoints, EOF and atomic small writes.
  */
 
+#include "process/pipe.h"
+
 #include "process/epoll.h"
 #include "process/profile.h"
 #include "process/ready-queue.h"
 #include "process/signal.h"
-#include "process/pipe.h"
 #include "process/pipe-buffer.h"
 #include "net/local-socket.h"
 
@@ -19,6 +20,7 @@
 #include "process/task.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using namespace Abi;
@@ -41,6 +43,7 @@ struct PipeEnd : OpenDescription {
      * @brief Queue shared by both ends.
      */
     Pipe* pipe_;
+
     /**
      * @brief Readers or writers blocked directly on this endpoint.
      */
@@ -57,20 +60,24 @@ public:
      * @brief File description uniquely representing the read end.
      */
     PipeEnd reader_;
+
     /**
      * @brief File description uniquely representing the write end.
      */
     PipeEnd writer_;
+
     /**
      * @brief First unread position.
      */
     size_t head_;
+
     /**
      * @brief Currently queued bytes.
      */
     size_t count_;
+
     /**
-     * @brief Pipe data.
+     * @brief Circular storage shared by both ends, with payload pages allocated on demand.
      */
     PipeBuffer buffer_;
 
@@ -96,7 +103,9 @@ public:
 
 constinit KernelObjectPool<Pipe> g_pipes;
 
-/** @brief Returns the ring frame and metadata after both endpoints are gone. */
+/**
+ * @brief Returns the ring frame and metadata after both endpoints are gone.
+ */
 void DestroyPipe(Pipe& pipe) noexcept {
     pipe.buffer_.Release();
     g_pipes.Destroy(pipe);
@@ -115,14 +124,19 @@ bool HandOff(Process& process, Pipe& pipe, const IoVector& source, size_t count)
         DeliverableSignals(*reader)) {
         return false;
     }
-    auto&              registers  = reader->frame_.registers_;
+
+    auto&              registers   = reader->frame_.registers_;
     constexpr uint64_t kCompatRead = 63;
-    if (registers[8] != (process.compat_abi_ ? kCompatRead : static_cast<uint64_t>(Syscall::READ)) ||
+    if (registers[8] !=
+            (process.compat_abi_ ? kCompatRead : static_cast<uint64_t>(Syscall::READ)) ||
         !process.descriptors_.Contains(registers[0]) ||
         process.descriptors_[registers[0]].Get() != &pipe.reader_ || registers[2] < count) {
         return false;
     }
-    // Stage in unused ring space so overlapping caller buffers remain valid.
+
+    /*
+     * Stage in unused ring space so overlapping caller buffers remain valid.
+     */
     if (!process.space_.Read(pipe.buffer_.At(0), source.address_, count) ||
         !(process.workers_ ? process.space_.WriteDirect(registers[1], pipe.buffer_.At(0), count)
                            : process.space_.Write(registers[1], pipe.buffer_.At(0), count))) {
@@ -134,7 +148,9 @@ bool HandOff(Process& process, Pipe& pipe, const IoVector& source, size_t count)
     reader->local_handoff_ = Handoff::PIPE;
     reader->parked_call_   = ThreadState::FREE;
     if (reader->io_begin_) {
+#if MINIOS_MODULE_profile
         CompleteProfileIo(*reader, false);
+#endif
     }
     return true;
 }
@@ -175,6 +191,7 @@ int OpenPipe(Process& process, uintptr_t output, unsigned flags) noexcept {
     if (!process.space_.PrepareWrite(output, sizeof(descriptors))) {
         return -kFault;
     }
+
     const unsigned slotFlags = (flags & kOpenCloseOnExec) != 0 ? kCloseOnExec : 0;
     Pipe*          pipe      = g_pipes.Create();
     if (!pipe) {
@@ -192,7 +209,9 @@ int OpenPipe(Process& process, uintptr_t output, unsigned flags) noexcept {
     }
     descriptors[1] = ClaimDescriptor(process, pipe->writer_, slotFlags);
     if (descriptors[1] < 0) {
-        // Closing the only published endpoint releases both allocations.
+        /*
+         * Closing the only published endpoint releases both allocations.
+         */
         process.descriptors_.Reset(descriptors[0]);
         return descriptors[1];
     }
@@ -244,11 +263,11 @@ int TransferPipe(
     if (!reading && !pipe.buffer_.Reserve(cursor, count)) {
         return -kNoMemory;
     }
-    if (const int error = pipe.buffer_.CopyUser(
-            process.space_, cursor, vectors, entries, count, reading)) {
+    if (const int error =
+            pipe.buffer_.CopyUser(process.space_, cursor, vectors, entries, count, reading)) {
         return error;
     }
-    cursor = (cursor + count) & (pipe.buffer_.Capacity() - 1);
+    cursor           = (cursor + count) & (pipe.buffer_.Capacity() - 1);
     const bool ready = reading ? (pipe.buffer_.Capacity() - pipe.count_ < kAtomicWrite &&
                                   pipe.buffer_.Capacity() - pipe.count_ + count >= kAtomicWrite)
                                : !pipe.count_;
@@ -269,7 +288,10 @@ int TransferPipe(
         NotifyReadiness(pipe.reader_, reading ? 0 : kPollReadMask);
         NotifyReadiness(pipe.writer_, reading ? kPollWriteMask : 0);
     }
-    // A blocked splice can consume less than the ordinary POLLOUT threshold.
+
+    /*
+     * A blocked splice can consume less than the ordinary POLLOUT threshold.
+     */
     if (ready || watched || (reading && MultiplexedIoWaitQueue().first_)) {
         if (!reading) {
             WakeIoWaiters(DisplayIoWaitQueue());
@@ -295,33 +317,42 @@ int SplicePipes(Process& process, const uint64_t* args, bool duplicate) noexcept
     if (flags & ~15u) {
         return -kInvalid;
     }
+
     auto* source      = ResolveDescriptor(process, args[0]);
     auto* destination = ResolveDescriptor(process, args[duplicate ? 1 : 2]);
     if (!source || !destination) {
         return -kBadDescriptor;
     }
+
     const auto from = source->Get()->kind_;
-    const auto to = destination->Get()->kind_;
+    const auto to   = destination->Get()->kind_;
     if (!duplicate && (args[1] || args[3])) {
         return -kIllegalSeek;
     }
-    if (!duplicate && ((from == DescriptorKind::PIPE_READ && to == DescriptorKind::LOCAL_SOCKET) ||
-                       (from == DescriptorKind::LOCAL_SOCKET && to == DescriptorKind::PIPE_WRITE))) {
+    if (!duplicate &&
+        ((from == DescriptorKind::PIPE_READ && to == DescriptorKind::LOCAL_SOCKET) ||
+         (from == DescriptorKind::LOCAL_SOCKET && to == DescriptorKind::PIPE_WRITE))) {
         const bool send = from == DescriptorKind::PIPE_READ;
-        auto& end = *static_cast<PipeEnd*>((send ? source : destination)->Get());
-        auto& pipe = *end.pipe_;
+        auto&      end  = *static_cast<PipeEnd*>((send ? source : destination)->Get());
+        auto&      pipe = *end.pipe_;
         if (!send && !pipe.reader_.references_) {
             return -kBrokenPipe;
         }
         if (send && !pipe.count_ && !pipe.writer_.references_) {
             return 0;
         }
-        const size_t capacity = pipe.buffer_.Capacity();
+
+        const size_t capacity  = pipe.buffer_.Capacity();
         const size_t available = send ? pipe.count_ : capacity - pipe.count_;
-        const size_t offset = send ? pipe.head_ : (pipe.head_ + pipe.count_) & (capacity - 1);
-        const int moved = SpliceLocal(process, *(send ? destination : source)->Get(), pipe.buffer_,
-                                       offset, length < available ? length : available, send,
-                                       (flags & 2) || (end.status_ & kOpenNonblock));
+        const size_t offset    = send ? pipe.head_ : (pipe.head_ + pipe.count_) & (capacity - 1);
+        const int    moved     = SpliceLocal(
+            process,
+            *(send ? destination : source)->Get(),
+            pipe.buffer_,
+            offset,
+            length < available ? length : available,
+            send,
+            (flags & 2) || (end.status_ & kOpenNonblock));
         if (moved <= 0) {
             return moved;
         }
@@ -346,6 +377,7 @@ int SplicePipes(Process& process, const uint64_t* args, bool duplicate) noexcept
     if (from != DescriptorKind::PIPE_READ || to != DescriptorKind::PIPE_WRITE) {
         return -kInvalid;
     }
+
     auto& input  = *static_cast<PipeEnd*>(source->Get())->pipe_;
     auto& output = *static_cast<PipeEnd*>(destination->Get())->pipe_;
     if (&input == &output) {
@@ -357,6 +389,7 @@ int SplicePipes(Process& process, const uint64_t* args, bool duplicate) noexcept
     if (!input.count_ && !input.writer_.references_) {
         return 0;
     }
+
     const size_t room = output.buffer_.Capacity() - output.count_;
     if (!input.count_ || !room) {
         const bool nonblock =
@@ -406,6 +439,7 @@ int ControlPipeSize(OpenDescription& file, bool resize, uint64_t bytes) noexcept
     if (file.kind_ != DescriptorKind::PIPE_READ && file.kind_ != DescriptorKind::PIPE_WRITE) {
         return -kBadDescriptor;
     }
+
     auto& pipe = *static_cast<PipeEnd&>(file).pipe_;
     if (!resize) {
         return pipe.buffer_.Capacity();
@@ -464,6 +498,7 @@ uint16_t PipeEvents(const OpenDescription& description) noexcept {
     if (pipe.reader_.references_ == 0) {
         return kPollError;
     }
+
     return pipe.buffer_.Capacity() - pipe.count_ >= kAtomicWrite ? kPollWriteMask : 0;
 }
 
@@ -477,6 +512,7 @@ WaitQueue* PipeWaitQueue(OpenDescription& description) noexcept {
         description.kind_ == DescriptorKind::PIPE_WRITE) {
         return &static_cast<PipeEnd&>(description).waiters_;
     }
+
     return nullptr;
 }
 

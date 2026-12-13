@@ -1,4 +1,8 @@
-/* Exercise live threads and storage across a full transport reset and timer wakeup. */
+/**
+ * @file suspend.c
+ * @brief Exercise live threads and storage across a full transport reset and timer wakeup.
+ */
+
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
 #include "user/include/pthread.h"
@@ -8,7 +12,7 @@
 #include "user/include/sys/timerfd.h"
 #include "user/include/unistd.h"
 
-static sem_t gate;
+static sem_t    gate;
 static unsigned stopping;
 static unsigned progress[6];
 
@@ -21,6 +25,7 @@ static void require(int ok, unsigned line) {
         _exit(1);
     }
 }
+
 #define CHECK(x) require((x), __LINE__)
 
 static void* worker(void* value) {
@@ -64,8 +69,11 @@ _Noreturn void _start(int argc, char** argv) {
         for (int i = 0; i < 4; ++i) {
             const char byte = 'a' + i;
             CHECK(write(fd, &byte, 1) == 1);
-            const int timer = timerfd_create(CLOCK_BOOTTIME, TFD_NONBLOCK);
-            const struct itimerspec spec = {{0, 2000000}, {0, 2000000}};
+            const int               timer = timerfd_create(CLOCK_BOOTTIME, TFD_NONBLOCK);
+            const struct itimerspec spec  = {
+                {0, 2000000},
+                {0, 2000000}
+            };
             CHECK(timer >= 0 && !timerfd_settime(timer, 0, &spec, 0));
             const long long offset = now(CLOCK_BOOTTIME) - now(CLOCK_MONOTONIC);
             CHECK(!minios_suspend(10));
@@ -73,7 +81,8 @@ _Noreturn void _start(int argc, char** argv) {
             const long long delta = now(CLOCK_BOOTTIME) - awake - offset;
             CHECK(delta >= 9000000);
             unsigned long ticks = 0;
-            CHECK(read(timer, &ticks, sizeof(ticks)) == sizeof(ticks) && ticks >= 5 && !close(timer));
+            CHECK(
+                read(timer, &ticks, sizeof(ticks)) == sizeof(ticks) && ticks >= 5 && !close(timer));
             CHECK(pread(fd, data, 1, i) == 1 && data[0] == byte);
             CHECK(!getentropy(data, sizeof(data)));
         }

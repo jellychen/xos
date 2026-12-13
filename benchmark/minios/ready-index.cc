@@ -15,17 +15,42 @@
 namespace {
 
 struct Node {
-    Node*    ready_previous_;
-    Node*    ready_next_;
-    Node*    ready_parent_;
-    Node*    ready_child_[2];
+    /**
+     * @brief Predecessor in scheduling order.
+     */
+    Node* ready_previous_;
+
+    /**
+     * @brief Successor in scheduling order.
+     */
+    Node* ready_next_;
+
+    /**
+     * @brief Parent in the balanced ready tree.
+     */
+    Node* ready_parent_;
+
+    /**
+     * @brief Left and right subtrees ordered by virtual runtime.
+     */
+    Node* ready_child_[2];
+
+    /**
+     * @brief Cached height for balance checks.
+     */
     unsigned ready_height_;
+
+    /**
+     * @brief Scheduler key used to order the simulated tasks.
+     */
     uint64_t virtual_runtime_;
 };
 
 using Index = XOS::MiniOS::Detail::ReadyIndex<Node>;
 
-/** @brief Check both directions, subtree height, balance and in-order identity. */
+/**
+ * @brief Check both directions, subtree height, balance and in-order identity.
+ */
 unsigned Verify(Node* node, Node* parent, Node*& cursor) {
     if (!node) {
         return 0;
@@ -40,7 +65,9 @@ unsigned Verify(Node* node, Node* parent, Node*& cursor) {
     return node->ready_height_;
 }
 
-/** @brief Compare lookup times on the same list, with the index active or absent. */
+/**
+ * @brief Compare lookup times on the same list, with the index active or absent.
+ */
 uintptr_t Measure(const Index& index, Node* first, Node* last, const char* label) {
     const auto         start    = std::chrono::steady_clock::now();
     uintptr_t          checksum = 0;

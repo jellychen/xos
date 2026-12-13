@@ -1,6 +1,6 @@
 /**
  * @file decode.h
- * @brief Decode 2D glTF Basis Universal textures into their original RGBA8 mip levels.
+ * @brief Decode glTF material mipmaps and prefiltered HDR environment cubes.
  */
 
 #ifndef NXR_ASSET_KTX2_DECODE_H
@@ -30,6 +30,17 @@ namespace XOS::Nerion::Detail {
 [[nodiscard]] std::vector<Image> DecodeKtx2(
     std::span<const std::uint8_t> bytes,
     bool                          includeMipmaps);
+
+/**
+ * @brief Decode a linear UASTC HDR cube directly into the folded lighting atlas.
+ * @param bytes Borrowed file with all six faces and the complete roughness chain.
+ * @param size Receives the padded texture extent only after all levels have decoded.
+ * @return Interleaved half-float radiance with one texel of seamless face padding.
+ * @throws std::runtime_error For malformed, incomplete or incompatible input.
+ */
+[[nodiscard]] std::vector<std::uint16_t> DecodePrefilteredKtx2(
+    std::span<const std::uint8_t> bytes,
+    PixelSize&                    size);
 
 }  // namespace XOS::Nerion::Detail
 #endif

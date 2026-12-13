@@ -198,8 +198,21 @@ public:
      * @details Use with SetMsaaSamples(4) to match bottom-up rasterization in linear or display
      * color. GLES already uses that orientation. Top-down backends use programmable
      * sample positions or a supported reflected raster path, falling back to native samples.
+     * Compatible private display canvases use a floating-point resolve for consistent
+     * byte rounding. This can add a fullscreen GPU pass and store four color samples.
+     * Private single-sample unlit line exports also match bottom-up boundary ties
+     * by reversing rows during the existing image copy.
      */
     bool mirrored_msaa_{};
+
+    /**
+     * @brief Prefer floating-point reverse depth for distant, closely spaced surfaces.
+     * @details Enable on a standalone single-sample perspective scene with basic
+     * triangles. Views with lighting shaders, depth consumers, clipping, fog or
+     * polygon offsets keep ordinary depth for the entire pass. Material comparisons
+     * retain their meaning in both modes.
+     */
+    bool prefer_reversed_depth_{};
 
     /**
      * @brief Request camera-jitter supersampling for each SceneView.

@@ -15,6 +15,7 @@
 #include "user/include/unistd.h"
 
 namespace XOS::MiniOS::User {
+
 namespace {
 
 constexpr uint16_t kLoopPort   = 7011;
@@ -64,6 +65,7 @@ int OpenListener(const sockaddr_in& target) noexcept {
         static_cast<void>(close(file));
         return -1;
     }
+
     return file;
 }
 
@@ -165,11 +167,13 @@ int RunTcpEcho() noexcept {
     if (listener < 0) {
         return 15;
     }
+
     constexpr char ready[] = "tcp echo ready on 7002\n";
     static_cast<void>(write(STDOUT_FILENO, ready, sizeof(ready) - 1));
     if (!EchoConnection(listener) || close(listener) != 0) {
         return 16;
     }
+
     constexpr char finished[] = "tcp echo finished\n";
     static_cast<void>(write(STDOUT_FILENO, finished, sizeof(finished) - 1));
     return 0;
@@ -195,7 +199,9 @@ int RunTcpConnect(const char* port) noexcept {
         return 17;
     }
 
-    // This address is QEMU's host alias on the static user network.
+    /*
+     * This address is QEMU's host alias on the static user network.
+     */
     const sockaddr_in endpoint = Address(0x0a000202, static_cast<uint16_t>(number));
     const int         stream   = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
     if (stream < 0 ||
@@ -211,6 +217,7 @@ int RunTcpConnect(const char* port) noexcept {
         error != 0 || fcntl(stream, F_SETFL, 0) != 0) {
         return 18;
     }
+
     constexpr char request[] = "MiniOS active open";
     if (!WriteAll(stream, request, sizeof(request) - 1) || shutdown(stream, SHUT_WR) != 0) {
         return 19;
@@ -231,6 +238,7 @@ int RunTcpConnect(const char* port) noexcept {
         close(stream) != 0) {
         return 21;
     }
+
     constexpr char complete[] = "tcp active open finished\n";
     static_cast<void>(write(STDOUT_FILENO, complete, sizeof(complete) - 1));
     return 0;

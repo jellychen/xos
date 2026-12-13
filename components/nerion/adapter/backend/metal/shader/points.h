@@ -58,7 +58,10 @@ NxrPointVarying RasterPoint(
     if ((flags & 8) != 0) {
         uv = float2(pointUvs[index]);
     }
-    return {center, uv, color, unit ? controls.raster.w : 1.0, pointCenter};
+    const float diameter = controls.raster.z > 0.0 && center.w > 0.0
+        ? max(1.0, controls.raster.w * (controls.raster.z / center.w))
+        : controls.raster.w;
+    return {center, uv, color, unit ? diameter : 1.0, pointCenter};
 }
 
 void NxrMorphPoint(

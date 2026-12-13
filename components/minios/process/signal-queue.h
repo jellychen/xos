@@ -19,14 +19,17 @@ struct SignalQueue {
      * @brief Bitset of pending signal numbers.
      */
     uint64_t pending_;
+
     /**
      * @brief Metadata retained until delivery.
      */
     SignalInfo info_[Abi::kFirstRealtimeSignal - 1];
+
     /**
      * @brief Queued occurrences in insertion order, retaining their independent values.
      */
     SignalInfo realtime_[Abi::kRealtimeQueueDepth];
+
     /**
      * @brief Number of occupied real-time entries.
      */

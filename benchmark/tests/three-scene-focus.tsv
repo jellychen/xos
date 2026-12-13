@@ -1,0 +1,75 @@
+webgl_animation_keyframes	东京街景已携带 4096² 主贴图和 AO 的独立 UV。对比屋顶、店招、亮部与天空，动画按当前姿态采集。
+webgl_animation_skinning_ik	球使用镜面材质。冻结 IK 姿态后隐藏镜面接收体，用原生立方体相机重新渲染六面。静帧不验证关节求解。
+webgl_batch_lod_bvh	按实际索引字节宽度解析批绘制偏移。检查远近 LOD 交界、可见实例和环境反射。
+webgl_camera_array	已按 36 个子相机的视口和矩阵提交。查看每格边界、投影和投影阴影。
+webgl_clipping	已传递全局与局部裁剪面。查看切口和阴影接收面的交界。
+webgl_clipping_advanced	查看随物体旋转的局部裁剪面，以及辅助平面、透明排序与阴影裁剪。
+webgl_clipping_intersection	重点检查交集切口，确认 GLES 和 Vulkan 的表面没有被整片误删，并对照 D3D12 的边缘噪点。
+webgl_effects_stereo	恢复左右眼独立视口和非对称投影。比较两眼视差及立方体背景接缝。
+webgl_instancing_morph	已传递太阳光与每实例的变形权重。看阵列明暗、轮廓和阴影，不用静帧判断动画连续性。
+webgl_interactive_points	按每点尺寸展开面向相机的四边形。检查点边缘及重叠，未模拟鼠标移动。
+webgl_lensflares	已恢复中央光晕和加法精灵。静帧使用光晕绘制参数，尚未重建遮挡纹理的动态可见性测试。
+webgl_lightprobe_cubecamera	已用球谐系数重建探针展示球。检查低频亮度和立方体背景的方向。
+webgl_lightprobes	按源几何和点光源重建单次漫反射，检查背光面、墙角及阴影边缘。静帧仅烘焙间接项。
+webgl_lightprobes_complex	分别计算两室的探针网格，检查门洞、背面墙体与冷暖光过渡。暂未验证移动物体时的探针刷新。
+webgl_lightprobes_sponza	检查走廊阴影、天空和探针间接光，分开辨别直接照明与反弹光。
+webgl_lights_spotlight	已恢复雕像与地面上的投影纹理。单聚光灯 Lambert 静帧使用投影 UV，半球光独立插值，阴影由各端计算。
+webgl_loader_collada_kinematics	检查机械臂各级关节的相对姿态，定格几何不验证运动学控制逻辑。
+webgl_loader_gltf_animation_pointer	从原始 GLB 采集当前材质。查看透射、色散与动画指针驱动的材质变化。
+webgl_loader_gltf_progressive_lod	渐进加载的截图只代表采集时刻。查看模型数量、贴图清晰度与选中细节层。
+webgl_loader_gltf_sheen	检查布料掠射角高光、绒毛粗糙度贴图及环境预过滤。
+webgl_loader_md2_control	按当前顶点姿态回放。检查角色与武器的相对位置、光照及地面阴影。
+webgl_mirror	已恢复两面镜子之间的第二次反射。检查圆镜内的红绿侧墙、蓝墙和反射轮廓。仍有色阶与边缘误差。
+webgl_loader_priority	PBR 已使用三角形法线，恢复马身的面光照。单帧不验证网络资源优先级。
+webgl_modifier_tessellation	根据细分后的顶点属性计算位移和颜色。核对轮廓与三角形拼接。
+webgl_modifier_simplifier	查看简化前后的三角面轮廓和法线，区分网格简化和材质误差。
+webgl_modifier_curve_instanced	实例矩阵无法单独表达曲线纹理变形。查看沿路径分布的字形朝向。
+webgl_modifier_curve	检查字形沿曲线的弯曲、切线和法线。基础网格未包含着色器路径采样。
+webgl_loader_texture_dds	部分压缩块已解码为源纹理。核对 DDS 的透明、浮点、环境面与各向异性过滤。
+webgl_loader_texture_pvrtc	已解码可用的 PVRTC 基础层。核对每种位率下的颜色、Alpha 和背景叠加。
+webgl_materials_blending_custom	已传递源和目标混合因子。棋盘与标签可见，但亮斑偏暗，需继续核对透明通道与输出颜色。
+webgl_morphtargets_face	检查嘴角、眼睑、面部贴图和变形后的法线。固定姿态可单独选择。
+webgl_materials_wireframe	原例使用重心坐标和屏幕导数控制边宽，基础材质无法还原抗锯齿线框。
+webgl_materials_subsurface_scattering	根据原始厚度图和拍摄时的光源方向计算散射，检查耳朵透光和躯干渐变。当前仅验证冻结视角。
+webgl_materials_physical_transmission_alpha	按要求保留 Nerion 原有透明背景折射。Three.js 单独清除折射缓冲时采用半透明白底。此项保留实际差异，不计为一致。
+webgl_materials_cubemap_render_to_mipmaps	动态立方体写入不同 mip 层，静态六面图不代表各层的渲染结果。
+webgl_materials_cubemap_mipmaps	右球独立选择源文件的手工 mip，左球使用原始立方体。仍需逐片元计算 LOD 及跨级过滤。
+webgl_materials_cubemap	已匹配分开加载的同源六张图。比较背景和球面反射方向、接缝及折射。
+webgl_loader_vdb	回放未复现稀疏体数据的密度积分。查看烟雾轮廓与透明叠加。
+webgl_loader_texture_ktx	检查各块压缩格式的颜色、法线贴图与透明通道。未解码的格式仍会缺图。
+webgl_loader_texture_exr	已保留 EXR 的线性半浮点数据。检查高光范围、曝光和输出转换。
+webgl_loader_texture_hdr	已保留 HDR 亮度信息。检查亮部是否截断、暗部层次和方向。
+webgl_morphtargets_horse	已恢复形变后马身的三角形明暗。静帧记录混合后的形状，需另验连续动画。
+webgl_postprocessing_dof2	已恢复景深前的三维场景和原生深度散焦。焦平面使用近似换算，亮斑增益、边缘色散和采样环尚有差异。
+webgl_sprites	核对场景精灵和正交覆盖层，尤其是边角位置与缩放。
+webgl_shadowmap_performance	检查角色阴影与接收地面，定格只验证画面，不测吞吐量。
+webgl_shadowmap	核对阴影边界、偏移与多次提交的叠加，分开查看遮挡和阴影过滤。
+webgl_shadow_contact	核对脚下的深浅和柔化半径，缺少离屏深度与模糊结果。
+webgl_rtt	离屏目标供后续材质采样。核对画面中依赖上一遍绘制的区域。
+webgl_refraction	水面改用原生透射队列，已恢复后墙和前景遮挡。动态 DuDv 波纹和颜色叠加仍有差异。
+webgl_read_float_buffer	浮点目标及对应可视化需要多次提交。检查目标精度和显示区域。
+webgl_random_uv	根据源噪声和纹理重建随机 UV 图集，并应用当前溶解阈值。检查边缘、贴片接缝及阴影。
+webgl_points_waves	按每点缩放和透视距离生成面向相机的几何。核对波峰和点阵疏密。
+webgl_portal	需要从门内相机渲染并裁剪离屏画面。查看门内景象和门框边界。
+webgl_morphtargets_sphere	核对球体变形的轮廓和法线。静帧无法证明权重插值随时间正确。
+webgl_postprocessing_rgb_halftone	按全屏输出比较 RGB 半调，保留高动态范围输入。检查网点旋转、边缘采样和散列抖动。
+webgl_shadowmap_progressive	按实际累积历史重建 UV 光照贴图。检查物体亮暗、地面接触阴影、图集接缝和阴影边缘。
+webgl_rendertarget_texture2darray	按记录的数组层增益重建当前切片。检查层号、采样和亮度，单帧不代表完整离屏流程。
+webgl_materials_modified	按提交时的扭转方向重建位置和法线。检查两侧几何与高光。
+webgl_custom_attributes_points3	按点属性生成几何并保留提交顺序。查看重叠区的深度和透明排序。
+webgl_custom_attributes_points2	已使用每点尺寸及颜色。查看半透明边缘和粒子纹理。
+webgl_custom_attributes_lines	按位移属性更新线端点。观察细线交叉处及混合亮度。
+webgl_custom_attributes	按提交时的属性重建沿法线的位移和明暗，检查球体轮廓和纹理。
+webgl_buffergeometry_selective_draw	已按可见性属性过滤线段。检查线段截断和端点覆盖。
+webgl_buffergeometry_rawshader	保留顶点颜色与原始三角形顺序，按单遍透明方式绘制。核对红色调制与重叠部分。
+webgl_buffergeometry_instancing_billboards	按实例中心和尺寸展开广告牌。查看精灵的边界、颜色和重叠。
+webgl_buffergeometry_instancing	按实例重建偏移和四元数插值，保留透明绘制顺序。检查重叠区域和颜色。
+webgl_buffergeometry_custom_attributes_particles	检查按距离衰减的尺寸与颜色，重点看大量粒子叠加后的亮度。
+webgl_buffergeometry_attributes_integer	按整数纹理索引分组。比较三角形图案、纹理边缘与遮挡。
+webgl_postprocessing_procedural	全屏程序纹理由片元坐标和时间生成，单次基础材质无法重建。
+webgl_texture2darray	按提交时的层号和过滤参数读取半浮点切片，核对轮廓、亮度和像素边界。
+webgl_volume_perlin	比较三线性采样、二分细化、梯度法线及体边界的截面。
+webgl_volume_instancing	按每个实例的局部射线采样共享体数据，比较孔洞、首个命中深度和交叠遮挡。
+webgl_texture3d	比较 NRRD 浮点等值面、细小分支、梯度光照和 Viridis 色表的过滤。
+webgl_texture2darray_layerupdate	已根据实例层索引还原三个平面。对照上下层次，初始帧不验证后续交互更新。
+webgl_texture2darray_compressed	从压缩源取当前层，按纹理标签转换 sRGB 后再叠加亮度。检查颜色和行方向。

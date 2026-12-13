@@ -7,6 +7,7 @@
 #define NXR_ADAPTER_D3D12_TEXTURES_H
 
 #include "frame-slot.h"
+#include "../../volume-draw.h"
 #include "../../../scene/texture.h"
 #include "../../../postprocess/color-lut.h"
 
@@ -67,6 +68,15 @@ public:
     void Collect(bool canceled = false);
 
     /**
+     * @brief Upload immutable volume resources once and retain them through the slot fence.
+     * @param packet Frozen grid and placements.
+     * @param slot Current recording slot.
+     * @return Density texture, transfer texture and instance buffer.
+     */
+    std::array<ID3D12Resource*, 3> GetVolume(
+        const std::shared_ptr<const VolumeDraw>& packet, FrameSlot& slot);
+
+    /**
      * @brief Native sampler heap bound alongside the current CBV/SRV heap.
      */
     ComPtr<ID3D12DescriptorHeap> samplers_;
@@ -77,6 +87,14 @@ private:
      * @brief Eight native filter combinations and three independent wrap modes on each axis.
      */
     static constexpr unsigned sampler_count_ = 8 * 3 * 3;
+
+    /**
+     * @brief Share scalar grids across sampling edits. Each packet owns a ramp and transforms.
+     */
+    std::map<std::weak_ptr<const std::vector<float>>, ComPtr<ID3D12Resource>,
+             std::owner_less<>> fields_;
+    std::map<std::weak_ptr<const VolumeDraw>, std::array<ComPtr<ID3D12Resource>, 2>,
+             std::owner_less<>> volumes_;
 
     /**
      * @brief Device and permanent descriptor increment and base addresses for the sampler heap.

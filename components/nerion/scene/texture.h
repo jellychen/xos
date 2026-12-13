@@ -46,7 +46,7 @@ public:
         const TextureSampling& sampling   = {});
 
     /**
-     * @brief Decode PNG, JPEG, GIF, WebP, AVIF or 2D Basis Universal KTX2 from memory.
+     * @brief Decode PNG, JPEG, GIF, TGA, WebP, AVIF or 2D Basis Universal KTX2 from memory.
      * @details For GIF input, return the first displayed frame as a static texture.
      * @param bytes Complete encoded image. The memory is borrowed only during the call.
      * @param colorSpace RGB encoding. Choose SRGB for base-color and emissive textures.
@@ -62,7 +62,7 @@ public:
         const TextureSampling&        sampling   = {});
 
     /**
-     * @brief Read a PNG, JPEG, GIF, WebP, AVIF or 2D Basis Universal KTX2 texture.
+     * @brief Read a PNG, JPEG, GIF, TGA, WebP, AVIF or 2D Basis Universal KTX2 texture.
      * @see FromEncoded for the handling of GIF frames.
      * @param path Local image path.
      * @param colorSpace RGB encoding. Choose LINEAR for normal, occlusion, and metallic-roughness
@@ -99,6 +99,19 @@ public:
     [[nodiscard]] static std::shared_ptr<const Texture> FromRgba16f(
         PixelSize                    size,
         std::vector<std::uint16_t>&& pixels);
+
+    /**
+     * @brief Adopt linear RGBA16F texels with explicit filtering and wrapping.
+     * @param size Width and height of the supplied base level.
+     * @param pixels Top-down binary16 texels in RGBA order.
+     * @param sampling Sampler state. Only the base level is available.
+     * @return An immutable texture retaining the chosen minification and magnification filters.
+     * @throws std::invalid_argument If the extent and storage disagree or mipmaps are requested.
+     */
+    [[nodiscard]] static std::shared_ptr<const Texture> FromRgba16f(
+        PixelSize                    size,
+        std::vector<std::uint16_t>&& pixels,
+        const TextureSampling&       sampling);
 
     /**
      * @brief Borrow the original byte image for the lifetime of the texture.

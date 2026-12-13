@@ -31,16 +31,28 @@
 extern "C" void MiniOSSecondaryEntry() noexcept;
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// Workers run EL0, local queries and mailbox handoffs. CPU 0 uses the linker stack.
+/*
+ * Workers run EL0, local queries and mailbox handoffs. CPU 0 uses the linker stack.
+ */
 constexpr size_t kSecondaryStack = 4096;
-// Wake a worker without confusing dispatch with the SGI that requests preemption.
+
+/*
+ * Wake a worker without confusing dispatch with the SGI that requests preemption.
+ */
 constexpr unsigned kDispatchInterrupt = 2;
-// This gap is between QEMU's first MiB reserved for the FDT and the linked image.
+
+/*
+ * This gap is between QEMU's first MiB reserved for the FDT and the linked image.
+ */
 constexpr uintptr_t kEarlyCpuRam    = 0x40100000;
 constexpr uintptr_t kEarlyCpuRamEnd = 0x40200000;
-// The first two MiB after the system slot are reserved for the graphical framebuffer.
+
+/*
+ * The first two MiB after the system slot are reserved for the graphical framebuffer.
+ */
 constexpr uintptr_t kExtraCpuRam = kBootSystemBase + kBootSystemCapacity + 0x200000;
 
 /**
@@ -51,12 +63,17 @@ enum class Phase : unsigned {
      * @brief No slice has been published.
      */
     IDLE,
+
     /**
      * @brief The boot CPU has published work and must retain the address space.
      */
     QUEUED,
-    /** @brief This specific lease must leave user mode before the next dispatch. */
+
+    /**
+     * @brief This specific lease must leave user mode before the next dispatch.
+     */
     RECALL,
+
     /**
      * @brief The worker returned to kernel mappings and published its results.
      */
@@ -71,64 +88,125 @@ struct alignas(64) Cpu {
      * @brief Aligned stack pointer read by the assembly entry before it can use a stack.
      */
     uintptr_t stack_top_;
+
     /**
      * @brief Dense CPU index read by the assembly entry next to the stack pointer.
      */
     unsigned index_;
-    /** @brief Intrusive link for startup, staging and completion, never the idle ring. */
+
+    /**
+     * @brief Intrusive link for startup, staging and completion, never the idle ring.
+     */
     unsigned next_idle_;
-    /** @brief Dispatched time slices, owned by the boot scheduler. */
+
+    /**
+     * @brief Dispatched time slices, owned by the boot scheduler.
+     */
     unsigned slices_;
-    /** @brief Local system calls completed without returning the slice. */
+
+    /**
+     * @brief Local system calls completed without returning the slice.
+     */
     unsigned queries_;
-    /** @brief Signal mask operations completed without handing back the queue. */
+
+    /**
+     * @brief Signal mask operations completed without handing back the queue.
+     */
     unsigned masks_;
+
     /**
      * @brief Hardware address passed to PSCI and interrupt affinity routing.
      */
     uint64_t affinity_;
+
     /**
      * @brief GIC target mask or redistributor address, resolved at boot.
      */
     uintptr_t interrupt_target_;
+
     /**
      * @brief Release/acquire flag set once the CPU can run a slice.
      */
     bool online_;
+
     /**
      * @brief Release/acquire state governing ownership of the mailbox.
      */
     unsigned phase_;
-    /** @brief One-based bucket and chain indices for MPIDR lookup during GIC setup. */
+
+    /**
+     * @brief One-based bucket and chain indices for MPIDR lookup during GIC setup.
+     */
     unsigned affinity_head_;
+
+    /**
+     * @brief Next CPU index in the affinity lookup bucket.
+     */
     unsigned affinity_next_;
+
     /**
      * @brief Runnable leases, local start tick and elapsed timer expirations in this batch.
      */
     WorkerQueue queue_;
-    uint64_t    started_;
-    unsigned    expirations_;
+
+    /**
+     * @brief Counter value at the start of the current execution slice.
+     */
+    uint64_t started_;
+
+    /**
+     * @brief Number of time slices ended by timer expiration.
+     */
+    unsigned expirations_;
 
     /**
      * @brief Worker-owned cumulative switches on timer expiry and voluntary yield.
      */
     unsigned rotations_;
+
+    /**
+     * @brief Number of voluntary yields recorded on this CPU.
+     */
     unsigned yields_;
-    /** @brief Completed yields returned to global scheduling without syscall replay. */
+
+    /**
+     * @brief Completed yields returned to global scheduling without syscall replay.
+     */
     unsigned returned_yields_;
-    /** @brief Private anonymous memory syscalls handled without leaving this CPU. */
+
+    /**
+     * @brief Private anonymous memory syscalls handled without leaving this CPU.
+     */
     unsigned mappings_;
-    /** @brief Positioned reads completed from the read-only system volume. */
+
+    /**
+     * @brief Positioned reads completed from the read-only system volume.
+     */
     unsigned reads_;
-    /** @brief Private futex waits queued on this CPU. */
+
+    /**
+     * @brief Private futex waits queued on this CPU.
+     */
     unsigned parks_;
-    /** @brief Contended batches handed back early to populate idle CPUs. */
+
+    /**
+     * @brief Contended batches handed back early to populate idle CPUs.
+     */
     unsigned balances_;
-    /** @brief Idle FIFO slot independent of this CPU's own scheduling state. */
+
+    /**
+     * @brief Idle FIFO slot independent of this CPU's own scheduling state.
+     */
     unsigned idle_cpu_;
-    /** @brief Published by a donor after this CPU's mailbox has been queued. */
+
+    /**
+     * @brief Published by a donor after this CPU's mailbox has been queued.
+     */
     Thread* incoming_;
-    /** @brief One reusable page, reclaimable by any CPU on memory pressure. */
+
+    /**
+     * @brief One reusable page, reclaimable by any CPU on memory pressure.
+     */
     uintptr_t free_frame_;
 
     /**
@@ -137,20 +215,29 @@ struct alignas(64) Cpu {
     alignas(16) unsigned char stack_[kSecondaryStack];
 };
 
-// Keep the first two fields in sync with MiniOSSecondaryEntry and the QEMU RAM allowance.
+/*
+ * Keep the first two fields in sync with MiniOSSecondaryEntry and the QEMU RAM allowance.
+ */
 static_assert(offsetof(Cpu, stack_top_) == 0 && offsetof(Cpu, index_) == 8);
 static_assert(sizeof(Cpu) <= MINIOS_CPU_STATE_BYTES);
 
-// The boot CPU owns topology construction before publishing it to the workers.
+/*
+ * The boot CPU owns topology construction before publishing it to the workers.
+ */
 constinit Cpu*     g_cpus{};
 constinit unsigned g_cpuCount    = 1;
 constinit unsigned g_onlineCount = 1;
 constinit unsigned g_nextCpu     = 1;
 constinit uint64_t g_bootAffinity{};
 
-// Workers publish themselves once. Only the boot scheduler mutates the idle FIFO.
+/*
+ * Workers publish themselves once. Only the boot scheduler mutates the idle FIFO.
+ */
 constinit unsigned g_arrivals{};
-// A CPU cannot become idle again before the boot CPU removes its completion.
+
+/*
+ * A CPU cannot become idle again before the boot CPU removes its completion.
+ */
 alignas(64) constinit unsigned g_completed{};
 alignas(64) constinit unsigned g_collecting{};
 
@@ -186,7 +273,9 @@ constinit unsigned g_nextQueue{};
  */
 constinit bool g_backlog{};
 
-// CPU 0 tracks the number of queued peers beyond the active contexts.
+/*
+ * CPU 0 tracks the number of queued peers beyond the active contexts.
+ */
 constinit unsigned g_peers{};
 constinit unsigned g_migrations{};
 constinit unsigned g_recalls{};
@@ -213,12 +302,14 @@ void SaveWorkerContext(Cpu& local, Thread& thread, const UserContext& frame) noe
 void DonatePeers(Cpu& local) noexcept {
     const auto range = g_idle.Claim(local.queue_.Size() - 1);
     for (unsigned i = 0; i < range.count_; ++i) {
-        // Never wait for another CPU or allocate while holding a reservation.
-        const unsigned cpu = g_idle.At(range.first_ + i);
-        Cpu& target = g_cpus[cpu];
-        Thread& peer = local.queue_.TakePeer();
-        peer.lease_page_ = 0;
-        target.expirations_ = 0;
+        /*
+         * Never wait for another CPU or allocate while holding a reservation.
+         */
+        const unsigned cpu    = g_idle.At(range.first_ + i);
+        Cpu&           target = g_cpus[cpu];
+        Thread&        peer   = local.queue_.TakePeer();
+        peer.lease_page_      = 0;
+        target.expirations_   = 0;
         target.queue_.Push(peer);
         __atomic_store_n(&target.phase_, static_cast<unsigned>(Phase::QUEUED), __ATOMIC_RELEASE);
         __atomic_store_n(&target.incoming_, &peer, __ATOMIC_RELEASE);
@@ -226,11 +317,15 @@ void DonatePeers(Cpu& local) noexcept {
     }
 }
 
-// Only one contended queue should break its batch for each idle request.
-// The usual completion handoff still owns the registers, links and page tables.
+/*
+ * Only one contended queue should break its batch for each idle request.
+ * The usual completion handoff still owns the registers, links and page tables.
+ */
 constinit bool g_idleRequest{};
 
-/** @brief Claims a request without writing the shared cache line in the common case. */
+/**
+ * @brief Claims a request without writing the shared cache line in the common case.
+ */
 bool TakeIdleRequest() noexcept {
     return __atomic_load_n(&g_idleRequest, __ATOMIC_RELAXED) &&
            __atomic_exchange_n(&g_idleRequest, false, __ATOMIC_RELAXED);
@@ -276,7 +371,10 @@ bool WaitForSlice(const Cpu& cpu) noexcept {
         if (phase == Phase::QUEUED || phase == Phase::RECALL) {
             return phase == Phase::QUEUED;
         }
-        // A late SGI from an old slice is only a wakeup, never a new recall request.
+
+        /*
+         * A late SGI from an old slice is only a wakeup, never a new recall request.
+         */
         asm volatile("wfi" ::: "memory");
         EndVirtInterrupt(BeginVirtInterrupt());
     }
@@ -320,7 +418,7 @@ bool InitializeCpuTopology() noexcept {
     if (base >= VirtRamEnd() || bytes > VirtRamEnd() - base) {
         return false;
     }
-    g_cpus              = new (reinterpret_cast<void*>(base)) Cpu[g_cpuCount]{};
+    g_cpus = new (reinterpret_cast<void*>(base)) Cpu[g_cpuCount]{};
     g_idle.Initialize(g_cpus, g_cpuCount);
     g_cpus[0].affinity_ = g_bootAffinity;
     g_cpus[0].online_   = true;
@@ -341,12 +439,16 @@ unsigned CpuCount() noexcept {
     return g_cpuCount;
 }
 
-/** @brief Counts online CPUs without traversing the CPU array. */
+/**
+ * @brief Counts online CPUs without traversing the CPU array.
+ */
 unsigned OnlineCpuCount() noexcept {
     return __atomic_load_n(&g_onlineCount, __ATOMIC_ACQUIRE);
 }
 
-/** @brief Resolves a hardware affinity without scanning all CPUs for each GIC frame. */
+/**
+ * @brief Resolves a hardware affinity without scanning all CPUs for each GIC frame.
+ */
 unsigned CpuForAffinity(uint64_t affinity) noexcept {
     unsigned id = AffinityBucket(affinity).affinity_head_;
     while (id) {
@@ -426,7 +528,9 @@ bool IsCpuOnline(unsigned cpu) noexcept {
     return __atomic_load_n(&g_cpus[cpu].online_, __ATOMIC_ACQUIRE);
 }
 
-/** @brief Imports newly online workers once and peeks at the next idle CPU in constant time. */
+/**
+ * @brief Imports newly online workers once and peeks at the next idle CPU in constant time.
+ */
 unsigned FindIdleCpu() noexcept {
     if (__atomic_load_n(&g_arrivals, __ATOMIC_ACQUIRE)) {
         unsigned cpu = __atomic_exchange_n(&g_arrivals, 0, __ATOMIC_ACQUIRE);
@@ -556,6 +660,7 @@ unsigned SelectWorker(unsigned priority) noexcept {
     if (priority || !g_nextQueue || g_cpus[g_nextQueue].queue_.Size() >= kDispatchMillis) {
         return 0;
     }
+
     return g_nextQueue;
 }
 
@@ -580,7 +685,9 @@ void QueueCpuWork(unsigned cpu, Thread& thread) noexcept {
         }
         local.expirations_ = 0;
     } else {
-        // Priority order makes all ordinary queues one contiguous suffix.
+        /*
+         * Priority order makes all ordinary queues one contiguous suffix.
+         */
         g_nextQueue = local.next_idle_ ? local.next_idle_ : g_firstOrdinary;
     }
     thread.slice_ticks_ = 0;
@@ -617,13 +724,16 @@ void DispatchWorkers(bool backlog, bool sleeping) noexcept {
 
 void FinishWorkerMigration() noexcept {
     const unsigned moved = g_idle.Close([](unsigned cpu) noexcept {
-        Cpu& target = g_cpus[cpu];
+        Cpu&    target = g_cpus[cpu];
         Thread* peer;
         while (!(peer = __atomic_load_n(&target.incoming_, __ATOMIC_ACQUIRE))) {
             asm volatile("yield");
         }
-        // Even an already completed destination must be reconciled before
-        // collection or recall follows the lease to its current CPU.
+
+        /*
+         * Even an already completed destination must be reconciled before
+         * collection or recall follows the lease to its current CPU.
+         */
         peer->leased_cpu_ = cpu;
         __atomic_store_n(&target.incoming_, static_cast<Thread*>(nullptr), __ATOMIC_RELAXED);
         ++target.slices_;
@@ -722,8 +832,11 @@ const UserContext* RecordWorkerTrap(UserContext& frame, bool irq) noexcept {
                 if (!__atomic_load_n(&g_backlog, __ATOMIC_RELAXED)) {
                     return &frame;
                 }
-                // No local peer. Return a completed syscall so this context
-                // can compete for any CPU without replaying the trap on CPU 0.
+
+                /*
+                 * No local peer. Return a completed syscall so this context
+                 * can compete for any CPU without replaying the trap on CPU 0.
+                 */
                 StopWorkerTimer();
                 thread.yielded_ = true;
                 __atomic_fetch_add(&local.returned_yields_, 1u, __ATOMIC_RELAXED);
@@ -745,6 +858,7 @@ const UserContext* RecordWorkerTrap(UserContext& frame, bool irq) noexcept {
             InstallFpsimd(next.fpsimd_);
             return &next.frame_;
         }
+
         const auto mask = process.compat_abi_ ? static_cast<uint64_t>(CompatCall::SIGMASK)
                                               : static_cast<uint64_t>(Abi::Syscall::SIGMASK);
         if (syscall && frame.registers_[8] == mask &&
@@ -756,9 +870,11 @@ const UserContext* RecordWorkerTrap(UserContext& frame, bool irq) noexcept {
             __atomic_fetch_add(&local.queries_, 1u, __ATOMIC_RELAXED);
             return &frame;
         }
+
         const auto pread = process.compat_abi_ ? static_cast<uint64_t>(CompatCall::PREAD)
                                                : static_cast<uint64_t>(Abi::Syscall::PREAD);
-        if (syscall && frame.registers_[8] == pread && TryReadRom(process, frame.registers_)) {
+        if (syscall && !thread.cancel_pc_ && frame.registers_[8] == pread &&
+            TryReadRom(process, frame.registers_)) {
             __atomic_fetch_add(&local.reads_, 1u, __ATOMIC_RELAXED);
             return &frame;
         }
@@ -813,8 +929,11 @@ void RunWorkerQueue(Cpu& local) noexcept {
                 static_cast<unsigned>(Phase::QUEUED)) {
             break;
         }
-        // Rebalance at a quantum boundary without an extra interrupt. The boot
-        // scheduler can then split the returned queue across the available CPUs.
+
+        /*
+         * Rebalance at a quantum boundary without an extra interrupt. The boot
+         * scheduler can then split the returned queue across the available CPUs.
+         */
         if (TakeIdleRequest()) {
             __atomic_fetch_add(&local.balances_, 1u, __ATOMIC_RELAXED);
             break;
@@ -860,7 +979,9 @@ extern "C" [[noreturn]] void MiniOSSecondaryMain() noexcept {
         }
         __atomic_store_n(&local.phase_, static_cast<unsigned>(Phase::COMPLETE), __ATOMIC_RELEASE);
         if (PublishCpu(g_completed, cpu)) {
-            // One SGI wakes the consumer for the entire batch, including masked VM waits.
+            /*
+             * One SGI wakes the consumer for the entire batch, including masked VM waits.
+             */
             SendVirtSgi(kWorkerInterrupt, 0);
         }
     }

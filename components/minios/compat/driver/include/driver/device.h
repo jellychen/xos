@@ -14,13 +14,29 @@
  * @brief Platform device metadata borrowed until device release.
  */
 struct device {
-    /** @brief Optional board description and configuration. */
+    /**
+     * @brief Optional board description and configuration.
+     */
     struct device_node* of_node;
-    void*               platform_data;
-    /** @brief Driver-private data reset on detach. */
+
+    /**
+     * @brief Optional board-specific data borrowed by the driver.
+     */
+    void* platform_data;
+
+    /**
+     * @brief Driver-private data reset on detach.
+     */
     void* driver_data;
-    /** @brief Opaque MiniOS binding and selected OF entry. */
-    void*                      minios_node;
+
+    /**
+     * @brief Opaque MiniOS binding and selected OF entry.
+     */
+    void* minios_node;
+
+    /**
+     * @brief Matched device identifier retained for the current binding.
+     */
     const struct of_device_id* minios_match;
 };
 

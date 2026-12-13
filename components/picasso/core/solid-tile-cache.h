@@ -106,6 +106,11 @@ private:
         Antialias antialias_ = Antialias::GRAY;
 
         /**
+         * @brief Whether this binary mask can move without changing any quantized edge.
+         */
+        bool translatable_ = false;
+
+        /**
          * @brief Curve approximation error used to generate coverage.
          */
         double tolerance_ = 0;

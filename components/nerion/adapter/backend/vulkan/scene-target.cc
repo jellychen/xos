@@ -4,6 +4,7 @@
  */
 
 #include "scene-target.h"
+#include "composite-pipeline.h"
 #include "transmission-target.h"
 
 #include <algorithm>
@@ -21,6 +22,7 @@ namespace XOS::Nerion::Detail {
  * @param samples Native sample count of the scene framebuffer.
  * @param mirroredSamples Whether depth is used with the programmable mirrored positions.
  * @param transmissionBackdrop Whether the separate opaque resolve will be filtered in place.
+ * @param canvasAverage Preserve display samples for the explicit resolve pass.
  */
 VulkanSceneTarget::VulkanSceneTarget(
     const VulkanContext&  context,
@@ -29,12 +31,14 @@ VulkanSceneTarget::VulkanSceneTarget(
     bool                  sampleDepth,
     VkSampleCountFlagBits samples,
     bool                  mirroredSamples,
-    bool                  transmissionBackdrop)
+    bool                  transmissionBackdrop,
+    bool                  canvasAverage)
     : hdr_(hdr),
       sample_depth_(sampleDepth),
       samples_(samples),
       mirrored_samples_(mirroredSamples),
       transmission_backdrop_(transmissionBackdrop),
+      canvas_average_(canvasAverage),
       color_(
           context,
           size,
@@ -62,6 +66,7 @@ VulkanSceneTarget::VulkanSceneTarget(
  * @brief Release the framebuffer before destroying its images.
  */
 VulkanSceneTarget::~VulkanSceneTarget() {
+    vkDestroyDescriptorPool(device_, canvas_pool_, nullptr);
     for (const auto framebuffer : ambient_framebuffers_) {
         vkDestroyFramebuffer(device_, framebuffer, nullptr);
     }
@@ -82,6 +87,7 @@ VulkanSceneTarget::~VulkanSceneTarget() {
  * @param retainSamples Whether a following range will load multisample color.
  * @param guideMode Guide layout selection. Zero disables guides, two stores AO response,
  * and three stores the expanded GI and SSR response.
+ * @param canvasAverage Preserve color samples for a separate floating-point resolve.
  * @return Owned Vulkan render pass on the supplied device.
  */
 VkRenderPass VulkanSceneTarget::CreateRenderPass(
@@ -93,8 +99,14 @@ VkRenderPass VulkanSceneTarget::CreateRenderPass(
     VkAttachmentLoadOp    depthLoad,
     VkSampleCountFlagBits samples,
     bool                  retainSamples,
-    unsigned              guideMode) {
-    const bool       resolve = samples != VK_SAMPLE_COUNT_1_BIT;
+    unsigned              guideMode,
+    bool                  canvasAverage) {
+    /*
+     * A shader resolve writes the final image itself. Omit the hardware
+     * resolve attachment so the scene stores only its multisample color.
+     */
+    const bool multisampled = samples != VK_SAMPLE_COUNT_1_BIT;
+    const bool resolve      = multisampled && !canvasAverage;
     const VkAttachmentDescription guide{
         .format         = hdr_format_,
         .samples        = VK_SAMPLE_COUNT_1_BIT,
@@ -113,7 +125,7 @@ VkRenderPass VulkanSceneTarget::CreateRenderPass(
                                 : VK_ATTACHMENT_STORE_OP_DONT_CARE,
                                 .stencilLoadOp  = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                                 .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-                                .initialLayout  = resolve && colorLoad != VK_ATTACHMENT_LOAD_OP_LOAD
+                                .initialLayout  = multisampled && colorLoad != VK_ATTACHMENT_LOAD_OP_LOAD
                                 ? VK_IMAGE_LAYOUT_UNDEFINED
                                 : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                 .finalLayout    = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL        },
@@ -215,7 +227,8 @@ void VulkanSceneTarget::PrepareScene(const VulkanContext& context, VkRenderPass 
                 context,
                 color_.size_,
                 ColorFormat(hdr_),
-                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                    (canvas_average_ ? VkImageUsageFlags{VK_IMAGE_USAGE_SAMPLED_BIT} : 0u),
                 1,
                 1,
                 samples_);
@@ -224,7 +237,22 @@ void VulkanSceneTarget::PrepareScene(const VulkanContext& context, VkRenderPass 
         const auto       color = RasterColorView();
         const std::array views{multisample_ ? multisample_->view_ : color, depth_->view_, color};
         scene_framebuffer_ =
-            CreateFramebuffer(renderPass, std::span{views}.first(multisample_ ? 3 : 2));
+            CreateFramebuffer(renderPass, std::span{views}.first(multisample_ && !canvas_average_ ? 3 : 2));
+    }
+}
+
+void VulkanSceneTarget::PrepareCanvasResolve(VulkanCompositePipeline& pipeline) {
+    PrepareColor(pipeline.PrepareRaster(false));
+    if (!canvas_samples_) {
+        /*
+         * Publish only after allocation succeeds. A failed allocation can
+         * retry without exposing an uninitialized descriptor to a draw.
+         */
+        VkDescriptorSet binding{};
+        unsigned        capacity{};
+        pipeline.Prepare(canvas_pool_, capacity, std::span{&binding, 1});
+        pipeline.Bind(binding, multisample_->view_);
+        canvas_samples_ = binding;
     }
 }
 

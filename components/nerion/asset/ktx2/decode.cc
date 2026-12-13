@@ -1,11 +1,15 @@
 /**
  * @file decode.cc
- * @brief Decode authored ETC1S and UASTC LDR mipmaps into portable RGBA8 storage.
+ * @brief Decode authored Basis material and environment mipmaps into portable textures.
  */
 
 #include "decode.h"
+#include "../../scene/cube-layout.h"
+#include "../../scene/ibl/cube-level.h"
 #include "vendor/config.h"
 #include "vendor/transcoder/basisu_transcoder.h"
+
+#include <glm/gtc/packing.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -15,6 +19,14 @@
 
 namespace XOS::Nerion::Detail {
 namespace {
+
+/**
+ * @brief Serialize the first codec table initialization across HDR and LDR asset workers.
+ */
+void InitializeBasis() {
+    static std::once_flag initialized;
+    std::call_once(initialized, basist::basisu_transcoder_init);
+}
 
 /**
  * @brief Check that optional text metadata does not require a channel or orientation transform.
@@ -56,9 +68,7 @@ bool IsKtx2(std::span<const std::uint8_t> bytes) noexcept {
  * @throws std::length_error If decoded mip bytes would exceed 256 MiB.
  */
 std::vector<Image> DecodeKtx2(std::span<const std::uint8_t> bytes, bool includeMipmaps) {
-    // Build shared codec tables once. Individual decodes keep state on their caller's thread.
-    static std::once_flag initialized;
-    std::call_once(initialized, basist::basisu_transcoder_init);
+    InitializeBasis();
     basist::ktx2_transcoder decoder;
     if (bytes.size() > UINT32_MAX ||
         !decoder.init(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
@@ -150,6 +160,114 @@ std::vector<Image> DecodeKtx2(std::span<const std::uint8_t> bytes, bool includeM
         }
     }
     return images;
+}
+
+/**
+ * @brief Unpack each authored roughness band directly into its final atlas rows.
+ * @param bytes Borrowed KTX2 container with linear UASTC HDR blocks.
+ * @param size Output atlas extent. Unchanged on failure.
+ * @return RGBA16F channels including neighboring face borders.
+ */
+std::vector<std::uint16_t> DecodePrefilteredKtx2(
+    std::span<const std::uint8_t> bytes,
+    PixelSize&                    size) {
+    InitializeBasis();
+    basist::ktx2_transcoder decoder;
+    if (!IsKtx2(bytes) || bytes.size() > UINT32_MAX ||
+        !decoder.init(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
+        throw std::runtime_error("Invalid KTX2 environment");
+    }
+
+    /*
+     * The sampler infers the roughness range from the atlas width. Refuse
+     * truncated chains and ordinary mip tails before allocating any output.
+     */
+    const auto& header = decoder.get_header();
+    const auto  scheme = header.m_supercompression_scheme;
+    const auto  base   = decoder.get_width();
+    const auto  levels = decoder.get_levels();
+    if ((base != 256 && base != 512) || decoder.get_height() != base ||
+        levels != std::bit_width(base) - 3 || decoder.get_faces() != 6 ||
+        decoder.get_layers() != 0 || header.m_pixel_depth != 0 || header.m_type_size != 1 ||
+        !decoder.is_hdr_4x4() || header.m_vk_format != basist::KTX2_FORMAT_ASTC_4x4_SFLOAT_BLOCK ||
+        decoder.get_dfd_transfer_func() != basist::KTX2_KHR_DF_TRANSFER_LINEAR ||
+        (scheme != basist::KTX2_SS_NONE && scheme != basist::KTX2_SS_ZSTANDARD) ||
+        !MatchesMetadata(decoder.find_key("KTXorientation"), "rd") ||
+        !MatchesMetadata(decoder.find_key("KTXswizzle"), "rgba")) {
+        throw std::runtime_error("Expected a complete linear UASTC HDR prefiltered cube");
+    }
+
+    /*
+     * Each 4 by 4 block contains 16 bytes. Validate all six faces together
+     * since the Zstandard decoder operates on an entire mip at a time.
+     */
+    for (unsigned level = 0; level < levels; ++level) {
+        const auto& index  = decoder.get_level_index()[level];
+        const auto  side   = base >> level;
+        const auto  offset = index.m_byte_offset.get_uint64();
+        const auto  length = index.m_byte_length.get_uint64();
+        if (!length || offset > bytes.size() || length > bytes.size() - offset ||
+            index.m_uncompressed_byte_length.get_uint64() != 6 * side * side ||
+            (scheme == basist::KTX2_SS_NONE && length != 6 * side * side)) {
+            throw std::runtime_error("Invalid KTX2 cube level bounds");
+        }
+    }
+    if (!decoder.start_transcoding()) {
+        throw std::runtime_error("Cannot start KTX2 cube decoding");
+    }
+
+    const auto atlas = CompactCubeAtlasSize(base, levels - 1, 8);
+    std::vector<std::uint16_t> pixels(std::size_t(atlas.width_) * atlas.height_ * 4);
+    for (unsigned level = 0; level < levels; ++level) {
+        const int side = static_cast<int>(base >> level);
+        const auto offset = [&](int face, int x, int y) {
+            return CompactCubeOffset(base, level, face, x, y);
+        };
+        /*
+         * A row pitch in texels lets the codec skip gutters and adjacent
+         * tiles. The last row still has a full gutter below it in the atlas.
+         */
+        for (int face = 0; face < 6; ++face) {
+            /*
+             * Authored cubemaps use the opposite X axis to a captured
+             * environment. Reflecting X swaps the two X faces and reverses
+             * the local column direction on all six faces, at every mip.
+             */
+            const int destination = face < 2 ? 1 - face : face;
+            auto*     target      = pixels.data() + offset(destination, 0, 0);
+            if (!decoder.transcode_image_level(
+                    level, 0, face, target, atlas.width_ * side,
+                    basist::transcoder_texture_format::cTFRGBA_HALF, 0, atlas.width_, side)) {
+                throw std::runtime_error("Could not transcode a KTX2 HDR cube face");
+            }
+            for (int y = 0; y < side; ++y) {
+                auto* row = target + y * atlas.width_ * 4;
+                for (int x = 0; x < side / 2; ++x) {
+                    std::swap_ranges(row + 4 * x, row + 4 * (x + 1), row + 4 * (side - x - 1));
+                }
+            }
+        }
+
+        /*
+         * Seam interpolation needs valid neighbors on all six faces. Keep
+         * interiors in half precision and convert only the border samples.
+         */
+        const auto read = [&](int face, int x, int y) {
+            const auto* p = pixels.data() + offset(face, x, y);
+            return glm::vec3{glm::unpackHalf1x16(p[0]), glm::unpackHalf1x16(p[1]),
+                             glm::unpackHalf1x16(p[2])};
+        };
+        const auto write = [&](int face, int x, int y, const glm::vec3& color) {
+            auto* p = pixels.data() + offset(face, x, y);
+            p[0] = glm::packHalf1x16(color.r);
+            p[1] = glm::packHalf1x16(color.g);
+            p[2] = glm::packHalf1x16(color.b);
+            p[3] = glm::packHalf1x16(1.0f);
+        };
+        FillCubeGutters(side, read, write);
+    }
+    size = atlas;
+    return pixels;
 }
 
 }  // namespace XOS::Nerion::Detail

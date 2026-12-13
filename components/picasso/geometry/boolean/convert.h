@@ -19,5 +19,14 @@ namespace XOS::Picasso::Detail::Boolean {
  * @throws std::bad_alloc If path storage cannot be allocated.
  */
 ContourPath Convert(const Path& path, FillRule rule);
+
+/**
+ * @brief Normalize the command stream into reusable storage without changing control order.
+ * @param path Borrowed source contours.
+ * @param rule Interior convention or the path default.
+ * @param builder Destination whose previous verbs and controls are discarded.
+ * @throws std::bad_alloc If the destination cannot grow.
+ */
+void ConvertInto(const Path& path, FillRule rule, ContourPathBuilder& builder);
 }
 #endif

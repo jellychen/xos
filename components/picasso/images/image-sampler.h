@@ -26,12 +26,14 @@ public:
      * @param deviceToImage Inverse mapping from device pixels to image coordinates.
      * @param filter Sampling rule.
      * @param extend Pattern behavior outside the source.
+     * @param pattern Whether the source is a tiled brush rather than an alpha mask.
      */
     ImageSampler(
         const Image&               image,
         const Affine&              deviceToImage,
         ImageFilter                filter,
-        std::optional<ImageExtend> extend = std::nullopt) noexcept;
+        std::optional<ImageExtend> extend  = std::nullopt,
+        bool                       pattern = false) noexcept;
 
     /**
      * @brief Samples the image using its configured edge extension.
@@ -61,6 +63,11 @@ private:
      * @brief Behavior of image samples beyond the source.
      */
     std::optional<ImageExtend> extend_;
+
+    /**
+     * @brief Use the brush coordinate grid and interpolation precision.
+     */
+    bool pattern_;
 };
 
 }

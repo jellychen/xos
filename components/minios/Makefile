@@ -10,6 +10,8 @@ PYTHON ?= python3
 BUILD ?= build
 UDP_PORT ?= 17000
 TCP_PORT ?= 17002
+WEBDAV_PORT ?= 18080
+WEBDAV_BIND ?= 127.0.0.1
 NETWORK_CIDR ?= 10.0.2.0/24
 NETWORK_GATEWAY ?= 10.0.2.2
 NETWORK_DNS ?= 10.0.2.3
@@ -21,6 +23,19 @@ arches := armv6 armv7 armv7-thumb arm64 x86 x64 mips mipsel
 ifeq ($(filter $(ARCH),$(arches)),)
 $(error Unsupported ARCH "$(ARCH)". Choose one of $(arches))
 endif
+
+MODULE_CONFIG ?= xmake.config.lua
+modules := $(shell $(PYTHON) tools/modules.py "$(MODULE_CONFIG)")
+ifneq ($(firstword $(modules)),valid)
+$(error Invalid MiniOS module configuration)
+endif
+enabled := $(filter-out valid,$(modules))
+.PHONY: list-modules list-module-groups
+list-module-groups:
+	@$(PYTHON) tools/modules.py "$(MODULE_CONFIG)" --groups
+
+list-modules:
+	@echo $(enabled)
 
 include arch/$(ARCH)/config.mk
 ifeq ($(ARCH),arm64)
@@ -34,18 +49,35 @@ ifeq ($(shell printf '%s\n' "$(SMP)" | awk '/^[1-9][0-9]*$$/ {print "valid"}'),)
 $(error SMP must be a positive decimal CPU count)
 endif
 # Keep eight MiB for growable task and page storage above the fixed boot reservations.
+base_memory := $(if $(filter python,$(enabled)),64,16)
 MEMORY ?= $(shell bytes=$$(( $(SMP) * $(cpu_state_bytes) )); \
-    if test "$$bytes" -le 1048576; then echo 16M; else echo $$((16 + (bytes + 1048575) / 1048576))M; fi)
+    if test "$$bytes" -le 1048576; then echo $(base_memory)M; else echo $$(($(base_memory) + (bytes + 1048575) / 1048576))M; fi)
 else
 MEMORY ?= 8M
 SMP ?= 1
-ifneq ($(SMP),1)
-$(error SMP is currently supported on the Arm64 virt target)
+ifneq ($(filter armv7 armv7-thumb x86 x64 mips mipsel,$(ARCH)),)
+ifeq ($(filter 1 2 3 4 5 6 7 8,$(SMP)),)
+$(error This target requires between one and eight CPUs)
+endif
+else ifneq ($(SMP),1)
+$(error VersatilePB supports one CPU)
 endif
 endif
-config_files := $(MAKEFILE_LIST)
-
 out := $(BUILD)/$(ARCH)
+module_stamp := $(out)/.modules
+# Force relinking even when two changes share a timestamp on older Make versions.
+PYTHON_ELF ?= $(out)/python.elf
+MICROPYTHON_ELF ?= $(out)/micropython.elf
+runtime_files := $(if $(filter python,$(enabled)),$(PYTHON_ELF)) $(if $(filter micropython,$(enabled)),$(MICROPYTHON_ELF))
+module_key := valid $(enabled) $(system_capacity) $(USER_SYMBOLS) $(runtime_files)
+ifneq ($(strip $(shell cat "$(module_stamp)" 2>/dev/null)),$(strip $(module_key)))
+.PHONY: $(module_stamp)
+endif
+$(module_stamp):
+	@mkdir -p "$(@D)"
+	@printf '%s\n' "$(strip $(module_key))" > "$@.$$$$" && mv "$@.$$$$" "$@"
+config_files := $(MAKEFILE_LIST) $(module_stamp)
+
 objects := $(patsubst %.cc,$(out)/%.o,$(wildcard kernel/*.cc))
 objects += $(out)/arch/$(ARCH)/boot.o
 objects += $(out)/drivers/device.o $(out)/drivers/dma.o $(out)/drivers/driver-bus.o $(out)/drivers/platform-bus.o
@@ -58,6 +90,8 @@ common_flags := --target=$(triple) -I"$(CURDIR)" $(cpu) $(defines) -DMINIOS_ARCH
 cxx_flags := -std=c++20 -O2 -g -Wall -Wextra -Werror -ffreestanding -fno-exceptions \
     -fno-rtti -fno-stack-protector -fno-pic -fno-pie -fno-unwind-tables \
     -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections $(cxx_cpu)
+common_flags += $(foreach module,$(enabled),-DMINIOS_MODULE_$(module)=1)
+common_flags += -DMINIOS_CONFIGURED=1
 link_defines := -DMINIOS_LINK_BASE=$(base)
 ifneq ($(filter $(board),virt versatile),)
 objects += $(out)/arch/$(platform)/platform.o $(out)/drivers/pl011.o
@@ -73,6 +107,9 @@ serial := -serial null -serial null -serial stdio
 endif
 ifeq ($(board),pc)
 link_defines += -DMINIOS_MULTIBOOT
+ifneq ($(filter entropy,$(enabled)),)
+objects += $(out)/arch/pc-common/pci-rng.o
+endif
 objects += $(out)/arch/pc-common/user-entry.o $(out)/arch/pc-common/user.o
 objects += $(out)/arch/$(ARCH)/user-memory.o
 image := $(out)/minios.bin
@@ -93,31 +130,43 @@ objects += $(out)/process/foreground.o $(out)/process/elf-reader.o $(out)/proces
 ifneq ($(filter $(board),virt versatile malta),)
 objects += $(out)/arch/$(platform)/foreground-entry.o $(out)/arch/$(platform)/foreground-memory.o
 endif
-foreground_program := $(out)/user/hello.elf
-foreground_system_files := --elf hello "$(foreground_program)"
+ifneq ($(filter armv7 armv7-thumb x86 x64 mips mipsel,$(ARCH)),)
+objects += $(out)/arch/$(platform)/foreground-smp.o
+common_flags += -DMINIOS_FOREGROUND_SMP
+endif
+user_common := $(out)/user/foreground-posix.o $(out)/user/foreground-thread.o $(out)/kernel/runtime.o
+user_common += $(out)/user/creat.o $(out)/user/directory.o $(out)/user/string.o $(out)/user/messages.o
+user_common += $(out)/user/ctype.o $(out)/user/integer.o $(out)/user/thread-attributes.o
+user_library := $(out)/user/libminios-posix.a
+user_objects := $(user_common) $(out)/user/hello.o
+foreground_program := $(if $(filter hello,$(enabled)),$(out)/user/hello.elf)
+foreground_system_files := $(if $(foreground_program),--elf hello "$(foreground_program)",)
 $(out)/user/hello.o: user/programs/foreground-hello.cc $(config_files)
 	@mkdir -p "$(@D)"
 	$(CLANGXX) $(common_flags) $(cxx_flags) -MMD -MP -c "$<" -o "$@"
 
-$(foreground_program): $(out)/user/hello.o $(out)/kernel/runtime.o user/foreground.ld
+$(out)/user/hello.elf: $(out)/user/hello.o $(user_library) user/foreground.ld
 	$(LD_LLD) --gc-sections --strip-debug --build-id=none -z max-page-size=4096 \
-	    -T user/foreground.ld $(filter %.o,$^) -o "$@"
+	    -T user/foreground.ld $(filter %.o %.a,$^) -o "$@"
 
 ifneq ($(FOREGROUND_TEST_SOURCE),)
 .PHONY: foreground-probes
-foreground-probes: $(addprefix $(out)/user/probe-,CHECKS.elf FAULT.elf CODE.elf GUARD.elf SPIN.elf WAIT.elf)
+foreground-probes: $(addprefix $(out)/user/probe-,CHECKS.elf FAULT.elf CODE.elf GUARD.elf SPIN.elf WAIT.elf THREADS.elf FORK.elf)
+ifneq ($(filter armv7 armv7-thumb x86 x64 mips mipsel,$(ARCH)),)
+foreground-probes: $(out)/user/probe-PARALLEL.elf $(out)/user/probe-COMPUTE.elf $(out)/user/probe-REMOTE.elf $(out)/user/probe-MIGRATE.elf
+endif
 ifneq ($(board),malta)
 foreground-probes: $(out)/user/probe-NOEXEC.elf
 endif
 
-$(out)/user/probe-%.o: $(FOREGROUND_TEST_SOURCE) $(config_files)
+$(out)/user/probe-%.o: $(FOREGROUND_TEST_SOURCE) ../../benchmark/minios/descriptor-parity.h ../../benchmark/minios/rename-parity.h ../../benchmark/minios/smp-work.h $(config_files)
 	@mkdir -p "$(@D)"
 	$(CLANGXX) $(common_flags) $(cxx_flags) -DMINIOS_PROBE_$*=1 -DMINIOS_PROBE_KERNEL=$(base) \
 	    -c "$<" -o "$@"
 
-$(out)/user/probe-%.elf: $(out)/user/probe-%.o $(out)/kernel/runtime.o user/foreground.ld
+$(out)/user/probe-%.elf: $(out)/user/probe-%.o $(user_library) user/foreground.ld
 	$(LD_LLD) --gc-sections --strip-debug --build-id=none -z max-page-size=4096 \
-	    -T user/foreground.ld $(filter %.o,$^) -o "$@"
+	    -T user/foreground.ld $(filter %.o %.a,$^) -o "$@"
 endif
 endif
 
@@ -133,14 +182,36 @@ $(out)/fs/embedded-rom.o: fs/embedded-rom.S $(SYSTEM_IMAGE) $(config_files) FORC
 endif
 
 ifeq ($(ARCH),arm64)
-objects += $(patsubst %.cc,$(out)/%.o,$(filter-out process/foreground.cc,$(wildcard process/*.cc)) $(wildcard compat/aarch64/*.cc arch/arm64/*.cc net/*.cc fs/*.cc graphics/*.cc) $(wildcard drivers/virtio-*.cc) drivers/ramfb.cc)
+objects += $(patsubst %.cc,$(out)/%.o,$(filter-out process/foreground.cc,$(wildcard process/*.cc)) $(filter-out fs/media.cc fs/ext.cc fs/ext2.cc fs/ext4.cc fs/fat32.cc fs/exfat.cc,$(wildcard compat/aarch64/*.cc arch/arm64/*.cc net/*.cc fs/*.cc graphics/*.cc)) $(wildcard drivers/virtio-*.cc) drivers/ramfb.cc)
 objects += $(out)/arch/arm64/user-entry.o $(out)/arch/arm64/fpsimd-entry.o
-user_common := $(out)/arch/arm64/tls-resolver.o $(out)/user/dynamic-loader.o $(out)/user/posix.o $(out)/user/heap.o $(out)/user/pthread-sync.o $(out)/user/semaphore.o $(out)/kernel/runtime.o
-user_programs := sh echo cat wc ls env pwd mkdir mv host desktop box ld-mini
+user_common := $(out)/arch/arm64/tls-resolver.o $(out)/user/dynamic-loader.o $(out)/user/posix.o $(out)/user/launch.o $(out)/user/environment.o $(out)/user/dns-wire.o $(out)/user/dns-config.o $(out)/user/dns-client.o $(out)/user/netdb.o $(out)/user/name-info.o $(out)/user/network-service.o $(out)/user/heap.o $(out)/user/pthread-sync.o $(out)/user/pthread-group.o $(out)/user/pthread-fork.o $(out)/user/pthread-local.o $(out)/user/semaphore.o $(out)/kernel/runtime.o
+user_programs := $(if $(filter shell,$(enabled)),sh) $(if $(filter utilities,$(enabled)),$(filter echo cat wc ls env pwd mkdir mv,$(enabled)))
+user_programs += $(if $(filter network,$(enabled)),$(filter host,$(enabled))) $(if $(filter desktop,$(enabled)),desktop)
+user_programs += $(if $(filter utilities,$(enabled)),$(filter box,$(enabled))) $(if $(filter loader,$(enabled)),ld-mini)
+# Optional implementations leave the link entirely when deselected.
+optional_epoll := process/epoll
+optional_io_uring := process/io-ring process/ring-buffers
+optional_kqueue := process/kqueue
+optional_profile := process/profile
+optional_file_locks := process/file-lock
+optional_desktop := graphics/session drivers/virtio-input drivers/ramfb
+optional_entropy := drivers/virtio-rng
+optional_snapshot := fs/disk
+optional_minivol := fs/volume
+optional_modules := epoll io_uring kqueue profile file_locks desktop entropy snapshot minivol
+disabled_sources := $(foreach key,$(filter-out $(enabled),$(optional_modules)),$(optional_$(key)))
+objects := $(filter-out $(addprefix $(out)/,$(addsuffix .o,$(disabled_sources))),$(objects))
+ifeq ($(filter network,$(enabled)),)
+objects := $(filter-out $(out)/drivers/virtio-net.o $(out)/net/dhcp.o $(out)/net/ipv4.o $(out)/net/ipv6.o $(out)/net/tcp%.o,$(objects))
+user_common := $(filter-out $(out)/user/dns-%.o $(out)/user/netdb.o $(out)/user/name-info.o $(out)/user/network-service.o,$(user_common))
+endif
+runtime_args := $(if $(filter python,$(enabled)),--compat-elf python "$(PYTHON_ELF)") $(if $(filter micropython,$(enabled)),--compat-elf micropython "$(MICROPYTHON_ELF)")
+user_programs += $(filter webdav,$(enabled))
 user_images := $(addprefix $(out)/user/,$(addsuffix .elf,$(user_programs)))
-user_check := $(out)/user/check.elf
+user_check := $(if $(filter diagnostics,$(enabled)),$(out)/user/check.elf)
+user_common += $(out)/user/creat.o $(out)/user/directory.o $(out)/user/string.o $(out)/user/messages.o
+user_common += $(out)/user/ctype.o $(out)/user/integer.o $(out)/user/thread-attributes.o
 user_library := $(out)/user/libminios-posix.a
-MICROPYTHON_ELF ?= $(out)/micropython.elf
 micropython_image := $(out)/micropython-system.img
 UEFI_FIRMWARE ?= edk2-aarch64-code.fd
 UEFI_MEMORY ?= 128M
@@ -150,7 +221,9 @@ uefi_image := $(out)/minios-uefi.img
 SYSTEM_IMAGE ?= $(out)/system.img
 boot_assets := $(SYSTEM_IMAGE)
 virtio := -global virtio-mmio.force-legacy=false
+ifneq ($(filter entropy,$(enabled)),)
 RNG ?= -object rng-builtin,id=entropy0 -device virtio-rng-device,rng=entropy0
+endif
 boot += $(virtio) $(RNG) -device loader,file=$(SYSTEM_IMAGE),addr=$(system_base),force-raw=on
 user_check_objects := $(out)/user/check.o $(out)/user/tcp-check.o
 user_objects := $(addprefix $(out)/user/programs/,$(addsuffix .o,$(user_programs)))
@@ -160,12 +233,18 @@ shell_objects := $(patsubst %.cc,$(out)/%.o,$(wildcard user/shell/*.cc))
 $(out)/user/sh.elf: $(shell_objects)
 user_objects += $(shell_objects)
 
-$(out)/user/host.elf: $(out)/user/dns-wire.o
-user_objects += $(out)/user/dns-wire.o
-
 $(out)/user/desktop.elf: $(desktop_objects)
 user_objects += $(desktop_objects)
 
+endif
+
+ifneq ($(filter ext2 ext4 fat32 exfat,$(enabled)),)
+objects += $(out)/drivers/media-device.o $(out)/fs/media.o
+objects += $(addprefix $(out)/fs/,$(addsuffix .o,$(filter ext2 ext4 fat32 exfat,$(enabled))))
+ifneq ($(filter ext2 ext4,$(enabled)),)
+objects += $(out)/fs/ext.o
+endif
+common_flags += -DMINIOS_MEDIA
 endif
 
 .PHONY: all matrix run run-command run-net run-net-command run-disk run-disk-command run-system run-system-command run-desktop run-desktop-command size-check list-archs user-sdk
@@ -176,6 +255,14 @@ all: $(image) $(boot_assets)
 	        bytes=$$((bytes + size)); \
 	    done; \
 	    test "$$bytes" -lt 10000000
+
+.PHONY: network-queues-check
+network-queues-check:
+	$(PYTHON) ../../benchmark/minios/net-machine.py
+
+.PHONY: style-check
+style-check:
+	$(PYTHON) ../../benchmark/minios/check-style.py
 
 PERF_CPUS ?= 1 4
 .PHONY: performance-check
@@ -191,8 +278,16 @@ run: all
 	    $(serial) -no-reboot $(boot)
 
 ifeq ($(ARCH),arm64)
+ifneq ($(filter network,$(enabled)),)
 network := -device virtio-net-device,netdev=net0
 network += -netdev user,id=net0,net=$(NETWORK_CIDR),host=$(NETWORK_GATEWAY),dns=$(NETWORK_DNS),dhcpstart=$(NETWORK_LEASE),hostfwd=udp:127.0.0.1:$(UDP_PORT)-$(NETWORK_LEASE):7000,hostfwd=tcp:127.0.0.1:$(TCP_PORT)-$(NETWORK_LEASE):7002
+ifneq ($(filter webdav,$(enabled)),)
+network := $(network),hostfwd=tcp:$(WEBDAV_BIND):$(WEBDAV_PORT)-$(NETWORK_LEASE):8080
+endif
+
+else
+network := -nic none
+endif
 
 run-net: all
 	$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none $(network) \
@@ -291,7 +386,7 @@ micropython-image: $(micropython_image)
 
 $(micropython_image): $(out)/system.img $(MICROPYTHON_ELF) tools/pack-system.py
 	$(PYTHON) tools/pack-system.py "$@" --capacity $(system_capacity) \
-	    --base "$(out)/system.img" --compat-elf micropython "$(MICROPYTHON_ELF)"
+	    --base "$(out)/system.img" $(if $(filter micropython,$(enabled)),,--compat-elf micropython "$(MICROPYTHON_ELF)")
 
 run-micropython: $(micropython_image)
 	$(MAKE) run SYSTEM_IMAGE="$(micropython_image)"
@@ -333,38 +428,98 @@ $(out)/user/%.o: user/%.cc $(config_files)
 	@mkdir -p "$(@D)"
 	$(CLANGXX) $(filter-out -mgeneral-regs-only,$(common_flags)) $(cxx_flags) -MMD -MP -c "$<" -o "$@"
 
-$(user_check): $(user_check_objects) $(user_common) user/user.ld
-	$(LD_LLD) --gc-sections --strip-debug --build-id=none -z max-page-size=4096 \
+# Keep non-loadable symbol tables out of the resident system volume.
+user_strip := $(if $(filter 1,$(USER_SYMBOLS)),--strip-debug,--strip-all)
+
+$(out)/user/check.elf: $(user_check_objects) $(user_common) user/user.ld $(module_stamp)
+	$(LD_LLD) --gc-sections $(user_strip) --build-id=none -z max-page-size=4096 \
 	    -T user/user.ld $(user_check_objects) $(user_common) -o "$@"
 
-$(out)/user/ld-mini.elf: $(out)/user/programs/ld-mini.o $(user_common) user/user.ld
-	$(LD_LLD) --gc-sections --strip-debug --build-id=none -z max-page-size=4096 \
+$(out)/user/ld-mini.elf: $(out)/user/programs/ld-mini.o $(user_common) user/user.ld $(module_stamp)
+	$(LD_LLD) --gc-sections $(user_strip) --build-id=none -z max-page-size=4096 \
 	    -T user/user.ld "$<" $(user_common) -o "$@"
 
-$(out)/user/%.elf: $(out)/user/programs/%.o $(out)/user/crt.o $(user_common) user/user.ld
-	$(LD_LLD) --gc-sections --strip-debug --build-id=none -z max-page-size=4096 \
+$(out)/user/%.elf: $(out)/user/programs/%.o $(out)/user/crt.o $(user_common) user/user.ld $(module_stamp)
+	$(LD_LLD) --gc-sections $(user_strip) --build-id=none -z max-page-size=4096 \
 	    -T user/user.ld "$<" $(out)/user/crt.o $(user_common) $(if $(filter desktop,$*),$(desktop_objects)) \
-	    $(if $(filter sh,$*),$(shell_objects)) $(if $(filter host,$*),$(out)/user/dns-wire.o) -o "$@"
+	    $(if $(filter sh,$*),$(shell_objects)) -o "$@"
 
 .SECONDARY: $(user_objects)
 
-$(out)/system.img: tools/pack-system.py $(user_images) $(user_check) $(config_files)
+$(out)/system.img: tools/pack-system.py $(user_images) $(user_check) $(runtime_files) $(config_files)
 	$(PYTHON) tools/pack-system.py "$@" --capacity $(system_capacity) \
 	    $(foreach program,$(user_programs),--elf $(program) "$(out)/user/$(program).elf") \
-	    --diagnostics "$(user_check)"
+	    $(if $(user_check),--diagnostics "$(user_check)") $(runtime_args)
+
+endif
 
 user-sdk: $(user_library)
 
 $(user_library): $(user_common) $(config_files)
-	$(LLVM_AR) rcs "$@" $(user_common)
+	$(LLVM_AR) rcs "$@.$$$$" $(user_common) && mv "$@.$$$$" "$@"
 
-endif
-
-$(kernel): $(objects) $(out)/layout.ld $(embedded_relink)
+$(kernel): $(objects) $(out)/layout.ld $(module_stamp) $(embedded_relink)
 	$(LD_LLD) --gc-sections --build-id=none -z max-page-size=4096 \
 	    -T "$(out)/layout.ld" $(objects) -o "$@"
 
-$(out)/minios.bin: $(kernel) $(embedded_relink)
+$(out)/minios.bin: $(kernel) $(module_stamp) $(embedded_relink)
 	$(LLVM_OBJCOPY) -O binary "$<" "$@"
 
 -include $(objects:.o=.d) $(user_objects:.o=.d) $(uefi_objects:.obj=.d)
+
+.PHONY: media-probe
+media-probe: $(out)/media-file.elf $(if $(filter tmpfs,$(enabled)),$(out)/tmp-volume.elf)
+
+-include $(out)/media-file.d $(out)/tmp-volume.d $(out)/string-check.d $(out)/thread-life.d $(out)/directory-threads.d
+
+.PHONY: thread-check thread-probe
+thread-check:
+	$(PYTHON) ../../benchmark/minios/thread-life.py
+
+thread-probe: $(out)/thread-life.elf
+	$(CLANGXX) $(common_flags) -x c -std=c17 -ffreestanding -Werror -fsyntax-only -include user/include/pthread.h /dev/null
+
+.PHONY: string-check string-probe
+string-check:
+	$(PYTHON) ../../benchmark/minios/string-check.py
+
+string-probe: $(out)/string-check.elf
+	$(CLANGXX) $(common_flags) -x c -std=c17 -ffreestanding -Werror -fsyntax-only \
+	    -include user/include/string.h -include user/include/strings.h \
+	    -include user/include/ctype.h -include user/include/stdlib.h /dev/null
+
+$(out)/media-file.o $(out)/tmp-volume.o $(out)/string-check.o $(out)/thread-life.o $(out)/directory-threads.o: $(out)/%.o: ../../benchmark/minios/%.cc $(config_files)
+	@mkdir -p "$(@D)"
+	$(CLANGXX) $(common_flags) $(cxx_flags) -MMD -MP -c "$<" -o "$@"
+
+$(out)/thread-life.elf: $(out)/directory-threads.o
+
+media_linker := $(if $(filter arm64,$(ARCH)),user/user.ld,user/foreground.ld)
+$(out)/media-file.elf $(out)/tmp-volume.elf $(out)/string-check.elf $(out)/thread-life.elf: $(out)/%.elf: $(out)/%.o $(user_library) $(media_linker)
+	$(LD_LLD) --gc-sections --strip-all --build-id=none -z max-page-size=4096 \
+	    -T $(media_linker) $(filter %.o %.a,$^) -o "$@"
+
+
+.PHONY: media-check
+media-check:
+	$(PYTHON) ../../benchmark/minios/media.py
+
+.PHONY: run-media
+run-media: all
+	@test -f "$(DISK)" && test -n "$(filter ext2 ext4 fat32 exfat,$(enabled))" || \
+	    { echo "Provide an existing raw image and enable its format"; exit 1; }
+ifeq ($(ARCH),arm64)
+	$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none -nic none $(storage) \
+	    $(serial) -no-reboot $(boot)
+else
+	$(PYTHON) tools/media_port.py "$(kernel)" "$(DISK)" $(emulator) -m 8M -smp $(SMP) \
+	    -display none -monitor none -nic none $(serial) -no-reboot $(boot)
+endif
+
+.PHONY: module-check
+module-check:
+	$(PYTHON) ../../benchmark/minios/module-check.py
+
+.PHONY: webdav-check
+webdav-check:
+	$(PYTHON) ../../benchmark/minios/webdav.py

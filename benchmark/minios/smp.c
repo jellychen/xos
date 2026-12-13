@@ -14,27 +14,32 @@
 #include "user/include/unistd.h"
 
 #include <stdint.h>
+#include "smp-work.h"
 
 enum {
     kLimit  = 4,
     kRounds = 64
 };
 
-// Main and workers synchronize without entering the kernel during the parallel phase.
+/*
+ * Main and workers synchronize without entering the kernel during the parallel phase.
+ */
 static unsigned started;
 static unsigned request[kLimit];
 static unsigned response[kLimit];
 static unsigned cpu_id[kLimit];
 
-// The coverage phase records which logical CPUs have executed either pthread.
-static unsigned* visited;
-static unsigned  configured;
-static unsigned  stop_scanning;
-static unsigned  query_done;
-static pid_t     query_pid;
-static sigset_t  delivery_set;
-static unsigned  delivery_ready;
-static unsigned  delivery_sent;
+/*
+ * The coverage phase records which logical CPUs have executed either pthread.
+ */
+static unsigned*             visited;
+static unsigned              configured;
+static unsigned              stop_scanning;
+static unsigned              query_done;
+static pid_t                 query_pid;
+static sigset_t              delivery_set;
+static unsigned              delivery_ready;
+static unsigned              delivery_sent;
 static volatile sig_atomic_t delivered;
 
 /**
@@ -45,6 +50,58 @@ static unsigned ReadCpu(void) {
     uint64_t value;
     __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(value));
     return (unsigned)value;
+}
+
+static unsigned common_arrived;
+static unsigned common_seen;
+static unsigned common_done;
+static unsigned common_iterations;
+
+/**
+ * @brief Synchronizes worker startup before sampling CPU placement.
+ * @param argument Worker index used as the computation seed.
+ * @return Final recurrence value encoded as a pointer.
+ */
+static void* CommonWorker(void* argument) {
+    __atomic_fetch_add(&common_arrived, 1u, __ATOMIC_RELEASE);
+    for (unsigned wait = 0; __atomic_load_n(&common_arrived, __ATOMIC_ACQUIRE) != 6; ++wait) {
+        if (wait == 4096 || sched_yield()) {
+            _exit(76);
+        }
+    }
+
+    const unsigned result =
+        RunSlices((uintptr_t)argument, common_iterations, &common_seen, ReadCpu, sched_yield);
+    __atomic_fetch_add(&common_done, 1u, __ATOMIC_RELEASE);
+    return (void*)(uintptr_t)result;
+}
+
+static _Noreturn void CheckCommon(unsigned iterations) {
+    pthread_t  ids[6];
+    const long count = sysconf(_SC_NPROCESSORS_ONLN);
+    if (count < 1 || count > 8) {
+        _exit(72);
+    }
+    common_iterations = iterations;
+    common_seen       = 1u << ReadCpu();
+    for (unsigned i = 0; i < 6; ++i) {
+        if (pthread_create(&ids[i], 0, CommonWorker, (void*)(uintptr_t)i)) {
+            _exit(80 + i);
+        }
+    }
+    for (unsigned i = 0; i < 6; ++i) {
+        void* result;
+        if (pthread_join(ids[i], &result) || (uintptr_t)result != Expected(i, iterations)) {
+            _exit(74);
+        }
+    }
+    if (__atomic_load_n(&common_done, __ATOMIC_ACQUIRE) != 6) {
+        _exit(75);
+    }
+    if (__atomic_load_n(&common_seen, __ATOMIC_RELAXED) != (1u << count) - 1) {
+        _exit(77);
+    }
+    _exit(0);
 }
 
 /**
@@ -144,7 +201,10 @@ static _Noreturn void ScanCpus(unsigned count) {
     }
     uint64_t frequency;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
-    // Let the scheduler rotate through the CPUs using only its periodic user time slices.
+
+    /*
+     * Let the scheduler rotate through the CPUs using only its periodic user time slices.
+     */
     const uint64_t deadline = ReadTicks() + (3 + count / 24) * frequency;
     for (unsigned index = 0; index < count; ++index) {
         while (__atomic_load_n(&visited[index], __ATOMIC_RELAXED) == 0) {
@@ -219,9 +279,8 @@ static int CheckWorkerQueries(pthread_t expected) {
             sigset_t block, before, after;
             if (sigemptyset(&block) || sigaddset(&block, SIGUSR1) || sigaddset(&block, SIGKILL) ||
                 sigaddset(&block, SIGSTOP) || pthread_sigmask(SIG_BLOCK, &block, &before) ||
-                pthread_sigmask(SIG_SETMASK, &before, &after) ||
-                !sigismember(&after, SIGUSR1) || sigismember(&after, SIGSTOP) ||
-                sigismember(&after, SIGKILL) ||
+                pthread_sigmask(SIG_SETMASK, &before, &after) || !sigismember(&after, SIGUSR1) ||
+                sigismember(&after, SIGSTOP) || sigismember(&after, SIGKILL) ||
                 pthread_sigmask(SIG_SETMASK, (void*)(uintptr_t)1, 0) != EFAULT ||
                 pthread_sigmask(-1, &before, 0) != EINVAL) {
                 return 0;
@@ -234,21 +293,28 @@ static int CheckWorkerQueries(pthread_t expected) {
     return 0;
 }
 
-/** @brief Records delivery before the interrupted worker returns to user code. */
+/**
+ * @brief Records delivery before the interrupted worker returns to user code.
+ */
 static void RecordSignal(int number) {
     if (number == SIGUSR2) {
         delivered = delivered + 1;
     }
 }
 
-/** @brief Checks both thread and process pending sets while the other thread stays blocked. */
+/**
+ * @brief Checks both thread and process pending sets while the other thread stays blocked.
+ */
 static int CheckPendingDelivery(void) {
     for (int round = 0; round < 2; ++round) {
         if (pthread_sigmask(SIG_BLOCK, &delivery_set, 0)) {
             return 0;
         }
-        // Keep the recipient in user space while the other thread queues
-        // the signal. Scheduling is free to migrate either thread.
+
+        /*
+         * Keep the recipient in user space while the other thread queues
+         * the signal. Scheduling is free to migrate either thread.
+         */
         __atomic_store_n(&delivery_ready, round + 1, __ATOMIC_RELEASE);
         while (__atomic_load_n(&delivery_sent, __ATOMIC_ACQUIRE) != (unsigned)round + 1) {
         }
@@ -286,7 +352,7 @@ static _Noreturn void CheckLocalQueries(void) {
     uint64_t frequency;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
     const uint64_t deadline = ReadTicks() + 2 * frequency;
-    unsigned sent = 0;
+    unsigned       sent     = 0;
     while (__atomic_load_n(&query_done, __ATOMIC_ACQUIRE) == 0) {
         if (__atomic_load_n(&delivery_ready, __ATOMIC_ACQUIRE) != sent) {
             if (sent ? kill(query_pid, SIGUSR2) : pthread_kill(worker, SIGUSR2)) {
@@ -310,7 +376,9 @@ static _Noreturn void CheckLocalQueries(void) {
 static unsigned epoch;
 static unsigned acknowledged;
 
-/** @brief Confirms that each completed limit exchange is visible to every worker. */
+/**
+ * @brief Confirms that each completed limit exchange is visible to every worker.
+ */
 static void* ObserveLimits(void* cookie) {
     for (unsigned round = 1; round <= 8; ++round) {
         while (__atomic_load_n(&epoch, __ATOMIC_ACQUIRE) != round) {
@@ -327,7 +395,9 @@ static void* ObserveLimits(void* cookie) {
     return cookie;
 }
 
-/** @brief Exercises repeated process-wide recalls and concurrent mailbox completions. */
+/**
+ * @brief Exercises repeated process-wide recalls and concurrent mailbox completions.
+ */
 static _Noreturn void CheckManyWorkers(unsigned count) {
     if (count < 2 || count != sysconf(_SC_NPROCESSORS_ONLN)) {
         _exit(17);
@@ -370,10 +440,10 @@ static _Noreturn void CheckManyWorkers(unsigned count) {
 static void* ExerciseQueue(void* cookie) {
     while (!__atomic_load_n(&started, __ATOMIC_ACQUIRE)) {
     }
-    const pthread_t self = *(const pthread_t*)cookie;
-    const uint64_t marker = 0x71230000ull + self;
-    const uint64_t control = ((uint64_t)self % 4) << 22;
-    errno = (int)self;
+    const pthread_t self    = *(const pthread_t*)cookie;
+    const uint64_t  marker  = 0x71230000ull + self;
+    const uint64_t  control = ((uint64_t)self % 4) << 22;
+    errno                   = (int)self;
     __asm__ volatile("msr fpcr, %0" : : "r"(control));
     __atomic_fetch_add(&acknowledged, 1u, __ATOMIC_RELEASE);
 
@@ -385,7 +455,7 @@ static void* ExerciseQueue(void* cookie) {
     }
     for (unsigned i = 0; i < 128; ++i) {
         struct sched_param param;
-        int policy = -1;
+        int                policy = -1;
         if (pthread_self() != self || sched_getscheduler(0) != SCHED_OTHER ||
             pthread_getschedparam(self, &policy, &param) || policy != SCHED_OTHER ||
             param.sched_priority || fcntl(STDOUT_FILENO, F_GETFD) != FD_CLOEXEC) {
@@ -440,9 +510,12 @@ static _Noreturn void CheckQueues(unsigned count) {
     _exit(0);
 }
 
-enum { kMaxSpinners = 21 };
+enum {
+    kMaxSpinners = 21
+};
+
 static unsigned spinners;
-static int balancePipe[2];
+static int      balancePipe[2];
 static unsigned drainCpus;
 
 /**
@@ -457,7 +530,7 @@ static void* BlockOnBootCpu(void* cookie) {
     const pthread_t self = pthread_self();
     if (drainCpus) {
         const uint64_t marker = 0x12560000ull + self;
-        errno = (int)self;
+        errno                 = (int)self;
         while (ReadCpu() - 1u >= drainCpus &&
                __atomic_load_n(&acknowledged, __ATOMIC_ACQUIRE) < spinners - 2) {
             uint64_t saved;
@@ -482,14 +555,16 @@ static void* BlockOnBootCpu(void* cookie) {
         if (write(balancePipe[1], tokens, spinners) != (ssize_t)spinners) {
             _exit(51);
         }
-    } else if (read(balancePipe[0], tokens, 1) != 1 || tokens[0] < 1 ||
-               (unsigned)tokens[0] > spinners) {
+    } else if (
+        read(balancePipe[0], tokens, 1) != 1 || tokens[0] < 1 || (unsigned)tokens[0] > spinners) {
         _exit(52);
     }
     return cookie;
 }
 
-/** @brief Verifies handoff progress and recovery of all participants and open pipes. */
+/**
+ * @brief Verifies handoff progress and recovery of all participants and open pipes.
+ */
 static unsigned CheckBalance(unsigned requested) {
     pthread_t workers[kMaxSpinners];
     started = acknowledged = 0;
@@ -499,7 +574,9 @@ static unsigned CheckBalance(unsigned requested) {
     for (spinners = 0; spinners < requested; ++spinners) {
         const int error = pthread_create(&workers[spinners], 0, BlockOnBootCpu, &workers[spinners]);
         if (error) {
-            // Keep the threads already created in the 8 MiB exhaustion test.
+            /*
+             * Keep the threads already created in the 8 MiB exhaustion test.
+             */
             if (error != EAGAIN || spinners < 12) {
                 _exit(54);
             }
@@ -527,6 +604,9 @@ static unsigned CheckBalance(unsigned requested) {
  * @param envp Environment supplied by the loader.
  */
 _Noreturn void _start(int argc, char** argv, char** envp) {
+    if (argc == 2 && (argv[1][0] == 'c' || argv[1][0] == 'p')) {
+        CheckCommon(argv[1][0] == 'c' ? 131072 : 8192);
+    }
     if (argc == 3 && argv[1][0] == 'r') {
         CheckQueues(ReadCount(argv[2]));
     }
@@ -537,10 +617,10 @@ _Noreturn void _start(int argc, char** argv, char** envp) {
         ScanCpus(ReadCount(argv[2]));
     }
     if (argc == 2 && (argv[1][0] == 'b' || argv[1][0] == 'm' || argv[1][0] == 's')) {
-        const unsigned spread = argv[1][0] == 's';
-        drainCpus = spread ? 4 : argv[1][0] == 'm';
+        const unsigned spread    = argv[1][0] == 's';
+        drainCpus                = spread ? 4 : argv[1][0] == 'm';
         const unsigned requested = spread ? kMaxSpinners : 6;
-        const unsigned count = CheckBalance(requested);
+        const unsigned count     = CheckBalance(requested);
         if (spread) {
             for (unsigned i = 1; i < 8; ++i) {
                 if (CheckBalance(requested) != count) {
@@ -548,8 +628,8 @@ _Noreturn void _start(int argc, char** argv, char** envp) {
                 }
             }
             char report[] = "00 participants\n";
-            report[0] = (char)('0' + count / 10);
-            report[1] = (char)('0' + count % 10);
+            report[0]     = (char)('0' + count / 10);
+            report[1]     = (char)('0' + count % 10);
             (void)write(STDOUT_FILENO, report, sizeof(report) - 1);
         }
         static const char passed[] = "smp: idle CPU resumed queued threads OK\n";

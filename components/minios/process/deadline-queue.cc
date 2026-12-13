@@ -8,9 +8,12 @@
 #include "process/thread.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// The task table owns a distinct heap entry for each exposed slot.
+/*
+ * The task table owns a distinct heap entry for each exposed slot.
+ */
 constinit unsigned g_count = 0;
 
 /**
@@ -73,7 +76,9 @@ void RemoveWaiter(Thread& thread) noexcept {
         return;
     }
 
-    // The final entry can belong above or below the hole after an arbitrary removal.
+    /*
+     * The final entry can belong above or below the hole after an arbitrary removal.
+     */
     Thread& replacement = *DeadlineSlot(last);
     if (index != 0 && replacement.deadline_ < DeadlineSlot((index - 1) / 2)->deadline_) {
         SiftUp(index, replacement);

@@ -21,5 +21,6 @@ int UserMain(int argc, char** argv, char** envp) noexcept;
  * @param envp Null-terminated environment vector.
  */
 extern "C" [[noreturn]] void _start(int argc, char** argv, char** envp) noexcept {
+    environ = envp;
     _exit(UserMain(argc, argv, envp));
 }

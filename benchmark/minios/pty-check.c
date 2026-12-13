@@ -1,4 +1,7 @@
-/* PTY conformance fixture shared by the native C17 runtime and static musl. */
+/**
+ * @file pty-check.c
+ * @brief PTY conformance fixture shared by the native C17 runtime and static musl.
+ */
 
 #if defined(MINIOS_NATIVE_POSIX)
 #include "user/include/errno.h"
@@ -42,7 +45,7 @@ static int send_bytes(int fd, const char* buffer, size_t size) {
 }
 
 static int receive_bytes(int fd, const char* expected, size_t size) {
-    char received[32];
+    char   received[32];
     size_t offset = 0;
     while (offset < size) {
         ssize_t count = read(fd, received, size - offset);
@@ -66,28 +69,27 @@ static int events(int fd, short mask, int timeout) {
 
 static int check_session(int slave, int notify, int command) {
     struct sigaction action = {0};
-    struct winsize updated;
-    sigset_t blocked;
-    sigset_t previous;
+    struct winsize   updated;
+    sigset_t         blocked;
+    sigset_t         previous;
     action.sa_handler = record_signal;
-    if (setsid() != getpid() || ioctl(slave, TIOCSCTTY, 0) != 0 ||
-        tcgetpgrp(slave) != getpid() || tcgetsid(slave) != getpid() ||
-        sigaction(SIGWINCH, &action, 0) != 0 || sigaction(SIGHUP, &action, 0) != 0 ||
-        sigemptyset(&blocked) != 0 || sigaddset(&blocked, SIGWINCH) != 0 ||
-        sigaddset(&blocked, SIGHUP) != 0 || sigprocmask(SIG_BLOCK, &blocked, &previous) != 0) {
+    if (setsid() != getpid() || ioctl(slave, TIOCSCTTY, 0) != 0 || tcgetpgrp(slave) != getpid() ||
+        tcgetsid(slave) != getpid() || sigaction(SIGWINCH, &action, 0) != 0 ||
+        sigaction(SIGHUP, &action, 0) != 0 || sigemptyset(&blocked) != 0 ||
+        sigaddset(&blocked, SIGWINCH) != 0 || sigaddset(&blocked, SIGHUP) != 0 ||
+        sigprocmask(SIG_BLOCK, &blocked, &previous) != 0) {
         return 1;
     }
     int tty = open("/dev/tty", O_RDWR);
-    if (tty < 0 || tcgetpgrp(tty) != getpid() || close(tty) != 0 ||
-        !send_bytes(notify, "S", 1)) {
+    if (tty < 0 || tcgetpgrp(tty) != getpid() || close(tty) != 0 || !send_bytes(notify, "S", 1)) {
         return 2;
     }
     while (!resized) {
         sigsuspend(&previous);
     }
-    if (ioctl(slave, TIOCGWINSZ, &updated) != 0 || updated.ws_row != 20 ||
-        updated.ws_col != 52 || updated.ws_xpixel != 624 || updated.ws_ypixel != 340 ||
-        !send_bytes(notify, "W", 1) || !receive_bytes(command, "H", 1)) {
+    if (ioctl(slave, TIOCGWINSZ, &updated) != 0 || updated.ws_row != 20 || updated.ws_col != 52 ||
+        updated.ws_xpixel != 624 || updated.ws_ypixel != 340 || !send_bytes(notify, "W", 1) ||
+        !receive_bytes(command, "H", 1)) {
         return 3;
     }
     while (!hung_up) {
@@ -99,8 +101,8 @@ static int check_session(int slave, int notify, int command) {
 }
 
 static int check_pair(void) {
-    int master = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
-    char name[] = "/dev/pts/0";
+    int      master = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+    char     name[] = "/dev/pts/0";
     unsigned number;
     if (master < 0 || fcntl(master, F_GETFD) != FD_CLOEXEC || !isatty(master) ||
         grantpt(master) != 0 || ioctl(master, TIOCGPTN, &number) != 0 || number > 9) {
@@ -117,26 +119,24 @@ static int check_pair(void) {
     if (open(name, O_RDWR | O_NOCTTY) != -1 || errno != EIO || unlockpt(master) != 0) {
         return 10;
     }
-    int slave = open(name, O_RDWR | O_NOCTTY);
+    int slave        = open(name, O_RDWR | O_NOCTTY);
     int other_master = posix_openpt(O_RDWR | O_NOCTTY);
     if (other_master < 0 || unlockpt(other_master) != 0) {
         return 11;
     }
-    int other_slave = ioctl(other_master, TIOCGPTPEER, O_RDWR | O_NOCTTY);
+    int         other_slave = ioctl(other_master, TIOCGPTPEER, O_RDWR | O_NOCTTY);
     struct stat st;
-    char byte;
-    int count;
-    if (slave < 0 || other_slave < 0 || fstat(slave, &st) != 0 ||
-        !S_ISCHR(st.st_mode) || !isatty(slave) ||
-        read(master, &byte, 1) != -1 || errno != EAGAIN ||
+    char        byte;
+    int         count;
+    if (slave < 0 || other_slave < 0 || fstat(slave, &st) != 0 || !S_ISCHR(st.st_mode) ||
+        !isatty(slave) || read(master, &byte, 1) != -1 || errno != EAGAIN ||
         !send_bytes(master, "ab", 2) || events(slave, POLLIN, 0) != 0 ||
-        events(other_master, POLLIN, 0) != 0 ||
-        ioctl(master, FIONREAD, &count) != 0 || count != 2 ||
-        !receive_bytes(master, "ab", 2) || !send_bytes(master, "\177c\r", 3) ||
-        (events(slave, POLLIN, 0) & POLLIN) == 0 ||
-        !receive_bytes(slave, "ac\n", 3) || !receive_bytes(master, "\b \bc\r\n", 6) ||
-        !send_bytes(master, "\004", 1) || read(slave, &byte, 1) != 0 ||
-        !send_bytes(slave, "out\n", 4) || !receive_bytes(master, "out\r\n", 5)) {
+        events(other_master, POLLIN, 0) != 0 || ioctl(master, FIONREAD, &count) != 0 ||
+        count != 2 || !receive_bytes(master, "ab", 2) || !send_bytes(master, "\177c\r", 3) ||
+        (events(slave, POLLIN, 0) & POLLIN) == 0 || !receive_bytes(slave, "ac\n", 3) ||
+        !receive_bytes(master, "\b \bc\r\n", 6) || !send_bytes(master, "\004", 1) ||
+        read(slave, &byte, 1) != 0 || !send_bytes(slave, "out\n", 4) ||
+        !receive_bytes(master, "out\r\n", 5)) {
         return 12;
     }
     if (close(other_slave) != 0 || (events(other_master, POLLIN, 0) & POLLHUP) == 0 ||
@@ -161,9 +161,8 @@ static int check_pair(void) {
     close(slave);
     struct winsize dimensions = {20, 52, 624, 340};
     if (child < 0 || !receive_bytes(notification[0], "S", 1) ||
-        ioctl(master, TIOCSWINSZ, &dimensions) != 0 ||
-        !receive_bytes(notification[0], "W", 1) || close(master) != 0 ||
-        !send_bytes(command[1], "H", 1)) {
+        ioctl(master, TIOCSWINSZ, &dimensions) != 0 || !receive_bytes(notification[0], "W", 1) ||
+        close(master) != 0 || !send_bytes(command[1], "H", 1)) {
         return 15;
     }
     int status;
@@ -179,16 +178,15 @@ static int draw_screen(void) {
     struct winsize dimensions;
     struct termios mode;
     if (!isatty(STDIN_FILENO) || ioctl(STDIN_FILENO, TIOCGWINSZ, &dimensions) != 0 ||
-        dimensions.ws_row < 3 || dimensions.ws_col < 12 ||
-        tcgetattr(STDIN_FILENO, &mode) != 0) {
+        dimensions.ws_row < 3 || dimensions.ws_col < 12 || tcgetattr(STDIN_FILENO, &mode) != 0) {
         return 1;
     }
     mode.c_lflag &= ~(ICANON | ECHO);
-    mode.c_cc[VMIN] = 1;
-    mode.c_cc[VTIME] = 0;
-    int valid = tcsetattr(STDIN_FILENO, TCSANOW, &mode) == 0 &&
-                send_bytes(STDOUT_FILENO, screen, sizeof(screen) - 1) &&
-                receive_bytes(STDIN_FILENO, "\033[A", 3);
+    mode.c_cc[VMIN]         = 1;
+    mode.c_cc[VTIME]        = 0;
+    int               valid = tcsetattr(STDIN_FILENO, TCSANOW, &mode) == 0 &&
+                              send_bytes(STDOUT_FILENO, screen, sizeof(screen) - 1) &&
+                              receive_bytes(STDIN_FILENO, "\033[A", 3);
     static const char end[] = "\033[0m\033[?1049l\033[?25h\033[4;1H";
     return !valid || !send_bytes(STDOUT_FILENO, end, sizeof(end) - 1);
 }
@@ -218,9 +216,9 @@ static int send_tab_text(const char* text, size_t size) {
 }
 
 static int stream_to_tab(void) {
-    static const char line[] = "background tab output\n";
+    static const char line[]    = "background tab output\n";
     static const char history[] = "\033[32mHISTORY\033[0m\n";
-    static const char live[] = "\033[31mLIVE\033[0m\n";
+    static const char live[]    = "\033[31mLIVE\033[0m\n";
     if (!wait_for_tab_file("/tab-go")) {
         return 1;
     }
@@ -250,9 +248,9 @@ static int run(int argc, char** argv) {
                    !send_tab_text(complete, sizeof(complete) - 1);
         }
     }
-    int status = check_pair();
+    int               status = check_pair();
     static const char pass[] = "pty: allocation, isolation, termios, window signal and hangup OK\n";
-    char fail[] = "pty: failed 00\n";
+    char              fail[] = "pty: failed 00\n";
     if (status == 0) {
         return !send_bytes(STDOUT_FILENO, pass, sizeof(pass) - 1);
     }

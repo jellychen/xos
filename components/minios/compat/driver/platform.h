@@ -2,18 +2,25 @@
  * @file platform.h
  * @brief Kernel entry points for statically linked compatibility platform drivers.
  */
+
 #ifndef MINIOS_COMPAT_DRIVER_PLATFORM_H
 #define MINIOS_COMPAT_DRIVER_PLATFORM_H
 
 namespace XOS::MiniOS::Detail {
 
-/** @brief Registers built-in drivers and enumerates trusted board resources on CPU 0. */
+/**
+ * @brief Registers built-in drivers and enumerates trusted board resources on CPU 0.
+ */
 void InitializeCompatDrivers() noexcept;
 
-/** @brief Supplies stable platform devices from the selected board. */
+/**
+ * @brief Supplies stable platform devices from the selected board.
+ */
 void InitializeCompatBoard() noexcept;
 
-/** @brief Processes pending PCI events at a serialized console safe point. */
+/**
+ * @brief Processes pending PCI events at a serialized console safe point.
+ */
 void PollCompatBoard() noexcept;
 
 /**
@@ -30,7 +37,9 @@ void DispatchCompatInterrupt(unsigned irq) noexcept;
  */
 bool RouteCompatInterrupt(unsigned irq, bool enable) noexcept;
 
-/** @brief Displays registration and binding state for each built-in driver. */
+/**
+ * @brief Displays registration and binding state for each built-in driver.
+ */
 void ListCompatDrivers() noexcept;
 
 /**
@@ -42,4 +51,5 @@ void ListCompatDrivers() noexcept;
 bool ControlCompatDriver(const char* operation, const char* name) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
+
 #endif

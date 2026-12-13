@@ -25,7 +25,8 @@ int WaitThreadWord(
     uint32_t        expected,
     const timespec* deadline,
     clockid_t       clock,
-    bool            shared = false) noexcept;
+    bool            shared      = false,
+    bool            cancellable = false) noexcept;
 
 /**
  * @brief Notifies up to count waiters in the current process.

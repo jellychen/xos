@@ -11,15 +11,20 @@
 #include "drivers/mmio.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// Redistributor control, identification, sleep state and local interrupt frame.
+/*
+ * Redistributor control, identification, sleep state and local interrupt frame.
+ */
 constexpr uintptr_t kRedistributorType  = 0x0008;
 constexpr uintptr_t kRedistributorWake  = 0x0014;
 constexpr size_t    kLocalInterrupts    = 0x10000;
 constexpr size_t    kRedistributorBytes = 0x20000;
 
-// Register offsets shared by the distributor and the per-CPU local interrupt bank.
+/*
+ * Register offsets shared by the distributor and the per-CPU local interrupt bank.
+ */
 constexpr uintptr_t kGroup          = 0x0080;
 constexpr uintptr_t kEnable         = 0x0100;
 constexpr uintptr_t kDisable        = 0x0180;
@@ -30,7 +35,9 @@ constexpr uint32_t  kGroupOne       = 1u << 1;
 constexpr uint32_t  kWritesPending  = 1u << 31;
 constexpr unsigned  kFirstSharedIrq = 32;
 
-// Resolved once, before worker CPUs or per-device IRQ initialization.
+/*
+ * Resolved once, before worker CPUs or per-device IRQ initialization.
+ */
 constinit uintptr_t g_distributor{};
 
 /**
@@ -44,7 +51,10 @@ void FindRedistributors(uintptr_t base, size_t size) noexcept {
         const uintptr_t address = base + offset;
         const uint64_t  type =
             *reinterpret_cast<volatile const uint64_t*>(address + kRedistributorType);
-        // GICR_TYPER packs Aff3 directly above Aff2, MPIDR leaves a gap.
+
+        /*
+         * GICR_TYPER packs Aff3 directly above Aff2, MPIDR leaves a gap.
+         */
         const uint64_t packed = type >> 32;
         const unsigned cpu    = CpuForAffinity((packed & 0xffffff) | ((packed & 0xff000000) << 8));
         if (cpu != CpuCount()) {
@@ -53,7 +63,10 @@ void FindRedistributors(uintptr_t base, size_t size) noexcept {
         if ((type & (1u << 4)) != 0) {
             break;
         }
-        // With virtual LPIs the architectural frame includes two extra 64 KiB pages.
+
+        /*
+         * With virtual LPIs the architectural frame includes two extra 64 KiB pages.
+         */
         const size_t step = stride != 0 ? stride : kRedistributorBytes << ((type >> 1) & 1);
         if (step < kRedistributorBytes || step > size - offset) {
             break;
@@ -93,6 +106,7 @@ bool InitializeGicV3() noexcept {
     if (!WaitDistributor()) {
         return false;
     }
+
     const unsigned blocks = (Mmio32(g_distributor + 4) & 31) + 1;
     for (unsigned block = 1; block < blocks; ++block) {
         Mmio32(g_distributor + kDisable + 4 * block) = 0xffffffff;

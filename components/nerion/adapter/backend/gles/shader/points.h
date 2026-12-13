@@ -60,7 +60,9 @@ void main() {
     // Every pixel of the sprite belongs to the original point, before screen expansion.
     pointCenter = center;
     #ifdef NXR_UNIT_POINTS
-    gl_PointSize = pointRaster.w;
+    gl_PointSize = pointRaster.z > 0.0 && center.w > 0.0
+        ? max(1.0, pointRaster.w * (pointRaster.z / center.w))
+        : pointRaster.w;
     spriteUv = vec2(0.5);
     #ifdef NXR_POINT_UV
     spriteUv = vertexUv;

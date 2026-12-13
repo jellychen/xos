@@ -11,9 +11,12 @@
 #include "user/include/unistd.h"
 
 namespace XOS::MiniOS::User {
+
 namespace {
 
-// Keep input bounded and reserve the staging name for an exclusive create.
+/*
+ * Keep input bounded and reserve the staging name for an exclusive create.
+ */
 constexpr char        kPath[]      = "/notes.txt";
 constexpr char        kTemporary[] = "/.minios-notes.tmp";
 constinit char        g_text[1025]{};
@@ -41,6 +44,7 @@ void OpenNotes() noexcept {
         }
         return;
     }
+
     const ssize_t length = read(fd, g_text, sizeof(g_text) - 1);
     char          extra;
     const ssize_t tail = length >= 0 ? read(fd, &extra, 1) : -1;
@@ -78,6 +82,7 @@ void SaveNotes() noexcept {
     if (!g_dirty) {
         return;
     }
+
     const int fd = open(kTemporary, O_WRONLY | O_CREAT | O_EXCL, 0644);
     if (fd < 0) {
         g_status = "Unable to create a temporary file";

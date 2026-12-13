@@ -32,6 +32,7 @@
 #include "postprocess/render-pixelated.h"
 #include "postprocess/outline.h"
 #include "points.h"
+#include "volume.h"
 #include "gaussian.h"
 #include "wide-line.h"
 #include "postprocess/bokeh.h"
@@ -265,6 +266,16 @@ vertex Varying CompositeVertex(uint index [[vertex_id]]) {
     return {float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0), uv, float4(1.0)};
 }
 
+/*
+ * Average the four encoded samples before quantizing to a byte attachment.
+ * Each texel is sampled at its own integer location without filtering.
+ */
+fragment float4 CanvasResolveFragment(Varying in [[stage_in]], texture2d_ms<float> image [[texture(0)]]) {
+    const uint2 pixel = uint2(in.position.xy);
+    return 0.25 * (image.read(pixel, 0) + image.read(pixel, 1)
+                 + image.read(pixel, 2) + image.read(pixel, 3));
+}
+
 fragment float4 CompositeFragment(Varying in [[stage_in]], constant float4& filters [[buffer(0)]],
                                   texture2d<float> image [[texture(0)]]) {
     // Retained View images can differ from the rounded destination extent by a pixel.
@@ -329,6 +340,7 @@ inline std::string MetalShaderSource() {
         .append(kMetalSceneRasterShading)
         .append(metalShaderFunctions)
         .append(metalPoints)
+        .append(metalVolume)
         .append(metalGaussian)
         .append(kMetalWideLineCapShading)
         .append(metalWideLine)

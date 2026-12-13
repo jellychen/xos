@@ -11,6 +11,10 @@
 
 namespace XOS::Picasso {
 
+namespace Xpu::Detail {
+struct LayerEffects;
+}
+
 /**
  * @brief Draws a blurred alpha shadow, then draws the original source on top.
  */
@@ -34,6 +38,8 @@ public:
     [[nodiscard]] std::unique_ptr<Image> Apply(const Image& source) const;
 
 private:
+
+    friend struct Xpu::Detail::LayerEffects;
 
     /**
      * @brief Shadow displacement relative to the source, in pixels.

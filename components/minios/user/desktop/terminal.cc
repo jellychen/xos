@@ -18,9 +18,12 @@
 #include "user/include/unistd.h"
 
 namespace XOS::MiniOS::User {
+
 namespace {
 
-// Screen geometry uses the incumbent bitmap font and desktop spacing.
+/*
+ * Screen geometry uses the incumbent bitmap font and desktop spacing.
+ */
 constexpr int      kColumns            = Screen::column_count_;
 constexpr int      kRows               = Screen::row_count_;
 constexpr int      kGlyphSize          = 12;
@@ -61,18 +64,22 @@ enum class Sequence {
      * @brief Plain text and one-byte controls.
      */
     TEXT,
+
     /**
      * @brief Awaiting the byte after ESC.
      */
     ESCAPE,
+
     /**
      * @brief Reading numeric control-sequence parameters.
      */
     CSI,
+
     /**
      * @brief Skipping a control string until its terminator.
      */
     STRING,
+
     /**
      * @brief Testing for ESC followed by a string terminator.
      */
@@ -86,37 +93,102 @@ struct TerminalSession {
     /**
      * @brief Transcript, application screen and current drawing target.
      */
-    Screen  primary_;
-    Screen  alternate_;
+    Screen primary_;
+
+    /**
+     * @brief Alternate grid for full-screen applications.
+     */
+    Screen alternate_;
+
+    /**
+     * @brief Active grid borrowed from this session.
+     */
     Screen* screen_;
+
     /**
      * @brief PTY geometry, status, shell PID and master descriptor.
      */
-    winsize     dimensions_;
+    winsize dimensions_;
+
+    /**
+     * @brief Optional terminal status text.
+     */
     const char* status_;
-    pid_t       shell_;
-    int         master_;
+
+    /**
+     * @brief Process identifier of the child shell.
+     */
+    pid_t shell_;
+
+    /**
+     * @brief Master pseudo-terminal descriptor.
+     */
+    int master_;
+
     /**
      * @brief Visible dimensions, history offset and damaged row range.
      */
     int height_;
+
+    /**
+     * @brief Visible columns in character cells.
+     */
     int width_;
+
+    /**
+     * @brief Rows scrolled back from the current output.
+     */
     int scroll_;
+
+    /**
+     * @brief First row requiring redraw.
+     */
     int first_dirty_;
+
+    /**
+     * @brief Last row requiring redraw, inclusive.
+     */
     int last_dirty_;
+
     /**
      * @brief ANSI parser progress and current text and cursor attributes.
      */
     Sequence sequence_;
+
+    /**
+     * @brief Numeric arguments accumulated for the control sequence.
+     */
     unsigned parameters_[6];
+
+    /**
+     * @brief Index of the current argument.
+     */
     unsigned parameter_;
-    uint8_t  ink_;
-    bool     show_cursor_;
-    bool     private_sequence_;
-    bool     invalid_sequence_;
+
+    /**
+     * @brief Palette index for subsequent glyphs.
+     */
+    uint8_t ink_;
+
+    /**
+     * @brief Whether to render the cursor.
+     */
+    bool show_cursor_;
+
+    /**
+     * @brief Whether a private mode prefix was received.
+     */
+    bool private_sequence_;
+
+    /**
+     * @brief Whether to discard the sequence at its terminator.
+     */
+    bool invalid_sequence_;
 };
 
-// The compositor owns all tabs. The order is independent of the reusable session slots.
+/*
+ * The compositor owns all tabs. The order is independent of the reusable session slots.
+ */
 constinit TerminalSession* g_sessions[kTerminalTabs]{};
 constinit unsigned         g_tabs[kTerminalTabs]{};
 constinit unsigned         g_count  = 0;
@@ -147,7 +219,7 @@ bool SpawnShell(int slave, pid_t& child) noexcept {
     char       path[]      = "/bin/sh";
     char       mode[]      = "--desktop-session";
     char*      arguments[] = {path, mode, nullptr};
-    const bool started     = posix_spawn_file_actions_adddup2(&actions, slave, STDIN_FILENO) == 0 &&
+    const bool started = posix_spawn_file_actions_adddup2(&actions, slave, STDIN_FILENO) == 0 &&
                          posix_spawn_file_actions_adddup2(&actions, slave, STDOUT_FILENO) == 0 &&
                          posix_spawn_file_actions_adddup2(&actions, slave, STDERR_FILENO) == 0 &&
                          posix_spawn(&child, path, &actions, nullptr, arguments, nullptr) == 0;
@@ -264,6 +336,7 @@ void EraseDisplay(TerminalSession& session, bool wholeDisplay, unsigned mode) no
     if (mode > 2) {
         return;
     }
+
     const int first = wholeDisplay && mode != 0 ? 0 : session.screen_->row_;
     const int end   = wholeDisplay && mode != 1 ? session.height_ : session.screen_->row_ + 1;
     for (int row = first; row < end; ++row) {
@@ -290,7 +363,9 @@ void SetRendition(TerminalSession& session) noexcept {
         } else if (value >= 90 && value <= 97) {
             session.ink_ = static_cast<uint8_t>(value - 81);
         } else if (value == 38 || value == 48 || value == 58) {
-            // Skip the operands of unsupported indexed or RGB color commands.
+            /*
+             * Skip the operands of unsupported indexed or RGB color commands.
+             */
             if (index + 1 <= session.parameter_) {
                 index += session.parameters_[index + 1] == 2 ? 4 : 2;
             }
@@ -340,6 +415,7 @@ void ApplySequence(TerminalSession& session, char command) noexcept {
         }
         return;
     }
+
     const int amount = session.parameters_[0] == 0 ? 1 : static_cast<int>(session.parameters_[0]);
     switch (command) {
     case 'A':
@@ -519,6 +595,7 @@ bool Resize(TerminalSession& session, Rect bounds) noexcept {
         next.ws_ypixel == session.dimensions_.ws_ypixel) {
         return false;
     }
+
     const int oldHeight = session.height_;
     session.dimensions_ = next;
     session.height_     = next.ws_row;
@@ -543,6 +620,7 @@ bool CollectShell(TerminalSession& session) noexcept {
     if (session.shell_ <= 0 || waitpid(session.shell_, nullptr, WNOHANG) != session.shell_) {
         return false;
     }
+
     session.shell_ = 0;
     return true;
 }
@@ -554,7 +632,9 @@ bool CollectShell(TerminalSession& session) noexcept {
 void CloseSession(TerminalSession& session) noexcept {
     Close(session.master_);
     if (session.shell_ > 0) {
-        // A shell which has yet to call setsid() needs to be signalled by PID.
+        /*
+         * A shell which has yet to call setsid() needs to be signalled by PID.
+         */
         if (kill(-session.shell_, SIGKILL) != 0) {
             static_cast<void>(kill(session.shell_, SIGKILL));
         }
@@ -640,6 +720,7 @@ Rect PumpSession(TerminalSession& session, Rect bounds) noexcept {
             if (session.scroll_ != 0) {
                 return bounds;
             }
+
             return {
                 bounds.x_,
                 bounds.y_ + kTop + session.first_dirty_ * kRowHeight,
@@ -648,6 +729,7 @@ Rect PumpSession(TerminalSession& session, Rect bounds) noexcept {
         }
         return {};
     }
+
     const int error = errno;
     if (count < 0 && (error == EAGAIN || error == EINTR)) {
         return resized ? bounds : Rect{};
@@ -703,7 +785,10 @@ bool NewTerminalTab() noexcept {
     if (g_count == kTerminalTabs) {
         return false;
     }
-    // Keep the transcript outside the fixed executable image aperture.
+
+    /*
+     * Keep the transcript outside the fixed executable image aperture.
+     */
     void* storage = mmap(
         nullptr,
         sizeof(TerminalSession),
@@ -821,6 +906,7 @@ bool SendTerminalKey(const char* sequence, size_t length) noexcept {
     if (session.master_ < 0) {
         return false;
     }
+
     const bool scrolled = session.scroll_ != 0;
     session.scroll_     = 0;
     static_cast<void>(write(session.master_, sequence, length));
@@ -846,8 +932,10 @@ bool TypeTerminal(char character) noexcept {
             StartSession(session);
             return true;
         }
+
         return false;
     }
+
     const bool scrolled = session.scroll_ != 0;
     session.scroll_     = 0;
     if (write(session.master_, &character, 1) == 1) {
@@ -855,6 +943,7 @@ bool TypeTerminal(char character) noexcept {
         session.status_    = kInputHint;
         return scrolled || changed;
     }
+
     session.status_ = errno == EIO ? "Shell exited. Enter reopens." : "Input busy. Try again.";
     return true;
 }
@@ -924,6 +1013,7 @@ void PaintTerminal(const Surface& target, Rect bounds, bool focused) noexcept {
         target.DrawText(kStorageError, left, status + 10, right, kTerminalStatus);
         return;
     }
+
     const TerminalSession& session = *g_sessions[g_tabs[g_active]];
     for (int row = 0; row < session.height_; ++row) {
         const int y       = bounds.y_ + kTop + kRowHeight * row;

@@ -14,6 +14,7 @@
 #include "scene-lighting.h"
 #include "texture-uv.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace XOS::Nerion::Detail {
@@ -72,23 +73,37 @@ static_assert(sizeof(PointUniforms) == 128);
     bool                  orthographic,
     PointRasterLimits     limits) noexcept {
     const auto& style = item.PointSettings();
-    if (style.force_quads_ || (style.attenuate_ && !orthographic)) {
+    if (style.force_quads_) {
         return 0;
     }
     const float diameter = pass.pixel_ratio_ * style.size_;
-    if (diameter <= 1) {
+    const bool  variable = style.attenuate_ && !orthographic;
+    float       extent   = diameter;
+    if (variable) {
+        /*
+         * Only devices with fractional point sizes can follow the perspective
+         * scale. Keep sprites requiring UV interpolation on the quad path.
+         */
+        if (item.Material().map_ || style.alpha_map_ || limits.maximum_ <= 1 ||
+            limits.minimum_ > 1 || limits.granularity_ > 0.125f) {
+            return 0;
+        }
+    } else if (diameter <= 1) {
         // A mapped unit sprite retains the original quad's subpixel sampling convention.
         const bool spriteMap =
             (item.Material().map_ || style.alpha_map_) && !HasPointMapCoordinates(item);
         return spriteMap ? 0 : 1;
     }
-    // Size snapping and sample rules vary across devices. Restrict the wider path to
-    // representable integer sizes on single-sample targets. Keep any deformed bounds on quads.
-    if (multisampled || !item.Morph().empty() || diameter < limits.minimum_ ||
-        diameter > limits.maximum_ || std::floor(diameter) != diameter) {
+    /*
+     * Fixed diameters must be representable integers. Keep multisampling and
+     * deformed geometry on quads for both fixed and attenuated diameters.
+     */
+    if (multisampled || !item.Morph().empty() ||
+        (!variable && (diameter < limits.minimum_ || diameter > limits.maximum_ ||
+                       std::floor(diameter) != diameter))) {
         return 0;
     }
-    if (limits.granularity_ > 0) {
+    if (!variable && limits.granularity_ > 0) {
         const float steps = (diameter - limits.minimum_) / limits.granularity_;
         if (std::abs(steps - std::round(steps)) > 1e-4f) {
             return 0;
@@ -101,8 +116,27 @@ static_assert(sizeof(PointUniforms) == 128);
         return 0;
     }
     const auto projected = ShiftClip(item.transform_, pass.clip_shift_);
-    const float innerX = 1.0f - (diameter + 2.0f) / size.width_;
-    const float innerY = 1.0f - (diameter + 2.0f) / size.height_;
+    if (variable) {
+        /*
+         * W is affine. Its minimum over the box bounds the largest sprite,
+         * including particles whose centers lie just outside the viewport.
+         */
+        const auto& lo      = box->minimum_;
+        const auto& hi      = box->maximum_;
+        const float nearest = projected[3].w +
+                              std::min(projected[0].w * lo.x_, projected[0].w * hi.x_) +
+                              std::min(projected[1].w * lo.y_, projected[1].w * hi.y_) +
+                              std::min(projected[2].w * lo.z_, projected[2].w * hi.z_);
+        if (!(nearest > 0)) {
+            return 0;
+        }
+        extent = std::max(1.0f, diameter * pass.logical_height_ * 0.5f / nearest);
+        if (extent > limits.maximum_) {
+            return 0;
+        }
+    }
+    const float innerX = 1.0f - (extent + 2.0f) / size.width_;
+    const float innerY = 1.0f - (extent + 2.0f) / size.height_;
     // An affine clip half-space contains the whole AABB when it contains all its corners.
     for (unsigned corner = 0; corner < 8; ++corner) {
         const auto clip = projected * glm::vec4{

@@ -20,7 +20,7 @@ typedef int32_t   s32;
 typedef int64_t   s64;
 typedef uintptr_t resource_size_t;
 typedef unsigned  gfp_t;
-typedef uint64_t dma_addr_t;
+typedef uint64_t  dma_addr_t;
 
 #define __iomem
 #ifdef __cplusplus

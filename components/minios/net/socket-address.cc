@@ -7,8 +7,10 @@
 
 #include "abi/syscall.h"
 #include "net/wire.h"
+#include "net/ipv6.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using namespace Abi;
@@ -28,7 +30,28 @@ int ReadEndpoint(
     const AddressSpace& space,
     uintptr_t           pointer,
     size_t              length,
-    Endpoint&           endpoint) noexcept {
+    Endpoint&           endpoint,
+    bool                ipv6,
+    bool                binding) noexcept {
+    if (ipv6) {
+        uint8_t bytes[28];
+        if (length < sizeof(bytes)) {
+            return -kInvalid;
+        }
+        if (!space.Read(bytes, pointer, sizeof(bytes))) {
+            return -kFault;
+        }
+        if (bytes[0] != kInet6 || bytes[1]) {
+            return -kUnsupported;
+        }
+
+        const auto address = ReadBe32(bytes + 20);
+        if (!Ipv6AddressMatches(bytes + 8, address) || (binding && address > kIpv6Host)) {
+            return binding ? -kAddressUnavailable : -kNetworkUnreachable;
+        }
+        endpoint = {binding || address ? address : 1, ReadBe16(bytes + 2), true};
+        return 0;
+    }
     uint8_t bytes[kSockaddrLength];
     if (length < sizeof(bytes)) {
         return -kInvalid;
@@ -63,17 +86,31 @@ bool WriteEndpoint(
     if (!space.Read(&capacity, size, sizeof(capacity))) {
         return false;
     }
-    const uint32_t actual = kSockaddrLength;
+
+    const uint32_t actual = endpoint.ipv6_ ? 28 : kSockaddrLength;
     const uint32_t copied = capacity < actual ? capacity : actual;
     if (!space.PrepareWrite(name, copied) || !space.PrepareWrite(size, sizeof(actual))) {
         return false;
     }
-    uint8_t bytes[kSockaddrLength]{};
-    bytes[0] = kInet;
-    WriteBe16(bytes + 2, endpoint.port_);
-    WriteBe32(bytes + 4, endpoint.address_);
-    return space.WriteDirect(name, bytes, copied) &&
+
+    return WriteEndpointBytes(space, endpoint, name, copied) &&
            space.WriteDirect(size, &actual, sizeof(actual));
+}
+
+bool WriteEndpointBytes(
+    AddressSpace& space,
+    Endpoint      endpoint,
+    uintptr_t     name,
+    unsigned      copied) noexcept {
+    uint8_t bytes[28]{};
+    bytes[0] = endpoint.ipv6_ ? kInet6 : kInet;
+    WriteBe16(bytes + 2, endpoint.port_);
+    if (endpoint.ipv6_) {
+        WriteIpv6Address(bytes + 8, endpoint.address_);
+    } else {
+        WriteBe32(bytes + 4, endpoint.address_);
+    }
+    return copied <= sizeof(bytes) && space.WriteDirect(name, bytes, copied);
 }
 
 /**
@@ -105,6 +142,7 @@ int WriteSocketOption(AddressSpace& space, int value, uintptr_t output, uintptr_
     if (!space.Read(&capacity, length, sizeof(capacity))) {
         return -kFault;
     }
+
     const uint32_t copied = capacity < sizeof(value) ? capacity : sizeof(value);
     if (!space.PrepareWrite(output, copied) || !space.PrepareWrite(length, sizeof(copied))) {
         return -kFault;

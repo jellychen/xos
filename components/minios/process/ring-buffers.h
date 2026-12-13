@@ -2,6 +2,7 @@
  * @file ring-buffers.h
  * @brief Process-scoped ownership of registered I/O pages.
  */
+
 #ifndef MINIOS_PROCESS_RING_BUFFERS_H
 #define MINIOS_PROCESS_RING_BUFFERS_H
 
@@ -56,16 +57,29 @@ private:
     /**
      * @brief Registration owner and reverse index for exit and image replacement.
      */
-    Process*      owner_;
-    RingBuffers*  next_;
+    Process* owner_;
+
+    /**
+     * @brief Next registration in the owner list.
+     */
+    RingBuffers* next_;
+
+    /**
+     * @brief Slot referencing this registration in the owner list.
+     */
     RingBuffers** link_;
 
     /**
-     * @brief Sparse vector heads and number of initialized entries.
+     * @brief Lazily allocated index pages pointing to the first pin chunk of each buffer.
      */
     BufferPins** pages_[2];
-    unsigned     count_;
+
+    /**
+     * @brief Number of registered buffer ranges.
+     */
+    unsigned count_;
 };
 
 }  // namespace XOS::MiniOS::Detail
+
 #endif

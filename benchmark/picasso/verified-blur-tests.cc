@@ -4,16 +4,104 @@
  */
 
 #include "components/picasso/picasso.h"
+#include "components/picasso/effect/box-blur-row.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <random>
 #include <vector>
 #include <stdexcept>
 #include <utility>
 
 namespace XOS::Picasso::Benchmark {
 namespace {
+
+/**
+ * @brief Compare every supported box radius against direct integer accumulation.
+ * @throws std::runtime_error On a wrong channel, normalization or output length.
+ */
+void CheckBoxWindows() {
+    /*
+     * Alternate extrema with nonuniform channels to stress reciprocal rounding.
+     * Short output tails catch reads beyond the final complete window.
+     */
+    std::mt19937 random(7109);
+    for (int radius = 1; radius <= 256; ++radius) {
+        const unsigned             taps = 2 * radius + 1;
+        std::vector<std::uint32_t> output(1 + radius % 37);
+        std::vector<std::uint32_t> input(output.size() + taps - 1);
+        for (auto& pixel : input) {
+            pixel = (random() & 1) ? random() : 0xffff0000u;
+        }
+        Detail::BoxBlurRow(input, output, radius);
+        for (std::size_t x = 0; x < output.size(); ++x) {
+            for (unsigned shift = 0; shift < 32; shift += 8) {
+                unsigned sum = 0;
+                for (unsigned i = 0; i < taps; ++i) {
+                    sum += (input[x + i] >> shift) & 255;
+                }
+                if (((output[x] >> shift) & 255) != (sum + radius) / taps) {
+                    throw std::runtime_error("Box filter differs from integer division");
+                }
+            }
+        }
+    }
+}
+
+/**
+ * @brief Verify edge extension, retained halos and in-place filtering independently.
+ * @throws std::runtime_error On a mismatch with three complete one-dimensional convolutions.
+ */
+void CheckBoxHalos() {
+    /*
+     * At sigma four the variance-matched window radii are three, three and four.
+     * Work one channel at a time and explicitly normalize every intermediate.
+     */
+    constexpr std::array<int, 3> kRadii{3, 3, 4};
+    constexpr int                kHalo = 10;
+    BlurWorkspace                workspace;
+    for (int size : {1, 2, 7, 8, 9, 33, 129}) {
+        for (bool vertical : {false, true}) {
+            for (auto edge : {BlurEdge::TRANSPARENT, BlurEdge::CLAMP}) {
+                Image                 image(vertical ? 17 : size, vertical ? size : 17);
+                std::vector<unsigned> samples(size + 2 * kHalo);
+                for (int i = 0; i < size; ++i) {
+                    const unsigned value = (i * 131 + 97) & 255;
+                    samples[i + kHalo]   = value;
+                    for (int line = 0; line < 17; ++line) {
+                        image.Row(vertical ? i : line)[vertical ? line : i] = value * 0x01010101u;
+                    }
+                }
+                if (edge == BlurEdge::CLAMP) {
+                    std::fill_n(samples.begin(), kHalo, samples[kHalo]);
+                    std::fill_n(samples.end() - kHalo, kHalo, samples[kHalo + size - 1]);
+                }
+                for (const int radius : kRadii) {
+                    std::vector<unsigned> next(samples.size() - 2 * radius);
+                    for (std::size_t i = 0; i < next.size(); ++i) {
+                        unsigned sum = 0;
+                        for (int tap = 0; tap <= 2 * radius; ++tap) {
+                            sum += samples[i + tap];
+                        }
+                        next[i] = (sum + radius) / (2 * radius + 1);
+                    }
+                    samples.swap(next);
+                }
+                const GaussianBlur blur(
+                    vertical ? 0 : 4, vertical ? 4 : 0, BlurQuality::FAST, edge);
+                blur.Apply(image, image, workspace);
+                for (int y = 0; y < image.Height(); ++y) {
+                    for (int x = 0; x < image.Width(); ++x) {
+                        if (image.Row(y)[x] != samples[vertical ? y : x] * 0x01010101u) {
+                            throw std::runtime_error("Box convolution halo mismatch");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 /**
  * @brief Exercises cached and direct filtering for scanline tails and page-size boundaries.
@@ -225,6 +313,8 @@ void CheckHalfByte(double crossing, unsigned lower) {
  * @brief Covers exact filter tiles, rounding boundaries and verified output cache transfers.
  */
 void TestVerifiedBlur() {
+    CheckBoxWindows();
+    CheckBoxHalos();
     BlurWorkspace workspace;
     CheckHalfByte(8.15268534691291, 12);
     CheckHalfByte(67.99935605304981, 1);

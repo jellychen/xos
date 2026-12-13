@@ -9,16 +9,20 @@
 #include "arch/arm-common/virt-interrupt.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using namespace Abi;
 
-// QEMU virt maps the PL031 data register at the start of this MMIO region.
+/*
+ * QEMU virt maps the PL031 data register at the start of this MMIO region.
+ */
 constexpr uintptr_t kRtcData = 0x09010000;
 
-constinit uint64_t g_suspended = 0;
+constinit uint64_t g_suspended  = 0;
 constinit uint64_t g_frequency  = 0;
 constinit uint64_t g_epoch      = 0;
+constinit uint64_t g_wallEpoch  = 0;
 constinit uint64_t g_network    = 0;
 constinit uint64_t g_threads    = 0;
 constinit uint64_t g_programmed = 0;
@@ -36,10 +40,12 @@ void ProgramEarliestDeadline() noexcept {
     if (earliest == 0) {
         asm volatile("msr cntp_ctl_el0, xzr; isb" ::: "memory");
     } else {
-        asm volatile("msr cntp_cval_el0, %0; msr cntp_ctl_el0, %1; isb"
-                     :
-                     : "r"(earliest > UINT64_MAX - g_suspended ? UINT64_MAX : earliest + g_suspended), "r"(1ull)
-                     : "memory");
+        asm volatile(
+            "msr cntp_cval_el0, %0; msr cntp_ctl_el0, %1; isb"
+            :
+            : "r"(earliest > UINT64_MAX - g_suspended ? UINT64_MAX : earliest + g_suspended),
+              "r"(1ull)
+            : "memory");
     }
 }
 
@@ -50,7 +56,13 @@ void ProgramEarliestDeadline() noexcept {
  */
 void InitializeClock() noexcept {
     asm volatile("mrs %0, cntfrq_el0" : "=r"(g_frequency));
-    g_epoch = CounterNow();
+
+    /*
+     * The RTC supplies whole seconds. Interpolate from a single boot sample
+     * instead of losing fractional seconds on every realtime deadline.
+     */
+    g_wallEpoch = *reinterpret_cast<volatile uint32_t*>(kRtcData);
+    g_epoch     = CounterNow();
     AcknowledgeDeadline();
     EnableVirtInterrupt(kDeadlineTimerIrq);
 }
@@ -70,7 +82,9 @@ uint64_t SuspendedTicks() noexcept {
 }
 
 void ResumeClock(uint64_t start) noexcept {
-    // CPU 0 owns the clock while other CPUs have no outstanding user slices.
+    /*
+     * CPU 0 owns the clock while other CPUs have no outstanding user slices.
+     */
     g_suspended += CounterNow() - start;
     AcknowledgeDeadline();
     ProgramEarliestDeadline();
@@ -102,18 +116,14 @@ unsigned ArmKernelAlarm(unsigned milliseconds) noexcept {
 }
 
 /**
- * @brief Exposes the boot-relative counter and the whole-second Virt PL031 wall clock.
+ * @brief Exposes the boot-relative counter and the RTC-anchored wall clock.
  * @param clock Selected POSIX clock.
  * @param resolution True to read the reported granularity.
  * @param result Clock result.
  * @return True for a supported clock.
  */
 bool ReadClock(int clock, bool resolution, TimeValue& result) noexcept {
-    if (clock == kClockRealtime) {
-        result = {resolution ? 1 : *reinterpret_cast<volatile uint32_t*>(kRtcData), 0};
-        return true;
-    }
-    if (clock != kClockMonotonic && clock != kClockBoottime) {
+    if (clock != kClockRealtime && clock != kClockMonotonic && clock != kClockBoottime) {
         return false;
     }
     if (resolution) {
@@ -122,10 +132,11 @@ bool ReadClock(int clock, bool resolution, TimeValue& result) noexcept {
             static_cast<int64_t>(tick / kNanosecondsPerSecond),
             static_cast<int64_t>(tick % kNanosecondsPerSecond)};
     } else {
-        const uint64_t elapsed = CounterNow() - g_epoch +
-                                 (clock == kClockBoottime ? g_suspended : 0);
-        result                 = {
-            static_cast<int64_t>(elapsed / g_frequency),
+        const uint64_t elapsed =
+            CounterNow() - g_epoch + (clock == kClockMonotonic ? 0 : g_suspended);
+        result = {
+            static_cast<int64_t>(
+                elapsed / g_frequency + (clock == kClockRealtime ? g_wallEpoch : 0)),
             static_cast<int64_t>(elapsed % g_frequency * kNanosecondsPerSecond / g_frequency)};
     }
     return true;

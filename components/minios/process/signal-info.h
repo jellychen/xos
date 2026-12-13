@@ -18,22 +18,27 @@ struct SignalInfo {
      * @brief One-based signal number.
      */
     unsigned number_;
+
     /**
      * @brief SI_* or signal-specific cause.
      */
     int code_;
+
     /**
      * @brief Sender PID for user and child notifications.
      */
     unsigned source_;
+
     /**
      * @brief Child status for SIGCHLD notifications.
      */
     unsigned status_;
+
     /**
      * @brief Faulting user address for a synchronous exception.
      */
     uintptr_t fault_;
+
     /**
      * @brief User-supplied sigval for SI_QUEUE.
      */

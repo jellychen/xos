@@ -14,16 +14,23 @@
 #include "drivers/platform-bus.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// The FPGA exposes eight 16550 registers at eight-byte intervals in MIPS kseg1.
+/*
+ * The FPGA exposes eight 16550 registers at eight-byte intervals in MIPS kseg1.
+ */
 constexpr uintptr_t kUartBase       = 0xbf000900;
 constexpr uintptr_t kRegisterStride = 8;
 
-// QEMU's Malta FPGA UART uses a 230400-baud base clock.
+/*
+ * QEMU's Malta FPGA UART uses a 230400-baud base clock.
+ */
 constexpr uint16_t kBaudDivisor = 2;
 
-// QEMU Malta supplies a 320 MHz reference and the 24Kf Count clock divides it by two.
+/*
+ * QEMU Malta supplies a 320 MHz reference and the 24Kf Count clock divides it by two.
+ */
 constexpr uint32_t kTicksPerMillisecond = 160000;
 constexpr uint32_t kTimerPending        = 1u << 30;
 constexpr uint32_t kTimerMask           = 1u << 15;

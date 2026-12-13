@@ -12,6 +12,8 @@ Nerion 是宿主驱动的 C++20 渲染模块，C++ API 位于 `XOS::Nerion` 命�
 
 [Crypto](components/crypto/README.md) 提供独立的 C++20 密码学库，模块文档包含 Node.js API 逐项对照。
 
+[Seal 插件签名与验签](components/seal/README.md) 提供命令行工具和 C++20 库，为动态库、可执行文件和普通二进制生成独立的 `.sig` 文件。
+
 [Barcode 二维码扫描](#barcode-二维码扫描) 从灰度或彩色像素读取一个二维码，适用于相机画面和已有图像。
 
 [Barcode Creator 二维码生成](components/barcode-creator/README.md) 将 UTF-8 文本生成指定像素尺寸的二维码。
@@ -43,6 +45,7 @@ UI 控件可在 [components/ui/xmake.config.lua](components/ui/xmake.config.lua)
 - UI 通过独立的 `flexbox-layouter` 库使用 Yoga 3.2.1。构建前将完整工作副本中包含本项目布局优化的源码复制到 `components/flexbox-layouter/yoga/`。[单独构建布局库](components/flexbox-layouter/README.md)
 - Interpreter 的内置后端使用 QuickJS-NG v0.15.1。构建前将完整工作副本中包含本项目修改的引擎源码复制到 `components/interpreter/quickjs/upstream/`。也可按模块说明配置外部 SDK。[Interpreter 构建说明](components/interpreter/README.md)
 - Picasso 的曲线布尔内核使用本地改写的 Skia chrome-m144 PathOps 代码。构建 Picasso 前，从完整工作副本恢复 `components/picasso/geometry/boolean/` 中 `.gitignore` 列出的文件和目录。[曲线布尔内核说明](components/picasso/geometry/boolean/README.md)
+- Picasso XPU 的三角剖分使用本地改写的 Skia chrome-m144 Ganesh 代码。启用 XPU 前，从完整工作副本恢复 `components/picasso/xpu/core/` 中 `.gitignore` 列出的源码文件。
 - Nerion 的 cgltf 1.15、Draco 1.5.9、libwebp 1.6.0、libavif 1.4.2、dav1d 1.5.5、Basis Universal v2.50 和 Zstandard v1.6.0 放在 `components/nerion/asset/` 下各格式的 `vendor/` 目录。Meshopt v1.0 的头文件和三个编解码实现放在 `components/nerion/asset/meshopt/`。这些目录的项目本地版本包含编译配置、符号前缀或源码裁剪，请按原路径复制。
 - Nerion 的 SMAA 查找纹理可用 `python3 components/nerion/postprocess/pass/generate-smaa-lookup.py /path/to/SMAAPass.js` 生成。需要 FFmpeg 和 Three.js r187 的 `examples/jsm/postprocessing/SMAAPass.js`。[固定版本的源文件](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/postprocessing/SMAAPass.js)
 - RobotExpressive 模型和 Themesberg Dashboard 的参考图、字体、头像及图标用于可选样例。恢复路径和上游出处见 [桌面样例资料](benchmark/samples/desktop/assets/README.md)和 [Dashboard 验收文档](benchmark/ui/samples/design/dashboard/design-qa.md)。
@@ -660,6 +663,51 @@ const auto surfaceVersion = sharedSurface->Version();
 ```
 
 相同版本可复用材质快照和已有的 GPU 材质参数。相机、物体矩阵、实例颜色等绘制输入仍会随帧变化。给共享材质的下一版本换贴图后，引用它的节点会一起更新。使用静态累积 TAA 的 View 修改材质后，可调用 `ResetTaa()` 让它重新采样。
+
+#### 体渲染和渐进光照贴图
+
+把稠密标量场作为普通节点加入场景。数据按 X、Y、Z 的顺序排列，X 变化最快。构造时会复制数据，原数组可以释放。下面的例子生成一个球形密度场。
+
+```cpp
+#include <nerion/renderable/volume.h>
+#include <nerion/scene/scene.h>
+#include <glm/geometric.hpp>
+#include <vector>
+
+void AddField(XOS::Nerion::Scene& scene) {
+    using XOS::Nerion::Volume;
+
+    constexpr int side = 64;
+    std::vector<float> data(side * side * side);
+    for (int z = 0; z < side; ++z) {
+        for (int y = 0; y < side; ++y) {
+            for (int x = 0; x < side; ++x) {
+                const auto p = (glm::vec3(x, y, z) + 0.5f) / float(side) - 0.5f;
+                data[(z * side + y) * side + x] = 1.0f - glm::length(p);
+            }
+        }
+    }
+    auto field = scene.CreateChild<Volume>(glm::ivec3(side), std::span<const float>(data));
+    field->SetSampling(Volume::Mode::GRADIENT, 0.65f, 128);
+}
+```
+
+默认局部包围盒为中心在原点、边长为 1 的立方体。用 `SetBounds` 设定实际范围，用 `SetInstances` 让多个实例共享体数据，传空列表会恢复单个实例。坐标着色选 `POSITION`，梯度着色选 `GRADIENT`。等值面选 `ISOSURFACE`，最大强度投影选 `MAXIMUM`，后两种可以通过 `SetColorMap(colors, low, high, true)` 打开色表过滤。当前支持标量数组，文件解析由调用方完成。
+
+普通模式下，Metal、GLES 3、Vulkan 和 D3D12 都可以直接采样三维纹理。创建渲染器时会查询设备的纹理尺寸与过滤能力。Metal 需要支持 32 位浮点过滤，GLES 需要 `GL_OES_texture_float_linear` 且二维纹理最大边长至少为 4096。Vulkan 和 D3D12 需要支持 R8 UNORM、R32 浮点三维纹理和 RGBA32F 色表的线性过滤。只有所有标量都能无损还原时才压成 8 位，否则保留 32 位浮点。相机移动时复用体数据和实例矩阵，光线命中点写入场景深度。
+
+重复绘制时按场景复用投影。修改色表、采样参数、包围盒、实例、相机或目标尺寸都会重新计算投影。
+
+- Metal 和 GLES 每台设备最多保留一组颜色与深度投影，纹理数据预算为 32 MiB。复用时仍与其他物体进行深度测试。
+- Vulkan 和 D3D12 在独立场景仅有一个不透明体绘制批次，且后续步骤无需采样深度时，第二次连续绘制相同投影会在 GPU 上保存颜色，后续可直接作为合成或输出转换的输入。每个合成器最多保留一份这样的颜色结果，颜色数据上限为 32 MiB。背景、雾和裁剪变化会使缓存失效。混合几何场景每帧计算实际命中深度。
+
+原生路径每个体最多支持 67,108,864 个标量、1,048,576 个实例和 4,096 个色表项，每轴还受设备纹理尺寸限制。超出限制、设备不支持、半透明体或需要屏幕空间光照附加输出时使用 CPU 投影。开启 TBB 时分块并行，命中的点参与 GPU 深度测试。性能测试需分别记录固定与移动视角。用 `nerion_volume_tests` 验证单切片、遮挡、缓存失效和 4× MSAA。可用 `--backend=metal`、`--backend=gles`、`--backend=vulkan` 或 `--backend=d3d12` 选择已编译的后端。以下命令在同一设备上重复 32 轮创建与销毁场景。
+
+```sh
+xmake run nerion_volume_tests --backend=gles --angle-dir="$ANGLE_LIBRARY_DIR" --stress
+```
+
+静态场景可以用 `<nerion/scene/light/progressive-light-map.h>` 中的 `ProgressiveLightMap`。各接收物需要提前展开到互不重叠的同一 UV 图集。先对每个物体调用 `atlas.Add(*mesh->GetGeometry(), world)`，再按帧调用 `atlas.Accumulate(lights, 1.0f / frameNumber)`，帧号从 1 开始。`DirectionalSample` 的方向指向光源，正交阴影矩阵需将世界坐标映射到 [0,1] 的纹理坐标与深度，分辨率为 0 可关闭该光源的阴影。用 `atlas.Snapshot()` 生成可由多个 Phong 或 Lambert 材质共享的线性光照贴图，赋给材质的 `light_map_` 并调用 `MarkNeedsUpdate()`。物体形状、UV 或变换变化后重建图集。
 
 ### 5. 加载模型并推进动画
 
@@ -2546,6 +2594,8 @@ const auto asset = XOS::Nerion::GLTFLoader{}.Load(
 给 `scene.environment_` 赋值即可启用 IBL。`Environment::Studio()` 提供棚拍光源，`Environment::LoadHdr(path)` 加载 Radiance HDR 或以 sRGB 为底图的 Ultra HDR JPEG 全景图。Ultra HDR 导入按增益图重建线性辐射值，适用于使用 XMP 或以底图色域为工作空间的 ISO 21496-1 图像。导入时按 sRGB 解码底图，其他 ICC 色域需在导入前转换。 [Ultra HDR 图像格式](https://developer.android.com/media/platform/hdr-image-format)
 
 从 Three.js r187 移植场景时，可用 `Environment::LoadHdr(path, Environment::Resolution::AUTO, Environment::HdrDecoding::THREE_JS_R187)` 复现其 Radiance RGBE 或 XMP Ultra HDR 加载策略，包括预滤前的半浮点取值。默认策略仍保留完整场景辐射值。
+
+如果已有预过滤的 HDR 立方体贴图，可把 KTX2 文件字节直接传给 `Environment::FromPrefilteredKtx2(bytes)`。将返回值同时赋给 `scene.environment_` 和 `scene.background_environment_`，光照和背景就能共享一份纹理。此接口需要启用 KTX2，输入为线性 UASTC HDR 4×4 的六面立方体，使用文件立方体的 X 轴方向。每面的边长从 256 或 512 逐级减半到 8，归一化层级为 `roughness * (2 - roughness)`。普通缩小生成的 mip 不具备这种光照含义。此路径保留已有的过滤结果，不提取环境阴影光源。
 
 在小窗口里显示高分辨率全景，或者旋转相机时天空的亮点闪烁，可以显式选择 `MIPMAPPED_SKY`。下例让场景照明和背景共用同一个环境对象。
 

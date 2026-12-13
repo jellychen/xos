@@ -46,10 +46,14 @@ void StartSecondaryCpus() noexcept;
  */
 [[nodiscard]] unsigned CpuCount() noexcept;
 
-/** @brief Returns the number of CPUs available for dispatch, including the boot CPU. */
+/**
+ * @brief Returns the number of CPUs available for dispatch, including the boot CPU.
+ */
 [[nodiscard]] unsigned OnlineCpuCount() noexcept;
 
-/** @brief Returns the logical CPU for an MPIDR affinity or CpuCount() if absent. */
+/**
+ * @brief Returns the logical CPU for an MPIDR affinity or CpuCount() if absent.
+ */
 [[nodiscard]] unsigned CpuForAffinity(uint64_t affinity) noexcept;
 
 /**
@@ -71,7 +75,9 @@ void StartSecondaryCpus() noexcept;
  */
 [[nodiscard]] unsigned FindIdleCpu() noexcept;
 
-/** @brief Reports secondary CPU slice and local syscall totals. */
+/**
+ * @brief Reports secondary CPU slice and local syscall totals.
+ */
 void PrintWorkerStatistics() noexcept;
 
 /**

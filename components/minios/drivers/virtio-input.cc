@@ -12,13 +12,18 @@
 #include "drivers/mmio.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// Keyboard and tablet event rings.
+/*
+ * Keyboard and tablet event rings.
+ */
 constexpr unsigned kSupportedDevices = 2;
 constexpr unsigned kQueueSize        = 64;
 
-// MMIO register offsets in bytes.
+/*
+ * MMIO register offsets in bytes.
+ */
 constexpr uintptr_t kQueueSelect      = 0x030;
 constexpr uintptr_t kQueueMax         = 0x034;
 constexpr uintptr_t kQueueCount       = 0x038;
@@ -36,14 +41,17 @@ struct Descriptor {
      * @brief Guest physical event address.
      */
     uint64_t address_;
+
     /**
      * @brief Writable event buffer length in bytes.
      */
     uint32_t length_;
+
     /**
      * @brief Device write permission.
      */
     uint16_t flags_;
+
     /**
      * @brief Unused next descriptor index.
      */
@@ -82,7 +90,9 @@ public:
             return false;
         }
 
-        // Each available descriptor is independent and owns one eight-byte device-write buffer.
+        /*
+         * Each available descriptor is independent and owns one eight-byte device-write buffer.
+         */
         size_ = capacity >= kQueueSize ? kQueueSize : 32;
         for (unsigned index = 0; index < size_; ++index) {
             descriptions_[index] = {
@@ -112,7 +122,10 @@ public:
         if (base_ == 0 || capacity == 0) {
             return 0;
         }
-        // The used header's high half is an independently published 16-bit index.
+
+        /*
+         * The used header's high half is an independently published 16-bit index.
+         */
         const auto     published = static_cast<uint16_t>(used_[0] >> 16);
         const uint16_t available = static_cast<uint16_t>(published - consumed_);
         if (available == 0 || available > size_) {
@@ -148,10 +161,12 @@ private:
      * @brief Transport base, or zero for an unused queue.
      */
     uintptr_t base_;
+
     /**
      * @brief Cursor in the device-written completion ring.
      */
     uint16_t consumed_;
+
     /**
      * @brief Size of the negotiated split queue, either 32 or 64 entries.
      */
@@ -161,14 +176,17 @@ private:
      * @brief Driver-owned DMA descriptor table.
      */
     alignas(16) Descriptor descriptions_[kQueueSize];
+
     /**
      * @brief Flags, index and descriptor IDs.
      */
     alignas(2) volatile uint16_t available_[2 + kQueueSize];
+
     /**
      * @brief Header and device completions.
      */
     alignas(4) volatile uint32_t used_[1 + kQueueSize * 2];
+
     /**
      * @brief Buffers written by the VirtIO device.
      */
@@ -207,6 +225,7 @@ ProbeResult ProbeInput(Device& device) noexcept {
         if (queue) {
             continue;
         }
+
         const uintptr_t page = ClaimDmaFrame();
         if (!page) {
             return ProbeResult::DEFER;

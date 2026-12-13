@@ -126,7 +126,7 @@ void BindCapture(
 }  // namespace
 
 /**
- * @brief Record a one-bounce reflected capture for each front-facing mirror in the main draw list.
+ * @brief Record mirror dependencies before recording their consumer.
  * @param frame Recorder that owns all attachment indices and appended draw packets.
  * @param scene Source scene, traversed anew from the reflected camera.
  * @param camera Source View's camera used to compute the reflected pose.
@@ -134,20 +134,41 @@ void BindCapture(
  * @param aspect Original View projection aspect.
  * @param viewport Original clip mapping from logical View to its raster extent.
  */
-void AppendPlanarReflections(
+static void RecordReflections(
     Frame&          frame,
     const Scene&    scene,
     const Camera&   camera,
     const DrawPass& draw,
     float           aspect,
-    ClipScale       viewport) {
+    ClipScale       viewport,
+    std::vector<PlanarCapture>& live,
+    bool            nested) {
     // The mirror camera flips the horizontal basis while the shader samples counter-flipped UVs.
     viewport.offset_x_              = -viewport.offset_x_;
     const auto&       sourceLights = frame.lighting_[draw.lighting_];
     const auto&               pose = sourceLights.world_to_view_;
     const glm::vec3            up{pose[0][1], pose[1][1], pose[2][1]};
     const glm::vec3            eye{sourceLights.camera_};
-    std::vector<PlanarCapture> live;
+    /*
+     * Bound the second bounce to an unambiguous pair. No extra captures
+     * are allocated for a single reflector or an arbitrarily large array.
+     * Never reuse an ancestor target for a different virtual camera.
+     */
+    const auto base = live.size();
+    const Reflector* pair[2]{};
+    unsigned count = 0;
+    if (!nested) {
+        for (std::size_t i = draw.first_; i < draw.first_ + draw.count_; ++i) {
+            const auto* candidate = frame.draws_[i].reflector_;
+            if (candidate && candidate != pair[0] && candidate != pair[1]) {
+                if (count == 2) {
+                    count = 0;
+                    break;
+                }
+                pair[count++] = candidate;
+            }
+        }
+    }
     for (std::size_t index = draw.first_; index < draw.first_ + draw.count_; ++index) {
         const auto& receiver = frame.draws_[index];
         const auto* mirror   = receiver.reflector_;
@@ -183,7 +204,7 @@ void AppendPlanarReflections(
         const float pixelRatio =
             draw.pixel_ratio_ * static_cast<float>(extent.height_) / size.height_;
         const glm::vec4 plane{normal, -glm::dot(normal, point)};
-        const auto      compatible = std::ranges::find_if(live, [&](const PlanarCapture& capture) {
+        const auto      compatible = std::ranges::find_if(live.begin() + base, live.end(), [&](const PlanarCapture& capture) {
             const auto& target = frame.targets_[capture.target_];
             return capture.plane_ == plane && capture.bias_ == options.clip_bias_ &&
                    target.size_ == extent && target.samples_ == samples &&
@@ -194,7 +215,10 @@ void AppendPlanarReflections(
             BindCapture(frame, index, *compatible, options, eye - point);
             continue;
         }
-        const ReflectedCamera reflected(camera, aspect, up, point, normal, options.clip_bias_);
+        ReflectedCamera reflected(camera, aspect, up, point, normal, options.clip_bias_);
+        if (count == 2) {
+            reflected.secondary_ = mirror == pair[0] ? pair[1] : pair[0];
+        }
         const auto            capture =
             AcquirePlanarTarget(frame, extent, samples, depth, scene.mirrored_msaa_, live);
         live.push_back({plane, options.clip_bias_, capture});
@@ -241,7 +265,7 @@ void AppendPlanarReflections(
             shadows->uniforms_.raster_.w = draw.shadows_ ? draw.shadows_->uniforms_.raster_.w : 0.0f;
             frame.shadow_plans_.push_back(std::move(shadows));
         }
-        AppendSceneRaster(frame, DrawPass{
+        const DrawPass pass{
             .target_             = capture,
             .clip_               = {0, 0, extent.width_, extent.height_},
             .first_              = first,
@@ -256,13 +280,38 @@ void AppendPlanarReflections(
             .clear_color_        = draw.clear_color_,
             .transmission_backfaces_enabled_ = draw.transmission_backfaces_enabled_,
             .environment_target_ = draw.environment_target_
-        });
+        };
         if (depth) {
             live.back().inverse_     = glm::inverse(lights.world_to_clip_);
             live.back().inverse_far_ = camera.IsOrthographic() ? 0 : 1 / camera.FarPlane();
         }
+        if (reflected.secondary_) {
+            /*
+             * The nested pass can reallocate both vectors. Finish all work
+             * using lights first and keep the parent attachment reserved
+             * until its consumer has been recorded.
+             */
+            const auto parent = live.size();
+            RecordReflections(frame, scene, reflected, pass, aspect, viewport, live, true);
+            live.resize(parent);
+        }
+        AppendSceneRaster(frame, pass);
         BindCapture(frame, index, live.back(), options, eye - point);
     }
+}
+
+/**
+ * @brief Resolve visible planar mirrors using frame-local scratch targets.
+ */
+void AppendPlanarReflections(
+    Frame&          frame,
+    const Scene&    scene,
+    const Camera&   camera,
+    const DrawPass& draw,
+    float           aspect,
+    ClipScale       viewport) {
+    std::vector<PlanarCapture> live;
+    RecordReflections(frame, scene, camera, draw, aspect, viewport, live, false);
 }
 
 }  // namespace XOS::Nerion::Detail

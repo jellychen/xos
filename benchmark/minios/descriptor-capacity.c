@@ -1,4 +1,8 @@
-/* Exercise sparse descriptors, shared open descriptions and frame recovery in MiniOS. */
+/**
+ * @file descriptor-capacity.c
+ * @brief Exercise sparse descriptors, shared open descriptions and frame recovery in MiniOS.
+ */
+
 #include "user/include/errno.h"
 #include "user/include/semaphore.h"
 #include "user/include/stdlib.h"
@@ -42,7 +46,9 @@ enum {
 static struct pollfd      entries[FD_SETSIZE];
 static struct epoll_event events[kSources];
 
-/* Exercise all four sparse ranges and close-on-exec on a different page. */
+/*
+ * Exercise all four sparse ranges and close-on-exec on a different page.
+ */
 static void CheckInheritance(char** environment) {
     int first = eventfd(0, EFD_NONBLOCK);
     CHECK(first == 3 && dup2(first, kLast) == kLast);
@@ -86,7 +92,9 @@ static void CheckInheritance(char** environment) {
     CHECK(!close(255) && !close(256) && !close(700) && !close(kLast));
 }
 
-/* Retire ready watches from both ends of each intrusive list, then reuse the pages. */
+/*
+ * Retire ready watches from both ends of each intrusive list, then reuse the pages.
+ */
 static void CheckEvents(void) {
     int                sets[kSets], sources[kSources];
     struct epoll_event watch = {.events = EPOLLIN | EPOLLET};
@@ -165,7 +173,9 @@ static void CheckFiles(void) {
     }
 }
 
-/* Colliding ports must survive arbitrary close order and immediate port reuse. */
+/*
+ * Colliding ports must survive arbitrary close order and immediate port reuse.
+ */
 static void CheckSockets(void) {
     int                sockets[40];
     int                sender  = socket(AF_INET, SOCK_DGRAM, 0);
@@ -203,12 +213,14 @@ static int ReceiveBudget(int fd) {
     return value;
 }
 
-/* Check shared socket budgets, global defaults, FIFO preservation and closing an unread queue. */
+/*
+ * Check shared socket budgets, global defaults, FIFO preservation and closing an unread queue.
+ */
 static void CheckReceiveBudgets(void) {
     const char* initial = "net.core.rmem_default";
     const char* maximum = "net.core.rmem_max";
-    size_t size = 0;
-    int old, limit, value = 16384;
+    size_t      size    = 0;
+    int         old, limit, value = 16384;
     CHECK(!sysctlbyname(initial, 0, &size, 0, 0) && size == sizeof(old));
     CHECK(sysctlbyname("net.core.rmem", 0, &size, 0, 0) == -1 && errno == ENOENT);
     int sender = socket(AF_INET, SOCK_DGRAM, 0);
@@ -228,11 +240,13 @@ static void CheckReceiveBudgets(void) {
     }
     int status;
     CHECK(child > 0 && waitpid(child, &status, 0) == child && !status);
-    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+    int fd    = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
     int alias = dup(fd);
     CHECK(fd >= 0 && alias >= 0 && ReceiveBudget(fd) == 16384);
     struct sockaddr_in address = {
-        .sin_family = AF_INET, .sin_port = htons(31821), .sin_addr = {.s_addr = htonl(INADDR_LOOPBACK)}};
+        .sin_family = AF_INET,
+        .sin_port   = htons(31821),
+        .sin_addr   = {.s_addr = htonl(INADDR_LOOPBACK)}};
     const struct sockaddr* target = (const struct sockaddr*)&address;
     CHECK(!bind(fd, target, sizeof(address)));
     value = 0x7fffffff;
@@ -307,7 +321,9 @@ static void CheckLimit(void) {
     CHECK(open("/fd-data", O_RDONLY) == -1 && errno == ENOENT);
 }
 
-/* Reach real frame exhaustion on small boots, and demand identical capacity on retry. */
+/*
+ * Reach real frame exhaustion on small boots, and demand identical capacity on retry.
+ */
 static void CheckPipes(void) {
     int ends[160][2];
     int previous = 0;
@@ -329,7 +345,9 @@ static void CheckPipes(void) {
     }
 }
 
-/* Cover full ring ownership transfer, wrapped prefixes, tee, readiness and EOF. */
+/*
+ * Cover full ring ownership transfer, wrapped prefixes, tee, readiness and EOF.
+ */
 static void CheckStreamSplice(void) {
     int stream[2], relay[2];
     CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, stream) && !pipe(relay));
@@ -388,7 +406,9 @@ static void CheckSplice(void) {
     CHECK(!close(set) && !close(a[0]) && !close(b[0]) && !close(b[1]));
 }
 
-/* A virtual span larger than boot RAM must only allocate private pages on write. */
+/*
+ * A virtual span larger than boot RAM must only allocate private pages on write.
+ */
 static void CheckMappings(void) {
     enum {
         span = 32 * 1024 * 1024
@@ -439,15 +459,19 @@ static void CheckMappings(void) {
 void StartPressureRing(void);
 void CheckPressureRing(int fd, int expected);
 
-/* Force partial descriptor inheritance, then verify that no frame or alias leaked. */
+/*
+ * Force partial descriptor inheritance, then verify that no frame or alias leaked.
+ */
 static int CheckPressure(void) {
     static void* pages[512];
     int          count = 0;
-    int channels[2];
+    int          channels[2];
     StartPressureRing();
-    int udp = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+    int                udp     = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
     struct sockaddr_in address = {
-        .sin_family = AF_INET, .sin_port = htons(31822), .sin_addr = {.s_addr = htonl(INADDR_LOOPBACK)}};
+        .sin_family = AF_INET,
+        .sin_port   = htons(31822),
+        .sin_addr   = {.s_addr = htonl(INADDR_LOOPBACK)}};
     const struct sockaddr* target = (const struct sockaddr*)&address;
     CHECK(udp >= 0 && !bind(udp, target, sizeof(address)));
     CHECK(sendto(udp, "a", 1, 0, target, sizeof(address)) == 1);
@@ -462,7 +486,10 @@ static int CheckPressure(void) {
         pages[count++] = page;
     }
     CHECK(count > 1 && count < 512 && errno == ENOMEM);
-    /* The next packet needs a fresh slab. UDP drops only the new arrival. */
+
+    /*
+     * The next packet needs a fresh slab. UDP drops only the new arrival.
+     */
     CHECK(sendto(udp, "c", 1, 0, target, sizeof(address)) == 1);
     CHECK(dup2(1, kLast) == -1 && errno == ENOMEM);
     CHECK(dup2(2, 314) == 314);
@@ -495,7 +522,9 @@ static int CheckPressure(void) {
     return count;
 }
 
-/* Cover both independent handle growth and the old fixed transport limits. */
+/*
+ * Cover both independent handle growth and the old fixed transport limits.
+ */
 static void CheckDynamicDevices(void) {
     int                listeners[64], masters[16];
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr = {htonl(INADDR_LOOPBACK)}};
@@ -525,7 +554,9 @@ static void CheckDynamicDevices(void) {
     }
 }
 
-/* A sparse highest descriptor must not consume one million slots of physical storage. */
+/*
+ * A sparse highest descriptor must not consume one million slots of physical storage.
+ */
 static void CheckSparseLimits(void) {
     enum {
         top   = 1048575,
@@ -591,7 +622,9 @@ static void FileBusError(int number) {
     _exit(number == SIGBUS ? 73 : 74);
 }
 
-/* Truncating a resident page revokes every alias, including the parent's after fork. */
+/*
+ * Truncating a resident page revokes every alias, including the parent's after fork.
+ */
 static void CheckFileFaults(int pressure) {
     int fd = open("/fault-map", O_RDWR | O_CREAT | O_TRUNC, 0600);
     CHECK(fd >= 0 && !ftruncate(fd, 16384));
@@ -602,7 +635,7 @@ static void CheckFileFaults(int pressure) {
     CHECK(!msync(view, 16384, MS_ASYNC));
     CHECK(!pressure || CheckPressure() == freeBefore);
     CHECK(!mprotect(view + 8192, 4096, PROT_READ));
-    int status;
+    int   status;
     pid_t child = fork();
     CHECK(child >= 0);
     if (!child) {
@@ -615,11 +648,14 @@ static void CheckFileFaults(int pressure) {
     CHECK(!pressure || CheckPressure() < freeBefore);
     CHECK(!mprotect(view + 8192, 4096, PROT_READ | PROT_WRITE));
     view[8192] = 'w';
-    // The destination has never been touched by user code.
+
+    /*
+     * The destination has never been touched by user code.
+     */
     CHECK(pread(fd, view, 1, 8192) == 1 && view[0] == 'w');
     CHECK(!munmap(view + 4096, 4096));
-    unsigned char* replacement = mmap(0, 4096, PROT_READ | PROT_WRITE,
-                                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    unsigned char* replacement =
+        mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     CHECK(replacement == view + 4096);
     replacement[0] = 'r';
 
@@ -636,12 +672,17 @@ static void CheckFileFaults(int pressure) {
     CHECK(!ftruncate(fd, 16384));
     CHECK(((volatile unsigned char*)view)[8192] == 0);
     CHECK(pwrite(fd, "x", 1, 12288) == 1 && !close(fd) && !unlink("/fault-map"));
-    // An unpopulated reservation keeps its inode even after unlink and fd removal.
+
+    /*
+     * An unpopulated reservation keeps its inode even after unlink and fd removal.
+     */
     CHECK(((volatile unsigned char*)view)[12288] == 'x');
     CHECK(!munmap(view, 16384));
 }
 
-/* Test resident and faulting copies, holes, packed-file moves and EOF clipping. */
+/*
+ * Test resident and faulting copies, holes, packed-file moves and EOF clipping.
+ */
 static void CheckSharedSync(void) {
     const int prefix = open("/prefix", O_CREAT | O_RDWR | O_TRUNC, 0600);
     CHECK(prefix >= 0 && !ftruncate(prefix, 3));
@@ -649,7 +690,7 @@ static void CheckSharedSync(void) {
     CHECK(fd >= 0 && !ftruncate(fd, 8195));
     unsigned char* page = mmap(0, 12288, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     CHECK(page != MAP_FAILED);
-    page[0] = 1;
+    page[0]    = 1;
     page[4095] = 2;
     page[4096] = 3;
     page[8194] = 4;
@@ -672,7 +713,9 @@ static void CheckSharedSync(void) {
     CHECK(!close(fd) && !close(prefix) && !unlink("/prefix") && !unlink("/shared-sync"));
 }
 
-/* Independent descriptions, fork, truncation, private snapshots and unlink all share one inode. */
+/*
+ * Independent descriptions, fork, truncation, private snapshots and unlink all share one inode.
+ */
 static void CheckFileCache(void) {
     int fd = open("/mapped", O_CREAT | O_RDWR | O_TRUNC, 0600);
     CHECK(fd >= 0 && !ftruncate(fd, 8192));
@@ -717,7 +760,9 @@ static void CheckFileCache(void) {
     CHECK(!munmap(a, 4096) && !close(fd) && !unlink("/mapped"));
 }
 
-/* Resize a wrapped pipe through an alias without dropping data or weakening atomic writes. */
+/*
+ * Resize a wrapped pipe through an alias without dropping data or weakening atomic writes.
+ */
 static void CheckPipeResize(void) {
     int fds[2], dst[2];
     CHECK(!pipe2(fds, O_NONBLOCK) && !pipe(dst));
@@ -744,7 +789,9 @@ static void CheckPipeResize(void) {
     CHECK(!close(fds[0]) && !close(fds[1]) && !close(alias) && !close(dst[0]) && !close(dst[1]));
 }
 
-/* Lowered ceilings affect future allocations and propagate into forked processes. */
+/*
+ * Lowered ceilings affect future allocations and propagate into forked processes.
+ */
 static void CheckResourceLimits(void) {
     struct rlimit old, ceiling = {64 * 1024 * 1024, RLIM_INFINITY};
     CHECK(!prlimit(0, RLIMIT_AS, &ceiling, &old) && old.rlim_cur == RLIM_INFINITY);
@@ -766,8 +813,10 @@ static void CheckResourceLimits(void) {
     CHECK(ftruncate(fd, 4) == -1 && errno == EFBIG);
     CHECK(!setrlimit(RLIMIT_FSIZE, &old) && !ftruncate(fd, 4));
 
-    // Remote limits must affect the target's allocator and file writes, while
-    // copying old values into the caller's private stack after fork.
+    /*
+     * Remote limits must affect the target's allocator and file writes, while
+     * copying old values into the caller's private stack after fork.
+     */
     int gate[2];
     CHECK(!pipe(gate));
     const pid_t target = fork();
@@ -800,7 +849,9 @@ static void CheckResourceLimits(void) {
     CHECK(!close(fd) && !unlink("/limited"));
 }
 
-/* Exercise all four metadata frames and verify rollback at a bad final range. */
+/*
+ * Exercise all four metadata frames and verify rollback at a bad final range.
+ */
 static void CheckLargeVectors(void) {
     int ends[2];
     CHECK(sysconf(_SC_IOV_MAX) == 1024 && sysconf(_SC_PAGESIZE) == 4096);
@@ -829,13 +880,15 @@ static void CheckLargeVectors(void) {
 
 void CheckRings(int large);
 
-/* Backlog pressure, copy faults and receiver exhaustion must not leak aliases. */
+/*
+ * Backlog pressure, copy faults and receiver exhaustion must not leak aliases.
+ */
 static void CheckLocalRollback(void) {
-    struct sockaddr_un name = {.sun_family = AF_UNIX, .sun_path = "/queue.sock"};
-    struct sockaddr* path = (struct sockaddr*)&name;
-    int listener = socket(AF_UNIX, SOCK_STREAM, 0);
-    int first = socket(AF_UNIX, SOCK_STREAM, 0);
-    int second = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    struct sockaddr_un name     = {.sun_family = AF_UNIX, .sun_path = "/queue.sock"};
+    struct sockaddr*   path     = (struct sockaddr*)&name;
+    int                listener = socket(AF_UNIX, SOCK_STREAM, 0);
+    int                first    = socket(AF_UNIX, SOCK_STREAM, 0);
+    int                second   = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
     CHECK(first >= 0 && second >= 0 && listener >= 0);
     CHECK(!bind(listener, path, sizeof(name)) && !listen(listener, 0));
     CHECK(!connect(first, path, sizeof(name)));
@@ -850,16 +903,27 @@ static void CheckLocalRollback(void) {
 
     int channel[2];
     CHECK(!pipe(channel));
+
     union {
+        /**
+         * @brief Alignment required for the ancillary header.
+         */
         struct cmsghdr header;
+
+        /**
+         * @brief Control storage for one descriptor at the capacity boundary.
+         */
         unsigned char buffer[CMSG_SPACE(sizeof(int))];
-    } control = {0};
-    struct iovec vector = {&byte, 1};
-    struct msghdr message = {.msg_iov = &vector, .msg_iovlen = 1,
-                             .msg_control = control.buffer, .msg_controllen = sizeof(control)};
-    control.header.cmsg_type = SCM_RIGHTS;
+    } control             = {0};
+    struct iovec  vector  = {&byte, 1};
+    struct msghdr message = {
+        .msg_iov        = &vector,
+        .msg_iovlen     = 1,
+        .msg_control    = control.buffer,
+        .msg_controllen = sizeof(control)};
+    control.header.cmsg_type  = SCM_RIGHTS;
     control.header.cmsg_level = SOL_SOCKET;
-    control.header.cmsg_len = sizeof(control) + 1;
+    control.header.cmsg_len   = sizeof(control) + 1;
     CHECK(sendmsg(first, &message, 0) == -1 && errno == EINVAL);
     control.header.cmsg_len = CMSG_LEN(sizeof(int));
     __builtin_memcpy(CMSG_DATA(&control.header), &channel[1], sizeof(int));
@@ -883,9 +947,11 @@ static void CheckLocalRollback(void) {
     CHECK(!close(first) && !close(peer));
 }
 
-/* A failed second installation must return the first slot, even at the soft limit. */
+/*
+ * A failed second installation must return the first slot, even at the soft limit.
+ */
 static void CheckLocalCapacity(void) {
-    int pair[2] = {-42, -43};
+    int           pair[2] = {-42, -43};
     struct rlimit old;
     CHECK(!getrlimit(RLIMIT_NOFILE, &old));
     struct rlimit limit = {4, old.rlim_max};
@@ -917,7 +983,10 @@ static void CheckLocalCapacity(void) {
     CHECK(!close(pair[0]) && !close(pair[1]));
 
     CHECK(!socketpair(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK, 0, pair));
-    struct iovec bad[] = {{page, 2}, {(void*)1, 2}};
+    struct iovec bad[] = {
+        {    page, 2},
+        {(void*)1, 2}
+    };
     CHECK(send(pair[0], page, 65536, 0) == -1 && errno == EMSGSIZE);
     CHECK(writev(pair[0], bad, 2) == -1 && errno == EFAULT);
     CHECK(read(pair[1], page, 1) == -1 && errno == EAGAIN);
@@ -939,15 +1008,18 @@ _Noreturn void _start(int argc, char** argv, char** environment) {
     int frames = 0;
     if (argc == 2) {
         const int cold = CheckPressure();
-        /* Charge every BSS page before comparing physical capacity across the suite. */
+
+        /*
+         * Charge every BSS page before comparing physical capacity across the suite.
+         */
         extern unsigned char __minios_bss_start[], __minios_bss_end[];
-        uintptr_t begin = (uintptr_t)__minios_bss_start & ~(uintptr_t)4095;
-        uintptr_t last = ((uintptr_t)__minios_bss_end - 1) & ~(uintptr_t)4095;
+        uintptr_t            begin = (uintptr_t)__minios_bss_start & ~(uintptr_t)4095;
+        uintptr_t            last  = ((uintptr_t)__minios_bss_end - 1) & ~(uintptr_t)4095;
         CHECK(munmap((void*)last, 4096) == -1 && errno == EINVAL);
         CHECK(mprotect((void*)last, 4096, PROT_NONE) == -1 && errno == EINVAL);
         for (uintptr_t address = begin; address < (uintptr_t)__minios_bss_end; address += 4096) {
             volatile unsigned char* byte = (volatile unsigned char*)address;
-            *byte = *byte;
+            *byte                        = *byte;
         }
         frames = CheckPressure();
         CHECK(cold >= frames + 8);

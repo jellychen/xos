@@ -19,7 +19,7 @@ canvas.SavePng("frame.png");
 ## 模块
 
 - [core](core/) 提供 `Canvas`、`Paint`、合成和光栅化入口。关闭抗锯齿时使用定点扫描转换，开启时按面积生成 8 位覆盖率。
-- [xpu](xpu/) 复用核心层的 `Canvas`、`Paint`、`Path` 和绘制状态，负责三角化、边缘覆盖和原生 GPU 提交。
+- [xpu](xpu/) 复用核心层的 `Canvas`、`Paint`、`Path` 和绘制状态，在 [xpu/core](xpu/core/) 中组织三角化、边缘覆盖和提交队列。原生接口与着色器在 [xpu/backend](xpu/backend/)，设备初始化在 [xpu/platform](xpu/platform/)。
 - [geometry](geometry/) 包含路径、变换、裁剪、覆盖积分、布尔运算、描边和字形轮廓。布尔结果可继续填充和描边。
 - [images](images/) 管理位图、图像采样、像素格式转换和 PNG 输出。可选使用外部 `stb_image` 加载 PNG、JPEG 等格式。
 - [effect](effect/) 提供高斯模糊、投影、灰度、饱和度、反色和自定义 RGBA 色彩矩阵。模糊支持独立的横纵标准差、透明或钳位边界，以及快速近似和离散高斯两种模式。
@@ -61,11 +61,25 @@ auto image = canvas.Readback();
 
 GLES 默认由宿主提供全部入口，渲染库无需链接 GL 或 EGL。调用方须在创建、提交、读回和销毁时保持同一上下文为当前上下文。外部 GL 调用改变状态后调用 `canvas.resetStatus()`，下一次提交或读回会重新绑定所需状态。将 `XOS_PICASSO_GLES_LINK` 设为 `true` 或传入 `--picasso_xpu_gles_link=y` 可用 `Xpu::Backend::GLES` 直接使用已链接函数。显式提供的解析器始终优先。
 
-GPU 当前直接支持纯色 Source Over、路径填充和描边、变换与裁剪。关闭抗锯齿时绘制无覆盖渐变的三角形，开启时在边界两侧各偏移半像素，通过顶点插值产生羽化。单采样目标无需 MSAA。偏移边界重叠或坍缩时使用面积积分，直角矩形也用精确覆盖率。渐变、图像、遮罩、图层和其他合成算子会读回当前内容，并在 CPU 上继续合成，直到根画布下次执行整幅 `Clear()`。
+构造画布时确定后端，保存图层、恢复、提交和读回不会改变它。
+
+- `Canvas(Image&)` 在 CPU 上绘制，不创建设备和队列。关闭 XPU 可单独构建 CPU 版本。
+- `Canvas(width, height, backend)` 和 `Canvas(width, height, host)` 使用设备附件。根画布和离屏图层只保留尺寸信息，显式调用 `Target()` 才创建并同步主机快照。`Readback()` 返回单独的图像。
+- 缺少着色器、图层或所需滤波范围时，调用会抛出 `Xpu::UnsupportedOperation`。调用者可以据此选择其他处理方式。画布不会隐式调用软件合成器或上传软件绘制的整帧。设备初始化、分配和提交失败会报告对应异常。
+
+两种画布共享路径、绘制状态和几何计算。主机仍负责录制、裁剪、三角化、准备上传和提交。在 Canvas 网格路径上，共享几何扫描程序计算轮廓覆盖率，生成带有顶点覆盖率的三角形带。底层三角化器也提供普通三角形和带半像素偏移的羽化边界。GPU 插值并对目标像素着色和混合，不依赖 MSAA。
+
+整数平移下的纯色 Region 填充直接遍历互不相交的矩形带，每个可见矩形提交两个三角形。Source Over 和全不透明度的 Source、Clear 操作支持设备提交。Region 裁剪仅在几何运算需要时构建轮廓。完全可见且无平移的区域可以复用最近一次独立绘制的网格，缓存限制为 128 至 65,536 个矩形。旋转、分数平移与描边继续处理完整轮廓，以避免在内部接缝重复混合。
+
+四种 GPU 后端共用 Canvas、Paint、路径网格和羽化覆盖率。整数合成路径支持从 `CLEAR` 到 `MULTIPLY` 的 15 种运算，适用于纯色路径、画布填充、整数平移图像、纯色遮罩及图层恢复。图层在同一设备和队列的私有附件上绘制。前景和背景可以独立模糊，背景滤镜会读取图层裁剪范围外的父画布像素。普通图像在 Vulkan 和 D3D12 上仅复制与图像相交的目标区域。
+
+GLES 需要宿主函数表提供纹理、采样器、帧缓冲和着色器参数接口。Vulkan 的空间滤波需要支持计算的图形队列，暂存数据须符合设备的存储缓冲区限制。D3D12 需要直接队列和 Shader Model 5。支持帧缓冲读取的 Metal 还提供渐变、图案、仿射图像、通用颜色矩阵和完整的混合模式。移植到其他设备时应处理缺少可编程画笔或滤波范围超限等异常。各后端的实机能力需要分别运行[宿主测试](../../benchmark/picasso/xpu/effects.md)验证。
 
 在仓库根目录运行 `python3 benchmark/run-clean.py -y -m release --picasso_xpu_only=y -- xmake run picasso-xpu-tests` 验证支持自动创建设备的后端。GLES 需通过宿主测试提供当前上下文。GPU SDK 路径可用 `--picasso_xpu_include` 和 `--picasso_xpu_libdir` 指定。
 
 macOS 上使用 `--picasso_xpu_reference=<Skia 源码目录>` 配置带 Graphite 的 `out/xcross` 对照构建，`--picasso_xpu_cairo=<安装前缀>` 可增加 Cairo CPU 对照。运行 `xmake run picasso-xpu-comparison --require-3x` 对所有测量项执行速度验收。该目标单独链接参考库。路径场景使用同一条双三次曲线，在 1280×720 画面平移绘制 800 次。预热后统计 25 轮中位数，分别列出每帧和每 8 帧等待 GPU 的结果。计时不含读回。输出同时报告差异像素数、单通道误差超过 16 的像素数、最大误差和参考图的半透明像素数。
+
+运行 `xmake run picasso-xpu-comparison --regions` 可单测 Region。每组对照包含同一组矩形的重复绘制和两组预生成区域的交替绘制，分别标记为 `alternate=0` 和 `alternate=1`。每次计入清屏、绘制以及 GPU 提交和等待，准备区域和像素读回在计时范围之外。CPU 与 GPU 分别核对 Skia 对应后端的最终画面，出现任一像素差异即失败。
 
 ## 绘制与查询
 
@@ -137,6 +151,32 @@ canvas.SavePng("icon.png");
 可重复使用同一份解析结果。`Draw(canvas, rect)` 在画布当前用户坐标中指定放置范围，并保留原有的变换和裁剪。没有 `viewBox` 时，按文档宽高映射到目标矩形。该入口支持 SVG 路径、基本形状、变换、内联样式、文档内形状引用、渐变、裁剪和图层透明度。
 
 目前覆盖常用静态矢量图标。SVG 文本、样式表选择器、内嵌图片、图案、遮罩、滤镜、标记、动画和外部资源仍待实现。`SvgDocument::Parse` 遇到不支持的渲染元素会按构建配置抛出异常或调用错误处理器。
+
+## 图像特效链
+
+`ImageEffects` 按添加顺序处理原图，支持颜色变换、高斯模糊和投影。下面的画笔可以直接绘制 `Image` 或 `ImageSnapshot`，也能录制到 `CanvasPicture`。
+
+```cpp
+ImageEffects effects;
+effects.Add(ColorFilter::Brightness(1.25));
+effects.Add(ColorFilter::HueRotate(0.3));
+effects.Add(GaussianBlur(2.5, 0.75, BlurQuality::EXACT, BlurEdge::TRANSPARENT));
+effects.Add(DropShadow({2, 2}, 1.5, 0x80302010));
+
+Paint imagePaint;
+imagePaint.SetImageEffects(&effects);
+canvas.DrawImage(snapshot, {16, 12}, imagePaint);
+imagePaint.SetColor(0xff2864ba);
+canvas.DrawMask(snapshot, {160, 12}, imagePaint);
+imagePaint.SetImageEffects(nullptr);
+```
+
+- 亮度 `Brightness` 和对比度 `Contrast` 使用非负倍数，1 保持原值。色相旋转 `HueRotate` 使用弧度。棕褐色 `Sepia` 和透明度 `Opacity` 的参数范围为 [0, 1]。还可以插入灰度、反色、饱和度或自定义 4×5 RGBA 矩阵。
+- `SetImageEffects` 保存当前序列的副本。后续修改构建对象不影响画笔和已录制的命令。传入空序列或 `nullptr` 清除设置。图案填充和离屏图层仍使用各自的配置。
+- 每一步都在源图坐标中计算，输出与输入等大，保留每一步的预乘字节取整。投影超出原图的部分会被裁掉。需要完整光晕时，在源图周围预留透明边距。遮罩先执行整条链，再提取结果的 alpha。
+- `effects.Apply(source)` 显式在 CPU 上生成图像。将特效绑定到画笔时，由目标画布的后端执行。支持可编程采样的 Metal 路径按顺序执行颜色、模糊和投影，每步保留预乘字节取整。GLES、Vulkan 和 D3D12 的整数定位路径可执行受支持的单次颜色调整，或一次模糊或整数偏移投影后再做一次颜色调整。任意顺序的多段滤镜链仍需要完整的可编程采样能力。
+
+可用[特效和接口冒烟测试](../../benchmark/picasso/xpu/smoke.md)复查图片、快照、遮罩、录制和图层组合。
 
 ## 离屏图层和变换
 

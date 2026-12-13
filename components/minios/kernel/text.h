@@ -15,7 +15,9 @@ namespace XOS::MiniOS::Detail {
  * @return True when the strings contain the same sequence of bytes.
  */
 [[nodiscard]] inline bool MatchesText(const char* left, const char* right) noexcept {
-    // At the first difference or terminator, equality requires matching final bytes.
+    /*
+     * At the first difference or terminator, equality requires matching final bytes.
+     */
     while (*left != '\0' && *left == *right) {
         ++left;
         ++right;
@@ -29,7 +31,9 @@ namespace XOS::MiniOS::Detail {
  * @param source NUL-terminated text to copy.
  */
 inline void CopyText(char* destination, const char* source) noexcept {
-    // Preserve the first terminator so a shorter replacement hides any old suffix.
+    /*
+     * Preserve the first terminator so a shorter replacement hides any old suffix.
+     */
     for (; *source != '\0'; ++source, ++destination) {
         *destination = *source;
     }

@@ -13,6 +13,10 @@
 
 namespace XOS::Picasso {
 
+namespace Detail {
+struct BoxKernel;
+}
+
 class ImageSnapshot;
 class BlurWorkspace;
 
@@ -125,6 +129,11 @@ public:
     [[nodiscard]] std::pair<int, int> PixelSupport() const noexcept;
 
 private:
+
+    /**
+     * @brief Resolve device eligibility without exposing the filter representation.
+     */
+    friend struct Detail::BoxKernel;
 
     /**
      * @brief Reuses a filtered result only after comparing all visible source pixels.

@@ -7,6 +7,7 @@
 #define XOS_PICASSO_GEOMETRY_MONOTONE_INTERSECTION_H
 
 #include "contour.h"
+#include "fill-rule.h"
 #include "trapezoid.h"
 
 #include <optional>
@@ -39,6 +40,17 @@ using MonotoneRange = std::pair<std::size_t, std::size_t>;
     std::span<const Point>  points,
     MonotoneRange           range,
     std::vector<Trapezoid>& spans);
+
+/**
+ * @brief Merge four ordered sides when one monotone contour encloses the other.
+ * @param contours Two implicitly closed contours in either order.
+ * @param rule Winding or parity test for the enclosed interval.
+ * @param spans Empty destination, cleared if the general sweep is required.
+ * @return True when every band has a certified boundary order.
+ * @throws std::bad_alloc On output storage growth.
+ */
+[[nodiscard]] bool
+TessellateNested(std::span<const Contour> contours, FillRule rule, std::vector<Trapezoid>& spans);
 
 /**
  * @brief Intersects two flattened contours when each scanline has at most two crossings per

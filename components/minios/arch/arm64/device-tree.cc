@@ -6,9 +6,12 @@
 #include "arch/arm64/device-tree.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// FDT header signature and structure tags from the Devicetree specification.
+/*
+ * FDT header signature and structure tags from the Devicetree specification.
+ */
 constexpr unsigned kMagic     = 0xd00dfeed;
 constexpr unsigned kBeginNode = 1;
 constexpr unsigned kEndNode   = 2;
@@ -77,6 +80,7 @@ bool DeviceTree::Initialize(uintptr_t address, size_t capacity) noexcept {
     if (capacity < 40 || ReadCells(data, 1) != kMagic) {
         return false;
     }
+
     const auto total         = ReadCells(data + 4, 1);
     const auto structure     = ReadCells(data + 8, 1);
     const auto strings       = ReadCells(data + 12, 1);
@@ -134,6 +138,7 @@ void DeviceTree::VisitChildren(Node parent, Visitor visit, void* context) const 
             if (end_ - token < 8) {
                 return;
             }
+
             const size_t size = AlignCell(ReadCells(token, 1));
             token += 8;
             if (size > static_cast<size_t>(end_ - token)) {
@@ -166,6 +171,7 @@ const uint8_t* DeviceTree::Property(Node node, const char* name, size_t& size) c
         if (tag != kProperty || end_ - token < 8) {
             break;
         }
+
         const size_t length  = ReadCells(token, 1);
         const size_t nameOff = ReadCells(token + 4, 1);
         const size_t padded  = AlignCell(length);
@@ -173,6 +179,7 @@ const uint8_t* DeviceTree::Property(Node node, const char* name, size_t& size) c
         if (padded > static_cast<size_t>(end_ - token) || nameOff >= strings_size_) {
             break;
         }
+
         const uint8_t* propertyName = strings_ + nameOff;
         const uint8_t* stringsEnd   = strings_ + strings_size_;
         if (StringEnd(propertyName, stringsEnd) != stringsEnd &&

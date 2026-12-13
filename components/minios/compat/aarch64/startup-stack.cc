@@ -9,6 +9,7 @@
 #include "drivers/virtio-rng.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 /**
@@ -71,12 +72,16 @@ int BuildCompatStack(
     const Startup&  startup) noexcept {
     using namespace Abi;
 
-    // Musl reads PT_TLS from the mapped ELF program table before it can call main.
+    /*
+     * Musl reads PT_TLS from the mapped ELF program table before it can call main.
+     */
     if (image.phdr_ == 0) {
         return -kExecFormat;
     }
 
-    // argc, two terminated string vectors, then the terminated list of auxv pairs.
+    /*
+     * argc, two terminated string vectors, then the terminated list of auxv pairs.
+     */
     uintptr_t  words[1 + 2 * (kStartupStrings + 1) + 2 * 13]{};
     uintptr_t* output = words;
     *output++         = startup.arguments_count_;

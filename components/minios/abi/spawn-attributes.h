@@ -29,19 +29,30 @@ struct MiniOSSpawnAttributes {
      * @brief Selected default signal dispositions and initial blocked signals.
      */
     uint64_t defaults_;
+
+    /**
+     * @brief Signal mask applied when requested by spawn flags.
+     */
     uint64_t mask_;
+
     /**
      * @brief Requested process group, with zero meaning the child's own process ID.
      */
     int group_;
+
     /**
      * @brief Attribute fields to apply to the child.
      */
     unsigned flags_;
+
     /**
      * @brief Scheduling extension after the original spawn syscall record.
      */
     int sched_policy_;
+
+    /**
+     * @brief Requested scheduling priority for the child.
+     */
     int sched_priority_;
 };
 

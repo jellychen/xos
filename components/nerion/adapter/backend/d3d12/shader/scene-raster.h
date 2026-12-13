@@ -141,17 +141,20 @@ void ClipSceneMesh(float4 position) {
 }
 
 /*
- * Integrate a projected clipping distance over a one-pixel derivative footprint.
+ * Integrate the plane across a pixel at the fragment's raster depth.
+ * The projected XY gradient remains valid for helper lanes outside
+ * thin triangles, where depth derivatives can be discontinuous.
  */
-float ScenePlaneCoverage(float distance) {
-    const float halfWidth = 0.5 * fwidth(distance);
+float ScenePlaneCoverage(float4 plane, float4 samplePoint) {
+    const float distance = dot(plane, samplePoint);
+    const float halfWidth = 0.5 * dot(abs(plane.xy), clipViewport.xy);
     return halfWidth > 0.0 ? smoothstep(-halfWidth, halfWidth, distance)
                            : float(distance >= 0.0);
 }
 
 /*
  * Apply local and camera clipping identically to the mesh and wide-line passes.
- * Perspective W preserves the same footprint as the interpolated world-space plane.
+ * Normalized device coordinates match the pixel scale in clipViewport.
  */
 float SceneClipCoverage(float4 position) {
     if (clipViewport.z == 0.0 && localClipViewport.z == 0.0) {
@@ -162,16 +165,16 @@ float SceneClipCoverage(float4 position) {
         return 1.0;
     }
 
-    float4 samplePoint = ClipPosition(position, clipViewport, clipOffset) / position.w;
+    float4 samplePoint = ClipPosition(position, clipViewport, clipOffset);
     float retained = 1.0;
     for (int i = 0; i < int(clipViewport.z); ++i) {
-        retained *= ScenePlaneCoverage(dot(clipPlanes[i], samplePoint));
+        retained *= ScenePlaneCoverage(clipPlanes[i], samplePoint);
     }
     samplePoint.xy -= clipOffset.zw * samplePoint.w;
     const int intersection = int(localClipViewport.w);
     const int planeCount = int(localClipViewport.z);
     for (int j = 0; j < intersection; ++j) {
-        retained *= ScenePlaneCoverage(dot(localClipPlanes[j], samplePoint));
+        retained *= ScenePlaneCoverage(localClipPlanes[j], samplePoint);
     }
     /*
      * The intersecting cuts keep a fragment when any plane covers it.
@@ -179,7 +182,7 @@ float SceneClipCoverage(float4 position) {
     if (intersection < planeCount) {
         float removed = 1.0;
         for (int k = intersection; k < planeCount; ++k) {
-            removed *= 1.0 - ScenePlaneCoverage(dot(localClipPlanes[k], samplePoint));
+            removed *= 1.0 - ScenePlaneCoverage(localClipPlanes[k], samplePoint);
         }
         retained *= 1.0 - removed;
     }

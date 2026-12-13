@@ -180,6 +180,13 @@ if is_plat("macosx", "windows", "mingw", "linux") then
         end
         add_tests("nerion-composition")
     target_end()
+    target("nerion_volume_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("tests/volume-projection.cc")
+        add_tests("nerion-volume")
+    target_end()
     target("nerion_scene_replay")
         set_kind("binary")
         set_default(false)

@@ -66,6 +66,14 @@ struct ScreenSpaceIndirectLightOptions {
      * so a partially occluded wall can relay light from its exposed area.
      */
     bool refine_world_diffuse_patches_{};
+
+    /**
+     * @brief Estimate two additional diffuse returns at visible direct-light hits.
+     * @details HIGH enables this for scenes without environment or ambient fill. Disable
+     * it for baked lighting or when a single screen-space bounce is desired. The estimate
+     * reuses the hit albedo and does not allocate another irradiance buffer.
+     */
+    bool screen_diffuse_multibounce_{};
 };
 
 }  // namespace XOS::Nerion

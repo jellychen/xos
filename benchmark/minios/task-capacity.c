@@ -33,8 +33,8 @@ enum {
 };
 
 static int       read_gate;
-static unsigned timed;
-static unsigned entered;
+static unsigned  timed;
+static unsigned  entered;
 static pid_t     children[kMaximumTasks];
 static pthread_t threads[kMaximumTasks];
 
@@ -73,11 +73,14 @@ static int ExtendedMapping(void) {
     }
     memory[0]         = 'X';
     memory[kSpan - 1] = 'Y';
-    // The last pair straddles two translation tables in the extended aperture.
+
+    /*
+     * The last pair straddles two translation tables in the extended aperture.
+     */
     if (madvise((void*)(memory + kSpan - 8192), 8192, MADV_PAGEOUT)) {
         return 34;
     }
-    pid_t child       = fork();
+    pid_t child = fork();
     if (child == 0) {
         const int valid   = memory[0] == 'X' && memory[kSpan - 1] == 'Y';
         memory[0]         = 'Z';
@@ -120,14 +123,19 @@ static unsigned DrainFrames(void) {
     return exhausted ? count : 0;
 }
 
-/** @brief Consumes all free frames and checks every byte for stale donor data. */
+/**
+ * @brief Consumes all free frames and checks every byte for stale donor data.
+ */
 static int ConsumeFrames(void) {
     unsigned char* pages[kMaximumTasks];
-    unsigned count = 0;
-    // Leave errno untouched until the first allocation failure after fork.
+    unsigned       count = 0;
+
+    /*
+     * Leave errno untouched until the first allocation failure after fork.
+     */
     while (count < kMaximumTasks) {
-        unsigned char* next = mmap(0, 4096, PROT_READ | PROT_WRITE,
-                                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        unsigned char* next =
+            mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (next == MAP_FAILED) {
             break;
         }
@@ -136,8 +144,8 @@ static int ConsumeFrames(void) {
                 return 38;
             }
         }
-        next[0] = (unsigned char)count;
-        next[4095] = (unsigned char)(count >> 8);
+        next[0]        = (unsigned char)count;
+        next[4095]     = (unsigned char)(count >> 8);
         pages[count++] = next;
     }
     if (count < 4 || count == kMaximumTasks || errno != ENOMEM) {
@@ -152,18 +160,23 @@ static int ConsumeFrames(void) {
     return 0;
 }
 
-/** @brief Holds four dirty private pages until the requester has exited. */
+/**
+ * @brief Holds four dirty private pages until the requester has exited.
+ */
 static pid_t StartDonor(int* release, unsigned round, int automatic) {
-    enum { bytes = 4 * 4096 };
+    enum {
+        bytes = 4 * 4096
+    };
+
     int ready[2], gate[2];
     if (pipe(ready) || pipe(gate)) {
         return -1;
     }
     const pid_t child = fork();
-    char signal;
+    char        signal;
     if (!child) {
-        unsigned char* data = mmap(0, bytes, PROT_READ | PROT_WRITE,
-                                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        unsigned char* data =
+            mmap(0, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (data == MAP_FAILED || close(ready[0]) || close(gate[1])) {
             _exit(46);
         }
@@ -183,26 +196,32 @@ static pid_t StartDonor(int* release, unsigned round, int automatic) {
         }
         _exit(0);
     }
-    if (child < 0 || close(ready[1]) || close(gate[0]) ||
-        read(ready[0], &signal, 1) != 1 || signal != 'y' || close(ready[0])) {
+    if (child < 0 || close(ready[1]) || close(gate[0]) || read(ready[0], &signal, 1) != 1 ||
+        signal != 'y' || close(ready[0])) {
         return -1;
     }
     *release = gate[1];
     return child;
 }
 
-/** @brief Two sleeping processes supply cold pages to an unrelated allocation. */
+/**
+ * @brief Two sleeping processes supply cold pages to an unrelated allocation.
+ */
 static int CheckRemoteSwap(int automatic) {
-    enum { page = 4096, bytes = 8 * page };
+    enum {
+        page  = 4096,
+        bytes = 8 * page
+    };
+
     const unsigned initial = DrainFrames();
     for (unsigned round = 0; round < 3; ++round) {
-        int gate[2], release;
+        int         gate[2], release;
         const pid_t donor = StartDonor(&release, round, automatic);
         if (donor < 0) {
             return 49;
         }
-        unsigned char* memory = mmap(0, bytes, PROT_READ | PROT_WRITE,
-                                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        unsigned char* memory =
+            mmap(0, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (!initial || memory == MAP_FAILED || pipe(gate)) {
             return 41;
         }
@@ -216,7 +235,9 @@ static int CheckRemoteSwap(int automatic) {
                 _exit(42);
             }
             if (automatic) {
-                // Let both donors sleep beyond the idle threshold.
+                /*
+                 * Let both donors sleep beyond the idle threshold.
+                 */
                 const struct timespec delay = {0, 40000000};
                 if (nanosleep(&delay, 0)) {
                     _exit(50);
@@ -224,12 +245,14 @@ static int CheckRemoteSwap(int automatic) {
             }
             _exit(ConsumeFrames());
         }
-        if (child < 0 || (!automatic && madvise(memory, bytes, MADV_COLD)) ||
-            close(gate[0]) ||
+        if (child < 0 || (!automatic && madvise(memory, bytes, MADV_COLD)) || close(gate[0]) ||
             close(gate[1]) || !Wait(child) || close(release) || !Wait(donor)) {
             return 43;
         }
-        // In the final round release compressed entries without faulting them in.
+
+        /*
+         * In the final round release compressed entries without faulting them in.
+         */
         if (round < 2) {
             for (unsigned i = bytes; i; --i) {
                 if (memory[i - 1] != (unsigned char)(round + 1 + (i - 1) / page)) {
@@ -244,15 +267,20 @@ static int CheckRemoteSwap(int automatic) {
     return 0;
 }
 
-/** @brief Forces real COW and swap-in faults with the free list empty. */
+/**
+ * @brief Forces real COW and swap-in faults with the free list empty.
+ */
 static int FaultUnderPressure(unsigned char* memory) {
-    enum { page = 4096 };
-    volatile unsigned char* deferred = mmap(0, 2 * page, PROT_READ | PROT_WRITE,
-        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    enum {
+        page = 4096
+    };
+
+    volatile unsigned char* deferred = mmap(
+        0, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (deferred == MAP_FAILED) {
         return 28;
     }
-    void* pages[kMaximumTasks];
+    void*    pages[kMaximumTasks];
     unsigned count = 0;
     while (count < kMaximumTasks) {
         void* next = mmap(0, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -269,7 +297,10 @@ static int FaultUnderPressure(unsigned char* memory) {
     if (madvise(memory, page, MADV_WILLNEED) != -1 || errno != ENOMEM) {
         return 30;
     }
-    // Restoring the first page requires eviction of a second cold pair.
+
+    /*
+     * Restoring the first page requires eviction of a second cold pair.
+     */
     volatile unsigned char* data = memory;
     if (data[0] != 1 || data[page] != 2 || deferred[0] != 99 || deferred[page] != 0) {
         return 31;
@@ -285,17 +316,23 @@ static int FaultUnderPressure(unsigned char* memory) {
     return 0;
 }
 
-/** @brief Verifies physical savings and content across pressure, fork and kernel copies. */
+/**
+ * @brief Verifies physical savings and content across pressure, fork and kernel copies.
+ */
 static int CheckSwap(void) {
-    enum { page = 4096, bytes = 8 * page };
+    enum {
+        page  = 4096,
+        bytes = 8 * page
+    };
+
     const unsigned initial = DrainFrames();
-    unsigned char* memory = mmap(0, bytes, PROT_READ | PROT_WRITE,
-                                 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    unsigned char* memory =
+        mmap(0, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (!initial || memory == MAP_FAILED) {
         return 17;
     }
     for (unsigned i = 0; i < 8; ++i) {
-        memory[i * page] = (unsigned char)(i + 1);
+        memory[i * page]           = (unsigned char)(i + 1);
         memory[(i + 1) * page - 1] = (unsigned char)(i + 41);
     }
     const unsigned base = DrainFrames();
@@ -305,12 +342,15 @@ static int CheckSwap(void) {
         DrainFrames() != base) {
         return 18;
     }
-    // Eight resident pages must provide four more frames under mmap pressure.
+
+    /*
+     * Eight resident pages must provide four more frames under mmap pressure.
+     */
     if (madvise(memory, bytes, MADV_COLD) || DrainFrames() != base + 4 ||
         mprotect(memory, page, PROT_NONE)) {
         return 19;
     }
-    int status;
+    int         status;
     const pid_t blocked = fork();
     if (!blocked) {
         _exit(*(volatile unsigned char*)memory);
@@ -330,7 +370,10 @@ static int CheckSwap(void) {
     if (child < 0 || !Wait(child) || DrainFrames() != base + 4) {
         return 20;
     }
-    // Exercise kernel reads and writes across compressed page boundaries.
+
+    /*
+     * Exercise kernel reads and writes across compressed page boundaries.
+     */
     int pipefd[2];
     if (pipe(pipefd) || write(pipefd[1], memory + page - 1, 2) != 2 ||
         read(pipefd[0], memory + 3 * page - 1, 2) != 2 || close(pipefd[0]) || close(pipefd[1]) ||
@@ -354,7 +397,10 @@ static int CheckSwap(void) {
     if (pressure) {
         return pressure;
     }
-    // Dense data must survive the failed compression, leaving one unmatched candidate.
+
+    /*
+     * Dense data must survive the failed compression, leaving one unmatched candidate.
+     */
     for (unsigned i = 0; i < page; ++i) {
         memory[i] = (unsigned char)(i / 8);
     }
@@ -501,7 +547,9 @@ static int Processes(unsigned count, unsigned workers) {
         return threadStatus;
     }
 
-    // A further fork must succeed after all child records and pages are available again.
+    /*
+     * A further fork must succeed after all child records and pages are available again.
+     */
     const pid_t after = fork();
     if (after == 0) {
         _exit(0);
@@ -522,15 +570,17 @@ static int Run(int argc, char** argv) {
     } else if (argc == 2 && (argv[1][0] == 'r' || argv[1][0] == 'i')) {
         status = CheckRemoteSwap(argv[1][0] == 'i');
     } else if (argc == 2 && argv[1][0] == 'g') {
-        // Force process allocation from recycled frames, then extend the timer heap.
+        /*
+         * Force process allocation from recycled frames, then extend the timer heap.
+         */
         const unsigned frames = DrainFrames();
-        timed = 1;
-        status = frames ? 0 : 15;
+        timed                 = 1;
+        status                = frames ? 0 : 15;
         for (unsigned round = 0; round < 3 && !status; ++round) {
             status = Processes(7, 0);
             if (!status) {
                 entered = 0;
-                status = Threads(20);
+                status  = Threads(20);
             }
             if (!status && DrainFrames() != frames) {
                 status = 16;

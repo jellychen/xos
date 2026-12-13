@@ -1,4 +1,8 @@
-/* Compare a single active poll with and without unrelated one-shot requests. */
+/**
+ * @file ring-bench.c
+ * @brief Compare a single active poll with and without unrelated one-shot requests.
+ */
+
 #ifdef MINIOS_NATIVE_POSIX
 #include "user/include/poll.h"
 #include "user/include/fcntl.h"
@@ -91,7 +95,9 @@ static void OpenRing(void) {
     cqSize         = layout.cq_off.cqes + layout.cq_entries * sizeof(struct io_uring_cqe);
     submissionSize = layout.sq_entries * sizeof(*submissions);
     if (layout.features & 1u) {
-        /* IORING_FEAT_SINGLE_MMAP shares the SQ and CQ control pages. */
+        /*
+         * IORING_FEAT_SINGLE_MMAP shares the SQ and CQ control pages.
+         */
         sqSize = sqSize < cqSize ? cqSize : sqSize;
         cq = sq = Map(sqSize, IORING_OFF_SQ_RING);
     } else {
@@ -111,7 +117,9 @@ static void ActivePoll(void) {
     Consume(active, tag);
 }
 
-/* Verify each dormant subscription outside the measured batches, in reverse order. */
+/*
+ * Verify each dormant subscription outside the measured batches, in reverse order.
+ */
 void MeasureRing(void (*measure)(const char*, void (*)(void))) {
     OpenRing();
     measure("ring-poll", ActivePoll);
@@ -140,11 +148,13 @@ void MeasureRing(void (*measure)(const char*, void (*)(void))) {
     }
 }
 
-/* Reuse one registration across batches, with one observable write per pair. */
-static int file;
+/*
+ * Reuse one registration across batches, with one observable write per pair.
+ */
+static int            file;
 static unsigned char* memory;
-static unsigned char sequence;
-static int endpoints[2], channel[2];
+static unsigned char  sequence;
+static int            endpoints[2], channel[2];
 
 static void Register(unsigned opcode, const void* vectors, unsigned count) {
 #ifdef MINIOS_NATIVE_POSIX
@@ -157,10 +167,12 @@ static void Register(unsigned opcode, const void* vectors, unsigned count) {
     }
 }
 
-/* Include publication, event counter consumption and completion validation. */
+/*
+ * Include publication, event counter consumption and completion validation.
+ */
 static void NotifyCounter(void) {
     const unsigned index = tail % layout.sq_entries;
-    submissions[index] = (struct io_uring_sqe){.opcode = IORING_OP_NOP, .user_data = tail};
+    submissions[index]   = (struct io_uring_sqe){.opcode = IORING_OP_NOP, .user_data = tail};
     ((unsigned*)(sq + layout.sq_off.array))[index] = index;
     __atomic_store_n((unsigned*)(sq + layout.sq_off.tail), ++tail, __ATOMIC_RELEASE);
     Enter(1, 1);
@@ -169,8 +181,8 @@ static void NotifyCounter(void) {
         __atomic_load_n((unsigned*)(cq + layout.cq_off.tail), __ATOMIC_ACQUIRE) != head + 1) {
         _exit(134);
     }
-    struct io_uring_cqe* records = (struct io_uring_cqe*)(cq + layout.cq_off.cqes);
-    const struct io_uring_cqe record = records[head % layout.cq_entries];
+    struct io_uring_cqe*      records = (struct io_uring_cqe*)(cq + layout.cq_off.cqes);
+    const struct io_uring_cqe record  = records[head % layout.cq_entries];
     if (record.user_data != head || record.res || record.flags) {
         _exit(135);
     }
@@ -179,14 +191,19 @@ static void NotifyCounter(void) {
 
 static void FixedPair(void) {
     const unsigned first = tail;
-    memory[0] = ++sequence;
-    memory[63] = (unsigned char)~sequence;
+    memory[0]            = ++sequence;
+    memory[63]           = (unsigned char)~sequence;
     for (unsigned i = 0; i < 2; ++i) {
         const unsigned slot = tail % layout.sq_entries;
-        submissions[slot] = (struct io_uring_sqe){
-            .opcode = i ? IORING_OP_READ_FIXED : IORING_OP_WRITE_FIXED,
-            .fd = file, .flags = i ? 0 : IOSQE_IO_LINK, .off = 0,
-            .addr = (uintptr_t)(memory + i * 64), .len = 64, .buf_index = i, .user_data = tail};
+        submissions[slot]   = (struct io_uring_sqe){
+            .opcode    = i ? IORING_OP_READ_FIXED : IORING_OP_WRITE_FIXED,
+            .fd        = file,
+            .flags     = i ? 0 : IOSQE_IO_LINK,
+            .off       = 0,
+            .addr      = (uintptr_t)(memory + i * 64),
+            .len       = 64,
+            .buf_index = i,
+            .user_data = tail};
         ((unsigned*)(sq + layout.sq_off.array))[slot] = slot;
         ++tail;
     }
@@ -211,9 +228,11 @@ static void FixedPair(void) {
     __atomic_store_n((unsigned*)(cq + layout.cq_off.head), head, __ATOMIC_RELEASE);
 }
 
-/* Pipe to stream and back. Include both user copies and verify every byte. */
+/*
+ * Pipe to stream and back. Include both user copies and verify every byte.
+ */
 static void SplicePage(void) {
-    memory[0] = ++sequence;
+    memory[0]    = ++sequence;
     memory[4095] = (unsigned char)~sequence;
     if (write(channel[1], memory, 4096) != 4096 ||
         splice(channel[0], 0, endpoints[0], 0, 4096, SPLICE_F_MOVE) != 4096 ||
@@ -230,14 +249,17 @@ static void SplicePage(void) {
 
 void MeasureFixedRing(void (*measure)(const char*, void (*)(void), unsigned, unsigned)) {
     tail = head = 0;
-    layout = (struct io_uring_params){0};
+    layout      = (struct io_uring_params){0};
     OpenRing();
-    file = open("/fixed.io", O_CREAT | O_RDWR | O_TRUNC, 0600);
+    file   = open("/fixed.io", O_CREAT | O_RDWR | O_TRUNC, 0600);
     memory = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (file < 0 || memory == MAP_FAILED) {
         _exit(131);
     }
-    const struct iovec vectors[] = {{memory, 64}, {memory + 64, 64}};
+    const struct iovec vectors[] = {
+        {     memory, 64},
+        {memory + 64, 64}
+    };
     Register(IORING_REGISTER_BUFFERS, vectors, 2);
     FixedPair();
     measure("ring-fixed-link", FixedPair, 64, 64);
@@ -246,16 +268,15 @@ void MeasureFixedRing(void (*measure)(const char*, void (*)(void), unsigned, uns
     NotifyCounter();
     measure("ring-notify", NotifyCounter, 256, 256);
     Register(IORING_UNREGISTER_EVENTFD, 0, 0);
-    if (close(file) || unlink("/fixed.io") || close(active) || close(ring) ||
-        munmap(sq, sqSize) || (cq != sq && munmap(cq, cqSize)) ||
-        munmap(submissions, submissionSize) || socketpair(AF_UNIX, SOCK_STREAM, 0, endpoints) ||
-        pipe(channel)) {
+    if (close(file) || unlink("/fixed.io") || close(active) || close(ring) || munmap(sq, sqSize) ||
+        (cq != sq && munmap(cq, cqSize)) || munmap(submissions, submissionSize) ||
+        socketpair(AF_UNIX, SOCK_STREAM, 0, endpoints) || pipe(channel)) {
         _exit(132);
     }
     SplicePage();
     measure("splice-stream-page", SplicePage, 64, 64);
-    if (close(endpoints[0]) || close(endpoints[1]) || close(channel[0]) ||
-        close(channel[1]) || munmap(memory, 8192)) {
+    if (close(endpoints[0]) || close(endpoints[1]) || close(channel[0]) || close(channel[1]) ||
+        munmap(memory, 8192)) {
         _exit(133);
     }
 }

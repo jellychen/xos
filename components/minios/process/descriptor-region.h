@@ -2,6 +2,7 @@
  * @file descriptor-region.h
  * @brief Sparse directory of high descriptor numbers.
  */
+
 #ifndef MINIOS_PROCESS_DESCRIPTOR_REGION_H
 #define MINIOS_PROCESS_DESCRIPTOR_REGION_H
 
@@ -14,16 +15,35 @@ namespace XOS::MiniOS::Detail {
  * @details The first 1024 descriptors are owned directly by DescriptorTable.
  */
 struct DescriptorRegion {
-    static constexpr unsigned kSpan  = 8192;
+    /**
+     * @brief Number of descriptor indices covered by one region.
+     */
+    static constexpr unsigned kSpan = 8192;
+
+    /**
+     * @brief Descriptor slots per backing page.
+     */
     static constexpr unsigned kSlots = 4096 / sizeof(Descriptor);
+
+    /**
+     * @brief Directory entries required to cover the descriptor limit.
+     */
     static constexpr unsigned kCount = kDescriptorCount / kSpan;
 
     /**
      * @brief Bitmap words, page pointers, and number of attached descriptors.
      */
-    uint64_t    occupied_[kSpan / 64];
+    uint64_t occupied_[kSpan / 64];
+
+    /**
+     * @brief Lazily allocated slot pages in descriptor order.
+     */
     Descriptor* pages_[kSpan / kSlots];
-    unsigned    used_;
+
+    /**
+     * @brief Number of backing pages still allocated.
+     */
+    unsigned used_;
 };
 
 /**
@@ -36,8 +56,13 @@ public:
      * @brief Null for untouched regions. The last region removal releases the root.
      */
     DescriptorRegion* regions_[DescriptorRegion::kCount];
-    unsigned          used_;
+
+    /**
+     * @brief Number of regions still present in the directory.
+     */
+    unsigned used_;
 };
 
 }  // namespace XOS::MiniOS::Detail
+
 #endif

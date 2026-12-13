@@ -4,6 +4,7 @@
  */
 
 #include "process/signal.h"
+
 #include "process/profile.h"
 
 #include "abi/syscall.h"
@@ -14,6 +15,7 @@
 #include "process/ready-queue.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using namespace Abi;
@@ -44,6 +46,7 @@ void StoreSleepRemaining(Thread& thread) noexcept {
     if (output == 0 || (!legacy && (regs[1] & kTimerAbsolute) != 0)) {
         return;
     }
+
     const uint64_t  now   = CounterNow();
     const uint64_t  ticks = thread.deadline_ > now ? thread.deadline_ - now : 0;
     const uint64_t  hz    = CounterInterval(1);
@@ -63,6 +66,7 @@ SignalInfo Dequeue(Thread& thread, uint64_t eligible) noexcept {
     if (eligible == 0) {
         return {};
     }
+
     const auto     number = static_cast<unsigned>(__builtin_ctzll(eligible)) + 1;
     const uint64_t bit    = SignalBit(number);
     SignalQueue&   queue  = (thread.pending_signals_.pending_ & bit) != 0
@@ -132,8 +136,11 @@ bool QueueSignal(SignalQueue& queue, SignalInfo info) noexcept {
     } else if ((queue.pending_ & bit) == 0) {
         queue.info_[info.number_ - 1] = info;
     }
-    // CPU 0 is the only writer. Leased threads sample only the bitset,
-    // never queue payloads, before changing their own masks.
+
+    /*
+     * CPU 0 is the only writer. Leased threads sample only the bitset,
+     * never queue payloads, before changing their own masks.
+     */
     __atomic_store_n(&queue.pending_, queue.pending_ | bit, __ATOMIC_RELEASE);
     return true;
 }
@@ -170,8 +177,10 @@ uint64_t PendingSignals(const Thread& thread) noexcept {
  * @return Unblocked signals outside the synchronous wait set.
  */
 uint64_t DeliverableSignals(const Thread& thread) noexcept {
-    // CPU 0 may inspect a leased thread while its worker changes the mask.
-    const uint64_t mask = __atomic_load_n(&thread.signal_mask_, __ATOMIC_ACQUIRE);
+    /*
+     * CPU 0 may inspect a leased thread while its worker changes the mask.
+     */
+    const uint64_t mask      = __atomic_load_n(&thread.signal_mask_, __ATOMIC_ACQUIRE);
     const uint64_t available = PendingSignals(thread) & ~(mask | thread.wait_signals_);
     return thread.process_->stopped_ ? available & SignalBit(kSigKill) : available;
 }
@@ -222,6 +231,7 @@ int WaitForQueuedSignal(Thread& thread, const uint64_t* args) noexcept {
         if (args[1] != 0 && !space.PrepareWrite(args[1], kSignalInfoSize)) {
             return -kFault;
         }
+
         const SignalInfo info = Dequeue(thread, pending);
         if (args[1] != 0) {
             static_cast<void>(WriteUserSignalInfo(space, args[1], info));
@@ -249,6 +259,7 @@ int ChangeSignalAction(Process& process, const uint64_t* args) noexcept {
     if (args[1] != 0 && !process.space_.Read(&replacement, args[1], sizeof(replacement))) {
         return -kFault;
     }
+
     constexpr uint64_t flags = kSaNoChildStop | kSaNoChildWait | kSaSigInfo | kSaRestorer |
                                kSaOnStack | kSaRestart | kSaNodefer | kSaResetHand;
     if ((replacement.flags_ & ~flags) != 0) {
@@ -280,6 +291,7 @@ int ChangeSignalMask(Thread& thread, const uint64_t* args) noexcept {
     if (args[1] != 0 && !space.Read(&incoming, args[1], sizeof(incoming))) {
         return -kFault;
     }
+
     const uint64_t previous = __atomic_load_n(&thread.signal_mask_, __ATOMIC_RELAXED);
     if (args[2] != 0 && !space.Write(args[2], &previous, sizeof(previous))) {
         return -kFault;
@@ -290,15 +302,19 @@ int ChangeSignalMask(Thread& thread, const uint64_t* args) noexcept {
         } else if (args[0] == 1) {
             incoming = previous & ~incoming;
         }
-        __atomic_store_n(&thread.signal_mask_, incoming & ~Abi::kUnblockableSignals, __ATOMIC_RELEASE);
+        __atomic_store_n(
+            &thread.signal_mask_, incoming & ~Abi::kUnblockableSignals, __ATOMIC_RELEASE);
     }
     return 0;
 }
 
 bool TryWorkerSignalMask(Thread& thread, uint64_t* args) noexcept {
     const Process& process = *thread.process_;
-    // Unblocking a pending signal requires delivery before resuming user
-    // execution. Leave both the user buffer and the old mask intact on fallback.
+
+    /*
+     * Unblocking a pending signal requires delivery before resuming user
+     * execution. Leave both the user buffer and the old mask intact on fallback.
+     */
     if (__atomic_load_n(&thread.pending_signals_.pending_, __ATOMIC_ACQUIRE) ||
         __atomic_load_n(&process.pending_signals_.pending_, __ATOMIC_ACQUIRE) ||
         process.space_.NeedsPager() ||
@@ -320,6 +336,7 @@ int ReadPendingSignals(Thread& thread, uintptr_t output, uint64_t bytes) noexcep
     if (bytes != sizeof(uint64_t)) {
         return -kInvalid;
     }
+
     const uint64_t pending =
         (thread.pending_signals_.pending_ | thread.process_->pending_signals_.pending_) &
         thread.signal_mask_;
@@ -336,8 +353,8 @@ int ReadPendingSignals(Thread& thread, uintptr_t output, uint64_t bytes) noexcep
 int ChangeSignalStack(Thread& thread, uintptr_t input, uintptr_t output) noexcept {
     auto&       space    = thread.process_->space_;
     SignalStack previous = thread.signal_stack_;
-    previous.flags_      = IsOnAlternateStack(thread) ? kOnSignalStack
-                                                      : (previous.size_ == 0 ? kDisableSignalStack : 0);
+    previous.flags_ = IsOnAlternateStack(thread) ? kOnSignalStack
+                                                 : (previous.size_ == 0 ? kDisableSignalStack : 0);
     SignalStack next{};
     if (input != 0) {
         if (previous.flags_ == kOnSignalStack) {
@@ -383,6 +400,7 @@ int SetTemporarySignalMask(Thread& thread, uintptr_t input, uint64_t bytes) noex
     if (!thread.process_->space_.Read(&mask, input, sizeof(mask))) {
         return -kFault;
     }
+
     thread.suspend_mask_         = thread.signal_mask_;
     thread.signal_mask_          = mask & ~kUnblockableSignals;
     thread.suspended_for_signal_ = true;
@@ -411,10 +429,12 @@ int SuspendForSignal(Thread& thread, uintptr_t input, uint64_t bytes) noexcept {
     if (bytes != sizeof(uint64_t)) {
         return -kInvalid;
     }
+
     const int status = SetTemporarySignalMask(thread, input, bytes);
     if (status != 0) {
         return status;
     }
+
     thread.parked_call_ = ThreadState::SIGNAL;
     SetThreadState(thread, ThreadState::SIGNAL);
     return 0;
@@ -434,35 +454,44 @@ uint64_t InterruptForSignal(Thread& thread, const SignalAction& action) noexcept
         return mask;
     }
 
-    // A signal handler can perform its own I/O. Close the interrupted
-    // attempt before entering it, even when SA_RESTART will reissue the call.
+    /*
+     * A signal handler can perform its own I/O. Close the interrupted
+     * attempt before entering it, even when SA_RESTART will reissue the call.
+     */
     if (thread.io_begin_) {
+#if MINIOS_MODULE_profile
         CompleteProfileIo(thread, true);
+#endif
     }
     const uint64_t call      = thread.frame_.registers_[8];
     const bool     multiplex = thread.process_->compat_abi_
-                                   ? call == 22 || call == 441 || call == static_cast<uint64_t>(CompatCall::PPOLL) ||
-                                     call == static_cast<uint64_t>(CompatCall::PSELECT6)
+                                   ? call == 22 || call == 441 ||
+                                         call == static_cast<uint64_t>(CompatCall::PPOLL) ||
+                                         call == static_cast<uint64_t>(CompatCall::PSELECT6)
                                    : call == static_cast<uint64_t>(Syscall::EPOLL_PWAIT) ||
-                                     call == static_cast<uint64_t>(Syscall::EPOLL_PWAIT2) ||
-                                     call == static_cast<uint64_t>(Syscall::POLL) ||
-                                     call == static_cast<uint64_t>(Syscall::PPOLL) ||
-                                     call == static_cast<uint64_t>(Syscall::PSELECT);
+                                         call == static_cast<uint64_t>(Syscall::EPOLL_PWAIT2) ||
+                                         call == static_cast<uint64_t>(Syscall::POLL) ||
+                                         call == static_cast<uint64_t>(Syscall::PPOLL) ||
+                                         call == static_cast<uint64_t>(Syscall::PSELECT);
     const bool     restart   = parked == ThreadState::JOIN ||
-                         ((action.flags_ & kSaRestart) != 0 && !multiplex &&
-                          parked != ThreadState::SLEEP && parked != ThreadState::SIGNAL &&
-                          parked != ThreadState::FUTEX && parked != ThreadState::SIGNAL_WAIT);
-    if (!restart) {
+                               ((action.flags_ & kSaRestart) != 0 && !multiplex &&
+                                parked != ThreadState::SLEEP && parked != ThreadState::SIGNAL &&
+                                parked != ThreadState::FUTEX && parked != ThreadState::SIGNAL_WAIT);
+    if (!restart || thread.received_ || thread.timed_socket_) {
         if (parked == ThreadState::SLEEP) {
             StoreSleepRemaining(thread);
         } else if (parked == ThreadState::FUTEX) {
             RemoveFutexWait(thread);
         }
         if (parked != ThreadState::SIGNAL && parked != ThreadState::FUTEX) {
-            // Wait-like calls are parked with PC at their SVC, to retry after ordinary wakeup.
+            /*
+             * Wait-like calls are parked with PC at their SVC, to retry after ordinary wakeup.
+             */
             thread.frame_.pc_ += 4;
         }
-        thread.frame_.registers_[0] = -kInterrupted;
+        thread.frame_.registers_[0] = thread.received_ ? thread.received_ : -kInterrupted;
+        thread.received_            = 0;
+        thread.timed_socket_        = false;
         thread.deadline_            = 0;
     }
     thread.parked_call_  = ThreadState::FREE;
@@ -475,6 +504,9 @@ uint64_t InterruptForSignal(Thread& thread, const SignalAction& action) noexcept
  * @param thread Thread entering a replacement executable.
  */
 void ResetSignalHandlersOnExec(Thread& thread) noexcept {
+    thread.cancel_pc_       = 0;
+    thread.cancel_disabled_ = false;
+    thread.cancel_async_    = false;
     for (SignalAction& action : thread.process_->signals_) {
         if (action.handler_ != kSigIgnore) {
             action = {};

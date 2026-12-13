@@ -141,6 +141,19 @@ void TestPixelBuffers() {
         const auto blurred = GaussianBlur(1.5).Apply(moved.Target());
         const auto control = GaussianBlur(1.5).Apply(packed);
         Check(std::ranges::equal(blurred->Pixels(), control->Pixels()), "mapped blur source");
+        /*
+         * Feed padded native pixels directly into both color and blur stages.
+         * The shadow must also ignore the guard words after each visible row.
+         */
+        ImageEffects effects;
+        effects.Add(ColorFilter::Contrast(1.25));
+        effects.Add(GaussianBlur(2.5, 0));
+        effects.Add(DropShadow({-1.5, 0.25}, 1.25));
+        const auto mappedEffects = effects.Apply(moved.Target());
+        const auto packedEffects = effects.Apply(packed);
+        Check(
+            std::ranges::equal(mappedEffects->Pixels(), packedEffects->Pixels()),
+            "Padded image effect chain");
         Image         result(width, height);
         BlurWorkspace workspace;
         for (const auto& filter :

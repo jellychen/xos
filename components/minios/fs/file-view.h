@@ -20,25 +20,50 @@ namespace XOS::MiniOS::Detail {
 struct FileView {
     static_assert(kStorageBytes <= 64 * kFileBlock);
 
+    /**
+     * @brief Next reservation in the same address space.
+     */
     FileView* next_;
+
+    /**
+     * @brief Virtual base from which page indices are measured.
+     */
     uintptr_t start_;
-    uint64_t  mask_;
-    unsigned  inode_;
-    unsigned  offset_;
+
+    /**
+     * @brief One bit per page still covered after partial unmapping.
+     */
+    uint64_t mask_;
+
+    /**
+     * @brief Inode retained independently of open descriptors.
+     */
+    unsigned inode_;
+
+    /**
+     * @brief File byte offset corresponding to the virtual base.
+     */
+    unsigned offset_;
 
     [[nodiscard]] bool Covers(uintptr_t page) const noexcept {
         const size_t index = (page - start_) / kFileBlock;
         return index < 64 && (mask_ & (uint64_t{1} << index));
     }
 
-    /** @brief Acquires a cache frame at the current file length, zero beyond EOF or on failure. */
+    /**
+     * @brief Acquires a cache frame at the current file length, zero beyond EOF or on failure.
+     */
     [[nodiscard]] uintptr_t Load(uintptr_t page) const noexcept;
 };
 
-/** @brief Adds a view to an address space and pins its inode through unlink and close. */
+/**
+ * @brief Adds a view to an address space and pins its inode through unlink and close.
+ */
 [[nodiscard]] bool AddFileView(FileView*& head, const FileView& source) noexcept;
 
-/** @brief Removes page reservations in a virtual interval, releasing empty views. */
+/**
+ * @brief Removes page reservations in a virtual interval, releasing empty views.
+ */
 void RemoveFileViews(FileView*& head, uintptr_t start, size_t pages) noexcept;
 
 }  // namespace XOS::MiniOS::Detail

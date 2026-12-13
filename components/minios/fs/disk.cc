@@ -13,9 +13,12 @@
 #include <stddef.h>
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// Version two starts beyond both original slots so migration can preserve them.
+/*
+ * Version two starts beyond both original slots so migration can preserve them.
+ */
 constexpr unsigned kLegacyRecordSectors = sizeof(LegacyInode) / kSectorBytes;
 constexpr unsigned kLegacySlotSectors   = 1 + kLegacyInodeCount * kLegacyRecordSectors;
 constexpr unsigned kModernBase          = 2 * kLegacySlotSectors;
@@ -37,14 +40,17 @@ enum class MountResult {
      * @brief The newest recoverable payload has been staged.
      */
     MOUNTED,
+
     /**
      * @brief Both commit sectors are unused.
      */
     BLANK,
+
     /**
      * @brief Recognized headers with no recoverable payload.
      */
     DAMAGED,
+
     /**
      * @brief A read failed or a foreign commit sector is present.
      */
@@ -59,18 +65,22 @@ struct alignas(kSectorBytes) Commit {
      * @brief Disk format and version identifier.
      */
     uint64_t magic_;
+
     /**
      * @brief Nonzero generation number.
      */
     uint64_t revision_;
+
     /**
      * @brief CRC-32 of the inode records and file bytes.
      */
     uint32_t checksum_;
+
     /**
      * @brief CRC-32 of the preceding fields.
      */
     uint32_t header_crc_;
+
     /**
      * @brief Unused bytes kept zero on disk.
      */
@@ -80,16 +90,20 @@ struct alignas(kSectorBytes) Commit {
 static_assert(sizeof(Commit) == kSectorBytes);
 static_assert(offsetof(Commit, header_crc_) == 20);
 
-// Selected format and active slot. Only the table and a bounded DMA buffer need staging.
-constinit uint64_t g_revision = 0;
-constinit unsigned g_slot     = 0;
-constinit bool     g_writable = false;
-constinit bool     g_attached = false;
-constinit bool     g_modern   = true;
+/*
+ * Selected format and active slot. Only the table and a bounded DMA buffer need staging.
+ */
+constinit uint64_t g_revision     = 0;
+constinit unsigned g_slot         = 0;
+constinit bool     g_writable     = false;
+constinit bool     g_attached     = false;
+constinit bool     g_modern       = true;
 constinit bool     g_packedCommit = false;
 
-// A bit stays set until that particular slot has a durable commit header.
-// Mounts start cold because the inactive generation may have a different layout.
+/*
+ * A bit stays set until that particular slot has a durable commit header.
+ * Mounts start cold because the inactive generation may have a different layout.
+ */
 static_assert(kStorageBytes == 64 * kFileBlock);
 constinit uint64_t g_dirtyBlocks[2]{UINT64_MAX, UINT64_MAX};
 
@@ -164,12 +178,11 @@ bool ValidateNodes(unsigned limit, const FileArena& data) noexcept {
             }
             continue;
         }
-        if ((node.kind_ != kDirectory && node.kind_ != kRegular &&
-             node.kind_ != kSymbolicLink && node.kind_ != kSocketNode) ||
+        if ((node.kind_ != kDirectory && node.kind_ != kRegular && node.kind_ != kSymbolicLink &&
+             node.kind_ != kSocketNode) ||
             node.linked_ != 1 || node.reserved_ != 0 ||
             ((node.kind_ == kDirectory || node.kind_ == kSocketNode) && node.size_ != 0) ||
-            node.parent_ >= limit ||
-            !ValidName(node.name_)) {
+            node.parent_ >= limit || !ValidName(node.name_)) {
             return false;
         }
 
@@ -226,6 +239,7 @@ bool ReadModern(unsigned sector, FileArena& data, unsigned& used, uint32_t check
     if (used != 0 && !TransferBlocks(sector + kTableSectors, data, SectorsFor(used), false)) {
         return false;
     }
+
     return Checksum(data, used, Checksum(g_staging, sizeof(g_staging))) == checksum &&
            ValidateNodes(kInodeCount, data);
 }
@@ -256,12 +270,14 @@ bool ReadLegacy(unsigned sector, FileArena& data, unsigned& used, uint32_t check
         if (node.kind_ == 0) {
             continue;
         }
+
         const unsigned length = g_legacy.size_;
         if (length > kLegacyFileBytes ||
             (node.kind_ == kSymbolicLink &&
              (length >= kLinkBytes || g_legacy.content_[length] != 0))) {
             return false;
         }
+
         node.size_        = length;
         node.data_offset_ = length == 0 ? 0 : used;
         node.parent_      = g_legacy.parent_;
@@ -318,6 +334,7 @@ MountResult MountFormat(bool modern, FileArena& data, unsigned& used) noexcept {
     if (empty0 && empty1) {
         return MountResult::BLANK;
     }
+
     const bool     valid0 = read0 && ValidCommit(headers[0], magic);
     const bool     valid1 = read1 && ValidCommit(headers[1], magic);
     const unsigned first =
@@ -328,6 +345,7 @@ MountResult MountFormat(bool modern, FileArena& data, unsigned& used) noexcept {
         if (!(slot == 0 ? valid0 : valid1)) {
             continue;
         }
+
         const unsigned sector = SlotSector(modern, slot) + 1;
         if (modern ? ReadModern(sector, data, used, header.checksum_)
                    : ReadLegacy(sector, data, used, header.checksum_)) {
@@ -362,14 +380,17 @@ void StageNodes(const Inode (&nodes)[kInodeCount]) noexcept {
     }
 }
 
-/** @brief Submits just the stale halves of a two-page staging buffer. */
+/**
+ * @brief Submits just the stale halves of a two-page staging buffer.
+ */
 bool WriteChunk(unsigned sector, unsigned bytes, uint64_t dirty) noexcept {
     unsigned count = SectorsFor(bytes);
     if (!count) {
         return true;
     }
+
     constexpr unsigned sectorsPerPage = kFileBlock / kSectorBytes;
-    unsigned start = 0;
+    unsigned           start          = 0;
     if (!(dirty & 1)) {
         if (!(dirty & 2) || count <= sectorsPerPage) {
             return true;
@@ -378,7 +399,8 @@ bool WriteChunk(unsigned sector, unsigned bytes, uint64_t dirty) noexcept {
     } else if (!(dirty & 2) && count > sectorsPerPage) {
         count = sectorsPerPage;
     }
-    return TransferBlocks(sector + start, g_write_chunk + start * kSectorBytes, count - start, true);
+    return TransferBlocks(
+        sector + start, g_write_chunk + start * kSectorBytes, count - start, true);
 }
 
 /**
@@ -401,7 +423,7 @@ bool WriteModern(
     }
     sector += kTableSectors;
 
-    uint64_t dirty = g_dirtyBlocks[g_slot ^ 1];
+    uint64_t dirty    = g_dirtyBlocks[g_slot ^ 1];
     unsigned buffered = 0;
     for (const Inode& node : nodes) {
         if (!node.linked_ || node.reserved_) {
@@ -481,10 +503,10 @@ bool WriteLegacy(
  */
 unsigned MountSnapshot(Inode (&nodes)[kInodeCount], FileArena& data) noexcept {
     InvalidateSnapshotLayout();
-    g_slot = 0;
-    g_revision = 0;
-    g_packedCommit = false;
-    g_writable = false;
+    g_slot                  = 0;
+    g_revision              = 0;
+    g_packedCommit          = false;
+    g_writable              = false;
     const uint64_t capacity = GetBlockCapacity();
     g_attached              = capacity != 0;
     g_modern                = !g_attached || capacity >= kModernBase + 2 * kModernSlotSectors;
@@ -494,12 +516,14 @@ unsigned MountSnapshot(Inode (&nodes)[kInodeCount], FileArena& data) noexcept {
 
     unsigned          used   = 0;
     const MountResult modern = g_modern ? MountFormat(true, data, used) : MountResult::UNKNOWN;
-    g_packedCommit = modern == MountResult::MOUNTED;
+    g_packedCommit           = modern == MountResult::MOUNTED;
     if (modern != MountResult::MOUNTED) {
         const MountResult legacy = MountFormat(false, data, used);
 
-        // A recognized legacy snapshot can be imported without touching either old slot.
-        // A foreign modern region stays untouched, even when the old pair still mounts.
+        /*
+         * A recognized legacy snapshot can be imported without touching either old slot.
+         * A foreign modern region stays untouched, even when the old pair still mounts.
+         */
         const bool canUpgrade = modern == MountResult::BLANK || modern == MountResult::DAMAGED;
         if (legacy != MountResult::MOUNTED) {
             g_writable =
@@ -541,12 +565,18 @@ void InvalidateSnapshotLayout() noexcept {
 }
 
 void MarkSnapshotWrite(
-    const Inode (&nodes)[kInodeCount], unsigned inode, unsigned offset, unsigned size) noexcept {
+    const Inode (&nodes)[kInodeCount],
+    unsigned inode,
+    unsigned offset,
+    unsigned size) noexcept {
     if (!g_attached || !g_modern || !size || !nodes[inode].linked_ || nodes[inode].reserved_) {
         return;
     }
-    // The snapshot omits unlinked files and packs the remaining bytes in
-    // inode order, independently of their location in the in-memory arena.
+
+    /*
+     * The snapshot omits unlinked files and packs the remaining bytes in
+     * inode order, independently of their location in the in-memory arena.
+     */
     for (unsigned i = 0; i < inode; ++i) {
         if (nodes[i].linked_ && !nodes[i].reserved_) {
             offset += nodes[i].size_;
@@ -579,6 +609,7 @@ static bool WriteSnapshot(const Inode (&nodes)[kInodeCount], const FileArena& da
     if (!TransferBlocks(sector, &header, 1, true) || !FlushBlockDevice()) {
         return false;
     }
+
     const bool written = g_modern ? WriteModern(sector + 1, nodes, data, header.checksum_)
                                   : WriteLegacy(sector + 1, nodes, data, header.checksum_);
     if (!written || !FlushBlockDevice()) {
@@ -592,15 +623,17 @@ static bool WriteSnapshot(const Inode (&nodes)[kInodeCount], const FileArena& da
         return false;
     }
     g_dirtyBlocks[slot] = 0;
-    g_packedCommit = g_modern;
-    g_revision = header.revision_;
-    g_slot     = slot;
+    g_packedCommit      = g_modern;
+    g_revision          = header.revision_;
+    g_slot              = slot;
     return true;
 }
 
 bool CommitSnapshot(const Inode (&nodes)[kInodeCount], const FileArena& data) noexcept {
-    // Retry the entire inactive slot once. A persistent error preserves the
-    // previous generation and both dirty masks for a later explicit sync.
+    /*
+     * Retry the entire inactive slot once. A persistent error preserves the
+     * previous generation and both dirty masks for a later explicit sync.
+     */
     return WriteSnapshot(nodes, data) || WriteSnapshot(nodes, data);
 }
 
@@ -662,6 +695,7 @@ int ReadSnapshotWindow(
     if (start < 0 || !TransferBlocks(first, storage, sectors, false)) {
         return -1;
     }
+
     return static_cast<int>(start);
 }
 

@@ -36,6 +36,7 @@
 #include "mesh-stream.h"
 #include "../../compact-raster-instance.h"
 #include "target-images.h"
+#include "volume-projection.h"
 #include "../../../scene/ibl/specular-integration.h"
 #include "../../rect-area-tables.h"
 #if defined(NXR_HAS_SKIA)
@@ -200,6 +201,16 @@ public:
      */
     [[nodiscard]] bool SupportsHdrComposition() const noexcept override {
         return true;
+    }
+
+    /**
+     * @brief Enable native scalar fields only with filterable full-precision textures.
+     */
+    [[nodiscard]] int MaxVolumeTextureExtent() const noexcept override {
+        if (@available(macOS 11.0, iOS 14.0, tvOS 16.0, *)) {
+            return device_.supports32BitFloatFiltering ? 2048 : 0;
+        }
+        return 0;
     }
 
     /**
@@ -789,6 +800,11 @@ private:
     id<MTLRenderPipelineState> output_, output_hdr_;
 
     /**
+     * @brief Cache the four-sample display resolve only for mirrored byte targets.
+     */
+    id<MTLRenderPipelineState> canvas_resolve_;
+
+    /**
      * @brief Current buffer page for newly generated line-loop closing edges.
      */
     id<MTLBuffer> loop_indices_;
@@ -1018,6 +1034,14 @@ private:
      * @brief Resolve a frame slot to transient or View-owned Metal attachments.
      */
     [[nodiscard]] TargetImages& Images(unsigned target, const Frame& frame);
+    /**
+     * @brief Scalar uploads follow weak field ownership. Share PSOs by sampling variant, MSAA and HDR.
+     */
+    MetalVolumeCache volumes_;
+    MetalVolumeProjection volume_projection_;
+    std::array<std::array<id<MTLRenderPipelineState>, 2>, 4> volume_resolve_{};
+    std::array<std::array<id<MTLRenderPipelineState>, 8>, 4> volume_pipelines_{};
+
     // Buffer cache keyed by live geometry ownership.
     std::map<std::weak_ptr<const Geometry>, id<MTLBuffer>, std::owner_less<void>> geometries_;
 
@@ -2285,7 +2309,9 @@ void MetalDevice::ResolveScreenDiffuse(
         {screenLighting.near_plane_,          screenLighting.far_plane_,            radius, tolerance},
         {                  strength, horizon ? -pixelScale : pixelScale, float(downsample),         0},
         { lighting.eye_direction_.w,
-          screenLighting.history_ ? screenLighting.history_->ray_rotation_ : 0.0f, 0, 0}
+          screenLighting.history_ ? screenLighting.history_->ray_rotation_ : 0.0f,
+          !occlusion && screenLighting.indirect_->screen_diffuse_multibounce_ ? 1.0f : 0.0f,
+          0}
     };
 
     // Round up so the last row and column of odd-sized Views have a gather sample.
@@ -2851,6 +2877,12 @@ void MetalDevice::DrawSceneRange(
     const bool hdr = frame.targets_[pass.target_].hdr_;
     const auto resolved    = ColorTexture(pass.target_, frame, output);
     const bool resumeLater = firstRange && boundary < pass.first_ + pass.count_;
+    /*
+     * Match the floating-point average of bottom-up canvas samples. Retain
+     * native tile resolves for HDR, split ranges and ordinary presentation.
+     */
+    const bool canvasResolve = samples == 4 && frame.targets_[pass.target_].canvas_average_ &&
+                               resolved.pixelFormat == colorFormat;
     // A sky-only prefix writes color but leaves the initial depth clear untouched. Recreate
     // that clear on resume so neither encoder needs to store multisample depth off tile.
     const bool sampleDepth = frame.targets_[pass.target_].sample_depth_;
@@ -2880,8 +2912,8 @@ void MetalDevice::DrawSceneRange(
         const bool preserveColor = resumeLater || !firstRange;
         const bool useTileMemory = (!preserveColor || resetDepth) &&
                                    [device_ supportsFamily:MTLGPUFamilyApple2];
-        const auto colorStorage = !preserveColor && useTileMemory ? MTLStorageModeMemoryless
-                                                                 : MTLStorageModePrivate;
+        const auto colorStorage = !canvasResolve && !preserveColor && useTileMemory
+                                      ? MTLStorageModeMemoryless : MTLStorageModePrivate;
         const auto depthStorage = useTileMemory ? MTLStorageModeMemoryless : MTLStorageModePrivate;
         const auto matches = [&](id<MTLTexture> texture, MTLPixelFormat format,
                                  MTLStorageMode storage) {
@@ -2889,9 +2921,11 @@ void MetalDevice::DrawSceneRange(
                    texture.height == unsigned(size.height_) && texture.pixelFormat == format &&
                    texture.sampleCount == samples && texture.storageMode == storage;
         };
-        if (!matches(images.multisample_color_, resolved.pixelFormat, colorStorage)) {
+        const auto usage = MTLTextureUsageRenderTarget | (canvasResolve ? MTLTextureUsageShaderRead : 0);
+        if (!matches(images.multisample_color_, resolved.pixelFormat, colorStorage) ||
+            (images.multisample_color_.usage & usage) != usage) {
             images.multisample_color_ = GetTexture(size, resolved.pixelFormat,
-                MTLTextureUsageRenderTarget, colorStorage, false, samples);
+                MTLTextureUsage(usage), colorStorage, false, samples);
         }
         // A change in depth retention must not reallocate the matching color attachment.
         if (!matches(images.multisample_depth_, depthFormat, depthStorage)) {
@@ -2899,8 +2933,9 @@ void MetalDevice::DrawSceneRange(
                 MTLTextureUsageRenderTarget, depthStorage, false, samples);
         }
         color.texture                      = images.multisample_color_;
-        color.resolveTexture               = resolved;
-        color.storeAction                  = resumeLater ? MTLStoreActionStoreAndMultisampleResolve
+        color.resolveTexture               = canvasResolve ? nil : resolved;
+        color.storeAction                  = canvasResolve ? MTLStoreActionStore :
+                                             resumeLater ? MTLStoreActionStoreAndMultisampleResolve
                                                          : MTLStoreActionMultisampleResolve;
         descriptor.depthAttachment.texture = images.multisample_depth_;
     } else {
@@ -2947,12 +2982,58 @@ void MetalDevice::DrawSceneRange(
     const bool retainDepth = sampleDepth || (resumeLater && !resetDepth);
     descriptor.depthAttachment.storeAction =
         retainDepth ? MTLStoreActionStore : MTLStoreActionDontCare;
-    descriptor.depthAttachment.clearDepth = 1.0;
+    descriptor.depthAttachment.clearDepth = frame.targets_[pass.target_].reversed_depth_ ? 0.0 : 1.0;
 
+    const auto end   = pass.first_ + pass.count_;
+    const auto first = firstRange ? pass.first_ : boundary;
+    const auto count = (firstRange ? boundary : end) - first;
+    const auto draws = std::span{frame.draws_}.subspan(first, count);
+    const auto& raster = frame.lighting_[pass.lighting_].raster_;
+    const auto size = frame.targets_[pass.target_].size_;
+    const auto volumePipeline = [&](const VolumeDraw& packet, unsigned samples, bool resolve) {
+        const auto mode = packet.settings_.x;
+        const bool linear = packet.settings_.z;
+        const unsigned variant = mode < 3 && linear == (mode != 1) ? mode + 1 : 0;
+        const auto slot = std::countr_zero(samples);
+        auto& pipeline = resolve ? volume_resolve_[slot][unsigned(hdr)]
+                                 : volume_pipelines_[slot][2 * variant + unsigned(hdr)];
+        if (!pipeline) {
+            NSString* stages[] = {@"VolumeFragment", @"VolumeGradient", @"VolumePosition", @"VolumeSurface"};
+            pipeline = Pipeline(
+                Function(resolve ? @"CompositeVertex" : @"VolumeVertex"),
+                Function(resolve ? @"VolumeResolve" : stages[variant]), true, false,
+                hdr ? MTLPixelFormatRGBA16Float : colorFormat, 0, std::nullopt, samples);
+        }
+        return pipeline;
+    };
+
+    /*
+     * Revalidate the prior draw slot before opening the main encoder.
+     * A miss stays in the ordinary pass without a separate render target.
+     */
+    auto projected = std::size_t(-1);
+    const auto candidate = volume_projection_.Candidate();
+    if (candidate < draws.size() && !draws[candidate].raster_material_ &&
+        !frame.targets_[pass.target_].reversed_depth_) {
+        const auto& item = draws[candidate];
+        const auto& packet = item.PointSettings().volume_;
+        const auto create = [&](MTLPixelFormat format) {
+            auto* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                width:size.width_ height:size.height_ mipmapped:NO];
+            desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+            desc.storageMode = MTLStorageModePrivate;
+            return [device_ newTextureWithDescriptor:desc];
+        };
+        if (packet && volume_projection_.Prepare(
+                commands, volumes_, packet, ShiftClip(item.transform_, pass.clip_shift_), size, hdr,
+                raster, SceneDepthState(DepthFunction::LESS_EQUAL, true), create,
+                [&] { return volumePipeline(*packet, 1, false); })) {
+            projected = candidate;
+        }
+    }
     // Encoder scoped to the current pass's attachments.
     id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:descriptor];
     [encoder setScissorRect:AsScissor(pass.clip_)];
-    const auto& raster = frame.lighting_[pass.lighting_].raster_;
     [encoder setFragmentBytes:&raster length:sizeof(raster) atIndex:4];
     // Bind a texture only when its slot changes within this scene encoder.
     std::array<std::optional<const Texture*>, 17> fragmentMaps;
@@ -2985,10 +3066,6 @@ void MetalDevice::DrawSceneRange(
     LitMaterialBinding                  boundLitMaterial;
     LitMaterialBinding                  boundLitVertexUvs;
     LitDrawCache                        packedLit;
-    const auto                          end             = pass.first_ + pass.count_;
-    const auto                          first           = firstRange ? pass.first_ : boundary;
-    const auto                 count           = (firstRange ? boundary : end) - first;
-    const auto draws = std::span{frame.draws_}.subspan(first, count);
     std::optional<unsigned>             boundClipping;
     // Each encoder starts with independent geometry and face state. Stroke ranges can change
     // the byte offset of the primary stream while leaving its allocation bound.
@@ -3043,7 +3120,7 @@ void MetalDevice::DrawSceneRange(
                 }
             }
             // Depth policy is shared by meshes, wireframes, points and wide lines.
-            const auto comparison = item.Material().depth_test_ ? item.Material().depth_func_
+            const auto comparison = item.Material().depth_test_ ? item.DepthComparison()
                                                                : DepthFunction::ALWAYS;
             const auto depth = SceneDepthState(comparison, item.DepthWrite());
             if (depth != currentDepth) {
@@ -3056,6 +3133,36 @@ void MetalDevice::DrawSceneRange(
             if (bias != currentBias) {
                 [encoder setDepthBias:bias.units_ slopeScale:bias.factor_ clamp:0];
                 currentBias = bias;
+            }
+            /*
+             * Procedural volume proxies have no geometry buffer. Bind only
+             * immutable field data and the camera for this frame. Restore
+             * cache state for any ordinary material that follows this draw.
+             */
+            if (!item.geometry_->PointVertices().empty()) {
+                if (const auto& packet = item.PointSettings().volume_) {
+                    const bool reuse = projected == index;
+                    auto pipeline = volumePipeline(*packet, samples, reuse);
+                    if (pipeline != currentPipeline) {
+                        [encoder setRenderPipelineState:pipeline];
+                        currentPipeline = pipeline;
+                    }
+                    SetCull(MTLCullModeNone);
+                    if (reuse) {
+                        volume_projection_.Draw(encoder);
+                    } else {
+                        const auto transform = ShiftClip(item.transform_, pass.clip_shift_);
+                        volumes_.Encode(encoder, packet, transform, size.width_, size.height_);
+                        if (projected == std::size_t(-1)) {
+                            volume_projection_.Observe(index, packet, transform, size, hdr, raster);
+                        }
+                    }
+                    boundLitMaterial.Reset();
+                    fragmentMaps[0].reset();
+                    fragmentMaps[1].reset();
+                    boundReflection.reset();
+                    continue;
+                }
             }
             // Both vertex attributes and any triangle indices use the same GPU allocation.
             const auto segments = item.geometry_->WideLineSegments();
@@ -3606,6 +3713,13 @@ void MetalDevice::DrawSceneRange(
         throw;
     }
     [encoder endEncoding];
+    if (canvasResolve) {
+        if (!canvas_resolve_) {
+            canvas_resolve_ = Pipeline(Function(@"CompositeVertex"), Function(@"CanvasResolveFragment"),
+                                       false, false);
+        }
+        DrawFullscreen(commands, color.texture, resolved, canvas_resolve_, {});
+    }
 }
 
 /**
@@ -3651,7 +3765,9 @@ id<MTLRenderCommandEncoder> MetalDevice::BeginFullscreen(
     color.storeAction                   = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:descriptor];
     [encoder setRenderPipelineState:pipeline];
-    [encoder setFragmentBytes:parameters.data() length:parameters.size_bytes() atIndex:0];
+    if (!parameters.empty()) {
+        [encoder setFragmentBytes:parameters.data() length:parameters.size_bytes() atIndex:0];
+    }
     return encoder;
 }
 
@@ -3829,6 +3945,8 @@ void MetalDevice::Encode(
     // Never overwrite a page that a previously submitted command buffer can still read.
     loop_indices_ = nil;
     next_loop_index_ = kLoopIndexPage;
+    volumes_.Collect();
+    volume_projection_.Collect();
     std::erase_if(geometries_, [](const auto& entry) { return entry.first.expired(); });
     std::erase_if(line_endpoints_, [](const auto& entry) { return entry.first.expired(); });
     std::erase_if(wireframes_, [](const auto& entry) { return entry.first.expired(); });
@@ -4157,8 +4275,6 @@ void MetalDevice::Encode(
         } else {
             // Source/target transfer with the resolved view filters.
             const auto& composite = std::get<CompositePass>(pass);
-            // Previously finished intermediate sampled in this pass.
-            id<MTLTexture> source = ColorTexture(composite.source_, frame, output);
             if (composite.accumulate_ && !accumulator_) {
                 accumulator_ = Pipeline(
                     Function(@"CompositeVertex"), Function(@"CompositeFragment"), false, false,
@@ -4179,24 +4295,34 @@ void MetalDevice::Encode(
             // Encoder scoped to the current pass's attachments.
             id<MTLRenderCommandEncoder> encoder =
                 [commands renderCommandEncoderWithDescriptor:descriptor];
-            // Placement of the filtered image in the parent target.
-            const auto& rect = composite.destination_;
-            [encoder setViewport:MTLViewport{
-                                     double(rect.x_),
-                                     double(rect.y_),
-                                     double(rect.width_),
-                                     double(rect.height_),
-                                     0,
-                                     1}];
-            [encoder setScissorRect:AsScissor(composite.clip_)];
             [encoder setRenderPipelineState:pipeline];
-            [encoder setFragmentTexture:source atIndex:0];
-            // Grayscale and opacity constants passed in one shader argument.
-            const float filters[]{
-                composite.grayscale_, composite.opacity_,
-                composite.film_offset_[0], composite.film_offset_[1]};
-            [encoder setFragmentBytes:filters length:sizeof(filters) atIndex:0];
-            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            const auto count = frame.CompositeCount(index);
+            for (std::size_t i = 0; i < count; ++i) {
+                /*
+                 * Only placement, filtering and the retained texture vary across
+                 * this run. Preserve painter order for overlapping transparent views.
+                 */
+                const auto& layer = std::get<CompositePass>(frame.passes_[index + i]);
+                const auto source = ColorTexture(layer.source_, frame, output);
+                // Placement of the filtered image in the parent target.
+                const auto& rect = layer.destination_;
+                [encoder setViewport:MTLViewport{
+                                         double(rect.x_),
+                                         double(rect.y_),
+                                         double(rect.width_),
+                                         double(rect.height_),
+                                         0,
+                                         1}];
+                [encoder setScissorRect:AsScissor(layer.clip_)];
+                [encoder setFragmentTexture:source atIndex:0];
+                // Grayscale and opacity constants passed in one shader argument.
+                const float filters[]{
+                    layer.grayscale_, layer.opacity_,
+                    layer.film_offset_[0], layer.film_offset_[1]};
+                [encoder setFragmentBytes:filters length:sizeof(filters) atIndex:0];
+                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            }
+            index += count - 1;
             [encoder endEncoding];
         }
     }
@@ -4464,9 +4590,10 @@ Image MetalDevice::Readback(const Frame& frame, ReadbackProfile* profile) {
         Image result{size, std::vector<std::uint8_t>(rowBytes * size.height_)};
         // Beginning of the completed BGRA staging data.
         const auto* source = static_cast<const std::uint8_t*>(buffer.contents);
+        const bool bottomUp = frame.targets_[frame.output_target_].bottom_up_readback_;
         for (int y = 0; y < size.height_; ++y) {
             // Current staged row including optional trailing padding.
-            const auto* row = source + y * stride;
+            const auto* row = source + (bottomUp ? size.height_ - 1 - y : y) * stride;
             // Tightly packed destination row for channel conversion.
             auto* pixels = result.pixels_.data() + y * rowBytes;
             for (NSUInteger x = 0; x < rowBytes; x += 4) {

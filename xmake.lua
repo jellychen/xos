@@ -668,6 +668,12 @@ option("crypto")
     set_description("Build the native cryptography component")
 option_end()
 
+option("seal_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build Seal, its signing tool and tests with Crypto")
+option_end()
+
 option("crypto_only")
     set_default(false)
     set_showmenu(true)
@@ -876,6 +882,7 @@ local profiles = {
     {"include_blob_only", "include-blob"},
     {"net_p2p_only", "net-p2p"}, {"dll_only", "dll"}, {"xcom_only", "xcom", "dll"},
     {"subscriber_only", "subscriber"},
+    {"seal_only", "seal", "crypto"},
     {"crypto_only", "crypto"}, {"io_only", "io"}, {"local_store_only", "store"},
     {"store_db_only", "store-db"}, {"os_only", "os"},
     {"zlib_only", "zlib"}, {"rof_only", "rof", "common"},
@@ -1030,6 +1037,7 @@ local components = {
     {"io-bluetooth", enabled("io-bluetooth")},
     {"memberlist", enabled("memberlist")},
     {"crypto", enabled("crypto")},
+    {"seal", enabled("seal") and enabled("crypto")},
     {"io", enabled("io")},
     {"zlib", zlib_enabled},
     {"capture", XOS_BUILD_CAPTURE},

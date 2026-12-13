@@ -11,6 +11,7 @@
 #include "../../material-blend-state.h"
 #include "../../pipeline-lru.h"
 #include "buffer.h"
+#include "volume-cache.h"
 #include "deformation-frame.h"
 #include "lit-frame.h"
 #include "scene-target.h"
@@ -94,6 +95,13 @@ public:
     void Prepare(const Frame& frame, VulkanFrameSlot& slot);
 
     /**
+     * @brief Record grid and transfer copies before a camera render pass.
+     * @param frame Scene packets already prepared for this submission.
+     * @param slot Fenced camera resources and recording command buffer.
+     */
+    void UploadVolumes(const Frame& frame, VulkanFrameSlot& slot);
+
+    /**
      * @brief Record one depth-tested scene pass, retaining buffers until its slot is recycled.
      * @param frame Camera transforms and geometry packets compiled by the compositor.
      * @param pass Draw range and target-space scissor.
@@ -117,6 +125,7 @@ public:
      * @param samples Supported raster sample count.
      * @param deformation Prepared batch layout, including any device fallback to individual draws.
      * @param guideMode No guides, ambient-only, or the full screen-space response layout.
+     * @param canvasAverage Select the four-sample canvas pass without a hardware resolve.
      * @return Render pass compatible with the prepared pipelines and target.
      */
     [[nodiscard]] VkRenderPass PrepareRaster(
@@ -126,7 +135,8 @@ public:
         std::span<const Detail::Draw> draws,
         VkSampleCountFlagBits         samples,
         const VulkanDeformationFrame* deformation,
-        unsigned                      guideMode = 0);
+        unsigned                      guideMode = 0,
+        bool                          canvasAverage = false);
 
     /**
      * @brief Prepare the depth pipelines used by this view's casters and return their pass.
@@ -325,9 +335,14 @@ private:
     static constexpr unsigned mirrored_raster_ = 12;
 
     /**
-     * @brief Regular scene, guide and optional mirrored coverage variants.
+     * @brief First slot after the mirrored variants, reserved for shader resolve.
      */
-    static constexpr unsigned raster_count_ = mirrored_raster_ + 2;
+    static constexpr unsigned canvas_raster_ = mirrored_raster_ + 2;
+
+    /**
+     * @brief Include a separate PSO cache for the two-attachment canvas pass.
+     */
+    static constexpr unsigned raster_count_ = canvas_raster_ + 1;
 
     /** @brief Scene render passes indexed by sample count, format and ambient guide output. */
     std::array<VkRenderPass, raster_count_> render_passes_{};
@@ -346,6 +361,12 @@ private:
      * @brief Layout of shader push constants used by this pipeline.
      */
     VkPipelineLayout layout_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Create resources only for volume scenes. Each mode shares a PSO per raster format.
+     */
+    std::unique_ptr<VulkanVolumeCache> volumes_;
+    std::array<std::array<VkPipeline, 4>, raster_count_> volume_pipelines_{};
 
     /**
      * @brief Bounded lit mesh pipelines indexed by shader, attachments, and fixed raster state.

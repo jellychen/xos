@@ -17,6 +17,7 @@
 #include "geometry/region.h"
 #include "effect/color-filter.h"
 #include "effect/drop-shadow.h"
+#include "effect/image-effects.h"
 #include "effect/gaussian-blur.h"
 #include "effect/blur-workspace.h"
 

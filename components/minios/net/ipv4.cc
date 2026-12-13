@@ -5,6 +5,8 @@
 
 #include "net/ipv4.h"
 
+#include "net/ipv6.h"
+
 #include "net/dhcp.h"
 #include "net/ipv4-config.h"
 #include "net/local-packet.h"
@@ -18,6 +20,7 @@
 #include "net/wire.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 constexpr unsigned kEthernet     = 14;
@@ -36,18 +39,23 @@ struct Neighbor {
      * @brief Routing next hop, or zero for an empty entry.
      */
     uint32_t ip_;
+
     /**
      * @brief Resolved unicast Ethernet address.
      */
     uint8_t mac_[6];
 };
 
-// Small fixed neighbor cache. Socket readability is latched until foreground polling.
+/*
+ * Small fixed neighbor cache. Socket readability is latched until foreground polling.
+ */
 constinit Neighbor g_neighbors[8]{};
 constinit unsigned g_replace  = 0;
 constinit bool     g_datagram = false;
 
-// Defer local delivery until transport state is committed, avoiding reentrant packet handlers.
+/*
+ * Defer local delivery until transport state is committed, avoiding reentrant packet handlers.
+ */
 constexpr unsigned    kLocalQueue = 16;
 constinit LocalPacket g_local[kLocalQueue]{};
 constinit unsigned    g_local_head  = 0;
@@ -158,6 +166,7 @@ void ReceiveArp(const uint8_t* bytes, size_t length) noexcept {
         bytes[4] != 6 || bytes[5] != 4 || ReadBe32(bytes + 24) != local) {
         return;
     }
+
     const uint16_t operation = ReadBe16(bytes + 6);
     const uint32_t source    = ReadBe32(bytes + 14);
     if (operation == 1 || operation == 2) {
@@ -183,6 +192,7 @@ void ReceiveUdp(
     if (length < kUdpHeader) {
         return;
     }
+
     const uint16_t wireLength = ReadBe16(bytes + 4);
     if (wireLength < kUdpHeader || wireLength > length || wireLength - kUdpHeader > kUdpPayload) {
         return;
@@ -192,6 +202,7 @@ void ReceiveUdp(
             Ipv4PseudoSum(source, destination, wireLength, 17), bytes, wireLength)) != 0) {
         return;
     }
+
     const uint16_t from = ReadBe16(bytes);
     const uint16_t to   = ReadBe16(bytes + 2);
     if (from == kDhcpServerPort && to == kDhcpClientPort) {
@@ -259,10 +270,15 @@ void ReceiveIcmp(
  * @param length Frame length in bytes.
  */
 void ReceiveFrame(const uint8_t* frame, size_t length) noexcept {
+    if (length >= kEthernet && ReadBe16(frame + 12) == 0x86dd) {
+        g_datagram |= ReceiveIpv6(frame, length);
+        return;
+    }
     if (length < kEthernet ||
         (!SameMac(frame, GetEthernetAddress()) && !SameMac(frame, kBroadcast))) {
         return;
     }
+
     const uint16_t type = ReadBe16(frame + 12);
     length -= kEthernet;
     const uint8_t* ip = frame + kEthernet;
@@ -274,12 +290,14 @@ void ReceiveFrame(const uint8_t* frame, size_t length) noexcept {
         (ReadBe16(ip + 6) & 0x3fff) != 0) {
         return;
     }
+
     const unsigned header = (ip[0] & 0xf) * 4;
     const size_t   packet = ReadBe16(ip + 2);
     if (header < kIpv4 || header > packet || packet > length ||
         FinishChecksum(AccumulateChecksum(0, ip, header)) != 0) {
         return;
     }
+
     const uint32_t source      = ReadBe32(ip + 12);
     const uint32_t destination = ReadBe32(ip + 16);
     const uint8_t* data        = ip + header;
@@ -294,6 +312,7 @@ void ReceiveFrame(const uint8_t* frame, size_t length) noexcept {
     if (config.address_ == 0 || destination != config.address_) {
         return;
     }
+
     const bool onLink = ((source ^ config.address_) & config.mask_) == 0;
     Learn(onLink ? source : config.router_, frame + 6);
     if (ip[9] == 17) {
@@ -318,7 +337,10 @@ void DrainLocal() noexcept {
             ReceiveTcp(packet.source_, packet.destination_, packet.payload_, packet.length_);
         }
     }
-    // Enforce an iteration bound even if two endpoints keep generating responses.
+
+    /*
+     * Enforce an iteration bound even if two endpoints keep generating responses.
+     */
     g_local_count = 0;
 }
 
@@ -356,6 +378,7 @@ bool PollNetwork(unsigned budget) noexcept {
     if (!g_local_count && !g_datagram && !GetEthernetAddress() && !HasTcpWork()) {
         return false;
     }
+
     const Ipv4Config before = GetIpv4Config();
     ReceiveEthernet(ReceiveFrame, budget);
     const uint64_t    dhcpDeadline = PollDhcp();
@@ -403,6 +426,7 @@ int SendIpv4(
     if (length > kIpv4Payload) {
         return -kMessageSize;
     }
+
     const Ipv4Config& config = GetIpv4Config();
     if (destination == kLoopbackIpv4 || (config.address_ != 0 && destination == config.address_)) {
         if (protocol != 6 || source != destination) {
@@ -428,11 +452,13 @@ int SendIpv4(
     if (hop == 0) {
         return -kNetworkUnreachable;
     }
+
     const Neighbor* neighbor = FindNeighbor(hop);
     if (neighbor == nullptr) {
         SendArp(1, hop, nullptr);
         return -kAgain;
     }
+
     return SendFrame(source, destination, protocol, payload, length, neighbor->mac_);
 }
 
@@ -505,6 +531,7 @@ int SendDhcpPacket(
     if (destination == kIpv4Broadcast) {
         return SendFrame(source, destination, 17, udp, kUdpHeader + length, kBroadcast);
     }
+
     return SendIpv4(source, destination, 17, udp, kUdpHeader + length);
 }
 
@@ -518,11 +545,16 @@ int SendDhcpPacket(
  * @param length Number of application bytes.
  * @return Queued payload length or negative error.
  */
-int SendFileDatagram(Process& process, Endpoint source, Endpoint destination, uint64_t fd,
-                     uint64_t offset, unsigned length) noexcept {
+int SendFileDatagram(
+    Process& process,
+    Endpoint source,
+    Endpoint destination,
+    uint64_t fd,
+    uint64_t offset,
+    unsigned length) noexcept {
     using namespace Abi;
     constexpr unsigned headroom = 64;
-    constexpr unsigned headers = kEthernet + kIpv4 + kUdpHeader;
+    constexpr unsigned headers  = kEthernet + kIpv4 + kUdpHeader;
     static_assert(headroom >= headers + 12 && kTxStorage >= headroom + 3 * 512);
     const auto& config = GetIpv4Config();
     if (!GetEthernetAddress() || !config.address_ || destination.address_ == kLoopbackIpv4 ||
@@ -530,34 +562,38 @@ int SendFileDatagram(Process& process, Endpoint source, Endpoint destination, ui
         (source.address_ && source.address_ != config.address_)) {
         return -kNetworkUnreachable;
     }
-    source.address_ = config.address_;
-    const bool onLink = ((destination.address_ ^ config.address_) & config.mask_) == 0;
-    const uint32_t hop = onLink ? destination.address_ : config.router_;
+
+    source.address_       = config.address_;
+    const bool     onLink = ((destination.address_ ^ config.address_) & config.mask_) == 0;
+    const uint32_t hop    = onLink ? destination.address_ : config.router_;
     if (!hop) {
         return -kNetworkUnreachable;
     }
+
     const auto* neighbor = FindNeighbor(hop);
     if (!neighbor) {
         SendArp(1, hop, nullptr);
         return -kAgain;
     }
     unsigned slot;
-    auto* storage = ReserveEthernet(slot);
+    auto*    storage = ReserveEthernet(slot);
     if (!storage) {
         return -kAgain;
     }
-    const int skip = ReadFileDma(process, fd, offset, length, storage + headroom,
-                                 kTxStorage - headroom);
+
+    const int skip =
+        ReadFileDma(process, fd, offset, length, storage + headroom, kTxStorage - headroom);
     if (skip < 0) {
         static_cast<void>(CommitEthernet(slot, 0, 0));
         return skip;
     }
+
     /*
      * Prefix and suffix sectors may contain other files. Publish only the
      * verified byte window, with fresh protocol headers and cleared padding.
      */
     const unsigned start = headroom + skip - headers;
-    auto* frame = storage + start;
+    auto*          frame = storage + start;
     __builtin_memset(frame, 0, headers);
     SetFrame(frame, neighbor->mac_, kIpv4Type);
     const auto packet = static_cast<uint16_t>(kUdpHeader + length);

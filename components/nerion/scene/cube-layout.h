@@ -84,6 +84,24 @@ inline constexpr int kCubeRows = 2;
 }
 
 /**
+ * @brief Address one RGBA texel in a folded cubemap, including its border.
+ * @param base Width of an unpadded face at level zero.
+ * @param level Band index in the packed roughness or sky chain.
+ * @param face Cube face index in positive and negative axis order.
+ * @param x Interior column or a one-texel gutter coordinate.
+ * @param y Interior row or a one-texel gutter coordinate.
+ * @return Channel offset from the start of the packed atlas.
+ */
+[[nodiscard]] constexpr std::size_t CompactCubeOffset(
+    int base, int level, int face, int x, int y) noexcept {
+    const int tile = (base >> level) + 2;
+    const int left = level < 2 ? 0 : kCubeColumns * (base / 2 + 2);
+    const int u    = left + (face % kCubeColumns) * tile + x + 1;
+    const int v    = CompactCubeBandTop(base, level) + (face / kCubeColumns) * tile + y + 1;
+    return std::size_t(v * kCubeColumns * (base + 2) + u) * 4;
+}
+
+/**
  * @brief Major axes in the loader's +X, -X, +Y, -Y, +Z, -Z face order.
  */
 inline constexpr std::array<glm::vec3, 6> kCubeFaceAxes{

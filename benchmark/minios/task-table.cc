@@ -5,13 +5,18 @@
 
 #include "process/task-table.h"
 
+#include <array>
 #include <cassert>
 #include <cstdio>
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 struct Slot {
+    /**
+     * @brief Sentinel used to verify slot stability during growth.
+     */
     unsigned value_;
 };
 
@@ -81,7 +86,9 @@ int main() {
     for (unsigned round = 0; round < 3; ++round) {
         for (unsigned i = table.Size(); i < kLimit; ++i) {
             if (i >= kInline) {
-                // Retry each expansion with no memory, then with only an index page.
+                /*
+                 * Retry each expansion with no memory, then with only an index page.
+                 */
                 const unsigned before = used;
                 available             = 0;
                 assert(!table.Grow() && table.Size() == i && used == before);
@@ -109,20 +116,18 @@ int main() {
         table.Trim([](const Slot&) { return true; });
         assert(table.Size() == kInline && !used);
     }
-    struct LargeSlot {
-        unsigned char data_[6 * kUserPage];
-    };
+    using LargeSlot = std::array<unsigned char, 6 * kUserPage>;
     TaskTable<LargeSlot, 1, 3> large{};
     assert(large.Grow());
     for (unsigned round = 0; round < 3; ++round) {
         available = 6;
         assert(!large.Grow() && !used && available == 6);
-        available = 13;
+        available   = 13;
         auto* first = large.Grow();
         assert(first && used == 7);
-        first->data_[0] = 1;
+        (*first)[0] = 1;
         assert(large.Grow() && used == 13 && !available);
-        large.Trim([](const LargeSlot& slot) { return !slot.data_[0]; });
+        large.Trim([](const LargeSlot& slot) { return !slot[0]; });
         assert(used == 7 && available == 6 && &large[1] == first);
         large.Trim([](const LargeSlot&) { return true; });
         assert(!used && available == 13);

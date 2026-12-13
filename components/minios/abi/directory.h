@@ -18,10 +18,12 @@ struct DirectoryInfo {
      * @brief Stable inode number while the entry is live.
      */
     uint64_t inode_;
+
     /**
      * @brief DT_DIR or DT_REG.
      */
     uint8_t type_;
+
     /**
      * @brief NUL-terminated basename.
      */

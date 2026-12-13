@@ -4,6 +4,7 @@
  */
 
 #include "process/terminal.h"
+
 #include "process/epoll.h"
 
 #include "process/terminal-state.h"
@@ -26,11 +27,14 @@
 #include "process/thread.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using namespace Abi;
 
-// Extra queue bits record canonical line boundaries and one-shot empty EOF.
+/*
+ * Extra queue bits record canonical line boundaries and one-shot empty EOF.
+ */
 constexpr unsigned kLineEnd      = 0x100;
 constexpr unsigned kEmptyEof     = 0x200;
 constexpr unsigned kTransferSize = 256;
@@ -107,6 +111,7 @@ bool Put(const Terminal& terminal, uint8_t byte) noexcept {
     if (byte == '\n' && (terminal.attributes_.output_ & translate) == translate) {
         return terminal.emit_(terminal.sink_, bytes, 2);
     }
+
     return terminal.emit_(terminal.sink_, bytes + 1, 1);
 }
 
@@ -181,9 +186,13 @@ void ReceiveCanonical(Terminal& terminal, uint8_t byte) noexcept {
         CommitLine(terminal, true, true);
         return;
     }
+
     const bool end = byte == '\n' || IsChar(terminal, kEolChar, byte) ||
                      (HasMode(terminal, kLocalExtended) && IsChar(terminal, kSecondEolChar, byte));
-    // Leave room for the line terminator even when the user types a full line.
+
+    /*
+     * Leave room for the line terminator even when the user types a full line.
+     */
     if (terminal.count_ + terminal.pending_ >= kInputCapacity - (end ? 0 : 1)) {
         return;
     }
@@ -308,7 +317,10 @@ void SetAttributes(Terminal& terminal, const TerminalAttributes& attributes, boo
         FlushInput(terminal);
     } else if (HasMode(terminal, kLocalCanonical) && (attributes.local_ & kLocalCanonical) == 0) {
         CommitLine(terminal, false);
-        // A canonical EOF is an input action, not a byte that survives into raw mode.
+
+        /*
+         * A canonical EOF is an input action, not a byte that survives into raw mode.
+         */
         unsigned retained = 0;
         for (unsigned index = 0; index < terminal.count_; ++index) {
             const unsigned entry = terminal.input_[(terminal.head_ + index) % kInputCapacity];
@@ -432,6 +444,7 @@ bool LineReadable(const Terminal& terminal) noexcept {
     if (HasMode(terminal, kLocalCanonical)) {
         return terminal.count_ != 0;
     }
+
     const auto&    chars     = terminal.attributes_.chars_;
     const unsigned threshold = chars[kTimeChar] == 0 && chars[kMinChar] != 0 ? chars[kMinChar] : 1;
     return terminal.count_ >= threshold;
@@ -464,6 +477,7 @@ int64_t ReadLineInput(
     if (const int status = BackgroundAccess(terminal, thread, kSigTtin); status != 0) {
         return status;
     }
+
     const bool   canonical = HasMode(terminal, kLocalCanonical);
     const size_t limit     = size < kTransferSize ? size : kTransferSize;
     const bool   ready = canonical || nonblocking || hungUp ? terminal.count_ != 0
@@ -491,6 +505,7 @@ int64_t ReadLineInput(
                 : !thread.process_->space_.Write(output, bytes, copied)) {
         return -kFault;
     }
+
     terminal.head_ = (terminal.head_ + used) % kInputCapacity;
     terminal.count_ -= used;
     return copied;
@@ -639,6 +654,7 @@ int64_t ControlLine(
         if (!TerminalGroupExists(terminal.session_, static_cast<unsigned>(group))) {
             return -kPermission;
         }
+
         terminal.foreground_ = static_cast<unsigned>(group);
         WakeIo();
         return 0;
@@ -701,9 +717,12 @@ int64_t ControlTerminal(Thread& thread, const uint64_t* args) noexcept {
         const int available = static_cast<int>(LocalAvailable(*slot->Get(), true));
         return thread.process_->space_.Write(args[2], &available, sizeof(available)) ? 0 : -kFault;
     }
+#if MINIOS_MODULE_epoll
     if (slot->Get()->kind_ == DescriptorKind::EPOLL) {
         return ControlEpollPolling(*thread.process_, *slot->Get(), args[1], args[2]);
     }
+#endif
+
     const OpenDescription& description = *slot->Get();
     if (description.kind_ == DescriptorKind::PTY_MASTER ||
         description.kind_ == DescriptorKind::PTY_SLAVE) {

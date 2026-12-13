@@ -1,4 +1,7 @@
-/* Exercises native pthread joins and process reaping across slot reuse. */
+/**
+ * @file lifecycle.c
+ * @brief Exercises native pthread joins and process reaping across slot reuse.
+ */
 
 #include "user/include/errno.h"
 #include "user/include/pthread.h"
@@ -73,7 +76,10 @@ static int CheckJoins(unsigned count, uint64_t* elapsed) {
     if (clock_gettime(CLOCK_MONOTONIC, &begin) != 0) {
         return 0;
     }
-    // Release exactly one target and wait for its joiner before waking the next.
+
+    /*
+     * Release exactly one target and wait for its joiner before waking the next.
+     */
     for (unsigned index = 0; index < count; ++index) {
         if (pthread_mutex_unlock(&gates[index]) != 0 || read(completed[0], &byte, 1) != 1 ||
             byte != 'c') {
@@ -110,7 +116,10 @@ static int CheckReaping(void) {
             _exit(grandchild < 0 ? 1 : 42);
         }
         char token;
-        // The parent releases this gate only after reaping the original parent and forking again.
+
+        /*
+         * The parent releases this gate only after reaping the original parent and forking again.
+         */
         const int adopted =
             read(release[0], &token, 1) == 1 && token == 'r' && getppid() == 0 && parent != 0;
         (void)write(reply[1], adopted ? "a" : "e", 1);
@@ -135,9 +144,20 @@ static int CheckReaping(void) {
 }
 
 struct ChildWait {
+    /**
+     * @brief Child process to collect.
+     */
     pid_t id;
-    int   release[2];
-    int   status;
+
+    /**
+     * @brief Pipe used to release this child independently.
+     */
+    int release[2];
+
+    /**
+     * @brief Expected child exit code.
+     */
+    int status;
 };
 
 static void* CollectChild(void* argument) {
@@ -177,7 +197,10 @@ static int CheckConcurrentWaitpid(void) {
     if (nanosleep(&settle, 0) != 0) {
         return 0;
     }
-    // Release children in a different order from their waiters' enrollment.
+
+    /*
+     * Release children in a different order from their waiters' enrollment.
+     */
     for (unsigned index = 3; index != 0;) {
         struct ChildWait* child = &children[--index];
         void*             result;

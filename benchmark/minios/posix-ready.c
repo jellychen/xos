@@ -1,5 +1,10 @@
-/* Standalone C17 native POSIX synchronization and spawn acceptance. */
+/**
+ * @file posix-ready.c
+ * @brief Standalone C17 native POSIX synchronization and spawn acceptance.
+ */
 
+#include "user/include/ctype.h"
+#include "user/include/dirent.h"
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
 #include "user/include/pthread.h"
@@ -8,10 +13,19 @@
 #include "user/include/signal.h"
 #include "user/include/spawn.h"
 #include "user/include/stdlib.h"
+#include "user/include/string.h"
+#include "user/include/strings.h"
 #include "user/include/sys/wait.h"
 #include "user/include/termios.h"
 #include "user/include/time.h"
 #include "user/include/unistd.h"
+
+/**
+ * @brief Verifies shared directory reads in the C++20 probe.
+ * @param stream Borrowed system directory opened by the C caller.
+ * @return Zero or a diagnostic stage number.
+ */
+extern int CheckDirectoryThreads(DIR* stream);
 
 static pthread_mutex_t lock  = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  ready = PTHREAD_COND_INITIALIZER;
@@ -67,7 +81,10 @@ static int check_semaphores(void) {
             return 43;
         }
     }
-    // With multiple outstanding posts, every registered waiter must get a wakeup.
+
+    /*
+     * With multiple outstanding posts, every registered waiter must get a wakeup.
+     */
     for (unsigned i = 0; i < 4; ++i) {
         if (sem_post(&semaphores[0]) != 0) {
             return 44;
@@ -225,7 +242,10 @@ static int check_detach(void) {
         !pthread_equal(pthread_self(), pthread_self())) {
         return 12;
     }
-    // Reuse more slots than fit in the kernel's thread table.
+
+    /*
+     * Reuse more slots than fit in the kernel's thread table.
+     */
     for (unsigned i = 0; i < 24; ++i) {
         pthread_t thread;
         const int by_attribute = i % 2 == 0;
@@ -290,7 +310,10 @@ static int check_spawn_terminal(
         tcgetsid(master) != -1) {
         return 26;
     }
-    // The failed second action must leave the terminal available for another session.
+
+    /*
+     * The failed second action must leave the terminal available for another session.
+     */
     if (posix_spawn_file_actions_destroy(&actions) != 0 ||
         posix_spawn_file_actions_init(&actions) != 0 ||
         posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, path, O_RDWR, 0) != 0 ||
@@ -370,7 +393,9 @@ static int check_spawn(void) {
     return 0;
 }
 
-/* POSIX open file descriptions, descriptor flags and last-close lifetime. */
+/*
+ * POSIX open file descriptions, descriptor flags and last-close lifetime.
+ */
 static int check_descriptors(void) {
     const char* path = "/posix-unlink";
     const int   fd   = open(path, O_CREAT | O_EXCL | O_RDWR, 0600);
@@ -387,9 +412,8 @@ static int check_descriptors(void) {
         read(fd, &byte, 1) != 1 || byte != 'b' || lseek(copy, 0, SEEK_CUR) != 2) {
         return 82;
     }
-    if (unlink(path) != 0 || open(path, O_RDONLY) != -1 || errno != ENOENT ||
-        close(fd) != 0 || read(copy, &byte, 1) != 1 || byte != 'c' ||
-        read(copy, &byte, 1) != 0 || close(copy) != 0) {
+    if (unlink(path) != 0 || open(path, O_RDONLY) != -1 || errno != ENOENT || close(fd) != 0 ||
+        read(copy, &byte, 1) != 1 || byte != 'c' || read(copy, &byte, 1) != 0 || close(copy) != 0) {
         return 83;
     }
     int ends[2];
@@ -405,7 +429,24 @@ _Noreturn void _start(int argc, char** argv, char** environment) {
     if (argc > 1) {
         _exit(child(argv[1][0]));
     }
+    char* end = NULL;
+    if (!isalpha('B') || tolower('X') != 'x' || strtoll(" -0x20!", &end, 0) != -32 || !end ||
+        *end != '!') {
+        _exit(91);
+    }
+    char copy[4];
+    if (strlcpy(copy, "abcd", sizeof(copy)) != 4 || strcasecmp(copy, "ABC") ||
+        memmem(copy, 3, "bc", 2) != copy + 1) {
+        _exit(90);
+    }
     int status = check_descriptors();
+    if (status == 0) {
+        DIR* stream = opendir("/bin");
+        status      = CheckDirectoryThreads(stream);
+        if (stream && closedir(stream) && !status) {
+            status = 89;
+        }
+    }
     if (status == 0) {
         status = check_mutexes();
     }
@@ -429,6 +470,7 @@ _Noreturn void _start(int argc, char** argv, char** environment) {
         _exit(status);
     }
     static const char report[] =
-        "posix-ready: descriptors, mutexes, condition variables, semaphores, detach and spawn attributes OK\n";
+        "posix-ready: descriptors, mutexes, condition variables, semaphores, detach and spawn "
+        "attributes OK\n";
     _exit(write(STDOUT_FILENO, report, sizeof(report) - 1) == sizeof(report) - 1 ? 0 : 1);
 }

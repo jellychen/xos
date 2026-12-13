@@ -15,13 +15,29 @@
  * @brief Board-owned device and resource array kept alive through unregister.
  */
 struct platform_device {
-    /** @brief Hardware name and instance number. */
+    /**
+     * @brief Hardware name and instance number.
+     */
     const char* name;
-    int         id;
-    /** @brief Embedded compatibility device. */
+
+    /**
+     * @brief Platform instance identifier distinguishing devices of one kind.
+     */
+    int id;
+
+    /**
+     * @brief Embedded compatibility device.
+     */
     struct device dev;
-    /** @brief Borrowed resource list and entry count. */
-    unsigned         num_resources;
+
+    /**
+     * @brief Borrowed resource list and entry count.
+     */
+    unsigned num_resources;
+
+    /**
+     * @brief Resource array borrowed for the lifetime of registration.
+     */
     struct resource* resource;
 };
 

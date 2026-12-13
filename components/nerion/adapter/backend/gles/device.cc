@@ -36,6 +36,9 @@
 #include "shader/postprocess/fxaa.h"
 #include "shader/postprocess/color-effects.h"
 #include "shader/postprocess/halftone.h"
+#include "shader/volume.h"
+#include "volume-cache.h"
+#include "volume-projection.h"
 #include "shader/points.h"
 #include "point-program.h"
 #include "../../point-uniforms.h"
@@ -316,6 +319,14 @@ public:
     }
 
     /**
+     * @brief Report the active provider's scalar texture limit.
+     * @return Maximum grid edge in texels, zero for the portable projector.
+     */
+    [[nodiscard]] int MaxVolumeTextureExtent() const noexcept override {
+        return volume_extent_;
+    }
+
+    /**
      * @brief Report whether the selected GLES driver supports the half-float AO guides.
      */
     [[nodiscard]] bool SupportsScreenSpaceAmbientOcclusion() const noexcept override {
@@ -519,6 +530,14 @@ private:
      * @return The target resource record that owns the offscreen attachments.
      */
     [[nodiscard]] GlesRenderTarget& Target(unsigned index, const Frame& frame, bool depth);
+
+    /**
+     * @brief Configure a caller-owned framebuffer using the usual scene attachment rules.
+     * @param target Storage retained across compatible draws.
+     * @param attachment Requested dimensions, format and depth policy.
+     * @param depth Whether the draw requires a depth attachment.
+     */
+    void BindAttachments(GlesRenderTarget& target, const FrameTarget& attachment, bool depth);
 
     /**
      * @brief Delete the attachments and erase their names from the cached target record.
@@ -844,11 +863,12 @@ private:
      * @param depthMirror Whether this draw uses a planar depth capture.
      * @param instanced Whether this command binds a placement stream.
      * @param instanceTexture Whether the stream uses the texture-backed variant.
+     * @param reversedDepth Preserve the projection's zero-to-one depth precision.
      * @return Cached mesh program with its native uniform locations.
      */
     [[nodiscard]] const GlesMeshProgram& MeshProgram(
         bool ambientGuides, bool depthMirror = false, bool instanced = false,
-        bool instanceTexture = false);
+        bool instanceTexture = false, bool reversedDepth = false);
 
     /**
      * @brief Draw a custom image shader with the ordered stack's primary and auxiliary textures.
@@ -1062,9 +1082,9 @@ private:
     bool loaded_{};
 
     /**
-     * @brief Textured unlit mesh variants indexed by whether their pass has AO guides.
+     * @brief Seven ordinary mesh variants and three reverse depth vertex layouts.
      */
-    std::array<GlesMeshProgram, 7> mesh_programs_{};
+    std::array<GlesMeshProgram, 10> mesh_programs_{};
 
     /**
      * @brief Orphaned fallback block when retention would exceed the instance storage budget.
@@ -1358,6 +1378,36 @@ private:
      * @brief Canvas rectangle attributes with an instance divisor.
      */
     GLuint canvas_vao_{};
+
+    /**
+     * @brief Filterable scalar extent, immutable uploads and programs indexed by classification.
+     */
+    GLint volume_extent_{};
+    GlesVolumeCache volumes_;
+    GlesVolumeProjection volume_projection_;
+    GLuint volume_resolve_{};
+
+    /**
+     * @brief Populate the retained layer before binding the scene's multisample framebuffer.
+     * @param frame Source packets, lighting and target descriptions.
+     * @param pass Scene pass about to be encoded.
+     * @return Absolute draw index to resolve, or an invalid index on a cache miss.
+     */
+    [[nodiscard]] std::size_t PrepareVolume(const Frame& frame, const DrawPass& pass);
+
+    /**
+     * @brief Render a cached color and depth layer using the current viewport and depth test.
+     */
+    void ResolveVolume();
+
+    std::array<GlesVolumeProgram, 4> volume_programs_{};
+
+    /**
+     * @brief Link an opaque grid shader once for all matching materials.
+     * @param mode Scalar classification in Volume::Mode order.
+     * @return Borrowed context-local pipeline and its uniform locations.
+     */
+    const GlesVolumeProgram& VolumeProgram(unsigned mode);
 
     /**
      * @brief Lazily linked point programs indexed by raster, UV, morph and AO output features.
@@ -1730,8 +1780,21 @@ void GlesDevice::InitializeGl() {
 
     std::array<GLfloat, 2> pointRange{1, 1};
     api_.gl_get_floatv_(GL_ALIASED_POINT_SIZE_RANGE, pointRange.data());
-    point_limits_ = {pointRange[0], pointRange[1], 0};
+    /*
+     * The aliased range does not guarantee fractional precision. Some GLES
+     * drivers round to whole pixels, which breaks perspective attenuation.
+     */
+    point_limits_ = {pointRange[0], pointRange[1], 1};
     const auto* extensions = reinterpret_cast<const char*>(api_.gl_get_string_(GL_EXTENSIONS));
+    /*
+     * A complete native path requires filtered scientific grids and the
+     * full transfer curve. Limited drivers retain the CPU projector.
+     */
+    volume_extent_ = 0;
+    if (max_texture_extent_ >= 4096 && extensions &&
+        HasExtensionToken(extensions, "GL_OES_texture_float_linear")) {
+        api_.gl_get_integerv_(GL_MAX_3D_TEXTURE_SIZE, &volume_extent_);
+    }
     if (extensions && HasExtensionToken(extensions, "GL_EXT_multisampled_render_to_texture")) {
         attach_multisample_texture_ = reinterpret_cast<AttachMultisampleTexture>(
             api_.Resolve("glFramebufferTexture2DMultisampleEXT"));
@@ -2006,6 +2069,12 @@ void GlesDevice::Reset() noexcept {
             api_.DeleteProgram(lut_program_);
             api_.DeleteProgram(halftone_program_);
             api_.DeleteProgram(halftone_atlas_program_);
+            Destroy(volume_projection_.target_);
+            api_.DeleteProgram(volume_resolve_);
+            volumes_.Collect(api_, true);
+            for (const auto& program : volume_programs_) {
+                api_.DeleteProgram(program.name_);
+            }
             for (const auto& point : point_programs_) {
                 api_.gl_delete_vertex_arrays_(1, &point.vao_);
                 api_.DeleteProgram(point.name_);
@@ -2077,6 +2146,11 @@ void GlesDevice::Reset() noexcept {
     outline_program_    = 0;
     halftone_program_ = 0;
     halftone_atlas_program_ = 0;
+    volume_projection_ = {};
+    volume_resolve_ = 0;
+    volumes_ = {};
+    volume_programs_ = {};
+    volume_extent_ = 0;
     point_programs_ = {};
     wide_line_programs_ = {};
     gaussian_program_ = gaussian_vao_ = 0;
@@ -2752,9 +2826,20 @@ void GlesDevice::BindMultisample(GlesRenderTarget& target, unsigned samples, boo
  * @return The target resource record that owns the offscreen attachments.
  */
 GlesRenderTarget& GlesDevice::Target(unsigned index, const Frame& frame, bool depth) {
-    // Cached attachments and framebuffer name for this frame slot.
-    auto&       target     = *attachments_[index];
-    const auto& attachment = frame.targets_[index];
+    auto& target = *attachments_[index];
+    BindAttachments(target, frame.targets_[index], depth);
+    return target;
+}
+
+/**
+ * @brief Reuse compatible attachments for both ordinary views and stationary volumes.
+ * @param target Framebuffer record owned by the renderer.
+ * @param attachment Storage requirements for the current pass.
+ * @param depth Whether a depth attachment is required.
+ * @throws std::runtime_error When a requested attachment is incomplete.
+ */
+void GlesDevice::BindAttachments(
+    GlesRenderTarget& target, const FrameTarget& attachment, bool depth) {
     const auto  size       = attachment.size_;
     const bool  hdr        = attachment.hdr_;
     // Separate mip-capable captures from ordinary attachments, which can be read without
@@ -2777,9 +2862,19 @@ GlesRenderTarget& GlesDevice::Target(unsigned index, const Frame& frame, bool de
     } else {
         api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, target.framebuffer_);
     }
-    // Whether this slot needs a new depth attachment for the scene pass.
+    /*
+     * Keep the published color and framebuffer when only the depth format
+     * changes. Sampled depth consumers always use the ordinary convention.
+     */
+    if (depth && target.reversed_depth_ != attachment.reversed_depth_) {
+        api_.gl_delete_renderbuffers_(1, &target.depth_);
+        api_.gl_delete_textures_(1, &target.depth_texture_);
+        target.depth_          = 0;
+        target.depth_texture_  = 0;
+        target.reversed_depth_ = attachment.reversed_depth_;
+    }
     const bool sampleDepth =
-        depth && frame.targets_[index].sample_depth_ && target.depth_texture_ == 0;
+        depth && attachment.sample_depth_ && target.depth_texture_ == 0;
     const bool attachDepth = depth && target.depth_ == 0 && target.depth_texture_ == 0;
     if (sampleDepth) {
         api_.gl_delete_renderbuffers_(1, &target.depth_);
@@ -2805,8 +2900,8 @@ GlesRenderTarget& GlesDevice::Target(unsigned index, const Frame& frame, bool de
     } else if (attachDepth) {
         api_.gl_gen_renderbuffers_(1, &target.depth_);
         api_.gl_bind_renderbuffer_(GL_RENDERBUFFER, target.depth_);
-        api_.gl_renderbuffer_storage_(
-            GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, size.width_, size.height_);
+        const auto format = target.reversed_depth_ ? GL_DEPTH_COMPONENT32F : GL_DEPTH_COMPONENT24;
+        api_.gl_renderbuffer_storage_(GL_RENDERBUFFER, format, size.width_, size.height_);
         api_.gl_framebuffer_renderbuffer_(
             GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, target.depth_);
     }
@@ -2815,7 +2910,6 @@ GlesRenderTarget& GlesDevice::Target(unsigned index, const Frame& frame, bool de
         Destroy(target);
         throw std::runtime_error("Incomplete GLES framebuffer");
     }
-    return target;
 }
 
 /**
@@ -3762,13 +3856,15 @@ void GlesDevice::PrepareShadowAtlas(PixelSize size) {
  * @param depthMirror Whether a transparent mirror reconstructs height from its captured depth.
  * @param instanced Whether the vertex shader reads per-placement transforms and RGB.
  * @param instanceTexture Whether those records are stored in an integer texture.
+ * @param reversedDepth Preserve zero-to-one depth through fragment interpolation.
  * @return Device-owned cache entry, valid until the GLES context is closed.
  */
 const GlesMeshProgram& GlesDevice::MeshProgram(
-    bool ambientGuides, bool depthMirror, bool instanced, bool instanceTexture) {
-    auto& program = mesh_programs_[instanced ? 3u + 2u * unsigned(instanceTexture) +
-                                                  unsigned(ambientGuides)
-                                             : depthMirror ? 2u : unsigned(ambientGuides)];
+    bool ambientGuides, bool depthMirror, bool instanced, bool instanceTexture, bool reversedDepth) {
+    const auto variant = instanced ? 3u + 2u * unsigned(instanceTexture) + unsigned(ambientGuides)
+                                   : depthMirror ? 2u : unsigned(ambientGuides);
+    const auto reversed = instanced ? 8u + unsigned(instanceTexture) : 7u;
+    auto&      program  = mesh_programs_[reversedDepth ? reversed : variant];
     if (program.name_) {
         return program;
     }
@@ -3778,10 +3874,13 @@ const GlesMeshProgram& GlesDevice::MeshProgram(
         // Link the depth sampler only for mirrors so ordinary meshes keep their existing layout.
         fragment.insert(fragment.find('\n') + 1, "#define NXR_DEPTH_MIRROR\n");
     }
-    fragment                 = GlesSceneFragment(std::move(fragment));
-    program.name_            = Program(
-        GlesMeshVertex(instanced ? mesh_instance_capacity_ : 0u, instanceTexture).c_str(),
-        fragment.c_str());
+    auto vertex = GlesMeshVertex(instanced ? mesh_instance_capacity_ : 0u, instanceTexture);
+    if (reversedDepth) {
+        vertex.insert(vertex.find('\n') + 1, "#define NXR_REVERSED_DEPTH\n");
+        fragment.insert(fragment.find('\n') + 1, "#define NXR_REVERSED_DEPTH\n");
+    }
+    fragment      = GlesSceneFragment(std::move(fragment));
+    program.name_ = Program(vertex.c_str(), fragment.c_str());
     api_.gl_uniform_block_binding_(
         program.name_, api_.gl_get_uniform_block_index_(program.name_, "SceneRasterBlock"), 0);
     ConfigureClipping(program.name_);
@@ -3992,6 +4091,107 @@ const GlesLitProgram& GlesDevice::LitProgram(
     }
     program.morph_count_ = ConfigureMorphProgram(program.name_);
     return program;
+}
+
+/**
+ * @brief Reuse one program for all transfer curves, grid sizes and instance counts of a mode.
+ * @param mode Scalar classification index.
+ * @return Context-owned program with bindings matching the scene raster prefix.
+ */
+const GlesVolumeProgram& GlesDevice::VolumeProgram(unsigned mode) {
+    auto& entry = volume_programs_.at(mode);
+    if (!entry.name_) {
+        std::string source{kGlesVolumeFragment};
+        source.insert(source.find('\n') + 1, "#define NXR_VOLUME_MODE " + std::to_string(mode) + "\n");
+        const auto fragment = GlesSceneFragment(std::move(source));
+        const auto name = Program(kGlesVolumeVertex, fragment.c_str());
+        api_.gl_uniform_block_binding_(name, api_.gl_get_uniform_block_index_(name, "SceneRasterBlock"), 0);
+        ConfigureClipping(name);
+        api_.gl_use_program_(name);
+        const auto location = [&](const char* key) { return api_.gl_get_uniform_location_(name, key); };
+        api_.gl_uniform1i_(location("field"), 0);
+        api_.gl_uniform1i_(location("ramp"), 1);
+        entry = {name, location("projection"), location("inverseClip"), location("derivative"),
+                 location("raster"), location("shift"), location("span"), location("intervals")};
+    }
+    return entry;
+}
+
+/**
+ * @brief Build at most one reusable field layer per context, only after a repeat request.
+ * @param frame Scene draw and raster state for the current submission.
+ * @param pass Current view with a complete ordinary color pass.
+ * @return Draw index to resolve, or an invalid index for direct ray tracing.
+ */
+std::size_t GlesDevice::PrepareVolume(const Frame& frame, const DrawPass& pass) {
+    constexpr auto kMiss = std::size_t(-1);
+    auto& projection = volume_projection_;
+    const auto index = projection.index_;
+    if (index < pass.first_ || index >= pass.first_ + pass.count_) {
+        return kMiss;
+    }
+    const auto& item = frame.draws_[index];
+    const auto& packet = item.PointSettings().volume_;
+    const auto& target = frame.targets_[pass.target_];
+    const auto size = target.size_;
+    const auto clip = ShiftClip(item.transform_, pass.clip_shift_);
+    const auto& raster = frame.lighting_[pass.lighting_].raster_;
+    if (item.raster_material_ || target.reversed_depth_ ||
+        !projection.Matches(packet, clip, raster, size, target.hdr_)) {
+        return kMiss;
+    }
+    if (projection.valid_) {
+        return index;
+    }
+
+    /*
+     * Keep up to 32 MiB of color and sampleable depth. A moving camera
+     * never reaches allocation, even when many instances share the grid.
+     */
+    if (std::int64_t(size.width_) * size.height_ * (target.hdr_ ? 12 : 8) > 32 * 1024 * 1024) {
+        return kMiss;
+    }
+    const auto& program = VolumeProgram(packet->settings_.x);
+    api_.gl_active_texture_(GL_TEXTURE0);
+    BindAttachments(projection.target_, {.size_ = size, .hdr_ = target.hdr_, .sample_depth_ = true}, true);
+    api_.gl_viewport_(0, 0, size.width_, size.height_);
+    api_.gl_disable_(GL_SCISSOR_TEST);
+    api_.gl_disable_(GL_BLEND);
+    api_.gl_disable_(GL_CULL_FACE);
+    api_.gl_enable_(GL_DEPTH_TEST);
+    api_.gl_depth_func_(GL_LEQUAL);
+    api_.gl_depth_mask_(GL_TRUE);
+    api_.gl_color_mask_(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    api_.gl_clear_color_(0, 0, 0, 0);
+    api_.gl_clear_depthf_(1);
+    api_.gl_clear_(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    BindClipping(frame.RasterState(0));
+    volumes_.Draw(api_, program, packet, clip, size);
+    if (api_.gl_get_error_() != GL_NO_ERROR) {
+        throw std::runtime_error("GLES volume projection failed");
+    }
+    projection.valid_ = true;
+    return index;
+}
+
+/**
+ * @brief Restore the cached hit depth so the rest of the scene remains independently editable.
+ */
+void GlesDevice::ResolveVolume() {
+    if (!volume_resolve_) {
+        volume_resolve_ = Program(glesCompositeVertex, kGlesVolumeResolve);
+        api_.gl_use_program_(volume_resolve_);
+        api_.gl_uniform1i_(api_.gl_get_uniform_location_(volume_resolve_, "surfaceColor"), 0);
+        api_.gl_uniform1i_(api_.gl_get_uniform_location_(volume_resolve_, "surfaceDepth"), 1);
+    } else {
+        api_.gl_use_program_(volume_resolve_);
+    }
+    const auto& target = volume_projection_.target_;
+    api_.gl_active_texture_(GL_TEXTURE0);
+    api_.gl_bind_texture_(GL_TEXTURE_2D, target.color_);
+    api_.gl_active_texture_(GL_TEXTURE1);
+    api_.gl_bind_texture_(GL_TEXTURE_2D, target.depth_texture_);
+    api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
 }
 
 void GlesDevice::ConfigureClipping(GLuint program) {
@@ -4387,6 +4587,19 @@ void GlesDevice::DrawScene(
     const Frame& frame, const DrawPass& pass, bool offscreen, unsigned samples, SceneStage stage) {
     const bool ambientGuides = stage == SceneStage::AMBIENT_OPAQUE;
     const bool resume        = stage == SceneStage::AMBIENT_RESUME;
+    // All scene geometry reads the same fog and clipping prefix, including unlit draws.
+    const auto& lights = frame.lighting_[pass.lighting_];
+    api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, lighting_buffer_);
+    api_.gl_buffer_data_(GL_UNIFORM_BUFFER, sizeof(lights), &lights, GL_STREAM_DRAW);
+    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 0, lighting_buffer_);
+
+    /*
+     * Never leave an implicit multisample attachment mid-pass. The
+     * projection has its own framebuffer and is prepared before the view.
+     */
+    const auto projected = stage == SceneStage::VIEW && !pass.transmission_start_
+                               ? PrepareVolume(frame, pass) : std::size_t(-1);
+
     // Use unit zero for target allocations. A prepared backdrop may have left unit ten active.
     api_.gl_active_texture_(GL_TEXTURE0);
     const auto size = frame.targets_[pass.target_].size_;
@@ -4416,7 +4629,7 @@ void GlesDevice::DrawScene(
     api_.gl_depth_func_(GL_LEQUAL);
     api_.gl_depth_mask_(GL_TRUE);
     if (!resume) {
-        api_.gl_clear_depthf_(1.0f);
+        api_.gl_clear_depthf_(target.reversed_depth_ ? 0.0f : 1.0f);
         const auto clear = pass.clear_color_;
         const std::array color{clear.r_ * clear.a_, clear.g_ * clear.a_, clear.b_ * clear.a_, clear.a_};
         if (ambientGuides) {
@@ -4450,12 +4663,6 @@ void GlesDevice::DrawScene(
             boundMaps[unit] = source.get();
         }
     };
-    // All scene geometry reads the same fog and clipping prefix, including unlit draws.
-    const auto& lights = frame.lighting_[pass.lighting_];
-    api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, lighting_buffer_);
-    api_.gl_buffer_data_(GL_UNIFORM_BUFFER, sizeof(lights), &lights, GL_STREAM_DRAW);
-    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 0, lighting_buffer_);
-
     // Cache pipeline selection and activate the refraction source only for lit draws.
     GLuint       currentProgram = 0;
     bool         lightingBound  = false;
@@ -4606,7 +4813,7 @@ void GlesDevice::DrawScene(
             BindClipping(frame.RasterState(item.raster_material_));
             boundClipping = item.raster_material_;
         }
-        setDepth(item.Material().depth_test_, item.DepthWrite(), item.Material().depth_func_);
+        setDepth(item.Material().depth_test_, item.DepthWrite(), item.DepthComparison());
         setColorWrite(item.Material().color_write_);
         if (item.AlphaToCoverage() != alphaCoverage) {
             alphaCoverage = item.AlphaToCoverage();
@@ -4674,6 +4881,38 @@ void GlesDevice::DrawScene(
         }
         const auto points = item.geometry_->PointVertices();
         if (!points.empty()) {
+            if (const auto& packet = item.PointSettings().volume_) {
+                /*
+                 * Restore the mesh VAO and invalidate texture bindings after
+                 * the procedural strip, including previously cached mirrors.
+                 */
+                setCull(GL_NONE);
+                if (index == projected) {
+                    ResolveVolume();
+                } else {
+                    const auto& program = VolumeProgram(packet->settings_.x);
+                    const auto transform = ShiftClip(item.transform_, pass.clip_shift_);
+                    volumes_.Draw(api_, program, packet, transform, size);
+                    if (projected == std::size_t(-1) && stage == SceneStage::VIEW &&
+                        !pass.transmission_start_ && !item.raster_material_) {
+                        auto& projection = volume_projection_;
+                        projection.owner_ = packet;
+                        projection.index_ = index;
+                        projection.size_ = size;
+                        projection.hdr_ = target.hdr_;
+                        projection.raster_ = lights.raster_;
+                        projection.clip_ = transform;
+                        projection.valid_ = false;
+                    }
+                }
+                api_.gl_bind_vertex_array_(vao_);
+                currentProgram = 0;
+                boundMaps[0].reset();
+                boundMaps[1].reset();
+                boundReflection.reset();
+                lastBuffer = 0;
+                continue;
+            }
             const auto& lighting = frame.lighting_[pass.lighting_];
             const float hardwareDiameter = NativePointDiameter(
                 item, pass, size, samples > 1, lighting.eye_direction_.w > 0, point_limits_);
@@ -4828,7 +5067,8 @@ void GlesDevice::DrawScene(
                                       ambientGuides,
                                       item.reflection_depth_.has_value(),
                                       instanced,
-                                      instanceTexture);
+                                      instanceTexture,
+                                      item.reversed_depth_);
         const GLuint program = lit ? lit->name_ : basic->name_;
         if (program != currentProgram) {
             api_.gl_use_program_(program);
@@ -5424,6 +5664,11 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen, const OutputPass* h
     // Compose-only submissions must keep the scratch used by a separate View update.
     if (drawsAmbient) {
         ambient_.BeginFrame();
+    }
+    volumes_.Collect(api_);
+    if (volume_projection_.owner_.expired() && volume_projection_.target_.color_) {
+        Destroy(volume_projection_.target_);
+        volume_projection_ = {};
     }
     std::erase_if(custom_programs_, [&](const auto& entry) {
         if (!entry.second.owner_.expired()) {

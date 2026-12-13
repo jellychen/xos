@@ -18,6 +18,10 @@ struct FileSystemProtocol {
      * @brief Interface version.
      */
     uint64_t revision_;
+
+    /**
+     * @brief Opens the root directory of the firmware volume.
+     */
     Status (*open_volume_)(FileSystemProtocol*, FileProtocol**);
 };
 

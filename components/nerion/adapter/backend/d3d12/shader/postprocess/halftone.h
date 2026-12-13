@@ -28,12 +28,10 @@ float4 PrintSample(float2 uv) {
 
 float PrintHash(float2 seed) {
     /*
-     * Derive the sample rotation and cell scatter from the same integer cell
-     * on both native backends. Snap near integer boundaries before hashing:
-     * a tiny rounding error in a rotated basis must not select a second seed.
+     * Rotate each sampling ring with the same cell and phase used by
+     * the other plates. Rounding the cell shifts high-contrast marks.
      */
-    const int2 cell = int2(floor(seed + 0.000125));
-    return NxrPostNoise(asuint(cell), 0.0);
+    return frac(sin(dot(floor(seed), float2(12.9898, 78.233))) * 43758.5453);
 }
 
 float3 PrintTone(float2 samplePosition, float2 inverseExtent, float radius) {

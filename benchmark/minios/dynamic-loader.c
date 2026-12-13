@@ -1,4 +1,8 @@
-/* Exercise an actual AArch64 shared library loaded from the boot image. */
+/**
+ * @file dynamic-loader.c
+ * @brief Exercise an actual AArch64 shared library loaded from the boot image.
+ */
+
 #include "user/include/dlfcn.h"
 #include "user/include/errno.h"
 #include "user/include/pthread.h"
@@ -22,7 +26,7 @@ static void Fail(unsigned line) {
     } while (0)
 
 static void* tls_worker(void* handle) {
-    int* seed = dlsym(handle, "seed");
+    int* seed            = dlsym(handle, "seed");
     int (*advance)(void) = dlsym(handle, "advance");
     CHECK(seed && *seed == 41 && advance && advance() == 42 && *seed == 42);
     *seed = 73;
@@ -55,7 +59,7 @@ static void check_dependencies(void) {
 
 static void check_interpreter(void) {
     char* args[] = {"x", "y", 0};
-    char* env[] = {"Z=1", 0};
+    char* env[]  = {"Z=1", 0};
     CHECK(execve("/bin/bad-pie", args, env) == -1 && errno == ENOEXEC);
     pid_t pid = fork();
     CHECK(pid >= 0);

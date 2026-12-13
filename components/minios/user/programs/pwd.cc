@@ -28,5 +28,6 @@ int UserMain(int argc, char** argv, char** envp) noexcept {
         ReportPathError("pwd", ".", errno);
         return 1;
     }
+
     return Print(STDOUT_FILENO, directory) && Print(STDOUT_FILENO, "\n") ? 0 : 1;
 }

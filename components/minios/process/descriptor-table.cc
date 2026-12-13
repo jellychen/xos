@@ -63,11 +63,17 @@ bool Descriptor::Reset() noexcept {
     const bool last              = --description.references_ == 0;
 #if defined(MINIOS_HAS_POSIX)
     if (last) {
+#if MINIOS_MODULE_kqueue
         ForgetKqueueSource(description);
+#endif
+#if MINIOS_MODULE_io_uring
         ForgetRingSource(description);
+#endif
     }
     if (last && description.observers_) {
+#if MINIOS_MODULE_epoll
         ForgetEpoll(description);
+#endif
     }
 #endif
     if (last && description.release_ != nullptr) {
@@ -77,6 +83,7 @@ bool Descriptor::Reset() noexcept {
 }
 
 namespace {
+
 constinit KernelObjectPool<DescriptorDirectory> g_directories;
 constinit KernelObjectPool<DescriptorRegion>    g_regions;
 }
@@ -104,6 +111,7 @@ unsigned DescriptorTable::Find(unsigned first, bool occupied) const noexcept {
             first = base + span;
             continue;
         }
+
         const uint64_t* words = low ? occupied_ : region->occupied_;
         uint64_t        mask  = UINT64_MAX << (first % kBits);
         for (unsigned word = (first - base) / kBits; word < span / kBits; ++word) {
@@ -125,6 +133,7 @@ void DescriptorTable::Prune(unsigned fd) noexcept {
     if (!directory_ || fd < kDefaultDescriptors) {
         return;
     }
+
     auto*& region = directory_->regions_[fd / DescriptorRegion::kSpan];
     if (region && !region->used_) {
         g_regions.Destroy(*region);
@@ -145,6 +154,7 @@ bool DescriptorTable::Install(unsigned fd, OpenDescription& file, unsigned flags
     if (fd >= kDescriptorCount || Contains(fd)) {
         return false;
     }
+
     auto*             pages  = pages_;
     auto*             words  = occupied_;
     DescriptorRegion* region = nullptr;

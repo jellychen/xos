@@ -29,7 +29,9 @@ namespace {
 
 using namespace XOS::MiniOS::Efi;
 
-// Fixed physical layout agreed on by the boot loader, linker and read-only mount.
+/*
+ * Fixed physical layout agreed on by the boot loader, linker and read-only mount.
+ */
 constexpr uintptr_t kKernel      = MINIOS_LINK_BASE;
 constexpr uintptr_t kSystem      = MINIOS_SYSTEM_BASE;
 constexpr size_t    kKernelBytes = kSystem - kKernel;
@@ -73,6 +75,7 @@ Status OpenRoot(BootServices& boot, Handle image, FileProtocol*& root) noexcept 
     if (Failed(status)) {
         return status;
     }
+
     auto* fileSystem = static_cast<FileSystemProtocol*>(protocol);
     return fileSystem->open_volume_(fileSystem, &root);
 }
@@ -181,7 +184,10 @@ Status LoadSystem(FileProtocol& root, size_t& loaded) noexcept {
     static_cast<void>(file->close_(file));
     if (!Failed(status)) {
         loaded = static_cast<size_t>(bytes);
-        // The kernel validates the ROM record directory and checksums before exposing it.
+
+        /*
+         * The kernel validates the ROM record directory and checksums before exposing it.
+         */
         auto* system = reinterpret_cast<uint8_t*>(kSystem);
         for (size_t index = loaded; index < kSystemBytes; ++index) {
             system[index] = 0;
@@ -251,7 +257,9 @@ PackTree(BootServices& boot, const uint8_t* source, uint64_t& address, size_t& s
         return kLoadError;
     }
 
-    // A reserved-memory map ends with one zero address and zero length pair.
+    /*
+     * A reserved-memory map ends with one zero address and zero length pair.
+     */
     size_t reservationBytes = 0;
     bool   terminated       = false;
     while (structure - reserve - reservationBytes >= 16 && reservationBytes < kMaximumTree) {
@@ -339,6 +347,7 @@ Status LeaveFirmware(BootServices& boot, Handle image) noexcept {
     if (status != kBufferTooSmall || descriptor == 0 || descriptor > 4096 || size > 1024 * 1024) {
         return kLoadError;
     }
+
     const size_t capacity = size + 16 * descriptor;
     void*        map      = nullptr;
     status                = boot.allocate_pool_(kLoaderData, capacity, &map);
@@ -368,7 +377,9 @@ Status LeaveFirmware(BootServices& boot, Handle image) noexcept {
         }
     }
 
-    // Firmware may have partially shut down after the first exit attempt.
+    /*
+     * Firmware may have partially shut down after the first exit attempt.
+     */
     asm volatile("msr daifset, #15" ::: "memory");
     for (;;) {
         asm volatile("wfe" ::: "memory");

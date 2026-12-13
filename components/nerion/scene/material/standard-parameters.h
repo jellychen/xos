@@ -220,6 +220,12 @@ struct MeshStandardParameters : MeshLitParameters {
      * @brief Amount of red-channel occlusion applied to indirect light, in [0, 1].
      */
     float ao_map_intensity_{1};
+
+    /**
+     * @brief Use triangle normals reconstructed after skinning and morphing.
+     * @details Enable for faceted meshes without a vertex normal stream.
+     */
+    bool flat_shaded_{};
 };
 
 }  // namespace XOS::Nerion

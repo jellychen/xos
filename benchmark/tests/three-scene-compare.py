@@ -2,6 +2,7 @@
 
 import argparse
 import concurrent.futures
+import csv
 import itertools
 import json
 import re
@@ -105,12 +106,45 @@ def Score(files, destination=None, differences=None):
             "matches": same and not flat and len(errors) == 4 and all(x["passed"] for x in errors.values())}
 
 
+def WriteMatrix(records, destination):
+    """Keep every scoped row. Leave missing measurements blank instead of substituting zero."""
+    pairs = [a + "/" + b for a, b in PAIRS]
+    fields = ["id", "browser", "compared", "informative", "fixed_poses", "fixed_passed", "replay_status", "reason"]
+    for key in [*BACKENDS, *pairs]:
+        label = key if "/" in key else "three/" + key
+        fields.extend(label + "_" + metric for metric in ("mean", "above8_percent", "max"))
+    with destination.open("w", newline="", encoding="utf-8-sig") as output:
+        writer = csv.writer(output)
+        writer.writerow(fields)
+        for item in records:
+            replay = item["diagnostic"]
+            fixed = item.get("strict")
+            status = ("missing_input" if not item["inputSha256"] else
+                      "incomplete" if not replay["fourRendered"] else
+                      "flat" if replay["flat"] else
+                      "no_reference" if len(replay["reference"]) != 4 else
+                      "matched" if replay["matches"] else
+                      "reference_diff" if replay["consistent"] else "backend_diff")
+            notes = [item["capture"].get("error", ""), *item["capture"].get("reasons", [])]
+            notes.extend(api + " " + value for api, value in item["native"].items()
+                         if value not in ("rendered", "no scene"))
+            row = [item["id"], item["browser"], item["compared"], item["informative"],
+                   len(fixed["frames"]) if fixed else 0,
+                   fixed["passed"] and fixed["consistent"] if fixed else "", status,
+                   " / ".join(note for note in notes if note)]
+            for key in [*BACKENDS, *pairs]:
+                table = replay["pairs"] if "/" in key else replay["reference"]
+                row.extend(table.get(key, {}).get(metric, "") for metric in ("mean", "above8", "max"))
+            writer.writerow(row)
+
+
 def Main():
     """Keep the original fixed-pose gate and the diagnostic scene replays in different tables."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--save", action="store_true")
+    parser.add_argument("--compact", action="store_true", help="read lossless PNG from three-scene-stream")
     parser.add_argument("--baseline", type=Path, help="earlier matrix.json from the exact same captured inputs")
     parser.add_argument("--d3d12-runtime", choices=["windows", "wine"], help="actual Windows runner environment")
     parser.add_argument("--strict", action="store_true", help="fail unless every example passes the full gate")
@@ -129,6 +163,9 @@ def Main():
     inventories = [json.loads((options.work / key / "inputs.json").read_text()) for key in BACKENDS]
     if any(data != inventories[0] for data in inventories[1:]):
         parser.error("Backends used different scene inputs")
+    if options.compact and json.loads((options.work / "completed.json").read_text()) != inventories[0]:
+        parser.error("Streaming did not finish the same inputs on every backend")
+    suffix = ".png" if options.compact else ".ppm"
     fixed = {x["id"]: x for x in strict["results"] if x.get("native")}
 
     def Process(row):
@@ -138,7 +175,7 @@ def Main():
         status = {backend: data.get(key, "no scene") for backend, data in results.items()}
         if bool(capture.get("length")) != (key in inventories[0]):
             raise ValueError("Mismatch between capture and replay inventories for " + key)
-        inputs = {name: options.work / name / (key + ".ppm") for name in BACKENDS if status[name] == "rendered"}
+        inputs = {name: options.work / name / (key + suffix) for name in BACKENDS if status[name] == "rendered"}
         if inputs:
             inputs["three"] = root / "scene-audit/reference" / (key + ".png")
         differences = root / "differences" / key
@@ -176,6 +213,34 @@ def Main():
     summary["strict_frames"] = sum(len(x.get("strict", {}).get("frames", {})) for x in records)
     summary["pairs"] = {a + "/" + b: sum(x["diagnostic"]["nonempty"] and
                          x["diagnostic"]["pairs"][a + "/" + b]["passed"] for x in records) for a, b in PAIRS}
+    valid = [x["diagnostic"] for x in records if x["diagnostic"]["nonempty"] and
+             not x["diagnostic"]["flat"] and len(x["diagnostic"]["reference"]) == 4]
+    for item in records:
+        scores = [item["diagnostic"], *item.get("strict", {}).get("frames", {}).values()]
+        item["compared"] = any(len(row["reference"]) == 4 and len(row["pairs"]) == 6 and
+                               all("mean" in x for x in (*row["reference"].values(), *row["pairs"].values()))
+                               for row in scores)
+        item["informative"] = any(not row["flat"] and len(row["reference"]) == 4 and
+                                  all("mean" in x for x in row["reference"].values()) for row in scores)
+    summary["compared"] = sum(row["compared"] for row in records)
+    summary["informative"] = sum(row["informative"] for row in records)
+    summary["missing"] = [row["id"] for row in records if not row["compared"]]
+    summary["validReferences"] = len(valid)
+    summary["referenceByBackend"] = {
+        backend: sum(row["reference"][backend]["passed"] for row in valid) for backend in BACKENDS}
+    summary["allReferences"] = sum(all(cell["passed"] for cell in row["reference"].values())
+                                   for row in valid)
+    WriteMatrix(records, root / "replay.csv")
+    with (root / "poses.csv").open("w", newline="", encoding="utf-8-sig") as destination:
+        writer = csv.writer(destination)
+        writer.writerow(["id", "frame", "comparison", "mean", "above8_percent", "max"])
+        for row in records:
+            for tick, frame in row.get("strict", {}).get("frames", {}).items():
+                for source in ("reference", "pairs"):
+                    for key, score in frame[source].items():
+                        label = "three/" + key if source == "reference" else key
+                        writer.writerow([row["id"], tick, label, score.get("mean", ""),
+                                         score.get("above8", ""), score.get("max", "")])
     if options.baseline:
         summary["changes"] = CompareBaseline(records, options.baseline)
     print(json.dumps(summary, indent=2))

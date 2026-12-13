@@ -8,6 +8,7 @@
 #include "arch/platform.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 /**

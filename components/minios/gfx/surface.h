@@ -18,14 +18,17 @@ struct Rect {
      * @brief Left edge.
      */
     int x_;
+
     /**
      * @brief Top edge.
      */
     int y_;
+
     /**
      * @brief Width in pixels.
      */
     int width_;
+
     /**
      * @brief Height in pixels.
      */
@@ -70,6 +73,7 @@ private:
      * @brief Borrowed framebuffer pixels.
      */
     uint32_t* pixels_;
+
     /**
      * @brief Full framebuffer dimensions.
      */

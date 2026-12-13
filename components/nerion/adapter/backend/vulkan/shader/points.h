@@ -63,7 +63,9 @@ void main() {
     pointCenter = center;
     #ifdef NXR_UNIT_POINTS
     #ifdef NXR_LARGE_POINTS
-    gl_PointSize = pointRaster.w;
+    gl_PointSize = pointRaster.z > 0.0 && center.w > 0.0
+        ? max(1.0, pointRaster.w * (pointRaster.z / center.w))
+        : pointRaster.w;
     #else
     gl_PointSize = 1.0;
     #endif

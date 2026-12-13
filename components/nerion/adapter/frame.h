@@ -213,6 +213,29 @@ struct Frame {
         ShaderPass,
         PostProcessPass>>
         passes_;
+
+    /**
+     * @brief Count consecutive layers that can share one render encoder.
+     * @param first Index of a composite operation in the ordered pass list.
+     * @return Length of the run, including the first layer.
+     */
+    [[nodiscard]] std::size_t CompositeCount(std::size_t first) const {
+        const auto& layer = std::get<CompositePass>(passes_[first]);
+        auto end = first + 1;
+        while (end < passes_.size()) {
+            /*
+             * A new clear, different blend equation or destination must start
+             * a fresh render pass. Never read the active color attachment.
+             */
+            const auto* next = std::get_if<CompositePass>(&passes_[end]);
+            if (!next || next->clear_ || next->target_ != layer.target_ ||
+                next->accumulate_ != layer.accumulate_ || next->source_ == layer.target_) {
+                break;
+            }
+            ++end;
+        }
+        return end - first;
+    }
 };
 
 }  // namespace XOS::Nerion::Detail

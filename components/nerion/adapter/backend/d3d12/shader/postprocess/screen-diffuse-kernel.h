@@ -109,7 +109,8 @@ vec3 TraceBounce(vec4 start, vec3 direction, ivec2 extent) {
 
     // Skip the receiver and concentrate the depth reads near the start of the ray.
     float skip = 1.25 / span;
-    int steps = int(clamp(ceil(span * end * 0.5), 2.0, 8.0));
+    bool relay = abs(resolve.z) > 1.5;
+    int steps = int(clamp(ceil(span * end * 0.5), 2.0, relay ? 12.0 : 8.0));
     float previous = skip;
     vec3 initial = first + projected * skip;
     bool inFront = initial.z < ReadDepth(ProjectedPixel(initial.xy, extent), extent);
@@ -122,7 +123,7 @@ vec3 TraceBounce(vec4 start, vec3 direction, ivec2 extent) {
         if (inFront && p.z >= stored && stored < 1.0) {
             float low = previous;
             float high = t;
-            for (int refinement = 0; refinement < 3; ++refinement) {
+            for (int refinement = 0; refinement < (relay ? 6 : 3); ++refinement) {
                 float mid = (low + high) * 0.5;
                 vec3 rayPosition = first + projected * mid;
                 if (rayPosition.z < ReadDepth(ProjectedPixel(rayPosition.xy, extent), extent)) {
@@ -165,7 +166,16 @@ vec3 TraceBounce(vec4 start, vec3 direction, ivec2 extent) {
                  */
                 float transfer = dot(surface.xyz, surface.xyz) > 0.5 ?
                     max(smoothstep(0.0, 0.15, max(albedo.r, max(albedo.g, albedo.b))), smoothstep(0.25, 0.6, surface.w)) : 1.0;
-                return max(radiance, vec3(0.0, 0.0, 0.0)) * (transfer * facing * boundary * falloff * confidence);
+                /*
+                 * Approximate the next two returns with the local diffuse reflectance.
+                 * Truncating after rho squared bounds the gain even for white surfaces.
+                 * Unlit hits and the separate emissive integral keep their original energy.
+                 */
+                vec3 zero = vec3(0.0, 0.0, 0.0);
+                vec3 rho = relay && dot(surface.xyz, surface.xyz) > 0.5
+                    ? clamp(albedo, zero, vec3(1.0, 1.0, 1.0)) : zero;
+                return max(radiance, zero) * (1.0 + rho * (1.0 + rho))
+                    * (transfer * facing * boundary * falloff * confidence);
             }
         }
         inFront = p.z < stored;

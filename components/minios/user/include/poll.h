@@ -30,10 +30,12 @@ struct pollfd {
      * @brief User descriptor number, negative to ignore.
      */
     int fd;
+
     /**
      * @brief Requested events.
      */
     short events;
+
     /**
      * @brief Returned events.
      */

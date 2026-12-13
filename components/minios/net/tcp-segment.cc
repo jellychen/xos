@@ -7,9 +7,11 @@
 
 #include "abi/syscall.h"
 #include "net/ipv4.h"
+#include "net/ipv6.h"
 #include "net/wire.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 constexpr size_t  kHeader   = 20;
@@ -34,6 +36,7 @@ bool ReadOptions(const uint8_t* data, size_t size, uint16_t& mss) noexcept {
         if (offset == size) {
             return false;
         }
+
         const uint8_t length = data[offset++];
         if (length < 2 || static_cast<size_t>(length - 2) > size - offset) {
             return false;
@@ -62,10 +65,11 @@ bool DecodeTcpSegment(
     uint32_t       destination,
     const uint8_t* data,
     size_t         size,
-    TcpSegment&    result) noexcept {
+    TcpSegment&    result,
+    bool           ipv6) noexcept {
     if (size < kHeader || size > kIpv4Payload ||
         FinishChecksum(AccumulateChecksum(
-            Ipv4PseudoSum(source, destination, size, kProtocol), data, size)) != 0) {
+            TransportSum(ipv6, source, destination, size, kProtocol), data, size)) != 0) {
         return false;
     }
 
@@ -82,8 +86,8 @@ bool DecodeTcpSegment(
         return false;
     }
     result = {
-        {     source, sourcePort},
-        {destination, targetPort},
+        {     source, sourcePort, ipv6},
+        {destination, targetPort, ipv6},
         ReadBe32(data + 4),
         ReadBe32(data + 8),
         ReadBe16(data + 14),
@@ -118,7 +122,7 @@ int SendTcpSegment(const TcpSegment& segment) noexcept {
     if (syn) {
         bytes[20] = 2;
         bytes[21] = 4;
-        WriteBe16(bytes + 22, kTcpMss);
+        WriteBe16(bytes + 22, segment.source_.ipv6_ ? 1440 : kTcpMss);
     }
     for (size_t index = 0; index < segment.length_; ++index) {
         bytes[header + index] = segment.payload_[index];
@@ -126,10 +130,18 @@ int SendTcpSegment(const TcpSegment& segment) noexcept {
     WriteBe16(
         bytes + 16,
         FinishChecksum(AccumulateChecksum(
-            Ipv4PseudoSum(
-                segment.source_.address_, segment.destination_.address_, length, kProtocol),
+            TransportSum(
+                segment.source_.ipv6_,
+                segment.source_.address_,
+                segment.destination_.address_,
+                length,
+                kProtocol),
             bytes,
             length)));
+    if (segment.source_.ipv6_) {
+        return SendIpv6(segment.destination_.address_, kProtocol, bytes, length);
+    }
+
     return SendIpv4(
         segment.source_.address_, segment.destination_.address_, kProtocol, bytes, length);
 }

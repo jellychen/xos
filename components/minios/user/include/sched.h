@@ -17,6 +17,9 @@
  * @brief Static priority within a scheduling policy.
  */
 struct sched_param {
+    /**
+     * @brief Static priority interpreted by the scheduling policy.
+     */
     int sched_priority;
 };
 
@@ -28,7 +31,9 @@ MINIOS_POSIX_BEGIN
  */
 int sched_yield(void) MINIOS_POSIX_NOEXCEPT;
 
-/** @brief Returns the logical CPU running the caller at the instant of the query. */
+/**
+ * @brief Returns the logical CPU running the caller at the instant of the query.
+ */
 int sched_getcpu(void) MINIOS_POSIX_NOEXCEPT;
 
 /**

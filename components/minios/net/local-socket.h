@@ -42,13 +42,15 @@ struct WaitQueue;
  * @param file Borrowed local socket.
  * @param call Native or translated socket operation.
  * @param args Saved syscall arguments.
+ * @param progress Optional cumulative byte count for a blocking stream receive.
  * @return Transfer count, status, negative errno or wait marker.
  */
 [[nodiscard]] int DispatchLocalSocket(
     Process&         process,
     OpenDescription& file,
     Abi::Syscall     call,
-    const uint64_t*  args) noexcept;
+    const uint64_t*  args,
+    size_t*          progress = nullptr) noexcept;
 
 /**
  * @brief Transfers one stream prefix or one complete record.
@@ -60,6 +62,7 @@ struct WaitQueue;
  * @param reading True for receiving.
  * @param flags Per-call socket flags.
  * @param message Optional borrowed ancillary data for message operations.
+ * @param progress Cumulative bytes across a blocking stream receive.
  * @return Transferred bytes, negative errno or wait marker.
  */
 [[nodiscard]] int TransferLocal(
@@ -69,8 +72,9 @@ struct WaitQueue;
     unsigned         entries,
     size_t           length,
     bool             reading,
-    uint64_t         flags   = 0,
-    LocalMessage*    message = nullptr) noexcept;
+    uint64_t         flags    = 0,
+    LocalMessage*    message  = nullptr,
+    size_t*          progress = nullptr) noexcept;
 
 /**
  * @brief Exchanges a pipe prefix with a local stream, moving aligned pages.
@@ -83,8 +87,14 @@ struct WaitQueue;
  * @param nonblock Return EAGAIN instead of waiting.
  * @return Byte count, EOF, negative error or wait marker.
  */
-[[nodiscard]] int SpliceLocal(Process& process, OpenDescription& file, PipeBuffer& buffer,
-                size_t offset, size_t limit, bool toSocket, bool nonblock) noexcept;
+[[nodiscard]] int SpliceLocal(
+    Process&         process,
+    OpenDescription& file,
+    PipeBuffer&      buffer,
+    size_t           offset,
+    size_t           limit,
+    bool             toSocket,
+    bool             nonblock) noexcept;
 
 /**
  * @brief Samples level readiness including half-close and final peer close.

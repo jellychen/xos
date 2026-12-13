@@ -12,6 +12,10 @@
 
 namespace XOS::Picasso {
 
+namespace Xpu::Detail {
+struct LayerEffects;
+}
+
 /**
  * @brief Transforms straight RGBA through a row-major 4 by 5 matrix.
  * @details Each row contains four RGBA weights and a bias in normalized [0, 1] units.
@@ -48,6 +52,48 @@ public:
     [[nodiscard]] static ColorFilter Invert() noexcept;
 
     /**
+     * @brief Multiply straight RGB by a nonnegative exposure factor.
+     * @param amount Brightness multiplier, one for identity.
+     * @return A filter evaluated in normalized straight RGBA.
+     * @throws std::invalid_argument Negative, nonfinite or excessive multiplier.
+     */
+    [[nodiscard]] static ColorFilter Brightness(double amount);
+
+    /**
+     * @brief Scale straight RGB around mid-gray.
+     * @param amount Contrast multiplier, zero for flat gray and one for identity.
+     * @return A filter evaluated in normalized straight RGBA.
+     * @throws std::invalid_argument Negative, nonfinite or excessive multiplier.
+     */
+    [[nodiscard]] static ColorFilter Contrast(double amount);
+
+    /**
+     * @brief Scale alpha before repremultiplying the straight color.
+     * @details Round the new alpha to a byte first, then scale each stored color
+     * by the ratio of new to original alpha. Exact half levels round upward.
+     * @param amount Alpha multiplier in [0, 1].
+     * @return A filter evaluated in normalized straight RGBA.
+     * @throws std::invalid_argument Nonfinite or out-of-range multiplier.
+     */
+    [[nodiscard]] static ColorFilter Opacity(double amount);
+
+    /**
+     * @brief Interpolate between the original colors and a warm sepia transform.
+     * @param amount Strength in [0, 1], zero for identity.
+     * @return A filter evaluated in normalized straight RGBA.
+     * @throws std::invalid_argument Nonfinite or out-of-range strength.
+     */
+    [[nodiscard]] static ColorFilter Sepia(double amount);
+
+    /**
+     * @brief Rotate hue in straight RGB while retaining the input alpha.
+     * @param radians Signed rotation angle in radians.
+     * @return A filter evaluated in normalized straight RGBA.
+     * @throws std::invalid_argument Nonfinite rotation angle.
+     */
+    [[nodiscard]] static ColorFilter HueRotate(double radians);
+
+    /**
      * @brief Converts the image in place.
      * @param image Writable image with premultiplied pixels.
      */
@@ -62,6 +108,11 @@ public:
     void Apply(const Image& source, Image& destination) const;
 
 private:
+
+    /**
+     * @brief Share the selected integer kernel with the layer encoder.
+     */
+    friend struct Xpu::Detail::LayerEffects;
 
     /**
      * @brief Transforms equally sized ranges that are identical or disjoint.
@@ -79,6 +130,21 @@ private:
          * @brief Apply the stored four-row matrix in straight color space.
          */
         MATRIX,
+
+        /**
+         * @brief Apply a common gain and alpha-weighted bias to all color channels.
+         */
+        RGB_SCALE,
+
+        /**
+         * @brief Quantize the new alpha before rescaling each premultiplied color.
+         */
+        OPACITY,
+
+        /**
+         * @brief Select one input channel per output color while preserving alpha.
+         */
+        REMAP,
 
         /**
          * @brief Compute luminance and preserve alpha.
@@ -121,6 +187,16 @@ private:
      * @brief Saturation factor in units of 1/256 for the integer kernel.
      */
     int saturation_ = 256;
+
+    /**
+     * @brief Channel gain and straight-color bias in signed units of 1/512.
+     */
+    int gain_ = 512, bias_ = 0;
+
+    /**
+     * @brief Source bit offsets for the blue, green and red output bytes.
+     */
+    std::array<unsigned, 3> shifts_{0, 8, 16};
 };
 
 }

@@ -31,10 +31,12 @@ int CopyEntropyToUser(
     if (exact && length > sizeof(bytes)) {
         return -kIo;
     }
+
     const size_t count = length < sizeof(bytes) ? length : sizeof(bytes);
     if (!space.Allows(output, count, MemoryAccess::READ_WRITE)) {
         return -kFault;
     }
+
     const int read = ReadEntropy(bytes, count, wait);
     if (read < 0) {
         return read;
@@ -42,6 +44,7 @@ int CopyEntropyToUser(
     if (exact && static_cast<size_t>(read) != count) {
         return -kIo;
     }
+
     return space.Write(output, bytes, read) ? read : -kFault;
 }
 

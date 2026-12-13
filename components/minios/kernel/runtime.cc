@@ -94,6 +94,16 @@ extern "C" void __aeabi_memcpy(void* destination, const void* source, size_t cou
 }
 
 /**
+ * @brief Copies an eight-byte-aligned range for ARM EABI callers.
+ * @param destination Aligned writable range.
+ * @param source Aligned nonoverlapping source.
+ * @param count Byte count, including any unaligned tail.
+ */
+extern "C" void __aeabi_memcpy8(void* destination, const void* source, size_t count) noexcept {
+    memcpy(destination, source, count);
+}
+
+/**
  * @brief Clears an arbitrary byte range for ARM EABI callers.
  * @param destination Writable range.
  * @param count Byte count.
@@ -102,7 +112,9 @@ extern "C" void __aeabi_memclr(void* destination, size_t count) noexcept {
     memset(destination, 0, count);
 }
 
-/** @brief Clears four-byte-aligned object storage requested by the ARM compiler. */
+/**
+ * @brief Clears four-byte-aligned object storage requested by the ARM compiler.
+ */
 extern "C" void __aeabi_memclr4(void* destination, size_t count) noexcept {
     memset(destination, 0, count);
 }

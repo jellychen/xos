@@ -8,6 +8,7 @@
 
 #include "device.h"
 #include "ioport.h"
+
 MINIOS_DRIVER_API void __iomem* devm_ioremap_resource(struct device* dev, struct resource* res);
 MINIOS_DRIVER_API u32           readl(const volatile void __iomem* address);
 MINIOS_DRIVER_API void          writel(u32 value, volatile void __iomem* address);

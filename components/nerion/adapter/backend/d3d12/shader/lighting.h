@@ -630,9 +630,9 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
     if (standard) {
         const float2 dfg = Dfg(roughness,nv);
         float ess = clamp(dfg.x+dfg.y,0.001,1);
-        float3 albedo = NxrAlbedo(dielectric, dielectricF90, dfg, ess);
+        const float3 albedo = NxrAlbedo(dielectric, f90, dfg, ess);
+        float3 diffuseEnergy = 1.0 - albedo;
 #ifdef NXR_SUBSTRATE
-        float3 diffuseEnergy = roughDiffuse > 1e-7 ? 1-albedo : (float3)(1-MaxChannel(albedo));
         float3 filmSingle = 0;
         float3 filmMultiple = 0;
         if (filmParameters.x > 0) {
@@ -679,7 +679,6 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
             response += ambientLight*(nxrInvPi*sheenViewAlbedo*occlusion)*sheenColor;
         }
 #else
-        const float diffuseEnergy = 1-MaxChannel(albedo);
         response *= diffuseEnergy;
 #endif
 #ifdef NXR_AO_GUIDE
@@ -710,7 +709,11 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
          * single-scattering term remains the only reflection replaced by SSR.
          */
         float3 single = f0 * dfg.x + f90 * dfg.y;
-        float3 multiple = NxrAlbedo(f0, f90, dfg, ess) - single;
+        /*
+         * A partial metal mask mixes areas. Integrating the average F0
+         * loses energy on rough surfaces because scattering is nonlinear.
+         */
+        float3 multiple = lerp(albedo, NxrAlbedo(base.rgb, f90, dfg, ess), metal) - single;
 #ifdef NXR_SUBSTRATE
         if (filmCoverage > 0) {
             single = filmSingle;
@@ -1038,6 +1041,15 @@ float4 ShadeLit(LitVarying input, float4 texel, bool front, float clipCoverage,
 #endif
     }
     const float alpha = (materialRaster.w > 0 ? saturate(base.a) : 1.0) * materialRaster.x;
+    /*
+     * Clamp the encoded, fogged source before premultiplication on an
+     * opaque display canvas. Otherwise HDR highlights overpower vertex alpha.
+     */
+    if (fogRange.w < 0 && alpha < 1.0 && opticalAlpha == 1.0) {
+        const float4 straight = ApplySceneFog(
+            SceneOutput(float4(outgoing, 1.0)), input.position, input.eyeDepth, noFog);
+        return saturate(straight) * alpha;
+    }
     float4 result = float4(outgoing*alpha,alpha*opticalAlpha);
     return ApplySceneFog(SceneOutput(result),input.position,input.eyeDepth,noFog);
 #endif

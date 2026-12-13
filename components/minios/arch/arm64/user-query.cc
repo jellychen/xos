@@ -16,6 +16,7 @@
 #include "process/thread.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using namespace Abi;
@@ -44,7 +45,10 @@ bool ReadUserClock(
         result = 0;
         return true;
     }
-    // A missing file page must be resolved by the scheduler after recalling siblings.
+
+    /*
+     * A missing file page must be resolved by the scheduler after recalling siblings.
+     */
     if (space.NeedsPager()) {
         return false;
     }
@@ -52,6 +56,7 @@ bool ReadUserClock(
         result = -kFault;
         return true;
     }
+
     return false;
 }
 
@@ -76,21 +81,29 @@ bool TryWorkerMapping(Thread& thread, UserContext& frame) noexcept {
         args[0] = 0;
         return true;
     }
+
     const bool map = compat ? args[8] == static_cast<uint64_t>(CompatCall::MMAP)
                             : args[8] == static_cast<uint64_t>(Syscall::MMAP);
     if (!map || args[0] || args[2] != (kProtRead | kProtWrite) ||
         args[3] != (kMapAnonymous | kMapPrivate) || (!compat && args[4] != UINT64_MAX) || args[5]) {
         return false;
     }
-    const uintptr_t address = space.FindFree(1);
-    if (address && space.Map(address, 1, MemoryAccess::READ_WRITE, 0,
-                             AddressSpace::Mapping::ANONYMOUS)) {
-        thread.lease_page_ = address;
-        args[0] = address;
-    } else {
-        // A failed local allocation may still succeed after CPU 0 reclaims cold pages.
+    if (space.AnonymousPages() >= process.limits_.data_.rlim_cur / kUserPage) {
         return false;
     }
+
+    const uintptr_t address = space.FindFree(1);
+    if (address &&
+        space.Map(address, 1, MemoryAccess::READ_WRITE, 0, AddressSpace::Mapping::ANONYMOUS)) {
+        thread.lease_page_ = address;
+        args[0]            = address;
+    } else {
+        /*
+         * A failed local allocation may still succeed after CPU 0 reclaims cold pages.
+         */
+        return false;
+    }
+
     return true;
 }
 
@@ -128,6 +141,7 @@ bool TryUserQuery(const Thread& thread, UserContext& frame) noexcept {
         if (registers[1] != kFcntlGetFd) {
             return false;
         }
+
         const auto fd = registers[0];
         registers[0]  = process.descriptors_.Contains(fd) ? process.descriptors_[fd].Flags()
                                                           : static_cast<uint64_t>(-kBadDescriptor);
@@ -139,6 +153,7 @@ bool TryUserQuery(const Thread& thread, UserContext& frame) noexcept {
         if (registers[0] && registers[0] != thread.id_) {
             return false;
         }
+
         const int policy = SchedulingPolicy(thread.priority_);
         if (call == Syscall::SCHED_GETSCHEDULER) {
             registers[0] = policy;
@@ -154,6 +169,7 @@ bool TryUserQuery(const Thread& thread, UserContext& frame) noexcept {
             if (output && !space.CanWriteDirect(output, sizeof(policy))) {
                 return false;
             }
+
             const int priority = static_cast<int>(thread.priority_);
             if (!space.WriteDirect(registers[1], &priority, sizeof(priority))) {
                 return false;
@@ -172,6 +188,7 @@ bool TryUserQuery(const Thread& thread, UserContext& frame) noexcept {
         if (registers[2] || (registers[0] && registers[0] != process.LocalId(process.id_))) {
             return false;
         }
+
         const auto limit = ResourceLimits::Find(registers[1]);
         if (!limit) {
             registers[0] = -kInvalid;
@@ -211,6 +228,7 @@ int WriteUserClock(AddressSpace& space, int clock, uintptr_t output, bool resolu
     if (!ReadClock(clock, resolution, value)) {
         return -kInvalid;
     }
+
     return (resolution && output == 0) || space.Write(output, &value, sizeof(value)) ? 0 : -kFault;
 }
 

@@ -83,7 +83,8 @@ target("picasso")
     add_files("geometry/boolean/*.cc", "geometry/boolean/curve/*.cc",
         "geometry/boolean/graph/*.cc", "geometry/boolean/intersection/*.cc",
         {cxflags = is_plat("windows") and {"/fp:precise"} or {"-ffp-contract=off"}})
-    add_files("geometry/curve-clip.cc", "geometry/curve-contact.cc", "geometry/curve-operation.cc",
+    -- Edge subdivision must round intermediate controls before quantizing the scan grid.
+    add_files("geometry/binary-rasterizer.cc", "geometry/curve-clip.cc", "geometry/curve-contact.cc", "geometry/curve-operation.cc",
         {cxflags = is_plat("windows") and {"/fp:precise"} or {"-ffp-contract=off"}})
     if has_config("picasso_xpu_only") and not XOS_PICASSO_XPU.enabled then
         on_load(function ()
@@ -95,9 +96,13 @@ target("picasso")
         local libdir = get_config("picasso_xpu_libdir") or ""
 
         add_defines("XOS_PICASSO_HAS_XPU", {public = true})
-        add_headerfiles("(xpu/picasso-xpu.h)", "(xpu/backend/host-context.h)", "(xpu/backend/backend.h)",
+        add_installfiles("xpu/core/LICENSE", {prefixdir = "share/licenses/picasso/xpu"})
+        add_headerfiles("(xpu/picasso-xpu.h)", "(xpu/backend/host-context.h)",
+            "(xpu/backend/unsupported-operation.h)", "(xpu/backend/backend.h)",
             {prefixdir = "components/picasso"})
-        add_files("xpu/core/*.cc", "xpu/geometry/*.cc", "xpu/platform/device.cc")
+        add_files("xpu/core/renderer.cc", "xpu/core/feather.cc", "xpu/platform/device.cc")
+        add_files("xpu/core/triangulator.cc", "xpu/core/feather-triangulator.cc",
+            {cxflags = is_plat("windows") and {"/fp:precise"} or {"-ffp-contract=off"}})
         if include ~= "" then
             add_sysincludedirs(include)
         end
@@ -106,7 +111,7 @@ target("picasso")
         end
         if XOS_PICASSO_XPU.metal then
             add_defines("XOS_XPU_METAL")
-            add_files("xpu/backend/metal/metal-device.mm", "xpu/platform/metal-context.mm", {mxxflags = {"-fobjc-arc", "-std=c++20"}})
+            add_files("xpu/backend/metal/metal-device.mm", "xpu/backend/metal/metal-layer.mm", "xpu/platform/metal-context.mm", {mxxflags = {"-fobjc-arc", "-std=c++20"}})
             add_frameworks("Foundation", "Metal", {public = true})
         end
         if XOS_PICASSO_XPU.d3d12 then
@@ -142,11 +147,11 @@ target("picasso")
     add_files("platform/platform.cc", "core/canvas.cc", "core/canvas-recorder.cc", "core/canvas-picture.cc", "core/canvas-region.cc", "core/canvas-layer.cc", "core/composite.cc", "core/blend-color.cc", "core/framebuffer-surface.cc", "core/failure.cc", "core/gradient.cc", "core/paint.cc", "core/rasterizer.cc",
         "images/image.cc", "images/image-sampler.cc", "images/pixel-import.cc",
         "images/pixel-buffer.cc", "images/pixel-export.cc", "images/png.cc",
-        "effect/color-filter.cc", "effect/drop-shadow.cc", "opt/grayscale.cc", "opt/fill.cc", "opt/rgb565.cc", "opt/transpose.cc", "opt/invert.cc", "opt/saturation.cc", "effect/gaussian-blur.cc", "effect/cached-blur.cc",
-        "geometry/affine.cc", "geometry/binary-rasterizer.cc", "geometry/coverage.cc", "geometry/flatten.cc", "geometry/gradient-geometry.cc",
+        "effect/image-effects.cc", "effect/color-filter.cc", "effect/drop-shadow.cc", "opt/grayscale.cc", "opt/fill.cc", "opt/rgb565.cc", "opt/transpose.cc", "opt/invert.cc", "opt/saturation.cc", "effect/gaussian-blur.cc", "effect/cached-blur.cc",
+        "geometry/affine.cc", "geometry/coverage.cc", "geometry/flatten.cc", "geometry/gradient-geometry.cc",
         "geometry/path.cc", "geometry/region.cc", "geometry/pixel-rect.cc", "geometry/path-bounds.cc", "geometry/path-query.cc", "geometry/path-geometry.cc", "geometry/monotone-intersection.cc", "geometry/path-operation.cc", "geometry/path-subdivision.cc", "geometry/raster-bounds.cc", "geometry/rasterize.cc", "geometry/stroke.cc")
     add_headerfiles("(picasso.h)", "(core/canvas-recorder.h)", "(core/canvas-picture.h)", "(platform/platform.h)", "(images/image.h)", "(images/image-snapshot.h)", "(images/image-filter.h)", "(images/pixel-buffer.h)", "(images/subpixel-order.h)",
-        "(effect/color-filter.h)", "(effect/drop-shadow.h)", "(effect/gaussian-blur.h)", "(effect/blur-workspace.h)",
+        "(effect/image-effects.h)", "(effect/color-filter.h)", "(effect/drop-shadow.h)", "(effect/gaussian-blur.h)", "(effect/blur-workspace.h)",
         "(core/blend-operator.h)", "(core/canvas.h)", "(core/canvas-info.h)", "(core/gradient.h)", "(core/paint.h)",
         "(core/framebuffer-surface.h)", "(core/failure.h)", "(core/window-surface.h)",
         "(geometry/antialias.h)", "(geometry/rect.h)", "(geometry/affine.h)",

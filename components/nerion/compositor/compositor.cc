@@ -208,6 +208,94 @@ bool NeedsSsrGuide(std::span<const PostEffect> effects, bool depthOnly = false) 
     });
 }
 
+/**
+ * @brief Reverse the clip-space depth row of an isolated perspective raster.
+ * @param frame Complete submission after culling and transparent sorting.
+ * @param target Index of the private scene attachment.
+ * @param view Source of the lens and clipping controls.
+ */
+void PrepareReversedDepth(Frame& frame, unsigned target, const SceneView& view) {
+    const auto& scene      = view.GetScene();
+    const auto& camera     = view.Camera();
+    auto&       attachment = frame.targets_[target];
+    if (frame.passes_.size() != 1 || attachment.samples_ != 1 || attachment.sample_depth_ ||
+        camera.IsOrthographic() || scene.local_clipping_enabled_ ||
+        !scene.ClippingPlanes().empty() || !std::holds_alternative<std::monostate>(scene.fog_)) {
+        return;
+    }
+
+    /*
+     * A depth attachment has a single convention. Validate every draw before
+     * changing any transform, including draws that only test existing depth.
+     */
+    const auto* pass = std::get_if<DrawPass>(&frame.passes_.front());
+    if (!pass || pass->target_ != target || !pass->count_ || pass->screen_lighting_ ||
+        pass->transmission_start_) {
+        return;
+    }
+    const auto entries = std::span{frame.draws_}.subspan(pass->first_, pass->count_);
+    for (const Draw& item : entries) {
+        if (item.environment_background_ || item.reflection_depth_ ||
+            item.Topology() != PrimitiveTopology::TRIANGLES || item.Wireframe() ||
+            item.Material().UsesSurfaceShader() || item.Material().polygon_offset_) {
+            return;
+        }
+    }
+
+    /*
+     * Computing W minus a rounded forward Z loses the separation we need.
+     * Build Z directly from positive eye distance W and homogeneous model W.
+     * The slope also converges to zero for an infinite far plane.
+     */
+    const double nearPlane = camera.NearPlane();
+    const double slope     = nearPlane / (camera.FarPlane() - nearPlane);
+    const double bias      = nearPlane * (1.0 + slope);
+    for (Draw& item : entries) {
+        for (int column = 0; column < 4; ++column) {
+            auto& clip = item.transform_[column];
+            clip.z     = float(bias * item.model_[column].w - slope * clip.w);
+        }
+        item.reversed_depth_ = true;
+    }
+    attachment.reversed_depth_ = true;
+}
+
+/**
+ * @brief Match bottom-up line coverage when a segment lies exactly between pixel rows.
+ * @param frame Isolated scene whose output will be copied into a CPU image.
+ * @param target Single-sample attachment owned exclusively by this readback.
+ * @param scene Scene whose display policy requests bottom-up rasterization.
+ */
+void PrepareLineReadback(Frame& frame, unsigned target, const Scene& scene) {
+    auto& attachment = frame.targets_[target];
+    if (!scene.mirrored_msaa_ || !attachment.srgb_resolved_ || attachment.samples_ != 1 ||
+        attachment.sample_depth_ || frame.passes_.size() != 1 || scene.local_clipping_enabled_ ||
+        !scene.ClippingPlanes().empty()) {
+        return;
+    }
+
+    /*
+     * Only an entire unlit line pass can be reflected without altering
+     * triangle winding, screen-space inputs or coordinates of shared views.
+     */
+    const auto* pass = std::get_if<DrawPass>(&frame.passes_.front());
+    if (!pass || !pass->count_ || pass->target_ != target || pass->clip_.Size() != attachment.size_) {
+        return;
+    }
+    const auto entries = std::span{frame.draws_}.subspan(pass->first_, pass->count_);
+    for (const Draw& item : entries) {
+        if ((!item.Wireframe() && !item.geometry_->IsLine()) || item.Material().UsesSurfaceShader()) {
+            return;
+        }
+    }
+    for (Draw& item : entries) {
+        for (int column = 0; column < 4; ++column) {
+            item.transform_[column].y = -item.transform_[column].y;
+        }
+    }
+    attachment.bottom_up_readback_ = true;
+}
+
 }  // namespace
 
 /**
@@ -218,7 +306,10 @@ Compositor::Compositor(const Device& device) noexcept
     : maximum_texture_extent_(device.MaxSampledTextureExtent()),
       ambient_occlusion_supported_(device.SupportsScreenSpaceAmbientOcclusion()),
       indirect_light_supported_(device.SupportsScreenSpaceIndirectLight()),
-      screen_reflections_supported_(device.SupportsScreenSpaceReflections()) {
+      screen_reflections_supported_(device.SupportsScreenSpaceReflections()),
+      volume_texture_extent_(device.MaxVolumeTextureExtent()),
+      reuse_volume_layer_(device.GetBackend() == Backend::VULKAN ||
+                          device.GetBackend() == Backend::D3D12) {
 }
 
 /**
@@ -268,6 +359,10 @@ std::optional<unsigned> Compositor::OutlineComposition::Resolve(Frame& frame) {
  * @param preview Whether this submission must leave published effect history unchanged.
  */
 void Compositor::Begin(PixelSize size, float ratio, bool hdr, bool preview) {
+    /*
+     * A failed build may never reach the submit callback.
+     */
+    volume_layer_.Finish(false);
     frame_.targets_.clear();
     frame_.output_target_ = 0;
     frame_.post_process_scratch_.clear();
@@ -332,7 +427,8 @@ const Frame& Compositor::Build(
     std::span<const PostEffect> effects,
     bool                        localOrigin,
     bool                        previewEffects,
-    bool                        standalone) {
+    bool                        standalone,
+    bool                        bottomUpReadback) {
     Begin(size, pixelRatio, output.RequiresHdr(), previewEffects);
     update_                 = update;
     clear_color_            = clearColor;
@@ -413,8 +509,15 @@ const Frame& Compositor::Build(
     if (directScene) {
         if (directSource) {
             target = *directSource;
+            const auto& view = static_cast<const SceneView&>(root);
+            if (standalone && update && view.GetScene().prefer_reversed_depth_) {
+                PrepareReversedDepth(frame_, target, view);
+            }
             if (displayResolve && update) {
                 EncodeSceneSamples(target, output, standalone);
+                if (standalone && bottomUpReadback) {
+                    PrepareLineReadback(frame_, target, view.GetScene());
+                }
             }
             if (displayResolve && frame_.targets_[target].srgb_resolved_) {
                 // The View already contains the requested display bytes. Only the backend
@@ -424,6 +527,9 @@ const Frame& Compositor::Build(
                 static_cast<void>(
                     PrepareHistory(root, TemporalScope::FRAME_DISPLAY, {}, output.srgb_));
                 frame_.output_target_ = target;
+                if (reuse_volume_layer_ && standalone && update) {
+                    volume_layer_.Prepare(frame_);
+                }
                 shared_morph_.Prepare(frame_.draws_);
                 return frame_;
             }
@@ -549,6 +655,9 @@ const Frame& Compositor::Build(
             frame_.passes_.emplace_back(CompositePass{target, 0, region, region, 0, 1});
             frame_.passes_.emplace_back(CompositePass{contour, 0, region, region, 0, 1});
         }
+    }
+    if (reuse_volume_layer_ && standalone && update) {
+        volume_layer_.Prepare(frame_);
     }
     shared_morph_.Prepare(frame_.draws_);
     return frame_;
@@ -815,11 +924,20 @@ void Compositor::EncodeSceneSamples(
     }
 
     // The opaque clear keeps destination alpha at one throughout ordinary source-over.
-    // A private opaque canvas can therefore blend encoded unlit colors directly.
+    // A private opaque canvas can therefore blend display colors directly.
     const auto entries   = std::span{frame_.draws_}.subspan(draw->first_, draw->count_);
     const bool supported = std::ranges::all_of(entries, [&](const Draw& item) {
         const auto& material = item.Material();
         const auto  topology = item.Topology();
+        /*
+         * Opaque point sprites already run the scene fog shader. Encode before
+         * fog on a private canvas so a linear byte attachment cannot quantize
+         * dark particles or apply the transfer function after the fog blend.
+         */
+        if (topology == PrimitiveTopology::POINTS) {
+            return standalone && !toneMapped && !material.Transparent() &&
+                   !item.AlphaToCoverage() && !material.alpha_hash_ && !item.reflector_;
+        }
         // Basic's default mode samples texture and vertex alpha. The untextured white fallback
         // is also opaque when neither vertex colors nor active morphs can supply coverage.
         const bool opaqueBasic = !material.UsesSurfaceShader() &&
@@ -831,17 +949,44 @@ void Compositor::EncodeSceneSamples(
         const bool canvasTopology = topology == PrimitiveTopology::TRIANGLES ||
                                     (!toneMapped && (item.geometry_->IsLine() || item.Wireframe()));
         /*
-         * Thin lines share the triangle unlit shader. In a private opaque
-         * display target they must also encode straight RGB before applying
-         * opacity, otherwise repeated wireframe edges accumulate in linear RGB.
+         * Unlit, diffuse and Phong surfaces encode the straight source color
+         * before applying coverage. The opaque canvas can then blend those
+         * display values directly without an extra full-screen conversion.
+         *
+         * A wireframe retains its triangle geometry but submits line segments.
+         * Apply the same display-space blend as other canvas lines, including
+         * repeated translucent edges shared by adjacent triangles.
          */
-        const bool canvasBlend = standalone && !toneMapped &&
-                                 (topology == PrimitiveTopology::TRIANGLES || item.geometry_->IsLine()) &&
-                                 !material.UsesSurfaceShader() &&
-                                 material.RasterBlendMode() == MaterialBlendMode::NORMAL;
+        /*
+         * An additive sprite over an opaque display target keeps alpha
+         * saturated. Blend its encoded color in the same space as the
+         * other canvas draws, leaving HDR and multi-view passes linear.
+         */
+        const auto blend = material.RasterBlendMode();
+        const bool canvasBlend = standalone && !toneMapped && canvasTopology &&
+                                 ((!material.UsesSurfaceShader() && blend == MaterialBlendMode::ADDITIVE) ||
+                                  (blend == MaterialBlendMode::NORMAL &&
+                                   (!material.UsesSurfaceShader() || material.Phong() || material.Diffuse())));
+        /*
+         * A live cube changes the Basic shader variant but not the
+         * receiver's coverage. Its surface shader supports the same
+         * display transfer, so keep other draws on their original path.
+         */
+        const bool opaqueMirror = standalone && !toneMapped && item.cube_target_ &&
+                                  !material.Lit() && material.MappedUnlit() &&
+                                  !material.Transparent() && material.UnlitAlphaThreshold() >= -1.0f;
+        /*
+         * Matcap already applies the display transfer before fog in each
+         * backend. Keeping opaque triangles on that path avoids quantizing
+         * dark colors to linear RGBA8 and blending fog in the wrong space.
+         */
+        const bool opaqueMatcap = standalone && !toneMapped && material.Matcap() &&
+                                  topology == PrimitiveTopology::TRIANGLES &&
+                                  !material.Transparent() && material.Opacity() == 1.0f;
         return canvasTopology && !item.reflector_ && (!material.Transparent() || canvasBlend) &&
                !item.AlphaToCoverage() && !material.alpha_hash_ &&
-               (material.Lit() || opaqueBasic || canvasBlend || (toneMapped && item.environment_background_));
+               (material.Lit() || opaqueBasic || opaqueMirror || opaqueMatcap || canvasBlend ||
+                (toneMapped && item.environment_background_));
     });
     if (!supported) {
         return;
@@ -897,6 +1042,7 @@ void Compositor::EncodeSceneSamples(
     auto& fog  = frame_.lighting_[draw->lighting_].raster_.fog_;
     fog.color_ = {encode(fog.color_.r), encode(fog.color_.g), encode(fog.color_.b), fog.color_.w};
     fog.EncodeBeforeResolve(output.tone_mapping_, output.exposure_);
+    const bool singleRaster = frame_.passes_.size() == 1 && !draw->transmission_start_;
     if (capture) {
         frame_.passes_.insert(frame_.passes_.begin(), std::move(*capture));
     }
@@ -904,9 +1050,19 @@ void Compositor::EncodeSceneSamples(
     auto& attachment          = frame_.targets_[target];
     attachment.srgb_resolved_ = true;
     if (standalone) {
-        // No pass or subsequent Compose() can sample a private paint. A native resolve
-        // therefore produces the final image without storing a second full-size color target.
-        attachment.hdr_         = false;
+        /*
+         * A private paint resolves directly to the output. No later pass
+         * needs an additional single-sample copy of the scene color.
+         */
+        attachment.hdr_ = false;
+
+        /*
+         * Explicit mirrored coverage also requests consistent byte rounding.
+         * Keep the native tile resolve for regular Views and for passes whose
+         * multisample color or depth will be consumed before the final draw.
+         */
+        attachment.canvas_average_ = attachment.mirrored_msaa_ && attachment.samples_ == 4 &&
+                                     !attachment.sample_depth_ && singleRaster;
         attachment.initialized_ = false;
         attachment.image_.reset();
         pending_.back().second.target_ = {};
@@ -1017,6 +1173,7 @@ unsigned Compositor::BeginPaint(
  * @param mayHaveFailedWrites Whether a failed submission may have modified target images.
  */
 void Compositor::Finish(bool submitted, bool mayHaveFailedWrites) noexcept {
+    volume_layer_.Finish(submitted);
     saved_.Finish(frame_, submitted, mayHaveFailedWrites);
     cube_captures_.Finish(frame_, submitted, mayHaveFailedWrites);
     // Publish retained targets together after submission. Before that point composition must see
@@ -1177,8 +1334,42 @@ void Compositor::Visit(
     if (directGroup) {
         static_cast<void>(PrepareHistory(view, TemporalScope::VIEW, effects, false));
         // An unfiltered full-screen root can composite straight into the frame destination.
+        const auto first = frame_.passes_.size();
         for (const auto& child : group->Children()) {
             Visit(*child, bounds, clip, parentTarget);
+        }
+        /*
+         * Independent scene views write their own retained images. Finish their
+         * draws before opening the parent attachment so tiled GPUs need only
+         * one load and store. Reject scratch images, effects and other producers
+         * before moving any operation. Sibling blend order stays unchanged.
+         */
+        const auto count = frame_.passes_.size() - first;
+        if (count < 4 || count != 2 * group->Children().size()) {
+            return;
+        }
+        const auto layers = count / 2;
+        for (std::size_t i = 0; i < layers; ++i) {
+            const auto* draw  = std::get_if<DrawPass>(&frame_.passes_[first + 2 * i]);
+            const auto* blend = std::get_if<CompositePass>(&frame_.passes_[first + 2 * i + 1]);
+            if (!draw || !blend || blend->target_ != parentTarget->index_ ||
+                blend->source_ != draw->target_ || draw->target_ == parentTarget->index_ ||
+                !frame_.targets_[draw->target_].image_ ||
+                !dynamic_cast<const SceneView*>(group->Children()[i].get())) {
+                return;
+            }
+        }
+        deferred_layers_.clear();
+        deferred_layers_.reserve(layers);
+        for (std::size_t i = 0; i < layers; ++i) {
+            const auto offset = first + 2 * i;
+            deferred_layers_.push_back(std::get<CompositePass>(frame_.passes_[offset + 1]));
+            if (i != 0) {
+                frame_.passes_[first + i] = std::move(frame_.passes_[offset]);
+            }
+        }
+        for (std::size_t i = 0; i < layers; ++i) {
+            frame_.passes_[first + layers + i] = deferred_layers_[i];
         }
         return;
     }
@@ -1596,6 +1787,14 @@ void Compositor::AppendContent(
         const bool preserveOffscreen =
             specularLitSurfaces ||
             ((diffuseEmitters || specularEmitters) && MayHaveWorldEmitters(scene->GetScene()));
+        auto occlusion = ambient_occlusion_supported_ && !inspectDepth
+                             ? scene->ScreenSpaceAmbientOcclusion() : std::nullopt;
+        /*
+         * Auxiliary lighting targets expect point coverage in every guide.
+         * Keep these passes and depth inspection on the portable projector.
+         */
+        const int volumeExtent = inspectDepth || pixelated || occlusion || reflections || indirect
+                                     ? 0 : volume_texture_extent_;
         const auto range = AppendSceneDraws(
             scene->GetScene(),
             scene->Camera(),
@@ -1615,7 +1814,8 @@ void Compositor::AppendContent(
             false,
             background ? &*background : nullptr,
             false,
-            !inspectDepth && scene->HighQualityShadows());
+            !inspectDepth && scene->HighQualityShadows(),
+            volumeExtent);
         auto count             = range.count_;
         auto transmissionStart = range.transmission_start_;
         // Resolve on the submission owner. Other renderers may have different captures
@@ -1642,8 +1842,6 @@ void Compositor::AppendContent(
             frame_.passes_.emplace_back(ClearPass{target.index_, clearColor});
             return;
         }
-        auto occlusion = ambient_occlusion_supported_ && !inspectDepth
-                             ? scene->ScreenSpaceAmbientOcclusion() : std::nullopt;
         /*
          * Keep the high-quality BRDF for direct lighting or indirect transport.
          * Resolve this before mirror culling. Toggling AO alone must only
@@ -1712,6 +1910,17 @@ void Compositor::AppendContent(
                 std::ranges::any_of(opaque, [](const Draw& draw) { return draw.Material().Lit(); });
             if (indirect && (indirect->strength_ == 0 || !lit)) {
                 indirect.reset();
+            } else if (indirect && indirect->screen_diffuse_multibounce_) {
+                /*
+                 * The color buffer includes ambient and probe irradiance. Recycling that
+                 * energy would brighten a room twice. Resolve the effective option on the
+                 * local pass before history validation, leaving the Scene preset intact.
+                 * A linear atlas encodes its rectangle count as -count - 1.
+                 */
+                const float rectangles = lighting.environment_.w;
+                const bool  direct     = lighting.camera_.w > 0 || rectangles > 0 || rectangles < -1;
+                indirect->screen_diffuse_multibounce_ =
+                    direct && lighting.environment_.x <= 0 && lighting.ambient_ == glm::vec4{};
             }
             if (occlusion && (occlusion->strength_ == 0 || !lit)) {
                 occlusion.reset();

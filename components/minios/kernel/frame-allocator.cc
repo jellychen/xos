@@ -4,6 +4,7 @@
  */
 
 #include "kernel/frame-allocator.h"
+
 #include "kernel/statistics.h"
 
 #if defined(MINIOS_HAS_POSIX)
@@ -33,7 +34,10 @@ void ReleaseKernelFrame(uintptr_t frame) noexcept {
 #if defined(MINIOS_HAS_POSIX)
     ReleasePhysicalPage(frame);
 #else
-    // Restore the original array element's lifetime before returning it to the page stack.
+
+    /*
+     * Restore the original array element's lifetime before returning it to the page stack.
+     */
     ReleasePage(*new (reinterpret_cast<void*>(frame)) Page);
 #endif
 }

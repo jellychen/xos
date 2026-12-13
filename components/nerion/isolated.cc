@@ -389,7 +389,8 @@ public:
                     PostEffects(),
                     false,
                     previewEffects,
-                    standalone);
+                    standalone,
+                    standalone && device_->GetBackend() != Backend::GLES);
             },
             [&](const Detail::Frame& frame) { return device_->Readback(frame); });
         RememberLayout(extent, ratio);

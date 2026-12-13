@@ -15,7 +15,9 @@ namespace XOS::MiniOS::Detail {
 
 struct Process;
 
-// Ordinary Ethernet maximum UDP payload.
+/*
+ * Ordinary Ethernet maximum UDP payload.
+ */
 constexpr size_t kUdpPayload = 1472;
 
 /**
@@ -68,8 +70,13 @@ SendDatagram(Endpoint source, Endpoint destination, const uint8_t* payload, size
  * @param length Number of application bytes.
  * @return Queued payload length or negative error.
  */
-[[nodiscard]] int SendFileDatagram(Process& process, Endpoint source, Endpoint destination, uint64_t fd,
-                     uint64_t offset, unsigned length) noexcept;
+[[nodiscard]] int SendFileDatagram(
+    Process& process,
+    Endpoint source,
+    Endpoint destination,
+    uint64_t fd,
+    uint64_t offset,
+    unsigned length) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

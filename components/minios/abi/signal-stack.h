@@ -22,14 +22,17 @@ struct SignalStack {
      * @brief Lowest byte of the user stack.
      */
     uint64_t address_;
+
     /**
      * @brief SS_DISABLE, SS_ONSTACK or zero.
      */
     uint32_t flags_;
+
     /**
      * @brief Reserved layout padding.
      */
     uint32_t padding_;
+
     /**
      * @brief Writable stack capacity in bytes.
      */

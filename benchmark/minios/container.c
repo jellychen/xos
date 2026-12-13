@@ -1,4 +1,8 @@
-/* Validate simultaneous roots, namespace ID translation, cleanup and abnormal exit. */
+/**
+ * @file container.c
+ * @brief Validate simultaneous roots, namespace ID translation, cleanup and abnormal exit.
+ */
+
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
 #include "user/include/signal.h"
@@ -19,10 +23,15 @@ static _Noreturn void failed(unsigned line) {
     write(2, error, sizeof(error) - 1);
     _exit(line);
 }
-#define REQUIRE(x) do { if (!(x)) failed(__LINE__); } while (0)
+
+#define REQUIRE(x)            \
+    do {                      \
+        if (!(x))             \
+            failed(__LINE__); \
+    } while (0)
 
 static void enter(int base, pid_t outer, int notify, int gate, char tag) {
-    char data, path[32];
+    char          data, path[32];
     struct rlimit old;
     REQUIRE(sem_open("/gate", 0) == SEM_FAILED && errno == ENOENT);
     REQUIRE(sem_open("/gate", O_CREAT | O_EXCL, 0600, 1u) != SEM_FAILED);
@@ -33,15 +42,19 @@ static void enter(int base, pid_t outer, int notify, int gate, char tag) {
     REQUIRE(open("/host", O_RDONLY) == -1 && errno == ENOENT);
     REQUIRE(!mkdir("/private", 0700) && !chdir("/private"));
     REQUIRE(!symlink("/host", "hidden") && open("hidden", O_RDONLY) == -1 && errno == ENOENT);
-    REQUIRE(!chdir("/bin/../../..") && getcwd(path, sizeof(path)) == path &&
-            path[0] == '/' && !path[1]);
+    REQUIRE(
+        !chdir("/bin/../../..") && getcwd(path, sizeof(path)) == path && path[0] == '/' &&
+        !path[1]);
     REQUIRE(open("../host", O_RDONLY) == -1 && errno == ENOENT);
     int file = open("/same", O_CREAT | O_EXCL | O_RDWR, 0600);
     REQUIRE(file >= 0 && write(file, &tag, 1) == 1 && !fsync(file));
-    /* Concurrent mount roots may bind the same pathname without sharing a listener. */
-    const struct sockaddr_un address = {.sun_family = AF_UNIX, .sun_path = "/inside.sock"};
-    const struct sockaddr* name = (const struct sockaddr*)&address;
-    int listener = socket(AF_UNIX, SOCK_STREAM, 0);
+
+    /*
+     * Concurrent mount roots may bind the same pathname without sharing a listener.
+     */
+    const struct sockaddr_un address  = {.sun_family = AF_UNIX, .sun_path = "/inside.sock"};
+    const struct sockaddr*   name     = (const struct sockaddr*)&address;
+    int                      listener = socket(AF_UNIX, SOCK_STREAM, 0);
     REQUIRE(listener >= 0 && !bind(listener, name, sizeof(address)) && !listen(listener, 2));
     const pid_t inner = fork();
     REQUIRE(inner >= 0);
@@ -83,8 +96,8 @@ static void named_ipc(void) {
     REQUIRE(fresh && fresh != first && !sem_wait(fresh) && !sem_close(fresh));
     REQUIRE(!sem_post(first) && !sem_wait(first) && !sem_close(first));
 
-    struct mq_attr attr = {.mq_maxmsg = 1, .mq_msgsize = 8};
-    mqd_t queue = mq_open("/gate", O_CREAT | O_EXCL | O_RDWR, 0600, &attr);
+    struct mq_attr attr  = {.mq_maxmsg = 1, .mq_msgsize = 8};
+    mqd_t          queue = mq_open("/gate", O_CREAT | O_EXCL | O_RDWR, 0600, &attr);
     REQUIRE(queue >= 0 && !mq_unlink("/gate"));
     struct pollfd item = {queue, POLLIN | POLLOUT, 0};
     REQUIRE(poll(&item, 1, 0) == 1 && item.revents == POLLOUT);
@@ -97,10 +110,10 @@ static void named_ipc(void) {
 }
 
 static void simultaneous(void) {
-    int ready[2], gate[2];
+    int       ready[2], gate[2];
     const int base = open("/", O_RDONLY | O_DIRECTORY);
     REQUIRE(base >= 0 && !pipe(ready) && !pipe(gate));
-    pid_t children[2];
+    pid_t       children[2];
     const pid_t outer = getpid() == 1 ? getppid() : getpid();
     REQUIRE(outer > 1);
     for (int i = 0; i < 2; ++i) {
@@ -115,7 +128,7 @@ static void simultaneous(void) {
     REQUIRE(read(ready[0], &first, 1) == 1 && read(ready[0], &second, 1) == 1 && first != second);
     REQUIRE(open("/same", O_RDONLY) == -1 && errno == ENOENT);
     const struct sockaddr_un address = {.sun_family = AF_UNIX, .sun_path = "/inside.sock"};
-    int probe = socket(AF_UNIX, SOCK_STREAM, 0);
+    int                      probe   = socket(AF_UNIX, SOCK_STREAM, 0);
     REQUIRE(probe >= 0 && connect(probe, (const struct sockaddr*)&address, sizeof(address)) == -1);
     REQUIRE(errno == ENOENT && !close(probe));
     REQUIRE(write(gate[1], "ok", 2) == 2);

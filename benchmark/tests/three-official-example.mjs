@@ -51,7 +51,108 @@ const gltfDraco = [{
     sha256: "a680d927bed9cb864ddbd63521868891af2bfbe755092761b4837487618df8ac",
 }];
 
+/**
+ * @brief Freeze the animation clock and seed only the authored geometry stream.
+ * @param {string} source SHA-256 verified r187 page, including its original rendering loop.
+ * @return {string} Deterministic page with the original geometry, lighting and shaders.
+ */
+function BufferSource(source) {
+    const seeded = source.replace(/const (?:particles|triangles) = \d+;/, declaration => `
+        let seed = 187;
+        const coordinate = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+        ${declaration}`);
+    return seeded.replaceAll("Math.random()", "coordinate()")
+        .replace("Date.now() * 0.001", "(window.nxrTick ?? 0) / 60");
+}
+
+const bufferPoints = {
+    samples: 0,
+    addons: ["libs/stats.module.js"],
+    ready: "points.geometry.attributes.position.count === 500000",
+    deterministicSource: BufferSource,
+    prepare: "",
+    render: "window.nxrTick = frame; animate();",
+};
+
 const examples = {
+    "texture-tga": {
+        name: "webgl_loader_texture_tga",
+        sha256: "71ada14e4ae1f42fc9c95af6820cc70349255d17db431a6bd1cccd40a0f2ebf5",
+        addons: ["libs/stats.module.js", "controls/OrbitControls.js", "loaders/TGALoader.js"],
+        assets: [
+            { relative: "textures/crate_color8.tga", mime: "image/x-tga",
+              sha256: "b3c7ca4ea77ecd215f086dc5bea152e183e202c108aa77982130efa3eaed8d9d" },
+            { relative: "textures/crate_grey8.tga", mime: "image/x-tga",
+              sha256: "6ae83da1bc71f79c03b8bf87bfff664a8b81847297806bb2cf12ef96d29588fa" },
+        ],
+        ready: "scene.children.filter(o => o.isMesh && o.material.map.image.width === 256).length === 2",
+        prepare: "",
+        render: `
+            const angle = (frame - 1) * 0.0025;
+            camera.position.set(5 * Math.sin(angle), 1, 5 * Math.cos(angle));
+            camera.lookAt(0, 0, 0);
+            animate();
+        `,
+    },
+    "texture-rotation": {
+        name: "webgl_materials_texture_rotation",
+        sha256: "07b2a844ac657c4324fc0b6bc1ba3e7418f74f1447c36dd8d6bc4fd2b483b74a",
+        samples: 0,
+        addons: ["libs/lil-gui.module.min.js", "controls/OrbitControls.js"],
+        assets: [{ relative: "textures/uv_grid_opengl.jpg", mime: "image/jpeg",
+            sha256: "909d9a1eb2a5d5de9d221a5e8de4e9119d409decddf522d48896bd51523d354d" }],
+        ready: "Boolean(mesh && mesh.material.map.image?.complete)",
+        prepare: "",
+        render: `
+            API.rotation = Math.PI / 4 + (frame - 1) * 0.005;
+            updateUvTransform();
+            render();
+        `,
+    },
+    "buffer-procedural": {
+        name: "webgl_buffergeometry_attributes_none",
+        sha256: "d5d13458ca905ce2c50170b9c34b0808571cb9a9e324da4f98c965f8600f15fb",
+        ready: "mesh.geometry.drawRange.count === 30000",
+        prepare: "",
+        render: "animate(frame * 1000 / 60);",
+    },
+    "buffer-alpha": {
+        name: "webgl_buffergeometry",
+        sha256: "7a4ac8162786e2a3e7ceefe0a07434f5c4d5afab790b5dd2462d68211fd0122d",
+        addons: ["libs/stats.module.js"],
+        ready: "mesh.geometry.attributes.position.count === 480000",
+        deterministicSource: BufferSource,
+        prepare: "",
+        render: "window.nxrTick = frame; animate();",
+    },
+    "buffer-uint": {
+        name: "webgl_buffergeometry_uint",
+        sha256: "a638b634348ecbd8f4c5fcf0889d04dab6c950e652569cab2486429f206dc457",
+        addons: ["libs/stats.module.js"],
+        ready: "mesh.geometry.attributes.position.count === 1500000",
+        deterministicSource: BufferSource,
+        prepare: "",
+        render: "window.nxrTick = frame; animate();",
+    },
+    "buffer-indexed": {
+        name: "webgl_buffergeometry_indexed",
+        sha256: "4370368307e79fcc83c43df84ba2c5f8a2624c66c8e653c8f63ae560801fc827",
+        addons: ["libs/stats.module.js", "libs/lil-gui.module.min.js"],
+        ready: "mesh.geometry.index.count === 600",
+        deterministicSource: BufferSource,
+        prepare: "",
+        render: "window.nxrTick = frame; animate();",
+    },
+    "buffer-points": {
+        ...bufferPoints,
+        name: "webgl_buffergeometry_points",
+        sha256: "ab181dd67b2e7199f062af3d83a62f425a493c88afeb3751c83d55ac5304e52f",
+    },
+    "buffer-interleaved": {
+        ...bufferPoints,
+        name: "webgl_buffergeometry_points_interleaved",
+        sha256: "4351a7405346edf378b97a562d415b39cf11986881858bb9718e2bf7d11c1fbe",
+    },
     obj: {
         name: "webgl_loader_obj",
         sha256: "76118733c2a7e048e3380801b8a6a4e86fce09cb61c4942ddcf9001b6f5572a7",

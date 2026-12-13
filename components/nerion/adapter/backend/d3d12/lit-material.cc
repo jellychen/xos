@@ -194,6 +194,10 @@ LitMaterial PackLighting(
         }
     }
     if (standard) {
+        /*
+         * Derive normals in the fragment stage from deformed positions.
+         */
+        result.raster_.y = float(standard->flat_shaded_);
         const bool  legacyIor = standard->ior_ == 0;
         const auto  ior       = legacyIor ? 1e6f : std::max(1.0f, standard->ior_);
         const auto  amplitude = legacyIor ? 1.0f : 1.0f - 2.0f / (ior + 1.0f);

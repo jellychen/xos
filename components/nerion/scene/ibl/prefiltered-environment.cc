@@ -407,12 +407,7 @@ std::shared_ptr<const Texture> BakeDetailedSky(
      * mip generator would mix unrelated faces and would also shrink the one-pixel borders.
      */
     const auto offset = [&](int level, int face, int x, int y) {
-        const int tile = (faceSize >> level) + 2;
-        const int left = level < 2 ? 0 : kCubeColumns * (faceSize / 2 + 2);
-        const int top  = CompactCubeBandTop(faceSize, level);
-        const int u    = left + (face % kCubeColumns) * tile + x + 1;
-        const int v    = top + (face / kCubeColumns) * tile + y + 1;
-        return std::size_t(v * atlasSize.width_ + u) * 4;
+        return CompactCubeOffset(faceSize, level, face, x, y);
     };
     const auto read = [&](int level, int face, int x, int y) {
         const auto start = offset(level, face, x, y);

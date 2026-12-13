@@ -32,13 +32,32 @@ float4 ShadeMatcap(LitVarying input, float4 texel, bool front, bool hasBase) {
     const float3 geometric = LitGeometricNormal(input, face, LitFlatNormal(input));
     const float3 normal = SurfaceNormal(input, geometric, face);
     const float2 disk = NxrMatcapDisk(input.world, normal, worldToView);
+    /*
+     * When small triangles cover only part of a quad under MSAA, derivatives
+     * of the final disk coordinates can select a much coarser mip. Project
+     * the adjacent positions and normals in the current face's orientation
+     * instead. Flat and mapped normals still need the shaded UV derivatives.
+     */
+    const float2 uv = float2(disk.x, 1.0 - disk.y);
+    float2 dx = ddx_fine(uv);
+    float2 dy = ddy_fine(uv);
+    const float3 worldDx = ddx_fine(input.world);
+    const float3 worldDy = ddy_fine(input.world);
+    const float3 normalDx = ddx_fine(input.normal);
+    const float3 normalDy = ddy_fine(input.normal);
+    if (mapActive.y != 0 && mapActive.x == 0 && !LitFlatNormal(input)) {
+        dx = (NxrMatcapDisk(input.world + worldDx, (input.normal + normalDx) * face,
+            worldToView) - disk) * float2(1, -1);
+        dy = (NxrMatcapDisk(input.world + worldDy, (input.normal + normalDy) * face,
+            worldToView) - disk) * float2(1, -1);
+    }
 
     /*
      * The baked texture supplies color only. Coverage comes from the independently
      * authored base alpha and green opacity image in their own mesh coordinates.
      */
     const float3 captured = mapActive.y != 0
-        ? propertyMap.Sample(propertySampler, float2(disk.x, 1.0 - disk.y)).rgb
+        ? propertyMap.SampleGrad(propertySampler, uv, dx, dy).rgb
         : (float3)lerp(0.2, 0.8, disk.y);
     const bool hasAlpha = opticalMapActive.y != 0;
     const float2 alphaUv = hasAlpha ? MaterialUv(input, 5) : input.uv;

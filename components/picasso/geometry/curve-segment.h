@@ -173,7 +173,7 @@ MonotoneParts(const Segment& segment, bool horizontal, std::array<double, 4>& pa
 
         /**
          * @brief Retains finite roots strictly inside the original segment.
-         * @param t Candidate derivative root.
+         * @details The parameter t is a candidate derivative root in curve space.
          */
         const auto add = [&](double t) {
             if (t > 0.0 && t < 1.0) {

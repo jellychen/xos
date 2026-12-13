@@ -27,14 +27,17 @@ struct winsize {
      * @brief Rows of character cells.
      */
     unsigned short ws_row;
+
     /**
      * @brief Columns of character cells.
      */
     unsigned short ws_col;
+
     /**
      * @brief Display width in pixels, or zero when unspecified.
      */
     unsigned short ws_xpixel;
+
     /**
      * @brief Display height in pixels, or zero when unspecified.
      */

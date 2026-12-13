@@ -4,11 +4,15 @@
  */
 
 #include "arch/foreground.h"
+#include "arch/foreground-smp.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// One indexed TLB entry maps two 4 KiB pages. Kernel aliases reside in direct-mapped kseg0.
+/*
+ * One indexed TLB entry maps two 4 KiB pages. Kernel aliases reside in direct-mapped kseg0.
+ */
 constinit uintptr_t g_backing[kForegroundPageCount]{};
 constinit uint32_t  g_entryLo[kForegroundPageCount]{};
 constinit unsigned  g_tlbCount        = 0;
@@ -54,7 +58,26 @@ bool InitializeForeground() noexcept {
     for (unsigned index = 0; index < count; ++index) {
         SetPair(index, 0x7f000000u + index * 8192, 0, 0);
     }
+    StartForegroundCpus();
     return true;
+}
+
+/**
+ * @brief Rebuild the local indexed TLB after the controller changes mappings.
+ */
+void RefreshMipsMappings() noexcept {
+    asm volatile("mtc0 $zero, $5; mtc0 $zero, $6; ehb" ::: "memory");
+    for (unsigned i = 0; i < g_tlbCount; ++i) {
+        if (i < kForegroundPageCount / 2) {
+            SetPair(
+                i,
+                kForegroundBase + i * 8192,
+                __atomic_load_n(&g_entryLo[i * 2], __ATOMIC_RELAXED),
+                __atomic_load_n(&g_entryLo[i * 2 + 1], __ATOMIC_RELAXED));
+        } else {
+            SetPair(i, 0x7f000000u + i * 8192, 0, 0);
+        }
+    }
 }
 
 /**
@@ -67,8 +90,14 @@ bool InitializeForeground() noexcept {
 void SetForegroundPage(unsigned page, uintptr_t backing, bool writable, bool executable) noexcept {
     static_cast<void>(executable);
     g_backing[page] = backing;
-    // Uncached user aliases, with TLB V set and D set only on writable mappings.
-    g_entryLo[page] = backing == 0 ? 0 : ((backing & 0x1fffffffu) >> 6) | 0x12 | (writable ? 4 : 0);
+
+    /*
+     * Uncached user aliases, with TLB V set and D set only on writable mappings.
+     */
+    const uint32_t entry =
+        backing == 0 ? 0 : ((backing & 0x1fffffffu) >> 6) | 0x12 | (writable ? 4 : 0);
+    __atomic_store_n(&g_entryLo[page], entry, __ATOMIC_RELAXED);
+    InvalidateForegroundSlices();
     const unsigned even = page & ~1u;
     SetPair(
         page / 2,

@@ -9,11 +9,14 @@
 #include "process/task.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using namespace Abi;
 
-// Offsets in compatibility arm64's rt_sigframe: siginfo, ucontext and its reserved extension chain.
+/*
+ * Offsets in compatibility arm64's rt_sigframe: siginfo, ucontext and its reserved extension chain.
+ */
 constexpr size_t   kInfoBytes       = kSignalInfoSize;
 constexpr size_t   kStackOffset     = 144;
 constexpr size_t   kMaskOffset      = 168;
@@ -27,9 +30,11 @@ constexpr size_t   kFrameBytes      = kExtensions + 4096;
 constexpr uint32_t kFpsimdMagic     = 0x46508001;
 constexpr uint32_t kFpsimdBytes     = 528;
 constexpr uint64_t kUserNzcv        = 0xf0000000;
-constexpr unsigned kCompatSigreturn  = 139;
+constexpr unsigned kCompatSigreturn = 139;
 
-// Scratch storage is used only with IRQs masked on the single scheduler CPU.
+/*
+ * Scratch storage is used only with IRQs masked on the single scheduler CPU.
+ */
 alignas(16) constinit unsigned char g_frame[kFrameBytes]{};
 
 /**
@@ -72,7 +77,7 @@ void EncodeSignalInfo(const SignalInfo& info) noexcept {
         Put(16, info.fault_);
     } else {
         Put(16, info.source_, 4);
-        if (info.code_ == kSiQueue) {
+        if (info.code_ == kSiQueue || info.code_ == kSiMessageQueue) {
             Put(kQueuedValueOffset, info.value_);
         } else {
             Put(kQueuedValueOffset, info.status_, 4);
@@ -97,7 +102,9 @@ bool OnAlternateStack(const Thread& thread) noexcept {
  * @return Executable trampoline location.
  */
 uintptr_t Trampoline(const AddressSpace& space) noexcept {
-    // Keep the ABI's trampoline address above its original heap break range.
+    /*
+     * Keep the ABI's trampoline address above its original heap break range.
+     */
     return space.UserEnd() - kUserPage * 96;
 }
 
@@ -110,8 +117,9 @@ uintptr_t Trampoline(const AddressSpace& space) noexcept {
  * @return True after mapping and writing the trampoline.
  */
 bool InstallSignalTrampoline(AddressSpace& space, bool compatAbi) noexcept {
-    const unsigned  number = compatAbi ? kCompatSigreturn : static_cast<unsigned>(Syscall::SIGRETURN);
-    const uint32_t  code[] = {0xd2800008u | (number << 5), 0xd4000001u, 0xd4200000u};
+    const unsigned number =
+        compatAbi ? kCompatSigreturn : static_cast<unsigned>(Syscall::SIGRETURN);
+    const uint32_t  code[]  = {0xd2800008u | (number << 5), 0xd4000001u, 0xd4200000u};
     const uintptr_t address = Trampoline(space);
     return space.Map(address, 1, MemoryAccess::EXECUTE) &&
            space.Write(address, code, sizeof(code), true);
@@ -211,6 +219,7 @@ bool ReturnFromSignal(Thread& thread) noexcept {
         !space.Read(g_frame, current, sizeof(g_frame))) {
         return false;
     }
+
     const uintptr_t stack  = Get(kSpOffset);
     const uintptr_t pc     = Get(kPcOffset);
     const uint64_t  status = Get(kStatusOffset);

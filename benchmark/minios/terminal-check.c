@@ -1,4 +1,7 @@
-/* Same serial terminal acceptance test for the native C17 runtime and static musl. */
+/**
+ * @file terminal-check.c
+ * @brief Same serial terminal acceptance test for the native C17 runtime and static musl.
+ */
 
 #if defined(MINIOS_NATIVE_POSIX)
 #include "user/include/errno.h"
@@ -34,15 +37,14 @@ static int say(const char* message) {
 
 static int canonical(const struct termios* initial) {
     struct termios mode = *initial;
-    mode.c_iflag = ICRNL;
-    mode.c_lflag = ISIG | ICANON | ECHO | ECHOE | ECHOK;
-    if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &mode) != 0 ||
-        !say("tty: partial line\n")) {
+    mode.c_iflag        = ICRNL;
+    mode.c_lflag        = ISIG | ICANON | ECHO | ECHOE | ECHOK;
+    if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &mode) != 0 || !say("tty: partial line\n")) {
         return 0;
     }
     struct pollfd input = {STDIN_FILENO, POLLIN, 0};
-    if (poll(&input, 1, 180) != 0 || !say("tty: line terminator\n") ||
-        poll(&input, 1, -1) != 1 || (input.revents & POLLIN) == 0) {
+    if (poll(&input, 1, 180) != 0 || !say("tty: line terminator\n") || poll(&input, 1, -1) != 1 ||
+        (input.revents & POLLIN) == 0) {
         return 0;
     }
     char bytes[8];
@@ -52,10 +54,10 @@ static int canonical(const struct termios* initial) {
         return 0;
     }
 
-    sigset_t interrupt;
-    sigset_t saved;
+    sigset_t         interrupt;
+    sigset_t         saved;
     struct sigaction action = {0};
-    action.sa_handler = mark_interrupt;
+    action.sa_handler       = mark_interrupt;
     if (sigemptyset(&action.sa_mask) != 0 || sigaction(SIGINT, &action, 0) != 0 ||
         sigemptyset(&interrupt) != 0 || sigaddset(&interrupt, SIGINT) != 0 ||
         sigprocmask(SIG_BLOCK, &interrupt, &saved) != 0 || !say("tty: signal waiting\n") ||
@@ -66,12 +68,12 @@ static int canonical(const struct termios* initial) {
 }
 
 static int noncanonical(const struct termios* initial) {
-    char bytes[8];
+    char            bytes[8];
     struct timespec before;
     struct timespec after;
-    struct termios mode = *initial;
-    mode.c_cc[VMIN] = 0;
-    mode.c_cc[VTIME] = 1;
+    struct termios  mode = *initial;
+    mode.c_cc[VMIN]      = 0;
+    mode.c_cc[VTIME]     = 1;
     if (tcsetattr(STDIN_FILENO, TCSANOW, &mode) != 0 ||
         clock_gettime(CLOCK_MONOTONIC, &before) != 0 ||
         read(STDIN_FILENO, bytes, sizeof(bytes)) != 0 ||
@@ -81,13 +83,11 @@ static int noncanonical(const struct termios* initial) {
     }
 
     mode.c_cc[VMIN] = 3;
-    if (tcsetattr(STDIN_FILENO, TCSANOW, &mode) != 0 ||
-        !say("tty: interbyte waiting\n") ||
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &mode) != 0 || !say("tty: interbyte waiting\n") ||
         read(STDIN_FILENO, bytes, sizeof(bytes)) != 2 || bytes[0] != 'm' || bytes[1] != 'n') {
         return 0;
     }
-    return tcflush(STDIN_FILENO, TCIFLUSH) == 0 &&
-           tcsetattr(STDIN_FILENO, TCSADRAIN, initial) == 0;
+    return tcflush(STDIN_FILENO, TCIFLUSH) == 0 && tcsetattr(STDIN_FILENO, TCSADRAIN, initial) == 0;
 }
 
 static int output_job_control(const struct termios* initial, pid_t leader) {
@@ -112,27 +112,27 @@ static int output_job_control(const struct termios* initial, pid_t leader) {
     return waitpid(writer, &status, WUNTRACED) == writer && WIFSTOPPED(status) &&
            WSTOPSIG(status) == SIGTTOU && tcsetpgrp(STDIN_FILENO, writer) == 0 &&
            kill(writer, SIGCONT) == 0 && waitpid(writer, &status, 0) == writer &&
-           WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
-           tcgetpgrp(STDIN_FILENO) == leader && tcsetattr(STDIN_FILENO, TCSANOW, initial) == 0;
+           WIFEXITED(status) && WEXITSTATUS(status) == 0 && tcgetpgrp(STDIN_FILENO) == leader &&
+           tcsetattr(STDIN_FILENO, TCSANOW, initial) == 0;
 }
 
 static int job_control(const struct termios* initial) {
     const pid_t leader = getpgrp();
-    const pid_t child = fork();
+    const pid_t child  = fork();
     if (child < 0) {
         return 0;
     }
     if (child == 0) {
-        char byte;
+        char     byte;
         sigset_t stop_input;
         sigset_t previous;
         if (setpgid(0, 0) != 0 || sigemptyset(&stop_input) != 0 ||
             sigaddset(&stop_input, SIGTTIN) != 0 ||
             sigprocmask(SIG_BLOCK, &stop_input, &previous) != 0 ||
             read(STDIN_FILENO, &byte, 1) != -1 || errno != EIO ||
-            sigprocmask(SIG_SETMASK, &previous, 0) != 0 ||
-            read(STDIN_FILENO, &byte, 1) != 1 || byte != 'k' ||
-            tcgetpgrp(STDIN_FILENO) != getpgrp() || tcsetpgrp(STDIN_FILENO, leader) != 0) {
+            sigprocmask(SIG_SETMASK, &previous, 0) != 0 || read(STDIN_FILENO, &byte, 1) != 1 ||
+            byte != 'k' || tcgetpgrp(STDIN_FILENO) != getpgrp() ||
+            tcsetpgrp(STDIN_FILENO, leader) != 0) {
             _exit(23);
         }
         _exit(0);
@@ -164,11 +164,10 @@ static int job_control(const struct termios* initial) {
 
 static int check_terminal(void) {
     struct termios saved;
-    int pipe_fds[2];
+    int            pipe_fds[2];
     if (pipe(pipe_fds) != 0 || isatty(pipe_fds[0]) != 0 || errno != ENOTTY ||
-        close(pipe_fds[0]) != 0 || close(pipe_fds[1]) != 0 ||
-        isatty(-1) != 0 || errno != EBADF || !isatty(STDIN_FILENO) ||
-        tcgetattr(STDIN_FILENO, &saved) != 0 ||
+        close(pipe_fds[0]) != 0 || close(pipe_fds[1]) != 0 || isatty(-1) != 0 || errno != EBADF ||
+        !isatty(STDIN_FILENO) || tcgetattr(STDIN_FILENO, &saved) != 0 ||
         tcgetpgrp(STDIN_FILENO) != getpgrp() || tcgetsid(STDIN_FILENO) != getsid(0)) {
         return 1;
     }

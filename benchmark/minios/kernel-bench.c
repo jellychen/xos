@@ -1,4 +1,8 @@
-/* Shared MiniOS and the reference kernel workload. Each result is the median of five batch means in ns/op. */
+/**
+ * @file kernel-bench.c
+ * @brief Shared kernel comparison workload. Each result is the median of five batch means in ns/op.
+ */
+
 #ifdef MINIOS_NATIVE_POSIX
 #include "user/include/fcntl.h"
 #include "user/include/pthread.h"
@@ -39,6 +43,7 @@
 #include <sys/reboot.h>
 #include <net/if.h>
 #include <sys/ioctl.h>
+
 void CheckEvents(void);
 #endif
 #include <stdlib.h>
@@ -53,32 +58,39 @@ void CheckEvents(void);
 
 #include <stdint.h>
 
-enum { kSamples = 5, kIterations = 1000, kWarmup = 50 };
+enum {
+    kSamples    = 5,
+    kIterations = 1000,
+    kWarmup     = 50
+};
+
 static int requests[2];
 static int replies[2];
 static int counter;
 static int events;
 
-/* Keep the checked descriptor open throughout the query batch. */
+/*
+ * Keep the checked descriptor open throughout the query batch.
+ */
 static void QueryState(void) {
     struct sched_param param;
-    struct timespec interval;
+    struct timespec    interval;
 #ifdef MINIOS_NATIVE_POSIX
-    const int policy = sched_getscheduler(0);
+    const int policy   = sched_getscheduler(0);
     const int priority = sched_getparam(0, &param);
 #else
-    const long policy = syscall(SYS_sched_getscheduler, 0);
+    const long policy   = syscall(SYS_sched_getscheduler, 0);
     const long priority = syscall(SYS_sched_getparam, 0, &param);
 #endif
-    if (fcntl(requests[0], F_GETFD) != 0 || policy != SCHED_OTHER ||
-        priority || param.sched_priority || sched_rr_get_interval(0, &interval)) {
+    if (fcntl(requests[0], F_GETFD) != 0 || policy != SCHED_OTHER || priority ||
+        param.sched_priority || sched_rr_get_interval(0, &interval)) {
         _exit(27);
     }
 }
 
 static void EventRoundTrip(void) {
     struct epoll_event output;
-    eventfd_t value;
+    eventfd_t          value;
     if (eventfd_write(counter, 1) || epoll_wait(events, &output, 1, 0) != 1 ||
         output.data.fd != counter || eventfd_read(counter, &value) || value != 1) {
         _exit(12);
@@ -95,9 +107,14 @@ static uint64_t Now(void) {
 
 static int bootTimer;
 
-/* Force an immediate absolute expiration without measuring host wakeup latency. */
+/*
+ * Force an immediate absolute expiration without measuring host wakeup latency.
+ */
 static void ExpiredBootTimer(void) {
-    const struct itimerspec spec = {{0, 0}, {0, 1}};
+    const struct itimerspec spec = {
+        {0, 0},
+        {0, 1}
+    };
     uint64_t ticks;
     if (timerfd_settime(bootTimer, TFD_TIMER_ABSTIME, &spec, 0) ||
         read(bootTimer, &ticks, sizeof(ticks)) != sizeof(ticks) || ticks != 1) {
@@ -105,34 +122,44 @@ static void ExpiredBootTimer(void) {
     }
 }
 
+void MeasureResources(void (*measure)(const char*, void (*)(void)));
+void MeasureDetach(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
+void MeasureNetwork(void (*measure)(const char*, void (*)(void)));
+void MeasureTimedQueue(void (*measure)(const char*, void (*)(void)));
+
 static mqd_t messages;
 
 static void MessagePair(void) {
-    char data[16];
+    char     data[16];
     unsigned priority;
-    if (mq_send(messages, "data", 4, 7) || mq_receive(messages, data, sizeof(data), &priority) != 4 ||
-        priority != 7 || data[0] != 'd' || data[1] != 'a' || data[2] != 't' || data[3] != 'a') {
+    if (mq_send(messages, "data", 4, 7) ||
+        mq_receive(messages, data, sizeof(data), &priority) != 4 || priority != 7 ||
+        data[0] != 'd' || data[1] != 'a' || data[2] != 't' || data[3] != 'a') {
         _exit(103);
     }
 }
 
-/* Shared negative and cross-process cases run outside the timed interval. */
+/*
+ * Shared negative and cross-process cases run outside the timed interval.
+ */
 static void CheckMessages(void) {
     struct mq_attr attr = {.mq_maxmsg = 3, .mq_msgsize = 8};
-    char buffer[8];
-    unsigned priority;
-    mqd_t queue = mq_open("/priority", O_CREAT | O_RDWR | O_EXCL, 0600, &attr);
-    mqd_t other = mq_open("/priority", O_RDWR | O_NONBLOCK);
+    char           buffer[8];
+    unsigned       priority;
+    mqd_t          queue = mq_open("/priority", O_CREAT | O_RDWR | O_EXCL, 0600, &attr);
+    mqd_t          other = mq_open("/priority", O_RDWR | O_NONBLOCK);
     if (queue < 0 || other < 0 ||
         mq_open("/priority", O_CREAT | O_EXCL | O_RDWR, 0600, &attr) != -1 || errno != EEXIST ||
         mq_receive(other, buffer, sizeof(buffer), 0) != -1 || errno != EAGAIN ||
         mq_send(queue, "a", 1, 2) || mq_send(queue, "b", 1, 5) || mq_send(queue, "c", 1, 5) ||
         mq_send(other, "d", 1, 1) != -1 || errno != EAGAIN ||
         mq_receive(queue, buffer, 1, 0) != -1 || errno != EMSGSIZE ||
-        mq_receive(queue, buffer, sizeof(buffer), &priority) != 1 || buffer[0] != 'b' || priority != 5 ||
-        mq_receive(other, buffer, sizeof(buffer), &priority) != 1 || buffer[0] != 'c' || priority != 5 ||
-        mq_receive(other, buffer, sizeof(buffer), &priority) != 1 || buffer[0] != 'a' || priority != 2 ||
-        mq_unlink("/priority") || mq_open("/priority", O_RDONLY) != -1 || errno != ENOENT) {
+        mq_receive(queue, buffer, sizeof(buffer), &priority) != 1 || buffer[0] != 'b' ||
+        priority != 5 || mq_receive(other, buffer, sizeof(buffer), &priority) != 1 ||
+        buffer[0] != 'c' || priority != 5 ||
+        mq_receive(other, buffer, sizeof(buffer), &priority) != 1 || buffer[0] != 'a' ||
+        priority != 2 || mq_unlink("/priority") || mq_open("/priority", O_RDONLY) != -1 ||
+        errno != ENOENT) {
         _exit(106);
     }
     pid_t child = fork();
@@ -140,9 +167,9 @@ static void CheckMessages(void) {
         _exit(mq_send(other, "x", 1, 17) != 0);
     }
     int status;
-    if (child < 0 || mq_receive(queue, buffer, sizeof(buffer), &priority) != 1 ||
-        priority != 17 || buffer[0] != 'x' || waitpid(child, &status, 0) != child || status ||
-        mq_close(queue) || mq_close(other)) {
+    if (child < 0 || mq_receive(queue, buffer, sizeof(buffer), &priority) != 1 || priority != 17 ||
+        buffer[0] != 'x' || waitpid(child, &status, 0) != child || status || mq_close(queue) ||
+        mq_close(other)) {
         _exit(107);
     }
 }
@@ -158,12 +185,12 @@ static void SmallBlock(void) {
 }
 
 static void TouchPrivatePage(unsigned char value) {
-    volatile unsigned char* page = mmap(
-        0, 4096, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+    volatile unsigned char* page =
+        mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
     if (page == MAP_FAILED || page[0] || page[4095]) {
         _exit(2);
     }
-    page[0] = value;
+    page[0]    = value;
     page[4095] = value;
     if (page[0] != value || page[4095] != value || munmap((void*)page, 4096)) {
         _exit(3);
@@ -174,26 +201,38 @@ static void MapPage(void) {
     TouchPrivatePage(1);
 }
 
-/* Reserve a guarded stack and commit only the two pages actually written. */
+/*
+ * Reserve a guarded stack and commit only the two pages actually written.
+ */
 static void GuardedStack(void) {
-    enum { page = 4096, span = 33 * page };
+    enum {
+        page = 4096,
+        span = 33 * page
+    };
+
     unsigned char* base = mmap(0, span, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (base == MAP_FAILED || mprotect(base + page, span - page, PROT_READ | PROT_WRITE)) {
         _exit(25);
     }
     volatile unsigned char* bytes = base;
-    bytes[page] = 17;
-    bytes[span - page] = 23;
+    bytes[page]                   = 17;
+    bytes[span - page]            = 23;
     if (bytes[page] != 17 || bytes[2 * page] != 0 || munmap(base, span)) {
         _exit(26);
     }
 }
 
 static void VectorTransfer(void) {
-    char input[] = "12345678";
-    char output[8];
-    const struct iovec source[] = {{input, 4}, {input + 4, 4}};
-    const struct iovec dest[] = {{output, 4}, {output + 4, 4}};
+    char               input[] = "12345678";
+    char               output[8];
+    const struct iovec source[] = {
+        {    input, 4},
+        {input + 4, 4}
+    };
+    const struct iovec dest[] = {
+        {    output, 4},
+        {output + 4, 4}
+    };
     if (writev(requests[1], source, 2) != 8 || readv(requests[0], dest, 2) != 8 ||
         output[0] != '1' || output[7] != '8') {
         _exit(4);
@@ -217,11 +256,16 @@ static void RoundTrip(void) {
     }
 }
 
-/* A gate per worker prevents a fast thread taking two shares of the same batch. */
-enum { kWorkers = 8 };
-static sem_t start[kWorkers], finished;
-static unsigned uneven;
-static int imageFd;
+/*
+ * A gate per worker prevents a fast thread taking two shares of the same batch.
+ */
+enum {
+    kWorkers = 8
+};
+
+static sem_t         start[kWorkers], finished;
+static unsigned      uneven;
+static int           imageFd;
 static unsigned char reference[4096];
 
 static void* YieldWorker(void* context) {
@@ -232,24 +276,26 @@ static void* YieldWorker(void* context) {
         unsigned count = batch ? kIterations : kWarmup;
         if (uneven == 3) {
             const int signal = ((sem_t*)context - start) % 2 ? SIGUSR1 : SIGUSR2;
-            sigset_t set, old, blocked;
+            sigset_t  set, old, blocked;
             if (sigemptyset(&set) || sigaddset(&set, signal)) {
                 _exit(91);
             }
             for (unsigned i = 0; i < count; ++i) {
                 if (pthread_sigmask(SIG_BLOCK, &set, &old) ||
-                    pthread_sigmask(SIG_SETMASK, &old, &blocked) ||
-                    sigismember(&old, signal) || sigismember(&blocked, signal) != 1 ||
+                    pthread_sigmask(SIG_SETMASK, &old, &blocked) || sigismember(&old, signal) ||
+                    sigismember(&blocked, signal) != 1 ||
                     sigismember(&blocked, signal == SIGUSR1 ? SIGUSR2 : SIGUSR1)) {
                     _exit(92);
                 }
             }
             count = 0;
         } else if (uneven == 2) {
-            // Read distinct slices of the same read-only executable. Verify every
-            // byte and leave the shared open description's cursor untouched.
+            /*
+             * Read distinct slices of the same read-only executable. Verify every
+             * byte and leave the shared open description's cursor untouched.
+             */
             const unsigned slot = (sem_t*)context - start;
-            unsigned char bytes[256];
+            unsigned char  bytes[256];
             for (unsigned i = 0; i < count; ++i) {
                 unsigned offset = ((i + slot) % 16) * sizeof(bytes);
                 if (pread(imageFd, bytes, sizeof(bytes), offset) != sizeof(bytes)) {
@@ -263,7 +309,9 @@ static void* YieldWorker(void* context) {
             }
             count = 0;
         } else if (uneven) {
-            // Four short jobs leave their CPUs available to the four longer ones.
+            /*
+             * Four short jobs leave their CPUs available to the four longer ones.
+             */
             const unsigned shortJob = count / 4;
             count = (sem_t*)context < start + kWorkers / 2 ? shortJob : 2 * count - shortJob;
         }
@@ -293,7 +341,7 @@ static void YieldBatch(void) {
 }
 
 static void Report(const char* name, uint64_t value) {
-    char line[64];
+    char     line[64];
     unsigned length = 0;
     while (*name) {
         line[length++] = *name++;
@@ -305,9 +353,9 @@ static void Report(const char* name, uint64_t value) {
         value /= 10;
     } while (value);
     for (unsigned last = length - 1; first < last; ++first, --last) {
-        char swap = line[first];
+        char swap   = line[first];
         line[first] = line[last];
-        line[last] = swap;
+        line[last]  = swap;
     }
     line[length++] = '\n';
     if (write(1, line, length) != (ssize_t)length) {
@@ -315,9 +363,14 @@ static void Report(const char* name, uint64_t value) {
     }
 }
 
-/* Read the monotonic clock only at batch boundaries. */
-static void MeasureBatches(const char* name, void (*operation)(void), unsigned iterations,
-                           unsigned operations) {
+/*
+ * Read the monotonic clock only at batch boundaries.
+ */
+static void MeasureBatches(
+    const char* name,
+    void (*operation)(void),
+    unsigned iterations,
+    unsigned operations) {
     uint64_t samples[kSamples];
     for (unsigned sample = 0; sample < kSamples; ++sample) {
         const uint64_t begin = Now();
@@ -325,7 +378,7 @@ static void MeasureBatches(const char* name, void (*operation)(void), unsigned i
             operation();
         }
         const uint64_t elapsed = Now() - begin;
-        unsigned index = sample;
+        unsigned       index   = sample;
         while (index && samples[index - 1] > elapsed) {
             samples[index] = samples[index - 1];
             --index;
@@ -342,9 +395,14 @@ static void Measure(const char* name, void (*operation)(void)) {
     MeasureBatches(name, operation, kIterations, kIterations);
 }
 
-/* One parent and three children keep independent page tables across all samples. */
-enum { kChildren = 3 };
-static sem_t* gates;
+/*
+ * One parent and three children keep independent page tables across all samples.
+ */
+enum {
+    kChildren = 3
+};
+
+static sem_t*   gates;
 static unsigned mapCount;
 
 static void MapBatch(void) {
@@ -415,8 +473,10 @@ static void MeasureParallelMapping(void) {
     }
 }
 
-/* Map eight file pages, touch two, then verify persistence through the descriptor. */
-static int mappedFile;
+/*
+ * Map eight file pages, touch two, then verify persistence through the descriptor.
+ */
+static int           mappedFile;
 static unsigned char fileSequence;
 
 static void TouchFilePages(void) {
@@ -427,17 +487,20 @@ static void TouchFilePages(void) {
     }
     pages[0] = ++fileSequence;
     unsigned char stored;
-    if (munmap((void*)pages, 32768) || pread(mappedFile, &stored, 1, 0) != 1 || stored != fileSequence) {
+    if (munmap((void*)pages, 32768) || pread(mappedFile, &stored, 1, 0) != 1 ||
+        stored != fileSequence) {
         _exit(68);
     }
 }
 
-/* Verify a dirty shared byte through the descriptor while its mapping is still live. */
+/*
+ * Verify a dirty shared byte through the descriptor while its mapping is still live.
+ */
 static unsigned char* sharedPage;
 
 static void SyncSharedPage(void) {
     const unsigned char value = ++fileSequence;
-    sharedPage[107] = value;
+    sharedPage[107]           = value;
     unsigned char stored;
     if (msync(sharedPage, 4096, MS_SYNC) || pread(mappedFile, &stored, 1, 107) != 1 ||
         stored != value) {
@@ -445,7 +508,9 @@ static void SyncSharedPage(void) {
     }
 }
 
-/* Split the two syscalls and repeat the original pair with unrelated resident pages. */
+/*
+ * Split the two syscalls and repeat the original pair with unrelated resident pages.
+ */
 static void StoreAndSync(void) {
     sharedPage[107] = ++fileSequence;
     if (msync(sharedPage, 4096, MS_SYNC)) {
@@ -493,9 +558,11 @@ static void MeasureSharedCache(void) {
     }
 }
 
-/* Keep one listener alive while measuring connect, accept and both closes. */
+/*
+ * Keep one listener alive while measuring connect, accept and both closes.
+ */
 static const struct sockaddr_un localName = {.sun_family = AF_UNIX, .sun_path = "/bench.sock"};
-static int localListener, localClient, localReceiver, localCounter;
+static int                      localListener, localClient, localReceiver, localCounter;
 
 static void ConnectLocal(void) {
     int client = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -508,32 +575,45 @@ static void ConnectLocal(void) {
     }
 }
 
-/* A transferred descriptor must operate on the same counter as the sender. */
+/*
+ * A transferred descriptor must operate on the same counter as the sender.
+ */
 static void PassRight(void) {
     union {
+        /**
+         * @brief Alignment required for the ancillary header.
+         */
         struct cmsghdr header;
+
+        /**
+         * @brief Control storage for a single transferred descriptor.
+         */
         unsigned char bytes[CMSG_SPACE(sizeof(int))];
     } control = {0};
-    char byte = 'K';
-    struct iovec vector = {&byte, 1};
-    struct msghdr message = {.msg_iov = &vector, .msg_iovlen = 1,
-                             .msg_control = control.bytes, .msg_controllen = sizeof(control)};
+
+    char          byte    = 'K';
+    struct iovec  vector  = {&byte, 1};
+    struct msghdr message = {
+        .msg_iov        = &vector,
+        .msg_iovlen     = 1,
+        .msg_control    = control.bytes,
+        .msg_controllen = sizeof(control)};
     struct cmsghdr* header = CMSG_FIRSTHDR(&message);
-    header->cmsg_len = CMSG_LEN(sizeof(int));
-    header->cmsg_level = SOL_SOCKET;
-    header->cmsg_type = SCM_RIGHTS;
+    header->cmsg_len       = CMSG_LEN(sizeof(int));
+    header->cmsg_level     = SOL_SOCKET;
+    header->cmsg_type      = SCM_RIGHTS;
     __builtin_memcpy(CMSG_DATA(header), &localCounter, sizeof(int));
     if (sendmsg(localClient, &message, 0) != 1) {
         _exit(118);
     }
-    byte = 0;
+    byte             = 0;
     header->cmsg_len = 0;
     if (recvmsg(localReceiver, &message, MSG_CMSG_CLOEXEC) != 1 || byte != 'K' ||
         (message.msg_flags & MSG_CTRUNC) || header->cmsg_len != CMSG_LEN(sizeof(int)) ||
         header->cmsg_level != SOL_SOCKET || header->cmsg_type != SCM_RIGHTS) {
         _exit(119);
     }
-    int received;
+    int       received;
     eventfd_t value;
     __builtin_memcpy(&received, CMSG_DATA(header), sizeof(received));
     if (received == localCounter || fcntl(received, F_GETFD) != FD_CLOEXEC ||
@@ -545,31 +625,32 @@ static void PassRight(void) {
 
 static void MeasureLocalRights(void) {
     localListener = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (localListener < 0 || bind(localListener, (const struct sockaddr*)&localName,
-                                  sizeof(localName)) || listen(localListener, 4)) {
+    if (localListener < 0 ||
+        bind(localListener, (const struct sockaddr*)&localName, sizeof(localName)) ||
+        listen(localListener, 4)) {
         _exit(121);
     }
     ConnectLocal();
     MeasureBatches("unix-path-connect", ConnectLocal, 64, 64);
     localClient = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (localClient < 0 || connect(localClient, (const struct sockaddr*)&localName,
-                                    sizeof(localName))) {
+    if (localClient < 0 ||
+        connect(localClient, (const struct sockaddr*)&localName, sizeof(localName))) {
         _exit(122);
     }
     localReceiver = accept(localListener, 0, 0);
-    localCounter = eventfd(0, EFD_NONBLOCK);
+    localCounter  = eventfd(0, EFD_NONBLOCK);
     if (localReceiver < 0 || localCounter < 0) {
         _exit(123);
     }
     PassRight();
     MeasureBatches("unix-pass-right", PassRight, 64, 64);
-    if (close(localCounter) || close(localClient) || close(localReceiver) ||
-        close(localListener) || unlink(localName.sun_path)) {
+    if (close(localCounter) || close(localClient) || close(localReceiver) || close(localListener) ||
+        unlink(localName.sun_path)) {
         _exit(124);
     }
 }
 
-static pid_t limitChild;
+static pid_t         limitChild;
 static struct rlimit originalLimit;
 static struct rlimit changedLimit;
 
@@ -581,7 +662,9 @@ static int ChildLimit(const struct rlimit* next, struct rlimit* previous) {
 #endif
 }
 
-/* Each iteration changes the child and restores both inherited bounds. */
+/*
+ * Each iteration changes the child and restores both inherited bounds.
+ */
 static void ExchangeChildLimit(void) {
     struct rlimit old;
     if (ChildLimit(&changedLimit, &old) || old.rlim_cur != originalLimit.rlim_cur ||
@@ -596,15 +679,14 @@ static void MeasureChildLimit(void) {
     if (getrlimit(RLIMIT_NOFILE, &originalLimit) || originalLimit.rlim_cur <= 32 || pipe(gate)) {
         _exit(98);
     }
-    changedLimit = originalLimit;
+    changedLimit          = originalLimit;
     changedLimit.rlim_cur = 32;
-    limitChild = fork();
+    limitChild            = fork();
     if (!limitChild) {
         struct rlimit current;
-        char go;
-        if (close(gate[1]) || read(gate[0], &go, 1) != 0 ||
-            getrlimit(RLIMIT_NOFILE, &current) || current.rlim_cur != 32 ||
-            current.rlim_max != originalLimit.rlim_max) {
+        char          go;
+        if (close(gate[1]) || read(gate[0], &go, 1) != 0 || getrlimit(RLIMIT_NOFILE, &current) ||
+            current.rlim_cur != 32 || current.rlim_max != originalLimit.rlim_max) {
             _exit(99);
         }
         _exit(0);
@@ -624,13 +706,15 @@ static void MeasureChildLimit(void) {
     int status;
     if (ChildLimit(&changedLimit, 0) || getrlimit(RLIMIT_NOFILE, &observed) ||
         observed.rlim_cur != originalLimit.rlim_cur || close(gate[1]) ||
-        waitpid(limitChild, &status, 0) != limitChild || status ||
-        ChildLimit(0, &observed) != -1 || errno != ESRCH) {
+        waitpid(limitChild, &status, 0) != limitChild || status || ChildLimit(0, &observed) != -1 ||
+        errno != ESRCH) {
         _exit(102);
     }
 }
 
-/* Keep every thread alive until the last slot has been allocated. */
+/*
+ * Keep every thread alive until the last slot has been allocated.
+ */
 static sem_t burstGate;
 
 static void* BurstWorker(void* cookie) {
@@ -638,7 +722,10 @@ static void* BurstWorker(void* cookie) {
 }
 
 static void ThreadBurst(void) {
-    enum { kBurst = 20 };
+    enum {
+        kBurst = 20
+    };
+
     pthread_t threads[kBurst];
     if (sem_init(&burstGate, 0, 0)) {
         _exit(60);
@@ -690,7 +777,8 @@ static void MeasureScheduling(unsigned skew) {
         }
     }
     YieldBatch();
-    const char* labels[] = {"yield-8-threads", "yield-uneven", "pread-8-threads", "sigmask-8-threads"};
+    const char* labels[] = {
+        "yield-8-threads", "yield-uneven", "pread-8-threads", "sigmask-8-threads"};
     const char* label = labels[skew];
     MeasureBatches(label, YieldBatch, 1, kWorkers * kIterations);
     for (unsigned i = 0; i < kWorkers; ++i) {
@@ -703,8 +791,10 @@ static void MeasureScheduling(unsigned skew) {
     }
 }
 
-/* Check payload visibility as well as progress across futex waits and wakes. */
-static sem_t sent, received;
+/*
+ * Check payload visibility as well as progress across futex waits and wakes.
+ */
+static sem_t    sent, received;
 static unsigned sequence, payload;
 
 static void* Reply(void* context) {
@@ -730,7 +820,7 @@ static void Exchange(void) {
 static void MeasureSemaphore(const char* label) {
     sequence = 0;
     pthread_t worker;
-    void* result = 0;
+    void*     result = 0;
     if (sem_init(&sent, 0, 0) || sem_init(&received, 0, 0) ||
         pthread_create(&worker, 0, Reply, &sent)) {
         _exit(54);
@@ -752,7 +842,9 @@ static void MeasureLocal(const char* label, int kind) {
     }
 }
 
-/* Extend both ELF images past their historical fixed mapping prefixes. */
+/*
+ * Extend both ELF images past their historical fixed mapping prefixes.
+ */
 static _Alignas(4096) volatile unsigned char zeroData[544 * 1024];
 
 static void ForkBss(void) {
@@ -761,8 +853,8 @@ static void ForkBss(void) {
         if (zeroData[0] != 7 || zeroData[4096] || zeroData[sizeof(zeroData) - 1]) {
             _exit(38);
         }
-        zeroData[0] = 9;
-        zeroData[4096] = 11;
+        zeroData[0]                    = 9;
+        zeroData[4096]                 = 11;
         zeroData[sizeof(zeroData) - 1] = 13;
         _exit(zeroData[0] == 9 && zeroData[4096] == 11 && !zeroData[8192] ? 0 : 39);
     }
@@ -773,9 +865,14 @@ static void ForkBss(void) {
     }
 }
 
-/* Hold more children than the inline process table can accommodate. */
+/*
+ * Hold more children than the inline process table can accommodate.
+ */
 static void ProcessBurst(void) {
-    enum { kChildren = 7 };
+    enum {
+        kChildren = 7
+    };
+
     int gate[2];
     int children[kChildren];
     if (pipe(gate)) {
@@ -786,8 +883,8 @@ static void ProcessBurst(void) {
         if (child == 0) {
             char byte;
             zeroData[4096] = (unsigned char)(i + 1);
-            _exit(close(gate[1]) || read(gate[0], &byte, 1) != 0 ||
-                  zeroData[4096] != i + 1 ? 72 : 0);
+            _exit(
+                close(gate[1]) || read(gate[0], &byte, 1) != 0 || zeroData[4096] != i + 1 ? 72 : 0);
         }
         if (child < 0) {
             _exit(73);
@@ -805,13 +902,14 @@ static void ProcessBurst(void) {
     }
 }
 
-static int receiver;
-static int sender;
+static int                receiver;
+static int                sender;
 static struct sockaddr_in endpoint;
 
 static void UdpBurst(void) {
     for (int i = 0; i < 16; ++i) {
-        if (sendto(sender, &i, sizeof(i), 0, (struct sockaddr*)&endpoint, sizeof(endpoint)) != sizeof(i)) {
+        if (sendto(sender, &i, sizeof(i), 0, (struct sockaddr*)&endpoint, sizeof(endpoint)) !=
+            sizeof(i)) {
             _exit(76);
         }
     }
@@ -827,7 +925,9 @@ static void MeasureUdp(void) {
     receiver = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
     sender   = socket(AF_INET, SOCK_DGRAM, 0);
 #ifdef MINIOS_COMPARE
-    /* The reference kernel initramfs has no service to bring up its loopback interface. */
+    /*
+     * The reference kernel initramfs has no service to bring up its loopback interface.
+     */
     struct ifreq loopback = {.ifr_name = "lo"};
     if (getpid() == 1 && ioctl(sender, SIOCGIFFLAGS, &loopback) == 0 &&
         !(loopback.ifr_flags & IFF_UP)) {
@@ -840,8 +940,8 @@ static void MeasureUdp(void) {
     endpoint.sin_family      = AF_INET;
     endpoint.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     endpoint.sin_port        = htons(31907);
-    int       budget = 32768;
-    socklen_t length = sizeof(budget);
+    int       budget         = 32768;
+    socklen_t length         = sizeof(budget);
     if (receiver < 0 || sender < 0 ||
         setsockopt(receiver, SOL_SOCKET, SO_RCVBUF, &budget, sizeof(budget)) ||
         getsockopt(receiver, SOL_SOCKET, SO_RCVBUF, &budget, &length) || length != sizeof(budget) ||
@@ -855,7 +955,11 @@ static void MeasureUdp(void) {
     }
 }
 
-enum { kAdvicePages = 8, kAdviceSize = kAdvicePages * 4096 };
+enum {
+    kAdvicePages = 8,
+    kAdviceSize  = kAdvicePages * 4096
+};
+
 static unsigned char* advised;
 
 static void HintCold(void) {
@@ -912,7 +1016,7 @@ static void MeasurePaging(void) {
         _exit(84);
     }
     for (unsigned i = 0; i < kAdvicePages; ++i) {
-        advised[i * 4096] = (unsigned char)(i + 1);
+        advised[i * 4096]        = (unsigned char)(i + 1);
         advised[i * 4096 + 4095] = (unsigned char)(100 - i);
     }
     HintCold();
@@ -941,8 +1045,8 @@ static int Run(void) {
     Measure("map-touch-unmap", MapPage);
     Measure("pipe-writev-readv", VectorTransfer);
     Measure("descriptor-sched-query", QueryState);
-    events = epoll_create1(0);
-    counter = eventfd(0, EFD_NONBLOCK);
+    events                      = epoll_create1(0);
+    counter                     = eventfd(0, EFD_NONBLOCK);
     struct epoll_event interest = {.events = EPOLLIN | EPOLLET, .data.fd = counter};
     if (epoll_ctl(events, EPOLL_CTL_ADD, counter, &interest)) {
         return 13;
@@ -955,8 +1059,8 @@ static int Run(void) {
         return 9;
     }
     Measure("thread-pipe-roundtrip", RoundTrip);
-    if (pthread_join(worker, 0) || close(requests[0]) || close(requests[1]) ||
-        close(replies[0]) || close(replies[1])) {
+    if (pthread_join(worker, 0) || close(requests[0]) || close(requests[1]) || close(replies[0]) ||
+        close(replies[1])) {
         return 10;
     }
     MeasureLocal("unix-stream", SOCK_STREAM);
@@ -1018,7 +1122,7 @@ static int Run(void) {
     MeasureChildLimit();
     CheckMessages();
     struct mq_attr attr = {.mq_maxmsg = 4, .mq_msgsize = 16};
-    messages = mq_open("/mini-bench", O_CREAT | O_EXCL | O_RDWR, 0600, &attr);
+    messages            = mq_open("/mini-bench", O_CREAT | O_EXCL | O_RDWR, 0600, &attr);
     if (messages < 0 || mq_unlink("/mini-bench")) {
         return 104;
     }
@@ -1036,8 +1140,15 @@ static int Run(void) {
     }
     MeasureSharedCache();
     MeasureLocalRights();
-    /* Fixed I/O, completion counter notification and bidirectional page movement. */
+
+    /*
+     * Fixed I/O, completion counter notification and bidirectional page movement.
+     */
     MeasureFixedRing(MeasureBatches);
+    MeasureTimedQueue(Measure);
+    MeasureNetwork(Measure);
+    MeasureResources(Measure);
+    MeasureDetach(MeasureBatches);
     return 0;
 }
 
@@ -1052,7 +1163,10 @@ int main(void) {
     if (!status) {
         CheckEvents();
     }
-    /* The comparison initramfs has no init system to reap PID 1. */
+
+    /*
+     * The comparison initramfs has no init system to reap PID 1.
+     */
     if (getpid() == 1) {
         reboot(RB_POWER_OFF);
     }

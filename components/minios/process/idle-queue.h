@@ -19,7 +19,14 @@ class IdleQueue {
 public:
 
     struct Range {
+        /**
+         * @brief Starting position of the reserved CPU range.
+         */
         unsigned first_;
+
+        /**
+         * @brief Number of destinations granted to this donor.
+         */
         unsigned count_;
     };
 
@@ -46,7 +53,9 @@ public:
         --size_;
     }
 
-    /** @brief Publishes at most one destination per transferable peer. */
+    /**
+     * @brief Publishes at most one destination per transferable peer.
+     */
     void Offer(unsigned peers) noexcept {
         if (peers && size_) {
             offered_ = peers < size_ ? peers : size_;
@@ -54,13 +63,18 @@ public:
         }
     }
 
-    /** @brief Reserves a contiguous range, leaving the caller's active thread in place. */
+    /**
+     * @brief Reserves a contiguous range, leaving the caller's active thread in place.
+     */
     [[nodiscard]] Range Claim(unsigned peers) noexcept {
         unsigned left = __atomic_load_n(&available_, __ATOMIC_RELAXED);
         while (left && peers) {
             const unsigned count = peers < left ? peers : left;
-            // Read the ring only after winning. An old observation of 'left' can
-            // match a later round, in which case the reservation belongs to it.
+
+            /*
+             * Read the ring only after winning. An old observation of 'left' can
+             * match a later round, in which case the reservation belongs to it.
+             */
             if (__atomic_compare_exchange_n(
                     &available_, &left, left - count, true, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
                 return {offered_ - left, count};
@@ -69,12 +83,15 @@ public:
         return {};
     }
 
-    /** @brief Commits only claimed CPUs. The callback acquires each donor's receipt. */
+    /**
+     * @brief Commits only claimed CPUs. The callback acquires each donor's receipt.
+     */
     template <typename Receive>
     unsigned Close(Receive receive) noexcept {
         if (!offered_) {
             return 0;
         }
+
         const unsigned left    = __atomic_exchange_n(&available_, 0u, __ATOMIC_ACQUIRE);
         const unsigned claimed = offered_ - left;
         for (unsigned i = 0; i < claimed; ++i) {
@@ -93,11 +110,34 @@ private:
         return position < capacity_ ? position : position - capacity_;
     }
 
-    Slot*    slots_{};
+    /**
+     * @brief Borrowed ring storage indexed by CPU position.
+     */
+    Slot* slots_{};
+
+    /**
+     * @brief Maximum number of idle CPU entries.
+     */
     unsigned capacity_{};
+
+    /**
+     * @brief Ring index of the oldest idle CPU.
+     */
     unsigned head_{};
+
+    /**
+     * @brief Number of CPUs retained in the FIFO.
+     */
     unsigned size_{};
+
+    /**
+     * @brief Length of the prefix published to donors.
+     */
     unsigned offered_{};
+
+    /**
+     * @brief Number of published CPUs not yet claimed.
+     */
     unsigned available_{};
 };
 

@@ -2,6 +2,7 @@
  * @file local-message.h
  * @brief Scoped ancillary data and queued descriptor ownership.
  */
+
 #ifndef MINIOS_NET_LOCAL_MESSAGE_H
 #define MINIOS_NET_LOCAL_MESSAGE_H
 
@@ -30,12 +31,20 @@ struct LocalMessage {
      * @brief In-flight descriptor list with constant-time append.
      */
     LocalRight* first_ = nullptr;
-    LocalRight* last_  = nullptr;
+
+    /**
+     * @brief Tail of the queued descriptor transfers.
+     */
+    LocalRight* last_ = nullptr;
 
     /**
      * @brief Snapshot of a user message and receive descriptor flags.
      */
-    msghdr   header_{};
+    msghdr header_{};
+
+    /**
+     * @brief Descriptor creation flags applied to received rights.
+     */
     unsigned flags_ = 0;
 
     /**
@@ -91,13 +100,15 @@ struct LocalMessage {
  * @param file Local socket.
  * @param args Saved syscall arguments.
  * @param reading True for recvmsg.
+ * @param progress Optional cumulative byte count for a blocking stream receive.
  * @return Byte count, wait marker or negative error.
  */
 [[nodiscard]] int TransferMessage(
     Process&         process,
     OpenDescription& file,
     const uint64_t*  args,
-    bool             reading) noexcept;
+    bool             reading,
+    size_t*          progress = nullptr) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

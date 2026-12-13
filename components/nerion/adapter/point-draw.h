@@ -14,6 +14,8 @@ class Texture;
 
 namespace Detail {
 
+struct VolumeDraw;
+
 /**
  * @brief Point controls independent of the common material tint and color map.
  */
@@ -44,6 +46,11 @@ struct PointDraw {
      * @brief Extra map whose green channel multiplies coverage.
      */
     std::shared_ptr<const Texture> alpha_map_;
+
+    /**
+     * @brief An opaque scalar field can generate its samples directly on capable devices.
+     */
+    std::shared_ptr<const VolumeDraw> volume_;
 };
 
 }  // namespace Detail

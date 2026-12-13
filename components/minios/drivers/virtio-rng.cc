@@ -11,9 +11,12 @@
 #include "drivers/mmio.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// One reusable writable descriptor, published into an eight-entry split ring.
+/*
+ * One reusable writable descriptor, published into an eight-entry split ring.
+ */
 constexpr unsigned kQueueEntries = 8;
 constexpr unsigned kEntropyBytes = 64;
 
@@ -25,14 +28,17 @@ struct EntropyDescriptor {
      * @brief Guest physical address of the buffer.
      */
     uint64_t address_;
+
     /**
      * @brief Maximum number of bytes available to the device.
      */
     uint32_t length_;
+
     /**
      * @brief Descriptor flags. Bit 1 allows the device to write.
      */
     uint16_t flags_;
+
     /**
      * @brief Unused descriptor link.
      */
@@ -41,7 +47,9 @@ struct EntropyDescriptor {
 
 static_assert(sizeof(EntropyDescriptor) == 16);
 
-// Only one kernel CPU accesses the queue. The device owns the buffer while a request is live.
+/*
+ * Only one kernel CPU accesses the queue. The device owns the buffer while a request is live.
+ */
 constinit uintptr_t g_port   = 0;
 constinit bool      g_failed = false;
 constinit unsigned  g_cursor = 0;
@@ -183,7 +191,9 @@ int ReadEntropy(uint8_t* output, size_t length, bool wait) noexcept {
             continue;
         }
 
-        // Refill only after all bytes in this device completion have been consumed.
+        /*
+         * Refill only after all bytes in this device completion have been consumed.
+         */
         while (g_cursor < g_end && copied < length) {
             output[copied++]    = g_bytes[g_cursor];
             g_bytes[g_cursor++] = 0;

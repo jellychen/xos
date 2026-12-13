@@ -21,6 +21,7 @@
 #include "shader/normal.h"
 #include "shader/points.h"
 #include "shader/gaussian.h"
+#include "shader/volume.h"
 #include "shader/wide-line-controls.h"
 #include "shader/wide-line.h"
 #include "shader/wide-line-quad.h"
@@ -305,7 +306,9 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
     constexpr unsigned kMirroredResolveEntry  = kSceneSsrEntry + 2;
     constexpr unsigned kOutputCopySlot        = kMirroredResolveSlot + 1;
     constexpr unsigned kOutputCopyEntry       = kMirroredResolveEntry + 1;
-    static_assert(kOutputCopySlot < std::tuple_size_v<decltype(shaders_)>);
+    constexpr unsigned kVolumeSlot            = kOutputCopySlot + 1;
+    constexpr unsigned kVolumeEntry           = kOutputCopyEntry + 1;
+    static_assert(kVolumeSlot + 1 < std::tuple_size_v<decltype(shaders_)>);
     constexpr unsigned kLitShaderIndices[]{10, 11, 17, 18, 20, 21, 22, 23};
     const auto         shader = [&](unsigned cacheSlot) -> D3D12_SHADER_BYTECODE {
         const bool substrate = cacheSlot >= kSubstrateShaderBase && cacheSlot < kColorEffectShader;
@@ -418,8 +421,10 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
             "SceneSsrTraceFragment",
             "SceneSsrResolveFragment",
             "MirroredResolveFragment",
-            "OutputCopyFragment"};
-        const bool vertex = index < 3 || index == 9 || (index >= 12 && index <= 14) ||
+            "OutputCopyFragment",
+            "VolumeVertex",
+            "VolumeFragment"};
+        const bool vertex = index == kVolumeEntry || index < 3 || index == 9 || (index >= 12 && index <= 14) ||
                             (index >= 42 && index <= 45) || index == 48 || index == 50 ||
                             index == 51 || index == kShadowAlphaEntry ||
                             index == kShadowAlphaPoseEntry || index == kShadowInstanceEntry ||
@@ -519,6 +524,8 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
                  * its own declaration so no Texture2D alias can be sampled.
                  */
                 source = kMirroredResolveShader;
+            } else if (index >= kVolumeEntry) {
+                source.append(kVolumeShader);
             } else if (index == kOutputCopyEntry) {
                 source.append(kOutputCopyShader);
             } else if (index >= kSceneSsrEntry) {
@@ -718,6 +725,7 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
     pso.VS             = shader(
         key.IsPoint() ? kPointVertexBase + 2 * unsigned(key.deformed_) +
                             unsigned(key.topology_ == D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT)
+        : key.program_ == Program::VOLUME         ? kVolumeSlot
         : key.program_ == Program::GAUSSIAN       ? kGaussianVertex
         : key.program_ == Program::WIDE_LINE      ? kWideLineVertex
         : key.program_ == Program::WIDE_LINE_QUAD ? kWideLineQuadVertex
@@ -797,8 +805,9 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
         kSceneSsrSlot,
         kSceneSsrSlot + 1,
         kMirroredResolveSlot,
-        kOutputCopySlot};
-    static_assert(std::size(kFragmentEntry) == unsigned(Program::OUTPUT_COPY) + 1);
+        kOutputCopySlot,
+        kVolumeSlot + 1};
+    static_assert(std::size(kFragmentEntry) == unsigned(Program::VOLUME) + 1);
     if (key.program_ != Program::SHADOW) {
         const unsigned mapped = unsigned(key.program_ == Program::LIT_MAPPED);
         const unsigned litVariant =
@@ -819,7 +828,7 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
                                 : kFragmentEntry[unsigned(key.program_)]);
     }
     if ((mesh && !sky && !key.IsPoint() && !key.IsWideLine() &&
-         key.program_ != Program::GAUSSIAN) ||
+         key.program_ != Program::GAUSSIAN && key.program_ != Program::VOLUME) ||
         canvas) {
         pso.InputLayout = {
             mesh ? meshInputs : rectangles,

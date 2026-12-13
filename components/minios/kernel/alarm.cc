@@ -11,9 +11,12 @@
 #include "kernel/console.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// Access is serialized by the boot CPU with interrupts masked outside the wait shim.
+/*
+ * Access is serialized by the boot CPU with interrupts masked outside the wait shim.
+ */
 constinit volatile bool g_waiting = false;
 
 }  // namespace
@@ -26,7 +29,10 @@ void SleepKernel(unsigned milliseconds) noexcept {
     while (milliseconds != 0) {
         g_waiting = true;
         milliseconds -= ArmKernelAlarm(milliseconds);
-        // A UART or another device can wake the CPU before the timer expires.
+
+        /*
+         * A UART or another device can wake the CPU before the timer expires.
+         */
         while (g_waiting) {
             MiniOSWaitForInterrupt();
         }
@@ -44,8 +50,11 @@ bool WaitKernelInput(int milliseconds) noexcept {
         }
         while (g_waiting) {
             ArmConsoleInterrupt();
-            // IRQs are masked until the wait shim. Check again after arming
-            // so a byte arriving before the edge cannot be missed.
+
+            /*
+             * IRQs are masked until the wait shim. Check again after arming
+             * so a byte arriving before the edge cannot be missed.
+             */
             if (HasConsoleByte()) {
                 g_waiting = false;
                 return true;

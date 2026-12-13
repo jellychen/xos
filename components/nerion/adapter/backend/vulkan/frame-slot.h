@@ -9,6 +9,7 @@
 #include <vulkan/vulkan.h>
 
 #include "buffer.h"
+#include "volume-frame.h"
 #include "deformation-frame.h"
 #include "lit-frame.h"
 #include "planar-frame.h"
@@ -29,6 +30,16 @@ class VulkanCompositePipeline;
  * @brief Tracks when a command buffer and image-available semaphore can be reused.
  */
 struct VulkanFrameSlot {
+    /**
+     * @brief Isolate camera data and retain volume uploads until this slot's fence signals.
+     */
+    std::unique_ptr<VulkanVolumeFrame> volumes_;
+
+    /**
+     * @brief Indices of immutable volume packets in the prepared frame.
+     */
+    std::vector<std::size_t> volume_indices_;
+
     /**
      * @brief Primary graphics command buffer reused after its fence signals.
      */

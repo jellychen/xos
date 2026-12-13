@@ -46,14 +46,19 @@ void MiniOSPcUserVector();
 }
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// COM1 and legacy 8259 PIC port addresses.
+/*
+ * COM1 and legacy 8259 PIC port addresses.
+ */
 constexpr uint16_t kCom1      = 0x3f8;
 constexpr uint16_t kMasterPic = 0x20;
 constexpr uint16_t kSlavePic  = 0xa0;
 
-// The PIC is relocated past CPU exceptions. COM1 occupies master IRQ4.
+/*
+ * The PIC is relocated past CPU exceptions. COM1 occupies master IRQ4.
+ */
 constexpr uint8_t kPicVectorBase     = 0x20;
 constexpr uint8_t kCom1Irq           = 4;
 constexpr uint8_t kSerialVector      = kPicVectorBase + kCom1Irq;
@@ -61,12 +66,16 @@ constexpr uint8_t kPicEndOfInterrupt = 0x20;
 constexpr uint8_t kTimerVector       = kPicVectorBase;
 constexpr uint8_t kConsoleOnlyMask   = static_cast<uint8_t>(~(1u << kCom1Irq));
 
-// The PIT's channel zero drives IRQ0. Its 16-bit count holds about 54 milliseconds.
+/*
+ * The PIT's channel zero drives IRQ0. Its 16-bit count holds about 54 milliseconds.
+ */
 constexpr uint16_t kPitCounter   = 0x40;
 constexpr uint16_t kPitControl   = 0x43;
 constexpr unsigned kPitFrequency = 1193182;
 
-// IDT gate size and code selector match the execution mode selected by the boot shim.
+/*
+ * IDT gate size and code selector match the execution mode selected by the boot shim.
+ */
 #if defined(__x86_64__)
 constexpr unsigned kGateBytes    = 16;
 constexpr uint8_t  kCodeSelector = 0x18;
@@ -84,13 +93,16 @@ struct [[gnu::packed]] IdtPointer {
      * @brief Table length in bytes minus one.
      */
     uint16_t limit_;
+
     /**
      * @brief Linear address of the interrupt descriptor table.
      */
     uintptr_t base_;
 };
 
-// Interrupt gates in the exact hardware format, initially zeroed by the boot shim.
+/*
+ * Interrupt gates in the exact hardware format, initially zeroed by the boot shim.
+ */
 alignas(16) constinit uint8_t g_idt[kVectorCount][kGateBytes]{};
 
 /**
@@ -128,10 +140,17 @@ void WritePic(uint16_t port, uint8_t value) noexcept {
  * @param vector IDT entry number.
  * @param entry Address of the assembly interrupt or fault entry.
  * @param attributes Present interrupt gate with the required caller privilege.
+ * @param table Primary or secondary interrupt table.
  */
-void SetGate(unsigned vector, uintptr_t entry, uint8_t attributes = 0x8e) noexcept {
-    // Reserved fields and the high byte of the code selector stay zero.
-    auto& gate = g_idt[vector];
+void SetGate(
+    unsigned  vector,
+    uintptr_t entry,
+    uint8_t   attributes         = 0x8e,
+    uint8_t (*table)[kGateBytes] = g_idt) noexcept {
+    /*
+     * Reserved fields and the high byte of the code selector stay zero.
+     */
+    auto& gate = table[vector];
     gate[0]    = static_cast<uint8_t>(entry);
     gate[1]    = static_cast<uint8_t>(entry >> 8);
     gate[2]    = kCodeSelector;
@@ -147,6 +166,39 @@ void SetGate(unsigned vector, uintptr_t entry, uint8_t attributes = 0x8e) noexce
 }
 
 }  // namespace
+
+extern "C" void MiniOSPcWorkerCall();
+extern "C" void MiniOSPcWorkerFault();
+extern "C" void MiniOSPcWorkerTimer();
+extern "C" void MiniOSPcWorkerWake();
+extern "C" void MiniOSPcSpurious();
+
+alignas(16) static constinit uint8_t g_workerIdt[kVectorCount][kGateBytes]{};
+
+/**
+ * @brief Build the shared, read-only secondary CPU interrupt gates.
+ */
+void PrepareWorkerGates() noexcept {
+    for (unsigned i = 0; i < kVectorCount; ++i) {
+        SetGate(i, reinterpret_cast<uintptr_t>(MiniOSPcWorkerFault), 0x8e, g_workerIdt);
+    }
+    SetGate(0x80, reinterpret_cast<uintptr_t>(MiniOSPcWorkerCall), 0xee, g_workerIdt);
+    SetGate(0x40, reinterpret_cast<uintptr_t>(MiniOSPcWorkerTimer), 0x8e, g_workerIdt);
+    SetGate(0x41, reinterpret_cast<uintptr_t>(MiniOSPcWorkerWake), 0x8e, g_workerIdt);
+    SetGate(0xff, reinterpret_cast<uintptr_t>(MiniOSPcSpurious), 0x8e, g_workerIdt);
+}
+
+/**
+ * @brief Activate private task state and the secondary interrupt table.
+ */
+void InstallWorkerGates(uint8_t* gdt) noexcept {
+    const IdtPointer local{63, reinterpret_cast<uintptr_t>(gdt)};
+    const IdtPointer interrupts{sizeof(g_workerIdt) - 1, reinterpret_cast<uintptr_t>(g_workerIdt)};
+    asm volatile("lgdt %0; lidt %1; ltr %w2"
+                 :
+                 : "m"(local), "m"(interrupts), "r"(uint16_t{0x30})
+                 : "memory");
+}
 
 /**
  * @brief Reads the specified COM1 register.
@@ -170,28 +222,37 @@ void WriteUartRegister(uint8_t index, uint8_t value) noexcept {
  * @brief Installs console and timer gates and unmasks COM1 on the legacy PIC.
  */
 void InitializePlatform() noexcept {
-    // Install the fatal path before exposing the hardware interrupt gates.
+    /*
+     * Install the fatal path before exposing the hardware interrupt gates.
+     */
     for (unsigned vector = 0; vector < kVectorCount; ++vector) {
         SetGate(vector, reinterpret_cast<uintptr_t>(MiniOSX86FaultVector));
     }
     for (unsigned vector = 0; vector < 32; ++vector) {
-        // These architectural exceptions push an error code before the saved IP and CS.
-        constexpr uint32_t errors = (1u << 8) | (0x1fu << 10) | (1u << 17) | (1u << 21) |
-                                    (1u << 29) | (1u << 30);
-        SetGate(vector, reinterpret_cast<uintptr_t>(
-                            (errors & (1u << vector)) != 0 ? MiniOSPcFaultError
-                                                           : MiniOSPcFaultNoError));
+        /*
+         * These architectural exceptions push an error code before the saved IP and CS.
+         */
+        constexpr uint32_t errors =
+            (1u << 8) | (0x1fu << 10) | (1u << 17) | (1u << 21) | (1u << 29) | (1u << 30);
+        SetGate(
+            vector,
+            reinterpret_cast<uintptr_t>(
+                (errors & (1u << vector)) != 0 ? MiniOSPcFaultError : MiniOSPcFaultNoError));
     }
     SetGate(0x80, reinterpret_cast<uintptr_t>(MiniOSPcUserVector), 0xee);
     SetGate(kSerialVector, reinterpret_cast<uintptr_t>(MiniOSX86SerialVector));
     SetGate(kTimerVector, reinterpret_cast<uintptr_t>(MiniOSX86TimerVector));
 
-    // The descriptor itself can be discarded once LIDT has copied it.
+    /*
+     * The descriptor itself can be discarded once LIDT has copied it.
+     */
     const IdtPointer descriptor{sizeof(g_idt) - 1, reinterpret_cast<uintptr_t>(g_idt)};
     asm volatile("lidt %0" : : "m"(descriptor) : "memory");
     BindConsole(kUart16550Driver, {kPlatform16550, kCom1Irq, kCom1, 8, 1});
 
-    // Start cascaded PIC initialization, relocate both PICs and select 8086 mode.
+    /*
+     * Start cascaded PIC initialization, relocate both PICs and select 8086 mode.
+     */
     WritePic(kMasterPic, 0x11);
     WritePic(kSlavePic, 0x11);
     WritePic(kMasterPic + 1, kPicVectorBase);
@@ -279,7 +340,9 @@ extern "C" void MiniOSPlatformInterrupt() noexcept {
 extern "C" bool MiniOSPcCompleteTimer() noexcept {
     using namespace XOS::MiniOS::Detail;
 
-    // A PIC request latched before programming can arrive while the new output is low.
+    /*
+     * A PIC request latched before programming can arrive while the new output is low.
+     */
     WritePort(kPitControl, 0xe2);  // Read back the status of channel zero.
     const bool expired = (ReadPort(kPitCounter) & 0x80) != 0;
     if (expired) {

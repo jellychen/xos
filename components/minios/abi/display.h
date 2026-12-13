@@ -23,14 +23,17 @@ struct DisplayRegion {
      * @brief Horizontal origin in pixels.
      */
     uint32_t x_;
+
     /**
      * @brief Vertical origin in pixels.
      */
     uint32_t y_;
+
     /**
      * @brief Row size in pixels.
      */
     uint32_t width_;
+
     /**
      * @brief Number of source rows.
      */

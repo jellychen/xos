@@ -109,8 +109,7 @@ void CoverageCache::Rasterize(
 
     /**
      * @brief Check all raster inputs independently of object lifetime and fingerprint.
-     * @param entry Candidate owned by this canvas.
-     * @return True when replay produces identical disjoint regions.
+     * @details The canvas owns entry. A match guarantees identical disjoint runs.
      */
     const auto matches = [&](const CoverageCacheEntry& entry) {
         return entry.valid_ && entry.rule_ == rule && entry.antialias_ == antialias &&
@@ -120,7 +119,7 @@ void CoverageCache::Rasterize(
 
     /**
      * @brief Apply the current paint to previously recorded coverage.
-     * @param entry Complete mask with a validated geometry and clip key.
+     * @details The entry holds a complete mask with a verified geometry and clip key.
      */
     const auto replay = [&](const CoverageCacheEntry& entry) {
         if (batch) {
@@ -244,8 +243,8 @@ void CoverageCache::Rasterize(
 
     /**
      * @brief Records a covered region while forwarding the current draw.
-     * @param region Disjoint pixel bounds.
-     * @param coverage Analytic or binary coverage byte.
+     * @details The region is a disjoint rectangle. Its coverage is a byte shared
+     * by every pixel in that rectangle.
      */
     auto record = [&](RasterBounds region, unsigned coverage) {
         if (slot.runs_.size() < limit && !slot.overflow_) {
@@ -279,8 +278,7 @@ void CoverageCache::Rasterize(
     if (batch && promoted && !slot.overflow_ && antialias == Antialias::GRAY) {
         /**
          * @brief Identify rows that can be composited with a single pixel operation.
-         * @param run Disjoint clip-relative rectangle.
-         * @return Whether the rectangle contains exactly one pixel.
+         * @details The predicate accepts a clip-relative run covering exactly one pixel.
          */
         const auto single = [](const CoverageRun& run) {
             return run.right_ == run.left_ + 1 && run.bottom_ == run.top_ + 1;
@@ -317,9 +315,11 @@ bool CoverageCache::RasterizeTranslated(
     /*
      * Bound the cost of examining command snapshots before translated coverage reuse.
      */
-    constexpr std::size_t kMaxBinaryCommands = 512;
-    if (path.Commands().size() >
-        (antialias == Antialias::NONE ? kMaxBinaryCommands : kMaxCommands)) {
+    if (antialias == Antialias::NONE || path.Commands().size() > kMaxCommands) {
+        /*
+         * Binary edge clipping and the subpixel grid depend on device-space
+         * control points. Keep those entries in the ordinary device cache.
+         */
         return false;
     }
 
@@ -339,26 +339,12 @@ bool CoverageCache::RasterizeTranslated(
         movedHull.top_ < -kPathLimit || movedHull.bottom_ > kPathLimit) {
         return false;
     }
-    if (antialias == Antialias::NONE) {
-        /*
-         * The device boundary participates in binary gap merging. Include
-         * a cut through the control hull in the local key, so an unclipped
-         * mask cannot be reused at a clipped placement.
-         */
-        movedHull = movedHull.Intersect(device);
-        hull      = {
-            movedHull.left_ - xOffset,
-            movedHull.top_ - yOffset,
-            movedHull.right_ - xOffset,
-            movedHull.bottom_ - yOffset};
-    }
     const auto visibleHull = movedHull.Intersect(device);
     const auto width       = hull.right_ - hull.left_;
     const auto height      = hull.bottom_ - hull.top_;
     const bool contained   = visibleHull == movedHull;
     if (width > 65535 || height > 65535 ||
-        (!contained && antialias != Antialias::NONE &&
-         static_cast<std::int64_t>(width) * height > 256 * 256)) {
+        (!contained && static_cast<std::int64_t>(width) * height > 256 * 256)) {
         return false;
     }
 
@@ -368,8 +354,8 @@ bool CoverageCache::RasterizeTranslated(
 
     /**
      * @brief Translates the coverage and trims each run to the actual pixel clip.
-     * @param local Covered rectangle in coordinates before translation.
-     * @param coverage Quantized coverage of the original geometry.
+     * @details The local rectangle and its quantized coverage come from the
+     * original, untranslated geometry.
      */
     auto place = [&](RasterBounds local, unsigned coverage) {
         const RasterBounds moved{

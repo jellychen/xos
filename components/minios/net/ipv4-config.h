@@ -19,14 +19,17 @@ struct Ipv4Config {
      * @brief Configured address, or zero before a lease is available.
      */
     uint32_t address_;
+
     /**
      * @brief Contiguous subnet mask.
      */
     uint32_t mask_;
+
     /**
      * @brief Default router, or zero when the lease does not provide one.
      */
     uint32_t router_;
+
     /**
      * @brief Up to two DNS servers in preference order, padded with zeros.
      */

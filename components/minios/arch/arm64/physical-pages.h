@@ -35,10 +35,14 @@ void InitializePhysicalPages() noexcept;
  */
 [[nodiscard]] uintptr_t ClaimPhysicalPage() noexcept;
 
-/** @brief Claims adjacent identity-mapped frames or leaves the pool intact on failure. */
+/**
+ * @brief Claims adjacent identity-mapped frames or leaves the pool intact on failure.
+ */
 [[nodiscard]] uintptr_t ClaimPhysicalRun(size_t count) noexcept;
 
-/** @brief Releases a whole ClaimPhysicalRun allocation that was never shared. */
+/**
+ * @brief Releases a whole ClaimPhysicalRun allocation that was never shared.
+ */
 void ReleasePhysicalRun(uintptr_t base, size_t count) noexcept;
 
 /**

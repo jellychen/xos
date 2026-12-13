@@ -27,23 +27,35 @@
 #endif
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// PL011 input clock and scaled divisor for 115200 baud.
+/*
+ * PL011 input clock and scaled divisor for 115200 baud.
+ */
 constexpr uint32_t kUartClockHz = 24000000;
 constexpr uint32_t kBaudDivisor = (kUartClockHz + 14400) / 28800;
 
 #if defined(MINIOS_ARM_VERSATILE)
-// VersatilePB UART0 is routed directly to interrupt line 12 on the primary PL190.
+
+/*
+ * VersatilePB UART0 is routed directly to interrupt line 12 on the primary PL190.
+ */
 constexpr uintptr_t kUartBase          = 0x101f1000;
 constexpr uintptr_t kVicBase           = 0x10140000;
 constexpr uint32_t  kUartInterruptMask = 1u << 12;
-// Versatile timer 0 runs at 1 MHz on the primary VIC's IRQ 4.
+
+/*
+ * Versatile timer 0 runs at 1 MHz on the primary VIC's IRQ 4.
+ */
 constexpr uintptr_t kTimerBase          = 0x101e2000;
 constexpr uint32_t  kTimerInterruptMask = 1u << 4;
 constexpr uint32_t  kTimerOneShot       = (1u << 5) | (1u << 1) | 1;
 #else
-// The first virt PL011 occupies SPI 1 (GIC interrupt ID 33).
+
+/*
+ * The first virt PL011 occupies SPI 1 (GIC interrupt ID 33).
+ */
 constexpr uintptr_t kUartBase       = 0x09000000;
 constexpr uintptr_t kGicDistributor = 0x08000000;
 constexpr uintptr_t kGicCpu         = 0x08010000;
@@ -87,7 +99,10 @@ void InitializePlatform() noexcept {
         return;
     }
 #endif
-    // Disable forwarding while assigning the level-triggered UART to CPU 0.
+
+    /*
+     * Disable forwarding while assigning the level-triggered UART to CPU 0.
+     */
     Mmio32(kGicDistributor)         = 0;
     Mmio32(kGicDistributor + 0x184) = 0xffffffff;
     Mmio32(kGicDistributor + 0x284) = 0xffffffff;
@@ -255,6 +270,7 @@ void SendVirtSgi(unsigned interrupt, unsigned cpu) noexcept {
         SendGicV3Sgi(interrupt, cpu);
         return;
     }
+
     const unsigned targets = CpuInterruptTarget(cpu);
 #else
     const unsigned targets = 1u << cpu;

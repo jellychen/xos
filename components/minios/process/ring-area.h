@@ -2,6 +2,7 @@
  * @file ring-area.h
  * @brief Page-indexed storage for one userspace ring mapping.
  */
+
 #ifndef MINIOS_PROCESS_RING_AREA_H
 #define MINIOS_PROCESS_RING_AREA_H
 
@@ -17,6 +18,9 @@ namespace XOS::MiniOS::Detail {
 class RingArea {
 public:
 
+    /**
+     * @brief Maximum frame addresses stored in one index page.
+     */
     static constexpr size_t kMaximumPages = kUserPage / sizeof(uintptr_t);
 
     /**
@@ -28,6 +32,7 @@ public:
         if (!bytes || bytes > kMaximumPages * kUserPage) {
             return false;
         }
+
         const auto count = (bytes + kUserPage - 1) / kUserPage;
         if (count > 1) {
             const auto frame = ClaimKernelFrame();
@@ -77,10 +82,22 @@ public:
 
 private:
 
-    uintptr_t  single_;
+    /**
+     * @brief Physical base used for a single-page area.
+     */
+    uintptr_t single_;
+
+    /**
+     * @brief Frame index allocated for multi-page areas.
+     */
     uintptr_t* index_;
-    size_t     count_;
+
+    /**
+     * @brief Number of pages backing this mapping.
+     */
+    size_t count_;
 };
 
 }  // namespace XOS::MiniOS::Detail
+
 #endif

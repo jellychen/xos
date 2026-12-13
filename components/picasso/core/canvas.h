@@ -8,6 +8,7 @@
 
 #if defined(XOS_PICASSO_HAS_XPU)
 #include "../xpu/backend/host-context.h"
+#include "../xpu/backend/unsupported-operation.h"
 #endif
 
 #include "blend-operator.h"
@@ -53,8 +54,10 @@ class SvgCanvasScope;
 }
 
 /**
- * @brief Public drawing interface for an image, external memory or a window.
- * @details The target must outlive the canvas. Drawing and state changes require
+ * @brief Public drawing interface for a fixed CPU raster or hardware render target.
+ * @details A GPU canvas rejects unsupported rendering via Xpu::UnsupportedOperation.
+ * Only Target(), Readback() and explicit exports request a copy back to the host.
+ * The target must outlive the canvas. Drawing and state changes require
  * caller synchronization when shared across threads. Gradients use device space by default.
  */
 class Canvas {
@@ -69,6 +72,8 @@ public:
 #if defined(XOS_PICASSO_HAS_XPU)
     /**
      * @brief Create an offscreen GPU canvas.
+     * @details The selected renderer owns all pixel operations for its lifetime.
+     * Drawing methods throw Xpu::UnsupportedOperation for missing device features.
      * @param width Positive pixel width.
      * @param height Positive pixel height.
      * @param backend Requested API.
@@ -106,6 +111,14 @@ public:
      * @return Device API or no value for a software canvas.
      */
     [[nodiscard]] std::optional<Xpu::Backend> GetBackend() const noexcept;
+
+    /**
+     * @brief Count native offscreen layers entered since canvas creation.
+     * @return Cumulative render target switches including isolated empty groups.
+     */
+    [[nodiscard]] std::size_t DeviceLayerCount() const noexcept {
+        return device_layers_;
+    }
 
     /**
      * @brief Submit pending draws and synchronize the queue.
@@ -355,6 +368,14 @@ public:
     void DrawMask(const Image& mask, Point origin = {}, const Paint& paint = {});
 
     /**
+     * @brief Read the filtered alpha of an immutable mask at the requested origin.
+     * @param mask Source snapshot shared with recorded commands.
+     * @param origin Mask origin in user coordinates.
+     * @param paint Source effects, tint, sampling and compositing settings.
+     */
+    void DrawMask(const ImageSnapshot& mask, Point origin = {}, const Paint& paint = {});
+
+    /**
      * @brief Intersects the current clip with a path transformed at the time of the call.
      * @param path Closed or implicitly closed clipping geometry in user coordinates.
      * @param rule Interior rule for the clipping geometry.
@@ -415,10 +436,25 @@ private:
 
 #if defined(XOS_PICASSO_HAS_XPU)
     /**
-     * @brief Preserve painter order before software-only operations until a root Clear.
-     * @throws std::runtime_error On GPU readback failure.
+     * @brief Submit an analytic paint, mask or mapped image without producing a CPU source tile.
+     * @param shape Optional user-space outline, or null for a full clip.
+     * @param rule Fill convention of the input shape.
+     * @param placement Transform into the current attachment.
+     * @param paint Source settings and compositing operator.
+     * @param image Optional borrowed bitmap or mask.
+     * @param origin Position of its top left corner in user coordinates.
+     * @param mask Interpret the image as coverage for a solid paint.
+     * @throws Xpu::UnsupportedOperation If the device lacks the required sampling pipeline.
+     * @throws std::runtime_error If command or resource creation fails.
      */
-    void UseRaster();
+    void DrawDevicePaint(
+        const Path*   shape,
+        FillRule      rule,
+        const Affine& placement,
+        const Paint&  paint,
+        const Image*  image  = nullptr,
+        Point         origin = {},
+        bool          mask   = false);
 
     /**
      * @brief Submit an eligible solid rectangle or route complex geometry through Draw.
@@ -429,10 +465,25 @@ private:
     void DrawDeviceRect(Rect rectangle, const Paint& paint);
 
     /**
-     * @brief Optional hardware queue and the current frame's software fallback status.
+     * @brief Optional hardware queue owned for the lifetime of the canvas.
      */
-    std::unique_ptr<Xpu::Detail::Renderer> device_;
-    bool                                   software_ = false;
+    std::unique_ptr<Xpu::Detail::Renderer> root_;
+
+    /**
+     * @brief Reusable host snapshot allocated only for an explicit Target request.
+     */
+    mutable std::unique_ptr<Image> snapshot_;
+
+    /**
+     * @brief Active attachment borrowed from the root or its retained child chain.
+     */
+    Xpu::Detail::Renderer* device_ = nullptr;
+
+    /**
+     * @brief Number of offscreen passes actually created on the device.
+     */
+    std::size_t device_layers_ = 0;
+
 #endif
 
     friend class Platform;
@@ -442,19 +493,13 @@ private:
     friend class Detail::SvgCanvasScope;
 
     /**
-     * @brief Resolves an unbounded source on transparent pixels before applying the clip.
-     * @param paint Original source and blend rule.
-     * @param draw Renders the source with geometry and opacity into an isolated raster.
-     */
-    void DrawUnbounded(const Paint& paint, const auto& draw);
-
-    /**
      * @brief Composites an image mask or constant opacity over the active clip.
      * @param mask Optional alpha source borrowed for this draw.
      * @param origin Mask origin in user coordinates.
      * @param paint Source and compositing settings.
+     * @param offset Device origin of a cropped upload tile, zero for direct painting.
      */
-    void DrawMasked(const Image* mask, Point origin, const Paint& paint);
+    void DrawMasked(const Image* mask, Point origin, const Paint& paint, Point offset = {});
 
     /**
      * @brief Restores saved drawing state without compositing an unfinished layer.
@@ -555,7 +600,13 @@ private:
      * @brief Borrows a geometric clip that cannot be applied using pixel bounds alone.
      * @return Clip in raster coordinates, or null when pixel bounds suffice.
      */
-    [[nodiscard]] const Path* PathClip() const noexcept;
+    [[nodiscard]] const Path* PathClip();
+
+    /**
+     * @brief Resolve the complete clip only when a vector operation needs the perimeter.
+     * @return Shared device outline, or null when no clip is active.
+     */
+    [[nodiscard]] const std::shared_ptr<const Path>& ClipOutline();
 
     /**
      * @brief Captures a cropped offscreen layer and any backdrop required for it.

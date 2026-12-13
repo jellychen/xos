@@ -5,7 +5,7 @@
 
 #include "stroke-cache.h"
 
-#include "path-operation.h"
+#include "path-geometry.h"
 #include "stroke.h"
 
 #include <algorithm>
@@ -43,8 +43,8 @@ const Path& StrokeCache::Resolve(
 
     scratch = BuildStrokeOutline(input, style, tolerance, mergeMiters);
     if (fill) {
-        scratch =
-            CombinePaths(input, scratch, PathOperation::UNION, rule, FillRule::WINDING, tolerance);
+        scratch = ResolveDrawPath(
+            input, scratch, PathOperation::UNION, rule, FillRule::WINDING, tolerance);
     }
 
     /*

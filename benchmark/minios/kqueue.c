@@ -1,4 +1,8 @@
-/* Exercise all MiniOS descriptor kinds, independent registrations and nested notifications. */
+/**
+ * @file kqueue.c
+ * @brief Exercise all MiniOS descriptor kinds, independent registrations and nested notifications.
+ */
+
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
 #include "user/include/netinet/in.h"
@@ -150,7 +154,9 @@ static void CheckVnode(int q) {
     CHECK(!close(fd) && write(writer, "c", 1) == 1 && Empty(q) && !close(writer));
 }
 
-/* An old memory-backed modification must not be reported to a new watcher. */
+/*
+ * An old memory-backed modification must not be reported to a new watcher.
+ */
 static void CheckMappedVnode(int q) {
     int fd = open("/watch-map", O_RDWR | O_CREAT | O_TRUNC, 0600);
     CHECK(fd >= 0 && !ftruncate(fd, 4096));
@@ -162,7 +168,7 @@ static void CheckMappedVnode(int q) {
     EV_SET(&note, fd, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE, 0, 0);
     CHECK(!kevent(q, &note, 1, 0, 0, 0));
     CHECK(!msync(view, 4096, MS_SYNC) && Empty(q));
-    view[11] = 2;
+    view[11]   = 2;
     view[4095] = 3;
     CHECK(!msync(view, 4096, MS_SYNC));
     CHECK(Next(q, fd, EVFILT_VNODE).fflags == NOTE_WRITE && Empty(q));
@@ -261,7 +267,9 @@ static void CheckChanges(int q) {
     CHECK(kevent(q, 0, 0, 0, 1, 0) == -1 && errno == EFAULT);
 }
 
-/* Check batch delivery across page boundaries, then close a queue before its sources. */
+/*
+ * Check batch delivery across page boundaries, then close a queue before its sources.
+ */
 static void CheckBatch(void) {
     enum {
         kCount = 192
@@ -288,7 +296,9 @@ static void CheckBatch(void) {
     }
 }
 
-/* Closing inherited slots must not erase the parent's descriptor subscriptions. */
+/*
+ * Closing inherited slots must not erase the parent's descriptor subscriptions.
+ */
 static void CheckWakeup(int q) {
     int ends[2];
     CHECK(!pipe(ends) && !Modify(q, ends[0], EVFILT_READ, EV_ADD | EV_ONESHOT));

@@ -54,6 +54,7 @@ struct SceneDrawRange {
  * @param background Optional sky packet whose projection is filled for this camera.
  * @param traceCapture Capture world-space packets without raster passes or camera culling.
  * @param environmentShadows Allow the View to opt out of distant-source shadow maps.
+ * @param volumeExtent Device limit per grid axis. Zero forces portable projection.
  * @return Camera draw count and optional transmission start. The output can also contain
  * standalone shadow caster packets beyond the camera range.
  */
@@ -76,7 +77,8 @@ struct SceneDrawRange {
     bool                         coverageOnly = false,
     const Draw*                  background   = nullptr,
     bool                         traceCapture = false,
-    bool                         environmentShadows = true);
+    bool                         environmentShadows = true,
+    int                          volumeExtent = 0);
 
 /**
  * @brief Builds a clip-space rectangle transform while preserving depth and the homogeneous

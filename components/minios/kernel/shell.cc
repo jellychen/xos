@@ -3,8 +3,12 @@
  * @brief Serial line editing and commands for the MiniOS console.
  */
 
-#include "compat/driver/platform.h"
 #include "kernel/shell.h"
+
+#include "compat/driver/platform.h"
+#if defined(__i386__) || defined(__x86_64__)
+#include "arch/pc-common/pci.h"
+#endif
 
 #include "drivers/platform-bus.h"
 #include "kernel/alarm.h"
@@ -39,10 +43,13 @@ extern "C" int MiniOSReadBoard(uint32_t* value);
 #endif
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// The buffer includes space for the final NUL. Input beyond it is discarded as one line.
-constexpr size_t kLineCapacity = 256;
+/*
+ * The buffer includes space for the final NUL. Input beyond it is discarded as one line.
+ */
+constexpr size_t   kLineCapacity = 256;
 constexpr unsigned kMaximumSleep = 60000;
 
 /**
@@ -63,7 +70,9 @@ char* SkipSpaces(char* text) noexcept {
  * @return Start of the token, or the NUL terminator if there is none.
  */
 char* TakeWord(char*& remainder) noexcept {
-    // Replace only the delimiter at the end of the token with a NUL.
+    /*
+     * Replace only the delimiter at the end of the token with a NUL.
+     */
     char* word = SkipSpaces(remainder);
     remainder  = word;
     while (*remainder != '\0' && *remainder != ' ' && *remainder != '\t') {
@@ -112,7 +121,9 @@ void RunFileCommand(char* arguments, bool remove) noexcept {
         return;
     }
 
-    // Both file data and its terminator are borrowed until the next mutation of this file.
+    /*
+     * Both file data and its terminator are borrowed until the next mutation of this file.
+     */
     const char* content = FindFile(name);
     WriteText(content != nullptr ? content : "file not found");
     WriteCharacter('\n');
@@ -172,12 +183,17 @@ void RunCommand(char* line) noexcept {
     if (MatchesText(command, "help")) {
         WriteText("devices, drivers, driver load NAME, driver unload NAME, driver retry\n");
 #if defined(__i386__) || defined(__x86_64__)
-        WriteText("aux TEXT, aux-read\n");
+#if MINIOS_MODULE_entropy
+        WriteText("aux TEXT, aux-read, pci, pci-rng\n");
+#else
+        WriteText("aux TEXT, aux-read, pci\n");
+#endif
 #else
         WriteText("board\n");
 #endif
         WriteText(
-            "help, info, mem, stats, sleep MILLISECONDS, echo [TEXT], ls, write NAME [TEXT], cat NAME, "
+            "help, info, mem, stats, sleep MILLISECONDS, echo [TEXT], ls, write NAME [TEXT], cat "
+            "NAME, "
             "rm NAME, halt\n");
 #if defined(MINIOS_EMBEDDED_SYSTEM)
         WriteText("romls, romcat NAME\n");
@@ -189,8 +205,10 @@ void RunCommand(char* line) noexcept {
         WriteText(
             "posix, sh, desktop, cpus, net, tcp, tcp-connect PORT, disk-save, disk-update, "
             "disk-read, block-queues, profile on|show|reset|off, poweroff, reboot\n");
+#if MINIOS_MODULE_profile
     } else if (MatchesText(command, "profile")) {
         ControlProfile(line);
+#endif
     } else if ((MatchesText(command, "poweroff") || MatchesText(command, "reboot")) && !*line) {
         const bool restart = MatchesText(command, "reboot");
         if (SyncFileSystem() != 0) {
@@ -236,8 +254,8 @@ void RunCommand(char* line) noexcept {
             WriteCharacter('\n');
         }
     } else if (MatchesText(command, "romcat")) {
-        const char* name = TakeWord(line);
-        const int index = FindRomFile(name);
+        const char* name  = TakeWord(line);
+        const int   index = FindRomFile(name);
         if (index < 0 || *line != '\0') {
             WriteText("file not found\n");
         } else {
@@ -262,6 +280,22 @@ void RunCommand(char* line) noexcept {
         const char* operation = TakeWord(line);
         WriteText(ControlCompatDriver(operation, line) ? "ok\n" : "driver error\n");
 #if defined(__i386__) || defined(__x86_64__)
+    } else if (MatchesText(command, "pci") && !*line) {
+        ListPci();
+#if MINIOS_MODULE_entropy
+    } else if (MatchesText(command, "pci-rng") && !*line) {
+        uint8_t bytes[64];
+        if (ReadPciEntropy(bytes)) {
+            uint32_t checksum = 0;
+            for (auto byte : bytes) {
+                checksum = checksum * 31 + byte;
+            }
+            WriteNumber(checksum);
+            WriteCharacter('\n');
+        } else {
+            WriteText("unavailable\n");
+        }
+#endif
     } else if (MatchesText(command, "aux")) {
         WriteText(MiniOSAuxWrite(line) ? "unavailable\n" : "ok\n");
     } else if (MatchesText(command, "aux-read") && !*line) {
@@ -322,7 +356,9 @@ void RunCommand(char* line) noexcept {
  * @brief Tracks a serial input line and executes it when the user presses Enter.
  */
 [[noreturn]] void RunShell() noexcept {
-    // Only bytes below length are initialized. CRLF counts as one line ending.
+    /*
+     * Only bytes below length are initialized. CRLF counts as one line ending.
+     */
     char   line[kLineCapacity];
     size_t length     = 0;
     bool   overflow   = false;
@@ -349,7 +385,9 @@ void RunCommand(char* line) noexcept {
             overflow = false;
             WriteText("mini> ");
         } else if (overflow) {
-            // Never execute a truncated prefix, even if more input arrives before Enter.
+            /*
+             * Never execute a truncated prefix, even if more input arrives before Enter.
+             */
             continue;
         } else if (byte == '\b' || byte == 127) {
             if (length > 0) {

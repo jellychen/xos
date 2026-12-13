@@ -62,6 +62,10 @@ std::shared_ptr<const Texture> MakeFloorRoughness() {
 std::array<RectAreaLight*, 3> ConfigureOfficialRectArea(Scene& scene, PerspectiveCamera& camera) {
     // Match the authoring sample's opaque canvas, camera pose and multisampling.
     scene.SetMsaaSamples(4);
+    /*
+     * The reference resolves four samples in the canvas coordinate system.
+     */
+    scene.mirrored_msaa_ = true;
     camera.position_.Set(0, 5, -15);
     camera.LookAt(0, 5.5f, 0);
 

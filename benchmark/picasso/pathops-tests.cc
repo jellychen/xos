@@ -3,10 +3,12 @@
  * @brief Differential tests against separately built, unmodified Skia m144 geometry.
  */
 #include "reference-path.h"
+#include "binary-fixture.h"
 #include "path-topology.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkSurface.h"
+#include "include/core/SkRegion.h"
 #include "include/pathops/SkPathOps.h"
 
 #include <algorithm>
@@ -583,6 +585,234 @@ std::array<int, 4> ComparePixels(
     }
     return {changed, large, total, peak};
 }
+
+/**
+ * @brief Check native and degree-elevated arches with their respective subdivision rules.
+ * @return True if both masks agree with the corresponding reference verb.
+ */
+bool CheckBinaryArches() {
+    Image  image(kSize, kSize);
+    Canvas canvas(image);
+    bool   matches = true;
+    for (bool cubic : {false, true}) {
+        Path path;
+        path.MoveTo({0, 0});
+        if (cubic) {
+            path.CubicTo({20, 40}, {40, 40}, {60, 0});
+        } else {
+            path.QuadraticTo({30, 60}, {60, 0});
+        }
+        path.Close();
+        const auto reference = Reference(path, FillRule::WINDING);
+        const auto delta =
+            ComparePixels(canvas, &image, path, reference, false, Comparison::END_TO_END);
+        Pixels pixels{};
+        DrawReference(pixels, reference, false);
+        std::uint64_t digest = 14695981039346656037ULL;
+        for (auto pixel : pixels) {
+            digest = (digest ^ (pixel != 0)) * 1099511628211ULL;
+        }
+        std::printf(
+            "binary_arch cubic=%d differences=%d skia_hash=%016llx\n",
+            cubic,
+            delta[0],
+            static_cast<unsigned long long>(digest));
+        matches &= delta[0] == 0;
+    }
+    return matches;
+}
+
+/**
+ * @brief Compare integer region membership through a clip with a hole and a detached island.
+ * @return True if every bit of both winding masks agrees with the reference.
+ */
+bool CheckBinaryRegions() {
+    const Region outer(PixelRect{2, 3, 32, 28}), hole(PixelRect{8, 9, 22, 20});
+    auto         clip = outer.Combine(hole, PathOperation::DIFFERENCE);
+    clip.Add({33, 5, 38, 23});
+    SkRegion reference(SkIRect::MakeLTRB(2, 3, 32, 28));
+    reference.op(SkIRect::MakeLTRB(8, 9, 22, 20), SkRegion::kDifference_Op);
+    reference.op(SkIRect::MakeLTRB(33, 5, 38, 23), SkRegion::kUnion_Op);
+    std::mt19937 random(982351);
+    unsigned     errors = 0;
+    for (int trial = 0; trial <= 96; ++trial) {
+        Path path;
+        if (trial == 96) {
+            path.MoveTo({2.1, 1.4});
+            path.CubicTo({35, -3}, {39, 35}, {5, 29});
+            path.Close();
+            path.AddRectangle({8, 9}, 14, 11);
+        } else {
+            path = BinaryFixture(random, trial);
+        }
+        for (auto rule : {FillRule::WINDING, FillRule::EVEN_ODD}) {
+            SkRegion expected;
+            expected.setPath(Reference(path, rule), reference);
+            const auto actual = path.ToRegion(clip, rule);
+            for (int y = 0; y < 33; ++y) {
+                for (int x = 0; x < 40; ++x) {
+                    if (actual.Contains(x, y) != expected.contains(x, y) && ++errors <= 4) {
+                        std::fprintf(stderr, "Region trial=%d x=%d y=%d\n", trial, x, y);
+                    }
+                }
+            }
+        }
+    }
+    std::printf("binary_regions=194 differences=%u\n", errors);
+    return errors == 0;
+}
+
+/**
+ * @brief Compare clipped curves with native raster masks before freezing their hashes.
+ * @param gpu Select the native hardware target when available.
+ * @param quadratic Whether to test quadratic instead of cubic contours.
+ * @return True when the full viewport agrees at every placement and fill rule.
+ */
+bool CheckBinaryViewports(bool gpu, bool quadratic) {
+    constexpr int kWidth = 97, kHeight = 83;
+    Image         image(kWidth, kHeight);
+    Canvas        cpu(image);
+#if defined(XOS_PICASSO_HAS_XPU)
+    auto  device = gpu ? std::make_unique<Canvas>(kWidth, kHeight) : nullptr;
+    auto& canvas = device ? *device : cpu;
+#else
+    if (gpu) {
+        return false;
+    }
+    auto& canvas = cpu;
+#endif
+    Paint paint;
+    paint.SetColor(0xffffffff);
+    paint.SetAntialias(false);
+    std::array<std::uint32_t, kWidth * kHeight> mask{};
+    auto                                        surface = SkSurfaces::WrapPixels(
+        SkImageInfo::MakeN32Premul(kWidth, kHeight), mask.data(), kWidth * 4);
+    if (!surface) {
+        throw std::runtime_error("Failed to allocate binary reference surface");
+    }
+    SkPaint white;
+    white.setColor(SK_ColorWHITE);
+    white.setAntiAlias(false);
+    std::array<std::uint64_t, 6> digests;
+    digests.fill(14695981039346656037ULL);
+    std::mt19937 random(982351);
+    unsigned     errors = 0;
+    for (int trial = 0; trial < 96; ++trial) {
+        const auto path = BinaryFixture(random, trial, quadratic);
+        for (std::size_t phase = 0; phase < digests.size(); ++phase) {
+            const auto offset = kBinaryPlacements[phase % 3];
+            const auto rule   = phase < 3 ? FillRule::WINDING : FillRule::EVEN_ODD;
+            paint.SetFillRule(rule);
+            canvas.Clear();
+            canvas.Draw(path, offset, paint);
+            auto& target = *surface->getCanvas();
+            target.clear(SK_ColorTRANSPARENT);
+            target.save();
+            target.translate(float(offset.x_), float(offset.y_));
+            target.drawPath(Reference(path, rule), white);
+            target.restore();
+            const auto& actual = canvas.Target();
+            if (actual.Width() != kWidth || actual.Height() != kHeight) {
+                return false;
+            }
+            for (std::size_t i = 0; i < mask.size(); ++i) {
+                digests[phase]   = (digests[phase] ^ (mask[i] != 0)) * 1099511628211ULL;
+                const auto pixel = actual.Row(int(i / kWidth))[i % kWidth];
+                if (pixel != mask[i] && ++errors <= 10) {
+                    std::fprintf(
+                        stderr,
+                        "Viewport trial=%d phase=%zu x=%zu y=%zu expected=%08x got=%08x\n",
+                        trial,
+                        phase,
+                        i % kWidth,
+                        i / kWidth,
+                        mask[i],
+                        pixel);
+                }
+            }
+        }
+    }
+    std::printf("binary_viewports=576 quadratic=%d differences=%u skia_hashes", quadratic, errors);
+    for (const auto digest : digests) {
+        std::printf(" %016llx", static_cast<unsigned long long>(digest));
+    }
+    std::puts("");
+    return errors == 0;
+}
+
+/**
+ * @brief Verify narrow notches in open contours with four or more active crossings.
+ * @return True if every binary pixel matches the native raster and the notch stays open.
+ */
+bool CheckBinaryNotches() {
+    Image  image(kSize, kSize);
+    Canvas canvas(image);
+    Path   outline;
+    outline.MoveTo({4, 4});
+    outline.LineTo({21, 5});
+    outline.LineTo({19, 13});
+    outline.LineTo({11, 10});
+    outline.LineTo({6, 17});
+    for (int copies = 1; copies <= 2; ++copies) {
+        for (auto rule : {FillRule::WINDING, FillRule::EVEN_ODD}) {
+            outline.SetFillRule(rule);
+            const auto expected = Reference(outline, rule);
+            const auto errors =
+                ComparePixels(canvas, &image, outline, expected, false, Comparison::END_TO_END);
+            if (errors[0] || image.Row(10)[11] || !image.Row(10)[10] || !image.Row(10)[12]) {
+                std::fprintf(
+                    stderr,
+                    "Binary notch copies=%d rule=%d changed=%d\n",
+                    copies,
+                    int(rule),
+                    errors[0]);
+                return false;
+            }
+        }
+        if (copies == 1) {
+            outline.MoveTo({34, 4});
+            outline.LineTo({51, 5});
+            outline.LineTo({49, 13});
+            outline.LineTo({41, 10});
+            outline.LineTo({36, 17});
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Compare curve boundary decisions before splitting, after clipping and after translation.
+ * @return True when both hit testers classify each point identically.
+ */
+bool CheckCurveHits() {
+    Path arch, cutter;
+    arch.MoveTo({0, 0});
+    arch.QuadraticTo({30, 60}, {60, 0});
+    arch.Close();
+    cutter.AddRectangle({30, -1}, 31, 32);
+    const auto      part       = CombinePaths(arch, cutter, PathOperation::INTERSECTION);
+    const auto      shifted    = TransformPath(part, {.tx_ = 2, .ty_ = 1});
+    const Path*     paths[]    = {&arch, &part, &shifted};
+    constexpr float kColumns[] = {15, 45, 47};
+    unsigned        errors     = 0;
+    for (unsigned index = 0; index < 3; ++index) {
+        const auto& path      = *paths[index];
+        const auto  reference = Reference(path, path.ResolveFillRule());
+        const float x         = kColumns[index];
+        for (float offset : {-0.001f, 0.f, 0.00001f, 0.0002f, 0.0003f, 0.001f}) {
+            const float y        = (index == 2 ? 23.5f : 22.5f) + offset;
+            const bool  hit      = path.Contains({x, y});
+            const bool  expected = reference.contains(x, y);
+            if (hit != expected) {
+                ++errors;
+                std::fprintf(
+                    stderr, "Quadratic probe %.9g,%.9g picasso=%d skia=%d\n", x, y, hit, expected);
+            }
+        }
+    }
+    std::printf("quadratic_probes=18 differences=%u\n", errors);
+    return errors == 0;
+}
 }
 
 /**
@@ -596,12 +826,15 @@ std::array<int, 4> ComparePixels(
  *             --tangencies checks sheared quadratics. --simple selects simple contours.
  *             --contacts uses shared curve fixtures. --membership adds native set truth checks.
  *             --topology checks both outputs for loops, crossings and repeated vertices.
+ *             --require-pixels checks every image and rejects any channel error above one.
+ *             --require-binary checks the complete binary corpus with zero tolerance.
  *             --fixtures reads consecutive pairs of paths, one operand per line.
  * @return Nonzero if geometry, topology or pixel limits fail.
  */
 int main(int argc, char** argv) {
     Comparison               mode = Comparison::END_TO_END;
     bool                     gpu = false, full = false, strict = true;
+    bool                     requirePixels = false, requireBinary = false;
     bool                     dump = false, dense = false, membership = false;
     unsigned                 begin = 0, end = 4096;
     std::ofstream            report;
@@ -658,6 +891,12 @@ int main(int argc, char** argv) {
             gpu = true;
         } else if (option == "--full") {
             full = true;
+        } else if (option == "--require-binary") {
+            full          = true;
+            requireBinary = true;
+        } else if (option == "--require-pixels") {
+            full          = true;
+            requirePixels = true;
         } else if (option == "--pixels") {
             strict = false;
         } else if (option == "--seed" && arg + 1 < argc) {
@@ -693,6 +932,7 @@ int main(int argc, char** argv) {
     if ((dump && end - begin != 1) || (gpu && mode != Comparison::END_TO_END)) {
         return 2;
     }
+    const int  modes      = requireBinary && !requirePixels ? 1 : 2;
     const bool rasterOnly = mode == Comparison::CPU_SKIA || mode == Comparison::CPU_CAIRO;
     Image      image(kSize, kSize);
     Canvas     cpu(image);
@@ -709,7 +949,7 @@ int main(int argc, char** argv) {
     }
 #endif
     unsigned           sameEdges = 0;
-    unsigned long long queries = 0, incorrect = 0;
+    unsigned long long queries = 0, incorrect = 0, skiaIncorrect = 0, hitMismatches = 0;
     unsigned mismatch = 0, sharedFailures = 0, missing = 0, extra = 0, operations = 0, images = 0,
              probeErrors = 0, probeCases = 0, wrongNative = 0, wrongRef = 0;
     std::array<unsigned long long, 2> changed{}, large{}, total{};
@@ -773,11 +1013,43 @@ int main(int argc, char** argv) {
                     if (membership && actual) {
                         for (int y = 0; y < kSize; y += 8) {
                             for (int x = 0; x < kSize; x += 8) {
-                                const Point      p{x + 2.193, y + 3.351};
+                                /*
+                                 * Quantize the probe once so both hit testers see exactly
+                                 * the same point, including near a split curve endpoint.
+                                 */
+                                const float      px = float(x + 2.193), py = float(y + 3.351);
+                                const Point      p{px, py};
                                 const bool       u = a.Contains(p), v = b.Contains(p);
                                 const std::array truth{u || v, u && v, u && !v, u != v, !u && v};
+                                const bool       hit = actual->Contains(p);
                                 ++queries;
-                                if (actual->Contains(p) != truth[index] && ++incorrect <= 10) {
+                                if (ref) {
+                                    const bool       left     = first.contains(px, py);
+                                    const bool       right    = second.contains(px, py);
+                                    const bool       expected = ref->contains(px, py);
+                                    const std::array skiaTruth{
+                                        left || right,
+                                        left && right,
+                                        left && !right,
+                                        left != right,
+                                        !left && right};
+                                    skiaIncorrect += expected != skiaTruth[index];
+                                    if (expected != hit && ++hitMismatches <= 16) {
+                                        std::fprintf(
+                                            stderr,
+                                            "Hit difference seed=%u rules=%d/%d op=%s "
+                                            "at %.9g,%.9g picasso=%d skia=%d\n",
+                                            seed,
+                                            int(ra),
+                                            int(rb),
+                                            labels[index],
+                                            px,
+                                            py,
+                                            hit,
+                                            expected);
+                                    }
+                                }
+                                if (hit != truth[index] && ++incorrect <= 10) {
                                     std::fprintf(
                                         stderr,
                                         "Native set discrepancy seed=%u rules=%d/%d op=%s at "
@@ -891,7 +1163,7 @@ int main(int argc, char** argv) {
                         continue;
                     }
                     ++images;
-                    for (int aa : {0, 1}) {
+                    for (int aa = 0; aa < modes; ++aa) {
                         auto [unequal, n, sum, maximum] =
                             ComparePixels(*canvas, gpu ? nullptr : &image, *actual, *ref, aa, mode);
                         changed[aa] += unequal;
@@ -940,6 +1212,10 @@ int main(int argc, char** argv) {
         wrongRef);
     if (membership) {
         std::printf("native_queries=%llu native_membership_errors=%llu\n", queries, incorrect);
+        std::printf(
+            "skia_membership_errors=%llu result_hit_mismatches=%llu\n",
+            skiaIncorrect,
+            hitMismatches);
     }
     if (topology) {
         std::printf(
@@ -949,17 +1225,23 @@ int main(int argc, char** argv) {
             referenceCrossings,
             referenceRepeats);
     }
-    bool failed = violations || (topology && inspected != operations) || incorrect ||
-                  (membership && queries != 64ull * operations) ||
-                  (!rasterOnly && strict && (mismatch || extra || probeErrors)) || missing ||
-                  !images;
-    for (int aa : {0, 1}) {
-        auto count = images * kSize * kSize;
+    const bool checkMasks = requireBinary || requirePixels;
+    const bool viewports  = !checkMasks || CheckBinaryViewports(gpu, false);
+    const bool quadratics = !checkMasks || CheckBinaryViewports(gpu, true);
+    const bool regions    = !checkMasks || CheckBinaryRegions();
+    const bool arches     = !checkMasks || CheckBinaryArches();
+    bool       failed =
+        !viewports || !quadratics || !regions || !arches || (checkMasks && !CheckBinaryNotches()) ||
+        (membership && !CheckCurveHits()) || violations || (topology && inspected != operations) ||
+        incorrect || hitMismatches || (membership && queries != 64ull * operations) ||
+        (!rasterOnly && strict && (mismatch || extra || probeErrors)) || missing || !images;
+    for (int aa = 0; aa < modes; ++aa) {
+        const auto count = std::uint64_t{images} * kSize * kSize;
         if (!count) {
             return 1;
         }
         std::printf(
-            "%s aa=%d images=%u pixels=%u changed=%llu delta>16=%llu mean=%.5f peak=%d "
+            "%s aa=%d images=%u pixels=%llu changed=%llu delta>16=%llu mean=%.5f peak=%d "
             "worst_image=%d\n",
             gpu                             ? "GPU"
             : mode == Comparison::GEOMETRY  ? "Both-Skia-raster"
@@ -968,13 +1250,15 @@ int main(int argc, char** argv) {
                                             : "CPU",
             aa,
             images,
-            count,
+            static_cast<unsigned long long>(count),
             changed[aa],
             large[aa],
             double(total[aa]) / count,
             peak[aa],
             worst[aa]);
         failed |= large[aa] * 100 > count || total[aa] > count || worst[aa] > (aa ? 164 : 90);
+        failed |= requirePixels && peak[aa] > 1;
+        failed |= requireBinary && aa == 0 && changed[aa] != 0;
     }
     return failed ? 1 : 0;
 }

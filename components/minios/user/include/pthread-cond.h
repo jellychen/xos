@@ -17,8 +17,16 @@ typedef struct MiniOSPthreadCond {
     /**
      * @brief Futex sequence, count of waiters and clock for timed waits.
      */
-    uint32_t  sequence_;
-    uint32_t  waiters_;
+    uint32_t sequence_;
+
+    /**
+     * @brief Waiters registered for wakeup coordination.
+     */
+    uint32_t waiters_;
+
+    /**
+     * @brief Clock used for absolute wait deadlines.
+     */
     clockid_t clock_;
 } pthread_cond_t;
 

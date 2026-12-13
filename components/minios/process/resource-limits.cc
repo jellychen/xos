@@ -2,6 +2,7 @@
  * @file resource-limits.cc
  * @brief Atomic limit exchange and inherited hard-limit enforcement.
  */
+
 #include "process/resource-limits.h"
 
 #include "abi/syscall.h"
@@ -21,6 +22,7 @@ int ChangeResourceLimit(Process& caller, Process& target, const uint64_t* args) 
     if (!bound) {
         return -Abi::kInvalid;
     }
+
     const rlimit previous = target.limits_.*bound;
     rlimit       value    = previous;
     if (args[2]) {
@@ -41,6 +43,8 @@ int ChangeResourceLimit(Process& caller, Process& target, const uint64_t* args) 
         target.limits_.*bound = value;
         if (args[1] == RLIMIT_AS) {
             target.space_.SetLimit(value.rlim_cur);
+        } else if (args[1] == RLIMIT_RSS) {
+            target.space_.SetResidentLimit(value.rlim_cur);
         }
     }
     return 0;

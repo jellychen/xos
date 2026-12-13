@@ -12,7 +12,9 @@
 
 namespace XOS::MiniOS::Detail {
 
-// Wire flags and the maximum send segment on a 1500-byte IPv4 link.
+/*
+ * Wire flags and the maximum send segment on a 1500-byte IPv4 link.
+ */
 constexpr uint8_t  kFin    = 0x01;
 constexpr uint8_t  kSyn    = 0x02;
 constexpr uint8_t  kRst    = 0x04;
@@ -28,34 +30,42 @@ struct TcpSegment {
      * @brief Local endpoint on transmit, remote endpoint on receive.
      */
     Endpoint source_;
+
     /**
      * @brief Destination endpoint.
      */
     Endpoint destination_;
+
     /**
      * @brief First sequence number carried by this segment.
      */
     uint32_t sequence_;
+
     /**
      * @brief Next sequence number expected by the sender.
      */
     uint32_t acknowledgment_;
+
     /**
      * @brief Advertised, unscaled receive window.
      */
     uint16_t window_;
+
     /**
      * @brief SYN MSS or zero for the protocol default.
      */
     uint16_t mss_;
+
     /**
      * @brief TCP control bits.
      */
     uint8_t flags_;
+
     /**
      * @brief Payload bytes borrowed for the call.
      */
     const uint8_t* payload_;
+
     /**
      * @brief Valid payload length, excluding headers.
      */
@@ -76,7 +86,8 @@ struct TcpSegment {
     uint32_t       destination,
     const uint8_t* data,
     size_t         size,
-    TcpSegment&    result) noexcept;
+    TcpSegment&    result,
+    bool           ipv6 = false) noexcept;
 
 /**
  * @brief Encodes a TCP segment and submits it to IPv4.

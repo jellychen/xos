@@ -18,14 +18,17 @@ struct LoadedImage {
      * @brief Interface version.
      */
     uint32_t revision_;
+
     /**
      * @brief Firmware caller.
      */
     Handle parent_;
+
     /**
      * @brief EFI_SYSTEM_TABLE.
      */
     void* system_;
+
     /**
      * @brief Device exposing the boot volume protocol.
      */

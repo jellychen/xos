@@ -6,6 +6,8 @@
 #ifndef XOS_PICASSO_GEOMETRY_SCAN_EDGE_H
 #define XOS_PICASSO_GEOMETRY_SCAN_EDGE_H
 
+#include <cstdint>
+
 namespace XOS::Picasso::Detail {
 
 /**
@@ -23,34 +25,27 @@ struct ScanEdge {
     int end_;
 
     /**
-     * @brief Current x intersection in 1/256 pixel units rounded down.
+     * @brief Current x intersection with sixteen fractional bits.
      */
-    int x_;
+    std::int64_t x_;
 
     /**
-     * @brief Positive fractional denominator in subpixel units.
+     * @brief Signed horizontal step per row with sixteen fractional bits.
      */
-    int height_;
+    std::int64_t step_;
 
     /**
-     * @brief Current positive remainder smaller than height.
-     */
-    int remainder_;
-
-    /**
-     * @brief Integral one-row step, zero for an edge active on just one row.
-     */
-    int step_;
-
-    /**
-     * @brief Positive remainder of the one-row increment.
-     */
-    int fraction_;
-
-    /**
-     * @brief Signed winding contribution in increasing x order.
+     * @brief Signed winding contribution before reversal to increasing y.
      */
     int winding_;
+
+    /**
+     * @brief Round a crossing to its half-open column boundary.
+     * @return Integer column with exact half pixels rounded upwards.
+     */
+    [[nodiscard]] int Column() const noexcept {
+        return static_cast<int>((x_ + 32768) >> 16);
+    }
 };
 
 }

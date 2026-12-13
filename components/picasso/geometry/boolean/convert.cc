@@ -42,9 +42,22 @@ std::optional<Path> IntersectBoxes(const Path& first, const Path& second);
  * @throws std::bad_alloc If allocation fails.
  */
 ContourPath Convert(const Path& path, FillRule rule) {
-    ContourPathBuilder builder(
-        path.ResolveFillRule(rule) == FillRule::EVEN_ODD ? ContourPathFillType::EVEN_ODD
-                                                         : ContourPathFillType::WINDING);
+    ContourPathBuilder builder(ContourPathFillType::WINDING);
+    ConvertInto(path, rule, builder);
+    return builder.Detach();
+}
+
+/**
+ * @brief Normalize the command stream into reusable storage without changing control order.
+ * @param path Borrowed source contours.
+ * @param rule Interior convention or the path default.
+ * @param builder Destination whose previous verbs and controls are discarded.
+ * @throws std::bad_alloc If the destination cannot grow.
+ */
+void ConvertInto(const Path& path, FillRule rule, ContourPathBuilder& builder) {
+    builder.Reset();
+    builder.fill_ = path.ResolveFillRule(rule) == FillRule::EVEN_ODD ? ContourPathFillType::EVEN_ODD
+                                                                     : ContourPathFillType::WINDING;
     builder.verbs_.reserve(path.Commands().size());
     builder.pts_.reserve(path.Commands().size());
     FloatPoint start{};
@@ -71,7 +84,6 @@ ContourPath Convert(const Path& path, FillRule rule) {
             break;
         }
     }
-    return builder.Detach();
 }
 }
 

@@ -3,8 +3,9 @@
  * @brief UART-backed kernel output and interrupt-driven console input.
  */
 
-#include "compat/driver/platform.h"
 #include "kernel/console.h"
+
+#include "compat/driver/platform.h"
 
 #include "arch/entry.h"
 #if defined(__i386__) || defined(__x86_64__)
@@ -17,6 +18,7 @@
 #endif
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 constinit int g_bufferedByte = -1;
@@ -39,17 +41,25 @@ uint8_t ReadByte() noexcept {
 #if defined(MINIOS_HAS_POSIX)
         static_cast<void>(PollNetwork());
 #endif
-        // IRQs stay masked outside the wait shim, so a pending byte cannot be consumed by an ISR.
+
+        /*
+         * IRQs stay masked outside the wait shim, so a pending byte cannot be consumed by an ISR.
+         */
         if (HasConsoleByte()) {
             const auto byte = static_cast<uint8_t>(g_bufferedByte);
             g_bufferedByte  = -1;
             return byte;
         }
 
-        // The interrupt handler masks the UART source. The FIFO retains input until the next read.
+        /*
+         * The interrupt handler masks the UART source. The FIFO retains input until the next read.
+         */
         ArmConsoleInterrupt();
 #if defined(__i386__) || defined(__x86_64__)
-        // QEMU reports PCI eject requests even while the console has no input.
+
+        /*
+         * QEMU reports PCI eject requests even while the console has no input.
+         */
         static_cast<void>(ArmKernelAlarm(40));
 #endif
         MiniOSWaitForInterrupt();
@@ -86,7 +96,9 @@ void WriteText(const char* text) noexcept {
  * @param value Value to format as unsigned base ten.
  */
 void WriteNumber(uint32_t value) noexcept {
-    // A uint32_t takes at most ten decimal digits. Write backward to avoid a second buffer.
+    /*
+     * A uint32_t takes at most ten decimal digits. Write backward to avoid a second buffer.
+     */
     char  digits[11];
     char* cursor = digits + sizeof(digits) - 1;
     *cursor      = '\0';

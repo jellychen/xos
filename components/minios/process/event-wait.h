@@ -10,9 +10,14 @@
 
 namespace XOS::MiniOS::Detail {
 
-/** @brief Reads an optional timeout once across syscall retries. */
+/**
+ * @brief Reads an optional timeout once across syscall retries.
+ */
 int ReadWaitDeadline(Thread& thread, uintptr_t address) noexcept;
-/** @brief Checks expiration, temporary signal masks and terminal wakeups. */
+
+/**
+ * @brief Checks expiration, temporary signal masks and terminal wakeups.
+ */
 bool WaitForReadiness(Thread& thread, bool armConsole) noexcept;
 
 /**

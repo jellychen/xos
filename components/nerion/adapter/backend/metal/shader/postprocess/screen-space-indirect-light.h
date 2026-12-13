@@ -17,7 +17,7 @@ struct IndirectLightUniforms {
     float4x4 clipToWorld;
     float4 trace;   // Near plane, far plane, radius, thickness.
     float4 resolve; // Strength, projected pixel scale, gather downsampling, denoise axis.
-    float4 projection; // Nonzero X selects orthographic projection.
+    float4 projection; // X selects orthographic projection, Z enables extra diffuse returns.
 };
 
 // Use the same full-resolution pixel for the gather and its upsampling guides.
@@ -57,7 +57,8 @@ float3 IndirectTrace(float4 start, float3 direction, constant IndirectLightUnifo
 
     // Spend the most depth reads near the receiving surface and skip its first pixel.
     const float skip = 1.25 / span;
-    const uint steps = uint(clamp(ceil(span * end * 0.5), 2.0, 8.0));
+    const bool relay = view.projection.z > 0.0;
+    const uint steps = uint(clamp(ceil(span * end * 0.5), 2.0, relay ? 12.0 : 8.0));
     float previous = skip;
     const float3 initial = first + projected * skip;
     bool inFront = initial.z < depth.sample(point, initial.xy, level(0));
@@ -69,7 +70,7 @@ float3 IndirectTrace(float4 start, float3 direction, constant IndirectLightUnifo
         if (inFront && p.z >= stored && stored < 1.0) {
             float low = previous;
             float high = t;
-            for (uint refinement = 0; refinement < 3; ++refinement) {
+            for (uint refinement = 0; refinement < (relay ? 6u : 3u); ++refinement) {
                 const float mid = (low + high) * 0.5;
                 const float3 q = first + projected * mid;
                 if (q.z < depth.sample(point, q.xy, level(0))) {
@@ -113,7 +114,14 @@ float3 IndirectTrace(float4 start, float3 direction, constant IndirectLightUnifo
                  */
                 float transfer = dot(source.xyz, source.xyz) > 0.5 ?
                     max(smoothstep(0.0, 0.15, NxrMaxComponent(albedo)), smoothstep(0.25, 0.6, source.w)) : 1.0;
-                return max(color.read(pixel).rgb, float3(0.0)) * (transfer * facing * edge * falloff * confidence);
+                /*
+                 * Approximate the next two returns with the local diffuse reflectance.
+                 * Truncating after rho squared bounds the gain even for white surfaces.
+                 * Unlit hits and the separate emissive integral keep their original energy.
+                 */
+                const float3 rho = relay && dot(normal, normal) > 0.5 ? saturate(albedo) : float3(0.0);
+                return max(color.read(pixel).rgb, float3(0.0)) * (1.0 + rho * (1.0 + rho))
+                    * (transfer * facing * edge * falloff * confidence);
             }
         }
         inFront = p.z < stored;

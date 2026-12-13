@@ -1,20 +1,21 @@
 /**
  * @file pipeline.cc
- * @brief Static viewport, vertex layout and premultiplied Vulkan blending.
+ * @brief Dynamic viewport, vertex layout and premultiplied Vulkan blending.
  */
 
 #include "pipeline.h"
-#include "../../geometry/instance.h"
+#include "../../core/instance.h"
 
 namespace XOS::Picasso::Xpu::Detail {
 
 /**
- * @brief Create a fixed-state pipeline from offline SPIR-V.
+ * @brief Create a shared strip pipeline from offline SPIR-V.
  * @param gpu Submission device.
  * @param pass Compatible pass.
- * @param layout Empty binding layout.
- * @param extent Target dimensions.
+ * @param layout Layout shared by solid and sampled draws.
  * @param samples Coverage samples.
+ * @param blendEnabled Enable premultiplied source-over blending.
+ * @param sampled Read packed pixels and composite in the fragment stage.
  * @return Exclusive pipeline.
  * @throws std::runtime_error On native failure.
  */
@@ -22,8 +23,9 @@ vk::UniquePipeline MakeStripPipeline(
     vk::Device              gpu,
     vk::RenderPass          pass,
     vk::PipelineLayout      layout,
-    vk::Extent2D            extent,
-    vk::SampleCountFlagBits samples) {
+    vk::SampleCountFlagBits samples,
+    bool                    blendEnabled,
+    bool                    sampled) {
     /*
      * Shader modules can be released once the graphics pipeline is complete.
      */
@@ -33,8 +35,12 @@ vk::UniquePipeline MakeStripPipeline(
     static constexpr std::uint32_t kFragment[] = {
 #include "shader/frag.inc"
     };
+    static constexpr std::uint32_t kSample[] = {
+#include "shader/sample.inc"
+    };
     auto vertex   = gpu.createShaderModuleUnique({{}, sizeof(kVertex), kVertex});
-    auto fragment = gpu.createShaderModuleUnique({{}, sizeof(kFragment), kFragment});
+    auto fragment = gpu.createShaderModuleUnique(
+        {{}, sampled ? sizeof(kSample) : sizeof(kFragment), sampled ? kSample : kFragment});
     const vk::PipelineShaderStageCreateInfo stages[] = {
         {{},   vk::ShaderStageFlagBits::eVertex,   *vertex, "main"},
         {{}, vk::ShaderStageFlagBits::eFragment, *fragment, "main"}
@@ -53,12 +59,13 @@ vk::UniquePipeline MakeStripPipeline(
     const vk::PipelineVertexInputStateCreateInfo   input{{}, 1, &binding, 3, attributes};
     const vk::PipelineInputAssemblyStateCreateInfo assembly{
         {}, vk::PrimitiveTopology::eTriangleStrip};
-    const vk::Viewport viewport{0, 0, float(extent.width), float(extent.height), 0, 1};
-    const vk::Rect2D   scissor{
-          {0, 0},
-          extent
-    };
-    const vk::PipelineViewportStateCreateInfo view{{}, 1, &viewport, 1, &scissor};
+    /*
+     * All layer crops share a single set of pipelines. The active command
+     * buffer supplies one viewport and scissor for the current attachment.
+     */
+    constexpr vk::DynamicState states[] = {vk::DynamicState::eViewport, vk::DynamicState::eScissor};
+    const vk::PipelineDynamicStateCreateInfo  dynamic{{}, 2, states};
+    const vk::PipelineViewportStateCreateInfo view{{}, 1, nullptr, 1, nullptr};
     vk::PipelineRasterizationStateCreateInfo  raster;
     raster.lineWidth = 1;
     const vk::PipelineMultisampleStateCreateInfo coverage{{}, samples};
@@ -67,7 +74,7 @@ vk::UniquePipeline MakeStripPipeline(
      * Identical blend factors apply to premultiplied RGB and alpha.
      */
     vk::PipelineColorBlendAttachmentState attachment;
-    attachment.blendEnable         = true;
+    attachment.blendEnable         = blendEnabled;
     attachment.srcColorBlendFactor = attachment.srcAlphaBlendFactor = vk::BlendFactor::eOne;
     attachment.dstColorBlendFactor = attachment.dstAlphaBlendFactor =
         vk::BlendFactor::eOneMinusSrcAlpha;
@@ -86,7 +93,7 @@ vk::UniquePipeline MakeStripPipeline(
         &coverage,
         nullptr,
         &blend,
-        nullptr,
+        &dynamic,
         layout,
         pass};
     return gpu.createGraphicsPipelineUnique({}, pipeline).value;

@@ -23,34 +23,12 @@ int IoVectors::Import(const AddressSpace& space, uintptr_t address, unsigned cou
         return -Abi::kInvalid;
     }
     const auto bytes = count * sizeof(IoVector);
-    if (bytes <= sizeof(local_)) {
-        return space.Read(local_, address, bytes) ? 0 : -Abi::kFault;
-    }
-    if (!space.Allows(address, bytes, MemoryAccess::READ_ONLY)) {
+    if (bytes > sizeof(local_) && !space.Allows(address, bytes, MemoryAccess::READ_ONLY)) {
         return -Abi::kFault;
     }
-    while (count) {
-        const auto frame = ClaimKernelFrame();
-        if (!frame) {
-            return -Abi::kNoMemory;
-        }
-        auto* page           = new (reinterpret_cast<void*>(frame)) IoVector[kEntries];
-        pages_[used_++]      = page;
-        const unsigned chunk = count < kEntries ? count : kEntries;
-        if (!space.Read(page, address, chunk * sizeof(IoVector))) {
-            return -Abi::kFault;
-        }
-        address += chunk * sizeof(IoVector);
-        count -= chunk;
-    }
-    return 0;
-}
-
-/** @brief Returns borrowed frames after completing or parking a transfer. */
-void IoVectors::Release() noexcept {
-    while (used_) {
-        ReleaseKernelFrame(reinterpret_cast<uintptr_t>(pages_[--used_]));
-    }
+    return Capture(address, count, [&](void* output, uintptr_t source, size_t length) {
+        return space.Read(output, source, length);
+    });
 }
 
 /**
@@ -73,6 +51,9 @@ bool ScatterInput(
         for (unsigned i = 0; i < entries && offset < length; ++i) {
             const auto&  vector = vectors[i];
             const size_t part   = vector.size_ < length - offset ? vector.size_ : length - offset;
+            if (!part) {
+                continue;
+            }
             if (phase == 0 ? !space.PrepareWrite(vector.address_, part)
                            : !space.WriteDirect(vector.address_, input + offset, part)) {
                 return false;

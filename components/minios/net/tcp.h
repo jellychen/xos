@@ -18,7 +18,7 @@ struct TcpStream;
  * @brief Allocates a closed stream to be bound, listened on or connected.
  * @return Owned stream reference or null on exhaustion.
  */
-[[nodiscard]] TcpStream* OpenTcp() noexcept;
+[[nodiscard]] TcpStream* OpenTcp(bool ipv6 = false) noexcept;
 
 /**
  * @brief Assigns a local address and port.
@@ -132,12 +132,13 @@ void WriteTcp(TcpStream& stream, const uint8_t* bytes, size_t size) noexcept;
 [[nodiscard]] int TcpReceiveSize(const TcpStream& stream, size_t requested) noexcept;
 
 /**
- * @brief Copies and consumes bytes validated by TcpReceiveSize().
+ * @brief Copies bytes validated by TcpReceiveSize() without consuming them.
  * @param stream Connected stream.
  * @param bytes Destination for size bytes.
  * @param size Count admitted by TcpReceiveSize().
  */
-void ReadTcp(TcpStream& stream, uint8_t* bytes, size_t size) noexcept;
+void PeekTcp(const TcpStream& stream, uint8_t* bytes, size_t size) noexcept;
+void ConsumeTcp(TcpStream& stream, size_t size) noexcept;
 
 /**
  * @brief Ends reception, sending, or both directions of a connection.
@@ -160,7 +161,12 @@ void CloseTcp(TcpStream& stream) noexcept;
  * @param packet Borrowed transport bytes.
  * @param size TCP wire size in bytes.
  */
-void ReceiveTcp(uint32_t source, uint32_t destination, const uint8_t* packet, size_t size) noexcept;
+void ReceiveTcp(
+    uint32_t       source,
+    uint32_t       destination,
+    const uint8_t* packet,
+    size_t         size,
+    bool           ipv6 = false) noexcept;
 
 /**
  * @brief Processes timers and reports whether socket operations can make progress.
@@ -177,7 +183,9 @@ void ReceiveTcp(uint32_t source, uint32_t destination, const uint8_t* packet, si
  */
 [[nodiscard]] uint16_t TcpEvents(TcpStream& stream, uint16_t requested) noexcept;
 
-/** @brief Whether there may be TCP work or pending wakeups. */
+/**
+ * @brief Whether there may be TCP work or pending wakeups.
+ */
 [[nodiscard]] bool HasTcpWork() noexcept;
 
 }  // namespace XOS::MiniOS::Detail

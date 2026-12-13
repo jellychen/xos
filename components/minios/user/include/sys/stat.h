@@ -31,50 +31,62 @@ struct stat {
      * @brief Filesystem-local inode.
      */
     ino_t st_ino;
+
     /**
      * @brief Content size in bytes.
      */
     off_t st_size;
+
     /**
      * @brief Type and permission bits.
      */
     mode_t st_mode;
+
     /**
      * @brief Visible directory link count.
      */
     nlink_t st_nlink;
+
     /**
      * @brief Filesystem device.
      */
     dev_t st_dev;
+
     /**
      * @brief Device ID for special nodes.
      */
     dev_t st_rdev;
+
     /**
      * @brief Owning user.
      */
     uid_t st_uid;
+
     /**
      * @brief Owning group.
      */
     gid_t st_gid;
+
     /**
      * @brief Preferred I/O block size.
      */
     blksize_t st_blksize;
+
     /**
      * @brief Allocated 512-byte blocks.
      */
     blkcnt_t st_blocks;
+
     /**
      * @brief Last-access timestamp.
      */
     struct timespec st_atim;
+
     /**
      * @brief Last data modification timestamp.
      */
     struct timespec st_mtim;
+
     /**
      * @brief Last metadata modification timestamp.
      */

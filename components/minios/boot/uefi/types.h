@@ -32,14 +32,17 @@ struct Guid {
      * @brief First GUID field in native order.
      */
     uint32_t first_;
+
     /**
      * @brief Second GUID field in native order.
      */
     uint16_t second_;
+
     /**
      * @brief Third GUID field in native order.
      */
     uint16_t third_;
+
     /**
      * @brief Remaining fields in byte order.
      */

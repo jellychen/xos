@@ -93,6 +93,19 @@ public:
         Resolution             resolution = Resolution::AUTO);
 
     /**
+     * @brief Load a prefiltered linear HDR cube without repeating the GGX convolution.
+     * @param bytes Borrowed KTX2 file containing six UASTC HDR 4x4 faces per level.
+     * @return Immutable environment for Scene::environment_ and Scene::background_environment_.
+     * @details Use 256 or 512 texel faces down to 8 texels. The normalized mip index
+     * must equal roughness * (2 - roughness). Ordinary box mipmaps are unsuitable.
+     * Input uses the authored cube convention with X reversed relative to a live probe.
+     * The original panorama is unavailable, so directional shadow sources are empty.
+     * @throws std::runtime_error If KTX2 is disabled or the cube cannot be decoded.
+     */
+    [[nodiscard]] static std::shared_ptr<const Environment> FromPrefilteredKtx2(
+        std::span<const std::uint8_t> bytes);
+
+    /**
      * @brief Decode and prefilter a local Radiance HDR or sRGB-base Ultra HDR JPEG panorama.
      * @param path Local equirectangular environment image.
      * @param resolution Maximum face detail and texture footprint policy.

@@ -80,6 +80,26 @@ public:
     }
 
     /**
+     * @brief Verify support for filtering both scalar formats and transfer colors.
+     * @return Maximum 3D texture axis or zero for portable projection.
+     */
+    [[nodiscard]] int MaxVolumeTextureExtent() const noexcept override {
+        for (auto format : {DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R32_FLOAT,
+                            DXGI_FORMAT_R32G32B32A32_FLOAT}) {
+            D3D12_FEATURE_DATA_FORMAT_SUPPORT support{format};
+            const auto required = D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE |
+                (format == DXGI_FORMAT_R32G32B32A32_FLOAT ? D3D12_FORMAT_SUPPORT1_TEXTURE2D
+                                                          : D3D12_FORMAT_SUPPORT1_TEXTURE3D);
+            if (FAILED(stream_.device_->CheckFeatureSupport(
+                    D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support))) ||
+                (support.Support1 & required) != required) {
+                return 0;
+            }
+        }
+        return D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION;
+    }
+
+    /**
      * @brief Advertise linear HDR color attachments for transform and View composition.
      * @return True for the required RGBA16F capability of this device.
      */
@@ -280,6 +300,22 @@ public:
 
         auto       start  = profile ? Clock::now() : Clock::time_point{};
         const auto images = Admit(frame);
+        /*
+         * The queue may still own the last retained writer. Waiting for its
+         * existing signal avoids issuing a new empty list and fence.
+         */
+        if (frame.passes_.empty() && frame.skia_.empty() && frame.HasRetainedOutput() &&
+            frame.targets_[frame.output_target_].initialized_) {
+            if (profile) {
+                *profile = {};
+                profile->prepare_ms_ = OffscreenCompletionProfile::Lap(start);
+            }
+            stream_.Drain();
+            if (profile) {
+                profile->wait_ms_ = OffscreenCompletionProfile::Lap(start);
+            }
+            return;
+        }
         const auto value  = Record(frame, [&](D3D::FrameSlot& slot) {
             if (profile) {
                 profile->prepare_ms_ = OffscreenCompletionProfile::Lap(start);
@@ -357,10 +393,12 @@ public:
             0, layout.Footprint.RowPitch * std::size_t(size.height_ - 1) + rowBytes};
         void* mapped{};
         D3D::Check(pixels->Map(0, &readRange, &mapped), "map captured image");
+        const bool bottomUp = frame.targets_[frame.output_target_].bottom_up_readback_;
         for (int y = 0; y < size.height_; ++y) {
+            const auto sourceRow = bottomUp ? size.height_ - 1 - y : y;
             std::memcpy(
                 result.pixels_.data() + y * rowBytes,
-                static_cast<const std::byte*>(mapped) + y * layout.Footprint.RowPitch,
+                static_cast<const std::byte*>(mapped) + sourceRow * layout.Footprint.RowPitch,
                 rowBytes);
         }
         const D3D12_RANGE noWrite{0, 0};

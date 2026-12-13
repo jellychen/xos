@@ -15,6 +15,8 @@
 #include "../renderable/line.h"
 #include "../renderable/line-2.h"
 #include "../renderable/points.h"
+#include "../renderable/volume.h"
+#include "../adapter/volume-draw.h"
 #include "../renderable/reflector.h"
 #include "../renderable/sprite.h"
 #include "../renderable/sprite-transform.h"
@@ -85,6 +87,11 @@ struct CameraMaterial {
      * @brief Pending camera material snapshots. One entry can serve every placement in a group.
      */
     std::vector<DrawMaterial> overrides_;
+
+    /**
+     * @brief Use procedural volume packets only on compatible camera passes.
+     */
+    int volume_extent_{};
 
     /**
      * @brief Find the camera replacement for an authored material.
@@ -636,6 +643,7 @@ void AddDiffuseProbe(const LightProbe& light, SceneLighting& lighting) {
  * @param shadows Shadow plan when the current scene enables shadows.
  * @param camera View camera used to fit parallel shadow cascades.
  * @param aspect Physical aspect used for the view camera projection.
+ * @param highQuality Use a solid-angle transition for the soft spot rim.
  */
 void CollectLight(
     const Object3D& node,
@@ -644,7 +652,8 @@ void CollectLight(
     SceneLighting& lighting,
     ShadowPlan* shadows,
     const Camera& camera,
-    float aspect) {
+    float aspect,
+    bool highQuality) {
     // A light with no emitted energy can still supply a mask to a shadow-only receiver.
     const bool casts = shadows && node.cast_shadow_;
     if (const auto* light = dynamic_cast<const DirectionalLight*>(&node)) {
@@ -724,9 +733,16 @@ void CollectLight(
                 light->color_,
                 light->intensity_,
                 light->decay_);
-            lighting.cones_[index] = {direction, std::cos(angle)};
+            /*
+             * A spherical cap subtends 2 pi (1 - cos theta). Interpolate in
+             * solid angle for a uniform fraction of feathered light in high
+             * quality. Normal mode retains the authored angular transition.
+             */
+            const float outer = std::cos(angle);
+            const float blend      = std::clamp(light->penumbra_, 0.0f, 1.0f);
+            lighting.cones_[index] = {direction, outer};
             lighting.energy_[index].w =
-                std::cos(angle * (1.0f - std::clamp(light->penumbra_, 0.0f, 1.0f)));
+                highQuality ? std::lerp(outer, 1.0f, blend) : std::cos(angle * (1.0f - blend));
             if (casts) {
                 const auto face = AddShadow(*shadows, index, light->shadow_, 1);
                 shadows->uniforms_.transforms_[face] =
@@ -1005,7 +1021,8 @@ void CompleteInstanceProjection(
  * @param targetSize Full physical raster extent for projecting Gaussian covariance.
  * @param groupOrder Priority inherited from the closest Group on one of the camera's layers.
  * @param coverageOnly Whether to collect drawable silhouettes independently of opacity.
- * @param reflected Whether to exclude mirror surfaces from a planar capture.
+ * @param reflected Capture camera selecting the permitted nested reflector, if any.
+ * @param highQuality Apply the high quality light distribution to this subtree.
  * @param selectedLevel Whether a multi-level LOD selected this subtree's root for the camera.
  */
 void Collect(
@@ -1031,7 +1048,8 @@ void Collect(
     PixelSize                  targetSize,
     float                      groupOrder,
     bool                       coverageOnly,
-    bool                       reflected,
+    const ReflectedCamera*     reflected,
+    bool                       highQuality,
     bool                       selectedLevel = false) {
     if (!node.visible_ && !selectedLevel) {
         return;
@@ -1096,7 +1114,8 @@ void Collect(
             const float opacity     = nodeOpacity * authored.Opacity();
             // Invisible material slots leave both color and shadow untouched. A scene override
             // can still replace a visible material whose own alpha would remove its color draw.
-            if (!authored.visible_ || !range.count_ || (reflected && mirror && !replacement) ||
+            if (!authored.visible_ || !range.count_ ||
+                (reflected && mirror && mirror != reflected->secondary_ && !replacement) ||
                 (!coverageOnly && opacity <= 0 && (!replacement || nodeOpacity <= 0))) {
                 return;
             }
@@ -1433,6 +1452,35 @@ void Collect(
         recordMesh(mesh);
     } else if (const auto* batch = dynamic_cast<const BatchedMesh*>(&node); batch && match) {
         batch->ForEachGroup([&](const InstancedMesh& mesh, auto) { recordMesh(&mesh); });
+    } else if (const auto* volume = dynamic_cast<const Volume*>(&node); volume && match) {
+        /*
+         * Submit the actual intersection positions. Ordinary opaque meshes
+         * and independently projected volumes now share the device depth test.
+         */
+        if (nodeOpacity > 0) {
+            /*
+             * Blended placements require a single nearest sample across the batch.
+             * Independent device fragments would instead blend every intersection.
+             */
+            auto packet = cameraMaterial.volume_extent_ && nodeOpacity == 1
+                              ? VolumeDraw::Prepare(*volume, cameraMaterial.volume_extent_)
+                              : nullptr;
+            auto geometry = packet ? VolumeDraw::Proxy()
+                                   : volume->Project(lighting.world_to_clip_ * world, targetSize);
+            if (geometry) {
+                MeshMaterial material{MeshBasicMaterial{}};
+                material.opacity_ = nodeOpacity;
+                material.transparent_ = nodeOpacity < 1;
+                PointDraw samples{};
+                samples.volume_        = std::move(packet);
+                samples.size_          = pointCulling.PixelDiameter();
+                samples.vertex_colors_ = true;
+                auto record = DrawMaterial{std::move(material), std::move(samples), std::vector<DrawRange>{}};
+                draws.push_back({geometry, std::move(record), world, world});
+                draws.back().range_  = geometry->GetDrawRange();
+                draws.back().object_ = volume;
+            }
+        }
     } else if (const auto* cloud = dynamic_cast<const GaussianSplats*>(&node); cloud && match) {
         if (!coverageOnly && nodeOpacity > 0) {
             auto geometry = GaussianProjectionCache::Project(*cloud, lighting.world_to_clip_ * world,
@@ -1634,6 +1682,7 @@ void Collect(
                     groupOrder,
                     coverageOnly,
                     reflected,
+                    highQuality,
                     managedVisibility);
             } else {
                 // Preserve tree order for ordinary children and the selected alternative.
@@ -1665,6 +1714,7 @@ void Collect(
                             groupOrder,
                             coverageOnly,
                             reflected,
+                            highQuality,
                             active && managedVisibility);
                     }
                 }
@@ -1674,7 +1724,7 @@ void Collect(
     } else if (match && dynamic_cast<const Group*>(&node)) {
         groupOrder = order;
     } else if (match && !coverageOnly) {
-        CollectLight(node, parent, world, lighting, shadows, camera, aspect);
+        CollectLight(node, parent, world, lighting, shadows, camera, aspect, highQuality);
     }
     // Triangle placements stamp their priority when appended so dense draw lists need no revisit.
     if (!mesh && firstDraw < draws.size() && !dynamic_cast<const BatchedMesh*>(&node)) {
@@ -1710,7 +1760,8 @@ void Collect(
             targetSize,
             groupOrder,
             coverageOnly,
-            reflected);
+            reflected,
+            highQuality);
     }
 }
 
@@ -1736,6 +1787,7 @@ void Collect(
  * @param background Optional sky packet prepared by the renderer owning its environment.
  * @param traceCapture Capture world-space packets without raster passes or camera culling.
  * @param environmentShadows Allow the View to opt out of distant-source shadow maps.
+ * @param volumeExtent Device limit per grid axis. Zero forces portable projection.
  * @return Camera count and transmission start, without any shadow-only packets.
  */
 SceneDrawRange AppendSceneDraws(
@@ -1757,7 +1809,8 @@ SceneDrawRange AppendSceneDraws(
     bool                         coverageOnly,
     const Draw*                  background,
     bool                         traceCapture,
-    bool                         environmentShadows) {
+    bool                         environmentShadows,
+    int                          volumeExtent) {
     if (!coverageOnly && scene.environment_) {
         lighting.environment_ = {
             std::max(0.0f, scene.environment_intensity_),
@@ -1836,7 +1889,8 @@ SceneDrawRange AppendSceneDraws(
     const auto*      override = scene.override_material_ && !coverageOnly
                                     ? &scene.override_material_->Published()
                                     : nullptr;
-    CameraMaterial   cameraMaterial{override, {}};
+    CameraMaterial cameraMaterial{
+        override, {}, override || coverageOnly || traceCapture ? 0 : volumeExtent};
     DrawMaterialPool materialPool;
     // Cache frame-local pose data before any camera or light pass can borrow its storage.
     JointPaletteCache      jointPalettes;
@@ -1868,7 +1922,8 @@ SceneDrawRange AppendSceneDraws(
         targetSize,
         0.0f,
         coverageOnly,
-        reflected != nullptr);
+        reflected,
+        !traceCapture && scene.IsHighQualityRenderingEnabled());
     const auto count = draws.size() - first;
     if (traceCapture) {
         // The integrator traces secondary rays in world space and applies clipping at each hit.

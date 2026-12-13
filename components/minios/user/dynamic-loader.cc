@@ -2,6 +2,7 @@
  * @file dynamic-loader.cc
  * @brief Eager local ELF64 loading for native PIE and AArch64 shared objects.
  */
+
 #include "user/include/dlfcn.h"
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
@@ -19,6 +20,7 @@
 #include "kernel/text.h"
 
 namespace {
+
 using XOS::MiniOS::Detail::MatchesText;
 using namespace XOS::MiniOS::Detail::Elf;
 constexpr size_t kPage     = 4096;
@@ -28,22 +30,90 @@ constexpr size_t kMaxImage = 16 * 1024 * 1024;
  * @brief One local library. Metadata is read only after relocation and protection.
  */
 struct Library {
-    Library*             next_;
-    Library*             loading_parent_;
-    Library**            scope_;
-    size_t               direct_, visible_;
-    unsigned             opens_;
-    size_t               entry_;
-    Program              tls_;
-    TlsBlock*            blocks_;
+    /**
+     * @brief Next module in the loader registry.
+     */
+    Library* next_;
+
+    /**
+     * @brief Importer used to track the dependency chain.
+     */
+    Library* loading_parent_;
+
+    /**
+     * @brief Ordered module search scope for symbol resolution.
+     */
+    Library** scope_;
+
+    /**
+     * @brief Direct dependency count at the front of the scope.
+     */
+    size_t direct_;
+
+    /**
+     * @brief Total number of dependencies visible to lookup.
+     */
+    size_t visible_;
+
+    /**
+     * @brief Outstanding explicit opens of the module.
+     */
+    unsigned opens_;
+
+    /**
+     * @brief Entry location from the executable header.
+     */
+    size_t entry_;
+
+    /**
+     * @brief Program header describing the TLS template.
+     */
+    Program tls_;
+
+    /**
+     * @brief Per-thread instances of the TLS template.
+     */
+    TlsBlock* blocks_;
+
+    /**
+     * @brief Descriptor arguments retained for imported TLS symbols.
+     */
     TlsBinding<Library>* bindings_;
-    unsigned             references_;
-    char                 path_[256];
-    Span                 image_;
-    Symbol*              symbols_;
-    size_t               count_;
-    char*                strings_;
-    size_t               bytes_;
+
+    /**
+     * @brief References keeping the module loaded.
+     */
+    unsigned references_;
+
+    /**
+     * @brief Terminated path identifying the module.
+     */
+    char path_[256];
+
+    /**
+     * @brief Mapped image used for range validation.
+     */
+    Span image_;
+
+    /**
+     * @brief Dynamic symbol table in the mapped image.
+     */
+    Symbol* symbols_;
+
+    /**
+     * @brief Number of dynamic symbols available.
+     */
+    size_t count_;
+
+    /**
+     * @brief Dynamic string table addressed by name offsets.
+     */
+    char* strings_;
+
+    /**
+     * @brief Valid extent of the string table in bytes.
+     */
+    size_t bytes_;
 };
 
 constinit Library*        g_loaded = nullptr;
@@ -86,7 +156,9 @@ Library*        Acquire(const char* path, Library* parent, bool pie) noexcept;
 void            Release(Library* lib) noexcept;
 extern "C" void MiniOSTlsResolver();
 
-/** @brief Keep direct references first, then add transitive imports breadth first. */
+/**
+ * @brief Keep direct references first, then add transitive imports breadth first.
+ */
 bool Append(Library& lib, Library* dependency) noexcept {
     for (size_t i = 0; i < lib.visible_; ++i) {
         if (lib.scope_[i] == dependency) {
@@ -98,12 +170,15 @@ bool Append(Library& lib, Library* dependency) noexcept {
     if (!scope) {
         return false;
     }
+
     lib.scope_            = scope;
     scope[lib.visible_++] = dependency;
     return true;
 }
 
-/** @brief Resolve plain sonames relative to the loading file without consulting the environment. */
+/**
+ * @brief Resolve plain sonames relative to the loading file without consulting the environment.
+ */
 bool Dependencies(Library& lib, const uint64_t* tags) noexcept {
     for (size_t i = 0; tags[i]; i += 2) {
         if (tags[i] != 1) {
@@ -112,6 +187,7 @@ bool Dependencies(Library& lib, const uint64_t* tags) noexcept {
         if (tags[i + 1] >= lib.bytes_) {
             return false;
         }
+
         const auto* name = lib.strings_ + tags[i + 1];
         char        path[sizeof(lib.path_)]{};
         size_t      prefix = 0;
@@ -134,6 +210,7 @@ bool Dependencies(Library& lib, const uint64_t* tags) noexcept {
         if (!child) {
             return false;
         }
+
         const bool added = Append(lib, child);
         if (lib.direct_ == lib.visible_) {
             Release(child);
@@ -141,6 +218,7 @@ bool Dependencies(Library& lib, const uint64_t* tags) noexcept {
         if (!added) {
             return false;
         }
+
         lib.direct_ = lib.visible_;
     }
     for (size_t i = 0; i < lib.visible_; ++i) {
@@ -154,7 +232,9 @@ bool Dependencies(Library& lib, const uint64_t* tags) noexcept {
     return true;
 }
 
-/** @brief Search visible definitions and remember which image owns a TLS offset. */
+/**
+ * @brief Search visible definitions and remember which image owns a TLS offset.
+ */
 const Symbol* Lookup(Library& root, const char* name, Library*& owner) noexcept {
     for (size_t n = 0; n <= root.visible_; ++n) {
         auto& lib = n ? *root.scope_[n - 1] : root;
@@ -174,7 +254,9 @@ const Symbol* Lookup(Library& root, const char* name, Library*& owner) noexcept 
     return nullptr;
 }
 
-/** @brief Apply AArch64 RELA records only to writable ranges of the importing image. */
+/**
+ * @brief Apply AArch64 RELA records only to writable ranges of the importing image.
+ */
 bool Relocate(
     Library&       lib,
     const Program* plan,
@@ -187,6 +269,7 @@ bool Relocate(
     if (bytes % sizeof(Relocation) || !Contains(plan, count, address, bytes, 4)) {
         return false;
     }
+
     const auto* records = lib.image_.At<Relocation>(address, bytes / sizeof(Relocation));
     if (!records) {
         return false;
@@ -198,6 +281,7 @@ bool Relocate(
         if (!type) {
             continue;
         }
+
         const size_t words  = type == 1031 ? 2 : 1;
         auto*        output = lib.image_.At<uint64_t>(entry.target_, words);
         if (!output || !Contains(plan, count, entry.target_, sizeof(*output) * words, 2)) {
@@ -216,6 +300,7 @@ bool Relocate(
             if (sym->name_ >= lib.bytes_) {
                 return false;
             }
+
             const auto* def = Lookup(lib, lib.strings_ + sym->name_, owner);
             if (!def) {
                 if ((sym->info_ >> 4) != 2 || type == 1031) {
@@ -261,11 +346,13 @@ bool Load(Library& lib, Span file, bool pie) noexcept {
         header[9] != 183 || header[27] != sizeof(Program)) {
         return false;
     }
+
     const size_t count = header[28];
     const auto*  plan  = file.At<Program>(*file.At<uint64_t>(32), count);
     if (!plan || !count || count > 128) {
         return false;
     }
+
     const Program* dynamic     = nullptr;
     bool           interpreter = false;
     size_t         size        = 0;
@@ -286,6 +373,7 @@ bool Load(Library& lib, Span file, bool pie) noexcept {
                 !file.At<unsigned char>(p.offset_, p.bytes_)) {
                 return false;
             }
+
             lib.tls_ = p;
         }
         if (p.type_ != 1 || !p.memory_) {
@@ -312,6 +400,7 @@ bool Load(Library& lib, Span file, bool pie) noexcept {
     if (memory == MAP_FAILED) {
         return false;
     }
+
     lib.image_ = {static_cast<unsigned char*>(memory), size};
     for (size_t i = 0; i < count; ++i) {
         const auto& p = plan[i];
@@ -331,7 +420,10 @@ bool Load(Library& lib, Span file, bool pie) noexcept {
             ended = true;
             break;
         }
-        // Constructors, REL/RELR and text relocations need other loader stages.
+
+        /*
+         * Constructors, REL/RELR and text relocations need other loader stages.
+         */
         if (tag == 12 || tag == 13 || tag == 17 || tag == 22 || tag == 25 || tag == 26 ||
             tag == 32 || tag == 36) {
             return false;
@@ -346,6 +438,7 @@ bool Load(Library& lib, Span file, bool pie) noexcept {
         (fields[2] && fields[20] != 7)) {
         return false;
     }
+
     lib.count_   = hash[1];
     lib.bytes_   = fields[10];
     lib.symbols_ = lib.image_.At<Symbol>(fields[6], lib.count_);
@@ -375,7 +468,9 @@ bool Load(Library& lib, Span file, bool pie) noexcept {
     return true;
 }
 
-/** @brief Allocate a TLS template on first access and retain it until thread exit or unload. */
+/**
+ * @brief Allocate a TLS template on first access and retain it until thread exit or unload.
+ */
 unsigned char* ThreadStorage(Library& lib) noexcept {
     int* key = MiniOSErrno();
     for (auto* block = lib.blocks_; block; block = block->next_) {
@@ -389,6 +484,7 @@ unsigned char* ThreadStorage(Library& lib) noexcept {
     if (!block) {
         return nullptr;
     }
+
     auto* data = static_cast<unsigned char*>(aligned_alloc(alignment, bytes));
     if (!data) {
         free(block);
@@ -403,7 +499,9 @@ unsigned char* ThreadStorage(Library& lib) noexcept {
     return data;
 }
 
-/** @brief Remove a thread's instances, or all instances on final unload. */
+/**
+ * @brief Remove a thread's instances, or all instances on final unload.
+ */
 void DropStorage(Library& lib, int* key) noexcept {
     auto** link = &lib.blocks_;
     while (*link) {
@@ -418,7 +516,9 @@ void DropStorage(Library& lib, int* key) noexcept {
     }
 }
 
-/** @brief Roll back dependency references even for a partially relocated library. */
+/**
+ * @brief Roll back dependency references even for a partially relocated library.
+ */
 void Destroy(Library* lib) noexcept {
     while (lib->bindings_) {
         auto* binding  = lib->bindings_;
@@ -447,7 +547,9 @@ void Release(Library* lib) noexcept {
     }
 }
 
-/** @brief Reject cycles before opening a file and cap recursion on the small native stack. */
+/**
+ * @brief Reject cycles before opening a file and cap recursion on the small native stack.
+ */
 Library* Acquire(const char* path, Library* parent, bool pie) noexcept {
     size_t depth = 0;
     for (auto* node = parent; node; node = node->loading_parent_) {
@@ -480,6 +582,7 @@ Library* Acquire(const char* path, Library* parent, bool pie) noexcept {
     if (bytes == MAP_FAILED) {
         return nullptr;
     }
+
     auto* lib = static_cast<Library*>(calloc(1, sizeof(Library)));
     if (lib) {
         __builtin_memcpy(lib->path_, path, length + 1);

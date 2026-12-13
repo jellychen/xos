@@ -21,7 +21,7 @@ target("picasso_tests")
     set_exceptions("cxx")
     add_deps("picasso")
     add_files("picasso-tests.cc", "region-tests.cc", "recorder-tests.cc", "verified-blur-tests.cc")
-    add_files("pixel-buffer-tests.cc")
+    add_files("pixel-buffer-tests.cc", "image-effects-tests.cc", "portable-smoke.cc")
     add_tests("picasso", {timeout = 30})
 target_end()
 

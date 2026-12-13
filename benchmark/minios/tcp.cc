@@ -8,6 +8,7 @@
 #include "arch/arm64/clock.h"
 #include "kernel/frame-allocator.h"
 #include "net/ipv4.h"
+
 #include <cstdlib>
 #include "net/tcp-segment.h"
 #include "net/tcp.h"
@@ -34,8 +35,19 @@ namespace {
 using namespace Abi;
 
 struct Packet {
-    uint32_t             source_;
-    uint32_t             destination_;
+    /**
+     * @brief Source address supplied to the TCP checksum.
+     */
+    uint32_t source_;
+
+    /**
+     * @brief Destination address supplied to the TCP checksum.
+     */
+    uint32_t destination_;
+
+    /**
+     * @brief Owned TCP segment including its header.
+     */
     std::vector<uint8_t> bytes_;
 };
 
@@ -118,10 +130,25 @@ public:
         }
     }
 
-    TcpStream*     stream_;
+    /**
+     * @brief Connection owned by the simulated peer fixture.
+     */
+    TcpStream* stream_;
+
+    /**
+     * @brief First peer sequence after the handshake.
+     */
     const uint32_t peer_next_;
-    Endpoint       local_{};
-    uint32_t       send_base_{};
+
+    /**
+     * @brief Ephemeral port learned from the outgoing SYN.
+     */
+    Endpoint local_{};
+
+    /**
+     * @brief First local data sequence after the SYN.
+     */
+    uint32_t send_base_{};
 };
 
 void CheckReassembly() {
@@ -141,7 +168,9 @@ void CheckReassembly() {
     assert((TcpEvents(*flow.stream_, kPollReadMask) & kPollPeerClosed) != 0);
     assert(TcpReceiveSize(*flow.stream_, 16) == 10);
     uint8_t bytes[10];
-    ReadTcp(*flow.stream_, bytes, sizeof bytes);
+    PeekTcp(*flow.stream_, bytes, sizeof bytes);
+    assert(TcpReceiveSize(*flow.stream_, sizeof bytes) == sizeof bytes);
+    ConsumeTcp(*flow.stream_, sizeof bytes);
     flow.ExpectAck(seq + 11, 4096);
     assert(std::string_view(reinterpret_cast<const char*>(bytes), sizeof bytes) == "abcdefghij");
     assert(TcpReceiveSize(*flow.stream_, 16) == 0);
@@ -168,7 +197,9 @@ void CheckReceiveWindow() {
 
     uint8_t bytes[4096];
     assert(TcpReceiveSize(*flow.stream_, sizeof bytes) == sizeof bytes);
-    ReadTcp(*flow.stream_, bytes, sizeof bytes - 1);
+    PeekTcp(*flow.stream_, bytes, sizeof bytes - 1);
+    assert(TcpReceiveSize(*flow.stream_, sizeof bytes - 1) == sizeof bytes - 1);
+    ConsumeTcp(*flow.stream_, sizeof bytes - 1);
     flow.ExpectAck(seq + 4096, 4095);
     for (size_t index = 0; index < sizeof bytes - 2; ++index) {
         assert(bytes[index] == 'A');
@@ -178,7 +209,9 @@ void CheckReceiveWindow() {
     flow.Deliver(seq + 4095, ack, kAck | kFin, kWindow, "YZ");
     flow.ExpectAck(seq + 4098, 4094);
     assert(TcpReceiveSize(*flow.stream_, sizeof bytes) == 2);
-    ReadTcp(*flow.stream_, bytes, 2);
+    PeekTcp(*flow.stream_, bytes, 2);
+    assert(TcpReceiveSize(*flow.stream_, 2) == 2);
+    ConsumeTcp(*flow.stream_, 2);
     flow.ExpectAck(seq + 4098, 4096);
     assert(bytes[0] == 'Y' && bytes[1] == 'Z');
     assert(TcpReceiveSize(*flow.stream_, 1) == 0);
@@ -211,12 +244,16 @@ void CheckLossRecovery() {
     }
     flow.ExpectData(base, payload.data(), kTcpMss);
 
-    // The first retransmission fills only the first hole. A partial ACK uncovers a second.
+    /*
+     * The first retransmission fills only the first hole. A partial ACK uncovers a second.
+     */
     flow.Deliver(seq, base + 2 * kTcpMss, kAck, kWindow - 2 * kTcpMss);
     flow.ExpectData(base + 2 * kTcpMss, payload.data() + 2 * kTcpMss, kTcpMss);
     assert(g_link.empty());
 
-    // This leaves bytes outstanding on both sides of the circular queue wrap.
+    /*
+     * This leaves bytes outstanding on both sides of the circular queue wrap.
+     */
     flow.Deliver(seq, base + kWindow, kAck);
     flow.ExpectData(base + kWindow, payload.data() + kWindow, kTcpMss);
     flow.ExpectData(
@@ -263,12 +300,16 @@ void CheckPersistAndRetry() {
     flow.ExpectData(base, bytes, 1);
     assert(deadline == g_now + CounterInterval(4));
 
-    // The first octet is resent as soon as the window reopens.
+    /*
+     * The first octet is resent as soon as the window reopens.
+     */
     flow.Deliver(seq, base, kAck, 1);
     flow.ExpectData(base, bytes, 1);
     assert(g_link.empty());
 
-    // A temporarily full NIC queue must leave SND.NXT unchanged and request another attempt.
+    /*
+     * A temporarily full NIC queue must leave SND.NXT unchanged and request another attempt.
+     */
     assert(SendTcpSegment({kPeer, flow.local_, seq, base + 1, 2, 0, kAck, nullptr, 0}) == 0);
     const Packet update = TakePacket();
     g_busy              = true;
@@ -307,7 +348,9 @@ void CheckAdaptiveTimer() {
     flow.ExpectData(base + 1, &value, 1);
     assert(deadline == g_now + 400);
 
-    // The ACK for retransmitted data cannot measure its original round-trip time.
+    /*
+     * The ACK for retransmitted data cannot measure its original round-trip time.
+     */
     g_now += 8;
     flow.Deliver(seq, base + 2, kAck);
     WriteTcp(*flow.stream_, &value, 1);
@@ -332,6 +375,10 @@ uint64_t CounterNow() noexcept {
 
 uint64_t CounterInterval(unsigned seconds) noexcept {
     return 100 * seconds;
+}
+
+int SendIpv6(uint32_t, uint8_t, const uint8_t*, size_t) noexcept {
+    std::abort();
 }
 
 int SendIpv4(

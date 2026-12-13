@@ -12,6 +12,7 @@
 #include "shader/canvas-vertex-spirv.h"
 #include "shader/composite-vertex-spirv.h"
 #include "shader/composite-fragment-spirv.h"
+#include "shader/canvas-resolve-fragment-spirv.h"
 #include "shader/postprocess/fxaa-fragment-spirv.h"
 #include "shader/postprocess/color-effects-fragment-spirv.h"
 #include "shader/postprocess/halftone-atlas-fragment-spirv.h"
@@ -251,6 +252,8 @@ VkRenderPass VulkanCompositePipeline::PrepareRaster(
         std::span<const uint32_t> fragment = kCompositeFragmentSpirv;
         if (mode_ == Mode::CUSTOM_SHADER) {
             fragment = customFragment;
+        } else if (mode_ == Mode::CANVAS_RESOLVE) {
+            fragment = kCanvasResolveFragmentSpirv;
         } else if (mode_ == Mode::FXAA) {
             fragment = kFxaaFragmentSpirv;
         } else if (mode_ == Mode::COLOR_EFFECT) {
@@ -528,21 +531,79 @@ void VulkanCompositePipeline::Bind(
 }
 
 /**
- * @brief Draw the prepared source into its clipped destination.
- * @param commands Recording command buffer that receives the GPU work.
- * @param pass Recorded pass data, including the view bounds and render settings.
- * @param target Destination selected for this pass.
- * @param set Descriptor set for the textures or buffers consumed by the draw.
+ * @brief Blend ordered layers with one load/store pair, even when viewports overlap.
+ * @param commands Recording buffer with all layer inputs already transitioned.
+ * @param frame Owns the ordered composition operations.
+ * @param first First operation corresponding to the descriptor span.
+ * @param target Parent color attachment shared by this run.
+ * @param sets One preallocated descriptor per source in painter order.
  */
-void VulkanCompositePipeline::Draw(
-    VkCommandBuffer          commands,
-    const CompositePass&     pass,
-    const VulkanSceneTarget& target,
-    VkDescriptorSet          set) const {
-    const std::array filters{
-        pass.grayscale_, pass.opacity_, pass.film_offset_[0], pass.film_offset_[1]};
-    DrawQuad(commands, pass.destination_, pass.clip_, target, set, filters,
-             pass.clear_ ? &*pass.clear_ : nullptr);
+void VulkanCompositePipeline::DrawLayers(
+    VkCommandBuffer                  commands,
+    const Frame&                     frame,
+    std::size_t                      first,
+    const VulkanSceneTarget&         target,
+    std::span<const VkDescriptorSet> sets) const {
+    const auto& head = std::get<CompositePass>(frame.passes_[first]);
+    if (sets.size() == 1) {
+        /*
+         * Retain the narrow render area for a single clipped update.
+         */
+        const std::array filters{
+            head.grayscale_, head.opacity_, head.film_offset_[0], head.film_offset_[1]};
+        DrawQuad(
+            commands,
+            head.destination_,
+            head.clip_,
+            target,
+            sets.front(),
+            filters,
+            head.clear_ ? &*head.clear_ : nullptr);
+        return;
+    }
+    const auto   size = target.color_.size_;
+    VkClearValue clear{};
+    if (head.clear_) {
+        const auto c = *head.clear_;
+        clear.color  = {
+            {c.r_ * c.a_, c.g_ * c.a_, c.b_ * c.a_, c.a_}
+        };
+    }
+    const VkRenderPassBeginInfo render{
+        .sType           = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+        .renderPass      = head.clear_ ? clear_passes_[target.hdr_] : render_passes_[target.hdr_],
+        .framebuffer     = target.color_framebuffer_,
+        .renderArea      = {{0, 0}, {uint32_t(size.width_), uint32_t(size.height_)}},
+        .clearValueCount = head.clear_ ? 1u : 0u,
+        .pClearValues    = head.clear_ ? &clear : nullptr
+    };
+    vkCmdBeginRenderPass(commands, &render, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines_[target.hdr_]);
+    for (std::size_t i = 0; i < sets.size(); ++i) {
+        /*
+         * Each layer clips independently. The first clear must cover the whole
+         * attachment even when the first viewport covers only a small tile.
+         */
+        const auto&    layer = std::get<CompositePass>(frame.passes_[first + i]);
+        const auto&    clip  = layer.clip_;
+        const auto&    rect  = layer.destination_;
+        const VkRect2D scissor{
+            {              clip.x_,                clip.y_},
+            {uint32_t(clip.width_), uint32_t(clip.height_)}
+        };
+        const VkViewport viewport{
+            float(rect.x_), float(rect.y_), float(rect.width_), float(rect.height_), 0, 1};
+        const std::array filters{
+            layer.grayscale_, layer.opacity_, layer.film_offset_[0], layer.film_offset_[1]};
+        vkCmdSetViewport(commands, 0, 1, &viewport);
+        vkCmdSetScissor(commands, 0, 1, &scissor);
+        vkCmdBindDescriptorSets(
+            commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &sets[i], 0, nullptr);
+        vkCmdPushConstants(
+            commands, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(filters), filters.data());
+        vkCmdDraw(commands, 3, 1, 0, 0);
+    }
+    vkCmdEndRenderPass(commands);
 }
 
 /**
@@ -971,16 +1032,28 @@ void VulkanCompositePipeline::DrawQuad(
     vkCmdSetScissor(commands, 0, 1, &scissor);
     vkCmdBindDescriptorSets(
         commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set, 0, nullptr);
-    vkCmdPushConstants(
-        commands,
-        layout_,
-        custom ? VkShaderStageFlags{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT}
-               : VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT},
-        0,
-        parameters.size_bytes(),
-        parameters.data());
+    /*
+     * The canvas resolve uses integer pixel coordinates and needs no uniforms.
+     * Vulkan forbids a zero-length push constant update.
+     */
+    if (!parameters.empty()) {
+        vkCmdPushConstants(
+            commands,
+            layout_,
+            custom ? VkShaderStageFlags{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT}
+                   : VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT},
+            0,
+            parameters.size_bytes(),
+            parameters.data());
+    }
     vkCmdDraw(commands, 3, 1, 0, 0);
     vkCmdEndRenderPass(commands);
+}
+
+void VulkanCompositePipeline::DrawCanvasResolve(
+    VkCommandBuffer commands, const VulkanSceneTarget& target, VkDescriptorSet set) const {
+    const PixelRect region{0, 0, target.color_.size_.width_, target.color_.size_.height_};
+    DrawQuad(commands, region, region, target, set, {});
 }
 
 }  // namespace XOS::Nerion::Detail

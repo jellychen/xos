@@ -30,7 +30,7 @@ struct ScreenSpaceIndirectLightUniforms {
     glm::vec4 resolve_;
 
     /**
-     * @brief Orthographic flag in X and temporal diffuse ray rotation in turns in Y.
+     * @brief Orthographic flag in X, temporal diffuse rotation in Y and extra returns in Z.
      */
     glm::vec4 projection_;
 };

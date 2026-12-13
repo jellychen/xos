@@ -11,6 +11,10 @@
 #include <algorithm>
 #include <optional>
 
+namespace XOS::Picasso {
+class Canvas;
+}
+
 namespace XOS::Picasso::Detail {
 
 /**
@@ -39,14 +43,46 @@ public:
     [[nodiscard]] std::optional<ImageSampler> Sampler(
         const Affine& userToRaster,
         ImageFilter   filter) const noexcept {
-        const auto inverse = image_to_user_.FollowedBy(userToRaster).Inverse();
+        const auto inverse = SamplingTransform(userToRaster, filter);
         if (!inverse) {
             return std::nullopt;
         }
-        return ImageSampler(image_, *inverse, filter, extend_);
+        return ImageSampler(image_, *inverse, filter, extend_, true);
     }
 
 private:
+
+    friend class Picasso::Canvas;
+
+    /**
+     * @brief Prepare the same pattern matrix for a host sampler and a hardware brush.
+     * @param placement User-to-device map on the current attachment.
+     * @param filter Nearest uses the float sample grid of the reference raster.
+     * @return Device-to-pattern transform, or no value for singular geometry.
+     */
+    [[nodiscard]] std::optional<Affine> SamplingTransform(
+        const Affine& placement,
+        ImageFilter   filter) const noexcept {
+        const auto matrix   = image_to_user_.FollowedBy(placement);
+        const auto original = matrix.Inverse();
+        if (original && filter == ImageFilter::NEAREST) {
+            /*
+             * Round before inversion. At integer texel edges rounding only
+             * the inverse can select a different neighbor for the whole row.
+             */
+            const Affine grid{
+                float(matrix.xx_),
+                float(matrix.yx_),
+                float(matrix.xy_),
+                float(matrix.yy_),
+                float(matrix.tx_),
+                float(matrix.ty_)};
+            if (const auto inverse = grid.Inverse()) {
+                return inverse;
+            }
+        }
+        return original;
+    }
 
     /**
      * @brief Owned aligned image storage.

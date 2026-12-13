@@ -12,8 +12,10 @@
 #include "kernel/placement.h"
 #include "process/ready-queue.h"
 #include "process/task.h"
+#include "process/wait-deadline.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using namespace Abi;
@@ -25,8 +27,16 @@ struct FutexBucket {
     /**
      * @brief First and last waiting thread, null when empty.
      */
-    Thread*  first_;
-    Thread*  last_;
+    Thread* first_;
+
+    /**
+     * @brief Last waiter in this hash bucket.
+     */
+    Thread* last_;
+
+    /**
+     * @brief Atomic exclusion word protecting the waiter chain.
+     */
     unsigned lock_;
 };
 
@@ -59,6 +69,9 @@ public:
 
 private:
 
+    /**
+     * @brief Optional bucket held until this guard leaves scope.
+     */
     FutexBucket* bucket_;
 };
 
@@ -67,16 +80,22 @@ constinit FutexBucket  g_smallBuckets[kSmallBucketCount]{};
 constinit FutexBucket* g_buckets    = g_smallBuckets;
 constinit unsigned     g_bucketMask = kSmallBucketCount - 1;
 
-// Four-byte alignment leaves a tag bit for physical instead of process-local keys.
+/*
+ * Four-byte alignment leaves a tag bit for physical instead of process-local keys.
+ */
 constexpr uintptr_t kSharedKey = 1;
 
-/** @brief Resolves a checked address to a wait key, respecting FUTEX_PRIVATE_FLAG. */
+/**
+ * @brief Resolves a checked address to a wait key, respecting FUTEX_PRIVATE_FLAG.
+ */
 uintptr_t KeyFor(const Process& process, uintptr_t address, bool local) noexcept {
     const uintptr_t physical = local ? 0 : process.space_.SharedByte(address);
     return physical ? physical | kSharedKey : address;
 }
 
-/** @brief A queued wait pins a shared frame even if its mapping is removed. */
+/**
+ * @brief A queued wait pins a shared frame even if its mapping is removed.
+ */
 void AssignKey(Thread& thread, uintptr_t key) noexcept {
     if (key & kSharedKey) {
         RetainPhysicalPage(key & ~(kUserPage - 1));
@@ -109,7 +128,9 @@ FutexBucket& BucketFor(const Process& process, uintptr_t address) noexcept {
  * @param thread Thread whose futex key has been initialized.
  */
 void InsertWaiter(FutexBucket& bucket, Thread& thread) noexcept {
-    // Ordinary waiters append in constant time. RT waiters pass only lower priorities.
+    /*
+     * Ordinary waiters append in constant time. RT waiters pass only lower priorities.
+     */
     thread.futex_priority_ = static_cast<unsigned char>(thread.priority_);
     Thread* previous       = bucket.last_;
     while (previous != nullptr && previous->futex_priority_ < thread.futex_priority_) {
@@ -196,13 +217,18 @@ int WakeOrRequeue(
             AssignKey(other, 0);
             other.futex_mask_ = 0;
             if (other.worker_wait_) {
-                // Collection will publish the result once the worker has saved its frame.
+                /*
+                 * Collection will publish the result once the worker has saved its frame.
+                 */
                 ++affected;
                 continue;
             }
             other.frame_.registers_[0] = 0;
             other.parked_call_         = ThreadState::FREE;
-            // The waker may immediately park on a reply or release more peers.
+
+            /*
+             * The waker may immediately park on a reply or release more peers.
+             */
             other.local_handoff_ = other.process_ == &process ? Handoff::FUTEX : Handoff::NONE;
             SetThreadState(other, ThreadState::RUNNABLE);
             other.deadline_ = 0;
@@ -217,54 +243,6 @@ int WakeOrRequeue(
         ++affected;
     }
     return affected;
-}
-
-/**
- * @brief Calculates a futex expiry using relative, monotonic absolute or realtime absolute time.
- * @param space Caller address space.
- * @param address User timespec pointer, or zero for an unbounded wait.
- * @param absolute True for FUTEX_WAIT_BITSET.
- * @param realtime True if the compatibility realtime clock flag is set.
- * @param deadline Output expiration counter or zero.
- * @return Zero or a negative ABI error.
- */
-int FutexDeadline(
-    const AddressSpace& space,
-    uintptr_t           address,
-    bool                absolute,
-    bool                realtime,
-    uint64_t&           deadline) noexcept {
-    if (address == 0) {
-        deadline = 0;
-        return 0;
-    }
-    TimeValue value{};
-    if (!space.Read(&value, address, sizeof(value))) {
-        return -kFault;
-    }
-    if (value.seconds_ < 0 || value.nanoseconds_ < 0 ||
-        static_cast<uint64_t>(value.nanoseconds_) >= kNanosecondsPerSecond) {
-        return -kInvalid;
-    }
-    if (absolute && realtime) {
-        TimeValue now{};
-        static_cast<void>(ReadClock(kClockRealtime, false, now));
-        if (value.seconds_ < now.seconds_ ||
-            (value.seconds_ == now.seconds_ && value.nanoseconds_ <= now.nanoseconds_)) {
-            return -kTimedOut;
-        }
-        value.seconds_ -= now.seconds_;
-        value.nanoseconds_ -= now.nanoseconds_;
-        if (value.nanoseconds_ < 0) {
-            --value.seconds_;
-            value.nanoseconds_ += kNanosecondsPerSecond;
-        }
-        absolute = false;
-    }
-    if (!ClockDeadline(value, absolute, deadline)) {
-        return -kOverflow;
-    }
-    return deadline <= CounterNow() ? -kTimedOut : 0;
 }
 
 }  // namespace
@@ -314,9 +292,9 @@ void ReorderFutexWait(Thread& thread) noexcept {
 }
 
 bool ResidentFutex(const AddressSpace& space, const uint64_t* args) noexcept {
-    const unsigned op = args[1] & ~(kFutexPrivate | kFutexRealtime);
-    const bool wait = op == kFutexWait || op == kFutexWaitBitset;
-    const bool wake = op == kFutexWake || op == kFutexWakeBitset;
+    const unsigned op   = args[1] & ~(kFutexPrivate | kFutexRealtime);
+    const bool     wait = op == kFutexWait || op == kFutexWaitBitset;
+    const bool     wake = op == kFutexWake || op == kFutexWakeBitset;
     return (args[1] & kFutexPrivate) && (wake || (wait && !args[3])) &&
            space.CanReadDirect(args[0], sizeof(uint32_t));
 }
@@ -330,11 +308,15 @@ bool TryWorkerFutex(Thread& thread, uint64_t* args) noexcept {
     const unsigned op   = args[1] & ~(kFutexPrivate | kFutexRealtime);
     const bool     wait = op == kFutexWait || op == kFutexWaitBitset;
     const bool     wake = op == kFutexWake || op == kFutexWakeBitset;
+    if (wait && thread.cancel_pc_ && !thread.cancel_disabled_) {
+        return false;
+    }
     if (!(args[1] & kFutexPrivate) || args[0] % 4 ||
         ((args[1] & kFutexRealtime) && op != kFutexWaitBitset) ||
         (!(wait && !args[3]) && !(wake && args[2] <= INT32_MAX))) {
         return false;
     }
+
     const uint32_t mask    = op == kFutexWaitBitset || op == kFutexWakeBitset
                                  ? static_cast<uint32_t>(args[5])
                                  : UINT32_MAX;
@@ -346,8 +328,10 @@ bool TryWorkerFutex(Thread& thread, uint64_t* args) noexcept {
     }
     uint32_t actual = 0;
     if (!process.space_.ReadFutexWord(args[0], actual)) {
-        // A pending file or compressed leaf is resolved after releasing the
-        // bucket and returning to the scheduler. Keep syscall arguments intact.
+        /*
+         * A pending file or compressed leaf is resolved after releasing the
+         * bucket and returning to the scheduler. Keep syscall arguments intact.
+         */
         return false;
     } else if (wake) {
         args[0] = 0;
@@ -379,6 +363,7 @@ int WaitOnFutex(Thread& thread, const uint64_t* args) noexcept {
     if (!process.space_.ReadFutexWord(args[0], actual)) {
         return -kFault;
     }
+
     const bool      local  = (args[1] & kFutexPrivate) != 0;
     const uintptr_t key    = KeyFor(process, args[0], local);
     const bool      bitset = operation == kFutexWaitBitset || operation == kFutexWakeBitset;
@@ -398,7 +383,7 @@ int WaitOnFutex(Thread& thread, const uint64_t* args) noexcept {
             return -kAgain;
         }
         uint64_t  deadline = 0;
-        const int status   = FutexDeadline(process.space_, args[3], bitset, realtime, deadline);
+        const int status   = WaitDeadline(process.space_, args[3], bitset, realtime, deadline);
         if (status != 0) {
             return status;
         }
@@ -420,10 +405,12 @@ int WaitOnFutex(Thread& thread, const uint64_t* args) noexcept {
         if (!process.space_.Allows(args[4], 4, MemoryAccess::READ_ONLY)) {
             return -kFault;
         }
+
         const uintptr_t target = KeyFor(process, args[4], local);
         if (target == key || ((key ^ target) & kSharedKey)) {
             return -kInvalid;
         }
+
         return WakeOrRequeue(
             process,
             key,

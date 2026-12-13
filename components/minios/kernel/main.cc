@@ -23,7 +23,9 @@ extern "C" const unsigned char MiniOSEmbeddedRomEnd[];
 
 namespace {
 
-// The UART is available to the fault path after platform initialization returns.
+/*
+ * The UART is available to the fault path after platform initialization returns.
+ */
 constinit bool g_console_ready = false;
 
 }  // namespace

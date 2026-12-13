@@ -6,6 +6,7 @@
 #include "process/elf-reader.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 /**
@@ -56,7 +57,10 @@ bool ElfReader::Open(
     const uint64_t entry  = Field(image + 24, wide ? 8 : 4, little);
     const uint64_t offset = Field(image + (wide ? 32 : 28), wide ? 8 : 4, little);
     const auto     count  = static_cast<size_t>(Field(image + (wide ? 56 : 44), 2, little));
-    // ELF stores the count in a 16-bit field, so even the ELF64 table size cannot overflow.
+
+    /*
+     * ELF stores the count in a 16-bit field, so even the ELF64 table size cannot overflow.
+     */
     if (entry > UINTPTR_MAX || offset > size ||
         count * stride > size - static_cast<size_t>(offset)) {
         return false;
@@ -83,6 +87,7 @@ bool ElfReader::Read(size_t index, ElfSegment& segment) const noexcept {
     if (index >= count_) {
         return false;
     }
+
     const unsigned char* record = image_ + table_offset_ + index * stride_;
     const auto           type   = static_cast<uint32_t>(Field(record, 4, little_));
     segment                     = {};
@@ -96,10 +101,11 @@ bool ElfReader::Read(size_t index, ElfSegment& segment) const noexcept {
     const uint64_t address = Field(record + (wide_ ? 16 : 8), word, little_);
     const uint64_t bytes   = Field(record + (wide_ ? 32 : 16), word, little_);
     const uint64_t memory  = Field(record + (wide_ ? 40 : 20), word, little_);
-    if (offset > size_ || bytes > size_ - offset || (type == 1 && bytes > memory) || address > UINTPTR_MAX ||
-        memory > UINTPTR_MAX) {
+    if (offset > size_ || bytes > size_ - offset || (type == 1 && bytes > memory) ||
+        address > UINTPTR_MAX || memory > UINTPTR_MAX) {
         return false;
     }
+
     segment.flags_   = static_cast<uint32_t>(Field(record + (wide_ ? 4 : 24), 4, little_));
     segment.offset_  = static_cast<size_t>(offset);
     segment.bytes_   = static_cast<size_t>(bytes);

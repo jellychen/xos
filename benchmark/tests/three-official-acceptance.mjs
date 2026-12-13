@@ -72,6 +72,22 @@ for (const entry of official) {
 }
 
 const fixtures = new Map([
+    ["webgl_loader_texture_tga", {
+        reference: "--official-texture-tga", native: "--official-texture-tga=" + join(site, "examples/textures") }],
+    ["webgl_materials_texture_rotation", {
+        reference: "--official-texture-rotation", native: "--official-texture-rotation=" + join(site, "examples/textures") }],
+    ["webgl_buffergeometry_attributes_none", {
+        reference: "--official-buffer-procedural", native: "--official-buffer-procedural" }],
+    ["webgl_buffergeometry", {
+        reference: "--official-buffer-alpha", native: "--official-buffer-alpha" }],
+    ["webgl_buffergeometry_uint", {
+        reference: "--official-buffer-uint", native: "--official-buffer-uint" }],
+    ["webgl_buffergeometry_indexed", {
+        reference: "--official-buffer-indexed", native: "--official-buffer-indexed" }],
+    ["webgl_buffergeometry_points", {
+        reference: "--official-buffer-points", native: "--official-buffer-points" }],
+    ["webgl_buffergeometry_points_interleaved", {
+        reference: "--official-buffer-interleaved", native: "--official-buffer-interleaved" }],
     ["webgl_morphtargets", {
         reference: "--official-morph-box", native: "--official-morph-box" }],
     ["webgl_morphtargets_sphere", {

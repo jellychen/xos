@@ -9,11 +9,38 @@
 #include "abi/file.h"
 #include "abi/syscall.h"
 #include "process/task.h"
+#include "process/descriptor.h"
 #include "process/io-vector.h"
 
 namespace XOS::MiniOS::Detail {
 
-// Creation flags encoded in the user socket type alongside its protocol.
+/**
+ * @brief Timeout intervals in microseconds shared across aliases of the socket.
+ */
+struct SocketDescription : OpenDescription {
+    /**
+     * @brief Read and accept interval in microseconds, zero disables expiration.
+     */
+    uint64_t receive_timeout_ = 0;
+
+    /**
+     * @brief Write and connect interval in microseconds, zero disables expiration.
+     */
+    uint64_t send_timeout_ = 0;
+};
+
+/**
+ * @brief Preserves the initial socket deadline across retries.
+ * @param thread Caller whose pending operation owns the deadline.
+ * @param call Blocking syscall selecting the receive or send interval.
+ * @param fd Descriptor in the calling process.
+ * @return Wait marker while pending or a negative error on expiration or overflow.
+ */
+[[nodiscard]] int SocketWait(Thread& thread, Abi::Syscall call, uint64_t fd) noexcept;
+
+/*
+ * Creation flags encoded in the user socket type alongside its protocol.
+ */
 constexpr uint64_t kSocketCreationFlags = Abi::kOpenNonblock | Abi::kOpenCloseOnExec;
 
 /**
@@ -21,10 +48,14 @@ constexpr uint64_t kSocketCreationFlags = Abi::kOpenNonblock | Abi::kOpenCloseOn
  * @param process Resource owner and user address space.
  * @param call Socket operation.
  * @param args Borrowed syscall registers.
+ * @param progress Optional cumulative byte count for a blocking stream receive.
  * @return Signed ABI result or the descriptor wait marker.
  */
-[[nodiscard]] int64_t
-DispatchSocket(Process& process, Abi::Syscall call, const uint64_t* args) noexcept;
+[[nodiscard]] int64_t DispatchSocket(
+    Process&        process,
+    Abi::Syscall    call,
+    const uint64_t* args,
+    size_t*         progress = nullptr) noexcept;
 
 /**
  * @brief Scatters at most one UDP packet.
@@ -50,11 +81,15 @@ DispatchSocket(Process& process, Abi::Syscall call, const uint64_t* args) noexce
  */
 [[nodiscard]] uint16_t SocketEvents(OpenDescription& description, uint16_t requested) noexcept;
 
-/** @brief Reads or exchanges a named UDP receive budget on the scheduler CPU. */
+/**
+ * @brief Reads or exchanges a named UDP receive budget on the scheduler CPU.
+ */
 [[nodiscard]] int
 ConfigureReceiveBuffers(AddressSpace& space, const char* name, const uint64_t* args) noexcept;
 
-/** @brief Length of the next queued UDP datagram. */
+/**
+ * @brief Length of the next queued UDP datagram.
+ */
 size_t DatagramLength(const OpenDescription& file) noexcept;
 
 }  // namespace XOS::MiniOS::Detail

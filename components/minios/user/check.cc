@@ -22,7 +22,9 @@
 
 namespace {
 
-// Each process must start with its own zero-filled instance of this writable ELF data.
+/*
+ * Each process must start with its own zero-filled instance of this writable ELF data.
+ */
 constinit unsigned g_marker = 0;
 
 /**
@@ -73,6 +75,7 @@ bool CheckUdp() noexcept {
         ntohs(sender.sin_port) < 49152 || !XOS::MiniOS::Detail::MatchesText(buffer, "UDP")) {
         return false;
     }
+
     return close(input) == 0 && close(output) == 0;
 }
 
@@ -92,7 +95,9 @@ int EchoUdp() noexcept {
         return 10;
     }
 
-    // Wait until the NIC interrupt makes a complete datagram available.
+    /*
+     * Wait until the NIC interrupt makes a complete datagram available.
+     */
     char          payload[1472];
     socklen_t     length = sizeof(address);
     const ssize_t size =
@@ -117,6 +122,7 @@ bool CheckFiles() noexcept {
     if (mkdir("/verify", 0755) != 0) {
         return false;
     }
+
     const int sock = socket(AF_INET, SOCK_DGRAM, 0);
     const int file = open(path, O_CREAT | O_EXCL | O_RDWR, 0644);
     if (sock != 3 || file != 4 || close(sock) != 0 || write(file, "ab", 2) != 2 ||
@@ -162,10 +168,12 @@ bool CheckWorkingDirectory() noexcept {
     if (root < 0 || mkdirat(root, "path-check", 0755) != 0) {
         return false;
     }
+
     const int directory = openat(root, "path-check", O_RDONLY | O_DIRECTORY);
     if (directory < 0 || fchdir(directory) != 0 || mkdir("inner", 0755) != 0) {
         return false;
     }
+
     const int inner    = open("inner", O_RDONLY | O_DIRECTORY);
     const int source   = openat(inner, "input", O_CREAT | O_RDWR, 0644);
     const int previous = openat(AT_FDCWD, "output", O_CREAT | O_RDWR, 0644);
@@ -200,7 +208,9 @@ bool CheckWorkingDirectory() noexcept {
         return false;
     }
 
-    // Keep the directory alive through cwd after its last descriptor is closed.
+    /*
+     * Keep the directory alive through cwd after its last descriptor is closed.
+     */
     if (fchdir(inner) != 0 || close(inner) != 0 || rmdir("../inner") != -1 || errno != EBUSY ||
         getcwd(path, sizeof(path)) == nullptr || !MatchesText(path, "/moved-check/inner") ||
         chdir("..") != 0 || unlinkat(directory, "inner", AT_REMOVEDIR) != 0 ||
@@ -208,6 +218,7 @@ bool CheckWorkingDirectory() noexcept {
         close(source) != 0 || chdir("/") != 0 || close(directory) != 0) {
         return false;
     }
+
     return unlinkat(root, "moved-check", AT_REMOVEDIR) == 0 && close(root) == 0;
 }
 
@@ -220,6 +231,7 @@ int SaveSnapshot(bool second) noexcept {
     if (mkdir("/data", 0755) != 0 && errno != EEXIST) {
         return 12;
     }
+
     const char* target  = second ? "/data/pending" : "/data/version";
     const int   fd      = open(target, O_CREAT | O_WRONLY | O_TRUNC, 0644);
     const char* payload = second ? "snapshot-two" : "snapshot-one";
@@ -257,6 +269,7 @@ bool CheckDescriptorAliases() noexcept {
         fcntl(file, F_GETFD) != FD_CLOEXEC) {
         return false;
     }
+
     const int copy    = dup(file);
     const int another = fcntl(file, F_DUPFD_CLOEXEC, 15);
     if (copy < 0 || another != 15 || fcntl(copy, F_GETFD) != 0 ||
@@ -292,6 +305,7 @@ bool CheckPipe() noexcept {
         fcntl(ends[0], F_SETFL, O_NONBLOCK) != 0 || fcntl(ends[1], F_GETFL) != O_WRONLY) {
         return false;
     }
+
     const int writer = dup(ends[1]);
     char      bytes[512]{};
     if (writer < 0 || fcntl(writer, F_SETPIPE_SZ, 4096) != 4096 ||
@@ -326,8 +340,9 @@ bool CheckPipe() noexcept {
     if (read(ends[0], bytes, 1) != 0 || close(ends[0]) != 0) {
         return false;
     }
-    const minios_sighandler_t old    = signal(SIGPIPE, SIG_IGN);
-    const bool                broken = old != SIG_ERR && pipe(ends) == 0 && close(ends[0]) == 0 &&
+
+    const minios_sighandler_t old = signal(SIGPIPE, SIG_IGN);
+    const bool broken = old != SIG_ERR && pipe(ends) == 0 && close(ends[0]) == 0 &&
                         write(ends[1], bytes, 1) == -1 && errno == EPIPE && close(ends[1]) == 0;
     return broken && signal(SIGPIPE, old) == SIG_IGN;
 }
@@ -343,6 +358,7 @@ bool CheckFailedExec() noexcept {
     if (file < 0 || write(file, "plain text", 10) != 10) {
         return false;
     }
+
     return execve(path, argv, nullptr) == -1 && errno == ENOEXEC &&
            fcntl(file, F_GETFD) == FD_CLOEXEC && lseek(file, 0, SEEK_CUR) == 10 &&
            close(file) == 0 && unlink(path) == 0;
@@ -405,7 +421,9 @@ int Check() noexcept {
         return 2;
     }
     while (__atomic_load_n(shared, __ATOMIC_ACQUIRE) == 0) {
-        // The timer must preempt this thread before the worker can publish its result.
+        /*
+         * The timer must preempt this thread before the worker can publish its result.
+         */
     }
 
     void* result = nullptr;
@@ -485,7 +503,9 @@ _start(int argc, char** argv, char** envp, XOS::MiniOS::Abi::Program program) no
                 ? 7
                 : 8);
     case Program::FAULT: {
-        // Reading a privileged translation must kill the process rather than the kernel.
+        /*
+         * Reading a privileged translation must kill the process rather than the kernel.
+         */
         const auto* kernel = reinterpret_cast<const volatile unsigned*>(0x40200000);
         _exit(static_cast<int>(*kernel));
     }

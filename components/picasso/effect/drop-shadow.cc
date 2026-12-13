@@ -43,11 +43,11 @@ std::unique_ptr<Image> DropShadow::Apply(const Image& source) const {
         source.CopyTo(*result);
         return result;
     }
+
     /**
      * @brief Counts halo pixels on the entering side and a bilinear guard at fractional offsets.
-     * @param shift Translation toward the opposite side of this border.
-     * @param radius Finite support of the blur along this axis.
-     * @return Padding in source pixels.
+     * @details The shift toward the opposite edge and the finite support radius
+     * determine the padding required in source pixels.
      */
     const auto padding = [](double shift, int radius) {
         const int guard = std::floor(shift) != shift;
@@ -65,11 +65,43 @@ std::unique_ptr<Image> DropShadow::Apply(const Image& source) const {
     if (left || right || top || bottom) {
         filtered =
             std::make_unique<Image>(source.Width() + left + right, source.Height() + top + bottom);
-        Canvas(*filtered).DrawImage(source, {double(left), double(top)});
+        /*
+         * Copy only visible source words into the initially clear halo. The
+         * mapped input may have row padding that is not part of the image.
+         */
+        for (int y = 0; y < source.Height(); ++y) {
+            std::ranges::copy(source.Row(y), filtered->Row(y + top).begin() + left);
+        }
         blur_.Apply(*filtered, *filtered);
     } else {
         filtered = blur_.Apply(source);
     }
+    /*
+     * An integer shift inside the retained support maps every output to
+     * one valid mask sample. Fuse tinting, translation and source-over to
+     * avoid a tinted intermediate and two complete image blends.
+     */
+    if (std::abs(offset_.x_) <= rx && std::abs(offset_.y_) <= ry &&
+        std::trunc(offset_.x_) == offset_.x_ && std::trunc(offset_.y_) == offset_.y_) {
+        const int    start = left - static_cast<int>(offset_.x_);
+        const int    first = top - static_cast<int>(offset_.y_);
+        const Image& mask  = *filtered;
+        for (int y = 0; y < source.Height(); ++y) {
+            const auto input  = source.Row(y);
+            const auto alpha  = mask.Row(y + first).subspan(start, input.size());
+            const auto output = result->Row(y);
+            for (std::size_t x = 0; x < input.size(); ++x) {
+                const auto shadow = Detail::ScalePixel(color_, alpha[x] >> 24);
+                output[x]         = input[x] + Detail::ScalePixel(shadow, 255 - (input[x] >> 24));
+            }
+        }
+        return result;
+    }
+
+    /*
+     * Fractional translation must interpolate the already tinted samples.
+     * The ordinary image sampler also clips offsets beyond the blur support.
+     */
     for (auto& pixel : filtered->Pixels()) {
         pixel = Detail::ScalePixel(color_, pixel >> 24);
     }

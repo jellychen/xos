@@ -328,8 +328,20 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
             }
             float visibility = NxrFogVisibility(input.position, lighting.raster.fog,
                                                 (materialMaps & 524288) != 0);
-            color = NxrCoverageColor(float4(outgoing, alpha), lighting.raster.fog,
-                                     visibility, blend || !alphaToCoverage);
+#ifdef NXR_MULTISAMPLE_SRGB
+            /*
+             * The opaque mirror is drawn into a display-encoded target.
+             * Convert the linear cube sample exactly once, before fog.
+             */
+            if (lighting.raster.fog.range.w < 0.0) {
+                color = NxrFogged(float4(outgoing, 1.0), lighting.raster.fog, visibility);
+                color.a = alpha;
+            } else
+#endif
+            {
+                color = NxrCoverageColor(float4(outgoing, alpha), lighting.raster.fog,
+                                         visibility, blend || !alphaToCoverage);
+            }
         } else {
             float opacity = outputMode == 1 ? material[7].w : 1.0;
             if (!NxrDepthMaterialCovers(NXR_BASE_ALPHA_ARGUMENTS uv, NXR_MAP_UV(4),
@@ -730,9 +742,8 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
             coatRadiance *= occlusion;
         }
 #endif
-        float3 dielectricAlbedo = NxrAlbedo(dielectric, dielectricF90, dfg, ess);
-        float3 diffuseEnergy = diffuseRoughness > 1e-7
-            ? 1.0 - dielectricAlbedo : float3(1.0 - NxrMaxComponent(dielectricAlbedo));
+        float3 dielectricAlbedo = NxrAlbedo(dielectric, f90, dfg, ess);
+        float3 diffuseEnergy = 1.0 - dielectricAlbedo;
         float3 filmSingle = float3(0.0);
         float3 filmMultiple = float3(0.0);
         if (nxrHasSubstrateEffects && material[50].x > 0.0) {
@@ -787,8 +798,12 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
          * Cosine-weighted indirect light supplies the broad multiple-scattering
          * term on metals. SSR handles only the directional single-scatter term.
          */
+        /*
+         * A partial metal mask mixes areas. Integrating the average F0
+         * loses energy on rough surfaces because scattering is nonlinear.
+         */
         float3 multiple = filmCoverage > 0.0 ? filmMultiple :
-            NxrAlbedo(f0, f90, dfg, ess) - singleScatter;
+            mix(dielectricAlbedo, NxrAlbedo(base.rgb, f90, dfg, ess), metal) - singleScatter;
         broadReflection = multiple * (lighting.diffuseGradient[0].w * sheenEnergy);
         NXR_RECORD_DIFFUSE((indirectDiffuse * diffuseEnergy * (occlusion * diffuseWeight * sheenEnergy / nxrInvPi) +
             broadReflection * specularOcclusion) * (coatTransmittance * fogVisibility));
@@ -1040,8 +1055,21 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
         NXR_OUTPUT(NxrCoverageColor(float4(outgoing, coverageAlpha * opticalAlpha),
                                     lighting.raster.fog, fogVisibility, rasterCoverage.y > 0.0));
     } else {
-        NXR_OUTPUT(NxrFogged(float4(outgoing * opacity, opacity * opticalAlpha),
-                            lighting.raster.fog, fogVisibility));
+        /*
+         * On a private display canvas, convert straight radiance before applying
+         * vertex opacity. Glass retains its separate optical coverage.
+         */
+        float4 surfaceColor = float4(outgoing * opacity, opacity * opticalAlpha);
+#ifdef NXR_MULTISAMPLE_SRGB
+        if (lighting.raster.fog.range.w < 0.0 && opacity < 1.0 && opticalAlpha == 1.0) {
+            float4 straight = NxrFogged(float4(outgoing, 1.0), lighting.raster.fog, fogVisibility);
+            surfaceColor = clamp(straight, 0.0, 1.0) * opacity;
+        } else
+#endif
+        {
+            surfaceColor = NxrFogged(surfaceColor, lighting.raster.fog, fogVisibility);
+        }
+        NXR_OUTPUT(surfaceColor);
     }
 )shader";
 

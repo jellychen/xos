@@ -1,4 +1,7 @@
-/* Exercise a packed filesystem through user-space POSIX calls and guest reboots. */
+/**
+ * @file fs-capacity.c
+ * @brief Exercise a packed filesystem through user-space POSIX calls and guest reboots.
+ */
 
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
@@ -133,15 +136,17 @@ static int verify(unsigned char first_byte) {
     return 0;
 }
 
-/* Exercise both snapshot slots, visible mapped writes and a delayed pipe read. */
+/*
+ * Exercise both snapshot slots, visible mapped writes and a delayed pipe read.
+ */
 static int dirty_pages(int reload) {
     const int fd = open("/dirty", reload ? O_RDONLY : O_CREAT | O_RDWR, 0600);
     if (fd < 0 || (!reload && ftruncate(fd, 32768))) {
         return 15;
     }
-    const struct sockaddr_un address = {.sun_family = AF_UNIX, .sun_path = "/old.sock"};
-    const struct sockaddr* path = (const struct sockaddr*)&address;
-    int endpoint = socket(AF_UNIX, SOCK_STREAM, 0);
+    const struct sockaddr_un address  = {.sun_family = AF_UNIX, .sun_path = "/old.sock"};
+    const struct sockaddr*   path     = (const struct sockaddr*)&address;
+    int                      endpoint = socket(AF_UNIX, SOCK_STREAM, 0);
     if (endpoint < 0) {
         return 41;
     }
@@ -183,7 +188,7 @@ static int dirty_pages(int reload) {
                 return 18;
             }
         } else {
-            pages[offset] = 41 + i;
+            pages[offset]          = 41 + i;
             pages[i * 4096 + 4095] = 91 + i;
             if (msync(pages + i * 4096, 4096, MS_SYNC)) {
                 return 19;

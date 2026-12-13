@@ -46,6 +46,28 @@ inline intptr_t InvokeForeground(
     return static_cast<intptr_t>(result);
 }
 
+#if defined(MINIOS_FOREGROUND_SMP)
+/**
+ * @brief Read the processor identity without entering the scheduler.
+ * @return Logical CPU running the calling thread at the instant of the read.
+ */
+[[nodiscard]] inline unsigned ForegroundCpu() noexcept {
+#if defined(__i386__) || defined(__x86_64__)
+    unsigned leaf = 1, id, ecx, edx;
+    asm volatile("cpuid" : "+a"(leaf), "=b"(id), "=c"(ecx), "=d"(edx));
+    return id >> 24;
+#elif defined(__mips__)
+    unsigned cpu;
+    asm volatile("rdhwr %0, $0" : "=r"(cpu));
+    return cpu;
+#else
+    unsigned cpu;
+    asm volatile("mrc p15, 0, %0, c13, c0, 3" : "=r"(cpu));
+    return cpu;
+#endif
+}
+#endif
+
 }  // namespace XOS::MiniOS::User
 
 #endif

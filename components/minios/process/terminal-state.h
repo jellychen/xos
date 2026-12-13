@@ -26,46 +26,57 @@ struct Terminal {
      * @brief Active software line settings.
      */
     Abi::TerminalAttributes attributes_;
+
     /**
      * @brief Controlling session, or zero outside EL0.
      */
     unsigned session_;
+
     /**
      * @brief Foreground process group.
      */
     unsigned foreground_;
+
     /**
      * @brief First readable queue entry.
      */
     unsigned head_;
+
     /**
      * @brief Readable entries, including EOF markers.
      */
     unsigned count_;
+
     /**
      * @brief Current uncommitted canonical line length.
      */
     unsigned pending_;
+
     /**
      * @brief Monotonic tick of the latest queued raw byte.
      */
     uint64_t input_tick_;
+
     /**
      * @brief Readable terminal input.
      */
     uint16_t input_[kInputCapacity];
+
     /**
      * @brief Current canonical line before commit.
      */
     uint8_t line_[kInputCapacity];
+
     /**
      * @brief Rows, columns, pixel width and pixel height.
      */
     uint16_t geometry_[4];
+
     /**
      * @brief Serializes an output sequence, or returns false when the sink is full.
      */
     bool (*emit_)(void*, const uint8_t*, size_t) noexcept;
+
     /**
      * @brief Opaque context for the output sink.
      */

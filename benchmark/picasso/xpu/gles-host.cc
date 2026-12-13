@@ -7,6 +7,7 @@
 #include "../../../components/picasso/xpu/picasso-xpu.h"
 
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 
 #include <EGL/egl.h>
@@ -27,6 +28,16 @@ HostContext::Proc Lookup(void* data, const char* name) {
         ++*static_cast<int*>(data);
     }
     return reinterpret_cast<HostContext::Proc>(eglGetProcAddress(name));
+}
+
+/**
+ * @brief Emulate an older provider without the optional texture update group.
+ * @param data Optional counter forwarded to the standard resolver.
+ * @param name Requested GLES procedure.
+ * @return Null for the omitted function, otherwise the current driver entry.
+ */
+HostContext::Proc LegacyLookup(void* data, const char* name) {
+    return std::strcmp(name, "glTexSubImage2D") == 0 ? nullptr : Lookup(data, name);
 }
 
 /**
@@ -64,6 +75,29 @@ void CheckState(const HostContext& host) {
     if (pixels->Row(3)[2] != 0xff11aa99 || pixels->Row(20)[38] != 0xff123456) {
         throw std::runtime_error("External GL state leaked into drawing");
     }
+
+    /*
+     * Poison upload addressing independently of the framebuffer state. A bound
+     * PBO with no storage must never receive a client memory pointer as an offset.
+     */
+    GLuint buffer = 0;
+    reinterpret_cast<PFNGLGENBUFFERSPROC>(Lookup(nullptr, "glGenBuffers"))(1, &buffer);
+    const auto bind  = reinterpret_cast<PFNGLBINDBUFFERPROC>(Lookup(nullptr, "glBindBuffer"));
+    const auto store = reinterpret_cast<PFNGLPIXELSTOREIPROC>(Lookup(nullptr, "glPixelStorei"));
+    bind(GL_PIXEL_UNPACK_BUFFER, buffer);
+    store(GL_UNPACK_ROW_LENGTH, 200);
+    store(GL_UNPACK_SKIP_ROWS, 8);
+    store(GL_UNPACK_SKIP_PIXELS, 4);
+    canvas.resetStatus();
+    canvas.Clear();
+    canvas.DrawImage(*pixels);
+    canvas.Flush();
+    const auto restored = canvas.Readback();
+    bind(GL_PIXEL_UNPACK_BUFFER, 0);
+    reinterpret_cast<PFNGLDELETEBUFFERSPROC>(Lookup(nullptr, "glDeleteBuffers"))(1, &buffer);
+    if (restored->Row(3)[2] != 0xff11aa99 || restored->Row(20)[38] != 0xff123456) {
+        throw std::runtime_error("External GL unpack state leaked into texture transfer");
+    }
 }
 
 }
@@ -100,7 +134,15 @@ int main() {
      */
     int status = 0;
     try {
+        const auto query = reinterpret_cast<PFNGLGETSTRINGPROC>(Lookup(nullptr, "glGetString"));
+        if (query) {
+            const auto* renderer = query(GL_RENDERER);
+            if (renderer) {
+                std::printf("GLES host: %s\n", reinterpret_cast<const char*>(renderer));
+            }
+        }
         XOS::Picasso::Benchmark::CheckDevice(HostContext::ForGles(Lookup));
+        CheckState(HostContext::ForGles(LegacyLookup));
         int calls = 0;
         CheckState(HostContext::ForGles(Lookup, &calls));
         if (!calls || eglGetCurrentContext() != context) {

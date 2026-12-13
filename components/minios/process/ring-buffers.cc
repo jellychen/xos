@@ -2,6 +2,7 @@
  * @file ring-buffers.cc
  * @brief Validated frame pins for registered I/O, including partial rollback.
  */
+
 #include "process/ring-buffers.h"
 
 #include "abi/syscall.h"
@@ -21,18 +22,35 @@ struct BufferPins {
      * @brief Next chunk and the exact byte interval of this vector.
      */
     BufferPins* next_;
-    uintptr_t   start_;
-    uintptr_t   end_;
+
+    /**
+     * @brief First registered user byte address.
+     */
+    uintptr_t start_;
+
+    /**
+     * @brief Exclusive end of the registered virtual range.
+     */
+    uintptr_t end_;
 
     /**
      * @brief Strong references taken in ascending virtual page order.
      */
     static constexpr unsigned kCapacity = 16;
-    unsigned                  used_;
-    uintptr_t                 frames_[kCapacity];
+
+    /**
+     * @brief Number of frame references held in this chunk.
+     */
+    unsigned used_;
+
+    /**
+     * @brief Pinned physical pages in virtual address order.
+     */
+    uintptr_t frames_[kCapacity];
 };
 
 namespace {
+
 constexpr unsigned kEntries = kUserPage / sizeof(BufferPins*);
 static_assert(IoVectors::kLimit == 2 * kEntries);
 constinit KernelObjectPool<BufferPins> g_chunks;
@@ -68,10 +86,23 @@ int RingBuffers::Register(Process& owner, uintptr_t address, size_t count) noexc
             Release();
             return -Abi::kFault;
         }
+        /*
+         * Charge individual pins, including aliases and both ends of an unaligned range.
+         * Check before resolving copy-on-write so a rejected pin cannot consume a frame.
+         */
+        const auto limit = owner.limits_.memlock_.rlim_cur / kUserPage;
+        const auto pages = ((range.address_ % kUserPage) + range.size_ + kUserPage - 1) / kUserPage;
+        const auto charged = owner.pinned_pages_ + owner.space_.LockedPages();
+        if (charged >= limit || pages > limit - charged) {
+            Release();
+            return -Abi::kNoMemory;
+        }
+
         if (!owner.space_.PrepareWrite(range.address_, range.size_)) {
             Release();
             return -Abi::kNoMemory;
         }
+
         auto*& page = pages_[i / kEntries];
         if (!page) {
             const auto frame = ClaimKernelFrame();
@@ -102,6 +133,7 @@ int RingBuffers::Register(Process& owner, uintptr_t address, size_t count) noexc
                     return -Abi::kFault;
                 }
                 RetainPhysicalPage(frame);
+                ++owner.pinned_pages_;
                 chunk->frames_[chunk->used_++] = frame;
                 cursor += kUserPage;
             }
@@ -123,6 +155,7 @@ bool RingBuffers::Contains(const Process& owner, unsigned index, uintptr_t addre
     if (&owner != owner_ || index >= count_) {
         return false;
     }
+
     auto* chunk = pages_[index / kEntries][index % kEntries];
     if (address < chunk->start_ || address > chunk->end_ || length > chunk->end_ - address) {
         return false;
@@ -153,7 +186,6 @@ bool RingBuffers::Contains(const Process& owner, unsigned index, uintptr_t addre
 void RingBuffers::Release() noexcept {
     if (owner_) {
         UnlinkSubscription<&RingBuffers::next_, &RingBuffers::link_>(*this);
-        owner_ = nullptr;
     }
     while (count_) {
         const unsigned i     = --count_;
@@ -162,6 +194,7 @@ void RingBuffers::Release() noexcept {
         while (chunk) {
             auto* current = chunk;
             chunk         = chunk->next_;
+            owner_->pinned_pages_ -= current->used_;
             while (current->used_) {
                 ReleasePhysicalPage(current->frames_[--current->used_]);
             }
@@ -172,6 +205,7 @@ void RingBuffers::Release() noexcept {
             page = nullptr;
         }
     }
+    owner_ = nullptr;
 }
 
 }  // namespace XOS::MiniOS::Detail

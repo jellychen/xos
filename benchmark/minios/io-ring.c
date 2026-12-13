@@ -1,4 +1,8 @@
-/* Exercise the queue ABI by publishing SQ indices and consuming mapped CQ records. */
+/**
+ * @file io-ring.c
+ * @brief Exercise the queue ABI by publishing SQ indices and consuming mapped CQ records.
+ */
+
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
 #include "user/include/poll.h"
@@ -53,7 +57,9 @@ static void Pop(uint64_t tag, int expected) {
     __atomic_store_n((unsigned*)(cq + layout.cq_off.head), ++head, __ATOMIC_RELEASE);
 }
 
-/* Exercise three different unlink positions and descriptor reuse on a shared source. */
+/*
+ * Exercise three different unlink positions and descriptor reuse on a shared source.
+ */
 static void CheckSharedSource(void) {
     int fd = eventfd(0, 0), alias = dup(fd);
     CHECK(fd >= 0 && alias >= 0);
@@ -73,7 +79,9 @@ static void CheckSharedSource(void) {
     Pop(302, POLLIN);
     CHECK(!close(fd) && !close(alias));
 
-    /* Cancel the last request while its source is already on the ready list. */
+    /*
+     * Cancel the last request while its source is already on the ready list.
+     */
     fd = eventfd(0, 0);
     CHECK(fd >= 0);
     eventfd_t one = 1;
@@ -94,7 +102,9 @@ static void CheckSharedSource(void) {
     CHECK(!eventfd_read(fd, &one) && one == 1 && !close(fd));
 }
 
-/* Exit removes only the child's pending operation from a ring shared after fork. */
+/*
+ * Exit removes only the child's pending operation from a ring shared after fork.
+ */
 static void CheckOwnerExit(void) {
     int fd = eventfd(0, 0);
     CHECK(fd >= 0);
@@ -119,7 +129,9 @@ static void CheckOwnerExit(void) {
     CHECK(!close(fd));
 }
 
-/* A read frees space for a pending eventfd writer, which must retry immediately. */
+/*
+ * A read frees space for a pending eventfd writer, which must retry immediately.
+ */
 static void CheckDependentIo(void) {
     int fd = eventfd(0, 0);
     CHECK(fd >= 0);
@@ -156,7 +168,9 @@ static void CheckDependentIo(void) {
     CHECK(b == 8 && !close(fd));
 }
 
-/* Only the second timer read satisfies min_complete. The first must rearm the clock. */
+/*
+ * Only the second timer read satisfies min_complete. The first must rearm the clock.
+ */
 static void CheckPeriodicMinimum(void) {
     int               fd   = timerfd_create(CLOCK_MONOTONIC, 0);
     struct itimerspec tick = {
@@ -186,7 +200,9 @@ static void* CloseAlias(void* arg) {
     return 0;
 }
 
-/* A close must wake just this slot even when the ring has another live alias. */
+/*
+ * A close must wake just this slot even when the ring has another live alias.
+ */
 static void CheckWaitClose(void) {
     int       alias = dup(ring);
     pthread_t closer;
@@ -261,7 +277,9 @@ static void CheckDeferred(void) {
     CHECK(ticks == 1 && !close(timer));
 }
 
-/* All three areas cross physical page boundaries, including the last SQ index. */
+/*
+ * All three areas cross physical page boundaries, including the last SQ index.
+ */
 static void CheckLargeRing(void) {
     layout = (struct io_uring_params){.flags = IORING_SETUP_CQSIZE, .cq_entries = 64};
     CHECK(io_uring_setup(1024, &layout) == -1 && errno == EINVAL);
@@ -286,7 +304,9 @@ static void CheckLargeRing(void) {
     CHECK(!close(ring) && !munmap(sq, 8192) && !munmap(cq, 20480) && !munmap(requests, 65536));
 }
 
-/* Fill both halves of the largest CQ, retaining every completion until the end. */
+/*
+ * Fill both halves of the largest CQ, retaining every completion until the end.
+ */
 static void CheckMaximumRing(void) {
     layout = (struct io_uring_params){0};
     CHECK(io_uring_setup(32769, &layout) == -1 && errno == EINVAL);
@@ -320,15 +340,27 @@ static void CheckMaximumRing(void) {
         !munmap(requests, requestBytes));
 }
 
-/* A waiting head must own its successor snapshots and all reserved CQ slots. */
+/*
+ * A waiting head must own its successor snapshots and all reserved CQ slots.
+ */
 static void CheckChains(void) {
-    int gate = eventfd(0, 0), out = eventfd(0, EFD_NONBLOCK);
+    int       gate = eventfd(0, 0), out = eventfd(0, EFD_NONBLOCK);
     eventfd_t value = 0;
     CHECK(gate >= 0 && out >= 0);
-    struct io_uring_sqe first = {.opcode = IORING_OP_READ, .fd = gate,
-        .flags = IOSQE_IO_LINK, .addr = (uintptr_t)&value, .len = 8, .user_data = 410};
-    struct io_uring_sqe second = {.opcode = IORING_OP_WRITE, .fd = out,
-        .flags = IOSQE_IO_LINK, .addr = (uintptr_t)&value, .len = 8, .user_data = 411};
+    struct io_uring_sqe first = {
+        .opcode    = IORING_OP_READ,
+        .fd        = gate,
+        .flags     = IOSQE_IO_LINK,
+        .addr      = (uintptr_t)&value,
+        .len       = 8,
+        .user_data = 410};
+    struct io_uring_sqe second = {
+        .opcode    = IORING_OP_WRITE,
+        .fd        = out,
+        .flags     = IOSQE_IO_LINK,
+        .addr      = (uintptr_t)&value,
+        .len       = 8,
+        .user_data = 411};
     struct io_uring_sqe last = {.opcode = IORING_OP_NOP, .user_data = 412};
     Push(first);
     Push(second);
@@ -361,7 +393,7 @@ static void CheckChains(void) {
     Pop(411, -EBADF);
     Pop(412, -ECANCELED);
     CHECK(eventfd_read(out, &value) == -1 && errno == EAGAIN);
-    first.fd = -1;
+    first.fd    = -1;
     first.flags = IOSQE_IO_HARDLINK;
     Push(first);
     Push(last);
@@ -370,13 +402,15 @@ static void CheckChains(void) {
     Pop(412, 0);
     CHECK(!close(out) && !close(gate));
 
-    /* With one remaining CQ slot the head must have no visible side effect. */
+    /*
+     * With one remaining CQ slot the head must have no visible side effect.
+     */
     for (unsigned i = 0; i < 7; ++i) {
         Push(last);
         CHECK(io_uring_enter(ring, 1, 0, 0, 0, 0) == 1);
     }
     first.opcode = IORING_OP_NOP;
-    first.flags = IOSQE_IO_LINK;
+    first.flags  = IOSQE_IO_LINK;
     Push(first);
     Push(last);
     CHECK(io_uring_enter(ring, 2, 0, 0, 0, 0) == -1 && errno == EBUSY);
@@ -389,12 +423,18 @@ static void CheckChains(void) {
     Pop(412, 0);
 }
 
-/* Fixed transfers, including a range crossing both a page and a pin chunk. */
+/*
+ * Fixed transfers, including a range crossing both a page and a pin chunk.
+ */
 static void CheckFixed(void) {
-    const size_t bytes = 18 * 4096;
-    unsigned char* data = mmap(0, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    const size_t   bytes = 18 * 4096;
+    unsigned char* data =
+        mmap(0, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     CHECK(data != MAP_FAILED);
-    struct iovec ranges[] = {{data + 1, bytes - 2}, {(void*)1, 64}};
+    struct iovec ranges[] = {
+        {data + 1, bytes - 2},
+        {(void*)1,        64}
+    };
     CHECK(io_uring_register(ring, IORING_REGISTER_BUFFERS, ranges, 2) == -1 && errno == EFAULT);
     ranges[1] = (struct iovec){data + 256, 16};
     CHECK(!io_uring_register(ring, IORING_REGISTER_BUFFERS, ranges, 2));
@@ -402,13 +442,23 @@ static void CheckFixed(void) {
     ranges[0].iov_len = 1;
     int pipes[2];
     CHECK(!pipe(pipes));
-    unsigned char* crossing = data + 65534;
-    crossing[0] = 'A';
-    crossing[3] = 'D';
-    struct io_uring_sqe send = {.opcode = IORING_OP_WRITE_FIXED, .fd = pipes[1],
-        .flags = IOSQE_IO_LINK, .addr = (uintptr_t)crossing, .len = 4, .user_data = 420};
-    struct io_uring_sqe recv = {.opcode = IORING_OP_READ_FIXED, .fd = pipes[0],
-        .addr = (uintptr_t)data + 258, .len = 4, .buf_index = 1, .user_data = 421};
+    unsigned char* crossing  = data + 65534;
+    crossing[0]              = 'A';
+    crossing[3]              = 'D';
+    struct io_uring_sqe send = {
+        .opcode    = IORING_OP_WRITE_FIXED,
+        .fd        = pipes[1],
+        .flags     = IOSQE_IO_LINK,
+        .addr      = (uintptr_t)crossing,
+        .len       = 4,
+        .user_data = 420};
+    struct io_uring_sqe recv = {
+        .opcode    = IORING_OP_READ_FIXED,
+        .fd        = pipes[0],
+        .addr      = (uintptr_t)data + 258,
+        .len       = 4,
+        .buf_index = 1,
+        .user_data = 421};
     Push(send);
     Push(recv);
     CHECK(io_uring_enter(ring, 2, 2, IORING_ENTER_GETEVENTS, 0, 0) == 2);
@@ -434,8 +484,8 @@ static void CheckFixed(void) {
     Push(recv);
     CHECK(io_uring_enter(ring, 1, 0, 0, 0, 0) == 1);
     CHECK(!munmap(data, bytes));
-    unsigned char* fresh = mmap(0, bytes, PROT_READ | PROT_WRITE,
-                                MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    unsigned char* fresh =
+        mmap(0, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     CHECK(fresh != MAP_FAILED && fresh == data);
     fresh[258] = 'z';
     CHECK(write(pipes[1], "drop", 4) == 4);
@@ -444,12 +494,14 @@ static void CheckFixed(void) {
     CHECK(!io_uring_register(ring, IORING_UNREGISTER_BUFFERS, 0, 0));
     CHECK(!close(pipes[0]) && !close(pipes[1]) && !munmap(fresh, bytes));
 
-    /* A child registration dies with its address space, even if the ring survives. */
+    /*
+     * A child registration dies with its address space, even if the ring survives.
+     */
     pid_t child = fork();
     CHECK(child >= 0);
     if (!child) {
-        unsigned char value = 1;
-        const struct iovec span = {&value, 1};
+        unsigned char      value = 1;
+        const struct iovec span  = {&value, 1};
         CHECK(!io_uring_register(ring, IORING_REGISTER_BUFFERS, &span, 1));
         _exit(0);
     }
@@ -462,7 +514,9 @@ static void CheckFixed(void) {
     CHECK(!close(alias));
 }
 
-/* Registration owns the open counter across FD reuse, with one credit per CQE. */
+/*
+ * Registration owns the open counter across FD reuse, with one credit per CQE.
+ */
 static void CheckCounter(void) {
     int fd = eventfd(0, EFD_NONBLOCK), alias = dup(fd);
     CHECK(fd >= 0 && alias >= 0);
@@ -605,7 +659,9 @@ void CheckRings(int large) {
     }
 }
 
-/* Establish a ring before exhausting the remaining physical frames. */
+/*
+ * Establish a ring before exhausting the remaining physical frames.
+ */
 void StartPressureRing(void) {
     layout = (struct io_uring_params){0};
     ring   = io_uring_setup(2, &layout);
@@ -618,13 +674,16 @@ void StartPressureRing(void) {
 }
 
 void CheckPressureRing(int fd, int expected) {
-    unsigned char byte = 1;
+    unsigned char      byte = 1;
     const struct iovec span = {&byte, 1};
     if (expected) {
         CHECK(io_uring_register(ring, IORING_REGISTER_BUFFERS, &span, 1) == -1 && errno == ENOMEM);
     } else {
         CHECK(!io_uring_register(ring, IORING_REGISTER_BUFFERS, &span, 1));
-        /* Closing the last alias below also needs to unpin the stack page. */
+
+        /*
+         * Closing the last alias below also needs to unpin the stack page.
+         */
     }
     Push((struct io_uring_sqe){
         .opcode = IORING_OP_POLL_ADD, .fd = fd, .poll_events = POLLIN, .user_data = 330});

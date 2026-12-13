@@ -2,6 +2,7 @@
  * @file driver-board.cc
  * @brief PL031 platform device on VersatilePB and Arm virt.
  */
+
 #include "compat/driver/platform.h"
 #include "compat/driver/include/driver/platform_device.h"
 #include "arch/arm-common/virt-interrupt.h"
@@ -20,7 +21,8 @@ void InitializeCompatBoard() noexcept {
         .id            = PLATFORM_DEVID_NONE,
         .dev           = {&of, nullptr, nullptr, nullptr, nullptr},
         .num_resources = sizeof(ranges) / sizeof(*ranges),
-        .resource      = ranges};
+        .resource      = ranges
+    };
     platform_device_register(&rtc);
 }
 

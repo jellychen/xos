@@ -9,6 +9,7 @@
 #include "drivers/mmio.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 /**

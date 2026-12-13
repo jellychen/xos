@@ -5,6 +5,7 @@
 
 #include "environment.h"
 #include "../../asset/image/decode-hdr.h"
+#include "../../asset/ktx2/decode.h"
 #include "../cube-texture.h"
 #include "prefiltered-environment.h"
 
@@ -336,6 +337,24 @@ std::shared_ptr<const Environment> Environment::FromEquirectangular(
         result->source_count_ = ExtractSources(size, linearRGB, result->sources_);
     }
     return result;
+}
+
+/**
+ * @brief Reuse the authored roughness levels for both illumination and the background.
+ * @param bytes Original KTX2 file, borrowed only for the duration of this call.
+ * @return Environment owning one padded half-float atlas shared across views.
+ */
+std::shared_ptr<const Environment> Environment::FromPrefilteredKtx2(
+    std::span<const std::uint8_t> bytes) {
+#if defined(NXR_DISABLE_KTX2)
+    static_cast<void>(bytes);
+    throw std::runtime_error("KTX2 support is disabled");
+#else
+    PixelSize size{};
+    auto      pixels = Detail::DecodePrefilteredKtx2(bytes, size);
+    return std::shared_ptr<const Environment>{
+        new Environment(Texture::FromRgba16f(size, std::move(pixels)))};
+#endif
 }
 
 }  // namespace XOS::Nerion

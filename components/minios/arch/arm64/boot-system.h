@@ -11,7 +11,9 @@
 
 namespace XOS::MiniOS::Detail {
 
-// Shared with the QEMU loader and linker; the whole slot maps privileged read-only and NX.
+/*
+ * Shared with the QEMU loader and linker; the whole slot maps privileged read-only and NX.
+ */
 constexpr uintptr_t kBootSystemBase     = MINIOS_SYSTEM_BASE;
 constexpr size_t    kBootSystemCapacity = MINIOS_SYSTEM_CAPACITY;
 

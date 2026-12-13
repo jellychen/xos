@@ -2,6 +2,7 @@
  * @file subscription-list.h
  * @brief Intrusive subscription indices shared by epoll and kqueue.
  */
+
 #ifndef MINIOS_PROCESS_SUBSCRIPTION_LIST_H
 #define MINIOS_PROCESS_SUBSCRIPTION_LIST_H
 
@@ -36,4 +37,5 @@ void UnlinkSubscription(T& item) noexcept {
 }
 
 }  // namespace XOS::MiniOS::Detail
+
 #endif

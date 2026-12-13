@@ -8,9 +8,12 @@
 #include "drivers/platform-bus.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// 16550 register indices before applying the board's bus stride.
+/*
+ * 16550 register indices before applying the board's bus stride.
+ */
 constexpr uint8_t kData            = 0;
 constexpr uint8_t kInterruptEnable = 1;
 constexpr uint8_t kFifoControl     = 2;
@@ -18,7 +21,9 @@ constexpr uint8_t kLineControl     = 3;
 constexpr uint8_t kModemControl    = 4;
 constexpr uint8_t kLineStatus      = 5;
 
-// Status bits for a readable byte and an available transmit holding register.
+/*
+ * Status bits for a readable byte and an available transmit holding register.
+ */
 constexpr uint8_t kReceiveReady  = 1u << 0;
 constexpr uint8_t kTransmitReady = 1u << 5;
 
@@ -55,6 +60,7 @@ int TryReadUart16550() noexcept {
     if ((ReadUartRegister(kLineStatus) & kReceiveReady) == 0) {
         return -1;
     }
+
     return ReadUartRegister(kData);
 }
 
@@ -63,7 +69,9 @@ int TryReadUart16550() noexcept {
  * @param byte Byte to enqueue.
  */
 void WriteUart16550(uint8_t byte) noexcept {
-    // Boot and fault output use the same transmit path.
+    /*
+     * Boot and fault output use the same transmit path.
+     */
     while ((ReadUartRegister(kLineStatus) & kTransmitReady) == 0) {
     }
     WriteUartRegister(kData, byte);

@@ -31,7 +31,9 @@ struct ScreenDiffuseUniforms {
     glm::vec4 trace_;
 
     /**
-     * @brief Strength, reduction ratio, orthographic flag and diffuse ray rotation in turns.
+     * @brief Strength, reduction ratio, projection code and diffuse ray rotation in turns.
+     * @details Positive Z selects orthographic projection. Magnitude two requests additional
+     * diffuse returns without changing the uniform layout or the following emitter records.
      */
     glm::vec4 resolve_;
 
@@ -48,6 +50,9 @@ struct ScreenDiffuseUniforms {
             effects.near_plane_, effects.far_plane_, indirect.max_distance_, indirect.thickness_};
         resolve_ = {indirect.strength_, float(indirect.downsample_), lighting.eye_direction_.w,
                     effects.history_ ? effects.history_->ray_rotation_ : 0.0f};
+        if (indirect.screen_diffuse_multibounce_) {
+            resolve_.z = lighting.eye_direction_.w > 0 ? 2.0f : -2.0f;
+        }
     }
 };
 

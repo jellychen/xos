@@ -197,6 +197,13 @@ struct LitDraw {
             &surface.emissive_map_,
             nullptr};
         if (standard) {
+            /*
+             * Reuse the geometric normal path so indexed PBR triangles
+             * can retain shared vertices even when their faces are flat.
+             */
+            if (standard->flat_shaded_) {
+                parameters_[5].w += static_cast<float>(flat_normal_bit_);
+            }
             // Square the Fresnel reflection amplitude at a dielectric's exterior surface.
             // glTF's zero IOR sentinel uses the limiting Fresnel value and refraction direction.
             const bool  legacyIor = standard->ior_ == 0.0f;

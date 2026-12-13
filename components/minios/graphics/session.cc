@@ -13,11 +13,14 @@
 #include "process/pty.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using namespace Abi;
 
-// Hardware ownership belongs to one process at a time. It is never inherited by fork.
+/*
+ * Hardware ownership belongs to one process at a time. It is never inherited by fork.
+ */
 constinit uint32_t* g_pixels    = nullptr;
 constinit unsigned  g_owner     = 0;
 constexpr unsigned  kInputBatch = 32;
@@ -32,7 +35,9 @@ int64_t Acquire(unsigned caller) noexcept {
         return -kBusy;
     }
     if (g_owner == 0) {
-        // Bounded drain keeps input from the previous session out of the new one.
+        /*
+         * Bounded drain keeps input from the previous session out of the new one.
+         */
         InputEvent stale[kInputBatch];
         for (unsigned batch = 0; batch < 4; ++batch) {
             static_cast<void>(ReadVirtioInput(stale, kInputBatch));
@@ -59,6 +64,7 @@ int Present(const AddressSpace& space, uintptr_t source, uintptr_t descriptor) n
         region.height_ > kDisplayHeight - region.y_) {
         return -kInvalid;
     }
+
     const size_t rowBytes = region.width_ * sizeof(uint32_t);
     if (!space.Allows(source, rowBytes * region.height_, MemoryAccess::READ_ONLY)) {
         return -kFault;
@@ -98,6 +104,7 @@ int ReadInput(Process& caller, const uint64_t* args) noexcept {
     if (watchCount != 0 && !space.Read(descriptors, watched, watchCount * sizeof(int))) {
         return -kFault;
     }
+
     const unsigned         outputs = watchCount == 0 ? (watched != 0 ? 1 : 0) : watchCount;
     const OpenDescription* descriptions[kDisplayWakeDescriptors];
     for (unsigned index = 0; index < outputs; ++index) {
@@ -178,6 +185,7 @@ int64_t DispatchGraphics(Process& caller, Syscall call, const uint64_t* args) no
     if (call == Syscall::DISPLAY_PRESENT) {
         return Present(caller.space_, args[0], args[1]);
     }
+
     return ReadInput(caller, args);
 }
 

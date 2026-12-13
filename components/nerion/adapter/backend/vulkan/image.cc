@@ -17,6 +17,7 @@ namespace XOS::Nerion::Detail {
  * @param depth Number of voxels on the third axis, one for 2D images.
  * @param samples Native raster sample count for 2D attachments.
  * @param flags Optional native image creation requirements.
+ * @param volume Require a three-dimensional view for a one-slice grid.
  */
 VulkanImage::VulkanImage(
     const VulkanContext&  context,
@@ -26,12 +27,13 @@ VulkanImage::VulkanImage(
     std::uint32_t         mipLevels,
     std::uint32_t         depth,
     VkSampleCountFlagBits samples,
-    VkImageCreateFlags    flags)
+    VkImageCreateFlags    flags,
+    bool                  volume)
     : size_(extent), mip_levels_(mipLevels), depth_(depth), device_(context.device_) {
     const VkImageCreateInfo info{
         .sType     = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .flags     = flags,
-        .imageType = depth_ == 1 ? VK_IMAGE_TYPE_2D : VK_IMAGE_TYPE_3D,
+        .imageType = !volume && depth_ == 1 ? VK_IMAGE_TYPE_2D : VK_IMAGE_TYPE_3D,
         .format    = format,
         .extent =
             {static_cast<uint32_t>(size_.width_), static_cast<uint32_t>(size_.height_), depth_},
@@ -65,7 +67,7 @@ VulkanImage::VulkanImage(
             const VkImageViewCreateInfo attachment{
                 .sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                 .image            = image_,
-                .viewType         = depth_ == 1 ? VK_IMAGE_VIEW_TYPE_2D : VK_IMAGE_VIEW_TYPE_3D,
+                .viewType         = !volume && depth_ == 1 ? VK_IMAGE_VIEW_TYPE_2D : VK_IMAGE_VIEW_TYPE_3D,
                 .format           = format,
                 .subresourceRange = {aspect, 0, mip_levels_, 0, 1},
             };

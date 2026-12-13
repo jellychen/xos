@@ -34,6 +34,39 @@ std::uint32_t AddPixels(std::uint32_t source, std::uint32_t destination) noexcep
 }
 
 /**
+ * @brief Restricts the source to the remaining alpha before applying coverage.
+ * @param source Full-coverage premultiplied pixel.
+ * @param destination Premultiplied pixel under the source.
+ * @param coverage Shape or mask weight in byte units.
+ * @return The destination plus the covered fraction of the admissible source.
+ */
+std::uint32_t
+SaturatePixel(std::uint32_t source, std::uint32_t destination, unsigned coverage) noexcept {
+    const unsigned available = 255 - (destination >> 24);
+    const unsigned alpha     = source >> 24;
+    if (!available || !alpha) {
+        return destination;
+    }
+    if (alpha <= available) {
+        return destination + (coverage == 255 ? source : ScalePixel(source, coverage));
+    }
+
+    /*
+     * The channel product fits in 24 bits. Retain the exact fraction until
+     * the last division so a partial mask cannot fill all remaining alpha.
+     * No byte can overflow since each channel is bounded by its alpha.
+     */
+    const unsigned weight  = available * coverage;
+    const unsigned divisor = alpha * 255;
+    std::uint32_t  result  = destination + (((weight + 127) / 255) << 24);
+    for (unsigned shift = 0; shift < 24; shift += 8) {
+        const unsigned channel = (source >> shift) & 255;
+        result += ((channel * weight + divisor / 2) / divisor) << shift;
+    }
+    return result;
+}
+
+/**
  * @brief Evaluates a Porter-Duff operator for a fully covered pixel.
  * @param source Premultiplied source word.
  * @param destination Premultiplied destination word.
@@ -62,22 +95,8 @@ Evaluate(std::uint32_t source, std::uint32_t destination, BlendOperator operatio
     case BlendOperator::XOR:
         return ScalePixel(source, 255 - destinationAlpha) +
                ScalePixel(destination, 255 - sourceAlpha);
-    case BlendOperator::ADD: return AddPixels(source, destination);
-    case BlendOperator::SATURATE:
-        if (sourceAlpha <= 255 - destinationAlpha) {
-            return source + destination;
-        }
-        {
-            std::uint32_t  result      = 0xff000000;
-            const unsigned denominator = 255 * sourceAlpha;
-            for (unsigned shift = 0; shift < 24; shift += 8) {
-                const unsigned src   = (source >> shift) & 255;
-                const unsigned dst   = (destination >> shift) & 255;
-                const unsigned value = 256 * (dst * sourceAlpha + src * (255 - destinationAlpha));
-                result |= std::min(255u, value / denominator) << shift;
-            }
-            return result;
-        }
+    case BlendOperator::ADD:      return AddPixels(source, destination);
+    case BlendOperator::SATURATE: return SaturatePixel(source, destination, 255);
     case BlendOperator::MULTIPLY: {
         const auto    outerSource      = ScalePixel(source, 255 - destinationAlpha);
         const auto    outerDestination = ScalePixel(destination, 255 - sourceAlpha);
@@ -262,8 +281,7 @@ std::uint32_t CompositePixel(
         const auto masked = ScalePixel(source, coverage);
         return masked + ScalePixel(destination, 255 - (masked >> 24));
     }
-    if (operation != BlendOperator::CLEAR && operation != BlendOperator::SOURCE &&
-        !IsUnbounded(operation)) {
+    if (!RequiresPostBlendCoverage(operation)) {
         return CompositeMaskedPixel(destination, source, coverage, operation);
     }
     const auto blended = Evaluate(source, destination, operation);
@@ -309,25 +327,14 @@ std::uint32_t CompositeMaskedPixel(
     if (mask == 255) {
         return Evaluate(source, destination, operation);
     }
-    if (operation == BlendOperator::CLEAR || operation == BlendOperator::SOURCE) {
+    if (RequiresPostBlendCoverage(operation)) {
         return CompositePixel(destination, source, mask, operation);
     }
     if (UsesWideBlend(operation)) {
         return BlendColor(source, destination, operation, mask);
     }
     if (operation == BlendOperator::SATURATE) {
-        const unsigned sa = source >> 24;
-        const unsigned da = destination >> 24;
-        if (sa * mask >= (255 - da) * 255) {
-            return Evaluate(source, destination, operation);
-        }
-        std::uint32_t result = 0;
-        for (unsigned shift = 0; shift < 32; shift += 8) {
-            const unsigned src = (source >> shift) & 255;
-            const unsigned dst = (destination >> shift) & 255;
-            result |= std::min(255u, (256 * (dst * 255 + src * mask)) / 65025) << shift;
-        }
-        return result;
+        return SaturatePixel(source, destination, mask);
     }
     return Evaluate(ScalePixel(source, mask), destination, operation);
 }

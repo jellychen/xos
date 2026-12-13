@@ -59,6 +59,13 @@ public:
     }
 
     /**
+     * @brief Largest supported axis of a native scalar texture. Zero selects CPU projection.
+     */
+    [[nodiscard]] virtual int MaxVolumeTextureExtent() const noexcept {
+        return 0;
+    }
+
+    /**
      * @brief Count successfully created forward mesh programs on the submission thread.
      * @return Cumulative native pipeline or program builds for this device.
      */

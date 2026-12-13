@@ -20,22 +20,27 @@ struct RomFile {
      * @brief NUL-terminated basename.
      */
     const char* name_;
+
     /**
      * @brief Immutable bytes from the boot image.
      */
     const unsigned char* bytes_;
+
     /**
      * @brief One byte past the file end.
      */
     const unsigned char* end_;
+
     /**
      * @brief Entry selected by diagnostic multicall programs.
      */
     Abi::Program launch_;
+
     /**
      * @brief True when this file entry permits execution.
      */
     bool executable_;
+
     /**
      * @brief True when the executable uses the AArch64 compatibility user ABI.
      */

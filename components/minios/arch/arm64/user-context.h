@@ -19,18 +19,22 @@ struct alignas(16) UserContext {
      * @brief General registers x0 through x30.
      */
     uint64_t registers_[31];
+
     /**
      * @brief SP_EL0.
      */
     uint64_t stack_;
+
     /**
      * @brief ELR_EL1.
      */
     uint64_t pc_;
+
     /**
      * @brief SPSR_EL1.
      */
     uint64_t status_;
+
     /**
      * @brief TPIDR_EL0.
      */
@@ -58,6 +62,6 @@ extern "C" void MiniOSEnterUser(const XOS::MiniOS::Detail::UserContext* frame) n
  */
 extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
     XOS::MiniOS::Detail::UserContext* frame,
-    bool                             irq) noexcept;
+    bool                              irq) noexcept;
 
 #endif

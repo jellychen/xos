@@ -16,11 +16,20 @@ typedef struct MiniOSPthreadMutex {
      * @brief Owner TID or zero, and number of threads in the blocking acquisition path.
      */
     uint32_t owner_;
+
+    /**
+     * @brief Threads registered for contention wakeups.
+     */
     uint32_t waiters_;
+
     /**
      * @brief Mutex type and owner-only recursion depth.
      */
-    int      kind_;
+    int kind_;
+
+    /**
+     * @brief Recursive acquisition depth of the owner.
+     */
     uint32_t depth_;
 } pthread_mutex_t;
 

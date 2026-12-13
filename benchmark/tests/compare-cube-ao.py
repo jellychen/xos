@@ -1,7 +1,8 @@
 """Compare paired linear native AO captures with the Cycles finite-radius AO reference.
 
 Pass the directory produced by cube-ao-reference.py. Put render_tests captures in it
-as {high,low}-{metal,gles,vulkan}-{open,occluded}.png or .ppm.
+as {high,low}-{metal,gles,vulkan,d3d12}-{open,occluded}.png or .ppm.
+Historical three-backend directories are accepted. Any D3D12 capture requires the full set.
 """
 
 import argparse
@@ -66,10 +67,13 @@ def Compare(directory, previous=None):
               "settings": "640x400. Same GLB mesh/camera. AO radius 0.55 world units. "
                           "Cycles 64 samples, 32 AO rays; native stock HIGH.",
               "shots": {}}
+    backends = ["metal", "gles", "vulkan"]
+    if any(directory.glob("*-d3d12-*")):
+        backends.append("d3d12")
     for i, shot in enumerate(("high", "low")):
         reference = np.load(directory / f"{shot}-cycles.npy")
         report["shots"][shot] = {}
-        for backend in ("metal", "gles", "vulkan"):
+        for backend in backends:
             opened = Read(directory, f"{shot}-{backend}-open")
             shaded = Read(directory, f"{shot}-{backend}-occluded")
             if opened.shape != reference.shape or shaded.shape != reference.shape:

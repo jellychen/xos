@@ -13,7 +13,9 @@ namespace XOS::MiniOS::User {
 using Detail::Rect;
 using Detail::Surface;
 
-// XRGB8888 colors for text, focus, chrome and layered backgrounds.
+/*
+ * XRGB8888 colors for text, focus, chrome and layered backgrounds.
+ */
 constexpr uint32_t kPaper     = 0xfbf8fb;
 constexpr uint32_t kPanel     = 0xefe9f0;
 constexpr uint32_t kBorder    = 0xcfbfcd;

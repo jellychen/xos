@@ -2,10 +2,12 @@
  * @file event.h
  * @brief Native MiniOS event queues and change records.
  */
+
 #ifndef MINIOS_USER_SYS_EVENT_H
 #define MINIOS_USER_SYS_EVENT_H
 
 #include "user/include/time.h"
+
 #include <stdint.h>
 
 #define EVFILT_READ (-1)
@@ -45,12 +47,35 @@
  * @brief A registration is identified by its ident and filter pair.
  */
 struct kevent {
+    /**
+     * @brief Descriptor or application identifier selecting the event source.
+     */
     uintptr_t ident;
-    int16_t   filter;
-    uint16_t  flags;
-    uint32_t  fflags;
-    intptr_t  data;
-    void*     udata;
+
+    /**
+     * @brief Filter interpreting the identifier and event data.
+     */
+    int16_t filter;
+
+    /**
+     * @brief Registration actions and returned status.
+     */
+    uint16_t flags;
+
+    /**
+     * @brief Filter-specific options or reported conditions.
+     */
+    uint32_t fflags;
+
+    /**
+     * @brief Filter-specific quantity such as readable bytes.
+     */
+    intptr_t data;
+
+    /**
+     * @brief Application pointer returned with the event.
+     */
+    void* udata;
 };
 
 /**
@@ -79,6 +104,7 @@ MINIOS_POSIX_BEGIN
  * @brief Opens an empty event queue.
  */
 int kqueue(void) MINIOS_POSIX_NOEXCEPT;
+
 /**
  * @brief Applies changes once, then waits for up to capacity events.
  */

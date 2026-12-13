@@ -3,344 +3,158 @@
  * @brief Bounded modern VirtIO-MMIO Ethernet TX and RX split queues.
  */
 
-#include "drivers/virtio-net.h"
-
-#include "arch/arm64/mmu.h"
-#include "drivers/dma.h"
+#include "drivers/packet-queue.h"
 #include "drivers/virtio-mmio.h"
-#include "drivers/mmio.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-/**
- * @brief Eight independent frames per direction including modern transport headers.
+using namespace Ethernet;
+
+/*
+ * Only allocate the second pair's eight DMA pages on devices advertising multiple pairs.
  */
-constexpr size_t kSlots      = 8;
-constexpr size_t kHeader     = 12;
-constexpr size_t kFrameLimit = 1514;
-constexpr size_t kBufferSize = 2048;
-static_assert(kBufferSize == kTxStorage);
-
-/**
- * @brief Device-visible split-queue descriptor.
- */
-struct Descriptor {
-    /**
-     * @brief Guest physical memory address.
-     */
-    uint64_t address_;
-    /**
-     * @brief Number of bytes advertised.
-     */
-    uint32_t count_;
-    /**
-     * @brief Device write flag for RX.
-     */
-    uint16_t flags_;
-    /**
-     * @brief Unused chaining field.
-     */
-    uint16_t next_;
-};
-
-/**
- * @brief One DMA ring and its independent packet buffers.
- */
-class PacketQueue {
-public:
-
-    /**
-     * @brief Registers this queue's addresses and prepares its descriptors.
-     * @param base VirtIO MMIO base address.
-     * @param number Zero for receive or one for transmit.
-     * @return True when the device supports the requested queue size.
-     */
-    bool Initialize(uintptr_t base, unsigned number) noexcept {
-        Mmio32(base + 0x30) = number;
-        if (Mmio32(base + 0x34) < kSlots) {
-            return false;
-        }
-        /*
-         * Split pages keep the device usable under physical memory fragmentation.
-         * The managed release action owns a partially allocated ring as well.
-         */
-        for (auto& page : pages_) {
-            page = ClaimDmaFrame();
-            if (!page) {
-                return false;
-            }
-        }
-        base_   = base;
-        number_ = number;
-        for (unsigned index = 0; index < kSlots; ++index) {
-            descriptors_[index] = {
-                reinterpret_cast<uintptr_t>(Buffer(index)),
-                kBufferSize,
-                static_cast<uint16_t>(number == 0 ? 2 : 0),
-                0};
-            if (number == 0) {
-                Ring(index);
-            }
-        }
-        Mmio32(base + 0x38) = kSlots;
-        SetAddress(0x80, descriptors_);
-        SetAddress(0x90, available_);
-        SetAddress(0xa0, used_);
-        Barrier();
-        Mmio32(base + 0x44) = 1;
-        return true;
-    }
-
-    /**
-     * @brief Returns every acquired page, including partial allocations, after DMA stops.
-     */
-    void Release() noexcept {
-        for (auto& page : pages_) {
-            if (page) {
-                ReleaseDmaFrame(page);
-                page = 0;
-            }
-        }
-        for (auto& busy : in_flight_) {
-            busy = false;
-        }
-        consumed_     = 0;
-        available_[1] = 0;
-        used_[0]      = 0;
-    }
-
-    /**
-     * @brief Notifies the device of fully published descriptors.
-     */
-    void Notify() const noexcept {
-        Barrier();
-        Mmio32(base_ + 0x50) = number_;
-    }
-
-    /**
-     * @brief Recycles RX buffers after dispatching complete frames.
-     * @param receive Callback consuming a kernel-owned frame copy.
-     */
-    void Receive(void (*receive)(const uint8_t*, size_t) noexcept, unsigned budget) noexcept {
-        const uint16_t published = Published();
-        bool           recycle   = false;
-        unsigned remaining = budget ? budget : kSlots;
-        while (consumed_ != published && remaining--) {
-            const unsigned slot   = consumed_++ % kSlots;
-            const uint32_t index  = used_[1 + slot * 2];
-            const uint32_t length = used_[2 + slot * 2];
-            if (index >= kSlots) {
-                continue;
-            }
-            if (length >= kHeader && length <= kHeader + kFrameLimit) {
-                uint8_t frame[kFrameLimit];
-                for (size_t byte = kHeader; byte < length; ++byte) {
-                    frame[byte - kHeader] = Buffer(index)[byte];
-                }
-                receive(frame, length - kHeader);
-            }
-            Ring(index);
-            recycle = true;
-        }
-        if (recycle) {
-            Notify();
-        }
-    }
-
-    /**
-     * @brief Claims one unused coherent slot for a CPU or DMA producer.
-     * @return Slot index, or kSlots on backpressure.
-     */
-    unsigned Reserve() noexcept {
-        const uint16_t published = Published();
-        while (consumed_ != published) {
-            const uint32_t index = used_[1 + (consumed_++ % kSlots) * 2];
-            if (index < kSlots) {
-                in_flight_[index] = false;
-            }
-        }
-
-        for (unsigned index = 0; index < kSlots; ++index) {
-            if (in_flight_[index]) {
-                continue;
-            }
-            in_flight_[index] = true;
-            return index;
-        }
-        return kSlots;
-    }
-
-    /**
-     * @brief Returns exclusive storage before publishing a TX descriptor.
-     * @param index Previously reserved slot.
-     * @return Kernel alias to the entire coherent slot.
-     */
-    uint8_t* Storage(unsigned index) noexcept {
-        return const_cast<uint8_t*>(Buffer(index));
-    }
-
-    /**
-     * @brief Commits an Ethernet slice, or rolls back an unused reservation.
-     * @param index Reserved slot.
-     * @param start Byte offset of the Ethernet header.
-     * @param length Frame bytes excluding the transport header, zero to abort.
-     * @return True if the frame was published.
-     */
-    bool Commit(unsigned index, size_t start, size_t length) noexcept {
-        if (index >= kSlots || !in_flight_[index]) {
-            return false;
-        }
-        const size_t padded = length < 60 ? 60 : length;
-        if (!length || start < kHeader || length > kFrameLimit || start > kBufferSize - padded) {
-            in_flight_[index] = false;
-            return false;
-        }
-        auto* frame = Storage(index) + start;
-        __builtin_memset(frame - kHeader, 0, kHeader);
-        __builtin_memset(frame + length, 0, padded - length);
-        descriptors_[index].address_ = reinterpret_cast<uintptr_t>(frame - kHeader);
-        descriptors_[index].count_ = kHeader + padded;
-        Ring(index);
-        Notify();
-        return true;
-    }
-
-    /**
-     * @brief Copies an ordinary Ethernet packet into a reserved transmit slot.
-     * @param frame Source bytes.
-     * @param length Frame byte count.
-     * @return True when queued.
-     */
-    bool Send(const uint8_t* frame, size_t length) noexcept {
-        const unsigned index = Reserve();
-        if (index == kSlots) {
-            return false;
-        }
-        __builtin_memcpy(Storage(index) + kHeader, frame, length);
-        return Commit(index, kHeader, length);
-    }
-
-private:
-
-    /**
-     * @brief Orders DMA memory reads and writes against ring indices and MMIO.
-     */
-    static void Barrier() noexcept {
-        asm volatile("dmb sy" ::: "memory");
-    }
-
-    /**
-     * @brief Publishes a queue structure's physical address.
-     * @param offset Low-address MMIO register offset.
-     * @param pointer Identity-mapped DMA structure.
-     */
-    void SetAddress(uintptr_t offset, const volatile void* pointer) const noexcept {
-        const uintptr_t address    = reinterpret_cast<uintptr_t>(pointer);
-        Mmio32(base_ + offset)     = static_cast<uint32_t>(address);
-        Mmio32(base_ + offset + 4) = static_cast<uint32_t>(address >> 32);
-    }
-
-    /**
-     * @brief Makes one descriptor available to the device.
-     * @param index Descriptor ID.
-     */
-    void Ring(unsigned index) noexcept {
-        const uint16_t next           = available_[1];
-        available_[2 + next % kSlots] = static_cast<uint16_t>(index);
-        Barrier();
-        available_[1] = next + 1;
-    }
-
-    /**
-     * @brief Snapshots the used index before reading device-written completions.
-     * @return Total completed descriptor count, modulo 65536.
-     */
-    uint16_t Published() const noexcept {
-        const auto index = static_cast<uint16_t>(used_[0] >> 16);
-        Barrier();
-        return index;
-    }
-
-    /**
-     * @brief Queue transport base.
-     */
-    uintptr_t base_;
-    /**
-     * @brief Queue index written to the notification register.
-     */
-    unsigned number_;
-    /**
-     * @brief Last consumed device completion.
-     */
-    uint16_t consumed_;
-    /**
-     * @brief TX buffers still owned by the device.
-     */
-    bool in_flight_[kSlots];
-
-    /**
-     * @brief Driver descriptor table.
-     */
-    alignas(16) Descriptor descriptors_[kSlots];
-    /**
-     * @brief Driver-published ring.
-     */
-    alignas(2) volatile uint16_t available_[2 + kSlots];
-    /**
-     * @brief Device-published ring.
-     */
-    alignas(4) volatile uint32_t used_[1 + 2 * kSlots];
-    /**
-     * @brief Pairs of DMA buffers allocated only while a NIC is attached.
-     */
-    uintptr_t pages_[kSlots / 2];
-
-    /**
-     * @brief Locates one frame without requiring physically contiguous pages.
-     * @param index Descriptor ID below kSlots.
-     * @return DMA buffer that never straddles a page.
-     */
-    volatile uint8_t* Buffer(unsigned index) const noexcept {
-        static_assert(kBufferSize * 2 <= kUserPage && kSlots % 2 == 0);
-        return reinterpret_cast<volatile uint8_t*>(pages_[index / 2] + (index % 2) * kBufferSize);
-    }
-};
-
-// NIC identity and its independently owned RX and TX queues.
-constinit uintptr_t   g_nic = 0;
+constexpr unsigned    kPairs = 2;
+constinit uintptr_t   g_nic  = 0;
 constinit uint8_t     g_address[6]{};
-constinit PacketQueue g_rx{};
-constinit PacketQueue g_tx{};
+constinit PacketQueue g_rx[kPairs]{};
+constinit PacketQueue g_tx[kPairs]{};
+constinit unsigned    g_pairs  = 0;
+constinit unsigned    g_reader = 0;
+constinit unsigned    g_writer = 0;
 
 /**
- * @brief Reclaims both DMA pools after the managed reset.
- * @param device Released NIC.
+ * @brief Two chained descriptors issue VIRTIO_NET_CTRL_MQ_VQ_PAIRS_SET at probe.
  */
-void ReleaseNetwork(Device&) noexcept {
-    g_nic = 0;
-    g_tx.Release();
-    g_rx.Release();
+struct Control {
+    /**
+     * @brief Control queue descriptors for command and reply buffers.
+     */
+    alignas(16) Descriptor descriptors[2];
+
+    /**
+     * @brief Available ring announcing control requests.
+     */
+    alignas(2) uint16_t available[4];
+
+    /**
+     * @brief Used ring updated on command completion.
+     */
+    alignas(4) volatile uint32_t used[5];
+
+    /**
+     * @brief Control class, operation and queue configuration bytes.
+     */
+    uint8_t command[4];
+
+    /**
+     * @brief Device acknowledgement of the control command.
+     */
+    volatile uint8_t status;
+};
+
+constinit Control g_control{};
+
+/**
+ * @brief Publish control queue memory before handing ownership to the transport.
+ */
+void ControlBarrier() noexcept {
+#if defined(__aarch64__)
+    asm volatile("dmb sy" ::: "memory");
+#else
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+#endif
 }
 
-/**
- * @brief Claims a NIC that exports a MAC address and two usable queues.
- * @param device Enumerated network transport.
- * @return Whether the interface is ready.
- */
+bool ConfigurePairs(uintptr_t base, unsigned maximum) noexcept {
+    auto&          control = g_control;
+    const unsigned index   = 2 * maximum;
+    Mmio32(base + 0x30)    = index;
+    if (Mmio32(base + 0x34) < 2) {
+        return false;
+    }
+    __builtin_memset(&control, 0, sizeof(control));
+    control.command[0]     = 4;
+    control.command[2]     = kPairs;
+    control.status         = 0xff;
+    control.descriptors[0] = {reinterpret_cast<uintptr_t>(control.command), 4, 1, 1};
+    control.descriptors[1] = {reinterpret_cast<uintptr_t>(&control.status), 1, 2, 0};
+    control.available[1]   = 1;
+    Mmio32(base + 0x38)    = 2;
+    auto set               = [base](unsigned offset, const volatile void* data) {
+        const auto address        = reinterpret_cast<uintptr_t>(data);
+        Mmio32(base + offset)     = static_cast<uint32_t>(address);
+        Mmio32(base + offset + 4) = address >> 32;
+    };
+    set(0x80, control.descriptors);
+    set(0x90, control.available);
+    set(0xa0, control.used);
+    ControlBarrier();
+    Mmio32(base + 0x44) = 1;
+    return true;
+}
+
+void ReleaseNetwork(Device&) noexcept {
+    g_nic = g_pairs = g_reader = g_writer = 0;
+    for (unsigned pair = 0; pair < kPairs; ++pair) {
+        g_tx[pair].Release();
+        g_rx[pair].Release();
+    }
+}
+
 ProbeResult ProbeNetwork(Device& device) noexcept {
-    const uintptr_t    base = device.Resource().base_;
-    constexpr uint32_t mac  = 1u << 5;
-    if (g_nic || !device.Manage(ReleaseNetwork) || !BeginVirtio(device, mac) ||
-        !g_rx.Initialize(base, 0) || !g_tx.Initialize(base, 1)) {
+    const uintptr_t    base  = device.Resource().base_;
+    constexpr uint32_t mac   = 1u << 5;
+    constexpr uint32_t multi = (1u << 17) | (1u << 22);
+
+    /*
+     * Never accept MQ unless the control queue feature is also available.
+     */
+    if (g_nic || !device.Manage(ReleaseNetwork)) {
+        return ProbeResult::REJECT;
+    }
+    Mmio32(base + 0x14) = 0;
+    uint32_t optional   = (Mmio32(base + 0x10) & multi) == multi ? multi : 0;
+    if (!BeginVirtio(device, mac, 0, &optional)) {
+        return ProbeResult::REJECT;
+    }
+
+    const unsigned maximum =
+        optional == multi ? *reinterpret_cast<volatile uint16_t*>(base + 0x108) : 1;
+    if (!maximum || maximum > 0x8000) {
+        return ProbeResult::REJECT;
+    }
+    g_pairs = maximum >= kPairs ? kPairs : 1;
+    for (unsigned pair = 0; pair < g_pairs; ++pair) {
+        if (!g_rx[pair].Initialize(base, 2 * pair) || !g_tx[pair].Initialize(base, 2 * pair + 1)) {
+            return ProbeResult::REJECT;
+        }
+    }
+    if (g_pairs > 1 && !ConfigurePairs(base, maximum)) {
         return ProbeResult::REJECT;
     }
     for (unsigned index = 0; index < sizeof(g_address); ++index) {
         g_address[index] = *reinterpret_cast<volatile uint8_t*>(base + 0x100 + index);
     }
-    g_nic = base;
     StartVirtio(device);
-    g_rx.Notify();
+    if (g_pairs > 1) {
+        Mmio32(base + 0x50) = 2 * maximum;
+        unsigned attempts   = 1000000;
+        while (!(g_control.used[0] >> 16) && --attempts) {
+#if defined(__aarch64__)
+            asm volatile("yield");
+#endif
+        }
+        ControlBarrier();
+        if (!attempts || g_control.status || g_control.used[1] || g_control.used[2] != 1) {
+            return ProbeResult::REJECT;
+        }
+    }
+    g_nic = base;
+    for (unsigned pair = 0; pair < g_pairs; ++pair) {
+        g_rx[pair].Notify();
+    }
     return ProbeResult::BOUND;
 }
 
@@ -363,40 +177,48 @@ const uint8_t* GetEthernetAddress() noexcept {
  * @param receive Consumer invoked for each complete Ethernet frame.
  */
 void ReceiveEthernet(void (*receive)(const uint8_t*, size_t) noexcept, unsigned budget) noexcept {
-    if (g_nic != 0) {
-        g_rx.Receive(receive, budget);
+    /*
+     * Polling and packet submission are serialized by the network service.
+     */
+    for (unsigned i = 0; i < g_pairs; ++i) {
+        const unsigned pair = g_reader;
+        g_reader            = (pair + 1) % g_pairs;
+        const auto done     = g_rx[pair].Receive(receive, budget);
+        if (budget && !(budget -= done)) {
+            break;
+        }
     }
 }
 
-/**
- * @brief Queues a raw Ethernet frame.
- * @param bytes Borrowed frame contents.
- * @param length Length of the frame in bytes.
- * @return True when a TX descriptor was available.
- */
 bool TransmitEthernet(const uint8_t* bytes, size_t length) noexcept {
-    return g_nic != 0 && length <= kFrameLimit && g_tx.Send(bytes, length);
+    if (!length || length > kFrameLimit) {
+        return false;
+    }
+    unsigned index;
+    auto*    storage = ReserveEthernet(index);
+    if (!storage) {
+        return false;
+    }
+    __builtin_memcpy(storage + kHeader, bytes, length);
+    return CommitEthernet(index, kHeader, length);
 }
 
-/**
- * @brief Claims a NIC transmit buffer until commit or cancellation on CPU 0.
- * @param index Returned driver slot identifier.
- * @return Exclusive coherent storage or null if the queue is full.
- */
 uint8_t* ReserveEthernet(unsigned& index) noexcept {
-    index = g_nic ? g_tx.Reserve() : kSlots;
-    return index == kSlots ? nullptr : g_tx.Storage(index);
+    for (unsigned i = 0; i < g_pairs; ++i) {
+        const auto pair = g_writer;
+        g_writer        = (pair + 1) % g_pairs;
+        const auto slot = g_tx[pair].Reserve();
+        if (slot < kSlots) {
+            index = pair * kSlots + slot;
+            return g_tx[pair].Storage(slot);
+        }
+    }
+    return nullptr;
 }
 
-/**
- * @brief Publishes an initialized Ethernet slice or cancels a reservation.
- * @param index Reserved slot identifier.
- * @param start Frame offset with at least 12 bytes of transport headroom.
- * @param length Ethernet bytes, zero for cancellation.
- * @return True if a descriptor was published.
- */
 bool CommitEthernet(unsigned index, size_t start, size_t length) noexcept {
-    return g_nic && g_tx.Commit(index, start, length);
+    const unsigned pair = index / kSlots;
+    return pair < g_pairs && g_tx[pair].Commit(index % kSlots, start, length);
 }
 
 }  // namespace XOS::MiniOS::Detail

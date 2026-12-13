@@ -6,42 +6,48 @@
 #ifndef MINIOS_USER_SIGNAL_TYPES_H
 #define MINIOS_USER_SIGNAL_TYPES_H
 
+#include "user/include/signal-value.h"
+#include "user/include/signal-source.h"
 #include "user/include/sys/types.h"
 
-/**
- * @brief POSIX value passed to a real-time signal recipient.
- */
-union sigval {
-    /**
-     * @brief Integer form of the sender's value.
-     */
-    int sival_int;
-    /**
-     * @brief Pointer form of the sender's value.
-     */
-    void* sival_ptr;
-};
+#define SIGEV_SIGNAL 0
+#define SIGEV_NONE 1
+#define SIGEV_THREAD 2
+#define SI_MESGQ (-3)
 
 /**
- * @brief Metadata for a signal sent by a process or emitted on child status change.
+ * @brief Signal notification layout shared with AArch64 applications.
  */
-struct minios_siginfo_source {
-    pid_t pid;
-    uid_t uid;
+struct sigevent {
+    /**
+     * @brief Application payload returned with notification.
+     */
+    union sigval sigev_value;
 
     /**
-     * @brief Payload chosen by the signal's origin code.
+     * @brief Signal number for signal-based delivery.
      */
-    union {
-        /**
-         * @brief Child exit or state change status for SIGCHLD.
-         */
-        int status;
-        /**
-         * @brief Sender-supplied opaque payload for SI_QUEUE.
-         */
-        union sigval value;
-    };
+    int sigev_signo;
+
+    /**
+     * @brief Requested notification mechanism.
+     */
+    int sigev_notify;
+
+    /**
+     * @brief Callback slot for thread-based notification.
+     */
+    void (*sigev_notify_function)(union sigval);
+
+    /**
+     * @brief Optional thread creation attributes for callbacks.
+     */
+    int* sigev_notify_attributes;
+
+    /**
+     * @brief Padding preserving the notification ABI.
+     */
+    unsigned char reserved[32];
 };
 
 #endif

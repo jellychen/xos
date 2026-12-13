@@ -26,42 +26,52 @@ enum class DescriptorKind {
      * @brief Descriptor number has no resource.
      */
     FREE,
+
     /**
      * @brief Serial input.
      */
     CONSOLE_IN,
+
     /**
      * @brief Serial output.
      */
     CONSOLE_OUT,
+
     /**
      * @brief Regular file or directory.
      */
     FILE,
+
     /**
      * @brief UDP socket.
      */
     SOCKET,
+
     /**
      * @brief TCP socket.
      */
     STREAM,
+
     /**
      * @brief Local endpoint including pathname listeners and connected pairs.
      */
     LOCAL_SOCKET,
+
     /**
      * @brief Anonymous pipe read end.
      */
     PIPE_READ,
+
     /**
      * @brief Anonymous pipe write end.
      */
     PIPE_WRITE,
+
     /**
      * @brief Unix98 pseudoterminal master.
      */
     PTY_MASTER,
+
     /**
      * @brief Unix98 pseudoterminal slave.
      */
@@ -72,6 +82,11 @@ enum class DescriptorKind {
     RING,
     KQUEUE,
     MESSAGE_QUEUE,
+
+    /**
+     * @brief Existing file on directly addressed removable storage.
+     */
+    MEDIA,
 };
 
 /**
@@ -82,31 +97,45 @@ struct OpenDescription {
      * @brief Resource dispatch category.
      */
     DescriptorKind kind_;
+
     /**
      * @brief Number of occupied descriptor slots and retained in-flight rights.
      */
     unsigned references_;
+
     /**
      * @brief Final close hook, or null.
      */
     void (*release_)(OpenDescription&) noexcept;
+
     /**
      * @brief Access mode and file status flags shared by all aliases.
      */
     unsigned status_ = 0;
-    /** @brief Weak epoll subscriptions, detached before final release. */
+
+    /**
+     * @brief Weak epoll subscriptions, detached before final release.
+     */
     struct Watch* observers_ = nullptr;
-    /** @brief Reverse links for descriptor-backed kqueue subscriptions. */
+
+    /**
+     * @brief Reverse links for descriptor-backed kqueue subscriptions.
+     */
     struct Knote* notes_ = nullptr;
 
-    /** @brief Allocated only while asynchronous operations await this description. */
+    /**
+     * @brief Allocated only while asynchronous operations await this description.
+     */
     struct RingSource* ring_source_ = nullptr;
+
     /**
      * @brief Waiting chain members invalidated on the last close.
      */
     struct RingLink* ring_links_ = nullptr;
 
-    /** @brief Checks whether a direct transfer needs to publish readiness changes. */
+    /**
+     * @brief Checks whether a direct transfer needs to publish readiness changes.
+     */
     bool Watched() const noexcept {
         return observers_ || notes_ || ring_source_;
     }
@@ -159,6 +188,7 @@ private:
      * @brief Shared resource, or null.
      */
     OpenDescription* description_;
+
     /**
      * @brief Per-slot flags.
      */
@@ -218,7 +248,8 @@ private:
  * @param parent Parent to inherit from, or null to install the console.
  * @return False after rolling back a failed inheritance allocation.
  */
-[[nodiscard]] bool InitializeDescriptors(Process& process, const Process* parent, bool isolate = false) noexcept;
+[[nodiscard]] bool
+InitializeDescriptors(Process& process, const Process* parent, bool isolate = false) noexcept;
 
 /**
  * @brief Drops all process descriptors, optionally restricted to FD_CLOEXEC slots.

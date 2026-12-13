@@ -16,10 +16,12 @@ constexpr unsigned kFirstRealtimeSignal = 32;
 constexpr unsigned kRealtimeQueueDepth  = 32;
 constexpr size_t   kSignalInfoSize      = 128;
 constexpr size_t   kQueuedValueOffset   = 24;
+constexpr int      kSiMessageQueue      = -3;
 constexpr int      kSiQueue             = -1;
 constexpr unsigned kSigKill             = 9;
 constexpr unsigned kSigSegv             = 11;
-constexpr unsigned kSigFileSize = 25;
+constexpr unsigned kSigCpuTime          = 24;
+constexpr unsigned kSigFileSize         = 25;
 constexpr unsigned kSigPipe             = 13;
 constexpr unsigned kSigChild            = 17;
 constexpr unsigned kSigContinue         = 18;
@@ -44,14 +46,17 @@ struct SignalAction {
      * @brief Default zero, ignore one or a user function address.
      */
     uint64_t handler_;
+
     /**
      * @brief SA_* policy bits.
      */
     uint64_t flags_;
+
     /**
      * @brief Optional user signal-return entry.
      */
     uint64_t restorer_;
+
     /**
      * @brief Additional signals blocked during the handler.
      */

@@ -16,18 +16,32 @@
     {.start = (base), .end = (base) + (size) - 1, .name = NULL, .flags = IORESOURCE_MEM}
 #define DEFINE_RES_IO(base, size) \
     {.start = (base), .end = (base) + (size) - 1, .name = NULL, .flags = IORESOURCE_IO}
-#define DEFINE_RES_IRQ(number) {.start = (number), .end = (number), .name = NULL, .flags = IORESOURCE_IRQ}
+#define DEFINE_RES_IRQ(number) \
+    {.start = (number), .end = (number), .name = NULL, .flags = IORESOURCE_IRQ}
 #define resource_size(res) ((res)->end - (res)->start + 1)
 
 /**
  * @brief Borrowed board range or interrupt line in compatibility source layout.
  */
 struct resource {
-    /** @brief Inclusive bus endpoints. */
-    resource_size_t start, end;
-    /** @brief Optional board label. */
+    /**
+     * @brief First address claimed by this bus resource, inclusive.
+     */
+    resource_size_t start;
+
+    /**
+     * @brief Inclusive last address in the resource range.
+     */
+    resource_size_t end;
+
+    /**
+     * @brief Optional board label.
+     */
     const char* name;
-    /** @brief Resource type and attribute bits. */
+
+    /**
+     * @brief Resource type and attribute bits.
+     */
     unsigned long flags;
 };
 

@@ -9,6 +9,7 @@
 #include "user/include/features.h"
 
 #include "user/include/timespec.h"
+
 typedef int clockid_t;
 
 #define CLOCK_REALTIME 0
@@ -16,9 +17,18 @@ typedef int clockid_t;
 #define CLOCK_BOOTTIME 7
 #define TIMER_ABSTIME 1
 
-/** @brief Repeat interval followed by initial or remaining duration. */
+/**
+ * @brief Repeat interval followed by initial or remaining duration.
+ */
 struct itimerspec {
+    /**
+     * @brief Delay between expirations, zero for a single shot.
+     */
     struct timespec it_interval;
+
+    /**
+     * @brief First expiration time, zero disarms the timer.
+     */
     struct timespec it_value;
 };
 

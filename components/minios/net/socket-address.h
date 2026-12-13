@@ -12,6 +12,15 @@
 namespace XOS::MiniOS::Detail {
 
 /**
+ * @brief Encode a validated and capacity-limited sockaddr prefix.
+ */
+[[nodiscard]] bool WriteEndpointBytes(
+    AddressSpace& space,
+    Endpoint      endpoint,
+    uintptr_t     name,
+    unsigned      copied) noexcept;
+
+/**
  * @brief Reads a host-order endpoint from caller-owned sockaddr_in data.
  * @param space Calling address space.
  * @param pointer User pointer to the sockaddr.
@@ -23,7 +32,9 @@ namespace XOS::MiniOS::Detail {
     const AddressSpace& space,
     uintptr_t           pointer,
     size_t              length,
-    Endpoint&           endpoint) noexcept;
+    Endpoint&           endpoint,
+    bool                ipv6    = false,
+    bool                binding = false) noexcept;
 
 /**
  * @brief Writes an optional peer address and its actual socklen_t.

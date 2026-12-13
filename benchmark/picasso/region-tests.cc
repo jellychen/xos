@@ -4,6 +4,7 @@
  */
 
 #include "components/picasso/picasso.h"
+#include "binary-fixture.h"
 
 #include <algorithm>
 #include <array>
@@ -115,63 +116,14 @@ void TestIntegerSets() {
  * @brief Checks fixed-grid curves, viewport clipping and both fill rules against frozen masks.
  */
 void TestBinaryCurveMasks() {
-    constexpr int                          kWidth = 97, kHeight = 83;
-    /*
-     * Picasso 24.8 regression hashes at exact pixel centers, with half ties rounded up.
-     * The separate Skia differential suite measures the remaining curve error.
-     */
-    constexpr std::array<std::uint64_t, 6> kExpected{
-        0x8de0d9050764c934,
-        0x168da7fb96027aff,
-        0xe55d3582ba0aa632,
-        0x8206d7bec82a6d4e,
-        0x4020c39574757e65,
-        0x04733dd3ada6e265};
-    std::array<std::uint64_t, 6> digests;
-    digests.fill(14695981039346656037ULL);
-    std::mt19937 random(982351);
-    Image        image(kWidth, kHeight);
-    Canvas       canvas(image);
-    Paint        paint;
+    constexpr int kWidth = 97, kHeight = 83;
+    Image         image(kWidth, kHeight);
+    Canvas        canvas(image);
+    Check(VerifyBinaryMasks(canvas), "binary curve masks at translated viewport edges");
+    Paint paint;
     paint.SetColor(0xffffffff);
     paint.SetAntialias(false);
-
-    /**
-     * @brief Samples a 24.8 control point, including points outside each viewport edge.
-     * @return Next deterministic point in drawing order.
-     */
-    const auto point = [&] {
-        return Point{
-            (static_cast<int>(random() % 32000) - 5400) / 256.0,
-            (static_cast<int>(random() % 29000) - 5200) / 256.0};
-    };
-    for (int trial = 0; trial < 96; ++trial) {
-        Path path;
-        for (int contour = 0; contour < 1 + trial % 3; ++contour) {
-            path.MoveTo(point());
-            for (int k = 0; k < 1 + (trial + contour) % 4; ++k) {
-                const auto first = point(), second = point(), end = point();
-                path.CubicTo(first, second, end);
-            }
-            if ((trial + contour) % 2) {
-                path.Close();
-            }
-        }
-        for (std::size_t phase = 0; phase < digests.size(); ++phase) {
-            constexpr std::array<Point, 3> kPlacements{
-                Point{},
-                Point{-11, 7},
-                Point{13, -17}
-            };
-            paint.SetFillRule(phase < 3 ? FillRule::WINDING : FillRule::EVEN_ODD);
-            canvas.Clear();
-            canvas.Draw(path, kPlacements[phase % 3], paint);
-            for (auto pixel : std::as_const(image).Pixels()) {
-                digests[phase] = (digests[phase] ^ (pixel != 0)) * 1099511628211ULL;
-            }
-        }
-    }
-    Check(digests == kExpected, "binary curve masks at translated viewport edges");
+    paint.SetFillRule(FillRule::EVEN_ODD);
 
     /*
      * The implicit closing edge is only seven subpixels high and starts at
@@ -247,7 +199,13 @@ void TestRegionCanvas() {
     for (auto rule : {FillRule::WINDING, FillRule::EVEN_ODD}) {
         fill.SetFillRule(rule);
         Image expected(40, 33), actual(40, 33);
-        Canvas(expected).Draw(shape, fill);
+        /*
+         * Scan both paths against the same rectangular viewport before
+         * removing the holes. Clipping changes the curve subdivision.
+         */
+        Canvas clipped(expected);
+        clipped.Clip(Region(dirty.Bounds()));
+        clipped.Draw(shape, fill);
         Canvas(actual).DrawRegion(shape.ToRegion(dirty, rule), fill);
         for (int y = 0; y < 33; ++y) {
             for (int x = 0; x < 40; ++x) {

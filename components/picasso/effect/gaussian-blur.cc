@@ -13,11 +13,13 @@
 #endif
 
 #include "box-blur-row.h"
+#include "box-kernel.h"
 #include "blur-workspace.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <stdexcept>
 #include <vector>
@@ -33,20 +35,19 @@ namespace XOS::Picasso::Detail {
 /**
  * @brief Maintains a moving per-channel sum and rounds the normalized output.
  * @param source Padded source row.
- * @param destination Separate destination row of matching length.
+ * @param destination Output for complete windows only, with both halos removed.
  * @param radius Half width of the box.
  */
 void BoxBlurRow(
     std::span<const std::uint32_t> source,
     std::span<std::uint32_t>       destination,
     int                            radius) noexcept {
-    const auto              r       = static_cast<std::size_t>(radius);
     const auto              divisor = static_cast<unsigned>(2 * radius + 1);
     std::array<unsigned, 4> sums{};
+
     /**
      * @brief Moves the box sum by adding and removing packed channel values.
-     * @param entering Pixel newly covered by the box.
-     * @param leaving Pixel no longer covered by the box.
+     * @details Add the entering pixel and subtract the leaving pixel from each lane.
      */
     const auto update = [&sums](std::uint32_t entering, std::uint32_t leaving) {
         for (unsigned channel = 0; channel < sums.size(); ++channel) {
@@ -57,37 +58,30 @@ void BoxBlurRow(
     };
 
     /*
-     * Start with the nonnegative half of the first window. Each step then
-     * exchanges its endpoints, so the cost per pixel stays constant.
+     * The caller supplied both halos. Prime all but the final tap so every
+     * iteration can exchange one pair of endpoints without boundary tests.
      */
-    for (std::size_t index = 0; index < std::min(r + 1, source.size()); ++index) {
+    for (unsigned index = 0; index + 1 < divisor; ++index) {
         update(source[index], 0);
     }
-    for (std::size_t index = 0; index < source.size(); ++index) {
+    for (std::size_t index = 0; index < destination.size(); ++index) {
+        update(source[index + divisor - 1], 0);
         std::uint32_t pixel = 0;
         for (unsigned channel = 0; channel < sums.size(); ++channel) {
             pixel |= ((sums[channel] + radius) / divisor) << (channel * 8);
         }
         destination[index] = pixel;
-        update(
-            index + r + 1 < source.size() ? source[index + r + 1] : 0,
-            index >= r ? source[index - r] : 0);
+        update(0, source[index]);
     }
 }
 #endif
 
-}
-
-namespace XOS::Picasso {
-
-namespace {
-
 /**
  * @brief Computes symmetric box radii whose variances approximate the chosen Gaussian.
- * @param sigma Positive standard deviation in pixels.
- * @return Three radii, some of which may be zero.
+ * @param sigma Standard deviation in pixels, zero for an inactive axis.
+ * @return Three radii, all zero for the inactive axis.
  */
-std::array<int, 3> BoxRadii(double sigma) noexcept {
+std::array<int, 3> BoxKernel::Radii(double sigma) noexcept {
     const auto   target = static_cast<int>(std::sqrt(4.0 * sigma * sigma + 1.0));
     const int    lower  = (target % 2 == 0) ? target - 1 : target;
     const double switches =
@@ -100,11 +94,52 @@ std::array<int, 3> BoxRadii(double sigma) noexcept {
 }
 
 /**
+ * @brief Match each device axis to the CPU filter selection and validate its support.
+ * @param blur Optional borrowed filter examined during submission.
+ * @param limit Maximum per-side tile halo in pixels.
+ * @return The matched integer plan or an empty result for software filtering.
+ */
+std::optional<BoxKernel> BoxKernel::ForBlur(const GaussianBlur* blur, int limit) noexcept {
+    if (!blur) {
+        return std::nullopt;
+    }
+
+    /*
+     * An axis consumes the sum of all three radii from its input halo.
+     */
+    const auto [x, y]  = blur->PixelSupport();
+    const int capacity = blur->quality_ == BlurQuality::EXACT ? limit : limit + limit / 2;
+    if (std::max(x, y) > capacity || (x == 0 && y == 0)) {
+        return std::nullopt;
+    }
+    /*
+     * Small sigmas and exact quality use normalized Gaussian taps independently
+     * on each axis. Keep the support sum available to backdrop crop calculations.
+     */
+    const bool   exact      = blur->quality_ == BlurQuality::EXACT;
+    const double horizontal = exact || blur->sigma_x_ < 2 ? blur->sigma_x_ : 0;
+    const double vertical   = exact || blur->sigma_y_ < 2 ? blur->sigma_y_ : 0;
+    return BoxKernel{
+        horizontal ? std::array<int, 3>{x, 0, 0}
+           : Radii(blur->sigma_x_),
+        vertical ? std::array<int, 3>{y, 0, 0}
+           : Radii(blur->sigma_y_),
+        blur->edge_ == BlurEdge::CLAMP,
+        {horizontal, vertical}
+    };
+}
+
+}
+
+namespace XOS::Picasso {
+
+/**
  * @brief Builds a normalized, discrete Gaussian kernel.
  * @param sigma Positive standard deviation in pixels.
  * @param weights Reused output storage from negative radius through positive radius.
+ * @throws std::bad_alloc On coefficient allocation failure.
  */
-void MakeWeights(double sigma, std::vector<double>& weights) {
+void Detail::BoxKernel::MakeWeights(double sigma, std::vector<double>& weights) {
     const auto radius = static_cast<int>(std::ceil(3.0 * sigma));
     weights.resize(2 * radius + 1);
     double sum = 0.0;
@@ -118,6 +153,8 @@ void MakeWeights(double sigma, std::vector<double>& weights) {
         weight /= sum;
     }
 }
+
+namespace {
 
 /**
  * @brief Extends a scanline according to the requested blur edge mode.
@@ -208,10 +245,10 @@ void BlurWorkspace::FilterRows(
     BlurEdge                       edge,
     bool                           transposeOutput) {
     const bool fast  = quality == BlurQuality::FAST && sigma >= 2.0;
-    const auto radii = fast ? BoxRadii(sigma) : std::array<int, 3>{};
+    const auto radii = fast ? Detail::BoxKernel::Radii(sigma) : std::array<int, 3>{};
     if (!fast && (sigma != sigma_ || weights_.empty())) {
         sigma_ = -1;
-        MakeWeights(sigma, weights_);
+        Detail::BoxKernel::MakeWeights(sigma, weights_);
 #if defined(XOS_PICASSO_EXACT_BLUR_NEON)
         error_ = PrepareFixedKernel(weights_, fixed_);
 #endif
@@ -249,7 +286,7 @@ void BlurWorkspace::FilterRows(
 
     /**
      * @brief Processes one disjoint band with private padded and temporary scanlines.
-     * @param job Index of the band and the scratch region reserved for it.
+     * @details The job index selects the band and its exclusive scratch region.
      */
     const auto process = [&](std::size_t job) noexcept {
         auto       local      = std::span(padded_).subspan(job * rowLength, rowLength);
@@ -269,18 +306,32 @@ void BlurWorkspace::FilterRows(
         auto bandStart = first;
         for (auto y = first; y < last; ++y) {
             const auto offset = y * width;
-            Pad(input.subspan(offset, width), local, padding, edge);
-            const auto row = transposeOutput ? band.subspan((y - bandStart) * width, width)
-                                             : output.subspan(offset, width);
-            if (fast) {
-                for (int radius : radii) {
-                    if (radius != 0) {
-                        Detail::BoxBlurRow(local, temporary, radius);
-                        std::swap(local, temporary);
-                    }
-                }
-                std::ranges::copy(local.subspan(padding, width), row.begin());
+            const auto row    = transposeOutput ? band.subspan((y - bandStart) * width, width)
+                                                : output.subspan(offset, width);
+
+            /*
+             * Transposition stages output separately. Identical neighboring input
+             * rows in the current tile can safely reuse the previous result.
+             */
+            if (transposeOutput && y > bandStart &&
+                std::memcmp(
+                    input.data() + offset,
+                    input.data() + offset - width,
+                    width * sizeof(std::uint32_t)) == 0) {
+                std::copy_n(row.data() - width, width, row.data());
+            } else if (fast) {
+                /*
+                 * Each pass consumes only its own halo. All radii are positive
+                 * at sigma >= 2. Write the third average directly to the tile.
+                 */
+                Pad(input.subspan(offset, width), local, padding, edge);
+                const auto firstPass  = temporary.first(rowLength - 2 * radii[0]);
+                const auto secondPass = local.first(width + 2 * radii[2]);
+                Detail::BoxBlurRow(local, firstPass, radii[0]);
+                Detail::BoxBlurRow(firstPass, secondPass, radii[1]);
+                Detail::BoxBlurRow(secondPass, row, radii[2]);
             } else {
+                Pad(input.subspan(offset, width), local, padding, edge);
 #if defined(XOS_PICASSO_EXACT_BLUR_NEON)
                 if (!fixed_.empty()) {
                     Detail::GaussianRowNeon(local, row, weights, fixed_, error_);
@@ -424,18 +475,11 @@ void GaussianBlur::Apply(const Image& source, Image& destination, BlurWorkspace&
     } else {
         workspace.FilterRows(input, transposed, width, sigma_x_, quality_, edge_, true);
     }
-#if defined(XOS_PICASSO_GAUSSIAN_MATRIX)
     /*
-     * A matrix tile writes each output column contiguously during the vertical
-     * pass, saving a full-image transpose.
+     * Transpose each completed vertical tile while it is still hot. The
+     * private intermediate never overlaps the final raster.
      */
-    if (quality_ == BlurQuality::EXACT && sigma_y_ >= 4.0 && height >= 32 && width >= 16) {
-        workspace.FilterRows(transposed, output, height, sigma_y_, quality_, edge_, true);
-        return;
-    }
-#endif
-    workspace.FilterRows(transposed, transposed, height, sigma_y_, quality_, edge_);
-    Detail::TransposePixels(transposed, height, output, width, height, width);
+    workspace.FilterRows(transposed, output, height, sigma_y_, quality_, edge_, true);
 }
 
 /**
@@ -456,12 +500,11 @@ std::unique_ptr<Image> GaussianBlur::Apply(const Image& source) const {
 std::pair<int, int> GaussianBlur::PixelSupport() const noexcept {
     /**
      * @brief Computes the exact support radius of one configured blur pass.
-     * @param sigma Standard deviation along the axis.
-     * @return Number of pixels needed beyond one output sample.
+     * @details Map the axis sigma in pixels to the required input halo on each side.
      */
     const auto radius = [this](double sigma) {
         if (quality_ == BlurQuality::FAST && sigma >= 2.0) {
-            const auto boxes = BoxRadii(sigma);
+            const auto boxes = Detail::BoxKernel::Radii(sigma);
             return boxes[0] + boxes[1] + boxes[2];
         }
         return static_cast<int>(std::ceil(3.0 * sigma));

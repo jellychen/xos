@@ -650,6 +650,46 @@ Path CombinePaths(
 }
 
 /**
+ * @brief Resolve a transient drawing outline, including degenerate stroke intersections.
+ * @param first Filled drawing geometry.
+ * @param second Stroke outline or clipping path in the same coordinate system.
+ * @param operation Union for strokes or intersection for clips.
+ * @param firstRule Fill convention of the drawing geometry.
+ * @param secondRule Fill convention of the stroke or clip.
+ * @param tolerance Maximum curve error for the winding sweep.
+ * @return A filled outline for rasterization, with its own resolved fill rule.
+ */
+Path Detail::ResolveDrawPath(
+    const Path&   first,
+    const Path&   second,
+    PathOperation operation,
+    FillRule      firstRule,
+    FillRule      secondRule,
+    double        tolerance) {
+    if (!(std::isfinite(tolerance) && tolerance >= 1.0 / 65536.0)) {
+        Fail<std::invalid_argument>("Picasso path tolerance out of range");
+    }
+    if (auto result = TryCombinePaths(first, second, operation, firstRule, secondRule)) {
+        return std::move(*result);
+    }
+
+    /*
+     * Coincident dash caps can leave the curve graph without a closed walk.
+     * Evaluate both winding counts in the same sweep so overlapping portions
+     * receive paint exactly once. Keep this approximation local to drawing.
+     */
+    return BoundaryPath(Tessellate(
+        first,
+        &second,
+        operation,
+        first.ResolveFillRule(firstRule),
+        second.ResolveFillRule(secondRule),
+        std::min(tolerance, 0.05),
+        nullptr,
+        true));
+}
+
+/**
  * @brief Dissolves shared edges and traces each exterior or hole contour exactly once.
  * @param spans Disjoint interior intervals sorted into ascending horizontal bands.
  * @return Closed winding contours without internal band edges.

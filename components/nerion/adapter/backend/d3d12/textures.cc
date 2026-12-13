@@ -227,7 +227,11 @@ void Textures::Collect(bool canceled) {
     if (canceled) {
         images_.clear();
         lookups_.clear();
+        fields_.clear();
+        volumes_.clear();
     } else {
+        std::erase_if(fields_, [](const auto& entry) { return entry.first.expired(); });
+        std::erase_if(volumes_, [](const auto& entry) { return entry.first.expired(); });
         std::erase_if(images_, [](const auto& entry) { return entry.first.expired(); });
         std::erase_if(lookups_, [](const auto& entry) { return entry.first.expired(); });
     }

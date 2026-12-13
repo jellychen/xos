@@ -27,7 +27,7 @@ void Canvas::DrawText(
     const Paint&       paint,
     const TextOptions& options) {
 #if defined(XOS_PICASSO_HAS_XPU)
-    if (device_ && !software_) {
+    if (device_) {
         DrawText(*cache.Layout(text, options), baseline, paint);
         return;
     }
@@ -64,7 +64,7 @@ void Canvas::DrawText(
 }
 
 /**
- * @brief Uses one path operation for all glyphs, including unbounded compositing operators.
+ * @brief Combines all glyphs into one path so overlapping outlines blend once.
  * @param layout Measured glyph geometry.
  * @param baseline First baseline in user coordinates.
  * @param paint Rendering settings.

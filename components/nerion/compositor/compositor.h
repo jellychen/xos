@@ -9,6 +9,7 @@
 #include "composition-target.h"
 #include "shared-morph-geometry.h"
 #include "view-image.h"
+#include "volume-layer.h"
 #include "../adapter/frame.h"
 #include "../postprocess/pass/object-outlines.h"
 #include "../postprocess/pass/saved-targets.h"
@@ -62,6 +63,7 @@ public:
     /**
      * @brief Plan presentation or readback. With update disabled only completed images are sampled.
      * @param standalone True for a private single-scene View that cannot be composed later.
+     * @param bottomUpReadback Allow line exports to use bottom-up rasterization.
      * @return Plan borrowed until the next operation on this compositor.
      */
     [[nodiscard]] const Frame& Build(
@@ -69,12 +71,13 @@ public:
         PixelSize                   size,
         float                       pixelRatio,
         Color                       clearColor,
-        OutputTransform             output         = {},
-        bool                        update         = true,
-        std::span<const PostEffect> effects        = {},
-        bool                        localOrigin    = false,
-        bool                        previewEffects = false,
-        bool                        standalone     = false);
+        OutputTransform             output           = {},
+        bool                        update           = true,
+        std::span<const PostEffect> effects          = {},
+        bool                        localOrigin      = false,
+        bool                        previewEffects   = false,
+        bool                        standalone       = false,
+        bool                        bottomUpReadback = false);
 
     /**
      * @brief Compose one retained View at its local origin against transparent black.
@@ -317,6 +320,11 @@ private:
     Frame frame_;
 
     /**
+     * @brief Reused parent blends while packing independent retained scene layers.
+     */
+    std::vector<CompositePass> deferred_layers_;
+
+    /**
      * @brief Sampled texture extent allowed when choosing a background quality.
      */
     const int maximum_texture_extent_;
@@ -327,6 +335,17 @@ private:
     const bool ambient_occlusion_supported_;
     const bool indirect_light_supported_;
     const bool screen_reflections_supported_;
+
+    /**
+     * @brief Opt in only when this compositor submits directly to a capable device.
+     */
+    const int volume_texture_extent_{};
+
+    /**
+     * @brief Vulkan and D3D12 reuse color-only field layers. Metal and GLES retain hit depth locally.
+     */
+    const bool reuse_volume_layer_{};
+    VolumeLayer volume_layer_;
 
     /**
      * @brief Retained raster geometry for heavily reused instance poses on this renderer.

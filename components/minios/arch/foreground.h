@@ -20,6 +20,13 @@ constexpr size_t    kForegroundPageBytes      = 4096;
 constexpr unsigned  kForegroundPageCount      = 32;
 constexpr unsigned  kForegroundStackFirstPage = 30;
 
+/*
+ * Two zero-filled stack pages and one guard. The bottom word of the first
+ * mapped page holds errno and follows the private stack across fork.
+ */
+constexpr unsigned kForegroundStackStride = 3;
+static_assert(kForegroundStackFirstPage % kForegroundStackStride == 0);
+
 /**
  * @brief Enables user entry and an initially empty user address window.
  * @return True when the required processor features are available.

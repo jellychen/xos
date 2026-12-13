@@ -4,6 +4,11 @@
  */
 
 #include "metal-device.h"
+#include "metal-layer.h"
+#include "shader/effects.h"
+#include "shader/paint.h"
+#include "shader/gradient.h"
+#include "../../core/paint-source.h"
 #include "../../platform/metal-context.h"
 #include "shader/solid.h"
 
@@ -45,10 +50,76 @@ struct Upload {
     id<MTLBuffer> buffer_ = nil;
 
     /**
+     * @brief Packed source rows protected by the same command fence as the vertices.
+     */
+    id<MTLBuffer> pixels_ = nil;
+
+    /**
+     * @brief Independent color stops or pattern pixels when sampling a mask.
+     */
+    id<MTLBuffer> brush_ = nil;
+
+    /**
      * @brief Fence protecting writes by the CPU.
      */
     id<MTLCommandBuffer> command_ = nil;
 };
+
+/**
+ * @brief Prepare a fenced read-only bitmap or stop table without evaluating the paint.
+ * @param gpu Owning device for any new upload storage.
+ * @param buffer Reusable slot whose previous command has completed.
+ * @param paint Optional programmable source description.
+ * @param bitmap Premultiplied samples for a bitmap, null for an analytic brush.
+ * @throws std::runtime_error When the device cannot allocate the upload.
+ */
+void UploadSource(
+    id<MTLDevice>           gpu,
+    id<MTLBuffer> __strong& buffer,
+    const PaintSource*      paint,
+    const Image*            bitmap) {
+    if (paint && paint->mode_[0] <= PaintSource::CONIC) {
+        /*
+         * Solid colors and analytic gradients have no raster tile. Upload
+         * sorted stop pairs followed by the low part of each position. The
+         * ordinary binary search still reads only eight bytes per stop.
+         */
+        const auto stops = paint->stops_;
+        const auto size  = std::max<std::size_t>(8, 12 * stops.size());
+        if (buffer.length < size) {
+            buffer = [gpu newBufferWithLength:size options:MTLResourceStorageModeShared];
+            if (!buffer) {
+                throw std::runtime_error("Metal gradient upload allocation failed");
+            }
+        }
+        auto* records   = static_cast<std::uint32_t*>(buffer.contents);
+        auto* residuals = records + stops.size() * 2;
+        for (const auto& stop : stops) {
+            const auto offset = float(stop.offset_);
+            *residuals++      = std::bit_cast<std::uint32_t>(float(stop.offset_ - offset));
+            *records++        = std::bit_cast<std::uint32_t>(offset);
+            *records++        = stop.color_;
+        }
+    } else {
+        const auto& image    = *bitmap;
+        const auto  rowBytes = std::size_t(image.Width()) * sizeof(std::uint32_t);
+        const auto  size     = rowBytes * image.Height();
+        if (buffer.length < size) {
+            buffer = [gpu newBufferWithLength:size options:MTLResourceStorageModeShared];
+            if (!buffer) {
+                throw std::runtime_error("Metal source upload allocation failed");
+            }
+        }
+        auto* destination = static_cast<std::byte*>(buffer.contents);
+        if (image.StridePixels() == std::size_t(image.Width())) {
+            std::memcpy(destination, image.Pixels().data(), size);
+        } else {
+            for (int y = 0; y < image.Height(); ++y) {
+                std::memcpy(destination + y * rowBytes, image.Row(y).data(), rowBytes);
+            }
+        }
+    }
+}
 
 /**
  * @brief One Metal queue, immutable pipeline and private color attachments per canvas.
@@ -74,25 +145,59 @@ public:
     }
 
     /**
+     * @brief Query availability of ordered programmable framebuffer fetch.
+     * @return True if paint and destination blending are supported by the tile shader.
+     */
+    [[nodiscard]] bool SupportsPaint() const noexcept override {
+        return paint_ != nil;
+    }
+
+    /**
      * @brief Commit one asynchronous pass.
      * @param bands Borrowed strips.
      * @param clear Initial color or load on absence.
+     * @param replace Write source pixels directly instead of blending over the target.
      * @throws std::runtime_error On encoding failure.
      */
-    void Submit(std::span<const Instance> bands, std::optional<std::uint32_t> clear) override;
+    void Submit(std::span<const Instance> bands, std::optional<std::uint32_t> clear, bool replace)
+        override;
+
+    /**
+     * @brief Create a single-sample private attachment sharing the submission queue.
+     * @param width Positive crop width.
+     * @param height Positive crop height.
+     * @return Owned layer with independent uploads and geometry caches.
+     * @throws std::runtime_error If Metal cannot allocate the target.
+     */
+    [[nodiscard]] std::unique_ptr<Device> CreateLayer(int width, int height) override {
+        return std::make_unique<MetalDevice>(width, height, *this);
+    }
+
+    /**
+     * @brief Reuse immutable pipeline states and queue-ordered effect scratch.
+     * @param width Positive attachment width.
+     * @param height Positive attachment height.
+     * @param parent Device on the same graphics queue.
+     * @throws std::runtime_error On target allocation failure.
+     */
+    MetalDevice(int width, int height, const MetalDevice& parent);
 
     /**
      * @brief Bind geometry once for a batch of translated paths.
      * @param mesh Shared strip stream.
      * @param placements Clip translations and colors, empty for direct strips.
      * @param clear Replacement ARGB or load on absence.
+     * @param replace Write source pixels directly instead of blending over the target.
+     * @param source Optional pixel source for the current draw.
      * @return True after committing the pass.
      * @throws std::runtime_error On encoding failure.
      */
     bool SubmitMesh(
         std::span<const Instance>    mesh,
         std::span<const Placement>   placements,
-        std::optional<std::uint32_t> clear) override;
+        std::optional<std::uint32_t> clear,
+        bool                         replace,
+        const PixelSource*           source) override;
 
     /**
      * @brief Check every outstanding frame for errors.
@@ -115,13 +220,47 @@ private:
     MetalContext context_;
 
     /**
+     * @brief Tracked effect resources shared by successive draws on this queue.
+     */
+    std::shared_ptr<MetalLayer> layer_;
+
+    /**
+     * @brief Create the single-sample texture used for rendering and sampling on restore.
+     * @param width Physical width.
+     * @param height Physical height.
+     * @throws std::runtime_error If attachment allocation fails.
+     */
+    void AllocateTarget(int width, int height);
+
+    /**
      * @brief Pipeline for drawing coverage geometry into the color target.
      */
     id<MTLRenderPipelineState> pipeline_ = nil;
 
     /**
+     * @brief Unblended strips for exact replacement of selected device pixels.
+     */
+    id<MTLRenderPipelineState> replace_ = nil;
+
+    /**
+     * @brief Apply source pixels or mask alpha inside the interpolated mesh.
+     */
+    id<MTLRenderPipelineState> sampled_ = nil;
+
+    /**
+     * @brief Analytic gradient, image, mask and programmable blending pipeline.
+     */
+    id<MTLRenderPipelineState> paint_ = nil;
+
+    /**
+     * @brief Replace the full attachment with the submitted source image.
+     */
+    id<MTLRenderPipelineState> upload_ = nil;
+
+    /**
      * @brief Render a small mesh once at its original subpixel phase.
      * @param command Pending command buffer receiving a mask pass on a cache miss.
+     * @param buffer Recycled mesh and placement upload, borrowed through submission.
      * @param mesh Complete uncolored geometry in target clip coordinates.
      * @param placements Translations to check for pixel alignment.
      * @return Whether this batch may reuse a single coverage texture.
@@ -129,6 +268,7 @@ private:
      */
     bool PrepareMask(
         id<MTLCommandBuffer>       command,
+        id<MTLBuffer>              buffer,
         std::span<const Instance>  mesh,
         std::span<const Placement> placements);
 
@@ -158,6 +298,11 @@ private:
     id<MTLTexture> target_ = nil;
 
     /**
+     * @brief Lazily allocated readback storage reused after synchronous blit completion.
+     */
+    id<MTLBuffer> staging_ = nil;
+
+    /**
      * @brief Three upload slots retained until their submitted commands complete.
      */
     std::array<Upload, 3> uploads_{};
@@ -169,13 +314,32 @@ private:
 };
 
 /**
- * @brief Prepare attachments and source-over blending.
+ * @brief Create an isolated target without recompiling the parent's shaders.
  * @param width Physical width.
  * @param height Physical height.
- * @param host Optional external device and queue.
- * @throws std::runtime_error On Metal initialization failure.
+ * @param parent Borrowed parent sharing its queue and pipeline states.
+ * @throws std::runtime_error On allocation failure.
  */
-MetalDevice::MetalDevice(int width, int height, const HostContext& host) : context_(host) {
+MetalDevice::MetalDevice(int width, int height, const MetalDevice& parent)
+    : context_(parent.context_),
+      layer_(parent.layer_),
+      pipeline_(parent.pipeline_),
+      replace_(parent.replace_),
+      sampled_(parent.sampled_),
+      paint_(parent.paint_),
+      upload_(parent.upload_),
+      cover_(parent.cover_) {
+    center_bias_ = parent.center_bias_;
+    AllocateTarget(width, height);
+}
+
+/**
+ * @brief Allocate a private attachment readable by a later layer shader.
+ * @param width Target width.
+ * @param height Target height.
+ * @throws std::runtime_error On resource failure.
+ */
+void MetalDevice::AllocateTarget(int width, int height) {
     /*
      * Private attachments stay on the GPU until explicit readback.
      */
@@ -184,19 +348,66 @@ MetalDevice::MetalDevice(int width, int height, const HostContext& host) : conte
                                                                      height:height
                                                                   mipmapped:NO];
     texture.storageMode = MTLStorageModePrivate;
-    texture.usage       = MTLTextureUsageRenderTarget;
+    texture.usage       = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
     target_             = [context_.gpu_ newTextureWithDescriptor:texture];
     if (!target_) {
         throw std::runtime_error("Metal color allocation failed");
     }
+}
+
+/**
+ * @brief Prepare attachments and source-over blending.
+ * @param width Physical width.
+ * @param height Physical height.
+ * @param host Optional external device and queue.
+ * @throws std::runtime_error On Metal initialization failure.
+ */
+MetalDevice::MetalDevice(int width, int height, const HostContext& host) : context_(host) {
+    AllocateTarget(width, height);
+    layer_ = std::make_shared<MetalLayer>();
 
     /*
      * Create one strip pipeline for both solid and interpolated coverage.
      */
     NSError* error = nil;
-    auto library   = [context_.gpu_ newLibraryWithSource:[NSString stringWithUTF8String:kMetalSolid]
-                                               options:nil
-                                                 error:&error];
+    auto     text  = [NSString
+        stringWithFormat:@"%s%s%s%s", kMetalSolid, kMetalGradient, kMetalPaint, kMetalEffects];
+    /*
+     * Select native SIMD scans only on Apple GPUs with the required operations.
+     * Retain the portable shared-memory scan if the optional compiler path fails.
+     */
+    id<MTLLibrary> library = nil;
+    if (@available(macOS 11.0, iOS 14.0, tvOS 14.0, *)) {
+        if ([context_.gpu_ supportsFamily:MTLGPUFamilyApple7]) {
+            auto options = [MTLCompileOptions new];
+            /*
+             * The low terms in compensated gradient arithmetic rely on the
+             * written operation order. Contract products only at explicit fma calls.
+             */
+#if __MAC_OS_X_VERSION_MIN_REQUIRED >= 150000 || __IPHONE_OS_VERSION_MIN_REQUIRED >= 180000 || \
+    __TV_OS_VERSION_MIN_REQUIRED >= 180000 || __VISION_OS_VERSION_MIN_REQUIRED >= 20000
+            options.mathMode = MTLMathModeSafe;
+#else
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000 || __IPHONE_OS_VERSION_MAX_ALLOWED >= 180000 || \
+    __TV_OS_VERSION_MAX_ALLOWED >= 180000 || __VISION_OS_VERSION_MAX_ALLOWED >= 20000
+            if (@available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, *)) {
+                options.mathMode = MTLMathModeSafe;
+            } else
+#endif
+            {
+                options.fastMathEnabled = NO;
+            }
+#endif
+            options.preprocessorMacros =
+                @{@"XOS_PICASSO_SIMD_SCAN" : @1,
+                  @"XOS_PICASSO_FETCH" : @1};
+            library = [context_.gpu_ newLibraryWithSource:text options:options error:&error];
+        }
+    }
+    const bool fetch = library != nil;
+    if (!library) {
+        library = [context_.gpu_ newLibraryWithSource:text options:nil error:&error];
+    }
     if (!library) {
         throw std::runtime_error(
             error.localizedDescription.UTF8String ?: "Metal shader compilation failed");
@@ -205,15 +416,16 @@ MetalDevice::MetalDevice(int width, int height, const HostContext& host) : conte
     /*
      * Premultiplied sources contribute once to both RGB and alpha.
      */
-    auto descriptor                   = [MTLRenderPipelineDescriptor new];
-    descriptor.label                  = @"Picasso Xpu solid";
-    descriptor.vertexFunction         = [library newFunctionWithName:@"Expand"];
-    descriptor.fragmentFunction       = [library newFunctionWithName:@"Shade"];
-    auto color                        = descriptor.colorAttachments[0];
-    color.pixelFormat                 = target_.pixelFormat;
-    color.blendingEnabled             = YES;
-    color.sourceRGBBlendFactor        = MTLBlendFactorOne;
-    color.sourceAlphaBlendFactor      = MTLBlendFactorOne;
+    auto descriptor              = [MTLRenderPipelineDescriptor new];
+    descriptor.rasterSampleCount = 1;
+    descriptor.label             = @"Picasso Xpu solid";
+    descriptor.vertexFunction    = [library newFunctionWithName:@"Expand"];
+    descriptor.fragmentFunction  = [library newFunctionWithName:(fetch ? @"ShadeOver" : @"Shade")];
+    auto color                   = descriptor.colorAttachments[0];
+    color.pixelFormat            = target_.pixelFormat;
+    color.blendingEnabled        = !fetch;
+    color.sourceRGBBlendFactor   = MTLBlendFactorOne;
+    color.sourceAlphaBlendFactor = MTLBlendFactorOne;
     color.destinationRGBBlendFactor   = MTLBlendFactorOneMinusSourceAlpha;
     color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     pipeline_ = [context_.gpu_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
@@ -221,8 +433,33 @@ MetalDevice::MetalDevice(int width, int height, const HostContext& host) : conte
         throw std::runtime_error(
             error.localizedDescription.UTF8String ?: "Metal pipeline creation failed");
     }
+    layer_->Initialize(library, target_.pixelFormat, fetch, pipeline_);
+    color.blendingEnabled       = NO;
+    descriptor.fragmentFunction = [library newFunctionWithName:@"Shade"];
+    replace_ = [context_.gpu_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
+    if (!replace_) {
+        throw std::runtime_error(
+            error.localizedDescription.UTF8String ?: "Metal replacement pipeline failed");
+    }
+    descriptor.fragmentFunction = [library newFunctionWithName:@"SampleSource"];
+    upload_ = [context_.gpu_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
+    color.blendingEnabled = !fetch;
+    if (fetch) {
+        descriptor.fragmentFunction = [library newFunctionWithName:@"PaintOver"];
+        paint_ = [context_.gpu_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
+        if (!paint_) {
+            throw std::runtime_error(
+                error.localizedDescription.UTF8String ?: "Metal paint pipeline failed");
+        }
+        descriptor.fragmentFunction = [library newFunctionWithName:@"SampleOver"];
+    }
+    sampled_ = [context_.gpu_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
+    if (!sampled_ || !upload_) {
+        throw std::runtime_error(
+            error.localizedDescription.UTF8String ?: "Metal sample pipeline failed");
+    }
     descriptor.vertexFunction   = [library newFunctionWithName:@"Place"];
-    descriptor.fragmentFunction = [library newFunctionWithName:@"Cover"];
+    descriptor.fragmentFunction = [library newFunctionWithName:(fetch ? @"CoverOver" : @"Cover")];
     cover_ = [context_.gpu_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
     if (!cover_) {
         throw std::runtime_error(
@@ -233,6 +470,7 @@ MetalDevice::MetalDevice(int width, int height, const HostContext& host) : conte
 /**
  * @brief Reuse the rasterized feather only across integer translations of a complete mesh.
  * @param command Active upload and render command buffer.
+ * @param buffer Upload slot whose previous reader has completed.
  * @param mesh Source triangle strips.
  * @param placements Ordered translations in target clip space.
  * @return False to use the direct triangle pipeline.
@@ -240,12 +478,15 @@ MetalDevice::MetalDevice(int width, int height, const HostContext& host) : conte
  */
 bool MetalDevice::PrepareMask(
     id<MTLCommandBuffer>       command,
+    id<MTLBuffer>              buffer,
     std::span<const Instance>  mesh,
     std::span<const Placement> placements) {
     /*
-     * Restrict reuse to small meshes where an inline upload and a single tile suffice.
+     * Amortize a single-sample coverage pass across many placements. A mesh
+     * with analytic ramps can exceed the inline limit even for a small glyph.
+     * Bound the key to the same maximum as the retained geometry cache.
      */
-    if (placements.size() < 16 || mesh.size() < 6 || mesh.size_bytes() > 4096) {
+    if (placements.size() < 16 || mesh.size() < 6 || mesh.size() > 1024) {
         return false;
     }
     const double sx = target_.width * 0.5, sy = -double(target_.height) * 0.5;
@@ -292,8 +533,15 @@ bool MetalDevice::PrepareMask(
     if (!mask) {
         return false;
     }
-    std::vector<Instance> local(mesh.begin(), mesh.end());
-    for (auto& band : local) {
+    /*
+     * Remap directly into the reserved mesh prefix. The later placement
+     * upload starts after this range, so both passes can read the same slot
+     * without allocating a temporary vector or overwriting pending vertices.
+     */
+    key_.reserve(mesh.size());
+    auto* local = static_cast<Instance*>(buffer.contents);
+    std::memcpy(local, mesh.data(), mesh.size_bytes());
+    for (auto& band : std::span(local, mesh.size())) {
         band.color_ = 0xffffffff;
         for (int i = 0; i < 4; ++i) {
             band.x_[i] = float(((double(band.x_[i]) + 1) * sx - left) * 2 / width - 1);
@@ -312,7 +560,7 @@ bool MetalDevice::PrepareMask(
     }
     const unsigned count = 0;
     [encoder setRenderPipelineState:pipeline_];
-    [encoder setVertexBytes:local.data() length:mesh.size_bytes() atIndex:0];
+    [encoder setVertexBuffer:buffer offset:0 atIndex:0];
     [encoder setVertexBytes:&count length:sizeof(count) atIndex:1];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
                 vertexStart:0
@@ -339,10 +587,14 @@ bool MetalDevice::PrepareMask(
  * @brief Recycle an upload only after its previous GPU reader completes.
  * @param bands Ordered instances borrowed until return.
  * @param clear Replacement ARGB or load on absence.
+ * @param replace Write source pixels directly instead of blending over the target.
  * @throws std::runtime_error On command or buffer failure.
  */
-void MetalDevice::Submit(std::span<const Instance> bands, std::optional<std::uint32_t> clear) {
-    SubmitMesh(bands, {}, clear);
+void MetalDevice::Submit(
+    std::span<const Instance>    bands,
+    std::optional<std::uint32_t> clear,
+    bool                         replace) {
+    SubmitMesh(bands, {}, clear, replace, nullptr);
 }
 
 /**
@@ -350,13 +602,17 @@ void MetalDevice::Submit(std::span<const Instance> bands, std::optional<std::uin
  * @param mesh Ordered shared geometry.
  * @param placements Per-draw clip deltas and colors, empty for direct submission.
  * @param clear Initial clear color or load on absence.
+ * @param replace Write source pixels directly instead of blending over the target.
+ * @param source Optional pixel source for the current draw.
  * @return True once committed.
  * @throws std::runtime_error For allocation or command failures.
  */
 bool MetalDevice::SubmitMesh(
     std::span<const Instance>    mesh,
     std::span<const Placement>   placements,
-    std::optional<std::uint32_t> clear) {
+    std::optional<std::uint32_t> clear,
+    bool                         replace,
+    const PixelSource*           source) {
     const auto bytes = mesh.size_bytes() + placements.size_bytes();
     @autoreleasepool {
         /*
@@ -364,6 +620,13 @@ bool MetalDevice::SubmitMesh(
          */
         auto& slot = uploads_[next_];
         Finish(slot.command_);
+        if (source && !source->attachment_) {
+            UploadSource(context_.gpu_, slot.pixels_, source->paint_, &source->image_);
+            if (source->paint_ && source->paint_->brush_) {
+                const auto* brush = source->paint_->brush_;
+                UploadSource(context_.gpu_, slot.brush_, brush, brush->bitmap_);
+            }
+        }
         constexpr std::size_t kInlineLimit = 4096;
         if (bytes > kInlineLimit || !placements.empty()) {
             if (slot.buffer_.length < bytes) {
@@ -372,13 +635,6 @@ bool MetalDevice::SubmitMesh(
                 if (!slot.buffer_) {
                     throw std::runtime_error("Metal instance allocation failed");
                 }
-            }
-            std::memcpy(slot.buffer_.contents, mesh.data(), mesh.size_bytes());
-            if (!placements.empty()) {
-                std::memcpy(
-                    static_cast<std::byte*>(slot.buffer_.contents) + mesh.size_bytes(),
-                    placements.data(),
-                    placements.size_bytes());
             }
         }
 
@@ -402,8 +658,45 @@ bool MetalDevice::SubmitMesh(
          * One ordered draw covers every strip. A clear-only pass needs no vertex buffer.
          */
         auto       command = [context_.queue_ commandBuffer];
-        const bool tiled   = PrepareMask(command, mesh, placements);
-        auto       encoder = [command renderCommandEncoderWithDescriptor:pass];
+        const bool tiled =
+            !replace && !source && PrepareMask(command, slot.buffer_, mesh, placements);
+        /*
+         * The coverage pipeline reads only placements. Its geometry was expanded
+         * into the mask at creation time and never needs a second upload.
+         */
+        if (bytes > kInlineLimit || !placements.empty()) {
+            auto* destination = static_cast<std::byte*>(slot.buffer_.contents);
+            if (!tiled) {
+                std::memcpy(destination, mesh.data(), mesh.size_bytes());
+            }
+            if (!placements.empty()) {
+                std::memcpy(
+                    destination + mesh.size_bytes(), placements.data(), placements.size_bytes());
+            }
+        }
+        /*
+         * Compute and blit encoders must finish before the attachment is loaded.
+         */
+        id<MTLTexture> direct     = nil;
+        auto           foreground = slot.pixels_;
+        if (source && source->paint_ && !source->paint_->steps_.empty()) {
+            foreground = layer_->ProcessImage(command, *source, foreground);
+        }
+        if (source && source->layer_) {
+            /*
+             * The child stores into a private texture. Tracked resources and
+             * the shared queue order this read after its last render pass.
+             */
+            id<MTLTexture> child = nil;
+            if (source->attachment_) {
+                child = static_cast<const MetalDevice&>(*source->attachment_).target_;
+                if (!source->layer_->content_ && !source->layer_->backdrop_) {
+                    direct = child;
+                }
+            }
+            foreground = layer_->Prepare(command, target_, *source, foreground, child);
+        }
+        auto encoder = [command renderCommandEncoderWithDescriptor:pass];
         if (!encoder) {
             mask_ = nil;
             throw std::runtime_error("Metal render encoder unavailable");
@@ -418,7 +711,50 @@ bool MetalDevice::SubmitMesh(
                         vertexCount:4
                       instanceCount:placements.size()];
         } else if (!mesh.empty()) {
-            [encoder setRenderPipelineState:pipeline_];
+            if (source) {
+                const int layout[] = {
+                    source->x_, source->y_, source->image_.Width(), source->image_.Height()};
+                if (direct) {
+                    [encoder setFragmentTexture:direct atIndex:0];
+                } else {
+                    [encoder setFragmentBuffer:foreground offset:0 atIndex:0];
+                }
+                [encoder setFragmentBytes:layout length:sizeof(layout) atIndex:1];
+                if (source->paint_) {
+                    /*
+                     * The trailing host span has no device representation. The twelve
+                     * preceding vectors contain only copied scalar uniforms.
+                     */
+                    constexpr auto kParameters = offsetof(PaintSource, stops_);
+                    static_assert(kParameters == 192);
+                    [encoder setRenderPipelineState:paint_];
+                    [encoder setFragmentBytes:source->paint_ length:kParameters atIndex:2];
+                    const auto* brush = source->paint_->brush_;
+                    [encoder setFragmentBuffer:(brush ? slot.brush_ : foreground)
+                                        offset:0
+                                       atIndex:3];
+                    [encoder setFragmentBytes:(brush ? brush : source->paint_)
+                                       length:kParameters
+                                      atIndex:4];
+                } else if (source->layer_) {
+                    if (source->layer_->shadow_color_) {
+                        /*
+                         * The unshifted source stays live alongside the blurred
+                         * mask. Bind its original placement before normalization.
+                         */
+                        [encoder setFragmentBuffer:slot.pixels_ offset:0 atIndex:3];
+                        [encoder setFragmentBytes:layout length:sizeof(layout) atIndex:4];
+                    }
+                    layer_->Bind(encoder, *source->layer_, direct != nil);
+                } else {
+                    const unsigned mode[] = {
+                        source->mask_, source->clip_after_blend_, source->mask_opacity_};
+                    [encoder setRenderPipelineState:(replace ? upload_ : sampled_)];
+                    [encoder setFragmentBytes:mode length:sizeof(mode) atIndex:2];
+                }
+            } else {
+                [encoder setRenderPipelineState:(replace ? replace_ : pipeline_)];
+            }
             if (bytes <= kInlineLimit && placements.empty()) {
                 [encoder setVertexBytes:mesh.data() length:bytes atIndex:0];
             } else {
@@ -460,13 +796,15 @@ void MetalDevice::Read(Picasso::Image& image) {
         /*
          * Align staging rows independently of Picasso's row stride.
          */
-        const auto bytes   = target_.width * 4;
-        const auto pitch   = (bytes + 255) & ~NSUInteger(255);
-        auto       staging = [context_.gpu_ newBufferWithLength:pitch * target_.height
+        const auto bytes = target_.width * 4;
+        const auto pitch = (bytes + 255) & ~NSUInteger(255);
+        if (!staging_) {
+            staging_ = [context_.gpu_ newBufferWithLength:pitch * target_.height
                                                   options:MTLResourceStorageModeShared];
-        auto       command = [context_.queue_ commandBuffer];
-        auto       blit    = [command blitCommandEncoder];
-        if (!staging || !blit) {
+        }
+        auto command = [context_.queue_ commandBuffer];
+        auto blit    = [command blitCommandEncoder];
+        if (!staging_ || !blit) {
             throw std::runtime_error("Metal readback allocation failed");
         }
         [blit copyFromTexture:target_
@@ -474,7 +812,7 @@ void MetalDevice::Read(Picasso::Image& image) {
                          sourceLevel:0
                         sourceOrigin:MTLOriginMake(0, 0, 0)
                           sourceSize:MTLSizeMake(target_.width, target_.height, 1)
-                            toBuffer:staging
+                            toBuffer:staging_
                    destinationOffset:0
               destinationBytesPerRow:pitch
             destinationBytesPerImage:pitch * target_.height];
@@ -486,11 +824,15 @@ void MetalDevice::Read(Picasso::Image& image) {
         /*
          * The queue has finished writing the shared buffer.
          */
+        const auto* source      = static_cast<const std::byte*>(staging_.contents);
+        auto*       destination = reinterpret_cast<std::byte*>(image.Pixels().data());
+        const auto  stride      = image.RowBytes();
+        if (stride == bytes && pitch == bytes) {
+            std::memcpy(destination, source, bytes * target_.height);
+            return;
+        }
         for (int y = 0; y < image.Height(); ++y) {
-            std::memcpy(
-                image.Row(y).data(),
-                static_cast<const std::byte*>(staging.contents) + y * pitch,
-                bytes);
+            std::memcpy(destination + y * stride, source + y * pitch, bytes);
         }
     }
 }

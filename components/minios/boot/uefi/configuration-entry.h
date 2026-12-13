@@ -18,6 +18,7 @@ struct ConfigurationEntry {
      * @brief GUID identifying the table format.
      */
     Guid format_;
+
     /**
      * @brief Borrowed firmware table.
      */

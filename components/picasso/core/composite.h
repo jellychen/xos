@@ -15,12 +15,13 @@
 namespace XOS::Picasso::Detail {
 
 /**
- * @brief Identifies operators that clear the destination outside the source mask.
+ * @brief Identifies operators for which scaling source alpha cannot represent coverage.
  * @param operation Selected blend rule.
- * @return Whether zero source coverage still changes the active clip.
+ * @return Whether to interpolate the full blend with the untouched destination.
  */
-[[nodiscard]] constexpr bool IsUnbounded(BlendOperator operation) noexcept {
-    return operation == BlendOperator::SOURCE_IN || operation == BlendOperator::SOURCE_OUT ||
+[[nodiscard]] constexpr bool RequiresPostBlendCoverage(BlendOperator operation) noexcept {
+    return operation == BlendOperator::CLEAR || operation == BlendOperator::SOURCE ||
+           operation == BlendOperator::SOURCE_IN || operation == BlendOperator::SOURCE_OUT ||
            operation == BlendOperator::DESTINATION_IN ||
            operation == BlendOperator::DESTINATION_ATOP;
 }
@@ -125,7 +126,7 @@ void CompositeImageRows(
     BlendOperator operation) noexcept;
 
 /**
- * @brief Applies a possibly unbounded operator through an independent alpha mask.
+ * @brief Applies the selected blend through an independent alpha mask.
  * @param destination Current destination pixel.
  * @param source Premultiplied source pixel.
  * @param mask Alpha coverage from the mask.

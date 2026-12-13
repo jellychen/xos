@@ -10,7 +10,9 @@
 
 namespace XOS::MiniOS::Detail {
 
-// Page bytes and the number of pages reserved for kernel-owned data.
+/*
+ * Page bytes and the number of pages reserved for kernel-owned data.
+ */
 constexpr size_t kPageSize  = 4096;
 constexpr size_t kPageCount = 16;
 

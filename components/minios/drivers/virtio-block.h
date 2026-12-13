@@ -21,15 +21,37 @@ struct BlockRead {
      * @brief Software queue link, optional consumer and sector range.
      */
     BlockRead* next_;
-    void*      cookie_;
-    uint64_t   sector_;
-    unsigned   sectors_;
+
+    /**
+     * @brief Opaque completion context supplied by the submitter.
+     */
+    void* cookie_;
+
+    /**
+     * @brief First sector requested on the device.
+     */
+    uint64_t sector_;
+
+    /**
+     * @brief Number of consecutive sectors to transfer.
+     */
+    unsigned sectors_;
+
     /**
      * @brief Payload position within the window, file position and completion status.
      */
     unsigned start_;
+
+    /**
+     * @brief File byte offset used to validate the completed snapshot read.
+     */
     unsigned offset_;
-    bool     success_;
+
+    /**
+     * @brief True when the device completed the transfer successfully.
+     */
+    bool success_;
+
     /**
      * @brief Private sector window, never directly mapped into a process.
      */
@@ -56,7 +78,9 @@ static_assert(sizeof(BlockRead) <= 4096);
  */
 void PrintBlockQueues() noexcept;
 
-// VirtIO block requests address the disk in 512-byte sectors.
+/*
+ * VirtIO block requests address the disk in 512-byte sectors.
+ */
 constexpr unsigned kSectorBytes = 512;
 
 /**

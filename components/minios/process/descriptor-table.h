@@ -17,33 +17,43 @@ namespace XOS::MiniOS::Detail {
 class DescriptorTable {
 public:
 
-    /** @brief Returns whether fd names an occupied slot, including bounds checking. */
+    /**
+     * @brief Returns whether fd names an occupied slot, including bounds checking.
+     */
     [[nodiscard]] bool Contains(uint64_t fd) const noexcept {
         if (fd >= kDescriptorCount) {
             return false;
         }
+
         const uint64_t bit = uint64_t{1} << (fd % kBits);
         if (fd < kDefaultDescriptors) {
             return occupied_[fd / kBits] & bit;
         }
+
         const auto* region =
             directory_ ? directory_->regions_[fd / DescriptorRegion::kSpan] : nullptr;
         return region && (region->occupied_[(fd % DescriptorRegion::kSpan) / kBits] & bit);
     }
 
-    /** @brief Borrows a slot known to be occupied or backed by a reserved frame. */
+    /**
+     * @brief Borrows a slot known to be occupied or backed by a reserved frame.
+     */
     [[nodiscard]] Descriptor& operator[](unsigned fd) noexcept {
         if (fd < kInline) {
             return low_[fd];
         }
+
         return Page(fd)[fd % kSlots];
     }
 
-    /** @brief Borrows an occupied slot without allocating backing storage. */
+    /**
+     * @brief Borrows an occupied slot without allocating backing storage.
+     */
     [[nodiscard]] const Descriptor& operator[](unsigned fd) const noexcept {
         if (fd < kInline) {
             return low_[fd];
         }
+
         return Page(fd)[fd % kSlots];
     }
 
@@ -71,22 +81,46 @@ public:
 
 private:
 
+    /**
+     * @brief Descriptor prefix stored without allocating a page.
+     */
     static constexpr unsigned kInline = 16;
-    static constexpr unsigned kBits   = 64;
-    static constexpr unsigned kSlots  = 4096 / sizeof(Descriptor);
+
+    /**
+     * @brief Descriptor indices represented by one occupancy word.
+     */
+    static constexpr unsigned kBits = 64;
+
+    /**
+     * @brief Descriptors fitting in one allocated page.
+     */
+    static constexpr unsigned kSlots = 4096 / sizeof(Descriptor);
     static_assert(kDescriptorCount % kSlots == 0 && kSlots % kBits == 0 && kInline < kBits);
 
-    /** @brief Standard streams and frequently used low slots. */
+    /**
+     * @brief Standard streams and frequently used low slots.
+     */
     Descriptor low_[kInline];
-    /** @brief One bit per installed descriptor, independent of frame presence. */
+
+    /**
+     * @brief One bit per installed descriptor, independent of frame presence.
+     */
     uint64_t occupied_[kDefaultDescriptors / kBits];
-    /** @brief Each sparse range maps one physical frame. Range zero excludes low slots. */
+
+    /**
+     * @brief Each sparse range maps one physical frame. Range zero excludes low slots.
+     */
     Descriptor* pages_[kDefaultDescriptors / kSlots];
+
     /**
      * @brief Optional root and a lower bound on the first available slot.
      */
     DescriptorDirectory* directory_;
-    unsigned             next_;
+
+    /**
+     * @brief Lowest candidate for the next free descriptor search.
+     */
+    unsigned next_;
 
     /**
      * @brief Returns the frame for an already reserved slot.
@@ -95,6 +129,7 @@ private:
         if (fd < kDefaultDescriptors) {
             return pages_[fd / kSlots];
         }
+
         return directory_->regions_[fd / DescriptorRegion::kSpan]
             ->pages_[(fd % DescriptorRegion::kSpan) / kSlots];
     }
@@ -106,4 +141,5 @@ private:
 };
 
 }  // namespace XOS::MiniOS::Detail
+
 #endif

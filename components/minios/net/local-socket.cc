@@ -18,6 +18,7 @@
 #include "process/pipe.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using namespace Abi;
@@ -32,7 +33,7 @@ constexpr size_t kMask     = kCapacity - 1;
 /**
  * @brief One owned receive ring and a weak link broken on final peer close.
  */
-struct LocalEndpoint : OpenDescription {
+struct LocalEndpoint : SocketDescription {
     /**
      * @brief Opposite endpoint while it has a descriptor, including aliases after fork.
      */
@@ -42,45 +43,101 @@ struct LocalEndpoint : OpenDescription {
      * @brief Pending connections are owned by their listener until accept succeeds.
      */
     LocalEndpoint* first_;
+
+    /**
+     * @brief Tail of the pending connection queue.
+     */
     LocalEndpoint* last_;
+
+    /**
+     * @brief Next endpoint awaiting acceptance.
+     */
     LocalEndpoint* next_;
-    unsigned       pending_;
-    unsigned       backlog_;
+
+    /**
+     * @brief Number of connections waiting for acceptance.
+     */
+    unsigned pending_;
+
+    /**
+     * @brief Maximum pending connections admitted by the listener.
+     */
+    unsigned backlog_;
 
     /**
      * @brief Only the binding endpoint pins the inode, accepted names are snapshots.
      */
-    unsigned    inode_;
+    unsigned inode_;
+
+    /**
+     * @brief Bound local address including its family.
+     */
     sockaddr_un local_;
+
+    /**
+     * @brief Address of the connected peer.
+     */
     sockaddr_un remote_;
-    unsigned    local_size_  = sizeof(sa_family_t);
-    unsigned    remote_size_ = sizeof(sa_family_t);
-    bool        connected_;
+
+    /**
+     * @brief Valid bytes in the local address.
+     */
+    unsigned local_size_ = sizeof(sa_family_t);
+
+    /**
+     * @brief Valid bytes in the peer address.
+     */
+    unsigned remote_size_ = sizeof(sa_family_t);
+
+    /**
+     * @brief Whether a peer connection has been established.
+     */
+    bool connected_;
 
     /**
      * @brief Absolute byte cursor and ancillary records independent of ring wrap.
      */
-    size_t       sequence_;
+    size_t sequence_;
+
+    /**
+     * @brief Descriptor transfers ordered by receive position.
+     */
     LocalMessage rights_;
 
     /**
      * @brief Direct I/O waiters and receive storage promoted to pages on demand.
      */
-    WaitQueue  waiters_;
+    WaitQueue waiters_;
+
+    /**
+     * @brief Storage for incoming payload and record framing.
+     */
     PipeBuffer input_;
 
     /**
      * @brief First readable offset and occupied bytes, including record padding.
      */
     size_t head_;
+
+    /**
+     * @brief Bytes occupied in the input buffer including framing.
+     */
     size_t used_;
 
     /**
      * @brief Socket type and independently closed directions.
      */
     unsigned type_;
-    bool     read_closed_;
-    bool     write_closed_;
+
+    /**
+     * @brief Whether further local reads have been shut down.
+     */
+    bool read_closed_;
+
+    /**
+     * @brief Whether further local writes have been shut down.
+     */
+    bool write_closed_;
 
     /**
      * @brief Checks for end of input once queued data is drained.
@@ -186,6 +243,7 @@ int WriteName(
     if (!space.Read(&capacity, length, sizeof(capacity))) {
         return -kFault;
     }
+
     const uint32_t count = capacity < size ? capacity : size;
     if (!space.PrepareWrite(address, count) || !space.PrepareWrite(length, sizeof(size))) {
         return -kFault;
@@ -248,6 +306,7 @@ int AddressOperation(
     if (socket.connected_) {
         return -kIsConnected;
     }
+
     const int node = LocalSocketNode(process, name.sun_path, bind);
     if (node < 0) {
         return node;
@@ -259,6 +318,7 @@ int AddressOperation(
         g_bound[node]      = &socket;
         return 0;
     }
+
     auto* listener = g_bound[node];
     if (!listener || !listener->backlog_ || listener->type_ != socket.type_) {
         return -kConnectionRefused;
@@ -266,6 +326,7 @@ int AddressOperation(
     if (listener->pending_ >= listener->backlog_) {
         return socket.status_ & kOpenNonblock ? -kAgain : kWaitForIo;
     }
+
     auto* child = NewEndpoint(socket.type_);
     if (!child) {
         return -kNoMemory;
@@ -274,7 +335,9 @@ int AddressOperation(
     __builtin_memcpy(&socket.remote_, &listener->local_, sizeof(socket.remote_));
     child->local_size_ = socket.remote_size_ = listener->local_size_;
     __builtin_memcpy(&child->remote_, &socket.local_, sizeof(child->remote_));
-    child->remote_size_ = socket.local_size_;
+    child->remote_size_     = socket.local_size_;
+    child->receive_timeout_ = listener->receive_timeout_;
+    child->send_timeout_    = listener->send_timeout_;
     child->connected_ = socket.connected_ = true;
     child->peer_                          = &socket;
     socket.peer_                          = child;
@@ -306,6 +369,7 @@ int AcceptLocal(
     if (!listener.backlog_ || (flags & ~kSocketCreationFlags)) {
         return -kInvalid;
     }
+
     auto* child = listener.first_;
     if (!child) {
         return listener.status_ & kOpenNonblock ? -kAgain : kWaitForIo;
@@ -348,10 +412,12 @@ int OpenLocalSocket(Process& process, const uint64_t* args) noexcept {
     if (args[2]) {
         return -kProtocolUnsupported;
     }
+
     auto* socket = NewEndpoint(args[1]);
     if (!socket) {
         return -kNoMemory;
     }
+
     const int fd = ClaimDescriptor(process, *socket, args[1] & kOpenCloseOnExec ? kCloseOnExec : 0);
     if (fd < 0) {
         g_endpoints.Destroy(*socket);
@@ -369,6 +435,7 @@ int OpenLocalPair(Process& process, const uint64_t* args) noexcept {
     if (args[0] != kUnix) {
         return -kFamilyUnsupported;
     }
+
     const uint64_t type = args[1] & ~kSocketCreationFlags;
     if (type != kStream && type != kDatagram && type != kSequencePacket) {
         return -kSocketTypeUnsupported;
@@ -417,6 +484,7 @@ int OpenLocalPair(Process& process, const uint64_t* args) noexcept {
  * @param reading True for a receive.
  * @param flags Per-call message flags.
  * @param message Optional ancillary data snapshot.
+ * @param progress Cumulative bytes across a blocking stream receive.
  * @return Completed length or an error or restart marker.
  */
 int TransferLocal(
@@ -427,14 +495,16 @@ int TransferLocal(
     size_t           length,
     bool             reading,
     uint64_t         flags,
-    LocalMessage*    message) noexcept {
+    LocalMessage*    message,
+    size_t*          progress) noexcept {
     auto&          socket = static_cast<LocalEndpoint&>(file);
     const bool     record = socket.type_ != kStream;
     const unsigned supported =
-        kDontWait | (reading ? kPeek | (record ? kTruncated : 0) : kNoSignal);
+        kDontWait | (reading ? kPeek | kWaitAll | (record ? kTruncated : 0) : kNoSignal);
     if (flags & ~static_cast<uint64_t>(supported)) {
         return -kUnsupported;
     }
+
     const int wait = (flags & kDontWait) || (file.status_ & kOpenNonblock) ? -kAgain : kWaitForIo;
     if (!socket.connected_) {
         return -kNotConnected;
@@ -452,9 +522,16 @@ int TransferLocal(
             }
             return socket.Eof() ? 0 : wait;
         }
+
         const size_t available =
             record ? socket.Pending() : socket.rights_.Prefix(socket.sequence_, socket.used_);
-        const size_t count    = length < available ? length : available;
+        const size_t count = length < available ? length : available;
+        const bool   more  = progress && !record && wait == kWaitForIo && !socket.Eof() &&
+                             !socket.rights_.first_ && count < length;
+        if (more && (flags & kPeek) && count < kCapacity) {
+            return kWaitForIo;
+        }
+
         const size_t cursor   = (socket.head_ + (record ? kHeader : 0)) & kMask;
         const size_t consumed = record ? RecordBytes(available) : count;
         const size_t end      = socket.sequence_ + consumed;
@@ -484,6 +561,11 @@ int TransferLocal(
                 Publish(*socket.peer_, kPollWriteMask);
             }
         }
+        if (more && !(flags & kPeek)) {
+            *progress += count;
+            return kWaitForIo;
+        }
+
         return static_cast<int>((flags & kTruncated) ? available : count);
     }
 
@@ -500,10 +582,12 @@ int TransferLocal(
     if (!room || total > room) {
         return wait;
     }
+
     const size_t tail = (peer.head_ + peer.used_) & kMask;
     if (!peer.input_.ReserveMessage(tail, total)) {
         return -kNoMemory;
     }
+
     const size_t cursor = (tail + (record ? kHeader : 0)) & kMask;
     if (const int error =
             peer.input_.CopyUser(process.space_, cursor, vectors, entries, count, false)) {
@@ -533,23 +617,32 @@ int TransferLocal(
  * @param nonblock Return EAGAIN instead of waiting.
  * @return Byte count, EOF, negative error or wait marker.
  */
-int SpliceLocal(Process& process, OpenDescription& file, PipeBuffer& buffer,
-                size_t offset, size_t limit, bool toSocket, bool nonblock) noexcept {
+int SpliceLocal(
+    Process&         process,
+    OpenDescription& file,
+    PipeBuffer&      buffer,
+    size_t           offset,
+    size_t           limit,
+    bool             toSocket,
+    bool             nonblock) noexcept {
     auto& socket = static_cast<LocalEndpoint&>(file);
     if (socket.type_ != kStream || !socket.connected_) {
         return -kInvalid;
     }
+
     const int wait = nonblock || (file.status_ & kOpenNonblock) ? -kAgain : kWaitForIo;
     if (toSocket) {
         if (!socket.CanSend()) {
             return -kBrokenPipe;
         }
-        auto& peer = *socket.peer_;
-        const size_t room = kCapacity - peer.used_;
+
+        auto&        peer  = *socket.peer_;
+        const size_t room  = kCapacity - peer.used_;
         const size_t count = limit < room ? limit : room;
         if (!count) {
             return wait;
         }
+
         const size_t tail = (peer.head_ + peer.used_) & kMask;
         if (!peer.input_.Transfer(buffer, offset, tail, count, true)) {
             return -kNoMemory;
@@ -565,8 +658,9 @@ int SpliceLocal(Process& process, OpenDescription& file, PipeBuffer& buffer,
     if (!limit) {
         return wait;
     }
+
     const size_t available = socket.rights_.Prefix(socket.sequence_, socket.used_);
-    const size_t count = limit < available ? limit : available;
+    const size_t count     = limit < available ? limit : available;
     if (!buffer.Transfer(socket.input_, socket.head_, offset, count, true)) {
         return -kNoMemory;
     }
@@ -591,13 +685,15 @@ int SpliceLocal(Process& process, OpenDescription& file, PipeBuffer& buffer,
  * @param file Borrowed endpoint.
  * @param call Translated operation.
  * @param args Original syscall arguments.
+ * @param progress Optional cumulative byte count for a blocking stream receive.
  * @return Byte count, status, negative errno or restart marker.
  */
 int DispatchLocalSocket(
     Process&         process,
     OpenDescription& file,
     Syscall          call,
-    const uint64_t*  args) noexcept {
+    const uint64_t*  args,
+    size_t*          progress) noexcept {
     auto& socket = static_cast<LocalEndpoint&>(file);
     switch (call) {
     case Syscall::BIND:
@@ -606,6 +702,7 @@ int DispatchLocalSocket(
         if (!socket.inode_ || socket.connected_) {
             return -kInvalid;
         }
+
         socket.backlog_ = static_cast<int>(args[1]) < 0
                               ? 4097
                               : (args[1] >= 4096 ? 4097 : static_cast<unsigned>(args[1]) + 1);
@@ -616,7 +713,8 @@ int DispatchLocalSocket(
     case Syscall::ACCEPT4:
         return AcceptLocal(process, socket, args, call == Syscall::ACCEPT4 ? args[3] : 0);
     case Syscall::SENDMSG:
-    case Syscall::RECVMSG:  return TransferMessage(process, file, args, call == Syscall::RECVMSG);
+    case Syscall::RECVMSG:
+        return TransferMessage(process, file, args, call == Syscall::RECVMSG, progress);
     case Syscall::READ:
     case Syscall::WRITE:
     case Syscall::SEND:
@@ -629,14 +727,29 @@ int DispatchLocalSocket(
         if (call == Syscall::SENDTO && args[4]) {
             return -kIsConnected;
         }
+
         const bool     address = call == Syscall::RECVFROM && args[4];
         const uint32_t unnamed = 0;
         if (address && !process.space_.PrepareWrite(args[5], sizeof(unnamed))) {
             return -kFault;
         }
-        const IoVectors buffer{args[1], args[2]};
-        const int       result =
-            TransferLocal(process, file, buffer, 1, args[2], read, scalar ? 0 : args[3]);
+
+        const size_t offset = progress ? *progress : 0;
+        if (offset > args[2] || offset > UINTPTR_MAX - args[1]) {
+            return -kFault;
+        }
+
+        const IoVectors buffer{args[1] + offset, args[2] - offset};
+        const int       result = TransferLocal(
+            process,
+            file,
+            buffer,
+            1,
+            args[2] - offset,
+            read,
+            scalar ? 0 : args[3],
+            nullptr,
+            progress);
         if (result >= 0 && address) {
             static_cast<void>(process.space_.WriteDirect(args[5], &unnamed, sizeof(unnamed)));
         }
@@ -653,6 +766,7 @@ int DispatchLocalSocket(
         if (args[1] != kSocketLevel || (args[2] != kSocketType && args[2] != kSocketError)) {
             return -kNoProtocolOption;
         }
+
         return WriteSocketOption(
             process.space_, args[2] == kSocketType ? socket.type_ : 0, args[3], args[4]);
     case Syscall::SHUTDOWN: {
@@ -662,6 +776,7 @@ int DispatchLocalSocket(
         if (args[1] > 2) {
             return -kInvalid;
         }
+
         const bool read  = args[1] != 1 && !socket.read_closed_;
         const bool write = args[1] != 0 && !socket.write_closed_;
         if (read || write) {
@@ -719,6 +834,7 @@ size_t LocalAvailable(OpenDescription& file, bool reading) noexcept {
     if (!socket.CanSend()) {
         return 0;
     }
+
     const size_t room = kCapacity - socket.peer_->used_;
     return socket.type_ == kStream ? room : (room > kHeader ? room - kHeader : 0);
 }

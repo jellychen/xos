@@ -28,20 +28,28 @@ struct alignas(kAlignment) Slab {
     /**
      * @brief Owner-only recycled list and first unused byte.
      */
-    void*    local_;
+    void* local_;
+
+    /**
+     * @brief Byte offset of the next never-issued slab slot.
+     */
     unsigned next_;
+
     /**
      * @brief Reserved references that can be handed out locally without atomic operations.
      */
     unsigned credits_;
+
     /**
      * @brief Concurrent producers, one consumer using atomic batch exchange.
      */
     void* remote_;
+
     /**
      * @brief Owner, unused credits and one reference per live or currently returning block.
      */
     unsigned references_;
+
     /**
      * @brief Immutable index into the block size table.
      */
@@ -78,6 +86,7 @@ unsigned Bin(size_t size) noexcept {
     if (size <= 64) {
         return static_cast<unsigned>((size - 1) >> 4);
     }
+
     const unsigned power = 63 - __builtin_clzll(size - 1);
     return 4 + (power - 6) * 2 + (size > (size_t{3} << (power - 1)));
 }
@@ -110,11 +119,13 @@ void* Large(size_t size, size_t alignment) noexcept {
         errno = ENOMEM;
         return nullptr;
     }
+
     const size_t bytes = size + alignment;
     auto*        base  = static_cast<unsigned char*>(Map(bytes));
     if (!base) {
         return nullptr;
     }
+
     const auto address = (reinterpret_cast<uintptr_t>(base) + alignment) & ~(alignment - 1);
     auto*      record  = reinterpret_cast<uintptr_t*>(address);
     record[-2]         = reinterpret_cast<uintptr_t>(base);
@@ -141,8 +152,11 @@ Slab* SmallPage(void* pointer) noexcept {
  */
 void* Allocate(size_t size, size_t alignment) noexcept {
     size = size ? size : 1;
-    // Reuse ordinary classes for over-aligned small objects. Each class starts
-    // at a multiple of its stride's largest power-of-two divisor.
+
+    /*
+     * Reuse ordinary classes for over-aligned small objects. Each class starts
+     * at a multiple of its stride's largest power-of-two divisor.
+     */
     if (size <= kSizes[kClasses - 1] && alignment <= kSizes[kClasses - 1]) {
         size = (size + alignment - 1) & ~(alignment - 1);
     } else {
@@ -165,13 +179,16 @@ void* Allocate(size_t size, size_t alignment) noexcept {
         if (!slab) {
             return nullptr;
         }
+
         slab->bin_            = bin;
         const size_t boundary = stride & -stride;
         slab->next_           = boundary > sizeof(Slab) ? boundary : sizeof(Slab);
         slab->credits_        = kPage / kAlignment;
         slab->references_     = slab->credits_ + 1;
     } else if (!slab->credits_) {
-        // Only remote returns consume credits. Replenish in bounded batches.
+        /*
+         * Only remote returns consume credits. Replenish in bounded batches.
+         */
         slab->credits_ = kPage / kAlignment;
         __atomic_fetch_add(&slab->references_, slab->credits_, __ATOMIC_RELAXED);
     }
@@ -180,6 +197,7 @@ void* Allocate(size_t size, size_t alignment) noexcept {
         slab->local_ = *static_cast<void**>(block);
         return block;
     }
+
     auto* block = reinterpret_cast<unsigned char*>(slab) + slab->next_;
     slab->next_ += stride;
     return block;
@@ -275,6 +293,7 @@ extern "C" void* realloc(void* pointer, size_t size) noexcept {
         free(pointer);
         return nullptr;
     }
+
     const Slab*  slab     = SmallPage(pointer);
     const auto*  record   = static_cast<uintptr_t*>(pointer);
     const size_t capacity = slab ? kSizes[slab->bin_]
@@ -301,6 +320,7 @@ extern "C" int posix_memalign(void** result, size_t alignment, size_t size) noex
     if (!result || alignment < sizeof(void*) || (alignment & (alignment - 1))) {
         return EINVAL;
     }
+
     const int saved  = errno;
     void*     memory = Allocate(size, alignment);
     errno            = saved;
@@ -322,5 +342,6 @@ extern "C" void* aligned_alloc(size_t alignment, size_t size) noexcept {
         errno = EINVAL;
         return nullptr;
     }
+
     return Allocate(size, alignment);
 }

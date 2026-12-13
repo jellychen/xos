@@ -16,32 +16,76 @@
 #include "process/task.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
+
 using namespace Abi;
 
-/** @brief Shared open-file state, independent of the creating process. */
+/**
+ * @brief Shared open-file state, independent of the creating process.
+ */
 struct Counter : OpenDescription {
-    uint64_t  value_;
-    bool      semaphore_;
-    int       clock_;
-    uint64_t  expires_;
-    uint64_t  period_;
+    /**
+     * @brief Accumulated counter value available for reading.
+     */
+    uint64_t value_;
+
+    /**
+     * @brief Whether a read consumes a single unit.
+     */
+    bool semaphore_;
+
+    /**
+     * @brief Clock selected for timer operations.
+     */
+    int clock_;
+
+    /**
+     * @brief Counter deadline for the next expiration.
+     */
+    uint64_t expires_;
+
+    /**
+     * @brief Counter ticks between periodic expirations.
+     */
+    uint64_t period_;
+
+    /**
+     * @brief Requested reload interval in user time units.
+     */
     TimeValue interval_;
-    Counter*  next_;
+
+    /**
+     * @brief Next counter in the timer list.
+     */
+    Counter* next_;
+
+    /**
+     * @brief Slot referencing this counter for removal.
+     */
     Counter** link_;
+
+    /**
+     * @brief Threads blocked on counter readiness.
+     */
     WaitQueue waiters_;
 };
 
 constinit KernelObjectPool<Counter> g_counters;
-// Separate time domains avoid walking every live timer on resume.
+
+/*
+ * Separate time domains avoid walking every live timer on resume.
+ */
 constinit Counter* g_monotonic = nullptr;
-constinit Counter* g_boot = nullptr;
+constinit Counter* g_boot      = nullptr;
 
 uint64_t TimerNow(const Counter& timer) noexcept {
     return CounterNow() + (timer.clock_ == kClockMonotonic ? 0 : SuspendedTicks());
 }
 
-/** @brief Notifies direct waiters and subscribed multiplexers without waking unrelated devices. */
+/**
+ * @brief Notifies direct waiters and subscribed multiplexers without waking unrelated devices.
+ */
 void Changed(Counter& counter, uint16_t bits) noexcept {
     if (counter.Watched()) {
         NotifyReadiness(counter, bits);
@@ -55,7 +99,9 @@ void Changed(Counter& counter, uint16_t bits) noexcept {
     }
 }
 
-/** @brief Removes a timer from the ordered list before changing its deadline. */
+/**
+ * @brief Removes a timer from the ordered list before changing its deadline.
+ */
 void Unlink(Counter& timer) noexcept {
     if (!timer.link_) {
         return;
@@ -68,7 +114,9 @@ void Unlink(Counter& timer) noexcept {
     timer.link_ = nullptr;
 }
 
-/** @brief Queues the next expiration when the counter has no pending ticks. */
+/**
+ * @brief Queues the next expiration when the counter has no pending ticks.
+ */
 void Arm(Counter& timer) noexcept {
     if (!timer.expires_ || timer.value_) {
         return;
@@ -85,7 +133,9 @@ void Arm(Counter& timer) noexcept {
     *link = &timer;
 }
 
-/** @brief Makes periodic overruns visible without scheduling interrupts for unread ticks. */
+/**
+ * @brief Makes periodic overruns visible without scheduling interrupts for unread ticks.
+ */
 void Expire(Counter& timer, uint64_t now) noexcept {
     if (timer.expires_ && timer.expires_ <= now) {
         const bool first = !timer.value_;
@@ -103,7 +153,9 @@ void Expire(Counter& timer, uint64_t now) noexcept {
     }
 }
 
-/** @brief Removes any scheduled notification on last close. */
+/**
+ * @brief Removes any scheduled notification on last close.
+ */
 void Release(OpenDescription& file) noexcept {
     auto& counter = static_cast<Counter&>(file);
     if (file.kind_ == DescriptorKind::TIMER) {
@@ -113,7 +165,9 @@ void Release(OpenDescription& file) noexcept {
     g_counters.Destroy(counter);
 }
 
-/** @brief Opens a counter with compatibility flag validation and shared status flags. */
+/**
+ * @brief Opens a counter with compatibility flag validation and shared status flags.
+ */
 int Create(Process& process, bool timer, const uint64_t* args) noexcept {
     const unsigned flags = args[1];
     const int      clock = static_cast<int>(args[0]);
@@ -121,10 +175,12 @@ int Create(Process& process, bool timer, const uint64_t* args) noexcept {
         (timer && clock != kClockMonotonic && clock != kClockRealtime && clock != kClockBoottime)) {
         return -kInvalid;
     }
+
     auto* counter = g_counters.Create();
     if (!counter) {
         return -kNoMemory;
     }
+
     counter->kind_      = timer ? DescriptorKind::TIMER : DescriptorKind::EVENT;
     counter->status_    = kReadWrite | (flags & kOpenNonblock);
     counter->release_   = Release;
@@ -138,11 +194,14 @@ int Create(Process& process, bool timer, const uint64_t* args) noexcept {
     return fd;
 }
 
-/** @brief Converts a validated duration into hardware ticks, rounding up. */
+/**
+ * @brief Converts a validated duration into hardware ticks, rounding up.
+ */
 int Duration(TimeValue time, uint64_t& ticks) noexcept {
     if (time.seconds_ < 0 || static_cast<uint64_t>(time.nanoseconds_) >= kNanosecondsPerSecond) {
         return -kInvalid;
     }
+
     const uint64_t hz = CounterInterval(1);
     const uint64_t tail =
         (time.nanoseconds_ * hz + kNanosecondsPerSecond - 1) / kNanosecondsPerSecond;
@@ -152,7 +211,9 @@ int Duration(TimeValue time, uint64_t& ticks) noexcept {
                : 0;
 }
 
-/** @brief Resolves relative or absolute deadlines and preserves missed periodic ticks. */
+/**
+ * @brief Resolves relative or absolute deadlines and preserves missed periodic ticks.
+ */
 int Configure(Counter& timer, const TimerSpec& spec, unsigned flags, uint64_t now) noexcept {
     uint64_t delay;
     if (int error = Duration(spec.interval_, timer.period_)) {
@@ -161,6 +222,7 @@ int Configure(Counter& timer, const TimerSpec& spec, unsigned flags, uint64_t no
     if (int error = Duration(spec.value_, delay)) {
         return error;
     }
+
     timer.interval_ = spec.interval_;
     if (!delay) {
         return 0;
@@ -200,6 +262,7 @@ void UpdateEventTimers() noexcept {
     if (!g_monotonic && !g_boot) {
         return;
     }
+
     const uint64_t now = CounterNow();
     while (g_monotonic && g_monotonic->expires_ <= now) {
         Expire(*g_monotonic, now);
@@ -215,8 +278,9 @@ uint64_t NextEventDeadline() noexcept {
     if (!g_boot) {
         return first;
     }
+
     const uint64_t offset = SuspendedTicks();
-    const uint64_t boot = g_boot->expires_ > offset ? g_boot->expires_ - offset : 1;
+    const uint64_t boot   = g_boot->expires_ > offset ? g_boot->expires_ - offset : 1;
     return first && first < boot ? first : boot;
 }
 
@@ -228,6 +292,7 @@ int ControlEventFd(Process& process, Syscall call, const uint64_t* args) noexcep
     if (!slot || slot->Get()->kind_ != DescriptorKind::TIMER) {
         return slot ? -kInvalid : -kBadDescriptor;
     }
+
     auto&          timer  = static_cast<Counter&>(*slot->Get());
     const bool     set    = call == Syscall::TIMERFD_SETTIME;
     const auto     output = args[set ? 3 : 1];
@@ -241,6 +306,7 @@ int ControlEventFd(Process& process, Syscall call, const uint64_t* args) noexcep
         if (!process.space_.Read(&value, args[2], sizeof(value))) {
             return -kFault;
         }
+
         replacement.clock_ = timer.clock_;
         if (int error = Configure(replacement, value, args[1], now)) {
             return error;
@@ -288,6 +354,7 @@ uint16_t EventFdEvents(OpenDescription& file) noexcept {
     if (file.kind_ == DescriptorKind::TIMER) {
         return counter.value_ ? kPollRead : 0;
     }
+
     return (counter.value_ == UINT64_MAX ? kPollError : 0) | (counter.value_ ? kPollRead : 0) |
            (counter.value_ < UINT64_MAX - 1 ? kPollWrite : 0);
 }
@@ -305,6 +372,7 @@ int TransferEventFd(
     if (size < sizeof(uint64_t) || (!read && (timer || size != sizeof(uint64_t)))) {
         return -kInvalid;
     }
+
     const int wait = file.status_ & kOpenNonblock ? -kAgain : kWaitForIo;
     if (read) {
         if (timer) {
@@ -313,6 +381,7 @@ int TransferEventFd(
         if (!counter.value_) {
             return wait;
         }
+
         const uint64_t result = counter.semaphore_ ? 1 : counter.value_;
         const auto*    data   = reinterpret_cast<const uint8_t*>(&result);
         if (vectors ? !ScatterInput(process.space_, *vectors, entries, data, sizeof(result))

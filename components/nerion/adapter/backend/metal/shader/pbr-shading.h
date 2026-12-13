@@ -416,11 +416,13 @@ float NxrFilteredRoughness(float value, float footprint, bool highQuality) {
  * @return Reflected energy used to attenuate the diffuse layer.
  */
 float3 NxrAlbedo(float3 f0, float f90, float2 dfg, float ess) {
-    // Single and multiple scattering energy reflected before light enters the diffuse layer.
+    /*
+     * Evaluate each interface independently. The grazing factor affects
+     * the split-sum term while the hemispherical Fresnel average approaches
+     * unit reflectance at grazing incidence, as in the thin film integral.
+     */
     float3 singleScatter = f0 * dfg.x + f90 * dfg.y;
-    float3 meanFresnel = f0 + (f90 - f0) / 21.0;
-    float missing = 1.0 - ess;
-    return singleScatter + missing * singleScatter * meanFresnel / (1.0 - missing * meanFresnel);
+    return singleScatter + NxrFilmMultiScatter(f0, singleScatter, ess);
 }
 
 )metal";

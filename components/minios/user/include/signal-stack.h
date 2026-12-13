@@ -12,8 +12,19 @@
  * @brief Writable user stack reserved for handlers with SA_ONSTACK.
  */
 typedef struct minios_stack {
-    void*  ss_sp;
-    int    ss_flags;
+    /**
+     * @brief Base address of the caller-provided alternate stack.
+     */
+    void* ss_sp;
+
+    /**
+     * @brief Configuration and current activation flags.
+     */
+    int ss_flags;
+
+    /**
+     * @brief Usable stack extent in bytes.
+     */
     size_t ss_size;
 } stack_t;
 

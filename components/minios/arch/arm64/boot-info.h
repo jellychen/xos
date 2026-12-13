@@ -6,7 +6,9 @@
 #ifndef MINIOS_ARCH_ARM64_BOOT_INFO_H
 #define MINIOS_ARCH_ARM64_BOOT_INFO_H
 
-// The loader passes x0 = copied FDT, x1 = tag, x2 = readable FDT bytes.
+/*
+ * The loader passes x0 = copied FDT, x1 = tag, x2 = readable FDT bytes.
+ */
 #define MINIOS_UEFI_BOOT_TAG 0x314946454f494e4d
 
 #if !defined(__ASSEMBLER__)

@@ -2,6 +2,7 @@
  * @file cmsg.h
  * @brief Native ancillary data layout and checked message iteration.
  */
+
 #ifndef MINIOS_USER_SYS_CMSG_H
 #define MINIOS_USER_SYS_CMSG_H
 
@@ -19,8 +20,16 @@ struct cmsghdr {
      * @brief Total unpadded length, protocol level and control type.
      */
     size_t cmsg_len;
-    int    cmsg_level;
-    int    cmsg_type;
+
+    /**
+     * @brief Protocol level defining the ancillary payload.
+     */
+    int cmsg_level;
+
+    /**
+     * @brief Message kind within that protocol level.
+     */
+    int cmsg_type;
 };
 
 #define CMSG_ALIGN(n) (((n) + sizeof(size_t) - 1) & ~(sizeof(size_t) - 1))

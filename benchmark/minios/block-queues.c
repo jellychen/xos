@@ -1,4 +1,8 @@
-/* Two mapped rings share an event counter while a disk reorders independent reads. */
+/**
+ * @file block-queues.c
+ * @brief Two mapped rings share an event counter while a disk reorders independent reads.
+ */
+
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
 #include "user/include/poll.h"
@@ -21,12 +25,45 @@ enum {
 };
 
 struct Channel {
-    int                    fd;
+    /**
+     * @brief Ring descriptor for this channel.
+     */
+    int fd;
+
+    /**
+     * @brief Kernel-provided queue offsets and capacities.
+     */
     struct io_uring_params layout;
-    unsigned char *        sq, *cq;
-    struct io_uring_sqe*   entries;
-    unsigned               head, tail;
-    unsigned char          data[kDepth][kSize];
+
+    /**
+     * @brief Mapped submission queue.
+     */
+    unsigned char* sq;
+
+    /**
+     * @brief Mapped completion queue.
+     */
+    unsigned char* cq;
+
+    /**
+     * @brief Mapped array of operations submitted to the device.
+     */
+    struct io_uring_sqe* entries;
+
+    /**
+     * @brief Next completion to consume.
+     */
+    unsigned head;
+
+    /**
+     * @brief Next submission to publish.
+     */
+    unsigned tail;
+
+    /**
+     * @brief Independent data buffers indexed by request slot.
+     */
+    unsigned char data[kDepth][kSize];
 };
 
 static struct Channel channels[2];
@@ -94,7 +131,9 @@ static void CheckErrors(void) {
     CHECK(!eventfd_read(counter, &value) && value == 6 && ch->data[0][0] == 99);
 }
 
-/* Interleave a foreground snapshot commit and a backlog on the primary queue. */
+/*
+ * Interleave a foreground snapshot commit and a backlog on the primary queue.
+ */
 static void CheckCommit(void) {
     struct Channel* ch = channels;
     for (unsigned i = 0; i < 8; ++i) {
@@ -131,7 +170,9 @@ static void CheckCommit(void) {
     CHECK(pwrite(file, original, 1, 0) == 1 && !fsync(file));
 }
 
-/* Exhaust the page pool both before and after traffic, including a partial allocation. */
+/*
+ * Exhaust the page pool both before and after traffic, including a partial allocation.
+ */
 static unsigned CheckPressure(void) {
     static void* pages[512];
     unsigned     count = 0;

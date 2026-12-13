@@ -1,4 +1,7 @@
-/* Exercises fixed-priority rotation and fair wakeups on one AArch64 CPU. */
+/**
+ * @file schedule.c
+ * @brief Exercises fixed-priority rotation and fair wakeups on one AArch64 CPU.
+ */
 
 #ifdef MINIOS_NATIVE_POSIX
 #include "user/include/errno.h"
@@ -21,7 +24,9 @@
 #include <time.h>
 #include <unistd.h>
 
-// musl 1.2.5 stubs these four process wrappers but implements its pthread policy functions.
+/*
+ * musl 1.2.5 stubs these four process wrappers but implements its pthread policy functions.
+ */
 #define GetPolicy(pid) syscall(SYS_sched_getscheduler, (pid))
 #define SetPolicy(pid, policy, parameters) \
     syscall(SYS_sched_setscheduler, (pid), (policy), (parameters))
@@ -97,7 +102,9 @@ static int CheckScheduling(void) {
         return 5;
     }
 
-    // Lowering the caller makes all four workers outrank it immediately.
+    /*
+     * Lowering the caller makes all four workers outrank it immediately.
+     */
     parameter.sched_priority = 0;
     if (SetPolicy(0, SCHED_OTHER, &parameter) != 0 ||
         __atomic_load_n(&eventCount, __ATOMIC_RELAXED) != 8) {
@@ -201,7 +208,9 @@ static int CheckSemaphorePriority(void) {
         }
     }
 
-    // Change the older, lower-priority waiter after both are parked on the same word.
+    /*
+     * Change the older, lower-priority waiter after both are parked on the same word.
+     */
     priority.sched_priority = 30;
     if (nanosleep(&park, 0) != 0 || pthread_setschedparam(waiters[0], SCHED_RR, &priority) != 0 ||
         sem_post(&priorityGate) != 0 || sem_wait(&priorityDone) != 0 || priorityWinner != 1 ||
@@ -265,7 +274,9 @@ static int CheckSpawnAttributes(void) {
 static void* SpinUntilStopped(void* argument) {
     __atomic_add_fetch(&activeHogs, 1, __ATOMIC_RELAXED);
     while (__atomic_load_n(&stopHogs, __ATOMIC_RELAXED) == 0) {
-        // Keep the context CPU-bound until the sleeper records its wakeup.
+        /*
+         * Keep the context CPU-bound until the sleeper records its wakeup.
+         */
     }
     return argument;
 }
@@ -302,7 +313,9 @@ static int CheckFairWake(void) {
         }
     }
 
-    // Allow every hog a slice before the sleeper becomes ready again.
+    /*
+     * Allow every hog a slice before the sleeper becomes ready again.
+     */
     struct timespec       before;
     struct timespec       after;
     const struct timespec sleep = {.tv_nsec = 125000000};
@@ -376,8 +389,9 @@ _Noreturn void _start(int argc, char** argv, char** envp) {
             expected = expected * 10 + *digit - '0';
         }
         struct sched_param observed;
-        _exit(GetPolicy(0) != (expected == 0 ? SCHED_OTHER : SCHED_RR) ||
-              GetPriority(0, &observed) != 0 || observed.sched_priority != expected);
+        _exit(
+            GetPolicy(0) != (expected == 0 ? SCHED_OTHER : SCHED_RR) ||
+            GetPriority(0, &observed) != 0 || observed.sched_priority != expected);
     }
     _exit(Run());
 }

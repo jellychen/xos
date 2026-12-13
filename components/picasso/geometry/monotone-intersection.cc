@@ -247,6 +247,117 @@ bool TessellateMonotone(
 }
 
 /**
+ * @brief Merge four ordered sides when one monotone contour encloses the other.
+ * @param contours Two implicitly closed contours in either order.
+ * @param rule Winding or parity test for the enclosed interval.
+ * @param spans Empty destination, cleared if the general sweep is required.
+ * @return True when every band has a certified boundary order.
+ * @throws std::bad_alloc On output storage growth.
+ */
+bool TessellateNested(
+    std::span<const Contour> contours,
+    FillRule                 rule,
+    std::vector<Trapezoid>&  spans) {
+    if (contours.size() != 2) {
+        return false;
+    }
+    std::span<const Point> outer  = contours[0].points_;
+    std::span<const Point> inner  = contours[1].points_;
+    auto                   first  = FindMonotoneRange(outer);
+    auto                   second = FindMonotoneRange(inner);
+    if (!first || !second) {
+        return false;
+    }
+    if (outer[first->first].y_ > inner[second->first].y_) {
+        std::swap(outer, inner);
+        std::swap(first, second);
+    }
+    double       top   = outer[first->first].y_;
+    const double limit = outer[first->second].y_;
+    const double begin = inner[second->first].y_, end = inner[second->second].y_;
+    if (top >= begin || limit <= end) {
+        return false;
+    }
+
+    /*
+     * Each side advances only at its own vertex heights. Splitting at the inner
+     * extrema also preserves the general sweep's exact integration boundaries.
+     */
+    Side a(outer, first->first, false), b(outer, first->first, true);
+    Side c(inner, second->first, false), d(inner, second->first, true);
+    spans.reserve(outer.size() + 2 * inner.size());
+    while (top < limit) {
+        double     bottom = std::min(a.Edge().bottom_.y_, b.Edge().bottom_.y_);
+        const bool active = top >= begin && top < end;
+        if (active) {
+            bottom = std::min(bottom, std::min(c.Edge().bottom_.y_, d.Edge().bottom_.y_));
+        } else if (top < begin) {
+            bottom = std::min(bottom, begin);
+        }
+
+        /*
+         * Order at the midpoint determines winding. Order at both endpoints
+         * proves that no pair of linear sides crosses inside this open band.
+         */
+        const auto   middle = std::midpoint(top, bottom);
+        const auto   ax = a.Edge().X(middle), bx = b.Edge().X(middle);
+        const bool   reverse = ax > bx;
+        const auto&  left    = reverse ? b.Edge() : a.Edge();
+        const auto&  right   = reverse ? a.Edge() : b.Edge();
+        const double lt = left.X(top), lb = left.X(bottom);
+        const double rt = right.X(top), rb = right.X(bottom);
+        if (ax == bx || lt > rt || lb > rb) {
+            spans.clear();
+            return false;
+        }
+        if (active) {
+            const auto   cx = c.Edge().X(middle), dx = d.Edge().X(middle);
+            const bool   reversedInner = cx > dx;
+            const auto&  start         = reversedInner ? d.Edge() : c.Edge();
+            const auto&  stop          = reversedInner ? c.Edge() : d.Edge();
+            const double st = start.X(top), sb = start.X(bottom);
+            const double et = stop.X(top), eb = stop.X(bottom);
+            if (cx == dx || lt >= st || lb >= sb || et >= rt || eb >= rb || st > et || sb > eb ||
+                std::min(ax, bx) >= std::min(cx, dx) || std::max(cx, dx) >= std::max(ax, bx)) {
+                spans.clear();
+                return false;
+            }
+            if (rule == FillRule::EVEN_ODD || reverse != reversedInner) {
+                spans.push_back({top, bottom, lt, st, lb, sb});
+                spans.push_back({top, bottom, et, rt, eb, rb});
+            } else {
+                spans.push_back({top, bottom, lt, rt, lb, rb});
+            }
+            /*
+             * Stop at the final vertex of the inner loop. Advancing further would
+             * walk a descending edge or wrap around the closing plateau.
+             */
+            if (bottom < end) {
+                if (c.Edge().bottom_.y_ == bottom) {
+                    c.Advance();
+                }
+                if (d.Edge().bottom_.y_ == bottom) {
+                    d.Advance();
+                }
+            }
+        } else {
+            spans.push_back({top, bottom, lt, rt, lb, rb});
+        }
+        if (bottom == limit) {
+            break;
+        }
+        if (a.Edge().bottom_.y_ == bottom) {
+            a.Advance();
+        }
+        if (b.Edge().bottom_.y_ == bottom) {
+            b.Advance();
+        }
+        top = bottom;
+    }
+    return true;
+}
+
+/**
  * @brief Advances four edges and splits only the slabs that actually contain a crossing.
  * @param a First contour.
  * @param b Second contour.

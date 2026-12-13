@@ -94,6 +94,8 @@ MiniOSX86FaultVector:
 .balign 8
 .pushsection .data.pc-gdt, "aw"
 .balign 8
+.global MiniOSPcGdt
+MiniOSPcGdt:
 .Lgdt:
     .quad 0
     .quad 0x00cf9a000000ffff

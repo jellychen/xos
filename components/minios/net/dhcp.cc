@@ -12,9 +12,12 @@
 #include "net/wire.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// DHCP is a BOOTP record followed by the protocol cookie and variable-length options.
+/*
+ * DHCP is a BOOTP record followed by the protocol cookie and variable-length options.
+ */
 constexpr size_t   kHeader   = 240;
 constexpr uint32_t kCookie   = 0x63825363;
 constexpr uint8_t  kDiscover = 1;
@@ -31,22 +34,27 @@ enum class State {
      * @brief Interface has not yet started negotiation.
      */
     IDLE,
+
     /**
      * @brief Waiting for a server offer.
      */
     SELECTING,
+
     /**
      * @brief Waiting for the selected server to confirm its offer.
      */
     REQUESTING,
+
     /**
      * @brief Lease is installed and awaits its renewal time.
      */
     BOUND,
+
     /**
      * @brief Requesting an extension from the current server.
      */
     RENEWING,
+
     /**
      * @brief Requesting an extension from any server.
      */
@@ -134,10 +142,12 @@ bool ParseOptions(const uint8_t* bytes, size_t length, DhcpOffer& offer) noexcep
         if (offset == length) {
             return false;
         }
+
         const size_t count = bytes[offset++];
         if (count > length - offset) {
             return false;
         }
+
         const uint8_t* option = bytes + offset;
         if (code == 53 && count == 1 && offer.type_ == 0) {
             offer.type_ = option[0];
@@ -284,6 +294,7 @@ uint64_t PollDhcp() noexcept {
     if (GetEthernetAddress() == nullptr) {
         return 0;
     }
+
     const uint64_t now = CounterNow();
     if (g_state == State::IDLE || (g_expires != 0 && now >= g_expires)) {
         Discover();
@@ -327,6 +338,7 @@ void ReceiveDhcp(uint32_t destination, const uint8_t* bytes, size_t length) noex
         ReadBe32(bytes + 236) != kCookie) {
         return;
     }
+
     const uint8_t* mac = GetEthernetAddress();
     for (unsigned index = 0; index < 6; ++index) {
         if (bytes[28 + index] != mac[index]) {

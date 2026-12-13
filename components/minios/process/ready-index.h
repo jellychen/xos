@@ -19,7 +19,9 @@ template <typename Node>
 class ReadyIndex {
 public:
 
-    /** @brief Finds the last node with a key no greater than runtime. */
+    /**
+     * @brief Finds the last node with a key no greater than runtime.
+     */
     [[nodiscard]] Node* Predecessor(Node* first, Node* last, uint64_t runtime) const noexcept {
         if (!last || runtime >= last->virtual_runtime_) {
             return last;
@@ -50,7 +52,9 @@ public:
         return last;
     }
 
-    /** @brief Records a node after both list links are installed. */
+    /**
+     * @brief Records a node after both list links are installed.
+     */
     void Link(Node& node, Node* first) noexcept {
         ++count_;
         if (root_) {
@@ -62,7 +66,9 @@ public:
         }
     }
 
-    /** @brief Erases by identity even if the scheduler already charged the runtime. */
+    /**
+     * @brief Erases by identity even if the scheduler already charged the runtime.
+     */
     void Unlink(Node& node, Node* first) noexcept {
         --count_;
         if (!root_) {
@@ -82,7 +88,9 @@ public:
         if (!left || !right) {
             Replace(node, left ? left : right);
         } else {
-            // List order gives the successor without another tree descent.
+            /*
+             * List order gives the successor without another tree descent.
+             */
             Node* successor = node.ready_next_;
             parent          = successor->ready_parent_;
             if (parent != &node) {
@@ -100,7 +108,14 @@ public:
 
 private:
 
-    Node*    root_  = nullptr;
+    /**
+     * @brief Root of the balanced scheduling tree, null when empty.
+     */
+    Node* root_ = nullptr;
+
+    /**
+     * @brief Number of nodes currently indexed.
+     */
     unsigned count_ = 0;
 
     static void Clear(Node& node) noexcept {
@@ -168,7 +183,9 @@ private:
         }
     }
 
-    /** @brief Adjacent in-order neighbors always have a free link between them. */
+    /**
+     * @brief Adjacent in-order neighbors always have a free link between them.
+     */
     void Attach(Node& node, Node* previous, Node* next) noexcept {
         Clear(node);
         if (!root_) {

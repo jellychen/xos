@@ -5,6 +5,8 @@
 
 #include "net/tcp.h"
 
+#include "net/ipv6.h"
+
 #include "abi/poll.h"
 #include "abi/syscall.h"
 #include "arch/arm64/clock.h"
@@ -31,30 +33,37 @@ enum class TcpState {
      * @brief Control block is available.
      */
     FREE,
+
     /**
      * @brief Socket exists before an active or passive open.
      */
     OPEN,
+
     /**
      * @brief Passive endpoint that owns pending children.
      */
     LISTEN,
+
     /**
      * @brief Active SYN sent, awaiting a SYN acknowledgment.
      */
     SYN_SENT,
+
     /**
      * @brief Passive SYN-ACK sent, awaiting the final ACK.
      */
     SYN_RECEIVED,
+
     /**
      * @brief Connection with independent receive and transmit closure.
      */
     ESTABLISHED,
+
     /**
      * @brief Both halves closed; retain the tuple to acknowledge duplicate FIN.
      */
     TIME_WAIT,
+
     /**
      * @brief Terminal EOF or stored transport error.
      */
@@ -71,182 +80,227 @@ struct TcpStream {
      * @brief Current connection phase.
      */
     TcpState state_;
+
     /**
      * @brief Backlog owner until the passive child is accepted.
      */
     TcpStream* listener_;
+
     /**
      * @brief Bound or selected local endpoint.
      */
     Endpoint local_;
+
     /**
      * @brief Peer endpoint for a connection.
      */
     Endpoint remote_;
+
     /**
      * @brief Queue position assigned when the passive handshake completes.
      */
     uint64_t accept_order_;
+
     /**
      * @brief Flight retransmission, persist or TIME-WAIT deadline.
      */
     uint64_t deadline_;
+
     /**
      * @brief Limit for an unowned connection waiting for the peer.
      */
     uint64_t orphan_deadline_;
+
     /**
      * @brief Retransmission interval in counter ticks, or zero for the initial default.
      */
     uint64_t rto_;
+
     /**
      * @brief Smoothed round-trip time in counter ticks.
      */
     uint64_t rtt_average_;
+
     /**
      * @brief Smoothed absolute deviation in round-trip time.
      */
     uint64_t rtt_variation_;
+
     /**
      * @brief Counter value at which the current sample's segment was sent, or zero.
      */
     uint64_t rtt_started_;
+
     /**
      * @brief ACK value that completes the current round-trip measurement.
      */
     uint32_t rtt_end_;
+
     /**
      * @brief First byte after the window of data outstanding at the last loss.
      */
     uint32_t recovery_end_;
+
     /**
      * @brief SND.UNA, first unacknowledged sequence number.
      */
     uint32_t oldest_;
+
     /**
      * @brief SND.NXT, next transmit sequence number.
      */
     uint32_t next_;
+
     /**
      * @brief RCV.NXT, first expected remote sequence number.
      */
     uint32_t receive_next_;
+
     /**
      * @brief Sequence number of the newest send-window update.
      */
     uint32_t window_seq_;
+
     /**
      * @brief ACK number of the newest send-window update.
      */
     uint32_t window_ack_;
+
     /**
      * @brief Current unscaled remote receive window.
      */
     uint16_t peer_window_;
+
     /**
      * @brief Peer-advertised maximum segment size.
      */
     uint16_t peer_mss_;
+
     /**
      * @brief Ring offset of the oldest buffered byte.
      */
     uint16_t rx_head_;
+
     /**
      * @brief Buffered receive bytes.
      */
     uint16_t rx_count_;
+
     /**
      * @brief Ring index of the first unacknowledged or queued transmit byte.
      */
     uint16_t tx_head_;
+
     /**
      * @brief Total of unacknowledged and unsent transmit bytes.
      */
     uint16_t tx_count_;
+
     /**
      * @brief Congestion window in bytes.
      */
     uint16_t congestion_window_;
+
     /**
      * @brief Slow-start threshold in bytes.
      */
     uint16_t slow_start_threshold_;
+
     /**
      * @brief Consecutive duplicate ACKs received while data is in flight.
      */
     uint8_t duplicate_acks_;
+
     /**
      * @brief Whether a partial ACK has already restarted the recovery timer.
      */
     bool recovery_partial_;
+
     /**
      * @brief SYN or FIN currently awaiting acknowledgment, with its wire flags.
      */
     uint8_t flight_;
+
     /**
      * @brief Retransmissions for the current flight.
      */
     uint8_t retries_;
+
     /**
      * @brief Exponent for zero-window probe backoff, independent of retransmission retries.
      */
     uint8_t persist_shift_;
+
     /**
      * @brief Maximum pending connections for a listener.
      */
     unsigned backlog_;
+
     /**
      * @brief Allows rebinding a port held by retired flows.
      */
     bool reuse_;
+
     /**
      * @brief Whether the blocking connect has returned success.
      */
     bool active_reported_;
+
     /**
      * @brief True when an application no longer owns the connection.
      */
     bool detached_;
+
     /**
      * @brief Local receive half was shut down.
      */
     bool rx_shutdown_;
+
     /**
      * @brief Remote receive stream reached EOF.
      */
     bool peer_fin_;
+
     /**
      * @brief Whether a FIN is waiting for earlier bytes.
      */
     bool fin_pending_;
+
     /**
      * @brief Sequence number of the pending FIN.
      */
     uint32_t receive_fin_;
+
     /**
      * @brief Local transmit half is set to close.
      */
     bool tx_shutdown_;
+
     /**
      * @brief FIN has consumed a sequence number.
      */
     bool fin_sent_;
+
     /**
      * @brief Remote ACK covered the FIN.
      */
     bool fin_acked_;
+
     /**
      * @brief Negative ABI error in the terminal state.
      */
     int error_;
+
     /**
      * @brief Bounded receive ring.
      */
     uint8_t* rx_;
+
     /**
      * @brief Marks received positions in the ring beyond the contiguous prefix.
      */
     uint8_t rx_present_[kReceiveBytes / 8];
+
     /**
      * @brief Send ring, retained until acknowledged.
      */
@@ -255,9 +309,21 @@ struct TcpStream {
     /**
      * @brief Membership in the protocol timer list and local port index.
      */
-    TcpStream*  active_;
+    TcpStream* active_;
+
+    /**
+     * @brief Link referencing this stream in the active list.
+     */
     TcpStream** active_link_;
-    TcpStream*  port_next_;
+
+    /**
+     * @brief Next stream in the local port bucket.
+     */
+    TcpStream* port_next_;
+
+    /**
+     * @brief Link referencing this stream in the port bucket.
+     */
     TcpStream** port_link_;
 
     /**
@@ -376,7 +442,7 @@ bool InUse(Endpoint endpoint, bool reuse = false) noexcept {
     for (auto* it = g_ports[endpoint.port_ % kPortBuckets]; it; it = it->port_next_) {
         auto& stream = *it;
         if (stream.state_ != TcpState::FREE && stream.state_ != TcpState::ENDED &&
-            stream.local_.port_ == endpoint.port_ &&
+            stream.local_.ipv6_ == endpoint.ipv6_ && stream.local_.port_ == endpoint.port_ &&
             (stream.local_.address_ == 0 || endpoint.address_ == 0 ||
              stream.local_.address_ == endpoint.address_) &&
             (!reuse || !stream.reuse_ || stream.state_ == TcpState::OPEN ||
@@ -391,13 +457,13 @@ bool InUse(Endpoint endpoint, bool reuse = false) noexcept {
  * @brief Allocates the next unoccupied port in the ephemeral range.
  * @return Local port or zero on exhaustion.
  */
-uint16_t EphemeralPort() noexcept {
+uint16_t EphemeralPort(bool ipv6) noexcept {
     for (unsigned attempt = 0; attempt < 65536 - 49152; ++attempt) {
         const uint16_t port = g_ephemeral++;
         if (g_ephemeral == 0) {
             g_ephemeral = 49152;
         }
-        if (!InUse({0, port})) {
+        if (!InUse({0, port, ipv6})) {
             return port;
         }
     }
@@ -498,6 +564,7 @@ void UpdateRtt(TcpStream& stream, uint32_t ack, uint64_t now) noexcept {
     if (stream.rtt_started_ == 0 || Before(ack, stream.rtt_end_)) {
         return;
     }
+
     const uint64_t maximum  = CounterInterval(kMaximumRtoSeconds);
     const uint64_t measured = now - stream.rtt_started_;
     const uint64_t sample   = measured == 0 ? 1 : measured < maximum ? measured : maximum;
@@ -537,6 +604,7 @@ int StartFlight(TcpStream& stream, uint8_t flags) noexcept {
         Finish(stream, status);
         return status;
     }
+
     return 0;
 }
 
@@ -546,7 +614,8 @@ int StartFlight(TcpStream& stream, uint8_t flags) noexcept {
  * @return Maximum TCP payload.
  */
 size_t SendMss(const TcpStream& stream) noexcept {
-    return stream.peer_mss_ < kTcpMss ? stream.peer_mss_ : kTcpMss;
+    const auto limit = stream.local_.ipv6_ ? 1440 : kTcpMss;
+    return stream.peer_mss_ < limit ? stream.peer_mss_ : limit;
 }
 
 /**
@@ -555,7 +624,10 @@ size_t SendMss(const TcpStream& stream) noexcept {
  */
 void InitializeCongestion(TcpStream& stream) noexcept {
     const size_t mss = SendMss(stream);
-    // At our MSS, RFC 6928 permits ten segments. The ring can impose a lower limit.
+
+    /*
+     * At our MSS, RFC 6928 permits ten segments. The ring can impose a lower limit.
+     */
     const size_t window          = 10 * mss;
     stream.congestion_window_    = window < kTransmitBytes ? window : kTransmitBytes;
     stream.slow_start_threshold_ = kTransmitBytes;
@@ -614,6 +686,7 @@ void FlushSend(TcpStream& stream) noexcept {
             }
             break;
         }
+
         const uint64_t now = CounterNow();
         stream.next_ += size;
         StartRttSample(stream, stream.next_, now);
@@ -623,7 +696,9 @@ void FlushSend(TcpStream& stream) noexcept {
         in_flight += size;
     }
     if (in_flight == 0 && stream.tx_count_ != 0 && stream.deadline_ == 0) {
-        // Retry a submission that could not reach the NIC, or probe a closed window.
+        /*
+         * Retry a submission that could not reach the NIC, or probe a closed window.
+         */
         stream.deadline_ = CounterNow() + (PeerRoom(stream) == 0 ? RetransmitInterval(stream)
                                                                  : CounterInterval(1));
     }
@@ -653,6 +728,7 @@ void MaybeSendFin(TcpStream& stream) noexcept {
             }
             return;
         }
+
         stream.fin_sent_ = true;
         static_cast<void>(StartFlight(stream, kFin | kAck));
     }
@@ -687,6 +763,7 @@ bool InWindow(const TcpStream& stream, const TcpSegment& segment) noexcept {
     if (size == 0) {
         return offset >= 0 && offset < window;
     }
+
     return offset < window && offset > -size;
 }
 
@@ -705,7 +782,9 @@ void SetLossThreshold(TcpStream& stream) noexcept {
  * @param stream Established connection with outstanding payload.
  */
 void RetransmitBytes(TcpStream& stream) noexcept {
-    // A cumulative ACK after retransmission cannot identify the original delivery.
+    /*
+     * A cumulative ACK after retransmission cannot identify the original delivery.
+     */
     stream.rtt_started_    = 0;
     const size_t in_flight = stream.next_ - stream.oldest_;
     const size_t mss       = SendMss(stream);
@@ -780,6 +859,7 @@ void UpdateAck(TcpStream& stream, const TcpSegment& segment) noexcept {
     if (Before(ack, stream.oldest_)) {
         return;
     }
+
     const uint16_t previous_window = stream.peer_window_;
     const bool     window_changed  = previous_window != segment.window_;
     if (Before(stream.window_seq_, segment.sequence_) ||
@@ -813,6 +893,7 @@ void UpdateAck(TcpStream& stream, const TcpSegment& segment) noexcept {
         }
         return;
     }
+
     const uint64_t now = CounterNow();
     UpdateRtt(stream, ack, now);
     bool restart = true;
@@ -863,6 +944,7 @@ void ReceiveBytes(TcpStream& stream, const TcpSegment& segment) noexcept {
     if (stream.peer_fin_) {
         return;
     }
+
     const int32_t start  = static_cast<int32_t>(segment.sequence_ - stream.receive_next_);
     const int32_t end    = start + static_cast<int32_t>(segment.length_);
     const int32_t window = ReceiveWindow(stream);
@@ -949,6 +1031,7 @@ void ResetPeer(const TcpSegment& segment) noexcept {
     if ((segment.flags_ & kRst) != 0) {
         return;
     }
+
     const bool     ack = (segment.flags_ & kAck) != 0;
     const uint32_t response =
         segment.sequence_ + segment.length_ + ((segment.flags_ & (kSyn | kFin)) != 0 ? 1 : 0);
@@ -984,6 +1067,7 @@ void ReceiveSynSent(TcpStream& stream, const TcpSegment& segment) noexcept {
     if ((segment.flags_ & kSyn) == 0) {
         return;
     }
+
     stream.peer_mss_ = segment.mss_ == 0 ? 536 : segment.mss_;
     InitializeCongestion(stream);
     stream.receive_next_ = segment.sequence_ + 1;
@@ -1013,6 +1097,7 @@ void ReceiveSynAcked(TcpStream& stream, const TcpSegment& segment) noexcept {
         segment.acknowledgment_ != stream.next_ || (segment.flags_ & (kRst | kSyn)) != 0) {
         return;
     }
+
     stream.state_        = TcpState::ESTABLISHED;
     stream.window_seq_   = segment.sequence_;
     stream.window_ack_   = segment.acknowledgment_;
@@ -1047,6 +1132,7 @@ void AcceptSyn(TcpStream& listener, const TcpSegment& segment) noexcept {
         Retire(*child);
         return;
     }
+
     child->state_    = TcpState::SYN_RECEIVED;
     child->listener_ = &listener;
     child->reuse_    = listener.reuse_;
@@ -1073,7 +1159,9 @@ void ProbeWindow(TcpStream& stream, uint64_t now) noexcept {
             ++stream.next_;
         }
     } else {
-        // No data is queued when a FIN alone is waiting for the window.
+        /*
+         * No data is queued when a FIN alone is waiting for the window.
+         */
         static_cast<void>(Emit(stream, stream.oldest_ - 1, kAck));
     }
     if (stream.persist_shift_ < 6) {
@@ -1111,6 +1199,7 @@ void Tick(TcpStream& stream, uint64_t now) noexcept {
         MaybeSendFin(stream);
         return;
     }
+
     const unsigned limit = (stream.flight_ & kSyn) != 0 ? kSynRetries : kDataRetries;
     if (stream.retries_ == limit) {
         Finish(stream, -kTimedOut);
@@ -1159,9 +1248,10 @@ TcpStream* FindConnection(const TcpSegment& segment) noexcept {
  * @brief Allocates an unconnected stream with clear protocol state.
  * @return Owned stream or null on memory exhaustion.
  */
-TcpStream* OpenTcp() noexcept {
+TcpStream* OpenTcp(bool ipv6) noexcept {
     TcpStream* stream = g_streams.Create();
     if (stream) {
+        stream->local_.ipv6_ = ipv6;
         stream->state_       = TcpState::OPEN;
         stream->active_      = g_tcp;
         stream->active_link_ = &g_tcp;
@@ -1184,15 +1274,18 @@ int BindTcp(TcpStream& stream, Endpoint endpoint) noexcept {
     if (stream.state_ != TcpState::OPEN || stream.local_.port_ != 0) {
         return -kInvalid;
     }
-    if (!IsBindable(endpoint.address_)) {
+
+    endpoint.ipv6_ = stream.local_.ipv6_;
+    if (endpoint.ipv6_ ? endpoint.address_ > kIpv6Host : !IsBindable(endpoint.address_)) {
         return -kAddressUnavailable;
     }
     if (endpoint.port_ == 0) {
-        endpoint.port_ = EphemeralPort();
+        endpoint.port_ = EphemeralPort(endpoint.ipv6_);
     }
     if (endpoint.port_ == 0 || InUse(endpoint, stream.reuse_)) {
         return -kAddressInUse;
     }
+
     stream.local_ = endpoint;
     IndexStream(stream);
     return 0;
@@ -1274,6 +1367,7 @@ int ConnectTcp(TcpStream& stream, Endpoint remote, bool nonblocking) noexcept {
             stream.active_reported_ = true;
             return 0;
         }
+
         return -kIsConnected;
     case TcpState::ENDED: {
         const int result = stream.error_ != 0 ? stream.error_ : -kNotConnected;
@@ -1283,11 +1377,17 @@ int ConnectTcp(TcpStream& stream, Endpoint remote, bool nonblocking) noexcept {
     case TcpState::OPEN: break;
     default:             return -kInvalid;
     }
-    if (remote.port_ == 0 || remote.address_ == 0 || (remote.address_ >> 28) >= 0xe) {
+    if (remote.port_ == 0 || remote.address_ == 0 ||
+        (!remote.ipv6_ && (remote.address_ >> 28) >= 0xe)) {
         return -kInvalid;
     }
-    const uint32_t source =
-        remote.address_ == kLoopbackIpv4 ? kLoopbackIpv4 : GetIpv4Config().address_;
+    if (remote.ipv6_ && remote.address_ <= kIpv6Host) {
+        return -kNetworkUnreachable;
+    }
+
+    const uint32_t source = remote.ipv6_                       ? kIpv6Host
+                            : remote.address_ == kLoopbackIpv4 ? kLoopbackIpv4
+                                                               : GetIpv4Config().address_;
     if (source == 0) {
         return -kNetworkUnreachable;
     }
@@ -1384,10 +1484,12 @@ int TcpSendSpace(TcpStream& stream, size_t requested) noexcept {
     if (requested == 0) {
         return 0;
     }
+
     const size_t room = kTransmitBytes - stream.tx_count_;
     if (room == 0) {
         return -kAgain;
     }
+
     const size_t limit = room < kTcpMss ? room : kTcpMss;
     return static_cast<int>(requested < limit ? requested : limit);
 }
@@ -1426,19 +1528,26 @@ int TcpReceiveSize(const TcpStream& stream, size_t requested) noexcept {
     if (stream.state_ != TcpState::ESTABLISHED) {
         return -kNotConnected;
     }
+
     return requested == 0 ? 0 : -kAgain;
 }
 
 /**
- * @brief Drains contiguous stream bytes from its receive ring.
+ * @brief Copies stream bytes without advancing the receive window.
  * @param stream Connected stream.
  * @param bytes Writable destination.
  * @param size Number admitted by TcpReceiveSize().
  */
-void ReadTcp(TcpStream& stream, uint8_t* bytes, size_t size) noexcept {
+void PeekTcp(const TcpStream& stream, uint8_t* bytes, size_t size) noexcept {
     for (size_t index = 0; index < size; ++index) {
         bytes[index] = stream.rx_[(stream.rx_head_ + index) % kReceiveBytes];
     }
+}
+
+/**
+ * @brief Advance the receive window only after a successful user copy.
+ */
+void ConsumeTcp(TcpStream& stream, size_t size) noexcept {
     stream.rx_head_ = (stream.rx_head_ + size) % kReceiveBytes;
     stream.rx_count_ -= size;
     if (stream.state_ == TcpState::ESTABLISHED) {
@@ -1512,9 +1621,10 @@ void ReceiveTcp(
     uint32_t       source,
     uint32_t       destination,
     const uint8_t* packet,
-    size_t         size) noexcept {
+    size_t         size,
+    bool           ipv6) noexcept {
     TcpSegment segment{};
-    if (!DecodeTcpSegment(source, destination, packet, size, segment)) {
+    if (!DecodeTcpSegment(source, destination, packet, size, segment, ipv6)) {
         return;
     }
     if (TcpStream* stream = FindConnection(segment); stream != nullptr) {
@@ -1535,7 +1645,7 @@ void ReceiveTcp(
     }
     for (auto* it = g_ports[segment.destination_.port_ % kPortBuckets]; it; it = it->port_next_) {
         auto& listener = *it;
-        if (listener.state_ == TcpState::LISTEN &&
+        if (listener.state_ == TcpState::LISTEN && listener.local_.ipv6_ == ipv6 &&
             listener.local_.port_ == segment.destination_.port_ &&
             (listener.local_.address_ == 0 ||
              listener.local_.address_ == segment.destination_.address_)) {
@@ -1567,7 +1677,8 @@ bool PollTcp(uint64_t& next) noexcept {
             continue;
         }
         if (stream.state_ != TcpState::LISTEN && stream.state_ != TcpState::OPEN &&
-            stream.local_.address_ != kLoopbackIpv4 && stream.local_.address_ != address) {
+            !stream.local_.ipv6_ && stream.local_.address_ != kLoopbackIpv4 &&
+            stream.local_.address_ != address) {
             Finish(stream, -kNetworkUnreachable);
             if (stream.state_ == TcpState::FREE) {
                 Retire(stream);
@@ -1576,6 +1687,7 @@ bool PollTcp(uint64_t& next) noexcept {
         }
         g_active = true;
         Tick(stream, now);
+
         /*
          * A detached TIME_WAIT tuple needs no payload. The local loopback FIFO cannot
          * deliver an old duplicate after the final acknowledgments have passed it.

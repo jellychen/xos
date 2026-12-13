@@ -29,25 +29,65 @@ template <
 class ObjectPool {
 private:
 
-    /** @brief In-frame metadata preceding the aligned object slots. */
+    /**
+     * @brief In-frame metadata preceding the aligned object slots.
+     */
     struct Slab {
-        Slab*    previous_;
-        Slab*    next_;
-        void*    recycled_;
+        /**
+         * @brief Previous slab with free capacity.
+         */
+        Slab* previous_;
+
+        /**
+         * @brief Next slab with free capacity.
+         */
+        Slab* next_;
+
+        /**
+         * @brief Head of the reusable slot chain.
+         */
+        void* recycled_;
+
+        /**
+         * @brief Number of slots issued at least once.
+         */
         unsigned issued_;
+
+        /**
+         * @brief Number of objects still allocated from the slab.
+         */
         unsigned live_;
     };
 
+    /**
+     * @brief Alignment required by both objects and free links.
+     */
     static constexpr size_t kAlignment = alignof(T) > alignof(void*) ? alignof(T) : alignof(void*);
-    static constexpr size_t kStart     = (sizeof(Slab) + kAlignment - 1) & ~(kAlignment - 1);
-    static constexpr size_t kStride    = (sizeof(T) + kAlignment - 1) & ~(kAlignment - 1);
+
+    /**
+     * @brief Byte offset of the first aligned slot after the slab header.
+     */
+    static constexpr size_t kStart = (sizeof(Slab) + kAlignment - 1) & ~(kAlignment - 1);
+
+    /**
+     * @brief Padded byte distance between neighboring slots.
+     */
+    static constexpr size_t kStride = (sizeof(T) + kAlignment - 1) & ~(kAlignment - 1);
     static_assert(PageBytes && !(PageBytes & (PageBytes - 1)) && kStart + kStride <= PageBytes);
+
+    /**
+     * @brief Maximum number of objects that fit in one slab.
+     */
     static constexpr size_t kCapacity = (PageBytes - kStart) / kStride;
 
-    /** @brief Head of the doubly linked list of frames with free slots. */
+    /**
+     * @brief Head of the doubly linked list of frames with free slots.
+     */
     Slab* available_ = nullptr;
 
-    /** @brief Publishes a new or formerly full frame. */
+    /**
+     * @brief Publishes a new or formerly full frame.
+     */
     void Link(Slab& slab) noexcept {
         slab.previous_ = nullptr;
         slab.next_     = available_;
@@ -57,7 +97,9 @@ private:
         available_ = &slab;
     }
 
-    /** @brief Removes a full or emptied frame from the allocation list. */
+    /**
+     * @brief Removes a full or emptied frame from the allocation list.
+     */
     void Unlink(Slab& slab) noexcept {
         if (slab.previous_) {
             slab.previous_->next_ = slab.next_;
@@ -119,6 +161,7 @@ public:
             Release(frame);
             return;
         }
+
         slab.recycled_ = new (slot) void*(slab.recycled_);
         if (full) {
             Link(slab);

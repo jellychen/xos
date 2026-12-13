@@ -8,12 +8,14 @@
 #include "abi/futex.h"
 #include "user/display.h"
 #include "user/thread-word.h"
+#include "user/thread-attributes.h"
 #include "abi/signal.h"
 #include "abi/poll.h"
 #include "abi/time.h"
 #include "abi/terminal.h"
 #include "user/include/poll.h"
 #include "user/include/sys/epoll.h"
+#include "user/include/sys/mount.h"
 #include "user/include/sys/io_uring.h"
 #include "user/include/sys/event.h"
 #include "user/include/sys/eventfd.h"
@@ -21,13 +23,14 @@
 #include "user/include/time.h"
 #include "abi/directory.h"
 #include "abi/file.h"
-#include "user/include/dirent.h"
+#include "user/directory-stream.h"
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
 #include "user/include/pthread.h"
 #include "user/include/sched.h"
 #include "user/include/signal.h"
 #include "user/include/spawn.h"
+#include "user/launch.h"
 #include "user/include/semaphore.h"
 #include "user/include/mqueue.h"
 #include "user/include/stdio.h"
@@ -48,36 +51,12 @@
 
 namespace {
 
-using XOS::MiniOS::Abi::Syscall;
 using XOS::MiniOS::Abi::IsSchedulingPolicy;
 using XOS::MiniOS::Abi::IsSchedulingPriority;
 using XOS::MiniOS::Abi::kSchedMaximumPriority;
+using XOS::MiniOS::Abi::Syscall;
 
-// Keep the original integer attribute representation and the detach state in bit zero.
-constexpr int kAttrDetached      = PTHREAD_CREATE_DETACHED;
-constexpr int kAttrExplicit      = 1 << 1;
-constexpr int kAttrRoundRobin    = 1 << 2;
-constexpr int kAttrPriorityShift = 3;
-constexpr int kAttrPriorityMask  = 0x7f << kAttrPriorityShift;
-constexpr int kAttrMask = kAttrDetached | kAttrExplicit | kAttrRoundRobin | kAttrPriorityMask;
-
-/**
- * @brief Checks an initialized, non-destroyed thread attribute object.
- * @param attributes Thread attributes to validate.
- * @return True when the object carries only supported flags and priority bits.
- */
-bool HasThreadAttributes(const pthread_attr_t* attributes) noexcept {
-    return attributes != nullptr && (*attributes & ~kAttrMask) == 0;
-}
-
-/**
- * @brief Reads the policy stored in a thread attribute value.
- * @param attributes Encoded thread attributes.
- * @return Ordinary or round-robin scheduling policy.
- */
-int ThreadAttributePolicy(pthread_attr_t attributes) noexcept {
-    return (attributes & kAttrRoundRobin) != 0 ? SCHED_RR : SCHED_OTHER;
-}
+using namespace XOS::MiniOS::User::ThreadAttributes;
 
 /**
  * @brief Calls the MiniOS SVC entry with up to six arguments.
@@ -122,6 +101,7 @@ int64_t PosixResult(int64_t value) noexcept {
         errno = static_cast<int>(-value);
         return -1;
     }
+
     return value;
 }
 
@@ -188,15 +168,19 @@ extern "C" int sched_yield() noexcept {
     return static_cast<int>(PosixResult(Invoke(Syscall::YIELD)));
 }
 
-/** @brief Queries the current calling process and the platform's CPU topology. */
+/**
+ * @brief Queries the current calling process and the platform's CPU topology.
+ */
 extern "C" long sysconf(int name) noexcept {
     switch (name) {
     case _SC_OPEN_MAX: {
         rlimit limit;
         return getrlimit(RLIMIT_NOFILE, &limit) ? -1 : static_cast<long>(limit.rlim_cur);
     }
-    case _SC_PAGESIZE: return 4096;
-    case _SC_IOV_MAX:  return IOV_MAX;
+    case _SC_THREAD_DESTRUCTOR_ITERATIONS: return PTHREAD_DESTRUCTOR_ITERATIONS;
+    case _SC_THREAD_KEYS_MAX:              return PTHREAD_KEYS_MAX;
+    case _SC_PAGESIZE:                     return 4096;
+    case _SC_IOV_MAX:                      return IOV_MAX;
     case _SC_NPROCESSORS_CONF:
     case _SC_NPROCESSORS_ONLN:
         return PosixResult(Invoke(Syscall::CPU_COUNT, name == _SC_NPROCESSORS_ONLN));
@@ -204,7 +188,9 @@ extern "C" long sysconf(int name) noexcept {
     }
 }
 
-/** @brief Reads the scheduler's read-only per-CPU identifier without trapping to EL1. */
+/**
+ * @brief Reads the scheduler's read-only per-CPU identifier without trapping to EL1.
+ */
 extern "C" int sched_getcpu() noexcept {
     uint64_t cpu;
     asm volatile("mrs %0, tpidrro_el0" : "=r"(cpu));
@@ -298,6 +284,7 @@ pthread_getschedparam(pthread_t thread, int* policy, sched_param* parameters) no
     if (policy == nullptr || parameters == nullptr) {
         return EINVAL;
     }
+
     return static_cast<int>(-Invoke(
         Syscall::SCHED_GETPARAM,
         thread,
@@ -318,165 +305,9 @@ pthread_setschedparam(pthread_t thread, int policy, const sched_param* parameter
     if (thread == 0 || thread > INT32_MAX) {
         return ESRCH;
     }
+
     return static_cast<int>(-Invoke(
         Syscall::SCHED_SETSCHEDULER, thread, policy, reinterpret_cast<uintptr_t>(parameters), 1));
-}
-
-/**
- * @brief Compares thread IDs from the native runtime.
- * @param first First thread identity.
- * @param second Second thread identity.
- * @return Nonzero for equal IDs.
- */
-extern "C" int pthread_equal(pthread_t first, pthread_t second) noexcept {
-    return first == second;
-}
-
-/**
- * @brief Initializes default, joinable thread attributes.
- * @param attributes Writable attributes.
- * @return Zero or a positive error number.
- */
-extern "C" int pthread_attr_init(pthread_attr_t* attributes) noexcept {
-    if (attributes == nullptr) {
-        return EINVAL;
-    }
-    *attributes = PTHREAD_CREATE_JOINABLE;
-    return 0;
-}
-
-/**
- * @brief Destroys the thread attribute object.
- * @param attributes Initialized attributes.
- * @return Zero or a positive error number.
- */
-extern "C" int pthread_attr_destroy(pthread_attr_t* attributes) noexcept {
-    if (attributes == nullptr) {
-        return EINVAL;
-    }
-    *attributes = -1;
-    return 0;
-}
-
-/**
- * @brief Reads the detach state selected for new threads.
- * @param attributes Initialized attributes.
- * @param state Receives the selected state.
- * @return Zero or a positive error number.
- */
-extern "C" int pthread_attr_getdetachstate(const pthread_attr_t* attributes, int* state) noexcept {
-    if (!HasThreadAttributes(attributes) || state == nullptr) {
-        return EINVAL;
-    }
-    *state = *attributes & kAttrDetached;
-    return 0;
-}
-
-/**
- * @brief Selects whether new threads are joinable or detached.
- * @param attributes Initialized attributes.
- * @param state Requested detach state.
- * @return Zero or a positive error number.
- */
-extern "C" int pthread_attr_setdetachstate(pthread_attr_t* attributes, int state) noexcept {
-    if (!HasThreadAttributes(attributes) ||
-        (state != PTHREAD_CREATE_JOINABLE && state != PTHREAD_CREATE_DETACHED)) {
-        return EINVAL;
-    }
-    *attributes = (*attributes & ~kAttrDetached) | state;
-    return 0;
-}
-
-/**
- * @brief Reads the scheduling inheritance mode.
- * @param attributes Initialized thread attributes.
- * @param mode Receives the stored mode.
- * @return Zero or a positive error number.
- */
-extern "C" int pthread_attr_getinheritsched(const pthread_attr_t* attributes, int* mode) noexcept {
-    if (!HasThreadAttributes(attributes) || mode == nullptr) {
-        return EINVAL;
-    }
-    *mode = (*attributes & kAttrExplicit) != 0 ? PTHREAD_EXPLICIT_SCHED : PTHREAD_INHERIT_SCHED;
-    return 0;
-}
-
-/**
- * @brief Selects the scheduling inheritance mode.
- * @param attributes Initialized thread attributes.
- * @param mode Requested inheritance mode.
- * @return Zero or a positive error number.
- */
-extern "C" int pthread_attr_setinheritsched(pthread_attr_t* attributes, int mode) noexcept {
-    if (!HasThreadAttributes(attributes) ||
-        (mode != PTHREAD_INHERIT_SCHED && mode != PTHREAD_EXPLICIT_SCHED)) {
-        return EINVAL;
-    }
-    *attributes =
-        (*attributes & ~kAttrExplicit) | (mode == PTHREAD_EXPLICIT_SCHED ? kAttrExplicit : 0);
-    return 0;
-}
-
-/**
- * @brief Returns the policy stored for explicit scheduling.
- * @param attributes Initialized thread attributes.
- * @param policy Receives the stored policy.
- * @return Zero or a positive error number.
- */
-extern "C" int pthread_attr_getschedpolicy(const pthread_attr_t* attributes, int* policy) noexcept {
-    if (!HasThreadAttributes(attributes) || policy == nullptr) {
-        return EINVAL;
-    }
-    *policy = ThreadAttributePolicy(*attributes);
-    return 0;
-}
-
-/**
- * @brief Stores a supported scheduling policy.
- * @param attributes Initialized thread attributes.
- * @param policy Requested scheduling policy.
- * @return Zero or a positive error number.
- */
-extern "C" int pthread_attr_setschedpolicy(pthread_attr_t* attributes, int policy) noexcept {
-    if (!HasThreadAttributes(attributes) || !IsSchedulingPolicy(policy)) {
-        return EINVAL;
-    }
-    *attributes = (*attributes & ~kAttrRoundRobin) | (policy == SCHED_RR ? kAttrRoundRobin : 0);
-    return 0;
-}
-
-/**
- * @brief Returns the stored priority for explicit scheduling.
- * @param attributes Initialized thread attributes.
- * @param parameters Receives the stored priority.
- * @return Zero or a positive error number.
- */
-extern "C" int pthread_attr_getschedparam(
-    const pthread_attr_t* attributes,
-    sched_param*          parameters) noexcept {
-    if (!HasThreadAttributes(attributes) || parameters == nullptr) {
-        return EINVAL;
-    }
-    parameters->sched_priority = (*attributes & kAttrPriorityMask) >> kAttrPriorityShift;
-    return 0;
-}
-
-/**
- * @brief Stores a priority in the range of the attribute object's policy.
- * @param attributes Initialized thread attributes.
- * @param parameters Requested priority.
- * @return Zero or a positive error number.
- */
-extern "C" int pthread_attr_setschedparam(
-    pthread_attr_t*    attributes,
-    const sched_param* parameters) noexcept {
-    if (!HasThreadAttributes(attributes) || parameters == nullptr ||
-        !IsSchedulingPriority(ThreadAttributePolicy(*attributes), parameters->sched_priority)) {
-        return EINVAL;
-    }
-    *attributes =
-        (*attributes & ~kAttrPriorityMask) | (parameters->sched_priority << kAttrPriorityShift);
-    return 0;
 }
 
 /**
@@ -495,6 +326,7 @@ extern "C" int pthread_create(
     if (attributes != nullptr && !HasThreadAttributes(attributes)) {
         return EINVAL;
     }
+
     const int  value    = attributes == nullptr ? PTHREAD_CREATE_JOINABLE : *attributes;
     const bool detached = (value & kAttrDetached) != 0;
     Syscall    call     = detached ? Syscall::CREATE_DETACHED_THREAD : Syscall::CREATE_THREAD;
@@ -535,6 +367,66 @@ extern "C" int pthread_detach(pthread_t thread) noexcept {
     return static_cast<int>(-Invoke(Syscall::DETACH_THREAD, thread));
 }
 
+namespace {
+
+/**
+ * @brief The native TLS prefix contains errno, dynamic state and twelve heap bins.
+ */
+MiniOSCleanup*& CleanupHead() noexcept {
+    return *reinterpret_cast<MiniOSCleanup**>(
+        reinterpret_cast<uintptr_t>(MiniOSErrno()) + XOS::MiniOS::Abi::kCleanupHeadOffset);
+}
+
+[[noreturn]] void Cancelled() noexcept {
+    pthread_exit(PTHREAD_CANCELED);
+}
+
+int CancelSetting(unsigned operation, int value, int* old) noexcept {
+    const auto result = Invoke(Syscall::THREAD_CANCEL, operation, value);
+    if (result < 0) {
+        return -result;
+    }
+    if (old) {
+        *old = result;
+    }
+    return 0;
+}
+}  // namespace
+
+extern "C" int pthread_cancel(pthread_t thread) noexcept {
+    return -Invoke(Syscall::THREAD_CANCEL, 0, thread, reinterpret_cast<uintptr_t>(Cancelled));
+}
+
+extern "C" int pthread_setcancelstate(int state, int* old) noexcept {
+    return CancelSetting(1, state, old);
+}
+
+extern "C" int pthread_setcanceltype(int type, int* old) noexcept {
+    return CancelSetting(2, type, old);
+}
+
+extern "C" void pthread_testcancel() noexcept {
+    const auto address =
+        reinterpret_cast<uintptr_t>(MiniOSErrno()) + XOS::MiniOS::Abi::kCancellationPendingOffset;
+    if (__atomic_load_n(reinterpret_cast<const uint8_t*>(address), __ATOMIC_ACQUIRE)) {
+        static_cast<void>(Invoke(Syscall::THREAD_CANCEL, 3));
+    }
+}
+
+extern "C" void MiniOSPushCleanup(MiniOSCleanup* handler) noexcept {
+    handler->previous = CleanupHead();
+    CleanupHead()     = handler;
+}
+
+extern "C" void MiniOSPopCleanup(int execute) noexcept {
+    auto* handler = CleanupHead();
+    CleanupHead() = handler->previous;
+    if (execute) {
+        handler->routine(handler->argument);
+    }
+}
+
+extern "C" void MiniOSReleaseThreadKeys() noexcept __attribute__((weak));
 extern "C" void MiniOSReleaseDynamicTls() noexcept __attribute__((weak));
 
 /**
@@ -542,6 +434,12 @@ extern "C" void MiniOSReleaseDynamicTls() noexcept __attribute__((weak));
  * @param result User pointer value to return to the joiner.
  */
 extern "C" [[noreturn]] void pthread_exit(void* result) noexcept {
+    while (CleanupHead()) {
+        MiniOSPopCleanup(1);
+    }
+    if (MiniOSReleaseThreadKeys) {
+        MiniOSReleaseThreadKeys();
+    }
     if (MiniOSReleaseDynamicTls) {
         MiniOSReleaseDynamicTls();
     }
@@ -569,6 +467,23 @@ extern "C" int posix_spawn(
     char* const                       envp[]) noexcept {
     return static_cast<int>(-Invoke(
         attributes == nullptr ? Syscall::SPAWN : Syscall::SPAWN_WITH_SCHEDULING,
+        reinterpret_cast<uintptr_t>(pid),
+        reinterpret_cast<uintptr_t>(path),
+        reinterpret_cast<uintptr_t>(argv),
+        reinterpret_cast<uintptr_t>(envp),
+        reinterpret_cast<uintptr_t>(actions),
+        reinterpret_cast<uintptr_t>(attributes)));
+}
+
+int XOS::MiniOS::User::SpawnCandidate(
+    pid_t*                            pid,
+    const char*                       path,
+    const posix_spawn_file_actions_t* actions,
+    const posix_spawnattr_t*          attributes,
+    char* const                       argv[],
+    char* const                       envp[]) noexcept {
+    return static_cast<int>(Invoke(
+        Syscall::SPAWN_CANDIDATE,
         reinterpret_cast<uintptr_t>(pid),
         reinterpret_cast<uintptr_t>(path),
         reinterpret_cast<uintptr_t>(argv),
@@ -625,6 +540,7 @@ extern "C" int posix_spawnattr_setflags(posix_spawnattr_t* attributes, short val
     if (attributes == nullptr || (static_cast<unsigned>(value) & ~MINIOS_SPAWN_VALID_FLAGS) != 0) {
         return EINVAL;
     }
+
     attributes->flags_ = value;
     return 0;
 }
@@ -655,6 +571,7 @@ extern "C" int posix_spawnattr_setschedpolicy(posix_spawnattr_t* attributes, int
     if (attributes == nullptr || !IsSchedulingPolicy(policy)) {
         return EINVAL;
     }
+
     attributes->sched_policy_ = policy;
     return 0;
 }
@@ -671,6 +588,7 @@ extern "C" int posix_spawnattr_getschedparam(
     if (attributes == nullptr || parameters == nullptr) {
         return EINVAL;
     }
+
     parameters->sched_priority = attributes->sched_priority_;
     return 0;
 }
@@ -688,6 +606,7 @@ extern "C" int posix_spawnattr_setschedparam(
         parameters->sched_priority > kSchedMaximumPriority) {
         return EINVAL;
     }
+
     attributes->sched_priority_ = parameters->sched_priority;
     return 0;
 }
@@ -718,6 +637,7 @@ extern "C" int posix_spawnattr_setpgroup(posix_spawnattr_t* attributes, pid_t va
     if (attributes == nullptr || value < 0) {
         return EINVAL;
     }
+
     attributes->group_ = value;
     return 0;
 }
@@ -750,6 +670,7 @@ extern "C" int posix_spawnattr_setsigdefault(
     if (attributes == nullptr || value == nullptr) {
         return EINVAL;
     }
+
     attributes->defaults_ = *value;
     return 0;
 }
@@ -782,6 +703,7 @@ extern "C" int posix_spawnattr_setsigmask(
     if (attributes == nullptr || value == nullptr) {
         return EINVAL;
     }
+
     attributes->mask_ = *value;
     return 0;
 }
@@ -824,20 +746,44 @@ mmap(void* address, size_t length, int protection, int flags, int fd, off_t offs
  * @brief Flushes a mapped interval using the filesystem snapshot operation.
  */
 extern "C" int msync(void* address, size_t length, int flags) noexcept {
-    return static_cast<int>(PosixResult(Invoke(Syscall::MSYNC,
-        reinterpret_cast<uintptr_t>(address), length, flags)));
+    return static_cast<int>(
+        PosixResult(Invoke(Syscall::MSYNC, reinterpret_cast<uintptr_t>(address), length, flags)));
 }
 
-/** @brief Changes reclaim hints for a mapped range. */
+/**
+ * @brief Keeps the covered pages resident until unlock, unmap or image replacement.
+ * @param address First user byte of the range.
+ * @param length Range length in bytes.
+ * @return Zero on success or -1 with errno set.
+ */
+extern "C" int mlock(const void* address, size_t length) noexcept {
+    return PosixResult(Invoke(Syscall::MLOCK, reinterpret_cast<uintptr_t>(address), length));
+}
+
+/**
+ * @brief Releases the residency guarantee on each page touched by the range.
+ * @param address First user byte of the range.
+ * @param length Range length in bytes.
+ * @return Zero on success or -1 with errno set.
+ */
+extern "C" int munlock(const void* address, size_t length) noexcept {
+    return PosixResult(Invoke(Syscall::MUNLOCK, reinterpret_cast<uintptr_t>(address), length));
+}
+
+/**
+ * @brief Changes reclaim hints for a mapped range.
+ */
 extern "C" int madvise(void* address, size_t length, int advice) noexcept {
-    return static_cast<int>(PosixResult(Invoke(
-        Syscall::MADVISE, reinterpret_cast<uintptr_t>(address), length, advice)));
+    return static_cast<int>(PosixResult(
+        Invoke(Syscall::MADVISE, reinterpret_cast<uintptr_t>(address), length, advice)));
 }
 
-/** @brief Updates an existing page range without transferring ownership. */
+/**
+ * @brief Updates an existing page range without transferring ownership.
+ */
 extern "C" int mprotect(void* address, size_t length, int protection) noexcept {
-    return static_cast<int>(PosixResult(Invoke(Syscall::MPROTECT,
-                            reinterpret_cast<uintptr_t>(address), length, protection)));
+    return static_cast<int>(PosixResult(
+        Invoke(Syscall::MPROTECT, reinterpret_cast<uintptr_t>(address), length, protection)));
 }
 
 /**
@@ -940,20 +886,6 @@ extern "C" ssize_t recvfrom(
         reinterpret_cast<uintptr_t>(address),
         reinterpret_cast<uintptr_t>(addressLength)));
 }
-
-/**
- * @brief One owned POSIX directory stream and its last decoded entry.
- */
-struct MiniOSDir {
-    /**
-     * @brief Open directory descriptor.
-     */
-    int fd_;
-    /**
-     * @brief Borrowed by readdir until refreshed.
-     */
-    dirent entry_;
-};
 
 static_assert(sizeof(struct stat) == sizeof(XOS::MiniOS::Abi::FileInfo));
 static_assert(sizeof(dirent) == sizeof(XOS::MiniOS::Abi::DirectoryInfo));
@@ -1151,52 +1083,14 @@ extern "C" int fstat(int fd, struct stat* output) noexcept {
 }
 
 /**
- * @brief Creates a directory stream after checking that path is a directory.
- * @param path NUL-terminated directory path.
- * @return New directory stream or null with errno set.
+ * @brief Reads directly into caller-owned storage without touching errno.
+ * @param directory Live stream with a shared kernel cursor.
+ * @param entry Writable output valid for one native directory record.
+ * @return One record, zero at end or a negative error number.
  */
-extern "C" DIR* opendir(const char* path) noexcept {
-    const int fd = open(path, O_RDONLY | O_DIRECTORY);
-    if (fd < 0) {
-        return nullptr;
-    }
-    auto* directory = static_cast<DIR*>(
-        mmap(nullptr, sizeof(DIR), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
-    if (directory == MAP_FAILED) {
-        const int saved = errno;
-        static_cast<void>(close(fd));
-        errno = saved;
-        return nullptr;
-    }
-    directory->fd_ = fd;
-    return directory;
-}
-
-/**
- * @brief Returns the next borrowed entry of an open directory stream.
- * @param directory Live stream pointer.
- * @return Entry or null at EOF or after errno is set.
- */
-extern "C" dirent* readdir(DIR* directory) noexcept {
-    const int64_t result = PosixResult(
-        Invoke(Syscall::READDIR, directory->fd_, reinterpret_cast<uintptr_t>(&directory->entry_)));
-    return result == 1 ? &directory->entry_ : nullptr;
-}
-
-/**
- * @brief Releases a directory descriptor and its associated userspace buffer.
- * @param directory Live stream.
- * @return Zero or -1 with errno set.
- */
-extern "C" int closedir(DIR* directory) noexcept {
-    const int result   = close(directory->fd_);
-    const int saved    = errno;
-    const int released = munmap(directory, sizeof(DIR));
-    if (result != 0) {
-        errno = saved;
-        return result;
-    }
-    return released;
+int XOS::MiniOS::User::ReadDirectoryEntry(DIR* directory, dirent* entry) noexcept {
+    return static_cast<int>(
+        Invoke(Syscall::READDIR, directory->fd_, reinterpret_cast<uintptr_t>(entry)));
 }
 
 /**
@@ -1245,8 +1139,12 @@ extern "C" int accept(int fd, sockaddr* address, socklen_t* length) noexcept {
  * @return Descriptor or -1 with errno set.
  */
 extern "C" int accept4(int fd, sockaddr* address, socklen_t* length, int flags) noexcept {
-    return static_cast<int>(PosixResult(Invoke(Syscall::ACCEPT4, fd,
-        reinterpret_cast<uintptr_t>(address), reinterpret_cast<uintptr_t>(length), flags)));
+    return static_cast<int>(PosixResult(Invoke(
+        Syscall::ACCEPT4,
+        fd,
+        reinterpret_cast<uintptr_t>(address),
+        reinterpret_cast<uintptr_t>(length),
+        flags)));
 }
 
 /**
@@ -1259,15 +1157,26 @@ extern "C" int accept4(int fd, sockaddr* address, socklen_t* length, int flags) 
  * @param size Address length.
  * @return Payload bytes or -1 with errno set. Retry EAGAIN after neighbor discovery.
  */
-extern "C" ssize_t minios_sendfileto(int socket, int input, off_t offset, size_t length,
-                                      const sockaddr* destination, socklen_t size) noexcept {
-    return PosixResult(Invoke(Syscall::SENDFILETO, socket, input, offset, length,
-                              reinterpret_cast<uintptr_t>(destination), size));
+extern "C" ssize_t minios_sendfileto(
+    int             socket,
+    int             input,
+    off_t           offset,
+    size_t          length,
+    const sockaddr* destination,
+    socklen_t       size) noexcept {
+    return PosixResult(Invoke(
+        Syscall::SENDFILETO,
+        socket,
+        input,
+        offset,
+        length,
+        reinterpret_cast<uintptr_t>(destination),
+        size));
 }
 
 /**
  * @brief Sends payload and control data in one operation.
- * @param fd Local endpoint.
+ * @param fd Socket descriptor.
  * @param message Borrowed message.
  * @param flags Send flags.
  * @return Payload count or -1 with errno set.
@@ -1278,7 +1187,7 @@ extern "C" ssize_t sendmsg(int fd, const msghdr* message, int flags) noexcept {
 
 /**
  * @brief Receives payload and control data in one operation.
- * @param fd Local endpoint.
+ * @param fd Socket descriptor.
  * @param message Writable message.
  * @param flags Receive flags.
  * @return Payload count or -1 with errno set.
@@ -1359,11 +1268,37 @@ extern "C" int pipe(int fds[2]) noexcept {
 }
 
 /**
+ * @brief Converts the positive kernel priority encoding to the signed public range.
+ * @param which Priority selector.
+ * @param who Process identifier or zero for the caller.
+ * @return Signed adjustment or -1 with errno set on failure.
+ */
+extern "C" int getpriority(int which, int who) noexcept {
+    const auto encoded = PosixResult(Invoke(Syscall::GET_PRIORITY, which, who));
+    return encoded < 0 ? -1 : 20 - static_cast<int>(encoded);
+}
+
+/**
+ * @brief Requests a process-wide normal scheduler weight.
+ * @param which Priority selector.
+ * @param who Process identifier or zero for the caller.
+ * @param value Requested nice value.
+ * @return Zero on success or -1 with errno set.
+ */
+extern "C" int setpriority(int which, int who, int value) noexcept {
+    return PosixResult(Invoke(Syscall::SET_PRIORITY, which, who, value));
+}
+
+/**
  * @brief Exchanges the per-process descriptor limits in one validated system call.
  */
 extern "C" int prlimit(pid_t pid, int resource, const rlimit* value, rlimit* previous) noexcept {
-    return static_cast<int>(PosixResult(Invoke(Syscall::PRLIMIT, pid, resource,
-        reinterpret_cast<uintptr_t>(value), reinterpret_cast<uintptr_t>(previous))));
+    return static_cast<int>(PosixResult(Invoke(
+        Syscall::PRLIMIT,
+        pid,
+        resource,
+        reinterpret_cast<uintptr_t>(value),
+        reinterpret_cast<uintptr_t>(previous))));
 }
 
 /**
@@ -1387,25 +1322,49 @@ extern "C" int close_range(unsigned first, unsigned last, int flags) noexcept {
     return static_cast<int>(PosixResult(Invoke(Syscall::CLOSE_RANGE, first, last, flags)));
 }
 
-/** @brief Reads or exchanges a named system setting. */
+/**
+ * @brief Reads or exchanges a named system setting.
+ */
 extern "C" int sysctlbyname(
-    const char* name, void* output, size_t* length, const void* input, size_t bytes) noexcept {
+    const char* name,
+    void*       output,
+    size_t*     length,
+    const void* input,
+    size_t      bytes) noexcept {
     return static_cast<int>(PosixResult(Invoke(
-        Syscall::SYSCTLBYNAME, reinterpret_cast<uintptr_t>(name), reinterpret_cast<uintptr_t>(output),
-        reinterpret_cast<uintptr_t>(length), reinterpret_cast<uintptr_t>(input), bytes)));
+        Syscall::SYSCTLBYNAME,
+        reinterpret_cast<uintptr_t>(name),
+        reinterpret_cast<uintptr_t>(output),
+        reinterpret_cast<uintptr_t>(length),
+        reinterpret_cast<uintptr_t>(input),
+        bytes)));
 }
 
-/** @brief Opens a descriptor-backed kernel event queue. */
+/**
+ * @brief Opens a descriptor-backed kernel event queue.
+ */
 extern "C" int kqueue(void) noexcept {
     return static_cast<int>(PosixResult(Invoke(Syscall::KQUEUE)));
 }
 
-/** @brief Applies registration changes and waits for ready events in a single syscall. */
-extern "C" int kevent(int fd, const struct kevent* changes, int count, struct kevent* events,
-                      int capacity, const struct timespec* timeout) noexcept {
+/**
+ * @brief Applies registration changes and waits for ready events in a single syscall.
+ */
+extern "C" int kevent(
+    int                    fd,
+    const struct kevent*   changes,
+    int                    count,
+    struct kevent*         events,
+    int                    capacity,
+    const struct timespec* timeout) noexcept {
     return static_cast<int>(PosixResult(Invoke(
-        Syscall::KEVENT, fd, reinterpret_cast<uintptr_t>(changes), count,
-        reinterpret_cast<uintptr_t>(events), capacity, reinterpret_cast<uintptr_t>(timeout))));
+        Syscall::KEVENT,
+        fd,
+        reinterpret_cast<uintptr_t>(changes),
+        count,
+        reinterpret_cast<uintptr_t>(events),
+        capacity,
+        reinterpret_cast<uintptr_t>(timeout))));
 }
 
 /**
@@ -1416,25 +1375,43 @@ extern "C" int kevent(int fd, const struct kevent* changes, int count, struct ke
  * @param count Number of vectors.
  * @return Zero or -1 with errno set.
  */
-extern "C" int io_uring_register(int fd, unsigned opcode, const void* arg, unsigned count) noexcept {
-    return static_cast<int>(PosixResult(Invoke(Syscall::IO_URING_REGISTER, fd, opcode,
-                                                reinterpret_cast<uintptr_t>(arg), count)));
+extern "C" int
+io_uring_register(int fd, unsigned opcode, const void* arg, unsigned count) noexcept {
+    return static_cast<int>(PosixResult(
+        Invoke(Syscall::IO_URING_REGISTER, fd, opcode, reinterpret_cast<uintptr_t>(arg), count)));
 }
 
-/** @brief Creates the descriptor and copies negotiated queue geometry. */
+/**
+ * @brief Creates the descriptor and copies negotiated queue geometry.
+ */
 extern "C" int io_uring_setup(unsigned entries, io_uring_params* parameters) noexcept {
-    return static_cast<int>(PosixResult(Invoke(Syscall::IO_URING_SETUP, entries,
-                            reinterpret_cast<uintptr_t>(parameters))));
+    return static_cast<int>(PosixResult(
+        Invoke(Syscall::IO_URING_SETUP, entries, reinterpret_cast<uintptr_t>(parameters))));
 }
 
-/** @brief Publishes submissions and optionally waits for a completion threshold. */
-extern "C" int io_uring_enter(int fd, unsigned submit, unsigned minimum, unsigned flags,
-                               const void* mask, unsigned long maskBytes) noexcept {
-    return static_cast<int>(PosixResult(Invoke(Syscall::IO_URING_ENTER, fd, submit, minimum,
-                                 flags, reinterpret_cast<uintptr_t>(mask), maskBytes)));
+/**
+ * @brief Publishes submissions and optionally waits for a completion threshold.
+ */
+extern "C" int io_uring_enter(
+    int           fd,
+    unsigned      submit,
+    unsigned      minimum,
+    unsigned      flags,
+    const void*   mask,
+    unsigned long maskBytes) noexcept {
+    return static_cast<int>(PosixResult(Invoke(
+        Syscall::IO_URING_ENTER,
+        fd,
+        submit,
+        minimum,
+        flags,
+        reinterpret_cast<uintptr_t>(mask),
+        maskBytes)));
 }
 
-/** @brief Transfers data directly between kernel pipe buffers. */
+/**
+ * @brief Transfers data directly between kernel pipe buffers.
+ */
 extern "C" ssize_t splice(
     int      input,
     off_t*   inOffset,
@@ -1452,7 +1429,9 @@ extern "C" ssize_t splice(
         flags));
 }
 
-/** @brief Duplicates pipe contents without advancing the input cursor. */
+/**
+ * @brief Duplicates pipe contents without advancing the input cursor.
+ */
 extern "C" ssize_t tee(int input, int output, size_t length, unsigned flags) noexcept {
     return PosixResult(Invoke(Syscall::TEE, input, output, length, flags));
 }
@@ -1483,8 +1462,16 @@ extern "C" int dup2(int fd, int target) noexcept {
  * @return Command result or -1 with errno set.
  */
 extern "C" int fcntl(int fd, int command, ...) noexcept {
-    int argument = 0;
+    uintptr_t argument = 0;
     switch (command) {
+    case F_GETLK:
+    case F_SETLK: {
+        va_list arguments;
+        va_start(arguments, command);
+        argument = reinterpret_cast<uintptr_t>(va_arg(arguments, struct flock*));
+        va_end(arguments);
+        break;
+    }
     case F_GETFD:
     case F_GETPIPE_SZ:
     case F_GETFL:         break;
@@ -1492,6 +1479,7 @@ extern "C" int fcntl(int fd, int command, ...) noexcept {
     case F_SETPIPE_SZ:
     case F_SETFL:
     case F_DUPFD:
+    case F_DUPFD_CLOFORK:
     case F_DUPFD_CLOEXEC: {
         va_list arguments;
         va_start(arguments, command);
@@ -1886,6 +1874,7 @@ extern "C" int select(
         errno = EINVAL;
         return -1;
     }
+
     const timespec interval{timeout->tv_sec, timeout->tv_usec * 1000};
     return pselect(count, readers, writers, exceptions, &interval, nullptr);
 }
@@ -2008,8 +1997,10 @@ extern "C" pid_t minios_container_fork() noexcept {
     return static_cast<pid_t>(PosixResult(Invoke(Syscall::CONTAINER_FORK)));
 }
 
-/** @brief Creates a child in the current namespaces. */
-extern "C" pid_t fork() noexcept {
+/**
+ * @brief Creates a child in the current namespaces.
+ */
+extern "C" pid_t _Fork() noexcept {
     return static_cast<pid_t>(PosixResult(Invoke(Syscall::FORK)));
 }
 
@@ -2068,6 +2059,7 @@ extern "C" int sigismember(const sigset_t* set, int number) noexcept {
         errno = EINVAL;
         return -1;
     }
+
     return (*set >> (number - 1)) & 1;
 }
 
@@ -2177,6 +2169,7 @@ extern "C" int sigsuspend(const sigset_t* mask) noexcept {
         errno = EFAULT;
         return -1;
     }
+
     return static_cast<int>(PosixResult(
         Invoke(Syscall::SIGSUSPEND, reinterpret_cast<uintptr_t>(mask), sizeof(sigset_t))));
 }
@@ -2316,7 +2309,9 @@ extern "C" int ioctl(int fd, unsigned long request, ...) noexcept {
     va_start(arguments, request);
     switch (request) {
     case EPIOCSPARAMS:
-    case EPIOCGPARAMS: value = reinterpret_cast<uintptr_t>(va_arg(arguments, struct epoll_params*)); break;
+    case EPIOCGPARAMS:
+        value = reinterpret_cast<uintptr_t>(va_arg(arguments, struct epoll_params*));
+        break;
     case kTtySetControlling:
     case kTtyPtyPeer:
     case kTcBreak:
@@ -2388,6 +2383,7 @@ extern "C" int ptsname_r(int fd, char* buffer, size_t size) noexcept {
     if (ioctl(fd, TIOCGPTN, &number) != 0) {
         return errno;
     }
+
     constexpr char prefix[] = "/dev/pts/";
     char           digits[10];
     size_t         count = 0;
@@ -2422,6 +2418,7 @@ extern "C" char* ptsname(int fd) noexcept {
         errno = error;
         return nullptr;
     }
+
     return path;
 }
 
@@ -2450,6 +2447,7 @@ extern "C" int tcsetattr(int fd, int action, const struct termios* attributes) n
         errno = EINVAL;
         return -1;
     }
+
     return static_cast<int>(PosixResult(Invoke(
         Syscall::TERMINAL,
         fd,
@@ -2547,7 +2545,8 @@ int WaitThreadWord(
     uint32_t        expected,
     const timespec* deadline,
     clockid_t       clock,
-    bool            shared) noexcept {
+    bool            shared,
+    bool            cancellable) noexcept {
     const unsigned operation = Abi::kFutexWaitBitset | (shared ? 0 : Abi::kFutexPrivate) |
                                (clock == CLOCK_REALTIME ? Abi::kFutexRealtime : 0);
     return static_cast<int>(-Invoke(
@@ -2556,7 +2555,7 @@ int WaitThreadWord(
         operation,
         expected,
         reinterpret_cast<uintptr_t>(deadline),
-        0,
+        cancellable,
         UINT32_MAX));
 }
 
@@ -2631,6 +2630,7 @@ int ReadDisplayInput(
     if (wakeCount == 0) {
         return ReadDisplayInput(events, capacity);
     }
+
     return static_cast<int>(PosixResult(Invoke(
         Abi::Syscall::DISPLAY_INPUT,
         reinterpret_cast<uintptr_t>(events),
@@ -2641,27 +2641,37 @@ int ReadDisplayInput(
 
 }  // namespace XOS::MiniOS::User
 
-/** @brief Creates a counter or semaphore. */
+/**
+ * @brief Creates a counter or semaphore.
+ */
 extern "C" int eventfd(unsigned initial, int flags) noexcept {
     return PosixResult(Invoke(Syscall::EVENTFD, initial, flags));
 }
 
-/** @brief Reads one counter record. */
+/**
+ * @brief Reads one counter record.
+ */
 extern "C" int eventfd_read(int fd, eventfd_t* value) noexcept {
     return read(fd, value, sizeof(*value)) == sizeof(*value) ? 0 : -1;
 }
 
-/** @brief Writes one counter record. */
+/**
+ * @brief Writes one counter record.
+ */
 extern "C" int eventfd_write(int fd, eventfd_t value) noexcept {
     return write(fd, &value, sizeof(value)) == sizeof(value) ? 0 : -1;
 }
 
-/** @brief Opens a clock-backed timer. */
+/**
+ * @brief Opens a clock-backed timer.
+ */
 extern "C" int timerfd_create(int clock, int flags) noexcept {
     return PosixResult(Invoke(Syscall::TIMERFD_CREATE, clock, flags));
 }
 
-/** @brief Installs a replacement timer. */
+/**
+ * @brief Installs a replacement timer.
+ */
 extern "C" int
 timerfd_settime(int fd, int flags, const itimerspec* value, itimerspec* previous) noexcept {
     return PosixResult(Invoke(
@@ -2672,33 +2682,45 @@ timerfd_settime(int fd, int flags, const itimerspec* value, itimerspec* previous
         reinterpret_cast<uintptr_t>(previous)));
 }
 
-/** @brief Queries remaining time and repeat interval. */
+/**
+ * @brief Queries remaining time and repeat interval.
+ */
 extern "C" int timerfd_gettime(int fd, itimerspec* value) noexcept {
     return PosixResult(Invoke(Syscall::TIMERFD_GETTIME, fd, reinterpret_cast<uintptr_t>(value)));
 }
 
-/** @brief Validates the legacy size hint. */
+/**
+ * @brief Validates the legacy size hint.
+ */
 extern "C" int epoll_create(int size) noexcept {
     return size > 0 ? epoll_create1(0) : PosixResult(-EINVAL);
 }
 
-/** @brief Opens a kernel readiness set. */
+/**
+ * @brief Opens a kernel readiness set.
+ */
 extern "C" int epoll_create1(int flags) noexcept {
     return PosixResult(Invoke(Syscall::EPOLL_CREATE, flags));
 }
 
-/** @brief Updates a readiness subscription. */
+/**
+ * @brief Updates a readiness subscription.
+ */
 extern "C" int epoll_ctl(int epfd, int operation, int fd, epoll_event* event) noexcept {
     return PosixResult(
         Invoke(Syscall::EPOLL_CTL, epfd, operation, fd, reinterpret_cast<uintptr_t>(event)));
 }
 
-/** @brief Performs a millisecond wait with the current signal mask. */
+/**
+ * @brief Performs a millisecond wait with the current signal mask.
+ */
 extern "C" int epoll_wait(int epfd, epoll_event* events, int count, int timeout) noexcept {
     return epoll_pwait(epfd, events, count, timeout, nullptr);
 }
 
-/** @brief Performs an atomic masked wait. */
+/**
+ * @brief Performs an atomic masked wait.
+ */
 extern "C" int
 epoll_pwait(int epfd, epoll_event* events, int count, int timeout, const sigset_t* mask) noexcept {
     return PosixResult(Invoke(
@@ -2711,7 +2733,9 @@ epoll_pwait(int epfd, epoll_event* events, int count, int timeout, const sigset_
         sizeof(sigset_t)));
 }
 
-/** @brief Performs a high-resolution masked wait. */
+/**
+ * @brief Performs a high-resolution masked wait.
+ */
 extern "C" int epoll_pwait2(
     int             epfd,
     epoll_event*    events,
@@ -2737,8 +2761,8 @@ extern "C" sem_t* sem_open(const char* name, int flags, ...) noexcept {
         initial = va_arg(options, unsigned);
         va_end(options);
     }
-    const auto result = PosixResult(Invoke(Syscall::SEM_OPEN, reinterpret_cast<uintptr_t>(name),
-                                           flags, initial));
+    const auto result =
+        PosixResult(Invoke(Syscall::SEM_OPEN, reinterpret_cast<uintptr_t>(name), flags, initial));
     return result < 0 ? SEM_FAILED : reinterpret_cast<sem_t*>(result);
 }
 
@@ -2759,8 +2783,15 @@ extern "C" mqd_t mq_open(const char* name, int flags, ...) noexcept {
         attr = va_arg(options, const mq_attr*);
         va_end(options);
     }
-    return PosixResult(Invoke(Syscall::MQ_OPEN, reinterpret_cast<uintptr_t>(name), flags,
-                              reinterpret_cast<uintptr_t>(attr)));
+    return PosixResult(Invoke(
+        Syscall::MQ_OPEN,
+        reinterpret_cast<uintptr_t>(name),
+        flags,
+        reinterpret_cast<uintptr_t>(attr)));
+}
+
+extern "C" int mq_notify(mqd_t queue, const sigevent* event) noexcept {
+    return PosixResult(Invoke(Syscall::MQ_NOTIFY, queue, reinterpret_cast<uintptr_t>(event)));
 }
 
 extern "C" int mq_close(mqd_t queue) noexcept {
@@ -2772,13 +2803,55 @@ extern "C" int mq_unlink(const char* name) noexcept {
 }
 
 extern "C" int mq_send(mqd_t queue, const char* data, size_t size, unsigned priority) noexcept {
-    return PosixResult(Invoke(Syscall::MQ_SEND, queue, reinterpret_cast<uintptr_t>(data),
-                              size, priority));
+    return PosixResult(
+        Invoke(Syscall::MQ_SEND, queue, reinterpret_cast<uintptr_t>(data), size, priority));
 }
 
 extern "C" ssize_t mq_receive(mqd_t queue, char* data, size_t size, unsigned* priority) noexcept {
-    return PosixResult(Invoke(Syscall::MQ_RECEIVE, queue, reinterpret_cast<uintptr_t>(data),
-                              size, reinterpret_cast<uintptr_t>(priority)));
+    return PosixResult(Invoke(
+        Syscall::MQ_RECEIVE,
+        queue,
+        reinterpret_cast<uintptr_t>(data),
+        size,
+        reinterpret_cast<uintptr_t>(priority)));
+}
+
+extern "C" int mq_timedsend(
+    mqd_t           queue,
+    const char*     data,
+    size_t          size,
+    unsigned        priority,
+    const timespec* deadline) noexcept {
+    return PosixResult(Invoke(
+        Syscall::MQ_SEND,
+        queue,
+        reinterpret_cast<uintptr_t>(data),
+        size,
+        priority,
+        reinterpret_cast<uintptr_t>(deadline)));
+}
+
+extern "C" ssize_t mq_timedreceive(
+    mqd_t           queue,
+    char*           data,
+    size_t          size,
+    unsigned*       priority,
+    const timespec* deadline) noexcept {
+    return PosixResult(Invoke(
+        Syscall::MQ_RECEIVE,
+        queue,
+        reinterpret_cast<uintptr_t>(data),
+        size,
+        reinterpret_cast<uintptr_t>(priority),
+        reinterpret_cast<uintptr_t>(deadline)));
+}
+
+extern "C" int shm_open(const char* name, int flags, mode_t mode) noexcept {
+    return PosixResult(Invoke(Syscall::SHM_OPEN, reinterpret_cast<uintptr_t>(name), flags, mode));
+}
+
+extern "C" int shm_unlink(const char* name) noexcept {
+    return PosixResult(Invoke(Syscall::SHM_UNLINK, reinterpret_cast<uintptr_t>(name)));
 }
 
 extern "C" int mq_getattr(mqd_t queue, mq_attr* attr) noexcept {
@@ -2786,6 +2859,52 @@ extern "C" int mq_getattr(mqd_t queue, mq_attr* attr) noexcept {
 }
 
 extern "C" int mq_setattr(mqd_t queue, const mq_attr* attr, mq_attr* old) noexcept {
-    return PosixResult(Invoke(Syscall::MQ_ATTR, queue, reinterpret_cast<uintptr_t>(attr),
-                              reinterpret_cast<uintptr_t>(old)));
+    return PosixResult(Invoke(
+        Syscall::MQ_ATTR,
+        queue,
+        reinterpret_cast<uintptr_t>(attr),
+        reinterpret_cast<uintptr_t>(old)));
+}
+
+/**
+ * @brief Attaches a volume in the current namespace.
+ * @param source Backing file, ignored for temporary mounts.
+ * @param target Empty mount point.
+ * @param type Filesystem name.
+ * @param flags Reserved flags.
+ * @param data Reserved options pointer.
+ * @return Zero or minus one with errno set.
+ */
+extern "C" int mount(
+    const char*   source,
+    const char*   target,
+    const char*   type,
+    unsigned long flags,
+    const void*   data) noexcept {
+    return PosixResult(Invoke(
+        Syscall::MOUNT,
+        reinterpret_cast<uintptr_t>(source),
+        reinterpret_cast<uintptr_t>(target),
+        reinterpret_cast<uintptr_t>(type),
+        flags,
+        reinterpret_cast<uintptr_t>(data)));
+}
+
+/**
+ * @brief Requests synchronous unmount.
+ * @param target Mounted directory.
+ * @param flags Reserved flags.
+ * @return Zero or minus one with errno set.
+ */
+extern "C" int umount2(const char* target, int flags) noexcept {
+    return PosixResult(Invoke(Syscall::UMOUNT, reinterpret_cast<uintptr_t>(target), flags));
+}
+
+/**
+ * @brief Requests synchronous unmount without flags.
+ * @param target Mounted directory.
+ * @return Zero or minus one with errno set.
+ */
+extern "C" int umount(const char* target) noexcept {
+    return umount2(target, 0);
 }

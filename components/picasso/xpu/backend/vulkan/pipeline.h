@@ -14,9 +14,10 @@ namespace XOS::Picasso::Xpu::Detail {
  * @brief Create an immutable Vulkan graphics pipeline.
  * @param gpu Submission device.
  * @param pass Compatible render pass.
- * @param layout Empty descriptor layout.
- * @param extent Physical target size.
+ * @param layout Layout shared by solid and sampled draws.
  * @param samples Color attachment samples.
+ * @param blendEnabled Enable premultiplied source-over blending.
+ * @param sampled Read packed pixels and composite in the fragment stage.
  * @return Exclusive pipeline.
  * @throws std::runtime_error On driver failure.
  */
@@ -24,8 +25,9 @@ namespace XOS::Picasso::Xpu::Detail {
     vk::Device              gpu,
     vk::RenderPass          pass,
     vk::PipelineLayout      layout,
-    vk::Extent2D            extent,
-    vk::SampleCountFlagBits samples);
+    vk::SampleCountFlagBits samples,
+    bool                    blendEnabled,
+    bool                    sampled = false);
 
 }
 

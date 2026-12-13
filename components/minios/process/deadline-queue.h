@@ -10,7 +10,9 @@ namespace XOS::MiniOS::Detail {
 
 struct Thread;
 
-/** @brief Borrows a timer heap entry from the scheduler's stable slot directory. */
+/**
+ * @brief Borrows a timer heap entry from the scheduler's stable slot directory.
+ */
 [[nodiscard]] Thread*& DeadlineSlot(unsigned index) noexcept;
 
 /**

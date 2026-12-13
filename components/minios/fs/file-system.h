@@ -7,6 +7,7 @@
 #define MINIOS_FS_FILE_SYSTEM_H
 
 #include "abi/file.h"
+#include "arch/arm64/user-context.h"
 #include "abi/syscall.h"
 #include "fs/rom.h"
 #include "process/task.h"
@@ -17,6 +18,30 @@ namespace XOS::MiniOS::Detail {
  * @brief Initializes root and mounts its optional backing volume.
  */
 void InitializeFileSystem() noexcept;
+
+/**
+ * @brief Publishes a private register-only ELF core without replacing an existing name.
+ * @param process Dying process supplying the working directory and limits.
+ * @param frame Saved user context of the terminating thread.
+ * @param signal Fatal signal identifying the cause.
+ * @return True only after the complete note has been written.
+ */
+[[nodiscard]] bool WriteCore(Process& process, const UserContext& frame, unsigned signal) noexcept;
+
+/**
+ * @brief Open or unlink a validated shared memory name in the caller's mount view.
+ */
+int AccessSharedMemory(
+    Process&    process,
+    const char* name,
+    unsigned    flags,
+    unsigned    mode,
+    bool        remove) noexcept;
+
+/**
+ * @brief Release names when the corresponding mount view is destroyed.
+ */
+void RemoveSharedMemory(unsigned root) noexcept;
 
 /**
  * @brief Creates and pins a socket inode, or resolves a peer in the caller's mount.
@@ -33,26 +58,41 @@ int LocalSocketNode(const Process& process, const char* path, bool bind) noexcep
  */
 void ReleaseSocketNode(unsigned inode) noexcept;
 
-/** @brief Reserves a private writable root and attaches the shared read-only mounts. */
+/**
+ * @brief Reserves a private writable root and attaches the shared read-only mounts.
+ */
 [[nodiscard]] int CreateMountView() noexcept;
 
-/** @brief Drops all private inodes after the final member closes its descriptors. */
+/**
+ * @brief Drops all private inodes after the final member closes its descriptors.
+ */
 void ReleaseMountView(unsigned root) noexcept;
 
-/** @brief Scopes CPU 0 pathname traversal to the process currently issuing a syscall. */
+/**
+ * @brief Scopes CPU 0 pathname traversal to the process currently issuing a syscall.
+ */
 class MountScope {
 public:
+
     explicit MountScope(unsigned root) noexcept;
     ~MountScope() noexcept;
 
 private:
+
+    /**
+     * @brief Mount root restored when this scope ends.
+     */
     unsigned previous_;
 };
 
-/** @brief Establish the current contents as the baseline for a new vnode subscription. */
+/**
+ * @brief Establish the current contents as the baseline for a new vnode subscription.
+ */
 void ObserveFilePages(unsigned inode) noexcept;
 
-/** @brief Commits pending filesystem changes before fsync or a power transition. */
+/**
+ * @brief Commits pending filesystem changes before fsync or a power transition.
+ */
 [[nodiscard]] int SyncFileSystem() noexcept;
 
 /**
@@ -65,12 +105,16 @@ void ObserveFilePages(unsigned inode) noexcept;
 [[nodiscard]] int64_t
 DispatchFile(Process& process, Abi::Syscall call, const uint64_t* args) noexcept;
 
-/** @brief CPU 0 only. Read one extent into private writable memory without page faults. */
+/**
+ * @brief CPU 0 only. Read one extent into private writable memory without page faults.
+ */
 [[nodiscard]] bool TryReadResident(const Process& process, uint64_t* args) noexcept;
 
-/** @brief Validates an msync interval. The resident path defers writeback with EAGAIN. */
-[[nodiscard]] int SyncMapping(const AddressSpace& space, const uint64_t* args,
-                              bool residentOnly = false) noexcept;
+/**
+ * @brief Validates an msync interval. The resident path defers writeback with EAGAIN.
+ */
+[[nodiscard]] int
+SyncMapping(const AddressSpace& space, const uint64_t* args, bool residentOnly = false) noexcept;
 
 /**
  * @brief Copies a bounded pread from an immutable system file under a worker lease.
@@ -89,8 +133,12 @@ DispatchFile(Process& process, Abi::Syscall call, const uint64_t* args) noexcept
  * @param access Requested read or read-write access.
  * @return User address or negative errno.
  */
-[[nodiscard]] int64_t MapSharedFile(Process& process, unsigned fd, size_t offset,
-                                   size_t pages, MemoryAccess access) noexcept;
+[[nodiscard]] int64_t MapSharedFile(
+    Process&     process,
+    unsigned     fd,
+    size_t       offset,
+    size_t       pages,
+    MemoryAccess access) noexcept;
 
 /**
  * @brief Borrows readable regular-file bytes for a private mapping.
@@ -159,10 +207,14 @@ OpenForProcess(Process& process, const char* path, unsigned flags, unsigned mode
 [[nodiscard]] int64_t
 ReadCompatDirectory(Process& process, uint64_t fd, uintptr_t address, size_t capacity) noexcept;
 
-/** @brief Stable identity retained by an open file across rename and unlink. */
+/**
+ * @brief Stable identity retained by an open file across rename and unlink.
+ */
 unsigned FileInode(const OpenDescription& file) noexcept;
 
-/** @brief Unread bytes from the current file offset. */
+/**
+ * @brief Unread bytes from the current file offset.
+ */
 size_t FileRemaining(const OpenDescription& file) noexcept;
 
 /**
@@ -175,8 +227,13 @@ size_t FileRemaining(const OpenDescription& file) noexcept;
  * @param capacity Available DMA bytes.
  * @return Payload displacement or negative error.
  */
-[[nodiscard]] int ReadFileDma(Process& process, uint64_t fd, uint64_t offset, unsigned length,
-                uint8_t* storage, unsigned capacity) noexcept;
+[[nodiscard]] int ReadFileDma(
+    Process& process,
+    uint64_t fd,
+    uint64_t offset,
+    unsigned length,
+    uint8_t* storage,
+    unsigned capacity) noexcept;
 
 struct BlockRead;
 
@@ -188,7 +245,8 @@ struct BlockRead;
  * @param read Exclusive request page to initialize.
  * @return Zero or negative error.
  */
-[[nodiscard]] int PlanFileRead(OpenDescription& file, uint64_t offset, unsigned length, BlockRead& read) noexcept;
+[[nodiscard]] int
+PlanFileRead(OpenDescription& file, uint64_t offset, unsigned length, BlockRead& read) noexcept;
 
 /**
  * @brief Revalidates the live inode before disclosing any device bytes.
@@ -197,7 +255,8 @@ struct BlockRead;
  * @param read Completed sector window.
  * @return True when the full range still belongs to the file and matches.
  */
-[[nodiscard]] bool CheckFileRead(OpenDescription& file, unsigned length, const BlockRead& read) noexcept;
+[[nodiscard]] bool
+CheckFileRead(OpenDescription& file, unsigned length, const BlockRead& read) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

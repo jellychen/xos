@@ -2,9 +2,94 @@
 
 MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 freestanding C++20 和各架构的启动汇编。AArch64 默认以 **16 MiB 虚拟机 RAM** 在 QEMU 启动，其他架构沿用 8 MiB。AArch64 读取设备树并启用所有可用 CPU，启动器会在 CPU 数量需要时增加 RAM。AArch64 是首个具备 EL0 用户态、抢占调度、虚拟内存、磁盘文件系统和网络的目标。内核与只读系统镜像独立构建，用户态 Shell 可以从系统镜像按路径启动静态 ELF。
 
+AArch64 系统卷默认移除内置静态程序的符号表。需要保留符号时，请在独立构建目录使用 `make ARCH=arm64 BUILD=build-symbols USER_SYMBOLS=1 all`。
+
 项目参考 vibeOS 的单体内核分层、静态 ELF 装载、用户指针检查、一次性调度定时器、网络协议分层和传输定时器，以及交替提交的磁盘镜像。MiniOS 同时使用按页增长的对象池和有容量上限的设备表，提供原生 POSIX 运行库和可执行静态 musl 程序的 Linux AArch64 ABI。 [vibeOS 源码](https://github.com/DimitriFourny/vibeOS) · [调度器](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/sched/mod.rs) · [ELF 装载器](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/proc/elf.rs) · [进程启动](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/proc/spawn.rs) · [磁盘格式](https://github.com/DimitriFourny/vibeOS/blob/main/libs/fs/src/lib.rs) · [网络栈](https://github.com/DimitriFourny/vibeOS/blob/main/libs/net/src/stack.rs) · [TCP](https://github.com/DimitriFourny/vibeOS/blob/main/libs/net/src/tcp.rs)
 
 各模块的可运行范围和待补项见[实现状态](STATUS.md)。四种 I/O 接口的能力和测试见 [AArch64 事件接口](#aarch64-事件接口)。
+
+## 模块配置
+
+[Xmake 配置表](xmake.config.lua)将 38 个模块开关分为 9 组。每组的 `enabled` 是总开关。例如，将 `formats` 组的 `enabled` 改为 `false` 即可移除四种外置磁盘格式，保留快照、文件卷和 tmpfs。重新开启该组时，组内各项仍沿用原来的设置。
+
+| 分组 | 模块开关 | 依赖和范围 |
+|---|---|---|
+| `storage` 存储与挂载 | filesystem、snapshot、minivol、tmpfs | filesystem 控制持久存储和 formats 组。仅关闭 filesystem 时保留 tmpfs |
+| `formats` 磁盘格式 | ext2、ext4、fat32、exfat | 依赖 filesystem，八个架构可分别选择 |
+| `networking` 网络与域名解析 | network、host | AArch64 外部网络与 DNS。关闭 network 后移除 host，保留本地套接字 |
+| `remote` 远程文件系统 | webdav、webdav_write、webdav_locks | 默认不启用服务。依次依赖前一项，webdav 还依赖 network 和 entropy |
+| `devices` 图形与设备 | desktop、entropy | AArch64 图形会话与输入设备，entropy 也控制 PC 的 PCI 随机数驱动 |
+| `io` 事件与 I/O | select、epoll、kqueue、io_uring、splice、file_locks | AArch64 事件通知、异步 I/O、管道传输和文件锁 |
+| `debug` 诊断 | diagnostics、profile | 启动自检程序和内核延迟采样 |
+| `runtime` 运行时 | loader、python、micropython | AArch64 动态加载器和可选解释器。解释器默认关闭，分别通过 PYTHON_ELF、MICROPYTHON_ELF 指定已适配的静态文件。python 开启后系统卷预留 6 MiB，默认 RAM 64 MiB |
+| `commands` 命令与示例 | shell、hello、utilities、echo、cat、wc、ls、env、pwd、mkdir、mv、box | utilities 控制其后九条命令。shell 和前台架构的 hello 可独立选择 |
+
+在仓库根目录复制配置后修改布尔值。Xmake 与 Make 使用[同一个校验器](tools/modules.py)，也接受旧版完整平铺表。不能混合两种格式。未知、重复、遗漏、分组错误及非布尔值都会中止构建，即使对应分组已关闭。
+
+```sh
+cp components/minios/xmake.config.lua /tmp/minios-board.lua
+xmake minios --list-groups --modules=/tmp/minios-board.lua
+make -C components/minios MODULE_CONFIG=/tmp/minios-board.lua list-module-groups
+make -C components/minios MODULE_CONFIG=/tmp/minios-board.lua list-modules
+xmake minios --arch=all --modules=/tmp/minios-board.lua
+make -C components/minios ARCH=arm64 MODULE_CONFIG=/tmp/minios-board.lua all
+make -C components/minios module-check
+```
+
+分组清单中，`off (group)` 表示总开关关闭，`off (dependency)` 表示缺少依赖，`off` 表示该项本身关闭。`list-modules` 继续输出排序后的有效模块名，供脚本读取。两种清单都反映配置选择，具体架构仍受移植范围限制。
+
+启动、调度、基础内存管理、串口监视器和基础 VFS 是必需组件。可选功能只在已有移植的架构生效。关闭某项后，保留的 ABI 入口可能返回不支持。切换配置会触发重编译，独立并发构建请指定不同 BUILD 目录。[配置测试](../../benchmark/minios/module-check.py)在同一目录切换六组配置并检查实际链接符号。
+
+## WebDAV 远程盘
+
+AArch64 可以把本机的 `/share` 作为一个远程盘共享。修改配置副本中的开关，保留其余配置项。默认不编译服务，默认转发只监听宿主机回环地址。
+
+```lua
+network = true,
+entropy = true,
+shell = true,
+webdav = true,
+webdav_write = true,
+webdav_locks = true,
+```
+
+在仓库根目录启动。需要跨重启保存文件时保留 snapshot 和 filesystem，并使用独立的 MiniOS 数据盘。不要把其他格式的卷当成该数据盘。
+
+```sh
+make -C components/minios ARCH=arm64 MODULE_CONFIG=/tmp/minios-board.lua run-system
+```
+
+在 `mini>` 输入 `sh`，再在 `sh$` 输入 `exec webdav`。服务使用 TCP 8080，打印用户名 `mini` 和本次启动的随机密码。服务占用前台，不要分享串口日志。只读共享将 webdav_write 设为 false，锁代码也随之移除。关闭 network 或 entropy 会排除整个服务。
+
+推荐在另一台电脑使用现有 SSH 帐户连接运行 QEMU 的宿主机，保持这个终端打开。
+
+```sh
+ssh -N -L 18080:127.0.0.1:18080 user@host
+```
+
+随后用 WebDAV 客户端连接 `http://127.0.0.1:18080/`。在 macOS 的 Finder 按 Command-K 输入该地址，或在另一个终端运行以下命令。用户名和密码在提示时输入。
+
+```sh
+mkdir -p "$HOME/MiniOS"
+mount_webdav -i http://127.0.0.1:18080/ "$HOME/MiniOS"
+ls "$HOME/MiniOS"
+umount "$HOME/MiniOS"
+```
+
+也可使用浏览器或 `curl -u mini http://127.0.0.1:18080/`。如需在隔离测试网中直接访问，可在启动命令追加 `WEBDAV_BIND=192.168.1.20 WEBDAV_PORT=18080`，将示例 IP 换成宿主机网卡地址，客户端连接 `http://192.168.1.20:18080/`。HTTP Basic 不加密凭据和文件，禁止将明文服务暴露到公网。[认证协议](https://www.rfc-editor.org/rfc/rfc7617.html)
+
+实现 [WebDAV](https://www.rfc-editor.org/rfc/rfc4918.html) 子集，支持 OPTIONS、PROPFIND、GET、HEAD，可选 PUT、DELETE、LOCK、UNLOCK。串行服务，固定属性集，一次仅支持一个 300 秒的独占写锁。只共享单层普通文件，文件名最多 31 个 ASCII 字符，限字母、数字、下划线、短横线和点，禁止点开头。上传需要 Content-Length，最大 64 KiB，提交前暂存到保留名称 .webdav-part。尚无目录创建、MOVE、分块上传、TLS 和 SMB。没有验证所有系统和应用的保存流程。
+
+`make -C components/minios webdav-check` 在本机回环网络验证鉴权、路径限制、文件锁、内容完整性、只读构建和重启持久化。macOS 另可执行 `python3 benchmark/minios/webdav.py --mount` 验证原生临时挂载、读写与卸载。
+
+## 可移动介质和临时卷
+
+在本目录执行 `make media-check` 运行八架构[存储测试](../../benchmark/minios/media.py)，需要 QEMU、e2fsprogs、mtools、fsck_msdos 或 fsck.fat，以及 Python 的 FATtools。测试使用默认配置，AArch64 通过用户 Shell 启动程序。可用 `make ARCH=arm64 run-media DISK=/absolute/path/to/copy.raw` 接入单个外置卷。使用未分区、每扇区 512 字节、已正常卸载的可信卷副本，写入会直接改变文件。外置数据盘独立于 10 MB 启动镜像预算。
+
+- AArch64 通过 VirtIO 块设备访问。其余七个 QEMU 目标由[宿主工具](tools/media_port.py)转发共享内存中的扇区请求，尚未验证实机控制器。
+- 自动识别卷后通过绝对路径 `/media/docs/volume-test.bin` 打开普通文件。支持 ASCII 多级路径、stat、lstat、fstat、读取、定位、已分配并初始化范围内的覆盖、fsync 和关闭。尚不支持目录枚举、新建、扩容、截断、删除、重命名、符号链接和日志恢复。不能把检查过的几何参数视为完整介质校验。
+- ext2 使用直接块和一至三级间接块，实测覆盖至二级。ext4 使用 extent。支持 1、2、4 KiB 块，本轮以 1 KiB 块验证。FAT32 支持短名称和 ASCII 长名称。exFAT 支持单 FAT、连续分配和簇链，文件有效长度须等于数据长度。
+- tmpfs 使用 mkdir 创建空目录，再调用 `mount(nullptr, "/work", "tmpfs", 0, nullptr)`。打开文件或挂载目录会阻止卸载，关闭后 umount 释放数据。七个前台目标可以直接在一级内存目录内用 openat 创建文件，挂载前须清空该目录并关闭目录句柄。七个前台目标支持根目录下的单层挂载，与内存根共享 16 页池，单文件上限 4095 字节。
 
 ## 架构与源码
 
@@ -21,13 +106,31 @@ MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 f
 
 八个架构的启动串口共用 [C++20 驱动框架](drivers/README.md)。在内核串口输入 `devices` 可查看总线、设备 ID、IRQ 和实际绑定。AArch64 统一扫描 32 个 VirtIO-MMIO 槽位，按 IRQ 直接定位设备。网卡和输入队列按需分配物理页。键鼠中断只唤醒图形输入等待队列，管道和 PTY 仍可唤醒同时监视输出的桌面。
 
-八个目标都能在 `mini>` 使用 `drivers`、`driver load NAME`、`driver unload NAME` 和 `driver retry` 管理内置的 Linux 平台驱动。x86、x64 还支持 QEMU 指定 PCI 串口的运行时插拔。兼容接口、板级约束和例子见[驱动指南](drivers/README.md)。
+八个目标都能在 `mini>` 使用 `drivers`、`driver load NAME`、`driver unload NAME` 和 `driver retry` 管理内置的 Linux 平台驱动。x86、x64 可用 `pci` 查看已配置桥后的设备，支持 PCI 串口和 VirtIO 随机数设备运行时插拔。兼容接口、板级约束和例子见[驱动指南](drivers/README.md)。
 
 ### x86、x64、ARM32 和 MIPS32 用户态
 
+八个目标均可用 `make ARCH=目标名 user-sdk` 构建原生静态库。七个前台目标用 [foreground.ld](user/foreground.ld) 链接，自行提供 _start，示例见 [hello](user/programs/foreground-hello.cc)。[共用接口与差异](POSIX-GAPS.md#八架构公开接口)按实际链接和运行结果记录。
+
 七个非 AArch64 目标均可通过串口 `run hello` 启动低权限静态 ELF。`romls` 和 `romcat NAME` 访问与 AArch64 共用格式的只读 `/bin` 镜像。镜像编入各目标的内核，可在构建时用 `SYSTEM_IMAGE=/path/to/system.img` 替换。ELF 读取器支持 32 位、64 位和两种字节序，并在加载前核对目标架构、文件边界与映射范围。
 
-各目标使用自己的页表或 TLB 保护内核内存、只读代码及用户栈保护页。ARMv7 Thumb 目标按 ELF 入口位选择 A32 或 Thumb 状态。x86 的默认 QEMU 配置启用 PAE/NX，旧 CPU 可使用基本分页。x64 和 ARM32 也验证了数据页执行权限。MIPS Malta 端口使用传统 TLB 的有效位和写权限位，页级执行禁止仍未接入。非法访问使程序以状态 139 返回串口，约 50 ms 的前台看门狗使超时程序以状态 124 返回。这些目标可运行单个前台程序，支持控制台输入、输出和退出。`poll` 支持立即检查、毫秒超时和等待串口输入。对同一串口的多个描述符观察到同一个待取字节，检查就绪不消耗它。阻塞式 `read` 在首字节到达后读取当前可用数据。等待期间停用用户看门狗，唤醒后重新计时。没有串口输入兴趣也没有超时的空等待缺少可唤醒源，返回 `EOPNOTSUPP`。[轻量 VFS](fs/vfs.cc) 挂载可写的内存根目录和只读 `/bin`，文件操作包括 `open`、`read`、`write`、`close`、`dup`、`dup2`、`lseek` 和 `unlink`。多进程、多线程、完整 POSIX、网卡、持久化文件系统及 Python 仍需移植。 [Arm 页表规范](https://documentation-service.arm.com/static/5f8daeb7f86e16515cdb8c4e#page=1322)
+各目标使用自己的页表或 TLB 保护内核内存、只读代码及用户栈保护页。ARMv7 Thumb 目标按 ELF 入口位选择 A32 或 Thumb 状态。x86 的默认 QEMU 配置启用 PAE/NX，旧 CPU 可使用基本分页。x64 和 ARM32 也验证了数据页执行权限。MIPS Malta 端口使用传统 TLB 的有效位和写权限位，页级执行禁止仍未接入。非法访问使程序以状态 139 返回串口，约 50 ms 的前台看门狗使超时程序以状态 124 返回。每次从串口启动一个前台任务组，支持控制台输入、输出和退出。`poll` 支持立即检查、毫秒超时和等待串口输入。对同一串口的多个描述符观察到同一个待取字节，检查就绪不消耗它。阻塞式 `read` 在首字节到达后读取当前可用数据。所有任务阻塞时暂停用户看门狗。没有串口输入兴趣也没有超时的空等待缺少可唤醒源，返回 `EOPNOTSUPP`。[轻量 VFS](fs/vfs.cc) 挂载可写的内存根目录和只读 `/bin`，文件操作包括 `open`、`read`、`write`、`close`、`dup`、`dup2`、`lseek` 和 `unlink`。完整 POSIX、网卡、原生磁盘控制器及 Python 仍需移植。 [Arm 页表规范](https://documentation-service.arm.com/static/5f8daeb7f86e16515cdb8c4e#page=1322)
+
+七个目标共用[前台调度器](process/foreground.cc)的就绪轮转和阻塞逻辑，[ARM32](arch/arm-common/foreground-entry.S)、[PC](arch/pc-common/user-entry.S) 和 [MIPS32](arch/mips-common/foreground-entry.S) 分别保存整数寄存器、用户栈和返回位置。首次创建线程或子进程后改用 1 ms 定时器时间片，整个任务组共享 50 个运行时间片的看门狗。调度期间支持串口读取、计时 poll、等待子进程和等待线程。没有就绪任务时通过硬件中断休眠。
+
+在 `components/minios` 下执行 `make ARCH=armv7 SMP=4 run` 或 `make ARCH=armv7-thumb SMP=4 run`。两者默认单核，Cortex-A15 virt 的 GICv2 最多支持八核。首次启动用户程序时，[工作核实现](arch/arm-common/foreground-smp.cc)用 PSCI 逐核启动，通过定向中断唤醒工作核。每个工作核运行一个用户线程，用本地虚拟计时器限制时间片。用户程序可用 `ForegroundCpu()` 读取当前 CPU 编号，使用 `Syscall::CPU_COUNT` 查询在线核数。
+
+PC 目标可运行 `make ARCH=x86 SMP=4 run` 或 `make ARCH=x64 SMP=4 run`，默认单核。支持 QEMU pc 的 1 至 8 个连续 APIC ID，使用 CMOS 核数和传统 xAPIC。首次启动用户程序时，[PC 工作核实现](arch/pc-common/foreground-smp.cc)通过 INIT 和启动中断进入独立的 GDT、TSS 和内核栈。工作核使用本地 APIC 定时器，主核继续使用 PIT。每个工作核预留 2 KiB 状态区，合计 14 KiB，另有共享工作核中断表。用户程序通过 `ForegroundCpu()` 读取 CPUID 的初始 APIC ID。尚未验证实机、稀疏 APIC ID 或 x2APIC。
+
+在 Malta 上运行 `make ARCH=mips SMP=4 run` 或 `make ARCH=mipsel SMP=4 run`。两个字节序都支持 1 至 8 核。各核从 EBase 取得编号，使用独立内核栈和返回上下文。[工作核](arch/mips-common/foreground-smp.cc)轮询邮箱，空闲时以本地 Count/Compare 定时唤醒。映射变更后，工作核在下一次进入用户态前更新 TLB。尚无跨核中断，空闲唤醒存在额外延迟。ARMv6 的 VersatilePB 保持单核。
+
+ARMv7、MIPS 和 PC 目标当前只并行运行同一地址空间中的线程。工作核可直接返回线程 ID，其他系统调用在调度边界交给主核处理。主核回收工作核上的上下文后才能复用栈。独立子进程仍在主核轮转。ARMv7 为最多七个工作核各保留 1 KiB 栈。128 KiB 用户窗口、程序数据和保护页共同限制可创建的线程数，当前测试程序可创建六个附加线程。
+
+通过 [InvokeForeground](user/foreground-call.h) 使用原生三参数接口。
+
+- `CREATE_THREAD` 依次接收可写的 32 位线程号地址、用户入口和一个机器字参数。入口必须通过 `EXIT_THREAD` 返回一个机器字结果。`JOIN_THREAD` 接收线程号和可选结果地址。初始线程号为 1。支持 `GETTID` 和 `YIELD`。每个附加线程需要两个栈页和下方一个未映射保护页，实际数量取决于 128 KiB 用户窗口的剩余空间。
+- `FORK` 复制可写页，复用不可写页，继承独立的描述符表及共享文件偏移。`GETPID` 返回进程号。`WAITPID` 接收直接子进程号或全位为 1 的任意子进程选择值、可选的 32 位状态地址和零或 `kWaitNoHang`。正常退出码左移 8 位，子进程访存异常返回信号号 11。父进程结束时清理整个任务组。
+- 初始进程可以拥有多个直接子进程，也可以创建共享地址空间的线程。两种模式需先回收已有子任务才能切换。子进程不能再次 fork 或创建线程。内核页池仍为 16 页。尚未支持用户浮点上下文、线程局部存储和完整 pthread 接口。
 
 ## AArch64 功能
 
@@ -47,7 +150,7 @@ MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 f
 - **虚拟内存**。用户页拥有独立访问权限，EL0 无权读写内核页。ELF 映射执行页与写入页分离。匿名映射使用分配时清零的页，解除映射后回收。原始映射区用满后可使用稀疏的扩展映射区。原生线程栈有独立的扩展区和未映射的保护页。非法访问终止对应进程，系统调用先检查用户指针。
 - **地址空间切换**。AArch64 优先为进程槽分配独立 ASID，切换时保留其他进程的 TLB 条目。独立 ASID 用尽时，额外进程共享一个切换时清理的备用 ASID。映射、权限或进程镜像变化时，按对应 ASID 同步失效。系统调用仍检查整个用户缓冲区，再按页复制数据。 [vibeOS 的地址空间切换](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/arch/aarch64/mmu.rs)
 - **文件系统**。用户态支持目录、普通文件、符号链接、顺序读写、定位、追加、打开后删除、原子重命名与 `fsync`。重命名可以替换现有文件，已打开的旧文件描述符仍保留原 inode。默认 1 MiB 数据盘使用带 CRC 的双槽快照，支持根目录之外 63 个条目和 256 KiB 总文件数据，单文件可用满剩余容量。独立的 `system.img` 挂载为只读 `/bin`，可枚举文件、读取资产并执行标有执行权限的静态 ELF。系统卷上限为 2 MiB。
-- **用户空间**。独立的 `sh`、`echo`、`cat`、`wc -c`、`ls`、`env`、`pwd`、`mkdir`、`mv` 和 `host` 随启动镜像提供。Shell 支持 `cd [DIRECTORY]`、引号、管道与 `<`、`>`、`>>`，每条管道最多四个程序。串口和图形交互模式提供作业控制。
+- **用户空间**。独立的 `sh`、`echo`、`cat`、`wc -c`、`ls`、`env`、`pwd`、`mkdir`、`mv` 和 `host` 随启动镜像提供。Shell 支持 `cd [DIRECTORY]`、`exit [0-255]`、`$?`、`${?}`、引号、管道与 `<`、`>`、`>>`，每条管道最多四个程序。串口和图形交互模式提供作业控制。
 - **网络**。VirtIO 网卡支持以太网、ARP、IPv4、ICMP Echo、UDP 和 TCP。UDP 和 TCP 均支持回环及阻塞收发。TCP 支持主动和被动连接、独立关闭读写方向、滑动窗口与 TIME-WAIT。每条连接使用 8 KiB 发送环和 4 KiB 接收环，支持多段在途、乱序重组、零窗口探测、NewReno 多段丢包恢复与按往返时间调整重传间隔。DHCPv4 从网卡获取 IPv4 地址、子网掩码、默认网关和最多两台 DNS 服务器，并以一次性定时器处理续租、重绑定和租约到期。默认 QEMU 网络从 `10.0.2.15/24` 开始分配，网关为 `10.0.2.2`。演示端口只在宿主机 `127.0.0.1` 上监听。 [RFC 9293](https://www.rfc-editor.org/rfc/rfc9293.html) · [RFC 6298](https://www.rfc-editor.org/rfc/rfc6298.html) · [RFC 6582](https://www.rfc-editor.org/rfc/rfc6582.html)
 
 ## AArch64 容器
@@ -58,7 +161,8 @@ MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 f
 
 ## POSIX 运行库范围
 
-- [消息队列](user/include/mqueue.h)提供 mq_open、mq_close、mq_unlink、mq_send、mq_receive、mq_getattr 和 mq_setattr。按优先级从高到低接收，同级先进先出。支持阻塞、非阻塞与就绪查询。每条消息至多 4080 字节。尚缺定时等待和异步通知。静态 musl 的定时收发系统调用只支持空超时指针。
+- [消息队列](user/include/mqueue.h)提供 mq_open、mq_close、mq_unlink、mq_send、mq_receive、mq_timedsend、mq_timedreceive、mq_getattr 和 mq_setattr。按优先级从高到低接收，同级先进先出。每条消息至多 4080 字节。定时收发使用 CLOCK_REALTIME 绝对期限，立即可用的操作允许已过期的期限，非阻塞描述符在需要等待时返回 EAGAIN。静态 musl 和原生入口共用等待队列。mq_notify 支持 SIGEV_SIGNAL 和 SIGEV_NONE。每个队列只允许一个注册者，重复注册返回 EBUSY。队列从空变为非空时触发一次，阻塞接收者优先。关闭注册描述符会取消通知。尚未实现 SIGEV_THREAD。
+- [有名共享内存](user/include/sys/mman.h)提供 shm_open 和 shm_unlink。使用以斜杠开头、总长不超过 63 字节且没有其他斜杠的名字。在当前挂载视图内独立命名，默认设置 FD_CLOEXEC。先用 ftruncate 设定大小，再通过 mmap 的 MAP_SHARED 映射。删除名称后仍可使用已有描述符和映射，最后一次引用释放后回收。对象与普通文件共用可写卷的节点及存储额度，不写入持久快照。
 
 
 `user/include/` 的公开头可被 C17 和 C++20 包含。`user/posix.cc` 将 POSIX 返回约定和线程局部 `errno` 转换到 MiniOS 的 SVC ABI。当前覆盖如下。
@@ -71,18 +175,41 @@ MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 f
 - 串口和伪终端提供 `isatty`、`tcgetattr`、`tcsetattr`、`tcdrain` 和 `tcflush`，原生运行库与 Linux AArch64 ABI 共用同一行规程。规范模式支持回显、擦除、整行清除、EOF 和完整行就绪。非规范模式支持 `VMIN`／`VTIME` 的四种组合。启用 `ISIG` 后，终端控制字符可向前台组发送信号。后台读入使用 SIGTTIN，启用 `TOSTOP` 后后台写入使用 SIGTTOU。内置 Shell 启动时沿用它的字符输入模式，终端硬件速率保持 115200。 [termios 接口](https://man7.org/linux/man-pages/man3/termios.3.html)
 - [本地套接字](net/local-socket.cc)支持 [socketpair](https://man7.org/linux/man-pages/man2/socketpair.2.html) 创建无名 `AF_UNIX` 双向流、数据报和有序报文连接。两端支持复制、继承、非阻塞、向量读写、[半关闭](https://man7.org/linux/man-pages/man2/shutdown.2.html)、`MSG_PEEK` 和报文截断。每个接收方向的逻辑上限为 64 KiB。前 128 字节复用页目录空间，报文长度头和四字节对齐计入占用。超出时按页申请，读空后回收。支持 select、poll、epoll、kqueue 与 io_uring 读写。流和有序报文还支持按路径建立连接。
 - 通过 `socket(AF_UNIX, ...)`、`bind`、`listen`、`connect` 和 `accept` 或 `accept4` 使用路径套接字。监听队列按需分配，队列非空时可读。套接字节点随所在挂载视图解析，支持相对路径、重命名和删除后重新绑定。关闭监听端留下文件名，重启后保留的节点没有活动连接。重新使用前先 `unlink`。当前不支持抽象地址及按路径收发数据报。
-- [描述符传递](net/local-message.cc)在本地流、数据报和有序报文连接上支持 `sendmsg`、`recvmsg` 和 `SCM_RIGHTS`。单次发送最多传递 253 个描述符，流连接至少发送一个数据字节。发送方关闭描述符后，排队引用仍持有原打开对象。接收方可以传 `MSG_CMSG_CLOEXEC` 原子设置关闭标志。使用 `MSG_PEEK` 获得的副本也需要自行关闭。控制缓冲区或描述符槽不足时报告 `MSG_CTRUNC`。普通读取丢弃对应附件。为避免循环持有，暂不接受本地套接字本身作为附件。尚无凭据传递或网络套接字的消息式接口。
+- [描述符传递](net/local-message.cc)在本地流、数据报和有序报文连接上支持 `sendmsg`、`recvmsg` 和 `SCM_RIGHTS`。单次发送最多传递 253 个描述符，流连接至少发送一个数据字节。发送方关闭描述符后，排队引用仍持有原打开对象。接收方可以传 `MSG_CMSG_CLOEXEC` 原子设置关闭标志。使用 `MSG_PEEK` 获得的副本也需要自行关闭。控制缓冲区或描述符槽不足时报告 `MSG_CTRUNC`。普通读取丢弃对应附件。为避免循环持有，暂不接受本地套接字本身作为附件。尚无凭据传递。
+- [网络消息](net/internet-message.h)为 UDP 和 TCP 提供 sendmsg、recvmsg，支持最多 1024 个向量、非阻塞操作和 MSG_PEEK。UDP 可返回来源地址和截断标记。接收复制失败时保留数据。暂不支持网络控制消息。
+- AArch64 的流和数据报套接字支持通过 setsockopt 和 getsockopt 设置与读取 SO_RCVTIMEO、SO_SNDTIMEO。时间用 timeval 表示，零值关闭超时。同一套接字的重复描述符共享设置，accept 返回的套接字继承监听端当时的设置。阻塞调用在首次等待时建立期限，重试不延长期限。未传输数据时超时返回 EAGAIN，TCP 建连仍在进行时返回 EINPROGRESS，MSG_WAITALL 已收到部分数据时返回实际长度。
+- TCP 和本地流的 recv、recvfrom、recvmsg 支持 MSG_WAITALL。阻塞读取跨多次到达累计字节，遇到 EOF、已接收部分数据后的信号或错误时返回实际长度。本地流读取在描述符附件边界结束。MSG_DONTWAIT 或非阻塞描述符优先，数据报和有序报文每次只读一条。MSG_PEEK 不消耗数据，最多预读当前接收缓冲区的容量。
+- [地址解析](user/include/netdb.h)提供 getaddrinfo、freeaddrinfo 和 gai_strerror，可解析数字 IPv4、IPv6、localhost、DNS A 和 AAAA 记录、数字端口及部分常用服务。支持 AI_PASSIVE、AI_CANONNAME、AI_NUMERICHOST、AI_NUMERICSERV、AI_V4MAPPED、AI_ALL。AF_UNSPEC 依次查 A 和 AAAA，允许单个地址族成功。AF_INET6 配合 AI_V4MAPPED 时优先返回原生 IPv6，缺少结果时查 A 并映射，叠加 AI_ALL 可同时返回。DNS 规范名使用响应内 CNAME 链的最终属主，每个地址族保留最多四个不同地址。inet_pton 和 inet_ntop 支持 IPv4 和 IPv6。
+- [反向解析](user/name-info.cc)提供 getnameinfo，支持 IPv4、IPv6、IPv4 映射地址、回环名称、压缩 PTR 和响应内 CNAME。NI_NUMERICHOST 和 NI_NUMERICSERV 跳过对应的名称查询，NI_NAMEREQD 禁止地址回退，NI_DGRAM 选择 UDP 服务。NI_NOFQDN 保留远程全名，本机名只有 localhost。数字 IPv6 作用域编号可以在 getnameinfo 和 getaddrinfo 之间往返。输出缓冲区不足返回 EAI_OVERFLOW，两个输出均保持原值。
+- [服务与协议查询](user/network-service.cc)提供 getservbyname、getservbyport、getprotobyname 和 getprotobynumber。服务表含 domain、http、https、ssh、ntp，端口使用网络字节序。协议表含 ip、icmp、tcp、udp、ipv6、ipv6-icmp 和别名 icmpv6，编号使用主机字节序。返回记录由运行库持有，调用方不得修改或释放。
 - 内核按需创建 Unix98 PTY，支持多位编号，最后一个引用释放后可复用。原生和静态 musl 程序可使用 `/dev/ptmx`、`/dev/pts/N`、`posix_openpt`、`grantpt`、`unlockpt`、`ptsname_r` 和终端 `ioctl`。PTY 控制会话可通过 `/dev/tty` 打开控制终端。窗口尺寸变化会向前台作业发送 SIGWINCH，主端关闭时会向前台组发送 SIGHUP 和 SIGCONT。 [Linux PTY](https://man7.org/linux/man-pages/man7/pty.7.html)
 - 每进程描述符上限由 [RLIMIT_NOFILE](#aarch64-资源限制) 管理。[描述符表](process/descriptor-table.h) 内嵌前 16 个槽位，其余按需分配 4 KiB 页。位图查找最低可用编号，某页最后一个槽位关闭后归还该页。表满返回 `EMFILE`，无法分配内存时返回 `ENOMEM`。
-- 描述符提供 `dup`、`dup2`、`FD_CLOEXEC`，以及 `fcntl` 的描述符操作和 `F_GETFL`、`F_SETFL`。访问模式和 `O_NONBLOCK`、`O_APPEND` 由同一个打开文件描述共享，`FD_CLOEXEC` 保持每个描述符独立。匿名 `pipe`／`pipe2` 支持阻塞、非阻塞、最后写端关闭后的 EOF、以及 4096 字节的原子写入范围。
+- 描述符提供 `dup`、`dup2`、`FD_CLOEXEC`、`FD_CLOFORK`。打开普通文件可用 `O_CLOFORK`，复制可用 `F_DUPFD_CLOFORK`。另有 `F_DUPFD_CLOEXEC`，以及 `fcntl` 的描述符操作和 `F_GETFL`、`F_SETFL`。访问模式和 `O_NONBLOCK`、`O_APPEND` 由同一个打开文件描述共享，`FD_CLOEXEC` 保持每个描述符独立。匿名 `pipe`／`pipe2` 支持阻塞、非阻塞、最后写端关闭后的 EOF、以及 4096 字节的原子写入范围。
 - [向量 I/O](user/include/sys/uio.h) 提供 `readv` 和 `writev`，原生和 Linux AArch64 ABI 共用内核路径，最多 1024 个向量。前 8 项可用栈内存，更长的请求按需申请最多 4 页用于保存向量元数据。管道以所有向量的合计长度判断 4096 字节原子写限制，一次提交和唤醒。UDP 读取只消费一个数据报，规范模式终端读取保留行边界。
 - `poll`、`ppoll`、`select` 和 `pselect` 可等待串口、伪终端、文件、管道、套接字、eventfd、timerfd、epoll、kqueue 及 io_uring。`poll` 和 `ppoll` 按当前 `RLIMIT_NOFILE` 软限制检查条目数，内核分批读取，避免将整个数组放在内核栈上。`select` 可检查 `FD_SETSIZE` 范围内的集合，遇到无效描述符返回 `EBADF`。`ppoll` 和 `pselect` 在等待时原子地安装临时信号掩码，正常返回或从信号处理程序返回时恢复原掩码。有限超时在收到无关事件后保留原期限。 [POSIX pselect](https://man7.org/linux/man-pages/man3/pselect.3p.html)
-- `clock_gettime` 和 `clock_getres` 提供单调时钟及秒精度的 PL031 实时时钟。`nanosleep` 和 `clock_nanosleep` 支持相对休眠，后者也支持单调绝对期限。线程超时和网络重传共用一个一次性物理定时器，调度时间片使用独立的虚拟定时器。
+- `clock_gettime` 和 `clock_getres` 提供单调时钟及实时时钟，启动时从 PL031 读取整秒，后续由物理计数器提供亚秒分辨率。`nanosleep` 和 `clock_nanosleep` 支持相对休眠，后者也支持单调和实时时钟的绝对期限。线程超时和网络重传共用一个一次性物理定时器，调度时间片使用独立的虚拟定时器。
 - 虚拟内存支持匿名及文件的私有和共享 `mmap`，并支持 `munmap`。匿名 `MAP_SHARED` 在 fork 后保持共享。私有匿名映射显式指定 `MAP_NORESERVE` 时，未写入的页共用只读零页，首次写入时分配。原生 `mprotect` 拒绝同时可写、可执行的权限。文件映射支持页对齐偏移，关闭描述符后仍有效。最后一个有效文件页的尾部清零，访问完全超出 EOF 的页触发 `SIGBUS`。共享文件映射首次读写时才装入缓存页。截断后会撤销各进程越过新文件末尾的整页，再次扩展后可重新访问。`MAP_PRIVATE` 仍在映射时复制文件快照。持有共享文件映射或压缩页时，工作核可继续处理驻留私有地址上的无超时 futex 等待与空队列唤醒。需要修改页表的请求交回 CPU 0。
 - 文件提供 `open`、`read`、`write`、`pread`、`pwrite`、`truncate`、`ftruncate`、`lseek`、`close`、`mkdir`、`rmdir`、`unlink`、`stat`、`fstat`、`fsync`、`fdatasync`、`opendir`、`readdir` 和 `closedir`。`symlink`、`symlinkat`、`readlink`、`readlinkat`、`lstat` 和 `O_NOFOLLOW` 支持符号链接。每个进程有自己的工作目录，子进程继承它，`execve` 保留它。支持 `chdir`、`fchdir`、`getcwd`、`openat`、`mkdirat`、`fstatat`、`unlinkat`、`rename` 和 `renameat`。工作目录及目录描述符以 inode 为基准，重命名父目录后仍可使用。文件权限位用于记录元数据。定位 I/O 和截断不移动打开文件描述中的共享偏移，延长后的区间读作零。
 - Socket 提供 IPv4 的 `socket`、`bind`、`getsockname`、`getsockopt` 和 `close`。UDP 支持 `sendto`、`recvfrom`、`recv` 和 `read`。TCP 还支持 `connect`、`listen`、`accept`、`send`、`recv`、`read`、`write`、`getpeername` 和 `shutdown`，并支持 `setsockopt(SO_REUSEADDR)`。创建时接受 `SOCK_NONBLOCK`、`SOCK_CLOEXEC`，收发接受 `MSG_DONTWAIT`。TCP 非阻塞连接使用 `poll` 等待，再读 `SO_ERROR` 获取并清除待处理错误。 [Linux connect](https://man7.org/linux/man-pages/man2/connect.2.html) · [共享文件状态标志](https://man7.org/linux/man-pages/man2/F_SETFL.2const.html)
 
-MicroPython 已通过端到端运行验证。完整 POSIX.1-2024 和运行 CPython 仍是验收目标。符合性还包括标准 C 接口、Shell 与实用程序，当前用例覆盖已实现的运行路径。 [POSIX.1-2024](https://standards.ieee.org/ieee/1003.1/7700/)
+MicroPython 和静态 CPython 3.11.11 已通过各自的应用测试。完整 POSIX.1-2024 仍是验收目标。符合性还包括标准 C 接口、Shell 与实用程序，当前用例覆盖已实现的运行路径。 [POSIX.1-2024](https://standards.ieee.org/ieee/1003.1/7700/)
+
+### 原生程序启动与环境
+
+C++20 启动入口在调用 `UserMain` 前将环境向量保存到 `environ`。自带 `_start` 的程序需要自行赋值。`getenv` 返回指向原环境字符串的指针。setenv 复制名称和值，putenv 借用可写缓冲区，调用方须保证缓冲区在使用期间有效。unsetenv 删除同名项，clearenv 清空环境。多线程应用应在修改进程环境时同步其他访问。
+
+- `execv` 和 `execl` 使用当前环境，`execve` 和 `execle` 使用调用者传入的环境。
+- `execvp`、`execlp` 和 `posix_spawnp` 在文件名不含斜杠时搜索调用进程的 PATH。未设置时使用 `/bin`，空路径段表示当前目录。`posix_spawnp` 单独传递子进程环境，找到程序后文件操作失败立即返回，避免重复创建或截断文件。
+- `execvp` 和 `execlp` 遇到 ENOEXEC 时调用 `/bin/sh -- FILE`。Shell 按行执行已有命令子集，脚本不占用标准输入。暂不支持位置参数展开和完整 Shell 语法。`posix_spawnp` 直接返回 ENOEXEC。
+- [启动参数上限](abi/startup.h)为参数和环境各 12 项，每项含终止符 96 字节。可执行路径缓冲区为 256 字节。脚本回退的解释器参数也占用这个额度。
+
+### 原生线程同步和进程派生
+
+包含 `<pthread.h>` 即可使用读写锁、可复用屏障、一次初始化、线程键和派生回调。读写锁允许重复读锁，定时等待支持实时时钟和单调时钟。持续到来的读者可能延迟写者。跨进程使用读写锁或屏障时，将对象放入共享映射，并设置属性 `PTHREAD_PROCESS_SHARED`。
+
+`pthread_once` 的初始化函数在延迟取消时允许其他线程重试。每进程支持 128 个线程键，删除键不会调用析构函数。线程退出先执行清理函数，再处理线程键，析构函数重新绑定数据时最多处理四轮。可用 `sysconf(_SC_THREAD_KEYS_MAX)` 和 `sysconf(_SC_THREAD_DESTRUCTOR_ITERATIONS)` 查询上限。
+
+`fork` 逆序执行 prepare，正序执行父进程或子进程回调。创建失败时执行父进程回调并保留失败原因。`<unistd.h>` 中的 `_Fork` 跳过这些回调。详见[子集测试及缺口](POSIX-GAPS.md)。
 
 ## AArch64 原生动态链接
 
@@ -90,9 +217,33 @@ MicroPython 已通过端到端运行验证。完整 POSIX.1-2024 和运行 CPyth
 
 `PT_TLS` 记录初始化模板和零填充区。AArch64 TLSDESC 首次访问时按线程分配实例，`dlsym` 返回调用线程的地址。线程退出或最后一次卸载时回收。隐式 TLS 分配失败会以 127 结束进程。这里尚未实现初始化数组、析构数组、符号版本和系统级共享库搜索。
 
-构建原生 PIE 时向链接器传入 `-pie --dynamic-linker=/bin/ld-mini --hash-style=sysv -z max-page-size=4096`。程序入口签名为 `int _start(int argc, char** argv, char** envp)`。使用打包工具的 `--elf` 放入程序，用 `--file` 放入依赖库。内核从只读系统卷选择[解释器](user/programs/ld-mini.cc)，独立传入程序路径，保留调用者的参数和环境。完整构建示例见[测试镜像](../../benchmark/minios/smoke.py)的 `link_dynamic`。通用动态 libc 和 CPython 仍未验证。
+构建原生 PIE 时向链接器传入 `-pie --dynamic-linker=/bin/ld-mini --hash-style=sysv -z max-page-size=4096`。程序入口签名为 `int _start(int argc, char** argv, char** envp)`。使用打包工具的 `--elf` 放入程序，用 `--file` 放入依赖库。内核从只读系统卷选择[解释器](user/programs/ld-mini.cc)，独立传入程序路径，保留调用者的参数和环境。完整构建示例见[测试镜像](../../benchmark/minios/smoke.py)的 `link_dynamic`。通用动态 libc 和动态加载的 CPython 扩展仍未验证。
 
-网络支持原生 IPv6 UDP 回环和独立的 IPv6 端口空间。外部 IPv6、IPv6 TCP、IP 分片重组和 TCP SACK 仍待实现。其他待补项包括完整的 devpts 目录枚举、完整的线程取消和标准符合性测试。
+## AArch64 直连 IPv6
+
+用户态 UDP 支持 `::1`。以太网使用固定地址 `fd00::2`，仅接受 `fd00::3` 至 `fd00::ffff:ffff` 的直连对端。检查完整地址后用低 32 位标识主机。IPv4 和 IPv6 端口分离。实现邻居请求与通告、TCP、UDP、校验和及接收侧分片重组。未解析的对端会触发邻居请求，发送方需处理 EAGAIN。两个重组槽各容纳最多 1460 字节传输段，60 秒过期，拒绝重叠和不一致的末片。不支持通用路由、自动配置、其他扩展头、发送分片或 IPv6 TCP 回环。
+
+[双队列整机测试](../../benchmark/minios/net-machine.md)通过两路独立以太网对端验证 VirtIO 控制协商、并发收发、逐帧校验及环索引回绕。需要支持多路数据报描述符的专用测试模拟器。
+
+VirtIO 网卡默认一组收发队列。设备同时提供控制队列、多队列特性及至少两组队列时启用第二组，额外分配八页。网络服务轮流收包，发送槽编号包含队列号，队满时尝试另一组。网络协议处理仍由调度核串行执行。运行 `python3 ../../benchmark/minios/smoke.py arm64 --network`，在回环端口上与独立的[以太网对端](../../benchmark/minios/ipv6_peer.py)通信。
+
+## AArch64 静态 CPython
+
+用本机 Python 3.11、Zig 和 LLVM 工具从官方 `Python-3.11.11.tar.xz` 构建。构建脚本核对 SHA256，在临时目录交叉编译解释器，冻结启动所需的编码模块，应用和导入模块仍由文件系统提供。以下命令从 MiniOS 目录运行。
+
+```sh
+python3.11 tools/build-cpython.py /path/to/Python-3.11.11.tar.xz build/python.elf
+python3 ../../benchmark/minios/cpython.py build/python.elf --memory 64M --output build/cpython
+qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a53 -m 64M -smp 4 \
+  -display none -monitor none -nic none -serial stdio -no-reboot \
+  -device loader,file=build/cpython/minios.elf,cpu-num=0 -global virtio-mmio.force-legacy=false \
+  -object rng-builtin,id=entropy0 -device virtio-rng-device,rng=entropy0 \
+  -device loader,file=build/cpython/interpreter.img,addr=0x40400000,force-raw=on
+```
+
+在串口输入 `sh`，再执行 `python /bin/verify.py`。
+
+[独立测试](../../benchmark/minios/cpython.py)使用单独构建目录和 6 MiB 系统卷预留，保持普通配置的 2 MiB 预留。大静态程序以 `0x23f000000` 为链接基址，最多映射 16 MiB，入口栈按需写入 256 KiB。此前测试在 32 MiB 通过。本轮使用配置开关打包后，32 MiB 在初始化时内存不足，64 MiB 通过。镜像内含内置模块和少量编码模块，不含整套标准库、pip 或二进制扩展。单核和四核各运行五次，检查独立线程导入模块、跨线程文件读写和退出状态。
 
 ## 静态 musl 用户程序
 
@@ -157,6 +308,18 @@ python3 benchmark/minios/smoke.py arm64 --desktop \
 
 依赖支持对应架构的 Clang、ELF 版 LLD、`llvm-objcopy`、GNU Make 和 `qemu-system-*`。AArch64 系统镜像打包和测试使用 Python 3，构建用户 SDK 还需要 `llvm-ar`。可用 `CLANGXX`、`LD_LLD`、`LLVM_OBJCOPY`、`LLVM_AR` 和 `PYTHON` 指定工具路径。
 
+从仓库根目录构建八架构 [QEMU 启动包](tools/pack-kernels.py)，解压后运行 AArch64。已有启动包时可跳过第一条命令。运行时只需要对应架构的 QEMU 在 PATH 中。
+
+```sh
+python3 components/minios/tools/pack-kernels.py
+unzip -o components/minios/build/minios-qemu.zip -d components/minios/build
+sh components/minios/build/minios-qemu/run.sh arm64
+```
+
+在 `mini>` 输入 `sh`，再执行 `echo hello | wc -c`，预期输出 6。用 `exit` 返回控制台。可将启动参数换成 `armv6`、`armv7`、`armv7-thumb`、`x86`、`x64`、`mips` 或 `mipsel`，在这些目标上用 `run hello` 验证前台程序。启动包默认断网，内存盘内容随关机丢失。
+
+运行 `python3 benchmark/minios/bundle-check.py` 可在临时目录重新构建并核对文件清单、校验和及八架构控制台。运行 `make -C components/minios string-check` 可独立检查 C17 头文件和 C++20 字符串、字符分类及整数转换程序。已验证接口及限制见 [POSIX 差距](POSIX-GAPS.md#字符分类与整数转换)。
+
 ```sh
 make -C components/minios matrix
 xmake minios --arch=arm64 --system
@@ -209,9 +372,10 @@ router 10.0.2.2
 sh$ cat /etc/resolv.conf
 nameserver 10.0.2.3
 sh$ host example.org
+sh$ host -6 example.org
 ```
 
-`host NAME [SERVER [PORT]]` 查询 IPv4 A 记录，识别压缩名称和 CNAME，UDP 响应截断时以 TCP 重试。它使用 VirtIO RNG 生成 DNS 事务号。QEMU 测试可通过 `NETWORK_CIDR`、`NETWORK_GATEWAY`、`NETWORK_DNS` 和 `NETWORK_LEASE` 更改子网、网关、DNS 和初始租约。
+`host [-6] NAME [SERVER [PORT]]` 默认查询 A，-6 查询 AAAA。请求通过 IPv4 DNS 服务器发送，识别压缩名称和 CNAME，UDP 响应截断时以 TCP 重试。它使用 VirtIO RNG 生成 DNS 事务号。QEMU 测试可通过 `NETWORK_CIDR`、`NETWORK_GATEWAY`、`NETWORK_DNS` 和 `NETWORK_LEASE` 更改子网、网关、DNS 和初始租约。
 
 在内核串口 Shell 中运行 `posix`，会执行线程、进程、虚拟内存、UDP/TCP 回环和文件系统自检。`net` 在客体端口 7000 回显一个 UDP 数据包，QEMU 将宿主机 `127.0.0.1:17000` 转发到这个端口。`UDP_PORT` 可以覆盖宿主机端口。`tcp` 在客体端口 7002 回显一个 TCP 连接，宿主机默认转发端口为 `127.0.0.1:17002`，可通过 `TCP_PORT` 覆盖。`tcp-connect PORT` 则使用 QEMU 的宿主机别名 `10.0.2.2`，与本机测试服务交换一段 TCP 数据。`disk-save`、`disk-update` 和 `disk-read` 可演示 `fsync`、更新与重启读取。
 
@@ -227,6 +391,22 @@ make -C components/minios size-check ARCH=arm64
 默认数据盘为 1 MiB。普通文件和符号链接共享 256 KiB 数据空间。持久化时，内核将已链接文件的数据按 inode 顺序写入备用槽，先刷新文件数据和元数据，再发布并刷新带 CRC 的提交记录。重启时，内核校验两份快照，恢复最近一份完整提交。 [vibeOS 的写时复制提交设计](https://github.com/DimitriFourny/vibeOS/tree/main/libs/fs)
 
 原有的 256 KiB 数据盘仍可按旧格式读写，容量保持 15 个根目录之外的条目和单文件 4 KiB。将旧磁盘镜像扩展至 1 MiB 后挂载，首次修改并成功执行 `fsync` 时提交新格式。旧快照所在的前 290 个扇区会保留，以便在新格式没有完整提交时恢复旧数据。
+
+### AArch64 挂载文件卷
+
+用户态通过 [sys/mount.h](user/include/sys/mount.h) 调用 `mount`、`umount` 和 `umount2`。目标须为可写文件系统中的空目录，不能是根、工作目录或被打开的目录。暂只支持零标志和空参数。容器内部不能改变挂载表。
+
+```c
+#include "user/include/sys/mount.h"
+
+// /scratch 与 /mnt 已创建，/image 是已关闭的普通文件。
+int temporary = mount(0, "/scratch", "tmpfs", 0, 0);
+int persistent = mount("/image", "/mnt", "minivol", 0, 0);
+```
+
+`tmpfs` 在卸载后丢弃内容。`minivol` 使用主文件系统中的文件。空文件首次挂载为空卷，非空文件必须通过 MV01 校验。卷内可保存目录、普通文件及符号链接。挂载期间不能打开、截断、移动或删除卷文件。跨卷改名返回 `EXDEV`。卸载前需释放文件、映射、工作目录和子挂载。
+
+有数据盘时，通过 `fsync`、共享映射的 `msync(MS_SYNC)` 或成功卸载提交文件卷。重启后要重新挂载。无数据盘时主文件系统也驻留内存。文件卷和根共用底层快照盘，二者不能独立容灾。第二版格式下，所有卷共用 64 个 inode 和 256 KiB 内容区，文件卷编码与展开数据同时占用空间。同步失败会保留挂载，可释放空间后重试。详见[双卷与重启测试](../../benchmark/minios/mount.c)。
 
 ## AArch64 UEFI 启动
 
@@ -277,7 +457,7 @@ make ARCH=arm64 SYSTEM_IMAGE=build/arm64/custom.img run
 
 产物位于 `components/minios/build/`。AArch64 默认使用 `arm64/minios.elf` 和单独的 `arm64/system.img`。各用户 ELF 可在 `arm64/user/` 检查。`size-check` 按内核、系统镜像和原始数据盘的逻辑字节数执行 **10,000,000 字节**上限。
 
-八个目标共用启动、IRQ 休眠唤醒、串口输入和页池回收测试。AArch64 额外验证单核线程抢占、进程隔离、描述符、用户态 Shell 和磁盘快照恢复，并用 2 核 GICv2 和 4 核 GICv3 测试同一进程的 pthread 并行共享内存握手，在 32 核上验证资源限制更新对全部线程可见，并在 129 核 GICv3 配置上确认每个逻辑核都实际执行了用户代码。给 `smoke.py` 增加 `--smp-scan 257` 可以复测更大的拓扑。Shell 测试通过串口控制字符验证整条管道的停止和恢复、前台 SIGINT、后台作业和等待结果。AArch64 验收还会在同一个内核上加载含独立 C17 程序的替换镜像，验证跨页读写、虚拟地址和进程槽重用、私有文件映射、SIGBUS 和损坏镜像拒载。同一份 PTY 用例分别使用原生和静态 musl 运行库，验证会话隔离、规范模式、窗口信号和挂断。另一个独立 C17 测试程序会校验抢占和主动让出 CPU 后的浮点寄存器与向量寄存器、休眠、管道事件、串口唤醒、TCP 非阻塞连接及连接被拒后的 `SO_ERROR`。`--network` 通过本地 UDP 与 TCP 端口验证 VirtIO 网卡，包含 TCP 主动连接、被动监听、多段传输、半关闭和重新监听。它还验证非默认子网上的 DHCP、DNS 压缩 CNAME 和 TCP 回退，并使用可控计时器检查续租、重绑定和到期。可控链路测试验证 TCP 序列号回绕、乱序和重叠、零窗口重开、连续两处丢包恢复、超时退避，以及重传数据不参与往返时间采样。可控链路与计时器用例使用宿主机 C++20 编译器，可用 `HOST_CXX` 覆盖。`--desktop` 使用 QMP 验证实际画面、键鼠输入、ANSI 全屏定位和图形作业控制，再重启验证便笺及终端输出。串口模式按 Ctrl+C 退出 QEMU，图形模式也可关闭 QEMU 窗口。
+八个目标均验证启动、IRQ 休眠唤醒、串口输入、页池回收、线程抢占和进程隔离。AArch64 额外验证用户态 Shell 和磁盘快照恢复，并用 2 核 GICv2 和 4 核 GICv3 测试同一进程的 pthread 并行共享内存握手，在 32 核上验证资源限制更新对全部线程可见，并在 129 核 GICv3 配置上确认每个逻辑核都实际执行了用户代码。给 `smoke.py` 增加 `--smp-scan 257` 可以复测更大的拓扑。Shell 测试通过串口控制字符验证整条管道的停止和恢复、前台 SIGINT、后台作业和等待结果。AArch64 验收还会在同一个内核上加载含独立 C17 程序的替换镜像，验证跨页读写、虚拟地址和进程槽重用、私有文件映射、SIGBUS 和损坏镜像拒载。同一份 PTY 用例分别使用原生和静态 musl 运行库，验证会话隔离、规范模式、窗口信号和挂断。另一个独立 C17 测试程序会校验抢占和主动让出 CPU 后的浮点寄存器与向量寄存器、休眠、管道事件、串口唤醒、TCP 非阻塞连接及连接被拒后的 `SO_ERROR`。`--network` 通过本地 UDP 与 TCP 端口验证 VirtIO 网卡，包含 TCP 主动连接、被动监听、多段传输、半关闭和重新监听。它还验证非默认子网上的 DHCP、DNS 压缩 CNAME 和 TCP 回退，并使用可控计时器检查续租、重绑定和到期。可控链路测试验证 TCP 序列号回绕、乱序和重叠、零窗口重开、连续两处丢包恢复、超时退避，以及重传数据不参与往返时间采样。可控链路与计时器用例使用宿主机 C++20 编译器，可用 `HOST_CXX` 覆盖。`--desktop` 使用 QMP 验证实际画面、键鼠输入、ANSI 全屏定位和图形作业控制，再重启验证便笺及终端输出。串口模式按 Ctrl+C 退出 QEMU，图形模式也可关闭 QEMU 窗口。
 
 
 ## AArch64 原生用户态内存
@@ -323,6 +503,16 @@ CPU 0 维护一个可能提供物理帧的进程队列。本进程的冷页无�
 |---|---|---|
 | `RLIMIT_NOFILE` | 软限制 1024，硬限制 1048576 | 新编号必须小于软限制。降低限制保留已有描述符。`close_range` 支持直接关闭和标记 `CLOSE_RANGE_CLOEXEC` |
 | `RLIMIT_AS` | 默认无限制，按 4 KiB 页计费 | 已映射和预留页计入虚拟空间。超过限制时新映射失败 |
+| `RLIMIT_CPU`、`RLIMIT_RTTIME` | 秒、微秒 | 在时间片边界检查进程总运行时间和实时线程连续运行时间，软限制发 SIGXCPU，硬限制发 SIGKILL |
+| `RLIMIT_NPROC`、`RLIMIT_STACK` | 任务数、字节 | 当前进程的活动线程加未回收直接子进程。原生线程和 spawn 检查 16 KiB 栈要求 |
+| `RLIMIT_DATA` | 字节 | 私有匿名页含延迟预留，兼容程序的 brk 扩展也受限 |
+| `RLIMIT_RTPRIO` | 优先级 | 限制设置实时优先级及显式创建更高优先级线程 |
+| `RLIMIT_SIGPENDING`、`RLIMIT_MSGQUEUE` | 条数、字节 | 检查排队实时信号与创建者保有的队列容量，已删除名称的队列在最后关闭时释放额度 |
+| `RLIMIT_CORE` | 默认软限制 0，硬限制无限，单位为字节 | 致命信号 4、5、6、7、8、11 可触发 532 字节的 ELF64 寄存器转储，包含 NT_PRSTATUS。CORE 与 FSIZE 必须同时允许。仅在当前目录排他创建 core，权限 0600，写入成功才标记 WCOREDUMP |
+| `RLIMIT_RSS` | 默认无限制，按 4 KiB 驻留映射计 | 有效映射按虚拟页计数，包含共享别名，排除文件空洞和压缩页。限制新映射、文件缺页、压缩恢复及派生。降低上限不会撤销已有映射 |
+| `RLIMIT_MEMLOCK` | 默认无限制，单位为字节 | mlock 将首尾向外按页对齐，重复锁同一虚拟页只收费一次，munlock 和解除映射释放额度，fork 不继承锁。io_uring 注册缓冲区共用额度，每个页引用独立计费，失败回滚 |
+| `RLIMIT_LOCKS` | 默认无限制，按进程持有的区间计 | 支持 F_GETLK 和非阻塞 F_SETLK，支持 SEEK_SET 起算的非负范围，长度零表示延伸到文件末尾及未来扩展。先检查拆分或合并后的数量，超额返回 ENOLCK。关闭同一文件的任一描述符释放本进程对应锁 |
+| `RLIMIT_NICE` | 默认无限制 | 支持 getpriority 与 setpriority 的 PRIO_PROCESS。nice 取值 -20 到 19，降低 nice 值要求目标软限制至少为 20 减去新值。普通线程按权重累计虚拟运行时间，实时优先级单独处理 |
 | `RLIMIT_FSIZE` | 默认无限制，单位为字节 | 允许写到边界，继续扩展会触发 `SIGXFSZ`，信号被处理或忽略时可观察 `EFBIG` |
 | [select](https://man7.org/linux/man-pages/man2/select.2.html) | `FD_SETSIZE=1024` | 更高编号可用 poll、epoll 或 kqueue |
 | [管道](https://man7.org/linux/man-pages/man2/F_GETPIPE_SZ.2const.html) | 默认 64 KiB，范围 4 KiB 至 1 MiB | `F_GETPIPE_SZ` 查询，`F_SETPIPE_SZ` 向上取整到二次幂，缩容容不下未读数据时返回 `EBUSY` |
@@ -397,7 +587,7 @@ UDP 的 IPv4 和 IPv6 套接字支持 `SOL_SOCKET` 下的 `SO_RCVBUF`。新套�
 
 - [epoll](user/include/sys/epoll.h) 提供 `epoll_create`、`epoll_create1`、`epoll_ctl`、`epoll_wait`、`epoll_pwait`、`epoll_pwait2`。订阅使用 fd 和打开文件描述的组合键，最后一个别名关闭时解除订阅。支持水平和边缘触发、单次触发与 MOD 重装、独占唤醒、嵌套检测、临时信号掩码、超时和就绪列表轮转。常规文件返回 `EPERM`。设备只报告自己支持的事件。
 - [eventfd](user/include/sys/eventfd.h) 支持 64 位计数、信号量模式、阻塞与非阻塞操作、溢出背压和关闭时清理。读写的计数值按本机字节序表示。
-- [timerfd](user/include/sys/timerfd.h) 支持单次、周期、相对和绝对定时，可查询、撤销和读取累计到期次数。支持 `CLOCK_MONOTONIC`、`CLOCK_BOOTTIME` 和 `CLOCK_REALTIME`。实时时钟读取自秒级 PL031。挂起期间单调时钟暂停，启动时钟继续计时。两类定时器分别维护到期队列。`EPOLLWAKEUP` 尚不阻止挂起，墙钟暂不可设置，`TFD_TIMER_CANCEL_ON_SET` 尚无调时事件可处理。暂不支持唤醒系统的 ALARM 时钟。
+- [timerfd](user/include/sys/timerfd.h) 支持单次、周期、相对和绝对定时，可查询、撤销和读取累计到期次数。支持 `CLOCK_MONOTONIC`、`CLOCK_BOOTTIME` 和 `CLOCK_REALTIME`。实时时钟从 PL031 初始化，受启动采样的整秒误差影响，未实现外部校时。挂起期间单调时钟暂停，启动时钟继续计时。两类定时器分别维护到期队列。`EPOLLWAKEUP` 尚不阻止挂起，墙钟暂不可设置，`TFD_TIMER_CANCEL_ON_SET` 尚无调时事件可处理。暂不支持唤醒系统的 ALARM 时钟。
 - epoll 和 kqueue 共用 5 层嵌套上限，拒绝跨接口形成环路。每个实例单独维护直接通知、设备和嵌套订阅三组链表，共用一个就绪队列。管道、计数器和定时器直接通知观察者，设备就绪检查只遍历设备订阅。
 - 没有 Linux NAPI 子系统。可通过 `EPIOCSPARAMS` 和 `EPIOCGPARAMS` 配置 VirtIO 网络忙轮询，包预算上限为 64，每次轮询最多 50 微秒，设置优先忙轮询时最多 100 微秒。未覆盖 Linux 全部硬件、电源和异常路径。
 
@@ -425,3 +615,7 @@ cc -std=c17 -O2 -pthread -Icomponents/minios benchmark/minios/kernel-bench.c ben
 ```
 
 比较两个内核时需使用相同 CPU 型号、模拟器加速方式、核数、页大小和可用内存，并分别记录内核配置与工具链。QEMU 中运行的操作系统称为来宾系统，运行 QEMU 的机器称为宿主机。两者的原生计时和模拟计时不宜直接相除。镜像字节数、ELF 的 BSS 段大小和运行时占用分别统计。BSS 变化不能代表整个系统峰值内存变化。
+
+## 源码检查
+
+在仓库根目录运行 `make -C components/minios style-check`。[检查脚本](../../benchmark/minios/check-style.py)使用仓库的 clang-format 配置，检查文件头、头文件保护、结构空行、类型数量和字段文档。每个字段单独声明，紧前方用多行 Doxygen 说明用途。字段涉及时间、长度、共享、生命周期或特殊值时，在注释中说明对应约束。脚本检查格式和注释是否存在，语义仍需结合读写路径审查。

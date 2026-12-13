@@ -11,9 +11,12 @@
 #include "user/program-io.h"
 
 namespace XOS::MiniOS::User::Shell {
+
 namespace {
 
-// Local table is intentionally bounded by the shell's small process budget.
+/*
+ * Local table is intentionally bounded by the shell's small process budget.
+ */
 constexpr unsigned kJobs      = 6;
 constexpr int      kSignals[] = {SIGINT, SIGQUIT, SIGTSTP, SIGTTIN, SIGTTOU};
 constinit Job      g_jobs[kJobs]{};
@@ -31,10 +34,12 @@ enum class State {
      * @brief At least one live member is runnable or waiting for I/O.
      */
     RUNNING,
+
     /**
      * @brief Every live member has stopped.
      */
     STOPPED,
+
     /**
      * @brief Every member has exited and been reaped.
      */
@@ -226,7 +231,10 @@ bool InitializeJobs() noexcept {
     g_shell_mode.c_cc[VTIME] = 0;
 
     g_command_mode = g_inherited_mode;
-    // Preserve the serial byte mode expected by existing interactive programs.
+
+    /*
+     * Preserve the serial byte mode expected by existing interactive programs.
+     */
     g_command_mode.c_lflag |= ISIG;
     if (tcsetattr(STDIN_FILENO, TCSANOW, &g_shell_mode) != 0) {
         return false;
@@ -338,6 +346,7 @@ bool GiveTerminal(Job& job) noexcept {
         errno = error;
         return false;
     }
+
     return true;
 }
 
@@ -454,7 +463,10 @@ int ResumeJob(const char* selector, bool foreground) noexcept {
         ReportPathError("sh", "continue", error);
         return 1;
     }
-    // Mark live members running immediately. A later wait status confirms their next state.
+
+    /*
+     * Mark live members running immediately. A later wait status confirms their next state.
+     */
     for (unsigned index = 0; index < job->count_; ++index) {
         if (job->children_[index] != 0) {
             job->statuses_[index] = 0;
@@ -480,6 +492,7 @@ int WaitJobs(const char* selector) noexcept {
             static_cast<void>(Print(STDERR_FILENO, "sh: no such job\n"));
             return 127;
         }
+
         return Wait(*job, false);
     }
     for (Job& job : g_jobs) {

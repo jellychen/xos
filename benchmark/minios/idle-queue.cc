@@ -15,7 +15,14 @@
 namespace {
 
 struct Slot {
-    unsigned          idle_cpu_;
+    /**
+     * @brief CPU identifier stored in the idle FIFO.
+     */
+    unsigned idle_cpu_;
+
+    /**
+     * @brief Release flag observed by workers claiming this entry.
+     */
     std::atomic<bool> published_;
 };
 
@@ -33,7 +40,9 @@ int main() {
         queue.Push(cpu);
     }
 
-    // Close without a donor, then leave part of an offer unused.
+    /*
+     * Close without a donor, then leave part of an offer unused.
+     */
     queue.Offer(kWorkers);
     assert(!queue.Close([](unsigned) { assert(false); }));
     queue.Offer(7);
@@ -71,7 +80,10 @@ int main() {
     for (unsigned i = 0; i < kRounds; ++i) {
         const unsigned limit = i % 2 ? 1 : kWorkers + 1;
         queue.Offer(limit);
-        // Alternate a contested final slot with early closure of a full offer.
+
+        /*
+         * Alternate a contested final slot with early closure of a full offer.
+         */
         while (!slots[expected].published_.load(std::memory_order_acquire)) {
             std::this_thread::yield();
         }

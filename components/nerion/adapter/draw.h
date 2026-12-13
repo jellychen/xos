@@ -71,6 +71,11 @@ struct Draw {
     bool environment_background_{};
 
     /**
+     * @brief Camera projection assigns larger depth values to nearer fragments.
+     */
+    bool reversed_depth_{};
+
+    /**
      * @brief Sky roughness in [0, 1], or the negative last mip for footprint-filtered skies.
      * @details The sign keeps both mutually exclusive filters in one existing uniform.
      */
@@ -166,6 +171,24 @@ struct Draw {
      */
     [[nodiscard]] const MeshMaterial& Material() const noexcept {
         return material_.Get();
+    }
+
+    /**
+     * @brief Translate authored depth ordering without modifying shared material state.
+     * @return Native comparison for the projection stored in this packet.
+     */
+    [[nodiscard]] DepthFunction DepthComparison() const noexcept {
+        const auto comparison = Material().depth_func_;
+        if (!reversed_depth_) {
+            return comparison;
+        }
+        switch (comparison) {
+            case DepthFunction::LESS:          return DepthFunction::GREATER;
+            case DepthFunction::LESS_EQUAL:    return DepthFunction::GREATER_EQUAL;
+            case DepthFunction::GREATER:       return DepthFunction::LESS;
+            case DepthFunction::GREATER_EQUAL: return DepthFunction::LESS_EQUAL;
+            default:                           return comparison;
+        }
     }
 
     /**

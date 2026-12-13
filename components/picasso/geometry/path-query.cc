@@ -24,7 +24,7 @@ namespace {
  * @param edge Controls and endpoints relative to the query.
  * @param winding Running signed crossing count.
  * @param depth Recursion depth, bounded by coordinate precision.
- * @return True if the query is on the curve to floating-point resolution.
+ * @return True when a curve crossing is within the horizontal boundary tolerance.
  */
 template <size_t N>
 bool CrossCurve(const std::array<Point, N>& edge, std::int64_t& winding, int depth) noexcept {
@@ -37,16 +37,31 @@ bool CrossCurve(const std::array<Point, N>& edge, std::int64_t& winding, int dep
         top    = std::min(top, edge[i].y_);
         bottom = std::max(bottom, edge[i].y_);
     }
-    if (top > 0 || bottom < 0 || right < 0 || (depth == 0 && left == right && top == bottom)) {
+    /*
+     * Keep the original control bounds exact. Once a curve straddles the
+     * query, subdivision must retain crossings within 1/4096 of its x
+     * coordinate even after a child hull moves entirely to one side.
+     */
+    constexpr double kBoundary = 1.0 / 4096;
+    const double     margin    = depth && top != bottom ? kBoundary : 0;
+    if (top > 0 || bottom < 0 || right < -margin ||
+        (depth == 0 && left == right && top == bottom)) {
         return false;
     }
     /*
      * On the positive side, any intermediate forward and backward
      * crossings cancel. Only the signs at the endpoints are needed.
      */
-    if (left > 0) {
+    if (left > margin) {
         winding += int(d.y_ > 0) - int(a.y_ > 0);
         return false;
+    }
+    /*
+     * The endpoint sign change proves a crossing exists. A small hull
+     * alone is insufficient near a local extremum that misses the ray.
+     */
+    if (left >= -margin && right <= margin && (a.y_ > 0) != (d.y_ > 0)) {
+        return true;
     }
     if ((a.x_ == 0 && a.y_ == 0) || (d.x_ == 0 && d.y_ == 0) || depth >= 56) {
         return true;
@@ -68,7 +83,6 @@ bool CrossCurve(const std::array<Point, N>& edge, std::int64_t& winding, int dep
                CrossCurve(std::array{center, bcd, cd, d}, winding, depth + 1);
     }
 }
-
 }
 
 /**

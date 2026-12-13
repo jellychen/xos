@@ -2,6 +2,7 @@
  * @file pipe-buffer.h
  * @brief Variable-capacity pipe storage with a compact default page directory.
  */
+
 #ifndef MINIOS_PROCESS_PIPE_BUFFER_H
 #define MINIOS_PROCESS_PIPE_BUFFER_H
 
@@ -19,7 +20,14 @@ class IoVectors;
 class PipeBuffer {
 public:
 
+    /**
+     * @brief Default pipe capacity in bytes.
+     */
     static constexpr size_t kDefault = 16 * kPageSize;
+
+    /**
+     * @brief Largest allowed pipe capacity in bytes.
+     */
     static constexpr size_t kMaximum = 1024 * 1024;
     static_assert(kMaximum / kPageSize * sizeof(uint8_t*) <= kPageSize);
 
@@ -119,19 +127,37 @@ private:
         return extended_ ? extended_ : local_;
     }
 
+    /**
+     * @brief Current logical byte capacity including unallocated storage.
+     */
     size_t capacity_;
 
     /**
      * @brief Zero capacity denotes an inline prefix. Initialize activates the directory.
      */
     union {
+        /**
+         * @brief Inline page pointers used at the default capacity.
+         */
         uint8_t* local_[kDefault / kPageSize];
-        uint8_t  prefix_[sizeof(local_)]{};
+
+        /**
+         * @brief Small payload stored inline before allocating pipe pages.
+         */
+        uint8_t prefix_[sizeof(local_)]{};
     };
 
+    /**
+     * @brief Optional page pointer array for an enlarged pipe.
+     */
     uint8_t** extended_;
-    unsigned  resident_;
+
+    /**
+     * @brief Number of allocated payload pages.
+     */
+    unsigned resident_;
 };
 
 }  // namespace XOS::MiniOS::Detail
+
 #endif

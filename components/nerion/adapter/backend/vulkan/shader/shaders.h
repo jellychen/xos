@@ -246,6 +246,20 @@ void main() {
 )glsl";
 
 /**
+ * @brief Resolve the four stored display samples at the original framebuffer coordinate.
+ * @details Keep the sum in floating point until the final normalized attachment write.
+ */
+inline constexpr auto canvasResolveFragment = R"glsl(#version 450
+layout(set=0,binding=0) uniform sampler2DMS samples;
+layout(location=0) out vec4 outputColor;
+void main() {
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    outputColor = 0.25 * (texelFetch(samples, pixel, 0) + texelFetch(samples, pixel, 1)
+                        + texelFetch(samples, pixel, 2) + texelFetch(samples, pixel, 3));
+}
+)glsl";
+
+/**
  * @brief Apply view filters to a premultiplied source before blending it over the destination.
  */
 inline constexpr auto compositeFragment = R"glsl(#version 450

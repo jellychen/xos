@@ -10,6 +10,7 @@
 #include "../opt/composite-opt.h"
 #include "../opt/fill.h"
 #include "../geometry/path-geometry.h"
+#include "../geometry/binary-rasterizer.h"
 
 #include <algorithm>
 #include <utility>
@@ -60,10 +61,18 @@ bool SolidTileCache::Draw(
     Antialias                          antialias,
     double                             tolerance,
     unsigned                           opacity) {
+    /*
+     * Binary edges truncate device coordinates towards zero. Translating an
+     * already quantized local tile across the origin can move a crossing.
+     */
+    const bool translated = antialias == Antialias::NONE && (xOffset || yOffset);
+    if (translated && (std::abs(xOffset) > 32768 || std::abs(yOffset) > 32768)) {
+        return false;
+    }
     /**
      * @brief Places a ready tile with clipping and blends it over the current destination.
-     * @param entry Cached source and its original bounds.
-     * @return Whether the placement could be handled by the tile.
+     * @details The entry owns the source and its original bounds. A false result
+     * requests a fresh scan of the path at the current placement.
      */
     const auto blit = [&](const Entry& entry) {
         if (!InPathDomain(entry.bounds_, xOffset, yOffset)) {
@@ -114,6 +123,7 @@ bool SolidTileCache::Draw(
 
                 /**
                  * @brief Blends a preclassified source interval after clipping its two ends.
+                 * @details The half-open range from begin to end is relative to the tile.
                  */
                 const auto span = [&](int begin, int end) {
                     const int left  = std::max(begin, visible.left_ - tileX);
@@ -158,7 +168,7 @@ bool SolidTileCache::Draw(
                                   : std::ranges::equal(entry.commands_, path.Commands());
         if (samePath) {
             recent_ = index;
-            return blit(entry);
+            return (!translated || entry.translatable_) && blit(entry);
         }
     }
 
@@ -178,7 +188,7 @@ bool SolidTileCache::Draw(
     }
 
     /*
-     * Binary gap merging projects crossings onto the physical clip edges.
+     * Binary curves split at the physical clip edges before subdivision.
      * A tile rasterized before that projection is reusable only when fully visible.
      */
     if (antialias == Antialias::NONE &&
@@ -203,6 +213,10 @@ bool SolidTileCache::Draw(
     }
 
     Entry tile;
+    tile.translatable_ = antialias == Antialias::NONE && CanTranslateBinary(path, tolerance);
+    if (translated && !tile.translatable_) {
+        return false;
+    }
     if (!retained) {
         tile.commands_.assign(path.Commands().begin(), path.Commands().end());
     }
@@ -225,8 +239,8 @@ bool SolidTileCache::Draw(
 
     /**
      * @brief Stores the premultiplied source values corresponding to exact geometric coverage.
-     * @param region Covered source-local pixels.
-     * @param coverage Quantized coverage before blending.
+     * @details The region spans source-local pixels with identical coverage
+     * before opacity and blending.
      */
     auto shade = [&](RasterBounds region, unsigned coverage) {
         const auto weight = (coverage * opacity + 127) / 255;

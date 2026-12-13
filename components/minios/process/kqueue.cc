@@ -2,6 +2,7 @@
  * @file kqueue.cc
  * @brief Descriptor-backed kernel event queues with persistent weak subscriptions.
  */
+
 #include "process/kqueue.h"
 
 #include "abi/file.h"
@@ -17,7 +18,7 @@
 #include "process/epoll.h"
 #include "process/event-wait.h"
 #include "process/io-wait.h"
-#include "process/kqueue-set.h"
+#include "process/knote.h"
 #include "net/local-socket.h"
 #include "process/pipe.h"
 #include "process/subscription-list.h"
@@ -29,50 +30,21 @@ namespace XOS::MiniOS::Detail {
 using Record = struct kevent;
 static_assert(sizeof(Record) == 32);
 
-/**
- * @brief User and timer notes have no descriptor target.
- */
-struct Knote {
-    Record           event_;
-    Kqueue*          queue_;
-    Process*         owner_;
-    OpenDescription* file_;
-    /**
-     * @brief Intrusive indices for queue membership, target, and optional clock or inode.
-     */
-    Knote*  member_;
-    Knote** member_link_;
-    Knote*  observer_;
-    Knote** observer_link_;
-    Knote*  sampled_;
-    Knote** sampled_link_;
-    /**
-     * @brief FIFO links used only while this note is ready.
-     */
-    Knote* previous_;
-    Knote* next_;
-    /**
-     * @brief Expiration and recurrence in physical counter ticks.
-     */
-    uint64_t deadline_;
-    uint64_t interval_;
-    intptr_t available_;
-    uint32_t vnode_mask_;
-    uint16_t observed_;
-    bool     queued_;
-    bool     disabled_;
-    bool     triggered_;
-};
-
 namespace {
+
 using namespace Abi;
-constexpr unsigned                 kDepth = 5;
 constinit KernelObjectPool<Kqueue> g_queues;
 constinit KernelObjectPool<Knote>  g_notes;
-// Direct producers use file->notes_. Only clocks and sources without full notifications need
-// sampling.
+
+/*
+ * Direct producers use file->notes_. Only clocks and sources without full notifications need
+ * sampling.
+ */
 constinit Knote* g_sampled = nullptr;
-// Inode lists and the periodic sampler use disjoint sets of registrations.
+
+/*
+ * Inode lists and the periodic sampler use disjoint sets of registrations.
+ */
 static_assert(kInodeCount <= 64);
 constinit Knote*   g_vnodes[kInodeCount]{};
 constinit uint64_t g_observedVnodes = 0;
@@ -88,62 +60,13 @@ bool MayReadConsole(const Knote& note) noexcept {
 }
 
 /**
- * @brief Checks whether the target participates in synchronous queue propagation.
- */
-bool IsEventQueue(const OpenDescription& file) noexcept {
-    return file.kind_ == DescriptorKind::KQUEUE || file.kind_ == DescriptorKind::EPOLL;
-}
-
-/**
- * @brief Bounds synchronous notification chains, including alternating queue types.
- */
-unsigned
-Depth(OpenDescription& file, OpenDescription& forbidden, bool parents, unsigned depth) noexcept {
-    if (&file == &forbidden || depth > kDepth) {
-        return kDepth + 1;
-    }
-    unsigned longest = depth;
-    auto     visit   = [&](OpenDescription& adjacent) {
-        const auto length = Depth(adjacent, forbidden, parents, depth + 1);
-        if (length > longest) {
-            longest = length;
-        }
-    };
-    if (parents) {
-        for (auto* it = file.observers_; it && longest <= kDepth; it = it->observer_) {
-            visit(*it->owner_);
-        }
-        for (auto* it = file.notes_; it && longest <= kDepth; it = it->observer_) {
-            visit(*it->queue_);
-        }
-    } else if (file.kind_ == DescriptorKind::EPOLL) {
-        auto& set = static_cast<PollSet&>(file);
-        for (auto* it = set.nested_; it && longest <= kDepth; it = it->member_) {
-            visit(*it->file_);
-        }
-        for (auto* it = set.peripherals_; it && longest <= kDepth; it = it->member_) {
-            if (IsEventQueue(*it->file_)) {
-                visit(*it->file_);
-            }
-        }
-    } else {
-        for (auto* it = static_cast<Kqueue&>(file).members_; it && longest <= kDepth;
-             it       = it->member_) {
-            if (it->file_ && IsEventQueue(*it->file_)) {
-                visit(*it->file_);
-            }
-        }
-    }
-    return longest;
-}
-
-/**
  * @brief Removes a ready note while retaining its source registration.
  */
 void Dequeue(Knote& note) noexcept {
     if (!note.queued_) {
         return;
     }
+
     auto& queue                                             = *note.queue_;
     (note.previous_ ? note.previous_->next_ : queue.first_) = note.next_;
     (note.next_ ? note.next_->previous_ : queue.last_)      = note.previous_;
@@ -158,6 +81,7 @@ void Enqueue(Knote& note) noexcept {
     if (note.queued_ || note.disabled_) {
         return;
     }
+
     auto& queue                                       = *note.queue_;
     note.previous_                                    = queue.last_;
     note.next_                                        = nullptr;
@@ -234,15 +158,17 @@ intptr_t Available(OpenDescription& file, bool read, uint16_t ready) noexcept {
     switch (file.kind_) {
     case DescriptorKind::LOCAL_SOCKET: return LocalAvailable(file, read);
     case DescriptorKind::PIPE_READ:
-    case DescriptorKind::PIPE_WRITE: return PipeAvailable(file);
-    case DescriptorKind::FILE:       return read ? FileRemaining(file) : 1;
-    case DescriptorKind::STREAM:     return TcpAvailable(file, read);
-    case DescriptorKind::SOCKET:     return read ? DatagramLength(file) : 1;
+    case DescriptorKind::PIPE_WRITE:   return PipeAvailable(file);
+    case DescriptorKind::FILE:         return read ? FileRemaining(file) : 1;
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_network
+    case DescriptorKind::STREAM: return TcpAvailable(file, read);
+#endif
+    case DescriptorKind::SOCKET: return read ? DatagramLength(file) : 1;
     case DescriptorKind::EVENT:
-    case DescriptorKind::TIMER:      return sizeof(uint64_t);
-    case DescriptorKind::KQUEUE:     return static_cast<Kqueue&>(file).ready_;
-    case DescriptorKind::EPOLL:      return static_cast<PollSet&>(file).ready_;
-    default:                         return 1;
+    case DescriptorKind::TIMER:  return sizeof(uint64_t);
+    case DescriptorKind::KQUEUE: return static_cast<Kqueue&>(file).ready_;
+    case DescriptorKind::EPOLL:  return static_cast<PollSet&>(file).ready_;
+    default:                     return 1;
     }
 }
 
@@ -317,6 +243,7 @@ int Interval(const Record& change, uint64_t now, uint64_t& ticks) noexcept {
     if (change.data <= 0) {
         return -kInvalid;
     }
+
     const uint64_t frequency = CounterInterval(1);
     const uint64_t value     = change.data;
     const uint64_t fraction  = (value % scale * frequency + scale - 1) / scale;
@@ -368,6 +295,7 @@ int Change(Process& process, Kqueue& queue, const Record& change) noexcept {
         ((flags & EV_DISABLE) && (flags & EV_ENABLE))) {
         return -kInvalid;
     }
+
     const uint64_t   now      = CounterNow();
     uint64_t         interval = 0;
     OpenDescription* file     = nullptr;
@@ -459,7 +387,9 @@ int Change(Process& process, Kqueue& queue, const Record& change) noexcept {
             note->vnode_mask_    = change.fflags;
             const unsigned inode = FileInode(*file);
             if (inode < kInodeCount) {
-                // Changes made before registration belong only to earlier observers.
+                /*
+                 * Changes made before registration belong only to earlier observers.
+                 */
                 ObserveFilePages(inode);
                 g_observedVnodes |= uint64_t{1} << inode;
                 InsertSubscription<&Knote::sampled_, &Knote::sampled_link_>(g_vnodes[inode], *note);
@@ -529,14 +459,6 @@ int Deliver(Process& process, Kqueue& queue, uintptr_t output, unsigned capacity
 }  // namespace
 
 /**
- * @brief Checks for loops and excessive depth across both queue types.
- */
-bool CanNest(OpenDescription& parent, OpenDescription& child) noexcept {
-    return !IsEventQueue(child) ||
-           Depth(child, parent, false, 1) + Depth(parent, child, true, 1) <= kDepth;
-}
-
-/**
  * @brief Opens a descriptor-backed event queue.
  */
 int CreateKqueue(Process& process) noexcept {
@@ -544,6 +466,7 @@ int CreateKqueue(Process& process) noexcept {
     if (!queue) {
         return -kNoMemory;
     }
+
     queue->kind_    = DescriptorKind::KQUEUE;
     queue->release_ = Release;
     queue->status_  = kReadWrite;
@@ -603,6 +526,7 @@ uint64_t RefreshKqueues() noexcept {
     if (!g_sampled) {
         return 0;
     }
+
     const auto now      = CounterNow();
     uint64_t   earliest = 0;
     for (auto* note = g_sampled; note; note = note->sampled_) {
@@ -642,10 +566,12 @@ int WaitKqueue(Thread& thread, const uint64_t* args, bool retry) noexcept {
     if (!slot || slot->Get()->kind_ != DescriptorKind::KQUEUE) {
         return slot ? -kInvalid : -kBadDescriptor;
     }
+
     auto& queue = static_cast<Kqueue&>(*slot->Get());
     if (args[2] > INT32_MAX / sizeof(Record) || args[4] > INT32_MAX / sizeof(Record)) {
         return -kInvalid;
     }
+
     const unsigned count    = retry ? 0 : args[2];
     const unsigned capacity = args[4];
     if ((count &&
@@ -667,11 +593,13 @@ int WaitKqueue(Thread& thread, const uint64_t* args, bool retry) noexcept {
         if ((change.flags & EV_RECEIPT) && receipts == capacity) {
             return receipts ? static_cast<int>(receipts) : -kInvalid;
         }
+
         const int status = Change(process, queue, change);
         if (status || (change.flags & EV_RECEIPT)) {
             if (receipts == capacity) {
                 return status;
             }
+
             change.flags = EV_ERROR;
             change.data  = -status;
             if (!process.space_.WriteDirect(

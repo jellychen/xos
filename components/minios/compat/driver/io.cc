@@ -2,11 +2,14 @@
  * @file io.cc
  * @brief Ordered compatibility little-endian MMIO accessors.
  */
+
 #include "compat/driver/include/driver/io.h"
 
 namespace {
 
-/** @brief Orders device access relative to surrounding memory operations. */
+/**
+ * @brief Orders device access relative to surrounding memory operations.
+ */
 void Barrier() noexcept {
 #if defined(MINIOS_ARM_VERSATILE)
     asm volatile("mcr p15, 0, %0, c7, c10, 5" : : "r"(0u) : "memory");
@@ -15,7 +18,9 @@ void Barrier() noexcept {
 #endif
 }
 
-/** @brief Converts between CPU and register byte order. */
+/**
+ * @brief Converts between CPU and register byte order.
+ */
 u32 LittleEndian(u32 value) noexcept {
 #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
     return __builtin_bswap32(value);

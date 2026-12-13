@@ -48,7 +48,9 @@ void VisitVirtCpus(void (*visit)(uint64_t affinity) noexcept) noexcept;
  */
 [[nodiscard]] bool HasVirtPsci() noexcept;
 
-/** @brief Requests a system-wide reset or shutdown. Returns only on firmware failure. */
+/**
+ * @brief Requests a system-wide reset or shutdown. Returns only on firmware failure.
+ */
 void RequestSystemPower(bool restart) noexcept;
 
 /**

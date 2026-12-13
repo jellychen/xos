@@ -46,8 +46,26 @@ def check_hotplug(boot, settings, arch, timeout):
         def exercise(console):
             console.expect(f"MiniOS {arch}\r\nmini> ".encode())
             qmp = Monitor(monitor, timeout)
+            def verify_pci():
+                expected = []
+                def collect(devices):
+                    for item in devices:
+                        ident = item["id"]
+                        name = f'{item["bus"]}.{item["slot"]}.{item["function"]}'
+                        expected.append(f'{name} {ident["vendor"] | (ident["device"] << 16)}')
+                        collect(item.get("pci_bridge", {}).get("devices", []))
+                collect(qmp.command("query-pci")[0]["devices"])
+                console.send(b"pci\r")
+                console.expect(b"pci\r\n")
+                found = [console.line().decode().strip() for _ in expected]
+                console.expect(b"mini> ")
+                if sorted(found) != sorted(expected):
+                    raise AssertionError((found, expected))
+
+            verify_pci()
+            console.command(b"pci-rng", b"unavailable\r\n")
             for cycle in range(2):
-                qmp.command("device_add", driver="pci-serial", id="uart", addr="0x5", chardev="aux")
+                qmp.command("device_add", driver="pci-serial", id="uart", addr=hex(5 + cycle), chardev="aux")
                 time.sleep(0.12)
                 console.command(b"drivers", b"pci-uart loaded 1\r\n")
                 console.command(b"driver unload pci-uart", b"ok\r\n")
@@ -60,6 +78,34 @@ def check_hotplug(boot, settings, arch, timeout):
                 incoming.write(b"A")
                 time.sleep(0.05)
                 console.command(b"aux-read", b"65\r\n")
+                qmp.command("device_add", driver="virtio-rng-pci", id="entropy",
+                            addr=hex(8 + cycle), **{"disable-modern": True})
+                time.sleep(0.12)
+                verify_pci()
+                samples = []
+                observed = set()
+                for _ in range(16):
+                    start = time.monotonic_ns()
+                    console.send(b"pci-rng\r")
+                    console.expect(b"pci-rng\r\n")
+                    value = console.line()
+                    if not value.isdigit():
+                        raise AssertionError(value)
+                    observed.add(int(value))
+                    console.expect(b"mini> ")
+                    samples.append(time.monotonic_ns() - start)
+                if len(observed) < 2:
+                    raise AssertionError("Entropy samples did not change")
+                print(f"{arch} PCI RNG {cycle} ns {samples}", flush=True)
+                qmp.command("device_del", id="entropy")
+                deadline = time.monotonic() + timeout
+                while any(d["qdev_id"] == "entropy" for d in qmp.command("query-pci")[0]["devices"]):
+                    if time.monotonic() > deadline:
+                        raise AssertionError("Entropy device eject timed out")
+                    time.sleep(0.02)
+                console.command(b"pci-rng", b"unavailable\r\n")
+                console.command(b"mem", b"free pages 16/16\r\n")
+                verify_pci()
                 qmp.command("device_del", id="uart")
                 deadline = time.monotonic() + timeout
                 while any(item["qdev_id"] == "uart" for item in qmp.command("query-pci")[0]["devices"]):
@@ -70,6 +116,8 @@ def check_hotplug(boot, settings, arch, timeout):
                 console.command(b"aux removed", b"unavailable\r\n")
 
         boot(settings, "run-command", timeout, exercise, (
+            "-device", "pci-bridge,chassis_nr=1,id=bridge,addr=0x4",
+            "-device", "pci-testdev,bus=bridge",
             "-chardev", f"pipe,id=control,path={tmp}/control", "-mon", "chardev=control,mode=control",
             "-chardev", f"pipe,id=aux,path={tmp}/aux",
         ))

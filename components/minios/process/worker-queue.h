@@ -98,8 +98,16 @@ private:
     /**
      * @brief Intrusive endpoints and number of live entries.
      */
-    Thread*  first_;
-    Thread*  last_;
+    Thread* first_;
+
+    /**
+     * @brief Last runnable thread assigned to this worker.
+     */
+    Thread* last_;
+
+    /**
+     * @brief Number of threads available to this worker.
+     */
     unsigned count_;
 };
 

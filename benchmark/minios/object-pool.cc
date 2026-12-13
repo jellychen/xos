@@ -5,6 +5,7 @@
 
 #include "kernel/object-pool.h"
 
+#include <array>
 #include <cassert>
 #include <cstring>
 
@@ -18,7 +19,9 @@ alignas(kPage) unsigned char g_storage[kFrames][kPage];
 bool     g_active[kFrames]{};
 unsigned g_destroyed = 0;
 
-/** @brief Supplies dirty frames so recycled slots cannot rely on fresh zeroed memory. */
+/**
+ * @brief Supplies dirty frames so recycled slots cannot rely on fresh zeroed memory.
+ */
 uintptr_t Claim() noexcept {
     for (size_t i = 0; i < kFrames; ++i) {
         if (!g_active[i]) {
@@ -30,7 +33,9 @@ uintptr_t Claim() noexcept {
     return 0;
 }
 
-/** @brief Validates frame ownership and poisons all former objects and list links. */
+/**
+ * @brief Validates frame ownership and poisons all former objects and list links.
+ */
 void Release(uintptr_t address) noexcept {
     const size_t index = (address - reinterpret_cast<uintptr_t>(g_storage)) / kPage;
     assert(index < kFrames && g_active[index]);
@@ -39,8 +44,13 @@ void Release(uintptr_t address) noexcept {
     std::memset(g_storage[index], 0xcc, kPage);
 }
 
-/** @brief Over-aligned payload with observable destruction. */
+/**
+ * @brief Over-aligned payload with observable destruction.
+ */
 struct alignas(128) Item {
+    /**
+     * @brief Marker used to detect unintended writes across pool slots.
+     */
     unsigned value_;
 
     ~Item() noexcept {
@@ -48,7 +58,9 @@ struct alignas(128) Item {
     }
 };
 
-/** @brief Check empty, full, recycled and interleaved partial frames. */
+/**
+ * @brief Check empty, full, recycled and interleaved partial frames.
+ */
 void CheckObjects() {
     ObjectPool<Item, kPage, Claim, Release> pool;
     constexpr unsigned                      kCount = kFrames * (kPage / sizeof(Item) - 1);
@@ -84,17 +96,17 @@ void CheckObjects() {
     }
 }
 
-/** @brief A single-object slab returns directly from full to empty. */
+/**
+ * @brief A single-object slab returns directly from full to empty.
+ */
 void CheckWholeFrames() {
-    struct Large {
-        unsigned char bytes_[kPage - 64];
-    };
+    using Large = std::array<unsigned char, kPage - 64>;
 
     ObjectPool<Large, kPage, Claim, Release> pool;
     Large*                                   entries[kFrames];
     for (auto& entry : entries) {
         entry = pool.Create();
-        assert(entry && !entry->bytes_[0]);
+        assert(entry && !(*entry)[0]);
     }
     assert(!pool.Create());
     pool.Destroy(*entries[1]);

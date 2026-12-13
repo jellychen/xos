@@ -13,11 +13,14 @@
 #include "process/entropy.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using namespace Abi;
 
-// AArch64 compatibility follows the asm-generic syscall table, with its own fcntl flag values.
+/*
+ * AArch64 compatibility follows the asm-generic syscall table, with its own fcntl flag values.
+ */
 constexpr unsigned kCompatDirectory = 040000;
 constexpr unsigned kCompatLargeFile = 0400000;
 constexpr unsigned kCompatNoFollow  = 0100000;
@@ -25,7 +28,7 @@ constexpr unsigned kCompatMapFixed  = 0x10;
 constexpr unsigned kCompatProtExec  = 4;
 constexpr unsigned kCompatReadv     = 65;
 constexpr unsigned kCompatWritev    = 66;
-constexpr size_t   kHeapPages      = 96;
+constexpr size_t   kHeapPages       = 96;
 
 /**
  * @brief Copies internal metadata into the compatibility arm64 UAPI record.
@@ -67,10 +70,17 @@ uintptr_t SetBreak(Process& process, uintptr_t next) noexcept {
     if (next < base || next > base + kHeapPages * kUserPage) {
         return current;
     }
+
     const uintptr_t oldEnd = (current + kUserPage - 1) & ~(kUserPage - 1);
     const uintptr_t newEnd = (next + kUserPage - 1) & ~(kUserPage - 1);
-    if (newEnd > oldEnd &&
-        !process.space_.Map(oldEnd, (newEnd - oldEnd) / kUserPage, MemoryAccess::READ_WRITE)) {
+    if (newEnd > oldEnd && (process.space_.AnonymousPages() + (newEnd - oldEnd) / kUserPage >
+                                process.limits_.data_.rlim_cur / kUserPage ||
+                            !process.space_.Map(
+                                oldEnd,
+                                (newEnd - oldEnd) / kUserPage,
+                                MemoryAccess::READ_WRITE,
+                                0,
+                                AddressSpace::Mapping::ANONYMOUS))) {
         return current;
     }
     if (newEnd < oldEnd) {
@@ -88,13 +98,13 @@ uintptr_t SetBreak(Process& process, uintptr_t next) noexcept {
  */
 bool DecodeProtection(uint64_t flags, MemoryAccess& access) noexcept {
     switch (flags) {
-    case 0:                          access = MemoryAccess::NONE; return true;
-    case kProtRead:                  access = MemoryAccess::READ_ONLY; return true;
+    case 0:                           access = MemoryAccess::NONE; return true;
+    case kProtRead:                   access = MemoryAccess::READ_ONLY; return true;
     case kProtWrite:
-    case kProtRead | kProtWrite:     access = MemoryAccess::READ_WRITE; return true;
+    case kProtRead | kProtWrite:      access = MemoryAccess::READ_WRITE; return true;
     case kCompatProtExec:
     case kProtRead | kCompatProtExec: access = MemoryAccess::EXECUTE; return true;
-    default:                         return false;
+    default:                          return false;
     }
 }
 
@@ -111,33 +121,45 @@ int64_t MapAnonymous(Process& process, const uint64_t* args) noexcept {
         !DecodeProtection(args[2], access)) {
         return -kInvalid;
     }
+
     const size_t pages = (args[1] + kUserPage - 1) / kUserPage;
     if (args[3] == (anonymous | kCompatMapFixed)) {
-        // Musl installs a one-page inaccessible guard at the start of an expanded heap.
+        /*
+         * Musl installs a one-page inaccessible guard at the start of an expanded heap.
+         */
         const uintptr_t address = args[0];
         if (access != MemoryAccess::NONE || pages != 1 || address < process.space_.MapEnd() ||
             address >= process.heap_break_ || process.heap_break_ - address < kUserPage) {
             return -kInvalid;
         }
+
         return process.space_.Protect(address, 1, MemoryAccess::NONE) ? address : -kNoMemory;
     }
     using Mapping = AddressSpace::Mapping;
-    Mapping mode = Mapping::ANONYMOUS;
+    Mapping mode  = Mapping::ANONYMOUS;
     if (args[3] == (kMapShared | kMapAnonymous)) {
         mode = Mapping::SHARED;
     } else if (args[3] == (anonymous | kMapNoReserve)) {
-        mode = Mapping::DEFERRED;
+        mode = Mapping::LAZY_ANONYMOUS;
     } else if (args[3] != anonymous) {
         return -kInvalid;
     } else if (access == MemoryAccess::NONE) {
-        // Guarded stacks reserve an inaccessible extent before enabling the stack.
-        // Protect installs copy-on-write for every still-shared writable leaf.
+        /*
+         * Guarded stacks reserve an inaccessible extent before enabling the stack.
+         * Protect installs copy-on-write for every still-shared writable leaf.
+         */
         mode = Mapping::DEFERRED;
     }
+    if ((mode == Mapping::ANONYMOUS || mode == Mapping::LAZY_ANONYMOUS) &&
+        process.space_.AnonymousPages() + pages > process.limits_.data_.rlim_cur / kUserPage) {
+        return -kNoMemory;
+    }
+
     const uintptr_t address = process.space_.FindFree(pages);
     if (address == 0 || !process.space_.Map(address, pages, access, 0, mode, true)) {
         return -kNoMemory;
     }
+
     return address;
 }
 
@@ -156,6 +178,7 @@ int64_t Protect(Process& process, const uint64_t* args) noexcept {
     if (args[1] == 0) {
         return 0;
     }
+
     const size_t pages = (args[1] + kUserPage - 1) / kUserPage;
     return process.space_.Protect(args[0], pages, access) ? 0 : -kNoMemory;
 }
@@ -196,28 +219,32 @@ bool TranslateCompatSyscall(
         args[2] = number == 164 ? args[1] : 0;
         args[1] = args[0];
         args[0] = 0;
-        native = Syscall::PRLIMIT;
+        native  = Syscall::PRLIMIT;
         break;
     case static_cast<uint64_t>(CompatCall::MSYNC): native = Syscall::MSYNC; break;
-    case 233: native = Syscall::MADVISE; break;
-    case 261: native = Syscall::PRLIMIT; break;
-    case 436: native = Syscall::CLOSE_RANGE; break;
-    case 17: native = Syscall::GETCWD; break;
-    case 19: native = Syscall::EVENTFD; break;
-    case 20: native = Syscall::EPOLL_CREATE; break;
-    case 21: native = Syscall::EPOLL_CTL; break;
-    case 22: native = Syscall::EPOLL_PWAIT; break;
-    case 85: native = Syscall::TIMERFD_CREATE; break;
-    case 86: native = Syscall::TIMERFD_SETTIME; break;
-    case 87: native = Syscall::TIMERFD_GETTIME; break;
-    case 425: native = Syscall::IO_URING_SETUP; break;
-    case 426: native = Syscall::IO_URING_ENTER; break;
-    case 427: native = Syscall::IO_URING_REGISTER; break;
-    case 441: native = Syscall::EPOLL_PWAIT2; break;
-    case 23: native = Syscall::DUP; break;
-    case 25: native = Syscall::FCNTL; break;
+    case 228:                                      native = Syscall::MLOCK; break;
+    case 229:                                      native = Syscall::MUNLOCK; break;
+    case 233:                                      native = Syscall::MADVISE; break;
+    case 261:                                      native = Syscall::PRLIMIT; break;
+    case 436:                                      native = Syscall::CLOSE_RANGE; break;
+    case 17:                                       native = Syscall::GETCWD; break;
+    case 19:                                       native = Syscall::EVENTFD; break;
+    case 20:                                       native = Syscall::EPOLL_CREATE; break;
+    case 21:                                       native = Syscall::EPOLL_CTL; break;
+    case 22:                                       native = Syscall::EPOLL_PWAIT; break;
+    case 85:                                       native = Syscall::TIMERFD_CREATE; break;
+    case 86:                                       native = Syscall::TIMERFD_SETTIME; break;
+    case 87:                                       native = Syscall::TIMERFD_GETTIME; break;
+    case 425:                                      native = Syscall::IO_URING_SETUP; break;
+    case 426:                                      native = Syscall::IO_URING_ENTER; break;
+    case 427:                                      native = Syscall::IO_URING_REGISTER; break;
+    case 441:                                      native = Syscall::EPOLL_PWAIT2; break;
+    case 23:                                       native = Syscall::DUP; break;
+    case 25:                                       native = Syscall::FCNTL; break;
     case 29:
-        // compatibility ioctl takes an unsigned 32-bit command even when libc passes an int.
+        /*
+         * compatibility ioctl takes an unsigned 32-bit command even when libc passes an int.
+         */
         args[1] = static_cast<uint32_t>(args[1]);
         native  = Syscall::TERMINAL;
         break;
@@ -225,13 +252,18 @@ bool TranslateCompatSyscall(
     case 35: native = Syscall::UNLINKAT; break;
     case 36: native = Syscall::SYMLINKAT; break;
     case 38: native = Syscall::RENAMEAT; break;
+    case 39: native = Syscall::UMOUNT; break;
+    case 40: native = Syscall::MOUNT; break;
     case 45: native = Syscall::TRUNCATE; break;
     case 46: native = Syscall::FTRUNCATE; break;
     case 49: native = Syscall::CHDIR; break;
     case 50: native = Syscall::FCHDIR; break;
     case 56: {
         native = Syscall::OPENAT;
-        // The native O_NOFOLLOW bit overlaps the compatibility O_LARGEFILE value.
+
+        /*
+         * The native O_NOFOLLOW bit overlaps the compatibility O_LARGEFILE value.
+         */
         const uint64_t compatFlags = args[2];
         args[2] &= ~uint64_t{kCompatDirectory | kCompatLargeFile | kCompatNoFollow};
         if ((compatFlags & kCompatDirectory) != 0) {
@@ -242,22 +274,22 @@ bool TranslateCompatSyscall(
         }
         break;
     }
-    case 57: native = Syscall::CLOSE; break;
-    case 59: native = Syscall::PIPE2; break;
-    case 76: native = Syscall::SPLICE; break;
-    case 77: native = Syscall::TEE; break;
-    case 62: native = Syscall::LSEEK; break;
-    case 63: native = Syscall::READ; break;
-    case 64: native = Syscall::WRITE; break;
+    case 57:            native = Syscall::CLOSE; break;
+    case 59:            native = Syscall::PIPE2; break;
+    case 76:            native = Syscall::SPLICE; break;
+    case 77:            native = Syscall::TEE; break;
+    case 62:            native = Syscall::LSEEK; break;
+    case 63:            native = Syscall::READ; break;
+    case 64:            native = Syscall::WRITE; break;
     case kCompatReadv:  native = Syscall::READV; break;
     case kCompatWritev: native = Syscall::WRITEV; break;
-    case 67: native = Syscall::PREAD; break;
-    case 68: native = Syscall::PWRITE; break;
-    case 78: native = Syscall::READLINKAT; break;
+    case 67:            native = Syscall::PREAD; break;
+    case 68:            native = Syscall::PWRITE; break;
+    case 78:            native = Syscall::READLINKAT; break;
     case 82:
-    case 83: native = Syscall::FSYNC; break;
-    case 94: native = Syscall::EXIT_PROCESS; break;
-    case 98: native = Syscall::FUTEX; break;
+    case 83:            native = Syscall::FSYNC; break;
+    case 94:            native = Syscall::EXIT_PROCESS; break;
+    case 98:            native = Syscall::FUTEX; break;
     case 101:
         native  = Syscall::CLOCK_NANOSLEEP;
         args[3] = args[1];
@@ -265,29 +297,27 @@ bool TranslateCompatSyscall(
         args[1] = 0;
         args[0] = kClockMonotonic;
         break;
-    case 113: native = Syscall::CLOCK_GETTIME; break;
-    case 114: native = Syscall::CLOCK_GETRES; break;
-    case 115: native = Syscall::CLOCK_NANOSLEEP; break;
-    case 118: native = Syscall::SCHED_SETPARAM; break;
-    case 119: native = Syscall::SCHED_SETSCHEDULER; break;
-    case 120: native = Syscall::SCHED_GETSCHEDULER; break;
-    case 121: native = Syscall::SCHED_GETPARAM; break;
-    case 124: native = Syscall::YIELD; break;
-    case 125: native = Syscall::SCHED_GET_PRIORITY_MAX; break;
-    case 126: native = Syscall::SCHED_GET_PRIORITY_MIN; break;
-    case 127: native = Syscall::SCHED_RR_GET_INTERVAL; break;
+    case 113:  native = Syscall::CLOCK_GETTIME; break;
+    case 114:  native = Syscall::CLOCK_GETRES; break;
+    case 115:  native = Syscall::CLOCK_NANOSLEEP; break;
+    case 118:  native = Syscall::SCHED_SETPARAM; break;
+    case 119:  native = Syscall::SCHED_SETSCHEDULER; break;
+    case 120:  native = Syscall::SCHED_GETSCHEDULER; break;
+    case 121:  native = Syscall::SCHED_GETPARAM; break;
+    case 124:  native = Syscall::YIELD; break;
+    case 125:  native = Syscall::SCHED_GET_PRIORITY_MAX; break;
+    case 126:  native = Syscall::SCHED_GET_PRIORITY_MIN; break;
+    case 127:  native = Syscall::SCHED_RR_GET_INTERVAL; break;
     case 180:  // mq_open receives the creation mode before the optional attributes.
         args[2] = args[3];
-        native = Syscall::MQ_OPEN;
+        native  = Syscall::MQ_OPEN;
         break;
     case 181: native = Syscall::MQ_UNLINK; break;
     case 182:
-    case 183:
-        if (args[4]) {
-            return false;
-        }
-        native = number == 182 ? Syscall::MQ_SEND : Syscall::MQ_RECEIVE;
-        break;
+    case 183: native = number == 182 ? Syscall::MQ_SEND : Syscall::MQ_RECEIVE; break;
+    case 140: native = Syscall::SET_PRIORITY; break;
+    case 141: native = Syscall::GET_PRIORITY; break;
+    case 184: native = Syscall::MQ_NOTIFY; break;
     case 198: native = Syscall::SOCKET; break;
     case 199: native = Syscall::SOCKETPAIR; break;
     case 200: native = Syscall::BIND; break;
@@ -342,10 +372,11 @@ int64_t DispatchCompatSyscall(Process& process, uint64_t number, const uint64_t*
     switch (number) {
     case 163:
     case 164: return -kFault;  // Legacy getrlimit/setrlimit require a non-null argument.
-    case 24: {  // dup3
+    case 24:  {                // dup3
         if (args[0] == args[1] || (args[2] != 0 && args[2] != kOpenCloseOnExec)) {
             return -kInvalid;
         }
+
         const int fd = CopyDescriptor(process, args[0], args[1]);
         if (fd >= 0 && args[2] == kOpenCloseOnExec) {
             process.descriptors_[fd].SetFlags(kCloseOnExec);
@@ -371,12 +402,15 @@ int64_t DispatchCompatSyscall(Process& process, uint64_t number, const uint64_t*
     case 222: return MapAnonymous(process, args);
     case 226: return Protect(process, args);
     case 278: {
-        // The trusted VirtIO source supplies the same bytes for the compatibility GRND_RANDOM mode.
+        /*
+         * The trusted VirtIO source supplies the same bytes for the compatibility GRND_RANDOM mode.
+         */
         constexpr uint64_t nonblock = 1;
         constexpr uint64_t random   = 2;
         if ((args[2] & ~(nonblock | random)) != 0) {
             return -kInvalid;
         }
+
         return CopyEntropyToUser(
             process.space_, args[0], args[1], (args[2] & nonblock) == 0, false);
     }

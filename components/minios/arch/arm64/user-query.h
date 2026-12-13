@@ -15,7 +15,9 @@ namespace XOS::MiniOS::Detail {
 class AddressSpace;
 struct Thread;
 
-/** @brief Recognizes the shared futex entry in either syscall namespace. */
+/**
+ * @brief Recognizes the shared futex entry in either syscall namespace.
+ */
 constexpr bool IsUserFutex(bool compat, uint64_t number) noexcept {
     return number == (compat ? static_cast<uint64_t>(CompatCall::FUTEX)
                              : static_cast<uint64_t>(Abi::Syscall::FUTEX));

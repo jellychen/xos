@@ -4,11 +4,15 @@
  */
 
 #include "arch/pc-common/user-memory.h"
+#include "arch/foreground-smp.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// Both layouts retain the same low supervisor window and the same user virtual addresses.
+/*
+ * Both layouts retain the same low supervisor window and the same user virtual addresses.
+ */
 alignas(4096) constinit uint32_t g_directory[1024]{};
 alignas(4096) constinit uint32_t g_userTable[1024]{};
 alignas(32) constinit uint64_t g_paeRoot[4]{};
@@ -53,6 +57,7 @@ uintptr_t PreparePae() noexcept {
     asm volatile("wrmsr" : : "a"(low), "d"(high), "c"(efer) : "memory");
 
     g_paeRoot[0]                          = reinterpret_cast<uintptr_t>(g_paeDirectory) | 1;
+    g_paeDirectory[5]                     = 0xfee0009b;
     g_paeDirectory[0]                     = 0x83;
     g_paeDirectory[kForegroundBase >> 21] = reinterpret_cast<uintptr_t>(g_paeTable) | 7;
     return reinterpret_cast<uintptr_t>(g_paeRoot);
@@ -65,6 +70,10 @@ uintptr_t PreparePae() noexcept {
  * @return True after installing the page directory.
  */
 bool InitializePcUserMemory() noexcept {
+    /*
+     * The non-PAE 4 MiB entry starts 2 MiB below the local APIC.
+     */
+    g_directory[2]                     = 0xfec0009b;
     g_directory[0]                     = 0x83;
     g_directory[kForegroundBase >> 22] = reinterpret_cast<uintptr_t>(g_userTable) | 7;
     g_hasNx                            = HasExecuteProtection();
@@ -90,10 +99,16 @@ bool InitializePcUserMemory() noexcept {
 void SetForegroundPage(unsigned page, uintptr_t backing, bool writable, bool executable) noexcept {
     const uint32_t entry = backing == 0 ? 0 : backing | 5 | (writable ? 2 : 0);
     if (g_hasNx) {
-        g_paeTable[page] = entry | (entry != 0 && !executable ? kNoExecute : 0);
+        /*
+         * A sibling can walk this table during stack creation. Publish NX and
+         * the physical frame together, even with a 32-bit kernel.
+         */
+        const uint64_t descriptor = entry | (entry != 0 && !executable ? kNoExecute : 0);
+        __atomic_store_n(&g_paeTable[page], descriptor, __ATOMIC_RELEASE);
     } else {
         g_userTable[page] = entry;
     }
+    InvalidateForegroundSlices();
     const uintptr_t address = kForegroundBase + page * kForegroundPageBytes;
     asm volatile("invlpg (%0)" : : "r"(address) : "memory");
 }

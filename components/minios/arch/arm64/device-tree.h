@@ -81,14 +81,17 @@ private:
      * @brief First token after the validated root node name.
      */
     Node root_;
+
     /**
      * @brief Exclusive end of the validated structure block.
      */
     const uint8_t* end_;
+
     /**
      * @brief Validated string table shared by node properties.
      */
     const uint8_t* strings_;
+
     /**
      * @brief Total string table size in bytes.
      */

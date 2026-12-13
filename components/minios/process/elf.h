@@ -10,6 +10,11 @@
 
 namespace XOS::MiniOS::Detail {
 
+/*
+ * Large static interpreters occupy sparse tables at the top of the extended arena.
+ */
+constexpr uintptr_t kLargeImageBase = kExtendedMapEnd - 16 * 1024 * 1024;
+
 /**
  * @brief ELF addresses and metadata available to the process startup convention.
  */
@@ -18,10 +23,12 @@ struct ElfImage {
      * @brief Validated executable entry.
      */
     uintptr_t entry_;
+
     /**
      * @brief Mapped program header table, or zero when not mapped by PT_LOAD.
      */
     uintptr_t phdr_;
+
     /**
      * @brief Number of 56-byte ELF64 program headers.
      */

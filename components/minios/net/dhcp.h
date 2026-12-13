@@ -11,7 +11,9 @@
 
 namespace XOS::MiniOS::Detail {
 
-// DHCP client/server UDP port assignments and all-hosts link broadcast.
+/*
+ * DHCP client/server UDP port assignments and all-hosts link broadcast.
+ */
 constexpr uint16_t kDhcpClientPort = 68;
 constexpr uint16_t kDhcpServerPort = 67;
 constexpr uint32_t kIpv4Broadcast  = 0xffffffff;

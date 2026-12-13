@@ -4,11 +4,25 @@
 
 每项等权计数，难度和耗时不同，不能据此推算剩余工期、POSIX 合规度或整个操作系统的完成百分比。基线为本轮开始时的代码。新增范围需单独注明，不能删除未通过项来提高覆盖率。每个模块的剩余技术范围见 STATUS.md。
 
+[定位读写与父进程测试](../../benchmark/minios/descriptor-parity.h)补充八架构文件偏移、截断与进程关系验证。增量证据见[模块裁剪](../../benchmark/minios/module-check.py)、[远程盘挂载读写](../../benchmark/minios/webdav.py)和[八架构存储测试](../../benchmark/minios/media.py)。存储测试覆盖临时卷和四种外置卷的已有文件操作，未覆盖完整磁盘元数据修改，沿用原有清单计数。
+
+[目录流与游标](../../benchmark/minios/kernel-comparison.md#目录流与游标)增加八架构目录遍历与资源回收验证，AArch64 另验证八线程共享游标。该证据归入已有 VFS 范围，未增加清单项。
+
+[进程工作目录](../../benchmark/minios/kernel-comparison.md#进程工作目录)补充八架构跨进程继承、线程共享和挂载引用回收验证，归入已有进程与 VFS 范围。
+
+[重命名与替换](../../benchmark/minios/kernel-comparison.md#重命名与替换)补充八架构目录及文件替换、并发查询和失败回滚。模块配置增加九个分组总开关，旧配置与六组链接切换验证通过，清单计数不变。
+
+[字符串与内存接口](../../benchmark/minios/kernel-comparison.md#字符串与内存接口)和[八架构打包回归](../../benchmark/minios/bundle-check.py)补充原生运行库及启动证据，沿用既有清单。七个前台目标与 AArch64 的接口仍有差距。
+
+[字符分类与整数转换](../../benchmark/minios/kernel-comparison.md#字符分类与整数转换)补充八架构运行库的 21 个共用接口，归入原有兼容性清单，未增加计数。
+
+[Shell 退出状态](../../benchmark/minios/kernel-comparison.md#shell-退出状态)补充 AArch64 交互、脚本及管道验证。仅计入现有兼容性证据。
+
 ## P0 跨架构内核
 - [x] 八架构启动、串口、IRQ 唤醒和页回收
-- [x] 八架构 ELF、描述符和即时 poll
-- [ ] 八架构进程隔离、线程抢占和阻塞等待
-- [ ] 支持多核的各目标运行相同的调度和并发测试
+- [x] 八架构 ELF、描述符和即时 poll，含[同一应用的 15 项接口检查](../../benchmark/minios/descriptor-parity.h)及跨 fork 继承
+- [x] 八架构进程隔离、线程抢占和阻塞等待（七个前台目标限直接子进程和原生线程，ARMv7、PC 和 MIPS 的六个目标可运行多核线程）
+- [x] 支持多核的各目标运行相同的调度和并发测试（七个多核目标，ARMv6 VersatilePB 单核）
 
 ## P0 内存
 - [x] 写时复制、共享匿名映射和保护页
@@ -31,7 +45,7 @@
 ## P0 VFS
 - [x] 路径、符号链接、共享文件映射与快照恢复
 - [x] 多核并行读取只读卷并校验共享描述符偏移
-- [ ] 通用挂载及多种持久化后端
+- [x] 通用挂载及多种持久化后端（AArch64 双槽快照根与文件支持的 MV01 卷，共用同一数据盘）
 - [x] 脏页回写与失败重试（AArch64 第二版快照按槽位跟踪脏页）
 
 ## P1 IPC
@@ -47,28 +61,31 @@
 - [x] 独立设备工作队列和多队列完成通知（AArch64，VirtIO 块设备异步快照读取及跨环 eventfd）
 
 ## P1 POSIX 和 Linux ABI
+
+新增[文件属性与目录描述符验收](../../benchmark/minios/kernel-comparison.md#文件属性与目录描述符)和[八架构向量与文件长度验收](../../benchmark/minios/kernel-comparison.md#向量读写与文件长度)。[标准索引严格检查](POSIX-GAPS.md#标准索引核对)仍未通过，原清单仅统计子集测试。
+
 - [x] 原生 pthread、信号量、文件和进程 API 回归
 - [x] 同一静态 musl 程序在 MiniOS 与 Linux 运行
-- [ ] 线程取消、跨进程 prlimit 及剩余资源类型（跨进程 prlimit 已验证 NOFILE、AS 和 FSIZE）
+- [x] 线程取消、跨进程 prlimit 及剩余资源类型（原生取消、16 类跨进程交换与五类新增执行限制）
 - [x] POSIX 一致性套件和公开的接口缺口清单（[自建子集套件与已知缺口](POSIX-GAPS.md)，未做全标准认证）
 
 ## P1 网络
 - [x] IPv4 UDP 和 TCP 外部收发、重传和窗口
 - [x] DHCP、DNS、IPv6 UDP 回环
-- [ ] 外部 IPv6 TCP 和 UDP、分片重组
-- [ ] 多队列网卡并发压力测试
+- [x] 外部 IPv6 TCP 和 UDP、分片重组（固定直连网段，接收侧重组）
+- [x] 多队列网卡并发压力测试（AArch64 双队列整机收发和 16 位索引回绕）
 
 ## P1 驱动
 - [x] 生命周期、可延迟探测、一致性 DMA 和失败回滚
 - [x] x86 与 x64 PCI 串口热插拔
-- [ ] 通用 PCI 枚举、运行时 VirtIO 热插拔和流式 DMA
-- [ ] 真实 Linux 与 Android 厂商驱动兼容验证
+- [x] 通用 PCI 枚举、运行时 VirtIO 热插拔和流式 DMA（PC 已配置桥、根总线随机数设备、单页中转）
+- [x] 驱动源码兼容层（按用户明确的范围，以自研驱动验证，真实厂商驱动和设备另行验证）
 
 ## P2 动态链接
 - [x] 自包含共享对象加载、重定位、符号查找和卸载
 - [x] 共享库依赖图与动态 TLS
 - [x] 动态解释器启动用户程序（原生 AArch64 PIE）
-- [ ] CPython 启动、导入模块、文件和线程测试
+- [x] CPython 启动、导入模块、文件和线程测试（静态 3.11.11，32 MiB）
 
 ## P2 诊断
 - [x] 资源峰值、分配失败及工作核统计
@@ -90,6 +107,42 @@
 
 ## 验证依据
 
+[执行限制专项](../../benchmark/minios/ipc.cc)在单核和四核 8 MiB 验证寄存器转储的 531 与 532 字节边界、驻留集限额、mlock 与 io_uring 共享计费、文件锁拆分失败回滚及 nice 提权拒绝。父进程对阻塞子进程设置五类不同的限制，恢复执行后由子进程检查实际效果。[相同静态程序](../../benchmark/minios/resource-cycle.cc)对照文件锁、调度参数和内存锁。
+
+[双队列整机专项](../../benchmark/minios/net-machine.md)使用独立的宿主数据报适配和未加测试分支的 MiniOS 内核。单核与四核各跑五轮，每轮两个接收队列各输入 16,384 帧，两个发送队列各送回 16,384 帧。合计 327,680 个请求与等量回复，逐帧校验通过。
+
+[套接字超时测试](../../benchmark/minios/net-posix.cc)在 AArch64 单核和四核 8 MiB 下验证接收和发送选项、重复描述符、错误回滚、监听继承、部分接收及空读和写满后的到期行为。[对照记录](../../benchmark/minios/kernel-comparison.md#套接字超时)区分选项处理开销与实际等待时间。该扩展未改变清单项目数。
+
+[流接收专项](../../benchmark/minios/net-posix.cc)在 8 MiB 单核与四核验证 MSG_WAITALL 的分批到达和跨向量续读、6144 字节 TCP 跨窗口接收、半关闭、非阻塞、预读、本地流 SA_RESTART 中断和数据报边界。[相同静态程序](../../benchmark/minios/network-cycle.cc)另测 TCP 与本地流两次写入一次接收。
+
+[反向解析与网络数据库测试](../../benchmark/minios/net-posix.cc)在 AArch64 单核和四核 8 MiB 下验证 getnameinfo、IPv6 数字作用域读回、按名称或编号查找服务与协议。子进程核对 IPv4 反序字节与 IPv6 反序半字节，返回压缩的 CNAME 和 PTR，覆盖错误长度、未知主机、服务暂不可用和数字回退。该项扩展原生接口测试，不增加清单分母。
+
+[低内存回归](../../benchmark/minios/smoke.py)在 AArch64 四核 8 MiB 下重复运行线程和映射负载后的七子进程测试，检查页分配碎片化。分配策略调整后，独立冷启动 20 次均通过该负载。每个新增进程记录仍需连续六页。
+
+[双栈解析](../../benchmark/minios/net-posix.cc)在原生 8 MiB 单核和四核执行。除解析器配置指向回环测试服务外，使用系统库的真实查询、CNAME、地址选择、文本转换和释放路径。VirtIO 网络专项另测 A 和 AAAA 的错误报文过滤与 TCP 回退。
+
+[网络与通知专项](../../benchmark/minios/net-posix.cc)在 AArch64 单核、四核 8 MiB 下验证地址解析、UDP 和 TCP 向量收发、接收失败重试和 mq_notify。另有[相同静态程序对照](../../benchmark/minios/network-cycle.cc)。
+
+[原生 IPC 测试](../../benchmark/minios/ipc.cc)在 8 MiB 单核与四核运行。共享内存验证描述符耗尽、关闭后保留名称、跨进程独立重开、只读映射和 70 轮同名替换与回收。队列覆盖阻塞期限、非阻塞优先、跨进程唤醒，另有[相同静态程序的到期收发对照](../../benchmark/minios/timed-queue.cc)。上述项目扩展既有 IPC 与 POSIX 子集测试，未变更清单分母。
+
+[程序启动测试](../../benchmark/minios/launch.cc)使用 C++20 及原生启动入口，在 AArch64 单核和四核 8 MiB 下检查环境继承、PATH 搜索、六个 exec 入口、脚本和重复目录下的文件动作失败。测试创建一个排他文件后让第二个动作失败，验证不会重新执行第一个动作。该项扩展原生 POSIX 子集，不增加清单计数。
+
+[原生 pthread 测试](../../benchmark/minios/pthread-group.c)在 AArch64 8 MiB 单核和四核验证了六线程屏障与读写锁、跨进程同步、一次初始化重试、线程键析构及 fork 回调。原生 fork 在发布子进程前分离线程本地数据页与活动栈页。[任务容量测试](../../benchmark/minios/task-capacity.c)在 8 MiB 下反复耗尽、回收和再次创建进程。以上扩展既有 POSIX 子集的覆盖范围，未增加清单计数。
+
+本轮唯一调整的验收范围为厂商驱动。按需求澄清，交付源码兼容层，原列出的真实厂商驱动验证留待有授权源码和设备时再做。[原始测量记录](../../benchmark/minios/kernel-comparison.md#多核与系统接口专项)包含以下新增测试。
+
+- [多核公共负载](../../benchmark/minios/smp-work.h)由前台目标和 AArch64 pthread 程序共同调用，检查原子可见性、计算和 CPU 覆盖。六个前台多核目标共通过 360 轮异常和回收。AArch64 单独验证 257 核。
+- [取消和限制](../../benchmark/minios/cancel.c)验证线程清理、互斥锁状态、16 类跨进程读写、CPU 软硬限制、实时预算和消息队列释放。五类新增限制的执行覆盖见本轮专项。
+- [外部以太网对端](../../benchmark/minios/ipv6_peer.py)验证邻居通告、乱序分片、损坏校验和、重叠片拒绝和 TCP 收发。[双队列测试](../../benchmark/minios/net-queues.cc)验证控制描述符、拒绝与回滚、队满、两个宿主线程并发收发和索引回绕。普通 QEMU 外部网络回归使用单队列，另有双队列专用配置。
+- [热插拔](../../benchmark/minios/hotplug.py)核对 QMP 枚举、运行中复插及页回收。[兼容层测试](../../benchmark/minios/driver-platform.cc)验证匹配、延迟探测、中断、DMA 方向与释放。
+- [解释器验收](../../benchmark/minios/cpython.py)从独立卷加载真实解释器，单核和四核各启动五次，在线程内导入独立模块写文件，再由主线程读回并验证退出码。
+
+- [PC 多核前台线程](../../benchmark/minios/kernel-comparison.md#pc-多核前台线程)在 x86、x64 覆盖 1 至 8 核，补测 x86 双核基本分页。两个 PC 目标和两个 ARMv7 目标在 2、4、8 核下各运行 20 轮无主动让出的跨核迁移、异常及回收，共 240 轮。
+
+- [ARMv7 多核测试](../../benchmark/minios/foreground.cc)在 A32 和 Thumb-2 各运行 1、2、4、8 核，读取各核的 TPIDRURO，验证全部 CPU 都执行过用户代码、六个工作线程的递推值和共享原子计数。两种目标在每种多核配置各跑 20 轮异常回收，共 120 轮。
+
+- [卷解析器测试](../../benchmark/minios/volume.cc)验证父目录后置、目录环、同名冲突、无效父节点、inode 和内容区耗尽，失败时核对整张 inode 表未变。[挂载测试](../../benchmark/minios/mount.c)在 AArch64 单核和四核 8 MiB 下覆盖双卷、嵌套临时卷、映射占用、跨卷改名、损坏卷、空间不足后重试和重启恢复。
+
 - [多队列磁盘测试](../../benchmark/minios/block-queues.c)在 8 MiB 下使用两个提交环和一个通知计数器，验证不同队列的完成标记、同步提交交错、取消、内存耗尽及可用页恢复。单核单队列和四核单队列各完成 5162 个设备读取，四核四队列分别完成 1291、1291、1290 和 1290 个。完成处理仍在 CPU 0。
 
 - [环测试](../../benchmark/minios/io-ring.c)和[容量测试](../../benchmark/minios/descriptor-capacity.c)覆盖固定缓冲区、撤销与失败回滚、失效映射、软硬链接、取消、完成队列背压和描述符复用。[磁盘到网卡测试](../../benchmark/minios/file-dma.c)在单核与四核各验证 24 个数据报，涵盖跨扇区、发送队列回绕和未同步拒绝。块设备与网卡共用发送槽，CPU 仍做校验。通用流式 DMA 和设备多队列未覆盖。
@@ -104,7 +157,7 @@
 - [容器与有名 IPC](../../benchmark/minios/container.c)在 AArch64 单核和四核 8 MiB 下检查两个并发实例的 PID、父子等待、同名文件、路径回退、有名信号量和队列。每种配置强制终止 40 个带阻塞子进程的实例，用管道 EOF 检查回收，重新启动后核对持久卷。范围限于[进程和文件视图](README.md#aarch64-容器)。
 - [消息队列](../../benchmark/minios/kernel-bench.c)检查优先级、同优先级顺序、满队列、短缓冲、跨进程传输和删除名称后的生命周期，另计时一次完整收发。
 
-- [七个前台目标的串口测试](../../benchmark/minios/foreground.cc)覆盖计时等待、描述符别名、无效指针、阻塞读取和恢复看门狗。尚无多任务抢占，跨架构组合项保持未完成。
+- [七个前台目标的串口测试](../../benchmark/minios/foreground.cc)覆盖计时等待、描述符别名、无效指针、阻塞读取和恢复看门狗。同一程序还验证无主动让出时的抢占、线程栈保护与回收、父子可写页隔离、异常子进程回收、内存耗尽回滚和父子串口等待。AArch64 另运行既有多核与进程回归。
 - [写盘故障注入](../../benchmark/minios/writeback.cc)逐个在七个提交步骤上模拟失败，验证有限重试、持续失败后的再提交、跨页偏移、末页、写入中断后恢复前一代以及重新挂载后的全部内容。
 - [文件系统负载](../../benchmark/minios/fs-capacity.c)交替更新映射和文件描述符，重启后验证八页。在单核和四核 8 MiB 下检查抽样、阻塞时间、错误、设备计时和清零。使用 [回归脚本](../../benchmark/minios/smoke.py) 复测。
 - [共享性能负载](../../benchmark/minios/kernel-bench.c)验证跨进程 prlimit 交换、父子隔离、子进程退出及共享页同步读回，原生另测无效地址回滚。[跨进程限制测试](../../benchmark/minios/descriptor-capacity.c)核对目标进程的映射分配和定位写入受到新上限约束。

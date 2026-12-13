@@ -9,6 +9,8 @@
 #include "arch/arm64/mmu.h"
 #include "arch/arm64/physical-pages.h"
 #include "kernel/placement.h"
+#include "process/task-index-block.h"
+#include "process/task-iterator.h"
 
 namespace XOS::MiniOS::Detail {
 
@@ -19,69 +21,85 @@ namespace XOS::MiniOS::Detail {
  */
 template <typename Task, unsigned Inline, unsigned Limit>
 class TaskTable {
+    /**
+     * @brief Pairs a stable slot with an independent timer heap position.
+     */
     struct Entry {
+        /**
+         * @brief Task backed by a physical page run.
+         */
         Task* task_;
+
+        /**
+         * @brief Borrowed timer heap element, possibly for another slot.
+         */
         Task* timer_;
     };
 
-    static constexpr unsigned kEntries = kUserPage / sizeof(Entry);
-    static constexpr unsigned kPages   = (sizeof(Task) + kUserPage - 1) / kUserPage;
+    /**
+     * @brief Number of slot references fitting on one index page.
+     */
+    static constexpr unsigned entries_per_block_ = kUserPage / sizeof(Entry);
 
-    struct Block {
-        Entry entries_[kEntries];
-    };
+    /**
+     * @brief Physical pages required by one overflow task.
+     */
+    static constexpr unsigned pages_per_task_ = (sizeof(Task) + kUserPage - 1) / kUserPage;
+
+    using Block = TaskIndexBlock<Entry, entries_per_block_>;
 
     static_assert(Inline <= Limit && sizeof(Block) <= kUserPage && alignof(Task) <= kUserPage);
 
 public:
 
-    /** @brief Iterates the exposed prefix without assuming contiguous records. */
-    class Iterator {
-    public:
+    using Iterator = TaskIterator<TaskTable, Task>;
 
-        Iterator(TaskTable& table, unsigned index) noexcept : table_(table), index_(index) {
-        }
-
-        Task& operator*() const noexcept {
-            return table_[index_];
-        }
-
-        Iterator& operator++() noexcept {
-            ++index_;
-            return *this;
-        }
-
-        bool operator!=(const Iterator& other) const noexcept {
-            return index_ != other.index_;
-        }
-
-    private:
-
-        TaskTable& table_;
-        unsigned   index_;
-    };
-
+    /**
+     * @brief Starts traversal at the inline prefix.
+     * @return First slot or the end cursor for an empty table.
+     */
     Iterator begin() noexcept {
         return {*this, 0};
     }
 
+    /**
+     * @brief Bounds traversal to published slots.
+     * @return Cursor immediately past the last task.
+     */
     Iterator end() noexcept {
         return {*this, size_};
     }
 
+    /**
+     * @brief Counts published slots including reusable records.
+     * @return Current traversal length.
+     */
     unsigned Size() const noexcept {
         return size_;
     }
 
+    /**
+     * @brief Accesses inline and overflow slots by stable index.
+     * @param index Published slot below Size().
+     * @return Borrowed task until the slot is trimmed.
+     */
     Task& operator[](unsigned index) noexcept {
         return index < Inline ? local_[index] : *Overflow(index).task_;
     }
 
+    /**
+     * @brief Accesses the timer heap independently of task ownership.
+     * @param index Heap position below Size().
+     * @return Mutable reference to a nullable task pointer.
+     */
     Task*& Timer(unsigned index) noexcept {
         return index < Inline ? timers_[index] : Overflow(index).timer_;
     }
 
-    /** @brief Publishes a slot only after both storage allocations succeed. */
+    /**
+     * @brief Publishes a slot only after both storage allocations succeed.
+     * @return New slot or nullptr on capacity or allocation failure.
+     */
     [[nodiscard]] Task* Grow() noexcept {
         if (size_ == Limit) {
             return nullptr;
@@ -89,8 +107,9 @@ public:
         if (size_ < Inline) {
             return &local_[size_++];
         }
+
         const unsigned offset = size_ - Inline;
-        Block*&        block  = blocks_[offset / kEntries];
+        Block*&        block  = blocks_[offset / entries_per_block_];
         const bool     fresh  = !block;
         if (fresh) {
             const uintptr_t page = ClaimPhysicalPage();
@@ -99,7 +118,8 @@ public:
             }
             block = new (reinterpret_cast<void*>(page)) Block{};
         }
-        const uintptr_t base = ClaimPhysicalRun(kPages);
+
+        const uintptr_t base = ClaimPhysicalRun(pages_per_task_);
         if (!base) {
             if (fresh) {
                 ReleasePhysicalPage(reinterpret_cast<uintptr_t>(block));
@@ -107,23 +127,27 @@ public:
             }
             return nullptr;
         }
-        Task* task                               = new (reinterpret_cast<void*>(base)) Task{};
-        block->entries_[offset % kEntries].task_ = task;
+
+        Task* task = new (reinterpret_cast<void*>(base)) Task{};
+        block->entries_[offset % entries_per_block_].task_ = task;
         ++size_;
         return task;
     }
 
-    /** @brief Drops free suffix records and any index pages no longer in use. */
+    /**
+     * @brief Drops free suffix records and any index pages no longer in use.
+     * @param unused Predicate identifying reclaimable tasks.
+     */
     template <typename Unused>
     void Trim(Unused unused) noexcept {
         while (size_ > Inline && unused((*this)[size_ - 1])) {
             const unsigned  offset = --size_ - Inline;
-            Block*&         block  = blocks_[offset / kEntries];
-            Entry&          entry  = block->entries_[offset % kEntries];
+            Block*&         block  = blocks_[offset / entries_per_block_];
+            Entry&          entry  = block->entries_[offset % entries_per_block_];
             const uintptr_t base   = reinterpret_cast<uintptr_t>(entry.task_);
             entry                  = {};
-            ReleasePhysicalRun(base, kPages);
-            if (offset % kEntries == 0) {
+            ReleasePhysicalRun(base, pages_per_task_);
+            if (offset % entries_per_block_ == 0) {
                 ReleasePhysicalPage(reinterpret_cast<uintptr_t>(block));
                 block = nullptr;
             }
@@ -132,14 +156,34 @@ public:
 
 private:
 
+    /**
+     * @brief Locates the slot within its allocated index page.
+     * @param index Published index outside the inline prefix.
+     * @return Borrowed entry valid until tail reclamation.
+     */
     Entry& Overflow(unsigned index) noexcept {
         const unsigned offset = index - Inline;
-        return blocks_[offset / kEntries]->entries_[offset % kEntries];
+        return blocks_[offset / entries_per_block_]->entries_[offset % entries_per_block_];
     }
 
-    Task     local_[Inline];
-    Task*    timers_[Inline];
-    Block*   blocks_[(Limit - Inline + kEntries - 1) / kEntries];
+    /**
+     * @brief Inline prefix requiring no page allocation.
+     */
+    Task local_[Inline];
+
+    /**
+     * @brief Timer heap prefix for small workloads.
+     */
+    Task* timers_[Inline];
+
+    /**
+     * @brief Index pages allocated as the overflow region grows.
+     */
+    Block* blocks_[(Limit - Inline + entries_per_block_ - 1) / entries_per_block_];
+
+    /**
+     * @brief Number of fully initialized slots.
+     */
     unsigned size_;
 };
 

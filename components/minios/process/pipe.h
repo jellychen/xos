@@ -14,7 +14,9 @@ struct Process;
 struct OpenDescription;
 struct WaitQueue;
 
-/** @brief Returns unread bytes or free space at this endpoint. */
+/**
+ * @brief Returns unread bytes or free space at this endpoint.
+ */
 size_t PipeAvailable(const OpenDescription& file) noexcept;
 
 /**
@@ -22,7 +24,9 @@ size_t PipeAvailable(const OpenDescription& file) noexcept;
  */
 int ControlPipeSize(OpenDescription& file, bool resize, uint64_t bytes) noexcept;
 
-// Internal readiness marker used by the scheduler to park descriptor calls.
+/*
+ * Internal readiness marker used by the scheduler to park descriptor calls.
+ */
 constexpr int kWaitForIo = -4095;
 
 /**
@@ -34,7 +38,9 @@ constexpr int kWaitForIo = -4095;
  */
 [[nodiscard]] int OpenPipe(Process& process, uintptr_t output, unsigned flags) noexcept;
 
-/** @brief Moves or duplicates queued bytes between distinct pipes without a user copy. */
+/**
+ * @brief Moves or duplicates queued bytes between distinct pipes without a user copy.
+ */
 [[nodiscard]] int SplicePipes(Process& process, const uint64_t* args, bool duplicate) noexcept;
 
 /**

@@ -18,6 +18,7 @@ enum : uint32_t {
      * @brief PrimeCell UART on ARM boards.
      */
     kPlatformPl011 = 1,
+
     /**
      * @brief PC port or Malta CBUS 16550 UART.
      */

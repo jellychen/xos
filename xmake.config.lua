@@ -10,6 +10,7 @@ XOS_COMPONENTS = {
     common                    = true,
     comet                     = true,
     crypto                    = true,
+    seal                      = true,
     dll                       = true,
     ["flexbox-layouter"]      = true,
     ["glsl-compiler"]         = true,

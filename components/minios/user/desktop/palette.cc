@@ -6,9 +6,12 @@
 #include "user/desktop/palette.h"
 
 namespace XOS::MiniOS::User {
+
 namespace {
 
-// Bitmap metrics for paragraph glyphs and line spacing.
+/*
+ * Bitmap metrics for paragraph glyphs and line spacing.
+ */
 constexpr int kAdvance = 12;
 constexpr int kLine    = 21;
 
@@ -54,6 +57,7 @@ void PaintParagraph(
     if (columns < 1 || columns >= 96 || maxLines == 0) {
         return;
     }
+
     const int lines = CountLines(text, columns);
     const int skip  = showEnd && lines > maxLines ? lines - maxLines : 0;
     for (int row = 0; row < lines && row < skip + maxLines; ++row) {
@@ -69,6 +73,7 @@ void PaintParagraph(
         if (row < skip) {
             continue;
         }
+
         const int y = bounds.y_ + (row - skip) * kLine;
         target.DrawText(buffer, bounds.x_, y + 4, bounds.x_ + bounds.width_, kInk);
         if (caret && row == lines - 1) {

@@ -2,6 +2,7 @@
  * @file profile.cc
  * @brief Bounded syscall service sampling and end-to-end I/O latency distributions.
  */
+
 #include "process/profile.h"
 
 #include "arch/arm64/clock.h"
@@ -12,33 +13,66 @@
 #include "process/thread.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using Abi::Syscall;
-constexpr unsigned kOther = static_cast<unsigned>(Syscall::SENDFILETO) + 1;
-constexpr unsigned kChannels = static_cast<unsigned>(Latency::COUNT);
-constexpr unsigned kBins = 8;
+constexpr unsigned    kOther    = static_cast<unsigned>(Syscall::CREATE_FOREGROUND_THREAD) + 1;
+constexpr unsigned    kChannels = static_cast<unsigned>(Latency::COUNT);
+constexpr unsigned    kBins     = 8;
 constexpr const char* kLabels[] = {"read", "write", "sync", "device"};
 
-/** @brief Preserves sub-microsecond samples until the final conversion. */
+/**
+ * @brief Preserves sub-microsecond samples until the final conversion.
+ */
 uint32_t Nanoseconds(uint64_t ticks) noexcept {
     const uint64_t hz = CounterInterval(1);
     if (ticks > hz * 4) {
         return UINT32_MAX;
     }
+
     return static_cast<uint32_t>(ticks * 1000000000ull / hz);
 }
 
 }  // namespace
 
-/** @brief Owned exclusively by CPU 0. Shell commands run with all user work stopped. */
+/**
+ * @brief Owned exclusively by CPU 0. Shell commands run with all user work stopped.
+ */
 struct Profile {
+    /**
+     * @brief Pseudorandom state controlling sampling decisions.
+     */
     uint32_t random_;
+
+    /**
+     * @brief Dispatch count used for sampling statistics.
+     */
     uint32_t dispatches_;
+
+    /**
+     * @brief Number of observations per syscall category.
+     */
     uint32_t samples_[kOther + 1];
+
+    /**
+     * @brief Accumulated counter ticks per sampled category.
+     */
     uint64_t ticks_[kOther + 1];
+
+    /**
+     * @brief Latency histogram indexed by channel and duration bucket.
+     */
     uint32_t bins_[kChannels][kBins];
+
+    /**
+     * @brief Failed operations recorded per channel.
+     */
     uint32_t errors_[kChannels];
+
+    /**
+     * @brief Blocking observations recorded per channel.
+     */
     uint32_t parked_[kChannels];
 };
 
@@ -46,10 +80,12 @@ static_assert(sizeof(Profile) <= 4096);
 
 namespace {
 
-/** @brief Counts completions, including failures, in half-open latency intervals. */
+/**
+ * @brief Counts completions, including failures, in half-open latency intervals.
+ */
 void RecordLatency(Latency channel, uint64_t begin, bool failed) noexcept {
-    const uint32_t ns = Nanoseconds(CounterNow() - begin);
-    unsigned bin = 0;
+    const uint32_t ns  = Nanoseconds(CounterNow() - begin);
+    unsigned       bin = 0;
     for (unsigned boundary = 2000; bin < kBins - 1 && ns >= boundary; boundary *= 4) {
         ++bin;
     }
@@ -58,7 +94,9 @@ void RecordLatency(Latency channel, uint64_t begin, bool failed) noexcept {
     g_profile->errors_[index] += failed;
 }
 
-/** @brief Prints only observed syscall IDs. The final ID groups untranslated calls. */
+/**
+ * @brief Prints only observed syscall IDs. The final ID groups untranslated calls.
+ */
 void ReportProfile() noexcept {
     WriteText("profile dispatches ");
     WriteNumber(g_profile->dispatches_);
@@ -127,11 +165,14 @@ void ControlProfile(const char* action) noexcept {
 void DispatchSample::Start(Thread& thread, Syscall call, bool translated, bool retry) noexcept {
     Profile& profile = *g_profile;
     ++profile.dispatches_;
-    // Use the high bits to avoid synchronizing with loops of 32 syscalls.
+
+    /*
+     * Use the high bits to avoid synchronizing with loops of 32 syscalls.
+     */
     profile.random_ = profile.random_ * 1664525u + 1013904223u;
     if (!(profile.random_ >> 27)) {
-        index_ = translated && static_cast<uint64_t>(call) < kOther ?
-                 static_cast<unsigned>(call) : kOther;
+        index_ = translated && static_cast<uint64_t>(call) < kOther ? static_cast<unsigned>(call)
+                                                                    : kOther;
         begin_ = CounterNow();
     }
     if (!translated || (retry && thread.io_begin_)) {
@@ -147,10 +188,10 @@ void DispatchSample::Start(Thread& thread, Syscall call, bool translated, bool r
     case Syscall::PWRITE: channel = Latency::WRITE; break;
     case Syscall::MSYNC:
     case Syscall::FSYNC:  channel = Latency::SYNC; break;
-    default: return;
+    default:              return;
     }
     thread.io_channel_ = static_cast<unsigned>(channel);
-    thread.io_begin_ = begin_ ? begin_ : CounterNow();
+    thread.io_begin_   = begin_ ? begin_ : CounterNow();
 }
 
 void DispatchSample::Finish() noexcept {

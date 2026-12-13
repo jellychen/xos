@@ -11,13 +11,16 @@
 #include "user/include/unistd.h"
 
 namespace XOS::MiniOS::User {
+
 namespace {
 
 using Detail::Contains;
 using Detail::CopyText;
 using Detail::MatchesText;
 
-// A window presents fourteen rows; the remaining entries can be reached with arrow keys.
+/*
+ * A window presents fourteen rows; the remaining entries can be reached with arrow keys.
+ */
 constexpr int kRows           = 14;
 constexpr int kMaximumEntries = 40;
 constexpr int kRowHeight      = 23;
@@ -31,13 +34,16 @@ struct Entry {
      * @brief Stored file basename.
      */
     char name_[32];
+
     /**
      * @brief Whether clicking the entry can enter another directory.
      */
     bool directory_;
 };
 
-// State belongs to the user process and reflects the POSIX namespace.
+/*
+ * State belongs to the user process and reflects the POSIX namespace.
+ */
 constinit char        g_path[128] = "/";
 constinit char        g_preview[769]{};
 constinit Entry       g_entries[kMaximumEntries]{};
@@ -77,11 +83,13 @@ void PreviewFile(const char* name) noexcept {
         g_message = "Path is too long";
         return;
     }
+
     const int fd = open(path, O_RDONLY);
     if (fd < 0) {
         g_message = "Unable to open file";
         return;
     }
+
     const ssize_t bytes = read(fd, g_preview, sizeof(g_preview) - 1);
     static_cast<void>(close(fd));
     if (bytes <= 0) {
@@ -257,10 +265,12 @@ bool ClickFiles(Rect bounds, int x, int y) noexcept {
     if (Contains({bounds.x_ + bounds.width_ - 84, bounds.y_ + 9, 72, 26}, x, y)) {
         return Enter();
     }
+
     const int start = bounds.y_ + kToolbar + 25;
     if (!Contains({bounds.x_, start, 218, kRowHeight * kRows}, x, y)) {
         return false;
     }
+
     const int index = (y - start) / kRowHeight + g_first;
     if (index >= g_count) {
         return false;
@@ -292,6 +302,7 @@ bool KeyFiles(uint16_t code) noexcept {
         Select(g_selected - 1);
         return true;
     }
+
     return false;
 }
 

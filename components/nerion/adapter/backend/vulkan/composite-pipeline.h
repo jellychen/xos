@@ -6,6 +6,7 @@
 #ifndef NXR_ADAPTER_VULKAN_COMPOSITE_PIPELINE_H
 #define NXR_ADAPTER_VULKAN_COMPOSITE_PIPELINE_H
 
+#include "../../frame.h"
 #include "../../pass/canvas-pass.h"
 #include "../../pass/composite-pass.h"
 #include "../../pass/depth-preview-pass.h"
@@ -36,6 +37,11 @@ public:
          * @brief Sample a child image and blend it into its parent.
          */
         COMPOSITE,
+
+        /**
+         * @brief Average four mirrored color samples before storing display bytes.
+         */
+        CANVAS_RESOLVE,
 
         /**
          * @brief Add a weighted sample, including its alpha, to the current View.
@@ -216,6 +222,15 @@ public:
     void Prepare(VkDescriptorPool& pool, unsigned& capacity, std::span<VkDescriptorSet> sets) const;
 
     /**
+     * @brief Reduce a sampled four-sample attachment to the target's single-sample color.
+     * @param commands Recording command buffer after the raster-to-sampling barrier.
+     * @param target Canvas with a prepared color framebuffer.
+     * @param set Persistent descriptor for this target's multisample color.
+     */
+    void DrawCanvasResolve(
+        VkCommandBuffer commands, const VulkanSceneTarget& target, VkDescriptorSet set) const;
+
+    /**
      * @brief Bind a view's sampleable texture to its compositor descriptor.
      */
     void Bind(
@@ -232,11 +247,9 @@ public:
     /**
      * @brief Draw the prepared source into its clipped destination.
      */
-    void Draw(
-        VkCommandBuffer          commands,
-        const CompositePass&     pass,
-        const VulkanSceneTarget& target,
-        VkDescriptorSet          set) const;
+    void DrawLayers(
+        VkCommandBuffer commands, const Frame& frame, std::size_t first,
+        const VulkanSceneTarget& target, std::span<const VkDescriptorSet> sets) const;
 
     /**
      * @brief Blend one clipped batch of Canvas2D rectangles in painting order.

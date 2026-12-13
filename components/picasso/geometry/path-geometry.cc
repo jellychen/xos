@@ -336,37 +336,6 @@ void SweepBands(
 }
 
 /**
- * @brief Sweep already flattened contours without repeating curve subdivision.
- * @param contours Nonempty point chains in device space.
- * @param rule Interior rule shared by all contours.
- * @return Disjoint monotone bands split at vertices and crossings.
- * @throws std::bad_alloc When sweep storage cannot grow.
- */
-std::vector<Trapezoid> TessellateContours(std::span<const Contour> contours, FillRule rule) {
-    std::vector<Trapezoid> output;
-    if (contours.size() == 1) {
-        const auto& points = contours.front().points_;
-        if (const auto range = FindMonotoneRange(points)) {
-            if (TessellateMonotone(points, *range, output)) {
-                return output;
-            }
-        }
-    }
-    /*
-     * Reserve once before normalizing all contours into a single winding sweep.
-     */
-    std::size_t count = 0;
-    for (const auto& contour : contours) {
-        count += contour.points_.size();
-    }
-    std::vector<BandEdge> edges;
-    edges.reserve(count);
-    AppendEdges(edges, contours, 0);
-    SweepBands(edges, output, false, PathOperation::UNION, rule, FillRule::WINDING, nullptr);
-    return output;
-}
-
-/**
  * @brief Evaluates path coverage geometry before any pixels are changed.
  * @param first First operand.
  * @param second Second operand, or null for a single-path fill.
@@ -425,7 +394,8 @@ std::vector<Trapezoid> Tessellate(
             tolerance,
             contours,
             alignCoverage ? CurveSampling::COVERAGE : CurveSampling::GEOMETRY);
-        bool finished = false;
+        bool finished = contours.size() == 2 && operation == PathOperation::UNION &&
+                        TessellateNested(contours, firstRule, output);
         if (contours.size() == 1 && IncludesPathRegion(true, false, operation) &&
             contours.front().points_.size() >= 8) {
             const auto& points = contours.front().points_;

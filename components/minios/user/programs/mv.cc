@@ -23,7 +23,10 @@ bool MoveInto(const char* source, const char* directory, char (&output)[256]) no
     while (directory[length] != '\0') {
         ++length;
     }
-    // Ignore the source path's trailing separators when taking its basename.
+
+    /*
+     * Ignore the source path's trailing separators when taking its basename.
+     */
     const char* end = source;
     while (*end != '\0') {
         ++end;
@@ -83,5 +86,6 @@ int UserMain(int argc, char** argv, char** envp) noexcept {
         ReportPathError("mv", destination, errno);
         return 1;
     }
+
     return 0;
 }

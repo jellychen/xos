@@ -4,6 +4,7 @@
  */
 
 #include "process/epoll.h"
+
 #include "process/kqueue.h"
 
 #include "process/epoll-watch.h"
@@ -25,6 +26,7 @@
 namespace XOS::MiniOS::Detail {
 
 namespace {
+
 using namespace Abi;
 constexpr unsigned kExclusive = 1u << 28;
 constexpr unsigned kWakeup    = 1u << 29;
@@ -34,10 +36,23 @@ constexpr unsigned kAdd       = 1;
 constexpr unsigned kDelete    = 2;
 constexpr unsigned kModify    = 3;
 
-/** @brief compatibility AArch64 records include four bytes of padding before the opaque payload. */
+/**
+ * @brief compatibility AArch64 records include four bytes of padding before the opaque payload.
+ */
 struct Event {
+    /**
+     * @brief Readiness bits in the user event record.
+     */
     uint32_t mask_;
+
+    /**
+     * @brief Alignment gap before the user payload.
+     */
     uint32_t padding_;
+
+    /**
+     * @brief Opaque payload supplied when registering the watch.
+     */
     uint64_t data_;
 };
 
@@ -47,7 +62,9 @@ constinit KernelObjectPool<PollSet> g_sets;
 constinit KernelObjectPool<Watch>   g_watches;
 constinit Watch*                    g_peripherals = nullptr;
 
-/** @brief Identifies devices whose readiness is refreshed by a shared interrupt path. */
+/**
+ * @brief Identifies devices whose readiness is refreshed by a shared interrupt path.
+ */
 bool Peripheral(const OpenDescription& file) noexcept {
     switch (file.kind_) {
     case DescriptorKind::RING:
@@ -61,7 +78,9 @@ bool Peripheral(const OpenDescription& file) noexcept {
     }
 }
 
-/** @brief Unlinks one queued record in constant time. */
+/**
+ * @brief Unlinks one queued record in constant time.
+ */
 void Dequeue(Watch& watch) noexcept {
     if (!watch.queued_) {
         return;
@@ -74,7 +93,9 @@ void Dequeue(Watch& watch) noexcept {
     --set.ready_;
 }
 
-/** @brief Coalesces repeated notifications and rotates level-triggered entries fairly. */
+/**
+ * @brief Coalesces repeated notifications and rotates level-triggered entries fairly.
+ */
 void Enqueue(Watch& watch) noexcept {
     if (watch.queued_) {
         return;
@@ -87,11 +108,14 @@ void Enqueue(Watch& watch) noexcept {
     ++set.ready_;
 }
 
-/** @brief Reconciles sampled state and explicit producer notifications. */
+/**
+ * @brief Reconciles sampled state and explicit producer notifications.
+ */
 void Update(Watch& watch, uint16_t posted, bool& armConsole, bool allow = true) noexcept {
     if (watch.disabled_) {
         return;
     }
+
     const uint16_t ready = DescriptionEvents(*watch.file_, watch.mask_, armConsole);
     const bool     edge  = (ready & (~watch.observed_ | posted)) != 0;
     watch.observed_      = ready;
@@ -104,7 +128,9 @@ void Update(Watch& watch, uint16_t posted, bool& armConsole, bool allow = true) 
     if (watch.queued_ && (!queued || edge)) {
         auto& waiters = watch.owner_->waiters_;
         if (waiters.first_) {
-            // A single consumer owns each delivered edge. Level events can be shared.
+            /*
+             * A single consumer owns each delivered edge. Level events can be shared.
+             */
             if (watch.mask_ & (kEdge | kOneShot)) {
                 SetThreadState(*waiters.first_, ThreadState::RUNNABLE);
             } else {
@@ -117,7 +143,9 @@ void Update(Watch& watch, uint16_t posted, bool& armConsole, bool allow = true) 
     }
 }
 
-/** @brief Drops membership without holding the target open. */
+/**
+ * @brief Drops membership without holding the target open.
+ */
 void Erase(Watch& watch) noexcept {
     auto& set = *watch.owner_;
     UnlinkSubscription<&Watch::member_, &Watch::member_link_>(watch);
@@ -130,7 +158,9 @@ void Erase(Watch& watch) noexcept {
     NotifyReadiness(set, 0);
 }
 
-/** @brief Releases all interest records on final epoll close. */
+/**
+ * @brief Releases all interest records on final epoll close.
+ */
 void Release(OpenDescription& file) noexcept {
     auto& set = static_cast<PollSet&>(file);
     while (set.direct_) {
@@ -146,13 +176,16 @@ void Release(OpenDescription& file) noexcept {
     g_sets.Destroy(set);
 }
 
-/** @brief Adds, rearms or removes an interest keyed by the original fd and description. */
+/**
+ * @brief Adds, rearms or removes an interest keyed by the original fd and description.
+ */
 int Control(Process& process, PollSet& set, const uint64_t* args) noexcept {
     const unsigned op   = args[1];
     Descriptor*    slot = ResolveDescriptor(process, args[2]);
     if (!slot) {
         return -kBadDescriptor;
     }
+
     auto* file = slot->Get();
     if (file == &set || (op != kAdd && op != kDelete && op != kModify)) {
         return -kInvalid;
@@ -184,6 +217,7 @@ int Control(Process& process, PollSet& set, const uint64_t* args) noexcept {
         if (!watch) {
             return -kNoMemory;
         }
+
         watch->owner_ = &set;
         watch->file_  = file;
         watch->fd_    = args[2];
@@ -205,6 +239,7 @@ int Control(Process& process, PollSet& set, const uint64_t* args) noexcept {
     } else if (watch->mask_ & kExclusive) {
         return -kInvalid;
     }
+
     watch->mask_     = event.mask_;
     watch->data_     = event.data_;
     watch->disabled_ = false;
@@ -217,8 +252,13 @@ int Control(Process& process, PollSet& set, const uint64_t* args) noexcept {
     return 0;
 }
 
-/** @brief Polls only sets with network sources and bounds IRQ-masked work to one short burst. */
+/**
+ * @brief Polls only sets with network sources and bounds IRQ-masked work to one short burst.
+ */
 void BusyPoll(PollSet& set, Thread& thread) noexcept {
+#if defined(MINIOS_CONFIGURED) && !MINIOS_MODULE_network
+    return;
+#endif
     const auto& settings = set.parameters_;
     if (!settings.busy_poll_usecs || set.ready_ || !GetEthernetAddress() ||
         DeliverableSignals(thread)) {
@@ -229,6 +269,7 @@ void BusyPoll(PollSet& set, Thread& thread) noexcept {
                                 item->file_->kind_ != DescriptorKind::STREAM)) {
             continue;
         }
+
         const uint64_t cap    = settings.prefer_busy_poll ? 100 : 50;
         const uint64_t micros = settings.busy_poll_usecs < cap ? settings.busy_poll_usecs : cap;
         const uint64_t limit  = CounterNow() + micros * CounterInterval(1) / 1000000;
@@ -244,12 +285,15 @@ void BusyPoll(PollSet& set, Thread& thread) noexcept {
     }
 }
 
-/** @brief Waits using a restart-stable deadline and copies only ready records. */
+/**
+ * @brief Waits using a restart-stable deadline and copies only ready records.
+ */
 int Wait(Thread& thread, PollSet& set, const uint64_t* args, bool precise) noexcept {
     const int count = static_cast<int>(args[2]);
     if (count <= 0 || count > static_cast<int>(INT32_MAX / sizeof(Event))) {
         return -kInvalid;
     }
+
     const bool immediate = !precise && static_cast<int>(args[3]) == 0;
     if (precise) {
         if (int error = ReadWaitDeadline(thread, args[3])) {
@@ -279,8 +323,11 @@ int Wait(Thread& thread, PollSet& set, const uint64_t* args, bool precise) noexc
     unsigned remaining = set.ready_;
     while (remaining-- && set.first_ && copied < count) {
         Watch& watch = *set.first_;
-        // Direct producers publish all transitions under the same serializer.
-        // Devices and nested pollers can also change while sampling other sources.
+
+        /*
+         * Direct producers publish all transitions under the same serializer.
+         * Devices and nested pollers can also change while sampling other sources.
+         */
         const uint16_t ready = (watch.peripheral_link_ || (watch.mask_ & kExclusive) ||
                                 watch.file_->kind_ == DescriptorKind::EPOLL)
                                    ? DescriptionEvents(*watch.file_, watch.mask_, arm)
@@ -290,6 +337,7 @@ int Wait(Thread& thread, PollSet& set, const uint64_t* args, bool precise) noexc
             Dequeue(watch);
             continue;
         }
+
         const Event     event{ready, 0, watch.data_};
         const uintptr_t address = args[1] + sizeof(Event) * copied;
         if (address < args[1] || !thread.process_->space_.Write(address, &event, sizeof(event))) {
@@ -309,7 +357,10 @@ int Wait(Thread& thread, PollSet& set, const uint64_t* args, bool precise) noexc
     if (copied) {
         return copied;
     }
-    // Keep the temporary signal mask installed until an interrupting signal is handled.
+
+    /*
+     * Keep the temporary signal mask installed until an interrupting signal is handled.
+     */
     const bool wait = immediate ? DeliverableSignals(thread) != 0 : WaitForReadiness(thread, arm);
     return wait ? kWaitForIo : 0;
 }
@@ -346,13 +397,7 @@ WaitQueue& EpollWaitQueue(OpenDescription& file) noexcept {
     return static_cast<PollSet&>(file).waiters_;
 }
 
-void NotifyReadiness(OpenDescription& file, uint16_t events) noexcept {
-    if (file.ring_source_) {
-        NotifyRingSource(file);
-    }
-    if (file.notes_) {
-        NotifyKqueue(file, events);
-    }
+void PublishEpoll(OpenDescription& file, uint16_t events) noexcept {
     if (!file.observers_) {
         return;
     }
@@ -397,7 +442,9 @@ uint16_t EpollEvents(OpenDescription& file, bool& armConsole) noexcept {
         Update(*it, 0, armConsole);
     }
     if (set.nested_ && g_peripherals && !set.first_) {
-        // An inner console subscription must arm input even when its parent sleeps.
+        /*
+         * An inner console subscription must arm input even when its parent sleeps.
+         */
         armConsole = true;
     }
     return set.first_ ? kPollReadMask : 0;
@@ -409,10 +456,12 @@ int DispatchEpoll(Thread& thread, Syscall call, const uint64_t* args) noexcept {
         if (args[0] & ~uint64_t{kOpenCloseOnExec}) {
             return -kInvalid;
         }
+
         auto* set = g_sets.Create();
         if (!set) {
             return -kNoMemory;
         }
+
         set->kind_    = DescriptorKind::EPOLL;
         set->release_ = Release;
         set->status_  = kReadWrite;
@@ -422,10 +471,12 @@ int DispatchEpoll(Thread& thread, Syscall call, const uint64_t* args) noexcept {
         }
         return fd;
     }
+
     auto* slot = ResolveDescriptor(process, args[0]);
     if (!slot || slot->Get()->kind_ != DescriptorKind::EPOLL) {
         return slot ? -kInvalid : -kBadDescriptor;
     }
+
     auto& set = static_cast<PollSet&>(*slot->Get());
     return call == Syscall::EPOLL_CTL ? Control(process, set, args)
                                       : Wait(thread, set, args, call == Syscall::EPOLL_PWAIT2);

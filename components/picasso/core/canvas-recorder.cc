@@ -194,7 +194,7 @@ void CanvasRecorder::Play(
 
     /**
      * @brief Drops only the states created during this playback on failure or return.
-     * @param canvas Destination borrowed by the scope.
+     * @details The canvas pointer borrows the playback destination for this scope.
      */
     const auto unwind = [depth](Canvas* canvas) {
         while (canvas->saved_.size() > depth) {
@@ -327,6 +327,20 @@ void Canvas::DrawImage(const ImageSnapshot& image, Point origin, const Paint& pa
         recorder_->Add({RecordedOp::IMAGE, image.ShareRaster(), paint, origin});
     } else {
         DrawImage(image.Raster(), origin, paint);
+    }
+}
+
+/**
+ * @brief Share immutable mask pixels with a recording or sample them immediately.
+ * @param mask Source snapshot.
+ * @param origin Mask placement in user space.
+ * @param paint Image effects and compositing configuration.
+ */
+void Canvas::DrawMask(const ImageSnapshot& mask, Point origin, const Paint& paint) {
+    if (recorder_) {
+        recorder_->Add({RecordedOp::MASK, mask.ShareRaster(), paint, origin});
+    } else {
+        DrawMask(mask.Raster(), origin, paint);
     }
 }
 

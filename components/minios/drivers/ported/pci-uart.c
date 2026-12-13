@@ -2,6 +2,7 @@
  * @file pci-uart.c
  * @brief Polled 16550 for the PCI serial window supplied by the PC board.
  */
+
 #include <driver/io.h>
 #include <driver/module.h>
 #include <driver/platform_device.h>
@@ -9,7 +10,9 @@
 
 static u16* active;
 
-/** @brief Initializes the auxiliary port, leaving its interrupt source masked. */
+/**
+ * @brief Initializes the auxiliary port, leaving its interrupt source masked.
+ */
 static int uart_probe(struct platform_device* pdev) {
     struct resource* io = platform_get_resource(pdev, IORESOURCE_IO, 0);
     if (!io || resource_size(io) != 8 || active) {
@@ -31,7 +34,9 @@ static int uart_probe(struct platform_device* pdev) {
     return 0;
 }
 
-/** @brief Stops new transfers before returning the board window. */
+/**
+ * @brief Stops new transfers before returning the board window.
+ */
 static int uart_remove(struct platform_device* pdev) {
     if (platform_get_drvdata(pdev) == active) {
         active = NULL;
@@ -39,7 +44,9 @@ static int uart_remove(struct platform_device* pdev) {
     return 0;
 }
 
-/** @brief Sends one string, bounding each transmitter-ready wait. */
+/**
+ * @brief Sends one string, bounding each transmitter-ready wait.
+ */
 int MiniOSAuxWrite(const char* text) {
     if (!active) {
         return -ENODEV;
@@ -56,7 +63,9 @@ int MiniOSAuxWrite(const char* text) {
     return 0;
 }
 
-/** @brief Returns one incoming byte or a negative result when unavailable. */
+/**
+ * @brief Returns one incoming byte or a negative result when unavailable.
+ */
 int MiniOSAuxRead(void) {
     return active && (inb(*active + 5) & 1) ? inb(*active) : -ENXIO;
 }

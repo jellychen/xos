@@ -35,23 +35,41 @@ MiniOSEnterForeground:
     mov r12, #0
     movs pc, lr
 
+/* Save banked user SP/LR as well as PC and the complete interrupted CPSR. */
+.macro save_frame
+    sub sp, sp, #72
+    stmia sp, {r0-r12}
+    add r0, sp, #52
+    stmia r0, {sp, lr}^
+    nop
+    str lr, [sp, #60]
+    mrs r0, spsr
+    str r0, [sp, #64]
+.endm
+
+.macro restore_frame
+    ldr r0, [sp, #64]
+    msr spsr_cxsf, r0
+    ldr lr, [sp, #60]
+    add r0, sp, #52
+    ldmia r0, {sp, lr}^
+    nop
+    ldmia sp, {r0-r12}
+    add sp, sp, #72
+    movs pc, lr
+.endm
+
 .global MiniOSArmForegroundSvc
 .type MiniOSArmForegroundSvc, %function
 MiniOSArmForegroundSvc:
-    /* Supervisor SP still points at the saved kernel function frame. */
-    push {r0-r3, r12, lr}
-    mrs r0, spsr
+    save_frame
     and r0, r0, #31
     cmp r0, #0x10
     bne MiniOSArmKernelFault
-    ldr r1, [sp]
-    ldr r2, [sp, #4]
-    ldr r3, [sp, #8]
-    ldr r0, [sp, #16]
-    bl MiniOSForegroundSyscall
-    str r0, [sp]
-    pop {r0-r3, r12, lr}
-    movs pc, lr
+    mov r0, sp
+    mov r1, #0
+    bl MiniOSForegroundGate
+    restore_frame
 
 .global MiniOSArmForegroundFault
 .type MiniOSArmForegroundFault, %function
@@ -60,29 +78,38 @@ MiniOSArmForegroundFault:
     and r0, r0, #31
     cmp r0, #0x10
     bne MiniOSArmKernelFault
-    mov r0, #139
-    b .Lresume_kernel
+    /* A failed child never resumes. Restore the next task from supervisor mode. */
+    cpsid if
+    cps #0x13
+    sub sp, sp, #72
+    mov r0, sp
+    mov r1, #2
+    bl MiniOSForegroundGate
+    restore_frame
 
 .global MiniOSArmForegroundIrq
 .type MiniOSArmForegroundIrq, %function
 MiniOSArmForegroundIrq:
     /* The platform IRQ shim saved r0 before inspecting SPSR. */
     pop {r0}
-    push {r0-r3, r12, lr}
+    sub lr, lr, #4
+    save_frame
     bl MiniOSArmForegroundInterrupt
     cmp r0, #0
-    bne .Lexpired
-    pop {r0-r3, r12, lr}
-    subs pc, lr, #4
-.Lexpired:
-    add sp, sp, #24
-    mov r0, #124
-    b .Lresume_kernel
+    beq .Lrestore
+    mov r0, sp
+    mov r1, #1
+    bl MiniOSForegroundGate
+.Lrestore:
+    restore_frame
 
 .global MiniOSLeaveForeground
 .type MiniOSLeaveForeground, %function
 MiniOSLeaveForeground:
-    /* The syscall shim saved six words, and the C call may have allocated stack space. */
+    cpsid if
+    cps #0x12
+    ldr sp, =__irq_stack_top
+    cps #0x13
     ldr sp, =MiniOSArmSavedForegroundStack
     ldr sp, [sp]
     b .Lresume_kernel
@@ -97,3 +124,85 @@ MiniOSLeaveForeground:
 .global MiniOSArmSavedForegroundStack
 MiniOSArmSavedForegroundStack:
     .skip 4
+
+#if __ARM_ARCH >= 7
+.section .text, "ax"
+/* PSCI CPU_ON, HVC conduit on virt. Both kernel instruction sets call this A32 stub. */
+.global MiniOSArmCpuOn
+.type MiniOSArmCpuOn, %function
+MiniOSArmCpuOn:
+    dsb sy
+    hvc #0
+    bx lr
+
+.global MiniOSArmSecondary
+.type MiniOSArmSecondary, %function
+MiniOSArmSecondary:
+    cpsid if, #0x13
+    mov sp, r0
+    adr r0, .Lworker_vectors
+    mcr p15, 0, r0, c12, c0, 0
+    isb
+    mrc p15, 0, r0, c0, c0, 5
+    and r0, r0, #255
+    bl MiniOSArmWorker
+
+.align 5
+.Lworker_vectors:
+    b .
+    b .Lworker_fault
+    b .Lworker_svc
+    b .Lworker_fault
+    b .Lworker_fault
+    b .
+    b .Lworker_irq
+    b .
+
+/* The SVC stack owns the C continuation even when IRQ or abort mode traps. */
+.global MiniOSArmSlice
+.type MiniOSArmSlice, %function
+MiniOSArmSlice:
+    push {r0, r4-r11, lr}
+    ldr r1, [r0, #64]
+    msr spsr_cxsf, r1
+    ldr lr, [r0, #60]
+    add r1, r0, #52
+    ldmia r1, {sp, lr}^
+    nop
+    ldmia r0, {r0-r12}
+    movs pc, lr
+
+.Lworker_irq:
+    sub lr, lr, #4
+    srsdb sp!, #0x13
+    cpsid if, #0x13
+    push {r0-r12}
+    mov r0, #1
+    b .Lworker_save
+.Lworker_fault:
+    cpsid if, #0x13
+    mov r0, #2
+    pop {r1, r4-r11, pc}
+.Lworker_svc:
+    srsdb sp!, #0x13
+    push {r0-r12}
+    mov r0, #0
+.Lworker_save:
+    ldr r1, [sp, #60]
+    mov r2, #0
+1:
+    ldr r3, [sp, r2]
+    str r3, [r1, r2]
+    add r2, r2, #4
+    cmp r2, #52
+    blo 1b
+    add r2, r1, #52
+    stmia r2, {sp, lr}^
+    nop
+    ldr r2, [sp, #52]
+    ldr r3, [sp, #56]
+    str r2, [r1, #60]
+    str r3, [r1, #64]
+    add sp, sp, #60
+    pop {r1, r4-r11, pc}
+#endif

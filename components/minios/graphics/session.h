@@ -19,7 +19,13 @@ void InitializeGraphicalSession() noexcept;
 /**
  * @brief Reports whether the selected virtual machine has a display and input.
  */
+#if defined(MINIOS_CONFIGURED) && !MINIOS_MODULE_desktop
+[[nodiscard]] constexpr bool HasGraphicalSession() noexcept {
+    return false;
+}
+#else
 [[nodiscard]] bool HasGraphicalSession() noexcept;
+#endif
 
 /**
  * @brief Releases the display when its owning process exits.

@@ -3,6 +3,8 @@
  * @brief AArch64 process creation, priority scheduling and syscall dispatch.
  */
 
+#include "process/process.h"
+
 #include "process/epoll.h"
 #include "process/elf-reader.h"
 #include "process/profile.h"
@@ -10,7 +12,6 @@
 #include "process/kqueue.h"
 #include "process/io-ring.h"
 #include "process/event-fd.h"
-#include "process/process.h"
 
 #include "drivers/virtio-input.h"
 #include "graphics/session.h"
@@ -36,9 +37,11 @@
 #include "process/event-wait.h"
 #include "process/entropy.h"
 #include "process/futex.h"
+#include "abi/futex.h"
 #include "process/io-wait.h"
 #include "net/local-socket.h"
 #include "process/pipe.h"
+#include "process/file-lock.h"
 #include "process/pty.h"
 #include "process/ready-queue.h"
 #include "process/signal.h"
@@ -61,47 +64,72 @@
 #include "net/ipv4.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using namespace Abi;
 
-// Fallback task counts and guarded native stack geometry for nested signal frames.
-constexpr unsigned kSmallProcessCount = 6;
-constexpr unsigned kSmallThreadCount = 16;
-constexpr unsigned kStackPages   = 4;
-constexpr unsigned kTimer        = kVirtualTimerIrq;
-constexpr int64_t  kBlocked      = -4096;
+/*
+ * Fallback task counts and guarded native stack geometry for nested signal frames.
+ */
+constexpr unsigned  kSmallProcessCount = 6;
+constexpr unsigned  kSmallThreadCount  = 16;
+constexpr unsigned  kStackPages        = 4;
+constexpr unsigned  kInterpreterPages  = 64;
+constexpr uintptr_t kInterpreterStack  = kNativeStackStart;
 
-// CPU 0 owns and mutates the scheduler, address spaces and device state. Workers
-// borrow a user thread for one slice and return to CPU 0 for system calls.
+constexpr unsigned kTimer   = kVirtualTimerIrq;
+constexpr int64_t  kBlocked = -4096;
+
+/*
+ * CPU 0 owns and mutates the scheduler, address spaces and device state. Workers
+ * borrow a user thread for one slice and return to CPU 0 for system calls.
+ */
 constexpr unsigned kMaxSlots =
     (kNativeStackEnd - kNativeStackStart) / ((kStackPages + 1) * kUserPage);
 constinit TaskTable<Process, kSmallProcessCount, kMaxSlots> g_tasks{};
-constinit TaskTable<Thread, kSmallThreadCount, kMaxSlots> g_threads{};
-constinit AddressSpace g_exec_stage{};
-constinit unsigned     g_nextTaskId    = 1;
-constinit unsigned     g_current       = 0;
-constinit unsigned     g_initialPid    = 0;
-constinit unsigned     g_initialStatus = 0;
-constinit unsigned     g_timerIrqs     = 0;
-// Only the boot scheduler owns the launch window. Never carry it across a switch.
-constinit Thread*      g_creator       = nullptr;
-constinit bool         g_timerArmed    = false;
-// A direct handoff may share an existing short timer but must not extend it.
-constinit bool         g_handoffTimer  = false;
+constinit TaskTable<Thread, kSmallThreadCount, kMaxSlots>   g_threads{};
+constinit AddressSpace                                      g_exec_stage{};
+constinit unsigned                                          g_nextTaskId    = 1;
+constinit unsigned                                          g_current       = 0;
+constinit unsigned                                          g_initialPid    = 0;
+constinit unsigned                                          g_initialStatus = 0;
+constinit unsigned                                          g_timerIrqs     = 0;
 
-// A queue or mask change may allow a parked thread to accept a pending signal.
+/*
+ * Only the boot scheduler owns the launch window. Never carry it across a switch.
+ */
+constinit Thread* g_creator    = nullptr;
+constinit bool    g_timerArmed = false;
+
+/*
+ * A direct handoff may share an existing short timer but must not extend it.
+ */
+constinit bool g_handoffTimer = false;
+
+/*
+ * A queue or mask change may allow a parked thread to accept a pending signal.
+ */
 constinit bool g_signalSelectionPending = false;
 
-// Head of the contexts currently lent to secondary CPUs, owned by the boot CPU.
+/*
+ * Head of the contexts currently lent to secondary CPUs, owned by the boot CPU.
+ */
 constinit Thread* g_workerLeases = nullptr;
-// A leased thread's accounted runtime stays constant until collection.
+
+/*
+ * A leased thread's accounted runtime stays constant until collection.
+ */
 constinit Thread* g_floorWorker = nullptr;
 
-// Last scheduler deadline published to the timer shared with network events.
+/*
+ * Last scheduler deadline published to the timer shared with network events.
+ */
 constinit uint64_t g_armedThreadDeadline = 0;
 
-// Boot CPU's current ordinary interval and the minimum lag for wakeup preemption.
+/*
+ * Boot CPU's current ordinary interval and the minimum lag for wakeup preemption.
+ */
 constinit uint64_t g_bootRunStart   = 0;
 constinit uint64_t g_wakePreemptLag = 0;
 
@@ -122,7 +150,9 @@ Process* AllocateProcessSlot() noexcept {
     return process;
 }
 
-/** @brief Adds one thread slot with its permanent stack and scheduler index. */
+/**
+ * @brief Adds one thread slot with its permanent stack and scheduler index.
+ */
 Thread* GrowThreads() noexcept {
     Thread* slot = g_threads.Grow();
     if (slot) {
@@ -131,7 +161,9 @@ Thread* GrowThreads() noexcept {
     return slot;
 }
 
-/** @brief Reclaims only removed slots at scheduler boundaries, never during traversal. */
+/**
+ * @brief Reclaims only removed slots at scheduler boundaries, never during traversal.
+ */
 void TrimTasks() noexcept {
     g_threads.Trim([](const Thread& thread) { return thread.state_ == ThreadState::FREE; });
     if (g_current >= g_threads.Size()) {
@@ -177,6 +209,72 @@ void UpdateFairClock() noexcept {
     AdvanceFairClock(g_floorWorker ? g_floorWorker->virtual_runtime_ : UINT64_MAX);
 }
 
+bool QueueSchedulerSignal(SignalQueue& queue, SignalInfo info) noexcept;
+
+bool TimedBudget(const Thread& thread) noexcept {
+    const auto& limits = thread.process_->limits_;
+    return limits.cpu_.rlim_cur != RLIM_INFINITY ||
+           (thread.priority_ && limits.rttime_.rlim_cur != RLIM_INFINITY);
+}
+
+/**
+ * @brief Apply soft warnings once a second and enforce the hard bound at a slice boundary.
+ */
+void ChargeCpu(Thread& thread, uint64_t ticks) noexcept {
+    auto& process = *thread.process_;
+    process.cpu_ticks_ += ticks;
+    if (thread.priority_) {
+        thread.realtime_ticks_ += ticks;
+    }
+    if (!TimedBudget(thread)) {
+        return;
+    }
+
+    const auto frequency = CounterInterval(1);
+    auto       check = [&](const rlimit& limit, uint64_t elapsed, uint64_t& next, uint64_t scale) {
+        if (limit.rlim_cur == RLIM_INFINITY) {
+            return;
+        }
+
+        const uint64_t units =
+            elapsed / frequency * scale + elapsed % frequency * scale / frequency;
+        if (units >= limit.rlim_max) {
+            QueueSchedulerSignal(process.pending_signals_, {kSigKill, 128, 0, 0, 0});
+        } else if (units >= limit.rlim_cur && elapsed >= next) {
+            next = elapsed + frequency;
+            if (!IgnoresSignal(process, kSigCpuTime)) {
+                QueueSchedulerSignal(process.pending_signals_, {kSigCpuTime, 128, 0, 0, 0});
+            }
+        }
+    };
+    check(process.limits_.cpu_, process.cpu_ticks_, process.next_cpu_warning_, 1);
+    if (thread.priority_) {
+        check(process.limits_.rttime_, thread.realtime_ticks_, thread.next_rt_warning_, 1000000);
+    }
+}
+
+/**
+ * @brief Applies a fixed-point service cost only to measured execution time.
+ * @param thread Thread owning the completed slice.
+ * @param ticks Elapsed hardware counter ticks.
+ * @return Virtual ticks with approximately twice the cost every four nice steps.
+ */
+uint64_t WeightedTicks(const Thread& thread, uint64_t ticks) noexcept {
+    const int adjustment = thread.process_->nice_;
+    if (!adjustment || !ticks || thread.priority_) {
+        return ticks;
+    }
+
+    /*
+     * A small quarter-step table avoids floating point in the scheduler.
+     * Offsetting by twenty keeps both shifts nonnegative even at maximum weight.
+     */
+    constexpr unsigned kCosts[] = {256, 304, 362, 431};
+    const unsigned     index    = adjustment + 20;
+    const auto         scaled   = ticks * (kCosts[index % 4] << (index / 4));
+    return (scaled + 8191) >> 13;
+}
+
 /**
  * @brief Accounts CPU 0 before changing which ordinary contexts can compete for it.
  */
@@ -184,17 +282,17 @@ void AccountBootRuntime() noexcept {
     if (g_bootRunStart != 0) {
         const uint64_t elapsed = CounterNow() - g_bootRunStart;
         g_bootRunStart         = 0;
-        ChargeRuntime(g_threads[g_current], elapsed);
+        ChargeCpu(g_threads[g_current], elapsed);
+        ChargeRuntime(g_threads[g_current], WeightedTicks(g_threads[g_current], elapsed));
         UpdateFairClock();
     }
 }
 
 /**
- * @brief Opens an ordinary CPU interval on return to user execution.
- * @param thread Context selected on the boot CPU.
+ * @brief Opens an accounting interval on return to user execution.
  */
-void ResumeBootRuntime(const Thread& thread) noexcept {
-    if (thread.priority_ == 0 && g_bootRunStart == 0) {
+void ResumeBootRuntime() noexcept {
+    if (g_bootRunStart == 0) {
         g_bootRunStart = CounterNow();
     }
 }
@@ -211,18 +309,21 @@ void CollectWorkers() noexcept {
             if (g_floorWorker == thread) {
                 g_floorWorker = nullptr;
             }
-            ChargeRuntime(*thread, thread->slice_ticks_);
-            thread->next_lease_ = nullptr;
-            thread->leased_cpu_ = 0;
+            ChargeCpu(*thread, thread->slice_ticks_);
+            ChargeRuntime(*thread, WeightedTicks(*thread, thread->slice_ticks_));
+            thread->next_lease_      = nullptr;
+            thread->leased_cpu_      = 0;
             thread->exclusive_space_ = false;
-            thread->lease_page_ = 0;
+            thread->lease_page_      = 0;
             if (thread->worker_wait_) {
                 thread->worker_wait_ = false;
                 if (thread->futex_mask_) {
                     thread->parked_call_ = ThreadState::FUTEX;
                     SetThreadState(*thread, ThreadState::FUTEX);
                 } else {
-                    // The scheduler already detached this waiter while the worker exited.
+                    /*
+                     * The scheduler already detached this waiter while the worker exited.
+                     */
                     thread->frame_.registers_[0] = 0;
                 }
             }
@@ -248,7 +349,10 @@ void QuiesceProcess(const Process& process) noexcept {
             RecallCpuWork(thread->leased_cpu_);
         }
     }
-    // A worker publishes its result after leaving user mappings, before sending the wakeup.
+
+    /*
+     * A worker publishes its result after leaving user mappings, before sending the wakeup.
+     */
     while (process.workers_) {
         CollectWorkers();
         if (process.workers_) {
@@ -265,6 +369,7 @@ void PreemptLowerPriorityWorker(unsigned priority) noexcept {
     if (priority == 0) {
         return;
     }
+
     const Thread* lowest = nullptr;
     for (const Thread* thread = g_workerLeases; thread != nullptr; thread = thread->next_lease_) {
         if (thread->priority_ < priority && !CompletedCpuWork(thread->leased_cpu_)) {
@@ -277,7 +382,9 @@ void PreemptLowerPriorityWorker(unsigned priority) noexcept {
     }
 }
 
-/** @brief Batches ordinary sibling starts only while a short deadline can be guaranteed. */
+/**
+ * @brief Batches ordinary sibling starts only while a short deadline can be guaranteed.
+ */
 void GroupThreadLaunch(Thread& creator, Thread& child) noexcept {
     if (CpuCount() > 1 && !creator.priority_ && !child.priority_ &&
         (!g_timerArmed || g_handoffTimer)) {
@@ -293,7 +400,7 @@ void GroupThreadLaunch(Thread& creator, Thread& child) noexcept {
  * @return True if a short local handoff needs an early timer.
  */
 bool StartWorkerSlices(bool groupWake) noexcept {
-    Thread& current = g_threads[g_current];
+    Thread& current        = g_threads[g_current];
     current.local_handoff_ = Handoff::NONE;
     if (CpuCount() == 1) {
         return false;
@@ -306,26 +413,33 @@ bool StartWorkerSlices(bool groupWake) noexcept {
             DeliverableSignals(thread) != 0) {
             continue;
         }
+
         const unsigned cpu = SelectWorker(thread.priority_);
         if (!cpu) {
             PreemptLowerPriorityWorker(thread.priority_);
             break;
         }
-        // Repeated stack mappings during pthread_create would immediately recall
-        // each new worker. Keep only the new siblings until the first short timer.
+
+        /*
+         * Repeated stack mappings during pthread_create would immediately recall
+         * each new worker. Keep only the new siblings until the first short timer.
+         */
         if (thread.local_handoff_ == Handoff::START && g_creator == &current &&
             thread.process_ == current.process_ && !thread.priority_ && !current.priority_ &&
             (!g_timerArmed || g_handoffTimer)) {
             handoff = true;
             continue;
         }
-        const bool group = groupWake && thread.local_handoff_ == Handoff::FUTEX;
-        const bool pipe  = !handoff && thread.local_handoff_ == Handoff::PIPE;
+
+        const bool group      = groupWake && thread.local_handoff_ == Handoff::FUTEX;
+        const bool pipe       = !handoff && thread.local_handoff_ == Handoff::PIPE;
         thread.local_handoff_ = Handoff::NONE;
         if ((group || pipe) && thread.process_ == current.process_ && !thread.priority_ &&
             !current.priority_ && (!g_timerArmed || g_handoffTimer)) {
-            // The first wake arms one deadline. Later wakes cannot extend it.
-            // A timer interrupt or blocking syscall ends the group unconditionally.
+            /*
+             * The first wake arms one deadline. Later wakes cannot extend it.
+             * A timer interrupt or blocking syscall ends the group unconditionally.
+             */
             if (group) {
                 thread.local_handoff_ = Handoff::FUTEX;
             }
@@ -333,7 +447,7 @@ bool StartWorkerSlices(bool groupWake) noexcept {
             continue;
         }
         SaveMigratingFpsimd(thread.fpsimd_);
-        thread.leased_cpu_ = cpu;
+        thread.leased_cpu_      = cpu;
         thread.exclusive_space_ = thread.process_->threads_ == &thread && !thread.process_next_;
         InsertSubscription<&Thread::next_lease_, &Thread::lease_link_>(g_workerLeases, thread);
         InsertSubscription<&Thread::next_worker_, &Thread::worker_link_>(
@@ -369,6 +483,7 @@ bool RunnableForSignal(const Thread& thread) noexcept {
         thread.state_ == ThreadState::VFORK || Leased(thread)) {
         return false;
     }
+
     const bool accepting = thread.state_ == ThreadState::SIGNAL_WAIT &&
                            (PendingSignals(thread) & thread.wait_signals_) != 0;
     return (!thread.process_->stopped_ && accepting) || DeliverableSignals(thread) != 0;
@@ -383,24 +498,26 @@ void ArmTimer(bool handoff) noexcept {
     if (g_timerArmed) {
         return;
     }
+
     const Thread& current = g_threads[g_current];
     const Thread* peer    = FirstReadyThread();
     if (peer == &current) {
         peer = NextReadyThread(current);
     }
-    if (!g_signalSelectionPending && (peer == nullptr || peer->priority_ < current.priority_)) {
+    if (!TimedBudget(current) && !g_signalSelectionPending &&
+        (peer == nullptr || peer->priority_ < current.priority_)) {
         return;
     }
     uint64_t frequency;
     asm volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
     constexpr unsigned kLaunchHz  = 5000;
     constexpr unsigned kHandoffHz = 20000;
-    const unsigned divisor = handoff ? (g_creator ? kLaunchHz : kHandoffHz) : 100;
+    const unsigned     divisor    = handoff ? (g_creator ? kLaunchHz : kHandoffHz) : 100;
     asm volatile("msr cntv_tval_el0, %0; msr cntv_ctl_el0, %1; isb"
                  :
                  : "r"(frequency / divisor), "r"(1ull)
                  : "memory");
-    g_timerArmed = true;
+    g_timerArmed   = true;
     g_handoffTimer = handoff;
 }
 
@@ -414,7 +531,9 @@ Thread* FindRunnable() noexcept {
         return ready;
     }
 
-    // Signal delivery can make a parked thread runnable or end a stopped process.
+    /*
+     * Signal delivery can make a parked thread runnable or end a stopped process.
+     */
     Thread* recipient = nullptr;
     for (unsigned offset = 1; offset <= g_threads.Size(); ++offset) {
         Thread& thread = g_threads[(g_current + offset) % g_threads.Size()];
@@ -427,6 +546,7 @@ Thread* FindRunnable() noexcept {
     if (recipient != nullptr && (ready == nullptr || recipient->priority_ >= ready->priority_)) {
         return recipient;
     }
+
     return ready;
 }
 
@@ -481,9 +601,18 @@ void RefreshDeadlines() noexcept {
     }
     uint64_t earliest = next == nullptr ? 0 : next->deadline_;
     UpdateEventTimers();
+#if MINIOS_MODULE_kqueue
     const uint64_t queueTimer = RefreshKqueues();
+#else
+    constexpr uint64_t queueTimer = 0;
+#endif
+#if MINIOS_MODULE_io_uring
     RefreshRingPolls();
-    // A deferred timerfd read can rearm the only remaining periodic deadline.
+#endif
+
+    /*
+     * A deferred timerfd read can rearm the only remaining periodic deadline.
+     */
     const uint64_t timer = NextEventDeadline();
     if (queueTimer && (!earliest || queueTimer < earliest)) {
         earliest = queueTimer;
@@ -492,7 +621,9 @@ void RefreshDeadlines() noexcept {
         earliest = timer;
     }
     if (earliest != 0 || g_armedThreadDeadline != 0) {
-        // An earlier network event may have acknowledged and disarmed the shared timer.
+        /*
+         * An earlier network event may have acknowledged and disarmed the shared timer.
+         */
         SetThreadDeadline(earliest);
         g_armedThreadDeadline = earliest;
     }
@@ -538,6 +669,7 @@ Thread* NewThread(Process& process, uintptr_t entry, uintptr_t arg0, uintptr_t a
     if (entry % 4 != 0 || !process.space_.Allows(entry, 4, MemoryAccess::EXECUTE)) {
         return nullptr;
     }
+
     const unsigned existing = g_threads.Size();
     for (unsigned index = 0; index <= existing; ++index) {
         Thread* slot = index == existing ? GrowThreads() : &g_threads[index];
@@ -548,6 +680,7 @@ Thread* NewThread(Process& process, uintptr_t entry, uintptr_t arg0, uintptr_t a
         if (thread.state_ != ThreadState::FREE) {
             continue;
         }
+
         const uintptr_t stack = StackBase(index);
         if (!process.space_.Map(stack, kStackPages, MemoryAccess::READ_WRITE)) {
             continue;
@@ -563,6 +696,7 @@ Thread* NewThread(Process& process, uintptr_t entry, uintptr_t arg0, uintptr_t a
         thread.frame_.registers_[1] = arg1;
         return &thread;
     }
+
     return nullptr;
 }
 
@@ -574,31 +708,37 @@ Thread* NewThread(Process& process, uintptr_t entry, uintptr_t arg0, uintptr_t a
 void ReleaseStack(Thread& thread, ThreadState state) noexcept {
     DiscardFpsimd(thread.fpsimd_);
     if (thread.managed_stack_ != 0) {
-        thread.process_->space_.Unmap(thread.managed_stack_, kStackPages);
+        thread.process_->space_.Unmap(
+            thread.managed_stack_,
+            thread.managed_stack_ == kInterpreterStack ? kInterpreterPages : kStackPages);
     }
     SetThreadState(thread, state);
 }
 
-// Advice enrolls donors without allocating storage. Unmapping a cold page
-// on a worker can only shrink this set, so stale hints can be pruned lazily.
-constinit Process* g_nextDonor = nullptr;
+/*
+ * Advice enrolls donors without allocating storage. Unmapping a cold page
+ * on a worker can only shrink this set, so stale hints can be pruned lazily.
+ */
+constinit Process* g_nextDonor  = nullptr;
 constinit unsigned g_donorCount = 0;
 
-/** @brief Refreshes the reclaim queue after a change to a quiescent address space. */
+/**
+ * @brief Refreshes the reclaim queue after a change to a quiescent address space.
+ */
 void UpdateDonor(Process& process) noexcept {
     if (process.idle_since_ || process.space_.HasColdPair()) {
         if (process.next_donor_) {
             return;
         }
         if (!g_nextDonor) {
-            g_nextDonor = &process;
+            g_nextDonor             = &process;
             process.previous_donor_ = &process;
-            process.next_donor_ = &process;
+            process.next_donor_     = &process;
         } else {
-            Process* tail = g_nextDonor->previous_donor_;
-            process.previous_donor_ = tail;
-            process.next_donor_ = g_nextDonor;
-            tail->next_donor_ = &process;
+            Process* tail                = g_nextDonor->previous_donor_;
+            process.previous_donor_      = tail;
+            process.next_donor_          = g_nextDonor;
+            tail->next_donor_            = &process;
             g_nextDonor->previous_donor_ = &process;
         }
         ++g_donorCount;
@@ -608,8 +748,8 @@ void UpdateDonor(Process& process) noexcept {
         }
         process.previous_donor_->next_donor_ = process.next_donor_;
         process.next_donor_->previous_donor_ = process.previous_donor_;
-        process.previous_donor_ = nullptr;
-        process.next_donor_ = nullptr;
+        process.previous_donor_              = nullptr;
+        process.next_donor_                  = nullptr;
         --g_donorCount;
     }
 }
@@ -659,6 +799,7 @@ void LinkChild(Process& child, Process* parent) noexcept {
     if (parent == nullptr) {
         return;
     }
+
     child.parent_       = parent;
     child.next_sibling_ = parent->first_child_;
     if (parent->first_child_ != nullptr) {
@@ -697,11 +838,13 @@ bool NotifyChild(Process& child, int code, unsigned detail) noexcept {
     if (parent == nullptr || parent->exited_) {
         return false;
     }
+
     const SignalAction& action     = parent->signals_[kSigChild - 1];
     const bool          transition = code == 5 || code == 6;
     if ((!transition || (action.flags_ & kSaNoChildStop) == 0) &&
         !IgnoresSignal(*parent, kSigChild)) {
-        QueueSchedulerSignal(parent->pending_signals_, {kSigChild, code, parent->LocalId(child.id_), detail, 0});
+        QueueSchedulerSignal(
+            parent->pending_signals_, {kSigChild, code, parent->LocalId(child.id_), detail, 0});
     }
     WakeWaiters(child.status_waiters_);
     WakeWaiters(parent->child_waiters_);
@@ -714,15 +857,30 @@ bool NotifyChild(Process& child, int code, unsigned detail) noexcept {
  * @param status Encoded waitpid status.
  */
 void ExitProcess(Process& process, unsigned status) noexcept {
+    if (process.limits_.core_.rlim_cur &&
+        (status == 4 || status == 5 || status == 6 || status == 7 || status == 8 ||
+         status == kSigSegv) &&
+        process.threads_) {
+        const auto* current = &g_threads[g_current];
+        const auto* thread  = current->process_ == &process ? current : process.threads_;
+        if (WriteCore(process, thread->frame_, status)) {
+            status |= 0x80;
+        }
+    }
+
     ResumeVforkParent(process);
+#if MINIOS_MODULE_desktop
     ReleaseGraphicalSession(process.id_);
+#endif
     process.status_ = status;
     process.exited_ = true;
     const bool init = process.namespace_id_ && process.id_ == process.namespace_id_;
     if (init) {
-        // No nested namespaces. Tear down members on CPU 0 after collecting
-        // every worker using their address spaces. The outer parent only
-        // observes the init exit after all member resources have been retired.
+        /*
+         * No nested namespaces. Tear down members on CPU 0 after collecting
+         * every worker using their address spaces. The outer parent only
+         * observes the init exit after all member resources have been retired.
+         */
         for (Process& member : g_tasks) {
             if (member.id_ && !member.exited_ && member.namespace_id_ == process.id_) {
                 if (member.workers_) {
@@ -734,9 +892,14 @@ void ExitProcess(Process& process, unsigned status) noexcept {
     }
     ForgetSemaphoreMappings(process);
     ReleasePtySession(process.id_);
+#if MINIOS_MODULE_io_uring
     ForgetRingOwner(process);
+#endif
     CloseDescriptors(process);
-    // Switch roots before releasing frames belonging to the outgoing translation table.
+
+    /*
+     * Switch roots before releasing frames belonging to the outgoing translation table.
+     */
     ActivateKernelMemory();
     process.space_.Reset();
     process.idle_since_ = 0;
@@ -768,7 +931,11 @@ void ExitProcess(Process& process, unsigned status) noexcept {
     }
     const unsigned terminating = status & 0x7f;
     const bool     autoReap    = NotifyChild(
-        process, terminating == 0 ? 1 : 2, terminating == 0 ? status >> 8 : terminating);
+        process,
+        terminating == 0  ? 1
+        : (status & 0x80) ? 3
+                          : 2,
+        terminating == 0 ? status >> 8 : terminating);
     if (process.id_ == g_initialPid) {
         g_initialStatus = status;
     }
@@ -832,6 +999,7 @@ int ReadVector(
         if (count == kStartupStrings) {
             return -kArgsTooBig;
         }
+
         const int result = ReadString(space, string, strings[count], kStartupBytes, kArgsTooBig);
         if (result != 0) {
             return result;
@@ -873,12 +1041,14 @@ bool StoreVector(
  */
 const RomFile* NativeInterpreter(const RomFile& program) noexcept {
     ElfReader reader{};
-    if (!reader.Open(program.bytes_, program.Size(), 183, true, true, true) || reader.count_ > 128) {
+    if (!reader.Open(program.bytes_, program.Size(), 183, true, true, true) ||
+        reader.count_ > 128) {
         return nullptr;
     }
-    constexpr char path[] = "/bin/ld-mini";
-    bool interpreter = false;
-    bool entry = false;
+
+    constexpr char path[]      = "/bin/ld-mini";
+    bool           interpreter = false;
+    bool           entry       = false;
     for (size_t i = 0; i < reader.count_; ++i) {
         ElfSegment segment{};
         if (!reader.Read(i, segment)) {
@@ -886,7 +1056,8 @@ const RomFile* NativeInterpreter(const RomFile& program) noexcept {
         }
         if (segment.type_ == 3) {
             if (interpreter || segment.bytes_ != sizeof(path) ||
-                !MatchesText(reinterpret_cast<const char*>(program.bytes_ + segment.offset_), path)) {
+                !MatchesText(
+                    reinterpret_cast<const char*>(program.bytes_ + segment.offset_), path)) {
                 return nullptr;
             }
             interpreter = true;
@@ -899,7 +1070,8 @@ const RomFile* NativeInterpreter(const RomFile& program) noexcept {
     if (!entry || !interpreter) {
         return nullptr;
     }
-    const int index = FindRomFile(path + 5);
+
+    const int   index  = FindRomFile(path + 5);
     const auto* loader = index >= 0 ? GetRomFile(index) : nullptr;
     return loader && loader->executable_ && !loader->compat_abi_ ? loader : nullptr;
 }
@@ -919,7 +1091,7 @@ int PrepareProgram(
     unsigned       slot,
     const RomFile& executable,
     const Startup& startup) noexcept {
-    ElfImage  image{};
+    ElfImage    image{};
     const auto* target = &executable;
     if (!executable.compat_abi_ && executable.Size() >= 64 && executable.bytes_[16] == 3) {
         target = NativeInterpreter(executable);
@@ -935,12 +1107,16 @@ int PrepareProgram(
         space.Reset();
         return -kNoMemory;
     }
-    const uintptr_t base = StackBase(slot);
-    if (!space.Map(base, kStackPages, MemoryAccess::READ_WRITE)) {
+
+    const bool      large = executable.compat_abi_ && image.entry_ >= kLargeImageBase;
+    const uintptr_t base  = large ? kInterpreterStack : StackBase(slot);
+    const unsigned  pages = large ? kInterpreterPages : kStackPages;
+    const auto      mode = large ? AddressSpace::Mapping::DEFERRED : AddressSpace::Mapping::PRIVATE;
+    if (!space.Map(base, pages, MemoryAccess::READ_WRITE, 0, mode)) {
         space.Reset();
         return -kNoMemory;
     }
-    uintptr_t sp = base + kStackPages * kUserPage;
+    uintptr_t sp = base + pages * kUserPage;
     if (executable.compat_abi_) {
         const int ready = BuildCompatStack(space, frame, sp, image, startup);
         if (ready != 0) {
@@ -963,6 +1139,7 @@ int PrepareProgram(
         space.Reset();
         return -kNoMemory;
     }
+
     const uintptr_t env = sp;
     if (!StoreVector(space, sp, startup.arguments_, startup.arguments_count_)) {
         space.Reset();
@@ -991,7 +1168,8 @@ int ApplyAction(Process& process, const MiniOSSpawnAction& action) noexcept {
     if (action.operation_ == MINIOS_SPAWN_CLOSE) {
         return CloseDescriptor(process, action.fd_);
     }
-    if (action.target_ < 0 || static_cast<unsigned>(action.target_) >= process.limits_.descriptors_.rlim_cur) {
+    if (action.target_ < 0 ||
+        static_cast<unsigned>(action.target_) >= process.limits_.descriptors_.rlim_cur) {
         return -kBadDescriptor;
     }
     if (action.operation_ == MINIOS_SPAWN_DUP2) {
@@ -1014,6 +1192,7 @@ int ApplyAction(Process& process, const MiniOSSpawnAction& action) noexcept {
     if (opened == action.target_) {
         return 0;
     }
+
     const int result = CopyDescriptor(process, opened, action.target_);
     static_cast<void>(CloseDescriptor(process, opened));
     return result < 0 ? result : 0;
@@ -1051,6 +1230,28 @@ bool HasProcessGroup(unsigned session, unsigned group) noexcept {
 }
 
 /**
+ * @brief Without user accounts the task budget includes live threads and direct children.
+ */
+bool TaskLimitReached(const Process& process) noexcept {
+    const auto limit = process.limits_.nproc_.rlim_cur;
+    if (limit == RLIM_INFINITY) {
+        return false;
+    }
+    rlim_t count = 0;
+    for (auto* peer = process.threads_; peer; peer = peer->process_next_) {
+        if (peer->state_ != ThreadState::ZOMBIE && ++count >= limit) {
+            return true;
+        }
+    }
+    for (auto* child = process.first_child_; child; child = child->next_sibling_) {
+        if (++count >= limit) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * @brief Creates an independent process with inherited descriptions and a new ELF image.
  * @param parent Parent process, or null for a kernel launch.
  * @param executable Resolved file to load.
@@ -1069,16 +1270,26 @@ int64_t Spawn(
     uint64_t                     signalMask = 0,
     unsigned                     priority   = 0,
     const MiniOSSpawnAttributes* attributes = nullptr) noexcept {
-    Thread* reserved = AllocateThreadSlot();
-    Process* process = AllocateProcessSlot();
+    if (parent &&
+        (TaskLimitReached(*parent) || parent->limits_.stack_.rlim_cur < kStackPages * kUserPage)) {
+        return -kAgain;
+    }
+    Thread*  reserved = AllocateThreadSlot();
+    Process* process  = AllocateProcessSlot();
     if (reserved == nullptr || process == nullptr) {
         return -kAgain;
     }
-    const auto slot = reserved->slot_index_;
-    Thread& thread = *reserved;
-    Process& child = *process;
+
+    const auto slot   = reserved->slot_index_;
+    Thread&    thread = *reserved;
+    Process&   child  = *process;
     thread.ResetSlot();
-    child.limits_ = parent ? parent->limits_ : kInitialLimits;
+    child.cpu_ticks_ = child.next_cpu_warning_ = 0;
+    child.limits_                              = parent ? parent->limits_ : kInitialLimits;
+    child.nice_                                = parent ? parent->nice_ : 0;
+    child.file_locks_                          = 0;
+    child.pinned_pages_                        = 0;
+    child.space_.SetResidentLimit(child.limits_.rss_.rlim_cur);
     child.space_.SetLimit(child.limits_.address_space_.rlim_cur);
     const int prepared = PrepareProgram(child.space_, thread.frame_, slot, executable, startup);
     if (prepared != 0) {
@@ -1087,8 +1298,11 @@ int64_t Spawn(
 
     const unsigned flags      = attributes == nullptr ? 0 : attributes->flags_;
     const bool     newSession = parent == nullptr || (flags & MINIOS_SPAWN_SET_SESSION) != 0;
-    // File actions can use /dev/tty or open a controlling terminal for a new session.
-    // The scheduler cannot see the child until its saved thread is made runnable.
+
+    /*
+     * File actions can use /dev/tty or open a controlling terminal for a new session.
+     * The scheduler cannot see the child until its saved thread is made runnable.
+     */
     child.id_                = g_nextTaskId;
     child.namespace_id_      = parent ? parent->namespace_id_ : 0;
     child.mount_root_        = parent ? parent->mount_root_ : 0;
@@ -1126,22 +1340,26 @@ int64_t Spawn(
             }
         }
     }
-    // Real and effective user/group IDs are equal in the single-user model.
+
+    /*
+     * Real and effective user/group IDs are equal in the single-user model.
+     */
     ++g_nextTaskId;
-    child.executed_       = true;
-    child.exited_         = false;
-    child.status_         = 0;
-    child.compat_abi_     = executable.compat_abi_;
-    child.heap_break_     = 0;
-    child.vfork_parent_   = nullptr;
-    thread.process_       = &child;
-    thread.signal_mask_   = (flags & MINIOS_SPAWN_SET_MASK) != 0
-                                ? attributes->mask_ & ~kUnblockableSignals
-                                : signalMask;
-    thread.managed_stack_ = StackBase(slot);
-    thread.id_            = child.id_;
-    thread.result_        = 0;
-    thread.priority_      = priority;
+    child.executed_     = true;
+    child.exited_       = false;
+    child.status_       = 0;
+    child.compat_abi_   = executable.compat_abi_;
+    child.heap_break_   = 0;
+    child.vfork_parent_ = nullptr;
+    thread.process_     = &child;
+    thread.signal_mask_ = (flags & MINIOS_SPAWN_SET_MASK) != 0
+                              ? attributes->mask_ & ~kUnblockableSignals
+                              : signalMask;
+    thread.managed_stack_ =
+        thread.frame_.pc_ >= kLargeImageBase ? kInterpreterStack : StackBase(slot);
+    thread.id_       = child.id_;
+    thread.result_   = 0;
+    thread.priority_ = priority;
     LinkChild(child, parent);
     SetThreadState(thread, ThreadState::RUNNABLE);
     return child.LocalId(child.id_);
@@ -1183,7 +1401,7 @@ int ReadLaunch(
  * @param thread Caller and parent of the new process.
  * @param args Saved POSIX spawn argument registers.
  * @param call Spawn syscall selecting the layout of the optional attribute record.
- * @return Zero or a negative ABI error.
+ * @return Zero or a negative error. Candidate lookup errors are positive.
  */
 int64_t SpawnFromUser(Thread& thread, const uint64_t* args, Syscall call) noexcept {
     Process&        process = *thread.process_;
@@ -1192,15 +1410,17 @@ int64_t SpawnFromUser(Thread& thread, const uint64_t* args, Syscall call) noexce
         return -kFault;
     }
     MiniOSSpawnAttributes attributes{};
-    const bool            hasAttributes = call != Syscall::SPAWN;
+    const bool            candidate     = call == Syscall::SPAWN_CANDIDATE;
+    const bool            hasAttributes = candidate ? args[5] != 0 : call != Syscall::SPAWN;
     unsigned              priority      = thread.priority_;
     if (hasAttributes) {
-        const bool   extended = call == Syscall::SPAWN_WITH_SCHEDULING;
+        const bool   extended = candidate || call == Syscall::SPAWN_WITH_SCHEDULING;
         const size_t size     = extended ? sizeof(attributes)
                                          : __builtin_offsetof(MiniOSSpawnAttributes, sched_policy_);
         if (!process.space_.Read(&attributes, args[5], size)) {
             return -kFault;
         }
+
         const unsigned validFlags = extended ? MINIOS_SPAWN_VALID_FLAGS
                                              : MINIOS_SPAWN_VALID_FLAGS & ~MINIOS_SPAWN_SCHED_FLAGS;
         if ((attributes.flags_ & ~validFlags) != 0) {
@@ -1214,6 +1434,10 @@ int64_t SpawnFromUser(Thread& thread, const uint64_t* args, Syscall call) noexce
                 return -kInvalid;
             }
             priority = static_cast<unsigned>(attributes.sched_priority_);
+            if (priority > thread.priority_ &&
+                priority > thread.process_->limits_.rtprio_.rlim_cur) {
+                return -kPermission;
+            }
         }
         if ((attributes.flags_ & MINIOS_SPAWN_SET_GROUP) != 0) {
             if (attributes.group_ < 0 || (attributes.flags_ & MINIOS_SPAWN_SET_SESSION) != 0) {
@@ -1228,7 +1452,11 @@ int64_t SpawnFromUser(Thread& thread, const uint64_t* args, Syscall call) noexce
     Startup   startup{};
     const int status = ReadLaunch(process, args[1], args[2], args[3], executable, startup);
     if (status != 0) {
-        return status;
+        /*
+         * Only lookup failures may advance PATH. Replaying file actions could
+         * truncate files twice or hide the error from a failed redirection.
+         */
+        return candidate ? -status : status;
     }
     MiniOSSpawnActions        data{};
     const MiniOSSpawnActions* actions = nullptr;
@@ -1272,9 +1500,10 @@ int ReplaceProgram(Thread& thread, const uint64_t* args) noexcept {
     }
 
     UserContext frame{};
-    const auto  slot     = thread.slot_index_;
+    const auto  slot = thread.slot_index_;
+    g_exec_stage.SetResidentLimit(process.limits_.rss_.rlim_cur);
     g_exec_stage.SetLimit(process.limits_.address_space_.rlim_cur);
-    const int   prepared = PrepareProgram(g_exec_stage, frame, slot, executable, startup);
+    const int prepared = PrepareProgram(g_exec_stage, frame, slot, executable, startup);
     if (prepared != 0) {
         return prepared;
     }
@@ -1286,7 +1515,9 @@ int ReplaceProgram(Thread& thread, const uint64_t* args) noexcept {
         }
         peer = next;
     }
+#if MINIOS_MODULE_io_uring
     ForgetRingOwner(process);
+#endif
     CloseDescriptors(process, true);
     ResumeVforkParent(process);
     ActivateKernelMemory();
@@ -1294,14 +1525,15 @@ int ReplaceProgram(Thread& thread, const uint64_t* args) noexcept {
     process.space_.ReplaceWith(g_exec_stage);
     UpdateDonor(process);
     DiscardFpsimd(thread.fpsimd_);
-    thread.fpsimd_        = {};
-    thread.frame_         = frame;
-    process.compat_abi_   = executable.compat_abi_;
-    process.executed_     = true;
-    process.heap_break_   = 0;
-    thread.id_            = process.id_;
-    thread.clear_tid_     = 0;
-    thread.managed_stack_ = StackBase(slot);
+    thread.fpsimd_      = {};
+    thread.frame_       = frame;
+    process.compat_abi_ = executable.compat_abi_;
+    process.executed_   = true;
+    process.heap_break_ = 0;
+    thread.id_          = process.id_;
+    thread.clear_tid_   = 0;
+    thread.managed_stack_ =
+        thread.frame_.pc_ >= kLargeImageBase ? kInterpreterStack : StackBase(slot);
     ResetSignalHandlersOnExec(thread);
     return 0;
 }
@@ -1320,8 +1552,10 @@ bool MatchesProcess(const Process& candidate, int selector, const Process& calle
     if (selector == -1) {
         return true;
     }
-    return selector == 0 ? candidate.group_ == caller.group_ :
-           caller.LocalId(candidate.group_) == static_cast<unsigned>(-static_cast<int64_t>(selector));
+
+    return selector == 0 ? candidate.group_ == caller.group_
+                         : caller.LocalId(candidate.group_) ==
+                               static_cast<unsigned>(-static_cast<int64_t>(selector));
 }
 
 /**
@@ -1336,8 +1570,7 @@ int ChangeProcessGroup(Process& caller, int pid, int group) noexcept {
         return -kInvalid;
     }
     Process* target = pid == 0 ? &caller : FindProcess(caller, static_cast<unsigned>(pid));
-    if (target == nullptr || target->exited_ ||
-        (target != &caller && target->parent_ != &caller)) {
+    if (target == nullptr || target->exited_ || (target != &caller && target->parent_ != &caller)) {
         return -kNoThread;
     }
     if (target != &caller && target->executed_) {
@@ -1346,11 +1579,14 @@ int ChangeProcessGroup(Process& caller, int pid, int group) noexcept {
     if (target->session_ != caller.session_ || target->id_ == target->session_) {
         return -kPermission;
     }
-    const unsigned desired = group == 0 ? target->id_ : static_cast<unsigned>(group) +
-                             (caller.namespace_id_ ? caller.namespace_id_ - 1 : 0);
+
+    const unsigned desired = group == 0 ? target->id_
+                                        : static_cast<unsigned>(group) +
+                                              (caller.namespace_id_ ? caller.namespace_id_ - 1 : 0);
     if (desired != target->id_ && !HasProcessGroup(caller.session_, desired)) {
         return -kPermission;
     }
+
     target->group_ = desired;
     return 0;
 }
@@ -1367,6 +1603,7 @@ int64_t ReadProcessGroup(const Process& caller, int pid, bool session) noexcept 
     if (pid < 0 || target == nullptr) {
         return -kNoThread;
     }
+
     return caller.LocalId(session ? target->session_ : target->group_);
 }
 
@@ -1396,7 +1633,11 @@ int64_t CreateSession(Process& caller) noexcept {
  * @return PID, zero for WNOHANG, a negated error or kBlocked.
  */
 int64_t WaitChild(
-    Process& process, int pid, uintptr_t status, unsigned options, WaitQueue*& waitQueue) noexcept {
+    Process&    process,
+    int         pid,
+    uintptr_t   status,
+    unsigned    options,
+    WaitQueue*& waitQueue) noexcept {
     constexpr unsigned waitStopped   = 2;
     constexpr unsigned waitContinued = 8;
     if ((options & ~(kWaitNoHang | waitStopped | waitContinued)) != 0) {
@@ -1413,17 +1654,20 @@ int64_t WaitChild(
                 !process.space_.Write(status, &child.status_, sizeof(child.status_))) {
                 return -kFault;
             }
+
             const unsigned result = process.LocalId(child.id_);
             UnlinkChild(child);
-            child.id_             = 0;
+            child.id_ = 0;
             return result;
         }
+
         const bool continued = child.wait_event_ == 0xffff;
         if (child.wait_event_ != 0 && (options & (continued ? waitContinued : waitStopped)) != 0) {
             if (status != 0 &&
                 !process.space_.Write(status, &child.wait_event_, sizeof(child.wait_event_))) {
                 return -kFault;
             }
+
             child.wait_event_ = 0;
             return process.LocalId(child.id_);
         }
@@ -1455,6 +1699,7 @@ int64_t CreateThread(Thread& caller, const uint64_t* args, Syscall call) noexcep
     if (explicitPriority && (args[4] > kSchedMaximumPriority || args[5] > 1)) {
         return -kInvalid;
     }
+
     const uintptr_t output   = args[0];
     const uintptr_t entry    = args[1];
     const uintptr_t function = args[2];
@@ -1465,6 +1710,16 @@ int64_t CreateThread(Thread& caller, const uint64_t* args, Syscall call) noexcep
     if (!process.space_.Allows(entry, 4, MemoryAccess::EXECUTE) ||
         !process.space_.Allows(function, 4, MemoryAccess::EXECUTE) || entry % 4 || function % 4) {
         return -kInvalid;
+    }
+    if (explicitPriority && args[4] > process.limits_.rtprio_.rlim_cur &&
+        args[4] > caller.priority_) {
+        return -kPermission;
+    }
+    if (process.limits_.stack_.rlim_cur < kStackPages * kUserPage) {
+        return -kAgain;
+    }
+    if (TaskLimitReached(process)) {
+        return -kAgain;
     }
     Thread* thread = NewThread(process, entry, function, args[3]);
     if (thread == nullptr) {
@@ -1513,6 +1768,7 @@ int64_t JoinThread(Thread& caller, uint64_t id, uintptr_t output, WaitQueue*& wa
         SetThreadState(target, ThreadState::FREE);
         return 0;
     }
+
     return -kNoThread;
 }
 
@@ -1531,6 +1787,7 @@ int DetachThread(Process& process, uint64_t id) noexcept {
         if (target.detached_) {
             return -kInvalid;
         }
+
         target.detached_ = true;
         WakeWaiters(target.join_waiters_);
         if (target.state_ == ThreadState::ZOMBIE) {
@@ -1538,6 +1795,7 @@ int DetachThread(Process& process, uint64_t id) noexcept {
         }
         return 0;
     }
+
     return -kNoThread;
 }
 
@@ -1566,13 +1824,16 @@ void ExitThread(Thread& thread, uintptr_t value) noexcept {
  * @return Allocated address or a negated ABI error.
  */
 int64_t MapMemory(Process& process, const uint64_t* args) noexcept {
+#if MINIOS_MODULE_io_uring
     if (!(args[3] & kMapAnonymous) && GetDescriptor(process, args[4]) == DescriptorKind::RING) {
         return MapRing(process, args);
     }
-    const bool shared = args[3] == (kMapShared | kMapAnonymous);
-    const bool deferred = args[3] == (kMapPrivate | kMapAnonymous | kMapNoReserve);
+#endif
+
+    const bool shared    = args[3] == (kMapShared | kMapAnonymous);
+    const bool deferred  = args[3] == (kMapPrivate | kMapAnonymous | kMapNoReserve);
     const bool anonymous = shared || deferred || args[3] == (kMapPrivate | kMapAnonymous);
-    const bool guard = anonymous && !shared && !args[2];
+    const bool guard     = anonymous && !shared && !args[2];
     if (args[1] == 0 || args[1] > kExtendedMapEnd - kExtendedMapStart || args[0] != 0 ||
         (!guard && args[2] != kProtRead && args[2] != (kProtRead | kProtWrite)) ||
         (!anonymous && args[3] != kMapPrivate && args[3] != kMapShared) ||
@@ -1592,9 +1853,11 @@ int64_t MapMemory(Process& process, const uint64_t* args) noexcept {
             return status;
         }
         if (args[3] == kMapShared) {
-            const auto access = args[2] & kProtWrite ? MemoryAccess::READ_WRITE : MemoryAccess::READ_ONLY;
+            const auto access =
+                args[2] & kProtWrite ? MemoryAccess::READ_WRITE : MemoryAccess::READ_ONLY;
             return MapSharedFile(process, args[4], args[5], pages, access);
         }
+
         const size_t offset    = args[5];
         const size_t available = offset < fileSize ? fileSize - offset : 0;
         const size_t capacity  = pages * kUserPage;
@@ -1602,18 +1865,28 @@ int64_t MapMemory(Process& process, const uint64_t* args) noexcept {
         if (initialized != 0) {
             source += offset;
         }
-        // The final partial file page is zero-filled. Whole pages beyond it fault with SIGBUS.
+
+        /*
+         * The final partial file page is zero-filled. Whole pages beyond it fault with SIGBUS.
+         */
         pastEnd = pages - (initialized + kUserPage - 1) / kUserPage;
     }
 
-    AddressSpace&      space = process.space_;
-    const uintptr_t    start = space.FindFree(pages);
-    const MemoryAccess access = guard ? MemoryAccess::NONE :
-        (args[2] & kProtWrite) ? MemoryAccess::READ_WRITE : MemoryAccess::READ_ONLY;
-    using Mapping = AddressSpace::Mapping;
-    const auto mode = shared ? Mapping::SHARED :
-                      (guard || deferred) ? Mapping::DEFERRED :
-                      anonymous ? Mapping::ANONYMOUS : Mapping::PRIVATE;
+    AddressSpace&      space  = process.space_;
+    const uintptr_t    start  = space.FindFree(pages);
+    const MemoryAccess access = guard                    ? MemoryAccess::NONE
+                                : (args[2] & kProtWrite) ? MemoryAccess::READ_WRITE
+                                                         : MemoryAccess::READ_ONLY;
+    using Mapping             = AddressSpace::Mapping;
+    const auto mode           = shared      ? Mapping::SHARED
+                                : guard     ? Mapping::DEFERRED
+                                : deferred  ? Mapping::LAZY_ANONYMOUS
+                                : anonymous ? Mapping::ANONYMOUS
+                                            : Mapping::PRIVATE;
+    if (anonymous && !shared && !guard &&
+        space.AnonymousPages() + pages > process.limits_.data_.rlim_cur / kUserPage) {
+        return -kNoMemory;
+    }
     if (start == 0 || !space.Map(start, pages, access, pastEnd, mode, true)) {
         return -kNoMemory;
     }
@@ -1621,6 +1894,7 @@ int64_t MapMemory(Process& process, const uint64_t* args) noexcept {
         space.Unmap(start, pages);
         return -kFault;
     }
+
     return start;
 }
 
@@ -1652,7 +1926,8 @@ int64_t DispatchIo(Thread& thread, Syscall call, const uint64_t* args) noexcept 
     switch (GetDescriptor(process, args[0])) {
     case DescriptorKind::EVENT:
     case DescriptorKind::TIMER:
-        return TransferEventFd(process, *process.descriptors_[args[0]].Get(), args[1], args[2], reading);
+        return TransferEventFd(
+            process, *process.descriptors_[args[0]].Get(), args[1], args[2], reading);
     case DescriptorKind::EPOLL: return -kInvalid;
     case DescriptorKind::CONSOLE_IN:
         return reading ? ReadTerminal(
@@ -1667,7 +1942,7 @@ int64_t DispatchIo(Thread& thread, Syscall call, const uint64_t* args) noexcept 
     case DescriptorKind::PTY_SLAVE:  return TransferPty(thread, args, reading);
     case DescriptorKind::PIPE_READ:
     case DescriptorKind::PIPE_WRITE: {
-        auto&          endpoint = *process.descriptors_[args[0]].Get();
+        auto&           endpoint = *process.descriptors_[args[0]].Get();
         const IoVectors vector{args[1], args[2]};
         return reading == (endpoint.kind_ == DescriptorKind::PIPE_READ)
                    ? TransferPipe(process, endpoint, vector, 1, args[2])
@@ -1675,9 +1950,10 @@ int64_t DispatchIo(Thread& thread, Syscall call, const uint64_t* args) noexcept 
     }
     case DescriptorKind::LOCAL_SOCKET:
     case DescriptorKind::SOCKET:
-    case DescriptorKind::STREAM:     return DispatchSocket(process, call, args);
-    case DescriptorKind::FILE:       return DispatchFile(process, call, args);
-    default:                         return -kBadDescriptor;
+    case DescriptorKind::STREAM:       return DispatchSocket(process, call, args);
+    case DescriptorKind::MEDIA:
+    case DescriptorKind::FILE:         return DispatchFile(process, call, args);
+    default:                           return -kBadDescriptor;
     }
 }
 
@@ -1697,8 +1973,9 @@ int64_t DispatchVectorIo(Thread& thread, Syscall call, const uint64_t* args) noe
     if (args[2] > IoVectors::kLimit || (!args[2] && !process.compat_abi_)) {
         return -kInvalid;
     }
+
     const unsigned entries = static_cast<unsigned>(args[2]);
-    IoVectors vectors;
+    IoVectors      vectors;
     if (const int error = vectors.Import(process.space_, args[1], entries)) {
         return error;
     }
@@ -1753,6 +2030,7 @@ int64_t DispatchVectorIo(Thread& thread, Syscall call, const uint64_t* args) noe
         if (!vectors[i].size_) {
             continue;
         }
+
         const uint64_t request[] = {args[0], vectors[i].address_, vectors[i].size_, 0, 0, 0};
         const int64_t  count     = DispatchIo(thread, scalar, request);
         if (count < 0) {
@@ -1778,12 +2056,17 @@ int ControlDescriptor(Process& process, const uint64_t* args) noexcept {
         return -kBadDescriptor;
     }
     switch (args[1]) {
+#if MINIOS_MODULE_file_locks
+    case kFcntlGetLock:
+    case kFcntlSetLock:
+        return ControlFileLock(process, *slot->Get(), args[2], args[1] == kFcntlGetLock);
+#endif
     case kFcntlGetPipeSize:
     case kFcntlSetPipeSize:
         return ControlPipeSize(*slot->Get(), args[1] == kFcntlSetPipeSize, args[2]);
     case kFcntlGetFd: return slot->Flags();
     case kFcntlSetFd:
-        if ((args[2] & ~static_cast<uint64_t>(kCloseOnExec)) != 0) {
+        if ((args[2] & ~static_cast<uint64_t>(kCloseOnExec | kCloseOnFork)) != 0) {
             return -kInvalid;
         }
         slot->SetFlags(args[2]);
@@ -1792,9 +2075,11 @@ int ControlDescriptor(Process& process, const uint64_t* args) noexcept {
     case kFcntlSetFl: {
         OpenDescription& description = *slot->Get();
         description.status_          = (description.status_ & ~kMutableStatus) |
-                              (static_cast<unsigned>(args[2]) & kMutableStatus);
+                                       (static_cast<unsigned>(args[2]) & kMutableStatus);
         if (description.ring_source_) {
+#if MINIOS_MODULE_io_uring
             NotifyRingSource(description);
+#endif
         }
         if (auto* local = LocalWaitQueue(description)) {
             WakeIoWaiters(*local);
@@ -1810,14 +2095,11 @@ int ControlDescriptor(Process& process, const uint64_t* args) noexcept {
         return 0;
     }
     case kFcntlDuplicate:
+    case kFcntlDuplicateClofork:
     case kFcntlDuplicateCloexec:
         return args[2] >= process.limits_.descriptors_.rlim_cur
                    ? -kInvalid
-                   : ClaimDescriptor(
-                         process,
-                         *slot->Get(),
-                         args[1] == kFcntlDuplicateCloexec ? kCloseOnExec : 0,
-                         args[2]);
+                   : ClaimDescriptor(process, *slot->Get(), DuplicateFlags(args[1]), args[2]);
     default: return -kInvalid;
     }
 }
@@ -1843,14 +2125,25 @@ int ForkProcess(Thread& parent, Thread& slot, uintptr_t stack = 0, unsigned root
             return -kNotImplemented;
         }
     }
+    if (TaskLimitReached(source)) {
+        return -kAgain;
+    }
     Process* process = AllocateProcessSlot();
     if (process == nullptr) {
         return -kAgain;
     }
-    Process& child = *process;
-    child.limits_ = source.limits_;
+    Process& child   = *process;
+    child.cpu_ticks_ = child.next_cpu_warning_ = 0;
+    child.limits_                              = source.limits_;
+    child.nice_                                = source.nice_;
+    child.file_locks_                          = 0;
+    child.pinned_pages_                        = 0;
+    child.space_.SetResidentLimit(child.limits_.rss_.rlim_cur);
     child.space_.SetLimit(child.limits_.address_space_.rlim_cur);
-    // Descriptor inheritance may allocate frames. Complete it before vfork moves the parent MMU.
+
+    /*
+     * Descriptor inheritance may allocate frames. Complete it before vfork moves the parent MMU.
+     */
     if (!InitializeDescriptors(child, &source, root != 0)) {
         return -kNoMemory;
     }
@@ -1859,20 +2152,38 @@ int ForkProcess(Thread& parent, Thread& slot, uintptr_t stack = 0, unsigned root
             CloseDescriptors(child);
             return -kNoMemory;
         }
-        // The native runtime stores errno at the bottom of its managed stack.
-        // Reporting ENOMEM must not fault on a still-shared TLS page after
-        // the child has consumed the final frame. Foreign runtimes own their TLS.
-        if (!source.compat_abi_ &&
-            !child.space_.PrepareWrite(parent.managed_stack_, sizeof(int))) {
-            child.space_.Reset();
-            CloseDescriptors(child);
-            return -kNoMemory;
+
+        /*
+         * The native runtime stores errno at the bottom of its managed stack.
+         * Separate TLS and the active stack before publishing the child. Both
+         * errno and a subsequent call frame must remain writable at exhaustion.
+         */
+        if (!source.compat_abi_) {
+            /*
+             * Leave room for the caller's first private data write (e.g. storing the PID).
+             */
+            const uintptr_t spare = ClaimPhysicalPage();
+            const bool      ready = spare &&
+                                    child.space_.PrepareWrite(parent.managed_stack_, sizeof(int)) &&
+                                    child.space_.PrepareWrite(parent.frame_.stack_ - 1, 1);
+            if (spare) {
+                ReleasePhysicalPage(spare);
+            }
+            if (!ready) {
+                child.space_.Reset();
+                CloseDescriptors(child);
+                return -kNoMemory;
+            }
         }
     } else {
-        // The only parent thread will be parked. Moving the same pages retains memory sharing.
+        /*
+         * The only parent thread will be parked. Moving the same pages retains memory sharing.
+         */
         ActivateKernelMemory();
         child.space_.Initialize(source.space_.UserBase());
+#if MINIOS_MODULE_io_uring
         ForgetRingOwner(source);
+#endif
         child.space_.ReplaceWith(source.space_);
         UpdateDonor(source);
     }
@@ -1922,7 +2233,8 @@ int ForkProcess(Thread& parent, Thread& slot, uintptr_t stack = 0, unsigned root
 }
 
 /**
- * @brief Decodes compatibility pselect6's sixth argument containing a signal pointer and mask width.
+ * @brief Decodes compatibility pselect6's sixth argument containing a signal pointer and mask
+ * width.
  * @param thread Calling compatibility ABI thread.
  * @param args Six saved syscall arguments.
  * @return Multiplexer result or a negative ABI error.
@@ -1933,6 +2245,7 @@ int64_t SelectCompatDescriptors(Thread& thread, const uint64_t* args) noexcept {
         !thread.process_->space_.Read(maskArguments, args[5], sizeof(maskArguments))) {
         return -kFault;
     }
+
     return SelectDescriptors(thread, args, maskArguments[0], maskArguments[1]);
 }
 
@@ -1952,7 +2265,8 @@ int SendToProcess(
     Thread*       recipient,
     unsigned      number,
     bool          queued = false,
-    uint64_t      value  = 0) noexcept {
+    uint64_t      value  = 0,
+    int           origin = kSiQueue) noexcept {
     if (number == 0 || process.exited_) {
         return 0;
     }
@@ -1975,8 +2289,18 @@ int SendToProcess(
         SignalQueue& pending =
             recipient == nullptr ? process.pending_signals_ : recipient->pending_signals_;
         const int code =
-            caller == nullptr ? 128 : (queued ? kSiQueue : (recipient == nullptr ? 0 : -6));
+            caller == nullptr ? 128 : (queued ? origin : (recipient == nullptr ? 0 : -6));
         const unsigned sender = caller == nullptr ? 0 : process.LocalId(caller->process_->id_);
+        if (queued && number >= kFirstRealtimeSignal &&
+            process.limits_.sigpending_.rlim_cur != RLIM_INFINITY) {
+            rlim_t used = process.pending_signals_.realtime_count_;
+            for (auto* peer = process.threads_; peer; peer = peer->process_next_) {
+                used += peer->pending_signals_.realtime_count_;
+            }
+            if (used >= process.limits_.sigpending_.rlim_cur) {
+                return -kAgain;
+            }
+        }
         if (!QueueSchedulerSignal(pending, {number, code, sender, 0, 0, value})) {
             return -kAgain;
         }
@@ -2091,12 +2415,14 @@ bool DeliverSignals(Thread& thread) noexcept {
         if (IgnoresSignal(process, info.number_)) {
             continue;
         }
+
         const SignalAction action = process.signals_[info.number_ - 1];
         if (action.handler_ == 0) {
             if (IsStopSignal(info.number_)) {
                 if (info.number_ != kSigStop && IsOrphanedGroup(process)) {
                     continue;
                 }
+
                 process.stopped_    = true;
                 process.wait_event_ = (info.number_ << 8) | 0x7f;
                 RefreshProcessThreads(process);
@@ -2106,6 +2432,7 @@ bool DeliverSignals(Thread& thread) noexcept {
             }
             return true;
         }
+
         const uint64_t resumeMask = InterruptForSignal(thread, action);
         if (!EnterSignalHandler(thread, action, info, resumeMask)) {
             ExitProcess(process, kSigSegv);
@@ -2156,7 +2483,9 @@ bool DispatchCompatThread(
         if (thread.process_->threads_ == nullptr) {
             ExitProcess(*thread.process_, (args[0] & 0xff) << 8);
         } else if (!ClearChildThreadId(thread)) {
-            // An uncleared TID would leave the remaining musl threads unable to join this one.
+            /*
+             * An uncleared TID would leave the remaining musl threads unable to join this one.
+             */
             ExitProcess(*thread.process_, kSigKill);
         }
         return true;
@@ -2173,7 +2502,11 @@ bool DispatchCompatThread(
         for (Thread& recipient : g_threads) {
             if (recipient.state_ != ThreadState::FREE && recipient.state_ != ThreadState::ZOMBIE &&
                 recipient.id_ == args[0]) {
-                result = SendSignal(thread, thread.process_->LocalId(recipient.process_->id_), recipient.id_, args[1]);
+                result = SendSignal(
+                    thread,
+                    thread.process_->LocalId(recipient.process_->id_),
+                    recipient.id_,
+                    args[1]);
                 break;
             }
         }
@@ -2246,6 +2579,7 @@ int DispatchScheduling(Thread& caller, Syscall call, const uint64_t* args) noexc
         if (selector != kSchedRoundRobin) {
             return -kInvalid;
         }
+
         return call == Syscall::SCHED_GET_PRIORITY_MIN ? kSchedMinimumPriority
                                                        : kSchedMaximumPriority;
     }
@@ -2278,8 +2612,7 @@ int DispatchScheduling(Thread& caller, Syscall call, const uint64_t* args) noexc
         const int       priority     = static_cast<int>(target->priority_);
         const uintptr_t policyOutput = process.compat_abi_ ? 0 : args[2];
         if (!process.space_.PrepareWrite(args[1], sizeof(priority)) ||
-            (policyOutput != 0 &&
-             !process.space_.PrepareWrite(policyOutput, sizeof(policy)))) {
+            (policyOutput != 0 && !process.space_.PrepareWrite(policyOutput, sizeof(policy)))) {
             return -kFault;
         }
         static_cast<void>(process.space_.WriteDirect(args[1], &priority, sizeof(priority)));
@@ -2302,6 +2635,10 @@ int DispatchScheduling(Thread& caller, Syscall call, const uint64_t* args) noexc
         }
         if (!IsSchedulingPriority(requested, priority)) {
             return -kInvalid;
+        }
+        if (static_cast<unsigned>(priority) > target->priority_ &&
+            static_cast<unsigned>(priority) > target->process_->limits_.rtprio_.rlim_cur) {
+            return -kPermission;
         }
         if (target->priority_ != static_cast<unsigned>(priority)) {
             if (target->leased_cpu_) {
@@ -2339,18 +2676,25 @@ void ParkDescriptorCall(
         ParkIo(thread, DisplayIoWaitQueue());
         return;
     }
+#if MINIOS_MODULE_io_uring
     if (native && call == Syscall::IO_URING_ENTER) {
         ParkIo(thread, RingWaitQueue(*thread.process_->descriptors_[fd].Get()), fd);
         return;
     }
+#endif
+#if MINIOS_MODULE_kqueue
     if (native && call == Syscall::KEVENT) {
         ParkIo(thread, KqueueWaitQueue(*thread.process_->descriptors_[fd].Get()), fd);
         return;
     }
+#endif
+#if MINIOS_MODULE_epoll
     if (native && (call == Syscall::EPOLL_PWAIT || call == Syscall::EPOLL_PWAIT2)) {
         ParkIo(thread, EpollWaitQueue(*thread.process_->descriptors_[fd].Get()), fd);
         return;
     }
+#endif
+
     const bool transfer = native && (call == Syscall::READ || call == Syscall::WRITE ||
                                      call == Syscall::READV || call == Syscall::WRITEV);
     if (transfer || (native && (call == Syscall::SEND || call == Syscall::SENDTO ||
@@ -2383,28 +2727,151 @@ void ParkDescriptorCall(
 }
 
 /**
+ * @brief Native cancellation points. Mutex futex waits do not opt in.
+ */
+bool CancellationPoint(Syscall call, const uint64_t* args) noexcept {
+    switch (call) {
+    case Syscall::READ:
+    case Syscall::WRITE:
+    case Syscall::READV:
+    case Syscall::WRITEV:
+    case Syscall::PREAD:
+    case Syscall::PWRITE:
+    case Syscall::OPEN:
+    case Syscall::OPENAT:
+    case Syscall::CLOSE:
+    case Syscall::FSYNC:
+    case Syscall::MSYNC:
+    case Syscall::POLL:
+    case Syscall::PPOLL:
+    case Syscall::PSELECT:
+    case Syscall::EPOLL_PWAIT:
+    case Syscall::EPOLL_PWAIT2:
+    case Syscall::SEND:
+    case Syscall::SENDTO:
+    case Syscall::SENDMSG:
+    case Syscall::RECV:
+    case Syscall::RECVFROM:
+    case Syscall::RECVMSG:
+    case Syscall::CONNECT:
+    case Syscall::ACCEPT:
+    case Syscall::ACCEPT4:
+    case Syscall::CLOCK_NANOSLEEP:
+    case Syscall::MQ_SEND:
+    case Syscall::MQ_RECEIVE:
+    case Syscall::SIGTIMEDWAIT:
+    case Syscall::SIGSUSPEND:
+    case Syscall::WAITPID:
+    case Syscall::JOIN_THREAD:     return true;
+    case Syscall::FUTEX:
+        return args[4] == 1 && (args[1] & ~(kFutexPrivate | kFutexRealtime)) == kFutexWaitBitset;
+    default: return false;
+    }
+}
+
+/**
+ * @brief Unlink any parked wait and run cleanup in the target's own EL0 context.
+ */
+void StartCancellation(Thread& target) noexcept {
+    if (target.futex_mask_) {
+        RemoveFutexWait(target);
+    }
+    if (target.io_begin_) {
+#if MINIOS_MODULE_profile
+        CompleteProfileIo(target, true);
+#endif
+    }
+    RestoreTemporarySignalMask(target);
+    target.parked_call_     = ThreadState::FREE;
+    target.received_        = 0;
+    target.timed_socket_    = false;
+    target.remote_trap_     = false;
+    target.deadline_        = 0;
+    target.wait_signals_    = 0;
+    target.cancel_disabled_ = true;
+    target.frame_.pc_       = target.cancel_pc_;
+    target.cancel_pc_       = 0;
+    SetThreadState(target, ThreadState::RUNNABLE);
+}
+
+/**
+ * @brief Send a same-process request or exchange the caller's cancellation policy.
+ */
+int64_t ChangeCancellation(Thread& caller, const uint64_t* args) noexcept {
+    if (args[0] == 0) {
+        if (!args[2] || args[2] % 4 ||
+            !caller.process_->space_.Allows(args[2], 4, MemoryAccess::EXECUTE)) {
+            return -kInvalid;
+        }
+        for (auto* peer = caller.process_->threads_; peer; peer = peer->process_next_) {
+            if (peer->id_ != args[1] || peer->state_ == ThreadState::ZOMBIE) {
+                continue;
+            }
+
+            const uint8_t pending = 1;
+            if (!caller.process_->space_.Write(
+                    peer->frame_.tls_ + kCancellationPendingOffset, &pending, 1)) {
+                return -kFault;
+            }
+
+            peer->cancel_pc_ = args[2];
+            if (!peer->cancel_disabled_ && peer->state_ != ThreadState::VFORK &&
+                (peer->cancel_async_ || (peer->state_ != ThreadState::RUNNABLE &&
+                                         CancellationPoint(
+                                             static_cast<Syscall>(peer->frame_.registers_[8]),
+                                             peer->frame_.registers_)))) {
+                StartCancellation(*peer);
+            }
+            return 0;
+        }
+
+        return -kNoThread;
+    }
+    if (args[0] > 3 || args[1] > 1) {
+        return -kInvalid;
+    }
+    int previous = 0;
+    if (args[0] != 3) {
+        bool& setting = args[0] == 1 ? caller.cancel_disabled_ : caller.cancel_async_;
+        previous      = setting;
+        setting       = args[1];
+    }
+    if (caller.cancel_pc_ && !caller.cancel_disabled_ && (args[0] == 3 || caller.cancel_async_)) {
+        StartCancellation(caller);
+    }
+    return previous;
+}
+
+/**
  * @brief Performs the current system call and updates the scheduler state when needed.
  * @param thread User caller with saved registers.
  * @param groupWake Set when a futex operation affected one or more waiters.
  * @return True if the caller requested a switch or can no longer run.
  */
 bool Dispatch(Thread& thread, bool& groupWake) noexcept {
-    const bool retry = thread.parked_call_ == ThreadState::IO;
-    thread.parked_call_          = ThreadState::FREE;
-    uint64_t*      registers     = thread.frame_.registers_;
-    const uint64_t number        = registers[8];
-    Process&       process       = *thread.process_;
-    int64_t        result        = 0;
-    ThreadState    blocked       = ThreadState::FREE;
-    WaitQueue*     waitQueue     = nullptr;
-    Syscall        call          = static_cast<Syscall>(number);
-    uint64_t       normalized[6] = {
+    [[maybe_unused]] const bool retry = thread.parked_call_ == ThreadState::IO;
+    thread.parked_call_               = ThreadState::FREE;
+    uint64_t*      registers          = thread.frame_.registers_;
+    const uint64_t number             = registers[8];
+    Process&       process            = *thread.process_;
+    int64_t        result             = 0;
+    ThreadState    blocked            = ThreadState::FREE;
+    WaitQueue*     waitQueue          = nullptr;
+    Syscall        call               = static_cast<Syscall>(number);
+    uint64_t       normalized[6]      = {
         registers[0], registers[1], registers[2], registers[3], registers[4], registers[5]};
     const uint64_t* args = process.compat_abi_ ? normalized : registers;
     const bool      native =
         !process.compat_abi_ || TranslateCompatSyscall(process, number, normalized, call);
     MountScope mount(process.mount_root_);
+#if MINIOS_MODULE_profile
     DispatchSample sample(thread, call, native, retry);
+#endif
+    if (!process.compat_abi_ && thread.cancel_pc_ && !thread.cancel_disabled_ &&
+        CancellationPoint(call, args)) {
+        StartCancellation(thread);
+        return true;
+    }
     if (!native) {
         if (DispatchCompatThread(thread, number, args, result)) {
             return true;
@@ -2412,10 +2879,10 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
     } else {
         switch (call) {
         case Syscall::WRITE:
-        case Syscall::READ:      result = DispatchIo(thread, call, args); break;
+        case Syscall::READ:       result = DispatchIo(thread, call, args); break;
         case Syscall::READV:
         case Syscall::WRITEV:     result = DispatchVectorIo(thread, call, args); break;
-        case Syscall::TERMINAL:  result = ControlTerminal(thread, args); break;
+        case Syscall::TERMINAL:   result = ControlTerminal(thread, args); break;
         case Syscall::OPEN:
         case Syscall::LSEEK:
         case Syscall::MKDIR:
@@ -2433,12 +2900,14 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
         case Syscall::READLINKAT:
         case Syscall::FSTATAT:
         case Syscall::UNLINKAT:
+        case Syscall::MOUNT:
+        case Syscall::UMOUNT:
         case Syscall::RENAMEAT:
         case Syscall::TRUNCATE:
         case Syscall::FTRUNCATE:
         case Syscall::PREAD:
         case Syscall::PWRITE:
-        case Syscall::FSYNC:     result = DispatchFile(process, call, args); break;
+        case Syscall::FSYNC:      result = DispatchFile(process, call, args); break;
         case Syscall::GETENTROPY:
             result = CopyEntropyToUser(process.space_, args[0], args[1], true, true);
             if (result >= 0) {
@@ -2459,9 +2928,8 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
         case Syscall::EXIT_PROCESS: ExitProcess(process, (args[0] & 0xff) << 8); return true;
         case Syscall::SPAWN:
         case Syscall::SPAWN_WITH_ATTRIBUTES:
-        case Syscall::SPAWN_WITH_SCHEDULING:
-            result = SpawnFromUser(thread, args, call);
-            break;
+        case Syscall::SPAWN_CANDIDATE:
+        case Syscall::SPAWN_WITH_SCHEDULING: result = SpawnFromUser(thread, args, call); break;
         case Syscall::SEM_OPEN:
         case Syscall::SEM_CLOSE:
         case Syscall::SEM_UNLINK:
@@ -2469,13 +2937,19 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
         case Syscall::MQ_UNLINK:
         case Syscall::MQ_SEND:
         case Syscall::MQ_RECEIVE:
-        case Syscall::MQ_ATTR: result = DispatchNamedIpc(process, call, args); break;
-        case Syscall::SYSTEM_SUSPEND: {
+        case Syscall::SHM_OPEN:
+        case Syscall::SHM_UNLINK:
+        case Syscall::MQ_NOTIFY:
+        case Syscall::MQ_ATTR:               result = DispatchNamedIpc(thread, call, args); break;
+        case Syscall::SYSTEM_SUSPEND:        {
             if (process.namespace_id_ || !args[0] || args[0] > 60000) {
                 result = process.namespace_id_ ? -kPermission : -kInvalid;
                 break;
             }
-            // No remote execution may cross a transport reset, even in other processes.
+
+            /*
+             * No remote execution may cross a transport reset, even in other processes.
+             */
             for (Process& task : g_tasks) {
                 if (task.workers_) {
                     QuiesceProcess(task);
@@ -2497,13 +2971,14 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
                 result = -kUnsupported;
                 break;
             }
+
             const int root = CreateMountView();
             if (root < 0) {
                 result = root;
                 break;
             }
             Thread* child = AllocateThreadSlot();
-            result = child ? ForkProcess(thread, *child, 0, root) : -kAgain;
+            result        = child ? ForkProcess(thread, *child, 0, root) : -kAgain;
             if (result < 0) {
                 ReleaseMountView(root);
             }
@@ -2555,14 +3030,15 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
         case Syscall::CREATE_THREAD:
         case Syscall::CREATE_DETACHED_THREAD:
         case Syscall::CREATE_THREAD_SCHEDULED: result = CreateThread(thread, args, call); break;
-        case Syscall::DETACH_THREAD: result = DetachThread(process, args[0]); break;
+        case Syscall::THREAD_CANCEL:           result = ChangeCancellation(thread, args); break;
+        case Syscall::DETACH_THREAD:           result = DetachThread(process, args[0]); break;
         case Syscall::JOIN_THREAD:
             result  = JoinThread(thread, args[0], args[1], waitQueue);
             blocked = ThreadState::JOIN;
             break;
         case Syscall::EXIT_THREAD: ExitThread(thread, args[0]); return true;
         case Syscall::FUTEX:
-            result = WaitOnFutex(thread, args);
+            result    = WaitOnFutex(thread, args);
             groupWake = result > 0;
             if (result == kParkOnFutex) {
                 thread.parked_call_ = ThreadState::FUTEX;
@@ -2570,26 +3046,40 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
                 return true;
             }
             break;
+        case Syscall::MLOCK:
+        case Syscall::MUNLOCK: {
+            const size_t limit = process.limits_.memlock_.rlim_cur / kUserPage;
+            const size_t pins  = process.pinned_pages_;
+            result             = process.space_.LockPages(
+                args[0], args[1], call == Syscall::MLOCK, pins < limit ? limit - pins : 0);
+            UpdateDonor(process);
+            break;
+        }
         case Syscall::MADVISE:
             result = process.space_.Advise(args[0], args[1], args[2]);
             UpdateDonor(process);
             break;
         case Syscall::MPROTECT: {
-            if (args[0] % kUserPage || (args[1] && !process.space_.ContainsMapping(args[0], args[1])) ||
-                args[2] > 5) {
+            if (args[0] % kUserPage ||
+                (args[1] && !process.space_.ContainsMapping(args[0], args[1])) || args[2] > 5) {
                 result = -kInvalid;
                 break;
             }
-            const auto access = !args[2] ? MemoryAccess::NONE :
-                                args[2] & 4 ? MemoryAccess::EXECUTE :
-                                args[2] & kProtWrite ? MemoryAccess::READ_WRITE : MemoryAccess::READ_ONLY;
-            result = !args[1] || process.space_.Protect(args[0], (args[1] + kUserPage - 1) / kUserPage, access) ? 0 : -kNoMemory;
+
+            const auto access = !args[2]               ? MemoryAccess::NONE
+                                : args[2] & 4          ? MemoryAccess::EXECUTE
+                                : args[2] & kProtWrite ? MemoryAccess::READ_WRITE
+                                                       : MemoryAccess::READ_ONLY;
+            result = !args[1] || process.space_.Protect(
+                                     args[0], (args[1] + kUserPage - 1) / kUserPage, access)
+                         ? 0
+                         : -kNoMemory;
             break;
         }
-        case Syscall::MSYNC: result = SyncMapping(process.space_, args); break;
+        case Syscall::MSYNC:       result = SyncMapping(process.space_, args); break;
         case Syscall::MMAP:        result = MapMemory(process, args); break;
         case Syscall::MUNMAP:      result = UnmapMemory(process.space_, args[0], args[1]); break;
-        case Syscall::SOCKETPAIR: result = OpenLocalPair(process, args); break;
+        case Syscall::SOCKETPAIR:  result = OpenLocalPair(process, args); break;
         case Syscall::SOCKET:
         case Syscall::BIND:
         case Syscall::SENDTO:
@@ -2607,22 +3097,32 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
         case Syscall::GETSOCKOPT:
         case Syscall::GETSOCKNAME:
         case Syscall::GETPEERNAME:
-        case Syscall::SHUTDOWN:    result = DispatchSocket(process, call, args); break;
+        case Syscall::SHUTDOWN:    {
+            const bool receiving =
+                call == Syscall::RECV || call == Syscall::RECVFROM || call == Syscall::RECVMSG;
+            const bool all = receiving && (args[call == Syscall::RECVMSG ? 2 : 3] & kWaitAll);
+            result         = DispatchSocket(process, call, args, all ? &thread.received_ : nullptr);
+            break;
+        }
         case Syscall::EVENTFD:
         case Syscall::TIMERFD_CREATE:
         case Syscall::TIMERFD_SETTIME:
         case Syscall::TIMERFD_GETTIME: result = ControlEventFd(process, call, args); break;
+#if MINIOS_MODULE_epoll
         case Syscall::EPOLL_CREATE:
         case Syscall::EPOLL_CTL:
         case Syscall::EPOLL_PWAIT:
         case Syscall::EPOLL_PWAIT2: result = DispatchEpoll(thread, call, args); break;
+#endif
         case Syscall::POLL:
             result = PollDescriptors(thread, args[0], args[1], static_cast<int>(args[2]));
             break;
         case Syscall::PPOLL: result = PollSignalDescriptors(thread, args); break;
+#if MINIOS_MODULE_select
         case Syscall::PSELECT:
             result = SelectDescriptors(thread, args, args[5], sizeof(uint64_t));
             break;
+#endif
         case Syscall::CLOCK_GETTIME:
         case Syscall::CLOCK_GETRES:
             result = WriteUserClock(
@@ -2635,13 +3135,19 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
                 blocked = ThreadState::SLEEP;
             }
             break;
+#if MINIOS_MODULE_kqueue
         case Syscall::KQUEUE: result = CreateKqueue(process); break;
         case Syscall::KEVENT: result = WaitKqueue(thread, args, retry); break;
-        case Syscall::IO_URING_SETUP: result = CreateRing(process, args[0], args[1]); break;
+#endif
+#if MINIOS_MODULE_io_uring
+        case Syscall::IO_URING_SETUP:    result = CreateRing(process, args[0], args[1]); break;
         case Syscall::IO_URING_REGISTER: result = RegisterRing(process, args); break;
-        case Syscall::IO_URING_ENTER: result = EnterRing(thread, args, retry); break;
+        case Syscall::IO_URING_ENTER:    result = EnterRing(thread, args, retry); break;
+#endif
+#if MINIOS_MODULE_splice
         case Syscall::SPLICE:
-        case Syscall::TEE: result = SplicePipes(process, args, call == Syscall::TEE); break;
+        case Syscall::TEE:    result = SplicePipes(process, args, call == Syscall::TEE); break;
+#endif
         case Syscall::PIPE2: result = OpenPipe(process, args[0], args[1]); break;
         case Syscall::DUP:
             if (Descriptor* slot = ResolveDescriptor(process, args[0]); slot != nullptr) {
@@ -2650,21 +3156,60 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
                 result = -kBadDescriptor;
             }
             break;
-        case Syscall::DUP2:            result = CopyDescriptor(process, args[0], args[1]); break;
-        case Syscall::FCNTL:           result = ControlDescriptor(process, args); break;
+        case Syscall::DUP2:  result = CopyDescriptor(process, args[0], args[1]); break;
+        case Syscall::FCNTL: result = ControlDescriptor(process, args); break;
+#if MINIOS_MODULE_desktop
         case Syscall::DISPLAY_ACQUIRE:
         case Syscall::DISPLAY_PRESENT:
         case Syscall::DISPLAY_INPUT:   result = DispatchGraphics(process, call, args); break;
+#endif
+        case Syscall::GET_PRIORITY:
+        case Syscall::SET_PRIORITY: {
+            if (args[0] != PRIO_PROCESS) {
+                result = -kInvalid;
+                break;
+            }
+
+            auto* target = !args[1] ? &process
+                           : args[1] <= UINT32_MAX
+                               ? FindProcess(process, static_cast<unsigned>(args[1]))
+                               : nullptr;
+            if (!target || target->exited_) {
+                result = -kNoThread;
+                break;
+            }
+            if (call == Syscall::GET_PRIORITY) {
+                result = 20 - target->nice_;
+                break;
+            }
+
+            const int requested = static_cast<int>(args[2]);
+            const int value     = requested < -20 ? -20 : requested > 19 ? 19 : requested;
+            if (value<target->nice_&& static_cast<unsigned>(20 - value)> target->limits_.nice_
+                    .rlim_cur) {
+                result = -kAccess;
+                break;
+            }
+
+            target->nice_ = value;
+            result        = 0;
+            break;
+        }
         case Syscall::PRLIMIT: {
             Process* target = &process;
             if (args[0] && args[0] != process.LocalId(process.id_)) {
-                target = args[0] <= UINT32_MAX ? FindProcess(process, static_cast<unsigned>(args[0])) : nullptr;
+                target = args[0] <= UINT32_MAX
+                             ? FindProcess(process, static_cast<unsigned>(args[0]))
+                             : nullptr;
                 if (!target || target->exited_) {
                     result = -kNoThread;
                     break;
                 }
-                // Workers can read descriptor bounds and claim private pages
-                // directly. Stop those readers before changing the target.
+
+                /*
+                 * Workers can read descriptor bounds and claim private pages
+                 * directly. Stop those readers before changing the target.
+                 */
                 if (args[2] && target->workers_) {
                     QuiesceProcess(*target);
                 }
@@ -2681,13 +3226,24 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
             break;
         }
         case Syscall::CLOSE_RANGE: result = CloseRange(process, args[0], args[1], args[2]); break;
-        case Syscall::CLOSE:           result = CloseDescriptor(process, args[0]); break;
-        default:                       result = -kNotImplemented; break;
+        case Syscall::CLOSE:       result = CloseDescriptor(process, args[0]); break;
+        default:                   result = -kNotImplemented; break;
         }
+    }
+    if (native && result == kWaitForIo) {
+        result = SocketWait(thread, call, args[0]);
+    }
+    if (thread.received_ && result != kWaitForIo) {
+        /*
+         * A timeout, later error or EOF cannot invalidate a delivered prefix.
+         */
+        result           = thread.received_ + (result > 0 ? result : 0);
+        thread.received_ = 0;
     }
     if (process.file_limit_signal_) {
         process.file_limit_signal_ = false;
-        static_cast<void>(SendSignal(thread, process.LocalId(process.id_), thread.id_, kSigFileSize));
+        static_cast<void>(
+            SendSignal(thread, process.LocalId(process.id_), thread.id_, kSigFileSize));
     }
     if (result == -kBrokenPipe &&
         (call == Syscall::SENDMSG ? !(registers[2] & kNoSignal)
@@ -2703,12 +3259,16 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
         blocked = ThreadState::IO;
     }
     if (result == kBlocked) {
-        // Restart the SVC with the original arguments once its resource state changes.
+        /*
+         * Restart the SVC with the original arguments once its resource state changes.
+         */
         thread.frame_.pc_ -= 4;
         thread.parked_call_ = blocked;
         if (blocked == ThreadState::IO) {
             if (thread.io_begin_) {
+#if MINIOS_MODULE_profile
                 RecordProfilePark(thread);
+#endif
             }
             ParkDescriptorCall(thread, native, call, number, args[0]);
         } else if (waitQueue != nullptr) {
@@ -2720,11 +3280,14 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
         return true;
     }
     if (thread.io_begin_) {
+#if MINIOS_MODULE_profile
         CompleteProfileIo(thread, result < 0);
+#endif
     }
     RestoreTemporarySignalMask(thread);
     thread.wait_signals_ = 0;
     thread.deadline_     = 0;
+    thread.timed_socket_ = false;
     registers[0]         = result;
     return false;
 }
@@ -2736,35 +3299,47 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
  */
 bool CanKeepWorkers(const Thread& thread, const uint64_t* args) noexcept {
     Process& process = *thread.process_;
-    // An unrelated file view or compressed page must not serialize an
-    // ordinary wait/wake on a resident private word.
+
+    /*
+     * An unrelated file view or compressed page must not serialize an
+     * ordinary wait/wake on a resident private word.
+     */
     if (process.space_.NeedsPager()) {
         return IsUserFutex(process.compat_abi_, args[8]) && ResidentFutex(process.space_, args);
     }
-    // A leased sibling keeps the process alive. Only the boot CPU removes the
-    // exiting slot, and ClearTidDirect publishes the word before waking joiners.
+
+    /*
+     * A leased sibling keeps the process alive. Only the boot CPU removes the
+     * exiting slot, and ClearTidDirect publishes the word before waking joiners.
+     */
     if (process.compat_abi_ && args[8] == static_cast<uint64_t>(CompatCall::EXIT)) {
         const uintptr_t tid = thread.clear_tid_;
-        return !tid || (!(tid % sizeof(uint32_t)) &&
-                        process.space_.CanWriteDirect(tid, sizeof(uint32_t)));
+        return !tid ||
+               (!(tid % sizeof(uint32_t)) && process.space_.CanWriteDirect(tid, sizeof(uint32_t)));
     }
     const auto mask = process.compat_abi_ ? static_cast<uint64_t>(CompatCall::SIGMASK)
                                           : static_cast<uint64_t>(Syscall::SIGMASK);
     if (args[8] == mask) {
         return !args[2] || process.space_.CanWriteDirect(args[2], sizeof(thread.signal_mask_));
     }
-    // Each futex bucket serializes the word comparison with waiter publication.
+
+    /*
+     * Each futex bucket serializes the word comparison with waiter publication.
+     */
     if (IsUserFutex(process.compat_abi_, args[8]) || IsUserYield(process.compat_abi_, args[8])) {
         return true;
     }
+
     const bool read = args[8] == (process.compat_abi_ ? 63 : static_cast<uint64_t>(Syscall::READ));
     if (!read && args[8] != (process.compat_abi_ ? 64 : static_cast<uint64_t>(Syscall::WRITE))) {
         return false;
     }
+
     const auto kind = GetDescriptor(process, args[0]);
     if (read) {
         return (kind == DescriptorKind::PIPE_READ || kind == DescriptorKind::EVENT ||
-                kind == DescriptorKind::TIMER) && process.space_.CanWriteDirect(args[1], args[2]);
+                kind == DescriptorKind::TIMER) &&
+               process.space_.CanWriteDirect(args[1], args[2]);
     }
     return kind == DescriptorKind::EVENT ||
            (kind == DescriptorKind::PIPE_WRITE &&
@@ -2778,17 +3353,18 @@ bool CanKeepWorkers(const Thread& thread, const uint64_t* args) noexcept {
  */
 bool TryResidentIo(const Thread& thread, uint64_t* args) noexcept {
     const auto& process = *thread.process_;
-    const auto sync = process.compat_abi_ ? static_cast<uint64_t>(CompatCall::MSYNC)
-                                          : static_cast<uint64_t>(Syscall::MSYNC);
-    const auto read = process.compat_abi_ ? static_cast<uint64_t>(CompatCall::PREAD)
-                                          : static_cast<uint64_t>(Syscall::PREAD);
-    if ((args[8] != sync && args[8] != read) || g_profile || g_workerLeases ||
+    const auto  sync    = process.compat_abi_ ? static_cast<uint64_t>(CompatCall::MSYNC)
+                                              : static_cast<uint64_t>(Syscall::MSYNC);
+    const auto  read    = process.compat_abi_ ? static_cast<uint64_t>(CompatCall::PREAD)
+                                              : static_cast<uint64_t>(Syscall::PREAD);
+    if ((args[8] != sync && args[8] != read) || thread.cancel_pc_ || g_profile || g_workerLeases ||
         thread.parked_call_ != ThreadState::FREE || thread.suspended_for_signal_) {
         return false;
     }
     if (args[8] == read) {
         return TryReadResident(process, args);
     }
+
     const int status = SyncMapping(process.space_, args, true);
     if (status == -kAgain) {
         return false;
@@ -2806,14 +3382,18 @@ bool TryResidentIo(const Thread& thread, uint64_t* args) noexcept {
  * @return True when the caller must return through the scheduler.
  */
 bool HandleUserSynchronous(
-    Thread& thread, uint64_t syndrome, uintptr_t fault, bool& groupWake) noexcept {
+    Thread&   thread,
+    uint64_t  syndrome,
+    uintptr_t fault,
+    bool&     groupWake) noexcept {
     const uint64_t exceptionClass = syndrome >> 26;
     Process&       process        = *thread.process_;
-    const auto pread = process.compat_abi_ ? static_cast<uint64_t>(CompatCall::PREAD)
-                                           : static_cast<uint64_t>(Syscall::PREAD);
-    auto* args = thread.frame_.registers_;
+    const auto     pread          = process.compat_abi_ ? static_cast<uint64_t>(CompatCall::PREAD)
+                                                        : static_cast<uint64_t>(Syscall::PREAD);
+    auto*          args           = thread.frame_.registers_;
     if (exceptionClass == 0x15 &&
-        (TryUserQuery(thread, thread.frame_) || (args[8] == pread && TryReadRom(process, args)))) {
+        (TryUserQuery(thread, thread.frame_) ||
+         (!thread.cancel_pc_ && args[8] == pread && TryReadRom(process, args)))) {
         RestoreTemporarySignalMask(thread);
         thread.parked_call_  = ThreadState::FREE;
         thread.wait_signals_ = 0;
@@ -2822,21 +3402,24 @@ bool HandleUserSynchronous(
     }
 
     AccountBootRuntime();
-    if (process.workers_ &&
-        (exceptionClass != 0x15 || !CanKeepWorkers(thread, args))) {
+    if (process.workers_ && (exceptionClass != 0x15 || !CanKeepWorkers(thread, args))) {
         QuiesceProcess(process);
     }
     if (exceptionClass == 0x15) {
         return Dispatch(thread, groupWake);
     }
 
-    // Permission faults and instruction fetches must never instantiate a file page.
+    /*
+     * Permission faults and instruction fetches must never instantiate a file page.
+     */
     if (exceptionClass == 0x24 && (syndrome & (0x3c | (1u << 10))) == 0x04 &&
         process.space_.ResolveDataPage(fault, syndrome & (1u << 6), true)) {
         return false;
     }
 
-    // A user store to a copy-on-write leaf raises a data permission fault with a valid FAR.
+    /*
+     * A user store to a copy-on-write leaf raises a data permission fault with a valid FAR.
+     */
     constexpr uint64_t kindMask             = 0x3c | (1u << 6) | (1u << 8) | (1u << 10);
     constexpr uint64_t writePermissionFault = 0x0c | (1u << 6);
     if (exceptionClass == 0x24 && (syndrome & kindMask) == writePermissionFault &&
@@ -2882,14 +3465,16 @@ bool HandleUserSynchronous(
 const UserContext* Schedule(bool donate = false) noexcept {
     g_creator = nullptr;
     if (g_timerArmed && !donate) {
-        // A sender can block on its reply before the receiver runs. Reuse
-        // the unexpired timer only when that receiver is already first in line.
+        /*
+         * A sender can block on its reply before the receiver runs. Reuse
+         * the unexpired timer only when that receiver is already first in line.
+         */
         const Thread& previous = g_threads[g_current];
-        const Thread* next = FirstReadyThread();
-        const bool waiting =
+        const Thread* next     = FirstReadyThread();
+        const bool    waiting =
             previous.state_ == ThreadState::IO || previous.state_ == ThreadState::FUTEX;
-        if (!waiting || previous.priority_ || !next ||
-            next->local_handoff_ == Handoff::NONE || (!g_handoffTimer && CpuCount() > 1)) {
+        if (!waiting || previous.priority_ || !next || next->local_handoff_ == Handoff::NONE ||
+            (!g_handoffTimer && CpuCount() > 1)) {
             StopTimer();
         }
     }
@@ -2907,20 +3492,27 @@ const UserContext* Schedule(bool donate = false) noexcept {
         }
         RefreshDeadlines();
         if (Thread* next = FindRunnable(); next != nullptr) {
-            // An ordinary yield with no local peer can retain the current
-            // register bank. The checks above still collect worker returns,
-            // poll devices and process deadlines before making this decision.
+            /*
+             * An ordinary yield with no local peer can retain the current
+             * register bank. The checks above still collect worker returns,
+             * poll devices and process deadlines before making this decision.
+             */
             if (donate && next == &g_threads[g_current] && !next->ready_next_ &&
                 !g_signalSelectionPending && !DeliverableSignals(*next)) {
                 DispatchWorkers(false);
-                ResumeBootRuntime(*next);
+                if (TimedBudget(*next)) {
+                    ArmTimer(false);
+                }
+                ResumeBootRuntime();
                 return &next->frame_;
             }
             donate         = false;
             g_current      = next->slot_index_;
             Thread& thread = *next;
             if (g_timerArmed && thread.priority_) {
-                // Real-time threads always start with their own full quantum.
+                /*
+                 * Real-time threads always start with their own full quantum.
+                 */
                 StopTimer();
             }
             thread.process_->space_.Activate();
@@ -2942,7 +3534,7 @@ const UserContext* Schedule(bool donate = false) noexcept {
             }
             SetThreadState(thread, ThreadState::RUNNABLE);
             ArmTimer(StartWorkerSlices(groupWake));
-            ResumeBootRuntime(thread);
+            ResumeBootRuntime();
             return &thread.frame_;
         }
         if (g_timerArmed) {
@@ -2962,10 +3554,20 @@ const UserContext* Schedule(bool donate = false) noexcept {
 
 }  // namespace
 
+void SignalMessageArrival(
+    Thread&  sender,
+    Process& owner,
+    unsigned number,
+    uint64_t value) noexcept {
+    static_cast<void>(
+        SendToProcess(&sender, owner, nullptr, number, true, value, Abi::kSiMessageQueue));
+}
+
 void UpdateProcessIdle(Process& process, bool idle) noexcept {
     if (idle && !process.space_.BeginIdleScan()) {
         return;
     }
+
     process.idle_since_ = idle ? CounterNow() : 0;
     UpdateDonor(process);
 }
@@ -2974,15 +3576,22 @@ uintptr_t ReclaimOtherFrame(const AddressSpace& requester) noexcept {
     if (!g_nextDonor) {
         return 0;
     }
+
     const uint64_t start = CounterNow();
-    // Explicit cold hints always take precedence. Wait at least one full
-    // scheduling quantum before using an entirely blocked process as a donor.
+
+    /*
+     * Explicit cold hints always take precedence. Wait at least one full
+     * scheduling quantum before using an entirely blocked process as a donor.
+     */
     const uint64_t minimumIdle = CounterInterval(1) / 100;
     for (unsigned pass = 0; pass < 2; ++pass) {
         for (unsigned remaining = g_donorCount; remaining; --remaining) {
             Process& donor = *g_nextDonor;
             g_nextDonor    = donor.next_donor_;
-            // No callbacks or recalls while holding an unfinished allocation.
+
+            /*
+             * No callbacks or recalls while holding an unfinished allocation.
+             */
             if (donor.workers_ || &donor.space_ == &requester) {
                 continue;
             }
@@ -3021,7 +3630,9 @@ void RevokeFilePages(unsigned inode, unsigned length) noexcept {
     }
 }
 
-/** @brief Returns the timer heap entry provisioned alongside this thread index. */
+/**
+ * @brief Returns the timer heap entry provisioned alongside this thread index.
+ */
 Thread*& DeadlineSlot(unsigned index) noexcept {
     return g_threads.Timer(index);
 }
@@ -3041,7 +3652,10 @@ void PrepareRingTransfer(Process& process) noexcept {
 void InitializeProcesses() noexcept {
     InitializeMemory();
     InitializePhysicalPages();
-    // Scale only the wait hash at boot. Task records follow actual demand.
+
+    /*
+     * Scale only the wait hash at boot. Task records follow actual demand.
+     */
     const size_t estimate = AvailableBootRam() / 12 / sizeof(Thread);
     InitializeFutexQueues(estimate < kMaxSlots ? static_cast<unsigned>(estimate) : kMaxSlots);
     StopTimer();
@@ -3052,7 +3666,9 @@ void InitializeProcesses() noexcept {
     g_wakePreemptLag = ticksPerMillisecond;
     InitializeVirtDevices();
     InitializeFileSystem();
+#if MINIOS_MODULE_desktop
     InitializeGraphicalSession();
+#endif
     StartSecondaryCpus();
 }
 
@@ -3097,6 +3713,7 @@ bool IsOrphanedGroup(const Process& process) noexcept {
             member.session_ != process.session_) {
             continue;
         }
+
         const Process* parent = member.parent_;
         if (parent != nullptr && !parent->exited_ && parent->session_ == process.session_ &&
             parent->group_ != process.group_) {
@@ -3136,9 +3753,13 @@ void HandleProcessInterrupt(unsigned interrupt) noexcept {
     } else if (interrupt == kDeadlineTimerIrq) {
         AcknowledgeDeadline();
     } else if (Device* device = VirtInterruptDevice(interrupt)) {
+#if MINIOS_MODULE_desktop
         if (device->Dispatch() && device->Owner() == &kVirtioInput) {
             WakeIoWaiters(DisplayIoWaitQueue());
         }
+#else
+        static_cast<void>(device->Dispatch());
+#endif
     }
 }
 
@@ -3186,14 +3807,17 @@ void RunPosixProgram(const char* path, const char* argument) noexcept {
         MiniOSEnterUser(context);
     }
     EndTerminalSession();
-    // A blocked join cycle has no way forward in a single foreground session.
+
+    /*
+     * A blocked join cycle has no way forward in a single foreground session.
+     */
     for (Process& process : g_tasks) {
         if (process.id_ != 0 && !process.exited_) {
             ExitProcess(process, 9);
         }
     }
     TrimTasks();
-    g_armedThreadDeadline = 0;
+    g_armedThreadDeadline    = 0;
     g_signalSelectionPending = false;
     SetThreadDeadline(0);
     WriteText("posix: status ");
@@ -3220,10 +3844,10 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
         return RecordWorkerTrap(*frame, irq);
     }
 
-    Thread& thread = g_threads[g_current];
-    bool    groupWake = false;
+    Thread& thread        = g_threads[g_current];
+    bool    groupWake     = false;
     bool    launchExpired = false;
-    bool    resident = false;
+    bool    resident      = false;
     if (irq) {
         __builtin_memcpy_inline(&thread.frame_, frame, sizeof(*frame));
         AccountBootRuntime();
@@ -3232,14 +3856,22 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
             WakeIo();
             return Schedule();
         }
+
+#if MINIOS_MODULE_desktop
         const Device* device = VirtInterruptDevice(interrupt);
+        const bool    input  = device && device->Owner() == &kVirtioInput;
+#else
+        constexpr bool input = false;
+#endif
         if (interrupt == kTimer && g_creator == &thread) {
-            // The launch deadline flushes new siblings, not the creator's slice.
+            /*
+             * The launch deadline flushes new siblings, not the creator's slice.
+             */
             g_creator     = nullptr;
             launchExpired = true;
-        } else if (interrupt == kTimer || interrupt == kDeadlineTimerIrq ||
-                   interrupt == kWorkerInterrupt || interrupt == kVirtConsoleInterrupt ||
-                   (device && device->Owner() == &kVirtioInput)) {
+        } else if (
+            interrupt == kTimer || interrupt == kDeadlineTimerIrq ||
+            interrupt == kWorkerInterrupt || interrupt == kVirtConsoleInterrupt || input) {
             return Schedule();
         }
     } else {
@@ -3250,12 +3882,15 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
         if (!resident) {
             __builtin_memcpy_inline(&thread.frame_, frame, sizeof(*frame));
         }
-        // Donate the rest of an ordinary time slice without disarming and
-        // reprogramming the timer. The usual wakeup and signal checks still run.
+
+        /*
+         * Donate the rest of an ordinary time slice without disarming and
+         * reprogramming the timer. The usual wakeup and signal checks still run.
+         */
         if (!resident && (syndrome >> 26) == 0x15 && !thread.priority_ &&
             IsUserYield(thread.process_->compat_abi_, frame->registers_[8])) {
             thread.frame_.registers_[0] = 0;
-            thread.parked_call_ = ThreadState::FREE;
+            thread.parked_call_         = ThreadState::FREE;
             return Schedule(true);
         }
         if (!resident && HandleUserSynchronous(thread, syndrome, fault, groupWake)) {
@@ -3268,11 +3903,14 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
     }
     RefreshDeadlines();
     if (resident) {
-        // Polling and deadline processing can wake another task. Keep the live
-        // exception frame only if this is still the sole runnable thread.
+        /*
+         * Polling and deadline processing can wake another task. Keep the live
+         * exception frame only if this is still the sole runnable thread.
+         */
         if (!g_timerArmed && !g_creator && !g_signalSelectionPending && !g_workerLeases &&
-            FirstReadyThread() == &thread && !NextReadyThread(thread) && !DeliverableSignals(thread)) {
-            ResumeBootRuntime(thread);
+            FirstReadyThread() == &thread && !NextReadyThread(thread) &&
+            !DeliverableSignals(thread)) {
+            ResumeBootRuntime();
             return frame;
         }
         __builtin_memcpy_inline(&thread.frame_, frame, sizeof(*frame));
@@ -3283,12 +3921,16 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
         g_signalSelectionPending = true;
         return Schedule();
     }
+
     const Thread* ready = FirstReadyThread();
     if (ready && ready->priority_ > thread.priority_) {
         return Schedule();
     }
-    // At a launch deadline, offer idle CPUs to siblings before deciding if
-    // they must displace the creator. Never bypass signal or priority checks.
+
+    /*
+     * At a launch deadline, offer idle CPUs to siblings before deciding if
+     * they must displace the creator. Never bypass signal or priority checks.
+     */
     bool handoff = false;
     if (launchExpired) {
         handoff = StartWorkerSlices(false);
@@ -3299,6 +3941,6 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
         return Schedule();
     }
     ArmTimer(launchExpired ? handoff : StartWorkerSlices(groupWake));
-    ResumeBootRuntime(thread);
+    ResumeBootRuntime();
     return &thread.frame_;
 }

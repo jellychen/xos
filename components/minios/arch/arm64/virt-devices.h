@@ -15,7 +15,9 @@ namespace XOS::MiniOS::Detail {
  */
 void InitializeVirtDevices() noexcept;
 
-/** @brief Reset bound transports, wait for a timer IRQ and renegotiate every queue. */
+/**
+ * @brief Reset bound transports, wait for a timer IRQ and renegotiate every queue.
+ */
 [[nodiscard]] bool SuspendVirtDevices(unsigned milliseconds) noexcept;
 
 /**

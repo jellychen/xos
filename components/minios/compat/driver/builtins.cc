@@ -2,6 +2,7 @@
  * @file builtins.cc
  * @brief Boot registration and runtime control of built-in platform drivers.
  */
+
 #include "compat/driver/platform.h"
 #include "compat/driver/bindings.h"
 #include "compat/driver/include/driver/platform_device.h"
@@ -56,6 +57,7 @@ bool ControlCompatDriver(const char* operation, const char* name) noexcept {
         }
         break;
     }
+
     return false;
 }
 

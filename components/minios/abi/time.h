@@ -10,7 +10,9 @@
 
 namespace XOS::MiniOS::Abi {
 
-// Clock IDs and sleep flags follow the Arm64 POSIX runtime.
+/*
+ * Clock IDs and sleep flags follow the Arm64 POSIX runtime.
+ */
 constexpr int      kClockRealtime        = 0;
 constexpr int      kClockMonotonic       = 1;
 constexpr int      kClockBoottime        = 7;

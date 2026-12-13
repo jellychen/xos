@@ -16,6 +16,7 @@
 namespace XOS::Nerion::Detail {
 
 class VulkanTransmissionTarget;
+class VulkanCompositePipeline;
 
 /**
  * @brief Owns the framebuffer and attachments for one reusable frame target.
@@ -32,6 +33,7 @@ public:
      * @param samples Native sample count before color resolve.
      * @param mirroredSamples Allocate a depth attachment compatible with the canvas pattern.
      * @param transmissionBackdrop Whether to allocate the resolved image's lower mip levels.
+     * @param canvasAverage Store samples for a floating-point display resolve.
      */
     VulkanSceneTarget(
         const VulkanContext&  context,
@@ -40,7 +42,8 @@ public:
         bool                  sampleDepth,
         VkSampleCountFlagBits samples,
         bool                  mirroredSamples = false,
-        bool                  transmissionBackdrop = false);
+        bool                  transmissionBackdrop = false,
+        bool                  canvasAverage = false);
 
     /**
      * @brief Release the framebuffer before destroying its images.
@@ -98,7 +101,8 @@ public:
         VkAttachmentLoadOp    depthLoad     = VK_ATTACHMENT_LOAD_OP_CLEAR,
         VkSampleCountFlagBits samples       = VK_SAMPLE_COUNT_1_BIT,
         bool                  retainSamples = false,
-        unsigned              guideMode = 0);
+        unsigned              guideMode = 0,
+        bool                  canvasAverage = false);
 
     /**
      * @brief Attach depth on first use as a 3D target and cache the framebuffer.
@@ -116,6 +120,20 @@ public:
      * @brief Create one compatible framebuffer for fullscreen writes with no depth attachment.
      */
     void PrepareColor(VkRenderPass renderPass);
+
+    /**
+     * @brief Bind the immutable sample view once for this target's lifetime.
+     * @param pipeline Device-owned display resolve pipeline.
+     */
+    void PrepareCanvasResolve(VulkanCompositePipeline& pipeline);
+
+    /**
+     * @brief Borrow the four-sample image for the raster-to-fragment barrier.
+     * @return Native image after PrepareCanvasResolve().
+     */
+    [[nodiscard]] VkImage CanvasSamples() const noexcept {
+        return multisample_->image_;
+    }
 
     /**
      * @brief Bind the full resolved color chain to the forward pass on first use.
@@ -155,6 +173,16 @@ public:
      * @brief Whether the resolved color also stores its independently filtered lower levels.
      */
     const bool transmission_backdrop_;
+
+    /**
+     * @brief True when the color samples are consumed by an explicit resolve.
+     */
+    const bool canvas_average_;
+
+    /**
+     * @brief Cached binding referencing this target's immutable multisample view.
+     */
+    VkDescriptorSet canvas_samples_{};
 
     /**
      * @brief Loaded when drawing meshes, then available for presentation or copy.
@@ -206,6 +234,11 @@ private:
 
     /** @brief Color samples used by the scene pass and resolved into color_. */
     std::optional<VulkanImage> multisample_;
+
+    /**
+     * @brief Own the single sampling descriptor until the target is retired.
+     */
+    VkDescriptorPool canvas_pool_{};
 
     /**
      * @brief Mip-zero-only view used when color_'s sampling view spans the whole chain.

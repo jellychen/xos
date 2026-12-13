@@ -31,40 +31,56 @@ struct Pty {
      * @brief Line discipline attached to the slave.
      */
     Terminal line_;
+
     /**
      * @brief Unique master open description, possibly aliased across processes.
      */
     PtyEndpoint master_;
+
     /**
      * @brief Number of independently opened slave descriptions.
      */
     unsigned slaves_;
+
     /**
      * @brief Whether the slave is locked against opens.
      */
     bool locked_;
+
     /**
      * @brief Whether a slave has opened since the master was allocated.
      */
     bool opened_;
+
     /**
      * @brief Head of the output queue visible to the master.
      */
     size_t head_;
+
     /**
      * @brief Bytes currently queued for the master.
      */
     size_t count_;
+
     /**
      * @brief Postprocessed terminal output.
      */
     uint8_t* output_;
+
     /**
      * @brief Sorted live device list. Numbers survive a master close while slaves remain.
      */
     unsigned number_;
-    Pty*     next_;
-    Pty**    link_;
+
+    /**
+     * @brief Next pseudo-terminal in the active list.
+     */
+    Pty* next_;
+
+    /**
+     * @brief Slot referencing this terminal for constant-time removal.
+     */
+    Pty** link_;
 };
 
 namespace {
@@ -75,7 +91,7 @@ constexpr unsigned kSigHangup   = 1;
 constexpr unsigned kSigContinue = 18;
 constexpr unsigned kLargestEcho = 3;
 constexpr unsigned kPtyOpenFlags =
-    kAccessMask | kOpenNoCtty | kOpenCloseOnExec | kOpenNonblock | kOpenNoFollow;
+    kAccessMask | kOpenNoCtty | kOpenCloseOnExec | kOpenCloseOnFork | kOpenNonblock | kOpenNoFollow;
 
 constinit Pty*                          g_devices{};
 constinit KernelObjectPool<Pty>         g_pairs;
@@ -215,7 +231,7 @@ int OpenEndpoint(
     static_cast<OpenDescription&>(endpoint) = {
         kind, 0, ReleaseEndpoint, flags & (kAccessMask | kOpenNonblock)};
     endpoint.device_ = &device;
-    return ClaimDescriptor(process, endpoint, (flags & kOpenCloseOnExec) != 0 ? kCloseOnExec : 0);
+    return ClaimDescriptor(process, endpoint, InheritanceFlags(flags));
 }
 
 /**
@@ -229,11 +245,13 @@ int OpenMaster(Process& process, unsigned flags) noexcept {
     if (!device) {
         return -kNoMemory;
     }
+
     device->output_ = reinterpret_cast<uint8_t*>(ClaimKernelFrame());
     if (!device->output_) {
         g_pairs.Destroy(*device);
         return -kNoMemory;
     }
+
     const int fd =
         OpenEndpoint(process, *device, device->master_, DescriptorKind::PTY_MASTER, flags);
     if (fd < 0) {
@@ -276,10 +294,12 @@ int OpenSlave(Process& process, Pty* device, unsigned flags) noexcept {
     if (device->locked_) {
         return -kIo;
     }
+
     auto* endpoint = g_slaves.Create();
     if (!endpoint) {
         return -kNoMemory;
     }
+
     const int fd = OpenEndpoint(process, *device, *endpoint, DescriptorKind::PTY_SLAVE, flags);
     if (fd < 0) {
         g_slaves.Destroy(*endpoint);
@@ -308,6 +328,7 @@ ReadMaster(Pty& device, AddressSpace& space, uintptr_t output, size_t size, int 
     if (device.count_ == 0) {
         return device.opened_ && device.slaves_ == 0 ? -kIo : wait;
     }
+
     const size_t length    = size < device.count_ ? size : device.count_;
     const size_t untilWrap = kOutputCapacity - device.head_;
     const size_t first     = length < untilWrap ? length : untilWrap;
@@ -316,6 +337,7 @@ ReadMaster(Pty& device, AddressSpace& space, uintptr_t output, size_t size, int 
         (first < length && !space.WriteDirect(output + first, device.output_, length - first))) {
         return -kFault;
     }
+
     device.head_ = (device.head_ + length) % kOutputCapacity;
     device.count_ -= length;
     return length;
@@ -390,6 +412,7 @@ bool OpenPtyDevice(Process& process, const char* path, unsigned flags, int& resu
         result = device == nullptr ? -kNoDevice : OpenSlave(process, device, flags | kOpenNoCtty);
         return true;
     }
+
     return false;
 }
 
@@ -487,6 +510,7 @@ int64_t ControlPty(
             if (!process.space_.Read(&locked, value, sizeof(locked))) {
                 return -kFault;
             }
+
             device.locked_ = locked != 0;
             return 0;
         }

@@ -4,10 +4,13 @@
  */
 
 #include "kernel/text.h"
+#include "user/include/ctype.h"
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
+#include "user/include/poll.h"
 #include "user/include/spawn.h"
 #include "user/include/signal.h"
+#include "user/include/stdlib.h"
 #include "user/include/sys/ioctl.h"
 #include "user/include/sys/wait.h"
 #include "user/program-io.h"
@@ -15,7 +18,6 @@
 
 namespace {
 
-using XOS::MiniOS::Detail::CopyText;
 using XOS::MiniOS::Detail::MatchesText;
 using XOS::MiniOS::User::Print;
 using XOS::MiniOS::User::WriteAll;
@@ -32,18 +34,22 @@ struct Command {
      * @brief Terminated argument vector borrowing lexer storage.
      */
     char* args_[kWords + 1];
+
     /**
      * @brief Optional path supplying standard input.
      */
     char* input_;
+
     /**
      * @brief Optional path receiving standard output.
      */
     char* output_;
+
     /**
      * @brief Non-null argument count.
      */
     unsigned count_;
+
     /**
      * @brief True for >> instead of >.
      */
@@ -60,9 +66,10 @@ public:
      * @brief Binds bounded input and independent writable token storage.
      * @param input Borrowed NUL-terminated command line.
      * @param storage Writable array with room for all lexer output.
+     * @param status Exit status of the previous pipeline.
      */
-    Lexer(const char* input, char (&storage)[kLine * 2]) noexcept
-        : input_(input), output_(storage), end_(storage + sizeof(storage)) {
+    Lexer(const char* input, char (&storage)[kLine * 2], unsigned status) noexcept
+        : input_(input), output_(storage), end_(storage + sizeof(storage)), status_(status) {
     }
 
     /**
@@ -73,7 +80,7 @@ public:
         while (*input_ == ' ' || *input_ == '\t') {
             ++input_;
         }
-        return *input_;
+        return *input_ == '#' ? '\0' : *input_;
     }
 
     /**
@@ -118,6 +125,16 @@ public:
                 quote = quote == '\0' ? byte : '\0';
                 continue;
             }
+            if (byte == '$' && quote != '\'') {
+                const bool braced = input_[0] == '{' && input_[1] == '?' && input_[2] == '}';
+                if (*input_ == '?' || braced) {
+                    input_ += braced ? 3 : 1;
+                    if (!AppendStatus()) {
+                        return nullptr;
+                    }
+                    continue;
+                }
+            }
             if (byte == '\\' && quote != '\'') {
                 if (*input_ == '\0') {
                     return nullptr;
@@ -142,14 +159,43 @@ private:
      * @brief Next byte in the read-only command line.
      */
     const char* input_;
+
     /**
      * @brief Next free byte in the token arena.
      */
     char* output_;
+
     /**
      * @brief Exclusive bound on writable bytes.
      */
     char* end_;
+
+    /**
+     * @brief Last completed pipeline status shared by all words on this line.
+     */
+    unsigned status_;
+
+    /**
+     * @brief Expands the special question-mark parameter in decimal.
+     * @return False if the writable token arena is exhausted.
+     */
+    bool AppendStatus() noexcept {
+        char     digits[10];
+        unsigned count = 0;
+        unsigned value = status_;
+        do {
+            digits[count++] = static_cast<char>('0' + value % 10);
+            value /= 10;
+        } while (value);
+
+        if (static_cast<size_t>(end_ - output_) <= count) {
+            return false;
+        }
+        while (count) {
+            *output_++ = digits[--count];
+        }
+        return true;
+    }
 };
 
 /**
@@ -206,30 +252,6 @@ int Parse(Lexer& lexer, Command (&stages)[kStages], bool& background) noexcept {
 }
 
 /**
- * @brief Resolves a bare command name through the built-in /bin path.
- * @param name Borrowed shell command name.
- * @param output Writable executable path.
- * @return False if the complete path would exceed the buffer.
- */
-bool Path(const char* name, char (&output)[128]) noexcept {
-    size_t length    = 0;
-    bool   qualified = false;
-    while (name[length] != '\0') {
-        qualified |= name[length++] == '/';
-    }
-    constexpr char prefix[]     = "/bin/";
-    const size_t   prefixLength = qualified ? 0 : sizeof(prefix) - 1;
-    if (prefixLength + length >= sizeof(output)) {
-        return false;
-    }
-    if (!qualified) {
-        CopyText(output, prefix);
-    }
-    CopyText(output + prefixLength, name);
-    return true;
-}
-
-/**
  * @brief Reports a shell error on standard error.
  * @param text Short context string.
  * @param error POSIX error, or zero when no value is available.
@@ -260,11 +282,6 @@ int SpawnStage(
     int            output,
     char**         environment,
     pid_t&         pid) noexcept {
-    char path[128];
-    if (!Path(program.args_[0], path)) {
-        return ENAMETOOLONG;
-    }
-
     posix_spawn_file_actions_t actions;
     int                        status = posix_spawn_file_actions_init(&actions);
     if (status == 0 && input >= 0) {
@@ -283,7 +300,8 @@ int SpawnStage(
             posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, program.output_, flags, 0644);
     }
     if (status == 0) {
-        status = posix_spawn(&pid, path, &actions, nullptr, program.args_, environment);
+        status =
+            posix_spawnp(&pid, program.args_[0], &actions, nullptr, program.args_, environment);
     }
     static_cast<void>(posix_spawn_file_actions_destroy(&actions));
     return status;
@@ -307,6 +325,7 @@ int Redirect(int target, int source, const char* path, int flags) noexcept {
     if (source < 0 || source == target) {
         return 0;
     }
+
     const int error = dup2(source, target) < 0 ? errno : 0;
     if (path != nullptr) {
         static_cast<void>(close(source));
@@ -319,7 +338,6 @@ int Redirect(int target, int source, const char* path, int flags) noexcept {
  * @param program Command with borrowed paths and arguments.
  * @param input Previous pipeline descriptor, or -1.
  * @param output Following pipeline descriptor, or -1.
- * @param environment Inherited environment vector.
  * @param release Shared EOF gate controlled by the shell.
  * @param ready Shared pipe that reports each child's installed signal dispositions.
  */
@@ -327,7 +345,6 @@ int Redirect(int target, int source, const char* path, int flags) noexcept {
     const Command& program,
     int            input,
     int            output,
-    char**         environment,
     const int (&release)[2],
     const int (&ready)[2]) noexcept {
     static_cast<void>(close(release[1]));
@@ -338,27 +355,29 @@ int Redirect(int target, int source, const char* path, int flags) noexcept {
     }
     static_cast<void>(close(ready[1]));
 
-    // EOF releases every stage only after all stages have joined the group.
+    /*
+     * EOF releases every stage only after all stages have joined the group.
+     */
     char byte;
     if (read(release[0], &byte, 1) != 0) {
         _exit(126);
     }
     static_cast<void>(close(release[0]));
 
-    char path[128];
-    int  error = !Path(program.args_[0], path)
-                     ? ENAMETOOLONG
-                     : Redirect(STDIN_FILENO, input, program.input_, O_RDONLY);
+    int error = Redirect(STDIN_FILENO, input, program.input_, O_RDONLY);
     if (error == 0) {
         const int flags = O_WRONLY | O_CREAT | (program.append_ ? O_APPEND : O_TRUNC);
         error           = Redirect(STDOUT_FILENO, output, program.output_, flags);
     }
-    if (error == 0) {
-        static_cast<void>(execve(path, program.args_, environment));
-        error = errno;
+    if (error != 0) {
+        Report(program.args_[0], error);
+        _exit(1);
     }
+
+    static_cast<void>(execvp(program.args_[0], program.args_));
+    error = errno;
     Report(program.args_[0], error);
-    _exit(error == ENOENT ? 127 : 126);
+    _exit(error == ENOENT || error == ENOTDIR ? 127 : 126);
 }
 
 /**
@@ -367,7 +386,6 @@ int Redirect(int target, int source, const char* path, int flags) noexcept {
  * @param stages Parsed pipeline.
  * @param count Number of stages.
  * @param pipes Data pipes between pipeline stages.
- * @param environment Environment shared by each stage.
  * @param release Shared startup gate.
  * @param ready Shared child-ready notification pipe.
  * @return Zero or the saved POSIX error.
@@ -377,7 +395,6 @@ int ForkPipeline(
     const Command (&stages)[kStages],
     unsigned count,
     const int (&pipes)[kStages - 1][2],
-    char** environment,
     const int (&release)[2],
     const int (&ready)[2]) noexcept {
     for (unsigned index = 0; index < count; ++index) {
@@ -388,7 +405,7 @@ int ForkPipeline(
             return errno;
         }
         if (child == 0) {
-            StartChild(stages[index], input, output, environment, release, ready);
+            StartChild(stages[index], input, output, release, ready);
         }
         if (index == 0) {
             job.group_ = child;
@@ -455,7 +472,6 @@ void ClosePipes(const int (&pipes)[kStages - 1][2], unsigned count) noexcept {
  * @param stages Parsed pipeline.
  * @param count Number of stages.
  * @param pipes Ready data pipes. This function closes the parent's ends.
- * @param environment Inherited environment.
  * @param line Original command text for the jobs listing.
  * @param background Whether the shell should retain its foreground terminal.
  * @return Program or shell error status.
@@ -464,7 +480,6 @@ int RunJob(
     const Command (&stages)[kStages],
     unsigned count,
     const int (&pipes)[kStages - 1][2],
-    char**      environment,
     const char* line,
     bool        background) noexcept {
     Job* job = ReserveJob(line);
@@ -477,7 +492,7 @@ int RunJob(
     int release[2] = {-1, -1};
     int ready[2]   = {-1, -1};
     int error      = pipe2(release, O_CLOEXEC) == 0 && pipe2(ready, O_CLOEXEC) == 0
-                         ? ForkPipeline(*job, stages, count, pipes, environment, release, ready)
+                         ? ForkPipeline(*job, stages, count, pipes, release, ready)
                          : errno;
     ClosePipes(pipes, count - 1);
     static_cast<void>(close(release[0]));
@@ -505,8 +520,8 @@ int RunJob(
 /**
  * @brief Spawns all pipeline stages before waiting, dropping unused descriptors on error.
  * @param stages Parsed commands in pipeline order.
+ * @param environment Environment passed to spawned children.
  * @param count Number of stages.
- * @param environment Inherited shell environment.
  * @param line Original command text.
  * @param background True for a trailing ampersand.
  * @return Exit status of the last stage, or a shell error code.
@@ -529,7 +544,7 @@ int RunPipeline(
     }
 
     if (error == 0 && (background || HasJobs())) {
-        return RunJob(stages, count, pipes, environment, line, background);
+        return RunJob(stages, count, pipes, line, background);
     }
 
     pid_t    children[kStages];
@@ -549,7 +564,10 @@ int RunPipeline(
     }
 
     ClosePipes(pipes, created);
-    int result = error == 0 ? 0 : 127;
+    int result = 0;
+    if (error != 0) {
+        result = error == ENOENT || error == ENOTDIR ? 127 : 126;
+    }
     for (unsigned index = 0; index < started; ++index) {
         int   status;
         pid_t child;
@@ -589,22 +607,20 @@ const char* HomeDirectory(char* const* environment) noexcept {
  * @param line Borrowed source text.
  * @param environment Inherited environment.
  * @param finished Set when exit terminates the interactive loop.
+ * @param previous Exit status of the previous pipeline, initially zero.
  * @return Command exit status.
  */
-int RunLine(
-    const char* line,
-    char**      environment,
-    bool&       finished) noexcept {
+int RunLine(const char* line, char** environment, bool& finished, int previous) noexcept {
     char      storage[kLine * 2];
     Command   commands[kStages]{};
-    Lexer     lexer(line, storage);
+    Lexer     lexer(line, storage, previous);
     bool      background = false;
     const int count      = Parse(lexer, commands, background);
     if (count <= 0) {
         if (count < 0) {
             Report("invalid command or pipeline");
         }
-        return count == 0 ? 0 : 2;
+        return count == 0 ? previous : 2;
     }
 
     Command& first = commands[0];
@@ -614,6 +630,7 @@ int RunLine(
                 Report("usage: cd [DIRECTORY]");
                 return 2;
             }
+
             const char* path = first.count_ == 2 ? first.args_[1] : HomeDirectory(environment);
             if (path == nullptr) {
                 Report("cd: HOME is unset");
@@ -623,18 +640,35 @@ int RunLine(
                 Report(path, errno);
                 return 1;
             }
+
             return 0;
         }
-        if (MatchesText(first.args_[0], "exit") && first.count_ == 1) {
-            finished = true;
-            return 0;
+        if (MatchesText(first.args_[0], "exit")) {
+            finished             = true;
+            const unsigned index = first.count_ > 1 && MatchesText(first.args_[1], "--") ? 2 : 1;
+            if (first.count_ == index) {
+                return previous;
+            }
+
+            const char* operand = first.args_[index];
+            if (first.count_ == index + 1 && isdigit(static_cast<unsigned char>(*operand))) {
+                char*      end  = nullptr;
+                const auto code = strtoul(operand, &end, 10);
+                if (*end == '\0' && code <= 255) {
+                    return static_cast<int>(code);
+                }
+            }
+            Report("usage: exit [0-255]");
+            return 2;
         }
+
         const bool foreground = MatchesText(first.args_[0], "fg");
         if (foreground || MatchesText(first.args_[0], "bg")) {
             if (!HasJobs() || first.count_ > 2) {
                 Report(foreground ? "usage: fg [%JOB]" : "usage: bg [%JOB]");
                 return 2;
             }
+
             return ResumeJob(first.count_ == 2 ? first.args_[1] : nullptr, foreground);
         }
         if (MatchesText(first.args_[0], "wait")) {
@@ -642,6 +676,7 @@ int RunLine(
                 Report("usage: wait [%JOB]");
                 return 2;
             }
+
             return WaitJobs(first.count_ == 2 ? first.args_[1] : nullptr);
         }
         if (MatchesText(first.args_[0], "jobs") && first.count_ == 1) {
@@ -649,17 +684,12 @@ int RunLine(
             return 0;
         }
         if (MatchesText(first.args_[0], "exec") && first.count_ > 1) {
-            char path[128];
-            if (!Path(first.args_[1], path)) {
-                Report("executable path is too long");
-                return 127;
-            }
             PrepareJobExec();
-            static_cast<void>(execve(path, first.args_ + 1, environment));
+            static_cast<void>(execvp(first.args_[1], first.args_ + 1));
             const int error = errno;
             RestoreJobShell();
             Report(first.args_[1], error);
-            return 127;
+            return error == ENOENT || error == ENOTDIR ? 127 : 126;
         }
     }
     return RunPipeline(commands, count, environment, line, background);
@@ -669,13 +699,20 @@ int RunLine(
  * @brief Reads one line with echo and backspace from the controlling terminal.
  * @param line Writable line buffer.
  * @param previousCr Persists CRLF handling across calls.
+ * @param mask Original mask for the atomic terminal wait, or null without job control.
  * @return One for a complete line, zero for EOF, -1 for overflow or -2 on SIGINT.
  */
-int ReadLine(char (&line)[kLine], bool& previousCr) noexcept {
+int ReadLine(char (&line)[kLine], bool& previousCr, const sigset_t* mask) noexcept {
     size_t   used     = 0;
     bool     overflow = false;
     unsigned escape   = 0;
     for (;;) {
+        if (mask) {
+            pollfd input{STDIN_FILENO, POLLIN, 0};
+            if (ppoll(&input, 1, nullptr, mask) < 0) {
+                return errno == EINTR ? -2 : 0;
+            }
+        }
         char          byte;
         const ssize_t size = read(STDIN_FILENO, &byte, 1);
         if (size < 0 && errno == EINTR) {
@@ -685,6 +722,7 @@ int ReadLine(char (&line)[kLine], bool& previousCr) noexcept {
             line[used] = '\0';
             return overflow ? -1 : (used == 0 ? 0 : 1);
         }
+
         const bool skipLf = previousCr && byte == '\n';
         previousCr        = byte == '\r';
         if (skipLf) {
@@ -729,6 +767,62 @@ int ReadLine(char (&line)[kLine], bool& previousCr) noexcept {
     }
 }
 
+/**
+ * @brief Reads a script without consuming the standard input of its commands.
+ * @param path Path to the script.
+ * @param environment Inherited environment.
+ * @return Last command status or the explicit exit operand.
+ */
+int RunScript(const char* path, char** environment) noexcept {
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        Report(path, errno);
+        return 126;
+    }
+    char   line[kLine];
+    char   block[256];
+    size_t used     = 0;
+    int    status   = 0;
+    bool   finished = false;
+    while (!finished) {
+        const ssize_t bytes = read(fd, block, sizeof(block));
+        if (bytes < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            status = 126;
+            break;
+        }
+        for (ssize_t i = 0; i < bytes || (!bytes && used); ++i) {
+            const char value = bytes ? block[i] : '\n';
+            if (value == '\n') {
+                line[used]        = '\0';
+                const char* start = line;
+                while (*start == ' ' || *start == '\t') {
+                    ++start;
+                }
+                if (*start && *start != '#') {
+                    status = RunLine(start, environment, finished, status);
+                }
+                used = 0;
+                if (finished) {
+                    break;
+                }
+            } else if (!value || used == sizeof(line) - 1) {
+                status   = 126;
+                finished = true;
+                break;
+            } else if (value != '\r') {
+                line[used++] = value;
+            }
+        }
+        if (!bytes) {
+            break;
+        }
+    }
+    static_cast<void>(close(fd));
+    return status;
+}
 }  // namespace
 
 /**
@@ -741,11 +835,18 @@ int ReadLine(char (&line)[kLine], bool& previousCr) noexcept {
 int UserMain(int argc, char** argv, char** envp) noexcept {
     bool finished = false;
     if (argc == 3 && MatchesText(argv[1], "-c")) {
-        return RunLine(argv[2], envp, finished);
+        return RunLine(argv[2], envp, finished, 0);
     }
+    if (argc >= 3 && MatchesText(argv[1], "--")) {
+        return RunScript(argv[2], envp);
+    }
+
     const bool desktopSession = argc == 2 && MatchesText(argv[1], "--desktop-session");
+    if (argc > 1 && argv[1][0] != '-') {
+        return RunScript(argv[1], envp);
+    }
     if (argc > 1 && !desktopSession) {
-        Report("usage: sh [-c COMMAND]");
+        Report("usage: sh [-c COMMAND | [--] FILE]");
         return 2;
     }
     if (desktopSession && (setsid() < 0 || ioctl(STDIN_FILENO, TIOCSCTTY, 0) != 0)) {
@@ -759,8 +860,21 @@ int UserMain(int argc, char** argv, char** envp) noexcept {
     char line[kLine];
     bool previousCr = false;
     int  result     = 0;
-    while (!finished && Print(STDOUT_FILENO, "sh$ ")) {
-        const int status = ReadLine(line, previousCr);
+    while (!finished) {
+        /*
+         * Keep SIGINT pending across prompt and echo writes. ppoll atomically
+         * restores the caller mask while waiting for the next input byte.
+         */
+        sigset_t   blocked{};
+        sigset_t   saved{};
+        const bool interactive = HasJobs() && sigaddset(&blocked, SIGINT) == 0 &&
+                                 sigprocmask(SIG_BLOCK, &blocked, &saved) == 0;
+        const int  status      = Print(STDOUT_FILENO, "sh$ ")
+                                     ? ReadLine(line, previousCr, interactive ? &saved : nullptr)
+                                     : 0;
+        if (interactive) {
+            static_cast<void>(sigprocmask(SIG_SETMASK, &saved, nullptr));
+        }
         if (status == 0) {
             break;
         }
@@ -771,7 +885,7 @@ int UserMain(int argc, char** argv, char** envp) noexcept {
         } else if (status < 0) {
             Report("line too long");
         } else {
-            result = RunLine(line, envp, finished);
+            result = RunLine(line, envp, finished, result);
         }
     }
     FinishJobs();

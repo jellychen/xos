@@ -9,16 +9,21 @@
 #include "arch/arm64/boot-system.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// Arm virt fw_cfg MMIO port and file selectors.
+/*
+ * Arm virt fw_cfg MMIO port and file selectors.
+ */
 constexpr uintptr_t kFwBase            = 0x09020000;
 constexpr uint16_t  kFileDirectory     = 0x19;
 constexpr uint32_t  kDmaSelectAndWrite = 0x18;
 constexpr uint32_t  kXrgb8888          = 0x34325258;
 constexpr char      kRamfbFile[]       = "etc/ramfb";
 
-// Page-aligned guest RAM used directly by QEMU as the display surface.
+/*
+ * Page-aligned guest RAM used directly by QEMU as the display surface.
+ */
 constexpr uintptr_t kFrameAddress = kBootSystemBase + kBootSystemCapacity;
 static_assert(kDisplayWidth * kDisplayHeight * sizeof(uint32_t) <= 2 * 1024 * 1024);
 
@@ -72,7 +77,9 @@ uint16_t FindRamfb() noexcept {
         return 0;
     }
 
-    // Each directory entry contains size, selector, reserved bytes and a 56-byte file name.
+    /*
+     * Each directory entry contains size, selector, reserved bytes and a 56-byte file name.
+     */
     for (uint32_t entry = 0; entry < count; ++entry) {
         const uint32_t size     = ReadWord(4);
         const auto     selector = static_cast<uint16_t>(ReadWord(2));
@@ -103,7 +110,9 @@ uint32_t* InitializeRamFramebuffer() noexcept {
         return nullptr;
     }
 
-    // Encode the packed ramfb record as seven big-endian words. RAM is identity mapped.
+    /*
+     * Encode the packed ramfb record as seven big-endian words. RAM is identity mapped.
+     */
     const uint64_t            pixels   = kFrameAddress;
     alignas(8) const uint32_t config[] = {
         __builtin_bswap32(static_cast<uint32_t>(pixels >> 32)),
@@ -115,7 +124,9 @@ uint32_t* InitializeRamFramebuffer() noexcept {
         __builtin_bswap32(kDisplayWidth * sizeof(uint32_t)),
     };
 
-    // The DMA header is also big-endian. QEMU finishes the transaction on the low-address write.
+    /*
+     * The DMA header is also big-endian. QEMU finishes the transaction on the low-address write.
+     */
     const uint64_t                configAddress = reinterpret_cast<uintptr_t>(config);
     alignas(16) volatile uint32_t dma[]         = {
         __builtin_bswap32((static_cast<uint32_t>(selector) << 16) | kDmaSelectAndWrite),

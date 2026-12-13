@@ -4,35 +4,36 @@
  */
 
 #include "../../../components/picasso/xpu/picasso-xpu.h"
+#include "../../../components/picasso/effect/image-effects.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <stdexcept>
+#include <filesystem>
 #include <limits>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <zlib.h>
 
 #if defined(XOS_COMPARE_CAIRO)
 #include <cairo/cairo.h>
 #endif
-#include <dawn/dawn_proc.h>
-#include <dawn/native/DawnNative.h>
-#include <include/core/SkCanvas.h>
+#include "skia-device.h"
+
+#include <include/core/SkColorFilter.h>
 #include <include/core/SkPaint.h>
 #include <include/core/SkPathBuilder.h>
-#include <include/core/SkSurface.h>
-#include <include/gpu/graphite/Context.h>
-#include <include/gpu/graphite/ContextOptions.h>
-#include <include/gpu/graphite/Recorder.h>
-#include <include/gpu/graphite/Recording.h>
-#include <include/gpu/graphite/Surface.h>
-#include <include/gpu/graphite/dawn/DawnBackendContext.h>
+#include <include/core/SkRegion.h>
+#include <include/effects/SkImageFilters.h>
 
 namespace {
 
-namespace Graphite = skgpu::graphite;
-using Clock        = std::chrono::steady_clock;
+using XOS::Picasso::Benchmark::Require;
+using Clock = std::chrono::steady_clock;
 
 /**
  * @brief Identical target dimensions in physical pixels for both implementations.
@@ -40,15 +41,9 @@ using Clock        = std::chrono::steady_clock;
 constexpr int kWidth = 1280, kHeight = 720;
 
 /**
- * @brief Use production GPU checks in optimized benchmarks.
- * @param condition Expected invariant.
- * @throws std::runtime_error On a failed setup or submission.
+ * @brief Count comparison frames with any channel outside the one-byte contract.
  */
-void Require(bool condition) {
-    if (!condition) {
-        throw std::runtime_error("Graphite setup, submission or readback failed");
-    }
-}
+unsigned failedFrames = 0;
 
 /**
  * @brief Compare premultiplied channels and report both severe and one-byte differences.
@@ -93,141 +88,85 @@ std::size_t ComparePixels(
         large,
         peak,
         partial);
+    if (std::string_view(label).starts_with("Skia")) {
+        failedFrames += peak > 1;
+    }
     return differences;
 }
 
 /**
  * @brief Own the independent comparison context for this test only.
  */
-class Reference {
+class Reference : public XOS::Picasso::Benchmark::SkiaDevice {
 public:
 
     /**
      * @brief Start a Metal Graphite recorder with its supported mapping and blend features.
-     * @throws std::runtime_error On missing hardware.
+     * @param capture Directory for lossless effect captures, empty to disable export.
+     * @throws std::runtime_error On missing hardware or an unusable output directory.
      */
-    Reference() {
-        /*
-         * Use the native dispatch only in this benchmark executable.
-         */
-        const auto procs = dawn::native::GetProcs();
-        dawnProcSetProcs(&procs);
-        constexpr auto           kWait = wgpu::InstanceFeatureName::TimedWaitAny;
-        wgpu::InstanceDescriptor instance;
-        instance.requiredFeatureCount = 1;
-        instance.requiredFeatures     = &kWait;
-        native_                       = std::make_unique<dawn::native::Instance>(&instance);
+    explicit Reference(const std::filesystem::path& capture)
+        : SkiaDevice(kWidth, kHeight), capture_(capture) {
+        if (!capture_.empty()) {
+            std::filesystem::create_directories(capture_);
+        }
+    }
+
+    /**
+     * @brief Save packed premultiplied BGRA after timing has stopped.
+     * @param scene Effect label, null to skip non-effect comparisons.
+     * @param renderer Short renderer name used in the capture filename.
+     * @param pixels Borrowed top-down native pixels valid through the synchronous write.
+     * @param stride Physical bytes between rows, including driver padding.
+     * @throws std::runtime_error On file creation, compression or close failure.
+     */
+    void Capture(const char* scene, const char* renderer, const void* pixels, std::size_t stride)
+        const {
+        if (capture_.empty() || !scene) {
+            return;
+        }
 
         /*
-         * Graphite uses native buffer mapping and optional dual-source blending.
+         * Preserve original channel bytes including low-alpha values. A display
+         * encoder would need to unpremultiply and could lose those distinctions.
          */
-        constexpr const char*       kToggles[] = {"allow_unsafe_apis"};
-        wgpu::DawnTogglesDescriptor toggle;
-        toggle.enabledToggleCount = 1;
-        toggle.enabledToggles     = kToggles;
-        wgpu::RequestAdapterOptions request;
-        request.backendType = wgpu::BackendType::Metal;
-        request.nextInChain = &toggle;
-        const auto adapters = native_->EnumerateAdapters(&request);
-        Require(!adapters.empty());
-        wgpu::Adapter                  adapter(adapters.front().Get());
-        std::vector<wgpu::FeatureName> features;
-        using Feature = wgpu::FeatureName;
-        for (auto feature :
-             {Feature::MSAARenderToSingleSampled,
-              Feature::TransientAttachments,
-              Feature::DualSourceBlending,
-              Feature::BufferMapExtendedUsages,
-              Feature::DawnLoadResolveTexture,
-              Feature::DawnPartialLoadResolveTexture,
-              Feature::R8UnormStorage}) {
-            if (adapter.HasFeature(feature)) {
-                features.push_back(feature);
+        const auto file   = capture_ / (std::string(scene) + "-" + renderer + ".bgra.gz");
+        auto       stream = gzopen(file.c_str(), "wb");
+        if (!stream) {
+            throw std::runtime_error("Cannot open effect capture");
+        }
+        bool complete = true;
+        for (int y = 0; y < kHeight; ++y) {
+            const auto* row = static_cast<const std::byte*>(pixels) + y * stride;
+            if (gzwrite(stream, row, kWidth * 4) != kWidth * 4) {
+                complete = false;
+                break;
             }
         }
-        wgpu::DeviceDescriptor device;
-        device.nextInChain          = &toggle;
-        device.requiredFeatures     = features.data();
-        device.requiredFeatureCount = features.size();
-        Graphite::DawnBackendContext backend;
-        backend.fInstance = wgpu::Instance(native_->Get());
-        backend.fDevice   = adapter.CreateDevice(&device);
-        Require(bool(backend.fDevice));
-        backend.fQueue = backend.fDevice.GetQueue();
-        context_       = Graphite::ContextFactory::MakeDawn(backend, {});
-        Require(bool(context_));
-        recorder_ = context_->makeRecorder();
-        Require(bool(recorder_));
-        surface_ =
-            SkSurfaces::RenderTarget(recorder_.get(), SkImageInfo::MakeN32Premul(kWidth, kHeight));
-        Require(bool(surface_));
-    }
-
-    /**
-     * @brief Borrow the comparison canvas.
-     * @return Recorder-bound surface canvas.
-     */
-    SkCanvas& Target() {
-        return *surface_->getCanvas();
-    }
-
-    /**
-     * @brief Submit a recording without waiting for queue completion.
-     * @throws std::runtime_error On driver failure.
-     */
-    void Flush() {
-        auto                          recording = recorder_->snap();
-        Graphite::InsertRecordingInfo info;
-        info.fRecording = recording.get();
-        Require(recording && context_->insertRecording(info) && context_->submit());
-    }
-
-    /**
-     * @brief Wait for previously submitted commands.
-     * @throws std::runtime_error On driver failure.
-     */
-    void Wait() {
-        Graphite::SubmitInfo info;
-        info.fSync = Graphite::SyncToCpu::kYes;
-        Require(context_->submit(info));
+        if (gzclose(stream) != Z_OK || !complete) {
+            throw std::runtime_error("Incomplete effect capture");
+        }
     }
 
     /**
      * @brief Compare each logical pixel outside the timed interval.
      * @param pixels Completed renderer image.
+     * @param scene Optional label for capturing the GPU reference image.
      * @return Number of differing ARGB words.
      * @throws std::runtime_error On readback failure.
      */
-    std::size_t Compare(const XOS::Picasso::Image& pixels) {
-        /*
-         * The callback owns its result until the synchronized comparison finishes.
-         */
-        using Result = std::unique_ptr<const SkImage::AsyncReadResult>;
-        Result result;
-        context_->asyncRescaleAndReadPixels(
-            surface_.get(),
-            surface_->imageInfo(),
-            SkIRect::MakeWH(kWidth, kHeight),
-            SkImage::RescaleGamma::kSrc,
-            SkImage::RescaleMode::kNearest,
-            [](void* destination, Result source) {
-                *static_cast<Result*>(destination) = std::move(source);
-            },
-            &result);
-        Wait();
-        Require(bool(result));
+    std::size_t Compare(const XOS::Picasso::Image& pixels, const char* scene = nullptr) {
+        const auto result = Read();
+        Capture(scene, "skia-gpu", result->data(0), result->rowBytes(0));
         return ComparePixels("Skia GPU", pixels, result->data(0), result->rowBytes(0));
     }
 
 private:
 
     /**
-     * @brief Instance, context, recorder and surface in dependency order.
+     * @brief Output directory for the four native frame captures per effect.
      */
-    std::unique_ptr<dawn::native::Instance> native_;
-    std::unique_ptr<Graphite::Context>      context_;
-    std::unique_ptr<Graphite::Recorder>     recorder_;
-    sk_sp<SkSurface>                        surface_;
+    std::filesystem::path capture_;
 };
 
 /**
@@ -381,7 +320,8 @@ double ComparePaths(Reference& reference, XOS::Picasso::Canvas& gpu, bool smooth
     SkPaint    ink;
     ink.setColor(SK_ColorWHITE);
     ink.setAntiAlias(smooth);
-    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(kWidth, kHeight));
+    const auto surface = SkSurfaces::Raster(
+        SkImageInfo::Make(kWidth, kHeight, kBGRA_8888_SkColorType, kPremul_SkAlphaType));
     Require(bool(surface));
 #if defined(XOS_COMPARE_CAIRO)
     /*
@@ -514,23 +454,498 @@ double ComparePaths(Reference& reference, XOS::Picasso::Canvas& gpu, bool smooth
     return worst;
 }
 
+/**
+ * @brief Compare identical prepared region draws including clear and synchronized submission.
+ * @param reference Reference GPU target.
+ * @param gpu Picasso GPU target.
+ * @param step Cell spacing in pixels.
+ * @param alpha Source opacity over transparent black.
+ * @param alternate Switch between two prepared regions to force geometry rebuilds.
+ * @return Smaller of the two same-device speed ratios.
+ * @throws std::runtime_error On setup, submission or pixel mismatch.
+ */
+double CompareRegions(
+    Reference&            reference,
+    XOS::Picasso::Canvas& gpu,
+    int                   step,
+    unsigned              alpha,
+    bool                  alternate) {
+    using namespace XOS::Picasso;
+    std::vector<PixelRect> cells;
+    std::vector<SkIRect>   rectangles;
+    for (int y = 0; y + step <= kHeight; y += step) {
+        for (int x = 0; x + step <= kWidth; x += step) {
+            const int left = x + (y / step) % 2;
+            cells.push_back({left, y, left + step / 2, y + step / 2});
+            rectangles.push_back(SkIRect::MakeXYWH(left, y, step / 2, step / 2));
+        }
+    }
+    const Region region(cells);
+    SkRegion     other;
+    Require(other.setRects(rectangles.data(), static_cast<int>(rectangles.size())));
+    const auto shifted = region.Translated(1, 1);
+    SkRegion   translated;
+    other.translate(1, 1, &translated);
+    Image      pixels(kWidth, kHeight);
+    Canvas     cpu(pixels);
+    const auto surface = SkSurfaces::Raster(
+        SkImageInfo::Make(kWidth, kHeight, kBGRA_8888_SkColorType, kPremul_SkAlphaType));
+    Require(bool(surface));
+    Paint paint;
+    paint.SetColor(255, 255, 255, alpha);
+    SkPaint ink;
+    ink.setARGB(alpha, 255, 255, 255);
+    std::array<std::vector<double>, 4> samples;
+    for (int frame = 0; frame < 30; ++frame) {
+        for (int phase = 0; phase < 4; ++phase) {
+            const int  id    = (phase + frame) % 4;
+            const auto start = Clock::now();
+            if (id == 0 || id == 2) {
+                auto& canvas = id == 0 ? cpu : gpu;
+                canvas.Clear();
+                canvas.DrawRegion(alternate && frame % 2 ? shifted : region, paint);
+                if (id == 2) {
+                    canvas.Wait();
+                }
+            } else {
+                auto& canvas = id == 1 ? *surface->getCanvas() : reference.Target();
+                canvas.clear(SK_ColorTRANSPARENT);
+                canvas.drawRegion(alternate && frame % 2 ? translated : other, ink);
+                if (id == 3) {
+                    reference.Flush();
+                    reference.Wait();
+                }
+            }
+            const double elapsed =
+                std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+            if (frame >= 5) {
+                samples[id].push_back(elapsed);
+            }
+        }
+    }
+    for (auto& times : samples) {
+        std::sort(times.begin(), times.end());
+    }
+    SkPixmap map;
+    Require(surface->peekPixels(&map));
+    std::printf("regions=%zu alpha=%u alternate=%d ", region.Rectangles().size(), alpha, alternate);
+    const auto   cpuErrors = ComparePixels("Skia CPU", pixels, map.addr(), map.rowBytes());
+    const auto   gpuErrors = reference.Compare(*gpu.Readback());
+    const double cpuRatio  = samples[1][12] / samples[0][12],
+                 gpuRatio  = samples[3][12] / samples[2][12];
+    std::printf(
+        "cpu_us=%.2f/%.2f ratio=%.3fx gpu_us=%.2f/%.2f ratio=%.3fx\n",
+        samples[0][12],
+        samples[1][12],
+        cpuRatio,
+        samples[2][12],
+        samples[3][12],
+        gpuRatio);
+    if (cpuErrors || gpuErrors) {
+        throw std::runtime_error("Region pixel mismatch");
+    }
+    return std::min(cpuRatio, gpuRatio);
 }
 
 /**
- * @brief Run two batch sizes and both blend workloads.
+ * @brief Draw one deterministic moving group on both implementations.
+ * @param canvas Target canvas with its background already initialized.
+ * @param frame Frame number changing the input pixels between measurements.
+ * @param varying Move primitives independently and vary colors on every frame.
+ * @details The same integer bounds and opaque colors isolate filter error from edge sampling.
+ */
+template <class Target>
+void DrawEffectInput(Target& canvas, int frame, bool varying) {
+    /*
+     * Mix multiple edge orientations, narrow isolated shapes and overlapping colors.
+     */
+    constexpr unsigned kColors[] = {0xff197ac4, 0xfff14a25, 0xff32ad6c, 0xffd29341};
+    for (int index = 0; index < 48; ++index) {
+        const int  phase = varying ? frame * (index % 9 + 1) : frame;
+        const int  x     = 46 + (index * 143 + phase * 3) % 1060;
+        const int  y     = 43 + (index * 83 + phase) % 524;
+        const int  width = index % 5 == 0 ? 3 : 107;
+        const auto color = kColors[(index + (varying ? frame : 0)) % 4];
+        if constexpr (std::is_same_v<Target, SkCanvas>) {
+            SkPaint ink;
+            ink.setColor(color);
+            canvas.drawRect(SkRect::MakeXYWH(x, y, width, 74), ink);
+        } else {
+            XOS::Picasso::Paint ink;
+            ink.SetColor(color);
+            canvas.DrawRect(x, y, width, 74, ink);
+        }
+    }
+}
+
+/**
+ * @brief Measure successive dynamic Metal layers without interleaved CPU filter work.
+ * @param batch Number of consecutive frames before each completion wait.
+ * @details Include submission and completion in each sample. The final image of each
+ * sequence must match a separately rendered CPU frame before its timing is accepted.
+ * @throws std::runtime_error On a failed restore, missing device or mismatched pixel.
+ */
+void ProfileBlur(int batch) {
+    using namespace XOS::Picasso;
+    constexpr int kWarmup = 6, kSamples = 31;
+    Canvas        gpu(kWidth, kHeight, Xpu::Backend::METAL);
+    Image         pixels(kWidth, kHeight);
+    Canvas        cpu(pixels);
+    for (int sigma : {0, 1, 4, 12, 24, 43}) {
+        for (unsigned axes : {1u, 2u, 3u, 4u}) {
+            if (!sigma && axes != 3) {
+                continue;
+            }
+            const bool         backdrop = axes == 4;
+            const GaussianBlur blur(
+                backdrop || (axes & 1) ? sigma : 0,
+                backdrop || (axes & 2) ? sigma : 0,
+                BlurQuality::FAST,
+                backdrop ? BlurEdge::CLAMP : BlurEdge::TRANSPARENT);
+            Paint group;
+            if (backdrop) {
+                group.SetBackgroundBlur(&blur);
+            } else if (sigma) {
+                group.SetContentBlur(&blur);
+            }
+            /**
+             * @brief Replay identical moving rectangles and colors on either canvas.
+             * @param canvas CPU reference or Metal target.
+             * @param frame Absolute frame number including warmup submissions.
+             */
+            const auto draw = [&](Canvas& canvas, int frame) {
+                canvas.Clear();
+                if (backdrop) {
+                    DrawEffectInput(canvas, frame, true);
+                }
+                canvas.SaveLayer(group);
+                if (!backdrop) {
+                    DrawEffectInput(canvas, frame, true);
+                }
+                Require(canvas.Restore());
+            };
+            std::array<double, kSamples> timings{};
+            for (int frame = 0; frame < kWarmup + kSamples; ++frame) {
+                const auto start = Clock::now();
+                for (int offset = 0; offset < batch; ++offset) {
+                    draw(gpu, frame * batch + offset);
+                }
+                gpu.Wait();
+                if (frame >= kWarmup) {
+                    timings[frame - kWarmup] =
+                        std::chrono::duration<double, std::micro>(Clock::now() - start).count() /
+                        batch;
+                }
+            }
+            std::ranges::sort(timings);
+            draw(cpu, (kWarmup + kSamples) * batch - 1);
+            const auto actual = gpu.Readback();
+            std::printf("sigma=%d axes=%u batch=%d ", sigma, axes, batch);
+            Require(!ComparePixels(
+                "CPU-Metal", *actual, pixels.Pixels().data(), pixels.StridePixels() * 4));
+            std::printf(
+                "median_us=%.2f p95_us=%.2f\n",
+                timings[kSamples / 2],
+                timings[kSamples * 95 / 100]);
+        }
+    }
+}
+
+/**
+ * @brief Time fresh filtered layers on Picasso and Skia using synchronized frame boundaries.
+ * @param reference Graphite GPU target and queue.
+ * @param gpu Picasso Metal target on the same adapter.
+ * @param varying Change the source contents independently of translation.
+ * @param label Effect name for pixel and time diagnostics.
+ * @param sigma Gaussian standard deviation in pixels, zero for a color-only operation.
+ * @param backdrop Filter existing parent pixels before drawing the group.
+ * @param color Optional Picasso color operation borrowed through setup.
+ * @param matrix Matching Skia matrix, null unless color is supplied.
+ * @param shadow Exercise a shadow with the same offset, sigma and color on both targets.
+ * @param drawShadow Submit the image effect directly instead of requesting a CPU image.
+ * @return Smaller of the CPU and GPU median speed ratios.
+ * @throws std::runtime_error On setup, synchronization or layer restoration failure.
+ */
+double CompareEffect(
+    Reference&                       reference,
+    XOS::Picasso::Canvas&            gpu,
+    bool                             varying,
+    const char*                      label,
+    float                            sigma,
+    bool                             backdrop   = false,
+    const XOS::Picasso::ColorFilter* color      = nullptr,
+    const float*                     matrix     = nullptr,
+    bool                             shadow     = false,
+    bool                             drawShadow = false) {
+    using namespace XOS::Picasso;
+    Image      pixels(kWidth, kHeight);
+    Canvas     cpu(pixels);
+    const auto surface = SkSurfaces::Raster(
+        SkImageInfo::Make(kWidth, kHeight, kBGRA_8888_SkColorType, kPremul_SkAlphaType));
+    Require(bool(surface));
+
+    /*
+     * Keep the explicit CPU image path as a separate baseline. The direct
+     * shadow case gives the target the source pixels and the same filter.
+     */
+    const GaussianBlur blur(
+        sigma, BlurQuality::FAST, backdrop ? BlurEdge::CLAMP : BlurEdge::TRANSPARENT);
+    const DropShadow     drop({7, 5}, sigma, 0x80000000);
+    Paint                group;
+    Paint                shadowPaint;
+    SkPaint              other;
+    sk_sp<SkImageFilter> background;
+    if (shadow) {
+        if (drawShadow) {
+            ImageEffects sequence;
+            sequence.Add(drop);
+            shadowPaint.SetImageEffects(&sequence);
+        }
+        other.setImageFilter(SkImageFilters::DropShadow(7, 5, sigma, sigma, 0x80000000u, nullptr));
+    } else if (backdrop) {
+        group.SetBackgroundBlur(&blur);
+        background = SkImageFilters::Blur(sigma, sigma, SkTileMode::kClamp, nullptr);
+    } else if (sigma > 0) {
+        group.SetContentBlur(&blur);
+        other.setImageFilter(SkImageFilters::Blur(sigma, sigma, SkTileMode::kDecal, nullptr));
+    }
+    if (color) {
+        group.SetLayerColorFilter(color);
+        other.setColorFilter(SkColorFilters::Matrix(matrix));
+    }
+
+    /*
+     * Rotate execution order. Exclude three warm-up frames, include actual queue
+     * completion and perform all readbacks after the final measured frame.
+     */
+    std::array<std::vector<double>, 4> samples;
+    for (int frame = 0; frame < 14; ++frame) {
+        for (int phase = 0; phase < 4; ++phase) {
+            const int  id    = (phase + frame) % 4;
+            const auto start = Clock::now();
+            if (id == 0 || id == 2) {
+                auto& canvas = id == 0 ? cpu : gpu;
+                canvas.Clear(backdrop ? 0xff203040 : 0);
+                if (shadow) {
+                    Image  input(kWidth, kHeight);
+                    Canvas layer(input);
+                    DrawEffectInput(layer, frame, varying);
+                    if (drawShadow) {
+                        canvas.DrawImage(input, {}, shadowPaint);
+                    } else {
+                        canvas.DrawImage(*drop.Apply(input));
+                    }
+                } else {
+                    if (backdrop) {
+                        DrawEffectInput(canvas, frame, varying);
+                    }
+                    canvas.SaveLayer(group);
+                    if (!backdrop) {
+                        DrawEffectInput(canvas, frame, varying);
+                    }
+                    Require(canvas.Restore());
+                }
+                if (id == 2) {
+                    canvas.Wait();
+                }
+            } else {
+                auto& canvas = id == 1 ? *surface->getCanvas() : reference.Target();
+                canvas.clear(backdrop ? 0xff203040 : 0);
+                if (backdrop) {
+                    DrawEffectInput(canvas, frame, varying);
+                }
+                canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &other, background.get(), 0));
+                if (!backdrop) {
+                    DrawEffectInput(canvas, frame, varying);
+                }
+                canvas.restore();
+                if (id == 3) {
+                    reference.Flush();
+                    reference.Wait();
+                }
+            }
+            const double elapsed =
+                std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+            if (frame >= 3) {
+                samples[id].push_back(elapsed);
+            }
+        }
+    }
+    for (auto& times : samples) {
+        std::sort(times.begin(), times.end());
+    }
+
+    /*
+     * Compare the same output frame across devices as well as against both Skia targets.
+     */
+    SkPixmap map;
+    Require(surface->peekPixels(&map));
+    const auto actual = gpu.Readback();
+    std::printf("effect=%s ", label);
+    const auto parity    = ComparePixels("CPU-Metal", *actual, pixels.Pixels().data(), kWidth * 4);
+    const auto cpuErrors = ComparePixels("Skia CPU", pixels, map.addr(), map.rowBytes());
+    const auto gpuErrors = reference.Compare(*actual, label);
+    reference.Capture(label, "picasso-cpu", pixels.Pixels().data(), pixels.StridePixels() * 4);
+    reference.Capture(label, "picasso-metal", actual->Pixels().data(), actual->StridePixels() * 4);
+    reference.Capture(label, "skia-cpu", map.addr(), map.rowBytes());
+    const double cpuRatio = samples[1][5] / samples[0][5];
+    const double gpuRatio = samples[3][5] / samples[2][5];
+    std::printf(
+        "cpu_us=%.2f/%.2f ratio=%.3fx gpu_us=%.2f/%.2f ratio=%.3fx\n",
+        samples[0][5],
+        samples[1][5],
+        cpuRatio,
+        samples[2][5],
+        samples[3][5],
+        gpuRatio);
+    if (parity) {
+        throw std::runtime_error("Picasso effect mismatch between CPU and Metal");
+    }
+
+    /*
+     * The color-only inputs are opaque and use exactly representable coefficients.
+     * Different Gaussian support and rounding are reported separately above.
+     */
+    if (sigma == 0 && color && (cpuErrors || gpuErrors)) {
+        throw std::runtime_error("Skia color effect mismatch");
+    }
+    return std::min(cpuRatio, gpuRatio);
+}
+
+/**
+ * @brief Sweep both Gaussian algorithms and the supported layer color transforms.
+ * @param reference Graphite surface on the same adapter.
+ * @param canvas Metal drawing target.
+ * @param varying Change primitive positions and colors independently on each frame.
+ * @return Minimum synchronized CPU or GPU speed ratio across the sweep.
+ * @throws std::runtime_error On a device error or differing Picasso pixels.
+ */
+double CompareEffects(Reference& reference, XOS::Picasso::Canvas& canvas, bool varying) {
+    using XOS::Picasso::ColorFilter;
+    const auto        gray       = ColorFilter::Grayscale();
+    const auto        invert     = ColorFilter::Invert();
+    const auto        saturation = ColorFilter::Saturation(0.5);
+    const ColorFilter swap({0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0});
+
+    /*
+     * Coefficients match Picasso's fixed-point luminance weights exactly.
+     */
+    constexpr float r = 54.f / 256, g = 183.f / 256, b = 19.f / 256;
+    constexpr float kGray[]{r, g, b, 0, 0, r, g, b, 0, 0, r, g, b, 0, 0, 0, 0, 0, 1, 0};
+    constexpr float kInvert[]{-1, 0, 0, 0, 1, 0, -1, 0, 0, 1, 0, 0, -1, 0, 1, 0, 0, 0, 1, 0};
+    constexpr float kSaturation[]{
+        0.5f + r / 2,
+        g / 2,
+        b / 2,
+        0,
+        0,
+        r / 2,
+        0.5f + g / 2,
+        b / 2,
+        0,
+        0,
+        r / 2,
+        g / 2,
+        0.5f + b / 2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0};
+    constexpr float kSwap[]{0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0};
+    return std::min(
+        {CompareEffect(reference, canvas, varying, "blur-1", 1),
+         CompareEffect(reference, canvas, varying, "blur-2", 2),
+         CompareEffect(reference, canvas, varying, "blur-4", 4),
+         CompareEffect(reference, canvas, varying, "blur-12", 12),
+         CompareEffect(reference, canvas, varying, "blur-24", 24),
+         CompareEffect(reference, canvas, varying, "backdrop-4", 4, true),
+         CompareEffect(reference, canvas, varying, "grayscale", 0, false, &gray, kGray),
+         CompareEffect(reference, canvas, varying, "invert", 0, false, &invert, kInvert),
+         CompareEffect(
+             reference, canvas, varying, "saturation", 0, false, &saturation, kSaturation),
+         CompareEffect(reference, canvas, varying, "matrix", 0, false, &swap, kSwap),
+         CompareEffect(reference, canvas, varying, "blur-invert", 4, false, &invert, kInvert),
+         CompareEffect(
+             reference, canvas, varying, "shadow-image", 4, false, nullptr, nullptr, true),
+         CompareEffect(
+             reference, canvas, varying, "shadow-draw", 4, false, nullptr, nullptr, true, true)});
+}
+
+}
+
+/**
+ * @brief Compare the selected effects or regions, or run the combined rendering suite.
  * @param argc Argument count including the executable.
- * @param argv Optional --require-3x to enforce every reported timing threshold.
- * @return Nonzero on setup failure, a rectangle mismatch or a requested speed gate failure.
+ * @param argv Select --effects, --vary-effects, --capture-effects DIR or --regions and optionally
+ * --require-3x or --require-pixels. Use --profile-blur or --profile-blur-batch to measure
+ * individual axes.
+ * @return Nonzero on setup failure, a required pixel mismatch or a missed speed target.
  */
 int main(int argc, char** argv) {
     try {
-        const bool enforce = argc == 2 && std::strcmp(argv[1], "--require-3x") == 0;
-        if (argc != 1 && !enforce) {
-            throw std::invalid_argument("Expected --require-3x or no arguments");
+        if (argc == 2 && std::strcmp(argv[1], "--profile-blur") == 0) {
+            ProfileBlur(1);
+            return 0;
+        }
+        if (argc == 2 && std::strcmp(argv[1], "--profile-blur-batch") == 0) {
+            ProfileBlur(8);
+            return 0;
+        }
+        std::filesystem::path capture;
+        bool                  requirePixels = false;
+        bool                  enforce = false, regions = false, effects = false, varying = false;
+        for (int i = 1; i < argc; ++i) {
+            if (std::strcmp(argv[i], "--require-3x") == 0) {
+                enforce       = true;
+                requirePixels = true;
+            } else if (std::strcmp(argv[i], "--require-pixels") == 0) {
+                requirePixels = true;
+            } else if (
+                std::strcmp(argv[i], "--capture-effects") == 0 && !regions && i + 1 < argc &&
+                argv[i + 1][0] != '-' && argv[i + 1][0]) {
+                capture = argv[++i];
+                effects = true;
+            } else if (std::strcmp(argv[i], "--vary-effects") == 0 && !regions) {
+                effects = true;
+                varying = true;
+            } else if (std::strcmp(argv[i], "--effects") == 0 && !regions) {
+                effects = true;
+            } else if (std::strcmp(argv[i], "--regions") == 0 && !effects) {
+                regions = true;
+            } else {
+                throw std::invalid_argument(
+                    "Expected --regions, --effects, --vary-effects or --capture-effects DIR and "
+                    "optional "
+                    "--require-3x or --require-pixels");
+            }
         }
         double               worst = std::numeric_limits<double>::infinity();
-        Reference            reference;
+        Reference            reference(capture);
         XOS::Picasso::Canvas canvas(kWidth, kHeight, XOS::Picasso::Xpu::Backend::METAL);
+        if (!regions) {
+            worst = CompareEffects(reference, canvas, varying);
+        }
+        if (effects) {
+            std::fprintf(stdout, "skia_frames_over_one=%u\n", failedFrames);
+            std::printf("minimum_ratio=%.2fx target_3x=%s\n", worst, worst >= 3 ? "pass" : "fail");
+            return (requirePixels && failedFrames) || (enforce && worst < 3) ? 1 : 0;
+        }
+        for (int step : {32, 8}) {
+            for (unsigned alpha : {255u, 128u}) {
+                for (bool alternate : {false, true}) {
+                    worst =
+                        std::min(worst, CompareRegions(reference, canvas, step, alpha, alternate));
+                }
+            }
+        }
+        if (regions) {
+            std::fprintf(stdout, "skia_frames_over_one=%u\n", failedFrames);
+            std::printf("minimum_ratio=%.2fx target_3x=%s\n", worst, worst >= 3 ? "pass" : "fail");
+            return (requirePixels && failedFrames) || (enforce && worst < 3) ? 1 : 0;
+        }
         for (int batch : {1, 8}) {
             worst = std::min(worst, ComparePaths(reference, canvas, false, batch));
             worst = std::min(worst, ComparePaths(reference, canvas, true, batch));
@@ -542,8 +957,9 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        std::fprintf(stdout, "skia_frames_over_one=%u\n", failedFrames);
         std::printf("minimum_ratio=%.2fx target_3x=%s\n", worst, worst >= 3 ? "pass" : "fail");
-        return worst > 0 && (!enforce || worst >= 3) ? 0 : 1;
+        return (!requirePixels || !failedFrames) && worst > 0 && (!enforce || worst >= 3) ? 0 : 1;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;

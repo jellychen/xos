@@ -269,11 +269,11 @@ float3 Neutral(float3 exposed) {
  * Convert nonnegative straight RGB to display space. A scene can still mix
  * these highlights with fog before the attachment clamps individual samples.
  */
-float3 DisplaySrgb(float3 rgb) {
-    return lerp(12.92*rgb,1.055*pow(rgb,1.0/2.4)-0.055,step(0.0031308,rgb));
+float3 DisplaySrgb(float3 rgb, float exponent) {
+    return lerp(12.92*rgb,1.055*pow(rgb,exponent)-0.055,step(0.0031308,rgb));
 }
 
-float4 OutputColor(float4 color, float4 encoding) {
+float4 OutputColor(float4 color, float4 encoding, float exponent) {
     /*
      * Floating-point additive passes can accumulate coverage above one.
      * Limit coverage before unpremultiplying so the output curve sees the
@@ -295,7 +295,7 @@ float4 OutputColor(float4 color, float4 encoding) {
         if (encoding.y == 5) rgb = Agx(rgb);
         if (encoding.y == 6) rgb = Neutral(rgb);
         rgb = saturate(rgb);
-        if (encoding.z > 0) rgb = DisplaySrgb(rgb);
+        if (encoding.z > 0) rgb = DisplaySrgb(rgb, exponent);
     }
     return float4(rgb*alpha,alpha);
 }
@@ -311,13 +311,18 @@ float4 SceneOutput(float4 color) {
      * Clipping the straight color here darkens bright surfaces in partial fog.
      * Restore premultiplication before ApplySceneFog blends the two radiances.
      */
+    /*
+     * Keep r187 canvas rounding independent of the fullscreen output transform.
+     * A different exponent can move a single sample into the next byte.
+     */
+    const float canvasExponent = 0.41666;
     if (fogColor.w > 0.0) {
         const float alpha = saturate(color.a);
         if (alpha <= 0.0) return 0.0;
-        return float4(DisplaySrgb(max(color.rgb / alpha, 0.0)) * alpha, alpha);
+        return float4(DisplaySrgb(max(color.rgb / alpha, 0.0), canvasExponent) * alpha, alpha);
     }
     const float curve = fogColor.w == -2 ? 1 : fogColor.w == -1 ? 6 : 0;
-    return OutputColor(color,float4(fogDepth.x,curve,1,0));
+    return OutputColor(color,float4(fogDepth.x,curve,1,0), canvasExponent);
 }
 
 /*
@@ -446,7 +451,7 @@ NXR_COLOR_RESULT MappedFragment(Varying input) NXR_COLOR_SEMANTIC {
 }
 
 float4 OutputFragment(Varying input) : SV_Target {
-    return OutputColor(image.Sample(pointClamp, input.uv), tint);
+    return OutputColor(image.Sample(pointClamp, input.uv), tint, 1.0 / 2.4);
 }
 )hlsl";
 

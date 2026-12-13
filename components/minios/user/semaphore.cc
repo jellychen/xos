@@ -4,6 +4,7 @@
  */
 
 #include "user/include/semaphore.h"
+#include "user/include/pthread.h"
 
 #include "user/include/errno.h"
 #include "user/thread-word.h"
@@ -13,10 +14,15 @@ namespace {
 using XOS::MiniOS::User::WaitThreadWord;
 using XOS::MiniOS::User::WakeThreadWord;
 
-// A single CAS publishes a token and captures the waiter count before another thread can destroy
-// it.
+/*
+ * A single CAS publishes a token and captures the waiter count before another thread can destroy
+ * it.
+ */
 constexpr uint64_t kOneWaiter = uint64_t{1} << 32;
-// The high bit is immutable for the semaphore lifetime and preserves the original ABI size.
+
+/*
+ * The high bit is immutable for the semaphore lifetime and preserves the original ABI size.
+ */
 constexpr uint64_t kShared = uint64_t{1} << 63;
 
 /**
@@ -66,6 +72,7 @@ bool TryAcquire(sem_t& semaphore) noexcept {
  * @return Zero or -1 with errno set.
  */
 int Wait(sem_t& semaphore, clockid_t clock, const timespec* deadline) noexcept {
+    pthread_testcancel();
     if (TryAcquire(semaphore)) {
         return 0;
     }
@@ -73,21 +80,30 @@ int Wait(sem_t& semaphore, clockid_t clock, const timespec* deadline) noexcept {
         return Fail(EINVAL);
     }
 
-    // Register before retesting the count. A post either sees the registration or supplies a token
-    // visible to the retest or to the futex comparison.
+    /*
+     * Register before retesting the count. A post either sees the registration or supplies a token
+     * visible to the retest or to the futex comparison.
+     */
     const bool shared =
         (__atomic_add_fetch(&semaphore.state_, kOneWaiter, __ATOMIC_RELAXED) & kShared) != 0;
-    int status = 0;
+    int           status = 0;
+    MiniOSCleanup cleanup{
+        [](void* data) {
+            __atomic_sub_fetch(&static_cast<sem_t*>(data)->state_, kOneWaiter, __ATOMIC_RELAXED);
+        },
+        &semaphore,
+        nullptr};
+    MiniOSPushCleanup(&cleanup);
     while (!TryAcquire(semaphore)) {
         status = deadline != nullptr && deadline->tv_sec < 0
                      ? ETIMEDOUT
-                     : WaitThreadWord(FutexAddress(semaphore), 0, deadline, clock, shared);
+                     : WaitThreadWord(FutexAddress(semaphore), 0, deadline, clock, shared, true);
         if (status != 0 && status != EAGAIN) {
             break;
         }
         status = 0;
     }
-    __atomic_sub_fetch(&semaphore.state_, kOneWaiter, __ATOMIC_RELAXED);
+    MiniOSPopCleanup(1);
     return status == 0 ? 0 : Fail(status);
 }
 
@@ -117,6 +133,7 @@ extern "C" int sem_destroy(sem_t* semaphore) noexcept {
     if (semaphore == nullptr) {
         return Fail(EINVAL);
     }
+
     return (__atomic_load_n(&semaphore->state_, __ATOMIC_RELAXED) & ~kShared) < kOneWaiter
                ? 0
                : Fail(EBUSY);
@@ -131,6 +148,7 @@ extern "C" int sem_post(sem_t* semaphore) noexcept {
     if (semaphore == nullptr) {
         return Fail(EINVAL);
     }
+
     const uint32_t* word  = FutexAddress(*semaphore);
     uint64_t        state = __atomic_load_n(&semaphore->state_, __ATOMIC_RELAXED);
     do {
@@ -163,6 +181,7 @@ extern "C" int sem_trywait(sem_t* semaphore) noexcept {
     if (semaphore == nullptr) {
         return Fail(EINVAL);
     }
+
     return TryAcquire(*semaphore) ? 0 : Fail(EAGAIN);
 }
 
@@ -188,6 +207,7 @@ extern "C" int sem_clockwait(sem_t* semaphore, clockid_t clock, const timespec* 
         (clock != CLOCK_REALTIME && clock != CLOCK_MONOTONIC)) {
         return Fail(EINVAL);
     }
+
     return Wait(*semaphore, clock, deadline);
 }
 

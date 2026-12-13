@@ -22,6 +22,10 @@
 _start:
     di
     ehb
+    mfc0 $a0, $15, 1
+    andi $a0, $a0, 0x3ff
+    bnez $a0, .Lsecondary
+    nop
     lui $sp, %hi(__stack_top)
     addiu $sp, $sp, %lo(__stack_top)
     lui $t0, %hi(__bss_start)
@@ -35,6 +39,28 @@ _start:
     b 1b
     addiu $t0, $t0, 4
 2:
+    sync
+    lui $t0, %hi(.Lready)
+    ori $t1, $zero, 1
+    sw $t1, %lo(.Lready)($t0)
+    b .Lvectors
+    nop
+.Lsecondary:
+    sltiu $t0, $a0, 8
+    beqz $t0, .Lpark
+    lui $t0, %hi(.Lready)
+.Lawait:
+    lw $t1, %lo(.Lready)($t0)
+    beqz $t1, .Lawait
+    nop
+    sync
+    lui $sp, %hi(.Lstacks)
+    addiu $sp, $sp, %lo(.Lstacks)
+    sll $t0, $a0, 10
+    addu $sp, $sp, $t0
+.Lvectors:
+    ori $t0, $zero, 1
+    mtc0 $t0, $7
     lui $t0, %hi(.Lvector_table)
     addiu $t0, $t0, %lo(.Lvector_table)
     mtc0 $t0, $15, 1
@@ -44,8 +70,29 @@ _start:
     mtc0 $t0, $12
     ehb
     addiu $sp, $sp, -16
+    bnez $a0, .Lworker
+    nop
     jal MiniOSMain
     nop
+
+.Lworker:
+    jal MiniOSMipsWorker
+    nop
+.Lpark:
+    wait
+    b .Lpark
+    nop
+
+.pushsection .data, "aw"
+.balign 4
+.Lready:
+    .word 0
+.popsection
+.pushsection .bss, "aw", @nobits
+.balign 16
+.Lstacks:
+    .skip 7168
+.popsection
 
 .global MiniOSWaitForInterrupt
 .type MiniOSWaitForInterrupt, @function
@@ -80,6 +127,14 @@ MiniOSWaitForInterrupt:
     addiu $t0, $t1, 8
     mtc0 $t0, $14
 3:
+    mfc0 $k0, $15, 1
+    andi $k0, $k0, 0x3ff
+    beqz $k0, 4f
+    nop
+    mtc0 $zero, $11
+    ehb
+    eret
+4:
     addiu $sp, $sp, -24
     sw $ra, 16($sp)
     jal MiniOSPlatformInterrupt

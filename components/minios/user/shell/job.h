@@ -10,7 +10,9 @@
 
 namespace XOS::MiniOS::User::Shell {
 
-// The parser can start at most four processes in a single pipeline.
+/*
+ * The parser can start at most four processes in a single pipeline.
+ */
 constexpr unsigned kStages = 4;
 
 /**
@@ -21,30 +23,37 @@ struct Job {
      * @brief Process group ID once at least one stage has started.
      */
     pid_t group_;
+
     /**
      * @brief Direct children in pipeline order, zero after an exit was reaped.
      */
     pid_t children_[kStages];
+
     /**
      * @brief Most recent wait status in each pipeline position.
      */
     int statuses_[kStages];
+
     /**
      * @brief Number of successfully forked stages.
      */
     unsigned count_;
+
     /**
      * @brief Launch order used to select the most recent job.
      */
     unsigned order_;
+
     /**
      * @brief Bounded command text for job reports.
      */
     char line_[256];
+
     /**
      * @brief Terminal settings captured when this job last stopped.
      */
     termios terminal_;
+
     /**
      * @brief True once terminal_ contains settings for this job.
      */

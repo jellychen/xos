@@ -2,7 +2,9 @@
  * @file dma.cc
  * @brief Board-specific allocation behind the direct DMA interface.
  */
+
 #include "drivers/dma.h"
+
 #include "kernel/frame-allocator.h"
 #if defined(MINIOS_HAS_POSIX)
 #include "arch/arm64/physical-pages.h"
@@ -14,13 +16,19 @@ bool SupportsDmaMask(uint64_t mask) noexcept {
     if (!mask || (mask & (mask + 1))) {
         return false;
     }
-#if defined(MINIOS_HAS_POSIX)
-    // Arm virt currently maps coherent device RAM in the low 4 GiB.
+#if defined(MINIOS_HAS_POSIX) || (!__STDC_HOSTED__ && (defined(__i386__) || defined(__x86_64__)))
+
+    /*
+     * Arm virt and PC expose the kernel frame pool through low identity mappings.
+     */
     return mask >= UINT32_MAX;
 #elif __STDC_HOSTED__
     return mask >= UINTPTR_MAX;
 #else
-    // Other boards have not yet defined a DMA translation or cache policy.
+
+    /*
+     * Other boards have not yet defined a DMA translation or cache policy.
+     */
     return false;
 #endif
 }

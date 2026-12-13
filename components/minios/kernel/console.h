@@ -16,7 +16,9 @@ namespace XOS::MiniOS::Detail {
  */
 [[nodiscard]] uint8_t ReadByte() noexcept;
 
-/** @brief Tests the UART without losing the next byte to a readiness check. */
+/**
+ * @brief Tests the UART without losing the next byte to a readiness check.
+ */
 [[nodiscard]] bool HasConsoleByte() noexcept;
 
 /**

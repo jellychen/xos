@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <span>
 
 namespace XOS::Picasso::Detail {
@@ -37,7 +38,15 @@ void AccumulateRow(
  * @return Coverage byte in [0, 255].
  */
 [[nodiscard]] inline unsigned QuantizeCoverage(double area) noexcept {
-    return static_cast<unsigned>(std::clamp(area, 0.0, 1.0) * 255.0 + 0.5);
+    /*
+     * Interpolating an edge across a power-of-two coordinate changes the
+     * available precision. A line through the exact sample center can then
+     * round to 127 in device space and 128 in the translated coverage cache.
+     * Resolve ties upward within one coordinate ulp at the path domain limit.
+     */
+    constexpr double kAreaRoundoff = 1048576.0 * std::numeric_limits<double>::epsilon();
+    return static_cast<unsigned>(
+        std::clamp(area, 0.0, 1.0) * 255.0 + (0.5 + 255.0 * kAreaRoundoff));
 }
 
 /**

@@ -43,6 +43,17 @@ MINIOS_POSIX_EXTERN int posix_spawn(
     char* const                       argv[],
     char* const                       envp[]) MINIOS_POSIX_NOEXCEPT;
 
+/**
+ * @brief Search the caller PATH and pass envp to the child.
+ */
+MINIOS_POSIX_EXTERN int posix_spawnp(
+    pid_t*                            pid,
+    const char*                       file,
+    const posix_spawn_file_actions_t* actions,
+    const posix_spawnattr_t*          attributes,
+    char* const                       argv[],
+    char* const                       envp[]) MINIOS_POSIX_NOEXCEPT;
+
 MINIOS_POSIX_BEGIN
 
 /**

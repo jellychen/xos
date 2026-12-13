@@ -8,9 +8,12 @@
 #include "kernel/page-slots.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// Reserved data pages and free slots. Only foreground kernel code modifies the pool.
+/*
+ * Reserved data pages and free slots. Only foreground kernel code modifies the pool.
+ */
 constinit Page                  g_pages[kPageCount]{};
 constinit PageSlots<kPageCount> g_slots;
 
@@ -37,7 +40,9 @@ Page* AllocatePage() noexcept {
  * @param page Live page owned by the caller.
  */
 void ReleasePage(Page& page) noexcept {
-    // The pointer difference is defined because both pointers belong to g_pages.
+    /*
+     * The pointer difference is defined because both pointers belong to g_pages.
+     */
     const size_t index = static_cast<size_t>(&page - g_pages);
     g_slots.Release(index);
 }

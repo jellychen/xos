@@ -10,7 +10,9 @@
 
 namespace XOS::MiniOS::Abi {
 
-// Terminal requests shared by the native libc shim and compatibility AArch64.
+/*
+ * Terminal requests shared by the native libc shim and compatibility AArch64.
+ */
 constexpr unsigned kTcGet             = 0x5401;
 constexpr unsigned kTcSet             = 0x5402;
 constexpr unsigned kTcSetDrain        = 0x5403;
@@ -28,7 +30,9 @@ constexpr unsigned kTtyPtyPeer        = 0x5441;
 constexpr unsigned kTtyBytes          = 0x541b;
 constexpr unsigned kTtyGetSession     = 0x5429;
 
-// Implemented input, output and local modes.
+/*
+ * Implemented input, output and local modes.
+ */
 constexpr unsigned kInputStrip      = 0000040;
 constexpr unsigned kInputNlToCr     = 0000100;
 constexpr unsigned kInputIgnoreCr   = 0000200;
@@ -45,7 +49,9 @@ constexpr unsigned kLocalNoFlush    = 0000200;
 constexpr unsigned kLocalStopOutput = 0000400;
 constexpr unsigned kLocalExtended   = 0100000;
 
-// Indices into the compatibility kernel's nineteen control-character slots.
+/*
+ * Indices into the compatibility kernel's nineteen control-character slots.
+ */
 constexpr unsigned kInterruptChar = 0;
 constexpr unsigned kQuitChar      = 1;
 constexpr unsigned kEraseChar     = 2;
@@ -66,22 +72,27 @@ struct TerminalAttributes {
      * @brief Input byte transformations.
      */
     uint32_t input_;
+
     /**
      * @brief Output byte transformations.
      */
     uint32_t output_;
+
     /**
      * @brief Fixed PL011 line settings.
      */
     uint32_t control_;
+
     /**
      * @brief Line discipline options.
      */
     uint32_t local_;
+
     /**
      * @brief Line discipline number, zero for the built-in discipline.
      */
     uint8_t line_;
+
     /**
      * @brief Terminal control bytes.
      */

@@ -24,7 +24,8 @@ constexpr auto kHighQualityIndirect = ScreenSpaceIndirectLightOptions{
     .history_weight_               = 0.85f,
     .half_resolution_sample_limit_ = 512u * 512u,
     .world_diffuse_bounces_        = 2,
-    .refine_world_diffuse_patches_ = true};
+    .refine_world_diffuse_patches_ = true,
+    .screen_diffuse_multibounce_   = true};
 
 /**
  * @brief Resolve close contacts at half resolution with a small normal-axis depth bias.

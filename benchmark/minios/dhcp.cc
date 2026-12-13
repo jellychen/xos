@@ -17,7 +17,9 @@ constexpr uint32_t kBackup  = 0xac173203;
 constexpr uint32_t kMask    = 0xffffff80;
 constexpr uint8_t  kMac[]   = {0x52, 0x54, 0, 0x12, 0x34, 0x56};
 
-// One tick per second is enough for the state-machine tests.
+/*
+ * One tick per second is enough for the state-machine tests.
+ */
 uint64_t g_now     = 1;
 unsigned g_packets = 0;
 uint32_t g_source  = 0;
@@ -63,12 +65,16 @@ void Reply(uint8_t type, uint32_t server, bool complete, uint32_t xid) noexcept 
 
 namespace XOS::MiniOS::Detail {
 
-/** @brief Returns the fixed address of the test interface. */
+/**
+ * @brief Returns the fixed address of the test interface.
+ */
 const uint8_t* GetEthernetAddress() noexcept {
     return kMac;
 }
 
-/** @brief Returns a deterministic counter. */
+/**
+ * @brief Returns a deterministic counter.
+ */
 uint64_t CounterNow() noexcept {
     return g_now;
 }
@@ -117,6 +123,7 @@ int main() {
         g_target != kIpv4Broadcast) {
         return 1;
     }
+
     const uint32_t discover = g_xid;
     Reply(2, kRouter, false, discover);
     Reply(2, kRouter, true, discover + 1);

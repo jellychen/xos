@@ -25,6 +25,12 @@
 #include "shader/wide-line-quad-vertex-spirv.h"
 #include "shader/wide-line-quad-fragment-spirv.h"
 #include "shader/gaussian-vertex-spirv.h"
+#include "shader/volume-vertex-spirv.h"
+#include "shader/volume-0-fragment-spirv.h"
+#include "shader/volume-1-fragment-spirv.h"
+#include "shader/volume-2-fragment-spirv.h"
+#include "shader/volume-3-fragment-spirv.h"
+
 #include "shader/gaussian-fragment-spirv.h"
 #include "shader/basic-vertex-spirv.h"
 #include "shader/basic-fragment-spirv.h"
@@ -181,7 +187,7 @@ constexpr unsigned kEnvironmentBackgroundVariant = 3 * kMaterialVariantStride;
     const bool  depthTest  = material.depth_test_;
     const bool  depthWrite = draw.DepthWrite();
     const auto  depthCompare =
-        DepthFunctionIndex(depthTest ? material.depth_func_ : DepthFunction::LESS_EQUAL);
+        DepthFunctionIndex(depthTest ? draw.DepthComparison() : DepthFunction::LESS_EQUAL);
     const auto flags = unsigned(depthTest) | (unsigned(depthWrite) << 1) |
                        (unsigned(backFaces) << 2) | (unsigned(biased) << 3) |
                        (unsigned(alphaCoverage) << 4) | (unsigned(material.color_write_) << 5);
@@ -354,6 +360,7 @@ constexpr VkCullModeFlags MeshCullMode(unsigned facing, bool backFaces) noexcept
  * @param normalInput Whether to declare only position and normal in the mesh's vertex buffer.
  * @param fragmentSpecialization Optional shader specialization valid until pipeline creation returns.
  * @param mirroredSamples Whether to use the four-sample canvas coverage pattern.
+ * @param volume Bind instance matrices instead of surface vertex attributes.
  * @return The pipeline owned by the caller for the requested raster state.
  */
 VkPipeline CreateMeshRaster(
@@ -384,7 +391,8 @@ VkPipeline CreateMeshRaster(
     bool                           alphaCoverage      = false,
     bool                           normalInput        = false,
     const VkSpecializationInfo*     fragmentSpecialization = nullptr,
-    bool                           mirroredSamples = false) {
+    bool                           mirroredSamples = false,
+    bool                           volume          = false) {
     const auto device = context.device_;
     std::array<VkShaderModule, 2> modules{};
     VkPipeline                    native{};
@@ -488,7 +496,7 @@ VkPipeline CreateMeshRaster(
             {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ProjectedGaussian, axes_)},
             {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ProjectedGaussian, color_)},
         }};
-        const VkPipelineVertexInputStateCreateInfo vertex{
+        VkPipelineVertexInputStateCreateInfo vertex{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
             .vertexBindingDescriptionCount =
                 (wide || gaussian) ? 1u : (pointInstances ? 1u + unsigned(pointUvs)
@@ -503,6 +511,21 @@ VkPipeline CreateMeshRaster(
                 gaussian ? gaussianAttributes.data() : wide ? wideAttributes.data()
                 : (pointInstances ? pointAttributes.data() : vertexAttributes.data()),
         };
+        /*
+         * Each field placement provides its local matrix and inverse. The strip
+         * has no authored vertex stream. Its four corners come from gl_VertexIndex.
+         */
+        constexpr VkVertexInputBindingDescription placement{
+            0, 2 * sizeof(Matrix), VK_VERTEX_INPUT_RATE_INSTANCE};
+        if (volume) {
+            for (unsigned i = 0; i < vertexAttributes.size(); ++i) {
+                vertexAttributes[i] = {i, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16u * i};
+            }
+            vertex.pVertexBindingDescriptions   = &placement;
+            vertex.vertexBindingDescriptionCount = 1;
+            vertex.vertexAttributeDescriptionCount = 8;
+            vertex.pVertexAttributeDescriptions = vertexAttributes.data();
+        }
         const bool line = topology == PrimitiveTopology::LINE_SEGMENTS ||
                           topology == PrimitiveTopology::LINE_STRIP ||
                           topology == PrimitiveTopology::LINE_LOOP;
@@ -1082,6 +1105,7 @@ VulkanScenePipeline::VulkanScenePipeline(const VulkanContext& context) : context
  * @param samples Supported scene sample count.
  * @param deformation Actual instance batches available in the fenced slot.
  * @param guideMode Guide layout selecting no guides, ambient-only or expanded response.
+ * @param canvasAverage Store the samples without a hardware resolve attachment.
  * @return Borrowed render pass compatible with the selected scene configuration.
  */
 VkRenderPass VulkanScenePipeline::PrepareRaster(
@@ -1091,7 +1115,8 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
     std::span<const Detail::Draw> draws,
     VkSampleCountFlagBits         samples,
     const VulkanDeformationFrame* deformation,
-    unsigned                      guideMode) {
+    unsigned                      guideMode,
+    bool                          canvasAverage) {
     const auto& target = frame.targets_[drawPass.target_];
     const bool hdr = target.hdr_;
     const bool sampleDepth = guideMode || target.sample_depth_;
@@ -1099,8 +1124,8 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
     const bool orthographic = frame.lighting_[drawPass.lighting_].eye_direction_.w > 0;
     const bool  mirroredSamples = target.UsesMirroredSampleLocations() &&
                               samples == VK_SAMPLE_COUNT_4_BIT && context_.SupportsMirroredMsaa();
-    const auto raster =
-        mirroredSamples ? mirrored_raster_ + unsigned(hdr) : RasterIndex(hdr, samples, guideMode);
+    const auto raster = canvasAverage ? canvas_raster_ :
+                        mirroredSamples ? mirrored_raster_ + unsigned(hdr) : RasterIndex(hdr, samples, guideMode);
     auto& base = render_passes_[raster];
     if (!base) {
         base = VulkanSceneTarget::CreateRenderPass(
@@ -1112,7 +1137,8 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
             VK_ATTACHMENT_LOAD_OP_CLEAR,
             samples,
             false,
-            guideMode);
+            guideMode,
+            canvasAverage);
     }
     auto& pass = !guideMode && (sampleDepth || split) ? depth_passes_[raster] : base;
     if (!pass) {
@@ -1149,7 +1175,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
         }
         const bool depthTest  = draw.Material().depth_test_;
         const bool depthWrite = draw.DepthWrite();
-        const auto compare    = draw.Material().depth_func_;
+        const auto compare    = draw.DepthComparison();
         const bool colorWrite = draw.Material().color_write_;
         const bool  alphaCoverage = samples != VK_SAMPLE_COUNT_1_BIT && draw.AlphaToCoverage();
         const bool biased     = draw.DepthBias().Enabled();
@@ -1197,6 +1223,22 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
                     false,
                     nullptr,
                     mirroredSamples);
+            }
+            continue;
+        }
+        if (const auto& packet = draw.PointSettings().volume_) {
+            const unsigned mode = packet->settings_.x;
+            auto& pipeline = volume_pipelines_[raster][mode];
+            if (!pipeline) {
+                static constexpr std::span<const std::uint32_t> fragments[]{
+                    kVolume0FragmentSpirv, kVolume1FragmentSpirv,
+                    kVolume2FragmentSpirv, kVolume3FragmentSpirv};
+                pipeline = CreateMeshRaster(
+                    context_, kVolumeVertexSpirv, fragments[mode], 0, volumes_->layout_, base,
+                    MaterialBlendMode::NONE, false, VK_CULL_MODE_NONE, VK_FRONT_FACE_COUNTER_CLOCKWISE,
+                    false, true, true, false, false, PrimitiveTopology::TRIANGLES, samples,
+                    0, true, true, DepthFunction::LESS_EQUAL, true, false, nullptr, false,
+                    false, nullptr, mirroredSamples, true);
             }
             continue;
         }
@@ -1623,7 +1665,7 @@ VkPipeline& VulkanScenePipeline::AttachmentPipeline(
     bool               biased,
     bool               alphaCoverage) {
     // A disabled depth test never reaches the compare operation, so share that cache entry.
-    const auto compare = DepthFunctionIndex(draw.Material().depth_test_ ? draw.Material().depth_func_
+    const auto compare = DepthFunctionIndex(draw.Material().depth_test_ ? draw.DepthComparison()
                                                                       : DepthFunction::LESS_EQUAL);
     VkPipeline* slot = &standard;
     if (alphaCoverage || biased || !draw.Material().color_write_ ||
@@ -1811,6 +1853,9 @@ void VulkanScenePipeline::Reset() noexcept {
         for (const auto pipeline : wide_line_pipelines_[format]) {
             vkDestroyPipeline(context_.device_, pipeline, nullptr);
         }
+        for (const auto pipeline : volume_pipelines_[format]) {
+            vkDestroyPipeline(context_.device_, pipeline, nullptr);
+        }
         for (const auto pipeline : gaussian_pipelines_[format]) {
             vkDestroyPipeline(context_.device_, pipeline, nullptr);
         }
@@ -1995,6 +2040,10 @@ const std::shared_ptr<VulkanBuffer>& VulkanScenePipeline::DeformationBuffer(
 void VulkanScenePipeline::Prepare(const Frame& frame, VulkanFrameSlot& slot) {
     auto& deformation = slot.deformation_;
     // The slot's fence protects its previous submission. Drop borrowed entries before owners.
+    slot.volume_indices_.clear();
+    if (volumes_) {
+        volumes_->Collect();
+    }
     slot.geometry_.clear();
     slot.wireframes_.clear();
     slot.shadow_indices_.clear();
@@ -2022,6 +2071,16 @@ void VulkanScenePipeline::Prepare(const Frame& frame, VulkanFrameSlot& slot) {
     const VulkanBuffer* edges            = nullptr;
     for (std::size_t index = 0; index < frame.draws_.size();) {
         const auto& draw = frame.draws_[index];
+        if (!draw.geometry_->PointVertices().empty() && draw.PointSettings().volume_) {
+            if (!volumes_) {
+                volumes_ = std::make_unique<VulkanVolumeCache>(
+                    context_, texture_bindings_, lit_uniform_bindings_);
+            }
+            if (!slot.volumes_) {
+                slot.volumes_ = std::make_unique<VulkanVolumeFrame>();
+            }
+            slot.volume_indices_.push_back(index);
+        }
         if (draw.geometry_.get() != previousGeometry) {
             previousGeometry = draw.geometry_.get();
             full             = nullptr;
@@ -2141,7 +2200,7 @@ void VulkanScenePipeline::Draw(
                                         : effects->occlusion_                         ? 2u
                                                                                       : 0u)
                                      : 0u;
-    const auto     raster      = target.mirrored_samples_
+    const auto     raster      = target.canvas_average_ ? canvas_raster_ : target.mirrored_samples_
                                      ? mirrored_raster_ + unsigned(target.hdr_)
                                      : RasterIndex(target.hdr_, target.samples_, guideMode);
     const auto     renderPass  = resume ? resume_passes_[raster][sampleDepth]
@@ -2157,7 +2216,7 @@ void VulkanScenePipeline::Draw(
     const auto         color = pass.clear_color_;
     const VkClearValue clear[]{
         {.color = {{color.r_ * color.a_, color.g_ * color.a_, color.b_ * color.a_, color.a_}}},
-        {.depthStencil = {1, 0}},
+        {.depthStencil = {frame.targets_[pass.target_].reversed_depth_ ? 0.0f : 1.0f, 0}},
         {.color = {{0, 0, 0, 0}}},
         {.color = {.uint32 = {0, 0, 0, 0}}},
     };
@@ -2303,6 +2362,19 @@ void VulkanScenePipeline::Draw(
                     mirrors[DepthMirrorVariant(draw, facing, false)], draw, biased), bias, blendConstant);
                 DrawMesh(slot, index, draw);
             }
+            continue;
+        }
+        if (const auto& packet = draw.PointSettings().volume_) {
+            bindPipeline(volume_pipelines_[raster][packet->settings_.x]);
+            if (currentLayout != volumes_->layout_ || boundClipping != draw.raster_material_) {
+                bindView(volumes_->layout_, draw.raster_material_);
+                currentLayout    = volumes_->layout_;
+                boundTexture     = VK_NULL_HANDLE;
+                boundSceneInputs = false;
+            }
+            volumes_->Draw(commands, *slot.volumes_, packet,
+                           ShiftClip(draw.transform_, pass.clip_shift_), size);
+            meshBinding = {};
             continue;
         }
         const auto gaussians = draw.geometry_->GaussianInstances();
@@ -2720,6 +2792,20 @@ void VulkanScenePipeline::DrawShadows(
         });
     }
     vkCmdEndRenderPass(commands);
+}
+
+/**
+ * @brief Record pending transfers before rendering any of the views that share them.
+ * @param frame Immutable draw list.
+ * @param slot Active frame and command buffer.
+ */
+void VulkanScenePipeline::UploadVolumes(const Frame& frame, VulkanFrameSlot& slot) {
+    for (const auto index : slot.volume_indices_) {
+        const auto& packet = frame.draws_[index].PointSettings().volume_;
+        if (!packet->transforms_.empty()) {
+            volumes_->Upload(slot.commands_, *slot.volumes_, packet);
+        }
+    }
 }
 
 }  // namespace XOS::Nerion::Detail

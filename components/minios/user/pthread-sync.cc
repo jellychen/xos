@@ -54,6 +54,7 @@ bool TryAcquire(pthread_mutex_t& mutex, uint32_t tid, uint32_t& owner) noexcept 
             &mutex.owner_, &owner, tid, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
         return false;
     }
+
     mutex.depth_ = 1;
     return true;
 }
@@ -74,6 +75,7 @@ int AcquireMutex(
     if (mutex == nullptr || !ValidKind(mutex->kind_)) {
         return EINVAL;
     }
+
     const uint32_t tid = static_cast<uint32_t>(pthread_self());
     uint32_t       owner;
     if (TryAcquire(*mutex, tid, owner)) {
@@ -96,7 +98,9 @@ int AcquireMutex(
         return EINVAL;
     }
 
-    // Publish the waiter before retrying acquisition so a release cannot miss it.
+    /*
+     * Publish the waiter before retrying acquisition so a release cannot miss it.
+     */
     __atomic_add_fetch(&mutex->waiters_, 1, __ATOMIC_SEQ_CST);
     int status = 0;
     while (!TryAcquire(*mutex, tid, owner)) {
@@ -130,22 +134,41 @@ int WaitCondition(
         return EINVAL;
     }
     __atomic_add_fetch(&condition->waiters_, 1, __ATOMIC_RELAXED);
-    // Snapshot the sequence before unlocking. A notification racing with the wait changes it.
+
+    /*
+     * Snapshot the sequence before unlocking. A notification racing with the wait changes it.
+     */
     const uint32_t sequence = __atomic_load_n(&condition->sequence_, __ATOMIC_ACQUIRE);
     const int      released = pthread_mutex_unlock(mutex);
     if (released != 0) {
         __atomic_sub_fetch(&condition->waiters_, 1, __ATOMIC_RELAXED);
         return released;
     }
-    const int status = deadline != nullptr && deadline->tv_sec < 0
-                           ? ETIMEDOUT
-                           : WaitThreadWord(&condition->sequence_, sequence, deadline, clock);
+    void*         pair[] = {condition, mutex};
+    MiniOSCleanup cleanup{
+        [](void* data) {
+            auto** pair = static_cast<void**>(data);
+            __atomic_sub_fetch(
+                &static_cast<pthread_cond_t*>(pair[0])->waiters_, 1, __ATOMIC_RELAXED);
+            pthread_mutex_lock(static_cast<pthread_mutex_t*>(pair[1]));
+        },
+        pair,
+        nullptr};
+    MiniOSPushCleanup(&cleanup);
+    const int status =
+        deadline != nullptr && deadline->tv_sec < 0
+            ? ETIMEDOUT
+            : WaitThreadWord(&condition->sequence_, sequence, deadline, clock, false, true);
+    MiniOSPopCleanup(0);
     __atomic_sub_fetch(&condition->waiters_, 1, __ATOMIC_RELAXED);
     const int acquired = pthread_mutex_lock(mutex);
     if (acquired != 0) {
         return acquired;
     }
-    // The caller retests its predicate after notification or a spurious wakeup.
+
+    /*
+     * The caller retests its predicate after notification or a spurious wakeup.
+     */
     return status == EAGAIN || status == EINTR ? 0 : status;
 }
 
@@ -252,6 +275,7 @@ extern "C" int pthread_mutex_destroy(pthread_mutex_t* mutex) noexcept {
         __atomic_load_n(&mutex->waiters_, __ATOMIC_RELAXED) != 0) {
         return EBUSY;
     }
+
     mutex->kind_ = -1;
     return 0;
 }
@@ -405,6 +429,7 @@ extern "C" int pthread_cond_destroy(pthread_cond_t* condition) noexcept {
     if (__atomic_load_n(&condition->waiters_, __ATOMIC_RELAXED) != 0) {
         return EBUSY;
     }
+
     condition->clock_ = -1;
     return 0;
 }
@@ -433,6 +458,7 @@ extern "C" int pthread_cond_timedwait(
     if (condition == nullptr) {
         return EINVAL;
     }
+
     return pthread_cond_clockwait(condition, mutex, condition->clock_, deadline);
 }
 

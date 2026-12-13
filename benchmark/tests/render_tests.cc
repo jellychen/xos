@@ -54,7 +54,9 @@
 #include "glass-benchmark.h"
 #include "material-light-room.h"
 #include "official-frame-sequence.h"
+#include "official-buffer-geometry.h"
 #include "official-cube.h"
+#include "official-texture-scenes.h"
 #include "official-afterimage.h"
 #include "official-instancing-dynamic.h"
 #include "official-instancing-morph.h"
@@ -3857,6 +3859,18 @@ XOS::Nerion::Image TestHdrMsaaCoverage(XOS::Nerion::Isolated& renderer) {
     const auto display = renderer.RenderToImage(view, kSize);
     // Only black and white enter the resolve, so a pixel measures coverage in either space.
     scene.mirrored_msaa_ = true;
+    /*
+     * A private canvas may read its multisample color in a second pass.
+     * Verify the planner selects it without changing the retained View.
+     */
+    Detail::Compositor planner;
+    const auto& plan = planner.Build(view, kSize, 1, kBlack, kDisplay, true, {}, false, false, true);
+    Expect(plan.targets_[plan.output_target_].canvas_average_, "Missing private canvas resolve");
+    planner.Finish(false);
+    const auto canvas = renderer.RenderToImage(scene, camera, kSize);
+    Expect(std::ranges::equal(canvas.pixels_, display.pixels_,
+               [](auto a, auto b) { return std::abs(int(a) - int(b)) <= 1; }),
+           "Explicit resolve changed four-sample coverage");
     renderer.SetOutputTransform(kLinear);
     const auto linear = renderer.RenderToImage(view, kSize);
     Expect(
@@ -10997,6 +11011,36 @@ XOS::Nerion::Image TestDepthFunctions(XOS::Nerion::Isolated& renderer) {
     const auto batch = renderer.RenderToImage(SceneView{batched, camera}, kExtent);
     ExpectPixel(batch, 96, 80, {0, 255, 0, 255});
     ExpectPixel(batch, 160, 80, {0, 255, 0, 255});
+    /*
+     * Reuse the same geometry, material and target across both conventions.
+     * A stale depth attachment, comparison key or instance projection changes
+     * the visible green probes when switching in either direction.
+     */
+    PerspectiveCamera perspective{60, 0.5f, 10000};
+    perspective.position_.z_ = 4;
+    batched.SetMsaaSamples(1);
+    renderer.SetOutputTransform(OutputTransform::DisplaySrgb());
+    const auto forward = renderer.RenderToImage(batched, perspective, kExtent);
+    ExpectPixel(forward, 100, 80, {0, 255, 0, 255});
+    batched.prefer_reversed_depth_ = true;
+    const auto reversed = renderer.RenderToImage(batched, perspective, kExtent);
+    Expect(reversed.pixels_ == forward.pixels_, "Reverse depth changed instance visibility");
+    batched.prefer_reversed_depth_ = false;
+    Expect(renderer.RenderToImage(batched, perspective, kExtent).pixels_ == forward.pixels_,
+           "Forward depth state was not restored");
+
+    /*
+     * These distant planes collapse to the same forward float depth.
+     * Drawing the farther one last must still leave the nearer one visible.
+     */
+    Scene distant;
+    distant.SetMsaaSamples(1);
+    distant.prefer_reversed_depth_ = true;
+    const auto plane = Geometry::Plane(500, 500);
+    distant.Add(mesh(plane, kRed, 0, 0, -3000, 0));
+    distant.Add(mesh(plane, kGreen, 0, 0, -3000.01f, 1));
+    ExpectPixel(renderer.RenderToImage(distant, perspective, kExtent), 128, 80, {255, 0, 0, 255});
+    renderer.SetOutputTransform({});
     std::cout << "Eight depth comparisons, disabled depth, writes and instanced depth passed\n";
     return image;
 }
@@ -14969,6 +15013,9 @@ int main(int argc, char** argv) {
         std::filesystem::path officialHelmetAssets;
         // Replay the complete temporal history before exporting the original Afterimage frames.
         bool officialAfterimage = false;
+        std::filesystem::path officialTextureFolder;
+        bool                  rotateTexture = false;
+        std::string_view      officialBuffer;
         std::filesystem::path officialCubeTexture;
         std::filesystem::path officialDynamicTexture;
         // Compare the stock 1,000 static Suzanne instances through a moving camera.
@@ -15068,6 +15115,18 @@ int main(int argc, char** argv) {
             } else if (argument.starts_with("--official-gltf-instancing=")) {
                 officialHelmetAssets = argument.substr(argument.find('=') + 1);
                 Expect(!officialHelmetAssets.empty(), "Official helmet requires the asset directory");
+            } else if (argument.starts_with("--official-texture-rotation=") ||
+                       argument.starts_with("--official-texture-tga=")) {
+                rotateTexture = argument.starts_with("--official-texture-rotation=");
+                officialTextureFolder = argument.substr(argument.find('=') + 1);
+                Expect(!officialTextureFolder.empty(), "Missing r187 texture directory");
+            } else if (argument == "--official-buffer-indexed" ||
+                       argument == "--official-buffer-procedural" ||
+                       argument == "--official-buffer-alpha" ||
+                       argument == "--official-buffer-uint" ||
+                       argument == "--official-buffer-points" ||
+                       argument == "--official-buffer-interleaved") {
+                officialBuffer = argument;
             } else if (argument.starts_with("--official-cube=")) {
                 officialCubeTexture = argument.substr(std::string_view("--official-cube=").size());
                 Expect(
@@ -15706,6 +15765,31 @@ int main(int argc, char** argv) {
                 XOS::Nerion::Isolated renderer(options);
                 WritePpm(XOS::Nerion::test::CaptureOfficialGltfInstancing(renderer, officialHelmetAssets),
                          output);
+            }
+            return 0;
+        }
+        if (!officialBuffer.empty() || !officialTextureFolder.empty()) {
+            using namespace XOS::Nerion::test;
+            /*
+             * Both capture and timing present a single canvas with no retained
+             * compositing step, matching the original WebGL drawing buffer.
+             */
+            constexpr XOS::Nerion::OutputTransform display{
+                .srgb_ = true, .srgb_before_resolve_ = true};
+            const auto run = [&](const auto& view, const auto& pose) {
+                if (output.empty()) {
+                    BenchmarkOfficialFrames(
+                        options, view, pose, display, [](auto&, auto&) {}, true);
+                } else {
+                    XOS::Nerion::Isolated renderer(options);
+                    WritePpm(CaptureOfficialFrames(
+                        renderer, view, pose, kOfficialCaptureFrames, display, true), output);
+                }
+            };
+            if (!officialTextureFolder.empty()) {
+                WithTextureScene(officialTextureFolder, rotateTexture, run);
+            } else {
+                WithBufferGeometry(officialBuffer, run);
             }
             return 0;
         }

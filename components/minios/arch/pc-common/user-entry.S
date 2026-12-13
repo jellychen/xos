@@ -112,7 +112,13 @@ MiniOSPcFaultError:
 #else
     testb $3, 8(%esp)
 #endif
-    jmp .Lfault
+    jz MiniOSX86FaultVector
+#ifdef __x86_64__
+    add $8, %rsp
+#else
+    add $4, %esp
+#endif
+    jmp .Luser_fault
 
 .global MiniOSPcFaultNoError
 MiniOSPcFaultNoError:
@@ -123,12 +129,16 @@ MiniOSPcFaultNoError:
 #endif
 .Lfault:
     jz MiniOSX86FaultVector
-    mov $139, %eax
-    jmp .Lleave
+    jmp .Luser_fault
 
 .macro save_user
     cld
 #ifdef __x86_64__
+    push %rbx
+    push %rbp
+    push %r13
+    push %r14
+    push %r15
     push %rax
     push %rcx
     push %rdx
@@ -142,6 +152,8 @@ MiniOSPcFaultNoError:
     mov %rsp, %r12
     and $-16, %rsp
 #else
+    push %fs
+    push %gs
     pushal
     push %ds
     push %es
@@ -166,34 +178,44 @@ MiniOSPcFaultNoError:
     pop %rdx
     pop %rcx
     pop %rax
+    pop %r15
+    pop %r14
+    pop %r13
+    pop %rbp
+    pop %rbx
     iretq
 #else
     mov %ebp, %esp
     pop %es
     pop %ds
     popal
+    pop %gs
+    pop %fs
     iret
 #endif
 .endm
 
+.macro schedule tick
+#ifdef __x86_64__
+    mov %r12, %rdi
+    mov $\tick, %esi
+#else
+    sub $8, %esp
+    push $\tick
+    push %ebp
+#endif
+    call MiniOSForegroundGate
+.endm
+
+.Luser_fault:
+    save_user
+    schedule 2
+    restore_user
+
 .global MiniOSPcUserVector
 MiniOSPcUserVector:
     save_user
-#ifdef __x86_64__
-    mov %rdx, %rcx
-    mov %rsi, %rdx
-    mov %rdi, %rsi
-    mov %rax, %rdi
-    call MiniOSForegroundSyscall
-    mov %rax, 72(%r12)
-#else
-    push 28(%ebp)
-    push 32(%ebp)
-    push 24(%ebp)
-    push 36(%ebp)
-    call MiniOSForegroundSyscall
-    mov %eax, 36(%ebp)
-#endif
+    schedule 0
     restore_user
 
 .global MiniOSX86SerialVectorUser
@@ -208,8 +230,7 @@ MiniOSX86TimerVectorUser:
     call MiniOSPcCompleteTimer
     test %al, %al
     jz .Lresume
-    mov $124, %eax
-    jmp .Lleave
+    schedule 1
 .Lresume:
     restore_user
 
@@ -217,3 +238,174 @@ MiniOSX86TimerVectorUser:
 .balign 8
 .Lkernel_stack:
     .skip 8
+
+/* The reset vector is copied to physical 0x8000. Jump back to the kernel
+ * identity mapping as soon as the bootstrap GDT is active. */
+.section .text, "ax"
+.code16
+.global MiniOSPcReset
+MiniOSPcReset:
+    cli
+    cld
+    mov %cs, %ax
+    mov %ax, %ds
+    lgdtl (.Lap_gdtr - MiniOSPcReset)
+    mov %cr0, %eax
+    or $1, %eax
+    mov %eax, %cr0
+    ljmpl $8, $.Lap_protected
+.Lap_gdtr:
+    .word 63
+    .long MiniOSPcGdt
+.global MiniOSPcResetEnd
+MiniOSPcResetEnd:
+.code32
+.Lap_protected:
+    mov $0x10, %ax
+    mov %ax, %ds
+    mov %ax, %es
+    mov %ax, %ss
+    mov %ax, %fs
+    mov %ax, %gs
+    mov MiniOSPcBootCr4, %eax
+    mov %eax, %cr4
+    test $32, %eax
+    jz 1f
+    mov $0xc0000080, %ecx
+    rdmsr
+#ifdef __x86_64__
+    or $0x900, %eax
+#else
+    or $0x800, %eax
+#endif
+    wrmsr
+1:
+    mov MiniOSPcBootCr3, %eax
+    mov %eax, %cr3
+    mov %cr0, %eax
+    or $0x80010008, %eax
+    mov %eax, %cr0
+#ifdef __x86_64__
+    ljmpl $0x18, $.Lap_long
+.code64
+.Lap_long:
+    mov MiniOSPcBootStack(%rip), %rsp
+#else
+    mov MiniOSPcBootStack, %esp
+#endif
+    call MiniOSPcWorker
+    ud2
+
+/* Each private 512-byte trap area holds the suspended C stack at its base.
+ * The CPU builds the interrupt frame downwards from the opposite end. */
+.global MiniOSPcSlice
+MiniOSPcSlice:
+#ifdef __x86_64__
+    push %rbp
+    push %rbx
+    push %r12
+    push %r13
+    push %r14
+    push %r15
+    push %rdi
+    mov %rsp, (%rsi)
+    mov %rdi, %r12
+#else
+    push %ebp
+    push %ebx
+    push %esi
+    push %edi
+    mov 20(%esp), %ebp
+    mov 24(%esp), %eax
+    push %ebp
+    mov %esp, (%eax)
+#endif
+    restore_user
+
+.global MiniOSPcWorkerCall
+MiniOSPcWorkerCall:
+    save_user
+    xor %eax, %eax
+    jmp .Lap_save
+
+.global MiniOSPcWorkerTimer
+MiniOSPcWorkerTimer:
+#ifdef __x86_64__
+    testb $3, 8(%rsp)
+#else
+    testb $3, 4(%esp)
+#endif
+    jz MiniOSPcWorkerWake
+    save_user
+    movl $0, 0xa000b0
+    mov $1, %eax
+.Lap_save:
+#ifdef __x86_64__
+    mov %r12, %rsi
+    and $-512, %rsp
+    mov (%rsp), %rsp
+    pop %rdi
+    mov $20, %ecx
+    rep movsq
+#else
+    mov %ebp, %esi
+    and $-512, %esp
+    mov (%esp), %esp
+    pop %edi
+    mov $17, %ecx
+    rep movsl
+#endif
+    jmp .Lap_return
+
+.global MiniOSPcWorkerFault
+MiniOSPcWorkerFault:
+    cld
+#ifdef __x86_64__
+    and $-512, %rsp
+    mov (%rsp), %rsp
+    pop %rdi
+#else
+    mov $0x10, %ax
+    mov %ax, %ds
+    mov %ax, %es
+    and $-512, %esp
+    mov (%esp), %esp
+    pop %edi
+#endif
+    mov $2, %eax
+.Lap_return:
+#ifdef __x86_64__
+    pop %r15
+    pop %r14
+    pop %r13
+    pop %r12
+    pop %rbx
+    pop %rbp
+#else
+    pop %edi
+    pop %esi
+    pop %ebx
+    pop %ebp
+#endif
+    ret
+
+.global MiniOSPcWorkerWake
+MiniOSPcWorkerWake:
+#ifdef __x86_64__
+    movl $0, 0xa000b0
+#else
+    push %ds
+    push %eax
+    mov $0x10, %ax
+    mov %ax, %ds
+    movl $0, 0xa000b0
+    pop %eax
+    pop %ds
+#endif
+.global MiniOSPcSpurious
+MiniOSPcSpurious:
+#ifdef __x86_64__
+    iretq
+#else
+    iret
+#endif

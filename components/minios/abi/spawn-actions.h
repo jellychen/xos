@@ -18,6 +18,7 @@ struct MiniOSSpawnActions {
      * @brief Number of initialized actions.
      */
     unsigned count_;
+
     /**
      * @brief Actions in execution order.
      */

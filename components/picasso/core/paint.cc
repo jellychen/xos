@@ -4,6 +4,7 @@
  */
 
 #include "paint.h"
+#include "../effect/image-effects.h"
 #include "../images/image-pattern.h"
 
 #include "composite.h"
@@ -193,6 +194,16 @@ void Paint::SetContentBlur(const GaussianBlur* blur) {
  */
 void Paint::SetBackgroundBlur(const GaussianBlur* blur) {
     background_blur_ = blur ? std::make_shared<const GaussianBlur>(*blur) : nullptr;
+}
+
+/**
+ * @brief Retain an independent copy of nonempty image effects.
+ * @param effects Borrowed builder or null to restore direct sampling.
+ * @throws std::bad_alloc On sequence allocation failure.
+ */
+void Paint::SetImageEffects(const ImageEffects* effects) {
+    image_effects_ =
+        effects && !effects->IsEmpty() ? std::make_shared<const ImageEffects>(*effects) : nullptr;
 }
 
 }

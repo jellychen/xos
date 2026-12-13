@@ -95,19 +95,29 @@ float NxrPlaneCoverage(float distance) {
 float NxrPlaneGroupCoverage(float4 position, NXR_CLIP_BLOCK clipping) {
     int count = int(clipping.viewport.z);
     int intersection = int(clipping.viewport.w);
+    /*
+     * Fetch each equation from a fixed slot. Keeping the reduction
+     * in a single loop avoids expanding the derivative and coverage
+     * branches eight times in complex material pipelines.
+     */
+    float4 distances = float4(dot(clipping.planes[0], position), dot(clipping.planes[1], position),
+                              dot(clipping.planes[2], position), dot(clipping.planes[3], position));
     float retained = 1.0;
-    for (int i = 0; i < intersection; ++i) {
-        retained *= NxrPlaneCoverage(dot(clipping.planes[i], position));
-    }
-    if (intersection == count) {
-        return retained;
-    }
-    // For intersecting cuts, a sample survives if any of those planes retains it.
     float removed = 1.0;
-    for (int i = intersection; i < count; ++i) {
-        removed *= 1.0 - NxrPlaneCoverage(dot(clipping.planes[i], position));
+    for (int i = 0; i < count; ++i) {
+        if (i == 4) {
+            distances = float4(dot(clipping.planes[4], position), dot(clipping.planes[5], position),
+                               dot(clipping.planes[6], position), dot(clipping.planes[7], position));
+        }
+        float weight = NxrPlaneCoverage(distances.x);
+        distances = distances.yzwx;
+        if (i < intersection) {
+            retained *= weight;
+        } else {
+            removed *= 1.0 - weight;
+        }
     }
-    return retained * (1.0 - removed);
+    return intersection == count ? retained : retained * (1.0 - removed);
 }
 
 float NxrCameraCoverage(float4 raster, NXR_CLIP_BLOCK scene, NXR_CLIP_BLOCK material,

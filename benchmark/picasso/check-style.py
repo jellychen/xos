@@ -2,7 +2,7 @@
 """Check Picasso file structure, block comments, and the repository formatter.
 
 The lexical pass includes platform files that cannot be compiled on this host.
-Use --kernel to also compile every private boolean header in isolation and check
+Use --kernel to also compile every private boolean and XPU core header in isolation and check
 documentation tags and warnings on the implementation translation units.
 """
 
@@ -19,9 +19,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "components" / "picasso"
 KERNEL = MODULE / "geometry" / "boolean"
+XPU_CORE = MODULE / "xpu" / "core"
 BLOCK = re.compile(r"/\*.*?\*/", re.DOTALL)
 TYPE = re.compile(
-    r"^\s*(struct|class)\s+(?:\w+\s*(?:final\s*)?(?::[^;{]+)?)?\s*\{"
+    r"^\s*(struct|class)\s+(?:\w+(?:::\w+)*\s*(?:final\s*)?(?::[^;{]+)?)?\s*\{"
     r"|^\s*(@interface|@protocol)\s+\w+[^;\n]*$",
     re.MULTILINE,
 )
@@ -72,7 +73,7 @@ def compile_kernel(command, path):
 def main():
     """Return failure on any documentation, layout, format or compiler diagnostic."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kernel", action="store_true", help="Check the standalone boolean kernel")
+    parser.add_argument("--kernel", action="store_true", help="Check the standalone boolean and XPU core kernels")
     args = parser.parse_args()
     sources = sorted(p for p in MODULE.rglob("*") if p.suffix in {".cc", ".h", ".mm"})
     errors = [error for path in sources for error in check_source(path)]
@@ -88,7 +89,7 @@ def main():
             tool("clang++"), "-std=c++20", "-x", "c++", "-fsyntax-only", "-Wall", "-Wextra",
             "-pedantic", "-Wdocumentation", "-Werror", "-DXOS_PICASSO_BOOLEAN_CACHE",
         ]
-        kernel = [p for p in sources if KERNEL in p.parents]
+        kernel = [p for p in sources if KERNEL in p.parents or XPU_CORE in p.parents]
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(os.cpu_count() or 1, 8)) as pool:
             codes = list(pool.map(lambda path: compile_kernel(command, path), kernel))
         print(f"kernel_files={len(kernel)} compile_failures={sum(code != 0 for code in codes)}")

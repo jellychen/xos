@@ -20,18 +20,22 @@ struct DeviceResource {
      * @brief Bus-specific device identifier.
      */
     uint32_t id_;
+
     /**
      * @brief Dedicated interrupt line or UINT32_MAX for polling.
      */
     uint32_t irq_;
+
     /**
      * @brief First mapped byte or I/O port.
      */
     uintptr_t base_;
+
     /**
      * @brief Nonzero extent in bus address units.
      */
     size_t size_;
+
     /**
      * @brief Optional board parameter such as a UART clock divisor.
      */
@@ -48,10 +52,12 @@ public:
      * @brief Starts unregistered without acquiring any resources.
      */
     constexpr Device() noexcept = default;
+
     /**
      * @brief Intrusive links require a stable address.
      */
     Device(const Device&) = delete;
+
     /**
      * @brief Never alias a live resource stack.
      */
@@ -129,26 +135,60 @@ public:
 private:
 
     friend class DriverBus;
+
     /**
-     * @brief Board resource, owning bus and enumeration link.
+     * @brief Board resource retained for the entire registration.
      */
-    DeviceResource   resource_{};
-    class DriverBus* bus_  = nullptr;
-    Device*          next_ = nullptr;
+    DeviceResource resource_{};
+
     /**
-     * @brief Published owner and per-probe private state.
+     * @brief Bus owning the registration, null while the device is detached.
+     */
+    class DriverBus* bus_ = nullptr;
+
+    /**
+     * @brief Next device enumerated on this bus.
+     */
+    Device* next_ = nullptr;
+
+    /**
+     * @brief Driver published after a successful probe, null while unbound.
      */
     const Driver* owner_ = nullptr;
-    // Retain the original binding while the hardware is reset and DMA is stopped.
+
+    /*
+     * Retain the original binding while the hardware is reset and DMA is stopped.
+     */
+
+    /**
+     * @brief Binding retained while the device is suspended.
+     */
     const Driver* suspended_owner_ = nullptr;
-    void*         data_  = nullptr;
+
+    /**
+     * @brief Opaque driver state valid for the current binding.
+     */
+    void* data_ = nullptr;
+
     /**
      * @brief Inline cleanup stack, active depth and lifecycle guards.
      */
     void (*actions_[3])(Device&) noexcept {};
-    unsigned      depth_    = 0;
-    const Driver* probing_  = nullptr;
-    bool          deferred_ = false;
+
+    /**
+     * @brief Number of pending managed cleanup actions.
+     */
+    unsigned depth_ = 0;
+
+    /**
+     * @brief Candidate driver during probe, null outside a probe.
+     */
+    const Driver* probing_ = nullptr;
+
+    /**
+     * @brief Whether binding must be retried after dependencies appear.
+     */
+    bool deferred_ = false;
 
     /**
      * @brief Unpublishes first, quiesces a bound driver and unwinds all actions.

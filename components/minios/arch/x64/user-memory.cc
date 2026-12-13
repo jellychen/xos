@@ -4,15 +4,19 @@
  */
 
 #include "arch/pc-common/user-memory.h"
+#include "arch/foreground-smp.h"
 
 extern "C" uint64_t MiniOSPcPageRoot[];
 extern "C" uint64_t MiniOSPcPageDirectoryPointer[];
 extern "C" uint64_t MiniOSPcPageDirectory[];
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// Only the user aperture replaces one huge page in the existing supervisor identity map.
+/*
+ * Only the user aperture replaces one huge page in the existing supervisor identity map.
+ */
 alignas(4096) constinit uint64_t g_userTable[512]{};
 constexpr uint64_t kNoExecute = uint64_t{1} << 63;
 
@@ -41,6 +45,10 @@ bool InitializePcUserMemory() noexcept {
     control |= 1 << 16;
     asm volatile("mov %0, %%cr0" : : "r"(control) : "memory");
 
+    /*
+     * Supervisor-only uncached xAPIC window at 10 MiB.
+     */
+    MiniOSPcPageDirectory[5] = 0xfee0009b;
     MiniOSPcPageRoot[0] |= 4;
     MiniOSPcPageDirectoryPointer[0] |= 4;
     MiniOSPcPageDirectory[kForegroundBase >> 21] = reinterpret_cast<uintptr_t>(g_userTable) | 7;
@@ -58,6 +66,7 @@ bool InitializePcUserMemory() noexcept {
 void SetForegroundPage(unsigned page, uintptr_t physical, bool writable, bool executable) noexcept {
     g_userTable[page] =
         physical == 0 ? 0 : physical | 5 | (writable ? 2 : 0) | (executable ? 0 : kNoExecute);
+    InvalidateForegroundSlices();
     const uintptr_t address = kForegroundBase + page * kForegroundPageBytes;
     asm volatile("invlpg (%0)" : : "r"(address) : "memory");
 }

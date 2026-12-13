@@ -179,7 +179,7 @@ bool DriverBus::Suspend() noexcept {
         }
     }
     suspended_ = true;
-    busy_ = false;
+    busy_      = false;
     return true;
 }
 
@@ -207,7 +207,7 @@ bool DriverBus::Resume() noexcept {
         device->suspended_owner_ = nullptr;
     }
     suspended_ = false;
-    busy_ = false;
+    busy_      = false;
     return true;
 }
 

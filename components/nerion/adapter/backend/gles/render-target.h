@@ -48,6 +48,11 @@ struct GlesRenderTarget {
     GLuint depth_{};
 
     /**
+     * @brief The attached renderbuffer uses floating-point reverse depth.
+     */
+    bool reversed_depth_{};
+
+    /**
      * @brief Depth texture replacing the renderbuffer when a later pass samples scene depth.
      */
     GLuint depth_texture_{};

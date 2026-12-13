@@ -333,7 +333,12 @@ enum class Program : unsigned {
     /**
      * @brief Transfer resolved color between native output formats without applying a curve.
      */
-    OUTPUT_COPY
+    OUTPUT_COPY,
+
+    /**
+     * @brief Instanced camera rays writing the first occupied depth.
+     */
+    VOLUME
 };
 
 /**
@@ -497,7 +502,8 @@ struct PipelineKey {
     [[nodiscard]] bool IsMesh() const noexcept {
         return program_ == Program::MESH || program_ == Program::MAPPED || IsForwardMaterial() ||
                program_ == Program::NORMAL || program_ == Program::NORMAL_MAPPED ||
-               program_ == Program::SKY || program_ == Program::GAUSSIAN || IsShadow() ||
+               program_ == Program::SKY || program_ == Program::GAUSSIAN ||
+               program_ == Program::VOLUME || IsShadow() ||
                IsPoint() || IsWideLine() || program_ == Program::PLANAR_MIRROR ||
                program_ == Program::DEPTH_MIRROR || program_ == Program::SPRITE ||
                program_ == Program::SPRITE_MAPPED || program_ == Program::SPRITE_ALPHA ||
@@ -550,7 +556,7 @@ struct PipelineKey {
      * @pre Canonical winding and disabled state have already been folded into observable state.
      */
     [[nodiscard]] PipelineId Id() const noexcept {
-        static_assert(unsigned(Program::OUTPUT_COPY) < (1u << 6));
+        static_assert(unsigned(Program::VOLUME) < (1u << 6));
         static_assert(D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE < (1u << 2));
         /*
          * Render targets only use supported power-of-two sample counts. Store that exponent

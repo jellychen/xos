@@ -11,6 +11,7 @@
 #include "user/include/sys/types.h"
 #include "user/include/sys/message.h"
 
+#define AF_UNSPEC 0
 #define AF_UNIX 1
 #define AF_LOCAL AF_UNIX
 #define PF_UNIX AF_UNIX
@@ -22,12 +23,15 @@
 #define SO_TYPE 3
 #define SO_ERROR 4
 #define SO_RCVBUF 8
+#define SO_RCVTIMEO 20
+#define SO_SNDTIMEO 21
 #define SOCK_NONBLOCK 0x800
 #define SOCK_CLOEXEC 0x80000
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
 #define SOCK_SEQPACKET 5
 #define MSG_PEEK 2
+#define MSG_WAITALL 0x100
 #define MSG_TRUNC 0x20
 #define MSG_NOSIGNAL 0x4000
 #define SHUT_RD 0
@@ -45,6 +49,7 @@ struct sockaddr {
      * @brief Address family.
      */
     sa_family_t sa_family;
+
     /**
      * @brief Protocol-specific address bytes.
      */
@@ -63,11 +68,16 @@ MINIOS_POSIX_BEGIN
  * @param size Address length.
  * @return Payload bytes or -1 with errno set. Retry EAGAIN after neighbor discovery.
  */
-ssize_t minios_sendfileto(int socket, int input, off_t offset, size_t length,
-                          const struct sockaddr* destination, socklen_t size) MINIOS_POSIX_NOEXCEPT;
+ssize_t minios_sendfileto(
+    int                    socket,
+    int                    input,
+    off_t                  offset,
+    size_t                 length,
+    const struct sockaddr* destination,
+    socklen_t              size) MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Sends local payload vectors with optional SCM_RIGHTS.
+ * @brief Sends payload vectors with optional SCM_RIGHTS on local sockets.
  * @param fd Connected endpoint.
  * @param message User message and ancillary records.
  * @param flags Per-operation send flags.
@@ -76,7 +86,7 @@ ssize_t minios_sendfileto(int socket, int input, off_t offset, size_t length,
 ssize_t sendmsg(int fd, const struct msghdr* message, int flags) MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Receives a local message and installs any transferred descriptors.
+ * @brief Receives a message and installs descriptors transferred on local sockets.
  * @param fd Connected endpoint.
  * @param message User buffers and receive status.
  * @param flags Per-operation flags including MSG_CMSG_CLOEXEC.
@@ -163,7 +173,7 @@ ssize_t send(int fd, const void* buffer, size_t length, int flags) MINIOS_POSIX_
  * @param fd Connected stream descriptor.
  * @param buffer Writable destination.
  * @param length Destination capacity in bytes.
- * @param flags Zero or MSG_DONTWAIT. Local receives also support MSG_PEEK and record MSG_TRUNC.
+ * @param flags MSG_DONTWAIT, MSG_PEEK, MSG_WAITALL or record MSG_TRUNC.
  * @return Copied byte count, zero at EOF or -1 with errno set.
  */
 ssize_t recv(int fd, void* buffer, size_t length, int flags) MINIOS_POSIX_NOEXCEPT;
@@ -236,11 +246,11 @@ ssize_t sendto(
     socklen_t              addressLength) MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Receives the next UDP datagram.
- * @param fd Datagram socket descriptor.
+ * @brief Receives a datagram or stream bytes with an optional source address.
+ * @param fd Socket descriptor.
  * @param buffer Writable payload destination.
  * @param length Buffer capacity in bytes.
- * @param flags Zero or MSG_DONTWAIT.
+ * @param flags Receive flags including MSG_WAITALL for streams.
  * @param address Optional source address destination.
  * @param addressLength Capacity on input and actual source size on return when address is set.
  * @return Copied bytes or -1 with errno set.

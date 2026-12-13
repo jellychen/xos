@@ -21,10 +21,12 @@ public:
      * @brief Creates an empty registry suitable for early boot.
      */
     constexpr DriverBus() noexcept = default;
+
     /**
      * @brief Registered devices refer to the original registry.
      */
     DriverBus(const DriverBus&) = delete;
+
     /**
      * @brief Ownership links cannot be copied.
      */
@@ -65,13 +67,19 @@ public:
      */
     unsigned RetryDeferred() noexcept;
 
-    /** @brief Quiesce every binding while retaining enumeration and resource claims. */
+    /**
+     * @brief Quiesce every binding while retaining enumeration and resource claims.
+     */
     [[nodiscard]] bool Suspend() noexcept;
 
-    /** @brief Reprobe all bindings atomically. A failed attempt stays suspended for retry. */
+    /**
+     * @brief Reprobe all bindings atomically. A failed attempt stays suspended for retry.
+     */
     [[nodiscard]] bool Resume() noexcept;
 
-    /** @brief True after successful quiescence and until every binding resumes. */
+    /**
+     * @brief True after successful quiescence and until every binding resumes.
+     */
     [[nodiscard]] bool Suspended() const noexcept {
         return suspended_;
     }
@@ -90,12 +98,25 @@ private:
      * @brief Stable descriptors in probe priority order.
      */
     const Driver* drivers_[8]{};
+
     /**
      * @brief Intrusive device list, registration count and recursion guard.
      */
-    Device*  first_ = nullptr;
+    Device* first_ = nullptr;
+
+    /**
+     * @brief Number of registered drivers.
+     */
     unsigned count_ = 0;
-    bool     busy_  = false;
+
+    /**
+     * @brief Guards against reentrant bus mutations.
+     */
+    bool busy_ = false;
+
+    /**
+     * @brief Whether the bus is in its suspended state.
+     */
     bool suspended_ = false;
 
     /**

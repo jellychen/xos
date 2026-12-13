@@ -10,9 +10,12 @@
 #include "drivers/mmio.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// PL011 register offsets in bytes.
+/*
+ * PL011 register offsets in bytes.
+ */
 constexpr uintptr_t kData              = 0x00;
 constexpr uintptr_t kFlags             = 0x18;
 constexpr uintptr_t kIntegerDivisor    = 0x24;
@@ -23,7 +26,9 @@ constexpr uintptr_t kFifoLevels        = 0x34;
 constexpr uintptr_t kInterruptMask     = 0x38;
 constexpr uintptr_t kInterruptClear    = 0x44;
 
-// Flag bits and the interrupt mask for data arrival, including short FIFO bursts.
+/*
+ * Flag bits and the interrupt mask for data arrival, including short FIFO bursts.
+ */
 constexpr uint32_t kReceiveEmpty      = 1u << 4;
 constexpr uint32_t kTransmitBusy      = 1u << 3;
 constexpr uint32_t kTransmitFull      = 1u << 5;
@@ -66,6 +71,7 @@ int TryReadPl011(uintptr_t base) noexcept {
     if (!Pl011Readable(base)) {
         return -1;
     }
+
     return static_cast<uint8_t>(Mmio32(base + kData));
 }
 
@@ -75,7 +81,9 @@ int TryReadPl011(uintptr_t base) noexcept {
  * @param byte Byte to enqueue.
  */
 void WritePl011(uintptr_t base, uint8_t byte) noexcept {
-    // The boot console can transmit before interrupts are initialized.
+    /*
+     * The boot console can transmit before interrupts are initialized.
+     */
     while ((Mmio32(base + kFlags) & kTransmitFull) != 0) {
     }
     Mmio32(base + kData) = byte;

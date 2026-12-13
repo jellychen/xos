@@ -91,13 +91,19 @@ int ResolveTap(std::int64_t tap, int size, ImageExtend extend) noexcept {
  * @param deviceToImage Mapping from device to image coordinates.
  * @param filter Resampling rule.
  * @param extend Source extension outside the image rectangle.
+ * @param pattern Whether the samples come from a pattern brush.
  */
 ImageSampler::ImageSampler(
     const Image&               image,
     const Affine&              deviceToImage,
     ImageFilter                filter,
-    std::optional<ImageExtend> extend) noexcept
-    : image_(image), device_to_image_(deviceToImage), filter_(filter), extend_(extend) {
+    std::optional<ImageExtend> extend,
+    bool                       pattern) noexcept
+    : image_(image),
+      device_to_image_(deviceToImage),
+      filter_(filter),
+      extend_(extend),
+      pattern_(pattern && extend.has_value()) {
 }
 
 /**
@@ -106,7 +112,30 @@ ImageSampler::ImageSampler(
  * @return Premultiplied sampled color.
  */
 std::uint32_t ImageSampler::Sample(Point point) const noexcept {
-    const auto mapped = device_to_image_.Map(point);
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+    /*
+     * Finite patterns round each multiply before addition. Periodic patterns
+     * use fused evaluation and round again when translating into the tile.
+     * Masks and ordinary images retain the double-precision sample grid.
+     */
+    const auto& m = device_to_image_;
+    Point       mapped;
+    if (pattern_ && filter_ == ImageFilter::NEAREST) {
+        const float x = float(point.x_), y = float(point.y_);
+        if (*extend_ == ImageExtend::NONE || *extend_ == ImageExtend::PAD) {
+            mapped = {
+                x * float(m.xx_) + (y * float(m.xy_) + float(m.tx_)),
+                x * float(m.yx_) + (y * float(m.yy_) + float(m.ty_))};
+        } else {
+            mapped = {
+                std::fma(x, float(m.xx_), std::fma(y, float(m.xy_), float(m.tx_))),
+                std::fma(x, float(m.yx_), std::fma(y, float(m.yy_), float(m.ty_)))};
+        }
+    } else {
+        mapped = m.Map(point);
+    }
     if (!std::isfinite(mapped.x_) || !std::isfinite(mapped.y_)) {
         return 0;
     }
@@ -122,15 +151,27 @@ std::uint32_t ImageSampler::Sample(Point point) const noexcept {
         const double y = ExtendAxis(mapped.y_, image_.Height(), *extend_);
         /**
          * @brief Reads one extended texel for nearest or bilinear filtering.
-         * @param column Horizontal tap after coordinate reduction.
-         * @param row Vertical tap after coordinate reduction.
-         * @return Premultiplied ARGB or transparent black.
+         * @details Resolve the reduced column and row independently. Return
+         * transparent black if either tap lies outside a nonextended image.
          */
         const auto read = [&](std::int64_t column, std::int64_t row) -> std::uint32_t {
             const int sx = ResolveTap(column, image_.Width(), *extend_);
             const int sy = ResolveTap(row, image_.Height(), *extend_);
             return sx < 0 || sy < 0 ? 0 : pixels[static_cast<std::size_t>(sy) * width + sx];
         };
+        if (pattern_ && filter_ == ImageFilter::NEAREST) {
+            if (*extend_ == ImageExtend::NONE &&
+                (x < 0 || y < 0 || x >= image_.Width() || y >= image_.Height())) {
+                return 0;
+            }
+            /*
+             * An exact repeat seam belongs to the first texel. Interior
+             * integer coordinates select the preceding texel.
+             */
+            return read(
+                std::max<std::int64_t>(0, static_cast<std::int64_t>(std::ceil(float(x))) - 1),
+                std::max<std::int64_t>(0, static_cast<std::int64_t>(std::ceil(float(y))) - 1));
+        }
         if (filter_ == ImageFilter::NEAREST) {
             return read(
                 static_cast<std::int64_t>(std::ceil(x)) - 1,
@@ -139,19 +180,22 @@ std::uint32_t ImageSampler::Sample(Point point) const noexcept {
         const auto x0 = static_cast<std::int64_t>(std::floor(x - 0.5));
         const auto y0 = static_cast<std::int64_t>(std::floor(y - 0.5));
         /*
-         * The native ARGB pattern filter uses seven fractional bits. Resolve
-         * each tap before interpolation so periodic seams and transparent
-         * borders have the same weights as interior samples.
+         * Eleven fractional bits keep both interpolation axes inside
+         * a 32-bit accumulator. Round once, preserving the lower byte
+         * at exact half-way seams. Alpha masks retain their seven-bit grid.
          */
-        const auto wx = static_cast<unsigned>((x - 0.5 - x0) * 128);
-        const auto wy = static_cast<unsigned>((y - 0.5 - y0) * 128);
-        const auto a = read(x0, y0), b = read(x0 + 1, y0), c = read(x0, y0 + 1),
+        const unsigned bits  = pattern_ ? 11 : 7;
+        const unsigned scale = 1u << bits;
+        const unsigned bias  = pattern_ ? (scale * scale / 2 - 1) : 0;
+        const auto     wx    = static_cast<unsigned>((x - 0.5 - x0) * scale);
+        const auto     wy    = static_cast<unsigned>((y - 0.5 - y0) * scale);
+        const auto     a = read(x0, y0), b = read(x0 + 1, y0), c = read(x0, y0 + 1),
                    d         = read(x0 + 1, y0 + 1);
         std::uint32_t result = 0;
         for (unsigned shift = 0; shift < 32; shift += 8) {
-            const unsigned top    = ((a >> shift) & 255) * (128 - wx) + ((b >> shift) & 255) * wx;
-            const unsigned bottom = ((c >> shift) & 255) * (128 - wx) + ((d >> shift) & 255) * wx;
-            result |= ((top * (128 - wy) + bottom * wy) >> 14) << shift;
+            const unsigned top    = ((a >> shift) & 255) * (scale - wx) + ((b >> shift) & 255) * wx;
+            const unsigned bottom = ((c >> shift) & 255) * (scale - wx) + ((d >> shift) & 255) * wx;
+            result |= ((top * (scale - wy) + bottom * wy + bias) >> (2 * bits)) << shift;
         }
         return result;
     }

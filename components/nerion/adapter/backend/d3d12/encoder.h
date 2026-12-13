@@ -334,6 +334,17 @@ private:
     void DrawGaussians(const DrawPass& pass, const Draw& draw, const Target& target);
 
     /**
+     * @brief Dispatch all placements through one immutable grid binding.
+     * @param frame Scene and camera data.
+     * @param pass Camera sample jitter.
+     * @param draw Recorded scalar volume.
+     * @param target Active depth and color attachments.
+     * @param reflectRaster Whether a mirrored resolve reverses rows.
+     */
+    void DrawVolume(const Frame& frame, const DrawPass& pass, const Draw& draw,
+                    const Target& target, bool reflectRaster);
+
+    /**
      * @brief Draw visible wide-line runs with the shared packed stroke controls.
      * @param frame Camera and clipping data used to shade expanded segments.
      * @param pass Receiving View raster and logical pixel scale.

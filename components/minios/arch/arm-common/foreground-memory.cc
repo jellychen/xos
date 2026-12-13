@@ -4,19 +4,35 @@
  */
 
 #include "arch/foreground.h"
+#if defined(MINIOS_FOREGROUND_SMP)
+#include "arch/arm-common/foreground-smp.h"
+#endif
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// TTBR0 holds one domain with direct kernel mappings and one L2 table for user pages.
+/*
+ * TTBR0 holds one domain with direct kernel mappings and one L2 table for user pages.
+ */
 alignas(16384) constinit uint32_t g_l1[4096]{};
 alignas(1024) constinit uint32_t g_l2[256]{};
 constinit bool      g_initialized = false;
 constexpr uintptr_t kSectionSize  = 1u << 20;
 
-// Domain 0, AP[1:0] = 01 for privileged RW. TEX=001 gives normal noncacheable RAM.
-constexpr uint32_t kKernelSection = 0x1402;
-// Device, shared, privileged-only and execute-never.
+/*
+ * Domain 0, AP[1:0] = 01 for privileged RW. TEX=001 gives normal noncacheable RAM.
+ */
+#if defined(MINIOS_FOREGROUND_SMP)
+constexpr uint32_t kShared = 1;
+#else
+constexpr uint32_t kShared = 0;
+#endif
+constexpr uint32_t kKernelSection = 0x1402 | (kShared << 16);
+
+/*
+ * Device, shared, privileged-only and execute-never.
+ */
 constexpr uint32_t kDeviceSection = 0x10416;
 
 /**
@@ -45,6 +61,27 @@ void MapSection(uintptr_t base, uint32_t flags) noexcept {
 }  // namespace
 
 /**
+ * @brief Install the common identity and user mappings on the calling CPU.
+ */
+void ActivateForegroundTables() noexcept {
+    asm volatile("mcr p15, 0, %0, c2, c0, 2; mcr p15, 0, %1, c2, c0, 0; mcr p15, 0, %2, c3, c0, 0"
+                 :
+                 : "r"(0u), "r"(g_l1), "r"(1u)
+                 : "memory");
+    FlushTlb();
+
+    uint32_t control;
+    asm volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(control));
+
+    /*
+     * Extended short descriptors, using AP rather than access flags or TEX remapping.
+     */
+    control = (control & ~((1u << 29) | (1u << 28))) | (1u << 23) | 1u;
+    asm volatile("mcr p15, 0, %0, c1, c0, 0" : : "r"(control) : "memory");
+    FlushTlb();
+}
+
+/**
  * @brief Activates translation, retaining the kernel and the board's UART/IRQ registers.
  * @return True when the required translation tables have been installed.
  */
@@ -62,18 +99,10 @@ bool InitializeForeground() noexcept {
 #endif
     g_l1[kForegroundBase / kSectionSize] = reinterpret_cast<uintptr_t>(g_l2) | 1;
 
-    asm volatile("mcr p15, 0, %0, c2, c0, 2; mcr p15, 0, %1, c2, c0, 0; mcr p15, 0, %2, c3, c0, 0"
-                 :
-                 : "r"(0u), "r"(g_l1), "r"(1u)
-                 : "memory");
-    FlushTlb();
-
-    uint32_t control;
-    asm volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(control));
-    // Extended short descriptors, using AP rather than access flags or TEX remapping.
-    control = (control & ~((1u << 29) | (1u << 28))) | (1u << 23) | 1u;
-    asm volatile("mcr p15, 0, %0, c1, c0, 0" : : "r"(control) : "memory");
-    FlushTlb();
+    ActivateForegroundTables();
+#if defined(MINIOS_FOREGROUND_SMP)
+    StartForegroundCpus();
+#endif
     g_initialized = true;
     return true;
 }
@@ -86,11 +115,14 @@ bool InitializeForeground() noexcept {
  * @param executable True for executable code.
  */
 void SetForegroundPage(unsigned page, uintptr_t backing, bool writable, bool executable) noexcept {
-    constexpr uint32_t normalUserPage = (1u << 6) | (3u << 4) | 2u;
-    g_l2[page]                        = backing == 0 ? 0
-                                                     : backing | normalUserPage | (writable ? 0u : 1u << 9) |
+    constexpr uint32_t normalUserPage = (kShared << 10) | (1u << 6) | (3u << 4) | 2u;
+    g_l2[page] = backing == 0 ? 0
+                              : backing | normalUserPage | (writable ? 0u : 1u << 9) |
                                     (executable ? 0u : 1u);
     FlushTlb();
+#if defined(MINIOS_FOREGROUND_SMP)
+    InvalidateForegroundSlices();
+#endif
 }
 
 /**

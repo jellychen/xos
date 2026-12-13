@@ -5,14 +5,17 @@
 
 #include "net/tcp-socket.h"
 
+#include "abi/poll.h"
 #include "kernel/frame-allocator.h"
 #include "net/socket-address.h"
+#include "net/internet-message.h"
 #include "net/socket.h"
 #include "net/tcp-segment.h"
 #include "net/tcp.h"
 #include "process/pipe.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using namespace Abi;
@@ -20,7 +23,7 @@ using namespace Abi;
 /**
  * @brief Process-local file descriptor referencing a single TCP transport connection.
  */
-struct StreamDescriptor : OpenDescription {
+struct StreamDescriptor : SocketDescription {
     /**
      * @brief Owned TCP control block.
      */
@@ -48,13 +51,14 @@ void ReleaseStream(OpenDescription& description) noexcept {
  * @return File descriptor or a negative error.
  */
 int OpenStream(Process& process, const uint64_t* args) noexcept {
-    if (args[0] != kInet || (args[2] != 0 && args[2] != kTcp)) {
+    if ((args[0] != kInet && args[0] != kInet6) || (args[2] != 0 && args[2] != kTcp)) {
         return -kUnsupported;
     }
     StreamDescriptor* descriptor = g_descriptors.Create();
     if (descriptor == nullptr) {
         return -kNoMemory;
     }
+
     const unsigned status                      = kReadWrite | (args[1] & kOpenNonblock);
     static_cast<OpenDescription&>(*descriptor) = {DescriptorKind::STREAM, 0, ReleaseStream, status};
     const int fd =
@@ -63,11 +67,12 @@ int OpenStream(Process& process, const uint64_t* args) noexcept {
         g_descriptors.Destroy(*descriptor);
         return fd;
     }
-    TcpStream* stream = OpenTcp();
+    TcpStream* stream = OpenTcp(args[0] == kInet6);
     if (stream == nullptr) {
         process.descriptors_.Reset(fd);
         return -kNoMemory;
     }
+
     descriptor->tcp_ = stream;
     return fd;
 }
@@ -88,13 +93,15 @@ int AddressOperation(
     bool            connect,
     bool            nonblocking) noexcept {
     Endpoint  address{};
-    const int status = ReadEndpoint(process.space_, args[1], args[2], address);
+    const int status = ReadEndpoint(
+        process.space_, args[1], args[2], address, GetTcpLocal(stream).ipv6_, !connect);
     if (status != 0) {
         return status;
     }
     if (!connect) {
         return BindTcp(stream, address);
     }
+
     const int result = ConnectTcp(stream, address, nonblocking);
     return result == -kInProgress && !nonblocking ? kWaitForIo : result;
 }
@@ -128,6 +135,10 @@ int Accept(Process& process, TcpStream& listener, const uint64_t* args, bool non
         process.descriptors_.Reset(fd);
         return -kFault;
     }
+
+    const auto& source = static_cast<const StreamDescriptor&>(*process.descriptors_[args[0]].Get());
+    descriptor->receive_timeout_ = source.receive_timeout_;
+    descriptor->send_timeout_    = source.send_timeout_;
     AdoptTcp(*child);
     descriptor->tcp_ = child;
     return fd;
@@ -141,16 +152,23 @@ int Accept(Process& process, TcpStream& listener, const uint64_t* args, bool non
  * @param flags Applicable send flags.
  * @return Number of staged bytes, wait marker or a negated error.
  */
-int Send(Process& process, TcpStream& stream, const uint64_t* args, uint64_t flags) noexcept {
-    if ((flags & ~static_cast<uint64_t>(kDontWait)) != 0) {
+int Send(
+    Process&               process,
+    TcpStream&             stream,
+    const uint64_t*        args,
+    uint64_t               flags,
+    const InternetMessage* message = nullptr) noexcept {
+    if ((flags & ~static_cast<uint64_t>(kDontWait | kNoSignal)) != 0) {
         return -kUnsupported;
     }
+
     const int count = TcpSendSpace(stream, args[2]);
     if (count <= 0) {
         return count == -kAgain && (flags & kDontWait) == 0 ? kWaitForIo : count;
     }
     uint8_t buffer[kTcpMss];
-    if (!process.space_.Read(buffer, args[1], count)) {
+    if (message ? !message->Gather(process.space_, buffer, count)
+                : !process.space_.Read(buffer, args[1], count)) {
         return -kFault;
     }
     WriteTcp(stream, buffer, count);
@@ -165,21 +183,59 @@ int Send(Process& process, TcpStream& stream, const uint64_t* args, uint64_t fla
  * @param flags Applicable receive flags.
  * @return Bytes received, EOF, wait marker or negative error.
  */
-int Receive(Process& process, TcpStream& stream, const uint64_t* args, uint64_t flags) noexcept {
-    if ((flags & ~static_cast<uint64_t>(kDontWait)) != 0) {
+int Receive(
+    Process&         process,
+    TcpStream&       stream,
+    const uint64_t*  args,
+    uint64_t         flags,
+    InternetMessage* message  = nullptr,
+    size_t*          progress = nullptr,
+    bool             source   = false) noexcept {
+    if ((flags & ~static_cast<uint64_t>(kDontWait | kPeek | kWaitAll)) != 0) {
         return -kUnsupported;
     }
-    uint8_t      buffer[kTcpMss];
-    const size_t limit = args[2] < sizeof(buffer) ? args[2] : sizeof(buffer);
-    const int    count = TcpReceiveSize(stream, limit);
-    if (count <= 0) {
-        return count == -kAgain && (flags & kDontWait) == 0 ? kWaitForIo : count;
-    }
-    if (!process.space_.PrepareWrite(args[1], count)) {
+
+    const size_t offset = progress ? *progress : 0;
+    if (offset > args[2] || offset > UINTPTR_MAX - args[1]) {
         return -kFault;
     }
-    ReadTcp(stream, buffer, count);
-    static_cast<void>(process.space_.WriteDirect(args[1], buffer, count));
+
+    const size_t remaining = args[2] - offset;
+
+    /*
+     * One full receive window allows PEEK to span multiple TCP segments.
+     */
+    uint8_t      buffer[kPageSize];
+    const size_t limit = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
+    const int    count = TcpReceiveSize(stream, limit);
+    if (count < 0) {
+        return count == -kAgain && (flags & kDontWait) == 0 ? kWaitForIo : count;
+    }
+
+    const size_t bytes = static_cast<size_t>(count);
+    const bool   more  = progress && !(flags & kDontWait) && bytes && bytes < remaining;
+    if (more && (flags & kPeek) && bytes < limit &&
+        !(TcpEvents(stream, kPollReadMask) & (kPollPeerClosed | kPollError | kPollHangup))) {
+        return kWaitForIo;
+    }
+    if (source && !offset && !WriteEndpoint(process.space_, GetTcpPeer(stream), args[4], args[5])) {
+        return -kFault;
+    }
+    if (message && offset) {
+        message->vectors_.Skip(message->header_.msg_iovlen, offset);
+    }
+    PeekTcp(stream, buffer, bytes);
+    if (message ? !message->Deliver(process.space_, buffer, bytes, nullptr)
+                : bytes && !process.space_.Write(args[1] + offset, buffer, bytes)) {
+        return -kFault;
+    }
+    if (bytes && !(flags & kPeek)) {
+        ConsumeTcp(stream, bytes);
+        if (more) {
+            *progress += bytes;
+            return kWaitForIo;
+        }
+    }
     return count;
 }
 
@@ -238,28 +294,47 @@ int GetOption(Process& process, TcpStream& stream, const uint64_t* args) noexcep
  * @param process Calling process.
  * @param call Socket or file-descriptor syscall.
  * @param args Saved argument registers.
+ * @param progress Optional cumulative byte count for a blocking stream receive.
  * @return Signed syscall result.
  */
-int64_t DispatchTcpSocket(Process& process, Syscall call, const uint64_t* args) noexcept {
+int64_t
+DispatchTcpSocket(Process& process, Syscall call, const uint64_t* args, size_t* progress) noexcept {
     if (call == Syscall::SOCKET) {
         return OpenStream(process, args);
     }
     if (GetDescriptor(process, args[0]) != DescriptorKind::STREAM) {
         return -kBadDescriptor;
     }
+
     auto*          descriptor = static_cast<StreamDescriptor*>(process.descriptors_[args[0]].Get());
     TcpStream&     stream     = *descriptor->tcp_;
     const bool     nonblocking = (descriptor->status_ & kOpenNonblock) != 0;
     const uint64_t ioFlags     = nonblocking ? kDontWait : 0;
     switch (call) {
-    case Syscall::BIND:       return AddressOperation(process, stream, args, false, nonblocking);
-    case Syscall::CONNECT:    return AddressOperation(process, stream, args, true, nonblocking);
-    case Syscall::LISTEN:     return ListenTcp(stream, static_cast<int>(args[1]));
-    case Syscall::ACCEPT:     return Accept(process, stream, args, nonblocking);
-    case Syscall::WRITE:      return Send(process, stream, args, ioFlags);
-    case Syscall::SEND:       return Send(process, stream, args, args[3] | ioFlags);
-    case Syscall::READ:       return Receive(process, stream, args, ioFlags);
-    case Syscall::RECV:       return Receive(process, stream, args, args[3] | ioFlags);
+    case Syscall::BIND:    return AddressOperation(process, stream, args, false, nonblocking);
+    case Syscall::CONNECT: return AddressOperation(process, stream, args, true, nonblocking);
+    case Syscall::LISTEN:  return ListenTcp(stream, static_cast<int>(args[1]));
+    case Syscall::ACCEPT:  return Accept(process, stream, args, nonblocking);
+    case Syscall::SENDMSG:
+    case Syscall::RECVMSG: {
+        const bool      reading = call == Syscall::RECVMSG;
+        InternetMessage message;
+        if (int error = message.Import(process.space_, args[1], reading)) {
+            return error;
+        }
+
+        const uint64_t request[] = {args[0], 0, message.length_};
+        const auto     flags     = args[2] | ioFlags;
+        return reading ? Receive(process, stream, request, flags, &message, progress)
+                       : Send(process, stream, request, flags, &message);
+    }
+    case Syscall::WRITE: return Send(process, stream, args, ioFlags);
+    case Syscall::SEND:  return Send(process, stream, args, args[3] | ioFlags);
+    case Syscall::READ:  return Receive(process, stream, args, ioFlags);
+    case Syscall::RECV:
+    case Syscall::RECVFROM:
+        return Receive(
+            process, stream, args, args[3] | ioFlags, nullptr, progress, call == Syscall::RECVFROM);
     case Syscall::SETSOCKOPT: return SetOption(process, stream, args);
     case Syscall::GETSOCKOPT: return GetOption(process, stream, args);
     case Syscall::GETSOCKNAME:
@@ -290,6 +365,7 @@ size_t TcpAvailable(OpenDescription& file, bool read) noexcept {
         TcpStream* child;
         return PeekTcpAccept(stream, child) == 0 ? 1 : 0;
     }
+
     return count > 0 ? count : 0;
 }
 

@@ -35,7 +35,10 @@ void PaintWorkspace(const Surface& target, Rect strip) noexcept {
         const uint32_t tone = static_cast<unsigned>(y) / 25;
         const uint32_t base = ((45 + tone) << 16) | ((24 + tone / 2) << 8) | (55 + tone / 2);
         target.Fill({strip.x_, y, strip.width_, 1}, base);
-        // A second flat tone avoids a bitmap asset and leaves the windows as the focal point.
+
+        /*
+         * A second flat tone avoids a bitmap asset and leaves the windows as the focal point.
+         */
         const int edge = 795 - (y - 180) * 2;
         if (y > 180 && edge < 800) {
             target.Fill({edge, y, 800 - edge, 1}, base + 0x0a0309);

@@ -39,6 +39,24 @@ IncludesPathRegion(bool first, bool second, PathOperation operation) noexcept {
 }
 
 /**
+ * @brief Resolve a transient drawing outline, including degenerate stroke intersections.
+ * @param first Filled drawing geometry.
+ * @param second Stroke outline or clipping path in the same coordinate system.
+ * @param operation Union for strokes or intersection for clips.
+ * @param firstRule Fill convention of the drawing geometry.
+ * @param secondRule Fill convention of the stroke or clip.
+ * @param tolerance Maximum curve error for the winding sweep.
+ * @return A filled outline for rasterization, with its own resolved fill rule.
+ */
+[[nodiscard]] Path ResolveDrawPath(
+    const Path&   first,
+    const Path&   second,
+    PathOperation operation,
+    FillRule      firstRule,
+    FillRule      secondRule,
+    double        tolerance);
+
+/**
  * @brief Reconstructs the perimeter of nonoverlapping banded trapezoids.
  * @param spans Intervals in ascending band order.
  * @return Closed winding contours with shared edges removed.
@@ -58,17 +76,6 @@ IncludesPathRegion(bool first, bool second, PathOperation operation) noexcept {
  * @return Integer hull, or empty bounds for no points.
  */
 [[nodiscard]] RasterBounds PathControlHull(const Path& path) noexcept;
-
-/**
- * @brief Sweep already flattened contours without repeating curve subdivision.
- * @param contours Nonempty point chains in device space.
- * @param rule Interior rule shared by all contours.
- * @return Disjoint monotone bands split at vertices and crossings.
- * @throws std::bad_alloc When sweep storage cannot grow.
- */
-[[nodiscard]] std::vector<Trapezoid> TessellateContours(
-    std::span<const Contour> contours,
-    FillRule                 rule);
 
 /**
  * @brief Splits the filled interior at vertices and edge crossings.

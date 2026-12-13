@@ -17,9 +17,12 @@
 #include "drivers/mmio.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// Each transport queue owns a descriptor chain and a software backlog.
+/*
+ * Each transport queue owns a descriptor chain and a software backlog.
+ */
 constexpr unsigned kEntries = 8;
 constexpr uint32_t kRead    = 0;
 constexpr uint32_t kWrite   = 1;
@@ -33,14 +36,17 @@ struct Descriptor {
      * @brief Identity-mapped physical address.
      */
     uint64_t address_;
+
     /**
      * @brief Byte size of the referenced buffer.
      */
     uint32_t size_;
+
     /**
      * @brief Chaining and write permission bits.
      */
     uint16_t flags_;
+
     /**
      * @brief Next descriptor index when chained.
      */
@@ -57,26 +63,61 @@ public:
      * @brief Circular dispatch list, active list and queue selector.
      */
     BlockQueue* next_;
+
+    /**
+     * @brief Next queue with outstanding device work.
+     */
     BlockQueue* busy_;
-    unsigned    index_;
+
+    /**
+     * @brief Hardware queue number used for notifications.
+     */
+    unsigned index_;
+
     /**
      * @brief Successful asynchronous DMA completions, excluding sync traffic.
      */
     uint32_t completed_;
+
     /**
      * @brief In-flight read followed by pending FIFO entries.
      */
-    BlockRead*  first_;
+    BlockRead* first_;
+
+    /**
+     * @brief Insertion slot after the last pending read.
+     */
     BlockRead** tail_;
-    uint64_t    begin_;
+
+    /**
+     * @brief Counter timestamp for device latency accounting.
+     */
+    uint64_t begin_;
+
     /**
      * @brief DMA state private to this queue, including event index padding.
      */
     alignas(16) Descriptor descriptors_[kEntries];
+
+    /**
+     * @brief Available ring shared with the block device.
+     */
     volatile uint16_t avail_[3 + kEntries];
+
+    /**
+     * @brief Completion ring updated by the block device.
+     */
     volatile uint32_t used_[2 + kEntries * 2];
-    uint64_t          header_[2];
-    volatile uint8_t  status_;
+
+    /**
+     * @brief Device request type and starting sector in wire layout.
+     */
+    uint64_t header_[2];
+
+    /**
+     * @brief Device completion code, zero indicates success.
+     */
+    volatile uint8_t status_;
 };
 
 constinit uintptr_t                    g_base     = 0;
@@ -147,7 +188,9 @@ bool Finished(BlockQueue& queue) noexcept {
     }
     asm volatile("dmb sy" ::: "memory");
     if (queue.begin_) {
+#if MINIOS_MODULE_profile
         RecordDeviceLatency(queue.begin_, queue.status_ != 0);
+#endif
     }
     return true;
 }
@@ -251,6 +294,7 @@ bool Configure(uintptr_t base, BlockQueue& queue, unsigned index) noexcept {
     if (Mmio32(base + 0x34) < kEntries) {
         return false;
     }
+
     queue.index_        = index;
     queue.tail_         = &queue.first_;
     Mmio32(base + 0x38) = kEntries;
@@ -291,6 +335,7 @@ ProbeResult ProbeDisk(Device& device) noexcept {
             g_queues.Destroy(*queue);
             break;
         }
+
         queue->next_ = &g_primary;
         tail->next_  = queue;
         tail         = queue;
@@ -313,6 +358,7 @@ bool QueueBlockRead(BlockRead& read) noexcept {
         read.sectors_ > g_capacity - read.sector_) {
         return false;
     }
+
     auto& queue     = *g_cursor;
     g_cursor        = queue.next_;
     read.next_      = nullptr;
@@ -401,6 +447,7 @@ bool TransferBlocks(uint64_t sector, void* buffer, unsigned count, bool write) n
         count > UINT32_MAX / kSectorBytes) {
         return false;
     }
+
     return Submit(write ? kWrite : kRead, sector, buffer, count * kSectorBytes);
 }
 

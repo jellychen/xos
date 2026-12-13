@@ -10,7 +10,9 @@
 
 namespace XOS::MiniOS::Detail {
 
-// Root occupies entry zero. File and symlink payloads share a bounded arena.
+/*
+ * Root occupies entry zero. File and symlink payloads share a bounded arena.
+ */
 constexpr unsigned kInodeCount   = 64;
 constexpr unsigned kNameBytes    = 32;
 constexpr unsigned kStorageBytes = 256 * 1024;
@@ -31,30 +33,37 @@ struct Inode {
      * @brief Number of meaningful data bytes.
      */
     uint32_t size_;
+
     /**
      * @brief Byte offset into the runtime or snapshot arena, zero for empty entries.
      */
     uint32_t data_offset_;
+
     /**
      * @brief Directory inode index.
      */
     uint16_t parent_;
+
     /**
      * @brief Permission bits.
      */
     uint16_t mode_;
+
     /**
      * @brief Zero, regular file, directory or symbolic link.
      */
     uint8_t kind_;
+
     /**
      * @brief Whether a visible directory entry refers to this inode.
      */
     uint8_t linked_;
+
     /**
      * @brief NUL-terminated basename.
      */
     char name_[kNameBytes];
+
     /**
      * @brief Private mount root in memory. Private nodes are omitted on disk, where this is zero.
      */

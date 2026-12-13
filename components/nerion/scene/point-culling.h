@@ -45,6 +45,13 @@ public:
         const Geometry& geometry, const Matrix& clipFromLocal, float size, bool attenuate,
         DrawRange selected) const;
 
+    /**
+     * @brief A projected sample covers one physical pixel at any backing scale.
+     */
+    [[nodiscard]] float PixelDiameter() const noexcept {
+        return pixel_ratio_ > 0 ? 1.0f / pixel_ratio_ : 1.0f;
+    }
+
 private:
     /**
      * @brief Minimum raster extent used by this View and its secondary passes.

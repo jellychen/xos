@@ -30,15 +30,24 @@ namespace XOS::MiniOS::Detail {
  */
 [[nodiscard]] unsigned SnapshotFileLimit() noexcept;
 
-/** @brief True when sync must also commit a persistent snapshot, including read-only media. */
+/**
+ * @brief True when sync must also commit a persistent snapshot, including read-only media.
+ */
 [[nodiscard]] bool HasSnapshotDisk() noexcept;
 
-/** @brief Marks all packed pages stale when file sizes or membership change. */
+/**
+ * @brief Marks all packed pages stale when file sizes or membership change.
+ */
 void InvalidateSnapshotLayout() noexcept;
 
-/** @brief Marks an in-place edit against both independent snapshot generations. */
+/**
+ * @brief Marks an in-place edit against both independent snapshot generations.
+ */
 void MarkSnapshotWrite(
-    const Inode (&nodes)[kInodeCount], unsigned inode, unsigned offset, unsigned size) noexcept;
+    const Inode (&nodes)[kInodeCount],
+    unsigned inode,
+    unsigned offset,
+    unsigned size) noexcept;
 
 /**
  * @brief Writes and flushes a new filesystem snapshot.
@@ -87,6 +96,59 @@ void MarkSnapshotWrite(
     unsigned length,
     uint8_t* storage,
     unsigned capacity) noexcept;
+
+#if defined(MINIOS_CONFIGURED) && !MINIOS_MODULE_snapshot
+/*
+ * Memory-only builds keep the VFS arena and never publish a disk generation.
+ * A missing disk window requests the ordinary buffered I/O path.
+ */
+inline unsigned MountSnapshot(Inode (&)[kInodeCount], FileArena&) noexcept {
+    return 0;
+}
+
+inline unsigned SnapshotInodeLimit() noexcept {
+    return kInodeCount;
+}
+
+inline unsigned SnapshotFileLimit() noexcept {
+    return kStorageBytes;
+}
+
+inline bool HasSnapshotDisk() noexcept {
+    return false;
+}
+
+inline void InvalidateSnapshotLayout() noexcept {
+}
+
+inline void MarkSnapshotWrite(const Inode (&)[kInodeCount], unsigned, unsigned, unsigned) noexcept {
+}
+
+inline bool CommitSnapshot(const Inode (&)[kInodeCount], const FileArena&) noexcept {
+    return true;
+}
+
+inline int LocateSnapshotWindow(
+    const Inode (&)[kInodeCount],
+    unsigned,
+    unsigned,
+    unsigned,
+    unsigned&,
+    unsigned&,
+    unsigned) noexcept {
+    return -1;
+}
+
+inline int ReadSnapshotWindow(
+    const Inode (&)[kInodeCount],
+    unsigned,
+    unsigned,
+    unsigned,
+    uint8_t*,
+    unsigned) noexcept {
+    return -1;
+}
+#endif
 
 }  // namespace XOS::MiniOS::Detail
 

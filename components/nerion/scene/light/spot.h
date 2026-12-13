@@ -84,6 +84,8 @@ public:
 
     /**
      * @brief Fraction of the cone with a smooth falloff toward its outer edge.
+     * @details Normal mode measures this fraction in angular radius. High quality
+     * rasterization measures it in solid angle to preserve the feathered area.
      */
     float penumbra_{};
 

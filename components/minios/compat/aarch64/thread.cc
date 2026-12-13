@@ -11,6 +11,7 @@
 #include "process/task.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 using namespace Abi;

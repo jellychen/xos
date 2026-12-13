@@ -11,6 +11,7 @@
 #include "user/display.h"
 
 namespace {
+
 using namespace XOS::MiniOS;
 using namespace XOS::MiniOS::User;
 using Detail::Contains;
@@ -19,7 +20,9 @@ using Detail::Union;
 
 static_assert(kTerminalTabs <= Abi::kDisplayWakeDescriptors);
 
-// The mode matches ramfb; damage strips keep render storage under 52 KiB.
+/*
+ * The mode matches ramfb; damage strips keep render storage under 52 KiB.
+ */
 constexpr int  kWidth        = 800;
 constexpr int  kHeight       = 600;
 constexpr int  kRowsPerStrip = 16;
@@ -44,10 +47,12 @@ enum class WindowState {
      * @brief Closed and available for launch.
      */
     CLOSED,
+
     /**
      * @brief Open and visible in the window stack.
      */
     VISIBLE,
+
     /**
      * @brief Open with its rendering hidden.
      */
@@ -62,17 +67,21 @@ struct Window {
      * @brief Floating bounds retained while maximized.
      */
     Rect frame_;
+
     /**
      * @brief Whether the window is open and visible.
      */
     WindowState state_;
+
     /**
      * @brief Whether to occupy the work area.
      */
     bool maximized_;
 };
 
-// Window order and screen damage live entirely in the desktop process.
+/*
+ * Window order and screen damage live entirely in the desktop process.
+ */
 constinit Window g_windows[kWindows] = {
     { {147, 77, 626, 481}, WindowState::VISIBLE, false},
     {{219, 107, 537, 436},  WindowState::CLOSED, false},
@@ -247,6 +256,7 @@ void PaintWindow(const Surface& target, unsigned index) noexcept {
     if (window.state_ != WindowState::VISIBLE) {
         return;
     }
+
     const Rect box     = Frame(window);
     const Rect content = Content(window);
     const bool focused = index == Front();
@@ -390,7 +400,9 @@ void PaintScene(const Surface& target, Rect strip) noexcept {
         PaintOverview(target);
     }
 
-    // Narrow dark outline and light fill keep the arrow visible over both color surfaces.
+    /*
+     * Narrow dark outline and light fill keep the arrow visible over both color surfaces.
+     */
     for (int row = 0; row < 16; ++row) {
         int width = row < 12 ? row / 2 + 2 : 3;
         int x     = g_x + (row < 12 ? 0 : 3);
@@ -654,7 +666,10 @@ void CommitPointer() noexcept {
         if (g_drag >= 0) {
             Window& window = g_windows[g_drag];
             Damage(window.frame_);
-            // Keep window commands and client controls fully reachable inside the workspace.
+
+            /*
+             * Keep window commands and client controls fully reachable inside the workspace.
+             */
             window.frame_.x_ = Clamp(g_x - g_drag_x, kDockWidth, kWidth - window.frame_.width_);
             window.frame_.y_ = Clamp(g_y - g_drag_y, kPanelHeight, kHeight - window.frame_.height_);
             Damage(window.frame_);
@@ -874,7 +889,9 @@ int UserMain(int argc, char** argv, char** envp) noexcept {
     while (!g_done) {
         const Window& terminal = g_windows[kTerminal];
         if (terminal.state_ != WindowState::CLOSED) {
-            // Unselected and minimized terminals must keep draining their children.
+            /*
+             * Unselected and minimized terminals must keep draining their children.
+             */
             const Rect changed = PumpTerminal(Content(terminal));
             if (terminal.state_ == WindowState::VISIBLE) {
                 Damage(changed);

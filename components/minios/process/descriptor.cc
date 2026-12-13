@@ -4,6 +4,7 @@
  */
 
 #include "process/descriptor.h"
+
 #include "process/epoll.h"
 #include "process/kqueue.h"
 #include "process/event-fd.h"
@@ -13,15 +14,20 @@
 #include "abi/syscall.h"
 #include "process/io-wait.h"
 #include "process/io-ring.h"
+#include "process/named-ipc.h"
 #include "net/local-socket.h"
 #include "process/pipe.h"
+#include "process/file-lock.h"
 #include "process/task.h"
 #include "user/include/sys/resource.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// The console resources live for the boot session, regardless of their reference counts.
+/*
+ * The console resources live for the boot session, regardless of their reference counts.
+ */
 constinit OpenDescription g_input{DescriptorKind::CONSOLE_IN, 0, nullptr, Abi::kReadOnly};
 constinit OpenDescription g_output{DescriptorKind::CONSOLE_OUT, 0, nullptr, Abi::kWriteOnly};
 
@@ -44,18 +50,34 @@ bool ReleaseDescriptor(
             WakeIoWaiters(*queue, &process, fd);
         }
     }
+#if MINIOS_MODULE_file_locks
+    if (process.file_locks_ && description && description->kind_ == DescriptorKind::FILE) {
+        DropFileLocks(process, *description);
+    }
+#endif
+    if (description && description->kind_ == DescriptorKind::MESSAGE_QUEUE) {
+        CloseMessageDescriptor(process, fd, *description);
+    }
+#if MINIOS_MODULE_kqueue
     if (description && description->notes_) {
         ForgetKqueueSource(*description, &process, fd);
     }
+#endif
+#if MINIOS_MODULE_io_uring
     if (description && description->kind_ == DescriptorKind::RING) {
         WakeIoWaiters(RingWaitQueue(*description), &process, fd);
     }
+#endif
+#if MINIOS_MODULE_kqueue
     if (description && description->kind_ == DescriptorKind::KQUEUE) {
         WakeIoWaiters(KqueueWaitQueue(*description), &process, fd);
     }
+#endif
+#if MINIOS_MODULE_epoll
     if (description && description->kind_ == DescriptorKind::EPOLL) {
         WakeIoWaiters(EpollWaitQueue(*description), &process, fd);
     }
+#endif
     if (pipe) {
         WakeIoWaiters(*pipe, &process, fd);
     } else if (description) {
@@ -79,6 +101,7 @@ Descriptor* ResolveDescriptor(Process& process, uint64_t fd) noexcept {
     if (!process.descriptors_.Contains(fd)) {
         return nullptr;
     }
+
     return &process.descriptors_[fd];
 }
 
@@ -112,6 +135,7 @@ int ClaimDescriptor(
         ++g_descriptorUsage.failures_;
         return -Abi::kFileLimit;
     }
+
     return process.descriptors_.Install(index, description, flags) ? static_cast<int>(index)
                                                                    : -Abi::kNoMemory;
 }
@@ -143,7 +167,8 @@ int CloseDescriptor(Process& process, uint64_t fd) noexcept {
  */
 int CopyDescriptor(Process& process, uint64_t source, uint64_t target) noexcept {
     Descriptor* existing = ResolveDescriptor(process, source);
-    if (existing == nullptr || (target != source && target >= process.limits_.descriptors_.rlim_cur)) {
+    if (existing == nullptr ||
+        (target != source && target >= process.limits_.descriptors_.rlim_cur)) {
         return -Abi::kBadDescriptor;
     }
     if (source != target) {
@@ -184,9 +209,14 @@ bool InitializeDescriptors(Process& process, const Process* parent, bool isolate
     for (unsigned fd = original.Find(0, true); fd < kDescriptorCount;
          fd          = original.Find(fd + 1, true)) {
         const Descriptor& slot = original[fd];
+        if (slot.Flags() & Abi::kCloseOnFork) {
+            continue;
+        }
         if (isolate) {
-            // Explicit pipe channels and the console survive container creation.
-            // Never inherit a directory, file or queue that can reach the host root.
+            /*
+             * Explicit pipe channels and the console survive container creation.
+             * Never inherit a directory, file or queue that can reach the host root.
+             */
             const auto kind = slot.Get()->kind_;
             if (kind != DescriptorKind::PIPE_READ && kind != DescriptorKind::PIPE_WRITE &&
                 kind != DescriptorKind::CONSOLE_IN && kind != DescriptorKind::CONSOLE_OUT) {
@@ -243,7 +273,7 @@ int CloseRange(Process& process, unsigned first, unsigned last, unsigned flags) 
     for (unsigned fd = table.Find(first, true); fd < kDescriptorCount && fd <= last;
          fd          = table.Find(fd + 1, true)) {
         if (flags & kMark) {
-            table[fd].SetFlags(Abi::kCloseOnExec);
+            table[fd].SetFlags(table[fd].Flags() | Abi::kCloseOnExec);
         } else {
             global |= ReleaseDescriptor(process, fd);
             closed = true;

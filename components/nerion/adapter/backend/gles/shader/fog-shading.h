@@ -59,7 +59,11 @@ float4 NxrFogged(float4 premultiplied, NxrFogData fog, float visibility) {
             linear = clamp(NxrAces(linear, fog.depth.x), float3(0.0), float3(1.0));
         }
         float3 toe = 12.92 * linear;
-        float3 shoulder = 1.055 * pow(linear, float3(1.0 / 2.4)) - 0.055;
+        /*
+         * Match the r187 canvas exponent before quantization. Using the exact
+         * reciprocal changes rounding near half-byte boundaries.
+         */
+        float3 shoulder = 1.055 * pow(linear, float3(0.41666)) - 0.055;
         premultiplied.rgb = mix(toe, shoulder, step(float3(0.0031308), linear));
     }
 #endif

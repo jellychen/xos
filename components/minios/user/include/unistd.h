@@ -14,6 +14,8 @@
 #define _SC_PAGESIZE 30
 #define _SC_PAGE_SIZE _SC_PAGESIZE
 #define _SC_IOV_MAX 60
+#define _SC_THREAD_DESTRUCTOR_ITERATIONS 73
+#define _SC_THREAD_KEYS_MAX 74
 #define _SC_NPROCESSORS_CONF 83
 #define _SC_NPROCESSORS_ONLN 84
 
@@ -26,6 +28,20 @@
 #define SEEK_END 2
 
 MINIOS_POSIX_BEGIN
+
+/**
+ * @brief Initial environment installed by the native entry shim.
+ */
+extern char** environ;
+
+/**
+ * @brief Replace the caller using a vector or a null-terminated argument list.
+ */
+int execv(const char* path, char* const argv[]) MINIOS_POSIX_NOEXCEPT;
+int execvp(const char* file, char* const argv[]) MINIOS_POSIX_NOEXCEPT;
+int execl(const char* path, const char* first, ...) MINIOS_POSIX_NOEXCEPT;
+int execlp(const char* file, const char* first, ...) MINIOS_POSIX_NOEXCEPT;
+int execle(const char* path, const char* first, ...) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Queries supported runtime limits and CPU topology.
@@ -182,10 +198,19 @@ int execve(const char* path, char* const argv[], char* const envp[]) MINIOS_POSI
  */
 pid_t fork(void) MINIOS_POSIX_NOEXCEPT;
 
-/** @brief Forks PID 1 in a private PID namespace and an ephemeral writable root. */
+/**
+ * @brief Create a child without running pthread_atfork callbacks.
+ */
+pid_t _Fork(void) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Forks PID 1 in a private PID namespace and an ephemeral writable root.
+ */
 pid_t minios_container_fork(void) MINIOS_POSIX_NOEXCEPT;
 
-/** @brief Suspend to idle for 1 to 60000 ms and resume all bound transports. */
+/**
+ * @brief Suspend to idle for 1 to 60000 ms and resume all bound transports.
+ */
 int minios_suspend(unsigned milliseconds) MINIOS_POSIX_NOEXCEPT;
 
 /**
@@ -198,22 +223,27 @@ int pause(void) MINIOS_POSIX_NOEXCEPT;
  * @brief Returns the calling process's parent ID.
  */
 pid_t getppid(void) MINIOS_POSIX_NOEXCEPT;
+
 /**
  * @brief Returns the calling process's group ID.
  */
 pid_t getpgrp(void) MINIOS_POSIX_NOEXCEPT;
+
 /**
  * @brief Returns pid's group ID, using the caller when pid is zero.
  */
 pid_t getpgid(pid_t pid) MINIOS_POSIX_NOEXCEPT;
+
 /**
  * @brief Assigns pid to group, using POSIX zero defaults for either argument.
  */
 int setpgid(pid_t pid, pid_t group) MINIOS_POSIX_NOEXCEPT;
+
 /**
  * @brief Returns pid's session ID, using the caller when pid is zero.
  */
 pid_t getsid(pid_t pid) MINIOS_POSIX_NOEXCEPT;
+
 /**
  * @brief Makes the caller the leader of a new session and process group.
  */

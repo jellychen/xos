@@ -1,6 +1,6 @@
 /**
  * @file dns-wire.cc
- * @brief Bounded encoding and parsing of DNS questions, A records and CNAMEs.
+ * @brief Bounded encoding and parsing of DNS questions, A/AAAA/PTR records and CNAMEs.
  */
 
 #include "user/dns-wire.h"
@@ -9,12 +9,12 @@
 #include "net/wire.h"
 
 namespace XOS::MiniOS::User {
+
 namespace {
 
 using namespace Detail;
 
 constexpr unsigned kHeaderBytes   = 12;
-constexpr uint16_t kTypeAddress   = 1;
 constexpr uint16_t kTypeAlias     = 5;
 constexpr uint16_t kClassInternet = 1;
 
@@ -47,6 +47,7 @@ bool DecodeName(
         if (cursor >= size) {
             return false;
         }
+
         const uint8_t length = packet[cursor++];
         if (length == 0) {
             if (jumps == 0) {
@@ -59,6 +60,7 @@ bool DecodeName(
             if (cursor == size || jumps == 32) {
                 return false;
             }
+
             const size_t target = (length & 0x3fu) << 8 | packet[cursor++];
             if (target < kHeaderBytes || target >= cursor - 2) {
                 return false;
@@ -94,8 +96,7 @@ bool DecodeName(
  * @param position Offset of the first answer record.
  * @param records Number of answers in the header.
  * @param canonical Owner whose records are requested.
- * @param addresses Memory for matching IPv4 records.
- * @param count Number of distinct addresses found.
+ * @param answers Requested type and matching network-order addresses.
  * @param alias Output canonical target of a matching CNAME, if any.
  * @return False when a record length or name encoding is invalid.
  */
@@ -105,14 +106,14 @@ bool ReadRecords(
     size_t         position,
     unsigned       records,
     const char*    canonical,
-    uint32_t (&addresses)[kDnsAddresses],
-    unsigned& count,
+    DnsAnswers&    answers,
     char (&alias)[kDnsNameBytes]) noexcept {
     for (unsigned index = 0; index < records; ++index) {
         char owner[kDnsNameBytes];
         if (!DecodeName(packet, size, position, owner) || size - position < 10) {
             return false;
         }
+
         const uint16_t type        = ReadBe16(packet + position);
         const uint16_t recordClass = ReadBe16(packet + position + 2);
         const size_t   length      = ReadBe16(packet + position + 8);
@@ -120,16 +121,38 @@ bool ReadRecords(
         if (length > size - position) {
             return false;
         }
+
         const size_t next = position + length;
         if (recordClass == kClassInternet && MatchesText(owner, canonical)) {
-            if (type == kTypeAddress && length == 4) {
-                const uint32_t address   = ReadBe32(packet + position);
-                bool           duplicate = false;
-                for (unsigned earlier = 0; earlier < count; ++earlier) {
-                    duplicate |= addresses[earlier] == address;
+            if (type == static_cast<uint16_t>(answers.type_)) {
+                if (answers.type_ == DnsType::PTR) {
+                    char target[kDnsNameBytes];
+                    if (!DecodeName(packet, size, position, target) || position != next ||
+                        !target[0]) {
+                        return false;
+                    }
+                    if (!answers.count_) {
+                        CopyText(answers.owner_, target);
+                        answers.count_ = 1;
+                    }
+                    continue;
                 }
-                if (!duplicate && count < kDnsAddresses) {
-                    addresses[count++] = address;
+                if (length != (answers.type_ == DnsType::A ? 4 : 16)) {
+                    return false;
+                }
+                bool duplicate = false;
+                for (unsigned i = 0; i < answers.count_; ++i) {
+                    unsigned j = 0;
+                    while (j < length && answers.bytes_[i][j] == packet[position + j]) {
+                        ++j;
+                    }
+                    if (j == length) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate && answers.count_ < kDnsAddresses) {
+                    __builtin_memcpy(answers.bytes_[answers.count_++], packet + position, length);
                 }
             } else if (type == kTypeAlias && alias[0] == '\0') {
                 if (!DecodeName(packet, size, position, alias) || position != next) {
@@ -147,6 +170,7 @@ bool ReadRecords(
 /**
  * @brief Serializes a question directly into the provided buffer.
  * @param name Input hostname.
+ * @param type Address record type.
  * @param id Packet query identifier.
  * @param packet Output DNS message.
  * @param canonical Lowercase name with an optional trailing dot removed.
@@ -154,6 +178,7 @@ bool ReadRecords(
  */
 size_t EncodeDnsQuery(
     const char* name,
+    DnsType     type,
     uint16_t    id,
     uint8_t (&packet)[272],
     char (&canonical)[kDnsNameBytes]) noexcept {
@@ -196,7 +221,7 @@ size_t EncodeDnsQuery(
     }
     canonical[nameLength] = '\0';
     packet[wire++]        = 0;
-    WriteBe16(packet + wire, kTypeAddress);
+    WriteBe16(packet + wire, static_cast<uint16_t>(type));
     WriteBe16(packet + wire + 2, kClassInternet);
     return wire + 4;
 }
@@ -207,8 +232,7 @@ size_t EncodeDnsQuery(
  * @param size Byte length of the response.
  * @param id Expected query identifier.
  * @param canonical Expected question name.
- * @param addresses Host-order address results.
- * @param count Output address count.
+ * @param answers Requested type and matching network-order addresses.
  * @return Validated answer, empty/error response or IGNORE.
  */
 DnsResult ParseDnsAnswer(
@@ -216,9 +240,9 @@ DnsResult ParseDnsAnswer(
     size_t         size,
     uint16_t       id,
     const char*    canonical,
-    uint32_t (&addresses)[kDnsAddresses],
-    unsigned& count) noexcept {
-    count = 0;
+    DnsAnswers&    answers) noexcept {
+    answers.count_    = 0;
+    answers.owner_[0] = 0;
     if (size < kHeaderBytes || ReadBe16(packet) != id ||
         (ReadBe16(packet + 2) & 0xf800) != 0x8000 || ReadBe16(packet + 4) != 1) {
         return DnsResult::IGNORE;
@@ -227,10 +251,12 @@ DnsResult ParseDnsAnswer(
     size_t position = kHeaderBytes;
     char   owner[kDnsNameBytes];
     if (!DecodeName(packet, size, position, owner) || !MatchesText(owner, canonical) ||
-        size - position < 4 || ReadBe16(packet + position) != kTypeAddress ||
+        size - position < 4 ||
+        ReadBe16(packet + position) != static_cast<uint16_t>(answers.type_) ||
         ReadBe16(packet + position + 2) != kClassInternet) {
         return DnsResult::IGNORE;
     }
+
     const uint16_t flags = ReadBe16(packet + 2);
     if ((flags & 0x0200) != 0) {
         return DnsResult::TRUNCATED;
@@ -243,10 +269,14 @@ DnsResult ParseDnsAnswer(
     const unsigned records = ReadBe16(packet + 6);
     for (unsigned aliases = 0; aliases < 8; ++aliases) {
         char alias[kDnsNameBytes]{};
-        if (!ReadRecords(packet, size, position, records, owner, addresses, count, alias)) {
+        if (!ReadRecords(packet, size, position, records, owner, answers, alias)) {
+            answers.count_ = 0;
             return DnsResult::IGNORE;
         }
-        if (count != 0) {
+        if (answers.count_) {
+            if (answers.type_ != DnsType::PTR) {
+                CopyText(answers.owner_, owner);
+            }
             return DnsResult::ANSWER;
         }
         if (alias[0] == '\0') {

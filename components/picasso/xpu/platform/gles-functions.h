@@ -24,11 +24,13 @@ namespace XOS::Picasso::Xpu::Detail {
  * @param host Synchronous resolver and optional caller data.
  * @param name Null-terminated GL procedure name.
  * @param linked Direct address in linked builds, otherwise null.
- * @return Typed procedure for the lifetime of the provider.
+ * @param required Reject an incomplete provider for mandatory entry points.
+ * @return Typed procedure for the lifetime of the provider, or null for an optional miss.
  * @throws std::invalid_argument When lookup fails.
  */
 template <class Pointer>
-[[nodiscard]] Pointer Resolve(const HostContext& host, const char* name, Pointer linked) {
+[[nodiscard]] Pointer
+Resolve(const HostContext& host, const char* name, Pointer linked, bool required = true) {
     /*
      * An explicit provider is authoritative, even if the binary also links GLES.
      */
@@ -36,7 +38,7 @@ template <class Pointer>
         return linked;
     }
     const auto address = host.get_proc_ ? host.get_proc_(host.context_, name) : nullptr;
-    if (!address) {
+    if (!address && required) {
         throw std::invalid_argument(std::string("Missing GLES procedure: ") + name);
     }
     return reinterpret_cast<Pointer>(address);
@@ -44,8 +46,10 @@ template <class Pointer>
 
 #if defined(XOS_XPU_LINK_GLES)
 #define XOS_XPU_RESOLVE(name) Resolve(host, #name, &name)
+#define XOS_XPU_OPTIONAL(name) Resolve(host, #name, &name, false)
 #else
 #define XOS_XPU_RESOLVE(name) Resolve<decltype(&name)>(host, #name, nullptr)
+#define XOS_XPU_OPTIONAL(name) Resolve<decltype(&name)>(host, #name, nullptr, false)
 #endif
 
 /**
@@ -86,6 +90,19 @@ struct Functions {
         gen_framebuffers_           = XOS_XPU_RESOLVE(glGenFramebuffers);
         bind_framebuffer_           = XOS_XPU_RESOLVE(glBindFramebuffer);
         delete_framebuffers_        = XOS_XPU_RESOLVE(glDeleteFramebuffers);
+        gen_textures_               = XOS_XPU_OPTIONAL(glGenTextures);
+        bind_texture_               = XOS_XPU_OPTIONAL(glBindTexture);
+        tex_storage_                = XOS_XPU_OPTIONAL(glTexStorage2D);
+        framebuffer_texture_        = XOS_XPU_OPTIONAL(glFramebufferTexture2D);
+        delete_textures_            = XOS_XPU_OPTIONAL(glDeleteTextures);
+        tex_sub_image_              = XOS_XPU_OPTIONAL(glTexSubImage2D);
+        active_texture_             = XOS_XPU_OPTIONAL(glActiveTexture);
+        bind_sampler_               = XOS_XPU_OPTIONAL(glBindSampler);
+        get_uniform_location_       = XOS_XPU_OPTIONAL(glGetUniformLocation);
+        uniform4i_                  = XOS_XPU_OPTIONAL(glUniform4i);
+        uniform4uiv_                = XOS_XPU_OPTIONAL(glUniform4uiv);
+        uniform1i_                  = XOS_XPU_OPTIONAL(glUniform1i);
+        copy_tex_sub_image_         = XOS_XPU_OPTIONAL(glCopyTexSubImage2D);
         gen_renderbuffers_          = XOS_XPU_RESOLVE(glGenRenderbuffers);
         bind_renderbuffer_          = XOS_XPU_RESOLVE(glBindRenderbuffer);
         renderbuffer_storage_       = XOS_XPU_RESOLVE(glRenderbufferStorage);
@@ -254,6 +271,71 @@ struct Functions {
     decltype(&glDeleteFramebuffers) delete_framebuffers_;
 
     /**
+     * @brief Optional entry point for glGenTextures on texture-backed targets.
+     */
+    decltype(&glGenTextures) gen_textures_;
+
+    /**
+     * @brief Optional entry point for glBindTexture on texture-backed targets.
+     */
+    decltype(&glBindTexture) bind_texture_;
+
+    /**
+     * @brief Optional entry point for glTexStorage2D on texture-backed targets.
+     */
+    decltype(&glTexStorage2D) tex_storage_;
+
+    /**
+     * @brief Optional entry point for glFramebufferTexture2D on texture-backed targets.
+     */
+    decltype(&glFramebufferTexture2D) framebuffer_texture_;
+
+    /**
+     * @brief Optional entry point for glDeleteTextures on texture-backed targets.
+     */
+    decltype(&glDeleteTextures) delete_textures_;
+
+    /**
+     * @brief Optional entry point for glTexSubImage2D on texture-backed targets.
+     */
+    decltype(&glTexSubImage2D) tex_sub_image_;
+
+    /**
+     * @brief Optional entry point for glActiveTexture during layer filtering and composition.
+     */
+    decltype(&glActiveTexture) active_texture_;
+
+    /**
+     * @brief Optional entry point for glBindSampler during layer filtering and composition.
+     */
+    decltype(&glBindSampler) bind_sampler_;
+
+    /**
+     * @brief Optional entry point for glGetUniformLocation during layer filtering and composition.
+     */
+    decltype(&glGetUniformLocation) get_uniform_location_;
+
+    /**
+     * @brief Optional entry point for glUniform4i during layer filtering and composition.
+     */
+    decltype(&glUniform4i) uniform4i_;
+
+    /**
+     * @brief Optional entry point for glUniform4uiv during layer filtering and composition.
+     */
+    decltype(&glUniform4uiv) uniform4uiv_;
+
+    /**
+     * @brief Optional entry point for glUniform1i during layer filtering and composition.
+     */
+    decltype(&glUniform1i) uniform1i_;
+
+    /**
+     * @brief Optional entry point for glCopyTexSubImage2D during layer filtering and composition.
+     */
+    decltype(&glCopyTexSubImage2D) copy_tex_sub_image_;
+
+    /**
      * @brief Native entry point for glGenRenderbuffers.
      */
     decltype(&glGenRenderbuffers) gen_renderbuffers_;
@@ -360,6 +442,7 @@ struct Functions {
 };
 
 #undef XOS_XPU_RESOLVE
+#undef XOS_XPU_OPTIONAL
 
 }
 

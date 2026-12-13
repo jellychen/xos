@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Three.js r187 · Nerion 四端逐帧核对</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:22px 3vw 48px;max-width:2000px;background:#101318;color:#e4ebf4;font:14px/1.6 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color-scheme:dark}
+h1,h2,p,figure{margin:0}h1{font-size:20px}h2{font-size:19px;overflow-wrap:anywhere}a{color:#97caff;text-decoration:none}a:hover{text-decoration:underline}
+header,nav,.line,.tools,figcaption{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header,.line,figcaption{justify-content:space-between}
+nav{margin:16px 0 12px}input,button,select{font:inherit;background:#1b202a;color:inherit;border:1px solid #394353;border-radius:6px;padding:6px 10px;max-width:100%}
+button,select{cursor:pointer}button:hover,.on{background:#2c3c51;border-color:#718daf}button:disabled{opacity:.45}#scene{flex:1;min-width:min(100%,245px)}
+#query{width:145px}#progress,.dim,small,footer,figcaption span{color:#a3b1c2}.warn{color:#ffbe87}.ok{color:#79e3c6}
+#grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px;margin:12px 0}figcaption{min-height:30px;font-weight:500}figcaption span{font:12px ui-monospace,monospace}
+.photo{aspect-ratio:640/432;background:#07090d;position:relative;border-radius:4px;overflow:hidden;cursor:crosshair;isolation:isolate}
+.photo img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0;transform-origin:var(--origin,50% 50%);transform:scale(var(--zoom,1))}
+.photo img:nth-of-type(2){display:none}#grid.diff .photo img:nth-of-type(2){display:block;mix-blend-mode:difference}#grid.diff .device .photo{filter:brightness(8)}
+#grid.pair{grid-template-columns:repeat(2,minmax(0,1fr))}#grid.pair figure:not(.chosen):not(.reference){display:none}
+#grid.blink .device .photo img:nth-of-type(2){display:block;mix-blend-mode:normal}#grid.blink .photo{filter:none!important}
+#stats{display:flex;gap:24px;flex-wrap:wrap;color:#adb9ca;margin:12px 0 10px}#stats strong{font-size:21px;color:#f3f6fc;margin-right:7px;font-variant-numeric:tabular-nums}
+#grid img,button{user-select:none;-webkit-user-drag:none}#summary{border-block:1px solid #303946;padding:12px 0}.tools{gap:6px}#grid .reference a{color:#87e6cb}
+#info{margin:14px 0}#info p{margin:4px 0}.tables{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;text-align:right}td,th{padding:6px 5px;border-bottom:1px solid #2c333d}th{font-weight:500;color:#9eadbf}
+td:first-child,th:first-child,caption{text-align:left}caption{font-weight:600}summary{cursor:pointer}details,footer{margin-top:16px;overflow-wrap:anywhere}
+@media(max-width:960px){#grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tables{display:block}table{margin-top:15px}}
+@media(max-width:590px){#grid,#grid.pair{grid-template-columns:1fr}body{font-size:13px}.tables{overflow:auto}#stats{gap:8px 16px}}
+#reviewLine{margin:5px 0 0;color:#c8d6e8}#reviewLine:empty{display:none}
+#directory{max-height:48vh;overflow:auto;margin-top:8px}#directory th{position:sticky;top:0;background:#181e28}
+#directory tr:hover{background:#1e2733}#directory button{font:inherit;padding:0;border:0;background:none;color:#97caff;text-align:left}
+#directory td:nth-child(2),#directory th:nth-child(2){text-align:left;white-space:nowrap}
+#directory tr[aria-current=true]{background:#233346}#directory td{white-space:nowrap}
+#original{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:12px}
+#original img{width:100%;display:block}#history{margin:8px 0}#history summary{color:#97caff}
+</style>
+<header><h1>Three.js r187　/　Nerion 四端画面对照</h1>
+<div class="tools"><a href="review.csv">逐帧 CSV</a>　<a href="review.json">完整指标</a>　<button id="export">导出复核记录</button></div></header>
+<div id="stats"></div>
+<details id="list" hidden><summary>按提交顺序查看差异清单　·　四端相对 Three.js 的 RGB 平均差</summary>
+<div id="directory"></div><a href="focus.csv">下载逐项明细 CSV</a></details>
+<div id="records" hidden><a href="overview.html">滚动总览</a>　<a href="flagged.html">原标记有差异</a>　<a href="focus.html">全部标记</a>　<a href="marks.csv">新旧明细 CSV</a>　<a href="review-marks.json">原始标记 JSON</a>　<span class="dim">原标记保留在下方，复测另行标记。</span></div>
+<div class="dim">每个样例的全部已记录帧都要与 Three.js 逐像素相同。任一端任一 RGB 通道差 1 即记为不同，近纯色另查。单次回放只复现一次提交，原页截图不评分。<a href="exact.csv">下载逐帧像素统计</a></div>
+<nav>
+<select id="scope" aria-label="样例范围"><option value="webgl">WebGL 命名样例</option><option value="all">全部非 WebGPU</option><option value="extra">其他分类</option></select>
+<input id="query" type="search" placeholder="搜索样例">
+<select id="filter" aria-label="检查状态"></select>
+<button id="prev" title="上一例">←</button><select id="scene" aria-label="样例"></select><button id="next" title="下一例">→</button>
+<span id="progress"></span>
+</nav>
+<main>
+<div id="summary"><div class="line"><h2 id="title"></h2>
+<div class="tools"><span id="state"></span><select id="pose" aria-label="记录类型"></select>
+<select id="mark" aria-label="人工复核"><option>尚未复核</option><option>目视一致</option><option>有差异</option><option>待重测</option></select>
+<button id="done">标记并下一例</button></div></div></div>
+<div class="line" style="margin-top:12px">
+<div class="tools"><select id="pair" aria-label="并排模式"><option value="">五方及原页</option><option value="metal">Three.js ↔ Metal</option><option value="gles">Three.js ↔ GLES</option><option value="vulkan">Three.js ↔ Vulkan</option><option value="d3d12">Three.js ↔ D3D12</option></select>
+<select id="zoom" aria-label="同步放大"><option value="1">适应画面</option><option value="2">同步 2×</option><option value="4">同步 4×</option><option value="8">同步 8×</option></select>
+<button id="diff">差异 ×8</button><button id="blink">按住看参考</button></div>
+<span class="dim">← → 翻页　空格暂看参考　点击标题下方的图片名称可看原图</span></div>
+<div id="reviewLine"></div>
+<details id="history" hidden><summary>展开标记时的原图和原始 RGB 平均差</summary><div id="original"></div></details>
+<div id="grid"></div>
+<div class="tables"><div id="ref"></div><div id="pairs"></div></div>
+<section id="info"></section>
+<details id="more"><summary>查看原场景代码位置、单因素实验与采集限制</summary><div id="evidence"></div></details>
+</main>
+<footer>基于本机 Apple M4。Metal 原生，GLES 通过 ANGLE，Vulkan 通过 MoltenVK，D3D12 通过 Wine。固定姿态沿用各例验收标准，单次回放与六组端间比较采用 RGB 平均绝对差 ≤ 0.35 / 255，任一通道差超过 8 的像素占比 ≤ 0.5%。近纯色不算通过。所有结果均保留误差和原始 PNG。人工标记按场景及记录类型保存在当前浏览器，导出后可另存。</footer>
+<script>
+const cases=__CASES__;
+const el=id=>document.getElementById(id);
+const names={three:"Three.js",metal:"Metal",gles:"GLES / ANGLE",vulkan:"Vulkan",d3d12:"D3D12"};
+const web=x=>x.id.startsWith("webgl_");
+const add=(p,tag,txt,cls="")=>{const n=document.createElement(tag);n.className=cls;if(txt!==undefined)n.textContent=txt;p.append(n);return n};
+const focus=cases.filter(x=>x.reviewOrder).sort((a,b)=>a.reviewOrder-b.reviewOrder);
+const flagged=focus.filter(x=>x.initialReview?.mark==="有差异");
+const firstFocus=location.pathname.endsWith("/focus.html");
+const rows=new Map();
+if(focus.length){
+ const scope=el("scope");
+ scope.add(new Option("逐项复核 · "+focus.length,"focus"),0);
+ if(focus.some(x=>x.initialReview)){
+  scope.add(new Option("原标记有差异 · "+flagged.length,"flagged"),0);
+  el("records").hidden=false
+ }
+ scope.value=location.pathname.endsWith("/flagged.html")?"flagged":firstFocus?"focus":"webgl";
+ el("list").hidden=false;
+ const table=add(el("directory"),"table"),head=add(table,"tr");
+ for(const label of ["序号","单次回放","原标记","复测方式","Metal","GLES","Vulkan","D3D12","差异像素占比","全部帧"])add(head,"th",label);
+ for(const x of focus){
+  const row=add(table,"tr"),f=x.frames[0];
+  rows.set(x.id,row);
+  add(row,"td",x.reviewOrder);
+  const button=add(add(row,"td"),"button",x.id);
+  button.onclick=()=>{
+   if(scope.value!=="flagged")scope.value="focus";
+   el("query").value="";el("filter").selectedIndex=0;
+   history.replaceState(null,"","#"+x.id);el("list").open=false;apply()
+  };
+  add(row,"td",x.initialReview?.mark||"—",x.initialReview?.mark==="有差异"?"warn":"");
+  add(row,"td",x.initialReview?.status||"—");
+  for(const device of ["metal","gles","vulkan","d3d12"]){
+   const m=f.score.reference[device];
+   add(row,"td",m.mean.toFixed(3),m.exact?"ok":"warn")
+  }
+  add(row,"td",(100*f.exact.different/f.exact.total).toFixed(2)+"%");
+  add(row,"td",x.pending?"加载未完":x.allFramesExact?"完全相同":"待复核",x.allFramesExact?"ok":"warn")
+ }
+}
+const filters=[
+ ["全部状态",()=>true],["单次回放超差",x=>x.replay&&!x.replay.matches],
+ ["端间超差",x=>x.kind==="四端有分歧"],["端间在容差内但偏离参考",x=>x.kind==="共同偏离参考"],
+ ["近纯色",x=>x.frames.some(f=>f.exact.flat.length)],["单次回放在容差内",x=>x.replay?.matches],
+ ["固定姿态",x=>x.strict],["固定姿态未过",x=>x.strict&&!x.strict.ok],["缺少画面",x=>!x.frames.length],
+ ["仍待人工复核",x=>x.frames.some(f=>!marks[markKey(x,f)])],
+ ["已标记有差异",x=>x.frames.some(f=>marks[markKey(x,f)]==="有差异")],
+ ["本轮新增达标",x=>x.oldPassed===false&&x.replay?.matches],
+ ["原达标本次超差",x=>x.oldPassed&&!x.replay?.matches],
+ ["全部已录帧逐像素相同",x=>x.allFramesExact],
+ ["四端逐像素相同",x=>x.replay?.identical],
+ ["已测出单因素影响",x=>x.isolated],
+ ["同输入复测",x=>x.sameInput],
+ ["同输入新增达标",x=>x.sameInput&&!x.sameInput.matches&&x.replay.matches],
+ ["同输入失去达标",x=>x.sameInput?.matches&&!x.replay.matches],
+ ["存在像素差异",x=>x.frames.some(f=>f.exact.different)],
+ ["仅差 1 色阶",x=>x.frames.some(f=>f.exact.peak===1)&&x.frames.every(f=>f.exact.peak<=1)],
+ ["未通过逐像素检查",x=>!x.allFramesExact],
+ ["同输入差异像素增加",x=>x.pixelChange>0],
+ ["同输入差异像素减少",x=>x.pixelChange<0],
+ ["原标记有差异",x=>x.initialReview?.mark==="有差异"],
+ ["原标记目视一致",x=>x.initialReview?.mark==="目视一致"],
+ ["重新采集",x=>x.initialReview?.status==="重新采集"]
+];
+let marks={},visible=[],current,active;
+const markKey=(x,f)=>x.id+"/"+f.label+"/"+(f.label==="单次回放"?
+ x.inputSha256+(x.initialReview&&x.initialReview.run!==x.run?"/"+x.run:""):f.src.metal);
+const storage="nerion-r187-review-v1";
+try{marks=JSON.parse(localStorage.getItem(storage)||"{}")}catch{}
+for(const [label] of filters)el("filter").add(new Option(label));
+function apply(){
+ const scope=el("scope").value;
+ const pool=scope==="flagged"?flagged:scope==="focus"?focus:cases.filter(x=>scope==="all"||web(x)===(scope==="webgl"));
+ const count=fn=>pool.filter(fn).length;
+ el("stats").replaceChildren();
+ for(const [n,label] of [[pool.length,"样例"],[count(x=>x.allFramesExact),"全部已录帧逐像素相同"],[count(x=>x.frames.some(f=>f.exact.different)),"存在像素差异"],[count(x=>x.frames.some(f=>f.exact.flat.length)),"含近纯色帧"],[count(x=>x.replay?.matches),"单次回放在容差内"],[count(x=>x.kind==="四端有分歧"),"端间超差"]]){
+  const item=add(el("stats"),"span");add(item,"strong",n);item.append(label)
+ }
+ const query=el("query").value.trim().toLowerCase();
+ visible=pool.filter(x=>x.id.includes(query)&&filters[el("filter").selectedIndex][1](x));
+ for(const [id,row] of rows)row.hidden=!visible.some(x=>x.id===id);
+ const menu=el("scene");menu.replaceChildren(...visible.map(x=>new Option(x.id)));
+ if(visible.some(x=>x.id===location.hash.slice(1)))menu.value=location.hash.slice(1);
+ choose()
+}
+function choose(){
+ const i=el("scene").selectedIndex;
+ rows.get(current?.id)?.removeAttribute("aria-current");
+ current=visible[i];
+ rows.get(current?.id)?.setAttribute("aria-current","true");
+ el("progress").textContent=(i+1)+" / "+visible.length;
+ el("prev").disabled=el("next").disabled=visible.length<2;
+ document.querySelector("main").hidden=!current;
+ if(!current)return;
+ history.replaceState(null,"","#"+current.id);
+ el("title").textContent=current.id;
+ const mode=el("pose");
+ mode.replaceChildren(...current.frames.map(f=>new Option(f.label+(f.exact.passed?" · 完全相同":f.exact.flat.length?" · 近纯色":" · 有差异"))));
+ if(el("filter").value==="存在像素差异")mode.selectedIndex=current.frames.findIndex(f=>f.exact.different);
+ if(el("filter").value==="未通过逐像素检查")mode.selectedIndex=current.frames.findIndex(f=>!f.exact.passed);
+ if(el("filter").value==="近纯色")mode.selectedIndex=current.frames.findIndex(f=>f.exact.flat.length);
+ if(el("filter").value==="仅差 1 色阶")mode.selectedIndex=current.frames.findIndex(f=>f.exact.peak===1);
+ if([6,7].includes(el("filter").selectedIndex))mode.selectedIndex=Math.max(0,current.frames.findIndex(f=>f.label.startsWith("固定")&&(el("filter").selectedIndex===6||!f.score.matches)));
+ render()
+}
+function chart(id,label,rows){
+ const box=el(id);box.replaceChildren();
+ const table=add(box,"table");add(table,"caption",label);
+ const head=add(table,"tr");
+ for(const text of ["比较","平均差","超差像素","最大差"])add(head,"th",text);
+ for(const [k,m] of Object.entries(rows)){
+  const tr=add(table,"tr");add(tr,"td",k.split("/").map(v=>names[v]).join(" / "));
+  add(tr,"td",m.mean.toFixed(6),m.exact?"ok":"warn");
+  add(tr,"td",m.above8.toFixed(3)+"%");add(tr,"td",m.max)
+ }
+}
+function layout(){
+ const grid=el("grid"),pair=el("pair").value;
+ grid.classList.toggle("pair",!!pair);
+ for(const fig of grid.children)fig.classList.toggle("chosen",fig.dataset.key===pair);
+ grid.style.setProperty("--zoom",el("zoom").value);
+ grid.style.removeProperty("--origin")
+}
+function picture(key,src,label,hint){
+ const grid=el("grid"),fig=add(grid,"figure",undefined,key==="three"?"reference":key==="page"?"page":"device");
+ fig.dataset.key=key;
+ const cap=add(fig,"figcaption"),a=add(cap,"a",label);a.href=src;a.target="_blank";a.rel="noopener";
+ add(cap,"span",hint);
+ const box=add(fig,"div",undefined,"photo");
+ const img=add(box,"img");img.alt=label;img.src=src;
+ if(fig.className==="device"){const ref=add(box,"img");ref.src=active.src.three;ref.alt="参考叠层"}
+ box.onpointermove=e=>{
+  if(key==="page")return;
+  const r=box.getBoundingClientRect();
+  grid.style.setProperty("--origin",100*(e.clientX-r.left)/r.width+"% "+100*(e.clientY-r.top)/r.height+"%")
+ }
+}
+function render(){
+ active=current.frames[el("pose").selectedIndex];
+ const score=active?.score,mode=active?.label==="单次回放";
+ const metric=active?.exact,exact=metric?.passed;
+ el("reviewLine").textContent=current.reviewOrder&&mode?
+  "第 "+current.reviewOrder+" 项　"+current.reviewNote+(current.pending?"　采集时还有 "+current.pending+" 个资源请求未完成。":""):"";
+ const prior=mode&&current.initialReview;
+ el("history").hidden=!prior;
+ const original=el("original");original.replaceChildren();
+ if(prior){
+  const note=prior.status==="重新采集"?"，场景包或参考帧已变化，不能直接归因于渲染器。":"";
+  add(el("reviewLine"),"strong","　原标记「"+prior.mark+"」　"+prior.status+note,prior.mark==="有差异"?"warn":"ok");
+  for(const [k,src] of Object.entries({...prior.src,page:prior.page})){
+   const fig=add(original,"figure"),cap=add(fig,"figcaption");
+   const a=add(cap,"a",names[k]||"原页截图");a.href=src;a.target="_blank";a.rel="noopener";
+   const m=prior.score.reference[k];
+   if(m)add(cap,"span",m.mean.toFixed(6)+" → "+score.reference[k].mean.toFixed(6));
+   const img=add(fig,"img");img.alt="标记时的"+a.textContent;img.src=src
+  }
+ }
+ el("state").textContent=exact?"本帧五方像素相同":!active?"缺少输入":
+  (metric.flat.length?"近纯色 · ":"")+metric.different.toLocaleString()+" / "+metric.total.toLocaleString()+" 像素不同";
+ el("state").className=exact?"ok":"warn";
+ el("grid").replaceChildren();el("ref").replaceChildren();el("pairs").replaceChildren();
+ el("mark").value=active&&marks[markKey(current,active)]||"尚未复核";
+ if(active){
+  for(const [k,name] of Object.entries(names)){
+   const m=score.reference[k];
+   picture(k,active.src[k],name,m?metric.devices[k].toLocaleString()+" 像素不同":active.label+"参考")
+  }
+  chart("ref","相对 Three.js",score.reference);chart("pairs","六组端间比较",score.pairs)
+ }
+ picture("page",current.page,"原页截图","独立时刻 · 不评分");
+ layout();
+ const info=el("info"),more=el("evidence");info.replaceChildren();more.replaceChildren();
+ if(active){
+  const link=add(info,"a","查看四端差异图");
+  link.href=active.mask;link.target="_blank";link.rel="noopener";
+  for(const [key,path] of Object.entries(active.deviceMasks||{})){
+   info.append("　");const a=add(info,"a",names[key]+" 差异图");
+   a.href=path;a.target="_blank";a.rel="noopener"
+  }
+  info.append("　按最大通道差标色，蓝色为 1，黄色为 2 至 8，红色为 9 及以上。")
+ }
+ if(current.strict)add(info,"p","固定姿态共 "+current.strict.count+" 帧，"+(current.strict.refreshed?"本次重跑。":"沿用历史记录。")+" 单次回放另行统计。");
+ if(current.pending)add(info,"p","采集时仍有 "+current.pending+" 个请求未结束。","warn");
+ if(active&&mode&&score.matches&&!exact)add(info,"p","误差在门限内，仍有部分像素不同。","dim");
+ if(active&&!mode)add(info,"p","以下原因分析同时包含单次回放。固定姿态的本帧误差以上表为准。","dim");
+ for(const t of current.findings)if(!mode||t!==current.reviewNote)add(info,"p",t);
+ const link=add(more,"a","原始 r187 源码");link.href="https://github.com/mrdoob/three.js/blob/r187/examples/"+current.id+".html";link.target="_blank";link.rel="noopener";
+ for(const [name,num] of Object.entries(current.source)){const l=add(more,"a","　"+name+" L"+num);l.href=link.href+"#L"+num;l.target="_blank";l.rel="noopener"}
+ const c=current.capture;
+ if(c.length)add(more,"p",c.width+" × "+c.height+"　"+c.vertices+" 顶点　"+c.meshes+" 图元组　"+c.materials+" 材质　"+c.textures+" 纹理　"+c.lights+" 灯光");
+ if(c.reasons?.length)add(more,"p","回放记录　"+c.reasons.join(" / "));
+ add(more,"p","探测时的材质和灯光　"+Object.entries({...current.materials,...current.lights}).map(([k,v])=>k+" × "+v).join("　"));
+ if(current.old)add(more,"p","旧回放平均差　"+Object.entries(current.old).map(([k,v])=>names[k]+" "+v.toFixed(4)).join("　"));
+ if(current.drift!==undefined)add(more,"p","前后两次 Three.js 参考图平均差 "+current.drift.toFixed(4)+"。若参考画面不同，不能把数值变化全归因于代码。");
+ if(current.effects.length){
+  add(more,"p","单因素实验对比旧 Metal 回放。原始差 "+current.base.toFixed(4)+"，重复及还原漂移 "+current.control.toFixed(4)+"，与旧参考帧差 "+current.gap.toFixed(4)+"。实验只定位候选因素，不能替代复测。");
+  for(const v of current.effects)add(more,"p",v.name+"　改变前后帧差 "+v.impact.toFixed(4)+"　改变后相对旧 Metal 差 "+v.after.toFixed(4))
+ }
+}
+function step(n){
+ if(!visible.length)return;
+ el("scene").selectedIndex=(el("scene").selectedIndex+n+visible.length)%visible.length;
+ choose()
+}
+function save(){
+ if(!active)return;
+ const k=markKey(current,active);
+ if(el("mark").selectedIndex)marks[k]=el("mark").value;else delete marks[k];
+ try{localStorage.setItem(storage,JSON.stringify(marks))}catch{el("progress").textContent="仅本次会话，请导出"}
+}
+el("mark").onchange=save;
+el("done").onclick=()=>{if(!el("mark").selectedIndex){el("mark").focus();return}save();step(1)};
+el("export").onclick=()=>{const a=document.createElement("a");a.download="nerion-r187-review.json";a.href=URL.createObjectURL(new Blob([JSON.stringify(marks,null,2)],{type:"application/json"}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
+el("prev").onclick=()=>step(-1);el("next").onclick=()=>step(1);
+el("pose").onchange=render;el("scene").onchange=choose;
+el("zoom").onchange=el("pair").onchange=layout;
+el("query").oninput=el("filter").onchange=el("scope").onchange=apply;
+el("diff").onclick=()=>el("diff").classList.toggle("on",el("grid").classList.toggle("diff"));
+const blink=on=>el("grid").classList.toggle("blink",on);
+el("blink").onpointerdown=()=>blink(true);
+for(const event of ["pointerup","pointercancel","blur"])window.addEventListener(event,()=>blink(false));
+window.onkeydown=e=>{
+ if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+ if(e.key==="ArrowRight"||e.key==="ArrowLeft"){e.preventDefault();step(e.key==="ArrowRight"?1:-1)}
+ if(e.code==="Space"){e.preventDefault();blink(true)}
+};
+window.onkeyup=e=>{if(e.code==="Space")blink(false)};
+if(location.hash&&!location.hash.startsWith("#webgl_"))el("scope").value="all";
+apply();
+</script>
+</html>

@@ -1,0 +1,69 @@
+#version 450
+layout(local_size_x=8, local_size_y=8) in;
+layout(std430, set=0, binding=0) buffer Storage {
+    uint words[];
+};
+layout(push_constant) uniform Dispatch {
+    uvec4 source;
+    uvec4 destination;
+    ivec4 window;
+    uint taps;
+};
+
+/**
+ * @brief Fetch a native BGRA word with transparent or clamped extension.
+ * @param p Signed coordinate in the logical input.
+ * @return Four integer byte channels.
+ */
+uvec4 readSample(ivec2 p) {
+    if (window.w != 0) {
+        p = clamp(p, ivec2(0), ivec2(source.zw) - 1);
+    } else if (any(greaterThanEqual(uvec2(p), source.zw))) {
+        return uvec4(0);
+    }
+    uint pixel = words[source.x + uint(p.y) * source.y + uint(p.x)];
+    return (uvec4(pixel) >> uvec4(0, 8, 16, 24)) & 255u;
+}
+
+/**
+ * @brief Accumulate one symmetric discrete Gaussian in three fractional limbs.
+ * @param p Center including any remaining halo.
+ * @param axis Unit direction of the active axis.
+ * @return Per-channel rounded weighted average.
+ */
+uvec4 gaussian(ivec2 p, ivec2 axis) {
+    uvec4 low = uvec4(0), middle = uvec4(0), high = uvec4(0);
+    for (int i = 0; i <= window.y; ++i) {
+        uvec4 pair = readSample(p + axis * i);
+        if (i != 0) pair += readSample(p - axis * i);
+        uint index = taps + 4u * uint(i);
+        low += pair * words[index];
+        middle += pair * words[index + 1u];
+        high += pair * words[index + 2u];
+    }
+    middle += low >> 16;
+    high += middle >> 16;
+    return (high + 32768u) >> 16;
+}
+
+/**
+ * @brief Store one independently rounded box or discrete Gaussian sample.
+ */
+void main() {
+    uvec2 q = gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(q, destination.zw))) return;
+    ivec2 axis = window.x == 0 ? ivec2(1, 0) : ivec2(0, 1);
+    ivec2 p = ivec2(q) - axis * window.z;
+    uvec4 value;
+    if (taps == 0u) {
+        uvec4 sum = uvec4(0);
+        for (int i = -window.y; i <= window.y; ++i) {
+            sum += readSample(p + i * axis);
+        }
+        value = (sum + uint(window.y)) / uint(2 * window.y + 1);
+    } else {
+        value = gaussian(p, axis);
+    }
+    words[destination.x + q.y * destination.y + q.x] =
+        value.x | (value.y << 8) | (value.z << 16) | (value.w << 24);
+}

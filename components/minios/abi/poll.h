@@ -11,11 +11,15 @@
 
 namespace XOS::MiniOS::Abi {
 
-// Public native and compatibility select sets use the same word layout on AArch64.
+/*
+ * Public native and compatibility select sets use the same word layout on AArch64.
+ */
 constexpr unsigned kSelectSetSize  = 1024;
 constexpr unsigned kSelectWordBits = 64;
 
-// Event bits shared with the user poll.h interface.
+/*
+ * Event bits shared with the user poll.h interface.
+ */
 constexpr uint16_t kPollRead        = 0x0001;
 constexpr uint16_t kPollPriority    = 0x0002;
 constexpr uint16_t kPollWrite       = 0x0004;

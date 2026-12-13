@@ -5,7 +5,7 @@
 
 import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
 import { KnownExclusion, ObservedExclusion } from "./three-example-scope.mjs";
 import { ObserveScenes, SaveScene } from "./three-scene-capture.mjs";
+import { ProbeScene } from "./three-scene-probe.mjs";
 
 const args = parseArgs({
     options: {
@@ -21,6 +22,10 @@ const args = parseArgs({
         "example-base": { type: "string" },
         output: { type: "string" },
         "scene-output": { type: "string" },
+        "probe-output": { type: "string" },
+        "source-cache": { type: "string" },
+        "png": { type: "boolean" },
+        "scene-budget-mib": { type: "string" },
         select: { type: "string", multiple: true },
         jobs: { type: "string", default: "4" },
         timeout: { type: "string", default: "7500" },
@@ -30,6 +35,39 @@ const args = parseArgs({
         "retry-failed": { type: "boolean" },
     },
 }).values;
+if (args["probe-output"] && args["scene-output"]) {
+    throw new Error("Interventions and reference capture must run in independent pages");
+}
+const budget = Number(args["scene-budget-mib"] ?? 0);
+if (args["scene-budget-mib"] && (!args["scene-output"] || !Number.isSafeInteger(budget) || budget < 1)) {
+    throw new Error("Streaming requires --scene-output and a positive --scene-budget-mib");
+}
+
+/**
+ * @brief Throttle new pages while a concurrent replay drains the temporary scene queue.
+ * @details In-flight pages may finish above this soft limit. Stop if the consumer has
+ * failed instead of leaving a browser waiting indefinitely with an abandoned queue.
+ */
+async function WaitForReplay() {
+    if (!budget) return;
+    const folder = args["scene-output"];
+    const deadline = Date.now() + 240000;
+    while (true) {
+        const names = (await readdir(folder)).filter(name => name.endsWith(".nxr"));
+        const sizes = await Promise.all(names.map(async name => {
+            try {
+                return (await stat(resolve(folder, name))).size;
+            } catch (error) {
+                if (error.code === "ENOENT") return 0;
+                throw error;
+            }
+        }));
+        if (sizes.reduce((a, b) => a + b, 0) < budget * 1048576) return;
+        if (Date.now() >= deadline) throw new Error("Scene replay queue stalled");
+        await new Promise(resolve => setTimeout(resolve, 500));
+    }
+}
+
 const jobCount = Number(args.jobs);
 const settleLimit = Number(args.timeout);
 if (!args.output || (!args.site && (!args.manifest || !args["example-base"])) ||
@@ -89,6 +127,14 @@ async function StartExampleServer(root) {
                 "Cross-Origin-Embedder-Policy": "credentialless",
             };
             let range;
+            if (args["source-cache"] && candidate === resolve(root, "examples/webgl_loader_ifc.html")) {
+                /*
+                 * The CDN module has no worker script URL in this embedding.
+                 * Serve this local document in the normal non-isolated mode
+                 * so web-ifc selects its single-threaded WASM implementation.
+                 */
+                delete headers["Cross-Origin-Opener-Policy"];
+            }
             if (request.headers.range) {
                 const match = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range);
                 if (match) {
@@ -242,6 +288,108 @@ function ReferencePassed(result) {
 async function AuditPage(context, example, frames) {
     const started = performance.now();
     const page = await context.newPage();
+    /*
+     * A slow remote model can outlive a page audit. Only substitute the exact
+     * original binary at its authored URL. Reject partial GLB downloads.
+     */
+    if (args["source-cache"] && example.id.startsWith("webgl_loader_gltf_")) {
+        await page.route(/^https:\/\/cloud\.needle\.tools\/-\/assets\/([A-Za-z0-9_-]+)\/file$/, async route => {
+            const name = new URL(route.request().url()).pathname.split("/").at(-2);
+            const body = await readFile(resolve(args["source-cache"], name)).catch(() => null);
+            if (!body || body.length < 12 || body.toString("ascii", 0, 4) !== "glTF" ||
+                body.readUInt32LE(4) !== 2 || body.readUInt32LE(8) !== body.length) {
+                return route.continue();
+            }
+            await route.fulfill({ body, contentType: "model/gltf-binary", headers: { "Access-Control-Allow-Origin": "*" } });
+        });
+    }
+    if (args["source-cache"] && example.id === "webgl_loader_ifc") {
+        /*
+         * The API can concatenate its module prefix and a fully qualified
+         * WASM URL. Serve only the pinned decoder requested by this page.
+         */
+        await page.route("**/web-ifc.wasm", route => route.fulfill({
+            path: resolve(args["source-cache"], "web-ifc.wasm"), contentType: "application/wasm",
+            headers: { "Access-Control-Allow-Origin": "*" },
+        }));
+        await page.route("https://cdn.jsdelivr.net/npm/web-ifc@0.0.77/web-ifc-api.js", route => route.fulfill({
+            path: resolve(args["source-cache"], "web-ifc-api.js"), contentType: "text/javascript",
+            headers: { "Access-Control-Allow-Origin": "*" },
+        }));
+    }
+    if (args["scene-output"]) {
+        /*
+         * Retain embedded WebP bytes while GLTFLoader still owns the buffer
+         * view. Large packed metal/roughness maps otherwise exhaust the raw
+         * pixel budget long before the last draw is recorded.
+         */
+        await page.route("**/jsm/loaders/GLTFLoader.js", async route => {
+            const response = await route.fetch();
+            const source = await response.text();
+            const marker = "const blob = new Blob( [ bufferView ], { type: sourceDef.mimeType } );";
+            const observe = `
+                if (sourceDef.mimeType === "image/webp" && globalThis.__nerionWebp) {
+                    globalThis.__nerionWebp.set(sourceDef, new Uint8Array(bufferView));
+                }
+            `;
+            const bind = `
+                const bytes = globalThis.__nerionWebp?.get(sourceDef);
+                if (bytes) globalThis.__nerionWebp.set(texture.source, bytes);
+            `;
+            const tag = "assignExtrasToUserData( texture, sourceDef );";
+            await route.fulfill({ response, body: source.replace(marker, marker + observe).replace(tag, tag + bind) });
+        });
+        /*
+         * The Basis worker transfers the original buffer. Retain a bounded
+         * copy before transfer and associate it with the resulting source.
+         * Texture clones share the source, including glTF sampler variants.
+         * The reference renderer still receives the unmodified loader result.
+         */
+        await page.route("**/jsm/loaders/KTX2Loader.js", async route => {
+            const response = await route.fetch();
+            const source = await response.text();
+            const observe = `
+if (globalThis.__nerionKtx) {
+    const parse = KTX2Loader.prototype.parse;
+    const buffers = new WeakMap();
+    let remaining = 96 * 1024 * 1024;
+    KTX2Loader.prototype.parse = function (buffer, done, fail) {
+        if (buffer.byteLength && buffer.byteLength <= remaining && !buffers.has(buffer)) {
+            remaining -= buffer.byteLength;
+            buffers.set(buffer, new Uint8Array(buffer.slice(0)));
+        }
+        const bytes = buffers.get(buffer);
+        if (!bytes || !done) return parse.call(this, buffer, done, fail);
+        return parse.call(this, buffer, texture => {
+            globalThis.__nerionKtx.set(texture.source, bytes);
+            return done(texture);
+        }, fail);
+    };
+}
+`;
+            await route.fulfill({ response, body: source + "\n" + observe });
+        });
+    }
+    if (args["scene-output"] && ["svg", "css3d"].includes(example.group)) {
+        /*
+         * The vector and DOM add-ons do not emit the GPU renderer observation events.
+         * Observe only the call arguments, without changing paths or styles.
+         * The independent page audit runs without this instrumentation.
+         */
+        const svg = example.group === "svg";
+        const addon = svg ? "SVGRenderer.js" : "CSS3DRenderer.js";
+        await page.route("**/jsm/renderers/" + addon, async route => {
+            const response = await route.fetch();
+            const source = await response.text();
+            const marker = "this.render = function ( scene, camera ) {";
+            const observe = svg
+                ? "window.__nerionFrames.set(scene, { renderer: this, camera, direct: true, svg: true });"
+                : "if (window.__nerionFreezeCss) return; " +
+                  "if (!window.__nerionFrames.get(scene)?.renderer?.isWebGLRenderer) " +
+                  "window.__nerionFrames.set(scene, { renderer: this, camera, direct: true, css: true });";
+            await route.fulfill({ response, body: source.replace(marker, marker + observe) });
+        });
+    }
     const failures = [];
     const active = new Set();
     const error = (category, value) => {
@@ -319,11 +467,13 @@ async function AuditPage(context, example, frames) {
                 status = "rendered-with-issues";
             }
         }
-        const capture = example.id + ".jpg";
-        await page.screenshot({ path: resolve(frames, capture), type: "jpeg", quality: 72,
+        const capture = example.id + (args.png ? ".png" : ".jpg");
+        await page.screenshot({ path: resolve(frames, capture), ...(args.png ? { type: "png" } : { type: "jpeg", quality: 72 }),
             timeout: Math.min(30000, Math.max(4000, settleLimit)) })
             .then(() => { screenshot = capture; }).catch(failure => error("screenshot", failure.message));
-        if (args["scene-output"]) {
+        if (args["probe-output"]) {
+            sceneCapture = await ProbeScene(page, example.id, args["probe-output"]);
+        } else if (args["scene-output"]) {
             sceneCapture = await SaveScene(page, example.id, args["scene-output"], resolve(output, "reference"));
         }
     } catch (failure) {
@@ -337,6 +487,7 @@ async function AuditPage(context, example, frames) {
 
 const output = resolve(args.output);
 const frames = resolve(output, "frames");
+if (budget) await mkdir(args["scene-output"], { recursive: true });
 await mkdir(frames, { recursive: true });
 const root = args.site ? await realpath(args.site) : null;
 const manifest = await readFile(args.manifest || resolve(root, "examples/files.json"), "utf8");
@@ -397,10 +548,11 @@ try {
     const lane = async () => {
         const context = await browser.newContext({ viewport: { width: 640, height: 432 }, deviceScaleFactor: 1 });
         await context.addInitScript(InstallRenderEvidence);
-        if (args["scene-output"]) await context.addInitScript(ObserveScenes);
+        if (args["scene-output"] || args["probe-output"]) await context.addInitScript(ObserveScenes);
         try {
             while (next < pending.length) {
                 const example = pending[next++];
+                if (budget) await WaitForReplay();
                 const result = await AuditPage(context, {
                     ...example, href: new URL(example.id + ".html", base).href,
                 }, frames);

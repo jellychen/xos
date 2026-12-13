@@ -295,6 +295,13 @@ UINT Encoder::CheckPlan(const Frame& frame, DXGI_FORMAT outputFormat, bool expor
             for (std::size_t i = scene->first_; i < scene->first_ + scene->count_; ++i) {
                 const auto& draw     = frame.draws_[i];
                 const auto& material = draw.Material();
+                if (draw.PointSettings().volume_) {
+                    /*
+                     * Reserve one 3D grid and one transfer texture for this view.
+                     */
+                    images += 2;
+                    continue;
+                }
                 if (draw.environment_background_) {
                     const auto& sky = material.EnvironmentAtlas();
                     if (draw.cube_target_) {
@@ -2193,7 +2200,8 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
     }
     beginRange();
     Clear(list, rtv, pass.clear_color_);
-    list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
+    const float clearDepth = frame.targets_[pass.target_].reversed_depth_ ? 0.0f : 1.0f;
+    list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, clearDepth, 0, 0, nullptr);
     const auto& viewLighting = frame.lighting_[pass.lighting_];
 
     /*
@@ -2409,7 +2417,11 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
         }
         if (!geometry.PointVertices().empty()) {
             bindRaster();
-            DrawPoints(frame, pass, draw, target, reflectRaster);
+            if (draw.PointSettings().volume_) {
+                DrawVolume(frame, pass, draw, target, reflectRaster);
+            } else {
+                DrawPoints(frame, pass, draw, target, reflectRaster);
+            }
             /*
              * Point maps reuse the ordinary albedo and first coating table. A
              * following mesh must restore its own map and sampler bindings.
@@ -2553,7 +2565,7 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
             .samples_     = target.samples_,
             .blend_       = blend.key_,
             .side_        = draw.RasterSide(),
-            .compare_     = material.depth_func_,
+            .compare_     = draw.DepthComparison(),
             .depth_test_  = material.depth_test_,
             .depth_write_ = draw.DepthWrite(),
             .color_write_ = material.color_write_,

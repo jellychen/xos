@@ -37,7 +37,7 @@ caption{text-align:left;font-weight:600;margin:8px 0}footer{color:var(--dim);mar
 @media(max-width:550px){#images{grid-template-columns:1fr}table{font-size:12px}header a{margin:0 12px 0 0}}
 </style>
 <header><h1>Nerion　/　Three.js r187 四端对照</h1>
-<div><a href="matrix.json">像素数据</a><a href="strict.json">固定姿态记录</a><a href="browser/examples.json">原页记录</a></div></header>
+<div><a href="replay.csv">逐项表格</a><a href="matrix.json">像素数据</a><a href="strict.json">固定姿态记录</a><a href="browser/examples.json">原页记录</a></div></header>
 <div id="numbers"></div>
 <p id="note"></p>
 <nav>
@@ -71,7 +71,13 @@ const filters = [
  ["重放近纯色", x=>x.diagnostic.fourRendered && !x.diagnostic.nonempty],
  ["重放端间超差", x=>x.diagnostic.nonempty && !x.diagnostic.consistent],
  ["重放端间达标", x=>x.diagnostic.consistent], ["重放逐像素一致", x=>x.diagnostic.identical],
- ["重放端间及参考达标", x=>x.diagnostic.matches]
+ ["重放端间及参考达标", x=>x.diagnostic.matches],
+ ["缺少四端对照", x=>x.compared===false],
+ ["重放端间一致但偏离参考", x=>x.diagnostic.consistent && !x.diagnostic.flat.length &&
+      Object.values(x.diagnostic.reference).some(r=>!r.passed)],
+ ...Object.entries(names).filter(([key])=>key!=="three").map(([key,name])=>
+    [name+" 与参考超差", x=>x.diagnostic.nonempty && !x.diagnostic.flat.length &&
+       x.diagnostic.reference[key]?.passed===false])
 ];
 if (s.changes) {
     filters.push(["重放新增达标",x=>s.changes.improved.includes(x.id)],
@@ -85,9 +91,11 @@ function add(root,tag,text,style) {
     return child;
 }
 for (const [label, value] of [["原页通过",s.browser+" / "+s.scoped],
+    ["已有四端像素对照",(s.compared??s.fourRendered)+" / "+s.scoped],
     ["固定姿态双重通过",s.strict_both+" / "+rows.filter(x=>x.strict).length],
     ["四端重放出图",s.fourRendered],["重放有颜色变化",s.nonempty],
-    ["重放六组端间达标",s.consistent],["重放逐像素一致",s.identical]]) {
+    ["重放六组端间达标",s.consistent],["重放逐像素一致",s.identical],
+    ["重放端间及参考达标",s.matches+" / "+(s.validReferences??s.nonempty)]]) {
     const box=add(el("numbers"),"div");
     add(box,"b",value);
     box.append(label);
@@ -119,7 +127,7 @@ function table(label, values, againstThree) {
             add(line,"td",result.error,"bad").colSpan=3;
             continue;
         }
-        const style=againstThree ? "" : (result.passed?"good":"bad");
+        const style=againstThree && el("mode").value!=="replay" ? "" : (result.passed?"good":"bad");
         for (const key of ["mean","above8"]) {
             const unit=key==="mean"?"":"%";
             const cell=add(line,"td",result[key].toFixed(4)+unit,style);
@@ -154,12 +162,13 @@ function frame() {
     if (!item) return;
     const id=item.id, pose=el("mode").value;
     const fixed=pose!=="replay", score=fixed?item.strict.frames[pose]:item.diagnostic;
-    const accepted=fixed?item.strict.passed && item.strict.consistent:score.consistent;
+    const accepted=fixed?item.strict.passed && item.strict.consistent:score.matches;
     const verdict=el("verdict");
     verdict.className=accepted?"good":"bad";
     verdict.textContent=fixed ? (accepted?"全帧双重通过":!item.strict.passed?"参考未通过":"存在端间超差帧") :
-        !score.fourRendered?"画面不齐":!score.nonempty?"近纯色，未计入":score.identical?"四端逐像素一致":
-        accepted?"端间误差达标":"端间误差超限";
+        !score.fourRendered?"画面不齐":score.flat.length?"近纯色，未计入":
+        Object.keys(score.reference).length!==4?"缺少参考":accepted?"端间及参考均达标":
+        score.consistent?"四端一致，偏离 Three.js":"端间误差超限";
     const notes=[];
     if (!item.browser) notes.push("原页 "+item.browserStatus,...item.issues.map(x=>x.message.slice(0,160)));
     if (!fixed) {
@@ -261,7 +270,10 @@ def Main():
             if not image.is_file():
                 raise FileNotFoundError(image)
     encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
-    (root / "index.html").write_text(PAGE.replace("__REPORT__", encoded), encoding="utf8")
+    page = PAGE if (root / "replay.csv").is_file() else PAGE.replace('<a href="replay.csv">逐项表格</a>', "")
+    if (root / "poses.csv").is_file():
+        page = page.replace('<a href="matrix.json">', '<a href="poses.csv">逐帧表格</a><a href="matrix.json">')
+    (root / "index.html").write_text(page.replace("__REPORT__", encoded), encoding="utf8")
 
 
 if __name__ == "__main__":

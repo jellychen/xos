@@ -24,8 +24,20 @@ using Rgb = std::array<double, 3>;
  * @return Straight RGB components.
  */
 Rgb Unpremultiply(std::uint32_t pixel, unsigned alpha) noexcept {
+    /*
+     * A rounded reciprocal multiplied by its denominator can be just below
+     * one. Burn and dodge branch on this endpoint, so preserve it exactly
+     * for saturated channels while sharing one reciprocal for the others.
+     */
     const double scale = 1.0 / alpha;
-    return {((pixel >> 16) & 255) * scale, ((pixel >> 8) & 255) * scale, (pixel & 255) * scale};
+    /**
+     * @brief Normalize one channel, preserving exact black and white.
+     * @details The channel byte cannot exceed the premultiplied alpha.
+     */
+    const auto normalize = [alpha, scale](unsigned channel) {
+        return channel == alpha ? 1.0 : channel * scale;
+    };
+    return {normalize((pixel >> 16) & 255), normalize((pixel >> 8) & 255), normalize(pixel & 255)};
 }
 
 /**

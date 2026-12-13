@@ -4,8 +4,10 @@
  */
 
 #include "canvas.h"
+#include "../effect/image-effects.h"
 #if defined(XOS_PICASSO_HAS_XPU)
 #include "../xpu/core/renderer.h"
+#include "../xpu/core/paint-source.h"
 #endif
 #include "canvas-recorder.h"
 #include "recorded-command.h"
@@ -23,6 +25,7 @@
 #include "../geometry/path-geometry.h"
 #include "../geometry/path-operation.h"
 #include "../geometry/rasterize.h"
+#include "../geometry/region-runs.h"
 #include "../geometry/stroke.h"
 #include "../geometry/stroke-cache.h"
 
@@ -134,8 +137,7 @@ void DrawGeometry(
      */
     /**
      * @brief Paints the device geometry with the selected source.
-     * @param geometry Device-space path.
-     * @param fillRule Winding convention of the resolved path.
+     * @details Device-space geometry and its resolved interior rule are borrowed for this pass.
      */
     const auto rasterize = [&](const Path& geometry, FillRule fillRule) {
         if constexpr (std::is_same_v<std::decay_t<decltype(paint)>, Gradient>) {
@@ -174,7 +176,7 @@ void DrawGeometry(
     if (clip == nullptr) {
         rasterize(*source, rule);
     } else {
-        const auto visible = CombinePaths(
+        const auto visible = Detail::ResolveDrawPath(
             *source, *clip, PathOperation::INTERSECTION, rule, clip->ResolveFillRule(), tolerance);
         rasterize(visible, visible.ResolveFillRule());
     }
@@ -249,7 +251,7 @@ Canvas::Canvas(
 
 #if defined(XOS_PICASSO_HAS_XPU)
 /**
- * @brief Keep a stable native raster for snapshots and mixed software draws.
+ * @brief Create a device-owned target with a storage-free host descriptor.
  * @param width Device width in pixels.
  * @param height Device height in pixels.
  * @param host API choice and optional borrowed handles.
@@ -257,8 +259,9 @@ Canvas::Canvas(
  * @throws std::runtime_error On device failure.
  */
 Canvas::Canvas(int width, int height, const Xpu::HostContext& host)
-    : device_(std::make_unique<Xpu::Detail::Renderer>(width, height, host)),
-      owned_(std::make_unique<Image>(width, height)),
+    : root_(std::make_unique<Xpu::Detail::Renderer>(width, height, host)),
+      device_(root_.get()),
+      owned_(new Image(width, height, std::nullopt)),
       image_(owned_.get()),
       raster_(image_) {
 }
@@ -273,7 +276,7 @@ void Canvas::ResetStatus() noexcept {
 }
 
 /**
- * @brief Report the allocated graphics API even during software composition.
+ * @brief Report the fixed graphics API for the life of the device canvas.
  * @return Hardware API or no value for ordinary canvases.
  */
 std::optional<Xpu::Backend> Canvas::GetBackend() const noexcept {
@@ -286,6 +289,7 @@ std::optional<Xpu::Backend> Canvas::GetBackend() const noexcept {
  */
 void Canvas::Wait() {
     if (device_) {
+        Flush();
         device_->Wait();
     } else {
         Flush();
@@ -299,8 +303,8 @@ void Canvas::Wait() {
  */
 std::unique_ptr<Image> Canvas::Readback() {
     auto result = std::make_unique<Image>(Width(), Height());
-    if (device_ && !software_) {
-        device_->Read(*result);
+    if (root_) {
+        root_->Read(*result);
     } else {
         Target().CopyTo(*result);
     }
@@ -308,14 +312,147 @@ std::unique_ptr<Image> Canvas::Readback() {
 }
 
 /**
- * @brief Materialize previous GPU commands once before drawing into the root image.
- * @throws std::runtime_error On readback failure.
+ * @brief Resolve paint parameters once and defer all sample evaluation to the device.
+ * @param shape Input outline in user coordinates, null for a full clip.
+ * @param rule Interior convention before clipping.
+ * @param placement Transform from user to attachment coordinates.
+ * @param paint Immutable drawing parameters.
+ * @param image Optional bitmap containing image or mask samples.
+ * @param origin User-space origin of the bitmap.
+ * @param mask Select alpha-only coverage for a solid tint.
+ * @throws Xpu::UnsupportedOperation On missing shader support.
+ * @throws std::runtime_error On submission failure.
  */
-void Canvas::UseRaster() {
-    if (device_ && !software_) {
-        device_->Read(*image_);
-        software_ = true;
+void Canvas::DrawDevicePaint(
+    const Path*   shape,
+    FillRule      rule,
+    const Affine& placement,
+    const Paint&  paint,
+    const Image*  image,
+    Point         origin,
+    bool          mask) {
+    using Source = Xpu::Detail::PaintSource;
+    if (!device_->SupportsBrush(paint.operation_)) {
+        throw Xpu::UnsupportedOperation("GPU programmable paint");
     }
+    /*
+     * Only transform the outline and describe the stop table here. No input
+     * texels are evaluated before the fragment stage.
+     */
+    std::vector<Xpu::Detail::LayerEffects> steps;
+    Source                                 settings;
+    if (image && paint.image_effects_) {
+        if (!Xpu::Detail::LayerEffects::PlanImage(
+                *paint.image_effects_, steps, image->Width(), image->Height())) {
+            throw Xpu::UnsupportedOperation("GPU image filter exceeds the device limits");
+        }
+        settings.steps_ = steps;
+    }
+    settings.mode_ = {Source::SOLID, unsigned(paint.operation_), 0, 0};
+    const bool maskedPaint =
+        !image && !shape &&
+        (paint.pattern_ || (paint.opacity_ != 255 && paint.operation_ != BlendOperator::CLEAR &&
+                            paint.operation_ != BlendOperator::SOURCE &&
+                            paint.operation_ != BlendOperator::SOURCE_OVER));
+    settings.ink_ = {paint.color_, paint.opacity_, 0, unsigned(mask || maskedPaint)};
+    Path quad;
+    if (image) {
+        const auto inverse = placement.Inverse();
+        if (!inverse || image->Pixels().empty()) {
+            return;
+        }
+        settings.Map(inverse->FollowedBy({.tx_ = -origin.x_, .ty_ = -origin.y_}));
+        settings.mode_[0] = mask ? Source::MASK : Source::IMAGE;
+        settings.mode_[3] = unsigned(paint.image_filter_);
+        if (!mask) {
+            quad.AddRectangle(origin, image->Width(), image->Height());
+            shape = &quad;
+        }
+    }
+    /*
+     * Mask alpha and its tint use independent transforms. Bind the second
+     * source only when the tint actually needs texture or gradient data.
+     */
+    Source tint;
+    auto&  brush = mask ? tint : settings;
+    if ((!image || mask) && paint.pattern_) {
+        const auto& pattern = *paint.pattern_;
+        const auto  inverse = pattern.SamplingTransform(placement, paint.image_filter_);
+        if (!inverse || pattern.image_.Pixels().empty()) {
+            return;
+        }
+        if (mask) {
+            brush.bitmap_ = &pattern.image_;
+            brush.ink_[0] = unsigned(pattern.image_.Width());
+            brush.ink_[1] = unsigned(pattern.image_.Height());
+        } else {
+            image = &pattern.image_;
+        }
+        brush.Map(*inverse);
+        brush.mode_[0] = Source::PATTERN;
+        brush.mode_[2] = unsigned(pattern.extend_);
+        brush.mode_[3] = unsigned(paint.image_filter_);
+    } else if ((!image || mask) && paint.gradient_) {
+        /*
+         * Device-space gradients use the root sample grid. User-space gradients
+         * additionally invert the paint and object transforms in drawing order.
+         */
+        const auto& gradient = *paint.gradient_;
+        if (gradient.to_user_) {
+            const auto inverse = gradient.to_user_->FollowedBy(placement).Inverse();
+            if (!inverse) {
+                return;
+            }
+            brush.Map(*inverse);
+        } else {
+            brush.Map({.tx_ = state_.origin_.x_, .ty_ = state_.origin_.y_});
+        }
+        brush.mode_[0] = Source::LINEAR + unsigned(gradient.kind_);
+        brush.mode_[2] = unsigned(gradient.extend_);
+        brush.mode_[3] = unsigned(gradient.interpolation_);
+        brush.stops_   = gradient.stops_;
+        brush.ink_[2]  = unsigned(brush.stops_.size());
+        brush.SetGradientGeometry(gradient.from_, gradient.to_, gradient.first_, gradient.second_);
+    }
+
+    if (mask && (paint.pattern_ || paint.gradient_)) {
+        settings.brush_  = &tint;
+        settings.ink_[2] = 1;
+    }
+
+    /*
+     * Resolve geometric clipping before generating feather vertices. The solid
+     * and gradient cases borrow only the raster extent, never its contents.
+     */
+    const Path* clip = PathClip();
+    Path        outline;
+    if (shape) {
+        outline = TransformPath(*shape, placement);
+        if (clip) {
+            outline = Detail::ResolveDrawPath(
+                outline,
+                *clip,
+                PathOperation::INTERSECTION,
+                rule,
+                clip->ResolveFillRule(),
+                paint.tolerance_);
+            rule = outline.ResolveFillRule();
+        }
+        clip = &outline;
+    } else if (clip) {
+        rule = clip->ResolveFillRule();
+    }
+    Xpu::Detail::PixelSource source{image ? *image : *raster_, 0, 0};
+    source.paint_ = &settings;
+    device_->DrawSource(
+        source,
+        RasterClip(),
+        clip,
+        rule,
+        !shape || paint.antialias_ == Antialias::GRAY,
+        paint.tolerance_,
+        0xffffffffu,
+        false);
 }
 
 /**
@@ -325,20 +462,36 @@ void Canvas::UseRaster() {
  * @throws std::invalid_argument For invalid geometry.
  */
 void Canvas::DrawDeviceRect(Rect rectangle, const Paint& paint) {
-    const auto& transform = state_.transform_;
-    if (paint.style_ != PaintStyle::FILL || state_.clip_ || transform.xy_ != 0 ||
-        transform.yx_ != 0 || paint.gradient_ || paint.pattern_ ||
-        paint.operation_ != BlendOperator::SOURCE_OVER) {
+    const auto transform = RasterTransform();
+    if (state_.region_clip_ && paint.style_ == PaintStyle::FILL && !paint.gradient_ &&
+        !paint.pattern_ && paint.operation_ == BlendOperator::SOURCE_OVER &&
+        transform.IsIdentity() && rectangle.width_ > 0 && rectangle.height_ > 0) {
+        const auto left   = std::max(rectangle.x_, 0.0);
+        const auto top    = std::max(rectangle.y_, 0.0);
+        const auto right  = std::min(rectangle.x_ + rectangle.width_, double(raster_->Width()));
+        const auto bottom = std::min(rectangle.y_ + rectangle.height_, double(raster_->Height()));
+        if (right > left && bottom > top && std::floor(left) == left && std::floor(top) == top &&
+            std::floor(right) == right && std::floor(bottom) == bottom) {
+            device_->DrawRegion(
+                *state_.region_clip_,
+                0,
+                0,
+                {int(left), int(top), int(right), int(bottom)},
+                nullptr,
+                Detail::ScalePixel(paint.color_, paint.opacity_),
+                false);
+            return;
+        }
+    }
+    if (paint.style_ != PaintStyle::FILL || HasClip() || transform.xy_ != 0 || transform.yx_ != 0 ||
+        paint.gradient_ || paint.pattern_ || paint.operation_ != BlendOperator::SOURCE_OVER) {
         Path path;
         path.AddRectangle({rectangle.x_, rectangle.y_}, rectangle.width_, rectangle.height_);
         Draw(path, paint);
         return;
     }
     device_->DrawRect(
-        rectangle,
-        transform,
-        paint.antialias_ == Antialias::GRAY,
-        Detail::ScalePixel(paint.color_, paint.opacity_));
+        rectangle, transform, paint.antialias_ == Antialias::GRAY, paint.color_, paint.opacity_);
 }
 #endif
 
@@ -432,8 +585,12 @@ void Canvas::Flush() {
  */
 const Image& Canvas::Target() const {
 #if defined(XOS_PICASSO_HAS_XPU)
-    if (device_ && !software_) {
-        device_->Read(*image_);
+    if (root_) {
+        if (!snapshot_) {
+            snapshot_ = std::make_unique<Image>(Width(), Height());
+        }
+        root_->Read(*snapshot_);
+        return *snapshot_;
     }
 #endif
     return recorder_ ? recorder_->Preview() : *image_;
@@ -516,7 +673,7 @@ void Canvas::SetSubpixelOrder(SubpixelOrder order) noexcept {
  * @return Whether a user-established path clip is active.
  */
 bool Canvas::HasClip() const noexcept {
-    return recorder_ ? recorder_->clipped_ : static_cast<bool>(state_.clip_);
+    return recorder_ ? recorder_->clipped_ : (state_.clip_ || state_.region_clip_);
 }
 
 /**
@@ -575,57 +732,6 @@ void Canvas::Draw(const Path& path, Point offset, const Paint& paint) {
 }
 
 /**
- * @brief Composites the transparent exterior as well as the interior of a shape.
- * @param paint Paint carrying the unbounded operator.
- * @param draw Callback receiving the isolated canvas, source-over paint and raster crop.
- */
-void Canvas::DrawUnbounded(const Paint& paint, const auto& draw) {
-    const auto bounds = RasterClip();
-    if (bounds.IsEmpty()) {
-        return;
-    }
-    Image  source(bounds.right_ - bounds.left_, bounds.bottom_ - bounds.top_);
-    Canvas isolated(source);
-    isolated.state_.transform_ = state_.transform_;
-    isolated.state_.origin_ = {state_.origin_.x_ + bounds.left_, state_.origin_.y_ + bounds.top_};
-    auto ink                = paint;
-    ink.SetOperator(BlendOperator::SOURCE_OVER);
-    draw(isolated, ink, bounds);
-    /**
-     * @brief Applies the operator first, then interpolates with the independent clip.
-     * @param region Covered pixels on the original raster.
-     * @param coverage Current geometric clip alpha.
-     */
-    auto apply = [&](Detail::RasterBounds region, unsigned coverage) {
-        for (int y = region.top_; y < region.bottom_; ++y) {
-            auto dst = raster_->Pixels().subspan(
-                static_cast<std::size_t>(y) * raster_->StridePixels() + region.left_,
-                region.right_ - region.left_);
-            const auto src = source.Pixels().subspan(
-                static_cast<std::size_t>(y - bounds.top_) * source.Width() + region.left_ -
-                    bounds.left_,
-                dst.size());
-            Detail::CompositeImageSpan(dst, src, coverage, paint.operation_);
-        }
-    };
-    if (const auto* clip = PathClip()) {
-        Detail::RasterizePath(
-            *clip,
-            bounds,
-            clip->ResolveFillRule(),
-            Antialias::GRAY,
-            paint.tolerance_,
-            &apply,
-            [](void* context, Detail::RasterBounds region, unsigned coverage) {
-                (*static_cast<decltype(apply)*>(context))(region, coverage);
-            },
-            coverage_cache_.get());
-    } else {
-        apply(bounds, 255);
-    }
-}
-
-/**
  * @brief Resolves and paints a path with a supplied raster placement.
  * @param path Geometry to draw.
  * @param paint Rendering settings for the draw.
@@ -638,21 +744,13 @@ void Canvas::DrawPlaced(
     const Affine&                      placement,
     const std::shared_ptr<const Path>& immutable) {
 #if defined(XOS_PICASSO_HAS_XPU)
-    if (device_ &&
-        (paint.gradient_ || paint.pattern_ || paint.operation_ != BlendOperator::SOURCE_OVER)) {
-        UseRaster();
+    if (device_) {
+        if (paint.operation_ == BlendOperator::DESTINATION || !paint.opacity_) {
+            return;
+        }
     }
 #endif
-    if (Detail::IsUnbounded(paint.operation_)) {
-        DrawUnbounded(paint, [&](Canvas& target, const Paint& ink, Detail::RasterBounds crop) {
-            auto local = placement;
-            local.tx_ -= crop.left_;
-            local.ty_ -= crop.top_;
-            target.DrawPlaced(path, ink, local, immutable);
-        });
-        return;
-    }
-    if (paint.opacity_ == 0 || std::as_const(*raster_).Pixels().empty()) {
+    if (paint.opacity_ == 0 || raster_->Width() == 0 || raster_->Height() == 0) {
         return;
     }
     FillRule    rule = path.ResolveFillRule(paint.fill_rule_);
@@ -675,7 +773,7 @@ void Canvas::DrawPlaced(
 #else
         outline = StrokeOutline(path, paint.stroke_, paint.tolerance_);
         if (fill) {
-            outline = CombinePaths(
+            outline = Detail::ResolveDrawPath(
                 path, outline, PathOperation::UNION, rule, FillRule::WINDING, paint.tolerance_);
         }
         shape = &outline;
@@ -683,24 +781,80 @@ void Canvas::DrawPlaced(
         rule = shape->ResolveFillRule();
     }
 #if defined(XOS_PICASSO_HAS_XPU)
-    if (device_ && !software_) {
+    if (device_) {
+        if (paint.operation_ != BlendOperator::SOURCE_OVER || paint.gradient_ || paint.pattern_) {
+            DrawDevicePaint(shape, rule, placement, paint);
+            return;
+        }
+        const auto* region =
+            state_.region_clip_ && !state_.rect_clip_ ? &*state_.region_clip_ : nullptr;
         device_->Draw(
             *shape,
             placement,
-            state_.clip_.get(),
+            region ? nullptr : PathClip(),
             rule,
             paint.antialias_ == Antialias::GRAY,
             paint.tolerance_,
-            Detail::ScalePixel(paint.color_, paint.opacity_));
+            paint.color_,
+            RasterClip(),
+            paint.opacity_,
+            region);
         return;
     }
 #endif
+    /*
+     * A complex integer clip never splits a pixel. Intersect coverage
+     * runs with canonical bands instead of reconstructing a potentially
+     * huge perimeter and intersecting thousands of coincident edges.
+     */
+    if (state_.region_clip_ && !state_.rect_clip_ && !paint.pattern_ && !paint.gradient_ &&
+        paint.operation_ == BlendOperator::SOURCE_OVER) {
+        Path mapped;
+        if (!placement.IsIdentity()) {
+            mapped = TransformPath(*shape, placement);
+            shape  = &mapped;
+        }
+        const auto& mask = *state_.region_clip_;
+        /*
+         * Each run carries uniform shape coverage. Apply opacity before
+         * premultiplication to match the CPU solid compositor's rounding.
+         */
+        auto emit = [&](PixelRect run, unsigned coverage) {
+            const auto weight = (coverage * paint.opacity_ + 127) / 255;
+            const auto color  = Detail::ScalePixel(paint.color_, weight);
+            if (!color) {
+                return;
+            }
+            Detail::VisitRegionRuns(mask, 0, 0, run, nullptr, [&](PixelRect r) {
+                Detail::RasterFillRectangle(
+                    *raster_,
+                    r,
+                    r.left_,
+                    r.top_,
+                    r.right_ - r.left_,
+                    r.bottom_ - r.top_,
+                    color,
+                    BlendOperator::SOURCE_OVER);
+            });
+        };
+        Detail::RasterizePath(
+            *shape,
+            RasterClip(),
+            rule,
+            paint.antialias_,
+            paint.tolerance_,
+            &emit,
+            [](void* data, PixelRect run, unsigned coverage) {
+                (*static_cast<decltype(emit)*>(data))(run, coverage);
+            });
+        return;
+    }
 #if defined(XOS_PICASSO_COVERAGE_CACHE)
     /*
      * Plain rectangles still go directly through the geometric fast path.
      * Allocate cache storage only once a more complex canvas draw needs it.
      */
-    if (!coverage_cache_ && (shape->Commands().size() > 5 || state_.clip_ ||
+    if (!coverage_cache_ && (shape->Commands().size() > 5 || HasClip() ||
                              std::ranges::any_of(shape->Commands(), [](const PathCommand& command) {
                                  return command.IsCurve();
                              }))) {
@@ -808,7 +962,7 @@ void Canvas::DrawPlaced(
  */
 void Canvas::DrawRect(Rect rectangle, const Paint& paint) {
 #if defined(XOS_PICASSO_HAS_XPU)
-    if (device_ && !software_) {
+    if (device_) {
         DrawDeviceRect(rectangle, paint);
         return;
     }
@@ -817,13 +971,7 @@ void Canvas::DrawRect(Rect rectangle, const Paint& paint) {
         recorder_->Add({Detail::RecordedOp::RECT, rectangle, paint});
         return;
     }
-    if (Detail::IsUnbounded(paint.operation_)) {
-        DrawUnbounded(paint, [&](Canvas& target, const Paint& ink, Detail::RasterBounds) {
-            target.DrawRect(rectangle, ink);
-        });
-        return;
-    }
-    if (paint.opacity_ == 0 || std::as_const(*raster_).Pixels().empty()) {
+    if (paint.opacity_ == 0 || raster_->Width() == 0 || raster_->Height() == 0) {
         return;
     }
     if (paint.style_ == PaintStyle::FILL && !paint.gradient_ && !paint.pattern_ &&
@@ -867,7 +1015,7 @@ void Canvas::DrawRect(Rect rectangle, const Paint& paint) {
  */
 void Canvas::DrawRect(int x, int y, int width, int height, const Paint& paint) {
 #if defined(XOS_PICASSO_HAS_XPU)
-    if (device_ && !software_) {
+    if (device_) {
         if (width > 0 && height > 0) {
             DrawDeviceRect({double(x), double(y), double(width), double(height)}, paint);
         }
@@ -878,18 +1026,12 @@ void Canvas::DrawRect(int x, int y, int width, int height, const Paint& paint) {
         recorder_->AddRectangle({x, y, width, height}, paint);
         return;
     }
-    if (Detail::IsUnbounded(paint.operation_)) {
-        DrawUnbounded(paint, [&](Canvas& target, const Paint& ink, Detail::RasterBounds) {
-            target.DrawRect(x, y, width, height, ink);
-        });
-        return;
-    }
-    if (width <= 0 || height <= 0 || paint.opacity_ == 0 ||
-        std::as_const(*raster_).Pixels().empty()) {
+    if (width <= 0 || height <= 0 || paint.opacity_ == 0 || raster_->Width() == 0 ||
+        raster_->Height() == 0) {
         return;
     }
     if (paint.style_ == PaintStyle::FILL && !paint.gradient_ && !paint.pattern_ &&
-        (PathClip() == nullptr || state_.region_clip_) && RasterTransform().IsIdentity()) {
+        (state_.region_clip_ || PathClip() == nullptr) && RasterTransform().IsIdentity()) {
         if (state_.region_clip_ && !state_.rect_clip_) {
             const auto draw =
                 Detail::ClipRectangle(x, y, width, height, raster_->Width(), raster_->Height());
@@ -959,9 +1101,8 @@ void Canvas::Concat(const Affine& transform) noexcept {
  */
 void Canvas::Clear(std::uint32_t color) {
 #if defined(XOS_PICASSO_HAS_XPU)
-    if (device_ && raster_ == image_) {
+    if (device_) {
         device_->Clear(color);
-        software_ = false;
         return;
     }
 #endif
@@ -987,18 +1128,35 @@ void Canvas::DrawPaint(const Paint& paint) {
      * A solid paint covers the device clip independently of the user transform and pen.
      * Keep source-over on the current queue even when its opacity is fractional.
      */
-    if (device_ && !software_ && !paint.pattern_ && !paint.gradient_ &&
+    if (device_ && !paint.pattern_ && !paint.gradient_ &&
         paint.operation_ == BlendOperator::SOURCE_OVER) {
         const auto color = Detail::ScalePixel(paint.color_, paint.opacity_);
-        if (state_.clip_) {
+        if (state_.region_clip_) {
+            device_->DrawRegion(*state_.region_clip_, 0, 0, RasterClip(), nullptr, color, false);
+        } else if (state_.clip_) {
             device_->Draw(
-                *state_.clip_, {}, nullptr, FillRule::WINDING, true, paint.tolerance_, color);
+                *state_.clip_,
+                {},
+                nullptr,
+                state_.clip_->ResolveFillRule(),
+                true,
+                paint.tolerance_,
+                paint.color_,
+                RasterClip(),
+                paint.opacity_);
         } else {
-            device_->DrawRect({0, 0, double(Width()), double(Height())}, {}, false, color);
+            device_->DrawRect(
+                {0, 0, double(raster_->Width()), double(raster_->Height())}, {}, false, color);
         }
         return;
     }
-    UseRaster();
+    if (device_) {
+        if (paint.operation_ == BlendOperator::DESTINATION || !paint.opacity_) {
+            return;
+        }
+        DrawDevicePaint(nullptr, FillRule::WINDING, RasterTransform(), paint);
+        return;
+    }
 #endif
     if (recorder_) [[unlikely]] {
         recorder_->Add({Detail::RecordedOp::PAINT, {}, paint});
@@ -1049,7 +1207,7 @@ void Canvas::DrawPaint(const Paint& paint) {
             bounds,
             *shape,
             *paint.gradient_,
-            FillRule::WINDING,
+            shape->ResolveFillRule(),
             paint.operation_,
             Antialias::GRAY,
             paint.tolerance_,
@@ -1064,7 +1222,7 @@ void Canvas::DrawPaint(const Paint& paint) {
             bounds,
             *shape,
             paint.color_,
-            FillRule::WINDING,
+            shape->ResolveFillRule(),
             paint.operation_,
             Antialias::GRAY,
             paint.tolerance_,
@@ -1081,8 +1239,56 @@ void Canvas::DrawPaint(const Paint& paint) {
  */
 void Canvas::DrawMask(const Image& mask, Point origin, const Paint& paint) {
 #if defined(XOS_PICASSO_HAS_XPU)
-    UseRaster();
+    if (device_) {
+        /*
+         * Resolve the mask before any CPU image filter or raster compositor.
+         * Only the source image crosses the device boundary.
+         */
+        if (paint.operation_ == BlendOperator::DESTINATION || !paint.opacity_ ||
+            RasterClip().IsEmpty() || mask.Pixels().empty()) {
+            return;
+        }
+        const auto offset =
+            Affine{.tx_ = origin.x_, .ty_ = origin.y_}.FollowedBy(RasterTransform());
+        Xpu::Detail::LayerEffects effects;
+        effects.operation_ = paint.operation_;
+        const bool custom  = paint.operation_ != BlendOperator::SOURCE_OVER;
+        if (!device_->SupportsLayers() ||
+            (custom && (device_->SupportsPaint() || !device_->SupportsEffects(effects))) ||
+            paint.pattern_ || paint.gradient_ || paint.image_effects_ ||
+            !IsPixelTranslation(offset)) {
+            DrawDevicePaint(
+                nullptr, FillRule::WINDING, RasterTransform(), paint, &mask, origin, true);
+            return;
+        }
+        const int   x = int(offset.tx_), y = int(offset.ty_);
+        const auto  bounds = RasterClip().Intersect(Detail::ClipRectangle(
+            x, y, mask.Width(), mask.Height(), raster_->Width(), raster_->Height()));
+        const Path* clip   = PathClip();
+        device_->DrawSource(
+            {mask, x, y, true, custom ? &effects : nullptr, true, paint.opacity_},
+            bounds,
+            clip,
+            clip ? clip->ResolveFillRule() : FillRule::WINDING,
+            true,
+            paint.tolerance_,
+            paint.color_,
+            false);
+        return;
+    }
 #endif
+    /*
+     * Record the original pixels and immutable filter plan. During replay or
+     * direct drawing, resolve the source once before sampling or clipping.
+     * Clear the local plan so alias handling cannot apply the stages twice.
+     */
+    if (paint.image_effects_ && !recorder_) {
+        auto ink = paint;
+        ink.image_effects_.reset();
+        const auto filtered = paint.image_effects_->Apply(mask);
+        DrawMask(*filtered, origin, ink);
+        return;
+    }
     if (recorder_) [[unlikely]] {
         recorder_->Add(
             {Detail::RecordedOp::MASK, ImageSnapshot(mask, 0).ShareRaster(), paint, origin});
@@ -1092,12 +1298,13 @@ void Canvas::DrawMask(const Image& mask, Point origin, const Paint& paint) {
 }
 
 /**
- * @brief Applies mask and source opacity before the operator and geometric clip.
+ * @brief Interpolates the blend through mask coverage and the geometric clip.
  * @param mask Optional image alpha or null for a uniform mask.
  * @param origin Mask position in user coordinates.
  * @param paint Source and compositing settings.
+ * @param offset Device position of the first sample in a cropped source tile.
  */
-void Canvas::DrawMasked(const Image* mask, Point origin, const Paint& paint) {
+void Canvas::DrawMasked(const Image* mask, Point origin, const Paint& paint, Point offset) {
     auto bounds = RasterClip();
     if (bounds.IsEmpty() || paint.operation_ == BlendOperator::DESTINATION) {
         return;
@@ -1114,22 +1321,16 @@ void Canvas::DrawMasked(const Image* mask, Point origin, const Paint& paint) {
         if (!inverse) {
             return;
         }
-        const auto placement = Affine{.tx_ = origin.x_, .ty_ = origin.y_}.FollowedBy(matrix);
-        direct               = IsPixelTranslation(placement);
+        const auto   placement = Affine{.tx_ = origin.x_, .ty_ = origin.y_}.FollowedBy(matrix);
+        const Affine local     = placement.FollowedBy({.tx_ = -offset.x_, .ty_ = -offset.y_});
+        direct                 = IsPixelTranslation(local);
         if (direct) {
-            maskX = static_cast<int>(placement.tx_);
-            maskY = static_cast<int>(placement.ty_);
-            if (!Detail::IsUnbounded(paint.operation_)) {
-                bounds = bounds.Intersect(Detail::ClipRectangle(
-                    maskX,
-                    maskY,
-                    mask->Width(),
-                    mask->Height(),
-                    raster_->Width(),
-                    raster_->Height()));
-                if (bounds.IsEmpty()) {
-                    return;
-                }
+            maskX  = static_cast<int>(local.tx_);
+            maskY  = static_cast<int>(local.ty_);
+            bounds = bounds.Intersect(Detail::ClipRectangle(
+                maskX, maskY, mask->Width(), mask->Height(), raster_->Width(), raster_->Height()));
+            if (bounds.IsEmpty()) {
+                return;
             }
         } else {
             sampler.emplace(
@@ -1143,7 +1344,7 @@ void Canvas::DrawMasked(const Image* mask, Point origin, const Paint& paint) {
             before(output.data(), input.data() + input.size())) {
             Image snapshot(mask->Width(), mask->Height());
             mask->CopyTo(snapshot);
-            DrawMasked(&snapshot, origin, paint);
+            DrawMasked(&snapshot, origin, paint, offset);
             return;
         }
     }
@@ -1162,15 +1363,14 @@ void Canvas::DrawMasked(const Image* mask, Point origin, const Paint& paint) {
     }
     /**
      * @brief Composites covered mask samples with independent geometric clip coverage.
-     * @param region Raster-local bounds within the current clip.
-     * @param coverage Clip alpha for the region.
+     * @details The raster-local region is limited by clip coverage from 0 to 255.
      */
     auto shade = [&](Detail::RasterBounds region, unsigned coverage) {
         for (int y = region.top_; y < region.bottom_; ++y) {
             auto row = output.subspan(
                 static_cast<std::size_t>(y) * raster_->StridePixels(), raster_->Width());
             for (int x = region.left_; x < region.right_; ++x) {
-                const Point sample{x + 0.5, y + 0.5};
+                const Point sample{x + offset.x_ + 0.5, y + offset.y_ + 0.5};
                 unsigned    alpha = paint.opacity_;
                 if (mask) {
                     unsigned maskAlpha = 0;
@@ -1186,6 +1386,9 @@ void Canvas::DrawMasked(const Image* mask, Point origin, const Paint& paint) {
                         maskAlpha = sampler->Sample(sample) >> 24;
                     }
                     alpha = (alpha * maskAlpha + 127) / 255;
+                    if (!alpha) {
+                        continue;
+                    }
                 }
                 const Point root{sample.x_ + state_.origin_.x_, sample.y_ + state_.origin_.y_};
                 const auto  source =
@@ -1233,8 +1436,19 @@ Detail::RasterBounds Canvas::RasterClip() const noexcept {
  * @brief Returns a clip for geometric intersection only when required.
  * @return Normalized clip path, or null for rectangle-only clipping.
  */
-const Path* Canvas::PathClip() const noexcept {
-    return state_.rect_clip_ ? nullptr : state_.clip_.get();
+const Path* Canvas::PathClip() {
+    return state_.rect_clip_ ? nullptr : ClipOutline().get();
+}
+
+/**
+ * @brief Resolve and retain the perimeter only for geometric clip consumers.
+ * @return Shared clip path or an empty handle when the clip is unrestricted.
+ */
+const std::shared_ptr<const Path>& Canvas::ClipOutline() {
+    if (state_.region_clip_ && !state_.clip_) {
+        state_.clip_ = std::make_shared<const Path>(state_.region_clip_->ToPath());
+    }
+    return state_.clip_;
 }
 
 /**
@@ -1326,7 +1540,7 @@ void Canvas::IntersectClip(const Path& source, FillRule rule, double tolerance) 
             return;
         }
     }
-    if (!state_.clip_ || state_.rect_clip_) {
+    if (!HasClip() || state_.rect_clip_) {
         if (auto bounds = IntegerClip(source)) {
             if (state_.rect_clip_) {
                 bounds = bounds->Intersect(*state_.rect_clip_);
@@ -1348,8 +1562,8 @@ void Canvas::IntersectClip(const Path& source, FillRule rule, double tolerance) 
     /*
      * Normalize a general clip with its fill rule so saved states can share it.
      */
-    if (state_.clip_) {
-        state_.clip_ = std::make_shared<const Path>(CombinePaths(
+    if (ClipOutline()) {
+        state_.clip_ = std::make_shared<const Path>(Detail::ResolveDrawPath(
             source,
             *state_.clip_,
             PathOperation::INTERSECTION,
@@ -1357,8 +1571,8 @@ void Canvas::IntersectClip(const Path& source, FillRule rule, double tolerance) 
             state_.clip_->ResolveFillRule(),
             tolerance));
     } else {
-        state_.clip_ = std::make_shared<const Path>(
-            CombinePaths(source, Path{}, PathOperation::UNION, rule, FillRule::WINDING, tolerance));
+        state_.clip_ = std::make_shared<const Path>(Detail::ResolveDrawPath(
+            source, Path{}, PathOperation::UNION, rule, FillRule::WINDING, tolerance));
     }
     state_.rect_clip_ = IntegerClip(*state_.clip_);
     state_.region_clip_.reset();
@@ -1385,20 +1599,110 @@ void Canvas::ResetClip() {
  */
 void Canvas::DrawImage(const Image& image, Point origin, const Paint& paint) {
 #if defined(XOS_PICASSO_HAS_XPU)
-    UseRaster();
+    /*
+     * A full image on a transparent attachment has no destination contribution.
+     * Upload the original pixels directly, also for an explicit source replacement.
+     * A path clip, effect, opacity or partial draw still requires its normal pass.
+     */
+    if (device_ && !paint.image_effects_ && paint.opacity_ == 255 &&
+        image.Width() == raster_->Width() && image.Height() == raster_->Height() && !HasClip() &&
+        !image.Pixels().empty() &&
+        (paint.operation_ == BlendOperator::SOURCE ||
+         (paint.operation_ == BlendOperator::SOURCE_OVER && device_->PendingClear() == 0)) &&
+        Affine{.tx_ = origin.x_, .ty_ = origin.y_}.FollowedBy(RasterTransform()).IsIdentity()) {
+        device_->DrawSource(
+            {image, 0, 0},
+            {0, 0, image.Width(), image.Height()},
+            nullptr,
+            FillRule::WINDING,
+            false,
+            paint.tolerance_,
+            0xffffffffu,
+            true);
+        return;
+    }
+
+    if (!recorder_ && device_ && device_->SupportsLayers() &&
+        (paint.operation_ == BlendOperator::SOURCE_OVER || !device_->SupportsPaint())) {
+        const auto offset =
+            Affine{.tx_ = origin.x_, .ty_ = origin.y_}.FollowedBy(RasterTransform());
+        if (IsPixelTranslation(offset)) {
+            const int  x = int(offset.tx_), y = int(offset.ty_);
+            const auto bounds = RasterClip().Intersect(Detail::ClipRectangle(
+                x, y, image.Width(), image.Height(), raster_->Width(), raster_->Height()));
+            if (!paint.opacity_ || bounds.IsEmpty()) {
+                return;
+            }
+            /*
+             * Integer placement preserves the source sample grid. Keep eligible
+             * effects on the queue and clip only their final composition.
+             */
+            Xpu::Detail::LayerEffects effects;
+            effects.operation_ = paint.operation_;
+            const bool custom =
+                paint.image_effects_ || paint.operation_ != BlendOperator::SOURCE_OVER;
+            if (!custom || ((!paint.image_effects_ ||
+                             effects.SetImage(*paint.image_effects_, !device_->SupportsPaint())) &&
+                            device_->SupportsEffects(effects))) {
+                /*
+                 * Restrict the curve itself to the image domain before flattening.
+                 * Simply scissoring an existing ramp changes boundary samples
+                 * when a curve crosses an edge between subdivision points.
+                 */
+                const auto* clip = PathClip();
+                Path        visible;
+                if (clip) {
+                    Path quad;
+                    quad.AddRectangle({double(x), double(y)}, image.Width(), image.Height());
+                    visible = Detail::ResolveDrawPath(
+                        quad,
+                        *clip,
+                        PathOperation::INTERSECTION,
+                        FillRule::WINDING,
+                        clip->ResolveFillRule(),
+                        paint.tolerance_);
+                    clip = &visible;
+                }
+                device_->DrawSource(
+                    {image, x, y, false, custom ? &effects : nullptr},
+                    bounds,
+                    clip,
+                    clip ? clip->ResolveFillRule() : FillRule::WINDING,
+                    paint.antialias_ == Antialias::GRAY,
+                    paint.tolerance_,
+                    paint.opacity_ * 0x01010101u,
+                    false);
+                return;
+            }
+        }
+    }
+    if (device_) {
+        if (paint.operation_ == BlendOperator::DESTINATION || !paint.opacity_ ||
+            RasterClip().IsEmpty() || image.Pixels().empty()) {
+            return;
+        }
+        DrawDevicePaint(nullptr, FillRule::WINDING, RasterTransform(), paint, &image, origin);
+        return;
+    }
 #endif
+    /*
+     * Preserve the original pixels and effect order in retained draws.
+     * CPU sampling receives the resolved image exactly once.
+     */
+    if (paint.image_effects_ && !recorder_) {
+        auto ink = paint;
+        ink.image_effects_.reset();
+        const auto filtered = paint.image_effects_->Apply(image);
+        DrawImage(*filtered, origin, ink);
+        return;
+    }
     if (recorder_) [[unlikely]] {
         recorder_->Add(
             {Detail::RecordedOp::IMAGE, ImageSnapshot(image, 0).ShareRaster(), paint, origin});
         return;
     }
-    if (Detail::IsUnbounded(paint.operation_)) {
-        DrawUnbounded(paint, [&](Canvas& target, const Paint& ink, Detail::RasterBounds) {
-            target.DrawImage(image, origin, ink);
-        });
-        return;
-    }
-    if (paint.opacity_ == 0 || image.Pixels().empty() || std::as_const(*raster_).Pixels().empty()) {
+    if (paint.opacity_ == 0 || image.Pixels().empty() || raster_->Width() == 0 ||
+        raster_->Height() == 0) {
         return;
     }
 

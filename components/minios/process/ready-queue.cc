@@ -4,6 +4,7 @@
  */
 
 #include "process/ready-queue.h"
+
 #include "process/process.h"
 
 #include "process/deadline-queue.h"
@@ -13,6 +14,7 @@
 #include "process/task.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 /**
@@ -23,14 +25,22 @@ struct ReadyQueue {
      * @brief Oldest and newest ready thread, null when empty.
      */
     Thread* first_;
+
+    /**
+     * @brief Tail of the runnable thread queue.
+     */
     Thread* last_;
 };
 
-// CPU 0 owns both the queues and the two words marking nonempty priorities.
+/*
+ * CPU 0 owns both the queues and the two words marking nonempty priorities.
+ */
 constinit ReadyQueue g_ready[Abi::kSchedMaximumPriority + 1]{};
 constinit uint64_t   g_nonempty[(Abi::kSchedMaximumPriority + 64) / 64]{};
 
-// New threads start at the shared virtual clock. Sleepers can retain a bounded lead.
+/*
+ * New threads start at the shared virtual clock. Sleepers can retain a bounded lead.
+ */
 constinit uint64_t g_fairClock  = 0;
 constinit uint64_t g_wakeCredit = 0;
 
@@ -192,10 +202,14 @@ void SetThreadState(Thread& thread, ThreadState state) noexcept {
             if (!process.runnable_threads_++ && process.idle_since_) {
                 UpdateProcessIdle(process, false);
             }
-        } else if (thread.state_ == ThreadState::RUNNABLE && !--process.runnable_threads_ &&
-                   state != ThreadState::FREE && state != ThreadState::ZOMBIE &&
-                   state != ThreadState::VFORK && !process.workers_) {
+        } else if (
+            thread.state_ == ThreadState::RUNNABLE && !--process.runnable_threads_ &&
+            state != ThreadState::FREE && state != ThreadState::ZOMBIE &&
+            state != ThreadState::VFORK && !process.workers_) {
             UpdateProcessIdle(process, true);
+        }
+        if (state != ThreadState::RUNNABLE) {
+            thread.realtime_ticks_ = thread.next_rt_warning_ = 0;
         }
         thread.state_ = state;
     }
@@ -227,9 +241,9 @@ void RefreshReadyThread(Thread& thread) noexcept {
             thread.virtual_runtime_ = floor;
         }
     }
-    Thread* previous = priority == 0
-                           ? g_fairIndex.Predecessor(queue.first_, queue.last_, thread.virtual_runtime_)
-                           : queue.last_;
+    Thread* previous =
+        priority == 0 ? g_fairIndex.Predecessor(queue.first_, queue.last_, thread.virtual_runtime_)
+                      : queue.last_;
     Thread* next           = previous == nullptr ? queue.first_ : previous->ready_next_;
     thread.ready_previous_ = previous;
     thread.ready_next_     = next;

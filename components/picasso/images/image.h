@@ -8,6 +8,7 @@
 
 #include "pixel-buffer.h"
 
+#include <optional>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -217,6 +218,20 @@ private:
     friend class Canvas;
     friend class Platform;
     friend class GaussianBlur;
+
+    /**
+     * @brief Describe the logical extent of a private device attachment without host pixels.
+     * @param width Validated device width or zero for a discarded layer.
+     * @param height Validated device height or zero for a discarded layer.
+     * @param storage Explicit absence of CPU pixel storage.
+     * @details Only Canvas may construct this descriptor. It never escapes through Target.
+     */
+    Image(int width, int height, [[maybe_unused]] std::nullopt_t storage) noexcept
+        : width_(width),
+          height_(height),
+          stride_words_(static_cast<std::size_t>(width)),
+          filter_cache_bytes_(0) {
+    }
 
     /**
      * @brief Transfers a stable, disjoint filter result into an equal-sized raster.

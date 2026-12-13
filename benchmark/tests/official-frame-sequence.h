@@ -59,7 +59,7 @@ void ProfileOfficialGlassFrames(
     auto timedOptions               = options;
     timedOptions.enable_gpu_timing_ = true;
     const auto         device       = Detail::MakeDevice(timedOptions);
-    Detail::Compositor compositor{device->MaxSampledTextureExtent()};
+    Detail::Compositor compositor{*device};
     setup(*device, compositor);
 
     const auto render = [&](unsigned frame, ReadbackProfile* profile) {
@@ -209,7 +209,7 @@ void BenchmarkOfficialFrames(
     };
     {
         const auto         device = Detail::MakeDevice(options);
-        Detail::Compositor compositor{device->MaxSampledTextureExtent()};
+        Detail::Compositor compositor{*device};
         setup(*device, compositor);
         for (unsigned i = 0; i < kWarmup; ++i) {
             static_cast<void>(draw(*device, compositor, i + 1));
@@ -243,7 +243,7 @@ void BenchmarkOfficialFrames(
     auto profiledOptions               = options;
     profiledOptions.enable_gpu_timing_ = true;
     const auto         device          = Detail::MakeDevice(profiledOptions);
-    Detail::Compositor compositor{device->MaxSampledTextureExtent()};
+    Detail::Compositor compositor{*device};
     setup(*device, compositor);
     for (unsigned i = 0; i < kWarmup; ++i) {
         Detail::OffscreenCompletionProfile trace;

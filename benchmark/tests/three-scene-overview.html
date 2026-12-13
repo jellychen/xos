@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Three.js r187 · 已标记画面总览</title>
+<style>
+*{box-sizing:border-box}body{color-scheme:dark;margin:0 auto;padding:20px 3vw 64px;max-width:2300px;background:#101318;color:#e1e8ef;font:14px/1.55 system-ui,sans-serif}
+h1,h2,p,figure{margin:0}h1{font-size:22px}h2{font-size:16px}a{color:#9acbff;text-decoration:none}a:hover{text-decoration:underline}
+header,nav,section>div{display:flex;align-items:center;gap:10px 20px;flex-wrap:wrap}header{justify-content:space-between}
+nav{position:sticky;top:0;padding:12px 0;background:#101318;z-index:1;border-bottom:1px solid #3a414c}
+input,select{font:inherit;padding:6px 10px;border:1px solid #425264;border-radius:5px;background:#1a2330}
+section{padding:16px 0;border-bottom:1px solid #333e49;scroll-margin-top:78px}
+article{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:10px 0}
+img{display:block;width:100%;aspect-ratio:640/432;object-fit:contain;background:#080b10}
+figcaption{display:flex;justify-content:space-between;flex-wrap:wrap;font-variant-numeric:tabular-nums;color:#abbacd}
+p{color:#abbacd;margin-top:5px}.warn{color:#ffc28d}.ok{color:#86e1c1}strong{font-variant-numeric:tabular-nums}
+@media(max-width:900px){article{grid-template-columns:repeat(2,minmax(0,1fr))}figure:first-child{grid-column:span 2}nav{position:static}}
+</style>
+<header><h1>Three.js r187　/　已标记画面总览</h1>
+<div><a href="flagged.html">逐项复核差异</a>　<a href="focus.html">全部标记</a>　<a href="marks.csv">新旧记录 CSV</a>　<a href="index.html">完整图库</a></div></header>
+<p>每行对照一次场景提交。图上数值为 RGB 平均绝对差，满量程 255。点击样例名查看每端差异图和固定姿态，点击图片打开原图。</p>
+<p>标记保留原判断。重新采集的参考帧和场景包可能变化。Metal 原生，GLES 经 ANGLE，Vulkan 经 MoltenVK，D3D12 经 Wine。</p>
+<nav>
+<select id="filter" aria-label="标记范围"></select>
+<input type="search" id="query" placeholder="按名称搜索" aria-label="搜索样例">
+<label><input type="checkbox" id="before"> 切换到标记时的画面</label>
+<strong id="count"></strong>
+</nav>
+<main></main>
+<script>
+const records=__CASES__;
+const get=id=>document.getElementById(id);
+const filters=[
+ ["全部标记",()=>true],
+ ["原标记有差异",r=>r.initialReview.mark==="有差异"],
+ ["原标记目视一致",r=>r.initialReview.mark==="目视一致"],
+ ["原有差异且复测未过容差",r=>r.initialReview.mark==="有差异"&&!r.replay.matches],
+ ["复测新进容差内",r=>r.replay.matches&&!r.initialReview.score.matches],
+ ["重新采集",r=>r.initialReview.status==="重新采集"],
+ ["本轮复核",r=>r.run==="review-fields-verified"]
+];
+for(const [text,match] of filters)get("filter").add(new Option(text+" · "+records.filter(match).length));
+
+function Add(parent,tag,text,style=""){
+ const node=document.createElement(tag);
+ node.textContent=text;
+ node.className=style;
+ parent.append(node);
+ return node
+}
+
+function Show(){
+ const query=get("query").value.trim().toLowerCase();
+ const match=filters[get("filter").selectedIndex][1];
+ const rows=records.filter(r=>match(r)&&r.id.includes(query));
+ const before=get("before").checked;
+ get("count").textContent=rows.length+" 项　"+(before?"原图":"复测图");
+ const main=document.querySelector("main");
+ main.replaceChildren();
+ for(const row of rows){
+  const old=row.initialReview;
+  const frame=before?old:row.frames[0];
+  const section=Add(main,"section","");
+  section.id=row.id;
+  const head=Add(section,"div","");
+  Add(Add(head,"h2",""),"a",row.reviewOrder+"　"+row.id).href="focus.html#"+row.id;
+  Add(head,"span","原标记 · "+old.mark,old.mark==="有差异"?"warn":"ok");
+  Add(head,"span",before?"原图":old.status);
+  const status=frame.exact.flat.length?"近纯色":frame.exact.passed?"逐像素一致":frame.score.matches?"容差内，仍有差异":"超出容差";
+  Add(head,"span",status,frame.score.matches?"ok":"warn");
+  Add(head,"span",frame.exact.different.toLocaleString()+" / "+frame.exact.total.toLocaleString()+" 像素不同");
+  if(row.pending&&!before)Add(head,"span",row.pending+" 个请求未结束","warn");
+  const group=Add(section,"article","");
+  for(const [key,name] of Object.entries({three:"Three.js",metal:"Metal",gles:"GLES",vulkan:"Vulkan",d3d12:"D3D12"})){
+   const fig=Add(group,"figure","");
+   const caption=Add(fig,"figcaption",name);
+   if(key!=="three")Add(caption,"span",frame.score.reference[key].mean.toFixed(5));
+   const link=Add(fig,"a","");
+   link.href=frame.src[key];link.target="_blank";link.rel="noopener";
+   const img=Add(link,"img","");
+   img.alt=row.id+" "+name;img.loading="lazy";img.src=link.href
+  }
+  if(!before)Add(section,"p",row.reviewNote)
+ }
+}
+if(location.pathname.endsWith("/latest.html")||new URLSearchParams(location.search).get("scope")==="latest")get("filter").selectedIndex=filters.length-1;
+get("query").oninput=get("filter").onchange=get("before").onchange=Show;
+Show();
+</script>
+</html>

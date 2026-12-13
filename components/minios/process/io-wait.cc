@@ -3,16 +3,20 @@
  * @brief Constant-time enrollment and cancellation for descriptor readiness waits.
  */
 
-#include "process/epoll.h"
 #include "process/io-wait.h"
+
+#include "process/epoll.h"
 
 #include "process/ready-queue.h"
 #include "process/thread.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// The boot CPU serializes readiness checks, enqueueing and event delivery.
+/*
+ * The boot CPU serializes readiness checks, enqueueing and event delivery.
+ */
 constinit WaitQueue g_deviceIo{};
 constinit WaitQueue g_multiplexedIo{};
 constinit WaitQueue g_displayIo{};
@@ -75,7 +79,9 @@ void WakeIoWaiters(WaitQueue& queue, const Process* process, uint64_t fd) noexce
  * @param process Optional owner to limit wakeups to one descriptor table.
  */
 void WakeIo(const Process* process) noexcept {
+#if MINIOS_MODULE_epoll
     RefreshPeripheralEvents();
+#endif
     WakeIoWaiters(g_deviceIo, process);
     WakeIoWaiters(g_multiplexedIo, process);
     WakeIoWaiters(g_displayIo, process);

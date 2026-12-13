@@ -57,6 +57,9 @@ uniform mat4 transform;
 out vec2 texcoord;
 out vec4 interpolatedColor;
 out vec3 hashPosition;
+#ifdef NXR_REVERSED_DEPTH
+out highp float clipDepth;
+#endif
 void main() {
     hashPosition = position;
 #ifdef NXR_MESH_INSTANCES
@@ -80,6 +83,13 @@ void main() {
     }
     gl_Position = transform * local;
 #endif
+#ifdef NXR_REVERSED_DEPTH
+    /*
+     * Keep the original numerator. Mapping a small distant depth to -1
+     * and back for GLES clipping destroys its low bits.
+     */
+    clipDepth = gl_Position.z;
+#endif
     gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
     bool secondary = baseUv[1].w > 0.0;
     vec4 uv01 = vec4(uv, secondary ? uv1 : vec2(0.0));
@@ -94,6 +104,9 @@ precision highp float;
 in vec2 texcoord;
 in vec4 interpolatedColor;
 in vec3 hashPosition;
+#ifdef NXR_REVERSED_DEPTH
+in highp float clipDepth;
+#endif
 uniform vec4 tint;
 uniform float alphaThreshold;
 uniform bool noFog;
@@ -105,6 +118,13 @@ uniform vec4 planarDepth[3];
 #endif
 layout(location=0) out vec4 outputColor;
 void main() {
+#ifdef NXR_REVERSED_DEPTH
+    /*
+     * Cancel the perspective interpolator's denominator to obtain Z/W.
+     * Ordinary variants never write depth and retain early depth testing.
+     */
+    gl_FragDepth = clamp(clipDepth * gl_FragCoord.w, 0.0, 1.0);
+#endif
     bool alphaToCoverage = rasterMaterial.coverage.x > 0.0;
     float clipCoverage = NxrCameraCoverage(
         gl_FragCoord, sceneRaster.clipping, rasterMaterial.clipping, alphaToCoverage);

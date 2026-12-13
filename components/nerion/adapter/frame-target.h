@@ -68,6 +68,22 @@ struct FrameTarget {
     bool mirrored_msaa_{};
 
     /**
+     * @brief Average four display samples in floating point on compatible devices.
+     * @details Only a complete, private canvas can omit the intermediate native resolve.
+     */
+    bool canvas_average_{};
+
+    /**
+     * @brief Clear depth to zero for a pass whose near plane maps to one.
+     */
+    bool reversed_depth_{};
+
+    /**
+     * @brief Private canvas rows start at the bottom. Reverse their order during export.
+     */
+    bool bottom_up_readback_{};
+
+    /**
      * @brief Resolve a whole auxiliary transmission capture into a mipmapped color attachment.
      */
     bool transmission_backdrop_{};

@@ -10,7 +10,9 @@
 
 namespace XOS::MiniOS::Detail {
 
-// Fixed desktop mode in pixels.
+/*
+ * Fixed desktop mode in pixels.
+ */
 constexpr int kDisplayWidth  = 800;
 constexpr int kDisplayHeight = 600;
 

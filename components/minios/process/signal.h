@@ -12,7 +12,9 @@
 
 namespace XOS::MiniOS::Detail {
 
-// Internal scheduler result used when sigtimedwait needs a matching signal.
+/*
+ * Internal scheduler result used when sigtimedwait needs a matching signal.
+ */
 constexpr int kWaitForSignal = -4093;
 
 /**
@@ -99,7 +101,9 @@ void DiscardSignals(SignalQueue& queue, uint64_t mask) noexcept;
  */
 [[nodiscard]] int ChangeSignalMask(Thread& thread, const uint64_t* args) noexcept;
 
-/** @brief Completes a mask change on the leasing CPU when no signal or fault needs CPU 0. */
+/**
+ * @brief Completes a mask change on the leasing CPU when no signal or fault needs CPU 0.
+ */
 [[nodiscard]] bool TryWorkerSignalMask(Thread& thread, uint64_t* args) noexcept;
 
 /**

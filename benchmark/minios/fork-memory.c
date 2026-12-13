@@ -1,4 +1,7 @@
-/* Checks that fork shares untouched pages without sharing subsequent writes. */
+/**
+ * @file fork-memory.c
+ * @brief Checks that fork shares untouched pages without sharing subsequent writes.
+ */
 
 #ifdef MINIOS_NATIVE_POSIX
 #include "user/include/errno.h"
@@ -47,7 +50,9 @@ static int CheckChild(unsigned char* memory, int fd, unsigned char mark) {
         return 1;
     }
 
-    // User stores and kernel clock copy-out must each create a private writable leaf.
+    /*
+     * User stores and kernel clock copy-out must each create a private writable leaf.
+     */
     volatile unsigned char* first       = memory;
     struct timespec*        now         = (struct timespec*)(memory + 6 * PAGE_BYTES + 16);
     const struct timespec*  parentClock = (const struct timespec*)(memory + 7 * PAGE_BYTES + 16);
@@ -62,7 +67,10 @@ static int CheckChild(unsigned char* memory, int fd, unsigned char mark) {
     }
 
 #ifndef MINIOS_NATIVE_POSIX
-    // Changing the access of a shared read-only page must still preserve isolation.
+
+    /*
+     * Changing the access of a shared read-only page must still preserve isolation.
+     */
     unsigned char* formerlyReadonly = memory + 8 * PAGE_BYTES;
     if (mprotect(formerlyReadonly, PAGE_BYTES, PROT_READ | PROT_WRITE) != 0 ||
         *formerlyReadonly != 9) {
@@ -98,7 +106,9 @@ static int CheckForkMemory(void) {
         sched_yield();
     }
 
-    // All children remain alive together. Eagerly copying the mapping runs out of RAM.
+    /*
+     * All children remain alive together. Eagerly copying the mapping runs out of RAM.
+     */
     pid_t children[CHILDREN];
     for (unsigned index = 0; index < CHILDREN; ++index) {
         const pid_t child = fork();
@@ -137,7 +147,9 @@ static int CheckForkMemory(void) {
 }
 
 static void ExhaustFrames(void) {
-    // The first failed mmap must be able to store errno even with no frames left.
+    /*
+     * The first failed mmap must be able to store errno even with no frames left.
+     */
     volatile int* error = &errno;
     *error              = 0;
     size_t bytes        = CHUNK;
@@ -182,7 +194,9 @@ static int CheckThreadExit(void) {
         _exit(2);
     }
 
-    // Touch the parent's stack before the child exhausts memory with its snapshot.
+    /*
+     * Touch the parent's stack before the child exhausts memory with its snapshot.
+     */
     int status;
     *(volatile int*)&status = 0;
     if (write(gate[1], "x", 1) != 1 || waitpid(child, &status, 0) != child ||
@@ -228,7 +242,9 @@ static int CheckFailedCopyOut(void) {
         return 4;
     }
 
-    // Releasing the reserve lets the copy-out retry without losing the queued byte.
+    /*
+     * Releasing the reserve lets the copy-out retry without losing the queued byte.
+     */
     if (munmap(reserve, CHUNK) != 0 || read(data[0], page, 1) != 1 || *page != 'd' ||
         write(release[1], "q", 1) != 1) {
         return 5;

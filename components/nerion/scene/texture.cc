@@ -20,6 +20,7 @@
 #define STBI_ONLY_PNG
 #define STBI_ONLY_HDR
 #define STBI_ONLY_GIF
+#define STBI_ONLY_TGA
 #include <stb/stb_image.h>
 
 #include <algorithm>
@@ -130,14 +131,36 @@ Texture::Texture(PixelSize size, std::vector<std::uint16_t>&& pixels) noexcept
 std::shared_ptr<const Texture> Texture::FromRgba16f(
     PixelSize                    size,
     std::vector<std::uint16_t>&& pixels) {
+    return FromRgba16f(size, std::move(pixels), TextureSampling{});
+}
+
+/**
+ * @brief Keep the requested sampler when adopting a single floating-point level.
+ * @param size Texture extent in pixels.
+ * @param pixels Interleaved binary16 samples in RGBA order.
+ * @param sampling Base-level sampling state shared by all native backends.
+ * @return A texture that owns the supplied storage without copying the texels.
+ */
+std::shared_ptr<const Texture> Texture::FromRgba16f(
+    PixelSize                    size,
+    std::vector<std::uint16_t>&& pixels,
+    const TextureSampling&       sampling) {
     const auto [width, height] = size;
-    // Check dimensions before computing the expected number of channel words.
+
+    /*
+     * Check dimensions before computing the expected number of channel words.
+     */
     if (width <= 0 || height <= 0 ||
         std::size_t(width) > std::numeric_limits<std::size_t>::max() / 4 / std::size_t(height) ||
         pixels.size() != std::size_t(width) * height * 4) {
         throw std::invalid_argument("Texture requires a complete RGBA16F image");
     }
-    return std::shared_ptr<const Texture>{new Texture(size, std::move(pixels))};
+    if (sampling.mipmap_ != TextureSampling::Mipmap::NONE) {
+        throw std::invalid_argument("A single RGBA16F level requires a non-mipmapped sampler");
+    }
+    auto texture = std::shared_ptr<Texture>{new Texture(size, std::move(pixels))};
+    texture->sampling_ = sampling;
+    return texture;
 }
 
 /**

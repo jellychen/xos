@@ -76,6 +76,7 @@ MiniOSLeaveForeground:
     ehb
     lui $k0, %hi(.Lkernel_sp)
     lw $sp, %lo(.Lkernel_sp)($k0)
+ .Lresume_kernel:
     lw $s0, 0($sp)
     lw $s1, 4($sp)
     lw $s2, 8($sp)
@@ -100,9 +101,13 @@ MiniOSMipsForegroundException:
     nop
 
     move $k1, $sp
-    lui $k0, %hi(.Lkernel_sp)
-    lw $sp, %lo(.Lkernel_sp)($k0)
-    addiu $sp, $sp, -120
+    mfc0 $k0, $15, 1
+    andi $k0, $k0, 0x3ff
+    sll $k0, $k0, 2
+    lui $sp, %hi(.Lkernel_sp)
+    addu $sp, $sp, $k0
+    lw $sp, %lo(.Lkernel_sp)($sp)
+    addiu $sp, $sp, -152
     /* The first 16 bytes are the O32 caller's outgoing argument area. */
     sw $k1, 16($sp)
     sw $1, 20($sp)
@@ -126,9 +131,22 @@ MiniOSMipsForegroundException:
     sw $ra, 92($sp)
     mfhi $k0
     mflo $k1
+    sw $zero, 108($sp)  /* Padding inside the transferable integer frame. */
     sw $k0, 96($sp)
+    sw $s0, 112($sp)
+    sw $s1, 116($sp)
+    sw $s2, 120($sp)
+    sw $s3, 124($sp)
+    sw $s4, 128($sp)
+    sw $s5, 132($sp)
+    sw $s6, 136($sp)
+    sw $s7, 140($sp)
+    sw $fp, 144($sp)
     sw $k1, 100($sp)
 
+    mfc0 $t1, $15, 1
+    andi $t1, $t1, 0x3ff
+    bnez $t1, .Lworker_trap
     mfc0 $t0, $13
     andi $t1, $t0, 0x7c
     beqz $t1, .Lirq
@@ -144,37 +162,52 @@ MiniOSMipsForegroundException:
        the user EPC and return mode before allowing a syscall to sleep. */
     sw $t0, 104($sp)
     mfc0 $t1, $12
-    sw $t1, 108($sp)
+    sw $t1, 148($sp)
     addiu $t2, $zero, -32
     and $t1, $t1, $t2
     mtc0 $t1, $12
     ehb
-    move $a3, $a2
-    move $a2, $a1
-    move $a1, $a0
-    jal MiniOSForegroundSyscall
-    move $a0, $v0
-    lw $t0, 104($sp)
-    lw $t1, 108($sp)
-    mtc0 $t0, $14
+    addiu $a0, $sp, 16
+    jal MiniOSForegroundGate
+    move $a1, $zero
+.Lreturn_user:
+    lw $t1, 148($sp)
     mtc0 $t1, $12
     ehb
     b .Lrestore
-    sw $v0, 24($sp)
+    nop
 
 .Lirq:
+    mfc0 $t0, $14
+    sw $t0, 104($sp)
     jal MiniOSMipsForegroundInterrupt
     nop
     beqz $v0, .Lrestore
     nop
-    b .Lleave
-    addiu $v0, $zero, 124
+    addiu $a0, $sp, 16
+    jal MiniOSForegroundGate
+    addiu $a1, $zero, 1
+    b .Lrestore
+    nop
 
 .Lfault:
-    b .Lleave
-    addiu $v0, $zero, 139
+    /* The next runnable task may be sleeping on the console. Permit kernel IRQs. */
+    mfc0 $t1, $12
+    sw $t1, 148($sp)
+    addiu $t2, $zero, -32
+    and $t1, $t1, $t2
+    mtc0 $t1, $12
+    ehb
+    addiu $a0, $sp, 16
+    jal MiniOSForegroundGate
+    addiu $a1, $zero, 2
+    b .Lreturn_user
+    nop
 
 .Lrestore:
+    lw $k0, 104($sp)
+    mtc0 $k0, $14
+    ehb
     lw $k0, 96($sp)
     lw $k1, 100($sp)
     mthi $k0
@@ -198,10 +231,78 @@ MiniOSMipsForegroundException:
     lw $t9, 84($sp)
     lw $gp, 88($sp)
     lw $ra, 92($sp)
+    lw $s0, 112($sp)
+    lw $s1, 116($sp)
+    lw $s2, 120($sp)
+    lw $s3, 124($sp)
+    lw $s4, 128($sp)
+    lw $s5, 132($sp)
+    lw $s6, 136($sp)
+    lw $s7, 140($sp)
+    lw $fp, 144($sp)
     lw $sp, 16($sp)
     eret
+
+/* Borrow a complete frame from the controller, retaining the worker's
+ * C continuation on its own kernel stack. The exception path reconstructs
+ * this same frame address from the hardware CPU number. */
+.global MiniOSMipsSlice
+.type MiniOSMipsSlice, @function
+MiniOSMipsSlice:
+    addiu $sp, $sp, -48
+    sw $s0, 0($sp)
+    sw $s1, 4($sp)
+    sw $s2, 8($sp)
+    sw $s3, 12($sp)
+    sw $s4, 16($sp)
+    sw $s5, 20($sp)
+    sw $s6, 24($sp)
+    sw $s7, 28($sp)
+    sw $gp, 32($sp)
+    sw $fp, 36($sp)
+    sw $ra, 40($sp)
+    sw $a0, 44($sp)
+    sll $t0, $a1, 2
+    lui $t1, %hi(.Lkernel_sp)
+    addu $t1, $t1, $t0
+    sw $sp, %lo(.Lkernel_sp)($t1)
+    addiu $sp, $a0, -16
+    ori $k0, $zero, 0x8013
+    mtc0 $k0, $12
+    ehb
+    b .Lrestore
+    nop
+
+.Lworker_trap:
+    mtc0 $zero, $12
+    ehb
+    mfc0 $t2, $14
+    andi $t1, $t0, 0x7c
+    beqz $t1, .Lworker_copy
+    ori $v0, $zero, 1
+    ori $v0, $zero, 2
+    bltz $t0, .Lworker_done
+    ori $t3, $zero, 0x20
+    bne $t1, $t3, .Lworker_done
+    nop
+    addiu $t2, $t2, 4
+    move $v0, $zero
+.Lworker_copy:
+    sw $t2, 104($sp)
+    lw $t0, 196($sp)
+    addiu $t1, $sp, 16
+    addiu $t2, $sp, 148
+1:
+    lw $t3, 0($t1)
+    addiu $t1, $t1, 4
+    sw $t3, 0($t0)
+    bne $t1, $t2, 1b
+    addiu $t0, $t0, 4
+.Lworker_done:
+    b .Lresume_kernel
+    addiu $sp, $sp, 152
 
 .section .bss.foreground, "aw", @nobits
 .balign 4
 .Lkernel_sp:
-    .skip 4
+    .skip 32

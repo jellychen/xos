@@ -8,19 +8,80 @@
 
 #include "user/include/features.h"
 #include "user/include/pthread-cond.h"
+#include "user/include/pthread-group.h"
 #include "user/include/pthread-mutex.h"
 #include "user/include/sched.h"
 
 #include "user/include/sys/types.h"
 
-typedef int pthread_attr_t;
+typedef int      pthread_attr_t;
+typedef uint32_t pthread_once_t;
+typedef uint64_t pthread_key_t;
+
+#define PTHREAD_ONCE_INIT 0
+#define PTHREAD_KEYS_MAX 128
+#define PTHREAD_DESTRUCTOR_ITERATIONS 4
 
 #define PTHREAD_CREATE_JOINABLE 0
 #define PTHREAD_CREATE_DETACHED 1
 #define PTHREAD_INHERIT_SCHED 0
 #define PTHREAD_EXPLICIT_SCHED 1
 
+#define PTHREAD_CANCEL_ENABLE 0
+#define PTHREAD_CANCEL_DISABLE 1
+#define PTHREAD_CANCEL_DEFERRED 0
+#define PTHREAD_CANCEL_ASYNCHRONOUS 1
+#define PTHREAD_CANCELED ((void*)-1)
+
+typedef struct MiniOSCleanup {
+    /**
+     * @brief Cleanup callback invoked on unwinding or explicit execution.
+     */
+    void (*routine)(void*);
+
+    /**
+     * @brief Opaque argument borrowed until removal.
+     */
+    void* argument;
+
+    /**
+     * @brief Earlier handler restored when this entry is popped.
+     */
+    struct MiniOSCleanup* previous;
+} MiniOSCleanup;
+
 MINIOS_POSIX_BEGIN
+
+/**
+ * @brief Register callbacks in the calling process. Any callback may be null.
+ */
+int pthread_atfork(void (*prepare)(void), void (*parent)(void), void (*child)(void))
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Initialize once, retrying when the initializer exits before completion.
+ */
+int   pthread_once(pthread_once_t* control, void (*initialize)(void)) MINIOS_POSIX_NOEXCEPT;
+int   pthread_key_create(pthread_key_t* key, void (*destroy)(void*)) MINIOS_POSIX_NOEXCEPT;
+int   pthread_key_delete(pthread_key_t key) MINIOS_POSIX_NOEXCEPT;
+int   pthread_setspecific(pthread_key_t key, const void* value) MINIOS_POSIX_NOEXCEPT;
+void* pthread_getspecific(pthread_key_t key) MINIOS_POSIX_NOEXCEPT;
+
+int  pthread_cancel(pthread_t thread) MINIOS_POSIX_NOEXCEPT;
+int  pthread_setcancelstate(int state, int* old) MINIOS_POSIX_NOEXCEPT;
+int  pthread_setcanceltype(int type, int* old) MINIOS_POSIX_NOEXCEPT;
+void pthread_testcancel(void) MINIOS_POSIX_NOEXCEPT;
+void MiniOSPushCleanup(MiniOSCleanup* handler) MINIOS_POSIX_NOEXCEPT;
+void MiniOSPopCleanup(int execute) MINIOS_POSIX_NOEXCEPT;
+
+#define pthread_cleanup_push(fn, arg)                    \
+    do {                                                 \
+        MiniOSCleanup minios_cleanup = {(fn), (arg), 0}; \
+        MiniOSPushCleanup(&minios_cleanup);
+#define pthread_cleanup_pop(execute) \
+    MiniOSPopCleanup(execute);       \
+    }                                \
+    while (0)
 
 /**
  * @brief Returns the calling thread identity.

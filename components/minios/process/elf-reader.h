@@ -30,7 +30,7 @@ struct ElfReader {
         unsigned             machine,
         bool                 wide,
         bool                 little,
-    bool                 pie = false) noexcept;
+        bool                 pie = false) noexcept;
 
     /**
      * @brief Decodes one program header and checks readable extents for load records.
@@ -44,9 +44,21 @@ struct ElfReader {
      * @brief Validated entry address and program table location, stride and record count.
      */
     uintptr_t entry_;
-    size_t    table_offset_;
-    size_t    stride_;
-    size_t    count_;
+
+    /**
+     * @brief File byte offset of the program header table.
+     */
+    size_t table_offset_;
+
+    /**
+     * @brief Byte distance between successive program headers.
+     */
+    size_t stride_;
+
+    /**
+     * @brief Number of program headers to inspect.
+     */
+    size_t count_;
 
 private:
 
@@ -54,9 +66,21 @@ private:
      * @brief Borrowed file bytes, readable length and decoded layout flags.
      */
     const unsigned char* image_;
-    size_t               size_;
-    bool                 wide_;
-    bool                 little_;
+
+    /**
+     * @brief File size in bytes used for range validation.
+     */
+    size_t size_;
+
+    /**
+     * @brief True for the 64-bit object layout.
+     */
+    bool wide_;
+
+    /**
+     * @brief True when multi-byte fields use little-endian encoding.
+     */
+    bool little_;
 };
 
 }  // namespace XOS::MiniOS::Detail

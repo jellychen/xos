@@ -10,7 +10,9 @@
 
 namespace XOS::MiniOS::User {
 
-// Window chrome and dock colors are independent of the application panel palette.
+/*
+ * Window chrome and dock colors are independent of the application panel palette.
+ */
 constexpr uint32_t kTopBar        = 0x211923;
 constexpr uint32_t kDock          = 0x2b222d;
 constexpr uint32_t kDockActive    = 0x47334a;

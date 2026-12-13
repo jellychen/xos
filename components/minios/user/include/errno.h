@@ -15,6 +15,7 @@ MINIOS_POSIX_EXTERN int* MiniOSErrno() MINIOS_POSIX_NOEXCEPT;
 
 #define errno (*MiniOSErrno())
 #define EPERM 1
+#define ENOLCK 37
 #define ENOENT 2
 #define EINTR 4
 #define EIO 5
@@ -48,6 +49,7 @@ MINIOS_POSIX_EXTERN int* MiniOSErrno() MINIOS_POSIX_NOEXCEPT;
 #define ENOSYS 38
 #define ENOTEMPTY 39
 #define ELOOP 40
+#define EDOM 33
 #define EOVERFLOW 75
 #define EDESTADDRREQ 89
 #define EMSGSIZE 90

@@ -45,6 +45,7 @@ IndirectHistory AppendIndirectHistory(
         previous->options_.mesh_emitters_ == options.mesh_emitters_ &&
         previous->options_.world_diffuse_bounces_ == options.world_diffuse_bounces_ &&
         previous->options_.refine_world_diffuse_patches_ == options.refine_world_diffuse_patches_ &&
+        previous->options_.screen_diffuse_multibounce_ == options.screen_diffuse_multibounce_ &&
         SameWorldDiffuseLighting(previous->emitters_.get(), emitters.get());
     const bool      reuse = previous && previous->spare_.image_ && previous->spare_.size_ == atlas;
     IndirectHistory next{

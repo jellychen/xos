@@ -9,8 +9,6 @@
 
 #include <arm_neon.h>
 
-#include <algorithm>
-
 namespace XOS::Picasso::Detail {
 
 namespace {
@@ -37,48 +35,47 @@ std::uint32_t Pack(uint32x4_t lanes) noexcept {
 }
 
 /**
- * @brief Updates four sliding sums in parallel, using corrected fixed-point division.
+ * @brief Updates four sliding sums in parallel, rounding to the nearest byte.
  * @param source Padded source row.
- * @param destination Matching output row.
+ * @param destination Disjoint output for complete windows.
  * @param radius Half width of the moving average.
  */
 void BoxBlurRowNeon(
     std::span<const std::uint32_t> source,
     std::span<std::uint32_t>       destination,
     int                            radius) noexcept {
-    const auto              r             = static_cast<std::size_t>(radius);
-    const auto              divisor       = static_cast<std::uint32_t>(2 * radius + 1);
-    constexpr std::uint32_t kScale        = 1u << 24;
-    const auto              multiplier    = vdupq_n_u32((kScale + divisor - 1) / divisor);
-    const auto              divisorVector = vdupq_n_u32(divisor);
-    const auto              round         = vdupq_n_u32(static_cast<std::uint32_t>(radius));
-    auto                    sum           = vdupq_n_u32(0);
-
     /*
-     * A 24-bit reciprocal can overestimate by at most one. Use the exact
-     * quotient inequality to correct that case and preserve scalar rounding.
+     * The odd divisor is at most 513. The closest possible average to
+     * a half-integer is at least 1/1026 away. Conversion is exact up to
+     * 513 * 255 and single-precision reciprocal and multiply errors stay
+     * below 0.0001, so rounding agrees with integer division.
      */
-    for (std::size_t index = 0; index < std::min(r + 1, source.size()); ++index) {
+    const auto  taps  = static_cast<std::size_t>(2 * radius + 1);
+    const float scale = 1.0f / static_cast<float>(taps);
+    auto        sum   = vdupq_n_u32(0);
+    for (std::size_t index = 0; index + 1 < taps; ++index) {
         sum = vaddq_u32(sum, Unpack(source[index]));
     }
-    for (std::size_t index = 0; index < source.size(); ++index) {
-        const auto rounded  = vaddq_u32(sum, round);
-        const auto estimate = vshrq_n_u32(vmulq_u32(rounded, multiplier), 24);
-        const auto tooHigh  = vcgtq_u32(vmulq_u32(estimate, divisorVector), rounded);
-        destination[index]  = Pack(vaddq_u32(estimate, tooHigh));
-        if (index >= r) {
-            sum = vsubq_u32(sum, Unpack(source[index - r]));
-        }
-        if (index + r + 1 < source.size()) {
-            sum = vaddq_u32(sum, Unpack(source[index + r + 1]));
-        }
+
+    /*
+     * Each iteration consumes one incoming pixel and retires one outgoing pixel.
+     */
+    for (std::size_t index = 0; index < destination.size(); ++index) {
+        sum                = vaddq_u32(sum, Unpack(source[index + taps - 1]));
+        const auto average = vmulq_n_f32(vcvtq_f32_u32(sum), scale);
+#if defined(__aarch64__)
+        destination[index] = Pack(vcvtaq_u32_f32(average));
+#else
+        destination[index] = Pack(vcvtq_u32_f32(vaddq_f32(average, vdupq_n_f32(0.5f))));
+#endif
+        sum = vsubq_u32(sum, Unpack(source[index]));
     }
 }
 
 /**
  * @brief Routes box blur to its NEON implementation on a NEON-baseline target.
  * @param source Padded source row.
- * @param destination Matching output row.
+ * @param destination Disjoint output for complete windows.
  * @param radius Half width of the moving average.
  */
 void BoxBlurRow(

@@ -10,15 +10,20 @@
 #include "kernel/text.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// Bare-metal QEMU virt places the FDT at the start of RAM and reserves the first MiB.
+/*
+ * Bare-metal QEMU virt places the FDT at the start of RAM and reserves the first MiB.
+ */
 constexpr uintptr_t kVirtRam      = 0x40000000;
 constexpr size_t    kFdtReserve   = 1024 * 1024;
 constexpr uintptr_t kMappedRamEnd = 0x80000000;
 constexpr uint64_t  kAffinity     = 0xff00ffffffull;
 
-// Node and bus metadata are read once before any secondary CPU can run.
+/*
+ * Node and bus metadata are read once before any secondary CPU can run.
+ */
 constinit DeviceTree       g_tree{};
 constinit uintptr_t        g_bootTree      = kVirtRam;
 constinit size_t           g_bootTreeBytes = kFdtReserve;
@@ -32,16 +37,20 @@ constinit unsigned         g_addressCells{};
 constinit unsigned         g_sizeCells{};
 constinit unsigned         g_cpuAddressCells{};
 
-// PSCI accepts either a hypervisor call or a secure monitor call.
+/*
+ * PSCI accepts either a hypervisor call or a secure monitor call.
+ */
 enum class PsciMethod {
     /**
      * @brief Firmware did not describe PSCI.
      */
     UNAVAILABLE,
+
     /**
      * @brief Invoke a hypervisor call.
      */
     HVC,
+
     /**
      * @brief Invoke a secure monitor call.
      */
@@ -54,10 +63,25 @@ constinit PsciMethod g_method{};
  * @brief Contiguous candidate allocation range and the reserved-memory bus widths.
  */
 struct AllocationRange {
+    /**
+     * @brief First byte of the described range.
+     */
     uintptr_t first_;
+
+    /**
+     * @brief Exclusive upper address of the range.
+     */
     uintptr_t end_;
-    unsigned  address_cells_;
-    unsigned  size_cells_;
+
+    /**
+     * @brief Device tree cells used to encode an address.
+     */
+    unsigned address_cells_;
+
+    /**
+     * @brief Device tree cells used to encode a length.
+     */
+    unsigned size_cells_;
 };
 
 /**
@@ -149,6 +173,7 @@ void VisitReservedMemory(const char* name, DeviceTree::Node node, void* context)
     if (g_tree.HasString(node, "status", "disabled")) {
         return;
     }
+
     auto&          range = *static_cast<AllocationRange*>(context);
     size_t         bytes;
     const uint8_t* data   = g_tree.Property(node, "reg", bytes);
@@ -257,8 +282,10 @@ uintptr_t VirtAllocationEnd(uintptr_t first) noexcept {
         return first;
     }
 
-    // The firmware reader validated the structure offset. The packed reservation list
-    // precedes it, contains 64-bit address/size pairs, and ends with an all-zero pair.
+    /*
+     * The firmware reader validated the structure offset. The packed reservation list
+     * precedes it, contains 64-bit address/size pairs, and ends with an all-zero pair.
+     */
     const auto*  tree      = reinterpret_cast<const uint8_t*>(g_bootTree);
     const size_t offset    = DeviceTree::ReadCells(tree + 16, 1);
     const size_t structure = DeviceTree::ReadCells(tree + 8, 1);
@@ -297,9 +324,10 @@ void RequestSystemPower(bool restart) noexcept {
     if (!HasVirtPsci()) {
         return;
     }
-    constexpr uint32_t kSystemOff = 0x84000008;
-    constexpr uint32_t kSystemReset = 0x84000009;
-    register uint64_t function asm("x0") = restart ? kSystemReset : kSystemOff;
+
+    constexpr uint32_t kSystemOff         = 0x84000008;
+    constexpr uint32_t kSystemReset       = 0x84000009;
+    register uint64_t  function asm("x0") = restart ? kSystemReset : kSystemOff;
     if (g_method == PsciMethod::HVC) {
         asm volatile("dsb sy; hvc #0" : "+r"(function) : : "x1", "x2", "x3", "memory");
     } else {

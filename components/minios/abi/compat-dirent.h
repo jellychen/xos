@@ -19,18 +19,22 @@ struct CompatDirent {
      * @brief Node number.
      */
     uint64_t inode_;
+
     /**
      * @brief Cookie for the position after this entry.
      */
     int64_t next_;
+
     /**
      * @brief Aligned record length in bytes.
      */
     uint16_t size_;
+
     /**
      * @brief DT_DIR or DT_REG.
      */
     uint8_t type_;
+
     /**
      * @brief NUL-terminated name followed by zero padding.
      */

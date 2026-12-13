@@ -1,4 +1,7 @@
-/* Verifies private the reference kernel futex keys, bitsets, requeueing and waiter cleanup. */
+/**
+ * @file futex-queues.c
+ * @brief Verifies private futex keys, bitsets, requeueing and waiter cleanup.
+ */
 
 #include <errno.h>
 #include <pthread.h>
@@ -20,9 +23,20 @@ enum {
 };
 
 struct Waiter {
-    int*     address;
+    /**
+     * @brief Word used as the wait key.
+     */
+    int* address;
+
+    /**
+     * @brief Bits selecting matching wake requests.
+     */
     unsigned mask;
-    int      expected_error;
+
+    /**
+     * @brief Error expected when the wait fails.
+     */
+    int expected_error;
 };
 
 static int source;
@@ -48,7 +62,10 @@ static void* Wait(void* data) {
 
 static int Start(pthread_t* thread, struct Waiter* waiter) {
     const struct sched_param priority = {.sched_priority = 1};
-    // On one CPU this lets the waiter park before the ordinary creator resumes.
+
+    /*
+     * On one CPU this lets the waiter park before the ordinary creator resumes.
+     */
     return pthread_create(thread, 0, Wait, waiter) == 0 &&
            pthread_setschedparam(*thread, SCHED_RR, &priority) == 0;
 }

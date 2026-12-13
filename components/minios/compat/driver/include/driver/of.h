@@ -12,7 +12,9 @@
  * @brief Device identity provided by trusted platform enumeration.
  */
 struct device_node {
-    /** @brief One stable compatible string. */
+    /**
+     * @brief One stable compatible string.
+     */
     const char* compatible;
 };
 

@@ -6,10 +6,13 @@
 #include "gfx/font.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// Public domain. Source: https://github.com/dhepper/font8x8/blob/master/font8x8_basic.h
-// Each row is one printable ASCII glyph, in code-point order starting at 0x20.
+/*
+ * Public domain. Source: https://github.com/dhepper/font8x8/blob/master/font8x8_basic.h
+ * Each row is one printable ASCII glyph, in code-point order starting at 0x20.
+ */
 constexpr uint8_t kGlyphs[][8] = {
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
     {0x18, 0x3C, 0x3C, 0x18, 0x18, 0x00, 0x18, 0x00},

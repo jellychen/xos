@@ -47,7 +47,16 @@ def prepare(args, build):
     triples = set(re.findall(r'"(aarch64-[a-z0-9_]+-musl)"', targets))
     if len(triples) != 1:
         raise RuntimeError(f"Expected one AArch64 musl target, got {sorted(triples)}")
-    subprocess.run([*shlex.split(args.zig), "cc", "-target", triples.pop(),
+    triple = triples.pop()
+    objects = []
+    for name in ("timed-queue", "network-cycle", "resource-cycle"):
+        output = build / (name + ".o")
+        subprocess.run([*shlex.split(args.zig), "cc", "-target", triple, "-mcpu=cortex_a53",
+                        "-O2", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-fno-pie",
+                        "-fno-pic", "-c", str(Path(__file__).with_name(name + ".cc")),
+                        "-o", str(output)], check=True)
+        objects.append(str(output))
+    subprocess.run([*shlex.split(args.zig), "cc", "-target", triple, *objects,
                     "-mcpu=cortex_a53", "-O2", "-std=c17", "-static", "-fno-pie",
                     "-fno-pic", "-s", "-pthread", "-DMINIOS_COMPARE", "-I", str(MINIOS),
                     str(Path(__file__).with_name("ring-bench.c")),

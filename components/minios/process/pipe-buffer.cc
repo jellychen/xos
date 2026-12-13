@@ -2,6 +2,7 @@
  * @file pipe-buffer.cc
  * @brief Transactional pipe allocation and page-aligned transfer operations.
  */
+
 #include "process/pipe-buffer.h"
 
 #include "abi/syscall.h"
@@ -29,6 +30,7 @@ bool PipeBuffer::Initialize(size_t capacity) noexcept {
         Release();
         return false;
     }
+
     return true;
 }
 
@@ -106,13 +108,14 @@ int PipeBuffer::CopyUser(
     size_t           count,
     bool             reading) noexcept {
     size_t remaining = count;
+
     /*
      * Prepare every destination before consuming data. Writer bytes stay private
      * until the caller publishes the new tail, including on a late source fault.
      */
     for (unsigned i = 0; reading && i < entries && remaining; ++i) {
         const size_t part = vectors[i].size_ < remaining ? vectors[i].size_ : remaining;
-        if (!space.PrepareWrite(vectors[i].address_, part)) {
+        if (part && !space.PrepareWrite(vectors[i].address_, part)) {
             return -Abi::kFault;
         }
         remaining -= part;

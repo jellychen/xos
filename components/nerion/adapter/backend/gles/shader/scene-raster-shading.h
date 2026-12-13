@@ -95,17 +95,29 @@ float NxrPlaneCoverage(float distance) {
 float NxrPlaneGroupCoverage(float4 position, NXR_CLIP_BLOCK clipping) {
     int count = int(clipping.viewport.z);
     int intersection = int(clipping.viewport.w);
+    /*
+     * Use constant plane slots so translated shaders do not take
+     * derivatives of a dynamically indexed uniform inside a loop.
+     */
     float retained = 1.0;
-    for (int i = 0; i < intersection; ++i) {
-        retained *= NxrPlaneCoverage(dot(clipping.planes[i], position));
+    float removed = 1.0;
+#define NXR_CLIP_WEIGHT(i) \
+    if (i < count) { \
+        float weight = NxrPlaneCoverage(dot(clipping.planes[i], position)); \
+        if (i < intersection) retained *= weight; \
+        else removed *= 1.0 - weight; \
     }
+    NXR_CLIP_WEIGHT(0)
+    NXR_CLIP_WEIGHT(1)
+    NXR_CLIP_WEIGHT(2)
+    NXR_CLIP_WEIGHT(3)
+    NXR_CLIP_WEIGHT(4)
+    NXR_CLIP_WEIGHT(5)
+    NXR_CLIP_WEIGHT(6)
+    NXR_CLIP_WEIGHT(7)
+#undef NXR_CLIP_WEIGHT
     if (intersection == count) {
         return retained;
-    }
-    // For intersecting cuts, a sample survives if any of those planes retains it.
-    float removed = 1.0;
-    for (int i = intersection; i < count; ++i) {
-        removed *= 1.0 - NxrPlaneCoverage(dot(clipping.planes[i], position));
     }
     return retained * (1.0 - removed);
 }

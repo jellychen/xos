@@ -1,0 +1,50 @@
+/**
+ * @file foreground-smp.h
+ * @brief Single-owner user frames on foreground SMP targets.
+ */
+
+#ifndef MINIOS_ARCH_FOREGROUND_SMP_H
+#define MINIOS_ARCH_FOREGROUND_SMP_H
+
+#include <stdint.h>
+
+namespace XOS::MiniOS::Detail {
+
+/*
+ * The current foreground boards support up to eight logical CPUs.
+ */
+constexpr unsigned kForegroundCpus = 8;
+
+/**
+ * @brief Start secondary CPUs after installing the shared translation tables.
+ */
+void StartForegroundCpus() noexcept;
+
+/**
+ * @brief Invalidate each worker's translations on its next slice.
+ */
+void InvalidateForegroundSlices() noexcept;
+
+/**
+ * @return Number of online CPUs including the primary.
+ */
+[[nodiscard]] unsigned ForegroundCpuCount() noexcept;
+
+/**
+ * @brief Lend one runnable thread to an idle hardware CPU.
+ * @param cpu Nonzero online CPU index.
+ * @param frame User registers owned by the worker until completion.
+ * @param id Native thread identifier.
+ */
+void DispatchForegroundSlice(unsigned cpu, uintptr_t* frame, unsigned id) noexcept;
+
+/**
+ * @brief Reacquire the frame after the worker stops using it.
+ * @param cpu CPU with an outstanding slice.
+ * @return Zero for a syscall, one for preemption, two for a user fault.
+ */
+[[nodiscard]] unsigned FinishForegroundSlice(unsigned cpu) noexcept;
+
+}  // namespace XOS::MiniOS::Detail
+
+#endif

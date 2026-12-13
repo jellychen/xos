@@ -12,25 +12,34 @@
 #include <stdint.h>
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
-// Version-one records contain a basename, file extent, startup selector and execute flag.
+/*
+ * Version-one records contain a basename, file extent, startup selector and execute flag.
+ */
 constexpr char     kMagic[]      = "MINIOSR1";
 constexpr size_t   kHeaderBytes  = 24;
 constexpr size_t   kRecordBytes  = kNameBytes + 16;
 constexpr unsigned kMaximumFiles = 128;
 constexpr uint32_t kExecutable   = 1;
-constexpr uint32_t kCompatAbi     = 2;
+constexpr uint32_t kCompatAbi    = 2;
 
-// Files borrow the immutable reservation and become visible only after all records validate.
+/*
+ * Files borrow the immutable reservation and become visible only after all records validate.
+ */
 constinit RomFile  g_files[kMaximumFiles]{};
 constinit unsigned g_file_count = 0;
 
-// Zero is empty. Indices are stored plus one so files retain their on-disk directory order.
+/*
+ * Zero is empty. Indices are stored plus one so files retain their on-disk directory order.
+ */
 constexpr unsigned kBuckets = kMaximumFiles * 2;
 constinit uint16_t g_index[kBuckets]{};
 
-/** @brief Locates the exact basename or the first unused bucket in this immutable mount. */
+/**
+ * @brief Locates the exact basename or the first unused bucket in this immutable mount.
+ */
 unsigned Bucket(const char* name) noexcept {
     uint32_t hash = 2166136261u;
     for (const char* c = name; *c; ++c) {
@@ -86,6 +95,7 @@ bool IsValidName(const char* name) noexcept {
     if (length == 0 || length == kNameBytes || MatchesText(name, ".") || MatchesText(name, "..")) {
         return false;
     }
+
     return true;
 }
 
@@ -120,7 +130,9 @@ bool MountRomFiles(const unsigned char* image, size_t capacity) noexcept {
         return false;
     }
 
-    // Validate all extents before publishing a count. Multiple diagnostic names may share bytes.
+    /*
+     * Validate all extents before publishing a count. Multiple diagnostic names may share bytes.
+     */
     for (unsigned index = 0; index < count; ++index) {
         const unsigned char* record = image + kHeaderBytes + index * kRecordBytes;
         const char*          name   = reinterpret_cast<const char*>(record);
@@ -136,6 +148,7 @@ bool MountRomFiles(const unsigned char* image, size_t capacity) noexcept {
               launch != static_cast<unsigned>(Abi::Program::EXTERNAL)))) {
             return false;
         }
+
         const unsigned bucket = Bucket(name);
         if (g_index[bucket]) {
             return false;

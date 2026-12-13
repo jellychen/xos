@@ -36,7 +36,13 @@ constexpr size_t kIpv4Payload = 1480;
  * @brief Processes pending frames and transport timers.
  * @return Whether a socket operation may now make progress.
  */
+#if defined(MINIOS_CONFIGURED) && !MINIOS_MODULE_network
+[[nodiscard]] inline bool PollNetwork(unsigned = 0) noexcept {
+    return false;
+}
+#else
 [[nodiscard]] bool PollNetwork(unsigned budget = 0) noexcept;
+#endif
 
 }  // namespace XOS::MiniOS::Detail
 

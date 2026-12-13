@@ -10,9 +10,14 @@
  * @brief A terminated OF match entry with optional per-model settings.
  */
 struct of_device_id {
-    /** @brief Device-tree compatible string, empty at the sentinel. */
+    /**
+     * @brief Device-tree compatible string, empty at the sentinel.
+     */
     char compatible[128];
-    /** @brief Borrowed driver match data. */
+
+    /**
+     * @brief Borrowed driver match data.
+     */
     const void* data;
 };
 

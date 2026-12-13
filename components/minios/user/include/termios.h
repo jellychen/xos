@@ -59,22 +59,27 @@ struct termios {
      * @brief Input modes.
      */
     tcflag_t c_iflag;
+
     /**
      * @brief Output modes.
      */
     tcflag_t c_oflag;
+
     /**
      * @brief Serial line controls.
      */
     tcflag_t c_cflag;
+
     /**
      * @brief Local line discipline options.
      */
     tcflag_t c_lflag;
+
     /**
      * @brief Selected line discipline.
      */
     cc_t c_line;
+
     /**
      * @brief Control characters and noncanonical read thresholds.
      */

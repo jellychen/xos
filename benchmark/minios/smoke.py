@@ -16,6 +16,7 @@ import tempfile
 import time
 
 from python_runtime import check_micropython
+from ipv6_peer import check_ipv6
 from desktop import check_desktop
 from hotplug import check_hotplug, check_rebind
 
@@ -33,7 +34,10 @@ KERNEL_WORKLOADS = ("malloc-free-64", "map-touch-unmap", "pipe-writev-readv",
                     "prlimit-child", "mq-priority-pair", "boottime-expire-read",
                     "msync-store", "pread-shared-byte", "msync-resident-16",
                     "unix-path-connect", "unix-pass-right", "ring-fixed-link",
-                    "ring-notify", "splice-stream-page")
+                    "ring-notify", "splice-stream-page", "mq-deadline-cycle",
+                    "udp-message-pair", "tcp-message-pair", "tcp-waitall", "local-waitall",
+                    "socket-timeouts", "mq-signal-pair", "lock-range-pair", "nice-set-query",
+                    "mlock-pair", "descriptor-alias", "thread-detach")
 PTY_REPORT = b"pty: allocation, isolation, termios, window signal and hangup OK\r\n"
 POSIX_READY_REPORT = (b"posix-ready: descriptors, mutexes, condition variables, semaphores, "
                       b"detach and spawn attributes OK\r\n")
@@ -157,9 +161,29 @@ def check_writeback(build):
     subprocess.run([executable], check=True)
 
 
+def check_volume(build):
+    """Check volume decoding, parent translation and failed attachment rollback."""
+    compiler = shlex.split(os.environ.get("HOST_CXX", "c++"))
+    executable = Path(build) / "volume-test"
+    subprocess.run([
+        *compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O2", "-I", str(MINIOS),
+        str(Path(__file__).with_name("volume.cc")), str(MINIOS / "fs/volume.cc"),
+        "-o", str(executable),
+    ], check=True)
+    subprocess.run([executable], check=True)
+
+
 def check_driver_bus(build):
     """Exercise the same allocation-free registry linked into all eight kernels."""
     compiler = shlex.split(os.environ.get("HOST_CXX", "c++"))
+    executable = Path(build) / "net-queues-test"
+    subprocess.run([
+        *compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O2", "-pthread",
+        "-I", str(MINIOS), str(Path(__file__).with_name("net-queues.cc")),
+        str(MINIOS / "drivers/virtio-net.cc"), str(MINIOS / "drivers/device.cc"),
+        str(MINIOS / "drivers/driver-bus.cc"), "-o", str(executable),
+    ], check=True)
+    subprocess.run([executable], check=True)
     executable = Path(build) / "driver-bus-test"
     subprocess.run([
         *compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(MINIOS),
@@ -262,6 +286,51 @@ def check_console(console, arch, build):
     console.expect(b"halt\r\nhalted\r\n")
 
 
+def check_shell_status(console):
+    """Check interactive, script and sh -c statuses including quoting and pipelines."""
+    def command(line, output=b""):
+        console.send(line + b"\r")
+        console.expect(line + b"\r\n" + output + b"sh$ ")
+
+    command(b"echo $?", b"0\r\n")
+    samples = []
+    for status in (0, 1, 42, 127, 255):
+        start = time.monotonic_ns()
+        command(f"sh -c 'exit {status}'".encode())
+        command(b'echo $? "${?}"', f"{status} {status}\r\n".encode())
+        samples.append(time.monotonic_ns() - start)
+    print(f"arm64 shell status ns {samples}", flush=True)
+
+    command(b"/missing-status", b"sh: /missing-status (errno 2)\r\n")
+    command(b"echo $?", b"127\r\n")
+    command(b"/bin/external-data", b"sh: /bin/external-data (errno 13)\r\n")
+    command(b"echo $?", b"126\r\n")
+    command(b"cat < /missing-status", b"sh: cat (errno 2)\r\n")
+    command(b"echo $?", b"1\r\n")
+    command(b"sh -c 'exit 003'")
+    command(b"   ")
+    command(b"# preserve status")
+    command(b"""echo "$?" '$?' \\$? x${?}y a#b # ignored""", b"3 $? $? x3y a#b\r\n")
+    command(b"sh -c 'exit 12' | sh -c 'exit 73'")
+    command(b"echo $?", b"73\r\n")
+    command(b"""echo "sh -c 'exit 44'" > /status-check""")
+    command(b"echo exit >> /status-check")
+    command(b"echo 'echo unreachable' >> /status-check")
+    command(b"sh /status-check")
+    command(b"echo $?", b"44\r\n")
+    command(b"sh -c 'exit 256'", b"sh: usage: exit [0-255]\r\n")
+    command(b"echo $?", b"2\r\n")
+    command(b"sh -c 'exit -- 99'")
+    console.send(b"exit\r")
+    # The monitor prints the encoded wait status, including the low signal byte.
+    console.expect(f"exit\r\nposix: status {99 << 8}, timer preemptions ".encode())
+    if not console.line().isdigit():
+        raise AssertionError("Missing timer count after interactive exit")
+    console.expect(PROMPT)
+    console.send(b"sh\r")
+    console.expect(b"sh\r\nsh$ ")
+
+
 def check_shell(console, build):
     """Exercise distinct ELF files, inherited endpoints, redirection and exec replacement."""
     console.send(b"sh\r")
@@ -320,10 +389,13 @@ def check_shell(console, build):
     console.send(b"\x03")
     console.expect(b"sh$ ")
 
-    console.send(b"echo discarded")
-    console.expect(b"echo discarded")
-    console.send(b"\x03")
-    console.expect(b"\r\nsh$ ")
+    # Interrupt between the last echo and the next read, including an empty prompt.
+    for fragment in (b"echo discarded", b"", b"x", b"echo cancel"):
+        if fragment:
+            console.send(fragment)
+            console.expect(fragment)
+        console.send(b"\x03")
+        console.expect(b"\r\nsh$ ")
     command(b"echo shell-alive", b"shell-alive\r\n")
 
     # Waiting on completed background work must retain its result until the shell collects it.
@@ -453,6 +525,16 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
         ], check=True)
         return target_object
 
+    def compile_cpp(name):
+        target_object = directory / (name + "-test.o")
+        subprocess.run([
+            *compiler, *target, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror",
+            "-ffreestanding", "-fno-exceptions", "-fno-rtti", "-fno-stack-protector",
+            "-fno-pic", "-fno-pie", "-DMINIOS_NATIVE_POSIX", "-I", str(MINIOS), "-c",
+            str(Path(__file__).with_name(name + ".cc")), "-o", str(target_object),
+        ], check=True)
+        return target_object
+
     def link_elf(name, *objects):
         program = directory / (name + ".elf")
         subprocess.run([
@@ -491,7 +573,8 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
     fd_capacity = link_elf("fd-capacity", compile_c("descriptor-capacity"), compile_c("io-ring"))
     events = link_elf("events", compile_c("events", "-DMINIOS_NATIVE_POSIX"))
     bench = link_elf("kernel-bench", compile_c("kernel-bench", "-DMINIOS_NATIVE_POSIX"),
-                     compile_c("ring-bench", "-DMINIOS_NATIVE_POSIX"))
+                     compile_c("ring-bench", "-DMINIOS_NATIVE_POSIX"), compile_cpp("timed-queue"),
+                     compile_cpp("network-cycle"), compile_cpp("resource-cycle"))
     simd = directory / "fpsimd-test.o"
     subprocess.run([
         *compiler, *target, "-c", str(Path(__file__).with_name("fpsimd-test.S")), "-o", str(simd),
@@ -504,10 +587,18 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
     links = link_elf("symlink-check", compile_c("symlink-check", "-DMINIOS_NATIVE_POSIX"))
     filesystem = link_elf("fs-capacity", compile_c("fs-capacity"))
     queues = link_elf("block-queues", compile_c("block-queues"))
+    ipv6 = link_elf("ipv6-test", compile_c("ipv6"))
+    cancel = link_elf("cancel-test", compile_c("cancel"))
+    volumes = link_elf("mount-test", compile_c("mount"))
     file_dma = link_elf("file-dma", compile_c("file-dma"))
     suspend = link_elf("suspend", compile_c("suspend"))
     containers = link_elf("containers", compile_c("container"))
-    posix_ready = link_elf("posix-ready", compile_c("posix-ready"))
+    launch = link_elf("launch", compile_cpp("launch"), directory / "user" / "crt.o")
+    netposix = link_elf("net-posix", compile_cpp("net-posix"), directory / "user" / "crt.o")
+    ipc = link_elf("ipc", compile_cpp("ipc"), directory / "user" / "crt.o")
+    group = link_elf("pthread-group", compile_c("pthread-group"))
+    posix_ready = link_elf("posix-ready", compile_c("posix-ready"),
+                           compile_cpp("directory-threads"))
     task_capacity = link_elf("task-capacity", compile_c("task-capacity", "-DMINIOS_NATIVE_POSIX"))
     schedule = link_elf("schedule", compile_c("schedule", "-DMINIOS_NATIVE_POSIX"))
     lifecycle = link_elf("lifecycle", compile_c("lifecycle"))
@@ -530,9 +621,14 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
         "--elf", "pty-check", str(pty),
         "--elf", "symlink-check", str(links),
         "--elf", "fs-capacity", str(filesystem),
+        "--elf", "ipv6-test", str(ipv6),
+        "--elf", "cancel-test", str(cancel),
+        "--elf", "mount-test", str(volumes),
         "--elf", "file-dma", str(file_dma), "--elf", "block-queues", str(queues),
         "--elf", "suspend", str(suspend),
         "--elf", "containers", str(containers),
+        "--elf", "net-posix", str(netposix), "--elf", "ipc", str(ipc),
+        "--elf", "launch", str(launch), "--elf", "pthread-group", str(group),
         "--elf", "posix-ready", str(posix_ready),
         "--elf", "task-capacity", str(task_capacity),
         "--elf", "schedule", str(schedule),
@@ -572,6 +668,7 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
         console.expect(b"MiniOS arm64\r\n" + PROMPT)
         console.send(b"sh\r")
         console.expect(b"sh\r\nsh$ ")
+        check_shell_status(console)
         console.send(b"/bin/external-data\r")
         console.expect(b"/bin/external-data\r\nsh: /bin/external-data (errno 13)\r\nsh$ ")
         console.send(b"external\r")
@@ -585,8 +682,38 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
                        b"runtime: positioned I/O, file resize and entropy OK\r\nsh$ ")
         console.send(b"pty-check\r")
         console.expect(b"pty-check\r\n" + PTY_REPORT + b"sh$ ")
+        console.send(b"net-posix\r")
+        console.expect(b"net-posix\r\n")
+        for operation in ("net-database", "addrinfo", "dual-dns", "reverse-dns", "tcp-message", "socket-expiry"):
+            samples = [int(console.line()) for _ in range(5)]
+            if min(samples) <= 0:
+                raise AssertionError(samples)
+            print(f"arm64 {operation} ns {samples}", flush=True)
+        console.expect(b"network OK\r\nsh$ ")
+        console.send(b"ipc\r")
+        console.expect(b"ipc\r\n")
+        for operation in ("environment", "shared-memory", "queue-wait", "resident-limit",
+                          "pin-limit", "nice-limit", "file-lock-limit", "core-limit",
+                          "descriptor-inheritance"):
+            samples = [int(console.line()) for _ in range(5)]
+            if min(samples) <= 0:
+                raise AssertionError(samples)
+            print(f"arm64 {operation} ns {samples}", flush=True)
+        console.expect(b"ipc OK\r\nsh$ ")
+        console.send(b"launch\r")
+        console.expect(b"launch\r\n")
+        for operation in ("spawnp", "fork-execvp"):
+            samples = [int(console.line()) for _ in range(5)]
+            if min(samples) <= 0:
+                raise AssertionError(samples)
+            print(f"arm64 {operation} ns {samples}", flush=True)
+        console.expect(b"launch OK\r\nsh$ ")
         console.send(b"posix-ready\r")
-        console.expect(b"posix-ready\r\n" + POSIX_READY_REPORT + b"sh$ ")
+        console.expect(b"posix-ready\r\n")
+        report = console.line()
+        if report + b"\r\n" != POSIX_READY_REPORT:
+            raise AssertionError(f"Unexpected POSIX probe result {report!r}")
+        console.expect(b"sh$ ")
         console.send(b"runtime console\r")
         console.expect(b"runtime console\r\npoll: waiting for UART\r\n")
         console.send(b"q")
@@ -600,6 +727,7 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
         console.expect(b"sh\r\nsh$ ")
         check_terminal(console, b"exec terminal")
 
+    check_pthread_group(settings, timeout, build)
     if posix_only:
         for cores in (1, 4):
             boot((*settings, f"SYSTEM_IMAGE={image}", f"SMP={cores}", "MEMORY=8M"),
@@ -722,10 +850,10 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
         console.send(b"exec kernel-bench\r")
         console.expect(b"exec kernel-bench\r\n")
         for label in KERNEL_WORKLOADS:
-            console.expect(label.encode() + b" ")
-            result = console.line()
-            if not result.isdigit() or not int(result):
-                raise AssertionError(f"Invalid benchmark result: {result!r}")
+            report = console.line()
+            name, _, result = report.partition(b" ")
+            if name != label.encode() or not result.isdigit() or not int(result):
+                raise AssertionError(f"Expected {label}, received {report!r}")
             print(f"arm64 QEMU SMP={cores} 8 MiB {label}: {int(result)} ns/op", flush=True)
         console.expect(b"posix: status 0, timer preemptions ")
         if not console.line().isdigit():
@@ -740,9 +868,14 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
 
     boot((*settings, f"SYSTEM_IMAGE={image}", "SMP=1", "MEMORY=8M"),
          "run-command", timeout, check_kernel_bench)
-    boot((*settings, f"SYSTEM_IMAGE={image}", "SMP=4", "GIC=3", "MEMORY=8M"),
-         "run-command", timeout, lambda console: check_kernel_bench(console, 4))
+    # Vary worker timing across cold boots. Single-page churn must leave room
+    # for process records during the seven-child burst on the 8 MiB machine.
+    for _ in range(3):
+        boot((*settings, f"SYSTEM_IMAGE={image}", "SMP=4", "GIC=3", "MEMORY=8M"),
+             "run-command", timeout, lambda console: check_kernel_bench(console, 4))
 
+    check_cancel(settings, timeout, build)
+    check_mounts(settings, timeout, build)
     check_block_queues(settings, timeout, build)
 
     def check_suspend(console, cores, reload):
@@ -966,6 +1099,8 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
         boot((*settings, f"SYSTEM_IMAGE={image}", f"SMP={cores}", f"GIC={gic}"),
              "run-command", timeout, lambda console: check_cores(console, cores))
     print("arm64 SMP: concurrent shared-memory pthreads on GICv2 and GICv3: PASS", flush=True)
+
+    check_common_slices(settings, timeout, build)
 
     def check_local_queries(console):
         console.expect(b"MiniOS arm64\r\n" + PROMPT)
@@ -1300,7 +1435,6 @@ def check_dhcp_dns(settings, timeout, uefi):
         "NETWORK_DNS=172.23.50.2", "NETWORK_LEASE=172.23.50.21",
     )
     name = b"\x06minios\x04test\x00"
-    question = name + struct.pack("!HH", 1, 1)
 
     with (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp,
           socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp):
@@ -1320,62 +1454,170 @@ def check_dhcp_dns(settings, timeout, uefi):
         def check(console):
             expect_arm64_boot(console, uefi)
             wait_ipv4(console, "172.23.50.21", "255.255.255.128", "172.23.50.1", "172.23.50.2")
-            console.send(b"sh\r")
-            console.expect(b"sh\r\nsh$ ")
-            command = f"exec host MiNiOS.test. 172.23.50.1 {port}".encode()
-            console.send(command + b"\r")
-            console.expect(command + b"\r\n")
-            query, peer = resolver.recvfrom(1024)
-            if query[2:12] != struct.pack("!5H", 0x0100, 1, 0, 0, 0) or query[12:] != question:
-                raise AssertionError(f"Unexpected DNS question {query!r}")
+            for kind, option, expected in ((1, "", "192.0.2.42"), (28, "-6 ", "2001:db8::42")):
+                question = name + struct.pack("!HH", kind, 1)
+                packed = socket.inet_pton(socket.AF_INET if kind == 1 else socket.AF_INET6, expected)
+                console.send(b"sh\r")
+                console.expect(b"sh\r\nsh$ ")
+                command = f"exec host {option}MiNiOS.test. 172.23.50.1 {port}".encode()
+                console.send(command + b"\r")
+                console.expect(command + b"\r\n")
+                query, peer = resolver.recvfrom(1024)
+                if query[2:12] != struct.pack("!5H", 0x0100, 1, 0, 0, 0) or query[12:] != question:
+                    raise AssertionError(f"Unexpected DNS question {query!r}")
 
-            def record(owner, kind, data):
-                return owner + struct.pack("!HHIH", kind, 1, 60, len(data)) + data
+                def record(owner, kind, data):
+                    return owner + struct.pack("!HHIH", kind, 1, 60, len(data)) + data
 
-            # CNAME RDATA references the second question label. The A owner points back
-            # to the resulting compressed alias. The unrelated A answer must be ignored.
-            reference = b"\xc0\x0c"
-            alias = b"\x04edge\xc0\x13"
-            alias_offset = 12 + len(question) + 12
-            alias_reference = struct.pack("!H", 0xc000 | alias_offset)
-            answers = record(reference, 5, alias)
-            answers += record(b"\x09unrelated\xc0\x13", 1, bytes((192, 0, 2, 99)))
-            answers += record(alias_reference, 1, bytes((192, 0, 2, 42)))
-            response = struct.pack("!5H", 0x8180, 1, 3, 0, 0) + question + answers
-            resolver.sendto(bytes((query[0] ^ 0xff, query[1])) + response, peer)
-            resolver.sendto(query[:2] + response, peer)
-            console.expect(b"192.0.2.42\r\nposix: status 0, timer preemptions 0\r\n" + PROMPT)
+                # The answer owner points into the compressed CNAME target.
+                reference = b"\xc0\x0c"
+                alias = b"\x04edge\xc0\x13"
+                alias_offset = 12 + len(question) + 12
+                alias_reference = struct.pack("!H", 0xc000 | alias_offset)
+                answers = record(reference, 5, alias)
+                answers += record(b"\x09unrelated\xc0\x13", 1, bytes((192, 0, 2, 99)))
+                answers += record(alias_reference, kind, packed)
+                answers += record(alias_reference, kind, packed)
+                answers += record(alias_reference, 1 if kind == 28 else 28, bytes(4 if kind == 28 else 16))
+                response = struct.pack("!5H", 0x8180, 1, 5, 0, 0) + question + answers
+                resolver.sendto(bytes((query[0] ^ 0xff, query[1])) + response, peer)
+                wrong = name + struct.pack("!HH", 1 if kind == 28 else 28, 1)
+                resolver.sendto(query[:2] + response.replace(question, wrong, 1), peer)
+                malformed = struct.pack("!5H", 0x8180, 1, 2, 0, 0) + question
+                malformed += record(reference, kind, bytes(len(packed))) + record(reference, kind, packed[1:])
+                resolver.sendto(query[:2] + malformed, peer)
+                resolver.sendto(query[:2] + response, peer)
+                console.expect(expected.encode() + b"\r\nposix: status 0, timer preemptions 0\r\n" + PROMPT)
 
-            console.send(b"sh\r")
-            console.expect(b"sh\r\nsh$ ")
-            console.send(command + b"\r")
-            console.expect(command + b"\r\n")
-            query, peer = resolver.recvfrom(1024)
-            truncated = struct.pack("!5H", 0x8380, 1, 0, 0, 0) + question
-            resolver.sendto(query[:2] + truncated, peer)
+                console.send(b"sh\r")
+                console.expect(b"sh\r\nsh$ ")
+                console.send(command + b"\r")
+                console.expect(command + b"\r\n")
+                query, peer = resolver.recvfrom(1024)
+                truncated = struct.pack("!5H", 0x8380, 1, 0, 0, 0) + question
+                resolver.sendto(query[:2] + truncated, peer)
 
-            def read_exact(connection, size):
-                data = bytearray()
-                while len(data) < size:
-                    chunk = connection.recv(size - len(data))
-                    if not chunk:
-                        raise AssertionError("EOF inside a length-framed DNS message")
-                    data.extend(chunk)
-                return data
+                def read_exact(connection, size):
+                    data = bytearray()
+                    while len(data) < size:
+                        chunk = connection.recv(size - len(data))
+                        if not chunk:
+                            raise AssertionError("EOF inside a length-framed DNS message")
+                        data.extend(chunk)
+                    return data
 
-            connection, _ = stream_resolver.accept()
-            with connection:
-                connection.settimeout(timeout)
-                (size,) = struct.unpack("!H", read_exact(connection, 2))
-                if read_exact(connection, size) != query:
-                    raise AssertionError("TCP resolver received a different DNS question")
-                connection.sendall(struct.pack("!H", len(response) + 2) + query[:2] + response)
-            console.expect(b"192.0.2.42\r\nposix: status 0, timer preemptions 0\r\n" + PROMPT)
+                connection, _ = stream_resolver.accept()
+                with connection:
+                    connection.settimeout(timeout)
+                    (size,) = struct.unpack("!H", read_exact(connection, 2))
+                    if read_exact(connection, size) != query:
+                        raise AssertionError("TCP resolver received a different DNS question")
+                    connection.sendall(struct.pack("!H", len(response) + 2) + query[:2] + response)
+                console.expect(expected.encode() + b"\r\nposix: status 0, timer preemptions 0\r\n" + PROMPT)
 
 
         launch = "run-uefi-system-command" if uefi else "run-net-command"
         boot((*settings, *network, *forwards), launch, max(timeout, 15) if uefi else timeout, check)
-    print("arm64 DHCP nondefault subnet, resolver files, DNS CNAME and TCP fallback: PASS", flush=True)
+    print("arm64 DHCP nondefault subnet, resolver files, DNS A/AAAA, CNAME and TCP fallback: PASS", flush=True)
+
+
+def check_common_slices(settings, timeout, build):
+    """Run the same six-thread workload as the foreground SMP ports."""
+    image = Path(build) / "arm64" / "expanded.img"
+    for cores in (1, 2, 4):
+        def check(console):
+            expect_arm64_boot(console, False)
+            for program in ("parallel", "compute"):
+                samples = []
+                for _ in range(5):
+                    console.send(b"sh\r")
+                    console.expect(b"sh\r\nsh$ ")
+                    start = time.monotonic_ns()
+                    console.send(f"exec smp {program}\r".encode())
+                    console.expect(f"exec smp {program}\r\nposix: status 0, timer preemptions ".encode())
+                    console.line()
+                    console.expect(PROMPT)
+                    samples.append(time.monotonic_ns() - start)
+                print(f"arm64 SMP={cores} {program} ns {samples}", flush=True)
+
+        boot((*settings, f"SYSTEM_IMAGE={image}", "MEMORY=8M", f"SMP={cores}", "GIC=3"),
+             "run-command", timeout, check)
+
+
+def check_pthread_group(settings, timeout, build):
+    """Run six participants through repeated reader and writer phases."""
+    image = Path(build) / "arm64" / "expanded.img"
+    for cores in (1, 4):
+        def check(console):
+            expect_arm64_boot(console, False)
+            console.send(b"sh\r")
+            console.expect(b"sh\r\nsh$ ")
+            console.send(b"exec pthread-group\r")
+            console.expect(b"exec pthread-group\r\n")
+            samples = [int(console.line()) for _ in range(5)]
+            forks = [int(console.line()) for _ in range(5)]
+            if min(forks) <= 0:
+                raise AssertionError(forks)
+            print(f"arm64 SMP={cores} atfork ns {forks}", flush=True)
+            if min(samples) <= 0:
+                raise AssertionError(samples)
+            console.expect(b"posix: status 0, timer preemptions ")
+            console.line()
+            console.expect(PROMPT)
+            print(f"arm64 SMP={cores} pthread-group ns {samples}", flush=True)
+
+        boot((*settings, f"SYSTEM_IMAGE={image}", "MEMORY=8M", f"SMP={cores}", "GIC=3"),
+             "run-command", timeout, check)
+
+
+def check_cancel(settings, timeout, build):
+    """Exercise blocked, deferred and asynchronous cancellation on independent boots."""
+    image = Path(build) / "arm64" / "expanded.img"
+    for cores in (1, 4):
+        def check(console):
+            expect_arm64_boot(console, False)
+            samples = []
+            for _ in range(5):
+                console.send(b"sh\r")
+                console.expect(b"sh\r\nsh$ ")
+                start = time.monotonic_ns()
+                console.send(b"exec cancel-test\r")
+                console.expect(b"exec cancel-test\r\n")
+                console.expect(b"posix: status 0, timer preemptions ")
+                console.line()
+                console.expect(PROMPT)
+                samples.append(time.monotonic_ns() - start)
+            print(f"arm64 SMP={cores} cancel ns {samples}", flush=True)
+
+        boot((*settings, f"SYSTEM_IMAGE={image}", "MEMORY=8M", f"SMP={cores}", "GIC=3"),
+             "run-command", timeout, check)
+
+
+def check_mounts(settings, timeout, build):
+    """Commit a mounted tree, then reload the same disk in a new machine."""
+    image = Path(build) / "arm64" / "expanded.img"
+    volume = Path(build) / "mount-test.raw"
+    for cores in (1, 4):
+        volume.write_bytes(bytes(1024 * 1024))
+        for restart in (False, True):
+            def check(console):
+                expect_arm64_boot(console, False)
+                console.send(b"sh\r")
+                console.expect(b"sh\r\nsh$ ")
+                console.send(b"exec mount-test\r")
+                console.expect(b"exec mount-test\r\n")
+                if restart:
+                    samples = [int(console.line()) for _ in range(10)]
+                    if min(samples) <= 0:
+                        raise AssertionError(samples)
+                    print(f"arm64 mount SMP={cores} minivol ns {samples[:5]} tmpfs ns {samples[5:]}",
+                          flush=True)
+                console.expect(b"posix: status 0, timer preemptions ")
+                console.line()
+                console.expect(PROMPT)
+
+            boot((*settings, f"DISK={volume}", f"SYSTEM_IMAGE={image}", "MEMORY=8M",
+                  f"SMP={cores}", "GIC=3"), "run-disk-command", timeout, check)
 
 
 def check_block_queues(settings, timeout, build):
@@ -1756,9 +1998,11 @@ def check_foreground(settings, timeout, build, arch):
     wrong.write_bytes(content)
     image = directory / "foreground-system.img"
     items = ["--file", "shared-data", str(asset), "--elf", "wrong-machine", str(wrong)]
-    probes = ("checks", "fault", "code", "guard", "spin", "wait")
+    probes = ("checks", "fault", "code", "guard", "spin", "wait", "threads", "fork")
     if arch not in ("mips", "mipsel"):
         probes += ("noexec",)
+    if arch in ("armv7", "armv7-thumb", "x86", "x64", "mips", "mipsel"):
+        probes += ("parallel", "compute", "remote", "migrate")
     for name in probes:
         items.extend(("--elf", name, str(directory / "user" / f"probe-{name.upper()}.elf")))
     subprocess.run([
@@ -1781,6 +2025,20 @@ def check_foreground(settings, timeout, build, arch):
         if int(peak) < 6 or failed != b"failed" or errors != b"0":
             raise AssertionError("Unexpected foreground descriptor accounting")
         console.expect(PROMPT)
+        samples = []
+        for _ in range(5):
+            start = time.monotonic_ns()
+            console.command(b"run threads", b"user: status 0\r\n")
+            samples.append(time.monotonic_ns() - start)
+        print(f"{arch} foreground preemption and join ns {samples}", flush=True)
+        console.command(b"mem", b"free pages 16/16\r\n")
+        samples = []
+        for _ in range(5):
+            start = time.monotonic_ns()
+            console.command(b"run fork", b"user: status 0\r\n")
+            samples.append(time.monotonic_ns() - start)
+        print(f"{arch} foreground fork and wait ns {samples}", flush=True)
+        console.command(b"mem", b"free pages 16/16\r\n")
         for name, status in ((b"fault", 139), (b"code", 139), (b"guard", 139), (b"spin", 124)):
             console.command(b"run " + name, f"user: status {status}\r\n".encode())
         if "noexec" in probes:
@@ -1800,6 +2058,8 @@ def check_foreground(settings, timeout, build, arch):
         latency = time.monotonic_ns() - wake
         time.sleep(0.01)
         console.send(b"B")
+        console.expect(b"child parked\r\n")
+        console.send(b"C")
         console.expect(b"user: status 124\r\n" + PROMPT)
         print(f"{arch} foreground timers {elapsed} ns, serial response {latency} ns", flush=True)
         console.command(b"sleep 15", b"slept\r\n")
@@ -1807,6 +2067,58 @@ def check_foreground(settings, timeout, build, arch):
     custom = (*settings, f"SYSTEM_IMAGE={image}")
     make(*custom, "all")
     boot(custom, "run-command", timeout, check)
+
+    if arch in ("armv7", "armv7-thumb", "x86", "x64", "mips", "mipsel"):
+        for cores in (1, 2, 4, 8):
+            def parallel(console):
+                console.expect(f"MiniOS {arch}\r\n".encode() + PROMPT)
+                expected = f"{cores}\r\nuser: status 0\r\n".encode()
+                for program in ("parallel", "compute"):
+                    samples = []
+                    for _ in range(5):
+                        start = time.monotonic_ns()
+                        console.command(f"run {program}".encode(), expected)
+                        samples.append(time.monotonic_ns() - start)
+                    print(f"{arch} SMP={cores} {program} ns {samples}", flush=True)
+                console.command(b"mem", b"free pages 16/16\r\n")
+                if cores > 1:
+                    slices = []
+                    for _ in range(20):
+                        start = time.monotonic_ns()
+                        console.command(b"run migrate", b"user: status 0\r\n")
+                        slices.append(time.monotonic_ns() - start)
+                        console.command(b"run parallel", expected)
+                        console.command(b"run compute", expected)
+                        console.command(b"run threads", b"user: status 0\r\n")
+                        console.command(b"run remote", b"user: status 139\r\n")
+                        console.command(b"run fork", b"user: status 0\r\n")
+                        console.command(b"mem", b"free pages 16/16\r\n")
+                    print(f"{arch} SMP={cores} migrate ns {slices}", flush=True)
+                    print(f"{arch} SMP={cores} 20 fault and reuse cycles: PASS", flush=True)
+
+            boot((*custom, f"SMP={cores}"), "run-command", timeout, parallel)
+
+    if arch in ("x86", "x64"):
+        # Exercise non-power-of-two APIC sets and the alternate 32-bit page directory.
+        for cores in (3, 5, 6, 7, 2):
+            if cores == 2 and arch == "x64":
+                continue
+
+            def topology(console):
+                console.expect(f"MiniOS {arch}\r\n".encode() + PROMPT)
+                for _ in range(3):
+                    console.command(b"run migrate", b"user: status 0\r\n")
+                    console.command(b"run compute", f"{cores}\r\nuser: status 0\r\n".encode())
+                    console.command(b"run remote", b"user: status 139\r\n")
+                    console.command(b"run fork", b"user: status 0\r\n")
+                    console.command(b"mem", b"free pages 16/16\r\n")
+
+            options = (*custom, f"SMP={cores}")
+            if cores == 2:
+                options += ("emulator=qemu-system-i386 -machine pc -cpu qemu32,-pae,-nx",)
+            boot(options, "run-command", timeout, topology)
+            print(f"{arch} SMP={cores} {'basic paging' if cores == 2 else 'APIC routing'}: PASS",
+                  flush=True)
 
     corrupt = directory / "foreground-corrupt.img"
     contents = bytearray(image.read_bytes())
@@ -1820,7 +2132,7 @@ def check_foreground(settings, timeout, build, arch):
 
     make(*custom, "all")
     boot(custom, "run-command", timeout, reject)
-    print(f"{arch} native ELF, VFS, poll, sparse descriptors, protected memory, watchdog and image CRC: PASS", flush=True)
+    print(f"{arch} native ELF, fork, preemption, join, VFS, poll, sparse descriptors, protected memory, watchdog and image CRC: PASS", flush=True)
 
 
 def smoke(arch, build, timeout, network, musl_sysroot, desktop, micropython_elf, uefi, scan_cpus=129):
@@ -1858,6 +2170,7 @@ def smoke(arch, build, timeout, network, musl_sysroot, desktop, micropython_elf,
             check_desktop(make, boot, graphical, timeout, build, MINIOS, python=python_image is not None,
                           uefi=uefi, pty=True)
         if network:
+            check_ipv6(settings, timeout, build, boot, expect_arm64_boot, PROMPT)
             check_dhcp_timers(build)
             check_tcp_stream(build)
             network_settings = (*settings, f"DISK={Path(build) / 'smoke-data.raw'}")
@@ -1923,6 +2236,7 @@ def main():
         check_runtime_memory(build)
         check_object_pool(build)
         check_writeback(build)
+        check_volume(build)
         check_scheduler_queues(build)
         check_driver_bus(build)
         for arch in options.arch or arches:

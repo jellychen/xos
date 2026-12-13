@@ -1,16 +1,19 @@
 /**
  * @file canvas-layer.cc
- * @brief Cropped CPU layers, isolated filtering, and save-stack composition.
+ * @brief Cropped CPU and device layers, isolated filtering, and save-stack composition.
  */
 
 #include "canvas-layer.h"
+#if defined(XOS_PICASSO_HAS_XPU)
+#include "../xpu/core/renderer.h"
+#endif
 #include "canvas-recorder.h"
 #include "recorded-command.h"
 
 #include "composite.h"
 #include "failure.h"
 #include "rasterizer.h"
-#include "../geometry/path-operation.h"
+#include "../geometry/path-geometry.h"
 #include "../geometry/raster-bounds.h"
 #include "../geometry/rasterize.h"
 
@@ -175,13 +178,45 @@ void Canvas::SaveLayer(Rect bounds, const Paint& paint) {
  */
 void Canvas::BeginLayer(std::optional<Rect> bounds, const Paint& paint) {
 #if defined(XOS_PICASSO_HAS_XPU)
-    UseRaster();
+    /*
+     * Validate the complete restore operation before changing the save stack.
+     * An unavailable device pass must never start a CPU group on this canvas.
+     */
+    const bool                keepDevice = device_ != nullptr;
+    Xpu::Detail::LayerEffects operations;
+    if (keepDevice) {
+        if (!device_->SupportsLayers()) {
+            throw Xpu::UnsupportedOperation("GPU offscreen attachment");
+        }
+        operations.operation_ = paint.operation_;
+        if (!operations.SetColor(paint.layer_color_filter_.get())) {
+            throw Xpu::UnsupportedOperation("GPU layer color matrix");
+        }
+        operations.backdrop_ =
+            Detail::BoxKernel::ForBlur(paint.background_blur_.get(), operations.halo_);
+        operations.content_ =
+            Detail::BoxKernel::ForBlur(paint.content_blur_.get(), operations.halo_);
+        if ((paint.content_blur_ && !operations.content_ &&
+             paint.content_blur_->PixelSupport() != std::pair{0, 0}) ||
+            (paint.background_blur_ && !operations.backdrop_ &&
+             paint.background_blur_->PixelSupport() != std::pair{0, 0})) {
+            throw Xpu::UnsupportedOperation("GPU blur support exceeds the device tile");
+        }
+        /*
+         * An identity backdrop still groups the foreground with the saved pixels
+         * before opacity is applied. Preserve the group without filtering it.
+         */
+        if (paint.background_blur_ && !operations.backdrop_) {
+            operations.backdrop_.emplace();
+        }
+        if (!device_->SupportsEffects(operations)) {
+            throw Xpu::UnsupportedOperation("GPU layer filter combination");
+        }
+    }
+#else
+    constexpr bool keepDevice = false;
 #endif
-    auto  layer         = std::make_unique<Layer>();
-    auto& record        = *layer;
-    record.target_      = raster_;
-    record.paint_       = paint;
-    record.output_clip_ = state_.clip_;
+    auto outputClip = ClipOutline();
 
     /*
      * Preserve precise rotated or fractional edges for restoration. An axis-aligned
@@ -196,28 +231,59 @@ void Canvas::BeginLayer(std::optional<Rect> bounds, const Paint& paint) {
         local.AddRectangle({bounds->x_, bounds->y_}, bounds->width_, bounds->height_);
         const auto matrix  = RasterTransform();
         auto       outline = TransformPath(local, matrix);
-        if (record.output_clip_) {
-            outline = CombinePaths(outline, *record.output_clip_, PathOperation::INTERSECTION);
+        if (outputClip) {
+            outline = Detail::ResolveDrawPath(
+                outline,
+                *outputClip,
+                PathOperation::INTERSECTION,
+                outline.ResolveFillRule(),
+                outputClip->ResolveFillRule(),
+                paint.tolerance_);
         } else {
             const Point a = matrix.Map({bounds->x_, bounds->y_});
             const Point b = matrix.Map({bounds->x_ + bounds->width_, bounds->y_ + bounds->height_});
             aligned       = matrix.xy_ == 0.0 && matrix.yx_ == 0.0 && IsPixelAligned(a, b);
         }
-        record.output_clip_ = std::make_shared<const Path>(std::move(outline));
+        outputClip = std::make_shared<const Path>(std::move(outline));
     }
     if (bounds && (bounds->width_ == 0 || bounds->height_ == 0)) {
-        record.output_clip_ = std::make_shared<const Path>();
+        outputClip = std::make_shared<const Path>();
     }
-    const auto crop = CropBounds(record.output_clip_.get(), *raster_);
-    record.x_       = crop.left_;
-    record.y_       = crop.top_;
-    record.content_.emplace(
-        crop.IsEmpty() || paint.opacity_ == 0 ? 0 : crop.right_ - crop.left_,
-        crop.IsEmpty() || paint.opacity_ == 0 ? 0 : crop.bottom_ - crop.top_);
-    if (aligned) {
-        record.output_clip_.reset();
+    const auto crop   = CropBounds(outputClip.get(), *raster_);
+    const bool empty  = crop.IsEmpty() || paint.opacity_ == 0;
+    const int  width  = empty ? 0 : crop.right_ - crop.left_;
+    const int  height = empty ? 0 : crop.bottom_ - crop.top_;
+#if defined(XOS_PICASSO_HAS_XPU)
+    /*
+     * A discarded empty group still isolates clears from its parent. Its
+     * one-pixel attachment is never composed or exposed as a root snapshot.
+     */
+    Xpu::Detail::Renderer* child = nullptr;
+    if (keepDevice) {
+        child = device_->BeginLayer(std::max(1, width), std::max(1, height));
+        if (!child) {
+            throw Xpu::UnsupportedOperation("GPU offscreen target");
+        }
     }
-    if (paint.background_blur_ && !record.content_->Pixels().empty()) {
+#endif
+
+    /*
+     * The CPU tile has no result cache because it is consumed only once.
+     */
+    auto  layer    = std::make_unique<Layer>(width, height, keepDevice);
+    auto& record   = *layer;
+    record.target_ = raster_;
+    record.paint_  = paint;
+    record.x_      = crop.left_;
+    record.y_      = crop.top_;
+#if defined(XOS_PICASSO_HAS_XPU)
+    record.parent_  = device_;
+    record.effects_ = operations;
+#endif
+    if (!aligned) {
+        record.output_clip_ = std::move(outputClip);
+    }
+    if (!keepDevice && paint.background_blur_ && !record.content_.Pixels().empty()) {
         record.background_ = CaptureBackdrop(*raster_, crop, *paint.background_blur_);
     }
 
@@ -225,7 +291,13 @@ void Canvas::BeginLayer(std::optional<Rect> bounds, const Paint& paint) {
      * Clip the group once on restore so overlapping draws share the same edge coverage.
      */
     saved_.emplace_back(state_, std::move(layer));
-    raster_ = &*record.content_;
+#if defined(XOS_PICASSO_HAS_XPU)
+    if (child) {
+        device_ = child;
+        ++device_layers_;
+    }
+#endif
+    raster_ = &record.content_;
     state_.origin_.x_ += record.x_;
     state_.origin_.y_ += record.y_;
     ResetClip();
@@ -237,9 +309,32 @@ void Canvas::BeginLayer(std::optional<Rect> bounds, const Paint& paint) {
  */
 void Canvas::CompositeLayer(const Layer& record) {
     const auto& paint = record.paint_;
-    if (record.content_->Pixels().empty()) {
+    if (record.content_.Width() == 0 || record.content_.Height() == 0) {
         return;
     }
+
+#if defined(XOS_PICASSO_HAS_XPU)
+    if (record.parent_) {
+        /*
+         * A hardware group reaches the parent through an attachment dependency.
+         * The CPU filter and compositor below only accept software groups.
+         */
+        const auto&              content = record.content_;
+        const auto*              clip    = record.output_clip_.get();
+        Xpu::Detail::PixelSource source{content, record.x_, record.y_, false, &record.effects_};
+        device_->BindLayer(source);
+        record.parent_->DrawSource(
+            source,
+            {record.x_, record.y_, record.x_ + content.Width(), record.y_ + content.Height()},
+            clip,
+            clip ? clip->ResolveFillRule() : FillRule::WINDING,
+            paint.antialias_ == Antialias::GRAY,
+            paint.tolerance_,
+            paint.opacity_ * 0x01010101u,
+            false);
+        return;
+    }
+#endif
 
     /*
      * Finish all potentially allocating operations before modifying the parent.
@@ -247,16 +342,17 @@ void Canvas::CompositeLayer(const Layer& record) {
      */
     std::unique_ptr<Image> filtered;
     if (paint.content_blur_) {
-        filtered = paint.content_blur_->Apply(*record.content_);
+        filtered = paint.content_blur_->Apply(record.content_);
     }
     if (paint.layer_color_filter_) {
-        if (!filtered) {
-            filtered = std::make_unique<Image>(record.content_->Width(), record.content_->Height());
-            std::ranges::copy(record.content_->Pixels(), filtered->Pixels().begin());
+        if (filtered) {
+            paint.layer_color_filter_->Apply(*filtered);
+        } else {
+            filtered = std::make_unique<Image>(record.content_.Width(), record.content_.Height());
+            paint.layer_color_filter_->Apply(record.content_, *filtered);
         }
-        paint.layer_color_filter_->Apply(*filtered);
     }
-    const Image& content = filtered ? *filtered : *record.content_;
+    const Image& content = filtered ? *filtered : record.content_;
     Image&       parent  = *record.target_;
     if (!record.output_clip_ && !record.background_) {
         Detail::RasterBlit(
@@ -288,17 +384,15 @@ void Canvas::CompositeLayer(const Layer& record) {
      */
     /**
      * @brief Applies coverage and compositing to corresponding spans of a saved layer.
-     * @param region Bounds in layer-local pixels.
-     * @param mask Geometric layer coverage.
+     * @details The region is in parent pixels and its mask is geometric coverage from 0 to 255.
      */
     auto compose = [&](Detail::RasterBounds region, unsigned mask) {
         const unsigned coverage = (mask * paint.opacity_ + 127) / 255;
         const auto     count    = static_cast<std::size_t>(region.right_ - region.left_);
         for (int y = region.top_; y < region.bottom_; ++y) {
-            const auto offset = y * width + region.left_;
+            const auto offset = (y - record.y_) * width + (region.left_ - record.x_);
             const auto src    = pixels.subspan(offset, count);
-            const auto dst =
-                parentPixels.subspan((record.y_ + y) * stride + record.x_ + region.left_, count);
+            const auto dst    = parentPixels.subspan(y * stride + region.left_, count);
             if (backdrop.empty()) {
                 Detail::CompositeImageSpan(dst, src, coverage, paint.operation_);
             } else if (coverage == 255) {
@@ -318,17 +412,21 @@ void Canvas::CompositeLayer(const Layer& record) {
             }
         }
     };
-    const Detail::RasterBounds bounds{0, 0, content.Width(), content.Height()};
+    /*
+     * Preserve the parent-space coordinates used by the device mesh. Shifting
+     * the clip before integration can change rounding at half-coverage ties.
+     * Only translate the index into the cropped foreground and backdrop.
+     */
+    const Detail::RasterBounds bounds{
+        record.x_, record.y_, record.x_ + content.Width(), record.y_ + content.Height()};
     if (!record.output_clip_) {
         compose(bounds, 255);
         return;
     }
-    const Path local =
-        TransformPath(*record.output_clip_, {.tx_ = -double(record.x_), .ty_ = -double(record.y_)});
     Detail::RasterizePath(
-        local,
+        *record.output_clip_,
         bounds,
-        local.ResolveFillRule(),
+        record.output_clip_->ResolveFillRule(),
         paint.antialias_,
         paint.tolerance_,
         &compose,
@@ -370,6 +468,11 @@ void Canvas::DiscardState() noexcept {
     auto& [parent, layer] = saved_.back();
     if (layer) {
         raster_ = layer->target_;
+#if defined(XOS_PICASSO_HAS_XPU)
+        if (layer->parent_) {
+            device_ = layer->parent_;
+        }
+#endif
     }
     state_ = std::move(parent);
     saved_.pop_back();

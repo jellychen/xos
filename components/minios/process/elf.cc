@@ -9,6 +9,7 @@
 #include "process/elf-reader.h"
 
 namespace XOS::MiniOS::Detail {
+
 namespace {
 
 /**
@@ -19,22 +20,27 @@ struct Segment {
      * @brief First virtual address.
      */
     uintptr_t address_;
+
     /**
      * @brief Page-aligned beginning of the mapping.
      */
     uintptr_t base_;
+
     /**
      * @brief Number of frames, including a possible zero-filled tail.
      */
     size_t pages_;
+
     /**
      * @brief Byte offset of initialized data in the executable.
      */
     size_t offset_;
+
     /**
      * @brief Initialized bytes present in the file.
      */
     size_t bytes_;
+
     /**
      * @brief Final permission for the full page range.
      */
@@ -62,7 +68,9 @@ bool SupportsBase(uintptr_t base, bool compatAbi) noexcept {
     if (!compatAbi) {
         return base == kUserBase;
     }
-    return base == kCompatUserBase || (base >= kCompatLowFirst && base < kCompatLowEnd);
+
+    return base == kLargeImageBase || base == kCompatUserBase ||
+           (base >= kCompatLowFirst && base < kCompatLowEnd);
 }
 
 }  // namespace
@@ -117,13 +125,17 @@ int LoadElf(
         if (memorySize == 0) {
             continue;
         }
-        // Keep all load segments inside the image prefix of one board-safe aperture.
-        const uintptr_t  candidate  = address & ~(kUserAperture - 1);
-        constexpr size_t imageBytes = kMapEnd - kUserBase;
-        const uintptr_t  relative   = address - candidate;
-        if (!SupportsBase(candidate, compatAbi) || (loaded != 0 && candidate != base) || flags < 4 ||
-            flags > 6 || relative >= imageBytes || address % kUserPage != fileOffset % kUserPage ||
-            memorySize > imageBytes - relative) {
+
+        /*
+         * Keep all load segments inside the image prefix of one board-safe aperture.
+         */
+        const bool large = compatAbi && address >= kLargeImageBase && address < kExtendedMapEnd;
+        const uintptr_t candidate = large ? kLargeImageBase : address & ~(kUserAperture - 1);
+        const size_t imageBytes   = large ? kExtendedMapEnd - kLargeImageBase : kMapEnd - kUserBase;
+        const uintptr_t relative  = address - candidate;
+        if (!SupportsBase(candidate, compatAbi) || (loaded != 0 && candidate != base) ||
+            flags < 4 || flags > 6 || relative >= imageBytes ||
+            address % kUserPage != fileOffset % kUserPage || memorySize > imageBytes - relative) {
             return -kExecFormat;
         }
         base = candidate;
@@ -148,10 +160,14 @@ int LoadElf(
                 return -kExecFormat;
             }
         }
-        // TLS, RELRO and unwind metadata do not consume entries in the load plan.
+
+        /*
+         * TLS, RELRO and unwind metadata do not consume entries in the load plan.
+         */
         if (loaded == sizeof(plan) / sizeof(plan[0])) {
             return -kExecFormat;
         }
+
         const size_t end = segment.base_ - base + segment.pages_ * kUserPage;
         if (end > imageExtent) {
             imageExtent = end;
@@ -164,11 +180,18 @@ int LoadElf(
     if (!executableEntry || start % 4 != 0) {
         return -kExecFormat;
     }
-    space.Initialize(base, imageExtent);
+    if (base == kLargeImageBase) {
+        space.Initialize(kCompatUserBase, 0);
+    } else {
+        space.Initialize(base, imageExtent);
+    }
     for (size_t index = 0; index < loaded; ++index) {
         const Segment& segment = plan[index];
-        // The partial last file page must be private while loading the payload.
-        // Entirely zero-filled pages can share one frame until their first write.
+
+        /*
+         * The partial last file page must be private while loading the payload.
+         * Entirely zero-filled pages can share one frame until their first write.
+         */
         const size_t initialized =
             segment.bytes_
                 ? (segment.address_ - segment.base_ + segment.bytes_ + kUserPage - 1) / kUserPage

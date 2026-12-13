@@ -20,6 +20,8 @@
 
 namespace XOS::Picasso {
 
+class ImageEffects;
+
 namespace Detail {
 class ImagePattern;
 }
@@ -117,7 +119,10 @@ public:
     void SetStyle(PaintStyle style) noexcept;
 
     /**
-     * @brief Sets the blend operator.
+     * @brief Sets the blend operator for covered pixels.
+     * @details Zero shape or mask coverage preserves the destination for every operator.
+     * To blend the transparent exterior too, set the operator on a saved layer and
+     * draw the source into that layer with source-over before restoring it.
      * @param operation Source and destination compositing rule.
      */
     void SetOperator(BlendOperator operation) noexcept;
@@ -169,6 +174,15 @@ public:
      * @param filter Pixel sampling under scaling or fractional placement.
      */
     void SetImageFilter(ImageFilter filter) noexcept;
+
+    /**
+     * @brief Snapshot effects applied to DrawImage and DrawMask before sampling.
+     * @details Stages run in source pixels. Mask drawing extracts alpha after
+     * filtering. Layer filters and image patterns have independent settings.
+     * @param effects Source stages to copy, or null to clear the sequence.
+     * @throws std::bad_alloc If the immutable copy cannot be allocated.
+     */
+    void SetImageEffects(const ImageEffects* effects);
 
     /**
      * @brief Sets the curve approximation tolerance for drawing.
@@ -254,6 +268,11 @@ private:
      * @brief Reconstruction filter used for transformed images.
      */
     ImageFilter image_filter_ = ImageFilter::BILINEAR;
+
+    /**
+     * @brief Immutable source effects shared with copied paints and recorded commands.
+     */
+    std::shared_ptr<const ImageEffects> image_effects_;
 
     /**
      * @brief Maximum curve approximation deviation.

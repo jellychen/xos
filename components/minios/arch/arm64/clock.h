@@ -12,7 +12,9 @@
 
 namespace XOS::MiniOS::Detail {
 
-// The physical timer is separate from the scheduler's virtual time-slice timer.
+/*
+ * The physical timer is separate from the scheduler's virtual time-slice timer.
+ */
 constexpr unsigned kDeadlineTimerIrq = 30;
 
 /**
@@ -26,10 +28,14 @@ void InitializeClock() noexcept;
  */
 [[nodiscard]] uint64_t CounterNow() noexcept;
 
-/** @brief Cumulative suspend duration in counter ticks. */
+/**
+ * @brief Cumulative suspend duration in counter ticks.
+ */
 [[nodiscard]] uint64_t SuspendedTicks() noexcept;
 
-/** @brief Freeze monotonic time across the idle interval while preserving boot time. */
+/**
+ * @brief Freeze monotonic time across the idle interval while preserving boot time.
+ */
 void ResumeClock(uint64_t start) noexcept;
 
 /**

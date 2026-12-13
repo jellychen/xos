@@ -195,6 +195,8 @@ public:
 
     /**
      * @brief Tests a point against the implicitly closed path in local coordinates.
+     * @details Within a curve's control bounds, horizontal ray intersections
+     * within 1/4096 path unit of the query count as boundary hits.
      * @param point Query in path units.
      * @param rule Interior winding convention.
      * @param tolerance Legacy tolerance checked for compatibility.
