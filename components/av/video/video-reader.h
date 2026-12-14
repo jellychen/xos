@@ -7,7 +7,7 @@
 #define XOS_AV_VIDEO_READER_H
 
 #include "../error.h"
-#include "video-frame.h"
+#include "video-surface.h"
 #include "media-source.h"
 #include "video-decode-options.h"
 
@@ -27,6 +27,15 @@ class Timeline;
  */
 class VideoReader final {
 public:
+
+    /**
+     * @brief Change the representation of newly decoded pictures without seeking.
+     * @param output Preferred storage. Previously delivered images remain valid.
+     */
+    void SetFrameOutput(FrameOutput output) noexcept;
+
+    /** @brief Rebuild the selected picture in the current output format, without reading or seeking. */
+    [[nodiscard]] Result<VideoFramePtr> RefreshFrame();
 
     /**
      * @brief Inspect a local video without opening the playback decoder or hardware device.

@@ -6,14 +6,13 @@
 #include "video-view.h"
 #include "../../../system-support.h"
 #include "../../../attr/attributes.h"
-#include "renderer/fit-rect.h"
+#include "../../../renderer/fit-rect.h"
+#include "../../../renderer/video/video-presenter.h"
 #include "common/thread/event-looper.h"
 #include "common/thread/task-runner.h"
 
 #include "include/core/SkCanvas.h"
-#include "include/core/SkData.h"
 #include "include/core/SkImage.h"
-#include "include/core/SkImageInfo.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkSamplingOptions.h"
 
@@ -30,7 +29,6 @@ namespace {
 /**
  * @brief Text, formats and tokens used by this implementation.
  */
-constexpr char kCannotPresentVideoPixelsText[] = "Cannot present video pixels";
 constexpr char kVideoSourceClosedText[]        = "Video source closed";
 constexpr char kHttpPrefix[]                   = "http://";
 constexpr char kHttpsPrefix[]                  = "https://";
@@ -55,6 +53,7 @@ constexpr char kAutoplayAttribute[]             = "autoplay";
 constexpr char kLoopAttribute[]                 = "loop";
 constexpr char kMutedAttribute[]                = "muted";
 constexpr char kHardwareAccelerationAttribute[] = "hardware-acceleration";
+constexpr char kPresentationAttribute[] = "presentation";
 
 /**
  * @brief Supply a bounded set of control threads, with one thread assigned per source.
@@ -83,34 +82,6 @@ VideoPlaybackStatus::State ViewState(AV::VideoPlayer::State state) {
     case AV::VideoPlayer::State::ENDED:     return Status::ENDED;
     }
     return Status::FAILED;
-}
-
-/**
- * @brief Retain immutable RGBA pixels inside a raster image without copying them.
- * @param frame Owned frame supplied by the AV reader.
- * @return Skia image sharing the decoded pixel buffer.
- */
-sk_sp<SkImage> RetainImage(const AV::VideoFramePtr& frame) {
-    if (!frame) {
-        return nullptr;
-    }
-    const auto info = SkImageInfo::Make(
-        frame->width_,
-        frame->height_,
-        kRGBA_8888_SkColorType,
-        frame->opaque_ ? kOpaque_SkAlphaType : kUnpremul_SkAlphaType);
-    auto owner = std::make_unique<AV::VideoFramePtr>(frame);
-    auto bytes = SkData::MakeWithProc(
-        frame->pixels_.data(),
-        frame->pixels_.size(),
-        [](const void*, void* context) { delete static_cast<AV::VideoFramePtr*>(context); },
-        owner.get());
-    if (!bytes) {
-        return nullptr;
-    }
-    static_cast<void>(owner.release());
-    return SkImages::RasterFromData(
-        info, std::move(bytes), static_cast<std::size_t>(frame->stride_));
 }
 
 /**
@@ -153,10 +124,18 @@ public:
      */
     void Open(AV::MediaSource source, const AV::VideoPlayerOptions& options) {
         Reset();
-        options_ = options;
         try {
+            options_ = options;
             session_ = std::make_shared<VideoSession>(
                 VideoSession{std::move(source), options, PlaybackWorker()});
+            if (auto& callback = session_->options_.on_event_) {
+                observer_ = std::make_shared<AV::VideoPlaybackCallback>(std::move(callback));
+                callback  = [weak = std::weak_ptr(observer_)](const AV::VideoPlaybackEvent& event) {
+                    if (auto observer = weak.lock()) {
+                        (*observer)(event);
+                    }
+                };
+            }
             auto stop        = session_->stop_;
             session_->relay_ = std::make_unique<Common::StopCallback<std::function<void()>>>(
                 options.decode_.stop_, [stop]() mutable { stop.request_stop(); });
@@ -173,6 +152,8 @@ public:
      * @brief Cancel input work, then retire the transport on its control thread.
      */
     void Reset() noexcept {
+        // Discard late worker notifications before cancelling a blocked open or seek.
+        observer_.reset();
         if (auto old = std::exchange(session_, {})) {
             old->stop_.request_stop();
             try {
@@ -185,8 +166,8 @@ public:
         }
         pending_ = {};
         active_preview_.reset();
-        frame_.reset();
-        image_.reset();
+        notify_failure_ = false;
+        presenter_ = {};
         status_ = {};
         seek_.reset();
         play_.reset();
@@ -199,13 +180,11 @@ public:
      * @param error Diagnostic retained for the owner.
      */
     void Fail(AV::Error error) {
-        auto frame  = std::move(frame_);
-        auto image  = std::move(image_);
+        auto presenter = std::move(presenter_);
         auto status = std::move(status_);
         Reset();
-        if (image) {
-            frame_  = std::move(frame);
-            image_  = std::move(image);
+        if (presenter.HasFrame()) {
+            presenter_ = std::move(presenter);
             status_ = std::move(status);
         }
         status_.state_ = VideoPlaybackStatus::State::FAILED;
@@ -219,7 +198,7 @@ public:
     bool NeedsTick() const noexcept {
         using State = VideoPlaybackStatus::State;
         return session_ && (pending_.valid() || play_.has_value() || seek_.has_value() || dirty_ ||
-                            begin_scrub_ || status_.state_ == State::LOADING ||
+                            begin_scrub_ || presenter_.RefreshRequest() || status_.state_ == State::LOADING ||
                             status_.state_ == State::PLAYING || status_.state_ == State::BUFFERING);
     }
 
@@ -248,17 +227,11 @@ public:
                 }
                 auto [status, frame] = std::move(result).GetValue();
                 if (!seek_ || seek_->scrub_) {
-                    status_ = std::move(status);
-                    if (frame_ != frame) {
-                        auto image = RetainImage(frame);
-                        if (frame && !image) {
-                            Fail({AV::Error::Code::DECODE, kCannotPresentVideoPixelsText});
-                            return true;
-                        }
-                        image_  = std::move(image);
-                        frame_  = std::move(frame);
-                        changed = true;
+                    changed = presenter_.SetFrame(std::move(frame), pending_refresh_);
+                    if (!changed) {
+                        status.presentation_ = status_.presentation_;
                     }
+                    status_ = std::move(status);
                 }
             } catch (const std::exception& error) {
                 Fail({AV::Error::Code::INTERNAL, error.what()});
@@ -297,21 +270,40 @@ public:
      */
     void Submit() {
         try {
+            if (status_.state_ == VideoPlaybackStatus::State::LOADING) {
+                presenter_.SetPolicy(policy_);
+            }
+            auto acceleration = options_.decode_.acceleration_;
+            if (!presenter_.AllowsCpu()) {
+                if (status_.state_ == VideoPlaybackStatus::State::LOADING &&
+                    acceleration == AV::Acceleration::SOFTWARE) {
+                    Fail({AV::Error::Code::UNSUPPORTED, "GPU presentation requires hardware decoding"});
+                    return;
+                }
+                acceleration = AV::Acceleration::REQUIRED;
+            }
             auto preview =
                 seek_ && seek_->scrub_ ? std::optional(ActivePreview{seek_->time_}) : std::nullopt;
             const auto stop = preview ? preview->stop_.get_token() : Common::StopToken{};
+            // Existing observers can inspect packed pixels unless they opt into surface output.
+            const auto output = options_.on_event_ && presenter_.AllowsCpu()
+                                    ? options_.decode_.output_ : presenter_.Output();
             std::packaged_task<Result()> task([session = session_,
                                                seek    = seek_,
                                                stop,
+                                               output,
+                                               refresh = presenter_.RefreshRequest(),
                                                beginScrub   = begin_scrub_,
                                                play         = play_,
                                                dirty        = dirty_,
                                                muted        = muted_,
                                                volume       = options_.volume_,
                                                loop         = options_.loop_,
-                                               acceleration = options_.decode_.acceleration_] {
+                                               acceleration] {
                 return Tick(
                     *session,
+                    output,
+                    refresh,
                     seek,
                     stop,
                     beginScrub,
@@ -346,6 +338,7 @@ public:
                 // Keep the latest controls intact and retry at the next UI tick.
                 return;
             }
+            pending_refresh_       = static_cast<bool>(presenter_.RefreshRequest());
             pending_               = std::move(future);
             active_preview_        = std::move(preview);
             pending_remote_update_ = !seek_ && !begin_scrub_ &&
@@ -363,6 +356,8 @@ public:
     /**
      * @brief Drive a video on its control thread and capture the latest immutable picture.
      * @param session Owning worker session.
+     * @param output Storage selected for the current draw device.
+     * @param refresh Picture awaiting a new GPU export, superseded by newer decoder output.
      * @param seek Requested position, or no pending seek.
      * @param previewStop Cancellation for the current scrub preview.
      * @param beginScrub Whether to enter scrub mode before applying a position.
@@ -376,6 +371,8 @@ public:
      */
     static Result Tick(
         VideoSession&                  session,
+        AV::FrameOutput output,
+        const AV::VideoFramePtr& refresh,
         std::optional<PositionRequest> seek,
         Common::StopToken              previewStop,
         bool                           beginScrub,
@@ -390,6 +387,7 @@ public:
         }
         if (!session.player_) {
             session.options_.decode_.acceleration_ = acceleration;
+            session.options_.decode_.output_ = output;
             auto opened = AV::VideoPlayer::OpenSource(session.source_, session.options_);
             if (!opened) {
                 return Result::Failure(std::move(opened).GetError());
@@ -397,6 +395,7 @@ public:
             session.player_ = std::move(opened).GetValue();
         }
         auto& player = *session.player_;
+        player.SetFrameOutput(output);
         if (dirty) {
             if (auto changed = player.SetVolume(volume); !changed) {
                 return Result::Failure(std::move(changed).GetError());
@@ -430,7 +429,10 @@ public:
                 return Result::Failure(std::move(started).GetError());
             }
         }
-        auto frame = player.Update();
+        auto decoded = player.Update();
+        const bool reexport = refresh && decoded && decoded.GetValue() == refresh &&
+                              !previewStop.stop_requested();
+        auto frame = reexport ? player.RefreshFrame() : std::move(decoded);
         if (!frame) {
             return Result::Failure(std::move(frame).GetError());
         }
@@ -451,10 +453,12 @@ public:
     std::optional<ActivePreview> active_preview_;     ///< In-flight drag that can be interrupted.
     Window::Clock::time_point    pending_since_;      ///< Current operation's queue time.
     bool                   pending_remote_update_{};  ///< Waiting on a network playback update.
+    bool                   pending_refresh_{};  ///< Outstanding work included a texture re-export.
     VideoView&             view_;             ///< Owner used to wake the UI after a drag seek.
     AV::VideoPlayerOptions options_;          ///< Persistent playback configuration.
     VideoPlaybackStatus    status_;           ///< Last worker result on the UI thread.
     std::shared_ptr<VideoSession>  session_;  ///< Active source, retained by any outstanding job.
+    std::shared_ptr<AV::VideoPlaybackCallback> observer_;  ///< Current source's worker listener.
     std::future<Result>            pending_;  ///< At most one in-flight decode or open operation.
     std::optional<PositionRequest> seek_;     ///< Newest pending seek for the worker.
     std::optional<bool>            play_;     ///< Whether transport should play or pause.
@@ -463,8 +467,9 @@ public:
     bool                           autoplay_{};  ///< Whether a new source should start immediately.
     bool                           muted_{};     ///< Whether audio gain is suppressed.
     bool                           cover_{};     ///< Whether the frame is center-cropped.
-    AV::VideoFramePtr              frame_;  ///< Used to avoid recreating identical Skia images.
-    sk_sp<SkImage>                 image_;  ///< Retains decoded pixels without copying.
+    bool notify_failure_{};  ///< Deliver drawing failures outside the paint stack.
+    VideoPresentationPolicy policy_{VideoPresentationPolicy::AUTO};  ///< Next source policy.
+    Detail::VideoPresenter presenter_;  ///< Current picture and device-specific images.
 };
 
 /**
@@ -482,6 +487,11 @@ VideoView::VideoView() : Element(true, false), impl_(std::make_unique<Impl>(*thi
  */
 VideoView::~VideoView() {
     impl_->Reset();
+}
+
+/** @brief Preserve the configured decoder policy for generic and typed source opens. */
+void VideoView::Open(AV::MediaSource source) {
+    Open(std::move(source), impl_->options_);
 }
 
 /**
@@ -520,7 +530,7 @@ void VideoView::Open(AV::MediaSource source, const AV::VideoPlayerOptions& optio
  * @param path Local video file.
  */
 void VideoView::OpenFile(const std::filesystem::path& path) {
-    Open(AV::MediaSource::File(path), impl_->options_);
+    Open(AV::MediaSource::File(path));
 }
 
 /**
@@ -528,7 +538,7 @@ void VideoView::OpenFile(const std::filesystem::path& path) {
  * @param bytes Encoded bytes transferred without copying.
  */
 void VideoView::OpenMemory(std::vector<std::byte>&& bytes) {
-    Open(AV::MediaSource::Memory(std::move(bytes)), impl_->options_);
+    Open(AV::MediaSource::Memory(std::move(bytes)));
 }
 
 /**
@@ -543,7 +553,7 @@ void VideoView::OpenMemory(std::span<const std::byte> bytes) {
         Open(AV::MediaSource::Memory(AV::MediaSource::SharedBytes{}), impl_->options_);
         return;
     }
-    Open(AV::MediaSource::Memory(bytes), impl_->options_);
+    Open(AV::MediaSource::Memory(bytes));
 }
 
 /**
@@ -551,7 +561,7 @@ void VideoView::OpenMemory(std::span<const std::byte> bytes) {
  * @param url Absolute source URL.
  */
 void VideoView::OpenUrl(std::string_view url) {
-    Open(AV::MediaSource::Url(url), impl_->options_);
+    Open(AV::MediaSource::Url(url));
 }
 
 /**
@@ -718,17 +728,18 @@ bool VideoView::PollPlayback() {
     const auto keepAlive      = weak_from_this().lock();
     const auto beforeState    = Status().state_;
     const auto beforePosition = Status().position_;
-    if (impl_->Poll()) {
+    if (impl_->Poll() || impl_->presenter_.RetryDraw()) {
         const auto bounds = GetBounds();
         MarkPaintDirty(SkRect::MakeWH(bounds.width(), bounds.height()));
         InvalidateAt(Window::Clock::now());
     }
-    if ((beforeState != Status().state_ || beforePosition != Status().position_) &&
+    if ((std::exchange(impl_->notify_failure_, false) ||
+         beforeState != Status().state_ || beforePosition != Status().position_) &&
         HasEventSubscriber(kPlaybackChangedEvent)) {
         static_cast<void>(EmitEvent(
             kPlaybackChangedEvent, std::chrono::duration<double>(Status().position_).count()));
     }
-    const auto more = impl_->NeedsTick();
+    const auto more = impl_->NeedsTick() || impl_->presenter_.RetryDraw();
     SetFrameUpdatesEnabled(more);
     return more;
 }
@@ -767,7 +778,22 @@ void VideoView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     SkPaint background;
     background.setColor(SK_ColorBLACK);
     canvas.drawRect(bounds, background);
-    if (const auto& image = impl_->image_) {
+    auto result = impl_->presenter_.Image(
+        canvas, impl_->status_, impl_->session_ &&
+            (!impl_->options_.on_event_ || !impl_->presenter_.AllowsCpu()));
+    if (impl_->presenter_.RetryDraw() || impl_->presenter_.RefreshRequest()) {
+        SetFrameUpdatesEnabled(true);
+        InvalidateAt(Window::Clock::now() + std::chrono::milliseconds(8));
+    }
+    if (!result) {
+        impl_->presenter_.SetFrame({});
+        impl_->Fail(std::move(result).GetError());
+        impl_->notify_failure_ = true;
+        SetFrameUpdatesEnabled(true);
+        InvalidateAt(Window::Clock::now());
+        return;
+    }
+    if (const auto& image = result.GetValue()) {
         canvas.save();
         canvas.clipRect(bounds);
         const auto destination =
@@ -785,6 +811,26 @@ SkSize VideoView::MeasureContent() const noexcept {
     return SkSize::Make(320, 180);
 }
 
+/** @brief Select decoder acceleration without changing the window renderer. */
+void VideoView::SetHardwareAcceleration(AV::Acceleration policy) noexcept {
+    impl_->options_.decode_.acceleration_ = policy;
+}
+
+/** @brief Return the policy sampled by the next open. */
+AV::Acceleration VideoView::HardwareAcceleration() const noexcept {
+    return impl_->options_.decode_.acceleration_;
+}
+
+/** @brief Select the permitted decoder-to-window transfer routes for the next source. */
+void VideoView::SetPresentationPolicy(VideoPresentationPolicy policy) noexcept {
+    impl_->policy_ = policy;
+}
+
+/** @brief Inspect the configured presentation policy. */
+VideoPresentationPolicy VideoView::PresentationPolicy() const noexcept {
+    return impl_->policy_;
+}
+
 /**
  * @brief Accept media and playback XML attributes.
  * @param name Declarative attribute name.
@@ -792,8 +838,20 @@ SkSize VideoView::MeasureContent() const noexcept {
  * @return True on a recognized and valid assignment.
  */
 bool VideoView::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == kPresentationAttribute) {
+        if (value == "auto") {
+            SetPresentationPolicy(VideoPresentationPolicy::AUTO);
+        } else if (value == "gpu") {
+            SetPresentationPolicy(VideoPresentationPolicy::GPU);
+        } else if (value == "direct") {
+            SetPresentationPolicy(VideoPresentationPolicy::DIRECT);
+        } else {
+            return false;
+        }
+        return true;
+    }
     if (name == kHardwareAccelerationAttribute) {
-        auto& acceleration = impl_->options_.decode_.acceleration_;
+        AV::Acceleration acceleration;
         if (value == kAutoAcceleration) {
             acceleration = AV::Acceleration::AUTO;
         } else if (value == kSoftwareAcceleration) {
@@ -805,6 +863,7 @@ bool VideoView::SetAttribute(std::string_view name, std::string_view value) {
         } else {
             return false;
         }
+        SetHardwareAcceleration(acceleration);
         return true;
     }
     if (name == kSrcAttribute) {

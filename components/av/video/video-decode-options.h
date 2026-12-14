@@ -7,9 +7,14 @@
 #define XOS_AV_VIDEO_DECODE_OPTIONS_H
 
 #include "../async.h"
+#include "../error.h"
+
+#include <memory>
 
 #include <optional>
 #include <string>
+
+struct AVBufferRef;
 
 namespace XOS::AV {
 
@@ -23,6 +28,18 @@ enum class Acceleration {
 };
 
 /**
+ * @brief Output preference independent of the decoder device.
+ */
+enum class FrameOutput {
+    RGBA,          ///< Always deliver packed pixels for CPU processing.
+    YUV_PLANES,    ///< Prefer CPU YUV planes for GPU upload, falling back to RGBA.
+    PRESENTATION,  ///< Prefer native handles, then compact CPU planes, then RGBA.
+    NATIVE,        ///< Retain the decoder's hardware frame without mapping it to another API.
+    SHARED_RGBA,   ///< Prefer a GPU-converted RGBA texture for devices without YUV interop.
+    DIRECT,        ///< Require hardware storage. Permit only a direct mapping of decoder memory.
+};
+
+/**
  * @brief Input track and decoder acceleration settings.
  */
 struct VideoDecodeOptions {
@@ -32,6 +49,17 @@ struct VideoDecodeOptions {
 #if XOS_AV_HAS_ASYNC
     Common::StopToken stop_;  ///< Optional cancellation for input I/O.
 #endif
+    FrameOutput output_{FrameOutput::RGBA};  ///< Desired representation for new images.
+    std::shared_ptr<const AVBufferRef>
+        device_context_;  ///< Optional device retained by UseHardwareDevice.
+
+    /**
+     * @brief Reuse an initialized FFmpeg AVHWDeviceContext owned by the rendering application.
+     * @param device Reference from av_hwdevice_ctx_create or av_hwdevice_ctx_init, or null to
+     * reset.
+     * @return Success when retained. The caller keeps its own reference.
+     */
+    [[nodiscard]] Result<> UseHardwareDevice(const AVBufferRef* device);
 };
 
 }  // namespace XOS::AV

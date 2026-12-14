@@ -8,6 +8,9 @@
 #include "vulkan-swapchain.h"
 
 #if defined(NXR_UI_VULKAN)
+#if defined(XOS_UI_VIDEO_VULKAN)
+#include "video/vulkan-video-importer.h"
+#endif
 
 #include "include/core/SkColorSpace.h"
 #include "include/gpu/ganesh/GrBackendSurface.h"
@@ -175,6 +178,9 @@ struct VulkanSwapchain::State {
      * @brief Vulkan-backed Ganesh context used by the frame and tile cache.
      */
     sk_sp<GrDirectContext> context_;
+#if defined(XOS_UI_VIDEO_VULKAN)
+    std::unique_ptr<VulkanVideoImporter> video_;  ///< Decoder resources tied to this device.
+#endif
 
 #if defined(XOS_UI_HAS_NERION)
     /**
@@ -256,10 +262,19 @@ struct VulkanSwapchain::State {
         if (enumerate_physical_devices_(instance_, &count, devices.data()) != VK_SUCCESS) {
             return false;
         }
-        const std::array deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        std::vector<const char*> deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
         devices.resize(count);
         for (const auto physical : devices) {
-            if (InitializeDevice(physical, deviceExtensions.data())) {
+#if defined(XOS_UI_VIDEO_VULKAN)
+            if (VulkanVideoImporter::Enable(instance_, get_instance_proc_, physical, deviceExtensions)) {
+                if (InitializeDevice(physical, deviceExtensions)) {
+                    break;
+                }
+                // Optional video features must never disqualify a working presentation device.
+                deviceExtensions.resize(1);
+            }
+#endif
+            if (InitializeDevice(physical, deviceExtensions)) {
                 break;
             }
         }
@@ -296,6 +311,12 @@ struct VulkanSwapchain::State {
             deviceExtensions.data());
         native.fVkExtensions = &extensions;
         context_             = GrDirectContexts::MakeVulkan(native);
+#if defined(XOS_UI_VIDEO_VULKAN)
+        if (context_ && deviceExtensions.size() > 1) {
+            video_ = std::make_unique<VulkanVideoImporter>(
+                *context_, instance_, physical_, device_, get_instance_proc_, get_device_proc_addr_);
+        }
+#endif
 #if defined(XOS_UI_HAS_NERION)
         if (context_) {
             nerion_ = std::make_unique<NerionHost>(*context_, Nerion::IsolatedOptions{
@@ -311,7 +332,7 @@ struct VulkanSwapchain::State {
      * @param extensions List containing the required swap-chain device extension.
      * @return True when a logical device was created.
      */
-    bool InitializeDevice(VkPhysicalDevice physical, const char* const* extensions) {
+    bool InitializeDevice(VkPhysicalDevice physical, const std::vector<const char*>& extensions) {
         VkPhysicalDeviceProperties properties{};
         VkSurfaceCapabilitiesKHR   capabilities{};
         get_physical_device_properties_(physical, &properties);
@@ -346,8 +367,8 @@ struct VulkanSwapchain::State {
             info.sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
             info.queueCreateInfoCount    = 1;
             info.pQueueCreateInfos       = &queueInfo;
-            info.enabledExtensionCount   = 1;
-            info.ppEnabledExtensionNames = extensions;
+            info.enabledExtensionCount   = static_cast<std::uint32_t>(extensions.size());
+            info.ppEnabledExtensionNames = extensions.data();
             VkDevice device              = VK_NULL_HANDLE;
             if (create_device_(physical, &info, nullptr, &device) == VK_SUCCESS) {
                 device_       = device;
@@ -534,8 +555,17 @@ struct VulkanSwapchain::State {
         nerion_.reset();
 #endif
         ReleaseChain();
+#if defined(XOS_UI_VIDEO_VULKAN)
+        if (video_) {
+            video_->Collect(true);
+            context_->flushAndSubmit(GrSyncCpu::kYes);
+        }
+#endif
         if (context_) {
             context_->releaseResourcesAndAbandonContext();
+#if defined(XOS_UI_VIDEO_VULKAN)
+            video_.reset();
+#endif
             context_.reset();
         }
         if (device_ && destroy_device_) {
@@ -622,6 +652,11 @@ sk_sp<SkSurface> VulkanSwapchain::Acquire(WindowMetrics metrics) {
         return {};
     }
     state.acquired_      = index;
+#if defined(XOS_UI_VIDEO_VULKAN)
+    if (state.video_) {
+        state.video_->Collect();
+    }
+#endif
     const auto semaphore = GrBackendSemaphores::MakeVk(available);
     if (!state.frames_[index]->wait(1, &semaphore)) {
         // Drain the WSI signal before destroying a semaphore that Ganesh did not accept.

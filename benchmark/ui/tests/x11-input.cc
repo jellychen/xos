@@ -23,11 +23,14 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
+#include <X11/Xlib-xcb.h>
 #include <xcb/present.h>
+#include <xcb/sync.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <initializer_list>
 #include <iostream>
 #include <memory>
@@ -1048,9 +1051,37 @@ bool CheckX11ResizeBurst() {
                       std::lround(root->GetBounds().width() * start.scale_) == endWidth &&
                       std::lround(root->GetBounds().height() * start.scale_) == endHeight;
     });
-    // Run on a bare X server so another client cannot reorder or animate the resize requests.
+    // Act as the WM on a bare server. Use both halves of the 64-bit sync value.
+    auto* xcb = XGetXCBConnection(display);
+    const auto* sync = xcb_get_extension_data(xcb, &xcb_sync_id);
+    xcb_sync_counter_t counter = XCB_NONE;
+    XEvent request{};
+    if (sync && sync->present) {
+        const auto init = xcb_sync_initialize(xcb, XCB_SYNC_MAJOR_VERSION, XCB_SYNC_MINOR_VERSION);
+        const std::unique_ptr<xcb_sync_initialize_reply_t, decltype(&std::free)> version(
+            xcb_sync_initialize_reply(xcb, init, nullptr), std::free);
+        const auto atom = XInternAtom(display, "_NET_WM_SYNC_REQUEST_COUNTER", False);
+        const auto query = xcb_get_property(xcb, 0, native, atom, XCB_ATOM_CARDINAL, 0, 1);
+        const std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> property(
+            xcb_get_property_reply(xcb, query, nullptr), std::free);
+        if (!version || !property || property->format != 32 || property->value_len != 1) {
+            return false;
+        }
+        counter = *static_cast<xcb_sync_counter_t*>(xcb_get_property_value(property.get()));
+        request.xclient.type = ClientMessage;
+        request.xclient.window = native;
+        request.xclient.message_type = XInternAtom(display, "WM_PROTOCOLS", False);
+        request.xclient.format = 32;
+        request.xclient.data.l[0] = XInternAtom(display, "_NET_WM_SYNC_REQUEST", False);
+        request.xclient.data.l[3] = 1;
+    }
     for (int step = 1; step <= kResizes; ++step) {
-        XResizeWindow(display, native, start.pixel_width_ + step * 2, start.pixel_height_ + step);
+        if (counter) {
+            request.xclient.data.l[2] = step;
+            XSendEvent(display, native, False, NoEventMask, &request);
+        }
+        const int delta = step % 2 ? -step : step;
+        XResizeWindow(display, native, start.pixel_width_ + delta * 2, start.pixel_height_ + delta);
         XClearArea(display, native, 0, 0, 0, 0, True);
     }
     XSync(display, False);
@@ -1061,6 +1092,14 @@ bool CheckX11ResizeBurst() {
     window->SetFrameSubmissionCallback({});
     std::cout << "X11 resize burst: " << kResizes << " geometry updates, " << frames
               << " frame submissions\n";
+    if (counter) {
+        const auto query = xcb_sync_query_counter(xcb, counter);
+        const std::unique_ptr<xcb_sync_query_counter_reply_t, decltype(&std::free)> reply(
+            xcb_sync_query_counter_reply(xcb, query, nullptr), std::free);
+        if (!reply || reply->counter_value.hi != 1 || reply->counter_value.lo != kResizes) {
+            return false;
+        }
+    }
     return reached && allMatched && frames == 1;
 }
 

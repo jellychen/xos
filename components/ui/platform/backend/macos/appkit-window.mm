@@ -177,12 +177,13 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 /**
  * @brief Owns the layer and forwards AppKit input and lifecycle events.
  */
-@interface NXRDesktopView : NSView <NSWindowDelegate, NSTextInputClient, NSDraggingDestination> {
+@interface NXRDesktopView : NSView <NXRResizeDelegate, NSTextInputClient, NSDraggingDestination> {
 @public
     /**
      * @brief Borrowed backend, cleared before closing the native window.
      */
     AppKitWindow* owner_;
+    BOOL live_resize_;
 
     /**
      * @brief Native wrappers allocated when an accessibility client first inspects this view.
@@ -220,6 +221,33 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 @end
 
 @implementation NXRDesktopView
+
+- (void)windowWillStartLiveResize:(NSNotification*)notification {
+    [self nxrBeginLiveResizeWithEvent:NSApp.currentEvent];
+}
+
+- (void)nxrBeginLiveResizeWithEvent:(NSEvent*)event {
+    // Title-bar double clicks and animated zoom can also bracket frame changes
+    // with live-resize notifications. Only a mouse drag may defer native frames.
+    live_resize_ = event.window == self.window &&
+        (event.type == NSEventTypeLeftMouseDragged ||
+         (event.type == NSEventTypeLeftMouseDown && event.clickCount == 1));
+}
+
+- (BOOL)nxrQueueLiveFrame:(NSRect)frame {
+    // Some tracking loops start with an AppKit event before the first drag.
+    if (!live_resize_ && self.inLiveResize && NSApp.currentEvent.type == NSEventTypeLeftMouseDragged) {
+        [self nxrBeginLiveResizeWithEvent:NSApp.currentEvent];
+    }
+    return live_resize_ && owner_ && owner_->QueueLiveFrame(frame);
+}
+
+- (void)windowDidEndLiveResize:(NSNotification*)notification {
+    live_resize_ = NO;
+    if (owner_) {
+        owner_->EndLiveResize();
+    }
+}
 
 /**
  * @brief Expose the drawing view as the native group for Skia and embedded controls.
@@ -1018,7 +1046,7 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
                                                              defer:NO];
         [(NXRBorderlessWindow*)window_ SetUsesFullDisplayBounds:options.render_mode_ == RenderMode::EXTERNAL];
     } else {
-        window_ = [[NSWindow alloc] initWithContentRect:rect
+        window_ = [[NXRDesktopWindow alloc] initWithContentRect:rect
                                               styleMask:style
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
@@ -1082,7 +1110,9 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     }
     view.wantsLayer             = YES;
     [view registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
-    view.layerContentsPlacement = NSViewLayerContentsPlacementScaleAxesIndependently;
+    if (options.render_mode_ != RenderMode::EXTERNAL) {
+        view.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
+    }
     content_view_               = view;
     SetNativeBackdrop(InstallBackdrop(window_, view, options.backdrop_));
     [NSNotificationCenter.defaultCenter addObserver:view
@@ -1355,19 +1385,91 @@ void AppKitWindow::UpdateNativeTextInput(const TextInputState& state) {
     }
 }
 
+bool AppKitWindow::QueueLiveFrame(CGRect frame) noexcept {
+    if (applying_live_frame_ || !initial_paint_requested_ || IsClosed() || !window_.visible ||
+        GetRequestedRenderMode() == RenderMode::EXTERNAL || CGRectIsEmpty(frame) ||
+        (!pending_live_frame_ && CGSizeEqualToSize(window_.frame.size, frame.size))) {
+        return false;
+    }
+    if (!pending_live_frame_ || !CGRectEqualToRect(*pending_live_frame_, frame)) {
+        pending_live_frame_ = frame;
+        RequestGeometryFrame();
+    }
+    return true;
+}
+
+WindowMetrics AppKitWindow::GetFrameMetrics() const noexcept {
+    auto metrics = GetNativeMetrics();
+    if (pending_live_frame_ && metrics.pixel_width_ > 0 && metrics.pixel_height_ > 0) {
+        // Preserve the current title bar inset, including full-size content views.
+        const auto currentSize = window_.frame.size;
+        auto bounds = content_view_.bounds;
+        bounds.size.width += pending_live_frame_->size.width - currentSize.width;
+        bounds.size.height += pending_live_frame_->size.height - currentSize.height;
+        const auto size = [content_view_ convertRectToBacking:bounds].size;
+        metrics.pixel_width_ = static_cast<int>(std::lround(size.width));
+        metrics.pixel_height_ = static_cast<int>(std::lround(size.height));
+    }
+    return metrics;
+}
+
+void AppKitWindow::ApplyLiveFrame() noexcept {
+    if (!pending_live_frame_ || IsClosed()) {
+        return;
+    }
+    const auto target = GetFrameMetrics();
+    const auto frame = *std::exchange(pending_live_frame_, std::nullopt);
+    applying_live_frame_ = true;
+    [window_ setFrame:frame display:NO];
+    applying_live_frame_ = false;
+    const auto actual = GetNativeMetrics();
+#if defined(NXR_UI_APPKIT_METAL)
+    if (metal_) {
+        metal_->UpdateGeometry(actual, content_view_.bounds);
+    }
+#endif
+    if (actual.pixel_width_ != target.pixel_width_ || actual.pixel_height_ != target.pixel_height_ ||
+        actual.scale_ != target.scale_) {
+        RetryGeometryFrame();
+    }
+}
+
+void AppKitWindow::EndLiveResize() noexcept {
+    // Try to finish the last drag with its pixels. If no drawable is available,
+    // release the native frame immediately and retry through the normal scheduler.
+    if (pending_live_frame_ && !updating_layer_) {
+        OnPaint();
+    }
+    if (pending_live_frame_) {
+        ApplyLiveFrame();
+        RetryGeometryFrame();
+    }
+}
+
 /**
  * @brief Resize the native backing and invalidate the view at the new geometry.
  */
 void AppKitWindow::OnGeometryChanged() noexcept {
+    if (applying_live_frame_) {
+        return;
+    }
+    pending_live_frame_.reset();
     auto* view = content_view_;
 #if defined(NXR_UI_APPKIT_METAL)
     if (metal_) {
-        // The compositor may show the old drawable while this resize waits for updateLayer.
+        // Cover new bounds immediately, keeping old pixels anchored until presentation.
         metal_->UpdateGeometry(GetNativeMetrics(), view.bounds);
     }
 #endif
     RequestGeometryFrame();
     [view setNeedsDisplay:YES];
+    // Join AppKit's current resize transaction. Nested notifications leave the latest
+    // geometry dirty for the next update instead of reentering client drawing.
+    if (view && static_cast<NXRDesktopView*>(view)->live_resize_ &&
+        initial_paint_requested_ && !updating_layer_ &&
+        GetRequestedRenderMode() != RenderMode::EXTERNAL) {
+        [view displayIfNeeded];
+    }
 }
 
 /**
@@ -1439,7 +1541,15 @@ void AppKitWindow::OnPaint() noexcept {
     }
     const auto retained = weak_from_this().lock();
     updating_layer_     = true;
+    const bool synchronize = pending_live_frame_.has_value();
+    if (synchronize) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+    }
     PaintFromNativeCallback();
+    if (synchronize) {
+        [CATransaction commit];
+    }
     updating_layer_ = false;
     if (pending_frame_action_) {
         // Zoom and restore can change AppKit's window geometry inside the active layer update.
@@ -1463,6 +1573,11 @@ void AppKitWindow::OnPaint() noexcept {
 void AppKitWindow::ScheduleNativePaint() {
     // AppKit can call updateLayer while the NSWindow is still being constructed.
     initial_paint_requested_ = true;
+    if (pending_live_frame_) {
+        // Drive the target directly, outside the old view's updateLayer callback.
+        OnPaint();
+        return;
+    }
     auto* view               = content_view_;
     [view setNeedsDisplay:YES];
     [view displayIfNeeded];
@@ -1731,7 +1846,8 @@ sk_sp<SkSurface> AppKitWindow::AcquireFrameSurface(WindowMetrics metrics) {
 #if defined(NXR_UI_APPKIT_METAL)
     if (metal_) {
         if (metal_->IsValid()) {
-            if (auto surface = metal_->Acquire(metrics, content_view_.bounds)) {
+            if (auto surface = metal_->Acquire(
+                    metrics, content_view_.bounds, pending_live_frame_.has_value())) {
                 return surface;
             }
             if (metal_->IsValid()) {
@@ -1767,7 +1883,13 @@ bool AppKitWindow::PresentFrameSurface(SkSurface& surface) {
     }
     const auto initial = first_frame_revealed_ ? std::nullopt : std::optional(GetNativeMetrics());
     if (metal_->Present(surface, weak_from_this(), initial)) {
+        ApplyLiveFrame();
         return true;
+    }
+    if (metal_->IsValid()) {
+        // A scheduling timeout keeps the old pixels until the next paced paint.
+        RequestFrame();
+        return false;
     }
     // The current paint still has a Skia surface wrapping the native drawable.
     RetryGeometryFrame();
@@ -1847,6 +1969,7 @@ bool AppKitWindow::Present(const SkPixmap& pixels) {
         [CATransaction setDisableActions:YES];
         layer.contentsScale = window_.backingScaleFactor;
         layer.contents      = contents;
+        ApplyLiveFrame();
         if (!first_frame_revealed_) {
             const auto owner   = weak_from_this();
             const auto metrics = GetNativeMetrics();

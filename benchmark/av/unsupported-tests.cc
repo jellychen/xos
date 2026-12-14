@@ -4,7 +4,7 @@
  */
 
 #include <components/av/av.h>
-#include <components/video/system-support.h>
+#include <components/av/video/system-support.h>
 
 #include <chrono>
 #include <cstdio>
@@ -118,7 +118,8 @@ bool CheckAudio() {
 int main() {
     constexpr auto kUnsupported = XOS::SystemSupport::UNSUPPORTED;
     const auto     capabilities = QueryCapabilities();
-    if (IsCurrentSystemSupported() != kUnsupported ||
+    if (!Rejected(VideoDecodeOptions{}.UseHardwareDevice(nullptr)) ||
+        IsCurrentSystemSupported() != kUnsupported ||
         XOS::Video::IsCurrentSystemSupported() != kUnsupported ||
         XOS::Audio::IsCurrentSystemSupported() != kUnsupported || capabilities.video_decode_ ||
         capabilities.aac_export_ || capabilities.mp4_export_ || capabilities.native_audio_output_ ||

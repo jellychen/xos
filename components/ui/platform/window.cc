@@ -1251,6 +1251,7 @@ void Window::RenderPending() {
         rendering_      = true;
         const XOS::Common::ScopeExit finish([this]() noexcept { FinishRendering(); });
         const auto                   handler = external_frame_;
+        PrepareExternalFrame();
         (*handler)(tick_time_);
         return;
     }
@@ -1354,7 +1355,7 @@ void Window::PaintFrame(bool exposed) {
     // acquiring or drawing the surface must still prevent submission of the old geometry.
     geometry_dirty_            = false;
     const auto geometryChanged = geometry_changed_at_;
-    const auto metrics         = GetNativeMetrics();
+    const auto metrics         = GetFrameMetrics();
     if (IsClosed() || metrics.pixel_width_ <= 0 || metrics.pixel_height_ <= 0) {
         return;
     }
@@ -1385,6 +1386,16 @@ void Window::PaintFrame(bool exposed) {
         }
     }
     if (!IsClosed() && !geometry_dirty_) {
+        // Native geometry can change before the corresponding notification is delivered.
+        // Reject obsolete pixels even when the physical extent survived a scale change.
+        const auto current = GetFrameMetrics();
+        if (current.pixel_width_ != metrics.pixel_width_ ||
+            current.pixel_height_ != metrics.pixel_height_ || current.scale_ != metrics.scale_ ||
+            current.logical_width_ != metrics.logical_width_ ||
+            current.logical_height_ != metrics.logical_height_) {
+            RequestGeometryFrame();
+            return;
+        }
         const bool accessibilityDue = std::exchange(accessibility_update_pending_, false);
         const auto drawFinished     = drawStarted ? std::optional(Clock::now()) : std::nullopt;
         if (PresentFrameSurface(*surface) && !IsClosed()) {

@@ -9,6 +9,16 @@
 
 namespace XOS::AV {
 
+/** @brief There is no retained frame on a target without a decoder. */
+Result<VideoFramePtr> VideoReader::RefreshFrame() {
+    return Detail::Unsupported<VideoFramePtr>();
+}
+
+/** @brief Device sharing is unavailable without a decoder. */
+Result<> VideoDecodeOptions::UseHardwareDevice(const AVBufferRef*) {
+    return Detail::Unsupported();
+}
+
 /**
  * @brief Advertise no registered codecs, audio devices or accelerators.
  * @return Empty capability set.
@@ -110,6 +120,10 @@ Result<VideoFramePtr> VideoReader::FrameAt(MediaTime) {
  */
 bool VideoReader::AtEnd() const noexcept {
     return true;
+}
+
+/** @brief Select storage for subsequent pictures. */
+void VideoReader::SetFrameOutput(FrameOutput) noexcept {
 }
 
 }  // namespace XOS::AV

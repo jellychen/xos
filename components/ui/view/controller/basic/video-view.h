@@ -35,12 +35,17 @@ public:
      */
     ~VideoView() override;
 
+    /** @brief Open a source with the policy, volume and loop settings configured on the view. */
+    void Open(AV::MediaSource source);
+
     /**
      * @brief Start loading any supported AV source in the background.
+     * @details The AV observer runs on the worker. Closing or replacing the source suppresses
+     * subsequent events. An in-flight callback may finish after Close returns.
      * @param source Owned file, memory, or HTTP(S) source.
      * @param options Decoder and initial playback settings.
      */
-    void Open(AV::MediaSource source, const AV::VideoPlayerOptions& options = {});
+    void Open(AV::MediaSource source, const AV::VideoPlayerOptions& options);
 
     /**
      * @brief Load a local video.
@@ -135,6 +140,24 @@ public:
      * @param loop True to repeat.
      */
     void SetLooping(bool loop);
+
+    /**
+     * @brief Select software, automatic or required hardware decoding for the next open.
+     * @param policy Decoder policy, independent of the window rendering backend.
+     */
+    void SetHardwareAcceleration(AV::Acceleration policy) noexcept;
+
+    /** @brief Read the decoder policy for the next open. */
+    [[nodiscard]] AV::Acceleration HardwareAcceleration() const noexcept;
+
+    /**
+     * @brief Select the presentation policy for the next source.
+     * @param policy GPU and DIRECT fail with UNSUPPORTED instead of staging CPU pixels.
+     */
+    void SetPresentationPolicy(VideoPresentationPolicy policy) noexcept;
+
+    /** @brief Return the policy sampled when source preparation starts. */
+    [[nodiscard]] VideoPresentationPolicy PresentationPolicy() const noexcept;
 
     /**
      * @brief Set whether the next opened source starts playing immediately.

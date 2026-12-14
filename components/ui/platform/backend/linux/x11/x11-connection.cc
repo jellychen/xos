@@ -19,6 +19,7 @@
 #include <xcb/present.h>
 #include <X11/Xlib-xcb.h>
 #include <xcb/randr.h>
+#include <xcb/sync.h>
 
 #include <algorithm>
 #include <array>
@@ -118,7 +119,15 @@ X11Connection::X11Connection(Display* display, xcb_connection_t* connection, xcb
     }
     const auto* present = xcb_get_extension_data(connection_, &xcb_present_id);
     has_present_        = present && present->present;
-    const auto* randr   = xcb_get_extension_data(connection_, &xcb_randr_id);
+    const auto* sync = xcb_get_extension_data(connection_, &xcb_sync_id);
+    if (sync && sync->present) {
+        const auto request = xcb_sync_initialize(
+            connection_, XCB_SYNC_MAJOR_VERSION, XCB_SYNC_MINOR_VERSION);
+        const std::unique_ptr<xcb_sync_initialize_reply_t, decltype(&std::free)> version(
+            xcb_sync_initialize_reply(connection_, request, nullptr), std::free);
+        has_sync_ = version && version->major_version >= 3;
+    }
+    const auto* randr = xcb_get_extension_data(connection_, &xcb_randr_id);
     if (randr && randr->present) {
         randr_event_base_ = randr->first_event;
         xcb_randr_select_input(

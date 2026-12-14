@@ -25,6 +25,7 @@ int main() {
     using State = VideoPlaybackStatus::State;
     using namespace std::chrono_literals;
     VideoView view;
+    view.SetPresentationPolicy(VideoPresentationPolicy::DIRECT);
     view.OpenUrl("https://example.invalid/unsupported.mp4");
     const auto deadline = std::chrono::steady_clock::now() + 3s;
     while (view.PollPlayback() && std::chrono::steady_clock::now() < deadline) {

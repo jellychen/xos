@@ -65,6 +65,11 @@ public:
      */
     decltype(&eglGetProcAddress) get_proc_address_ = nullptr;
 
+    /** @brief Query the initialized display through its own EGL implementation. */
+    [[nodiscard]] const char* Extensions(EGLDisplay display) const noexcept {
+        return query_string_ ? query_string_(display, EGL_EXTENSIONS) : nullptr;
+    }
+
     /**
      * @brief Enumerate buffer configurations.
      */

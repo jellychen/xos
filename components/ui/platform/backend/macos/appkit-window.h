@@ -87,6 +87,12 @@ public:
      */
     void OnGeometryChanged() noexcept;
 
+    /** @brief Defer an interactive resize until the latest client frame can be submitted. */
+    bool QueueLiveFrame(CGRect frame) noexcept;
+
+    /** @brief Flush any remaining placement when native tracking stops. */
+    void EndLiveResize() noexcept;
+
     /**
      * @brief Resolve appearance and accent from the AppKit content view.
      */
@@ -319,6 +325,13 @@ private:
      * @brief Strong reference to the managed AppKit window.
      */
     NSWindow* window_ = nullptr;
+
+    [[nodiscard]] WindowMetrics GetFrameMetrics() const noexcept override;
+    void ApplyLiveFrame() noexcept;
+
+    // One replaceable target. Actual metrics continue to describe visible input coordinates.
+    std::optional<CGRect> pending_live_frame_;
+    bool applying_live_frame_ = false;
 
     /**
      * @brief Layer-backed Skia and input view, above the optional native material.

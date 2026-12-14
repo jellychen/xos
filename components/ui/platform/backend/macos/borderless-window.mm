@@ -5,6 +5,45 @@
 
 #include "borderless-window.h"
 
+@implementation NXRDesktopWindow {
+    BOOL native_animation_;
+}
+
+// AppKit can reenter either frame setter while running its own zoom animation.
+- (void)zoom:(id)sender {
+    const BOOL previous = native_animation_;
+    native_animation_ = YES;
+    [super zoom:sender];
+    native_animation_ = previous;
+}
+
+- (BOOL)nxrDeferFrame:(NSRect)frame {
+    if (native_animation_) {
+        return NO;
+    }
+    id<NXRResizeDelegate> delegate = (id<NXRResizeDelegate>)self.delegate;
+    return [delegate respondsToSelector:@selector(nxrQueueLiveFrame:)] &&
+           [delegate nxrQueueLiveFrame:frame];
+}
+
+- (void)setFrame:(NSRect)frame display:(BOOL)display {
+    if (![self nxrDeferFrame:frame]) {
+        [super setFrame:frame display:display];
+    }
+}
+
+- (void)setFrame:(NSRect)frame display:(BOOL)display animate:(BOOL)animate {
+    if (!animate && [self nxrDeferFrame:frame]) {
+        return;
+    }
+    const BOOL previous = native_animation_;
+    native_animation_ = previous || animate;
+    [super setFrame:frame display:display animate:animate];
+    native_animation_ = previous;
+}
+
+@end
+
 @implementation NXRBorderlessWindow
 
 /**

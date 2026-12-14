@@ -5,6 +5,10 @@
 
 #include "egl-renderer.h"
 
+#if defined(XOS_UI_VIDEO_EGL)
+#include "video/dma-buf-importer.h"
+#endif
+
 #include "include/core/SkColorSpace.h"
 #include "include/gpu/ganesh/GrBackendSurface.h"
 #include "include/gpu/ganesh/SkSurfaceGanesh.h"
@@ -149,10 +153,16 @@ void EglRenderer::Initialize(EGLConfig config) {
     egl_context_ = driver_.create_context_(display_, config, EGL_NO_CONTEXT, attributes);
     if (Bind()) {
         if (driver_.swap_interval_(display_, window_swap_interval_)) {
-            context_ = GrDirectContexts::MakeGL(GrGLMakeAssembledGLESInterface(
+            auto functions = GrGLMakeAssembledGLESInterface(
                 const_cast<EglDriver*>(&driver_), [](void* state, const char* name) {
                     return static_cast<const EglDriver*>(state)->get_proc_address_(name);
-                }));
+                });
+            context_ = GrDirectContexts::MakeGL(functions);
+#if defined(XOS_UI_VIDEO_EGL)
+            if (context_ && functions) {
+                video_ = std::make_unique<DmaBufImporter>(*context_, functions, driver_, display_);
+            }
+#endif
         }
 #if defined(XOS_UI_HAS_NERION)
         if (context_) {
@@ -178,6 +188,12 @@ EglRenderer::~EglRenderer() {
 #endif
             surface_.reset();
             context_->releaseResourcesAndAbandonContext();
+#if defined(XOS_UI_VIDEO_EGL)
+            if (video_) {
+                video_->Drain();
+                video_.reset();
+            }
+#endif
             Finish();
         } else {
             context_->abandonContext();
@@ -275,6 +291,11 @@ sk_sp<SkSurface> EglRenderer::Acquire(WindowMetrics metrics, bool allowPacedSwap
  */
 bool EglRenderer::Swap(SkSurface& surface) {
     context_->flushAndSubmit(&surface);
+#if defined(XOS_UI_VIDEO_EGL)
+    if (video_ && !context_->abandoned()) {
+        video_->Collect();
+    }
+#endif
     failed_ = context_->abandoned() || !driver_.swap_buffers_(display_, drawable_);
     return !failed_;
 }

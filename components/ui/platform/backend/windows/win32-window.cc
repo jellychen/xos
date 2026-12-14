@@ -787,7 +787,31 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         UpdateMetrics();
         RequestFrame();
         break;
-    case WM_SIZE: UpdateMetrics(); break;
+    case WM_SIZING:
+        // The system move loop also covers caption moves and snap animations.
+        // Only an edge sizing notification opts into synchronous modal paints.
+        sizing_ = true;
+        break;
+    case WM_EXITSIZEMOVE:
+        if (!std::exchange(sizing_, false)) {
+            break;
+        }
+        UpdateMetrics();
+        if (resize_pending_ && !IsClosed() && !IsIconic(handle_)) {
+            // The last GPU acquisition may have missed the modal loop's final WM_PAINT.
+            RetryGeometryFrame();
+            ScheduleNativePaint();
+            if (!paint_dc_) {
+                RedrawWindow(handle_, nullptr, nullptr, RDW_UPDATENOW | RDW_NOCHILDREN);
+            }
+        }
+        return 0;
+    case WM_SIZE:
+        if (wParam != SIZE_RESTORED) {
+            sizing_ = false;
+        }
+        UpdateMetrics();
+        return 0;
     case WM_SETFOCUS:
         SetNativeKeyboardFocus(true);
         UpdateTextInput();
@@ -923,6 +947,7 @@ void Win32Window::UpdateMetrics(bool displayChanged) noexcept {
     const bool sizeChanged = metrics_.pixel_width_ != previous.pixel_width_ ||
         metrics_.pixel_height_ != previous.pixel_height_;
     if (sizeChanged || metrics_.scale_ != previous.scale_) {
+        resize_pending_ = GetRequestedRenderMode() != RenderMode::EXTERNAL;
         RequestGeometryFrame();
         if (metrics_.pixel_width_ > 0 && metrics_.pixel_height_ > 0) {
             if (const auto drawable = sizeChanged && gpu_ ? gpu_->GetNativeDrawable() : nullptr) {
@@ -936,7 +961,14 @@ void Win32Window::UpdateMetrics(bool displayChanged) noexcept {
                     metrics_.pixel_height_,
                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
-            ScheduleNativePaint();
+            if (sizing_ && !paint_dc_ && resize_pending_) {
+                // Deliver WM_PAINT before returning to the modal sizing loop, even
+                // when a GPU child clips the entire host update region.
+                RedrawWindow(handle_, nullptr, nullptr,
+                             RDW_INVALIDATE | RDW_INTERNALPAINT | RDW_NOCHILDREN | RDW_UPDATENOW);
+            } else {
+                ScheduleNativePaint();
+            }
         }
     }
 }
@@ -1453,14 +1485,24 @@ sk_sp<SkSurface> Win32Window::AcquireFrameSurface(WindowMetrics metrics) {
  * @return True when the native transport accepted the frame.
  */
 bool Win32Window::PresentFrameSurface(SkSurface& surface) {
-    if (gpu_) {
-        const bool submitted = gpu_->Present(surface);
-        if (!submitted && gpu_->IsValid()) {
-            RequestFrame();
+    if (sizing_ || resize_pending_) {
+        // The client rect may already have changed inside a nested native message,
+        // before DefWindowProc delivers WM_SIZE to update the cached metrics.
+        RECT client{};
+        if (GetClientRect(handle_, &client) &&
+            (surface.width() != client.right || surface.height() != client.bottom)) {
+            UpdateMetrics();
+            return false;
         }
-        return submitted;
     }
-    return Window::PresentFrameSurface(surface);
+    const auto revision = GetPlacementRevision();
+    const bool submitted = gpu_ ? gpu_->Present(surface) : Window::PresentFrameSurface(surface);
+    if (submitted && revision == GetPlacementRevision()) {
+        resize_pending_ = false;
+    } else if (!submitted && gpu_ && gpu_->IsValid()) {
+        RequestFrame();
+    }
+    return submitted;
 }
 
 /**

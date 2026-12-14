@@ -1,0 +1,5 @@
+target("request-animation-frame")
+    add_files("../windows/backend.cc")
+    add_defines("_WIN32_WINNT=0x0603", "NOMINMAX")
+    add_syslinks("user32", "dwmapi", "dxgi", "shcore", {public = true})
+target_end()

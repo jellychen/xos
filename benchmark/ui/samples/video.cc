@@ -86,12 +86,30 @@ bool CheckNativePlayback(
     AV::Acceleration             decoder,
     const std::filesystem::path& snapshot) {
     using namespace std::chrono_literals;
-    using State = VideoPlaybackStatus::State;
-    std::optional<FrameSubmission> submitted;
-    AV::MediaTime                  submittedPosition{};
+    const bool requireShared = video.PresentationPolicy() != VideoPresentationPolicy::AUTO;
+    using State              = VideoPlaybackStatus::State;
+    using Path               = VideoPlaybackStatus::Presentation;
+    std::array<unsigned, static_cast<std::size_t>(Path::GPU_COPY) + 1> paths{};
+    decltype(paths)                                                    playback{};
+    std::optional<AV::MediaTime>                                       lastPlayingPosition;
+    unsigned                                                           playingUpdates = 0;
+    bool                                                               usedCpu        = false;
+    bool                                                               usedCopy       = false;
+    auto                                                               submittedPath  = Path::NONE;
+    std::optional<FrameSubmission>                                     submitted;
+    AV::MediaTime                                                      submittedPosition{};
     window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
         submitted         = frame;
         submittedPosition = video.Status().position_;
+        submittedPath     = video.Status().presentation_;
+        usedCpu |= submittedPath == Path::RGBA || submittedPath == Path::YUV_UPLOAD;
+        usedCopy |= submittedPath == Path::GPU_COPY;
+        if (video.Status().state_ == State::PLAYING && submittedPath != Path::NONE &&
+            lastPlayingPosition != submittedPosition) {
+            lastPlayingPosition = submittedPosition;
+            ++playback[static_cast<std::size_t>(submittedPath)];
+            ++playingUpdates;
+        }
     });
     const auto wait = [&](auto ready) {
         const auto deadline = Window::Clock::now() + 4s;
@@ -113,6 +131,10 @@ bool CheckNativePlayback(
             return false;
         }
         const auto           decoderName = device.empty() ? "software" : device;
+        if (requireShared && !wait([&] { return playingUpdates >= 24; })) {
+            std::cerr << "Insufficient playback updates before seeking.\n";
+            return false;
+        }
         constexpr std::array fractions{0.15f, 0.21f, 0.83f, 0.76f, 0.28f, 0.59f, 0.71f, 0.46f};
         std::array<double, fractions.size()> milliseconds{};
         static_cast<void>(slider.EmitEvent("drag-started", slider.GetValue()));
@@ -124,11 +146,14 @@ bool CheckNativePlayback(
             if (!wait([&] {
                     return submitted && submitted->submitted_ >= started &&
                            submitted->render_mode_ == renderer && submittedPosition == target &&
-                           video.Status().state_ == State::SCRUBBING;
+                           submittedPath != Path::NONE && video.Status().state_ == State::SCRUBBING;
                 })) {
-                std::cerr << "The native window did not render the requested drag position.\n";
+                std::cerr << "The native window did not render " << target.count()
+                          << " us. Last submitted position " << submittedPosition.count()
+                          << " us, path " << static_cast<int>(submittedPath) << ".\n";
                 return false;
             }
+            ++paths[static_cast<std::size_t>(submittedPath)];
             milliseconds[index] =
                 std::chrono::duration<double, std::milli>(submitted->submitted_ - started).count();
         }
@@ -136,15 +161,39 @@ bool CheckNativePlayback(
             Sample::WriteProof(*host.GetRoot(), 920, 620, 1, snapshot, {}, {}, 0, &host) != 0) {
             return false;
         }
+        const auto beforeResume = playingUpdates;
         static_cast<void>(slider.EmitEvent("drag-ended", slider.GetValue()));
-        if (!wait([&] { return video.Status().state_ == State::PLAYING; })) {
+        if (!wait([&] {
+                return video.Status().state_ == State::PLAYING &&
+                       (!requireShared || playingUpdates >= beforeResume + 12);
+            })) {
             std::cerr << "Playback did not resume after the drag.\n";
             return false;
         }
+        if (paths[static_cast<std::size_t>(Path::NONE)]) {
+            std::cerr << "A submitted seek did not draw the video frame.\n";
+            return false;
+        }
         std::ranges::sort(milliseconds);
+        const auto mid = milliseconds.size() / 2;
         std::cout << decoderName << " decode / " << (renderer == RenderMode::GPU ? "GPU" : "CPU")
-                  << " window: median " << milliseconds[milliseconds.size() / 2] << " ms, max "
-                  << milliseconds.back() << " ms across " << milliseconds.size() << " seeks\n";
+                  << " window: median " << (milliseconds[mid - 1] + milliseconds[mid]) / 2
+                  << " ms, max " << milliseconds.back() << " ms across " << milliseconds.size()
+                  << " seeks, RGBA " << paths[static_cast<std::size_t>(Path::RGBA)]
+                  << ", YUV uploads " << paths[static_cast<std::size_t>(Path::YUV_UPLOAD)]
+                  << ", shared textures " << paths[static_cast<std::size_t>(Path::SHARED_TEXTURE)]
+                  << ", GPU copies " << paths[static_cast<std::size_t>(Path::GPU_COPY)] << '\n';
+        if (requireShared) {
+            std::cout << "Playback before/after seeking: " << playingUpdates
+                      << " updates, shared textures "
+                      << playback[static_cast<std::size_t>(Path::SHARED_TEXTURE)] << ", GPU copies "
+                      << playback[static_cast<std::size_t>(Path::GPU_COPY)] << '\n';
+            if (usedCpu ||
+                (video.PresentationPolicy() == VideoPresentationPolicy::DIRECT && usedCopy)) {
+                std::cerr << "Playback or seeking violated the requested transfer policy.\n";
+                return false;
+            }
+        }
         return true;
     }();
     window.SetFrameSubmissionCallback({});
@@ -158,6 +207,7 @@ int RunVideoDemo(
     RenderMode                   renderer,
     AV::Acceleration             decoder,
     bool                         check,
+    VideoPresentationPolicy      policy,
     const std::filesystem::path& snapshot) {
     const auto app = Application::Create(backend);
     if (!app) {
@@ -271,10 +321,12 @@ int RunVideoDemo(
 
     video->SetMuted(muted);
     video->SetAutoplay(true);
-    const auto media = source.starts_with("http://") || source.starts_with("https://")
-                           ? AV::MediaSource::Url(source)
-                           : AV::MediaSource::File(std::filesystem::path(
-                                 std::u8string(source.begin(), source.end())));
+    const auto media =
+        source.starts_with("http://") || source.starts_with("https://")
+            ? AV::MediaSource::Url(source)
+            : AV::MediaSource::File(
+                  std::filesystem::path(std::u8string(source.begin(), source.end())));
+    video->SetPresentationPolicy(policy);
     video->Open(media, {.decode_ = {.acceleration_ = decoder}, .loop_ = true});
     if (check) {
         const auto success = CheckNativePlayback(
@@ -285,7 +337,6 @@ int RunVideoDemo(
     app->Run();
     return 0;
 }
-
 }
 }
 
@@ -296,6 +347,7 @@ int main(int argc, char** argv) {
     auto                  renderer = RenderMode::GPU;
     auto                  decoder  = XOS::AV::Acceleration::AUTO;
     bool                  check    = false;
+    auto                  policy   = VideoPresentationPolicy::AUTO;
     std::string_view      source;
     std::filesystem::path snapshot;
     for (int index = 1; index < argc; ++index) {
@@ -312,6 +364,10 @@ int main(int argc, char** argv) {
             decoder = XOS::AV::Acceleration::REQUIRED;
         } else if (arg == "--check") {
             check = true;
+        } else if (arg == "--require-shared" || arg == "--require-direct") {
+            policy = arg == "--require-direct" ? VideoPresentationPolicy::DIRECT
+                                               : VideoPresentationPolicy::GPU;
+            check  = true;
         } else if (arg == "--snapshot" && index + 1 < argc) {
             snapshot = argv[++index];
             check    = true;
@@ -325,8 +381,15 @@ int main(int argc, char** argv) {
     if (source.empty()) {
         std::cerr
             << "Usage: ui_video_demo [--x11|--wayland] [--cpu] [--software|--hardware] [--check] "
-               "[--snapshot PATH] <file-or-url>\n";
+               "[--require-shared|--require-direct] [--snapshot PATH] <file-or-url>\n";
         return 1;
     }
-    return RunVideoDemo(source, backend, renderer, decoder, check, snapshot);
+    if (policy != VideoPresentationPolicy::AUTO) {
+        if (renderer == RenderMode::CPU || decoder == XOS::AV::Acceleration::SOFTWARE) {
+            std::cerr << "GPU sharing requires hardware decoding and a GPU window.\n";
+            return 1;
+        }
+        decoder = XOS::AV::Acceleration::REQUIRED;
+    }
+    return RunVideoDemo(source, backend, renderer, decoder, check, policy, snapshot);
 }

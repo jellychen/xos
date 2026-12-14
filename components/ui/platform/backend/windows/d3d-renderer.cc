@@ -10,6 +10,9 @@
 #endif
 
 #if defined(NXR_UI_WINDOWS_D3D)
+#if defined(XOS_UI_VIDEO_D3D)
+#include "video/d3d-video-importer.h"
+#endif
 #include "../../../../nerion/adapter/backend/d3d12/skia-interop.h"
 
 #include "include/core/SkColorSpace.h"
@@ -58,6 +61,9 @@ struct D3dRenderer::State {
      * @brief Skia GPU context that records on the swap chain's command queue.
      */
     sk_sp<GrDirectContext> context_;
+#if defined(XOS_UI_VIDEO_D3D)
+    std::unique_ptr<D3dVideoImporter> video_;  ///< Shares only this context's D3D12 device.
+#endif
 
 #if defined(XOS_UI_HAS_NERION) && defined(NXR_HAS_D3D12)
     /**
@@ -151,6 +157,9 @@ struct D3dRenderer::State {
         if (!context_) {
             return false;
         }
+#if defined(XOS_UI_VIDEO_D3D)
+        video_ = std::make_unique<D3dVideoImporter>(*context_, *backend_.fDevice.get());
+#endif
 #if defined(XOS_UI_HAS_NERION) && defined(NXR_HAS_D3D12)
         nerion_ = std::make_unique<NerionHost>(
             *context_,
@@ -210,7 +219,8 @@ struct D3dRenderer::State {
             description.SampleDesc.Count = 1;
             description.BufferUsage      = DXGI_USAGE_RENDER_TARGET_OUTPUT;
             description.BufferCount      = kBufferCount;
-            description.Scaling          = DXGI_SCALING_STRETCH;
+            // Only composition chains require stretch. Keep HWND pixels at native size.
+            description.Scaling = drawable_ ? DXGI_SCALING_NONE : DXGI_SCALING_STRETCH;
             description.SwapEffect = drawable_ ? DXGI_SWAP_EFFECT_FLIP_DISCARD
                                                : DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
             description.AlphaMode = drawable_ ? DXGI_ALPHA_MODE_IGNORE : DXGI_ALPHA_MODE_PREMULTIPLIED;
@@ -266,6 +276,9 @@ D3dRenderer::D3dRenderer(HWND window, bool layered) : state_(std::make_unique<St
  */
 D3dRenderer::~D3dRenderer() {
     Finish();
+#if defined(XOS_UI_VIDEO_D3D)
+    state_->video_.reset();
+#endif
 #if defined(XOS_UI_HAS_NERION) && defined(NXR_HAS_D3D12)
     state_->nerion_.reset();
 #endif

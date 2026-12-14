@@ -46,7 +46,8 @@ int main() {
     constexpr auto kExpected = XOS_INTERPRETER_HAS_QUICKJS ? Backend::QUICKJS
                                : XOS_INTERPRETER_HAS_V8    ? Backend::V8
                                                            : Backend::UNSUPPORTED;
-    if (XOS::Interpreter::GetBackend() != kExpected) {
+    if (XOS::Interpreter::GetBackend() != kExpected ||
+        bool(XOS_INTERPRETER_AVAILABLE) != (kExpected != Backend::UNSUPPORTED)) {
         std::fputs("unexpected interpreter backend\n", stderr);
         return 1;
     }

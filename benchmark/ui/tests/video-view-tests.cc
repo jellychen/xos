@@ -16,12 +16,23 @@
 #include "include/core/SkSurface.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
 #include <utility>
+
+#if defined(XOS_TEST_VIDEO_METAL)
+void CheckMetalRetirement(const std::filesystem::path& path);
+void CheckMetalVideo(
+    XOS::UI::VideoView&                        view,
+    bool                                       blue,
+    XOS::UI::VideoPlaybackStatus::Presentation expected,
+    bool                                       enableImport = true);
+#endif
 
 namespace {
 
@@ -103,6 +114,8 @@ void CheckPicture(VideoView& view, bool blue) {
     auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(128, 96));
     Require(static_cast<bool>(surface), "Could not allocate raster surface");
     view.Paint(*surface->getCanvas());
+    Require(view.Status().presentation_ == VideoPlaybackStatus::Presentation::RGBA,
+            "A raster target did not consume RGBA pixels");
     SkPixmap pixmap;
     Require(surface->peekPixels(&pixmap), "Could not inspect the video viewport");
     const auto pixel = pixmap.getColor(64, 48);
@@ -110,6 +123,40 @@ void CheckPicture(VideoView& view, bool blue) {
         blue ? SkColorGetB(pixel) > 130 && SkColorGetR(pixel) < 70
              : SkColorGetR(pixel) > 130 && SkColorGetB(pixel) < 70,
         "VideoView painted the wrong frame");
+}
+
+/**
+ * @brief Close a source during OPENING and verify cancellation cannot call a retired observer.
+ */
+void CheckCloseDuringOpen() {
+    using namespace XOS::AV;
+    VideoView           view;
+    auto                bytes   = std::make_shared<const std::vector<std::byte>>(32);
+    const std::weak_ptr owner   = bytes;
+    auto                entered = std::make_shared<std::promise<void>>();
+    auto                ready   = entered->get_future();
+    std::promise<void>  resume;
+    auto                late = std::make_shared<std::atomic_bool>(false);
+    view.Open(
+        MediaSource::Memory(bytes),
+        {.on_event_ =
+             [entered, gate = resume.get_future().share(), late](const VideoPlaybackEvent& event) {
+                 if (event.type_ == VideoPlaybackEvent::Type::OPENING) {
+                     entered->set_value();
+                     gate.wait_for(5s);
+                 } else {
+                     *late = true;
+                 }
+             }});
+    bytes.reset();
+    Pump(
+        view,
+        [&] { return ready.wait_for(0ms) == std::future_status::ready; },
+        "The opening callback did not run");
+    view.Close();
+    resume.set_value();
+    Pump(view, [&] { return owner.expired(); }, "A closed session retained the encoded source");
+    Require(!late->load(), "A closed source notified the retired observer");
 }
 
 /** @brief Verify video blends with normal elements inside a cached parent. */
@@ -168,6 +215,7 @@ void CheckXmlAcceleration(const std::filesystem::path& path) {
         {.directory_ = path.parent_path()}, error));
     Require(static_cast<bool>(software), "Invalid software acceleration XML");
     Require(!software->SetAttribute("hardware-acceleration", "invalid"), "Invalid policy accepted");
+    Require(software->HardwareAcceleration() == Acceleration::SOFTWARE, "Lost XML decoder policy");
     Pump(
         *software,
         [&] { return software->Status().state_ == State::PAUSED; },
@@ -176,6 +224,20 @@ void CheckXmlAcceleration(const std::filesystem::path& path) {
         software->Status().hardware_device_.empty(), "Forced software policy selected hardware");
     CheckPicture(*software, false);
     software->Close();
+    Require(
+        software->PresentationPolicy() == VideoPresentationPolicy::AUTO &&
+            !software->SetAttribute("presentation", "bad"),
+        "Invalid presentation accepted");
+    for (const auto policy : {"gpu", "direct"}) {
+        software->OpenFile(path);
+        Require(software->SetAttribute("presentation", policy), "Rejected strict presentation");
+        software->PollPlayback();
+        Require(
+            software->Status().state_ == State::FAILED && software->Status().error_ &&
+                software->Status().error_->code_ == Error::Code::UNSUPPORTED,
+            "A strict view allowed software decoding");
+        software->Close();
+    }
 
     auto probe = VideoReader::ProbeHardware(path);
     Require(static_cast<bool>(probe), "Could not probe decoder capabilities");
@@ -301,6 +363,72 @@ int main(int argc, char** argv) {
         Require(static_cast<bool>(temp), "Could not create fixture directory");
         const auto path = temp.GetValue().Path() / "video.mp4";
         MakeFixture(path);
+#if defined(XOS_TEST_VIDEO_METAL)
+        if (argc == 2 && std::string_view(argv[1]) == "--metal") {
+            CheckMetalRetirement(path);
+            using XOS::AV::Acceleration;
+            for (const bool hardware : {false, true}) {
+                view->SetHardwareAcceleration(
+                    hardware ? Acceleration::REQUIRED : Acceleration::SOFTWARE);
+                view->Open(XOS::AV::MediaSource::File(path));
+                Pump(
+                    *view,
+                    [&] { return view->Status().state_ == State::PAUSED; },
+                    "Metal open failed");
+                Require(
+                    hardware == !view->Status().hardware_device_.empty(),
+                    "Decoder did not match policy");
+                using Path          = VideoPlaybackStatus::Presentation;
+                const auto expected = hardware ? Path::SHARED_TEXTURE : Path::YUV_UPLOAD;
+                CheckMetalVideo(*view, false, expected);
+                Require(view->Seek(1300ms), "Metal seek failed");
+                Pump(
+                    *view,
+                    [&] { return view->Status().position_ >= 1300ms; },
+                    "Metal seek stalled");
+                CheckMetalVideo(*view, true, expected);
+                CheckPicture(*view, true);
+                CheckMetalVideo(*view, true, expected);
+                if (hardware) {
+                    // A GPU without a compatible importer must not reuse another device's texture.
+                    CheckMetalVideo(*view, true, Path::RGBA, false);
+                    Require(view->Seek(200ms), "Fallback seek failed");
+                    Pump(
+                        *view,
+                        [&] { return view->Status().position_ == 200ms; },
+                        "Fallback stalled");
+                    CheckMetalVideo(*view, false, Path::YUV_UPLOAD, false);
+                    CheckMetalVideo(*view, false, Path::SHARED_TEXTURE);
+                    Require(view->Status().position_ == 200ms, "Device recovery moved playback");
+                }
+                std::cout << (hardware ? "VideoToolbox import" : "CPU YUV upload")
+                          << " and raster fallback passed" << std::endl;
+                view->Close();
+            }
+            for (const auto policy :
+                 {VideoPresentationPolicy::GPU, VideoPresentationPolicy::DIRECT}) {
+                view->SetPresentationPolicy(policy);
+                view->OpenFile(path);
+                Pump(
+                    *view,
+                    [&] { return view->Status().state_ == State::PAUSED; },
+                    "Strict playback did not open");
+                CheckMetalVideo(*view, false, VideoPlaybackStatus::Presentation::SHARED_TEXTURE);
+                auto raster = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(128, 96));
+                Require(static_cast<bool>(raster), "Could not allocate strict test canvas");
+                view->Paint(*raster->getCanvas());
+                Require(
+                    view->Status().state_ == State::FAILED && view->Status().error_ &&
+                        view->Status().error_->code_ == XOS::AV::Error::Code::UNSUPPORTED &&
+                        view->Status().presentation_ == VideoPlaybackStatus::Presentation::NONE,
+                    "Strict playback degraded to CPU pixels");
+                view->Close();
+            }
+            std::cout << "Strict GPU and direct policies rejected CPU readback\n";
+            return 0;
+        }
+#endif
+        CheckCloseDuringOpen();
         CheckCompositing(path);
         CheckXmlAcceleration(path);
         view->OpenFile(path);

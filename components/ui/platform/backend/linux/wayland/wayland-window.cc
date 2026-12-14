@@ -549,6 +549,10 @@ void WaylandWindow::OnConfigure(void* data, wl_proxy* surface, std::uint32_t ser
         }
     }
     XdgShell::Acknowledge(surface, serial);
+    if (self.frame_stalled_) {
+        // A compositor can wait for our ack before releasing a previous buffer.
+        wl_display_flush(self.backend_.GetNativeDisplay());
+    }
     self.configured_           = true;
     self.needs_geometry_frame_ = true;
     self.ResetVSync();
@@ -763,6 +767,15 @@ bool WaylandWindow::QueueFrameCallback() {
     return true;
 }
 
+void WaylandWindow::PrepareExternalFrame() noexcept {
+    // A clock-only commit still carries the old buffer. Wait until the callback
+    // batch has drained so only the newest viewport reaches the external producer.
+    if (needs_geometry_frame_) {
+        ApplyBufferScale();
+        needs_geometry_frame_ = false;
+    }
+}
+
 /**
  * @brief Request a compositor frame after the surface has been mapped.
  * @return True when a compositor tick is pending.
@@ -778,12 +791,7 @@ bool WaylandWindow::ArmVSync() {
             auto*      buffer  = PrepareBuffer(metrics.pixel_width_, metrics.pixel_height_);
             return buffer && CommitBuffer(buffer->ClearTransparent());
         }
-        if (needs_geometry_frame_) {
-            ApplyBufferScale();
-            needs_geometry_frame_ = false;
-        }
-    }
-    if (!mapped_ || needs_geometry_frame_) {
+    } else if (!mapped_ || needs_geometry_frame_) {
         return false;
     }
     if (!frame_) {
@@ -899,6 +907,7 @@ bool WaylandWindow::PresentFrameSurface(SkSurface& surface) {
     if (!surface.recordingContext()) {
         return Window::PresentFrameSurface(surface);
     }
+    const auto revision = GetPlacementRevision();
     ApplyBufferScale();
     if (IsVSyncEnabled() && !frame_) {
         QueueFrameCallback();
@@ -910,7 +919,12 @@ bool WaylandWindow::PresentFrameSurface(SkSurface& surface) {
     const bool submitted = egl_ && egl_->Swap(surface);
 #endif
     if (submitted) {
-        OnFrameCommitted();
+        // A driver may dispatch a newer configure while swapping the old buffer.
+        if (revision == GetPlacementRevision()) {
+            OnFrameCommitted();
+        } else {
+            RetryGeometryFrame();
+        }
         return true;
     }
     // The GPU surface is still borrowed by the paint scope. Switch targets on the next frame.
@@ -1000,6 +1014,11 @@ void WaylandWindow::ApplyBufferScale() {
  * @brief Complete mapping and geometry after the compositor accepts a buffer commit.
  */
 void WaylandWindow::OnFrameCommitted() {
+    if (needs_geometry_frame_ && mapped_) {
+        // Send the matching buffer and viewport now. The connection pump handles
+        // backpressure on POLLOUT without blocking input on a compositor round trip.
+        wl_display_flush(backend_.GetNativeDisplay());
+    }
     const bool wasMapped = std::exchange(mapped_, true);
     if (!wasMapped && popup_) {
         if (const auto owner = GetOwner()) {

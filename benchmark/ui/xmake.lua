@@ -278,6 +278,11 @@ elseif has_views("video_view") then
         set_default(false)
         add_deps("ui", "av")
         add_files("tests/video-view-tests.cc")
+        if is_plat("macosx") and has_config("ui_macos_metal") then
+            add_files("tests/video-metal.mm")
+            add_defines("XOS_TEST_VIDEO_METAL", "SK_METAL")
+            add_mxflags("-fobjc-arc", {force = true})
+        end
         local ffmpeg_root = get_config("audio_ffmpeg_root") or ""
         if ffmpeg_root ~= "" and not (is_plat("linux") and path.absolute(ffmpeg_root) == "/usr") then
             add_sysincludedirs(path.join(ffmpeg_root, "include"))

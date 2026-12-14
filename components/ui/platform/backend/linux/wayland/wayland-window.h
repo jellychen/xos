@@ -327,6 +327,7 @@ private:
      * @return True if the mapped surface has requested a frame callback.
      */
     bool ArmVSync() override;
+    void PrepareExternalFrame() noexcept override;
 
     /**
      * @brief Report native VSync availability.

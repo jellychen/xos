@@ -339,6 +339,12 @@ private:
      */
     bool resizable_ = false;
 
+    // True during interactive edge sizing, excluding moves and system zoom.
+    bool sizing_ = false;
+
+    // Retain the last resize across a busy drawable or a reentrant WM_SIZE.
+    bool resize_pending_ = false;
+
     /**
      * @brief Whether native non-client movement commands are allowed.
      */

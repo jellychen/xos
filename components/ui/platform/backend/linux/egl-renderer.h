@@ -20,6 +20,8 @@
 
 namespace XOS::UI::Detail {
 
+class DmaBufImporter;
+
 /**
  * @brief Binds a private GLES context for the duration of one window frame.
  */
@@ -136,6 +138,9 @@ private:
      * @brief Ganesh device that owns the frame and tile GPU resources.
      */
     sk_sp<GrDirectContext> context_;
+#if defined(XOS_UI_VIDEO_EGL)
+    std::unique_ptr<DmaBufImporter> video_;  ///< Video resources tied to this GL context.
+#endif
 
 #if defined(XOS_UI_HAS_NERION)
     /**

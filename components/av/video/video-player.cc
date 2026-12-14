@@ -216,6 +216,23 @@ public:
         options_.on_event_ = std::move(callback);
     }
 
+    /** @brief Adapt subsequent frames when the destination renderer changes. */
+    void SetFrameOutput(FrameOutput output) noexcept {
+        reader_->SetFrameOutput(output);
+    }
+
+    /** @brief Preserve the timeline position and avoid new demux or audio operations. */
+    Result<VideoFramePtr> RefreshFrame() {
+        if (!image_) {
+            return Result<VideoFramePtr>::Success({});
+        }
+        auto frame = reader_->RefreshFrame();
+        if (frame && frame.GetValue() && frame.GetValue()->timestamp_ == image_->timestamp_) {
+            image_ = frame.GetValue();
+        }
+        return frame ? Result<VideoFramePtr>::Success(image_) : std::move(frame);
+    }
+
     /** @brief Retain the current image for the caller. */
     VideoFramePtr CurrentFrame() const noexcept {
         return image_;
@@ -717,6 +734,16 @@ MediaTime VideoPlayer::Position() const noexcept {
  */
 const VideoInfo& VideoPlayer::Info() const noexcept {
     return impl_->Info();
+}
+
+/** @brief Select storage for subsequent pictures. */
+void VideoPlayer::SetFrameOutput(FrameOutput output) noexcept {
+    impl_->SetFrameOutput(output);
+}
+
+/** @brief Rebuild only the current display representation. */
+Result<VideoFramePtr> VideoPlayer::RefreshFrame() {
+    return impl_->RefreshFrame();
 }
 
 }  // namespace XOS::AV

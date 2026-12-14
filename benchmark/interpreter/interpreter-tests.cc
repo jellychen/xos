@@ -1286,6 +1286,27 @@ void CheckSharedInstances() {
     CheckScript(interpreter, "heldNode === getNode() && heldNode === getSaved()");
     Check(interpreter.GetMemoryStats().native_instances_ == 1, "shared node has multiple wrappers");
 
+    /*
+     * A sibling can share the native node but must keep its own wrapper and JS properties.
+     */
+    {
+        /**
+         * @brief Another context on the same heap with access to the same native owner.
+         */
+        auto sibling = interpreter.CreateContext();
+        sibling.BindClass<Counter>("Node").Bind("getNode", [&] { return node; });
+        CheckScript(sibling, R"JS(
+            globalThis.peer = getNode();
+            peer === getNode() && peer.tag === undefined && (peer.tag = 'sibling') === 'sibling'
+        )JS");
+        sibling.CollectGarbage();
+        CheckScript(sibling, "peer === getNode() && peer.tag === 'sibling'");
+        CheckScript(interpreter, "heldNode === getSaved() && heldNode.tag === 'retained'");
+        Check(
+            sibling.Get<std::shared_ptr<Counter>>("peer") == node,
+            "a sibling context copied the native instance");
+    }
+
     node.reset();
     saved.reset();
     interpreter.CollectGarbage();
@@ -1298,7 +1319,18 @@ void CheckSharedInstances() {
         interpreter.GetMemoryStats().native_instances_ == 0,
         "host ownership retained the JS wrapper");
     Check(
-        saved && saved->Get() == 40, "the host lost its shared node when V8 collected the wrapper");
+        saved && saved->Get() == 40, "the host lost its shared node after wrapper collection");
+
+    /*
+     * A fresh wrapper for the surviving native owner has no properties from the collected one.
+     */
+    CheckScript(interpreter, R"JS(
+        (() => {
+            const again = getSaved();
+            return again === getSaved() && again.get() === 40 && again.tag === undefined;
+        })()
+    )JS");
+    interpreter.CollectGarbage();
     saved.reset();
     Check(native.expired(), "native node leaked after both sides released it");
 
@@ -1313,6 +1345,56 @@ void CheckSharedInstances() {
     Check(
         native.expired() && interpreter.GetMemoryStats().native_instances_ == 0,
         "unreachable JS wrapper retained a native node after GC");
+}
+
+/**
+ * @brief Preserve JS expandos between lookups using only a host-owned handle.
+ * @throws std::runtime_error If identity changes or either side survives the final collection.
+ */
+void CheckPinnedNode() {
+    /**
+     * @brief One native node and a weak witness for its destructor.
+     */
+    auto                         node = std::make_shared<Counter>(40);
+    const std::weak_ptr<Counter> lifetime(node);
+    Interpreter                  js;
+    js.BindClass<Counter>("Node").Bind("getNode", [&] { return node; });
+    js.Run("globalThis.keys = new WeakMap();");
+    {
+        /**
+         * @brief The only strong root for the wrapper between the two scripts.
+         */
+        const auto handle = js.Wrap(node);
+        js.Run(R"JS(
+            (() => {
+                const element = getNode();
+                element.extra = { owner: element, value: 42 };
+                keys.set(element, 'original');
+            })()
+        )JS");
+        js.CollectGarbage();
+        CheckScript(js, R"JS(
+            (() => {
+                const element = getNode();
+                return element === getNode() && keys.get(element) === 'original' &&
+                       element.extra.owner === element && element.extra.value === 42;
+            })()
+        )JS");
+        node.reset();
+        js.CollectGarbage();
+        Check(
+            !lifetime.expired() && handle.Get<Object>("extra").Get<int>("value") == 42,
+            "the host handle did not retain the original node and its JS properties");
+    }
+    js.CollectGarbage();
+
+    /**
+     * @brief The WeakMap and the cycle through extra must not retain the native node.
+     */
+    const auto stats = js.GetMemoryStats();
+    Check(
+        lifetime.expired() && stats.native_instances_ == 0 && stats.retained_object_handles_ == 0,
+        "the node or its cyclic wrapper survived release of the last handle");
 }
 
 /**
@@ -1332,13 +1414,28 @@ void CheckTemporaryInstances() {
     CheckScript(interpreter, R"JS(
         (() => {
             const retained = makeCounter();
-            for (let batch = 0; batch < 5; ++batch) {
+            function allocateBatch() {
                 for (let i = 0; i < 20000; ++i) {
-                    if (i % 2 === 0) void makeCounter();
-                    else void new Counter();
+                    if (i % 4 === 0) {
+                        const element = makeCounter();
+                        element.extra = { owner: element, index: i };
+                    } else if (i % 2 === 0) {
+                        void makeCounter();
+                    } else {
+                        void new Counter();
+                    }
                 }
+            }
+            for (let batch = 0; batch < 5; ++batch) {
+                /*
+                 * Pop the batch frame before collection so its last local is no longer a root.
+                 */
+                allocateBatch();
                 collect();
-                // Creating another wrapper gives native releases a safe point after GC.
+
+                /*
+                 * A new wrapper gives native releases a safe point after GC.
+                 */
                 void new Counter();
                 if (liveCounters() !== 2) return false;
             }
@@ -1537,6 +1634,7 @@ int main() {
         CheckWrappedInstances();
         CheckDirectNativeBindings();
         CheckSharedInstances();
+        CheckPinnedNode();
         CheckTemporaryInstances();
         CheckNativeTeardown();
         CheckBorrowedInstances();

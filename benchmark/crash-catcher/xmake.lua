@@ -1,0 +1,6 @@
+target("crash-catcher-tests")
+    set_kind("binary")
+    add_deps("crash-catcher")
+    add_files("tests.cc")
+    add_tests("startup")
+target_end()

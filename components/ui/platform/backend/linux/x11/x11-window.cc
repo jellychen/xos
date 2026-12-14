@@ -198,6 +198,19 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
     delete_window_ = backend_.GetAtom("WM_DELETE_WINDOW");
     xcb_change_property(
         native, XCB_PROP_MODE_REPLACE, xid_, protocols_, XCB_ATOM_ATOM, 32, 1, &delete_window_);
+    if (backend_.has_sync_ && options.resizable_ && !options.popup_placement_ &&
+        options.render_mode_ != RenderMode::EXTERNAL) {
+        sync_request_ = backend_.GetAtom("_NET_WM_SYNC_REQUEST");
+        const auto property = backend_.GetAtom("_NET_WM_SYNC_REQUEST_COUNTER");
+        if (sync_request_ && property) {
+            sync_counter_ = xcb_generate_id(native);
+            xcb_sync_create_counter(native, sync_counter_, {});
+            xcb_change_property(native, XCB_PROP_MODE_REPLACE, xid_, property,
+                                XCB_ATOM_CARDINAL, 32, 1, &sync_counter_);
+            xcb_change_property(native, XCB_PROP_MODE_APPEND, xid_, protocols_,
+                                XCB_ATOM_ATOM, 32, 1, &sync_request_);
+        }
+    }
     SetNativeTitle(options.title_);
     UpdateSizeHints();
     if (borderless || !options.draggable_ || !options.closable_ || !options.resizable_) {
@@ -350,6 +363,8 @@ void X11Window::Dispatch(XEvent& event) {
         mapped_          = false;
         refresh_pending_ = false;
         expose_pending_  = false;
+        next_sync_.reset();
+        configured_sync_.reset();
         ResetPresentClock();
         SetNativeKeyboardFocus(false);
         UpdateTextInput();
@@ -371,10 +386,15 @@ void X11Window::Dispatch(XEvent& event) {
             client_origin_.reset();
             RequestFrame();
         }
-        if (metrics_.pixel_width_ != event.xconfigure.width ||
+        if (next_sync_ || metrics_.pixel_width_ != event.xconfigure.width ||
             metrics_.pixel_height_ != event.xconfigure.height) {
+            if (next_sync_) {
+                configured_sync_ = std::exchange(next_sync_, std::nullopt);
+            }
             metrics_.pixel_width_  = event.xconfigure.width;
             metrics_.pixel_height_ = event.xconfigure.height;
+            // Paint once after the batch, even when shrinking generates no Expose.
+            redraw_pending_ = mapped_;
             RequestGeometryFrame();
         }
         refresh_pending_ = true;
@@ -395,9 +415,15 @@ void X11Window::Dispatch(XEvent& event) {
         Close();
         break;
     case ClientMessage:
-        if (event.xclient.message_type == protocols_ && event.xclient.format == 32 &&
-            static_cast<xcb_atom_t>(event.xclient.data.l[0]) == delete_window_) {
-            static_cast<void>(RequestClose());
+        if (event.xclient.message_type == protocols_ && event.xclient.format == 32) {
+            const auto protocol = static_cast<xcb_atom_t>(event.xclient.data.l[0]);
+            if (protocol == delete_window_) {
+                static_cast<void>(RequestClose());
+            } else if (sync_counter_ && protocol == sync_request_) {
+                next_sync_ = xcb_sync_int64_t{
+                    static_cast<std::int32_t>(event.xclient.data.l[3]),
+                    static_cast<std::uint32_t>(event.xclient.data.l[2])};
+            }
         }
         break;
     case MotionNotify:
@@ -1248,24 +1274,30 @@ sk_sp<SkSurface> X11Window::AcquireFrameSurface(WindowMetrics metrics) {
  * @return True once submitted to EGL or to the XCB bitmap path.
  */
 bool X11Window::PresentFrameSurface(SkSurface& surface) {
+    const auto revision = GetPlacementRevision();
+    bool submitted = false;
     if (!surface.recordingContext()) {
-        return Window::PresentFrameSurface(surface);
+        submitted = Window::PresentFrameSurface(surface);
     }
 #if defined(NXR_UI_VULKAN)
-    if (vulkan_) {
-        const bool submitted = vulkan_->Present(surface);
-        if (!submitted) {
-            RequestFrame();
-        }
-        return submitted;
+    else if (vulkan_) {
+        submitted = vulkan_->Present(surface);
     }
 #endif
-    if (egl_ && egl_->Swap(surface)) {
-        return true;
+    else {
+        submitted = egl_ && egl_->Swap(surface);
     }
-    // The frame still owns its Skia surface. Replace the renderer at the next acquisition.
-    RequestFrame();
-    return false;
+    if (!submitted && surface.recordingContext()) {
+        RequestFrame();
+    }
+    // A nested configure during swap belongs to a future buffer. Never release
+    // the window manager for that newer size using the previous frame.
+    if (submitted && sync_counter_ && configured_sync_ && revision == GetPlacementRevision()) {
+        xcb_sync_set_counter(backend_.connection_, sync_counter_, *configured_sync_);
+        configured_sync_.reset();
+        xcb_flush(backend_.connection_);
+    }
+    return submitted;
 }
 
 /**
@@ -1342,6 +1374,9 @@ void X11Window::DestroyNative() noexcept {
         DiscardPresentRequest();
         xcb_unregister_for_special_event(connection, present_events_);
         present_events_ = nullptr;
+    }
+    if (sync_counter_) {
+        xcb_sync_destroy_counter(connection, std::exchange(sync_counter_, XCB_NONE));
     }
     xcb_free_gc(connection, gc_);
     if (!destroyed_) {

@@ -6,6 +6,7 @@
 #include "ui/platform/application.h"
 #include "ui/platform/backend/macos/appkit-raster-renderer.h"
 #include "ui/platform/backend/macos/appkit-shared-raster.h"
+#include "ui/platform/backend/macos/borderless-window.h"
 #include "ui/platform/window-options.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
@@ -627,8 +628,11 @@ bool CheckAppKitMaximizedFrame(Application& app, RenderMode mode) {
     };
     const auto layerCoversClient = [&] {
         auto* layer = metalLayer();
-        return mode == RenderMode::CPU ||
-               (layer && CGRectEqualToRect(layer.frame, native.contentView.bounds));
+        if (mode == RenderMode::CPU) {
+            return native.contentView.layerContentsPlacement == NSViewLayerContentsPlacementTopLeft;
+        }
+        return layer && [layer.contentsGravity isEqualToString:kCAGravityTopLeft] &&
+               CGRectEqualToRect(layer.frame, native.contentView.bounds);
     };
     const auto waitForFrame = [&] {
         const auto deadline = Window::Clock::now() + 2s;
@@ -661,9 +665,76 @@ bool CheckAppKitMaximizedFrame(Application& app, RenderMode mode) {
         return false;
     };
     const bool initial = host && waitForFrame();
-    [native setContentSize:NSMakeSize(640, 420)];
-    const bool coversAfterResize = layerCoversClient();
-    const bool resized = initial && coversAfterResize && waitForFrame();
+    // Reverse direction before pumping. Old content must stay anchored throughout
+    // the burst and the next settled frame must match the last requested size.
+    bool coversAfterResize = true;
+    bool resized = initial;
+    for (int step = 0; step < 6 && resized; ++step) {
+        const int offset = (5 - step) * 20;
+        for (auto size : {NSMakeSize(710 - offset, 460), NSMakeSize(390, 290 + offset),
+                          NSMakeSize(640 - offset, 420 - offset)}) {
+            [native setContentSize:size];
+            coversAfterResize &= layerCoversClient();
+        }
+        resized = coversAfterResize && waitForFrame();
+    }
+    // Drive the native delegate and frame setter as one tracking burst. Neither
+    // intermediate boundary may be visible before the matching pixels arrive.
+    if (resized) {
+        const auto before = native.frame;
+        auto target = before;
+        auto* center = NSNotificationCenter.defaultCenter;
+        const auto beginResize = [&](NSEventType type, NSInteger clicks) {
+            auto* event = [NSEvent mouseEventWithType:type
+                                            location:NSMakePoint(10, 10)
+                                       modifierFlags:0
+                                           timestamp:0
+                                        windowNumber:native.windowNumber
+                                             context:nil
+                                         eventNumber:0
+                                          clickCount:clicks
+                                            pressure:1];
+            [(id<NXRResizeDelegate>)native.delegate nxrBeginLiveResizeWithEvent:event];
+        };
+        // AppKit must be able to apply each intermediate zoom frame immediately.
+        beginResize(NSEventTypeLeftMouseDown, 2);
+        target.size.width += 110;
+        __block int intermediate = 0;
+        id observer = [center addObserverForName:NSWindowDidResizeNotification
+                                         object:native
+                                          queue:nil
+                                     usingBlock:^(NSNotification* note) {
+            NSWindow* window = note.object;
+            if (window.frame.size.width > before.size.width &&
+                window.frame.size.width < target.size.width) {
+                ++intermediate;
+            }
+        }];
+        [native setFrame:target display:YES animate:YES];
+        [center removeObserver:observer];
+        std::cout << "AppKit animated resize intermediate sizes: " << intermediate << '\n';
+        resized = NSEqualRects(native.frame, target);
+        [native setFrame:before display:YES];
+        resized = resized && NSEqualRects(native.frame, before);
+        [center postNotificationName:NSWindowDidEndLiveResizeNotification object:native];
+        beginResize(NSEventTypeLeftMouseDragged, 1);
+        target = before;
+        target.size.width += 42;
+        [native setFrame:target display:YES];
+        target.size.width -= 87;
+        target.origin.x += 45;
+        target.size.height -= 30;
+        [native setFrame:target display:YES];
+        resized = resized && NSEqualRects(native.frame, before);
+        submitted = {};
+        resized = resized && waitForFrame() && NSEqualRects(native.frame, target);
+        // Release the mouse before the last target gets a normal render turn.
+        target.size.height += 22;
+        [native setFrame:target display:YES animate:NO];
+        resized = resized && !NSEqualRects(native.frame, target);
+        [center postNotificationName:NSWindowDidEndLiveResizeNotification object:native];
+        resized = resized && NSEqualRects(native.frame, target) && waitForFrame();
+    }
     const auto restoredSize = submitted;
     const bool maximized = resized && window->Maximize() && native.zoomed && layerCoversClient() &&
                            waitForFrame() &&

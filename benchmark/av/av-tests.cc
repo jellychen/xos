@@ -5,23 +5,38 @@
 
 #include <components/av/av.h>
 #include <components/av/audio/audio.h>
-#include <components/video/system-support.h>
+#include <components/av/video/system-support.h>
 #include <common/files/temporary-directory.h>
 
 #include "../../components/av/video/timeline-output.h"
 #include "../../components/av/video/media-input.h"
+#include "../../components/av/video/frame-layout.h"
+
+#if __has_include(<libavutil/hwcontext_drm.h>)
+#include "../../components/av/video/linux/dma-buf-plane.h"
+#endif
+
+extern "C" {
+#include <libavutil/hwcontext.h>
+}
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <climits>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <memory>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace {
 using namespace std::chrono_literals;
@@ -101,6 +116,171 @@ void CheckColor(const VideoFramePtr& frame, bool blue) {
         frame->pixels_[offset + (blue ? 2 : 0)] > 150 &&
             frame->pixels_[offset + (blue ? 0 : 2)] < 80,
         "Incorrect video picture");
+}
+
+#if __has_include(<libavutil/hwcontext_drm.h>)
+/**
+ * @brief Exercise the layout checks shared by EGL and Vulkan without opening a driver.
+ */
+void CheckDmaBufBounds() {
+    Detail::DmaBufPlane  plane;
+    AVDRMFrameDescriptor drm{};
+    drm.nb_objects = 1;
+    drm.objects[0] = {4, 40, 0};
+    drm.nb_layers  = 1;
+    drm.layers[0]  = {
+        0x3231564e, 2, {{0, 0, 8}, {0, 24, 8}}
+    };
+    Require(
+        plane.Read(&drm, 0, 7, 3) && plane.Read(&drm, 1, 4, 2), "Rejected an odd-sized NV12 image");
+    drm.objects[0].size = 39;
+    Require(!plane.Read(&drm, 1, 4, 2), "Accepted truncated interleaved chroma");
+    drm.objects[0].size = 40;
+    Require(
+        !plane.Read(&drm, 0, 9, 1) && !plane.Read(&drm, 1, INT_MAX, INT_MAX),
+        "Accepted an invalid plane extent");
+    drm.nb_layers = 2;
+    drm.layers[0] = {0x20203852, 1, {{0, 0, 8}}};
+    drm.layers[1] = {0x38385247, 1, {{0, 24, 8}}};
+    Require(plane.Read(&drm, 1, 4, 2), "Rejected a valid split NV12 frame");
+    drm.layers[1].planes[0].object_index = 1;
+    Require(!plane.Read(&drm, 1, 4, 2), "Accepted a missing DMA-BUF object");
+    drm.nb_objects = AV_DRM_MAX_PLANES + 1;
+    Require(!plane.Read(&drm, 0, 7, 3), "Accepted a malformed object count");
+    drm.nb_objects      = 1;
+    drm.nb_layers       = 1;
+    drm.objects[0].size = 80;
+    drm.layers[0]       = {
+        0x30313050, 2, {{0, 0, 16}, {0, 48, 16}}
+    };
+    Require(
+        plane.Read(&drm, 0, 7, 3, true) && plane.format_ == 0x20363152 &&
+            plane.Read(&drm, 1, 4, 2, true) && plane.format_ == 0x32335247 &&
+            !plane.Read(&drm, 0, 7, 3),
+        "Incorrect P010 plane formats");
+    drm.objects[0].size = 79;
+    Require(!plane.Read(&drm, 1, 4, 2, true), "Accepted truncated P010 chroma");
+    drm.objects[0].size = 80;
+    drm.nb_layers       = 2;
+    drm.layers[0]       = {0x20363152, 1, {{0, 0, 16}}};
+    drm.layers[1]       = {0x32335247, 1, {{0, 48, 16}}};
+    Require(
+        plane.Read(&drm, 0, 7, 3, true) && plane.Read(&drm, 1, 4, 2, true),
+        "Rejected valid split P010 planes");
+    XOS::Detail::FfmpegPtr<AVFrame, av_frame_free> native(av_frame_alloc());
+    Require(!!native, "Cannot allocate a native DRM test frame");
+    native->width  = 7;
+    native->height = 3;
+    native->format = AV_PIX_FMT_DRM_PRIME;
+    native->buf[0] = av_buffer_alloc(sizeof(drm));
+    Require(native->buf[0] != nullptr, "Cannot allocate a DRM descriptor");
+    native->data[0] = native->buf[0]->data;
+    std::memcpy(native->data[0], &drm, sizeof(drm));
+    Require(
+        Detail::DmaBufPlane::Layout(*native) == AV_PIX_FMT_P010,
+        "Native DRM frame without a hardware context lost its P010 layout");
+    --native->buf[0]->size;
+    try {
+        static_cast<void>(Detail::DmaBufPlane::Layout(*native));
+        throw std::runtime_error("Accepted truncated DRM descriptor");
+    } catch (const Error& error) {
+        Require(error.code_ == Error::Code::DECODE, "Incorrect DRM descriptor error");
+    }
+    drm.layers[1].planes[0].offset = 47;
+    Require(!plane.Read(&drm, 1, 4, 2, true), "Accepted unaligned 16-bit chroma");
+    drm.layers[1].planes[0] = {0, 48, 8};
+    Require(!plane.Read(&drm, 1, 4, 2, true), "Accepted 8-bit pitch for P010");
+}
+#endif
+
+/**
+ * @brief Validate the exact last byte of odd, padded, reversed and truncated video planes.
+ */
+void TestFrameBounds() {
+    auto release = [](AVFrame* frame) { av_frame_free(&frame); };
+    std::unique_ptr<AVFrame, decltype(release)> frame(av_frame_alloc(), release);
+    Require(!!frame, "Cannot allocate test frame");
+    for (const auto format : {AV_PIX_FMT_YUV420P, AV_PIX_FMT_NV12, AV_PIX_FMT_P010, AV_PIX_FMT_RGBA,
+                              AV_PIX_FMT_PAL8}) {
+        av_frame_unref(frame.get());
+        frame->format = format;
+        frame->width = 65;
+        frame->height = 33;
+        Require(av_frame_get_buffer(frame.get(), 64) == 0, "Cannot allocate test planes");
+        const auto valid = [&] { return XOS::AV::Detail::ValidFrameLayout(*frame); };
+        Require(valid(), "Rejected padded odd-size frame");
+        const auto stride = frame->linesize[0];
+        frame->data[0] += (frame->height - 1) * stride;
+        frame->linesize[0] = -stride;
+        Require(valid(), "Rejected bottom-up frame");
+        frame->data[0] -= (frame->height - 1) * stride;
+        Require(!valid(), "Read before the start of a plane");
+        frame->linesize[0] = std::numeric_limits<int>::min();
+        Require(!valid(), "Accepted overflowing stride");
+        frame->linesize[0] = 1;
+        Require(!valid(), "Accepted undersized pitch");
+        frame->linesize[0] = stride;
+        const auto last = format == AV_PIX_FMT_YUV420P ? 2 : format == AV_PIX_FMT_RGBA ? 0 : 1;
+        auto* buffer = av_frame_get_plane_buffer(frame.get(), last);
+        Require(buffer && buffer->size, "Missing owner");
+        frame->data[last] = buffer->data + buffer->size - 1;
+        Require(!valid(), "Accepted truncated last plane");
+        frame->data[last] = nullptr;
+        Require(!valid(), "Accepted missing plane");
+    }
+}
+
+/**
+ * @brief Keep the original planes through seeks, storage switches and reader destruction.
+ * @param source Generated 4:2:0 clip.
+ */
+void TestPresentation(const std::filesystem::path& source) {
+    const auto incompatible = VideoReader::Open(
+        source, {.acceleration_ = Acceleration::SOFTWARE, .output_ = FrameOutput::DIRECT});
+    Require(!incompatible && incompatible.GetError().code_ == Error::Code::UNSUPPORTED,
+            "Direct output accepted software decoding");
+    auto reader = Take(
+        VideoReader::Open(
+            source,
+            {.acceleration_ = Acceleration::SOFTWARE, .output_ = FrameOutput::PRESENTATION}));
+    auto first = Take(reader->Read());
+    Require(
+        first && first->surface_ && first->pixels_.empty() && first->stride_ == 0 &&
+            first->surface_->storage_ == VideoSurface::Storage::CPU &&
+            first->surface_->format_ == VideoSurface::Format::I420 && first->surface_->planes_[0] &&
+            first->surface_->planes_[2] && first->surface_->DecoderFrame(),
+        "Expected retained YUV planes");
+    Require(Take(reader->FrameAt(20ms)) == first, "Rewrapped an unchanged picture");
+    const auto submitted = first->surface_->PresentToSurface();
+    Require(!submitted && submitted.GetError().code_ == Error::Code::UNSUPPORTED,
+            "CPU picture accepted native output submission");
+    reader->SetFrameOutput(FrameOutput::RGBA);
+    auto packed = Take(reader->RefreshFrame());
+    Require(packed && packed->timestamp_ == first->timestamp_ && !packed->surface_,
+            "Re-export moved the decoder cursor");
+    CheckColor(packed, false);
+    CheckColor(Take(reader->FrameAt(1300ms)), true);
+    reader->SetFrameOutput(FrameOutput::YUV_PLANES);
+    auto next = Take(reader->FrameAt(1200ms));
+    reader->SetFrameOutput(FrameOutput::SHARED_RGBA);
+    auto software = Take(reader->FrameAt(100ms));
+    Require(software && software->surface_ && software->pixels_.empty() &&
+                software->surface_->storage_ == VideoSurface::Storage::CPU,
+            "A GPU output preference changed the software decoder's storage");
+    CheckColor(Take(software->surface_->ReadRgba()), false);
+    reader->SetFrameOutput(FrameOutput::DIRECT);
+    const auto direct = reader->RefreshFrame();
+    Require(!direct && direct.GetError().code_ == Error::Code::UNSUPPORTED,
+            "Changing output to direct returned CPU storage");
+    reader.reset();
+    Require(next && next->surface_, "Lost plane output after seek");
+    CheckColor(Take(next->surface_->ReadRgba()), true);
+    const auto rgba = Take(first->surface_->ReadRgba());
+    Require(
+        rgba->timestamp_ == first->timestamp_ && rgba->duration_ == first->duration_ &&
+            !rgba->surface_,
+        "Readback lost timing or retained the decoder");
+    CheckColor(rgba, false);
 }
 
 /**
@@ -574,14 +754,15 @@ void TestHardware(const std::filesystem::path& directory) {
         return;
     }
     const auto output = directory / "hardware.mp4";
-    Take(Composition()
-             .AddVideo({.path_ = source, .duration_ = 300ms})
-             .Export(
-                 output,
-                 {.encode_acceleration_ = Acceleration::REQUIRED,
-                  .width_               = 640,
-                  .height_              = 360,
-                  .video_encoder_       = *encoder}));
+    Take(
+        Composition()
+            .AddVideo({.path_ = source, .duration_ = 300ms})
+            .Export(
+                output,
+                {.encode_acceleration_ = Acceleration::REQUIRED,
+                 .width_               = 640,
+                 .height_              = 360,
+                 .video_encoder_       = *encoder}));
     std::cout << "Hardware encoder: " << *encoder << '\n';
     const auto decoder = Take(VideoReader::ProbeHardware(output));
     if (decoder) {
@@ -589,6 +770,30 @@ void TestHardware(const std::filesystem::path& directory) {
         CheckColor(Take(reader->Read()), false);
         Require(
             reader->Info().hardware_device_ == *decoder, "Hardware decode changed after probing");
+        reader->SetFrameOutput(FrameOutput::NATIVE);
+        auto native = Take(reader->Read());
+        Require(
+            native && native->surface_ && native->pixels_.empty() &&
+                native->surface_->storage_ != VideoSurface::Storage::CPU &&
+                native->surface_->DecoderFrame(),
+            "Native decoder output was downloaded");
+        reader.reset();
+        CheckColor(Take(native->surface_->ReadRgba()), false);
+        const auto* ff = native->surface_->DecoderFrame();
+        Require(ff->hw_frames_ctx, "Hardware frame has no owning device");
+        const auto* pool = reinterpret_cast<const AVHWFramesContext*>(ff->hw_frames_ctx->data);
+        VideoDecodeOptions shared{
+            .acceleration_ = Acceleration::REQUIRED, .output_ = FrameOutput::NATIVE};
+        Take(shared.UseHardwareDevice(pool->device_ref));
+        auto second = Take(VideoReader::Open(output, shared));
+        Take(shared.UseHardwareDevice(nullptr));
+        auto reused = Take(second->Read());
+        Require(reused && reused->surface_, "Reused device failed to deliver a native picture");
+        const auto* reference = reused->surface_->DecoderFrame()->hw_frames_ctx;
+        Require(
+            reference && reinterpret_cast<const AVHWFramesContext*>(reference->data)->device_ctx ==
+                             pool->device_ctx,
+            "Decoder created a different device");
         std::cout << "Hardware decoder: " << *decoder << '\n';
     } else {
         std::cout << "No usable hardware decoder for the encoded stream\n";
@@ -622,16 +827,50 @@ void TestAudioDevice(const std::filesystem::path& source) {
     Take(player->Stop());
 }
 
+/**
+ * @brief Compare nonsequential drag previews to presentation timestamps from a linear decode.
+ * @param source A short clip, preferably with reordered frames at open GOP boundaries.
+ */
+void TestIndexedScrubbing(const std::filesystem::path& source) {
+    const VideoDecodeOptions options{
+        .acceleration_ = Acceleration::SOFTWARE, .output_ = FrameOutput::PRESENTATION};
+    auto                   reader = Take(VideoReader::Open(source, options));
+    std::vector<MediaTime> times;
+    while (auto picture = Take(reader->Read())) {
+        times.push_back(picture->timestamp_);
+    }
+    Require(!times.empty() && reader->Info().duration_, "Expected a finite video fixture");
+    auto player = Take(VideoPlayer::Open(source, {.decode_ = options, .sound_ = false}));
+    for (const float fraction : {0.15f, 0.21f, 0.83f, 0.76f, 0.28f, 0.59f, 0.71f, 0.46f}) {
+        const auto time =
+            std::chrono::duration_cast<MediaTime>(*reader->Info().duration_ * fraction);
+        const auto upper    = std::upper_bound(times.begin(), times.end(), time);
+        const auto frame    = Take(player->ScrubTo(time));
+        const auto expected = upper == times.begin() ? std::nullopt : std::optional(*(upper - 1));
+        const auto observed = frame ? std::optional(frame->timestamp_) : std::nullopt;
+        if (observed != expected) {
+            std::cerr << "At " << time.count() << " us, expected "
+                      << expected.value_or(MediaTime(-1)).count() << ", got "
+                      << observed.value_or(MediaTime(-1)).count() << '\n';
+            throw std::runtime_error("Scrub did not match linear playback");
+        }
+    }
+}
+
 }  // namespace
 
 /**
  * @brief Run AV integration checks with temporary generated media.
  * @param argc Number of command-line arguments.
- * @param argv Optional --audio-device flag enables the native output test.
+ * @param argv Optional --audio-device or --check-seeks PATH for an external clip.
  * @return Zero when all checks pass.
  */
 int main(int argc, char** argv) {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--check-seeks") {
+            TestIndexedScrubbing(argv[2]);
+            return 0;
+        }
         auto temp = XOS::Common::TemporaryDirectory::Create();
         Require(static_cast<bool>(temp), "Could not make the test workspace");
         const auto& directory = temp.GetValue().Path();
@@ -640,6 +879,12 @@ int main(int argc, char** argv) {
                 XOS::AV::IsCurrentSystemSupported() == XOS::Audio::IsCurrentSystemSupported(),
             "Video system support is missing");
         MakeSources(directory);
+#if __has_include(<libavutil/hwcontext_drm.h>)
+        CheckDmaBufBounds();
+#endif
+        TestFrameBounds();
+        TestIndexedScrubbing(directory / "source.mp4");
+        TestPresentation(directory / "source.mp4");
         TestPreview(directory / "source.mp4");
         TestExports(directory);
         TestTimeline(directory);

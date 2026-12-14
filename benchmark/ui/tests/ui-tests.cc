@@ -624,10 +624,13 @@ public:
     /**
      * @brief Simulate a native geometry notification.
      * @param metrics New physical size and scale of the native window.
+     * @param notify False to model a geometry notification delayed until after drawing.
      */
-    void SetTestGeometry(WindowMetrics metrics) noexcept {
+    void SetTestGeometry(WindowMetrics metrics, bool notify = true) noexcept {
         metrics_ = metrics;
-        RequestGeometryFrame();
+        if (notify) {
+            RequestGeometryFrame();
+        }
     }
 
     /**
@@ -867,6 +870,8 @@ void CheckDisplayClock() {
     Require(clock.Sample(2000000, start) == start &&
             clock.Sample(2016667, start + 22ms) == start + 16667us,
             "use native display intervals despite delayed UI dispatch");
+    Require(clock.Sample(2033334, start + 32ms) == start + 32ms,
+            "keep a deadline for the current display tick immediately eligible");
     clock.ResetSource();
     Require(clock.Sample(300, start + 40ms) == start + 40ms &&
             clock.Sample(8633, start + 51ms) == start + 48333us,
@@ -4198,11 +4203,21 @@ void CheckGeometryDuringSurfaceAllocation() {
             drawnBounds == SkRect::MakeWH(416, 272) && drawingScale == kResized.scale_,
         "draw and submit once with the new physical dimensions and logical viewport");
 
+    // The drawable can keep its pixel dimensions while the logical layout changes.
+    root->SetDrawHandler([&](SkCanvas&, const SkRect&) {
+        ++draws;
+        window->SetTestGeometry({624, 408, 2, 60}, false);
+    });
+    window->PaintForTest();
+    Require(submissions == 1, "discard stale pixels before the scale notification arrives");
+    window->PaintForTest();
+    Require(submissions == 2 && submitted.scale_ == 2, "submit the corrected logical viewport");
+
     window->SetTestGeometry({800, 600, 2, 60});
     window->OnNextSurfaceAllocation([&] { window->Close(); });
     window->PaintForTest();
     Require(
-        window->IsClosed() && draws == 1 && submissions == 1,
+        window->IsClosed() && draws == 3 && submissions == 2,
         "skip painting after a close during backing allocation");
 }
 

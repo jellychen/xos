@@ -325,6 +325,25 @@ bool CheckWindowPaint(Application& app, std::optional<RenderMode> layeredMode = 
         return GetClientRect(native, &client) && submitted.pixel_width_ == client.right &&
             submitted.pixel_height_ == client.bottom && paintValid && drawableCoversClient();
     };
+    // Native sizing runs a modal message loop. Do not pump or manually force a
+    // paint between positions: each WM_SIZE must already have matching pixels.
+    SendMessageW(native, WM_ENTERSIZEMOVE, 0, 0);
+    bool tracked = true;
+    for (const auto size : {SIZE{460, 280}, SIZE{284, 215}, SIZE{320, 240}}) {
+        RECT proposed{0, 0, size.cx, size.cy};
+        SendMessageW(native, WM_SIZING, WMSZ_BOTTOMRIGHT, reinterpret_cast<LPARAM>(&proposed));
+        const auto before = submissions;
+        if (!SetWindowPos(native, nullptr, 0, 0, size.cx, size.cy,
+                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) ||
+            !coversClient() || submissions != before + 1) {
+            tracked = false;
+            break;
+        }
+    }
+    SendMessageW(native, WM_EXITSIZEMOVE, 0, 0);
+    if (!tracked || !coversClient()) {
+        return false;
+    }
     const auto restoredWidth  = submitted.pixel_width_;
     const auto restoredHeight = submitted.pixel_height_;
     if (!window->Maximize() || !IsZoomed(native) || !drawableCoversClient() ||

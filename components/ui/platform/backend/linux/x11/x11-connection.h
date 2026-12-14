@@ -138,6 +138,9 @@ public:
      */
     bool has_present_ = false;
 
+    /** @brief The server negotiated SYNC counters for window-manager resize requests. */
+    bool has_sync_ = false;
+
     /**
      * @brief Access the clipboard owned by this connection.
      * @return Borrowed ICCCM selection adapter.

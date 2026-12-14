@@ -6,6 +6,9 @@
 #include "metal-renderer.h"
 
 #include "appkit-window.h"
+#if defined(XOS_UI_HAS_VIDEO)
+#include "video/metal-video-importer.h"
+#endif
 
 #include "include/core/SkColorSpace.h"
 #include "include/gpu/ganesh/GrBackendSurface.h"
@@ -42,7 +45,11 @@ MetalRenderer::MetalRenderer(bool opaque) {
     nerion_ = std::make_unique<NerionHost>(*context_, Nerion::IsolatedOptions{
         .host_ = Nerion::HostGraphics::Metal((__bridge void*)queue_)});
 #endif
+#if defined(XOS_UI_HAS_VIDEO)
+    video_ = std::make_unique<MetalVideoImporter>(*context_, device);
+#endif
     layer_ = [CAMetalLayer layer];
+    layer_.contentsGravity = kCAGravityTopLeft;
     layer_.device = device;
     layer_.pixelFormat = MTLPixelFormatBGRA8Unorm;
     layer_.opaque = opaque;
@@ -60,6 +67,9 @@ MetalRenderer::MetalRenderer(bool opaque) {
  * @brief Let Skia retire its GPU resources even if detached views still retain tile images.
  */
 MetalRenderer::~MetalRenderer() {
+#if defined(XOS_UI_HAS_VIDEO)
+    video_.reset();
+#endif
 #if defined(XOS_UI_HAS_NERION)
     nerion_.reset();
 #endif
@@ -113,12 +123,15 @@ void MetalRenderer::UpdateGeometry(WindowMetrics metrics, CGRect bounds) noexcep
  * @param bounds Current AppKit content bounds in logical coordinates.
  * @return GPU surface wrapping the drawable, or empty when unavailable.
  */
-sk_sp<SkSurface> MetalRenderer::Acquire(WindowMetrics metrics, CGRect bounds) {
+sk_sp<SkSurface> MetalRenderer::Acquire(WindowMetrics metrics, CGRect bounds, bool synchronize) {
     if (!layer_.device) {
         Invalidate();
         return nullptr;
     }
     UpdateGeometry(metrics, bounds);
+    if (layer_.presentsWithTransaction != synchronize) {
+        layer_.presentsWithTransaction = synchronize;
+    }
     auto drawable = [layer_ nextDrawable];
     if (!drawable) {
         return nullptr;
@@ -153,7 +166,7 @@ sk_sp<SkSurface> MetalRenderer::Acquire(WindowMetrics metrics, CGRect bounds) {
  * @param surface Fully painted Skia GPU surface wrapping the acquired texture.
  * @param owner Weak window for main-thread recovery if the command fails.
  * @param initial Metrics of a drawable that can reveal the native window.
- * @return True when a command buffer was committed for the drawable.
+ * @return True when the drawable was submitted for presentation.
  */
 bool MetalRenderer::Present(
     SkSurface&                   surface,
@@ -178,7 +191,16 @@ bool MetalRenderer::Present(
             initial.reset();
         }
     }
-    [commands presentDrawable:drawable_];
+    // A command-buffer presentation bypasses the current Core Animation transaction.
+    dispatch_semaphore_t scheduled = nil;
+    if (layer_.presentsWithTransaction) {
+        scheduled = dispatch_semaphore_create(0);
+        [commands addScheduledHandler:^(id<MTLCommandBuffer>) {
+          dispatch_semaphore_signal(scheduled);
+        }];
+    } else {
+        [commands presentDrawable:drawable_];
+    }
     [commands addCompletedHandler:^(id<MTLCommandBuffer> submitted) {
       if (submitted.status == MTLCommandBufferStatusError) {
           dispatch_async(dispatch_get_main_queue(), ^{
@@ -195,6 +217,14 @@ bool MetalRenderer::Present(
       }
     }];
     [commands commit];
+    if (scheduled) {
+        // Bound the main-thread scheduling wait to roughly one 120 Hz interval.
+        // Never wait for GPU completion or present a timed-out frame later.
+        if (dispatch_semaphore_wait(scheduled, dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_MSEC))) {
+            return false;
+        }
+        [drawable_ present];
+    }
     return true;
 }
 

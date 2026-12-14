@@ -11,6 +11,10 @@
 
 #include "common/functional/scope-exit.h"
 
+#if defined(XOS_UI_VIDEO_EGL)
+#include "video/angle-video-importer.h"
+#endif
+
 #include "include/core/SkColorSpace.h"
 #include "include/gpu/ganesh/GrBackendSurface.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
@@ -116,7 +120,16 @@ public:
         constexpr int clientVersion = 2;
 #endif
         const int contextAttributes[]{CONTEXT_CLIENT_VERSION, clientVersion, NONE};
-        native_context_ = api_.create_context_(display_, config_, nullptr, contextAttributes);
+#if defined(XOS_UI_VIDEO_EGL)
+        // Prefer GLES3 fences, keeping the existing ES2 window path on older ANGLE drivers.
+        if (clientVersion == 2) {
+            const int videoContext[]{CONTEXT_CLIENT_VERSION, 3, NONE};
+            native_context_ = api_.create_context_(display_, config_, nullptr, videoContext);
+        }
+#endif
+        if (!native_context_) {
+            native_context_ = api_.create_context_(display_, config_, nullptr, contextAttributes);
+        }
         if (!native_context_ || !Bind()) {
             return;
         }
@@ -136,7 +149,13 @@ public:
             const std::string_view renderer = label ? label : "";
             if (renderer.find("SwiftShader") == std::string_view::npos &&
                 renderer.find("Microsoft Basic Render Driver") == std::string_view::npos) {
-                context_ = GrDirectContexts::MakeGL(std::move(functions));
+                context_ = GrDirectContexts::MakeGL(functions);
+#if defined(XOS_UI_VIDEO_EGL)
+                if (context_) {
+                    video_ = std::make_unique<AngleVideoImporter>(
+                        *context_, functions, api_, display_, vulkan);
+                }
+#endif
             }
         }
 #if defined(XOS_UI_HAS_NERION)
@@ -160,6 +179,12 @@ public:
 #endif
                 frame_.reset();
                 context_->releaseResourcesAndAbandonContext();
+#if defined(XOS_UI_VIDEO_EGL)
+                if (video_) {
+                    video_->Drain();
+                    video_.reset();
+                }
+#endif
                 Finish();
             } else {
                 context_->abandonContext();
@@ -255,6 +280,11 @@ public:
      */
     [[nodiscard]] bool Present(SkSurface& surface) override {
         context_->flushAndSubmit(&surface);
+#if defined(XOS_UI_VIDEO_EGL)
+        if (video_ && !context_->abandoned()) {
+            video_->Collect();
+        }
+#endif
         valid_ = !context_->abandoned() && api_.swap_buffers_(display_, surface_);
         if (valid_) {
             ValidateRect(drawable_, nullptr);
@@ -357,6 +387,9 @@ private:
      * @brief Ganesh context shared with cached tiles.
      */
     sk_sp<GrDirectContext> context_;
+#if defined(XOS_UI_VIDEO_EGL)
+    std::unique_ptr<AngleVideoImporter> video_;  ///< Video resources tied to this GL context.
+#endif
 
 #if defined(XOS_UI_HAS_NERION)
     /**

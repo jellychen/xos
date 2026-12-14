@@ -54,7 +54,9 @@ public:
             if (elapsed <= static_cast<std::uint64_t>(limit)) {
                 const auto candidate = time_ + microseconds(static_cast<std::int64_t>(elapsed));
                 if (candidate >= received - seconds(1)) {
-                    sampled = candidate;
+                    // A faster delivery after a delayed tick can put the extrapolated
+                    // timestamp in the future. A deadline for this tick must be due now.
+                    sampled = std::min(candidate, sampled);
                 }
             }
         }

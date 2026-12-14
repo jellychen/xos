@@ -14,8 +14,11 @@
 
 namespace XOS::AV {
 
+class VideoSurface;
+
 /**
- * @brief Packed RGBA8 image in display orientation with presentation timing.
+ * @brief Image in display orientation with presentation timing.
+ * @details RGBA8 by default. Presentation output may supply a surface instead of packed pixels.
  */
 struct VideoFrame {
     MediaTime                 timestamp_{};  ///< Presentation time on the container timeline.
@@ -25,6 +28,8 @@ struct VideoFrame {
     int                       stride_{};     ///< Bytes between adjacent row starts.
     std::vector<std::uint8_t> pixels_;       ///< RGBA rows followed by optional padding bytes.
     bool                      opaque_{};     ///< True when every pixel has full alpha.
+    std::shared_ptr<const VideoSurface>
+        surface_;  ///< Optional retained image instead of RGBA rows.
 };
 
 /**

@@ -6,6 +6,8 @@ Nerion 是宿主驱动的 C++20 渲染模块，C++ API 位于 `XOS::Nerion` 命�
 
 独立使用网络库请参阅 [Net 快速开始](components/net/README.md#快速开始)，可以直接运行本机示例和协议验收。
 
+[Cache Disk 磁盘缓存](components/cache-disk/README.md) 提供持久化键值缓存、LRU 淘汰、分块读写和断点续传所需的稀疏区间查询。
+
 [Link Probe](components/link-probe/README.md) 是项目的网络诊断入口，提供 IPv4/IPv6 Ping、逐跳追踪和 TCP 端口探测，支持同步和异步调用。
 
 [LanHello](components/lanhello/README.md) 提供 IPv4 和 IPv6 局域网设备发布，以及支持超时和取消的同步、异步发现接口。

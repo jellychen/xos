@@ -130,6 +130,42 @@ option("location_only")
     set_description("Configure only the location component and its tests")
 option_end()
 
+option("crash_catcher_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only crash capture and its tests")
+option_end()
+
+option("crash_catcher")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Enable crash capture in the full build")
+option_end()
+
+option("crash_catcher_portable")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Record C++ termination without a native handler")
+option_end()
+
+option("crashpad_sdk")
+    set_default("")
+    set_showmenu(true)
+    set_description("Crashpad installation prefix for the target ABI")
+option_end()
+
+option("env_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build only the process environment library and tests")
+option_end()
+
+option("request_animation_frame_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build only native animation frames and display queries")
+option_end()
+
 option("clipboard_only")
     set_default(false)
     set_showmenu(true)
@@ -618,6 +654,18 @@ option("local_store_only")
     set_description("Configure only the local storage component")
 option_end()
 
+option("cache_disk")
+    set_default("auto")
+    set_showmenu(true)
+    set_description("Build the SQLite disk cache")
+option_end()
+
+option("cache_disk_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build only the disk cache and its tests")
+option_end()
+
 option("store_db")
     set_default("auto")
     set_showmenu(true)
@@ -900,6 +948,8 @@ local profiles = {
     {"picasso_xpu_only", "picasso"},
     {"mimalloc_only", "mimalloc"}, {"torrent_only", "torrent"},
     {"sensors_only", "sensors"}, {"io_bluetooth_only", "io-bluetooth"},
+    {"crash_catcher_only", "crash-catcher"},
+    {"request_animation_frame_only", "request-animation-frame"},
     {"location_only", "location"}, {"clipboard_only", "clipboard"},
     {"asm_only", "asm"},
     {"hooker_only", "hooker"}, {"barcode_only", "barcode"},
@@ -917,6 +967,8 @@ local profiles = {
     {"subscriber_only", "subscriber"},
     {"seal_only", "seal", "crypto"},
     {"crypto_only", "crypto"}, {"io_only", "io"}, {"local_store_only", "store"},
+    {"env_only", "env"},
+    {"cache_disk_only", "cache-disk"},
     {"store_db_only", "store-db"}, {"os_only", "os"},
     {"zlib_only", "zlib"}, {"rof_only", "rof", "common"},
     {"capture_only", "capture"}, {"ui_only", "ui", "flexbox-layouter", "common"},
@@ -1082,6 +1134,8 @@ local components = {
     {"av", av_enabled},
     {"lanhello", enabled("lanhello")},
     {"store", enabled("store")},
+    {"env", enabled("env")},
+    {"cache-disk", enabled("cache-disk")},
     {"store-db", enabled("store-db")},
     {"rof", common_enabled and enabled("rof")},
     {"os", (common_enabled or wasi or get_config("os_backend") == "wasi") and enabled("os")},
@@ -1107,6 +1161,8 @@ local components = {
     {"barcode-creator", enabled("barcode-creator")},
     {"printer-slicer", enabled("printer-slicer")},
     {"onnx", enabled("onnx")},
+    {"crash-catcher", enabled("crash-catcher")},
+    {"request-animation-frame", enabled("request-animation-frame")},
     {"clipboard", enabled("clipboard")},
     {"asm", enabled("asm")},
     {"hooker", enabled("hooker")},

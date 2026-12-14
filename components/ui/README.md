@@ -121,7 +121,7 @@ xmake run ui_samba_demo /path/to/three.js/examples/models/gltf/Michelle.glb
 ```xml
 <VideoView id="player" width="100%" height="360" src="clip.mp4"
            autoplay="false" loop="false" muted="false" object-fit="contain"
-           hardware-acceleration="auto" />
+           hardware-acceleration="auto" presentation="auto" />
 ```
 
 `hardware-acceleration="auto"` 或 `"true"` 优先使用目标系统的硬件解码器，初始化失败时用软件解码。`"false"` 或 `"software"` 强制软件解码。`"required"` 要求硬件解码，不可用时通过 `Status().error_` 返回 `UNSUPPORTED`。缺省值为 `auto`。XML 属性顺序任意。运行中修改此属性时，下一次加载媒体采用新设置。`Status().hardware_device_` 可查看实际使用的解码设备，窗口渲染模式由 `WindowOptions::render_mode_` 单独配置。
@@ -130,6 +130,7 @@ C++ 可以调用 `OpenFile(path)`、`OpenMemory(std::move(bytes))` 或 `OpenUrl(
 
 ```cpp
 auto player = std::make_shared<XOS::UI::VideoView>();
+player->SetHardwareAcceleration(XOS::AV::Acceleration::AUTO);
 player->OpenFile("clip.mp4");
 player->Play();  // Can be requested while loading.
 player->Seek(std::chrono::seconds(8));
@@ -138,7 +139,42 @@ player->SetVolume(0.65f);
 
 `Pause()`、`Stop()`、`Replay()`、`SetMuted()` 和 `SetLooping()` 可连接到宿主现有按钮。通过 `Status()` 读取加载、缓冲、播放位置、时长和错误。订阅 `playback-changed` 可同步进度条，其事件值为当前秒数。把 `Slider` 的 `drag-started`、值变化和 `drag-ended` 对应到 `BeginScrub()`、`ScrubTo()` 和 `EndScrub()`。拖动中持续显示已解码的画面，待解码队列只保留最新位置。
 
-文件与 HTTP I/O、预读和解码在后台执行。UI 只接收最新完成的帧，由 Skia 保留不可变像素的引用。内存传递无需再次复制整帧。硬件解码产生的 GPU 表面当前仍由 AV 模块转换为 CPU 上的 RGBA8，再交给 UI 渲染。离屏宿主可以调用 `PollPlayback()` 推进状态。
+文件与 HTTP I/O、预读和解码在后台执行。离屏宿主可以调用 `PollPlayback()` 推进状态。`SetHardwareAcceleration()` 和 XML 配置选择解码器，`HardwareAcceleration()` 读取下次打开的策略。显式调用 `Open(source, options)` 时传入的选项优先。窗口选择渲染设备，控件按实际目标画布协商输出，支持瓦片录制、裁剪、叠加和混合。
+
+用 `Status().presentation_` 检查当前画面的实际绘制路径。尚未绘制时为 `NONE`。可以同时查看 `Status().hardware_device_` 判断是否使用硬解。
+
+| 实际路径 | 适用条件 |
+| --- | --- |
+| `SHARED_TEXTURE` | 在当前窗口设备上直接采样兼容的解码表面。 |
+| `GPU_COPY` | 在 GPU 上复制或转换到跨设备共享纹理，跳过 CPU 像素回读和上传。 |
+| `YUV_UPLOAD` | 软解或原生导入不可用时，优先由 Skia 上传 YUV 平面。硬解时可能先发生下载。 |
+| `RGBA` | CPU 窗口、格式不兼容或上传失败时复用 RGBA 缓冲。GPU 窗口绘制这种图像时仍需上传。 |
+
+控件沿用窗口实际选中的渲染后端。`hardware-acceleration="required"` 只要求硬件解码。通过 XML 的 `presentation` 或 C++ 的 `SetPresentationPolicy()` 选择下一次打开时允许的绘制路径。
+
+| XML | `XOS::UI::VideoPresentationPolicy` | 允许的行为 |
+| --- | --- | --- |
+| `auto`（默认） | `AUTO` | 优先共享，必要时允许 YUV 上传和 RGBA 绘制。 |
+| `gpu` | `GPU` | 要求硬解，允许共享或 GPU 内复制和转换，禁止 CPU 像素中转。 |
+| `direct` | `DIRECT` | 要求硬解并直接采样原始解码表面，只接受 `SHARED_TEXTURE`。 |
+
+例如 `<VideoView src="clip.mp4" presentation="direct"/>`。两种严格模式都要求硬解，与显式软解互斥。无法满足条件时通过 `Status().error_` 和 `playback-changed` 报告 `UNSUPPORTED`。窗口能力在实际绘制时确认，CPU 截图画布也受限制。严格模式下 AV 事件只提供表面，应用主动调用 `ReadRgba()` 仍会读取像素。没有桌面窗口后端的系统通过 `IsVideoViewSupported()` 返回 `UNSUPPORTED`，独立的 AV 设备能力另行查询。
+
+| 窗口后端 | 可共享的硬解画面 |
+| --- | --- |
+| macOS Metal | VideoToolbox 的双平面 NV12、P010，经 Core Video 纹理缓存直接采样。 |
+| Windows ANGLE D3D11 | D3D11VA 在 GPU 上将 NV12 或 P010 数组切片复制到共享纹理，ANGLE 通过 EGL 导入两平面。P010 需要驱动支持 16 位归一化纹理。 |
+| Windows 原生 D3D12 | D3D11VA 生成共享 RGBA8，窗口在自身 D3D12 设备上打开 NT 句柄。需启用 `--ui_windows_d3d=y`。 |
+| Windows 原生 Vulkan | 通过 Win32 外部内存扩展导入共享 RGBA8。需启用 `--ui_vulkan=y`。 |
+| Windows ANGLE Vulkan | ANGLE 提供 `GL_EXT_memory_object_win32` 和所需同步能力时导入共享 RGBA8。 |
+| Linux X11 或 Wayland，原生 Vulkan | 通过外部内存、DRM 格式修饰符及外部队列所有权扩展导入 NV12 或 P010 DMA-BUF。需启用 `--ui_vulkan=y`。 |
+| Linux X11 或 Wayland，ANGLE Vulkan 或系统 EGL | 通过 `EGL_EXT_image_dma_buf_import` 和相应的格式修饰符扩展导入 NV12 或 P010 两平面。GLES 的 P010 需要 `GL_EXT_texture_norm16`。 |
+
+Windows 的共享 RGBA8 路径处理逐行扫描的偶数尺寸 NV12 和 P010 SDR。旋转视频需要 D3D11 视频处理器支持旋转。P010 转到 RGBA8 时只保留 8 位输出，PQ、HLG 输入不走此转换。现有 Windows 桥接路径有 GPU 复制或转换，选用 `gpu` 可禁止 CPU 中转，`direct` 会返回 `UNSUPPORTED`。指定其他解码器、跨显卡或驱动不支持导入时，默认模式可能回退。原生 Vulkan 和 D3D12 需要 Skia 包含对应的 Ganesh 后端。
+
+同帧重复绘制复用已导入的图像。更换 GPU 后，后台可以从保留的硬解帧重新导出纹理，暂停时也能恢复共享。纹理池或同步锁暂时繁忙时，控件保留同一设备上的上一张纹理，最多重试 3 次。等待中的新画面标记为 `NONE`。重试耗尽时允许当前帧回退，后续帧仍优先共享。CPU 画布和不兼容的 GPU 可能需要在绘制时回读一次，后续帧改由后台准备。
+
+`auto` 模式配置了 AV 原始事件回调时默认保留 RGBA 契约，能识别表面的调用方可显式设置 `options.decode_.output_ = XOS::AV::FrameOutput::PRESENTATION` 或 `SHARED_RGBA`。仅需播放状态时使用 `playback-changed`，让控件自动选择帧格式。关闭或替换源后会丢弃旧会话的后续事件，已进入的回调可以继续执行。详见 [共享视频帧](../av/README.md#共享视频帧)。
 
 启用后可运行下面的原生播放器示例。它打开本地路径或支持 Range 的 HTTP(S) 地址，并提供进度拖动、暂停、停止、重播和静音。示例默认静音循环播放。
 
@@ -146,7 +182,9 @@ player->SetVolume(0.65f);
 xmake run ui_video_demo /path/to/clip.mp4
 ```
 
-示例的 `--software` 和 `--hardware` 选择软件或硬件解码，`--cpu` 选择 CPU 窗口，默认请求 GPU 窗口。`--check` 验证实际解码和渲染后端，并测量拖动后提交画面的延迟。Linux 可加 `--x11` 或 `--wayland` 验证指定后端。仅有 CPU 版 Skia SDK 的 macOS 构建可配置 `--ui_macos_metal=n`。
+示例的 `--software` 和 `--hardware` 选择软件或硬件解码，`--cpu` 选择 CPU 窗口，默认请求 GPU 窗口。`--check` 验证实际解码和渲染后端，并测量拖动后提交画面的延迟，分别统计四种绘制路径。在具有 VideoToolbox 和 Metal 的 Mac 上可运行 `xmake run ui_video_tests --metal` 检查画面颜色及设备切换。Linux 可加 `--x11` 或 `--wayland` 验证指定后端。仅有 CPU 版 Skia SDK 的 macOS 构建可配置 `--ui_macos_metal=n`。
+
+使用 `xmake run ui_video_demo --require-shared /path/to/clip.mp4` 强制验证硬解和 GPU 窗口。使用常规帧率的动态视频，检查开始播放后的 24 次画面位置更新、8 个拖动位置和恢复播放后的 12 次更新。期间任何一次提交走 `RGBA` 或 `YUV_UPLOAD` 都会导致检查失败。使用 `--require-direct` 还会拒绝 `GPU_COPY`。这个检查统计应用选择的路径，无法测量驱动内部的拷贝。
 
 在 macOS、Windows 和 Linux 的实际窗口会话中，用同一段本机支持硬件解码的测试视频分别验证独立组合。Linux 的 X11 和 Wayland 会话分别执行。
 
@@ -158,9 +196,15 @@ xmake run ui_video_demo --check --hardware --cpu clip.mp4
 xmake run ui_video_demo --check --hardware clip.mp4
 ```
 
+也可以用一条命令批量执行四种组合。默认按直接共享验收，若平台允许 GPU 内复制，显式加 `--allow-gpu-copy`。Linux 可指定 `--x11` 或 `--wayland`。提供可选的 `--av-tests` 路径后，还会将拖动位置与顺序解码的帧时间戳逐个对比。任一组合超时、使用了不允许的路径或未绘制目标帧，脚本都会以非零状态退出。
+
+```sh
+python3 benchmark/ui/tests/video-view-gpu-test.py ./ui_video_demo h264.mp4 hevc10.mp4 --av-tests ./av_tests
+```
+
 `VideoView` 和普通元素共用 Skia 视图树，参与布局、裁剪、透明度和层叠。网络读取等待时保留最后一帧并报告缓冲，加载或播放失败可通过 `Status().error_` 判断原因。
 
-Linux 链接 Xlib、Xlib-xcb、XInput（libXi）、XCB、XCB RandR、XCB Present、XCB Render、EGL、GLESv2、Wayland client、Wayland cursor、Wayland EGL、xkbcommon、Fontconfig、FreeType 和 Expat。Ubuntu 的 UI 构建需要 `libxi-dev`，Linux 的 `ui_tests` 还需要 `libxtst-dev`。通过 `ui_demo --x11` 或 `ui_demo --wayland` 可强制使用指定后端。Windows 可通过 `--ui_expat_root` 使用已有的 Expat SDK。将 `--ui_only=y` 换成 `--ui=y` 可在完整项目内构建 `ui`。
+Linux 链接 Xlib、Xlib-xcb、XInput（libXi）、XCB、XCB RandR、XCB Present、XCB Sync、XCB Render、EGL、GLESv2、Wayland client、Wayland cursor、Wayland EGL、xkbcommon、Fontconfig、FreeType 和 Expat。Ubuntu 的 UI 构建需要 `libxi-dev` 和 `libxcb-sync-dev`，Linux 的 `ui_tests` 还需要 `libxtst-dev`。通过 `ui_demo --x11` 或 `ui_demo --wayland` 可强制使用指定后端。Windows 可通过 `--ui_expat_root` 使用已有的 Expat SDK。将 `--ui_only=y` 换成 `--ui=y` 可在完整项目内构建 `ui`。
 
 Linux 构建检测到目标的 `glib-2.0` 时，会把默认 GLib 主上下文的描述符和超时纳入 X11、Wayland 原生等待。Wayland 先完成或取消当前读取，再派发 GLib 回调。未提供 GLib 的构建继续使用原生 `poll`。用 `xmake run ui_tests --linux-event-poll` 验证描述符唤醒、超时和回调顺序。
 
@@ -272,7 +316,11 @@ X11 使用 ARGB32 visual，需要由桌面合成器混合透明区域。Wayland 
 
 `xmake run ui_tests --native-appkit-layered` 验证单窗口显式选择 CPU、其他窗口默认使用 GPU，以及透明窗口在缩放前后的原生提交。
 
-Win32 在 `WM_PAINT` 中布局、绘制和提交普通或分层窗口。尺寸变化立即使客户区失效，系统可以在拖动缩放循环中重绘。ANGLE 和 Vulkan 的 GPU 子窗口收到尺寸变化后随客户区调整，交换链在随后绘制时更新。子窗口有待绘制区域时，合并到主窗口下一次 `WM_PAINT`。空的内部绘制请求不会单独触发帧提交。GPU 上下文或绘制表面失效时，先释放该后端，再通过一轮新的 `WM_PAINT` 尝试优先级中的下一项。常规动画仍由 DXGI 的垂直空白信号驱动。应用定时器和帧调度接入 `common/thread/backend/windows/run-loop.h`，因此只分发 Win32 消息的宿主循环也能推进应用工作。绘制前检查逻辑视口、方向和 Yoga 的布局脏标记，纯绘制更新跳过布局。 [Win32 绘制消息](https://learn.microsoft.com/en-us/windows/win32/gdi/wm-paint)
+X11 在每批事件结束后按最新尺寸绘制。支持 SYNC 扩展时，可调整尺寸的普通窗口会公布 `_NET_WM_SYNC_REQUEST_COUNTER`，收到窗口管理器的同步请求及对应的 `ConfigureNotify` 后，在匹配尺寸的画面提交成功时更新计数器。没有 SYNC 扩展时仍按事件批次重绘。可在独立 X 服务器上运行 `xvfb-run -a /path/to/ui_tests --native-x11-resize-burst` 检查连续变向和最终计数值。
+
+Wayland 及时确认配置，按最新的逻辑尺寸和缩放比例准备缓冲区。共享缓冲区全部占用时，窗口等待释放再重绘。外部渲染器在取得显示回调后才更新视口，避免仅请求时钟的提交拉伸旧画面。
+
+Win32 在 `WM_PAINT` 中布局、绘制和提交普通或分层窗口。在系统拖动循环中，尺寸变化会立即请求绘制，提交前再次核对实际客户区尺寸。松手时如果最后一帧还未提交，窗口会补绘。ANGLE 和 Vulkan 的 GPU 子窗口收到尺寸变化后随客户区调整，交换链在随后绘制时更新。子窗口有待绘制区域时，合并到主窗口下一次 `WM_PAINT`。空的内部绘制请求不会单独触发帧提交。GPU 上下文或绘制表面失效时，先释放该后端，再通过一轮新的 `WM_PAINT` 尝试优先级中的下一项。常规动画仍由 DXGI 的垂直空白信号驱动。应用定时器和帧调度接入 `common/thread/backend/windows/run-loop.h`，因此只分发 Win32 消息的宿主循环也能推进应用工作。绘制前检查逻辑视口、方向和 Yoga 的布局脏标记，纯绘制更新跳过布局。 [Win32 绘制消息](https://learn.microsoft.com/en-us/windows/win32/gdi/wm-paint)
 
 Windows 下可以用 `xmake run ui_tests --native-win32-window` 单独验证普通窗口、分层窗口、宿主消息循环和焦点切换。存在 ANGLE 或 Vulkan 绘制子窗口时，测试会在绘制前核对其尺寸，检查空的内部绘制和真实暴露分别触发零次和一次提交，再销毁子窗口并验证同一个主窗口能恢复提交。有 DXGI 输出时，测试会让一次垂直空白等待报告失败，只分发 Win32 消息，验证待重绘画面能通过 `WM_PAINT` 提交、失效回调及时释放，以及 `WM_DISPLAYCHANGE` 后能重新取得 DXGI 节拍。完整的 `xmake run ui_tests --native` 还会校验 DXGI 正常显示回调。`xmake run ui_tests --native-gpu` 另外验证在 GPU 绘制中关闭所有者并进入嵌套事件循环时，原生绘制资源会保留到当前帧退出，随后按子窗口、所有者的顺序释放。 [DXGI 垂直空白等待](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgioutput-waitforvblank)
 

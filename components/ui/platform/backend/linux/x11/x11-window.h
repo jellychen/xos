@@ -11,6 +11,7 @@
 #include "include/core/SkRect.h"
 
 #include <xcb/xcb.h>
+#include <xcb/sync.h>
 #include <X11/Xlib.h>
 
 namespace XOS::UI::Detail {
@@ -459,6 +460,12 @@ private:
      * @brief WM_PROTOCOLS atom used to recognize close messages.
      */
     xcb_atom_t protocols_ = XCB_ATOM_NONE;
+
+    // A WM request precedes its ConfigureNotify, possibly in a different dispatch batch.
+    xcb_atom_t sync_request_ = XCB_ATOM_NONE;
+    xcb_sync_counter_t sync_counter_ = XCB_NONE;
+    std::optional<xcb_sync_int64_t> next_sync_;
+    std::optional<xcb_sync_int64_t> configured_sync_;
 
     /**
      * @brief Xdnd receiver associated with the client XID.

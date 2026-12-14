@@ -303,13 +303,17 @@ void MediaInput::Seek(const AVStream& stream, MediaTime time) {
     CheckInput(status, "Seek media source", Error::Code::INPUT);
 }
 
-/** @brief Avoid flushing a decoder when seeking would restart the same GOP. */
-bool MediaInput::HasKeyframeBetween(AVStream& stream, MediaTime from, MediaTime to) const noexcept {
+/** @brief Return the demuxer key timestamp in the same time base as the seek cursor. */
+std::optional<MediaTime> MediaInput::KeyframeAtOrBefore(AVStream& stream, MediaTime time)
+    const noexcept {
     const auto  origin = format_->start_time == AV_NOPTS_VALUE ? 0 : format_->start_time;
-    const auto  target = av_sat_add64(origin, to.count());
+    const auto  target = av_sat_add64(origin, time.count());
     const auto  ticks  = av_rescale_q_rnd(target, kMediaTimeBase, stream.time_base, AV_ROUND_DOWN);
     const auto* key = avformat_index_get_entry_from_timestamp(&stream, ticks, AVSEEK_FLAG_BACKWARD);
-    return key && (key->flags & AVINDEX_KEYFRAME) && ToTime(stream, key->timestamp) > from;
+    if (!key || !(key->flags & AVINDEX_KEYFRAME) || key->timestamp == AV_NOPTS_VALUE) {
+        return std::nullopt;
+    }
+    return ToTime(stream, key->timestamp);
 }
 
 /**

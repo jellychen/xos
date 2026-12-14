@@ -4,6 +4,7 @@
  */
 
 #include "video-reader.h"
+#include "decoded-surface.h"
 #include "media-input.h"
 #include "operation.h"
 
@@ -17,10 +18,7 @@
 
 extern "C" {
 #include <libavutil/display.h>
-#include <libavutil/imgutils.h>
 #include <libavutil/hwcontext.h>
-#include <libavutil/pixdesc.h>
-#include <libswscale/swscale.h>
 }
 
 namespace XOS::AV {
@@ -75,51 +73,73 @@ VideoInfo ReadVideoInfo(const Detail::MediaInput& input, AVStream& video) {
     return info;
 }
 
-/**
- * @brief Map source matrix coefficients to swscale's supported matrices.
- * @param space Color matrix advertised by a decoded frame.
- * @return Identifier understood by sws_getCoefficients().
- */
-int ColorMatrix(AVColorSpace space) {
-    switch (space) {
-    case AVCOL_SPC_BT709:      return SWS_CS_ITU709;
-    case AVCOL_SPC_FCC:        return SWS_CS_FCC;
-    case AVCOL_SPC_SMPTE240M:  return SWS_CS_SMPTE240M;
-    case AVCOL_SPC_BT2020_NCL:
-    case AVCOL_SPC_BT2020_CL:  return SWS_CS_BT2020;
-    default:                   return SWS_CS_DEFAULT;
+/** @brief Validate the device reference before handing it to a decoder. */
+const char* DeviceName(const AVBufferRef& reference) noexcept {
+    if (!reference.data || reference.size < sizeof(AVHWDeviceContext)) {
+        return nullptr;
     }
+    const auto* device = reinterpret_cast<const AVHWDeviceContext*>(reference.data);
+    // A valid device may have no backend-private state, as with VideoToolbox.
+    return device->av_class ? av_hwdevice_get_type_name(device->type) : nullptr;
 }
 
 /**
- * @brief Orient packed pixels for display using a cardinal rotation.
- * @param image Original packed pixels.
- * @param angle Counterclockwise rotation in degrees.
+ * @brief Match a supplied hardware device to a dedicated decoder such as MediaCodec or QSV.
+ * @param preferred Default decoder for the stream.
+ * @param options Requested FFmpeg hardware context or device name.
+ * @return The default decoder when it already supports the device, otherwise a matching wrapper.
  */
-void Orient(VideoFrame& image, int angle) {
-    if (angle == 0) {
-        return;
+const AVCodec* DeviceDecoder(const AVCodec* preferred, const VideoDecodeOptions& options) {
+    const auto* name =
+        options.device_context_ ? DeviceName(*options.device_context_) : options.device_.c_str();
+    if (!preferred || !name || !*name) {
+        return preferred;
     }
-    auto       pixels = std::move(image.pixels_);
-    const auto width  = image.width_;
-    const auto height = image.height_;
-    if (angle != 180) {
-        std::swap(image.width_, image.height_);
+    const auto type = av_hwdevice_find_type_by_name(name);
+    if (type == AV_HWDEVICE_TYPE_NONE) {
+        return preferred;
     }
-    image.stride_ = image.width_ * 4;
-    image.pixels_.resize(pixels.size());
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            const auto destX  = angle == 90 ? y : angle == 180 ? width - 1 - x : height - 1 - y;
-            const auto destY  = angle == 90 ? width - 1 - x : angle == 180 ? height - 1 - y : x;
-            const auto dest   = static_cast<std::size_t>(destY) * image.stride_ + destX * 4;
-            const auto source = (static_cast<std::size_t>(y) * width + x) * 4;
-            std::memcpy(image.pixels_.data() + dest, pixels.data() + source, 4);
+    const auto supports = [type](const AVCodec* codec) {
+        for (int i = 0; const auto* config = avcodec_get_hw_config(codec, i); ++i) {
+            if (config->device_type == type &&
+                (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!supports(preferred)) {
+        void* cursor = nullptr;
+        while (const auto* candidate = av_codec_iterate(&cursor)) {
+            if (candidate->id == preferred->id && av_codec_is_decoder(candidate) &&
+                supports(candidate)) {
+                return candidate;
+            }
         }
     }
+    return preferred;
 }
 
 }  // namespace
+
+/** @brief Hold a new FFmpeg reference so async opens never borrow an application's device. */
+Result<> VideoDecodeOptions::UseHardwareDevice(const AVBufferRef* device) {
+    return Detail::Run(Error::Code::INTERNAL, [&] {
+        if (!device) {
+            device_context_.reset();
+            return;
+        }
+        if (!DeviceName(*device)) {
+            throw Error{Error::Code::INVALID_ARGUMENT, "Expected an FFmpeg hardware device"};
+        }
+        auto* retained = av_buffer_ref(device);
+        if (!retained) {
+            throw std::bad_alloc();
+        }
+        device_context_ = std::shared_ptr<const AVBufferRef>(
+            retained, [](AVBufferRef* reference) { av_buffer_unref(&reference); });
+    });
+}
 
 /**
  * @brief Owns the decoder and retains a current frame and at most one future frame.
@@ -136,7 +156,8 @@ public:
     Impl(const MediaSource& source, const VideoDecodeOptions& options, Common::StopToken operation)
         : input_(source, options.stop_, operation),
           stream_(input_.Find(AVMEDIA_TYPE_VIDEO, options.track_)),
-          acceleration_(options.acceleration_) {
+          acceleration_(options.acceleration_),
+          output_(options.output_) {
         if (!stream_) {
             throw Error{Error::Code::NO_TRACK, "The source has no video track"};
         }
@@ -148,13 +169,25 @@ public:
         if (!current_ || !next_ || !packet_) {
             throw std::bad_alloc();
         }
-        OpenDecoder(*type, options.device_);
+        if (output_ == FrameOutput::DIRECT) {
+            if (acceleration_ == Acceleration::SOFTWARE) {
+                throw Error{
+                    Error::Code::UNSUPPORTED, "Direct video frames require hardware decoding"};
+            }
+            acceleration_ = Acceleration::REQUIRED;
+        }
+        if (acceleration_ == Acceleration::REQUIRED) {
+            type = DeviceDecoder(type, options);
+        }
+        OpenDecoder(*type, options);
         Detail::CheckStop(operation);
 
-        info_      = ReadVideoInfo(input_, *stream_);
-        nominal_   = info_.frame_rate_ > 0 ? MediaTime(std::max<std::int64_t>(
-                                               1, std::llround(AV_TIME_BASE / info_.frame_rate_)))
-                                           : MediaTime(33333);
+        info_ = ReadVideoInfo(input_, *stream_);
+        nominal_ =
+            info_.frame_rate_ > 0
+                ? MediaTime(
+                      std::max<std::int64_t>(1, std::llround(AV_TIME_BASE / info_.frame_rate_)))
+                : MediaTime(33333);
         next_time_ = input_.Start(*stream_);
     }
 
@@ -164,6 +197,21 @@ public:
      */
     const VideoInfo& Info() const noexcept {
         return info_;
+    }
+
+    /** @brief Keep previously delivered images valid when the rendering device changes. */
+    void SetFrameOutput(FrameOutput output) noexcept {
+        output_ = output;
+    }
+
+    /** @brief Re-export from the retained decoder picture even while playback is paused. */
+    VideoFramePtr RefreshFrame() {
+        if (!has_current_) {
+            return {};
+        }
+        image_ = Detail::DecodedSurface::MakeFrame(
+            *current_, current_time_, current_duration_, info_.rotation_, output_, converter_);
+        return image_;
     }
 
     /**
@@ -204,8 +252,19 @@ public:
             (indexed_seek_ && !eof_ &&
              (distance > std::chrono::seconds(2) ||
               (scrubbing && distance > std::chrono::milliseconds(180) &&
-               input_.HasKeyframeBetween(*stream_, cursor, seekTime))))) {
+               input_.KeyframeAtOrBefore(*stream_, seekTime) > cursor)))) {
             Reset(seekTime);
+            /*
+             * An open GOP can be indexed by decode time. Its first displayable picture
+             * may land after the requested B-frame. Back up one index entry only when
+             * the decoder actually overshot, keeping the common path single-seek.
+             */
+            const auto start = input_.Start(*stream_);
+            if (indexed_seek_ && seekTime > start && (!LoadNext() || next_time_ > time)) {
+                Detail::CheckStop(operation);
+                const auto key = input_.KeyframeAtOrBefore(*stream_, seekTime);
+                Reset(key && *key > start ? *key - MediaTime(1) : start);
+            }
         }
         // Keep one decoded future frame so time queries preserve the frame's display interval.
         while (LoadNext() && next_time_ <= time) {
@@ -233,9 +292,9 @@ private:
     /**
      * @brief Open the decoder, retrying with a fresh software context on startup failure.
      * @param codec Selected FFmpeg decoder.
-     * @param device Requested device type or an empty value for automatic selection.
+     * @param options Decoder settings and optional application-owned device.
      */
-    void OpenDecoder(const AVCodec& codec, const std::string& device) {
+    void OpenDecoder(const AVCodec& codec, const VideoDecodeOptions& options) {
         const auto initialize = [&] {
             decoder_.reset(avcodec_alloc_context3(&codec));
             if (!decoder_) {
@@ -255,7 +314,7 @@ private:
                 static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, limit));
         };
         initialize();
-        ConfigureHardware(codec, device);
+        ConfigureHardware(codec, options);
         if (!decoder_->hw_device_ctx) {
             useSoftwareThreads();
         }
@@ -275,9 +334,9 @@ private:
     /**
      * @brief Select the first available hardware device supported by this decoder.
      * @param codec FFmpeg decoder to configure.
-     * @param requested FFmpeg device type, or an empty value for platform preferences.
+     * @param options Application device or preferred FFmpeg backend.
      */
-    void ConfigureHardware(const AVCodec& codec, const std::string& requested) {
+    void ConfigureHardware(const AVCodec& codec, const VideoDecodeOptions& options) {
         if (acceleration_ == Acceleration::SOFTWARE) {
             return;
         }
@@ -292,7 +351,8 @@ private:
             "vulkan",
             "mediacodec",
             "drm"};
-        const auto configure = [&](const char* name) {
+        const auto* shared    = options.device_context_.get();
+        const auto  configure = [&](const char* name) {
             const auto type = av_hwdevice_find_type_by_name(name);
             if (type == AV_HWDEVICE_TYPE_NONE) {
                 return false;
@@ -303,21 +363,36 @@ private:
                     !(config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)) {
                     continue;
                 }
-                if (av_hwdevice_ctx_create(&decoder_->hw_device_ctx, type, nullptr, nullptr, 0) ==
+                if (shared) {
+                    decoder_->hw_device_ctx = av_buffer_ref(shared);
+                    if (!decoder_->hw_device_ctx) {
+                        throw std::bad_alloc();
+                    }
+                } else if (
+                    av_hwdevice_ctx_create(&decoder_->hw_device_ctx, type, nullptr, nullptr, 0) <
                     0) {
-                    hw_format_           = config->pix_fmt;
-                    hw_device_           = av_hwdevice_get_type_name(type);
-                    decoder_->get_format = ChooseFormat;
-                    decoder_->opaque     = this;
-                    return true;
+                    return false;
                 }
-                break;
+                hw_format_           = config->pix_fmt;
+                hw_device_           = av_hwdevice_get_type_name(type);
+                decoder_->get_format = ChooseFormat;
+                decoder_->opaque     = this;
+                return true;
             }
             return false;
         };
-        const auto found = requested.empty()
-                               ? std::any_of(backends.begin(), backends.end(), configure)
-                               : configure(requested.c_str());
+        bool found = false;
+        if (shared) {
+            const auto* name = DeviceName(*shared);
+            if (!name || (!options.device_.empty() && options.device_ != name)) {
+                throw Error{Error::Code::INVALID_ARGUMENT, "Mismatched hardware device context"};
+            }
+            found = configure(name);
+        } else if (!options.device_.empty()) {
+            found = configure(options.device_.c_str());
+        } else {
+            found = std::any_of(backends.begin(), backends.end(), configure);
+        }
         if (!found && acceleration_ == Acceleration::REQUIRED) {
             throw Error{
                 Error::Code::UNSUPPORTED, "No hardware decoder is available for this video"};
@@ -456,81 +531,19 @@ private:
 
     /**
      * @brief Convert the selected frame on demand and reuse it until the cursor advances.
-     * @return Shared packed image independent of the decoder.
+     * @return Shared image independent of the decoder.
      */
     VideoFramePtr Image() {
         if (image_) {
             return image_;
         }
-        XFrame      downloaded;  // Software copy only when the decoder produced a hardware surface.
-        const auto* picture = current_.get();
-        if (current_->hw_frames_ctx) {
-            downloaded.reset(av_frame_alloc());
-            if (!downloaded) {
-                throw std::bad_alloc();
-            }
-            Detail::Check(
-                av_hwframe_transfer_data(downloaded.get(), current_.get(), 0),
-                Error::Code::DECODE,
-                "Download hardware video frame");
-            Detail::Check(
-                av_frame_copy_props(downloaded.get(), current_.get()),
-                Error::Code::DECODE,
-                "Copy hardware video frame metadata");
-            picture = downloaded.get();
+        info_.hardware_device_ =
+            current_->hw_frames_ctx || current_->format == hw_format_ ? hw_device_ : "";
+        if (current_->format == AV_PIX_FMT_DRM_PRIME && info_.hardware_device_.empty()) {
+            info_.hardware_device_ = "drm";
         }
-        info_.hardware_device_ = current_->hw_frames_ctx ? hw_device_ : "";
-        const auto width       = picture->width;
-        const auto height      = picture->height;
-        const auto bytes       = av_image_get_buffer_size(AV_PIX_FMT_RGBA, width, height, 1);
-        Detail::Check(bytes, Error::Code::DECODE, "Check decoded image dimensions");
-        auto image              = std::make_shared<VideoFrame>();
-        image->width_           = width;
-        image->height_          = height;
-        image->stride_          = width * 4;
-        image->timestamp_       = current_time_;
-        image->duration_        = current_duration_;
-        const auto  format      = static_cast<AVPixelFormat>(picture->format);
-        const auto* pixelFormat = av_pix_fmt_desc_get(format);
-        image->opaque_          = pixelFormat && (pixelFormat->flags & AV_PIX_FMT_FLAG_ALPHA) == 0;
-        image->pixels_.resize(static_cast<std::size_t>(bytes) + AV_INPUT_BUFFER_PADDING_SIZE);
-
-        scaler_.reset(sws_getCachedContext(
-            scaler_.release(),
-            width,
-            height,
-            format,
-            width,
-            height,
-            AV_PIX_FMT_RGBA,
-            SWS_BILINEAR,
-            nullptr,
-            nullptr,
-            nullptr));
-        if (!scaler_) {
-            throw Error{Error::Code::UNSUPPORTED, "Cannot convert decoded video to RGBA"};
-        }
-        const auto* matrix = sws_getCoefficients(ColorMatrix(picture->colorspace));
-        Detail::Check(
-            sws_setColorspaceDetails(
-                scaler_.get(),
-                matrix,
-                picture->color_range == AVCOL_RANGE_JPEG,
-                matrix,
-                1,
-                0,
-                1 << 16,
-                1 << 16),
-            Error::Code::DECODE,
-            "Configure decoded video color");
-        std::uint8_t* rows[4]    = {image->pixels_.data()};
-        const int     strides[4] = {image->stride_};
-        Detail::Check(
-            sws_scale(scaler_.get(), picture->data, picture->linesize, 0, height, rows, strides),
-            Error::Code::DECODE,
-            "Convert decoded video");
-        Orient(*image, info_.rotation_);
-        image_ = std::move(image);
+        image_ = Detail::DecodedSurface::MakeFrame(
+            *current_, current_time_, current_duration_, info_.rotation_, output_, converter_);
         return image_;
     }
 
@@ -541,19 +554,20 @@ private:
     VideoInfo          info_;                            ///< Source metadata.
     XOS::Detail::FfmpegPtr<AVCodecContext, avcodec_free_context> decoder_;  ///< Video decoder.
     XOS::Detail::FfmpegPtr<AVPacket, av_packet_free> packet_{av_packet_alloc()};  ///< Demux buffer.
-    XFrame current_{av_frame_alloc()};  ///< Selected decoded picture.
-    XFrame next_{av_frame_alloc()};     ///< Lookahead in presentation order.
-    std::unique_ptr<SwsContext, decltype(&sws_freeContext)> scaler_{nullptr, sws_freeContext};
-    VideoFramePtr                                           image_;  ///< Last converted image.
-    MediaTime     nominal_{};                                        ///< Fallback frame interval.
-    MediaTime     current_time_{};                                   ///< Current presentation time.
-    MediaTime     current_duration_{};          ///< Duration of the selected picture.
-    MediaTime     next_time_{};                 ///< Lookahead or last decoded presentation time.
-    MediaTime     next_duration_{};             ///< Duration of the lookahead.
-    bool          has_current_{};               ///< Whether current_ contains a decoded picture.
-    bool          has_next_{};                  ///< Whether next_ contains a future picture.
-    bool          draining_{};                  ///< Whether demux EOF was sent to the decoder.
-    Acceleration  acceleration_;                ///< Startup hardware selection policy.
+    XFrame                 current_{av_frame_alloc()};  ///< Selected decoded picture.
+    XFrame                 next_{av_frame_alloc()};     ///< Lookahead in presentation order.
+    Detail::VideoConverter converter_;
+    VideoFramePtr          image_;               ///< Last converted image.
+    MediaTime              nominal_{};           ///< Fallback frame interval.
+    MediaTime              current_time_{};      ///< Current presentation time.
+    MediaTime              current_duration_{};  ///< Duration of the selected picture.
+    MediaTime              next_time_{};         ///< Lookahead or last decoded presentation time.
+    MediaTime              next_duration_{};     ///< Duration of the lookahead.
+    bool                   has_current_{};       ///< Whether current_ contains a decoded picture.
+    bool                   has_next_{};          ///< Whether next_ contains a future picture.
+    bool                   draining_{};          ///< Whether demux EOF was sent to the decoder.
+    Acceleration           acceleration_;        ///< Startup hardware selection policy.
+    FrameOutput            output_;              ///< Storage preference for future images.
     AVPixelFormat hw_format_{AV_PIX_FMT_NONE};  ///< Pixel format of the negotiated hardware device.
     const char*   hw_device_{""};               ///< Name of the selected device, owned by FFmpeg.
     std::atomic<bool>
@@ -651,6 +665,7 @@ Result<std::optional<std::string>> VideoReader::ProbeHardware(
     return Detail::Run(Error::Code::DECODE, [&]() -> std::optional<std::string> {
         auto settings          = options;
         settings.acceleration_ = Acceleration::REQUIRED;
+        settings.output_       = FrameOutput::NATIVE;
         auto opened            = Open(path, settings);
         if (!opened) {
             if (opened.GetError().code_ == Error::Code::UNSUPPORTED) {
@@ -740,6 +755,16 @@ Result<VideoFramePtr> VideoReader::FrameAtWithCancellation(
  */
 bool VideoReader::AtEnd() const noexcept {
     return impl_->AtEnd();
+}
+
+/** @brief Select storage for subsequent pictures. */
+void VideoReader::SetFrameOutput(FrameOutput output) noexcept {
+    impl_->SetFrameOutput(output);
+}
+
+/** @brief Keep the decoder cursor and the old picture valid if export fails. */
+Result<VideoFramePtr> VideoReader::RefreshFrame() {
+    return Detail::Run(Error::Code::DECODE, [&] { return impl_->RefreshFrame(); });
 }
 
 }  // namespace XOS::AV

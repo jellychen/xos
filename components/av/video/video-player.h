@@ -67,6 +67,15 @@ struct VideoPlayerOptions {
 class VideoPlayer final {
 public:
 
+    /**
+     * @brief Change the representation of newly decoded pictures without seeking.
+     * @param output Preferred storage. Previously delivered images remain valid.
+     */
+    void SetFrameOutput(FrameOutput output) noexcept;
+
+    /** @brief Re-export the current picture for a new device without touching playback or audio. */
+    [[nodiscard]] Result<VideoFramePtr> RefreshFrame();
+
     using State = VideoPlaybackState;  ///< Transport state reported by playback and callbacks.
 
     /**

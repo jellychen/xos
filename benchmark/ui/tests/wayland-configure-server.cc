@@ -172,6 +172,9 @@ void Configure(Scenario& scenario, ConfigureSize size) {
 void ConfigureNext(Scenario& scenario, wl_resource* surface) {
     const auto size = GetConfigureSize(scenario.frames_);
     if (scenario.frames_ < kConfigureFrames) {
+        // Reverse direction in a single dispatch, including while all buffers
+        // are held. Only the final serial and size may be attached.
+        Configure(scenario, {size.width_ + 16, size.height_ + 8, size.scale_});
         Configure(scenario, {size.width_ - 8, size.height_ - 4, size.scale_});
     }
     if (scenario.scale_ != size.scale_) {

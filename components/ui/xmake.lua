@@ -149,8 +149,29 @@ target("ui")
         add_defines("XOS_UI_HAS_NERION", {public = true})
     end
     if enabled.video_view then
-        add_defines("XOS_UI_HAS_VIDEO")
+        add_defines("XOS_UI_HAS_VIDEO", {public = true})
         add_deps("av", {public = true})
+        if not XOS_AV_TARGET.stub and is_plat("windows", "linux") then
+            add_defines("XOS_UI_VIDEO_EGL")
+            add_files("platform/backend/video/gl-video-importer.cc")
+            if has_config("ui_vulkan") then
+                add_defines("XOS_UI_VIDEO_VULKAN")
+                add_files("platform/backend/video/vulkan-video-importer.cc")
+            end
+            if is_plat("windows") then
+                add_files("platform/backend/windows/video/angle-video-importer.cc")
+                if has_config("ui_windows_d3d") then
+                    add_defines("XOS_UI_VIDEO_D3D")
+                    add_files("platform/backend/windows/video/d3d-video-importer.cc")
+                end
+            else
+                add_files("platform/backend/linux/video/dma-buf-importer.cc")
+                local ffmpeg = get_config("audio_ffmpeg_root") or ""
+                if ffmpeg ~= "" and path.absolute(ffmpeg) ~= "/usr" then
+                    add_sysincludedirs(path.join(ffmpeg, "include"))
+                end
+            end
+        end
     end
     if enabled.rich_editor and XOS_BUILD_UI_CLIPBOARD then
         add_deps("clipboard")
@@ -240,6 +261,9 @@ target("ui")
         add_defines("XOS_UI_APPKIT")
         if has_config("ui_macos_metal") then
             add_files("platform/backend/macos/metal-renderer.mm")
+            if enabled.video_view then
+                add_files("platform/backend/macos/video/metal-video-importer.mm")
+            end
             add_defines("SK_METAL", "NXR_UI_APPKIT_METAL")
         end
         add_frameworks("AppKit", "CoreFoundation", "CoreGraphics", "CoreText", "CoreVideo",
@@ -278,7 +302,7 @@ target("ui")
             add_files("platform/backend/linux/wpe-*.cc")
         end
         add_defines("SK_GL")
-        add_syslinks("X11-xcb", "X11", "Xi", "xcb", "xcb-randr", "xcb-present", "xcb-render",
+        add_syslinks("X11-xcb", "X11", "Xi", "xcb", "xcb-randr", "xcb-present", "xcb-sync", "xcb-render",
             "wayland-client", "wayland-cursor", "wayland-egl", "xkbcommon", "fontconfig",
             "freetype", "EGL", "GLESv2", "dl", "pthread", "rt", {public = true})
     end

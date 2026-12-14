@@ -26,6 +26,8 @@ class Window;
 
 namespace XOS::UI::Detail {
 
+class MetalVideoImporter;
+
 /**
  * @brief Renders and presents on one ordered Metal command queue.
  */
@@ -66,9 +68,10 @@ public:
      * @brief Wrap the next display texture in a Skia GPU render target.
      * @param metrics Desired drawable size and scale.
      * @param bounds Current AppKit content bounds in logical coordinates.
+     * @param synchronize True when this drawable releases a deferred interactive frame.
      * @return Surface for one frame, or empty while no drawable is available.
      */
-    [[nodiscard]] sk_sp<SkSurface> Acquire(WindowMetrics metrics, CGRect bounds);
+    [[nodiscard]] sk_sp<SkSurface> Acquire(WindowMetrics metrics, CGRect bounds, bool synchronize);
 
     /**
      * @brief Flush Skia drawing and present the same texture on the shared queue.
@@ -106,6 +109,10 @@ private:
      * @brief Ganesh device for both the window and its cached tile textures.
      */
     sk_sp<GrDirectContext> context_;
+
+#if defined(XOS_UI_HAS_VIDEO)
+    std::unique_ptr<MetalVideoImporter> video_;  ///< Device-local import cache for video planes.
+#endif
 
 #if defined(XOS_UI_HAS_NERION)
     /**

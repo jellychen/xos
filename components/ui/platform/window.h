@@ -761,6 +761,14 @@ protected:
      */
     virtual bool ArmVSync();
 
+    /** @brief Stage native buffer state only when an external producer has a display tick. */
+    virtual void PrepareExternalFrame() noexcept {}
+
+    /** @brief Target of the next paint, which may precede native window placement. */
+    [[nodiscard]] virtual WindowMetrics GetFrameMetrics() const noexcept {
+        return GetNativeMetrics();
+    }
+
     /**
      * @brief Report whether this backend can subscribe to native display ticks.
      * @return True if native VSync is available.

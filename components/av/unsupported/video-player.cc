@@ -9,6 +9,11 @@
 
 namespace XOS::AV {
 
+/** @brief There is no current picture on targets without native playback. */
+Result<VideoFramePtr> VideoPlayer::RefreshFrame() {
+    return Detail::Unsupported<VideoFramePtr>();
+}
+
 /**
  * @brief Complete the private type so clients can destroy ordinary player results.
  */
@@ -221,6 +226,10 @@ MediaTime VideoPlayer::Position() const noexcept {
 const VideoInfo& VideoPlayer::Info() const noexcept {
     static const VideoInfo kEmpty;
     return kEmpty;
+}
+
+/** @brief Select storage for subsequent pictures. */
+void VideoPlayer::SetFrameOutput(FrameOutput) noexcept {
 }
 
 }  // namespace XOS::AV

@@ -56,6 +56,7 @@ void CheckConsole() {
 
     Check(
         interpreter.Evaluate<bool>(R"js(
+        !Object.getOwnPropertyDescriptor(globalThis, "console").enumerable &&
         console.time === originalTime &&
         console.debug() === undefined &&
         console.log('count', 3, undefined, null, Symbol('key')) === undefined &&
@@ -132,6 +133,52 @@ void CheckPerformance() {
 }
 
 /**
+ * @brief Exercise custom extensions without private headers or engine-specific operations.
+ * @throws std::runtime_error If the public registration contract is broken.
+ */
+void CheckPublicBindings() {
+    /**
+     * @brief Context with a getter that fails if a lookup reads the property.
+     */
+    Interpreter::Interpreter js;
+    js.Run(R"js(
+        Object.defineProperty(globalThis, "reserved", {
+            get() { throw new Error("unexpected read"); }
+        });
+        globalThis.unset = undefined;
+    )js");
+    Check(
+        js.HasOwnGlobal("reserved") && js.HasOwnGlobal("unset") && !js.HasOwnGlobal("toString"),
+        "global lookup read a getter, missed undefined or included an inherited property");
+
+    /**
+     * @brief Record the arguments delivered by a custom logging method after registration.
+     */
+    std::string line;
+    const auto  sink = [&](std::string_view method, std::string_view message) {
+        line = std::string(method) + " " + std::string(message);
+    };
+    try {
+        js.BindLogMethods("trace", {"write", "write"}, sink);
+        throw std::runtime_error("duplicate logging methods were accepted");
+    } catch (const std::invalid_argument&) {
+        Check(!js.HasOwnGlobal("trace"), "invalid registration published a global");
+    }
+    js.BindLogMethods("trace", {"write"}, sink).Run("trace.write('answer', 42)");
+    Check(line == "write answer 42", "custom logging method lost its arguments");
+    Check(
+        js.Evaluate<bool>(R"js(
+            (() => {
+                const binding = Object.getOwnPropertyDescriptor(globalThis, "trace");
+                const method = Object.getOwnPropertyDescriptor(trace, "write");
+                return binding.enumerable && !binding.configurable && !binding.writable &&
+                    method.enumerable && method.configurable && method.writable;
+            })()
+        )js"),
+        "logging adapters did not expose ordinary methods on a read-only global");
+}
+
+/**
  * @brief Verify that the startup entry point exposes both extensions to the same script.
  */
 void CheckInstallAll() {
@@ -200,6 +247,7 @@ int main() {
     try {
         XOS::InterpreterBinding::CheckConsole();
         XOS::InterpreterBinding::CheckPerformance();
+        XOS::InterpreterBinding::CheckPublicBindings();
         XOS::InterpreterBinding::CheckInstallAll();
         return 0;
     } catch (const std::exception& error) {

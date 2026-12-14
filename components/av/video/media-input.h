@@ -92,8 +92,13 @@ public:
      */
     void Seek(const AVStream& stream, MediaTime time);
 
-    /** @brief Check whether the demuxer has a useful keyframe between two positions. */
-    [[nodiscard]] bool HasKeyframeBetween(AVStream& stream, MediaTime from, MediaTime to)
+    /**
+     * @brief Look up the index timestamp, which can precede the keyframe's presentation time.
+     * @param stream Track whose index to search.
+     * @param time Container-relative target.
+     * @return Indexed time at or before the target, if available.
+     */
+    [[nodiscard]] std::optional<MediaTime> KeyframeAtOrBefore(AVStream& stream, MediaTime time)
         const noexcept;
 
     /**

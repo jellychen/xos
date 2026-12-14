@@ -7,6 +7,8 @@ xmake f --av_only=y -m release
 xmake test 'av_tests/*'
 ```
 
+用 `xmake run av_tests --check-seeks /path/to/clip.mp4` 对短片做精确定位检查。测试先顺序解码记录每帧时间戳，再对比 8 次前后拖动的目标帧。建议包含有 B 帧的开放式 GOP 素材，覆盖关键帧附近的解码顺序与显示顺序差异。
+
 原生后端直接链接 FFmpeg 6.1 或更新版本的库。交叉编译、指定硬件后端或使用自定义构建时，通过 `--audio_ffmpeg_root=/path/to/sdk` 提供目标平台的 FFmpeg SDK。AV 需要 `avformat`、`avcodec`、`avutil`、`swresample` 和 `swscale`。静态 SDK 的额外依赖可以通过 `--audio_ffmpeg_links` 传入。
 
 桌面 AV 回归由 macOS、Windows、Linux x64 和 Linux ARM64 的 CI 运行，覆盖软件解码、播放、音频混合与恢复逻辑、合轨和导出。原生音频设备、硬件编解码和窗口渲染在目标设备上验收。桌面 `VideoView` 的原生验收命令见 UI 文档。 [桌面 AV 检查](../../.github/workflows/av.yml) [VideoView 验收](../ui/README.md#videoview)
@@ -54,7 +56,7 @@ python3 benchmark/run-clean.py --av_only=y --av_stub=y --net=n -m release -y -- 
 
 `VideoPlayer::OpenSource()` 和 `OpenSourceAsync()` 接受 `MediaSource::File()`、`Memory()` 或 `Url()`。`Memory(std::move(bytes))` 接管已有分配，音频和视频共用缓冲区。`Url()` 使用 HTTP(S) Range 请求读取单文件媒体。原生 UI 可以选择启用同一内核的 `VideoView`。 [UI 接入说明](../ui/README.md#videoview)
 
-`VideoPlayer::Open()` 返回暂停状态的播放器。首次有声播放才打开默认音频设备。宿主在渲染循环调用 `Update()`，把返回的 RGBA8 帧交给自己的 UI 或渲染器。帧可跨线程持有，播放器和读取器在同一时刻由一个线程操作。
+`VideoPlayer::Open()` 返回暂停状态的播放器。首次有声播放才打开默认音频设备。宿主在渲染循环调用 `Update()`，把默认返回的 RGBA8 帧交给自己的 UI 或渲染器。帧可跨线程持有，播放器和读取器在同一时刻由一个线程操作。
 
 ```cpp
 #include <components/av/av.h>
@@ -199,7 +201,48 @@ exportSettings.encode_acceleration_ = Acceleration::REQUIRED;
 - Linux 或 BSD 可使用 SDK 提供的 VAAPI、CUDA/NVDEC、QSV 等解码后端，以及 VAAPI、NVENC、QSV、AMF、V4L2 等编码器。
 - Android 可使用兼容 FFmpeg 构建和设备提供的 MediaCodec。其他原生平台的能力由 FFmpeg SDK、驱动和本项目的音频输出后端决定。
 
-列出的后端取决于目标 SDK 的构建开关、系统驱动、设备权限和实际编码格式。单一设备可以支持某种编码和分辨率，而对另一种组合返回不可用。硬件负责编解码，当前预览和时间轴图像处理使用 CPU 上的 RGBA8 帧。
+列出的后端取决于目标 SDK 的构建开关、系统驱动、设备权限和实际编码格式。单一设备可以支持某种编码和分辨率，而对另一种组合返回不可用。时间轴的合成、效果和导出仍使用 CPU 上的 RGBA8 帧。播放器和读取器可以直接保留解码器输出。
+
+### 共享视频帧
+
+使用 `VideoView` 时由控件协商帧格式。自定义渲染器可在打开时设置 `VideoDecodeOptions::output_`，也可在播放器或读取器上调用 `SetFrameOutput()` 调整后续新帧。暂停时需要更换设备，可接着调用 `RefreshFrame()`，由保留的解码帧重新导出当前画面。播放位置、音频和已经交付的帧保持不变。
+
+| `FrameOutput` | 数据与用途 |
+| --- | --- |
+| `RGBA` | 默认值，提供显示方向的连续 RGBA8 像素。适用于 CPU 处理和现有调用方。 |
+| `YUV_PLANES` | 优先保留 CPU 上的 I420、NV12 或 P010 平面，硬件帧必要时映射或下载。其他格式回退到 RGBA。 |
+| `PRESENTATION` | 优先提供可导入的设备资源，包括 Core Video、VAAPI 导出的 DMA-BUF 和 D3D11 跨设备共享纹理。仍需按实际存储类型和目标设备判断能否采样。 |
+| `NATIVE` | 保留原始硬件帧，跳过跨设备转换。可配合 `Acceleration::REQUIRED` 要求硬解。 |
+| `SHARED_RGBA` | Windows 的 D3D11 视频处理器将兼容的 NV12 或 P010 SDR 转成显示方向的 RGBA8 纹理。成功时 `storage_` 为 `DXGI_RGBA`，`native_handle_` 是借用的 NT 句柄，`format_` 仍描述源视频。软件解码继续返回 CPU 平面或像素。 |
+| `DIRECT` | 打开时强制硬解，禁止软件帧和跨设备复制。保留原生硬件帧或直接映射其内存。目标窗口能否采样仍需由渲染器判断。 |
+
+使用自定义渲染器时，Apple 系统可借用 `CORE_VIDEO` 的像素缓冲，Linux 可导入 `DRM_PRIME` 描述符。未提供对应渲染后端时，`HARDWARE` 只提供 `DecoderFrame()`。设备类型可用不代表窗口可直接导入该设备的帧。
+
+Android 和 Wear OS 需要启用 MediaCodec 的 FFmpeg SDK。宿主先用 `UseHardwareDevice()` 传入已绑定输出 Surface 的 FFmpeg MediaCodec 设备并设置 `output_ = FrameOutput::DIRECT`。收到 `Storage::MEDIA_CODEC` 的画面时，对选中的帧调用一次 `frame->surface_->PresentToSurface()`，跳过的帧正常释放。该接口提交到解码器绑定的输出面，未接入桌面 Skia 控件。其他存储类型调用此接口返回 `UNSUPPORTED`。
+
+```cpp
+using namespace XOS::AV;
+
+VideoPlayerOptions options;
+options.decode_.output_ = FrameOutput::PRESENTATION;
+auto opened = VideoPlayer::Open("clip.mp4", options);
+if (opened) {
+    auto frame = opened.GetValue()->CurrentFrame();
+    if (frame && frame->surface_) {
+        auto surface = frame->surface_;
+        // Keep surface alive through the last GPU use.
+        // Only call surface->ReadRgba() if CPU pixels are needed.
+    }
+}
+```
+
+当 `surface_` 有值时，`pixels_` 为空且 `stride_` 为零。CPU 平面具有独立的 `strides_`。帧宽高为显示尺寸，平面使用原始方向，应用 `rotation_` 后显示。颜色转换应使用 `matrix_` 和 `full_range_`。回读通过 `surface_->ReadRgba()` 显式请求，失败时检查返回的错误。没有 `surface_` 时直接使用原有 RGBA 像素。
+
+已接入 FFmpeg 的宿主可用 `options.decode_.UseHardwareDevice(deviceRef)` 复用一个已初始化的 `AVHWDeviceContext`，避免另建设备。函数持有自己的引用，传入空指针可清除设置。使用同一套 FFmpeg SDK，通过 `surface_->DecoderFrame()` 借用原始 `const AVFrame*`，按当前设备 API 处理纹理布局、队列同步和释放。不要直接释放借用的帧、句柄或文件描述符。保留表面直到 GPU 完成读取，随后及时释放，避免占满解码池。
+
+输出策略表示偏好。读取 `storage_` 后再选择导入方式。Windows 的 `DXGI_SHARED` 是 NV12 共享句柄，消费者使用键 1 获取互斥锁，GPU 读取完成后以键 1 释放。`DXGI_RGBA` 对应独立的只读画面，发布前解码线程等待 GPU 完成，等待上限为 50 毫秒。两个句柄不能互换。其他硬件帧可由宿主通过 `DecoderFrame()` 对接自己的渲染器。未编入原生 AV 后端的目标返回 `UNSUPPORTED`。
+
+设备和帧复用接口适用于具备原生 AV 后端并提供相应 FFmpeg 设备的系统。移动端、其他非桌面宿主及自定义渲染器需自行对接设备资源。无法用硬件解码时，自动模式可退回软件解码。缺少媒体后端时，打开和设备复用返回 `UNSUPPORTED`。
 
 ## 错误和范围
 
