@@ -799,7 +799,9 @@ void Runtime::ObserveGlobalMethods(
      * @brief Original receiver and private copy with the same properties and prototype.
      */
     const auto value = RequireLocal(global->Get(context, key));
-    if (!value->IsNullOrUndefined() && (!value->IsObject() || value->IsProxy())) {
+    if (!value->IsNullOrUndefined() &&
+        (!value->IsObject() || value->IsProxy() || value->IsArray() || value->IsFunction() ||
+         value->StrictEquals(global) || value.As<v8::Object>()->InternalFieldCount() != 0)) {
         throw std::runtime_error(
             "expected an ordinary JavaScript global object: " + std::string(name));
     }
@@ -856,19 +858,10 @@ void Runtime::ObserveGlobalMethods(
                 (*observe)(method, message);
             });
 
-        /**
-         * @brief Preserve each observed method's original enumerability.
+        /*
+         * Give adapters the same attributes as methods on an object literal.
          */
-        const auto flags = original->GetPropertyAttributes(context, property);
-        if (flags.IsNothing()) {
-            throw std::runtime_error("could not inspect JavaScript method: " + std::string(method));
-        }
-        DefineBinding(
-            context,
-            copy,
-            property,
-            function,
-            static_cast<v8::PropertyAttribute>(flags.FromJust() & v8::DontEnum));
+        DefineBinding(context, copy, property, function, v8::None);
     }
     DefineBinding(
         context,

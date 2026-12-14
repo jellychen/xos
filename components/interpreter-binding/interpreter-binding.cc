@@ -6,7 +6,7 @@
 #include "interpreter-binding.h"
 #include "performance/performance.h"
 
-#include "../interpreter/binding-access.h"
+#include "../interpreter/interpreter.h"
 
 #include <stdexcept>
 #include <utility>
@@ -21,9 +21,10 @@ namespace XOS::InterpreterBinding {
  * @throws std::runtime_error If a startup global is reserved or a binding cannot be installed.
  */
 SystemSupport InstallAll(Interpreter::Interpreter& interpreter, Console::Sink consoleSink) {
-    // Check the second binding before installing the console. The console installer checks its
-    // own global before publishing any methods.
-    if (Interpreter::Detail::HasOwnGlobal(interpreter, "performance")) {
+    /*
+     * Check the clock first so a name conflict leaves the original console untouched.
+     */
+    if (interpreter.HasOwnGlobal("performance")) {
         throw std::runtime_error("performance global is already installed or reserved");
     }
     Console::Install(interpreter, std::move(consoleSink));

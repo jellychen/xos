@@ -1890,6 +1890,11 @@ void Runtime::ObserveGlobalMethods(
     JSPropertyDescriptor descriptor{};
     const int            found = JS_GetOwnProperty(context_, &descriptor, global.Get(), key.Get());
     Check(found, name);
+
+    /**
+     * @brief Keep a hidden global such as console hidden after registration.
+     */
+    const int visibility = found ? descriptor.flags & JS_PROP_ENUMERABLE : JS_PROP_ENUMERABLE;
     if (found > 0) {
         const bool configurable = (descriptor.flags & JS_PROP_CONFIGURABLE) != 0;
         FreeDescriptor(context_, descriptor);
@@ -1902,7 +1907,10 @@ void Runtime::ObserveGlobalMethods(
     if (JS_IsNull(receiver.Get()) || JS_IsUndefined(receiver.Get())) {
         receiver = Check(JS_NewObject(context_), name);
     }
-    if (!JS_IsObject(receiver.Get()) || JS_IsProxy(receiver.Get())) {
+    if (!JS_IsObject(receiver.Get()) || JS_IsProxy(receiver.Get()) || JS_IsArray(receiver.Get()) ||
+        JS_IsFunction(context_, receiver.Get()) ||
+        JS_GetClassID(receiver.Get()) == state_->instances_ ||
+        JS_IsStrictEqual(context_, receiver.Get(), global.Get())) {
         throw std::runtime_error(
             "expected an ordinary JavaScript global object: " + std::string(name));
     }
@@ -1934,6 +1942,12 @@ void Runtime::ObserveGlobalMethods(
         auto          property = Check(JS_AtomToValue(context_, entries[i].atom), name);
         if (JS_IsString(property.Get()) &&
             std::ranges::find(methods, ReadString(property.Get())) != methods.end()) {
+            /*
+             * A locked method cannot be replaced by an ordinary writable adapter.
+             */
+            if (!(entry.flags & JS_PROP_CONFIGURABLE)) {
+                throw std::runtime_error("cannot replace a non-configurable logging method");
+            }
             continue;
         }
         const int flags =
@@ -2015,7 +2029,7 @@ void Runtime::ObserveGlobalMethods(
                     (*notify)(label, text);
                     return JsValue(runtime.context_, JS_UNDEFINED);
                 }),
-            0);
+            JS_PROP_C_W_E);
     }
     Check(
         JS_DefinePropertyValue(
@@ -2023,7 +2037,7 @@ void Runtime::ObserveGlobalMethods(
             global.Get(),
             key.Get(),
             replacement.Release(),
-            JS_PROP_ENUMERABLE | JS_PROP_THROW),
+            visibility | JS_PROP_THROW),
         name);
 }
 

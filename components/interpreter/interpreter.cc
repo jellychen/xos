@@ -5,11 +5,13 @@
 
 #include "interpreter.h"
 
-#include "binding-access.h"
 #include "runtime.h"
 
+#include <algorithm>
 #include <fstream>
 #include <limits>
+#include <stdexcept>
+#include <utility>
 
 namespace XOS::Interpreter {
 
@@ -372,33 +374,43 @@ void Interpreter::ExposeClassImpl(
     runtime_->PublishClass(name, nativeType, constructor, methods);
 }
 
+/**
+ * @brief Inspect the global object's own properties without fetching the value.
+ * @param name Borrowed property name.
+ * @return True when this context owns the named property.
+ * @throws std::runtime_error If the engine cannot inspect the global.
+ */
+bool Interpreter::HasOwnGlobal(std::string_view name) const {
+    return runtime_->HasOwnGlobal(name);
+}
+
+/**
+ * @brief Install a logging adapter after validating the entire registration.
+ * @param name Global logging object to publish.
+ * @param methods Method names borrowed until registration finishes.
+ * @param sink Callback transferred to the adapters.
+ * @return This interpreter for chaining.
+ * @throws std::invalid_argument If the registration is empty or contains duplicate names.
+ * @throws std::runtime_error If the logging object cannot be published.
+ */
+Interpreter& Interpreter::BindLogMethods(
+    std::string_view                        name,
+    std::initializer_list<std::string_view> methods,
+    LogSink                                 sink) {
+    if (name.empty() || methods.size() == 0 || !sink) {
+        throw std::invalid_argument("logging requires a global name, methods and a sink");
+    }
+
+    /*
+     * Check the short list before touching the global or allocating engine handles.
+     */
+    for (auto method = methods.begin(); method != methods.end(); ++method) {
+        if (method->empty() || std::find(methods.begin(), method, *method) != method) {
+            throw std::invalid_argument("logging method names must be nonempty and unique");
+        }
+    }
+    runtime_->ObserveGlobalMethods(name, methods, std::move(sink));
+    return *this;
+}
+
 }  // namespace XOS::Interpreter
-
-namespace XOS::Interpreter::Detail {
-
-/**
- * @brief Check for a global that would collide with an extension.
- * @param interpreter Current interpreter.
- * @param name Global property name.
- * @return True if the global has an own property with this name.
- */
-bool HasOwnGlobal(Interpreter& interpreter, std::string_view name) {
-    return Runtime::ShareFrom(interpreter)->HasOwnGlobal(name);
-}
-
-/**
- * @brief Publish logging methods while forwarding their original JS arguments.
- * @param interpreter Current interpreter.
- * @param name Global object to extend.
- * @param methods Names to observe.
- * @param observer Receives formatted arguments after the original method runs.
- */
-void ObserveGlobalMethods(
-    Interpreter&                      interpreter,
-    std::string_view                  name,
-    std::span<const std::string_view> methods,
-    BindingObserver                   observer) {
-    Runtime::ShareFrom(interpreter)->ObserveGlobalMethods(name, methods, std::move(observer));
-}
-
-}  // namespace XOS::Interpreter::Detail

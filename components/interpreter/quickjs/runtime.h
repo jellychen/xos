@@ -149,7 +149,7 @@ public:
     /**
      * @brief Observe formatted arguments after a selected global object's original method runs.
      */
-    using MethodObserver = std::function<void(std::string_view, std::string_view)>;
+    using MethodObserver = Interpreter::LogSink;
 
     /**
      * @brief Publish a replacement for a configurable global object with observed methods.

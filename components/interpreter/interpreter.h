@@ -11,6 +11,11 @@
 #include "unsupported/interpreter.h"
 #else
 
+/**
+ * @brief This header exposes the executable interpreter API.
+ */
+#define XOS_INTERPRETER_AVAILABLE 1
+
 #include "system-support.h"
 #include "class.h"
 #include "json.h"
@@ -255,6 +260,38 @@ public:
     [[nodiscard]] T EvaluateAs(std::string_view script, std::string_view sourceName = "<script>") {
         return Evaluate<T>(script, sourceName);
     }
+
+    /**
+     * @brief Check a global name without reading the property or invoking its getter.
+     * @param name Property name on globalThis.
+     * @return True for an own property, including one whose value is undefined.
+     * @throws std::runtime_error If the context cannot inspect the property.
+     */
+    [[nodiscard]] bool HasOwnGlobal(std::string_view name) const;
+
+    /**
+     * @brief Receives a method name and space-separated UTF-8 arguments on the owning thread.
+     * @details Both views expire when the callback returns.
+     */
+    using LogSink = std::function<void(std::string_view, std::string_view)>;
+
+    /**
+     * @brief Install logging methods on a shallow copy of a global logging object.
+     * @details Each method forwards the original arguments to the previous callable, if any,
+     *          then sends one line to the sink and returns undefined. Install before scripts run.
+     *          The global is read-only. Logging methods are writable, configurable and enumerable.
+     * @param name Configurable global holding an ordinary object, or an unused global name.
+     * @param methods Distinct method names copied during registration.
+     * @param sink Nonempty callback retained by the installed methods.
+     * @return This interpreter for chaining.
+     * @throws std::invalid_argument If the name, method list, method name or sink is empty,
+     *                               or a method name is repeated.
+     * @throws std::runtime_error If the logging object cannot be published.
+     */
+    Interpreter& BindLogMethods(
+        std::string_view                        name,
+        std::initializer_list<std::string_view> methods,
+        LogSink                                 sink);
 
     /**
      * @brief Read a property from globalThis.

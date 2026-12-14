@@ -6,6 +6,11 @@
 #ifndef COMPONENTS_INTERPRETER_UNSUPPORTED_INTERPRETER_H
 #define COMPONENTS_INTERPRETER_UNSUPPORTED_INTERPRETER_H
 
+/**
+ * @brief Only support queries and extension startup are available in this build.
+ */
+#define XOS_INTERPRETER_AVAILABLE 0
+
 #include <components/interpreter/system-support.h>
 
 namespace XOS::Interpreter {

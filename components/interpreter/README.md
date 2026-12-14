@@ -20,7 +20,7 @@ int main() {
     if (GetBackend() == Backend::UNSUPPORTED) {
         return 0;
     }
-#if XOS_INTERPRETER_HAS_QUICKJS || XOS_INTERPRETER_HAS_V8
+#if XOS_INTERPRETER_AVAILABLE
     Interpreter js;
     js.Bind("add", [](int a, int b) { return a + b; });
     const auto value = js.Evaluate<int>("add(40, 2)");
@@ -32,6 +32,20 @@ int main() {
 
 `XOS::Interpreter::GetBackend()` 和 `Interpreter::GetBackend()` 均可在创建引擎前使用，返回 `Backend::V8`、`Backend::QUICKJS` 或 `Backend::UNSUPPORTED`。已有实例也可调用 `js.GetBackend()`。
 
+## 宿主与引擎的边界
+
+宿主和扩展包含 `<components/interpreter/interpreter.h>` 即可。公开接口使用 C++ 类型，无需引入引擎头文件或访问 `Detail`。两个后端在编译时选择，切换时需要重新链接。包含该头文件后，`XOS_INTERPRETER_AVAILABLE` 表示能否编译脚本执行代码。只面向已启用引擎的目标时可以省去这个条件。
+
+| 需求 | 公开接口与限制 |
+| --- | --- |
+| 运行脚本、共享堆、注入宿主功能 | `Evaluate`、`RunFile`、`CreateContext`、`Bind`、`BindClass` |
+| 操作 JS 对象或函数 | `Object` 支持读写属性、调用、构造、提取数据和原生实例。句柄仅在所属 context 内使用 |
+| 保持原生对象身份 | [返回同一个共享实例](#c-和-js-共享-dom-节点)，存活的包装可用 `===` 比较 |
+| 诊断与回收 | `SetExceptionHandler`、`CollectGarbage`、`GetMemoryStats`。错误位置、堆栈文本和内存统计口径随引擎而异 |
+| 可选功能 | 字节码先查 `SupportsBytecode()`。调试使用独立的 [Inspector](inspector/README.md)，QuickJS 支持单步调试所需的 CDP 子集 |
+
+当前封装面向全局脚本和同步宿主调用。尚无统一的 ES 模块解析和加载回调、宿主驱动的任务队列、脚本超时中断或堆内存配额接口。共享运行时的 context 也会共享堆和 GC。
+
 ## 平台支持
 
 核心库、扩展和独立的 [Inspector](inspector/README.md) 分别提供 `IsCurrentSystemSupported()`。请根据实际构建查询支持情况。
@@ -39,7 +53,7 @@ int main() {
 - Windows、macOS、Linux 可选 V8 或内置的 QuickJS-NG v0.15.1。构建内置后端前，从完整工作副本将带有本项目修改的源码复制到 `quickjs/upstream/`。Inspector 另需启用 WebSocket 的 CivetWeb，V8 还需要匹配的 `v8-inspector.h`。[QuickJS-NG 上游版本](https://github.com/quickjs-ng/quickjs/tree/v0.15.1)
 - 使用 `--interpreter_quickjs_root=/path/to/sdk` 可换成匹配的 QuickJS-NG SDK，包含 `include/quickjs.h` 和 `lib/libqjs.a` 或 `lib/qjs.lib`。外部 SDK 缺少内置调试钩子，Inspector 返回 `UNSUPPORTED`。外部 0.15.1 版本的 `Array.prototype.push` 通过通用属性写入保留稀疏数组的空位。内置版本在引擎中修正了该问题，密集数组仍可使用快速路径。
 - Android、Wear OS、iOS、iPadOS、watchOS、tvOS、visionOS、HarmonyOS/OpenHarmony、FreeBSD、NetBSD、OpenBSD、DragonFly BSD、BSD、Solaris、AIX、Haiku、Cygwin、Emscripten、WASI 和 Generic 默认提供支持查询。目标有 `val` 且显式提供兼容 QuickJS SDK 时，构建系统可选择该 SDK。请在具体目标上验证。
-- 缺少所需后端时返回 `XOS::SystemSupport::UNSUPPORTED`。回退构建允许创建空的 `Interpreter`，调用 `InstallAll()`、`Console::Install()` 和 `Performance::Install()` 查询支持。用上述宏保护脚本执行代码，调试代码用 `XOS_INTERPRETER_HAS_INSPECTOR`。
+- 缺少所需后端时返回 `XOS::SystemSupport::UNSUPPORTED`。回退构建允许创建空的 `Interpreter`，调用 `InstallAll()`、`Console::Install()` 和 `Performance::Install()` 查询支持。用 `XOS_INTERPRETER_AVAILABLE` 保护脚本执行代码，调试代码用 `XOS_INTERPRETER_HAS_INSPECTOR`。
 
 `--interpreter_stub=y` 可以在桌面平台强制验证回退路径。
 
@@ -156,7 +170,7 @@ int main() {
     if (XOS::InterpreterBinding::InstallAll(js) == XOS::SystemSupport::UNSUPPORTED) {
         return 0;
     }
-#if XOS_INTERPRETER_HAS_V8 || XOS_INTERPRETER_HAS_QUICKJS
+#if XOS_INTERPRETER_AVAILABLE
     js.Run("console.log('启动耗时', performance.now(), 'ms');");
 #endif
 }
@@ -165,6 +179,17 @@ int main() {
 `console` 支持 `debug`、`log`、`info`、`warn` 和 `error`。默认将 `warn` 和 `error` 写入标准错误，其余写入标准输出。`InstallAll()` 和 `Console::Install()` 都支持传入接收 `(level, message)` 的宿主回调。宿主消息将各参数转换为字符串并用空格连接，V8 仍接收原始参数。
 
 `performance.now()` 返回从挂载起累计的单调毫秒数。`performance.timeOrigin` 返回挂载时的 Unix 时间戳，单位同样为毫秒。
+
+自定义扩展可以用 `js.HasOwnGlobal("trace")` 检查自有属性。查询不会调用 getter，属性值为 `undefined` 时仍返回 `true`。普通函数直接用 `Bind()`。需要保留原日志方法并接收格式化参数时可这样注册。
+
+```cpp
+js.BindLogMethods("trace", {"info", "warn"}, [](std::string_view level, std::string_view line) {
+    // 在回调内使用 level 和 line。异步保存时复制字符串。
+});
+js.Run("trace.info('answer', 42)");
+```
+
+`BindLogMethods()` 在启动时创建一个只读全局绑定。已有可配置的普通日志对象会被浅复制，原方法先收到原始参数，再通知宿主。新方法可枚举、可写、可配置，返回 `undefined`。需要保护方法免于改写时，使用普通的分组 `Bind()`。
 
 ## 绑定 C++ 类
 
@@ -282,6 +307,10 @@ auto fromScript = js.Evaluate<std::shared_ptr<Counter>>("panel.current");
 
 ### C++ 和 JS 共享 DOM 节点
 
+同一 context 内，以相同的注册类型 `T` 返回指向同一实例、共享同一个控制块的 `std::shared_ptr<T>` 时，只要旧包装仍可达，`getChild() === getChild()` 就成立。中间执行 GC 也不会改变存活对象的身份。按值返回、每次新建实例或转成 JSON 再读回都会得到独立对象。
+
+不同 context 各自维护包装。即使它们共享堆并访问同一个原生节点，JS 添加的属性也只在各自的 context 可见。若宿主需要在 JS 放开所有引用后仍保留这些属性，可在宿主中持有 `auto handle = js.Wrap(child)`，不再需要时释放句柄。
+
 宿主的树和它暴露给 JS 的查询函数都使用 `std::shared_ptr<T>`。JS 把包装传回 C++ 时，绑定会验证类型并取得原有的 `shared_ptr<T>`，树可直接保存它。下面用上面注册的 `Counter` 演示节点的身份与生命周期。
 
 ```cpp
@@ -293,7 +322,10 @@ js.Bind("removeChild", [&] { child.reset(); });
 js.Run(R"JS(
     {
         const element = getChild();
-        if (element !== getChild()) throw new Error("node identity changed");
+        element.tag = "selected";
+        if (element !== getChild() || getChild().tag !== "selected") {
+            throw new Error("node identity changed");
+        }
 
         removeChild();
         if (getChild() !== null || element.get() !== 40) throw new Error("invalid node lifetime");
@@ -310,7 +342,22 @@ js.CollectGarbage();
 - JS 和 C++ 的 `Object` 句柄都放开包装后，引擎可回收包装。如果树仍持有原生节点，未来查询可创建新包装，先前包装上的 JS 属性随旧包装一起回收。
 - 树和 JS 都放开节点后，引擎在 GC 时清理包装和缓存记录，释放包装持有的 C++ 引用。原生对象在最后一份 `shared_ptr` 释放时析构。
 
-DOM 树保存原生智能指针即可。解释器的身份缓存用弱 JS 引用。如果节点又通过宿主的 `Object` 句柄强持有自己的包装，会形成跨语言的强引用环，需在宿主拆除这条反向引用。
+如果需要让 JS 附加属性和节点在宿主树中的存活时间一致，可以由树的管理器按需保存包装句柄，移除节点时同步释放。下面的例子沿用上面的 `child` 和 `getChild()`。
+
+```cpp
+child = std::make_shared<Counter>(40);
+{
+    auto handle = js.Wrap(child);
+    js.Run("getChild().tag = 'selected'");
+    js.CollectGarbage();
+    const bool retained = js.Evaluate<bool>("getChild().tag === 'selected'");
+    // handle 离开作用域后，宿主不再保留这个 JS 包装。
+}
+child.reset();
+js.CollectGarbage();
+```
+
+避免让节点自己强持有指向自身的 `Object`。包装通过 `shared_ptr` 持有节点，节点再持有包装，就会形成跨语言强引用环，必须由宿主主动打断。宿主释放节点所有权后，如果 JS 仍有引用，节点仍可正常使用。需要宿主销毁节点后立刻使原生方法失效时，从首次暴露起使用 `weak_ptr` 借用，且不要将同一个包装升级为共享所有权。已失效的包装仍可被 JS 引用，最后一个引用消失后才可回收。
 
 #### 性能与复测
 

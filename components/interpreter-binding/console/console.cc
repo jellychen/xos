@@ -5,9 +5,8 @@
 
 #include "console.h"
 
-#include "../../interpreter/binding-access.h"
+#include "../../interpreter/interpreter.h"
 
-#include <array>
 #include <cstdio>
 #include <mutex>
 #include <stdexcept>
@@ -17,11 +16,6 @@
 namespace XOS::InterpreterBinding::Console {
 
 namespace {
-
-/**
- * @brief Console methods that also emit messages to the host.
- */
-constexpr std::array<std::string_view, 5> kMethods{"debug", "log", "info", "warn", "error"};
 
 /**
  * @brief Write a complete console line to the appropriate process stream.
@@ -57,7 +51,8 @@ SystemSupport Install(Interpreter::Interpreter& interpreter, Sink sink) {
         sink = WriteToStream;
     }
 
-    Interpreter::Detail::ObserveGlobalMethods(interpreter, "console", kMethods, std::move(sink));
+    interpreter.BindLogMethods(
+        "console", {"debug", "log", "info", "warn", "error"}, std::move(sink));
     return SystemSupport::SUPPORTED;
 }
 
