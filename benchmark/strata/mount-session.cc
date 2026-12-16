@@ -100,7 +100,14 @@ bool Cycle(
             break;
         }
         if (state == MountState::MOUNTED) {
-            checked = workspace.RequestShutdown() == Status::BUSY &&
+            const auto backend = session.Backend();
+            std::fprintf(
+                stderr,
+                "driver=%s\n",
+                backend == Platform::MountBackend::FSKIT ? "FSKit" : "NFSv3");
+            checked = (backend == Platform::MountBackend::FSKIT ||
+                       backend == Platform::MountBackend::NFS_V3) &&
+                      workspace.RequestShutdown() == Status::BUSY &&
                       session.Mount() == Status::BUSY && HostIO(folder, replace);
             break;
         }
@@ -127,6 +134,7 @@ bool Cycle(
 
     std::error_code ec;
     const bool ok = checked && requested && outcome == Status::SUCCESS &&
+                    session.Backend() == Platform::MountBackend::NONE &&
                     session.State() == MountState::IDLE && session.Unmount() == Status::NOT_FOUND &&
                     std::filesystem::is_empty(folder, ec);
     std::fprintf(

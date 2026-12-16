@@ -10,9 +10,37 @@
 #include "../platform.h"
 #include "../mount-tree.h"
 
+#include <array>
 #include <unordered_map>
 
 namespace XOS::Strata::Platform {
+
+#ifndef STRATA_NO_PERF
+/**
+ * @brief Optional thread-local counters for a measured mount. Indexed by NFSv3 procedure.
+ */
+struct NfsMetrics {
+    /**
+     * @brief Borrowed only on the benchmark's mount thread.
+     */
+    inline static thread_local NfsMetrics* current_ = nullptr;
+
+    /**
+     * @brief Requests, failures and physical synchronization calls per procedure.
+     */
+    std::array<std::uint64_t, 22> calls_{}, failures_{}, syncs_{};
+
+    /**
+     * @brief Elapsed nanoseconds inside physical synchronization calls per procedure.
+     */
+    std::array<std::uint64_t, 22> sync_ns_{};
+
+    /**
+     * @brief WRITE requests grouped by the client's stable_how value.
+     */
+    std::array<std::uint64_t, 3> writes_{};
+};
+#endif
 
 /**
  * @brief Serialize MOUNT and NFS requests against one borrowed live volume.

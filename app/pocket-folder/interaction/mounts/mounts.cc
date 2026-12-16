@@ -53,7 +53,11 @@ void DisconnectDisk(Desktop& desktop) {
 void MountHelp(Desktop& desktop) {
     auto form = Form(Text("mountHelp"));
     Subject(*form, "icons/HardDrive.svg", Text("mountIntro"), Text("mountGuide"));
+#ifdef __APPLE__
+    Paragraph(*form, Text("finderImportHelp"));
+#else
     Paragraph(*form, Text("mountHelpText"));
+#endif
     (void)Present(desktop, form, Text("mountHelp"), Text("done"), [] { return std::string{}; });
 }
 

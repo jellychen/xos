@@ -1253,7 +1253,12 @@ void Engine::Drain(WriteRun* only, std::size_t target, bool pressure) {
             }
 #ifndef STRATA_NO_CACHE
             if (isolated && !db_.error_) {
-                if (file.size_ >= 1024 && file.size_ <= 16384 && file.identity_) {
+                /*
+                 * Every ordinary writer captured its identity and size. A
+                 * multi-page head can skip a path lookup without providing a
+                 * direct extent. The generation still expires on any rebind.
+                 */
+                if (file.size_ > 0 && file.size_ <= UINT32_MAX && file.identity_) {
                     info.version_ = seq_;
                     location.Capture(info, open_index_.Generation(before));
                 } else {

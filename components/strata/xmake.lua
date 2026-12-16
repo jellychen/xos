@@ -41,7 +41,7 @@ option_end()
 option("strata_fuse_root")
     set_default("")
     set_showmenu(true)
-    set_description("Optional libfuse3, macFUSE or WinFsp installation prefix")
+    set_description("Optional libfuse3 or WinFsp installation prefix")
 option_end()
 option("strata_openssl_root")
     set_default("")
@@ -72,6 +72,19 @@ end
 
 if is_plat("windows") and has_config("strata_compression") then
     add_requires("zlib 1.3.1")
+end
+
+-- Only the extension needs a Tahoe deployment target. The host still supports NFSv3.
+if is_plat("macosx") and has_config("strata_mount") then
+    target("strata_fskit")
+        set_kind("phony")
+        set_default(false)
+        on_build(function (target)
+            local script = path.join(target:scriptdir(), "platform/macos/native/extension/build.py")
+            local output = path.join(path.absolute(target:targetdir()), "StrataFS")
+            os.execv("python3", {script, output, target:arch()})
+        end)
+    target_end()
 end
 
 target("strata")
@@ -189,13 +202,11 @@ target("strata")
         add_files("platform/macos/host.cc")
         if has_config("strata_mount") then
             add_defines("STRATA_MACOS_MOUNT", {public = true})
-            add_defines("STRATA_HAS_FUSE", "_FILE_OFFSET_BITS=64", "FUSE_USE_VERSION=29",
-                        "_DARWIN_USE_64_BIT_INODE")
             add_files("platform/macos/mount.cc", "platform/macos/nfs.cc",
-                      "platform/macos/mac-fuse.cc", "platform/fuse/driver.cc")
-            add_files("platform/macos/fskit.mm", {mxxflags = {"-fobjc-arc"}})
+                      "platform/macos/native/channel.cc", "platform/macos/native/service.cc")
+            add_files("platform/macos/fskit.mm", "platform/macos/native/endpoint.mm",
+                      {mxxflags = {"-fobjc-arc"}})
             add_frameworks("Foundation", {public = true})
-            add_includedirs(fuse == "" and "platform/macos/macfuse" or path.join(fuse, "include/fuse"))
         end
         if protected then
             add_files("platform/macos/keychain.cc")

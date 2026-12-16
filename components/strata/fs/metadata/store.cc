@@ -189,6 +189,17 @@ int Store::Mark() noexcept {
     if (!writer_ || marked_) {
         return SQLITE_MISUSE;
     }
+    /*
+     * A statement cannot spill while its undo link points into the arena.
+     * Leave the same headroom as a normal LOG publication, even for long
+     * paths with many search keys. Stage keeps the durable root intact.
+     */
+    if (tree_.used_ >= (20U << 20)) {
+        const auto status = Stage(false);
+        if (status != SQLITE_OK) {
+            return status;
+        }
+    }
     mark_   = tree_.head_;
     marked_ = true;
     return SQLITE_OK;

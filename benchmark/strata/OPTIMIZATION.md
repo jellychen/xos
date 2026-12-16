@@ -403,7 +403,7 @@ Strata 改为每 8、32、128 次写合并提交时，分别是 533.48、2,131.9
 | 空间和回收 | 本轮只计 unlink 或截断 | 自动扩展、容量上限、ENOSPC、空闲区间复用、退役段标记、异步 GC、Reclaim 与 Compact | [工作区旧数据清理](https://github.com/Ephemeral-AI-Lab/layerfs/blob/0530e7af8681f3c4164cde369997fe85dc0c6d4d/engine/crates/layerfs-overlay/src/reclaim/garbage.rs)，本次未计入完整后台回收 |
 | 安全删除 | [卷加密能力](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/APFS_Guide/Features/Features.html)，未验证逐个文件的不可恢复性 | 仅可对预先按文件保护的数据撤销独立密钥。明文、导出副本或外部备份不能保证消除 | 未测等效的逐文件密钥销毁 |
 | 可靠性 | COW 元数据保护，本次使用 F_FULLFSYNC 测同步 | 默认磁盘日志，Flush、Fsync 和安全退出。已通过第 9 节的故障模型 | [该版本上游声明](https://github.com/Ephemeral-AI-Lab/layerfs/blob/0530e7af8681f3c4164cde369997fe85dc0c6d4d/README.md#L75)尚未承诺断电持久性。压测临时 Overlay 关闭同步 |
-| 挂载 | macOS 原生卷 | Linux FUSE 3、Windows WinFsp、macOS 视后端选择 macFUSE 的 FSKit 或本地 NFSv3，缺少支持返回 ENOTSUP。移动端无挂载实现 | [Linux FUSE、macOS NFS、Windows 通过 WSL2](https://github.com/Ephemeral-AI-Lab/layerfs/blob/0530e7af8681f3c4164cde369997fe85dc0c6d4d/docs/versioned/2.0.0/limitations.md)。未比较挂载开销 |
+| 挂载 | macOS 原生卷 | Linux FUSE 3、Windows WinFsp、macOS 优先使用[原生 FSKit](../../components/strata/platform/macos/README.md) 或回退至本机 NFSv3，缺少支持返回 ENOTSUP。移动端无挂载实现 | [Linux FUSE、macOS NFS、Windows 通过 WSL2](https://github.com/Ephemeral-AI-Lab/layerfs/blob/0530e7af8681f3c4164cde369997fe85dc0c6d4d/docs/versioned/2.0.0/limitations.md)。未比较挂载开销 |
 | 规模 | 未做 500 万文件对照 | 默认普通文件 500 万个、单文件 16 TiB、活动文件逻辑容量 1 PiB。实测 500 万空文件，尚未存满 1 PiB | 未做 500 万文件或 PB 级对照 |
 
 Strata 选项见 [options.h](../../components/strata/fs/options.h) 和[接口及约束](../../components/strata/README.md)。内容缓存和写回预算各 128 MiB，另有 SQLite 页缓存、临时缓冲和索引，不能把 128 MiB 当作进程总内存上限。

@@ -1,0 +1,7 @@
+selection,round,files,bytes_each,import_ms,flush_ms,total_ms,files_per_s,verified
+folder,1,1000,4096,42.415,0.000,42.415,23576.31,pass
+selection,1,1000,4096,41.986,0.002,41.988,23816.07,pass
+selection,2,1000,4096,49.079,0.002,49.080,20374.81,pass
+folder,2,1000,4096,51.437,0.001,51.438,19440.85,pass
+folder,3,1000,4096,41.998,0.001,41.999,23809.83,pass
+selection,3,1000,4096,39.931,0.002,39.933,25041.92,pass

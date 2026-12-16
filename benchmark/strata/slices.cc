@@ -5,6 +5,7 @@
 
 #include <components/strata/fs/history.h>
 #include <components/strata/fs/page-codec.h>
+#include <components/strata/fs/page-hash.h>
 #include <components/strata/fs/pages.h>
 
 #include <algorithm>
@@ -33,6 +34,37 @@ void Check(bool valid, int line) {
 }
 
 #define STRATA_CHECK(expr) Check((expr), __LINE__)
+
+/**
+ * @brief Compare every independently seeded interval with the scalar writer.
+ */
+void Checkpoints() {
+    constexpr auto kWidth = Detail::SliceRecord::width_;
+    for (std::size_t length : {65536U, 65533U, 28673U, 8192U, 4097U}) {
+        Bytes source(length);
+        for (std::size_t i = 0; i < length; ++i) {
+            source[i] = static_cast<unsigned char>(i * 7 + (i >> 10));
+        }
+        Detail::SliceRecord record;
+        record.length_    = static_cast<std::uint32_t>(length);
+        const auto scalar = Detail::Fingerprints<1>(source, length);
+        const auto saved  = Detail::Fingerprints<1, true>(source, length, {&record});
+        STRATA_CHECK(saved == scalar);
+        const auto count = (length + kWidth - 1) / kWidth;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto tail = Detail::ByteView(source).subspan(i * kWidth);
+            STRATA_CHECK(Detail::VerifyIntervals(tail, record, i));
+            record.states_[i] ^= 1;
+            STRATA_CHECK(!Detail::VerifyIntervals(source, record, 0));
+            record.states_[i] ^= 1;
+            source[i * kWidth] ^= 1;
+            STRATA_CHECK(!Detail::VerifyIntervals(source, record, 0));
+            source[i * kWidth] ^= 1;
+        }
+        STRATA_CHECK(!Detail::VerifyIntervals(source, record, 1));
+        STRATA_CHECK(!Detail::VerifyIntervals({}, record, 0));
+    }
+}
 
 /**
  * @brief Inject wrong physical addresses and hash states into private copies of two records.
@@ -475,7 +507,12 @@ void FullCache(std::size_t span) {
         cache.Insert("/prior", 1, i, Bytes(span, static_cast<unsigned char>(i)), kCapacity);
     }
     STRATA_CHECK(cache.Occupied() == kCapacity);
+    cache.Trim(kCapacity - 1);
+    STRATA_CHECK(cache.Occupied() == kCapacity - 1);
+    STRATA_CHECK(!cache.Find("/prior", 1, kCapacity - 1));
     STRATA_CHECK(cache.Find("/prior", 1, 0) && cache.Find("/prior", 1, kCapacity - 2));
+    cache.Insert("/prior", 1, kCapacity - 1, Bytes(span, kCapacity - 1), kCapacity);
+    STRATA_CHECK(cache.Occupied() == kCapacity);
     STRATA_CHECK(cache.Slices("/video", 2, 0, span, kCapacity, false) == nullptr);
     STRATA_CHECK(cache.Slices("/video", 2, 0, span, kCapacity, true));
     STRATA_CHECK(cache.Occupied() == kCapacity && cache.slices_.Prepare());
@@ -957,6 +994,7 @@ void Run(const std::filesystem::path& file, MetadataBackend backend, std::size_t
  * @return Zero after verifying all bytes and expected error paths.
  */
 int main() {
+    Checkpoints();
     auto root = std::filesystem::temp_directory_path() /
                 ("strata-slices-" + std::to_string(std::random_device{}()));
     STRATA_CHECK(std::filesystem::create_directory(root));

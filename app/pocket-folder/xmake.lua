@@ -16,6 +16,9 @@ target("pocket_folder")
         add_files("platform/posix.cc")
     end
     if is_plat("macosx") then
+        if has_config("strata_mount") then
+            add_deps("strata_fskit")
+        end
         add_files("platform/macos/*.mm", {mxxflags = "-fobjc-arc"})
         add_frameworks("AppKit", "ServiceManagement", "UniformTypeIdentifiers", "ImageIO", "CoreGraphics", "AVFoundation", "CoreMedia", "CoreVideo", "CoreImage")
     elseif is_plat("windows") then
@@ -32,3 +35,16 @@ target("pocket_folder")
         os.cp(path.join(os.projectdir(), "app/pocket-folder/assets"), target:targetdir())
     end)
 target_end()
+
+if is_plat("macosx") then
+    target("pocket_folder_dmg")
+        set_kind("phony")
+        set_default(false)
+        add_deps("pocket_folder")
+        on_build(function (target)
+            local script = path.join(os.projectdir(), "app/pocket-folder/platform/macos/dmg.py")
+            local build = path.absolute(target:dep("pocket_folder"):targetdir())
+            os.execv("python3", {script, build, "--force"})
+        end)
+    target_end()
+end

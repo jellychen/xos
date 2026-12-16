@@ -250,6 +250,97 @@ void Views() {
 
 #ifdef __APPLE__
 /**
+ * @brief Dispatch native file-drop events through live and historical file-browser layouts.
+ * @param folder Isolated test profile and host data.
+ */
+void FinderDrop(const std::filesystem::path& folder) {
+    namespace fs = std::filesystem;
+    auto app     = UI::Application::Create();
+    EXPECT(app && SetLanguage("zh"));
+    PocketFolder::Platform::Runtime runtime;
+    Preferences                     preferences(folder);
+    License                         license(preferences, {});
+    Plugins                         plugins;
+    Desktop                         desktop(*app, runtime, plugins, license, preferences);
+    desktop.desktop_directory_ = folder / "Desktop";
+    desktop.window_            = std::make_shared<TestWindow>();
+    const auto backing         = folder / "storage.strata";
+    SUCCESSFUL(desktop.AddDisk(backing, true));
+    SUCCESSFUL(desktop.disk_->Catalog().CreateWorkspace("Work"));
+    desktop.selected_ = "Work";
+    auto host         = UI::ElementHost::Attach(desktop.window_, desktop.Build());
+    auto surface      = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(1060, 670));
+    EXPECT(host && surface);
+
+    auto&      directory = desktop.disk_->directory_;
+    const auto drain     = [&] {
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (directory.Loading() && std::chrono::steady_clock::now() < limit) {
+            if (!directory.Poll()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        EXPECT(!directory.Loading() && directory.Result() == Status::SUCCESS);
+        EXPECT(host->SetRoot(desktop.Build()));
+        host->Draw(*surface->getCanvas(), {1060, 670, 1, 60});
+    };
+    const auto point = SkPoint::Make(405, 305);
+    const auto drop  = [&](std::vector<fs::path> paths, Status expected) {
+        EXPECT(host->CanDropFiles(point) && host->OnFileDrop({point, std::move(paths)}));
+        drain();
+        EXPECT(directory.TransferResult() == expected);
+    };
+
+    const auto        source    = folder / "中文目录";
+    const auto        big       = folder / "large.bin";
+    const auto        duplicate = folder / "extra.txt";
+    const std::string bytes(4 * 1024 * 1024 + 11, '\x7e');
+    fs::create_directories(source / "empty");
+    std::ofstream(source / "readme.md") << "hello";
+    std::ofstream(big, std::ios::binary) << bytes;
+    std::ofstream(duplicate) << "uncommitted";
+    Browse(desktop, 0, "/");
+    drain();
+    drop({source, big}, Status::SUCCESS);
+    EXPECT(directory.Names().size() == 2);
+    auto* workspace = directory.Find("Work");
+    EXPECT(workspace);
+    std::int64_t saved = 0;
+    SUCCESSFUL(workspace->CreateVersion(saved, "before duplicate"));
+    desktop.grid_ = true;
+    drain();
+    drop({duplicate, source}, Status::ALREADY_EXISTS);
+    EXPECT(directory.Names().size() == 2);
+    fs::create_symlink(big, folder / "alias");
+    drop({folder / "alias"}, Status::INVALID_ARGUMENT);
+    drop({backing}, Status::INVALID_ARGUMENT);
+    bool changed = true;
+    SUCCESSFUL(workspace->HasChanges(changed));
+    EXPECT(!changed);
+    Browse(desktop, saved, "/");
+    drain();
+    EXPECT(!host->CanDropFiles(point) && !host->OnFileDrop({point, {duplicate}}));
+    SUCCESSFUL(directory.Close());
+    SUCCESSFUL(desktop.disk_->Close());
+
+    Disk reopened;
+    SUCCESSFUL(reopened.Open(backing, false));
+    SUCCESSFUL(reopened.Use("Work", [&](Workspace& space) {
+        std::vector<unsigned char> content;
+        SUCCESSFUL(space.At(saved).ReadFile("/中文目录/readme.md", content));
+        EXPECT(std::string(content.begin(), content.end()) == "hello");
+        SUCCESSFUL(space.ReadFile("/large.bin", content));
+        EXPECT(std::string(content.begin(), content.end()) == bytes);
+        std::vector<std::string> names;
+        SUCCESSFUL(space.List("/中文目录/empty", names));
+        EXPECT(names.empty());
+        return space.VerifyStorage();
+    }));
+    SUCCESSFUL(reopened.Close());
+    std::puts("PASS Finder drop, list/grid, large stream, conflict rollback and read-only history");
+}
+
+/**
  * @brief Drive the production first-use screen, native pickers and revocable image previews.
  * @param folder Isolated profile with no mounted folders or registered tray.
  */
@@ -2198,6 +2289,28 @@ void DesktopViews(const std::filesystem::path& folder) {
         std::ifstream reopenedFile(child / "external.txt");
         EXPECT(std::string(std::istreambuf_iterator<char>(reopenedFile), {}) == "external content");
         reopenedFile.close();
+
+        // The public folder is local. Refresh through the same disk notification as Desktop::Tick.
+        const auto incoming = mountPath / "访达新建";
+        EXPECT(std::filesystem::create_directory(incoming));
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+        while (std::chrono::steady_clock::now() < deadline) {
+            Status status = Status::SUCCESS;
+            if (original->Poll(status)) {
+                SUCCESSFUL(status);
+                update();
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        EXPECT(desktop.names_.size() == 8 && std::filesystem::is_symlink(incoming));
+        EXPECT(desktop.workspace_count_->GetText().find("8 个工作区") != std::string::npos);
+        EXPECT(desktop.selected_ == name);
+        SUCCESSFUL(original->Catalog().DeleteWorkspace("访达新建"));
+        update();
+        EXPECT(desktop.names_.size() == 7 && !std::filesystem::is_symlink(incoming));
+        std::puts(
+            "PASS Finder workspace appears on the home page and app deletion removes its link");
         std::puts(
             "PASS connected doctor, stale path, cancel, single confirmation, exclusive offline "
             "check, remount and matching bytes");
@@ -4097,6 +4210,10 @@ int main(int argc, char** argv) {
 #endif
     EXPECT(argc == 2 && std::filesystem::create_directories(argv[1]));
 #ifdef __APPLE__
+    if (std::getenv("POCKET_DROP_TEST")) {
+        FinderDrop(std::filesystem::absolute(argv[1]));
+        return 0;
+    }
     if (std::getenv("POCKET_FIRST_TEST")) {
         FirstRunSession(std::filesystem::absolute(argv[1]));
         return 0;

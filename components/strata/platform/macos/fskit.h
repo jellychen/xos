@@ -1,6 +1,6 @@
 /**
  * @file fskit.h
- * @brief FSKit mounting through macFUSE's user-space extension.
+ * @brief Native Apple FSKit mounting with a local NFSv3 fallback.
  */
 
 #ifndef STRATA_PLATFORM_MACOS_FSKIT_H
@@ -13,8 +13,8 @@
 namespace XOS::Strata::Platform {
 
 /**
- * @brief Query enabled macFUSE FSKit modules without requiring FSKit on older hosts.
- * @return True for an installed and enabled bridge on a compatible system.
+ * @brief Query the containing application's enabled native FSKit module.
+ * @return True for an installed and enabled module on a compatible system.
  */
 [[nodiscard]] bool FsKitEnabled() noexcept;
 
@@ -29,7 +29,7 @@ namespace XOS::Strata::Platform {
 }
 
 /**
- * @brief Start the foreground FUSE loop explicitly using the FSKit backend.
+ * @brief Serve the signed FSKit module on the existing mounted namespace.
  * @param session Registration kept alive until unmount.
  * @param volume Open volume borrowed by the driver.
  * @param target Absolute mount directory.

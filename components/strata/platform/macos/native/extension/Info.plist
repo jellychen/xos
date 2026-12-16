@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>com.xos.pocketfolder.strata</string>
+    <key>CFBundleExecutable</key><string>StrataFS</string>
+    <key>CFBundleName</key><string>StrataFS</string>
+    <key>CFBundleDisplayName</key><string>PocketFolder Strata</string>
+    <key>CFBundlePackageType</key><string>XPC!</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>EXAppExtensionAttributes</key>
+    <dict>
+        <key>EXExtensionPointIdentifier</key><string>com.apple.fskit.fsmodule</string>
+        <key>FSActivateOptionSyntax</key>
+        <dict>
+            <key>shortOptions</key><string>o:</string>
+        </dict>
+        <key>FSMediaTypes</key><dict/>
+        <key>FSPersonalities</key>
+        <dict>
+            <key>Strata</key>
+            <dict>
+                <key>FSName</key><string>Strata</string>
+                <key>FSfileObjectsAreCaseSensitive</key><true/>
+            </dict>
+        </dict>
+        <key>FSShortName</key><string>strata</string>
+        <key>FSSupportsGenericURLResources</key><true/>
+        <key>FSSupportedSchemes</key><array><string>strata</string></array>
+        <key>FSSupportsBlockResources</key><false/>
+        <key>FSSupportsPathURLs</key><false/>
+        <key>FSSupportsServerURLs</key><false/>
+        <key>FSRequiresSecurityScopedPathURLResources</key><false/>
+    </dict>
+</dict>
+</plist>

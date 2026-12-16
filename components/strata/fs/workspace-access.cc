@@ -153,12 +153,14 @@ int WorkspaceCatalog::Borrow(const std::string& name, Volume& output) {
  * @param name Directory component.
  * @param id Receives its stable identity.
  * @param sessions Owned session table for the caller.
+ * @param wal Select grouped WAL durability only for new sessions.
  * @return Zero or positive errno.
  */
 int WorkspaceCatalog::Access(
     const std::string&         name,
     Number&                    id,
-    std::map<Number, Volume*>& sessions) {
+    std::map<Number, Volume*>& sessions,
+    bool                       wal) {
     std::lock_guard lock(mutex_);
     if (const auto error = Find(name, id)) {
         return error;
@@ -179,6 +181,7 @@ int WorkspaceCatalog::Access(
         }
         Options options;
         options.metadata_backend_ = MetadataBackend::LOG;
+        options.log_wal_          = wal;
         if (const auto error = Attach(name, *handle, options, false)) {
             delete handle;
             return error;

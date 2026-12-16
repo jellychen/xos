@@ -83,6 +83,13 @@ public:
     [[nodiscard]] Dev::Status Mount();
 
     /**
+     * @brief Serve through a specific driver policy without changing the default.
+     * @param policy AUTOMATIC or FSKIT_ONLY to forbid fallback for this attempt.
+     * @return UNSUPPORTED when FSKit is required but unavailable, otherwise the mount result.
+     */
+    [[nodiscard]] Dev::Status Mount(MountPolicy policy);
+
+    /**
      * @brief Request ejection of this session without affecting any other mount.
      * @details During startup this waits until the host registers or the attempt ends.
      * @return SUCCESS when accepted, NOT_FOUND when idle, BUSY for a rejected detach,
@@ -101,6 +108,14 @@ public:
      * @return IDLE, STARTING, MOUNTED or STOPPING.
      */
     [[nodiscard]] MountState State() const;
+
+    /**
+     * @brief Observe the selected driver without probing the host again.
+     * @return Registered driver until withdrawal, otherwise MountBackend::NONE.
+     */
+    [[nodiscard]] MountBackend Backend() const {
+        return registration_.Backend();
+    }
 
     /**
      * @brief Sample successful host mutations observed by this mount.

@@ -70,6 +70,15 @@ Bytes Decode(
     }
     bool checkpoint = slices && tag == size && size > static_cast<Number>(SliceRecord::width_) &&
                       SliceRecord::Supports(engine.options_.page_size_);
+    /*
+     * A checked extent can carry independent starting states even across
+     * commits. Require the current row to name the same bytes and final
+     * fingerprint. This never substitutes a cached value for a disk read.
+     */
+    const bool known =
+        checkpoint && slices->page_ == page && slices->offset_ == row.Int(1) &&
+        slices->length_ == size && slices->stored_ == data.size() &&
+        slices->states_[(size - 1) / SliceRecord::width_] == static_cast<std::uint64_t>(row.Int(3));
     if (slices) {
         slices->page_         = -1;
         slices->length_       = static_cast<std::uint32_t>(size);
@@ -106,7 +115,10 @@ Bytes Decode(
      * complete-page comparison. A failed read must never publish a record.
      */
     if (checkpoint) {
-        if (Fingerprints<1, true>(data, data.size(), {slices}).front() != row.Int(3)) {
+        const bool valid =
+            known ? VerifyIntervals(data, *slices, 0)
+                  : Fingerprints<1, true>(data, data.size(), {slices}).front() == row.Int(3);
+        if (!valid) {
             db.Fail(EIO);
             return {};
         }
@@ -276,7 +288,21 @@ Bytes Replay(Engine& engine, Number id, Row& row, PageRange* range = nullptr) {
     /*
      * A base may omit a zero suffix. Resize with zeros before applying each patch.
      */
-    auto bytes = Decode(engine, row);
+    SliceRecord* checkpoints = nullptr;
+    Number       base        = -1;
+#ifndef STRATA_NO_CACHE
+    if (range && engine.payload_slices_.Active() && engine.Output().empty()) {
+        /*
+         * Only the immutable base owns these checkpoints. A later patch
+         * changes the visible bytes and is always validated independently.
+         */
+        base = Field(row.Key(), 1);
+        checkpoints =
+            engine.payload_slices_.Slot(base, engine.epoch_.load(std::memory_order_relaxed));
+        range->expensive_ = row.Int(2) > row.Int(4);
+    }
+#endif
+    auto bytes = Decode(engine, row, checkpoints, base);
     if (range && depth > 1 && engine.Output().empty() && !db.error_) {
         auto edits = std::span(patches).first(depth);
         for (const auto& patch : edits) {
@@ -481,7 +507,6 @@ bool ReadSlices(
     const auto     end    = (start + count - 1) / unit;
     const auto     first  = begin * (unit / kWidth);
     const auto     stop   = std::min<std::size_t>((end + 1) * unit, entry.length_);
-    const auto     last   = (stop - 1) / kWidth;
     const auto     size   = stop - begin * unit;
     auto&          bytes  = engine.page_;
     bytes.resize(size);
@@ -528,15 +553,9 @@ bool ReadSlices(
      * Every covered slice must reproduce its saved end state, starting
      * from the state before the first requested byte range.
      */
-    auto seed = first ? entry.states_[first - 1] : static_cast<std::uint64_t>(entry.length_);
-    for (auto i = first; i <= last; ++i) {
-        const auto pos  = (i - first) * kWidth;
-        const auto part = ByteView(bytes).subspan(pos, std::min(kWidth, size - pos));
-        seed            = static_cast<std::uint64_t>(Fingerprints<1>(part, seed).front());
-        if (seed != entry.states_[i]) {
-            db.Fail(EIO);
-            return false;
-        }
+    if (!VerifyIntervals(bytes, entry, first)) {
+        db.Fail(EIO);
+        return false;
     }
     std::memcpy(output, bytes.data() + start % unit, count);
 #ifndef STRATA_NO_PERF

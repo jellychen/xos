@@ -11,14 +11,25 @@
 namespace XOS::Strata::Platform {
 
 /**
+ * @brief Return the backend only while its handle is registered.
+ * @return Published backend or NONE during discovery and after teardown.
+ */
+MountBackend Session::Backend() const {
+    std::lock_guard lock(mutex_);
+    return driver_ ? backend_ : MountBackend::NONE;
+}
+
+/**
  * @brief Reserve one generation before the driver starts.
+ * @param policy Driver constraint for this attempt.
  * @return False if another foreground thread owns this session.
  */
-bool Session::Begin() {
+bool Session::Begin(MountPolicy policy) {
     std::lock_guard lock(mutex_);
     if (running_) {
         return false;
     }
+    policy_ = policy;
     ++generation_;
     running_   = true;
     cancelled_ = detached_ = false;
@@ -28,8 +39,10 @@ bool Session::Begin() {
 /**
  * @brief Publish the handle inside the driver's existing registration critical section.
  * @param driver Handle valid until cleared under the same mutex.
+ * @param backend Actual driver for this registration.
  */
-void Session::Publish(void* driver) noexcept {
+void Session::Publish(void* driver, MountBackend backend) noexcept {
+    backend_ = backend;
 #if defined(__APPLE__)
     /*
      * Only consult the cached mount table. A statfs request to our own NFS
@@ -58,6 +71,7 @@ void Session::Finish() {
     std::lock_guard lock(mutex_);
     driver_ = nullptr;
     target_.clear();
+    backend_ = MountBackend::NONE;
     running_ = false;
     changed_.notify_all();
 }

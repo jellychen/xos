@@ -73,6 +73,30 @@ if is_plat("windows") and has_config("strata_mount") and (get_config("strata_fus
 end
 
 if is_plat("macosx") and has_config("strata_mount") then
+    if has_config("strata_metadata") and has_config("strata_perf") and has_config("strata_history") then
+        -- Explicit target for a macOS 26 SDK. Older SDKs can still build NFS.
+        target("strata_fskit_callbacks")
+            set_kind("binary")
+            set_default(false)
+            set_languages("cxx20")
+            set_exceptions("no-cxx")
+            add_deps("strata")
+            local native = "../../components/strata/platform/macos/native/"
+            add_files(native .. "client.cc")
+            add_files("fskit-callbacks.mm", native .. "extension/*.mm")
+            add_mxxflags("-fobjc-arc", "-mmacosx-version-min=26.0", "-Werror=protocol", {force = true})
+            add_ldflags("-mmacosx-version-min=26.0", {force = true})
+            add_frameworks("FSKit", "Foundation")
+        target_end()
+        target("strata_mount_copy")
+            set_kind("binary")
+            set_default(false)
+            set_languages("cxx20")
+            set_exceptions("no-cxx")
+            add_deps("strata")
+            add_files("mount-copy.cc", "../../components/strata/platform/macos/native/client.cc")
+        target_end()
+    end
     target("strata_mount_session")
         set_kind("binary")
         set_default(false)

@@ -73,6 +73,17 @@ struct VolumeFile {
 
 #ifdef __APPLE__
     /**
+     * @brief Order outstanding payload before the next root write. Always follow with Sync.
+     * @return Zero on success or a positive errno.
+     */
+    [[nodiscard]] int Order() const noexcept;
+
+    /**
+     * @brief Use device ordering only for a local non-removable APFS volume.
+     */
+    bool ordered_ = false;
+
+    /**
      * @brief Known existing range of the exclusively locked file, used only to skip size queries.
      */
     mutable std::int64_t extent_ = 0;

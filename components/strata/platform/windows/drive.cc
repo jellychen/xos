@@ -246,11 +246,13 @@ void Drive::Record(int error) noexcept {
 }
 
 /**
- * @brief Synchronize the workspace and report any deferred failure.
+ * @brief Keep file flushes local to the owning workspace, including after rename.
+ * @param fd Mount file descriptor, or -1 to synchronize all sessions before detach.
  * @return Zero on success or minus one with errno set.
  */
-int Drive::Flush() {
-    if (volume_.Flush() < 0) {
+int Drive::Flush(int fd) {
+    const int result = fd == -1 ? volume_.Flush() : volume_.Fsync(fd);
+    if (result < 0) {
         return -1;
     }
     const auto error = error_.load(std::memory_order_relaxed);

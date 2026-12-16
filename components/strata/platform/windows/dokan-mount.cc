@@ -144,7 +144,7 @@ NTSTATUS DOKAN_CALLBACK Online(LPCWSTR, PDOKAN_FILE_INFO info) {
     auto&           mount = Context(info);
     std::lock_guard lock(mount.session_.mutex_);
     mount.live_.store(true, std::memory_order_release);
-    mount.session_.Publish(&mount);
+    mount.session_.Publish(&mount, MountBackend::DOKANY);
     return STATUS_SUCCESS;
 }
 

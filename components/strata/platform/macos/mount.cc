@@ -197,7 +197,7 @@ int Serve(Session& session, Nfs& service, int listener, const std::string& targe
                     break;
                 }
                 std::lock_guard lock(session.mutex_);
-                session.Publish(&service);
+                session.Publish(&service, MountBackend::NFS_V3);
                 mounted = true;
             } else if (result < 0 && errno != EINTR) {
                 error = errno;

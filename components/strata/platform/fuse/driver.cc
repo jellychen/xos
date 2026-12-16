@@ -7,10 +7,6 @@
 
 #include "../session.h"
 #include "../mount-tree.h"
-#ifdef STRATA_MACOS_MOUNT
-#include "../macos/fskit.h"
-#include "../macos/mac-fuse.h"
-#endif
 
 #include <cerrno>
 #include <climits>
@@ -36,11 +32,7 @@ using Mode       = mode_t;
  * @return Driver-owned request context.
  */
 fuse_context* Context() noexcept {
-#ifdef STRATA_MACOS_MOUNT
-    return MacFuse::Library().context_();
-#else
     return fuse_get_context();
-#endif
 }
 
 /**
@@ -396,22 +388,7 @@ fuse_operations Operations() {
  * @return Zero on success, or -1 with errno set.
  * @details Keep the volume alive and use another thread to call StopDriver.
  */
-#ifdef STRATA_MACOS_MOUNT
-int MountFsKit(Session& session, MountTree& volume, const std::string& target) {
-    const auto& bridge = MacFuse::Library();
-    if (!bridge.mount_) {
-        errno = ENOTSUP;
-        return -1;
-    }
-    const auto fuse_mount         = bridge.mount_;
-    const auto fuse_new           = bridge.create_;
-    const auto fuse_loop          = bridge.loop_;
-    const auto fuse_unmount       = bridge.unmount_;
-    const auto fuse_destroy       = bridge.destroy_;
-    const auto fuse_opt_free_args = bridge.free_;
-#else
 int RunDriver(Session& session, MountTree& volume, const std::string& target) {
-#endif
     /*
      * Reserve the mount registration through startup, then release it for the blocking loop.
      */
@@ -442,16 +419,8 @@ int RunDriver(Session& session, MountTree& volume, const std::string& target) {
      * Supply a private argument vector without inheriting process command-line options.
      */
     char name[] = "strata";
-#ifdef STRATA_MACOS_MOUNT
-    char      option[]  = "-o";
-    char      backend[] = "backend=fskit";
-    char      hidden[]  = "backend=fskit,nobrowse";
-    char*     argv[]    = {name, option, session.hidden_ ? hidden : backend, nullptr};
-    fuse_args args      = FUSE_ARGS_INIT(3, argv);
-#else
     char*     argv[] = {name, nullptr};
     fuse_args args   = FUSE_ARGS_INIT(1, argv);
-#endif
 #if FUSE_USE_VERSION >= 30
     /*
      * Keep the driver alive until the loop and all callback invocations have ended.
@@ -491,7 +460,11 @@ int RunDriver(Session& session, MountTree& volume, const std::string& target) {
         return -1;
     }
 
-    session.Publish(driver);
+#ifdef _WIN32
+    session.Publish(driver, MountBackend::WINFSP);
+#else
+    session.Publish(driver, MountBackend::FUSE);
+#endif
     lock.unlock();
     int result = fuse_loop(driver);
     lock.lock();

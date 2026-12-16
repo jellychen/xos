@@ -388,7 +388,12 @@ bool Disk::Poll(Status& result) {
     if (mount_ && mount_->PollStop(result)) {
         return changed;
     }
-    if (mount_ && mount_->Done()) {
+    if (mount_ && mount_->PollFolder(volume_, result)) {
+        summaries_.clear();
+        colors_.clear();
+        changed = true;
+    }
+    if (mount_ && mount_->Done() && !mount_->Importing()) {
         auto status = mount_->Finish();
         summaries_.clear();
         mount_.reset();

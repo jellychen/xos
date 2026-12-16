@@ -17,6 +17,56 @@
 namespace XOS::Strata::Platform {
 
 /**
+ * @brief Driver registered by a live mount, independent of compiled capabilities.
+ */
+enum class MountBackend : std::uint8_t {
+    /**
+     * @brief No published driver, including startup and failed attempts.
+     */
+    NONE,
+
+    /**
+     * @brief Native Apple FSKit file system extension.
+     */
+    FSKIT,
+
+    /**
+     * @brief Local macOS NFS version 3 fallback.
+     */
+    NFS_V3,
+
+    /**
+     * @brief Linux FUSE 3 service.
+     */
+    FUSE,
+
+    /**
+     * @brief Windows WinFsp service.
+     */
+    WINFSP,
+
+    /**
+     * @brief Windows Dokany service.
+     */
+    DOKANY
+};
+
+/**
+ * @brief Startup policy. An explicit FSKit request must never run an NFS test.
+ */
+enum class MountPolicy : std::uint8_t {
+    /**
+     * @brief Choose the preferred driver with normal platform fallback.
+     */
+    AUTOMATIC,
+
+    /**
+     * @brief Require the native Apple extension, failing if unavailable.
+     */
+    FSKIT_ONLY
+};
+
+/**
  * @brief Observable lifetime of one mount attempt.
  */
 enum class MountState : std::uint8_t {
@@ -47,15 +97,23 @@ enum class MountState : std::uint8_t {
 struct Session {
     /**
      * @brief Reserve this session for a single foreground attempt.
+     * @param policy Driver constraint fixed before the foreground thread starts.
      * @return True if no other attempt is active.
      */
-    [[nodiscard]] bool Begin();
+    [[nodiscard]] bool Begin(MountPolicy policy = MountPolicy::AUTOMATIC);
 
     /**
      * @brief Publish the driver handle with mutex_ held and wake cancellation waiters.
      * @param driver Non-null handle borrowed through the host loop.
+     * @param backend Driver which successfully attached the target.
      */
-    void Publish(void* driver) noexcept;
+    void Publish(void* driver, MountBackend backend) noexcept;
+
+    /**
+     * @brief Sample the published driver under the registration lock.
+     * @return NONE before registration and after the driver exits.
+     */
+    [[nodiscard]] MountBackend Backend() const;
 
     /**
      * @brief End this attempt after all driver callbacks have returned.
@@ -96,6 +154,11 @@ struct Session {
      */
     bool hidden_ = false;
 
+    /**
+     * @brief Immutable for the duration of the current attempt.
+     */
+    MountPolicy policy_ = MountPolicy::AUTOMATIC;
+
 #if defined(__APPLE__)
     /** @brief Kernel identity captured when this exact native mount was published. */
     fsid_t mount_id_{};
@@ -104,6 +167,11 @@ struct Session {
 #endif
 
 private:
+
+    /**
+     * @brief Driver selected by Publish, meaningful only with a live handle.
+     */
+    MountBackend backend_ = MountBackend::NONE;
 
     /**
      * @brief Notify a waiting cancellation after startup succeeds or terminates.

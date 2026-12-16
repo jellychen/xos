@@ -113,14 +113,19 @@ int Truncate(sqlite3_file* stream, sqlite3_int64 length) {
 }
 
 /**
- * @brief Always use the platform's full file barrier.
+ * @brief Order private LOG payload writes or fully synchronize a published state.
  * @param stream Native file.
- * @param flags Callback ABI flags, never used to weaken the requested barrier.
+ * @param flags Only the pre-publication step of the standalone LOG uses NORMAL.
  * @return Shared storage result code.
  */
 int Sync(sqlite3_file* stream, [[maybe_unused]] int flags) {
     STRATA_IO_STAGE(SYNC);
 
+#ifdef __APPLE__
+    if (flags == SQLITE_SYNC_NORMAL) {
+        return Result(Host(stream).Order(), SQLITE_IOERR_FSYNC);
+    }
+#endif
     return Result(Host(stream).Sync(), SQLITE_IOERR_FSYNC);
 }
 

@@ -62,7 +62,7 @@ void Defaults(const std::filesystem::path& file) {
     STRATA_EXPECT(effective.writeback_interval_ms_ == 1000 && effective.writeback_files_ == 65536);
     STRATA_EXPECT(effective.writeback_slice_files_ == 4096);
     STRATA_EXPECT(effective.spill_wal_bytes_ == (256LL << 20));
-    STRATA_EXPECT(effective.metadata_batch_size_ == 256 && buffered > 0);
+    STRATA_EXPECT(effective.metadata_batch_size_ == 2048 && buffered > 0);
     STRATA_EXPECT(volume.Fsync(fd) == 0 && volume.PendingBytes(buffered) == 0 && !buffered);
     STRATA_EXPECT(volume.Close(fd) == 0);
     STRATA_EXPECT(volume.Shutdown() == 0);

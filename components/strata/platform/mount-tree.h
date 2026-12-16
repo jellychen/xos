@@ -34,7 +34,8 @@ public:
      * @param volume Borrowed engine or null for the aggregate view.
      * @param changes Optional observer owned by the surrounding mount session.
      */
-    explicit MountTree(Volume* volume, MountChanges* changes = nullptr) noexcept : changes_(changes), single_(volume) {
+    explicit MountTree(Volume* volume, MountChanges* changes = nullptr) noexcept
+        : changes_(changes), single_(volume) {
     }
 
     /**
@@ -48,6 +49,16 @@ public:
      * @return Zero or minus one with errno.
      */
     int Bind(Dev::WorkspaceVolume& directory);
+
+    /**
+     * @brief Allow ordinary host writes to append recoverable WAL records until sync.
+     * @details Called before the first callback. Never changes an existing engine
+     * or the durability of an explicit flush. Synchronous protocols must flush
+     * their namespace changes before acknowledging them.
+     */
+    void EnableGroupedWal() noexcept {
+        wal_ = true;
+    }
 
     /**
      * @brief Check whether a host directory can change through the directory API.
@@ -122,12 +133,14 @@ public:
     template <class Action>
     int Batch(const std::string& path, const Action& action) {
         if (single_) {
-            return single_->Batch([&](Volume& child) { return action(child, path); });
+            return Changed(0, single_->Batch([&](Volume& child) { return action(child, path); }));
         }
         std::int64_t id = 0;
         std::string  local;
         auto*        child = Locate(path, local, id, true);
-        return child ? child->Batch([&](Volume& volume) { return action(volume, local); }) : -1;
+        return child ? Changed(
+                           id, child->Batch([&](Volume& volume) { return action(volume, local); }))
+                     : -1;
     }
 
     /**
@@ -135,6 +148,13 @@ public:
      * @return Zero or minus one with errno.
      */
     int Flush();
+
+    /**
+     * @brief Publish a completed namespace operation on its owning workspace only.
+     * @param path Either side of a successfully completed same-workspace edit.
+     * @return Zero or minus one with errno.
+     */
+    int FlushChanges(const std::string& path);
 
     /**
      * @brief Expose geometry for the host's filesystem statistics.
@@ -233,7 +253,7 @@ private:
      * @param result POSIX operation result, negative on failure.
      * @return The original operation result.
      */
-    template<typename T>
+    template <typename T>
     T Changed(std::int64_t id, T result) const noexcept {
         if (changes_ && result >= 0) {
             changes_->Publish(id);
@@ -243,6 +263,11 @@ private:
 
     /** @brief Optional lock-free signal, never used for durable versioning. */
     MountChanges* changes_ = nullptr;
+
+    /**
+     * @brief Policy for lazily attached workspaces, fixed before serving requests.
+     */
+    bool wal_ = false;
 
     /**
      * @brief Resolve a path without allowing an edit to a workspace entry itself.

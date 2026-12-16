@@ -20,9 +20,19 @@ swiftc -parse-as-library -O benchmark/pocket-folder/check-resize.swift -o build/
 build/check-resize build/macosx/arm64/release/pocket_folder_tests
 ```
 
+## 在 macOS 批量复制文件
+
+- **导入已有工作区**。双击工作区，进入目标目录，把访达中的本地文件或整个目录拖到应用中间的文件列表或网格。无需先挂载。历史版本只读。
+- **创建新工作区**。把整个目录拖到桌面存储盘的第一层。应用在独立工作区内分组写入日志，确认关闭成功后再显示新工作区，并在桌面保留原件。
+- **在访达内直接复制**。拖到桌面存储盘下已有工作区时，复制会经过当前的系统挂载服务。文件管理器可能额外创建属性文件，并发出多次同步请求。
+
+应用内拖入保留源文件，复制普通文件内容和目录结构，包括空目录。导入不跟随符号链接，不跨文件系统，也不复制 Finder 标签、资源分支、ACL 和其他扩展属性。文件夹不会与同名目录自动合并。每次最多提交 256 个条目或 4 MiB 小文件内容，更大的文件独立流式写入。导入中断时已提交的批次可能保留，同名项目不会被覆盖。确认导入后可以手动保存工作区版本。
+
 ## 文件预览
 
-- 单击工作区选中，双击进入应用内浏览。通过桌面文件夹可以在工作区内新建、改名、复制或删除文件与子目录。首层工作区的增删改通过应用操作。根目录保护只拦截工作区目录本身，外部工具递归删除时可能先删除里面的文件。
+- 单击工作区选中，双击进入应用内浏览。通过桌面文件夹可以在工作区内新建、改名、复制或删除文件与子目录。在 macOS 上也可以直接在桌面文件夹第一层新建文件夹，稍等片刻就会出现同名工作区。工作区改名和删除仍通过应用操作。
+- 在 macOS 上将有内容的普通文件夹拖入第一层，应用会在后台导入其中的文件和子目录，保留空目录。成功后，原位置连到卷内工作区，原文件夹留在桌面，名字加上 ` (Original)`，重名时自动编号。请等工作区出现在列表后再继续编辑。桌面原件是独立备份，后续编辑不会同步到备份。
+- 只处理本次连接的桌面目录。第一层的隐藏目录、散放的文件和符号链接不会成为工作区。含符号链接、特殊设备或其他挂载点的目录不会自动导入。复制时遇到错误会保留源目录，不会合并到已有同名工作区。请处理冲突后在访达重新命名原目录以重试。
 - 详情会刷新桌面上的文件变动，包括同名等长覆写。历史预览读取所选快照，实时文件变化不会替换历史内容。
 - 图片按比例显示，列表缩略图和历史封面最多读 4 MiB，详情和放大预览最多读 32 MiB。SVG 源文件上限为 4 MiB，不请求外部资源。
 - Markdown 支持 `.md`、`.markdown`、`.mdown` 和 `.mkd`。右侧显示开头，点击可放大并滚动查看标题、列表、引用和代码。放大预览最多读取 256 KiB，普通文本最多读取 16 KiB。外部图片不会自动下载。
@@ -58,7 +68,7 @@ macOS 拒绝普通断开且返回占用时，应用会列出仍连接的盘。�
 - 工作区统一使用分支图标，新建或重命名时可选择[七种颜色](../../build/pocket-folder/preview-v15/checks/workspace-palette.png)。选色会即时更新名称旁的预览。也可以只改颜色后保存。外观按工作区身份保存在本机设置中，改名后保留，删除再新建不会继承。旧工作区默认蓝色。普通文件夹图标和版本历史不受影响。
 - 文件详情会异步显示支持的图片或 UTF-8 文本开头，长文本最多读取 2 KiB 内容及一个边界判断字节。无法解码的内容保留类型图标。macOS 导入、导出和选择路径使用系统面板。
 - 在工作区点「浏览文件」，可以建文件夹、建文本文件、导入单个文件、重命名、删除文件或空目录、导出副本。导入导出在后台执行。重名时保留原文件。为避免从同一卷的挂载服务回调到正在执行的事务，导入源和导出目标请放在该盘挂载目录之外。
-- 单击工作区查看详情，双击或按回车在应用内浏览文件。需要使用系统文件管理器时，点击详情中的外部打开按钮。点「显示在桌面」可连接整盘，每个盘只有一个桌面文件夹。桌面已有同名文件夹时自动加序号。根目录只列出工作区，工作区的创建、重命名和删除由应用管理。关闭打开的文件后可断开连接，数据和版本仍保留。
+- 单击工作区查看详情，双击或按回车在应用内浏览文件。需要使用系统文件管理器时，点击详情中的外部打开按钮。点「显示在桌面」可连接整盘，每个盘只有一个桌面文件夹。桌面已有同名文件夹时自动加序号。工作区的重命名和删除由应用管理。关闭打开的文件后可断开连接，数据和版本仍保留。
 - 首页显示每个工作区的改动状态。有改动时点「保存版本」或按 ⌘S（其他平台 Ctrl+S）。在弹窗中填写版本日志，最多 2048 个 Unicode 码点。没有改动时不创建版本。达到上限时先确认，再移除最早的版本。
 - 每个工作区有独立的版本历史。单个文件沿用所属工作区的版本号。单击版本或拖动时间线游标只切换预览。点封面或右侧的文件名可直接预览、导出副本。已删除文件从对比的旧版本读取。点「恢复到这里」会替换当前工作区内的所有文件。
 - 默认开启恢复前备份，已明确关闭的设置继续生效。已连接时，确认恢复会暂时断开整盘，重新核对工作区、目标版本和改动状态。如有改动，先保存再恢复，成功后请求重新连接。若备份需要移除已有版本，请先提高保留上限。关闭备份时需断开连接后再次确认，未保存的改动可能丢失。
@@ -308,15 +318,32 @@ macOS arm64 Release，1060 × 670，7 个工作区。每项预热 4 次后记录
 
 弹窗仅缩小背景进行模糊，前景仍按原分辨率绘制。背景绘制 P95 仍高于 60 Hz 的单帧预算。悬停中位数增加 0.017 ms，P95 降低 0.140 ms。百万行测试覆盖虚拟列表的首部、中间及末尾，共创建 15 个行控件。真实目录仍维护完整名称列表，此项没有测量百万个真实文件的内存或启动开销。
 
-### macOS 本机打包
+### macOS 安装包
 
-从仓库根目录执行以下命令，按实际构建配置调整第一个路径。输出目录中不能已有同名应用。
+在已配置好依赖、启用 `--pocket_folder_only=y` 的 macOS 构建环境中，从仓库根目录执行以下命令。需要 Python 3 和 Xcode 命令行工具。
+
+```sh
+xmake build pocket_folder_dmg
+```
+
+该目标先构建 `pocket_folder`，再使用当前配置的实际输出目录打包。默认产物为 `build/pocket-folder/dist/PocketFolder-<版本>-macOS-<架构>.dmg`。打开镜像，将 PocketFolder 拖入「应用程序」，推出镜像后从「应用程序」启动。
+
+已有编译目录或已签名的应用时，可以直接调用 [dmg.py](platform/macos/dmg.py)。下面两条命令任选一条，按实际路径调整。
+
+```sh
+python3 app/pocket-folder/platform/macos/dmg.py build/macosx/arm64/release
+python3 app/pocket-folder/platform/macos/dmg.py build/pocket-folder/preview-v15/PocketFolder.app
+```
+
+使用 `-o 目录` 指定输出位置。脚本默认拒绝覆盖同名镜像，传入 `--force` 或使用上面的 xmake 目标可替换。脚本先校验压缩镜像，再临时只读挂载，检查应用签名和「应用程序」链接，成功卸载后才发布。传入已有的应用会保留其签名，原件不会被改写。
+
+如果只需要本地 `.app`，使用以下命令。输出目录中不能已有同名应用。
 
 ```sh
 python3 app/pocket-folder/platform/macos/bundle.py build/macosx/arm64/release build/pocket-folder/local
 ```
 
-脚本复制所需动态库并调整加载路径，将资源安装到 Contents/Resources，编译应用图标并执行本地临时签名和严格验证。对外分发仍需正式签名、公证和第三方许可检查。
+从编译目录打包时，两个入口都会复制所需动态库并调整加载路径，将资源安装到 `Contents/Resources`，编译应用图标并执行本地临时签名和严格验证。生成 DMG 不包含 Developer ID 签名或 Apple 公证流程。对外分发前还须完成正式签名、公证和第三方许可检查。
 
 ### 回归范围
 
@@ -331,6 +358,8 @@ POCKET_PREFERENCES_TEST=1 POCKET_RENDER_TEST=1 POCKET_MODAL_TEST=1 POCKET_MOUNT_
 POCKET_SERVICES_TEST=1 POCKET_RENDER_TEST=1 POCKET_MODAL_TEST=1 POCKET_MOUNT_CONTROLS=1 xmake run pocket_folder_tests "$(mktemp -d)/profile"
 POCKET_CONNECTED_DOCTOR=1 POCKET_SERVICES_TEST=1 POCKET_RENDER_TEST=1 POCKET_MODAL_TEST=1 POCKET_MOUNT_CONTROLS=1 xmake run pocket_folder_tests "$(mktemp -d)/profile"
 POCKET_MOUNT_TEST=1 xmake run pocket_folder_tests "$(mktemp -d)/profile"
+POCKET_DROP_TEST=1 xmake run pocket_folder_tests "$(mktemp -d)/profile"
+POCKET_MOUNT_TEST=1 POCKET_COPY_TEST=1 xmake run pocket_folder_tests "$(mktemp -d)/profile"
 POCKET_TRAY_TEST=1 xmake run pocket_folder_tests "$(mktemp -d)/profile"
 ```
 

@@ -153,7 +153,7 @@ public:
      */
     [[nodiscard]] bool Working() const noexcept {
         return comparison_.Active() || maintenance_.valid() || inspection_.Active() ||
-               directory_.Loading();
+               directory_.Loading() || (mount_ && mount_->PendingImport());
     }
 
     /**

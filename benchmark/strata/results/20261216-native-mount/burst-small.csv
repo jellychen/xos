@@ -1,0 +1,7 @@
+path,round,sync_policy,files,bytes_each,write_ms,final_sync_ms,files_per_s,p50_us,p99_us,verified
+FSKit-callbacks-only,1,end,1000,4096,108.231,11.227,8371.11,66.33,273.79,pass
+FSKit-callbacks-only,1,each,1000,4096,4711.104,0.009,212.26,4967.04,6216.50,pass
+FSKit-callbacks-only,2,each,1000,4096,4762.844,0.010,209.96,4971.25,6995.96,pass
+FSKit-callbacks-only,2,end,1000,4096,108.994,7.642,8573.65,70.71,238.67,pass
+FSKit-callbacks-only,3,end,1000,4096,95.855,8.379,9593.80,58.67,200.46,pass
+FSKit-callbacks-only,3,each,1000,4096,5238.660,0.012,190.89,5013.96,8409.08,pass

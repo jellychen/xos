@@ -32,7 +32,7 @@ Mount::~Mount() {
         (void)stopping_.get();
     }
     if (service_.joinable()) {
-        (void)Stop();
+        (void)Detach(false);
         (void)Finish();
     }
 }
@@ -116,7 +116,7 @@ Status Mount::Start(Volume& volume, const std::string& target, const std::string
  * @param names Current workspace names.
  * @return Publication status or success for a direct mount.
  */
-Status Mount::UpdateFolder(const std::vector<std::string>& names) {
+Status Mount::UpdateFolder(std::vector<std::string>& names) {
 #ifdef __APPLE__
     if (folder_) {
         return folder_->Update(names);
@@ -128,11 +128,29 @@ Status Mount::UpdateFolder(const std::vector<std::string>& names) {
 }
 
 /**
+ * @brief Start or complete an import without blocking the event loop on file reads.
+ * @param volume Source of the workspace catalog.
+ * @param status Receives an import error.
+ * @return True after publication or a failed attempt.
+ */
+bool Mount::PollFolder(Volume& volume, Status& status) {
+#ifdef __APPLE__
+    if (folder_ && (Importing() || State() == Strata::Platform::MountState::MOUNTED)) {
+        return folder_->Poll(volume, status);
+    }
+#else
+    (void)volume;
+    (void)status;
+#endif
+    return false;
+}
+
+/**
  * @brief Request detach and preserve a busy session so the user can retry.
  * @return Native detach result.
  */
 Status Mount::Stop() {
-    return stopping_.valid() ? Status::BUSY : Detach(false);
+    return stopping_.valid() || PendingImport() ? Status::BUSY : Detach(false);
 }
 
 /**
@@ -141,7 +159,7 @@ Status Mount::Stop() {
  * @return Admission status.
  */
 Status Mount::RequestStop(bool force) {
-    if (stopping_.valid()) {
+    if (stopping_.valid() || PendingImport()) {
         return Status::BUSY;
     }
     try {

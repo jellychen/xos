@@ -103,9 +103,10 @@ public:
      * @param limit Available logical pages.
      */
     void Trim(std::size_t limit) noexcept {
-        if (slots_.size() + reserved_ > limit) {
-            Clear();
+        if (reserved_ > limit) {
+            ClearRange();
         }
+        TrimSlots(limit - reserved_);
     }
 
     /**
@@ -280,9 +281,7 @@ public:
             ClearRange();
             return;
         }
-        if (slots_.size() + reserved_ > static_cast<std::size_t>(budget / span)) {
-            ClearPages();
-        }
+        TrimSlots(static_cast<std::size_t>(budget / span) - reserved_);
         path_    = path;
         version_ = version;
     }
@@ -455,12 +454,7 @@ public:
             if (!streaming || excess > slots_.size()) {
                 return nullptr;
             }
-            for (std::size_t i = 0; i < excess; ++i) {
-                const auto index = static_cast<int>(slots_.size() - 1);
-                Detach(index);
-                Unlink(index);
-                slots_.pop_back();
-            }
+            TrimSlots(slots_.size() - excess);
         }
         if (!slices_.Reserve(pages * span, span)) {
             return nullptr;
@@ -552,6 +546,27 @@ private:
         const auto key = static_cast<std::uint64_t>(version) * 0x9e3779b185ebca87ULL +
                          static_cast<std::uint64_t>(page);
         return buckets_[(key ^ std::hash<std::string>{}(path)) % buckets_.size()];
+    }
+
+    /**
+     * @brief Release only the suffix displaced by a growing range or file image.
+     * @param limit Number of whole decoded pages still covered by the grant.
+     */
+    void TrimSlots(std::size_t limit) noexcept {
+        /*
+         * Slot numbers in both hash and LRU chains stay stable for every
+         * surviving entry. Release all buckets when the grant is revoked.
+         */
+        if (!limit && !slots_.empty()) {
+            ClearPages();
+            return;
+        }
+        while (slots_.size() > limit) {
+            const auto index = static_cast<int>(slots_.size() - 1);
+            Detach(index);
+            Unlink(index);
+            slots_.pop_back();
+        }
     }
 
     /**

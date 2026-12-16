@@ -68,7 +68,7 @@ bool Cancel(bool publish) {
     if (publish && waiting) {
         std::lock_guard lock(session.mutex_);
         session.target_ = "/one";
-        session.Publish(&count);
+        session.Publish(&count, Platform::MountBackend::FSKIT);
     } else {
         session.Finish();
     }
@@ -79,6 +79,7 @@ bool Cancel(bool publish) {
 
     if (publish) {
         if (result >= 0 || error != EBUSY || session.State() != MountState::MOUNTED ||
+            session.Backend() != Platform::MountBackend::FSKIT ||
             session.Stop("/one", Detach) < 0 || session.Stop("/one", Detach) < 0 ||
             session.State() != MountState::STOPPING || count != 2) {
             return false;
@@ -87,8 +88,8 @@ bool Cancel(bool publish) {
     } else if (result || count) {
         return false;
     }
-    if (session.State() != MountState::IDLE || !session.Begin() ||
-        session.State() != MountState::STARTING) {
+    if (session.Backend() != Platform::MountBackend::NONE || session.State() != MountState::IDLE ||
+        !session.Begin() || session.State() != MountState::STARTING) {
         return false;
     }
     session.Finish();

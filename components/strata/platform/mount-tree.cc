@@ -104,7 +104,7 @@ MountTree::Locate(const std::string& path, std::string& local, std::int64_t& id,
         return nullptr;
     }
     std::lock_guard lock(mutex_);
-    if (Result(catalog_->Access(path.substr(1, end - 1), id, sessions_)) < 0) {
+    if (Result(catalog_->Access(path.substr(1, end - 1), id, sessions_, wal_)) < 0) {
         return nullptr;
     }
     return sessions_.find(id)->second;
@@ -336,6 +336,21 @@ int MountTree::Path(int fd, std::string& path) {
 }
 
 /**
+ * @brief Synchronize a workspace after a protocol-level synchronous mutation.
+ * @param path Modified entry, possibly already removed or renamed.
+ * @return Zero or minus one with errno.
+ */
+int MountTree::FlushChanges(const std::string& path) {
+    if (single_) {
+        return single_->Flush();
+    }
+    std::string  local;
+    std::int64_t id    = 0;
+    auto*        child = Locate(path, local, id, true);
+    return child ? child->Flush() : -1;
+}
+
+/**
  * @brief Flush every opened child even if an earlier flush failed.
  * @return Zero or minus one with the first error.
  */
@@ -462,7 +477,8 @@ int MountTree::Ftruncate(int fd, std::int64_t size) {
     if (!Find(fd, file)) {
         return -1;
     }
-    return file.volume_ ? Changed(file.workspace_, file.volume_->Ftruncate(file.local_, size)) : Result(EISDIR);
+    return file.volume_ ? Changed(file.workspace_, file.volume_->Ftruncate(file.local_, size))
+                        : Result(EISDIR);
 }
 
 /**
@@ -516,7 +532,9 @@ std::int64_t MountTree::Pwrite(int fd, const void* buffer, std::size_t count, st
     if (!Find(fd, file)) {
         return -1;
     }
-    return file.volume_ ? Changed(file.workspace_, file.volume_->Pwrite(file.local_, buffer, count, offset)) : Result(EISDIR);
+    return file.volume_
+               ? Changed(file.workspace_, file.volume_->Pwrite(file.local_, buffer, count, offset))
+               : Result(EISDIR);
 }
 
 /**
@@ -534,7 +552,8 @@ std::int64_t MountTree::Write(int fd, const void* buffer, std::size_t count) {
     if (!Find(fd, file)) {
         return -1;
     }
-    return file.volume_ ? Changed(file.workspace_, file.volume_->Write(file.local_, buffer, count)) : Result(EISDIR);
+    return file.volume_ ? Changed(file.workspace_, file.volume_->Write(file.local_, buffer, count))
+                        : Result(EISDIR);
 }
 
 }

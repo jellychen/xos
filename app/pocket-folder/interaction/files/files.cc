@@ -14,6 +14,9 @@
 #include "../shared/hairline.h"
 #include "../shared/motion.h"
 #include "../shared/virtual-list.h"
+#ifdef __APPLE__
+#include "../../platform/finder-import.h"
+#endif
 
 #include <algorithm>
 #include <utility>
@@ -282,6 +285,48 @@ void Browse(Desktop& desktop, std::int64_t version, std::string folder, std::str
     desktop.Go(Page::FILES);
 }
 
+#ifdef __APPLE__
+/**
+ * @brief Accept Finder copies only in the current writable directory. Resolve and read the
+ * host paths on its transfer worker so a large selection never walks the tree on the UI thread.
+ * @param desktop Current desktop.
+ * @param pane Live file list or grid, including its empty state.
+ */
+static void AcceptFinderCopies(Desktop& desktop, Group& pane) {
+    pane.SetAcceptsFileDrop(true);
+    pane.AddEventListener(
+        "file-drop",
+        [&desktop, disk = desktop.disk_, name = desktop.selected_, folder = desktop.folder_](
+            UI::ViewEvent& event) {
+            const auto* files = std::get_if<UI::FileDropEvent>(&event.GetValue());
+            if (!files || files->paths_.empty() || desktop.Owner() != desktop.window_ ||
+                desktop.page_ != Page::FILES || desktop.version_ || desktop.disk_ != disk ||
+                desktop.selected_ != name || desktop.folder_ != folder ||
+                disk->directory_.Loading() || !disk->directory_.Find(name)) {
+                event.PreventDefault();
+                return;
+            }
+            std::filesystem::path driver;
+            if (disk->MountCount()) {
+                driver = disk->Connection()->DriverTarget();
+            }
+            const auto status = disk->directory_.Transfer(
+                folder,
+                0,
+                [folder, driver, backing = disk->Path(), paths = files->paths_](Workspace& space) {
+                    return Platform::ImportFinderItems(space, folder, paths, backing, driver);
+                });
+            if (status != Status::SUCCESS) {
+                event.PreventDefault();
+                desktop.Refresh(Explain(status));
+                return;
+            }
+            desktop.file_query_.clear();
+            desktop.Refresh();
+        });
+}
+#endif
+
 /**
  * @brief Show the live or historical directory.
  * @param desktop Current desktop.
@@ -356,7 +401,7 @@ void Files(Desktop& desktop, Group& body) {
     auto path = desktop.folder_;
     if (desktop.version_) {
         const auto& label = desktop.file_revision_label_;
-        path = Text("fileRead") + "    v" + std::to_string(desktop.version_) +
+        path              = Text("fileRead") + "    v" + std::to_string(desktop.version_) +
                (label.empty() ? "" : " · " + label) + (path == "/" ? "" : "   " + path);
         Style(
             *line,
@@ -399,6 +444,11 @@ void Files(Desktop& desktop, Group& body) {
     }
     if (directory.TransferResult() != Status::SUCCESS) {
         Line(*main, Explain(directory.TransferResult()), 13, kRisk);
+#ifdef __APPLE__
+        if (!desktop.version_) {
+            Line(*main, Text("transferIncomplete"), 12, kQuiet);
+        }
+#endif
     }
 
     if (!desktop.version_ || directory.Result() != Status::SUCCESS) {
@@ -420,6 +470,11 @@ void Files(Desktop& desktop, Group& body) {
         Line(*main, Explain(directory.Result()), 13, kRisk);
         return;
     }
+#ifdef __APPLE__
+    if (!desktop.version_) {
+        AcceptFinderCopies(desktop, *main);
+    }
+#endif
     const auto total    = directory.Names().size();
     desktop.file_count_ = std::make_shared<UI::Label>();
     desktop.file_count_->SetFontSize(12);
@@ -443,6 +498,11 @@ void Files(Desktop& desktop, Group& body) {
         });
         Art(*empty, "images/folder.svg", 70);
         Line(*empty, Text("empty"), 13, kQuiet);
+#ifdef __APPLE__
+        if (!desktop.version_) {
+            Line(*empty, Text("finderDrop"), 12, kQuiet);
+        }
+#endif
         return;
     }
     if (!desktop.grid_) {

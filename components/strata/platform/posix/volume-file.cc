@@ -10,12 +10,62 @@
 
 #include <fcntl.h>
 #include <sys/file.h>
+#ifdef __APPLE__
+#include <cstring>
+#include <sys/attr.h>
+#include <sys/mount.h>
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 
 namespace XOS::Strata::Platform {
 
 namespace {
+
+#ifdef __APPLE__
+/**
+ * @brief Require positive device and file system support before ordering publication.
+ * @param fd Open main file. Query its own volume to avoid path replacement races.
+ * @return False for removable, unsupported or unverifiable storage.
+ */
+bool SupportsBarrier(int fd) noexcept {
+#if defined(F_BARRIERFSYNC) && defined(VOL_CAP_INT_BARRIERFSYNC)
+    struct statfs host{};
+    if (fstatfs(fd, &host) != 0 || (host.f_flags & (MNT_LOCAL | MNT_REMOVABLE)) != MNT_LOCAL ||
+        std::strcmp(host.f_fstypename, "apfs") != 0) {
+        return false;
+    }
+
+    /*
+     * Both masks must include the bit. APFS alone does not establish support
+     * for ordering on the particular backing device.
+     */
+    struct attrlist request{};
+    request.bitmapcount = ATTR_BIT_MAP_COUNT;
+    request.volattr     = ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES;
+
+    /**
+     * @brief Length-prefixed volume capabilities returned by fgetattrlist.
+     */
+    struct Capabilities {
+        /**
+         * @brief Response byte count and the validity and support masks.
+         */
+        std::uint32_t           size_;
+        vol_capabilities_attr_t masks_;
+    } reply{};
+
+    constexpr auto kInterfaces = VOL_CAPABILITIES_INTERFACES;
+    return fgetattrlist(fd, &request, &reply, sizeof(reply), 0) == 0 &&
+           reply.size_ == sizeof(reply) &&
+           (reply.masks_.valid[kInterfaces] & reply.masks_.capabilities[kInterfaces] &
+            VOL_CAP_INT_BARRIERFSYNC) != 0;
+#else
+    (void)fd;
+    return false;
+#endif
+}
+#endif
 
 /**
  * @brief Exclude concurrent volume owners without process-wide lock lifetimes.
@@ -104,7 +154,8 @@ int VolumeFile::Open(const char* path, bool create) noexcept {
     }
     handle_ = fd;
 #ifdef __APPLE__
-    extent_ = info.st_size;
+    extent_  = info.st_size;
+    ordered_ = SupportsBarrier(fd);
 #endif
     return 0;
 }
@@ -196,6 +247,30 @@ int VolumeFile::Write(const void* input, int count, std::int64_t offset) const n
     }
     return 0;
 }
+
+#ifdef __APPLE__
+/**
+ * @brief Keep earlier writes ahead of the root slot without acknowledging durability.
+ * @return Zero on success or a positive errno. Only unsupported commands may fall back.
+ */
+int VolumeFile::Order() const noexcept {
+#ifdef F_BARRIERFSYNC
+    if (ordered_) {
+        int result;
+        do {
+            result = fcntl(static_cast<int>(handle_), F_BARRIERFSYNC, 0);
+        } while (result < 0 && errno == EINTR);
+        if (!result) {
+            return 0;
+        }
+        if (errno != ENOTSUP && errno != EINVAL && errno != ENOTTY && errno != EOPNOTSUPP) {
+            return errno;
+        }
+    }
+#endif
+    return Sync();
+}
+#endif
 
 /**
  * @brief Request the strongest available barrier and preserve any actual I/O failure.

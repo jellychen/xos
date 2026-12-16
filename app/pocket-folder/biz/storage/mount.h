@@ -75,7 +75,44 @@ public:
      * @param names Existing workspace names.
      * @return First publication error.
      */
-    [[nodiscard]] Status UpdateFolder(const std::vector<std::string>& names);
+    [[nodiscard]] Status UpdateFolder(std::vector<std::string>& names);
+
+    /**
+     * @brief Poll desktop-originated workspace creations while the driver is online.
+     * @param volume Catalog owner.
+     * @param status Receives the first import error.
+     * @return True when the home page needs a refresh.
+     */
+    [[nodiscard]] bool PollFolder(Volume& volume, Status& status);
+
+    /** @brief An active import must finish before the borrowed catalog can be released. */
+    [[nodiscard]] bool Importing() const noexcept {
+#ifdef __APPLE__
+        return folder_ && folder_->Importing();
+#else
+        return false;
+#endif
+    }
+
+    /** @brief Include folders created since the last UI tick in the exit barrier. */
+    [[nodiscard]] bool PendingImport() const {
+#ifdef __APPLE__
+        return folder_ && (folder_->Importing() ||
+            (State() == Strata::Platform::MountState::MOUNTED && folder_->Pending()));
+#else
+        return false;
+#endif
+    }
+
+    /** @brief Retrieve the name of the local copy retained by the last desktop import. */
+    [[nodiscard]] std::string TakeOriginal() {
+#ifdef __APPLE__
+        if (folder_) {
+            return folder_->TakeOriginal();
+        }
+#endif
+        return {};
+    }
 
     /**
      * @brief Return the backing root to protect both direct and resolved file operations.
@@ -95,6 +132,14 @@ public:
      * @return Native detach result.
      */
     [[nodiscard]] Status Stop();
+
+    /**
+     * @brief Inspect the effective mount driver, including platform fallback.
+     * @return NONE before registration and after the driver exits.
+     */
+    [[nodiscard]] Strata::Platform::MountBackend Backend() const {
+        return session_ ? session_->Backend() : Strata::Platform::MountBackend::NONE;
+    }
 
     /**
      * @brief Dispatch one native detach without waiting on the window thread.

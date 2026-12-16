@@ -60,7 +60,22 @@ MountSession::MountSession(
  * @return SUCCESS after clean detach, BUSY for an active lease, or a typed error.
  */
 Dev::Status MountSession::Mount() {
-    if (!registration_.Begin()) {
+    return Mount(MountPolicy::AUTOMATIC);
+}
+
+/**
+ * @brief Reserve one attempt with an immutable driver policy.
+ * @param policy Driver selection for this invocation.
+ * @return Completion status, including UNSUPPORTED for unavailable strict requests.
+ */
+Dev::Status MountSession::Mount(MountPolicy policy) {
+#ifndef STRATA_MACOS_MOUNT
+    if (policy == MountPolicy::FSKIT_ONLY) {
+        errno = ENOTSUP;
+        return Dev::Status::UNSUPPORTED;
+    }
+#endif
+    if (!registration_.Begin(policy)) {
         errno = EBUSY;
         return Dev::Status::BUSY;
     }

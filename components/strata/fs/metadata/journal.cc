@@ -675,7 +675,19 @@ int Store::Rotate(bool spill) {
      * Native and older streams still write directly to a visible root slot.
      */
     if (!unsafe_ && !container.joint_root_) {
-        status = file_->pMethods->xSync(file_, SQLITE_SYNC_FULL);
+        /*
+         * The standalone LOG host may order payload before the alternate root without
+         * draining the device twice. Never pass this hint to the SQLite VFS or a child
+         * stream. The full publication sync below remains mandatory, even after an error
+         * on a previous attempt (which poisons the connection).
+         */
+        int barrier = SQLITE_SYNC_FULL;
+#if defined(__APPLE__) && defined(STRATA_NO_SQLITE)
+        if (!container.shared_host_) {
+            barrier = SQLITE_SYNC_NORMAL;
+        }
+#endif
+        status = file_->pMethods->xSync(file_, barrier);
         if (status != SQLITE_OK) {
             /*
              * A later successful sync cannot prove that failed dirty pages were

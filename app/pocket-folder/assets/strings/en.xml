@@ -193,6 +193,8 @@
         <String id="mountIntro" value="All workspaces on this disk appear in one desktop folder."/>
         <String id="confirmName" value="Type the workspace name to confirm"/>
         <String id="browse" value="Browse files"/>
+        <String id="transferIncomplete" value="Originals kept. Check this folder for items already imported."/>
+        <String id="finderDrop" value="Drag files or folders here from Finder to import them."/>
         <String id="empty" value="Empty folder"/>
         <String id="up" value="Up"/>
         <String id="change" value="Change"/>
@@ -280,6 +282,8 @@
         <String id="transferFailed" value="File operation failed"/>
         <String id="mountHelp" value="How it works"/>
         <String id="mountGuide" value="Opening a workspace shows its disk on the desktop."/>
+        <String id="desktopOriginal" value="Workspace imported. Original kept on the desktop"/>
+        <String id="finderImportHelp" value="A new folder at the top level creates a workspace. Drag in a folder to import its contents and keep the original on the desktop. Rename or delete workspaces in the app."/>
         <String id="mountHelpText" value="Edit files as usual. Close open files before disconnecting. Your files and versions stay on the disk."/>
         <String id="mountPoints" value="desktop connections"/>
         <String id="mountFolder" value="Show in Finder"/>

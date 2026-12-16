@@ -52,7 +52,7 @@ std::thread server([&] { outcome = session.Mount(); });
 
 | 系统 | 目标与条件 |
 | --- | --- |
-| macOS | 使用已存在的空目录。编译时同时包含 FSKit 适配和本地 NFSv3。优先检测 FSKit 所需的 macFUSE 扩展与动态库，能力缺失时使用本地 NFSv3。权限、目录或 I/O 错误直接返回。[示例](../../../benchmark/strata/mount-folder.cc)对应 `strata_mount_folder` |
+| macOS | 使用已存在的空目录。编译时包含 Apple 原生 FSKit 和本机 NFSv3。默认优先使用应用内已启用的 [StrataFS 扩展](macos/README.md)，缺少能力时回退到本机 NFSv3。可用 `MountPolicy::FSKIT_ONLY` 禁止回退。权限、目录或 I/O 错误直接返回。[示例](../../../benchmark/strata/mount-folder.cc)对应 `strata_mount_folder` |
 | Linux | 安装 FUSE 3 开发包并提供可用的运行环境。目标为挂载目录 |
 | Windows | 默认编译 Dokany 2 适配，目标为盘符或空目录。明确提供 `--strata_fuse_root` 可选择 WinFsp。Windows 驱动、安装和真实挂载仍待实机验证 |
 | 移动端和其他未适配环境 | 通过相同接口返回 `UNSUPPORTED` |

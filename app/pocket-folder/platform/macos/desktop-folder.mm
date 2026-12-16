@@ -5,10 +5,12 @@
 
 #include "../desktop-folder.h"
 #include "../desktop.h"
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <fcntl.h>
 #include <set>
+#include <sys/acl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -43,7 +45,7 @@ Status DesktopFolder::Prepare(const std::filesystem::path& root, const std::stri
         return Status::IO_ERROR;
     }
     const auto parent = std::filesystem::canonical(temporary, error);
-    if (error || fchmod(directory_, 0500)) {
+    if (error || fchmod(directory_, 0700)) {
         return Status::IO_ERROR;
     }
     auto candidate = (parent / "PocketFolder.XXXXXX").string();
@@ -74,11 +76,40 @@ bool DesktopFolder::Owns(const std::string& name, std::uint64_t inode) const {
 }
 
 /**
+ * @brief Deny Finder deletion only on owned links. Users may still create sibling folders.
+ * @param name Link component beneath the pinned public directory.
+ * @param inode Original link identity.
+ * @param lock Install the deny entry, or remove it for application-controlled cleanup.
+ * @return True when the link itself has the requested ACL.
+ */
+bool DesktopFolder::Protect(const std::string& name, std::uint64_t inode, bool lock) const {
+    if (!Owns(name, inode)) {
+        return false;
+    }
+    const int fd = openat(directory_, name.c_str(), O_SYMLINK | O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    struct stat entry{};
+    auto        acl = lock ? acl_from_text("!#acl 1\ngroup::everyone::deny:delete\n") : acl_init(0);
+    const bool  ok = acl && !fstat(fd, &entry) && S_ISLNK(entry.st_mode) && entry.st_ino == inode &&
+                    !acl_set_fd_np(fd, acl, ACL_TYPE_EXTENDED);
+    if (acl) {
+        acl_free(acl);
+    }
+    close(fd);
+    return ok;
+}
+
+/**
  * @brief Reconcile workspace links on a catalog change without overwriting user entries.
  * @param names Current workspace names.
  * @return SUCCESS when each workspace is reachable from the public directory.
  */
-Status DesktopFolder::Update(const std::vector<std::string>& names) {
+Status DesktopFolder::Update(std::vector<std::string>& names) {
+    if (!staging_.empty()) {
+        std::erase(names, staging_);
+    }
     if (names == names_) {
         return Status::SUCCESS;
     }
@@ -89,16 +120,15 @@ Status DesktopFolder::Update(const std::vector<std::string>& names) {
             return Status::INVALID_ARGUMENT;
         }
     }
-    if (fchmod(directory_, 0700)) {
-        return Status::IO_ERROR;
-    }
     Status result = Status::SUCCESS;
     for (auto it = links_.begin(); it != links_.end();) {
         if (keep.contains(it->first)) {
             ++it;
             continue;
         }
-        if (Owns(it->first, it->second) && unlinkat(directory_, it->first.c_str(), 0)) {
+        if (Owns(it->first, it->second) &&
+            (!Protect(it->first, it->second, false) || !Owns(it->first, it->second) ||
+             unlinkat(directory_, it->first.c_str(), 0))) {
             result = Status::IO_ERROR;
             break;
         }
@@ -119,10 +149,13 @@ Status DesktopFolder::Update(const std::vector<std::string>& names) {
             result = Status::CONFLICT;
             break;
         }
+        if (!Protect(name, entry.st_ino, true)) {
+            if (Owns(name, entry.st_ino)) {
+                unlinkat(directory_, name.c_str(), 0);
+            }
+            return Status::IO_ERROR;
+        }
         links_.emplace(name, entry.st_ino);
-    }
-    if (fchmod(directory_, 0500)) {
-        return Status::IO_ERROR;
     }
     if (result == Status::SUCCESS) {
         names_ = names;
@@ -134,12 +167,14 @@ Status DesktopFolder::Update(const std::vector<std::string>& names) {
  * @brief Never recursively remove a desktop folder or follow a replacement link.
  */
 DesktopFolder::~DesktopFolder() {
+    if (Importing()) {
+        worker_.wait();
+        (void)FinishImport(*volume_);
+    }
     if (directory_ >= 0) {
-        if (fchmod(directory_, 0700) == 0) {
-            for (const auto& [name, inode] : links_) {
-                if (Owns(name, inode)) {
-                    unlinkat(directory_, name.c_str(), 0);
-                }
+        for (const auto& [name, inode] : links_) {
+            if (Protect(name, inode, false) && Owns(name, inode)) {
+                unlinkat(directory_, name.c_str(), 0);
             }
         }
         close(directory_);

@@ -408,6 +408,7 @@ void Desktop::Tick() {
     }
     Status                   status  = Status::SUCCESS;
     bool                     changed = false;
+    std::string              imported;
     std::vector<std::string> targets;
     for (const auto& disk : disks_) {
         if (disk->PollMaintenance() && disk.get() == disk_ &&
@@ -418,6 +419,9 @@ void Desktop::Tick() {
         changed = disk->inspection_.Poll() || changed;
         changed = disk->Poll(status) || changed;
         if (auto* connection = disk->Connection()) {
+            if (auto original = connection->TakeOriginal(); !original.empty()) {
+                imported = Text("desktopOriginal") + " · " + original;
+            }
             const auto path = connection->TakeReveal();
             if (!path.empty() && !show_folder_(path)) {
                 status  = Status::IO_ERROR;
@@ -474,7 +478,7 @@ void Desktop::Tick() {
         }
     }
     if (changed || targets != targets_) {
-        Refresh(status != Status::SUCCESS ? Explain(status) : std::string{});
+        Refresh(status != Status::SUCCESS ? Explain(status) : std::move(imported));
     }
 }
 

@@ -190,7 +190,7 @@ struct Options {
      * @details Values zero and one request immediate metadata commits. Grouped
      * mutations share the first-write deadline and are visible before durability.
      */
-    std::int64_t metadata_batch_size_ = 256;
+    std::int64_t metadata_batch_size_ = 2048;
 
     /**
      * @brief Limit on detached segments per pass, further bounded by eight segments and 64 leaves.

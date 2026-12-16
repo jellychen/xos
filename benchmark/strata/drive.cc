@@ -5,6 +5,7 @@
 
 #include "backend.h"
 
+#include <components/strata/fs/dev-cxx.h>
 #include <components/strata/platform/windows/drive.h>
 
 #include <algorithm>
@@ -61,6 +62,48 @@ bool Append(Drive& drive, const std::string& path) {
     }
     return drive.volume_.Close(left) == 0 && drive.volume_.Close(right) == 0;
 }
+
+#ifndef STRATA_NO_METADATA
+/**
+ * @brief Flush one file without forcing another workspace's pending writes to disk.
+ * @param file Fresh aggregate volume.
+ * @return True if a later whole-drive flush drains the second workspace as well.
+ */
+bool FileFlush(const std::filesystem::path& file) {
+    using Dev::Status;
+    Dev::WorkspaceVolume catalog;
+    Dev::Workspace       left, right;
+    Options              options;
+    options.metadata_backend_      = MetadataBackend::LOG;
+    options.writeback_interval_ms_ = 0;
+    if (catalog.Open(file.string()) != Status::SUCCESS ||
+        catalog.CreateWorkspace("left", left, options) != Status::SUCCESS ||
+        catalog.CreateWorkspace("right", right, options) != Status::SUCCESS) {
+        return false;
+    }
+
+    Platform::MountTree tree(nullptr);
+    if (tree.Bind(catalog) < 0) {
+        return false;
+    }
+    Drive     drive(tree);
+    bool      folder = false, existed = false;
+    const int first = drive.Open("/left/test", Disposition::CREATE, true, true, folder, existed);
+    const int other = drive.Open("/right/test", Disposition::CREATE, true, true, folder, existed);
+    std::int64_t bytes = 0;
+    if (first < 0 || other < 0 || drive.Write(first, "one", 3, 0, false, false) != 3 ||
+        drive.Write(other, "two", 3, 0, false, false) != 3 ||
+        left.PendingBytes(bytes) != Status::SUCCESS || !bytes || drive.Flush(first) < 0 ||
+        left.PendingBytes(bytes) != Status::SUCCESS || bytes ||
+        right.PendingBytes(bytes) != Status::SUCCESS || !bytes || drive.Flush() < 0 ||
+        right.PendingBytes(bytes) != Status::SUCCESS || bytes) {
+        return false;
+    }
+    drive.Record(ENOSPC);
+    return drive.Flush(other) < 0 && errno == ENOSPC && tree.Close(first) == 0 &&
+           tree.Close(other) == 0;
+}
+#endif
 
 /**
  * @brief Save, replace, delete, reopen and roll back a Unicode document.
@@ -151,11 +194,14 @@ bool Exercise(const std::filesystem::path& file) {
 int main() {
     std::error_code error;
     const auto      dir = std::filesystem::temp_directory_path(error) /
-                          ("strata-drive-" + std::to_string(std::random_device{}()));
+                     ("strata-drive-" + std::to_string(std::random_device{}()));
     if (error || !std::filesystem::create_directory(dir, error)) {
         return 1;
     }
-    const bool ok = Exercise(dir / "work.strata");
+    bool ok = Exercise(dir / "work.strata");
+#ifndef STRATA_NO_METADATA
+    ok = ok && FileFlush(dir / "flush.strata");
+#endif
     if (!ok) {
         std::fprintf(stderr, "Drive operation failed with errno %d\n", errno);
     }

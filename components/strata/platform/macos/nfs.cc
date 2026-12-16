@@ -5,6 +5,8 @@
 
 #include "nfs.h"
 
+#include "../../fs/profile.h"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -209,6 +211,12 @@ void Failure(Xdr& wire, unsigned op) {
  * @param volume Attached backend, valid until all requests finish.
  */
 Nfs::Nfs(MountTree& volume) : volume_(volume) {
+    /*
+     * UNSTABLE writes may share a recoverable log group until COMMIT. The
+     * existing Fsync path still covers DATA_SYNC, FILE_SYNC and COMMIT.
+     * Namespace operations must separately obey RFC 1813 section 4.7.
+     */
+    volume_.EnableGroupedWal();
     arc4random_buf(&verifier_, sizeof(verifier_));
     paths_.emplace(1, "/");
     directories_.emplace("/", 1);
@@ -415,7 +423,26 @@ bool Nfs::Dispatch(std::string_view input, std::string& reply) {
      */
     auto prefix = reply.size();
     wire.Put(0);
+#ifndef STRATA_NO_PERF
+    /*
+     * The NFS program and bounded procedure number have already been validated.
+     */
+    auto*      metrics = NfsMetrics::current_;
+    auto*      profile = Detail::current_profile;
+    const auto before  = metrics && profile ? profile->syncs_ : 0;
+    const auto elapsed = metrics && profile ? profile->sync_ : 0;
+#endif
     int status = Request(wire, reply, op);
+#ifndef STRATA_NO_PERF
+    if (metrics) {
+        ++metrics->calls_[op];
+        metrics->failures_[op] += status != 0 || !wire.valid_;
+        if (profile) {
+            metrics->syncs_[op] += profile->syncs_ - before;
+            metrics->sync_ns_[op] += profile->sync_ - elapsed;
+        }
+    }
+#endif
     if (!wire.valid_) {
         return false;
     }
@@ -464,6 +491,16 @@ int Nfs::Request(Xdr& wire, std::string& reply, std::uint32_t op) {
         }
         if (!wire.Done()) {
             return EINVAL;
+        }
+        /*
+         * macOS frequently repeats mode and size after creating a file. The
+         * verified lookup is the linearization point for a true no-op. Never
+         * bypass the read-only workspace root or skip a real size change.
+         */
+        if (S_ISREG(info.mode_) && (mode < 0 || mode == (info.mode_ & 0777)) &&
+            (length < 0 || length == info.size_)) {
+            wire.PutWide(0);
+            break;
         }
         if (volume_.Batch(path, [&](Volume& volume, const std::string& local) {
                 if (length >= 0 && volume.Truncate(local, length) < 0) {
@@ -519,6 +556,13 @@ int Nfs::Request(Xdr& wire, std::string& reply, std::uint32_t op) {
             if (result < 0) {
                 return Status(errno);
             }
+            /*
+             * A successful close does not seal a WAL group. Acknowledge a
+             * namespace mutation only after its owning workspace is durable.
+             */
+            if (volume_.FlushChanges(name) < 0) {
+                return Status(errno);
+            }
             if (exists && target != name) {
                 const auto& removed = op == 14 ? target : name;
                 if (auto it = directories_.find(removed); it != directories_.end()) {
@@ -561,7 +605,7 @@ int Nfs::Request(Xdr& wire, std::string& reply, std::uint32_t op) {
                 return EINVAL;
             }
             if (op == 9) {
-                if (volume_.Mkdir(name, mode) < 0) {
+                if (volume_.Mkdir(name, mode) < 0 || volume_.FlushChanges(name) < 0) {
                     return Status(errno);
                 }
             } else if (volume_.Batch(name, [&](Volume& volume, const std::string& local) {
@@ -629,6 +673,11 @@ int Nfs::Request(Xdr& wire, std::string& reply, std::uint32_t op) {
         if (S_ISDIR(info.mode_)) {
             return EISDIR;
         }
+#ifndef STRATA_NO_PERF
+        if (op == 7 && NfsMetrics::current_) {
+            ++NfsMetrics::current_->writes_[stable];
+        }
+#endif
         int fd = volume_.Open(path, op == 7 ? O_WRONLY : O_RDONLY);
         if (fd < 0) {
             return Status(errno);

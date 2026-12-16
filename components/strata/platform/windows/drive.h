@@ -131,10 +131,11 @@ public:
     void Record(int error) noexcept;
 
     /**
-     * @brief Synchronize the workspace and report any deferred failure.
+     * @brief Synchronize one open file's workspace or drain the complete mount.
+     * @param fd Mount file descriptor, or -1 for volume flush and shutdown.
      * @return Zero on success or minus one with errno set.
      */
-    int Flush();
+    int Flush(int fd = -1);
 
     /**
      * @brief Volume used directly by single-operation callbacks.

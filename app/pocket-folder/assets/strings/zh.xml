@@ -193,6 +193,8 @@
         <String id="mountIntro" value="一个盘对应一个桌面文件夹，里面是你的所有工作区。"/>
         <String id="confirmName" value="输入上方的工作区名称以确认"/>
         <String id="browse" value="浏览文件"/>
+        <String id="transferIncomplete" value="原文件已保留。批量导入可能已完成一部分，请检查当前目录。"/>
+        <String id="finderDrop" value="从访达拖入文件或文件夹，即可导入到这里"/>
         <String id="empty" value="文件夹为空"/>
         <String id="up" value="上一级"/>
         <String id="change" value="更改"/>
@@ -280,6 +282,8 @@
         <String id="transferFailed" value="文件操作失败"/>
         <String id="mountHelp" value="使用说明"/>
         <String id="mountGuide" value="打开任意工作区，就会在桌面显示整个盘。"/>
+        <String id="desktopOriginal" value="已导入工作区，原文件夹已保留在桌面"/>
+        <String id="finderImportHelp" value="在第一层新建文件夹可自动创建工作区。拖入已有文件夹会导入内容，原件保留在桌面。请在应用内重命名或删除工作区。"/>
         <String id="mountHelpText" value="在文件夹里照常编辑。断开前请关闭使用中的文件。断开只会移除桌面入口，文件和历史版本都会保留。"/>
         <String id="mountPoints" value="个桌面连接"/>
         <String id="mountFolder" value="在访达中打开"/>

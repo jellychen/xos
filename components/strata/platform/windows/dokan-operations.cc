@@ -212,7 +212,9 @@ Write(LPCWSTR, LPCVOID buffer, DWORD count, LPDWORD done, LONGLONG offset, PDOKA
  * @return NT status.
  */
 NTSTATUS DOKAN_CALLBACK Flush(LPCWSTR, PDOKAN_FILE_INFO info) {
-    return Context(info).drive_.Flush() < 0 ? Failure() : STATUS_SUCCESS;
+    // Volume and directory requests can cover multiple workspaces. File requests cannot.
+    const int fd = info->IsDirectory ? -1 : Descriptor(info);
+    return Context(info).drive_.Flush(fd) < 0 ? Failure() : STATUS_SUCCESS;
 }
 
 /**

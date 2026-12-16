@@ -251,6 +251,18 @@ Number Transfer(
 #endif
     {
         info = Get(engine, path);
+#ifndef STRATA_NO_CACHE
+        /*
+         * Cache only complete live heads. Reset stale addresses and frame
+         * tickets before binding a descriptor to the new generation.
+         */
+        if (!writing && !engine.db_.error_ && engine.options_.cache_bytes_ && info.version_ &&
+            info.identity_ && info.size_ > 0 && info.size_ <= UINT32_MAX && info.key_.empty() &&
+            !IsDirectory(info) && path.starts_with('/') && !(engine.PageEpoch() & 1)) {
+            handle.location_ = {};
+            handle.location_.Capture(info, engine.PageEpoch());
+        }
+#endif
     }
     if (IsDirectory(info)) {
         return engine.db_.Fail(EISDIR);

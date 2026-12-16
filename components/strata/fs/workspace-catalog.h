@@ -127,9 +127,14 @@ public:
      * @param name Current directory name.
      * @param id Receives a stable workspace identifier.
      * @param sessions Caller's owned handles, indexed by identifier.
+     * @param wal Use the recoverable append log for newly opened handles only.
      * @return Zero or positive errno.
      */
-    int Access(const std::string& name, Number& id, std::map<Number, Volume*>& sessions);
+    int Access(
+        const std::string&         name,
+        Number&                    id,
+        std::map<Number, Volume*>& sessions,
+        bool                       wal = false);
 
     /**
      * @brief Resolve the current name of an open workspace after a rename.

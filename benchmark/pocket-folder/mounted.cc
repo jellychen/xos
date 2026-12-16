@@ -12,7 +12,12 @@
 #include <thread>
 
 #ifdef __APPLE__
+#include <app/pocket-folder/platform/desktop.h>
+#include <app/pocket-folder/platform/finder-import.h>
 #include <copyfile.h>
+#include <cstdlib>
+#include <random>
+#include <sys/mount.h>
 #endif
 
 namespace XOS::PocketFolder {
@@ -253,6 +258,279 @@ bool FolderRoundTrip(
     }
     return true;
 }
+
+#ifdef __APPLE__
+/**
+ * @brief Compare recursive host copies into a workspace and the Desktop import queue.
+ * @param folder Empty, exclusive test directory.
+ * @return True after detach, reopen and comparison of all three destination trees.
+ */
+bool FinderCopy(const std::filesystem::path& folder) {
+    namespace fs        = std::filesystem;
+    using Clock         = std::chrono::steady_clock;
+    const auto source   = folder / "source";
+    const auto root     = folder / "desktop";
+    const auto backing  = folder / "copy.strata";
+    const auto relative = [](int i) {
+        return "group-" + std::to_string(i % 8) + "/" + std::to_string(i) + ".bin";
+    };
+    const auto payload = [](int i) {
+        std::string  bytes(4096, '\0');
+        std::mt19937 generator(731 + i);
+        for (auto& byte : bytes) {
+            byte = static_cast<char>(generator());
+        }
+        return bytes;
+    };
+    constexpr int kFiles = 256;
+    for (int i = 0; i < kFiles; ++i) {
+        const auto path = source / relative(i);
+        fs::create_directories(path.parent_path());
+        std::ofstream stream(path, std::ios::binary);
+        stream << payload(i);
+        stream.close();
+        if (!stream) {
+            return false;
+        }
+    }
+
+    Disk disk;
+    if (!fs::create_directory(root) || disk.Open(backing, true) != Status::SUCCESS ||
+        disk.Catalog().CreateWorkspace("Work") != Status::SUCCESS ||
+        disk.Attach(root.string(), Platform::DiskIdentity(root)) != Status::SUCCESS ||
+        !Wait(disk, true)) {
+        return false;
+    }
+    struct statfs host{};
+    const auto    work = root / "Work";
+    if (statfs(work.c_str(), &host)) {
+        return false;
+    }
+    const auto elapsed = [](Clock::time_point start) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    };
+    const auto mounted = Clock::now();
+    if (!CopyFolder(source, work / "project")) {
+        return false;
+    }
+    std::printf(
+        "copyfile recursive %s %d x 4096 B %.2f ms\n", host.f_fstypename, kFiles, elapsed(mounted));
+
+    // Drop the same tree into the open workspace using the application's real worker.
+    auto&      directory = disk.directory_;
+    const auto drain     = [&] {
+        const auto limit = Clock::now() + 60s;
+        while (directory.Loading() && Clock::now() < limit) {
+            if (directory.Poll()) {
+                break;
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+        return !directory.Loading() && directory.Result() == Status::SUCCESS;
+    };
+    directory.Start(disk.Catalog(), disk.Connection(), "Work", "/", 0);
+    if (!drain()) {
+        return false;
+    }
+    const auto driver = disk.Connection()->DriverTarget();
+    const auto drop   = Clock::now();
+    if (directory.Transfer(
+            "/",
+            0,
+            [&](Workspace& space) {
+                return Platform::ImportFinderItems(space, "/", {source}, backing, driver);
+            }) != Status::SUCCESS ||
+        !drain() || directory.TransferResult() != Status::SUCCESS) {
+        return false;
+    }
+    std::printf("Finder drop %d x 4096 B including refresh %.2f ms\n", kFiles, elapsed(drop));
+    if (directory.Close() != Status::SUCCESS ||
+        !fs::is_regular_file(work / "source" / relative(0))) {
+        return false;
+    }
+
+    const auto start = Clock::now();
+    if (!CopyFolder(source, root / "Import")) {
+        return false;
+    }
+    const double local  = elapsed(start);
+    auto         worker = Clock::time_point{};
+    Status       status = Status::SUCCESS;
+    while (!disk.Poll(status)) {
+        if (worker == Clock::time_point{} && disk.Connection()->Importing()) {
+            worker = Clock::now();
+        }
+        if (Clock::now() - start > 120s) {
+            return false;
+        }
+        std::this_thread::sleep_for(2ms);
+    }
+    if (status != Status::SUCCESS || worker == Clock::time_point{} ||
+        !fs::is_symlink(root / "Import")) {
+        return false;
+    }
+    std::printf(
+        "Desktop %d x 4096 B local %.2f ms, worker %.2f ms, total %.2f ms\n",
+        kFiles,
+        local,
+        elapsed(worker),
+        elapsed(start));
+    const auto original = disk.Connection()->TakeOriginal();
+    if (original.empty() || disk.Connection()->RequestStop(false) != Status::SUCCESS ||
+        !Wait(disk, false) || disk.Close() != Status::SUCCESS ||
+        disk.Open(backing, false) != Status::SUCCESS) {
+        return false;
+    }
+
+    for (const auto& name : {std::string("Work"), std::string("Import")}) {
+        if (disk.Use(name, [&](Workspace& space) {
+                std::vector<unsigned char> data;
+                const std::string          base = name == "Work" ? "/project/" : "/";
+                for (int i = 0; i < kFiles; ++i) {
+                    const auto expected = payload(i);
+                    if (space.ReadFile(base + relative(i), data) != Status::SUCCESS ||
+                        std::string(data.begin(), data.end()) != expected) {
+                        return Status::IO_ERROR;
+                    }
+                    if (name == "Work" &&
+                        (space.ReadFile("/source/" + relative(i), data) != Status::SUCCESS ||
+                         std::string(data.begin(), data.end()) != expected)) {
+                        return Status::IO_ERROR;
+                    }
+                    if (name == "Import") {
+                        std::ifstream saved(folder / original / relative(i), std::ios::binary);
+                        if (!saved ||
+                            std::string(std::istreambuf_iterator<char>(saved), {}) != expected) {
+                            return Status::IO_ERROR;
+                        }
+                    }
+                }
+                return space.VerifyStorage();
+            }) != Status::SUCCESS) {
+            return false;
+        }
+    }
+    std::puts("PASS recursive copies and desktop originals after reopen");
+    return disk.Close() == Status::SUCCESS;
+}
+
+/**
+ * @brief Exercise the public Finder directory and reopen the backing volume without the driver.
+ * @param folder Isolated directory serving as a simulated Desktop.
+ * @return True when every admitted folder and original still has its expected contents.
+ */
+bool FinderCreation(const std::filesystem::path& folder) {
+    namespace fs = std::filesystem;
+    Disk                     disk;
+    const auto               file     = folder / "finder.strata";
+    const auto               root     = folder / "桌面盘";
+    const auto               project  = root / "新项目";
+    const auto               original = folder / "新项目 (Original)";
+    std::vector<std::string> names;
+    if (!fs::create_directory(root) || disk.Open(file, true) != Status::SUCCESS ||
+        disk.Catalog().CreateWorkspace("Protected") != Status::SUCCESS ||
+        disk.Attach(root.string(), Platform::DiskIdentity(root)) != Status::SUCCESS ||
+        !Wait(disk, true)) {
+        return false;
+    }
+    const auto collect = [&](Status expected) {
+        const auto limit = std::chrono::steady_clock::now() + 10s;
+        while (std::chrono::steady_clock::now() < limit) {
+            Status     result  = Status::SUCCESS;
+            const bool changed = disk.Poll(result);
+            if (disk.Connection()->Importing() &&
+                disk.Connection()->RequestStop(false) != Status::BUSY) {
+                return false;
+            }
+            if (disk.List(names) != Status::SUCCESS ||
+                std::any_of(names.begin(), names.end(), [](const auto& name) {
+                    return name.starts_with(".pocket-import-");
+                })) {
+                return false;
+            }
+            if (changed) {
+                if (result != expected) {
+                    std::fprintf(
+                        stderr, "Desktop import status %u\n", static_cast<unsigned>(result));
+                }
+                return result == expected;
+            }
+            std::this_thread::sleep_for(25ms);
+        }
+        return false;
+    };
+
+    std::error_code error;
+    if (fs::remove(root / "Protected", error) || !error ||
+        !fs::create_directory(root / "未命名文件夹")) {
+        return false;
+    }
+    fs::rename(root / "未命名文件夹", root / "空工作区");
+    if (!collect(Status::SUCCESS) || !fs::is_symlink(root / "空工作区") ||
+        fs::exists(folder / "空工作区 (Original)") || names.size() != 2) {
+        return false;
+    }
+    std::puts("PASS Finder mkdir, immediate rename, protected links and empty workspace");
+    const std::string bytes(2 * 1024 * 1024 + 29, '\x5a');
+    fs::create_directories(project / "子目录/空目录");
+    std::ofstream(project / "子目录/data.bin", std::ios::binary) << bytes;
+    std::ofstream(original) << "keep";
+    const auto contents = [](const fs::path& path) {
+        std::ifstream stream(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(stream), {});
+    };
+    if (!collect(Status::SUCCESS) || !fs::is_symlink(project) || names.size() != 3 ||
+        disk.Connection()->TakeOriginal() != "新项目 (Original 2)" ||
+        contents(original) != "keep" || !fs::is_directory(project / "子目录/空目录") ||
+        contents(project / "子目录/data.bin") != bytes ||
+        contents(folder / "新项目 (Original 2)/子目录/data.bin") != bytes) {
+        return false;
+    }
+    std::ofstream(project / "after.txt") << "after";
+
+    // Simulate quitting immediately after mkdir, then adding a file before publication.
+    const auto late = root / "追加资料";
+    fs::create_directory(late);
+    Status state = Status::SUCCESS;
+    if (!disk.Working() || disk.Connection()->RequestStop(false) != Status::BUSY ||
+        disk.Poll(state) || state != Status::SUCCESS || !disk.Connection()->Importing()) {
+        return false;
+    }
+    std::this_thread::sleep_for(200ms);
+    std::ofstream(late / "late.txt") << "added while pending";
+    if (!collect(Status::SUCCESS) || contents(late / "late.txt") != "added while pending" ||
+        !fs::is_symlink(late) || names.size() != 4 ||
+        contents(folder / disk.Connection()->TakeOriginal() / "late.txt") !=
+            "added while pending") {
+        return false;
+    }
+    std::puts("PASS disconnect barrier and a late file added before publication");
+    fs::create_directory(root / "外部链接");
+    fs::create_symlink(original, root / "外部链接/alias");
+    if (!collect(Status::INVALID_ARGUMENT) || names.size() != 4 ||
+        !fs::is_symlink(root / "外部链接/alias") || contents(original) != "keep") {
+        return false;
+    }
+    if (disk.Connection()->RequestStop(false) != Status::SUCCESS || !Wait(disk, false) ||
+        !fs::is_symlink(root / "外部链接/alias") || fs::is_symlink(project) ||
+        disk.Close() != Status::SUCCESS || disk.Open(file, false) != Status::SUCCESS ||
+        disk.List(names) != Status::SUCCESS || names.size() != 4 ||
+        disk.Use("新项目", [&](Workspace& space) {
+            std::vector<unsigned char> data;
+            return space.ReadFile("/子目录/data.bin", data) == Status::SUCCESS &&
+                           std::string(data.begin(), data.end()) == bytes &&
+                           space.ReadFile("/after.txt", data) == Status::SUCCESS &&
+                           std::string(data.begin(), data.end()) == "after"
+                       ? Status::SUCCESS
+                       : Status::IO_ERROR;
+        }) != Status::SUCCESS) {
+        return false;
+    }
+    std::puts(
+        "PASS Finder populated tree, backup collision, alias rejection and byte-exact reopen");
+    return disk.Close() == Status::SUCCESS;
+}
+#endif
 }
 
 /**
@@ -261,6 +539,15 @@ bool FolderRoundTrip(
  * @return True if the host and reopened workspace agree.
  */
 bool MountedRoundTrip(const std::filesystem::path& folder) {
+#ifdef __APPLE__
+    if (std::getenv("POCKET_COPY_TEST")) {
+        return FinderCopy(folder);
+    }
+    if (!FinderCreation(folder)) {
+        std::fputs("Finder workspace import failed\n", stderr);
+        return false;
+    }
+#endif
     Disk            disk;
     const auto      backing = folder / "mount.strata";
     const auto      target  = folder / "mounted";

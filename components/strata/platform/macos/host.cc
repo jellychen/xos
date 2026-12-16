@@ -33,7 +33,7 @@ Features Capabilities() noexcept {
 #ifdef STRATA_MACOS_MOUNT
 
 /**
- * @brief Prefer the enabled FSKit bridge and otherwise use an isolated local NFSv3 mount.
+ * @brief Prefer the enabled native FSKit module and otherwise use an isolated local NFSv3 mount.
  * @param session Registration kept alive until the foreground driver exits.
  * @param volume Open volume borrowed for the full mount lifetime.
  * @param target Absolute empty directory on the host.
@@ -57,7 +57,7 @@ int RunDriver(Session& session, MountTree& volume, const std::string& target) {
          * after ejection, bypass access failures or hide a running driver's I/O error.
          */
         const int result = MountFsKit(session, volume, directory.string());
-        if (result == 0 || !CanFallbackToNfs(errno)) {
+        if (result == 0 || session.policy_ == MountPolicy::FSKIT_ONLY || !CanFallbackToNfs(errno)) {
             return result;
         }
 
@@ -72,6 +72,10 @@ int RunDriver(Session& session, MountTree& volume, const std::string& target) {
     }
     if (session.State() == MountState::STOPPING) {
         return 0;
+    }
+    if (session.policy_ == MountPolicy::FSKIT_ONLY) {
+        errno = ENOTSUP;
+        return -1;
     }
     return MountNfs(session, volume, directory.string());
 }
